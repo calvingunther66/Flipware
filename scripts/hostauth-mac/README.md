@@ -34,7 +34,8 @@ without another fingerprint. Then it ends by itself.
   (mode 0600, same user only). The private key stays in the Secure Enclave.
 - **Fails closed.** It ends at the deadline (a clock that keeps counting while the Mac sleeps),
   after `--max-unlocks` unlocks (default 25), on `revoke-grant`, on logout or restart, or if the
-  system drops the approval (a locked screen may do that). Ending means the background process
+  system drops the approval. macOS did that after about 16 minutes while the Mac was left alone (probably
+  the screen locking), so keep the Mac awake and unlocked while you rely on a grant (`caffeinate -di`). Ending means the background process
   exits; after that, `unlock` asks for Touch ID again.
 - `flipware-auth status` shows the grant and the time left. Every use is logged to
   `~/Library/Application Support/Flipware/hostauth/grant.log`.
