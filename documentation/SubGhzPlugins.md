@@ -91,9 +91,13 @@ a protocol without loading all of them.
 - **Opening a saved file.** A `.sub` file whose protocol lives in a bundle that is not
   loaded (an FM file while an AM preset is set, or a bundle that was disabled) loads that
   one bundle for the file and keeps it until the app closes.
-- **RAM guard.** Before a bundle is loaded the loader checks the free heap against twice
-  the file size plus 16 KiB. A bundle that does not fit is skipped and logged
-  (`SubGhzPlugins`), and the app keeps running with what is loaded.
+- **RAM guard.** Two checks keep the app alive. Before a bundle is loaded the free heap
+  has to cover half the file size (only the loaded sections go to RAM) plus a 12 KiB
+  reserve. After the load, a bundle that left less than the reserve is unloaded again.
+  A bundle that does not fit is skipped and logged (`SubGhzPlugins`), and the app keeps
+  running with what is loaded. The first device run showed the first guard (2x file size
+  plus 16 KiB) was far too strict: it skipped four of five AM bundles with 31 KB free
+  although ws1 costs about 9 KB.
 - **Disabling bundles.** `/ext/subghz/assets/disabled_plugins.txt` lists bundle ids to
   skip, separated by spaces or new lines, for example `ws2 ws3`. A saved file still loads
   its bundle.

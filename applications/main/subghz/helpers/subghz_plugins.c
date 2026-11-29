@@ -13,9 +13,11 @@
 // One bundle id per line; bundles listed there are never loaded (saves RAM)
 #define SUBGHZ_PLUGINS_DISABLED_FILE      EXT_PATH("subghz/assets/disabled_plugins.txt")
 // Free heap that has to be left after a bundle is loaded, so the app and the radio keep working
-#define SUBGHZ_PLUGINS_HEAP_RESERVE       (16 * 1024)
-// A loaded .fal takes about its file size plus the relocation work space
-#define SUBGHZ_PLUGINS_HEAP_PER_FILE_BYTE 2
+#define SUBGHZ_PLUGINS_HEAP_RESERVE (12 * 1024)
+// Only the loaded sections are copied to RAM, about half of the file (measured on a device:
+// ws1.fal is 25.8 KB and costs about 9 KB). This is a cheap check before loading; the real
+// check is on the heap that is left after the load (see subghz_plugins_load_slot)
+#define SUBGHZ_PLUGINS_HEAP_FILE_DIVISOR 2
 
 typedef struct {
     PluginManager* manager;
@@ -106,7 +108,7 @@ static bool subghz_plugins_fits_in_heap(const char* path) {
         FURI_LOG_W(TAG, "%s is missing", path);
         return false;
     }
-    size_t need = info.size * SUBGHZ_PLUGINS_HEAP_PER_FILE_BYTE + SUBGHZ_PLUGINS_HEAP_RESERVE;
+    size_t need = info.size / SUBGHZ_PLUGINS_HEAP_FILE_DIVISOR + SUBGHZ_PLUGINS_HEAP_RESERVE;
     if(memmgr_get_free_heap() < need) {
         FURI_LOG_W(
             TAG,
@@ -141,6 +143,15 @@ static bool subghz_plugins_load_slot(SubGhzPlugins* instance, size_t index) {
         }
         slot->plugin = plugin_manager_get_ep(slot->manager, 0);
         if(!slot->plugin || slot->plugin->count == 0) break;
+        // The estimate above can be off, so the heap that is really left decides
+        if(memmgr_get_free_heap() < SUBGHZ_PLUGINS_HEAP_RESERVE) {
+            FURI_LOG_W(
+                TAG,
+                "%s left only %zu bytes of heap, unloading it",
+                subghz_plugin_bundles[index].id,
+                memmgr_get_free_heap());
+            break;
+        }
         loaded = true;
     } while(false);
 
