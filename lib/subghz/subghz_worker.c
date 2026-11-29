@@ -105,15 +105,11 @@ SubGhzWorker* subghz_worker_alloc(void) {
 void subghz_worker_free(SubGhzWorker* instance) {
     furi_check(instance);
 
-    if(instance->stream) {
-        // Make the rx callback see "no buffer" before it goes away
-        FURI_CRITICAL_ENTER();
-        FuriStreamBuffer* stream = instance->stream;
-        instance->stream = NULL;
-        FURI_CRITICAL_EXIT();
-        furi_stream_buffer_free(stream);
+    // Both are allocated together by subghz_worker_start()
+    if(instance->thread) {
+        furi_stream_buffer_free(instance->stream);
+        furi_thread_free(instance->thread);
     }
-    if(instance->thread) furi_thread_free(instance->thread);
 
     free(instance);
 }
@@ -142,8 +138,6 @@ void subghz_worker_start(SubGhzWorker* instance) {
     if(!instance->thread) {
         instance->thread =
             furi_thread_alloc_ex("SubGhzWorker", 2048, subghz_worker_thread_callback, instance);
-    }
-    if(!instance->stream) {
         instance->stream = furi_stream_buffer_alloc(
             sizeof(LevelDuration) * SUBGHZ_WORKER_STREAM_SAMPLES, sizeof(LevelDuration));
     }
