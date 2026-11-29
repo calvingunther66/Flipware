@@ -414,6 +414,11 @@ class LinkMapTest(unittest.TestCase):
         self.assertIn("applications/services/gui/gui.o", objects)
         self.assertNotIn("applications/services/gui:applications/services/gui/gui.o", objects)
 
+    def test_lto_partitions_have_a_stable_name(self):
+        for tmp in ("/tmp/ccAbC123.ltrans4.ltrans.o", "/tmp/ccZz9.ltrans12.ltrans.o"):
+            self.assertEqual(self.linkmap.classify(tmp), ("(LTO partitions)", "(LTO partitions)"))
+        self.assertEqual(self.linkmap.classify("/opt/gcc/crtbegin.o")[0], "(toolchain)/crtbegin.o")
+
     def test_wrapped_section_name_without_a_dot(self):
         text = """\
 Linker script and memory map
