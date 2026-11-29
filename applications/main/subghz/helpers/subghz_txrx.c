@@ -48,7 +48,9 @@ SubGhzTxRx* subghz_txrx_alloc(void) {
     Storage* storage = furi_record_open(RECORD_STORAGE);
     instance->is_database_loaded = storage_file_exists(storage, SUBGHZ_KEYSTORE_DIR_NAME);
     furi_record_close(RECORD_STORAGE);
-    subghz_environment_get_keystore(instance->environment)->lazy_load = true;
+    SubGhzKeystore* keystore = subghz_environment_get_keystore(instance->environment);
+    keystore->lazy_files[0] = SUBGHZ_KEYSTORE_DIR_NAME;
+    keystore->lazy_files[1] = SUBGHZ_KEYSTORE_DIR_USER_NAME;
     subghz_environment_set_alutech_at_4n_rainbow_table_file_name(
         instance->environment, SUBGHZ_ALUTECH_AT_4N_DIR_NAME);
     subghz_environment_set_nice_flor_s_rainbow_table_file_name(

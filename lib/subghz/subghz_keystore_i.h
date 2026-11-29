@@ -6,10 +6,9 @@ struct SubGhzKeystore {
     SubGhzKeyArray_t data;
     const char* mfname;
     uint8_t kl_type;
-    // The system and user keystore files (SUBGHZ_KEYSTORE_DIR_NAME and
-    // SUBGHZ_KEYSTORE_DIR_USER_NAME) are read on the first
-    // `subghz_keystore_get_data` call instead of at start (about 9 KB of RAM)
-    bool lazy_load;
+    // Keystore files that are read on the first `subghz_keystore_get_data` call
+    // instead of at start (they take about 9 KB of RAM), NULL when not pending.
+    const char* lazy_files[2];
 };
 
 // Free heap needed before the pending files are read
