@@ -9,11 +9,11 @@
 
 #define TAG "SubGhzPlugins"
 
-#define SUBGHZ_PLUGINS_PATH_FORMAT        APP_ASSETS_PATH("plugins/%s")
+#define SUBGHZ_PLUGINS_PATH_FORMAT       APP_ASSETS_PATH("plugins/%s")
 // One bundle id per line; bundles listed there are never loaded (saves RAM)
-#define SUBGHZ_PLUGINS_DISABLED_FILE      EXT_PATH("subghz/assets/disabled_plugins.txt")
+#define SUBGHZ_PLUGINS_DISABLED_FILE     EXT_PATH("subghz/assets/disabled_plugins.txt")
 // Free heap that has to be left after a bundle is loaded, so the app and the radio keep working
-#define SUBGHZ_PLUGINS_HEAP_RESERVE (12 * 1024)
+#define SUBGHZ_PLUGINS_HEAP_RESERVE      (12 * 1024)
 // Only the loaded sections are copied to RAM, about half of the file (measured on a device:
 // ws1.fal is 25.8 KB and costs about 9 KB). This is a cheap check before loading; the real
 // check is on the heap that is left after the load (see subghz_plugins_load_slot)
