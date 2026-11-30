@@ -31,6 +31,8 @@ SubGhzKeystore* subghz_keystore_alloc(void) {
     SubGhzKeystore* instance = malloc(sizeof(SubGhzKeystore));
 
     SubGhzKeyArray_init(instance->data);
+    instance->lazy_files[0] = NULL;
+    instance->lazy_files[1] = NULL;
 
     subghz_keystore_reset_kl(instance);
 
@@ -346,6 +348,14 @@ bool subghz_keystore_save(SubGhzKeystore* instance, const char* file_name, uint8
 
 SubGhzKeyArray_t* subghz_keystore_get_data(SubGhzKeystore* instance) {
     furi_assert(instance);
+    if((instance->lazy_files[0] || instance->lazy_files[1]) &&
+       memmgr_get_free_heap() >= SUBGHZ_KEYSTORE_LAZY_MIN_FREE_HEAP) {
+        for(size_t i = 0; i < COUNT_OF(instance->lazy_files); i++) {
+            const char* file_name = instance->lazy_files[i];
+            instance->lazy_files[i] = NULL;
+            if(file_name) subghz_keystore_load(instance, file_name);
+        }
+    }
     return &instance->data;
 }
 
