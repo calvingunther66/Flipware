@@ -1,4 +1,4 @@
-# flipware-auth for Windows and Linux (untested)
+# flipware-auth for Windows and Linux
 
 Unlocks a PIN-locked Flipper with a device-bound FIDO2 credential:
 - **Windows:** Windows Hello, or a security key, through the Windows WebAuthn API.
@@ -7,8 +7,9 @@ Unlocks a PIN-locked Flipper with a device-bound FIDO2 credential:
 Synced passkeys are refused, because the Flipper rejects them.
 See `documentation/HostAuth.md`.
 
-**Status:** written against python-fido2 2.x. `selftest` passes. It has never
-been run with Windows Hello, a real security key or a Flipper.
+**Status:** written against python-fido2 2.x. `selftest` passes, and it was run
+against a real Flipper in December 2026 (`documentation/HostAuthHardwareTest.md`
+section B; issue #43 says with which authenticator).
 
 ```sh
 pip install "fido2>=2.0" pyserial

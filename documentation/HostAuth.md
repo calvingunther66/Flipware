@@ -1,9 +1,9 @@
 # Host sign-in: unlock the Flipper with a device-bound passkey
 
-Status: **protocol v2, tested on a real Flipper from macOS** (December 2026, runbook sections A and C; results in issue #43).
+Status: **protocol v2, tested on a real Flipper from macOS and from Windows or Linux** (December 2026, runbook sections A, B and C; results in issue #43).
 - The firmware builds, and its core has host tests: known-answer vectors, a fuzzed parser and a fuzzed DER decoder under ASan/UBSan.
 - The Mac tool has enrolled, unlocked, revoked and hit the back-off against a real Flipper, Touch ID and grants included.
-- The Windows/Linux tool passes its self-test, but has never been used with a real authenticator.
+- The Windows/Linux tool has enrolled and unlocked a real Flipper with a real authenticator (see issue #43 for which one).
 - What is still untested is listed in [Still untested on hardware](#still-untested-on-hardware); [HostAuthHardwareTest.md](HostAuthHardwareTest.md) is the runbook, with the expected output of each step.
 
 ## What "sign in" means
@@ -259,7 +259,7 @@ This fails safe.
 - **Does not reliably survive the Mac locking or sleeping.** The key is usable only while the Mac is unlocked, and macOS can drop an approved `LAContext` without notice. A first grant (1 h) signed at +4 min, then ended at +16 min with `LAError -1004` ("User interaction is required") when the Mac was away from the keyboard; screen lock is the likely cause, not proven. It failed closed, as designed, but a grant is only dependable while the Mac stays awake and unlocked (for example under `caffeinate -di`). A grant that survives a locked screen needs a different design (a second enrolled key that does not need the screen unlocked, wrapped by a Touch ID-protected Keychain secret that the grant process holds only while it runs); that is not built.
 - **Status:** unlocks through a grant were run against a real Flipper in December 2026 (runbook A16-A23, results in issue #43). Without a Flipper, one approval kept signing for at least 330 s (past the 5 minute reuse limit); `grant-selftest --wait 330` repeats that check, and `grant` signs once as a check before it reports success.
 
-### Windows / Linux (`scripts/hostauth-fido2`, untested)
+### Windows / Linux (`scripts/hostauth-fido2`)
 
 - **Windows:** uses the system WebAuthn API through python-fido2's `WindowsClient`, so Windows Hello and security keys work with Windows' own prompts.
 - **Elsewhere:** uses the first FIDO2 security key over USB HID, asking for its PIN when needed.
@@ -340,11 +340,11 @@ They only do symmetric AES (CBC, CTR, GCM). There is no ECC and no signing in th
 - `applications/settings/desktop_settings/scenes/desktop_settings_scene_pin_menu.c`: Forget Computers.
 - `tests/host/host_auth/`: host test (`./run.sh`; set `PYTHON` to an interpreter with `fido2` to cross-check the client data).
 - `scripts/hostauth-mac/`: Swift CLI `flipware-auth`.
-- `scripts/hostauth-fido2/`: Windows/Linux tool (untested).
+- `scripts/hostauth-fido2/`: Windows/Linux tool.
 
 ## Still untested on hardware
 
 [HostAuthHardwareTest.md](HostAuthHardwareTest.md) has every check as a step with its expected result; the results of the December 2026 run are in issue #43. Still open:
 
 - **Crash recovery** (runbook C12): pull power between the epoch move and the rename. Hard to time; it needs a debug build with a delay inserted.
-- **Windows/Linux tool:** run it at all, with Windows Hello and with a YubiKey or similar. Check the signCount handling with a security key that increments its counter, and that the counter is saved (runbook section B).
+- **Windows/Linux tool:** whichever of Windows Hello and a security key was not used in the December 2026 run (issue #43 says which was).
