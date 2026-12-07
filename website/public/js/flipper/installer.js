@@ -1,0 +1,120 @@
+// Flipware web installer: the steps, without any page code, so the tests can
+// run them against a mock Flipper.
+//
+// What it does is what qFlipper and Momentum's web updater do: copy the
+// unpacked update package to SD/update/<folder>/, ask the Flipper's updater
+// to check update.fuf, then restart into the updater, which flashes the
+// firmware and radio stack and unpacks the resources on its own. If anything
+// fails before the restart, nothing has been flashed and the Flipper keeps
+// running what it had.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { md5 } from "./md5.js";
+
+export class InstallError extends Error {}
+
+// Device info keys come back as "hardware_target", "firmware_version" and so on.
+export async function inspectDevice(session) {
+  const info = await session.deviceInfo();
+  let sd = null;
+  try {
+    sd = await session.storageInfo("/ext");
+  } catch (e) {
+    sd = null; // no card, or the card is not ready
+  }
+  return {
+    info,
+    name: info.hardware_name || "Flipper",
+    target: info.hardware_target || "",
+    firmware: [info.firmware_origin_fork, info.firmware_version].filter(Boolean).join(" ") || "unknown firmware",
+    branch: info.firmware_branch_name || "",
+    api: info.firmware_api_major ? `${info.firmware_api_major}.${info.firmware_api_minor || 0}` : "",
+    sdPresent: !!sd,
+    sdFree: sd ? sd.freeSpace : 0,
+  };
+}
+
+export function packageSize(pkg) {
+  return pkg.files.reduce((n, f) => n + f.data.length, 0);
+}
+
+// Room the update needs on the card: the package, plus the resources it
+// unpacks (resources.tar.gz expands to roughly 3 times its size), plus slack.
+export function roomNeeded(pkg) {
+  const res = pkg.files.find((f) => /^resources\.tar(\.gz)?$/.test(f.name));
+  return packageSize(pkg) + (res ? res.data.length * 3 : 0) + 4 * 1024 * 1024;
+}
+
+export function checkFit(device, pkg) {
+  const problems = [];
+  const target = pkg.manifest.Target;
+  if (target && device.target && String(target) !== String(device.target)) {
+    problems.push(`This package is for hardware target f${target}, and this Flipper is f${device.target}.`);
+  }
+  if (!device.sdPresent) {
+    problems.push("The Flipper has no SD card (or it is not ready). The update is copied to the card, so it needs one.");
+  } else if (device.sdFree < roomNeeded(pkg)) {
+    const mb = (n) => (n / 1048576).toFixed(0) + " MB";
+    problems.push(`The SD card has ${mb(device.sdFree)} free; the update needs about ${mb(roomNeeded(pkg))}.`);
+  }
+  return problems;
+}
+
+// onStage(text), onFile(name, index, count), onProgress(sentBytes, totalBytes)
+export async function installPackage(session, pkg, { onStage = () => {}, onFile = () => {}, onProgress = () => {}, verify = true, reboot = true } = {}) {
+  const base = "/ext/update";
+  const dir = `${base}/${pkg.folder}`;
+  onStage("Making the update folder on the SD card");
+  await session.mkdir(base);
+  await session.mkdir(dir);
+
+  const total = packageSize(pkg);
+  let sentBefore = 0;
+  // A file sent again must not move the bar backwards.
+  let shown = 0;
+  const progress = (n) => {
+    if (n > shown) shown = n;
+    onProgress(shown, total);
+  };
+  const made = new Set([dir]);
+  for (let i = 0; i < pkg.files.length; i++) {
+    const f = pkg.files[i];
+    const path = `${dir}/${f.name}`;
+    // Folders inside the package (none today, but allowed).
+    const parts = f.name.split("/").slice(0, -1);
+    for (let j = 1; j <= parts.length; j++) {
+      const sub = `${dir}/${parts.slice(0, j).join("/")}`;
+      if (!made.has(sub)) {
+        await session.mkdir(sub);
+        made.add(sub);
+      }
+    }
+    onFile(f.name, i, pkg.files.length);
+    onStage(`Copying ${f.name}`);
+    let tries = 0;
+    for (;;) {
+      await session.writeFile(path, f.data, (sent) => progress(sentBefore + sent));
+      if (!verify) break;
+      onStage(`Checking ${f.name}`);
+      const want = md5(f.data);
+      const got = (await session.md5(path)).toLowerCase();
+      if (got === want) break;
+      if (++tries >= 2) throw new InstallError(`${f.name} arrived damaged twice (MD5 ${got}, expected ${want}). Try another USB cable or port.`);
+      onStage(`${f.name} arrived damaged; copying it again`);
+    }
+    sentBefore += f.data.length;
+    progress(sentBefore);
+  }
+
+  onStage("Asking the Flipper's updater to check the package");
+  const result = await session.prepareUpdate(`${dir}/update.fuf`);
+  if (result !== "OK") {
+    throw new InstallError(`The Flipper refused the package: ${result}. Nothing was flashed; the package is in SD/update/${pkg.folder}.`);
+  }
+  if (reboot) {
+    onStage("Restarting into the updater");
+    await session.rebootToUpdate();
+  }
+  return { dir };
+}
