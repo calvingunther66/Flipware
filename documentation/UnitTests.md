@@ -19,6 +19,8 @@ To run the unit tests, follow these steps:
 2. Flash the firmware using your preferred method, including SD card resources (`build/latest/resources`).
 3. Launch the CLI session and run the `unit_tests` command.
 
+Every pull request also builds this firmware in the "Unit tests build" CI job, which uploads the update package as an artifact (`flipper-z-f7-unit-tests-<commit>`). Copy that folder to the SD card and run it from the Archive to skip step 1.
+
 **NOTE:** To run a particular test (and skip all others), specify its name as the command argument.
 Test names match application names defined [here](https://github.com/flipperdevices/flipperzero-firmware/blob/dev/applications/debug/unit_tests/application.fam).
 
