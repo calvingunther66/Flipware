@@ -85,10 +85,13 @@ static JsApp* js_app_alloc(void) {
 }
 
 static void js_app_free(JsApp* app) {
-    console_view_free(app->console_view);
+    // Remove each view before freeing it: removing the current view calls its exit callback
+    // and clears its update callback, which wrote into freed memory and could crash on
+    // leaving JS Runner (#138)
     view_dispatcher_remove_view(app->view_dispatcher, JsAppViewConsole);
-    loading_free(app->loading);
+    console_view_free(app->console_view);
     view_dispatcher_remove_view(app->view_dispatcher, JsAppViewLoading);
+    loading_free(app->loading);
 
     view_dispatcher_free(app->view_dispatcher);
     furi_record_close("gui");
@@ -107,9 +110,11 @@ int32_t js_app(void* arg) {
             DialogsFileBrowserOptions browser_options;
             dialog_file_browser_set_basic_options(&browser_options, ".js", &I_js_script_10px);
             DialogsApp* dialogs = furi_record_open(RECORD_DIALOGS);
-            if(!dialog_file_browser_show(dialogs, script_path, script_path, &browser_options))
-                break;
+            bool picked =
+                dialog_file_browser_show(dialogs, script_path, script_path, &browser_options);
+            // Close the record on Back too: it used to stay open when no script was picked
             furi_record_close(RECORD_DIALOGS);
+            if(!picked) break;
         }
         FuriString* name = furi_string_alloc();
         path_extract_filename(script_path, name, false);
