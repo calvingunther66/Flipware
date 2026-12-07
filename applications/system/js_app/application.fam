@@ -62,11 +62,12 @@ App(
     # Unit tests for the JS runtime. Built only with FIRMWARE_APP_SET=unit_tests (it is a
     # plugin of the unit_tests startup app), and defined here rather than with the other
     # test plugins because it compiles the runtime and the mJS library like cli_js above.
+    # Keep unit_tests as its only parent: any parent in the build would ship it on the SD card.
     appid="test_js",
     targets=["f7"],
     apptype=FlipperAppType.PLUGIN,
     entry_point="get_api",
-    requires=["unit_tests", "js_app"],
+    requires=["unit_tests"],
     sources=[
         "test_js_plugin.c",
         "js_modules.c",
