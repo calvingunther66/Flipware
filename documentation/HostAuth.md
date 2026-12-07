@@ -1,10 +1,10 @@
 # Host sign-in: unlock the Flipper with a device-bound passkey
 
-Status: **protocol v2, untested on hardware.**
+Status: **protocol v2, tested on a real Flipper from macOS** (December 2026, runbook sections A and C; results in issue #43).
 - The firmware builds, and its core has host tests: known-answer vectors, a fuzzed parser and a fuzzed DER decoder under ASan/UBSan.
-- The Mac tool builds, and its message format is checked against OpenSSL.
+- The Mac tool has enrolled, unlocked, revoked and hit the back-off against a real Flipper, Touch ID and grants included.
 - The Windows/Linux tool passes its self-test, but has never been used with a real authenticator.
-- See [What still needs hardware testing](#what-still-needs-hardware-testing); [HostAuthHardwareTest.md](HostAuthHardwareTest.md) has it as a step-by-step runbook with the expected output of each step.
+- What is still untested is listed in [Still untested on hardware](#still-untested-on-hardware); [HostAuthHardwareTest.md](HostAuthHardwareTest.md) is the runbook, with the expected output of each step.
 
 ## What "sign in" means
 
@@ -257,7 +257,7 @@ This fails safe.
 - **Fails closed:** the server never signs after its deadline (checked on every request, with a 3 s cap on reading a request). If a signature fails because the system dropped the approval, the server stops (no prompt is raised unattended) and `unlock` falls back to asking for Touch ID. That fallback needs someone at the Mac, so an unattended agent waits. If the server is not running, `unlock` behaves as before. Logout, restart, `kill` and `revoke-grant` all end it.
 - **What it adds to the threat model:** while a grant is active, any program running as you can have an unlock signed for a Flipper that is plugged in and PIN-locked. That is the point of the feature, and it is limited to the window, to unlock assertions and to the enrolled Flipper. It does not help anyone without code execution as you on your logged-in Mac. A hostile program that waits for a grant could unlock a Flipper that has just been plugged in; keep grants short, and `revoke-grant` when done.
 - **Does not reliably survive the Mac locking or sleeping.** The key is usable only while the Mac is unlocked, and macOS can drop an approved `LAContext` without notice. A first grant (1 h) signed at +4 min, then ended at +16 min with `LAError -1004` ("User interaction is required") when the Mac was away from the keyboard; screen lock is the likely cause, not proven. It failed closed, as designed, but a grant is only dependable while the Mac stays awake and unlocked (for example under `caffeinate -di`). A grant that survives a locked screen needs a different design (a second enrolled key that does not need the screen unlocked, wrapped by a Touch ID-protected Keychain secret that the grant process holds only while it runs); that is not built.
-- **Status:** built and self-tested on a Mac without a Flipper: one approval kept signing for at least 330 s (past the 5 minute reuse limit). No real unlock through a grant has been run yet (runbook A16-A23). `grant-selftest --wait 330` repeats the check, and `grant` signs once as a check before it reports success.
+- **Status:** unlocks through a grant were run against a real Flipper in December 2026 (runbook A16-A23, results in issue #43). Without a Flipper, one approval kept signing for at least 330 s (past the 5 minute reuse limit); `grant-selftest --wait 330` repeats that check, and `grant` signs once as a check before it reports success.
 
 ### Windows / Linux (`scripts/hostauth-fido2`, untested)
 
@@ -342,43 +342,9 @@ They only do symmetric AES (CBC, CTR, GCM). There is no ECC and no signing in th
 - `scripts/hostauth-mac/`: Swift CLI `flipware-auth`.
 - `scripts/hostauth-fido2/`: Windows/Linux tool (untested).
 
-## What still needs hardware testing
+## Still untested on hardware
 
-The runbook with commands and expected results is [HostAuthHardwareTest.md](HostAuthHardwareTest.md). What it covers:
+[HostAuthHardwareTest.md](HostAuthHardwareTest.md) has every check as a step with its expected result; the results of the December 2026 run are in issue #43. Still open:
 
-**Locked-mode shell:**
-- After a lock, and after a reboot with lock on boot, `help` lists only `hostauth`.
-- Nothing is read from the SD card.
-- An unknown command is refused.
-
-**Unlock:**
-- Unlock end to end from the Mac with Touch ID, including the shell restart after the unlock and the tool's re-sync.
-- Cancel Touch ID: `cancelled`, and the challenge is used up.
-- A response after 30 s gives `expired`.
-
-**Enrollment prompt:**
-- The text fits the 128 px screen; "Enroll this computer?" in FontPrimary may be too wide.
-- Hold OK enrolls; Back cancels; 60 s times out.
-- `input send ok long`, qFlipper key presses and VGM keys are all ignored.
-- Auto-lock while the prompt is up: the prompt times out, or enrollment answers `locked`.
-
-**Backoff:**
-- Four bad responses, then a reboot: `backoff` remains, with the wait counting down.
-- A PIN unlock clears it.
-
-**Updates and rollback:**
-- Sign-in still works after a real `updater_package` update; `/int` goes through the SD backup.
-- Restoring an older `/int` backup after a revoke gives `rollback`.
-- Forget Computers, then restoring the old file, gives `rollback`.
-
-**Crash recovery:** pull power between the epoch move and the rename. Hard to time; it may need a debug build with a delay inserted.
-
-**Memory:** with Sub-GHz open, `hostauth challenge` is refused with the "application is open" text and doesn't crash the device out of memory.
-
-**Mac key policy:**
-- Add a Touch ID finger: the next `unlock` explains the invalidated key, and `status` shows it.
-- `--allow-password` enrollment works with the password prompt.
-
-**`crypto` CLI:** after an update-package install (not `flash_usb` alone, which keeps the old SD plugins), `crypto encrypt 11 …` is refused, and other slots still work. The same goes for `input send` being ignored by the enrollment prompt.
-
-**Windows/Linux tool:** run it at all, with Windows Hello and with a YubiKey or similar. Check the signCount handling with a security key that increments its counter, and that the counter is saved.
+- **Crash recovery** (runbook C12): pull power between the epoch move and the rename. Hard to time; it needs a debug build with a delay inserted.
+- **Windows/Linux tool:** run it at all, with Windows Hello and with a YubiKey or similar. Check the signCount handling with a security key that increments its counter, and that the counter is saved (runbook section B).

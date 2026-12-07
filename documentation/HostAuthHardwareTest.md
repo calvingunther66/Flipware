@@ -118,7 +118,7 @@ Remove the "untested" wording only for what you ran and saw pass:
 
 - `documentation/HostAuth.md`: the **Status** block at the top, the heading
   "Windows / Linux (`scripts/hostauth-fido2`, untested)", the Files entry
-  "(untested)", and the ticked items in "What still needs hardware testing".
+  "(untested)", and the passed items in "Still untested on hardware".
 - `scripts/hostauth-mac/README.md` and `scripts/hostauth-fido2/README.md`: the **Status** paragraphs
   (and "(untested)" in the second title).
 - `scripts/hostauth-fido2/flipware_auth_fido2.py`: the `STATUS: UNTESTED` paragraph in the docstring.

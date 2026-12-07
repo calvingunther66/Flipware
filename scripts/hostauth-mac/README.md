@@ -5,9 +5,9 @@ Secure Enclave. Each unlock needs Touch ID. The output is a standard WebAuthn
 assertion, which the Flipper verifies. Protocol and threat model:
 `documentation/HostAuth.md`.
 
-**Status:** `swift build` works. The message format is checked against OpenSSL
-using a software key. The Secure Enclave and Touch ID paths, and the whole flow
-against a Flipper, have not been run yet.
+**Status:** tested against a real Flipper in December 2026 (enrol, unlock, Touch ID
+cancel, revoke, back-off, grants; `documentation/HostAuthHardwareTest.md` section A,
+results in issue #43). The message format is also checked against OpenSSL.
 
 ```sh
 cd scripts/hostauth-mac
