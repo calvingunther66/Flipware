@@ -3,6 +3,7 @@
 
 #include <lib/subghz/transmitter.h>
 #include <lib/subghz/devices/devices.h>
+#include <lib/subghz/devices/cc1101_int/cc1101_int_interconnect.h>
 #include <lib/subghz/protocols/protocol_items.h>
 
 #include <flipper_format/flipper_format_i.h>
@@ -449,11 +450,11 @@ static void js_subghz_setup(struct mjs* mjs) {
     js_subghz->radio_device =
         radio_device_loader_set(js_subghz->radio_device, SubGhzRadioDeviceTypeExternalCC1101);
 
-    if(!subghz_devices_is_connect(js_subghz->radio_device)) {
-        js_subghz->is_external = true;
-    } else {
-        js_subghz->is_external = false;
-    }
+    // The loader falls back to the internal radio when no external module answers, so the
+    // radio in use is external exactly when it is not the internal one. Asking whether the
+    // device is connected said "internal" with a module attached (roadmap 1.10)
+    js_subghz->is_external = js_subghz->radio_device !=
+                             subghz_devices_get_by_name(SUBGHZ_DEVICE_CC1101_INT_NAME);
 
     js_subghz->state = JsSubghzRadioStateIDLE;
     js_subghz->frequency = 433920000;

@@ -288,9 +288,11 @@ bool subghz_device_cc1101_ext_is_connect(void) {
         subghz_device_cc1101_ext_free();
     } else { // initialized
         furi_hal_spi_acquire(subghz_device_cc1101_ext->spi_bus_handle);
-        uint8_t partnumber = cc1101_get_partnumber(subghz_device_cc1101_ext->spi_bus_handle);
+        // A genuine CC1101 reads PARTNUM as 0x00, the same as an empty bus; only VERSION
+        // tells them apart (Unleashed/RogueMaster; roadmap 1.10)
+        uint8_t version = cc1101_get_version(subghz_device_cc1101_ext->spi_bus_handle);
         furi_hal_spi_release(subghz_device_cc1101_ext->spi_bus_handle);
-        ret = (partnumber != 0) && (partnumber != 0xFF);
+        ret = (version != 0) && (version != 0xFF);
     }
 
     return ret;
@@ -445,51 +447,63 @@ void subghz_device_cc1101_ext_reset(void) {
     furi_hal_spi_release(subghz_device_cc1101_ext->spi_bus_handle);
 }
 
+// The module is hot-pluggable, so a state change that never happens is logged and survived
+// instead of crashing the Flipper. Call with the SPI bus acquired. The chip state in the log
+// separates a module that is gone (its bus reads back as IDLE) from one that is stuck.
+// Ported from Unleashed #1139 (driver half); roadmap 1.10.
+static bool subghz_device_cc1101_ext_wait_state(CC1101State state, const char* name) {
+    if(cc1101_wait_status_state(subghz_device_cc1101_ext->spi_bus_handle, state, 10000)) {
+        return true;
+    }
+    const CC1101Status status =
+        cc1101_strobe(subghz_device_cc1101_ext->spi_bus_handle, CC1101_STROBE_SNOP);
+    FURI_LOG_E(TAG, "Timeout switching to %s, chip state %u", name, status.STATE);
+    return false;
+}
+
 void subghz_device_cc1101_ext_idle(void) {
+    // Drop the E07 amplifier first: leaving it keyed is worse than a state change that fails
+    if(subghz_device_cc1101_ext->amp_and_leds) {
+        furi_hal_gpio_write(SUBGHZ_DEVICE_CC1101_EXT_E07_AMP_GPIO, 0);
+    }
     furi_hal_spi_acquire(subghz_device_cc1101_ext->spi_bus_handle);
     cc1101_switch_to_idle(subghz_device_cc1101_ext->spi_bus_handle);
-    //waiting for the chip to switch to IDLE mode
-    furi_check(cc1101_wait_status_state(
-        subghz_device_cc1101_ext->spi_bus_handle, CC1101StateIDLE, 10000));
+    subghz_device_cc1101_ext_wait_state(CC1101StateIDLE, "IDLE");
     // Reset GDO2 (!TX/RX) to floating state
     cc1101_write_reg(
         subghz_device_cc1101_ext->spi_bus_handle, CC1101_IOCFG2, CC1101IocfgHighImpedance);
     furi_hal_spi_release(subghz_device_cc1101_ext->spi_bus_handle);
-    if(subghz_device_cc1101_ext->amp_and_leds) {
-        furi_hal_gpio_write(SUBGHZ_DEVICE_CC1101_EXT_E07_AMP_GPIO, 0);
-    }
 }
 
 void subghz_device_cc1101_ext_rx(void) {
+    if(subghz_device_cc1101_ext->amp_and_leds) {
+        furi_hal_gpio_write(SUBGHZ_DEVICE_CC1101_EXT_E07_AMP_GPIO, 0);
+    }
     furi_hal_spi_acquire(subghz_device_cc1101_ext->spi_bus_handle);
     cc1101_switch_to_rx(subghz_device_cc1101_ext->spi_bus_handle);
-    //waiting for the chip to switch to Rx mode
-    furi_check(
-        cc1101_wait_status_state(subghz_device_cc1101_ext->spi_bus_handle, CC1101StateRX, 10000));
+    subghz_device_cc1101_ext_wait_state(CC1101StateRX, "RX");
     // Go GDO2 (!TX/RX) to high (RX state)
     cc1101_write_reg(
         subghz_device_cc1101_ext->spi_bus_handle, CC1101_IOCFG2, CC1101IocfgHW | CC1101_IOCFG_INV);
 
     furi_hal_spi_release(subghz_device_cc1101_ext->spi_bus_handle);
-    if(subghz_device_cc1101_ext->amp_and_leds) {
-        furi_hal_gpio_write(SUBGHZ_DEVICE_CC1101_EXT_E07_AMP_GPIO, 0);
-    }
 }
 
 bool subghz_device_cc1101_ext_tx(void) {
     if(subghz_device_cc1101_ext->regulation != SubGhzDeviceCC1101ExtRegulationTxRx) return false;
     furi_hal_spi_acquire(subghz_device_cc1101_ext->spi_bus_handle);
     cc1101_switch_to_tx(subghz_device_cc1101_ext->spi_bus_handle);
-    //waiting for the chip to switch to Tx mode
-    furi_check(
-        cc1101_wait_status_state(subghz_device_cc1101_ext->spi_bus_handle, CC1101StateTX, 10000));
-    // Go GDO2 (!TX/RX) to low (TX state)
-    cc1101_write_reg(subghz_device_cc1101_ext->spi_bus_handle, CC1101_IOCFG2, CC1101IocfgHW);
+    const bool in_tx = subghz_device_cc1101_ext_wait_state(CC1101StateTX, "TX");
+    if(in_tx) {
+        // Go GDO2 (!TX/RX) to low (TX state)
+        cc1101_write_reg(subghz_device_cc1101_ext->spi_bus_handle, CC1101_IOCFG2, CC1101IocfgHW);
+    }
     furi_hal_spi_release(subghz_device_cc1101_ext->spi_bus_handle);
-    if(subghz_device_cc1101_ext->amp_and_leds) {
+    // Never key the E07 amplifier for a chip that did not confirm it is transmitting
+    if(in_tx && subghz_device_cc1101_ext->amp_and_leds) {
         furi_hal_gpio_write(SUBGHZ_DEVICE_CC1101_EXT_E07_AMP_GPIO, 1);
     }
-    return true;
+    return in_tx;
 }
 
 float subghz_device_cc1101_ext_get_rssi(void) {
@@ -574,10 +588,9 @@ uint32_t subghz_device_cc1101_ext_set_frequency(uint32_t value) {
         cc1101_set_frequency(subghz_device_cc1101_ext->spi_bus_handle, value);
     cc1101_calibrate(subghz_device_cc1101_ext->spi_bus_handle);
 
-    while(true) {
-        CC1101Status status = cc1101_get_status(subghz_device_cc1101_ext->spi_bus_handle);
-        if(status.STATE == CC1101StateIDLE) break;
-    }
+    // The hopper calls this on every hop: a module that stopped answering must not spin
+    // here with the SPI bus held until the watchdog resets the Flipper
+    subghz_device_cc1101_ext_wait_state(CC1101StateIDLE, "IDLE after calibration");
 
     furi_hal_spi_release(subghz_device_cc1101_ext->spi_bus_handle);
     return real_frequency;

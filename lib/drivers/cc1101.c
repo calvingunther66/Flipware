@@ -140,10 +140,12 @@ uint32_t cc1101_set_frequency(const FuriHalSpiBusHandle* handle, uint32_t value)
 }
 
 uint32_t cc1101_set_intermediate_frequency(const FuriHalSpiBusHandle* handle, uint32_t value) {
-    uint64_t real_value = value * CC1101_IFDIV / CC1101_QUARTZ;
-    assert((real_value & 0xFF) == real_value);
+    uint64_t real_value = (uint64_t)value * CC1101_IFDIV / CC1101_QUARTZ;
+    // FREQ_IF is the low 5 bits of FSCTRL1; FSCTRL0 is the frequency offset, which this
+    // used to overwrite instead (Unleashed/RogueMaster; roadmap 1.10)
+    assert((real_value & 0x1F) == real_value);
 
-    cc1101_write_reg(handle, CC1101_FSCTRL0, (real_value >> 0) & 0xFF);
+    cc1101_write_reg(handle, CC1101_FSCTRL1, (real_value >> 0) & 0x1F);
 
     uint64_t real_frequency = real_value * CC1101_QUARTZ / CC1101_IFDIV;
 
