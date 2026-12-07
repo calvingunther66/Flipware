@@ -26,9 +26,9 @@ void infrared_encoder_nec_reset(void* encoder_ptr, const InfraredMessage* messag
         uint8_t command = message->command;
         uint8_t command_inverse = ~command;
         *data1 = address;
-        *data1 |= address_inverse << 8;
-        *data1 |= command << 16;
-        *data1 |= command_inverse << 24;
+        *data1 |= (uint32_t)address_inverse << 8;
+        *data1 |= (uint32_t)command << 16;
+        *data1 |= (uint32_t)command_inverse << 24;
         encoder->bits_to_encode = 32;
     } else if(message->protocol == InfraredProtocolNECext) {
         *data1 = (uint16_t)message->address;
