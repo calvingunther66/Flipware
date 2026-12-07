@@ -25,8 +25,8 @@ void infrared_encoder_samsung32_reset(void* encoder_ptr, const InfraredMessage* 
     uint32_t* data = (void*)encoder->data;
     *data |= address;
     *data |= address << 8;
-    *data |= command << 16;
-    *data |= command_inverse << 24;
+    *data |= (uint32_t)command << 16;
+    *data |= (uint32_t)command_inverse << 24;
 
     encoder->bits_to_encode = encoder->protocol->databit_len[0];
 }

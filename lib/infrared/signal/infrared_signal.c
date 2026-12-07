@@ -314,6 +314,17 @@ void infrared_signal_set_raw_signal(
     size_t timings_size,
     uint32_t frequency,
     float duty_cycle) {
+    // A RAW signal needs at least one timing. Check before anything is changed, so a bad
+    // call leaves the signal as it was instead of RAW with no timings (roadmap 1.9)
+    if((timings_size == 0) || (timings_size > MAX_TIMINGS_AMOUNT)) {
+        FURI_LOG_E(TAG, "RAW signal with %zu timings refused", timings_size);
+        return;
+    }
+
+    // Copy before clearing: `timings` may be this signal's own buffer
+    uint32_t* timings_copy = malloc(timings_size * sizeof(uint32_t));
+    memcpy(timings_copy, timings, timings_size * sizeof(uint32_t));
+
     infrared_signal_clear_timings(signal);
 
     // If the frequency is out of bounds, set it to the closest bound same for duty cycle
@@ -326,19 +337,12 @@ void infrared_signal_set_raw_signal(
     if((duty_cycle <= (float)0) || (duty_cycle > (float)1)) {
         duty_cycle = (float)0.33;
     }
-    // In case of timings out of bounds we just call return
-    if((timings_size <= 0) || (timings_size > MAX_TIMINGS_AMOUNT)) {
-        return;
-    }
-
     signal->is_raw = true;
 
     signal->payload.raw.timings_size = timings_size;
     signal->payload.raw.frequency = frequency;
     signal->payload.raw.duty_cycle = duty_cycle;
-
-    signal->payload.raw.timings = malloc(timings_size * sizeof(uint32_t));
-    memcpy(signal->payload.raw.timings, timings, timings_size * sizeof(uint32_t));
+    signal->payload.raw.timings = timings_copy;
 }
 
 const InfraredRawSignal* infrared_signal_get_raw_signal(const InfraredSignal* signal) {
