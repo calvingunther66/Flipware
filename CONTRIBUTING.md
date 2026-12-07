@@ -68,8 +68,8 @@ Every pull request should have:
    `.data` and `.bss`, the change against the `dev` build the branch started
    from, and the symbols that grew most. Two limits turn Build red, both set in
    [.github/size_budget.json](.github/size_budget.json): free flash may not drop
-   below the minimum there (512 bytes for now, so there is a little headroom; it
-   goes up as Stage 2 frees space), and a pull request
+   below the minimum there (8 KiB, two flash pages, so the firmware always keeps at
+   least one whole free page; dev had about 65 KiB free in December 2026), and a pull request
    may not grow the image by more than 512 bytes unless the maintainer has put the
    `flash-budget` label on it (then re-run the Build job). The label lifts only
    that growth limit, not the free-flash minimum: growth that would take free

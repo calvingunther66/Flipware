@@ -304,6 +304,8 @@ class Gates(unittest.TestCase):
         with open(os.path.join(ROOT, ".github", "size_budget.json")) as f:
             budget = json.load(f)
         self.assertGreater(budget["min_free_flash_bytes"], 0)
+        # Roadmap 1.8 (#102): the floor keeps at least one whole free 4 KiB flash page.
+        self.assertGreaterEqual(budget["min_free_flash_bytes"], 4096)
         self.assertEqual(budget["max_growth_bytes"], 512)
         self.assertEqual(budget["label"], "flash-budget")
 
