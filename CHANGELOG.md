@@ -26,6 +26,10 @@ tag with no section of its own fails the release job.
 
 ## Unreleased
 
+### Added
+
+- Website: install Flipware from the browser at flipware-fw.dev/update (Web Serial, Chromium browsers), plus releases, docs and FAQ pages (#175)
+
 ## flpw-002 - YYYY-MM-DD
 
 Flipware's second release: independent of upstream, about 65 KB more free flash, and the
