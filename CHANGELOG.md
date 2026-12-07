@@ -26,6 +26,21 @@ tag with no section of its own fails the release job.
 
 ## Unreleased
 
+## flpw-002 - YYYY-MM-DD
+
+Flipware's second release: independent of upstream, about 65 KB more free flash, and the
+last of the first release's quality work.
+- **More room:** link-time optimization, mJS moved into the JS Runner app and the Infrared
+  icons moved into the Infrared app free about 65 KB of flash; Sub-GHz opens with more
+  free RAM.
+- **Sub-GHz decoders are back** as plugins on the SD card, at no firmware flash cost.
+- **Fixes:** memory-safety and firmware bug fixes, many found by the FlipperEmu emulator,
+  which now boots every build in CI.
+- **App developers:** the API is now 88.x. A native app built for 87.x that calls `mjs_*`
+  functions or uses an Infrared button icon must be rebuilt (see Updated below).
+- Install with the update package (`.tgz`) or qFlipper, as in `documentation/Install.md`.
+  Your settings and SD card are kept.
+
 ### Added
 - Sub-GHz: the weather station (25 protocols), Schrader TPMS, POCSAG pager, X10 and Hormann BiSecur decoders are back, as plugins on the SD card (`apps_assets/subghz/plugins`) that the Sub-GHz app loads for the modulation in use. They cost no firmware flash. Design and how to add a protocol: `documentation/SubGhzPlugins.md` (#47)
 - Install guide (`documentation/Install.md`): qFlipper, SD card, moving over from Momentum and from the official firmware, what an update changes, recovery; and `documentation/ReleaseChecklist.md`, the release candidate and device pass every release goes through (#44)
