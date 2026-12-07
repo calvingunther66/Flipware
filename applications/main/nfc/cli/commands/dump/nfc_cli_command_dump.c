@@ -169,6 +169,30 @@ static size_t nfc_cli_dump_set_protocol(NfcCliDumpContext* instance) {
     return protocol_count;
 }
 
+// Not every protocol has a dump handler (EMV and Texkom have none). Dump those as the nearest
+// parent protocol that has one, e.g. an EMV card as ISO14443-4A, instead of skipping the read
+// and then saving an empty NfcDevice, which ended in a furi_check (FW-05, roadmap 1.5).
+static bool nfc_cli_dump_resolve_protocol(NfcCliDumpContext* instance) {
+    NfcProtocol protocol = instance->desired_protocol;
+    while(protocol != NfcProtocolInvalid && !protocol_poller_callbacks[protocol]) {
+        protocol = nfc_protocol_get_parent(protocol);
+    }
+    if(protocol == NfcProtocolInvalid) {
+        printf(
+            ANSI_FG_RED "Error: dumping \"%s\" is not supported\r\n" ANSI_RESET,
+            nfc_cli_get_protocol_name(instance->desired_protocol));
+        return false;
+    }
+    if(protocol != instance->desired_protocol) {
+        printf(
+            "No dump for \"%s\", using its \"%s\" layer\r\n",
+            nfc_cli_get_protocol_name(instance->desired_protocol),
+            nfc_cli_get_protocol_name(protocol));
+        instance->desired_protocol = protocol;
+    }
+    return true;
+}
+
 static bool nfc_cli_dump_card(NfcCliDumpContext* instance) {
     instance->poller = nfc_poller_alloc(instance->nfc, instance->desired_protocol);
     NfcGenericCallback callback = protocol_poller_callbacks[instance->desired_protocol];
@@ -178,6 +202,9 @@ static bool nfc_cli_dump_card(NfcCliDumpContext* instance) {
 
         if(status == FuriStatusErrorTimeout) instance->result = NfcCliDumpErrorTimeout;
         nfc_poller_stop(instance->poller);
+    } else {
+        // nfc_cli_dump_resolve_protocol() rules this out; never save a device nothing filled
+        instance->result = NfcCliDumpErrorFailedToRead;
     }
     nfc_poller_free(instance->poller);
 
@@ -193,6 +220,7 @@ static void nfc_cli_dump_execute(PipeSide* pipe, NfcCliActionContext* context) {
 
         size_t protocol_count = nfc_cli_dump_set_protocol(instance);
         if(instance->desired_protocol == NfcProtocolInvalid) break;
+        if(!nfc_cli_dump_resolve_protocol(instance)) break;
 
         printf("Dumping as \"%s\"\r\n", nfc_cli_get_protocol_name(instance->desired_protocol));
         if(protocol_count > 1) printf("Use \'-p\' key to specify another protocol\r\n");
