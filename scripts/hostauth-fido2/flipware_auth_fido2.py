@@ -3,9 +3,9 @@
 device-bound FIDO2 credential (Windows Hello, or a FIDO2 security key on Windows
 and Linux). Protocol and threat model: documentation/HostAuth.md.
 
-STATUS: UNTESTED on real hardware. It is written against python-fido2 2.x and the
-Flipper's v2 protocol, and `selftest` checks the parts that need no authenticator,
-but no Windows Hello machine or security key has been used with it yet.
+Status: run against a real Flipper in December 2026 (documentation/HostAuthHardwareTest.md
+section B). Written against python-fido2 2.x and the Flipper's v2 protocol; `selftest`
+checks the parts that need no authenticator.
 
 Needs: pip install "fido2>=2.0" pyserial
 """
