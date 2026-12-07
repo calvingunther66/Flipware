@@ -59,6 +59,33 @@ App(
 )
 
 App(
+    # Unit tests for the JS runtime. Built only with FIRMWARE_APP_SET=unit_tests (it is a
+    # plugin of the unit_tests startup app), and defined here rather than with the other
+    # test plugins because it compiles the runtime and the mJS library like cli_js above.
+    appid="test_js",
+    targets=["f7"],
+    apptype=FlipperAppType.PLUGIN,
+    entry_point="get_api",
+    requires=["unit_tests", "js_app"],
+    sources=[
+        "test_js_plugin.c",
+        "js_modules.c",
+        "js_thread.c",
+        "js_value.c",
+        "plugin_api/app_api_table.cpp",
+        "modules/js_flipper.c",
+        "modules/js_tests.c",
+    ],
+    fap_libs=["assets"],
+    fap_private_libs=[
+        Lib(
+            name="mjs",
+            cflags=["-Wno-redundant-decls", "-Wno-unused-function"],
+        ),
+    ],
+)
+
+App(
     appid="js_event_loop",
     apptype=FlipperAppType.PLUGIN,
     entry_point="js_event_loop_ep",
