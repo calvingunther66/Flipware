@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Docs · Flipware</title>
+  <meta name="description" content="Guides and reference for Flipware: installing, features, the Video Game Module, building and contributing.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav>
+      <a href="/update/">Install</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/" aria-current="page">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="page-head">
+      <h1>Docs</h1>
+      <p class="lede left">Guides live in the <a href="https://github.com/calvingunther66/flipware/wiki">wiki</a>;
+        reference pages live next to the code in
+        <a href="https://github.com/calvingunther66/flipware/tree/dev/documentation">documentation/</a>.</p>
+    </section>
+
+    <section id="guides">
+      <h2>Guides</h2>
+      <ul class="links">
+        <li><a href="https://github.com/calvingunther66/flipware/wiki/Installing-and-Updating">Installing and updating</a> <span>web installer, qFlipper, SD card, going back</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/wiki/Features">Features</a> <span>everything Flipware adds to Momentum, and what's been tested on a real Flipper</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/wiki/Video-Game-Module">Video Game Module</a> <span>coprocessor offload, GPIO expander, desktop over HDMI and USB</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/wiki/Host-Sign-In">Host sign-in</a> <span>unlock the PIN lock from your computer with a passkey</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/wiki/Sub-GHz-Capture-Compare">Sub-GHz capture compare</a> <span>compare two saved signals bit by bit</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/wiki/Seed-Capturer">Seed Capturer</a> <span>FAAC SLH, Genius and Erreka seeds</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/wiki/Building-from-Source">Building from source</a> <span>toolchain, <code>./fbt</code>, flashing your own build</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/wiki/Contributing">Contributing</a> <span>issues, pull requests and the changelog</span></li>
+      </ul>
+    </section>
+
+    <section id="reference">
+      <h2>Reference</h2>
+      <ul class="links">
+        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/Install.md">Install.md</a> <span>every way to install, checking downloads, recovery</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/OTA.md">OTA.md</a> <span>how update packages and the updater work</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/HostAuth.md">HostAuth.md</a> <span>the host sign-in protocol</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/ExpansionModules.md">ExpansionModules.md</a> <span>the expansion module protocol</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/AppManifests.md">AppManifests.md</a> and <a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/AppsOnSDCard.md">AppsOnSDCard.md</a> <span>writing apps</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/tree/dev/documentation/js">JavaScript</a> <span>the JS engine and its modules</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/tree/dev/documentation/file_formats">File formats</a> <span>.sub, .ir, .nfc, .rfid and friends</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/fbt.md">fbt.md</a> <span>the build tool</span></li>
+      </ul>
+    </section>
+
+    <section id="project">
+      <h2>Project</h2>
+      <ul class="links">
+        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/ROADMAP.md">Roadmap</a> <span>what's planned, stage by stage</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/CHANGELOG.md">Changelog</a> <span>every change, by release</span></li>
+        <li><a href="https://github.com/calvingunther66/flipware/issues">Issues</a> <span>report a bug or ask for a feature</span></li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <a href="#" id="consent-open">Analytics settings</a></p>
+  </footer>
+
+  <div id="consent" class="consent" role="dialog" aria-label="Analytics consent" hidden>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+    </div>
+  </div>
+</body>
+</html>

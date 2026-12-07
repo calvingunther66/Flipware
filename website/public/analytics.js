@@ -11,6 +11,13 @@
  *     section_view   {section}        a section scrolled at least 40% into view
  *     read_time      {seconds}        visible time on page passed 15/30/60/120/300 s
  *     copy_command   {command}        build command copied
+ *   and from the web installer (/update/; never anything about the Flipper):
+ *     installer_unsupported            the browser has no Web Serial
+ *     installer_package  {source, release}  a package was chosen and checked
+ *     installer_connect  {result}      ok / no_answer / error
+ *     installer_start    {source}      Install pressed
+ *     installer_done                   the Flipper restarted into its updater
+ *     installer_error    {kind}        install / an RPC status name / other
  */
 (function () {
   var GA_ID = "G-Y6HF4R88SX";

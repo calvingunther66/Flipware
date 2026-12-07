@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install in your browser · Flipware</title>
+  <meta name="description" content="Install or update Flipware on a Flipper Zero from your browser over USB, no app needed.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+  <script type="module" src="/js/update-page.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav>
+      <a href="/update/" aria-current="page">Install</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="page-head">
+      <h1>Install in your browser</h1>
+      <p class="lede left">Plug your Flipper Zero into this computer with a USB cable, pick a release and press
+        Install. Your settings and saved files are kept. No app needed.</p>
+    </section>
+
+    <div id="unsupported" class="panel warn" hidden>
+      <h2>This browser can't reach a Flipper over USB</h2>
+      <p>The installer needs Web Serial, which Chrome, Edge, Opera and other Chromium browsers have on
+        Windows, macOS, Linux and ChromeOS. Phones and tablets can't do it. You can also
+        <a href="/#install">install with qFlipper or from the SD card</a>.</p>
+    </div>
+
+    <ol id="installer" class="flow">
+      <li class="panel" id="step-firmware">
+        <h2><span class="num">1</span> Choose the firmware</h2>
+        <div class="choice">
+          <label><input type="radio" name="source" value="release" checked> A release</label>
+          <label><input type="radio" name="source" value="file"> A package on this computer (<code>.tgz</code>)</label>
+        </div>
+        <div id="release-pick">
+          <select id="release" aria-label="Release"><option>Loading releases…</option></select>
+          <label class="small"><input type="checkbox" id="show-pre"> Show pre-releases</label>
+          <p id="release-info" class="note small"></p>
+        </div>
+        <div id="file-pick" hidden>
+          <input type="file" id="file" accept=".tgz,application/gzip,application/x-gzip">
+          <p class="note small">Use an update package (<code>flipper-z-f7-update-*.tgz</code>), from a release or
+            built with <code>./fbt updater_package</code>.</p>
+        </div>
+        <p id="package-status" class="status" role="status"></p>
+      </li>
+
+      <li class="panel" id="step-connect">
+        <h2><span class="num">2</span> Connect your Flipper</h2>
+        <p class="note">Unlock it if it has a PIN, close qFlipper and any other tab that uses it, then press
+          Connect and pick the Flipper in the list.</p>
+        <button type="button" class="btn" id="connect">Connect</button>
+        <div id="device" class="device" hidden>
+          <dl>
+            <dt>Name</dt><dd id="d-name"></dd>
+            <dt>Firmware</dt><dd id="d-firmware"></dd>
+            <dt>Hardware</dt><dd id="d-target"></dd>
+            <dt>SD card</dt><dd id="d-sd"></dd>
+          </dl>
+        </div>
+        <p id="connect-status" class="status" role="status"></p>
+      </li>
+
+      <li class="panel" id="step-install">
+        <h2><span class="num">3</span> Install</h2>
+        <p class="note">The package is copied to the SD card and checked, then the Flipper restarts into its
+          updater. Keep the cable in until the Flipper is back on its desktop.</p>
+        <button type="button" class="btn primary" id="install" disabled>Install</button>
+        <div class="progress" id="progress" hidden>
+          <div class="bar"><span id="bar"></span></div>
+          <p id="stage" class="small"></p>
+        </div>
+        <p id="install-status" class="status" role="status"></p>
+      </li>
+    </ol>
+
+    <details class="log">
+      <summary>Details for bug reports</summary>
+      <pre id="log"></pre>
+    </details>
+
+    <section class="small-print">
+      <h2>How it works</h2>
+      <p>The page talks to the Flipper the same way qFlipper does, over its USB serial port with the
+        Flipper's RPC protocol. It copies the unpacked update to <code>SD/update/</code>, checks every
+        file's MD5 on the Flipper, asks the Flipper's updater to check the package, and only then restarts
+        into it. If anything goes wrong before the restart, nothing has been flashed. Release packages are
+        checked against the release's <code>SHA256SUMS</code> first. Nothing about your Flipper leaves this
+        page.</p>
+      <p>The idea comes from Momentum's
+        <a href="https://github.com/Next-Flip/Momentum-Website">web updater</a> and Flipper Devices'
+        <a href="https://github.com/flipperdevices/lab.flipper.net">lab.flipper.net</a>; this installer was
+        written for Flipware and, like them, is free software under the GPL v3.0.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <a href="#" id="consent-open">Analytics settings</a></p>
+  </footer>
+
+  <div id="consent" class="consent" role="dialog" aria-label="Analytics consent" hidden>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+    </div>
+  </div>
+</body>
+</html>

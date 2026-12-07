@@ -1,0 +1,15 @@
+{
+  "name": "flipware-site",
+  "private": true,
+  "description": "flipware-fw.dev: static site, web installer and the Worker that serves them",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "dev": "npx wrangler dev",
+    "deploy": "npx wrangler deploy"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0",
+    "protobufjs": "7.5.4"
+  }
+}

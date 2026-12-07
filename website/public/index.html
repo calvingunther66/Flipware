@@ -13,10 +13,12 @@
   <header class="top">
     <a class="brand" href="#"><img src="img/favicon.png" alt="" width="20" height="20"> Flipware</a>
     <nav>
+      <a href="/update/" data-cta="nav_install">Install</a>
       <a href="#features">Features</a>
-      <a href="#install">Install</a>
-      <a href="#build">Build</a>
-      <a href="https://github.com/calvingunther66/Flipware" data-cta="nav_github">GitHub</a>
+      <a href="/releases/" data-cta="nav_releases">Releases</a>
+      <a href="/docs/" data-cta="nav_docs">Docs</a>
+      <a href="/faq/" data-cta="nav_faq">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
     </nav>
   </header>
 
@@ -30,8 +32,8 @@
       <p class="lede">Everything Momentum offers, plus compute offload to the Video Game Module's RP2040,
         and a VGM desktop and USB display stream in preview.</p>
       <div class="cta">
-        <a class="btn primary" href="https://github.com/calvingunther66/Flipware/releases/latest" data-cta="hero_download">Download</a>
-        <a class="btn" href="#install" data-cta="hero_install">How to install</a>
+        <a class="btn primary" href="/update/" data-cta="hero_web_install">Install in your browser</a>
+        <a class="btn" href="/releases/" data-cta="hero_download">Download</a>
         <a class="btn" href="https://github.com/calvingunther66/Flipware" data-cta="hero_source">Source code</a>
       </div>
       <div class="lcd"><img src="img/slide_0.png" alt="Flipware welcome screen on the Flipper" width="512" height="256"></div>
@@ -59,11 +61,34 @@
             helps jobs with a small payload and a lot of compute, not per-byte work like CRC.</p>
         </article>
         <article>
+          <h3>Host sign-in</h3>
+          <p>Unlock a PIN-locked Flipper from your computer with a passkey bound to that computer, over
+            USB. Works on macOS today; Windows and Linux are untested.</p>
+        </article>
+        <article>
+          <h3>Sub-GHz extras</h3>
+          <p>Compare two saved captures bit by bit, capture rolling-code seeds with Seed Capturer, and
+            decode Doorbell32, KeyFinder2 and Genius remotes.</p>
+        </article>
+        <article>
+          <h3>NFC, RFID and iButton</h3>
+          <p>Hotel key card identification, Texkom intercom keys, 125 kHz cards by facility code and card
+            number, and a choice of which blank chips a write may use.</p>
+        </article>
+        <article>
+          <h3>Infrared and power</h3>
+          <p>Save the signal a universal remote found as a new remote, battery health and cycle count,
+            and an updater that keeps your system settings.</p>
+        </article>
+        <article>
           <h3>All of Momentum</h3>
           <p>Asset packs, main menu and lock screen customisation, Bad KB and the extended Sub-GHz
             and NFC tools. Apps built for Momentum keep working.</p>
         </article>
       </div>
+      <p class="note">The <a href="https://github.com/calvingunther66/flipware/wiki/Features" data-cta="features_full">full feature list</a>
+        says where each one lives and whether it has been tested on a real Flipper. What's next is on the
+        <a href="https://github.com/calvingunther66/flipware/blob/dev/ROADMAP.md" data-cta="features_roadmap">roadmap</a>.</p>
       <div class="shots">
         <figure><img src="img/slide_4.png" alt="Lock menu with the Flipware tile" width="512" height="256"><figcaption>Lock menu</figcaption></figure>
         <figure><img src="img/slide_5.png" alt="Flipware settings overview" width="512" height="256"><figcaption>Flipware settings</figcaption></figure>
@@ -72,19 +97,21 @@
 
     <section id="install">
       <h2>Install</h2>
-      <p class="note">Install the latest release, or
-        <a href="#build" data-cta="install_build">build it yourself</a>.</p>
+      <p>The quickest way is the <a href="/update/" data-cta="install_web">web installer</a>: plug your Flipper
+        into a computer, open it in Chrome, Edge or another Chromium browser, press Connect, then Install.</p>
+      <p class="note">With qFlipper instead:</p>
       <ol class="steps">
         <li>Download the <code>.tgz</code> package from the
-          <a href="https://github.com/calvingunther66/Flipware/releases/latest" data-cta="install_release">latest release</a>.</li>
+          <a href="https://github.com/calvingunther66/flipware/releases/latest" data-cta="install_release">latest release</a>.</li>
         <li>Open <a href="https://flipperzero.one/update">qFlipper</a> and connect your Flipper.</li>
         <li>Click <strong>Install from file</strong>, pick the <code>.tgz</code> and wait for the update to finish.</li>
       </ol>
       <p class="note">Prefer the SD card? Extract the release <code>.zip</code> into <code>SD/update</code>,
         then run <code>Update</code> from the Flipper's file browser.</p>
       <p class="note">Coming from Momentum, the official firmware or Unleashed? Your settings and saved files
-        are kept. The <a href="https://github.com/calvingunther66/Flipware/blob/dev/documentation/Install.md" data-cta="install_guide">install guide</a>
-        covers the details, checking the download and going back.</p>
+        are kept. The <a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/Install.md" data-cta="install_guide">install guide</a>
+        covers the details, checking the download and going back, and the <a href="/faq/" data-cta="install_faq">FAQ</a>
+        answers the usual questions. Or <a href="#build" data-cta="install_build">build it yourself</a>.</p>
     </section>
 
     <section id="build">

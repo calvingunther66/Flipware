@@ -191,3 +191,111 @@ footer {
 .consent-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .consent .btn { cursor: pointer; background: transparent; }
 .consent .btn.primary { background: var(--ink); color: var(--bg); }
+
+/* ---- Pages other than the home page ---- */
+
+nav a[aria-current="page"] { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+
+h1 { font: 700 30px var(--mono); margin: 0 0 12px; }
+.page-head { border-top: 0; padding: 32px 0 24px; }
+.lede.left { margin: 0; max-width: 680px; }
+.small { font-size: 14px; }
+
+button.btn { cursor: pointer; background: transparent; }
+button.btn.primary { background: var(--ink); color: var(--bg); }
+button.btn:disabled { opacity: .45; cursor: not-allowed; }
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 20px;
+  margin-bottom: 16px;
+}
+.panel h2 { font-size: 18px; margin-bottom: 12px; display: flex; align-items: center; gap: 10px; }
+.panel.warn { border: 2px solid var(--ink); }
+
+.flow { list-style: none; padding: 0; margin: 0; }
+.num {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 14px;
+}
+
+.choice { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 12px; }
+.choice label, label.small { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+
+select, input[type="file"] {
+  font: 15px var(--sans);
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  max-width: 100%;
+  margin: 0 12px 8px 0;
+}
+
+.status { min-height: 1.2em; margin: 12px 0 0; font-size: 15px; }
+.status:empty { display: none; }
+.status.ok::before { content: "✓ "; font-weight: 700; }
+.status.bad { color: #b3261e; }
+.status.bad::before { content: "✕ "; font-weight: 700; }
+.status.warn::before { content: "! "; font-weight: 700; }
+@media (prefers-color-scheme: dark) { .status.bad { color: #ff8a80; } }
+
+.device dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 16px 0 0;
+  font-size: 15px;
+}
+.device dt { color: var(--muted); font-family: var(--mono); }
+.device dd { margin: 0; }
+
+.progress { margin-top: 16px; }
+.progress .bar { height: 14px; border: 2px solid var(--ink); border-radius: 8px; overflow: hidden; }
+.progress .bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.progress p { margin: 8px 0 0; color: var(--muted); font-family: var(--mono); }
+
+details.log { margin: 8px 0 32px; color: var(--muted); font-size: 14px; }
+details.log summary { cursor: pointer; }
+details.log pre { max-height: 260px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+
+.small-print p { color: var(--muted); max-width: 760px; }
+
+/* Releases */
+.release { padding: 28px 0; border-top: 1px solid var(--line); }
+.release header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.release header h2 { margin: 0; }
+.release .meta { color: var(--muted); font: 13px var(--mono); }
+.release .notes h3, .release .notes h4 { margin-top: 18px; }
+.release .notes { max-width: 760px; }
+.release .assets { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.release .assets .btn { padding: 6px 14px; font-size: 13px; }
+
+.table { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 14px; margin: 8px 0 16px; }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+th { background: var(--surface); font-family: var(--mono); }
+
+/* Docs and FAQ */
+.links { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.links li a { font-weight: 600; }
+.links li span { color: var(--muted); }
+
+.faq details {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 18px;
+  margin-bottom: 10px;
+}
+.faq summary { cursor: pointer; font: 700 16px var(--mono); }
+.faq details p, .faq details ul { color: var(--muted); margin: 10px 0 0; }
