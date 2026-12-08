@@ -229,6 +229,14 @@ void subghz_txrx_speaker_set_state(SubGhzTxRx* instance, SubGhzSpeakerState stat
 SubGhzSpeakerState subghz_txrx_speaker_get_state(SubGhzTxRx* instance);
 
 /**
+ * Ensure the plugin bundle for a protocol (if any) is loaded and rebuild the receiver if needed.
+ *
+ * @param instance Pointer to a SubGhzTxRx
+ * @param protocol_name Name of protocol
+ */
+void subghz_txrx_ensure_protocol(SubGhzTxRx* instance, const char* protocol_name);
+
+/**
  * load decoder by name protocol
  * 
  * @param instance Pointer to a SubGhzTxRx

@@ -26,8 +26,8 @@ tag with no section of its own fails the release job.
 
 ## Unreleased
 
-### Added
-- Website: install Flipware from the browser at flipware-fw.dev/update (Web Serial, Chromium browsers), plus releases, docs and FAQ pages (#175)
+### Updated
+- Sub-GHz: moved 43 built-in protocols (`CAME`, `Nice FLO`, `Princeton`, `GateTX`, `Linear`, `Ansonic`, `Holtek_HT12X`, and others) from firmware flash into SD card plugins (`apps_assets/subghz/plugins`) and added `subghz_environment_load_plugins()` so CLI, JS, Add Manually, and unit tests still load them, freeing ~47.7 KB of firmware flash (API 88.1 → 88.2). Design: `documentation/SubGhzPlugins.md` (#47, #176)
 
 ## flpw-002 - YYYY-MM-DD
 

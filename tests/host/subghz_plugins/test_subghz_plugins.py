@@ -30,13 +30,15 @@ def parse_table():
         names[match.group(1)] = re.findall(r'"([^"]*)"', match.group(2))
     rows = []
     for match in re.finditer(
-        r'\{\s*"(\w+)",\s*"([\w.]+)",\s*SubGhzProtocolFlag_(AM|FM),\s*(\w+)_names,', text
+        r'\{\s*"(\w+)",\s*"([\w.]+)",\s*(SubGhzProtocolFlag_(?:AM|FM)(?:\s*\|\s*SubGhzProtocolFlag_(?:AM|FM))*),\s*(\w+)_names,',
+        text,
     ):
+        mods = re.findall(r"SubGhzProtocolFlag_(AM|FM)", match.group(3))
         rows.append(
             {
                 "id": match.group(1),
                 "file": match.group(2),
-                "modulation": match.group(3),
+                "modulation": mods,
                 "names": names.get(match.group(4)),
                 "names_var": match.group(4),
             }
@@ -141,11 +143,16 @@ def main():
         if bundle_dir.name not in ids:
             fail(f"plugins/{bundle_dir.name} has no row in the table")
 
-    # Feed order the decoders rely on: Bresser 3CH before LaCrosse, Solight TE44 before Auriol
+    # Feed order the decoders rely on: Bresser 3CH before LaCrosse, Solight TE44 before Auriol,
+    # Honeywell Sec before Honeywell
     flat = []
     for row in rows:
         flat += row["names"] or []
-    for first, second in (("Bresser-3CH", "LaCrosse_TX"), ("Solight TE44", "Auriol HG06061")):
+    for first, second in (
+        ("Bresser-3CH", "LaCrosse_TX"),
+        ("Solight TE44", "Auriol HG06061"),
+        ("Honeywell Sec", "Honeywell"),
+    ):
         if first not in flat or second not in flat or flat.index(first) > flat.index(second):
             fail(f"{first} has to come before {second} in the table")
 

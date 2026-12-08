@@ -50,8 +50,7 @@ static void subghz_test_init(void) {
         environment_handler, NICE_FLOR_S_DIR_NAME);
     subghz_environment_set_alutech_at_4n_rainbow_table_file_name(
         environment_handler, ALUTECH_AT_4N_DIR_NAME);
-    subghz_environment_set_protocol_registry(
-        environment_handler, (void*)&subghz_protocol_registry);
+    subghz_environment_load_plugins(environment_handler);
 
     subghz_devices_init();
 
@@ -912,21 +911,14 @@ MU_TEST(subghz_encoder_marantec24_test) {
         "Test encoder " SUBGHZ_PROTOCOL_MARANTEC24_NAME " error\r\n");
 }
 
-/* Decoders that live in SD card plugins (applications/main/subghz/plugins). The plugins are loaded
- * the way the Sub-GHz app loads them, and all their protocols go into a receiver of their own,
- * next to the firmware ones, so the tests also cover the plugins not tripping over each other. */
+/* Decoders that live in SD card plugins (applications/main/subghz/plugins). First verify
+ * Option C (subghz_environment_load_plugins / unload_plugins) loads the built-in and plugin
+ * protocols cleanly, then load the 7 Part 1 bundles directly so ws2/ws3 fit in heap alongside
+ * the firmware protocols and verify all 29 decoders do not trip over each other. */
 
-#define SUBGHZ_PLUGIN_APP_ID      "subghz_protocol_plugin"
-#define SUBGHZ_PLUGIN_API_VERSION 1
-#define SUBGHZ_PLUGIN_COUNT       7
+#define SUBGHZ_TEST_PLUGIN_COUNT 7
 
-// Same layout as SubGhzProtocolPlugin in applications/main/subghz/plugins/subghz_protocol_plugin.h
-typedef struct {
-    const SubGhzProtocol* const* items;
-    size_t count;
-} SubGhzTestPlugin;
-
-static const char* const subghz_test_plugin_files[SUBGHZ_PLUGIN_COUNT] = {
+static const char* const subghz_test_plugin_files[SUBGHZ_TEST_PLUGIN_COUNT] = {
     EXT_PATH("apps_assets/subghz/plugins/subghz_plugin_ws1.fal"),
     EXT_PATH("apps_assets/subghz/plugins/subghz_plugin_ws2.fal"),
     EXT_PATH("apps_assets/subghz/plugins/subghz_plugin_ws3.fal"),
@@ -937,7 +929,7 @@ static const char* const subghz_test_plugin_files[SUBGHZ_PLUGIN_COUNT] = {
 };
 
 typedef struct {
-    PluginManager* managers[SUBGHZ_PLUGIN_COUNT];
+    PluginManager* managers[SUBGHZ_TEST_PLUGIN_COUNT];
     const SubGhzProtocol** items;
     SubGhzProtocolRegistry registry;
     SubGhzEnvironment* environment;
@@ -966,10 +958,12 @@ static SubGhzTestPluginSet* subghz_test_plugin_set_alloc(void) {
     memset(set, 0, sizeof(SubGhzTestPluginSet));
 
     size_t count = subghz_protocol_registry_count(&subghz_protocol_registry);
-    const SubGhzTestPlugin* plugins[SUBGHZ_PLUGIN_COUNT] = {0};
-    for(size_t i = 0; i < SUBGHZ_PLUGIN_COUNT; i++) {
+    const SubGhzProtocolPlugin* plugins[SUBGHZ_TEST_PLUGIN_COUNT] = {0};
+    for(size_t i = 0; i < SUBGHZ_TEST_PLUGIN_COUNT; i++) {
         set->managers[i] = plugin_manager_alloc(
-            SUBGHZ_PLUGIN_APP_ID, SUBGHZ_PLUGIN_API_VERSION, firmware_api_interface);
+            SUBGHZ_PROTOCOL_PLUGIN_APP_ID,
+            SUBGHZ_PROTOCOL_PLUGIN_API_VERSION,
+            firmware_api_interface);
         PluginManagerError error =
             plugin_manager_load_single(set->managers[i], subghz_test_plugin_files[i]);
         if(error != PluginManagerErrorNone) {
@@ -985,7 +979,7 @@ static SubGhzTestPluginSet* subghz_test_plugin_set_alloc(void) {
     for(size_t i = 0; i < subghz_protocol_registry_count(&subghz_protocol_registry); i++) {
         set->items[n++] = subghz_protocol_registry_get_by_index(&subghz_protocol_registry, i);
     }
-    for(size_t i = 0; i < SUBGHZ_PLUGIN_COUNT; i++) {
+    for(size_t i = 0; i < SUBGHZ_TEST_PLUGIN_COUNT; i++) {
         if(!plugins[i]) continue;
         for(size_t j = 0; j < plugins[i]->count; j++) {
             set->items[n++] = plugins[i]->items[j];
@@ -1006,7 +1000,7 @@ static void subghz_test_plugin_set_free(SubGhzTestPluginSet* set) {
     // The receiver first: its decoders run code from the plugins
     subghz_receiver_free(set->receiver);
     subghz_environment_free(set->environment);
-    for(size_t i = 0; i < SUBGHZ_PLUGIN_COUNT; i++) {
+    for(size_t i = 0; i < SUBGHZ_TEST_PLUGIN_COUNT; i++) {
         plugin_manager_free(set->managers[i]);
     }
     free(set->items);
@@ -1051,6 +1045,21 @@ static bool
 }
 
 MU_TEST(subghz_plugins_decoders_test) {
+    // Verify Option C helper loads moved protocols and unloads cleanly
+    SubGhzEnvironment* env = subghz_environment_alloc();
+    mu_assert(subghz_environment_load_plugins(env), "subghz_environment_load_plugins failed");
+    const SubGhzProtocolRegistry* reg = subghz_environment_get_protocol_registry(env);
+    mu_assert(subghz_protocol_registry_get_by_name(reg, "KeeLoq"), "firmware protocol missing");
+    mu_assert(subghz_protocol_registry_get_by_name(reg, "Princeton"), "remote plugins missing");
+    mu_assert(subghz_protocol_registry_get_by_name(reg, "Ansonic"), "FM remote plugin missing");
+    mu_assert(subghz_protocol_registry_get_by_name(reg, "Holtek_HT12X"), "AM/FM plugin missing");
+    subghz_environment_unload_plugins(env);
+    mu_assert(
+        subghz_protocol_registry_count(subghz_environment_get_protocol_registry(env)) ==
+            subghz_protocol_registry_count(&subghz_protocol_registry),
+        "unload did not restore built-in registry");
+    subghz_environment_free(env);
+
     SubGhzTestPluginSet* set = subghz_test_plugin_set_alloc();
 
     // Every one of the 29 decoders is there, plus the firmware ones
@@ -1065,7 +1074,7 @@ MU_TEST(subghz_plugins_decoders_test) {
     for(size_t i = 0; i < COUNT_OF(names); i++) {
         mu_assert(subghz_test_plugin_has_protocol(set, names[i]), names[i]);
     }
-    mu_assert(subghz_test_plugin_has_protocol(set, "Princeton"), "firmware protocols are missing");
+    mu_assert(subghz_test_plugin_has_protocol(set, "KeeLoq"), "firmware protocols are missing");
 
     mu_check(subghz_test_plugin_decode(
         set, EXT_PATH("unit_tests/subghz/bresser_3ch_raw.sub"), "Bresser-3CH"));
@@ -1177,9 +1186,10 @@ MU_TEST_SUITE(subghz) {
     MU_RUN_TEST(subghz_encoder_reversrb2_test);
     MU_RUN_TEST(subghz_encoder_legrand_test);
 
-    MU_RUN_TEST(subghz_plugins_decoders_test);
     MU_RUN_TEST(subghz_random_test);
     subghz_test_deinit();
+    // Run after subghz_test_deinit so plugins are not loaded twice in RAM simultaneously
+    MU_RUN_TEST(subghz_plugins_decoders_test);
 }
 
 int run_minunit_test_subghz(void) {

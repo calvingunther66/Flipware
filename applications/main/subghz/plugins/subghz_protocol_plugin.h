@@ -13,19 +13,11 @@
 #include <flipper_application/flipper_application.h>
 #include <lib/subghz/types.h>
 #include <lib/subghz/registry.h>
+#include <lib/subghz/subghz_protocol_registry.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-#define SUBGHZ_PROTOCOL_PLUGIN_APP_ID      "subghz_protocol_plugin"
-#define SUBGHZ_PROTOCOL_PLUGIN_API_VERSION 1
-
-typedef struct {
-    /** Protocols in feed order. Entries earlier in the list see a pulse first. */
-    const SubGhzProtocol* const* items;
-    size_t count;
-} SubGhzProtocolPlugin;
 
 /**
  * @brief Define the entry point of a protocol plugin.
