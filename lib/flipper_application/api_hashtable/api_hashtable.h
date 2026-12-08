@@ -55,6 +55,11 @@ struct HashtableApiInterface : public ElfApiInterface {
         .hash = elf_gnu_hash(#x), .address = (uint32_t)(&(x)), \
     }
 
+#define API_SLOT_SYMBOL(x, slot_id)                               \
+    sym_entry {                                                   \
+        .hash = elf_gnu_hash(#x), .address = (uint32_t)(slot_id), \
+    }
+
 constexpr bool operator<(const sym_entry& k1, const sym_entry& k2) {
     return k1.hash < k2.hash;
 }

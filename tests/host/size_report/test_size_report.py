@@ -354,6 +354,42 @@ class CommandLine(unittest.TestCase):
             with open(md) as f:
                 self.assertIn("below the minimum", f.read())
 
+    def test_module_slot_reservation_and_slot_reporting(self):
+        with tempfile.TemporaryDirectory() as d:
+            elf = os.path.join(d, "fw.elf")
+            slot_start = RADIO - 36 * 1024
+            slot_end = RADIO
+            syms = list(SYMBOLS) + [
+                ("__module_slot_start__", 0, "notype", slot_start),
+                ("__module_slot_end__", 0, "notype", slot_end),
+            ]
+            write(elf, make_elf(700_000, 70_000, 900, 5_000, syms))
+            slots_dir = os.path.join(d, "slots")
+            os.makedirs(slots_dir)
+            slot_hdr = struct.pack("<IHHIIII", 0x4C534C46, 1, 1, 20_000, 0xCAFEBABE, 0x12345678, 42)
+            write(os.path.join(slots_dir, "lfrfid.slot"), slot_hdr + b"\x00" * (20_000 - 24))
+            bpath = os.path.join(d, "budget.json")
+            write(bpath, json.dumps({"min_free_flash_bytes": 1000, "max_growth_bytes": 512}), "w")
+            out_json = os.path.join(d, "size.json")
+            out_md = os.path.join(d, "size.md")
+            code = size_report.main(
+                ["--elf", elf, "--update-dir", update_dir(d), "--budget", bpath,
+                 "--out-json", out_json, "--out-md", out_md]
+            )
+            self.assertEqual(code, 0)
+            with open(out_json) as f:
+                saved = json.load(f)
+            self.assertEqual(saved["slot_reserved"], 36 * 1024)
+            self.assertEqual(saved["free_flash"], slot_start - (FLASH + 700_000 + 70_000 + 900))
+            self.assertEqual(len(saved["slots"]), 1)
+            self.assertEqual(saved["slots"][0]["name"], "lfrfid.slot")
+            self.assertEqual(saved["slots"][0]["size"], 20_000)
+            self.assertEqual(saved["slots"][0]["symbol_count"], 42)
+            with open(out_md) as f:
+                md = f.read()
+            self.assertIn("Free flash below module slot", md)
+            self.assertIn("`lfrfid.slot`", md)
+
 
 SAMPLE_MAP = """\
 Discarded input sections

@@ -90,6 +90,12 @@ class Main(App):
         for foldertype in ("sdk_headers", "lib"):
             if exists(sdk_folder := join(obj_directory, foldertype)):
                 self.note_dist_component(foldertype, "dir", sdk_folder)
+        if project.project == "firmware" and exists(
+            slots_src := join(obj_directory, "slots")
+        ):
+            slots_dst = join(self.output_dir_path, "slots")
+            shutil.copytree(slots_src, slots_dst, dirs_exist_ok=True)
+            self.note_dist_component("slots", "dir", slots_dst)
 
     def copy(self) -> int:
         self._dist_components: dict[str, str] = dict()
