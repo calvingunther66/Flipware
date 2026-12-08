@@ -1,4 +1,5 @@
 #include <furi_hal_flash.h>
+#include "furi_hal_flash_i.h"
 #include <furi_hal_bt.h>
 #include <furi_hal_power.h>
 #include <furi_hal_cortex.h>
@@ -81,7 +82,21 @@ const void* furi_hal_flash_get_free_start_address(void) {
 const void* furi_hal_flash_get_free_end_address(void) {
     uint32_t sfr_reg_val = READ_REG(FLASH->SFR);
     uint32_t sfsa = (READ_BIT(sfr_reg_val, FLASH_SFR_SFSA) >> FLASH_SFR_SFSA_Pos);
-    return (const void*)((sfsa * FURI_HAL_FLASH_PAGE_SIZE) + FLASH_BASE);
+    size_t sfsa_addr = (sfsa * FURI_HAL_FLASH_PAGE_SIZE) + FLASH_BASE;
+#ifndef FURI_RAM_EXEC
+    if(sfsa_addr > FURI_HAL_FLASH_MODULE_SLOT_START) {
+        return (const void*)FURI_HAL_FLASH_MODULE_SLOT_START;
+    }
+#endif
+    return (const void*)sfsa_addr;
+}
+
+size_t furi_hal_flash_get_module_slot_start(void) {
+    return FURI_HAL_FLASH_MODULE_SLOT_START;
+}
+
+size_t furi_hal_flash_get_module_slot_size(void) {
+    return FURI_HAL_FLASH_MODULE_SLOT_SIZE;
 }
 
 size_t furi_hal_flash_get_free_page_start_address(void) {
@@ -250,6 +265,12 @@ static void furi_hal_flush_cache(void) {
         /* Enable data cache */
         LL_FLASH_EnableDataCache();
     }
+}
+
+void furi_hal_flash_flush_cache(void) {
+    furi_hal_flush_cache();
+    __DSB();
+    __ISB();
 }
 
 bool furi_hal_flash_wait_last_operation(uint32_t timeout) {

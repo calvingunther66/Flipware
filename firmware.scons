@@ -19,6 +19,7 @@ env = ENV.Clone(
         "fbt_hwtarget",
         "fbt_envhooks",
         "fbt_resources",
+        "fbt_slots",
     ],
     COMPILATIONDB_USE_ABSPATH=False,
     COMPILATIONDB_USE_BINARY_ABSPATH=True,
@@ -172,21 +173,15 @@ if env["IS_BASE_FIRMWARE"]:
     # Ensure all libs are built - even if they are not used in firmware
     fw_artifacts.append(fwenv["LIB_DIST_DIR"].glob("*.a"))
 
+    if env.subst("$TARGET_HW") == "7":
+        fwenv.Replace(SLOT_MODULES={"lfrfid": 1})
+
     fwenv.SetDefault(FBT_FAP_DEBUG_ELF_ROOT=fwenv["BUILD_DIR"].Dir(".extapps"))
     fw_extapps = fwenv["FW_EXTAPPS"] = SConscript(
         "site_scons/extapps.scons",
         exports={"ENV": fwenv},
     )
     fw_artifacts.append(fw_extapps.sdk_tree)
-
-    # Resources & manifest for SD card
-    manifest = fwenv.ManifestBuilder(
-        "${RESOURCES_ROOT}/Manifest",
-        GIT_UNIX_TIMESTAMP=get_git_commit_unix_timestamp(),
-        _EXTRA_DIST=[fwenv["DOLPHIN_EXTERNAL_OUT_DIR"], fwenv["ASSET_PACKS_OUT_DIR"]],
-    )
-    fwenv.Replace(FW_RESOURCES_MANIFEST=manifest)
-    fwenv.Alias("resources", manifest)
 
     # API getter
     fwenv.Append(FBT_API_VERSION=LazySdkVersionLoader(fwenv.subst("$SDK_DEFINITION")))
@@ -245,12 +240,67 @@ sources.extend(
 # print(fwenv.Dump())
 
 # Full firmware definition
+lfrfid_externs = None
+if env["IS_BASE_FIRMWARE"] and env.subst("$TARGET_HW") == "7":
+    lfrfid_lib = fwenv["LIB_DIST_DIR"].File("liblfrfid.a")
+    lfrfid_externs = fwenv.SlotExterns("${BUILD_DIR}/lfrfid_externs.ld", lfrfid_lib)
+    fwenv.Append(LINKFLAGS=[f"-T{lfrfid_externs[0].path}"])
+
 fwelf = fwenv["FW_ELF"] = fwenv.Program(
     "${FIRMWARE_BUILD_CFG}",
     sources,
     LIBS=fwenv["TARGET_CFG"].linker_dependencies,
 )
 Depends(fwelf, fwenv["LINKER_SCRIPT_PATH"])
+if lfrfid_externs:
+    Depends(fwelf, lfrfid_externs)
+
+if env["IS_BASE_FIRMWARE"]:
+    extra_dist = [fwenv["DOLPHIN_EXTERNAL_OUT_DIR"], fwenv["ASSET_PACKS_OUT_DIR"]]
+
+    if env.subst("$TARGET_HW") == "7":
+        lfrfid_lib = fwenv["LIB_DIST_DIR"].File("liblfrfid.a")
+        slot_meta_c = fwenv.SlotMeta(
+            "${BUILD_DIR}/slots/lfrfid_slot_meta.c",
+            fwenv["SDK_DEFINITION"],
+            SLOT_GROUP="lfrfid",
+            SLOT_ID=1,
+        )
+        slot_env = fwenv.Clone()
+        slot_env.Replace(
+            CCFLAGS=[f for f in fwenv["CCFLAGS"] if f not in lto.ALL_FLAGS],
+        )
+        slot_meta_obj = slot_env.Object(
+            "${BUILD_DIR}/slots/lfrfid_slot_meta.o", slot_meta_c
+        )
+        slot_wrap_flags = [
+            f for f in fwenv["LINKFLAGS"] if isinstance(f, str) and "--wrap" in f
+        ]
+        slot_ld = fwenv.File("#/targets/f7/module_slot.ld")
+        slot_elf = slot_env.SlotLink(
+            "${BUILD_DIR}/slots/lfrfid.slot.elf",
+            [slot_meta_obj, lfrfid_lib, fwelf],
+            SLOT_LINKER_SCRIPT=slot_ld,
+            SLOT_WRAP_FLAGS=slot_wrap_flags,
+        )
+        Depends(slot_elf, slot_ld)
+        lfrfid_slot = slot_env.SlotStamp(
+            "${BUILD_DIR}/slots/lfrfid.slot",
+            [slot_elf, fwelf],
+            SLOT_ID=1,
+            SLOT_MAX_SIZE=36 * 1024,
+        )
+        fw_artifacts.append(lfrfid_slot[0])
+        extra_dist.append((lfrfid_slot[0], "apps_data/slots/lfrfid.slot"))
+
+    # Resources & manifest for SD card
+    manifest = fwenv.ManifestBuilder(
+        "${RESOURCES_ROOT}/Manifest",
+        GIT_UNIX_TIMESTAMP=get_git_commit_unix_timestamp(),
+        _EXTRA_DIST=extra_dist,
+    )
+    fwenv.Replace(FW_RESOURCES_MANIFEST=manifest)
+    fwenv.Alias("resources", manifest)
 
 # Firmware depends on everything child builders returned
 # Depends(fwelf, lib_targets)

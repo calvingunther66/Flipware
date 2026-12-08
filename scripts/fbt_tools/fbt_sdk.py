@@ -193,7 +193,7 @@ def _deploy_sdk_header_tree_emitter(target, source, env):
     return sdk_tree.emitter(target, source, env)
 
 
-def gen_sdk_data(sdk_cache: SdkCache):
+def gen_sdk_data(sdk_cache: SdkCache, slot_symbols: dict[str, int] | None = None):
     api_def = []
     api_def.extend(
         (f"#include <{h.name}>" for h in sdk_cache.get_headers()),
@@ -206,14 +206,25 @@ def gen_sdk_data(sdk_cache: SdkCache):
         "static constexpr auto elf_api_table = sort(create_array_t<sym_entry>("
     )
 
+    slot_symbols = slot_symbols or {}
     api_lines = []
     for fun_def in sdk_cache.get_functions():
-        api_lines.append(
-            f"API_METHOD({fun_def.name}, {fun_def.returns}, ({fun_def.params}))"
-        )
+        if fun_def.name in slot_symbols:
+            api_lines.append(
+                f"API_SLOT_SYMBOL({fun_def.name}, {slot_symbols[fun_def.name]})"
+            )
+        else:
+            api_lines.append(
+                f"API_METHOD({fun_def.name}, {fun_def.returns}, ({fun_def.params}))"
+            )
 
     for var_def in sdk_cache.get_variables():
-        api_lines.append(f"API_VARIABLE({var_def.name}, {var_def.var_type })")
+        if var_def.name in slot_symbols:
+            api_lines.append(
+                f"API_SLOT_SYMBOL({var_def.name}, {slot_symbols[var_def.name]})"
+            )
+        else:
+            api_lines.append(f"API_VARIABLE({var_def.name}, {var_def.var_type })")
 
     api_def.append(",\n".join(api_lines))
 
@@ -245,7 +256,20 @@ def _generate_api_table(source, target, env):
     sdk_cache = SdkCache(source[0].path)
     _check_sdk_is_up2date(sdk_cache)
 
-    api_def = gen_sdk_data(sdk_cache)
+    slot_symbols = {}
+    if slot_modules := env.get("SLOT_MODULES"):
+        import audit_slot_imports
+
+        root_dir = pathlib.Path(env.Dir("#").abspath)
+        csv_path = pathlib.Path(source[0].abspath)
+        for group, slot_id in slot_modules.items():
+            sym_map = audit_slot_imports.load_api_symbol_groups(
+                root_dir, csv_path, groups=(group,)
+            )
+            for sym_name in sym_map:
+                slot_symbols[sym_name] = slot_id
+
+    api_def = gen_sdk_data(sdk_cache, slot_symbols)
     with open(target[0].path, "wt") as f:
         f.write("\n".join(api_def))
 

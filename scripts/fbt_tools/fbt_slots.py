@@ -1,0 +1,125 @@
+from SCons.Action import Action
+from SCons.Builder import Builder
+
+
+def generate(env):
+    env.SetDefault(
+        BUILD_SLOT_SCRIPT="${FBT_SCRIPT_DIR}/build_slot.py",
+    )
+
+    if not env["VERBOSE"]:
+        env.SetDefault(
+            SLOTEXTERNCOMSTR="\tSLOTEXT\t${TARGET}",
+            SLOTMETACOMSTR="\tSLOTGEN\t${TARGET}",
+            SLOTLINKCOMSTR="\tSLOTELF\t${TARGET}",
+            SLOTBINCOMSTR="\tSLOTBIN\t${TARGET}",
+        )
+
+    env.Append(
+        BUILDERS={
+            "SlotExterns": Builder(
+                action=Action(
+                    [
+                        [
+                            "${PYTHON3}",
+                            "${BUILD_SLOT_SCRIPT}",
+                            "externs",
+                            "--archive",
+                            "${SOURCE}",
+                            "--nm",
+                            "${NM}",
+                            "--out",
+                            "${TARGET}",
+                        ]
+                    ],
+                    "${SLOTEXTERNCOMSTR}",
+                ),
+            ),
+            "SlotMeta": Builder(
+                action=Action(
+                    [
+                        [
+                            "${PYTHON3}",
+                            "${BUILD_SLOT_SCRIPT}",
+                            "meta",
+                            "--root",
+                            "${ROOT_DIR.abspath}",
+                            "--csv",
+                            "${SOURCE}",
+                            "--group",
+                            "${SLOT_GROUP}",
+                            "--slot-id",
+                            "${SLOT_ID}",
+                            "--out",
+                            "${TARGET}",
+                        ]
+                    ],
+                    "${SLOTMETACOMSTR}",
+                ),
+            ),
+            "SlotLink": Builder(
+                action=Action(
+                    [
+                        [
+                            "${CC}",
+                            "-mcpu=cortex-m4",
+                            "-mfloat-abi=hard",
+                            "-mfpu=fpv4-sp-d16",
+                            "-mlittle-endian",
+                            "-mthumb",
+                            "-nostartfiles",
+                            "-nodefaultlibs",
+                            "-nostdlib",
+                            "-specs=nano.specs",
+                            "-Wl,--gc-sections",
+                            "-Wl,--no-warn-rwx-segment",
+                            "-Wl,-Map=${TARGET}.map",
+                            "-T",
+                            "${SLOT_LINKER_SCRIPT}",
+                            "-Wl,--just-symbols=${SOURCES[2]}",
+                            "${SLOT_WRAP_FLAGS}",
+                            "-o",
+                            "${TARGET}",
+                            "${SOURCES[0]}",
+                            "${SOURCES[1]}",
+                        ]
+                    ],
+                    "${SLOTLINKCOMSTR}",
+                ),
+            ),
+            "SlotStamp": Builder(
+                action=Action(
+                    [
+                        [
+                            "${OBJCOPY}",
+                            "-O",
+                            "binary",
+                            "-S",
+                            "${SOURCES[0]}",
+                            "${TARGET}.raw",
+                        ],
+                        [
+                            "${PYTHON3}",
+                            "${BUILD_SLOT_SCRIPT}",
+                            "stamp",
+                            "--raw",
+                            "${TARGET}.raw",
+                            "--fw-elf",
+                            "${SOURCES[1]}",
+                            "--slot-id",
+                            "${SLOT_ID}",
+                            "--max-size",
+                            "${SLOT_MAX_SIZE}",
+                            "--out",
+                            "${TARGET}",
+                        ],
+                    ],
+                    "${SLOTBINCOMSTR}",
+                ),
+            ),
+        }
+    )
+
+
+def exists(env):
+    return True

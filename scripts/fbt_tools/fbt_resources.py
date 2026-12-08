@@ -44,7 +44,10 @@ def __generate_resources_dist_entries(env):
 
     # Deploy other stuff from _EXTRA_DIST
     for extra_dist in env["_EXTRA_DIST"]:
-        if isinstance(extra_dist, Dir):
+        if isinstance(extra_dist, tuple) and len(extra_dist) == 2:
+            src_node, dest_rel = extra_dist
+            src_target_entries.append((src_node, resources_root.File(dest_rel)))
+        elif isinstance(extra_dist, Dir):
             src_target_entries.append(
                 (
                     extra_dist,

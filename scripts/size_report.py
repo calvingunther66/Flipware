@@ -165,7 +165,7 @@ def parse_radio_address(manifest_text):
     return value
 
 
-def build_report(elf, radio_address, target="f7", dfu_size=None):
+def build_report(elf, radio_address, target="f7", dfu_size=None, slot_files=None):
     """Turn a parsed ELF and the radio address into the numbers we track."""
     flash_end = FLASH_START
     for seg in elf["segments"]:
@@ -194,13 +194,25 @@ def build_report(elf, radio_address, target="f7", dfu_size=None):
     def size_of(name):
         return sum(s["size"] for s in sections if s["name"] == name)
 
-    free_bytes = radio_address - flash_end
-    # Pages that are completely free: from the first page boundary after the
-    # image up to the radio stack.
-    first_free_page = -(-flash_end // PAGE) * PAGE
-    free_pages = max(0, (radio_address - first_free_page) // PAGE)
-
     values = elf["symbol_values"]
+    slot_start = values.get("__module_slot_start__")
+    slot_end = values.get("__module_slot_end__")
+    slot_reserved = 0
+    effective_end = radio_address
+    if (
+        slot_start is not None
+        and slot_end is not None
+        and FLASH_START <= slot_start < slot_end <= radio_address
+    ):
+        slot_reserved = slot_end - slot_start
+        effective_end = slot_start
+
+    free_bytes = effective_end - flash_end
+    # Pages that are completely free: from the first page boundary after the
+    # image up to the slot / radio stack.
+    first_free_page = -(-flash_end // PAGE) * PAGE
+    free_pages = max(0, (effective_end - first_free_page) // PAGE)
+
     heap = None
     if "__heap_start__" in values and "__heap_end__" in values:
         heap = values["__heap_end__"] - values["__heap_start__"]
@@ -217,6 +229,12 @@ def build_report(elf, radio_address, target="f7", dfu_size=None):
         "sections": sections,
         "symbols": elf["symbols"],
     }
+    if slot_reserved:
+        report["slot_reserved"] = slot_reserved
+        report["slot_start"] = slot_start
+        report["slot_end"] = slot_end
+    if slot_files:
+        report["slots"] = slot_files
     if dfu_size is not None:
         report["dfu_size"] = dfu_size
     return report
@@ -357,12 +375,27 @@ def render_markdown(current, delta, problems, baseline_note, budget):
         out.append(f"| {label} | {fmt(now)} | {change} |")
 
     row("Image size", current["image_size"], "image_size")
+    free_label = (
+        "Free flash below module slot"
+        if current.get("slot_reserved")
+        else "Free flash below radio stack"
+    )
     row(
-        "Free flash below radio stack",
+        free_label,
         current["free_flash"],
         "free_flash",
         lambda v: f"{v:,} B ({_kib(v)}), {current['free_pages']} free 4 KiB page(s)",
     )
+    if current.get("slot_reserved"):
+        slot_cap = current["slot_reserved"]
+        out.append(
+            f"| Module slot reserved | {slot_cap:,} B ({_kib(slot_cap)}) | n/a |"
+        )
+        for slot in current.get("slots", []):
+            pct = 100.0 * slot["size"] / slot_cap if slot_cap else 0.0
+            out.append(
+                f"| Slot `{slot['name']}` | {slot['size']:,} B / {slot_cap:,} B ({pct:.1f}%) | n/a |"
+            )
     row(".data", current["data"], "data")
     row(".bss", current["bss"], "bss")
     if current.get("heap") is not None:
@@ -473,6 +506,10 @@ def main(argv=None):
     parser.add_argument(
         "--map", help="linker map (firmware.elf.map) to attribute flash"
     )
+    parser.add_argument(
+        "--slot-dir",
+        help="directory containing .slot images (auto-detected if omitted)",
+    )
     parser.add_argument("--growth-allowed", action="store_true")
     parser.add_argument("--target", default="f7")
     parser.add_argument("--out-json", required=True)
@@ -484,7 +521,46 @@ def main(argv=None):
     dfu_path = os.path.join(args.update_dir, "firmware.dfu")
     dfu_size = os.path.getsize(dfu_path) if os.path.exists(dfu_path) else None
 
-    current = build_report(read_elf(args.elf), radio_address, args.target, dfu_size)
+    slot_dirs = []
+    if args.slot_dir:
+        slot_dirs.append(args.slot_dir)
+    else:
+        for candidate in (
+            os.path.join(os.path.dirname(os.path.abspath(args.elf)), "slots"),
+            os.path.join(os.path.dirname(os.path.abspath(args.update_dir)), "slots"),
+        ):
+            if os.path.isdir(candidate):
+                slot_dirs.append(candidate)
+                break
+
+    slot_files = []
+    for sdir in slot_dirs:
+        if not os.path.isdir(sdir):
+            continue
+        for fname in sorted(os.listdir(sdir)):
+            if not fname.endswith(".slot"):
+                continue
+            fpath = os.path.join(sdir, fname)
+            slot_entry = {"name": fname, "size": os.path.getsize(fpath)}
+            with open(fpath, "rb") as sf:
+                hdr = sf.read(24)
+            if len(hdr) == 24:
+                magic, abi_ver, slot_id, img_size, _, _, sym_cnt = struct.unpack(
+                    "<IHHIIII", hdr
+                )
+                if magic == 0x4C534C46:
+                    slot_entry["abi_version"] = abi_ver
+                    slot_entry["slot_id"] = slot_id
+                    slot_entry["symbol_count"] = sym_cnt
+            slot_files.append(slot_entry)
+
+    current = build_report(
+        read_elf(args.elf),
+        radio_address,
+        args.target,
+        dfu_size,
+        slot_files=slot_files or None,
+    )
     if args.map:
         # The attribution is optional; the size gates are not.
         try:
