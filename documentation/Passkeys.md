@@ -1,30 +1,41 @@
-# Passkeys (ZeroFIDO)
+# Passkeys (FIDO2 / CTAP2) and U2F
 
-Flipware bundles [ZeroFIDO](https://github.com/MinorGlitch/zerofido) (v0.8, GPL-3.0-or-later) as an
-SD-card app (category USB). Plugged in over USB, the Flipper acts as a FIDO2/CTAP2 security key: sites
-that accept security keys or passkeys can register it and ask you to approve each sign-in on the
-Flipper. The NFC mode is not built.
+Flipware's **U2F** app (`applications/main/u2f/`, SD `.fap`) supports both **FIDO2 / CTAP2.0** passkeys and legacy **U2F (CTAP1 / `U2F_V2`)** over USB HID.
+
+## Capabilities
+
+- **Protocols:** `FIDO_2_0` and `U2F_V2` (`CTAPHID_INIT` capabilities: `WINK | CBOR`, with `MSG` enabled).
+- **Discoverable credentials (resident keys):** up to 32 passkeys stored under `/ext/u2f/passkeys/`, one enclave-sealed record per credential written atomically via temp-file + rename.
+- **Legacy U2F compatibility:** existing `/ext/u2f/key.u2f`, `/ext/u2f/cnt.u2f`, and `/ext/u2f/assets/` files are kept untouched. Both CTAP1 `MSG` and CTAP2 `getAssertion` (including the `appid` extension) accept existing 64/65-byte Flipware U2F key handles.
+- **Single monotonic counter:** CTAP1 and CTAP2 share `/ext/u2f/cnt.u2f` so the signature counter never decreases.
+- **PIN (`clientPIN`):** Protocols 1 and 2 (`getRetries`, `getKeyAgreement`, `setPIN`, `changePIN`, `getPINToken`, `getPinUvAuthTokenUsingPinWithPermissions`), 8 retries max, auth-blocked after 3 consecutive mismatches until USB reconnect.
+- **Extensions:** `credProtect` (levels 1–3) and `hmac-secret`.
+- **Attestation:** `none` by default; local per-device `packed` self-attestation on request (stored under `/ext/u2f/passkeys/att_*`, never reusing the factory U2F attestation key).
+- **AAGUID:** `464c5057-3246-4944-4f32-303030303031` (`46 4C 50 57 32 46 49 44 4F 32 30 30 30 30 30 31`).
+
+## On-Device Controls & Reset Rules
+
+- **Ready screen:** Press **OK** to approve prompts, **Back** on prompts to deny (30 s timeout), **Right** on the Ready screen to open the menu (**Back** on the Ready screen exits the app).
+- **CTAP `reset` (`0x07`):** Only permitted within **10 seconds** of USB plug-in and requires **OK** confirmation. Erases passkeys and PIN; leaves the legacy U2F key intact.
+- **Menu → Delete all passkeys:** Double-confirmed wipe of `/ext/u2f/passkeys/` (passkeys and PIN).
+- **Menu → Reset legacy U2F key:** Separate, clearly worded action that regenerates `/ext/u2f/key.u2f` without touching passkeys.
+
+## Security Note
+
+Passkey private keys are encrypted with the Flipper Zero's hardware-unique secure enclave key and cannot be exported or migrated between devices.
+
+## Attribution
+
+The CTAP2.0 engine, CBOR codec, and store design are adapted from [ZeroFIDO](https://github.com/MinorGlitch/zerofido) (commit `358ef94`, GPL-3.0-or-later, Copyright (C) 2026 Alex Stoyanov).
+
+## ZeroFIDO (separate bundled app)
+
+Flipware also bundles [ZeroFIDO](https://github.com/MinorGlitch/zerofido) v0.8 (GPL-3.0-or-later) as a
+separate SD app (category USB). It has its own keys and data (`/ext/apps_data/zerofido/`) and does not
+share or touch the U2F app's data (`/ext/u2f/`). Only one USB mode can be active at a time; close one
+app before opening the other. Build: `./fbt SKIP_EXTERNAL=1 --extra-ext-apps=zerofido fap_zerofido`.
+Source and local changes: `applications/system/zerofido/VENDORED.md`.
 
 > [!WARNING]
-> **Keep a backup sign-in method** (another key, authenticator app, recovery codes) for every account
-> you register. If you reflash the Flipper, wipe the SD card or lose the device, the keys are gone.
-> This is an experimental app.
-
-## The honest limit
-
-The Flipper has no secure element for these keys. They are stored in the app's data on the SD card,
-protected with the device's own crypto key. Someone who has your Flipper and can reflash it can use
-the keys. Treat it as a convenience key, not a hardware-grade one. Set the PIN in the app.
-
-## Relation to the U2F app
-
-- ZeroFIDO has its own keys and data (`/ext/apps_data/zerofido/`). The U2F app uses `/ext/u2f/`.
-  They do not share or touch each other's data.
-- Registrations made with the U2F app keep working and are not affected.
-- Only one USB mode can be active at a time; close one app before opening the other.
-- Issue #172 will merge this into the U2F app; this page will be updated then.
-
-## Building
-
-`./fbt SKIP_EXTERNAL=1 --extra-ext-apps=zerofido fap_zerofido`. Source and local changes:
-`applications/system/zerofido/VENDORED.md`.
+> **Keep a backup sign-in method** for every account you register. Reflashing, wiping the SD card or
+> losing the device loses the keys. The Flipper has no secure element; treat this as a convenience key.

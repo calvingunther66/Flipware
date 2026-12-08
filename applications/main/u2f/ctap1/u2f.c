@@ -454,3 +454,75 @@ void u2f_set_state(U2fData* U2F, uint8_t state) {
     }
     U2F->user_present = false;
 }
+
+uint32_t u2f_counter_next(U2fData* U2F) {
+    furi_assert(U2F);
+    if(!U2F->ready || U2F->counter == UINT32_MAX) return 0;
+    uint32_t next = U2F->counter + 1;
+    if(!u2f_data_cnt_write(next)) {
+        return 0;
+    }
+    U2F->counter = next;
+    return next;
+}
+
+bool u2f_legacy_verify_and_derive(
+    U2fData* U2F,
+    const uint8_t* handle_bytes,
+    size_t handle_len,
+    const uint8_t app_id_hash[32],
+    uint8_t out_priv_key[32]) {
+    if(!U2F || !U2F->ready || !handle_bytes || !app_id_hash || !out_priv_key) return false;
+
+    const uint8_t* hash = NULL;
+    const uint8_t* nonce = NULL;
+    if(handle_len == sizeof(U2fKeyHandle)) {
+        if(handle_bytes[0] != (U2F_HASH_SIZE * 2)) return false;
+        hash = handle_bytes + 1;
+        nonce = handle_bytes + 1 + U2F_HASH_SIZE;
+    } else if(handle_len == (U2F_HASH_SIZE * 2)) {
+        hash = handle_bytes;
+        nonce = handle_bytes + U2F_HASH_SIZE;
+    } else {
+        return false;
+    }
+
+    uint8_t priv_key[U2F_EC_KEY_SIZE];
+    uint8_t mac_control[U2F_HASH_SIZE];
+    mbedtls_md_context_t hmac_ctx;
+    mbedtls_md_init(&hmac_ctx);
+    MCHECK(mbedtls_md_setup(&hmac_ctx, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 1));
+    MCHECK(mbedtls_md_hmac_starts(&hmac_ctx, U2F->device_key, sizeof(U2F->device_key)));
+    MCHECK(mbedtls_md_hmac_update(&hmac_ctx, app_id_hash, U2F_APP_ID_SIZE));
+    MCHECK(mbedtls_md_hmac_update(&hmac_ctx, nonce, U2F_NONCE_SIZE));
+    MCHECK(mbedtls_md_hmac_finish(&hmac_ctx, priv_key));
+
+    MCHECK(mbedtls_md_hmac_reset(&hmac_ctx));
+    MCHECK(mbedtls_md_hmac_update(&hmac_ctx, priv_key, sizeof(priv_key)));
+    MCHECK(mbedtls_md_hmac_update(&hmac_ctx, app_id_hash, U2F_APP_ID_SIZE));
+    MCHECK(mbedtls_md_hmac_finish(&hmac_ctx, mac_control));
+    mbedtls_md_free(&hmac_ctx);
+
+    uint8_t diff = 0;
+    for(size_t i = 0; i < U2F_HASH_SIZE; i++) {
+        diff |= hash[i] ^ mac_control[i];
+    }
+    memset(mac_control, 0, sizeof(mac_control));
+
+    if(diff != 0) {
+        memset(priv_key, 0, sizeof(priv_key));
+        return false;
+    }
+
+    memcpy(out_priv_key, priv_key, sizeof(priv_key));
+    memset(priv_key, 0, sizeof(priv_key));
+    return true;
+}
+
+bool u2f_reset_legacy_key(U2fData* U2F) {
+    furi_assert(U2F);
+    if(!u2f_data_key_generate(U2F->device_key)) {
+        return false;
+    }
+    return true;
+}

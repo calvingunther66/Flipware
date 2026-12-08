@@ -27,7 +27,7 @@ void u2f_scene_error_on_enter(void* context) {
             app->widget, GuiButtonTypeLeft, "Back", u2f_scene_error_event_callback, app);
     }
 
-    view_dispatcher_switch_to_view(app->view_dispatcher, U2fAppViewError);
+    view_dispatcher_switch_to_view(app->view_dispatcher, U2fAppViewWidget);
 }
 
 bool u2f_scene_error_on_event(void* context, SceneManagerEvent event) {

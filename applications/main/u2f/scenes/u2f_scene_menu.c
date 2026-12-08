@@ -1,0 +1,81 @@
+#include "../u2f_app_i.h"
+
+#include <stdio.h>
+
+enum {
+    MenuPasskeys = 0,
+    MenuPin,
+    MenuDeletePasskeys,
+    MenuResetLegacyU2f,
+    MenuAbout,
+};
+
+static void u2f_scene_menu_callback(void* context, uint32_t index) {
+    U2fApp* app = context;
+    view_dispatcher_send_custom_event(app->view_dispatcher, index);
+}
+
+void u2f_scene_menu_on_enter(void* context) {
+    U2fApp* app = context;
+    submenu_reset(app->submenu);
+    submenu_set_header(app->submenu, "U2F & Passkeys");
+
+    char pk_label[32];
+    size_t pk_count = app->fido2_engine ? app->fido2_engine->store.count : 0;
+    snprintf(
+        pk_label, sizeof(pk_label), "Passkeys (%u/%u)", (unsigned)pk_count, FIDO2_MAX_CREDENTIALS);
+    submenu_add_item(app->submenu, pk_label, MenuPasskeys, u2f_scene_menu_callback, app);
+
+    char pin_label[32];
+    if(app->fido2_engine && fido2_pin_is_set(&app->fido2_engine->pin)) {
+        snprintf(
+            pin_label,
+            sizeof(pin_label),
+            "PIN (%u retries)",
+            (unsigned)fido2_pin_get_retries(&app->fido2_engine->pin));
+    } else {
+        snprintf(pin_label, sizeof(pin_label), "PIN (Not set)");
+    }
+    submenu_add_item(app->submenu, pin_label, MenuPin, u2f_scene_menu_callback, app);
+
+    submenu_add_item(
+        app->submenu, "Delete all passkeys", MenuDeletePasskeys, u2f_scene_menu_callback, app);
+    submenu_add_item(
+        app->submenu, "Reset legacy U2F key", MenuResetLegacyU2f, u2f_scene_menu_callback, app);
+    submenu_add_item(app->submenu, "About", MenuAbout, u2f_scene_menu_callback, app);
+
+    view_dispatcher_switch_to_view(app->view_dispatcher, U2fAppViewSubmenu);
+}
+
+bool u2f_scene_menu_on_event(void* context, SceneManagerEvent event) {
+    U2fApp* app = context;
+    if(event.type == SceneManagerEventTypeCustom) {
+        switch(event.event) {
+        case MenuPasskeys:
+            scene_manager_next_scene(app->scene_manager, U2fScenePasskeys);
+            return true;
+        case MenuPin:
+            scene_manager_next_scene(app->scene_manager, U2fScenePin);
+            return true;
+        case MenuDeletePasskeys:
+            app->reset_mode = U2fResetModePasskeys;
+            scene_manager_next_scene(app->scene_manager, U2fSceneReset);
+            return true;
+        case MenuResetLegacyU2f:
+            app->reset_mode = U2fResetModeLegacyKey;
+            scene_manager_next_scene(app->scene_manager, U2fSceneReset);
+            return true;
+        case MenuAbout:
+            scene_manager_next_scene(app->scene_manager, U2fSceneAbout);
+            return true;
+        default:
+            break;
+        }
+    }
+    return false;
+}
+
+void u2f_scene_menu_on_exit(void* context) {
+    U2fApp* app = context;
+    submenu_reset(app->submenu);
+}
