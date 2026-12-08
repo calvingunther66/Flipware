@@ -112,6 +112,39 @@ static void gap_verify_connection_parameters(Gap* gap) {
     }
 }
 
+/* STM32WPAN's generated ACI/HCI wrappers allocate a 258-byte cmd_buffer + hci_request
+ * on stack. Keep these calls out-of-line so GCC LTO cannot hoist their buffers into
+ * ble_event_app_notification()'s stack frame while it invokes gap->on_event_cb ->
+ * aci_gatt_update_char_value() on BleEventWorker.
+ */
+static __attribute__((noinline)) tBleStatus
+    gap_hci_le_read_phy(uint16_t conn_handle, uint8_t* tx_phy, uint8_t* rx_phy) {
+    return hci_le_read_phy(conn_handle, tx_phy, rx_phy);
+}
+
+static __attribute__((noinline)) tBleStatus gap_aci_slave_security_req(uint16_t conn_handle) {
+    return aci_gap_slave_security_req(conn_handle);
+}
+
+static __attribute__((noinline)) tBleStatus
+    gap_aci_pass_key_resp(uint16_t conn_handle, uint32_t pin) {
+    return aci_gap_pass_key_resp(conn_handle, pin);
+}
+
+static __attribute__((noinline)) tBleStatus gap_aci_allow_rebond(uint16_t conn_handle) {
+    return aci_gap_allow_rebond(conn_handle);
+}
+
+static __attribute__((noinline)) tBleStatus
+    gap_aci_numeric_comparison_confirm(uint16_t conn_handle, uint8_t confirm) {
+    return aci_gap_numeric_comparison_value_confirm_yesno(conn_handle, confirm);
+}
+
+static __attribute__((noinline)) tBleStatus
+    gap_aci_terminate(uint16_t conn_handle, uint8_t reason) {
+    return aci_gap_terminate(conn_handle, reason);
+}
+
 BleEventFlowStatus ble_event_app_notification(void* pckt) {
     hci_event_pckt* event_pckt;
     evt_le_meta_event* meta_evt;
@@ -170,7 +203,7 @@ BleEventFlowStatus ble_event_app_notification(void* pckt) {
             } else {
                 FURI_LOG_I(TAG, "Update PHY succeed");
             }
-            ret = hci_le_read_phy(gap->service.connection_handle, &tx_phy, &rx_phy);
+            ret = gap_hci_le_read_phy(gap->service.connection_handle, &tx_phy, &rx_phy);
             if(ret) {
                 FURI_LOG_E(TAG, "Read PHY failed, status: %d", ret);
             } else {
@@ -195,7 +228,7 @@ BleEventFlowStatus ble_event_app_notification(void* pckt) {
             gap_verify_connection_parameters(gap);
             if(gap->config->pairing_method != GapPairingNone) {
                 // Start pairing by sending security request
-                aci_gap_slave_security_req(event->Connection_Handle);
+                gap_aci_slave_security_req(event->Connection_Handle);
             }
         } break;
 
@@ -216,7 +249,7 @@ BleEventFlowStatus ble_event_app_notification(void* pckt) {
         case ACI_GAP_PASS_KEY_REQ_VSEVT_CODE: {
             // Generate random PIN code
             uint32_t pin = rand() % 999999; //-V1064
-            aci_gap_pass_key_resp(gap->service.connection_handle, pin);
+            gap_aci_pass_key_resp(gap->service.connection_handle, pin);
             if(furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock)) {
                 FURI_LOG_I(TAG, "Pass key request event. Pin: ******");
             } else {
@@ -246,7 +279,7 @@ BleEventFlowStatus ble_event_app_notification(void* pckt) {
 
         case ACI_GAP_BOND_LOST_VSEVT_CODE:
             FURI_LOG_D(TAG, "Bond lost event. Start rebonding");
-            aci_gap_allow_rebond(gap->service.connection_handle);
+            gap_aci_allow_rebond(gap->service.connection_handle);
             break;
 
         case ACI_GAP_ADDR_NOT_RESOLVED_VSEVT_CODE:
@@ -263,7 +296,7 @@ BleEventFlowStatus ble_event_app_notification(void* pckt) {
             FURI_LOG_I(TAG, "Verify numeric comparison: %06lu", pin);
             GapEvent event = {.type = GapEventTypePinCodeVerify, .data.pin_code = pin};
             bool result = gap->on_event_cb(event, gap->context);
-            aci_gap_numeric_comparison_value_confirm_yesno(gap->service.connection_handle, result);
+            gap_aci_numeric_comparison_confirm(gap->service.connection_handle, result);
             break;
         }
 
@@ -274,7 +307,7 @@ BleEventFlowStatus ble_event_app_notification(void* pckt) {
                     TAG,
                     "Pairing failed with status: %d. Terminating connection",
                     pairing_complete->Status);
-                aci_gap_terminate(gap->service.connection_handle, 5);
+                gap_aci_terminate(gap->service.connection_handle, 5);
             } else {
                 FURI_LOG_I(TAG, "Pairing complete");
                 GapEvent event = {.type = GapEventTypeConnected};

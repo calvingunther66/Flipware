@@ -26,6 +26,9 @@ tag with no section of its own fails the release job.
 
 ## Unreleased
 
+### Fixed
+- Bluetooth: fixed a pairing reboot ("MPU fault, possibly stack overflow") caused by LTO inlining STM32WPAN HCI command buffers into the BLE event handler and low stack headroom in the BT service (#178)
+
 ### Added
 - Flash module slots (Phases 1–2): moved `lib/lfrfid` out of resident flash into an on-demand 36 KiB XIP flash slot (`0x080CE000..0x080D7000`, `lfrfid.slot` loaded from `/ext/apps_data/slots/lfrfid.slot`) with zero `.data`/`.bss` RAM overhead, power-loss-safe flash programming, preserved API 88.1 symbols, and a bundled-app multi-library import audit (`scripts/audit_slot_imports.py`, `documentation/ModuleSlots.md`, Part of #106)
 - Website: install Flipware from the browser at flipware-fw.dev/update (Web Serial, Chromium browsers), plus releases, docs and FAQ pages (#175)
