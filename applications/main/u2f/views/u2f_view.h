@@ -2,8 +2,13 @@
 
 #include <gui/view.h>
 
-typedef struct U2fView U2fView;
-typedef void (*U2fOkCallback)(InputType type, void* context);
+typedef enum {
+    U2fViewActionOk,
+    U2fViewActionBack,
+    U2fViewActionMenu,
+} U2fViewAction;
+
+typedef void (*U2fViewActionCallback)(U2fViewAction action, void* context);
 
 typedef enum {
     U2fMsgNotConnected,
@@ -12,7 +17,13 @@ typedef enum {
     U2fMsgAuth,
     U2fMsgSuccess,
     U2fMsgError,
+    U2fMsgFido2Create,
+    U2fMsgFido2SignIn,
+    U2fMsgFido2Reset,
+    U2fMsgFido2Select,
 } U2fViewMsg;
+
+typedef struct U2fView U2fView;
 
 U2fView* u2f_view_alloc(void);
 
@@ -20,6 +31,8 @@ void u2f_view_free(U2fView* u2f);
 
 View* u2f_view_get_view(U2fView* u2f);
 
-void u2f_view_set_ok_callback(U2fView* u2f, U2fOkCallback callback, void* context);
+void u2f_view_set_action_callback(U2fView* u2f, U2fViewActionCallback callback, void* context);
 
 void u2f_view_set_state(U2fView* u2f, U2fViewMsg msg);
+
+void u2f_view_set_prompt_info(U2fView* u2f, const char* rp_id, const char* account);
