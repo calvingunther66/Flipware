@@ -55,6 +55,8 @@ typedef enum {
     FuriHalRtcRegisterHostAuthCounter, /**< Host sign-in: monotonic challenge counter */
     FuriHalRtcRegisterHostAuthFails, /**< Host sign-in: failed responses since last unlock */
     FuriHalRtcRegisterHostAuthFailTime, /**< Host sign-in: RTC timestamp of the last failure */
+    FuriHalRtcRegisterPasskeyEpoch, /**< FIDO2 passkey store: monotonic generation & PIN retries */
+    FuriHalRtcRegisterPasskeyTag, /**< FIDO2 passkey store: MAC tag of anti-rollback state */
 
     FuriHalRtcRegisterMAX, /**< Service value, do not use */
 } FuriHalRtcRegister;

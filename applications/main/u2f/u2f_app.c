@@ -124,6 +124,18 @@ static uint32_t fido2_app_now_ms_cb(void* context) {
     return furi_get_tick() * 1000U / furi_kernel_get_tick_frequency();
 }
 
+static bool fido2_app_is_locked_cb(void* context) {
+    UNUSED(context);
+    return furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock);
+}
+
+static void fido2_app_locked_notify_cb(void* context) {
+    U2fApp* app = context;
+    if(app && app->view_dispatcher) {
+        view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventFido2Locked);
+    }
+}
+
 U2fApp* u2f_app_alloc(void) {
     U2fApp* app = malloc(sizeof(U2fApp));
     memset(app, 0, sizeof(U2fApp));
@@ -179,6 +191,8 @@ U2fApp* u2f_app_alloc(void) {
                    fido2_app_notify_success_cb,
                    fido2_app_now_ms_cb,
                    app)) {
+                fido2_engine_set_lock_callbacks(
+                    app->fido2_engine, fido2_app_is_locked_cb, fido2_app_locked_notify_cb);
                 app->ctaphid = ctaphid_start(app->u2f_instance, app->fido2_engine);
             } else {
                 free(app->fido2_engine);
@@ -191,7 +205,15 @@ U2fApp* u2f_app_alloc(void) {
             u2f_free(app->u2f_instance);
             app->u2f_instance = NULL;
         }
-        scene_manager_next_scene(app->scene_manager, U2fSceneMain);
+        if(app->fido2_engine && fido2_engine_is_rollback_detected(app->fido2_engine)) {
+            app->error = U2fAppErrorRollback;
+            scene_manager_next_scene(app->scene_manager, U2fSceneError);
+        } else {
+            scene_manager_next_scene(app->scene_manager, U2fSceneMain);
+            if(app->fido2_engine && !fido2_engine_get_warning_seen(app->fido2_engine)) {
+                scene_manager_next_scene(app->scene_manager, U2fSceneWarning);
+            }
+        }
     } else {
         app->error = U2fAppErrorNoFiles;
         scene_manager_next_scene(app->scene_manager, U2fSceneError);

@@ -7,6 +7,8 @@ static void u2f_scene_error_event_callback(GuiButtonType result, InputType type,
 
     if((result == GuiButtonTypeLeft) && (type == InputTypeShort)) {
         view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventErrorBack);
+    } else if((result == GuiButtonTypeRight) && (type == InputTypeShort)) {
+        view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventConfirm);
     }
 }
 
@@ -25,6 +27,20 @@ void u2f_scene_error_on_enter(void* context) {
             "No SD card or\napp data found.\nThis app will not\nwork without\nrequired files.");
         widget_add_button_element(
             app->widget, GuiButtonTypeLeft, "Back", u2f_scene_error_event_callback, app);
+    } else if(app->error == U2fAppErrorRollback) {
+        widget_add_icon_element(app->widget, 0, 0, &I_SDQuestion_35x43);
+        widget_add_string_multiline_element(
+            app->widget,
+            81,
+            4,
+            AlignCenter,
+            AlignTop,
+            FontSecondary,
+            "Passkey rollback\ndetected! SD state\nis older than MCU.\nReset passkeys.");
+        widget_add_button_element(
+            app->widget, GuiButtonTypeLeft, "Back", u2f_scene_error_event_callback, app);
+        widget_add_button_element(
+            app->widget, GuiButtonTypeRight, "Reset", u2f_scene_error_event_callback, app);
     }
 
     view_dispatcher_switch_to_view(app->view_dispatcher, U2fAppViewWidget);
@@ -37,6 +53,10 @@ bool u2f_scene_error_on_event(void* context, SceneManagerEvent event) {
     if(event.type == SceneManagerEventTypeCustom) {
         if(event.event == U2fCustomEventErrorBack) {
             view_dispatcher_stop(app->view_dispatcher);
+            consumed = true;
+        } else if(event.event == U2fCustomEventConfirm && app->error == U2fAppErrorRollback) {
+            app->reset_mode = U2fResetModePasskeys;
+            scene_manager_next_scene(app->scene_manager, U2fSceneReset);
             consumed = true;
         }
     }

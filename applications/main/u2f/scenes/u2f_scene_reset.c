@@ -78,9 +78,7 @@ bool u2f_scene_reset_on_event(void* context, SceneManagerEvent event) {
                     return true;
                 }
                 if(app->fido2_engine) {
-                    passkey_store_wipe_all(
-                        &app->fido2_engine->store, app->fido2_engine->store_dir);
-                    fido2_pin_init(&app->fido2_engine->pin, app->fido2_engine->store_dir);
+                    fido2_engine_wipe_and_reset(app->fido2_engine);
                 }
             } else {
                 if(app->u2f_instance) {
@@ -88,7 +86,12 @@ bool u2f_scene_reset_on_event(void* context, SceneManagerEvent event) {
                 }
             }
             notification_message(app->notifications, &sequence_success);
-            scene_manager_previous_scene(app->scene_manager);
+            if(app->error == U2fAppErrorRollback) {
+                app->error = U2fAppErrorNoFiles;
+                scene_manager_next_scene(app->scene_manager, U2fSceneMain);
+            } else {
+                scene_manager_previous_scene(app->scene_manager);
+            }
             return true;
         }
     }

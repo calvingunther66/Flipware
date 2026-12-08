@@ -5,6 +5,7 @@
 enum {
     MenuPasskeys = 0,
     MenuPin,
+    MenuAlwaysUv,
     MenuDeletePasskeys,
     MenuResetLegacyU2f,
     MenuAbout,
@@ -28,15 +29,24 @@ void u2f_scene_menu_on_enter(void* context) {
 
     char pin_label[32];
     if(app->fido2_engine && fido2_pin_is_set(&app->fido2_engine->pin)) {
-        snprintf(
-            pin_label,
-            sizeof(pin_label),
-            "PIN (%u retries)",
-            (unsigned)fido2_pin_get_retries(&app->fido2_engine->pin));
+        uint8_t retries = fido2_pin_get_retries(&app->fido2_engine->pin);
+        if(retries == 0) {
+            snprintf(pin_label, sizeof(pin_label), "PIN (LOCKED OUT)");
+        } else {
+            snprintf(pin_label, sizeof(pin_label), "PIN (%u retries)", (unsigned)retries);
+        }
     } else {
         snprintf(pin_label, sizeof(pin_label), "PIN (Not set)");
     }
     submenu_add_item(app->submenu, pin_label, MenuPin, u2f_scene_menu_callback, app);
+
+    bool always_uv = app->fido2_engine && fido2_engine_get_always_uv(app->fido2_engine);
+    submenu_add_item(
+        app->submenu,
+        always_uv ? "Always UV: ON" : "Always UV: OFF",
+        MenuAlwaysUv,
+        u2f_scene_menu_callback,
+        app);
 
     submenu_add_item(
         app->submenu, "Delete all passkeys", MenuDeletePasskeys, u2f_scene_menu_callback, app);
@@ -56,6 +66,13 @@ bool u2f_scene_menu_on_event(void* context, SceneManagerEvent event) {
             return true;
         case MenuPin:
             scene_manager_next_scene(app->scene_manager, U2fScenePin);
+            return true;
+        case MenuAlwaysUv:
+            if(app->fido2_engine) {
+                fido2_engine_set_always_uv(
+                    app->fido2_engine, !fido2_engine_get_always_uv(app->fido2_engine));
+                u2f_scene_menu_on_enter(app);
+            }
             return true;
         case MenuDeletePasskeys:
             app->reset_mode = U2fResetModePasskeys;

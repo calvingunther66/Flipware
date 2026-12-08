@@ -21,6 +21,7 @@ typedef enum {
     U2fMsgFido2SignIn,
     U2fMsgFido2Reset,
     U2fMsgFido2Select,
+    U2fMsgLocked,
 } U2fViewMsg;
 
 typedef struct U2fView U2fView;

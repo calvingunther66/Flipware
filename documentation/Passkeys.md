@@ -22,7 +22,7 @@ Flipware's **U2F** app (`applications/main/u2f/`, SD `.fap`) supports both **FID
 
 ## Security Note
 
-Passkey private keys are encrypted with the Flipper Zero's hardware-unique secure enclave key and cannot be exported or migrated between devices.
+Passkey private keys and metadata are encrypted with the Flipper Zero's hardware-unique secure enclave key, stored under random opaque filenames, and cannot be exported or migrated between devices. See [PasskeySecurity.md](PasskeySecurity.md) for the full threat model, anti-rollback design, and backup recommendations.
 
 ## Attribution
 
