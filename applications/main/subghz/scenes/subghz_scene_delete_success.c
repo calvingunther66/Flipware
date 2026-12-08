@@ -11,7 +11,7 @@ void subghz_scene_delete_success_on_enter(void* context) {
     SubGhz* subghz = context;
 
     // Setup view
-    Popup* popup = subghz->popup;
+    Popup* popup = subghz_get_popup(subghz);
     popup_set_icon(popup, 0, 2, &I_DolphinMafia_119x62);
     popup_set_header(popup, "Deleted", 80, 19, AlignLeft, AlignBottom);
     popup_set_timeout(popup, 1500);
@@ -52,7 +52,7 @@ bool subghz_scene_delete_success_on_event(void* context, SceneManagerEvent event
 
 void subghz_scene_delete_success_on_exit(void* context) {
     SubGhz* subghz = context;
-    Popup* popup = subghz->popup;
 
-    popup_reset(popup);
+    popup_reset(subghz->popup);
+    subghz_release_lazy_view(subghz, SubGhzViewIdPopup);
 }

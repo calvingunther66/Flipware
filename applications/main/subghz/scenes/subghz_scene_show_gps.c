@@ -43,6 +43,7 @@ void subghz_scene_show_gps_draw_satellites(void* context) {
 void subghz_scene_show_gps_on_enter(void* context) {
     SubGhz* subghz = context;
 
+    subghz_get_widget(subghz);
     subghz_scene_show_gps_draw_satellites(subghz);
 
     if(subghz->gps) {
@@ -85,4 +86,5 @@ void subghz_scene_show_gps_on_exit(void* context) {
     }
 
     widget_reset(subghz->widget);
+    subghz_release_lazy_view(subghz, SubGhzViewIdWidget);
 }

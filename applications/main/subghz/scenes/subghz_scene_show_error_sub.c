@@ -10,7 +10,7 @@ void subghz_scene_show_error_sub_on_enter(void* context) {
     SubGhz* subghz = context;
 
     // Setup view
-    Popup* popup = subghz->popup;
+    Popup* popup = subghz_get_popup(subghz);
     popup_set_icon(popup, 83, 22, &I_WarningDolphinFlip_45x42);
     popup_set_header(popup, furi_string_get_cstr(subghz->error_str), 14, 15, AlignLeft, AlignTop);
     popup_set_timeout(popup, 1500);
@@ -36,9 +36,9 @@ bool subghz_scene_show_error_sub_on_event(void* context, SceneManagerEvent event
 
 void subghz_scene_show_error_sub_on_exit(void* context) {
     SubGhz* subghz = context;
-    Popup* popup = subghz->popup;
 
-    popup_reset(popup);
+    popup_reset(subghz->popup);
+    subghz_release_lazy_view(subghz, SubGhzViewIdPopup);
 
     furi_string_reset(subghz->error_str);
 

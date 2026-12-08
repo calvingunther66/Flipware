@@ -23,8 +23,9 @@ void subghz_scene_show_error_callback(GuiButtonType result, InputType type, void
 
 void subghz_scene_show_error_on_enter(void* context) {
     SubGhz* subghz = context;
+    Widget* widget = subghz_get_widget(subghz);
 
-    widget_add_icon_element(subghz->widget, 0, 0, &I_SDQuestion_35x43);
+    widget_add_icon_element(widget, 0, 0, &I_SDQuestion_35x43);
 
     widget_add_string_multiline_element(
         subghz->widget,
@@ -88,6 +89,7 @@ void subghz_scene_show_error_on_exit(void* context) {
     scene_manager_set_scene_state(
         subghz->scene_manager, SubGhzSceneShowError, SubGhzCustomEventManagerNoSet);
     widget_reset(subghz->widget);
+    subghz_release_lazy_view(subghz, SubGhzViewIdWidget);
     furi_string_reset(subghz->error_str);
     notification_message(subghz->notifications, &sequence_reset_rgb);
 }

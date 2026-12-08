@@ -46,17 +46,19 @@ void subghz_scene_delete_on_enter(void* context) {
         furi_string_get_cstr(frequency_str),
         furi_string_get_cstr(modulation_str));
 
+    Widget* widget = subghz_get_widget(subghz);
+
     widget_add_text_box_element(
-        subghz->widget, 0, 0, 128, 54, AlignCenter, AlignTop, furi_string_get_cstr(text_out), false);
+        widget, 0, 0, 128, 54, AlignCenter, AlignTop, furi_string_get_cstr(text_out), false);
 
     furi_string_free(frequency_str);
     furi_string_free(modulation_str);
     furi_string_free(text_out);
 
     widget_add_button_element(
-        subghz->widget, GuiButtonTypeRight, "Delete", subghz_scene_delete_callback, subghz);
+        widget, GuiButtonTypeRight, "Delete", subghz_scene_delete_callback, subghz);
     widget_add_button_element(
-        subghz->widget, GuiButtonTypeLeft, "Cancel", subghz_scene_delete_callback, subghz);
+        widget, GuiButtonTypeLeft, "Cancel", subghz_scene_delete_callback, subghz);
 
     view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdWidget);
 }
@@ -83,4 +85,5 @@ bool subghz_scene_delete_on_event(void* context, SceneManagerEvent event) {
 void subghz_scene_delete_on_exit(void* context) {
     SubGhz* subghz = context;
     widget_reset(subghz->widget);
+    subghz_release_lazy_view(subghz, SubGhzViewIdWidget);
 }

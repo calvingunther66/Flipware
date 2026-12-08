@@ -11,5 +11,5 @@ struct SubGhzKeystore {
     const char* lazy_files[2];
 };
 
-// Free heap needed before the pending files are read
-#define SUBGHZ_KEYSTORE_LAZY_MIN_FREE_HEAP (12 * 1024)
+// Free heap needed before the pending files are read (~9 KB array + 1.5 KB line buffers)
+#define SUBGHZ_KEYSTORE_LAZY_MIN_FREE_HEAP (22 * 1024)

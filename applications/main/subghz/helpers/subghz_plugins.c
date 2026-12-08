@@ -14,8 +14,9 @@
 #define SUBGHZ_PLUGINS_PATH_FORMAT       EXT_PATH("apps_assets/subghz/plugins/%s")
 // One bundle id per line; bundles listed there are never loaded (saves RAM)
 #define SUBGHZ_PLUGINS_DISABLED_FILE     EXT_PATH("subghz/assets/disabled_plugins.txt")
-// Free heap that has to be left after a bundle is loaded, so the app and the radio keep working
-#define SUBGHZ_PLUGINS_HEAP_RESERVE      (12 * 1024)
+// Free heap left after loading a bundle so SubGhzReceiver, SubGhzWorker,
+// active RPC/screen-stream sessions, and >= 10 KiB capture headroom remain.
+#define SUBGHZ_PLUGINS_HEAP_RESERVE      (28 * 1024)
 // Only the loaded sections are copied to RAM, about half of the file (measured on a device:
 // ws1.fal is 25.8 KB and costs about 9 KB). This is a cheap check before loading; the real
 // check is on the heap that is left after the load (see subghz_plugins_load_slot)
@@ -111,12 +112,14 @@ static bool subghz_plugins_fits_in_heap(const char* path) {
         return false;
     }
     size_t need = info.size / SUBGHZ_PLUGINS_HEAP_FILE_DIVISOR + SUBGHZ_PLUGINS_HEAP_RESERVE;
-    if(memmgr_get_free_heap() < need) {
+    if(memmgr_get_free_heap() < need ||
+       memmgr_heap_get_max_free_block() < (SUBGHZ_PLUGINS_HEAP_RESERVE - 4096U)) {
         FURI_LOG_W(
             TAG,
-            "Not enough memory for %s: %zu free, %zu needed",
+            "Not enough memory for %s: %zu free (max block %zu), %zu needed",
             path,
             memmgr_get_free_heap(),
+            memmgr_heap_get_max_free_block(),
             need);
         return false;
     }

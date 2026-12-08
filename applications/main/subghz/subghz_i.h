@@ -137,5 +137,18 @@ bool subghz_is_locked(SubGhz* subghz);
 void subghz_rx_key_state_set(SubGhz* subghz, SubGhzRxKeyState state);
 SubGhzRxKeyState subghz_rx_key_state_get(SubGhz* subghz);
 
+Popup* subghz_get_popup(SubGhz* subghz);
+TextInput* subghz_get_text_input(SubGhz* subghz);
+ByteInput* subghz_get_byte_input(SubGhz* subghz);
+Widget* subghz_get_widget(SubGhz* subghz);
+VariableItemList* subghz_get_variable_item_list(SubGhz* subghz);
+#ifndef SUBGHZ_ADD_MANUALLY
+SubGhzViewReceiver* subghz_get_receiver(SubGhz* subghz);
+SubGhzViewTransmitter* subghz_get_transmitter(SubGhz* subghz);
+SubGhzFrequencyAnalyzer* subghz_get_frequency_analyzer(SubGhz* subghz);
+SubGhzReadRAW* subghz_get_read_raw(SubGhz* subghz);
+#endif
+void subghz_release_lazy_view(SubGhz* subghz, SubGhzViewId view_id);
+
 extern const NotificationSequence subghz_sequence_rx;
 extern const NotificationSequence subghz_sequence_rx_locked;

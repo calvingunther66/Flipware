@@ -14,9 +14,10 @@ void subghz_scene_need_saving_callback(GuiButtonType result, InputType type, voi
 
 void subghz_scene_need_saving_on_enter(void* context) {
     SubGhz* subghz = context;
+    Widget* widget = subghz_get_widget(subghz);
 
     widget_add_string_multiline_element(
-        subghz->widget, 64, 13, AlignCenter, AlignCenter, FontPrimary, "Discard Signals?");
+        widget, 64, 13, AlignCenter, AlignCenter, FontPrimary, "Discard Signals?");
     widget_add_string_multiline_element(
         subghz->widget,
         64,
@@ -82,4 +83,5 @@ bool subghz_scene_need_saving_on_event(void* context, SceneManagerEvent event) {
 void subghz_scene_need_saving_on_exit(void* context) {
     SubGhz* subghz = context;
     widget_reset(subghz->widget);
+    subghz_release_lazy_view(subghz, SubGhzViewIdWidget);
 }

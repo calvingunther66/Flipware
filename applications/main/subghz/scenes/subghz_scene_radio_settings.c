@@ -184,7 +184,7 @@ static void subghz_scene_receiver_config_set_protocol_file_names(VariableItem* i
 void subghz_scene_radio_settings_on_enter(void* context) {
     SubGhz* subghz = context;
 
-    VariableItemList* variable_item_list = subghz->variable_item_list;
+    VariableItemList* variable_item_list = subghz_get_variable_item_list(subghz);
     int32_t value_index;
     VariableItem* item;
 
@@ -285,4 +285,5 @@ void subghz_scene_radio_settings_on_exit(void* context) {
     SubGhz* subghz = context;
     variable_item_list_set_selected_item(subghz->variable_item_list, 0);
     variable_item_list_reset(subghz->variable_item_list);
+    subghz_release_lazy_view(subghz, SubGhzViewIdVariableItemList);
 }

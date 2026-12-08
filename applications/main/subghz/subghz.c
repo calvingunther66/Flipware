@@ -96,8 +96,121 @@ static void subghz_load_custom_presets(SubGhzSetting* setting) {
 #endif
 }
 
+#define SUBGHZ_LAZY_VIEW_GETTER(fn_name, RetType, field, view_id, alloc_call, get_view_call) \
+    RetType* fn_name(SubGhz* subghz) {                                                       \
+        furi_assert(subghz);                                                                 \
+        if(!subghz->field) {                                                                 \
+            subghz->field = (alloc_call);                                                    \
+            view_dispatcher_add_view(                                                        \
+                subghz->view_dispatcher, (view_id), get_view_call(subghz->field));           \
+        }                                                                                    \
+        return subghz->field;                                                                \
+    }
+
+#define SUBGHZ_RELEASE_CASE(view_id, field, free_call)                \
+    case(view_id):                                                    \
+        if(subghz->field) {                                           \
+            view_dispatcher_remove_view(subghz->view_dispatcher, id); \
+            free_call(subghz->field);                                 \
+            subghz->field = NULL;                                     \
+        }                                                             \
+        break
+
+SUBGHZ_LAZY_VIEW_GETTER(
+    subghz_get_popup,
+    Popup,
+    popup,
+    SubGhzViewIdPopup,
+    popup_alloc(),
+    popup_get_view)
+SUBGHZ_LAZY_VIEW_GETTER(
+    subghz_get_text_input,
+    TextInput,
+    text_input,
+    SubGhzViewIdTextInput,
+    text_input_alloc(),
+    text_input_get_view)
+SUBGHZ_LAZY_VIEW_GETTER(
+    subghz_get_byte_input,
+    ByteInput,
+    byte_input,
+    SubGhzViewIdByteInput,
+    byte_input_alloc(),
+    byte_input_get_view)
+SUBGHZ_LAZY_VIEW_GETTER(
+    subghz_get_widget,
+    Widget,
+    widget,
+    SubGhzViewIdWidget,
+    widget_alloc(),
+    widget_get_view)
+SUBGHZ_LAZY_VIEW_GETTER(
+    subghz_get_variable_item_list,
+    VariableItemList,
+    variable_item_list,
+    SubGhzViewIdVariableItemList,
+    variable_item_list_alloc(),
+    variable_item_list_get_view)
+#ifndef SUBGHZ_ADD_MANUALLY
+SUBGHZ_LAZY_VIEW_GETTER(
+    subghz_get_receiver,
+    SubGhzViewReceiver,
+    subghz_receiver,
+    SubGhzViewIdReceiver,
+    subghz_view_receiver_alloc(),
+    subghz_view_receiver_get_view)
+SUBGHZ_LAZY_VIEW_GETTER(
+    subghz_get_transmitter,
+    SubGhzViewTransmitter,
+    subghz_transmitter,
+    SubGhzViewIdTransmitter,
+    subghz_view_transmitter_alloc(),
+    subghz_view_transmitter_get_view)
+SUBGHZ_LAZY_VIEW_GETTER(
+    subghz_get_frequency_analyzer,
+    SubGhzFrequencyAnalyzer,
+    subghz_frequency_analyzer,
+    SubGhzViewIdFrequencyAnalyzer,
+    subghz_frequency_analyzer_alloc(subghz->txrx),
+    subghz_frequency_analyzer_get_view)
+SUBGHZ_LAZY_VIEW_GETTER(
+    subghz_get_read_raw,
+    SubGhzReadRAW,
+    subghz_read_raw,
+    SubGhzViewIdReadRAW,
+    subghz_read_raw_alloc(subghz->raw_send_only),
+    subghz_read_raw_get_view)
+#endif
+
+void subghz_release_lazy_view(SubGhz* subghz, SubGhzViewId view_id) {
+    furi_assert(subghz);
+    SubGhzViewId id = view_id;
+    switch(view_id) {
+        SUBGHZ_RELEASE_CASE(SubGhzViewIdPopup, popup, popup_free);
+        SUBGHZ_RELEASE_CASE(SubGhzViewIdTextInput, text_input, text_input_free);
+        SUBGHZ_RELEASE_CASE(SubGhzViewIdByteInput, byte_input, byte_input_free);
+        SUBGHZ_RELEASE_CASE(SubGhzViewIdWidget, widget, widget_free);
+        SUBGHZ_RELEASE_CASE(
+            SubGhzViewIdVariableItemList, variable_item_list, variable_item_list_free);
+#ifndef SUBGHZ_ADD_MANUALLY
+        SUBGHZ_RELEASE_CASE(SubGhzViewIdReceiver, subghz_receiver, subghz_view_receiver_free);
+        SUBGHZ_RELEASE_CASE(
+            SubGhzViewIdTransmitter, subghz_transmitter, subghz_view_transmitter_free);
+        SUBGHZ_RELEASE_CASE(
+            SubGhzViewIdFrequencyAnalyzer,
+            subghz_frequency_analyzer,
+            subghz_frequency_analyzer_free);
+        SUBGHZ_RELEASE_CASE(SubGhzViewIdReadRAW, subghz_read_raw, subghz_read_raw_free);
+        SUBGHZ_RELEASE_CASE(SubGhzViewIdCompare, subghz_compare, subghz_view_compare_free);
+#endif
+    default:
+        break;
+    }
+}
+
 SubGhz* subghz_alloc(bool alloc_for_tx_only) {
-    SubGhz* subghz = malloc(sizeof(SubGhz));
+    SubGhz* subghz = calloc(1, sizeof(SubGhz));
+    subghz->raw_send_only = alloc_for_tx_only;
 
     subghz->file_path = furi_string_alloc();
     subghz->file_path_tmp = furi_string_alloc();
@@ -125,82 +238,15 @@ SubGhz* subghz_alloc(bool alloc_for_tx_only) {
     subghz->txrx = subghz_txrx_alloc();
 
     if(!alloc_for_tx_only) {
-        // SubMenu
+        // SubMenu (lightweight root menu; heavy views are allocated lazily on scene enter)
         subghz->submenu = submenu_alloc();
         view_dispatcher_add_view(
             subghz->view_dispatcher, SubGhzViewIdMenu, submenu_get_view(subghz->submenu));
-
-#ifndef SUBGHZ_ADD_MANUALLY
-        // Receiver
-        subghz->subghz_receiver = subghz_view_receiver_alloc();
-        view_dispatcher_add_view(
-            subghz->view_dispatcher,
-            SubGhzViewIdReceiver,
-            subghz_view_receiver_get_view(subghz->subghz_receiver));
-#endif
-    }
-    // Popup
-    subghz->popup = popup_alloc();
-    view_dispatcher_add_view(
-        subghz->view_dispatcher, SubGhzViewIdPopup, popup_get_view(subghz->popup));
-    if(!alloc_for_tx_only) {
-        // Text Input
-        subghz->text_input = text_input_alloc();
-        view_dispatcher_add_view(
-            subghz->view_dispatcher,
-            SubGhzViewIdTextInput,
-            text_input_get_view(subghz->text_input));
-
-        // Byte Input
-        subghz->byte_input = byte_input_alloc();
-        view_dispatcher_add_view(
-            subghz->view_dispatcher,
-            SubGhzViewIdByteInput,
-            byte_input_get_view(subghz->byte_input));
-
-        // Custom Widget
-        subghz->widget = widget_alloc();
-        view_dispatcher_add_view(
-            subghz->view_dispatcher, SubGhzViewIdWidget, widget_get_view(subghz->widget));
     }
     //Dialog
     subghz->dialogs = furi_record_open(RECORD_DIALOGS);
 
 #ifndef SUBGHZ_ADD_MANUALLY
-    // Transmitter
-    subghz->subghz_transmitter = subghz_view_transmitter_alloc();
-    view_dispatcher_add_view(
-        subghz->view_dispatcher,
-        SubGhzViewIdTransmitter,
-        subghz_view_transmitter_get_view(subghz->subghz_transmitter));
-#endif
-    if(!alloc_for_tx_only) {
-        // Variable Item List
-        subghz->variable_item_list = variable_item_list_alloc();
-        view_dispatcher_add_view(
-            subghz->view_dispatcher,
-            SubGhzViewIdVariableItemList,
-            variable_item_list_get_view(subghz->variable_item_list));
-
-#ifndef SUBGHZ_ADD_MANUALLY
-        // Frequency Analyzer
-        // View knows too much
-        subghz->subghz_frequency_analyzer = subghz_frequency_analyzer_alloc(subghz->txrx);
-        view_dispatcher_add_view(
-            subghz->view_dispatcher,
-            SubGhzViewIdFrequencyAnalyzer,
-            subghz_frequency_analyzer_get_view(subghz->subghz_frequency_analyzer));
-#endif
-    }
-
-#ifndef SUBGHZ_ADD_MANUALLY
-    // Read RAW
-    subghz->subghz_read_raw = subghz_read_raw_alloc(alloc_for_tx_only);
-    view_dispatcher_add_view(
-        subghz->view_dispatcher,
-        SubGhzViewIdReadRAW,
-        subghz_read_raw_get_view(subghz->subghz_read_raw));
-
     //init threshold rssi
     subghz->threshold_rssi = subghz_threshold_rssi_alloc();
 
@@ -306,67 +352,33 @@ void subghz_free(SubGhz* subghz, bool alloc_for_tx_only) {
     subghz_txrx_sleep(subghz->txrx);
 #endif
 
-    if(!alloc_for_tx_only) {
-#ifndef SUBGHZ_ADD_MANUALLY
-        // Receiver
-        view_dispatcher_remove_view(subghz->view_dispatcher, SubGhzViewIdReceiver);
-        subghz_view_receiver_free(subghz->subghz_receiver);
-#endif
-
-        // TextInput
-        view_dispatcher_remove_view(subghz->view_dispatcher, SubGhzViewIdTextInput);
-        text_input_free(subghz->text_input);
-
-        // ByteInput
-        view_dispatcher_remove_view(subghz->view_dispatcher, SubGhzViewIdByteInput);
-        byte_input_free(subghz->byte_input);
-
-        // Custom Widget
-        view_dispatcher_remove_view(subghz->view_dispatcher, SubGhzViewIdWidget);
-        widget_free(subghz->widget);
-    }
     //Dialog
     furi_record_close(RECORD_DIALOGS);
 
-#ifndef SUBGHZ_ADD_MANUALLY
-    // Transmitter
-    view_dispatcher_remove_view(subghz->view_dispatcher, SubGhzViewIdTransmitter);
-    subghz_view_transmitter_free(subghz->subghz_transmitter);
-#endif
-    if(!alloc_for_tx_only) {
-        // Variable Item List
-        view_dispatcher_remove_view(subghz->view_dispatcher, SubGhzViewIdVariableItemList);
-        variable_item_list_free(subghz->variable_item_list);
-
-#ifndef SUBGHZ_ADD_MANUALLY
-        // Frequency Analyzer
-        view_dispatcher_remove_view(subghz->view_dispatcher, SubGhzViewIdFrequencyAnalyzer);
-        subghz_frequency_analyzer_free(subghz->subghz_frequency_analyzer);
-#endif
-    }
-#ifndef SUBGHZ_ADD_MANUALLY
-    // Read RAW
-    view_dispatcher_remove_view(subghz->view_dispatcher, SubGhzViewIdReadRAW);
-    subghz_read_raw_free(subghz->subghz_read_raw);
-#endif
     if(!alloc_for_tx_only) {
         // Submenu
         view_dispatcher_remove_view(subghz->view_dispatcher, SubGhzViewIdMenu);
         submenu_free(subghz->submenu);
     }
-    // Compare: only allocated while its scene is open. An exit that skips the scene's
-    // on_exit (loader close, RPC app exit) leaves it registered, and view_dispatcher_free()
-    // checks that every view has been removed. Add Manually never opens it.
+
+    // Release any lazily allocated views still attached (e.g. closed via loader/RPC).
+    static const SubGhzViewId lazy_views[] = {
+        SubGhzViewIdPopup,
+        SubGhzViewIdTextInput,
+        SubGhzViewIdByteInput,
+        SubGhzViewIdWidget,
+        SubGhzViewIdVariableItemList,
 #ifndef SUBGHZ_ADD_MANUALLY
-    if(subghz->subghz_compare) {
-        view_dispatcher_remove_view(subghz->view_dispatcher, SubGhzViewIdCompare);
-        subghz_view_compare_free(subghz->subghz_compare);
-        subghz->subghz_compare = NULL;
-    }
+        SubGhzViewIdReceiver,
+        SubGhzViewIdTransmitter,
+        SubGhzViewIdFrequencyAnalyzer,
+        SubGhzViewIdReadRAW,
+        SubGhzViewIdCompare,
 #endif
-    // Popup
-    view_dispatcher_remove_view(subghz->view_dispatcher, SubGhzViewIdPopup);
-    popup_free(subghz->popup);
+    };
+    for(size_t i = 0; i < COUNT_OF(lazy_views); i++) {
+        subghz_release_lazy_view(subghz, lazy_views[i]);
+    }
 
     // Scene manager
     scene_manager_free(subghz->scene_manager);

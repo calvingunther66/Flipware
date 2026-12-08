@@ -92,7 +92,7 @@ void subghz_scene_set_counter_on_enter(void* context) {
     }
 
     // Setup view
-    ByteInput* byte_input = subghz->byte_input;
+    ByteInput* byte_input = subghz_get_byte_input(subghz);
     byte_input_set_header_text(byte_input, "Enter COUNTER in hex");
 
     byte_input_set_result_callback(
@@ -309,4 +309,5 @@ void subghz_scene_set_counter_on_exit(void* context) {
     // Clear view
     byte_input_set_result_callback(subghz->byte_input, NULL, NULL, NULL, NULL, 0);
     byte_input_set_header_text(subghz->byte_input, "");
+    subghz_release_lazy_view(subghz, SubGhzViewIdByteInput);
 }
