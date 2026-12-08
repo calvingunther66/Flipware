@@ -136,6 +136,7 @@ typedef struct {
     uint8_t rp_id_hash[32];
     char rp_id[FIDO2_MAX_RP_ID_LEN];
     char user_name[FIDO2_MAX_USER_NAME_LEN];
+    char filename[40];
     uint32_t created_at;
     uint8_t cred_protect;
 } Fido2CredentialIndexEntry;

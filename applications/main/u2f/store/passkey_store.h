@@ -15,6 +15,31 @@
 
 #define FIDO2_PASSKEYS_DIR "/ext/u2f/passkeys"
 
+typedef struct {
+    uint32_t generation;
+    uint32_t counter_floor;
+    uint8_t pin_retries;
+    bool pin_locked_out;
+    bool always_uv;
+    bool warning_seen;
+    bool rollback_detected;
+    bool initialized;
+} PasskeyStoreState;
+
+#ifdef U2F_HOST_TEST
+typedef uint32_t (*PasskeyHostRtcGetFn)(uint8_t reg_index, void* ctx);
+typedef void (*PasskeyHostRtcSetFn)(uint8_t reg_index, uint32_t value, void* ctx);
+void passkey_store_set_host_test_env(
+    const char* int_state_path,
+    PasskeyHostRtcGetFn rtc_get,
+    PasskeyHostRtcSetFn rtc_set,
+    void* ctx);
+#endif
+
+bool passkey_state_load(PasskeyStoreState* state);
+bool passkey_state_save(PasskeyStoreState* state);
+bool passkey_state_reset(PasskeyStoreState* state);
+
 bool passkey_store_atomic_write(
     const char* dir,
     const char* filename,

@@ -536,9 +536,318 @@ static void test_ctap2_full_flow(void) {
     fido2_engine_deinit(&engine);
 }
 
+typedef struct {
+    uint32_t rtc_regs[2];
+    bool locked;
+    uint32_t locked_notified;
+} HardeningHostCtx;
+
+static uint32_t hardening_rtc_get(uint8_t idx, void* ctx) {
+    HardeningHostCtx* h = ctx;
+    return h->rtc_regs[idx & 1U];
+}
+
+static void hardening_rtc_set(uint8_t idx, uint32_t value, void* ctx) {
+    HardeningHostCtx* h = ctx;
+    h->rtc_regs[idx & 1U] = value;
+}
+
+static bool hardening_is_locked(void* ctx) {
+    HardeningHostCtx* h = ctx;
+    return h->locked;
+}
+
+static void hardening_locked_notify(void* ctx) {
+    HardeningHostCtx* h = ctx;
+    h->locked_notified++;
+}
+
+static bool bytes_contain(const uint8_t* hay, size_t hay_len, const char* needle) {
+    size_t nlen = strlen(needle);
+    if(nlen == 0 || hay_len < nlen) return false;
+    for(size_t i = 0; i <= hay_len - nlen; i++) {
+        if(memcmp(hay + i, needle, nlen) == 0) return true;
+    }
+    return false;
+}
+
+static void test_store_hardening(void) {
+    char base_tmpl[] = "/tmp/u2f_hard_XXXXXX";
+    char* base_dir = mkdtemp(base_tmpl);
+    assert(base_dir != NULL);
+
+    char store_dir[256];
+    char state_path[256];
+    char state_backup_path[256];
+    snprintf(store_dir, sizeof(store_dir), "%s/passkeys", base_dir);
+    snprintf(state_path, sizeof(state_path), "%s/int_state.bin", base_dir);
+    snprintf(state_backup_path, sizeof(state_backup_path), "%s/int_state.bak", base_dir);
+    assert(mkdir(store_dir, 0700) == 0);
+
+    HardeningHostCtx hctx = {0};
+    passkey_store_set_host_test_env(state_path, hardening_rtc_get, hardening_rtc_set, &hctx);
+
+    TestCtx ctx = {
+        .counter = 0,
+        .now_ms = 1000,
+        .next_approval = Fido2ApprovalApproved,
+    };
+    memset(ctx.legacy_device_key, 0x42, 32);
+
+    Fido2Engine engine;
+    assert(fido2_engine_init(
+        &engine,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    fido2_engine_set_lock_callbacks(&engine, hardening_is_locked, hardening_locked_notify);
+    fido2_engine_set_lock_callbacks(&engine, hardening_is_locked, hardening_locked_notify);
+    engine.cb_context = &ctx;
+
+    /* Verify /int state file exists and is strictly < 64 bytes */
+    struct stat st;
+    assert(stat(state_path, &st) == 0);
+    assert(st.st_size > 0 && st.st_size < 64);
+    assert(hctx.rtc_regs[0] != 0);
+
+    /* 1. Whole-record sealing + opaque random filenames */
+    uint8_t req[512];
+    uint8_t resp[1024];
+    uint8_t cdh[32];
+    memset(cdh, 0x5A, sizeof(cdh));
+    uint8_t uid[8] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+
+    size_t qlen = build_make_cred_req(
+        req,
+        sizeof(req),
+        cdh,
+        "secret-rp.example",
+        uid,
+        sizeof(uid),
+        "alice@secret-rp.example",
+        true,
+        NULL,
+        0,
+        NULL,
+        0,
+        0,
+        false);
+    size_t rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+    assert(engine.store.count == 1);
+
+    /* Scan store_dir: filename must be 32 hex + ".pk" (35 chars), no plaintext metadata in file */
+    DIR* d = opendir(store_dir);
+    assert(d != NULL);
+    struct dirent* ent;
+    char pk_file_path[300] = {0};
+    int pk_count = 0;
+    while((ent = readdir(d)) != NULL) {
+        size_t nlen = strlen(ent->d_name);
+        if(nlen > 3 && strcmp(ent->d_name + nlen - 3, ".pk") == 0) {
+            assert(nlen == 35);
+            snprintf(pk_file_path, sizeof(pk_file_path), "%s/%s", store_dir, ent->d_name);
+            pk_count++;
+        }
+    }
+    closedir(d);
+    assert(pk_count == 1);
+
+    FILE* pf = fopen(pk_file_path, "rb");
+    assert(pf != NULL);
+    uint8_t raw_pk[1200];
+    size_t raw_len = fread(raw_pk, 1, sizeof(raw_pk), pf);
+    fclose(pf);
+    assert(raw_len > 64);
+    assert(!bytes_contain(raw_pk, raw_len, "secret-rp.example"));
+    assert(!bytes_contain(raw_pk, raw_len, "alice@secret-rp.example"));
+
+    /* Save a backup of /int state at an older generation before advancing state */
+    FILE* sf = fopen(state_path, "rb");
+    assert(sf != NULL);
+    uint8_t old_state_buf[64];
+    size_t old_state_len = fread(old_state_buf, 1, sizeof(old_state_buf), sf);
+    fclose(sf);
+    FILE* bf = fopen(state_backup_path, "wb");
+    assert(bf != NULL);
+    assert(fwrite(old_state_buf, 1, old_state_len, bf) == old_state_len);
+    fclose(bf);
+
+    /* 2. Tamper test: flipping 1 byte of .pk file causes passkey_store_init to reject it */
+    raw_pk[30] ^= 0x01;
+    pf = fopen(pk_file_path, "wb");
+    assert(pf != NULL);
+    assert(fwrite(raw_pk, 1, raw_len, pf) == raw_len);
+    fclose(pf);
+
+    Fido2CredentialStore tampered_store;
+    assert(passkey_store_init(&tampered_store, store_dir));
+    assert(tampered_store.count == 0);
+
+    /* Restore valid .pk byte */
+    raw_pk[30] ^= 0x01;
+    pf = fopen(pk_file_path, "wb");
+    assert(pf != NULL);
+    assert(fwrite(raw_pk, 1, raw_len, pf) == raw_len);
+    fclose(pf);
+
+    /* 3. Desktop lock check & always_uv */
+    HardeningHostCtx lock_ctx = hctx;
+    fido2_engine_set_lock_callbacks(&engine, hardening_is_locked, hardening_locked_notify);
+    engine.cb_context = &lock_ctx;
+    lock_ctx.locked = true;
+    rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_OPERATION_DENIED);
+    assert(lock_ctx.locked_notified == 1);
+
+    /* getInfo still succeeds while locked */
+    uint8_t info_req[1] = {Fido2CmdGetInfo};
+    rlen = fido2_engine_handle_cbor(&engine, info_req, 1, resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+
+    lock_ctx.locked = false;
+    engine.cb_context = &ctx;
+
+    /* always_uv requires PIN when no PIN is set */
+    assert(fido2_engine_set_always_uv(&engine, true));
+    rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_PIN_REQUIRED);
+    assert(fido2_engine_set_always_uv(&engine, false));
+
+    /* 4. Signature counter floor survives SD counter rollback */
+    ctx.counter = 0; /* simulate rolled-back /ext/u2f/cnt.u2f */
+    uint8_t ga_req[256];
+    Fido2CborEncoder ga_enc;
+    assert(fido2_cbor_encoder_init(&ga_enc, ga_req + 1, sizeof(ga_req) - 1));
+    ga_req[0] = Fido2CmdGetAssertion;
+    assert(fido2_cbor_encode_map(&ga_enc, 2));
+    assert(fido2_cbor_encode_uint(&ga_enc, 0x01) &&
+           fido2_cbor_encode_text(&ga_enc, "secret-rp.example"));
+    assert(fido2_cbor_encode_uint(&ga_enc, 0x02) &&
+           fido2_cbor_encode_bytes(&ga_enc, cdh, sizeof(cdh)));
+    rlen = fido2_engine_handle_cbor(
+        &engine, ga_req, 1 + fido2_cbor_encoder_size(&ga_enc), resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+    assert(engine.state.counter_floor == 2);
+
+    /* 5. Anti-rollback: restoring older /int state while RTC is newer is rejected */
+    fido2_engine_deinit(&engine);
+    bf = fopen(state_backup_path, "rb");
+    assert(bf != NULL);
+    assert(fread(old_state_buf, 1, old_state_len, bf) == old_state_len);
+    fclose(bf);
+    sf = fopen(state_path, "wb");
+    assert(sf != NULL);
+    assert(fwrite(old_state_buf, 1, old_state_len, sf) == old_state_len);
+    fclose(sf);
+
+    assert(fido2_engine_init(
+        &engine,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    assert(fido2_engine_is_rollback_detected(&engine));
+    assert(engine.store.count == 0);
+    rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_OPERATION_DENIED);
+
+    /* Reset recovers cleanly */
+    assert(fido2_engine_wipe_and_reset(&engine));
+    assert(!fido2_engine_is_rollback_detected(&engine));
+
+    /* Deleting /int state while RTC != 0 also triggers rollback_detected */
+    fido2_engine_deinit(&engine);
+    assert(unlink(state_path) == 0);
+    assert(fido2_engine_init(
+        &engine,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    assert(fido2_engine_is_rollback_detected(&engine));
+
+    /* Reset recovers cleanly from missing /int state */
+    assert(fido2_engine_wipe_and_reset(&engine));
+    assert(!fido2_engine_is_rollback_detected(&engine));
+
+    /* 6. Cold battery-pull (RTC == 0) re-anchors gracefully from enclave-sealed /int */
+    uint32_t saved_gen = engine.state.generation;
+    fido2_engine_deinit(&engine);
+    hctx.rtc_regs[0] = 0;
+    hctx.rtc_regs[1] = 0;
+    assert(fido2_engine_init(
+        &engine,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    assert(!fido2_engine_is_rollback_detected(&engine));
+    assert(engine.state.generation == saved_gen);
+    assert(hctx.rtc_regs[0] != 0);
+
+    /* 7. 8-wrong-PIN permanent lockout survives reboot & SD pin.dat restore */
+    assert(fido2_pin_set_plaintext(&engine.pin, store_dir, "123456") == FIDO2_OK);
+    for(int i = 0; i < 8; i++) {
+        if(i > 0 && (i % 3) == 0) {
+            fido2_engine_on_usb_connect(&engine);
+        }
+        uint8_t st_pin = fido2_pin_verify_plaintext(&engine.pin, store_dir, "999999");
+        if(i == 7) {
+            assert(st_pin == FIDO2_ERR_PIN_BLOCKED);
+        } else if((i % 3) == 2) {
+            assert(st_pin == FIDO2_ERR_PIN_AUTH_BLOCKED);
+        } else {
+            assert(st_pin == FIDO2_ERR_PIN_INVALID);
+        }
+    }
+    assert(fido2_pin_get_retries(&engine.pin) == 0);
+    assert(engine.state.pin_locked_out);
+
+    /* Reboot + delete pin.dat: lockout MUST persist */
+    fido2_engine_deinit(&engine);
+    passkey_store_remove_file(store_dir, "pin.dat");
+    assert(fido2_engine_init(
+        &engine,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    assert(fido2_pin_get_retries(&engine.pin) == 0);
+    assert(engine.state.pin_locked_out);
+    assert(fido2_pin_set_plaintext(&engine.pin, store_dir, "654321") == FIDO2_ERR_PIN_BLOCKED);
+    rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_PIN_BLOCKED);
+
+    /* Only wipe/reset clears lockout */
+    assert(fido2_engine_wipe_and_reset(&engine));
+    assert(fido2_pin_get_retries(&engine.pin) == FIDO2_PIN_RETRIES_MAX);
+    assert(!engine.state.pin_locked_out);
+
+    fido2_engine_deinit(&engine);
+    passkey_store_set_host_test_env(NULL, NULL, NULL, NULL);
+}
+
 int main(void) {
     test_cbor_codec();
     test_ctap2_full_flow();
+    test_store_hardening();
     printf("u2f_ctap2 host tests passed!\n");
     return 0;
 }

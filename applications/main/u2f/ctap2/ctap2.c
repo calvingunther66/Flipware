@@ -58,10 +58,66 @@ bool fido2_engine_init(
     engine->now_ms_fn = now_ms_fn;
     engine->cb_context = cb_context;
 
-    if(!passkey_store_init(&engine->store, engine->store_dir)) return false;
-    if(!fido2_pin_init(&engine->pin, engine->store_dir)) return false;
+    if(!passkey_state_load(&engine->state)) return false;
+    if(!engine->state.rollback_detected) {
+        if(!passkey_store_init(&engine->store, engine->store_dir)) return false;
+    }
+    if(!fido2_pin_init_with_state(&engine->pin, engine->store_dir, &engine->state)) return false;
     engine->usb_connect_ms = fido2_now_ms(engine);
     return true;
+}
+
+void fido2_engine_set_lock_callbacks(
+    Fido2Engine* engine,
+    Fido2IsLockedFn is_locked_fn,
+    Fido2LockedNotifyFn locked_notify_fn) {
+    if(!engine) return;
+    engine->is_locked_fn = is_locked_fn;
+    engine->locked_notify_fn = locked_notify_fn;
+}
+
+bool fido2_engine_is_rollback_detected(const Fido2Engine* engine) {
+    return engine && engine->state.rollback_detected;
+}
+
+bool fido2_engine_get_always_uv(const Fido2Engine* engine) {
+    return engine && engine->state.always_uv;
+}
+
+bool fido2_engine_set_always_uv(Fido2Engine* engine, bool always_uv) {
+    if(!engine) return false;
+    engine->state.always_uv = always_uv;
+    return passkey_state_save(&engine->state);
+}
+
+bool fido2_engine_get_warning_seen(const Fido2Engine* engine) {
+    return engine && engine->state.warning_seen;
+}
+
+bool fido2_engine_mark_warning_seen(Fido2Engine* engine) {
+    if(!engine) return false;
+    if(engine->state.warning_seen) return true;
+    engine->state.warning_seen = true;
+    return passkey_state_save(&engine->state);
+}
+
+bool fido2_engine_wipe_and_reset(Fido2Engine* engine) {
+    if(!engine) return false;
+    fido2_queue_clear(engine);
+    if(!passkey_store_wipe_all(&engine->store, engine->store_dir)) return false;
+    if(!passkey_state_reset(&engine->state)) return false;
+    return fido2_pin_init_with_state(&engine->pin, engine->store_dir, &engine->state);
+}
+
+static uint32_t fido2_next_counter(Fido2Engine* engine) {
+    uint32_t cnt = engine->counter_fn ? engine->counter_fn(engine->cb_context) : 1U;
+    if(cnt == 0) return 0;
+    if(cnt <= engine->state.counter_floor) {
+        cnt = engine->state.counter_floor + 1U;
+    }
+    engine->state.counter_floor = cnt;
+    if(!passkey_state_save(&engine->state)) return 0;
+    return cnt;
 }
 
 void fido2_engine_deinit(Fido2Engine* engine) {
@@ -665,6 +721,9 @@ static uint8_t fido2_handle_make_credential(
     } else if(s->has_pin_auth) {
         status = FIDO2_ERR_PIN_NOT_SET;
         goto cleanup;
+    } else if(engine->state.always_uv) {
+        status = FIDO2_ERR_PIN_REQUIRED;
+        goto cleanup;
     }
 
     /* Check excludeList (both passkeys and legacy U2F handles) */
@@ -726,7 +785,7 @@ static uint8_t fido2_handle_make_credential(
         goto cleanup;
     }
 
-    uint32_t sign_count = engine->counter_fn ? engine->counter_fn(engine->cb_context) : 1U;
+    uint32_t sign_count = fido2_next_counter(engine);
     if(sign_count == 0) {
         status = FIDO2_ERR_OTHER;
         goto cleanup;
@@ -1303,6 +1362,9 @@ static uint8_t fido2_handle_get_assertion(
             FIDO2_PIN_PERM_GA);
         if(status != FIDO2_OK) goto cleanup;
         uv_verified = true;
+    } else if(engine->state.always_uv) {
+        status = FIDO2_ERR_PIN_REQUIRED;
+        goto cleanup;
     }
 
     uint8_t rp_hash[32];
@@ -1377,7 +1439,7 @@ static uint8_t fido2_handle_get_assertion(
                     goto cleanup;
                 }
             }
-            uint32_t sign_count = engine->counter_fn ? engine->counter_fn(engine->cb_context) : 1U;
+            uint32_t sign_count = fido2_next_counter(engine);
             if(sign_count == 0) {
                 fido2_crypto_secure_zero(legacy_priv, sizeof(legacy_priv));
                 status = FIDO2_ERR_OTHER;
@@ -1443,7 +1505,7 @@ static uint8_t fido2_handle_get_assertion(
         goto cleanup;
     }
 
-    uint32_t sign_count = engine->counter_fn ? engine->counter_fn(engine->cb_context) : 1U;
+    uint32_t sign_count = fido2_next_counter(engine);
     if(sign_count == 0) {
         fido2_crypto_secure_zero(priv_key, sizeof(priv_key));
         status = FIDO2_ERR_OTHER;
@@ -1523,7 +1585,7 @@ static uint8_t fido2_handle_get_next_assertion(
         return FIDO2_ERR_OTHER;
     }
 
-    uint32_t sign_count = engine->counter_fn ? engine->counter_fn(engine->cb_context) : 1U;
+    uint32_t sign_count = fido2_next_counter(engine);
     uint8_t rp_hash[32];
     fido2_crypto_sha256((const uint8_t*)engine->queue_rp_id, strlen(engine->queue_rp_id), rp_hash);
 
@@ -1571,8 +1633,7 @@ static uint8_t fido2_handle_reset(Fido2Engine* engine) {
     if(status != FIDO2_OK) return status;
 
     fido2_queue_clear(engine);
-    if(!passkey_store_wipe_all(&engine->store, engine->store_dir) ||
-       !fido2_pin_init(&engine->pin, engine->store_dir)) {
+    if(!fido2_engine_wipe_and_reset(engine)) {
         return FIDO2_ERR_OTHER;
     }
     if(engine->notify_success_fn) engine->notify_success_fn(engine->cb_context);
@@ -1596,6 +1657,24 @@ size_t fido2_engine_handle_cbor(
     size_t body_len = req_len - 1;
     size_t out_len = 0;
     uint8_t status = FIDO2_ERR_INVALID_COMMAND;
+
+    if(cmd != Fido2CmdGetInfo) {
+        if(engine->is_locked_fn && engine->is_locked_fn(engine->cb_context)) {
+            if(engine->locked_notify_fn) engine->locked_notify_fn(engine->cb_context);
+            resp[0] = FIDO2_ERR_OPERATION_DENIED;
+            return 1;
+        }
+        if(engine->state.rollback_detected && cmd != Fido2CmdReset) {
+            resp[0] = FIDO2_ERR_OPERATION_DENIED;
+            return 1;
+        }
+        if((engine->state.pin_locked_out || engine->pin.pin_retries == 0) &&
+           (cmd == Fido2CmdMakeCredential || cmd == Fido2CmdGetAssertion ||
+            cmd == Fido2CmdGetNextAssertion)) {
+            resp[0] = FIDO2_ERR_PIN_BLOCKED;
+            return 1;
+        }
+    }
 
     switch(cmd) {
     case Fido2CmdGetInfo:

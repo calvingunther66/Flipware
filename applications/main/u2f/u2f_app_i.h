@@ -20,6 +20,7 @@
 
 typedef enum {
     U2fAppErrorNoFiles,
+    U2fAppErrorRollback,
 } U2fAppError;
 
 typedef enum {
@@ -42,6 +43,7 @@ typedef enum {
     U2fCustomEventFido2Prompt,
     U2fCustomEventFido2PromptEnd,
     U2fCustomEventFido2Success,
+    U2fCustomEventFido2Locked,
 
     U2fCustomEventPinEntered,
     U2fCustomEventErrorBack,

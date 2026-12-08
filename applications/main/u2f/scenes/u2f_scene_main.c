@@ -98,6 +98,10 @@ bool u2f_scene_main_on_event(void* context, SceneManagerEvent event) {
                 app->u2f_view, app->usb_connected ? U2fMsgIdle : U2fMsgNotConnected);
         } else if(event.event == U2fCustomEventOpenMenu) {
             scene_manager_next_scene(app->scene_manager, U2fSceneMenu);
+        } else if(event.event == U2fCustomEventFido2Locked) {
+            notification_message(app->notifications, &sequence_set_red_255);
+            u2f_view_set_state(app->u2f_view, U2fMsgLocked);
+            furi_timer_start(app->timer, U2F_SUCCESS_TIMEOUT);
         } else if(event.event == U2fCustomEventDataError) {
             notification_message(app->notifications, &sequence_set_red_255);
             furi_timer_stop(app->timer);

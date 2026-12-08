@@ -62,6 +62,11 @@ static bool fido2_pin_save(const Fido2PinState* state, const char* store_dir) {
 
     ok = passkey_store_atomic_write(store_dir, PIN_FILE_NAME, (const uint8_t*)&file, sizeof(file));
     fido2_crypto_secure_zero(&file, sizeof(file));
+    if(ok && state->store_state) {
+        state->store_state->pin_retries = state->pin_retries;
+        state->store_state->pin_locked_out = (state->pin_retries == 0);
+        ok = passkey_state_save(state->store_state);
+    }
     return ok;
 }
 
@@ -96,9 +101,13 @@ static bool fido2_pin_regen_key_agreement(Fido2PinState* state) {
         state->key_agreement.public_y);
 }
 
-bool fido2_pin_init(Fido2PinState* state, const char* store_dir) {
+bool fido2_pin_init_with_state(
+    Fido2PinState* state,
+    const char* store_dir,
+    PasskeyStoreState* store_state) {
     if(!state || !store_dir) return false;
     memset(state, 0, sizeof(*state));
+    state->store_state = store_state;
     if(!fido2_crypto_enclave_ensure()) return false;
 
     if(!fido2_pin_load(state, store_dir)) {
@@ -109,8 +118,20 @@ bool fido2_pin_init(Fido2PinState* state, const char* store_dir) {
         /* Power-on/app-start clears auth_blocked */
         state->consecutive_mismatches = 0;
     }
+    if(store_state) {
+        if(store_state->pin_locked_out || store_state->pin_retries == 0) {
+            state->pin_retries = 0;
+        } else if(state->pin_retries > store_state->pin_retries) {
+            /* Never allow an older pin.dat on SD to restore PIN retries */
+            state->pin_retries = store_state->pin_retries;
+        }
+    }
     state->auth_blocked = false;
     return fido2_pin_regen_key_agreement(state);
+}
+
+bool fido2_pin_init(Fido2PinState* state, const char* store_dir) {
+    return fido2_pin_init_with_state(state, store_dir, NULL);
 }
 
 void fido2_pin_reset_runtime(Fido2PinState* state) {
@@ -144,6 +165,9 @@ static void
 
 uint8_t fido2_pin_set_plaintext(Fido2PinState* state, const char* store_dir, const char* pin) {
     if(!state || !store_dir || !pin) return FIDO2_ERR_INVALID_PARAMETER;
+    if(state->store_state && (state->store_state->pin_locked_out || state->pin_retries == 0)) {
+        return FIDO2_ERR_PIN_BLOCKED;
+    }
     size_t len = strlen(pin);
     if(!fido2_pin_valid_length((const uint8_t*)pin, len)) {
         return FIDO2_ERR_PIN_POLICY_VIOLATION;
@@ -473,6 +497,9 @@ uint8_t fido2_pin_handle_command(
         return FIDO2_OK;
     }
     case PinSubSetPin: {
+        if(state->store_state && (state->store_state->pin_locked_out || state->pin_retries == 0)) {
+            return FIDO2_ERR_PIN_BLOCKED;
+        }
         if(state->pin_set) return FIDO2_ERR_NOT_ALLOWED;
         if(!has_key_agree || !pin_auth || !new_pin_enc) return FIDO2_ERR_MISSING_PARAMETER;
 

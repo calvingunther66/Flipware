@@ -43,9 +43,12 @@ typedef bool (*Fido2LegacyDeriveFn)(
 
 typedef void (*Fido2NotifyFn)(void* context);
 typedef uint32_t (*Fido2NowMsFn)(void* context);
+typedef bool (*Fido2IsLockedFn)(void* context);
+typedef void (*Fido2LockedNotifyFn)(void* context);
 
 typedef struct {
     char store_dir[128];
+    PasskeyStoreState state;
     Fido2CredentialStore store;
     Fido2PinState pin;
     uint32_t usb_connect_ms;
@@ -68,6 +71,8 @@ typedef struct {
     Fido2LegacyDeriveFn legacy_derive_fn;
     Fido2NotifyFn notify_success_fn;
     Fido2NowMsFn now_ms_fn;
+    Fido2IsLockedFn is_locked_fn;
+    Fido2LockedNotifyFn locked_notify_fn;
     void* cb_context;
 } Fido2Engine;
 
@@ -82,6 +87,18 @@ bool fido2_engine_init(
     void* cb_context);
 
 void fido2_engine_deinit(Fido2Engine* engine);
+
+void fido2_engine_set_lock_callbacks(
+    Fido2Engine* engine,
+    Fido2IsLockedFn is_locked_fn,
+    Fido2LockedNotifyFn locked_notify_fn);
+
+bool fido2_engine_is_rollback_detected(const Fido2Engine* engine);
+bool fido2_engine_get_always_uv(const Fido2Engine* engine);
+bool fido2_engine_set_always_uv(Fido2Engine* engine, bool always_uv);
+bool fido2_engine_get_warning_seen(const Fido2Engine* engine);
+bool fido2_engine_mark_warning_seen(Fido2Engine* engine);
+bool fido2_engine_wipe_and_reset(Fido2Engine* engine);
 
 void fido2_engine_on_usb_connect(Fido2Engine* engine);
 void fido2_engine_on_usb_disconnect(Fido2Engine* engine);
