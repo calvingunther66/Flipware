@@ -13,6 +13,8 @@
 #include <lib/toolbox/args.h>
 #include <lib/toolbox/strint.h>
 #include <toolbox/pipe.h>
+#include <gui/gui.h>
+#include <input/input.h>
 
 // Close to ISO, `date +'%Y-%m-%d %H:%M:%S %u'`
 #define CLI_DATE_FORMAT "%.4d-%.2d-%.2d %.2d:%.2d:%.2d %d"
@@ -580,6 +582,76 @@ void cli_command_clear(PipeSide* pipe, FuriString* args, void* context) {
     printf("\e[2J\e[H");
 }
 
+#define SCREEN_W 128
+#define SCREEN_H 64
+
+typedef struct {
+    FuriThreadId thread;
+    uint8_t* frame;
+} CliScreenCtx;
+
+static void cli_screen_callback(uint8_t* data, size_t size, CanvasOrientation o, void* context) {
+    CliScreenCtx* ctx = context;
+    if(size != SCREEN_W * SCREEN_H / 8) return;
+    // HorizontalFlip is rendered rotated by 180 degrees: turn it back upright,
+    // which reverses both the byte order and the bits (rows) within each byte
+    bool flip = (o == CanvasOrientationHorizontalFlip);
+    for(size_t i = 0; i < size; i++) {
+        if(flip) {
+            ctx->frame[size - 1 - i] = __RBIT(data[i]) >> 24;
+        } else {
+            ctx->frame[i] = data[i];
+        }
+    }
+    furi_thread_flags_set(ctx->thread, 1);
+}
+
+static bool cli_screen_pixel(const uint8_t* f, uint8_t x, uint8_t y) {
+    return f[(y >> 3) * SCREEN_W + x] & (1 << (y & 7));
+}
+
+static void cli_screen_print(const uint8_t* f) {
+    static const char* const glyph[4] = {" ", "\xE2\x96\x84", "\xE2\x96\x80", "\xE2\x96\x88"};
+    char line[SCREEN_W * 3 + 1];
+    for(uint8_t y = 0; y < SCREEN_H; y += 2) {
+        char* p = line;
+        for(uint8_t x = 0; x < SCREEN_W; x++) {
+            const char* g =
+                glyph[(cli_screen_pixel(f, x, y) ? 2 : 0) | (cli_screen_pixel(f, x, y + 1) ? 1 : 0)];
+            while(*g)
+                *p++ = *g++;
+        }
+        *p = 0;
+        printf("%s\r\n", line);
+    }
+}
+
+static void cli_command_screen(PipeSide* pipe, FuriString* args, void* context) {
+    UNUSED(context);
+    const bool stream = furi_string_cmp_str(args, "-s") == 0;
+    if(!stream && !furi_string_empty(args)) {
+        cli_print_usage("screen", "[-s]", furi_string_get_cstr(args));
+        return;
+    }
+
+    uint8_t frame[SCREEN_W * SCREEN_H / 8];
+    CliScreenCtx ctx = {.thread = furi_thread_get_current_id(), .frame = frame};
+    Gui* gui = furi_record_open(RECORD_GUI);
+    do {
+        furi_thread_flags_clear(1);
+        gui_add_framebuffer_callback(gui, cli_screen_callback, &ctx);
+        const uint32_t flags = furi_thread_flags_wait(1, FuriFlagWaitAny, 1000);
+        // Removing takes the canvas lock, so frame is stable from here on.
+        // Every add needs exactly one remove: both assert on a mismatch
+        gui_remove_framebuffer_callback(gui, cli_screen_callback, &ctx);
+        if(flags & FuriFlagError) break;
+        if(stream) printf(ANSI_CURSOR_POS("1", "1"));
+        cli_screen_print(frame);
+        fflush(stdout);
+    } while(stream && cli_sleep(pipe, 100));
+    furi_record_close(RECORD_GUI);
+}
+
 void cli_main_commands_init(CliRegistry* registry) {
     cli_registry_add_command(
         registry, "!", CliCommandFlagParallelSafe, cli_command_info, (void*)true);
@@ -594,6 +666,8 @@ void cli_main_commands_init(CliRegistry* registry) {
     cli_registry_add_command(registry, "echo", CliCommandFlagParallelSafe, cli_command_echo, NULL);
     cli_registry_add_command(
         registry, "sleep", CliCommandFlagParallelSafe, cli_command_sleep, NULL);
+    cli_registry_add_command_ex(
+        registry, "screen", CliCommandFlagParallelSafe, cli_command_screen, NULL, 3072);
 }
 
 CLI_COMMAND_INTERFACE(src, cli_command_src, CliCommandFlagParallelSafe, 768, CLI_APPID);
