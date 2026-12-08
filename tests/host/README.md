@@ -9,6 +9,7 @@ and runs one test; a non-zero exit means it failed.
 | `host_auth` | Host sign-in core: known-answer vectors, parser and DER fuzzing, ASan and UBSan |
 | `lfrfid_manual_format` | 125 kHz RFID "Add Manually" formats and the protocols behind them |
 | `subghz_plugins` | The Sub-GHz plugin bundle table matches the plugin sources and the app manifest |
+| `menu_styles` | The `MenuStyle` enum matches `menu.c`'s plugin table, plugin sources, and `gui/application.fam` |
 | `subghz_compare` | Sub-GHz capture compare (the test source sits in `applications/main/subghz/helpers/tests/`) |
 | `infrared_decoder` | Every infrared protocol round-trips, and random and damaged timings never break a decoder (ASan and UBSan) |
 | `text_input` | On-screen keyboard drawing with texts up to 600 characters and every cursor position (ASan and UBSan) |
