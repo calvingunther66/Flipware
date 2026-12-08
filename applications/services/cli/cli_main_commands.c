@@ -13,6 +13,8 @@
 #include <lib/toolbox/args.h>
 #include <lib/toolbox/strint.h>
 #include <toolbox/pipe.h>
+#include <gui/gui.h>
+#include <input/input.h>
 
 // Close to ISO, `date +'%Y-%m-%d %H:%M:%S %u'`
 #define CLI_DATE_FORMAT "%.4d-%.2d-%.2d %.2d:%.2d:%.2d %d"
@@ -580,6 +582,99 @@ void cli_command_clear(PipeSide* pipe, FuriString* args, void* context) {
     printf("\e[2J\e[H");
 }
 
+#define SCREEN_W 128
+#define SCREEN_H 64
+
+typedef struct {
+    FuriThreadId thread;
+    uint8_t* frame;
+} CliScreenCtx;
+
+static void cli_screen_callback(uint8_t* data, size_t size, CanvasOrientation o, void* context) {
+    CliScreenCtx* ctx = context;
+    if(size != SCREEN_W * SCREEN_H / 8) return;
+    // Panel is stored flipped for the HorizontalFlip orientation
+    bool flip = (o == CanvasOrientationHorizontalFlip);
+    for(size_t i = 0; i < size; i++)
+        ctx->frame[flip ? size - 1 - i : i] = data[i];
+    furi_thread_flags_set(ctx->thread, 1);
+}
+
+static bool cli_screen_pixel(const uint8_t* f, uint8_t x, uint8_t y) {
+    return f[(y >> 3) * SCREEN_W + x] & (1 << (y & 7));
+}
+
+static void cli_screen_print(const uint8_t* f) {
+    static const char* const glyph[4] = {" ", "\xE2\x96\x84", "\xE2\x96\x80", "\xE2\x96\x88"};
+    char line[SCREEN_W * 3 + 1];
+    for(uint8_t y = 0; y < SCREEN_H; y += 2) {
+        char* p = line;
+        for(uint8_t x = 0; x < SCREEN_W; x++) {
+            const char* g =
+                glyph[(cli_screen_pixel(f, x, y) ? 2 : 0) | (cli_screen_pixel(f, x, y + 1) ? 1 : 0)];
+            while(*g)
+                *p++ = *g++;
+        }
+        *p = 0;
+        printf("%s\r\n", line);
+    }
+}
+
+static void cli_command_screen(PipeSide* pipe, FuriString* args, void* context) {
+    UNUSED(context);
+    static const char* const keys[] = {"up", "down", "right", "left", "ok", "back"};
+    bool stream = false;
+
+    if(furi_string_start_with(args, "key")) {
+        furi_string_right(args, 3);
+        furi_string_trim(args);
+        bool long_press = furi_string_end_with(args, " long");
+        if(long_press) furi_string_left(args, furi_string_size(args) - 5);
+        for(uint8_t k = 0; k < COUNT_OF(keys); k++) {
+            if(furi_string_cmp(args, keys[k])) continue;
+            FuriPubSub* events = furi_record_open(RECORD_INPUT_EVENTS);
+            InputEvent e = {.sequence_source = INPUT_SEQUENCE_SOURCE_SOFTWARE, .key = k};
+            e.sequence_counter = furi_get_tick();
+            const InputType seq[3] = {
+                InputTypePress, long_press ? InputTypeLong : InputTypeShort, InputTypeRelease};
+            for(uint8_t i = 0; i < 3; i++) {
+                e.type = seq[i];
+                furi_pubsub_publish(events, &e);
+                furi_delay_ms(long_press && i == 0 ? 600 : 20);
+            }
+            furi_record_close(RECORD_INPUT_EVENTS);
+            return;
+        }
+        cli_print_usage("screen", "key <up|down|left|right|ok|back> [long]", "");
+        return;
+    }
+    if(furi_string_cmp_str(args, "-s") == 0) {
+        stream = true;
+    } else if(furi_string_size(args)) {
+        cli_print_usage("screen", "[-s] | key <up|down|left|right|ok|back> [long]", "");
+        return;
+    }
+
+    uint8_t frame[SCREEN_W * SCREEN_H / 8];
+    CliScreenCtx ctx = {.thread = furi_thread_get_current_id(), .frame = frame};
+    Gui* gui = furi_record_open(RECORD_GUI);
+    furi_thread_flags_clear(1);
+    gui_add_framebuffer_callback(gui, cli_screen_callback, &ctx);
+    do {
+        if(furi_thread_flags_wait(1, FuriFlagWaitAny, 1000) & FuriFlagError) break;
+        // Callback holds no lock on frame past the flag; remove before reading
+        gui_remove_framebuffer_callback(gui, cli_screen_callback, &ctx);
+        if(stream) printf(ANSI_CURSOR_POS("1", "1"));
+        cli_screen_print(frame);
+        fflush(stdout);
+        if(!stream || !cli_sleep(pipe, 100)) break;
+        furi_thread_flags_clear(1);
+        gui_add_framebuffer_callback(gui, cli_screen_callback, &ctx);
+    } while(true);
+    gui_remove_framebuffer_callback(gui, cli_screen_callback, &ctx);
+    furi_record_close(RECORD_GUI);
+}
+
 void cli_main_commands_init(CliRegistry* registry) {
     cli_registry_add_command(
         registry, "!", CliCommandFlagParallelSafe, cli_command_info, (void*)true);
@@ -594,6 +689,8 @@ void cli_main_commands_init(CliRegistry* registry) {
     cli_registry_add_command(registry, "echo", CliCommandFlagParallelSafe, cli_command_echo, NULL);
     cli_registry_add_command(
         registry, "sleep", CliCommandFlagParallelSafe, cli_command_sleep, NULL);
+    cli_registry_add_command_ex(
+        registry, "screen", CliCommandFlagParallelSafe, cli_command_screen, NULL, 2048);
 }
 
 CLI_COMMAND_INTERFACE(src, cli_command_src, CliCommandFlagParallelSafe, 768, CLI_APPID);

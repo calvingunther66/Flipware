@@ -30,6 +30,7 @@ tag with no section of its own fails the release job.
 - Bluetooth: fixed a pairing reboot ("MPU fault, possibly stack overflow") caused by LTO inlining STM32WPAN HCI command buffers into the BLE event handler and low stack headroom in the BT service (#178)
 
 ### Added
+- CLI: `screen` prints the 128x64 display as half-block characters over USB serial, `screen -s` streams it and `screen key <up|down|left|right|ok|back> [long]` sends input (`documentation/AsciiScreen.md`)
 - Flash module slots (Phases 1–2): moved `lib/lfrfid` out of resident flash into an on-demand 36 KiB XIP flash slot (`0x080CE000..0x080D7000`, `lfrfid.slot` loaded from `/ext/apps_data/slots/lfrfid.slot`) with zero `.data`/`.bss` RAM overhead, power-loss-safe flash programming, preserved API 88.1 symbols, and a bundled-app multi-library import audit (`scripts/audit_slot_imports.py`, `documentation/ModuleSlots.md`, Part of #106)
 - U2F: FIDO2/CTAP2.0 passkeys (`makeCredential`, `getAssertion`, `getNextAssertion`, `clientPIN` P1/P2, `credProtect`, `hmac-secret`, Passkeys/PIN/Reset/About UI) while keeping legacy U2F keys working over both CTAP1 and CTAP2 (`documentation/Passkeys.md`, #172)
 - U2F: Harden passkey store with whole-record enclave encryption, opaque filenames, `/int` + RTC anti-rollback, Desktop PIN lock enforcement, 8-wrong-PIN permanent lockout, and `Always UV` option (`documentation/PasskeySecurity.md`, #184)
