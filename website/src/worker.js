@@ -78,7 +78,10 @@ async function ghJson(path, env) {
   const headers = { "user-agent": UA, accept: "application/vnd.github+json" };
   if (env?.GITHUB_TOKEN) headers.authorization = `Bearer ${env.GITHUB_TOKEN}`;
   const res = await fetch(`${GITHUB_API}${path}`, { headers });
-  if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+  if (!res.ok) {
+    const limited = res.headers.get("x-ratelimit-remaining") === "0";
+    throw new Error(`GitHub answered ${res.status}${limited ? " (rate limit used up; set GITHUB_TOKEN)" : ""}`);
+  }
   return res.json();
 }
 

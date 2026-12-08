@@ -4,6 +4,7 @@
 import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
 import { inspectDevice, checkFit, installPackage, InstallError } from "./flipper/installer.js";
+import { loadReleases as fetchReleases } from "./releases-api.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -94,9 +95,9 @@ function showReleaseInfo() {
 
 async function loadReleases() {
   try {
-    const res = await fetch("/api/releases");
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-    state.releases = (await res.json()).releases;
+    const { releases, source } = await fetchReleases();
+    if (source !== "site") log("info", "Release list came straight from GitHub; the site's copy wasn't available.");
+    state.releases = releases;
     fillReleases();
   } catch (e) {
     log("error", "Loading releases: " + e.message);
