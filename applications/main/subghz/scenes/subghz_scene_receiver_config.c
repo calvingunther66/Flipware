@@ -510,9 +510,10 @@ void subghz_scene_receiver_config_on_enter(void* context) {
     uint8_t value_index;
     SubGhzSetting* setting = subghz_txrx_get_setting(subghz->txrx);
     SubGhzRadioPreset preset = subghz_txrx_get_preset(subghz->txrx);
+    VariableItemList* variable_item_list = subghz_get_variable_item_list(subghz);
 
     item = variable_item_list_add(
-        subghz->variable_item_list,
+        variable_item_list,
         "Frequency",
         subghz_setting_get_frequency_count(setting),
         subghz_scene_receiver_config_set_frequency,
@@ -790,6 +791,7 @@ void subghz_scene_receiver_config_on_exit(void* context) {
 
     variable_item_list_set_selected_item(subghz->variable_item_list, 0);
     variable_item_list_reset(subghz->variable_item_list);
+    subghz_release_lazy_view(subghz, SubGhzViewIdVariableItemList);
 
     subghz_last_settings_save(subghz->last_settings);
     scene_manager_set_scene_state(

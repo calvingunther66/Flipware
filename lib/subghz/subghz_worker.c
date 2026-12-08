@@ -7,7 +7,7 @@
 // Samples (level+duration edges) the rx callback can queue for the worker
 // thread. 4 bytes each: 2048 = 8 KB (it was 4096 = 16 KB). The thread drains
 // it every few ms, so a burst has to be about 100 ms of edges to overrun it.
-#define SUBGHZ_WORKER_STREAM_SAMPLES 2048
+#define SUBGHZ_WORKER_STREAM_SAMPLES 512
 
 struct SubGhzWorker {
     FuriThread* thread;

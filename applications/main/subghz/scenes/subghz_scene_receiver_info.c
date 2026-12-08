@@ -129,6 +129,7 @@ void subghz_scene_receiver_info_on_enter(void* context) {
     SubGhz* subghz = context;
 
     subghz_custom_btns_reset();
+    subghz_get_widget(subghz);
 
     subghz_scene_receiver_info_draw_widget(subghz);
 
@@ -254,5 +255,6 @@ void subghz_scene_receiver_info_on_exit(void* context) {
     SubGhz* subghz = context;
 
     widget_reset(subghz->widget);
+    subghz_release_lazy_view(subghz, SubGhzViewIdWidget);
     subghz_txrx_reset_dynamic_and_custom_btns(subghz->txrx);
 }

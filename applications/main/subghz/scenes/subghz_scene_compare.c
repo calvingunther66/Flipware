@@ -190,9 +190,5 @@ bool subghz_scene_compare_on_event(void* context, SceneManagerEvent event) {
 
 void subghz_scene_compare_on_exit(void* context) {
     SubGhz* subghz = context;
-    if(subghz->subghz_compare) {
-        view_dispatcher_remove_view(subghz->view_dispatcher, SubGhzViewIdCompare);
-        subghz_view_compare_free(subghz->subghz_compare);
-        subghz->subghz_compare = NULL;
-    }
+    subghz_release_lazy_view(subghz, SubGhzViewIdCompare);
 }

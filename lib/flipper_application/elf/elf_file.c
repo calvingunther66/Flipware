@@ -244,10 +244,22 @@ typedef struct ELFTrampolineSlab {
     uint8_t data[TRAMPOLINES_PER_SLAB * TRAMPOLINE_STRIDE] __attribute__((aligned(4)));
 } ELFTrampolineSlab;
 
+static void* elf_try_malloc(size_t size) {
+    if(size == 0) return NULL;
+    furi_kernel_lock();
+    void* ptr = (memmgr_heap_get_max_free_block() >= size + 64U) ? malloc(size) : NULL;
+    furi_kernel_unlock();
+    return ptr;
+}
+
 static JMPTrampoline* elf_create_trampoline(ELFFile* elf, Elf32_Addr addr) {
     ELFTrampolineSlab* slab = elf->trampoline_slabs;
     if(!slab || slab->used == TRAMPOLINES_PER_SLAB) {
-        slab = malloc(sizeof(ELFTrampolineSlab));
+        slab = elf_try_malloc(sizeof(ELFTrampolineSlab));
+        if(!slab) {
+            FURI_LOG_E(TAG, "Not enough memory for trampoline slab");
+            return NULL;
+        }
         slab->next = elf->trampoline_slabs;
         slab->used = 0;
         elf->trampoline_slabs = slab;
@@ -260,7 +272,7 @@ static JMPTrampoline* elf_create_trampoline(ELFFile* elf, Elf32_Addr addr) {
     return trampoline;
 }
 
-static void elf_relocate_jmp_call(ELFFile* elf, Elf32_Addr relAddr, int type, Elf32_Addr symAddr) {
+static bool elf_relocate_jmp_call(ELFFile* elf, Elf32_Addr relAddr, int type, Elf32_Addr symAddr) {
     int offset, hi, lo, s, j1, j2, i1, i2, imm10, imm11;
     int to_thumb, is_call, blx_bit = 1 << 12;
 
@@ -305,7 +317,9 @@ static void elf_relocate_jmp_call(ELFFile* elf, Elf32_Addr relAddr, int type, El
 
             Elf32_Addr addr;
             if(!address_cache_get(elf->trampoline_cache, symAddr, &addr)) {
-                addr = (Elf32_Addr)elf_create_trampoline(elf, symAddr);
+                JMPTrampoline* trampoline = elf_create_trampoline(elf, symAddr);
+                if(!trampoline) return false;
+                addr = (Elf32_Addr)trampoline;
                 address_cache_put(elf->trampoline_cache, symAddr, addr);
             }
 
@@ -329,6 +343,7 @@ static void elf_relocate_jmp_call(ELFFile* elf, Elf32_Addr relAddr, int type, El
     (*(uint16_t*)relAddr) = (uint16_t)((hi & 0xf800) | (s << 10) | imm10);
     (*(uint16_t*)(relAddr + 2)) =
         (uint16_t)((lo & 0xc000) | (j1 << 13) | blx_bit | (j2 << 11) | imm11);
+    return true;
 }
 
 static void elf_relocate_mov(Elf32_Addr relAddr, int type, Elf32_Addr symAddr) {
@@ -379,7 +394,7 @@ static bool elf_relocate_symbol(ELFFile* elf, Elf32_Addr relAddr, int type, Elf3
     case R_ARM_THM_PC22:
     case R_ARM_CALL:
     case R_ARM_THM_JUMP24:
-        elf_relocate_jmp_call(elf, relAddr, type, symAddr);
+        if(!elf_relocate_jmp_call(elf, relAddr, type, symAddr)) return false;
         FURI_LOG_D(
             TAG, "  R_ARM_THM_CALL/JMP relocated is 0x%08X", (unsigned int)*((uint32_t*)relAddr));
         break;
@@ -488,7 +503,12 @@ typedef enum {
 
 static bool elf_load_debug_link(ELFFile* elf, Elf32_Shdr* section_header) {
     elf->debug_link_info.debug_link_size = section_header->sh_size;
-    elf->debug_link_info.debug_link = malloc(section_header->sh_size);
+    elf->debug_link_info.debug_link = elf_try_malloc(section_header->sh_size);
+    if(!elf->debug_link_info.debug_link) {
+        elf->debug_link_info.debug_link_size = 0;
+        FURI_LOG_W(TAG, "Not enough memory for debug link");
+        return true;
+    }
 
     return storage_file_seek(elf->fd, section_header->sh_offset, true) &&
            storage_file_read(elf->fd, elf->debug_link_info.debug_link, section_header->sh_size) ==
@@ -760,9 +780,14 @@ static bool fast_rel_read(FastRelReader* r, void* out, size_t size) {
 }
 
 static bool elf_relocate_fast(ELFFile* elf, ELFSection* s) {
+    uint8_t* buffer = elf_try_malloc(FAST_REL_BUFFER_SIZE);
+    if(!buffer) {
+        FURI_LOG_E(TAG, "Not enough memory for fast relocation buffer");
+        return false;
+    }
     FastRelReader reader = {
         .elf = elf,
-        .buffer = malloc(FAST_REL_BUFFER_SIZE),
+        .buffer = buffer,
         .buffer_pos = 0,
         .buffer_len = 0,
         .file_pos = s->fast_rel_offset,
@@ -1025,7 +1050,8 @@ static bool elf_find_section_fast(ELFFile* elf, const char* name, Elf32_Shdr* fo
     // Reading one 40-byte header and one name per section costs about six
     // storage round trips per section; instead read the headers in batches
     // and the section-name table in one go. Everything here is temporary.
-    Elf32_Shdr* headers = malloc(sizeof(Elf32_Shdr) * ELF_SECTION_BATCH);
+    Elf32_Shdr* headers = elf_try_malloc(sizeof(Elf32_Shdr) * ELF_SECTION_BATCH);
+    if(!headers) return false;
     char* names = NULL;
     size_t names_size = 0;
     bool result = false;
@@ -1033,14 +1059,16 @@ static bool elf_find_section_fast(ELFFile* elf, const char* name, Elf32_Shdr* fo
     do {
         const size_t strtab_size = elf->section_table_strings_size;
         if(strtab_size > 0 && strtab_size <= ELF_SHSTRTAB_CACHE_MAX) {
-            names = malloc(strtab_size + 1);
-            if(storage_file_seek(elf->fd, elf->section_table_strings, true) &&
-               storage_file_read(elf->fd, names, strtab_size) == strtab_size) {
-                names[strtab_size] = 0;
-                names_size = strtab_size;
-            } else {
-                free(names);
-                names = NULL;
+            names = elf_try_malloc(strtab_size + 1);
+            if(names) {
+                if(storage_file_seek(elf->fd, elf->section_table_strings, true) &&
+                   storage_file_read(elf->fd, names, strtab_size) == strtab_size) {
+                    names[strtab_size] = 0;
+                    names_size = strtab_size;
+                } else {
+                    free(names);
+                    names = NULL;
+                }
             }
         }
 
@@ -1193,7 +1221,12 @@ void elf_file_init_debug_info(ELFFile* elf, ELFDebugInfo* debug_info) {
 
     // init mmap
     debug_info->mmap_entry_count = ELFSectionDict_size(elf->sections);
-    debug_info->mmap_entries = malloc(sizeof(ELFMemoryMapEntry) * debug_info->mmap_entry_count);
+    debug_info->mmap_entries =
+        elf_try_malloc(sizeof(ELFMemoryMapEntry) * debug_info->mmap_entry_count);
+    if(!debug_info->mmap_entries) {
+        debug_info->mmap_entry_count = 0;
+        return;
+    }
     uint32_t mmap_entry_idx = 0;
 
     ELFSectionDict_it_t it;

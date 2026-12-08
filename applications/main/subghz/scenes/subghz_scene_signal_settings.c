@@ -114,7 +114,7 @@ void subghz_scene_signal_settings_variable_item_list_enter_callback(void* contex
         furi_string_cat_str(byte_input_text, "-bits counter in HEX");
 
         // Setup byte_input view
-        ByteInput* byte_input = subghz->byte_input;
+        ByteInput* byte_input = subghz_get_byte_input(subghz);
         byte_input_set_header_text(byte_input, furi_string_get_cstr(byte_input_text));
 
         byte_input_set_result_callback(
@@ -133,7 +133,7 @@ void subghz_scene_signal_settings_variable_item_list_enter_callback(void* contex
         furi_string_cat_str(byte_input_text, "-bits button in HEX");
 
         // Setup byte_input view
-        ByteInput* byte_input = subghz->byte_input;
+        ByteInput* byte_input = subghz_get_byte_input(subghz);
         byte_input_set_header_text(byte_input, furi_string_get_cstr(byte_input_text));
 
         byte_input_set_result_callback(
@@ -197,7 +197,7 @@ void subghz_scene_signal_settings_on_enter(void* context) {
     bool button_not_available = true;
 
     //Create and Enable/Disable variable_item_list depending on current values
-    VariableItemList* variable_item_list = subghz->variable_item_list;
+    VariableItemList* variable_item_list = subghz_get_variable_item_list(subghz);
     int32_t value_index;
     VariableItem* item;
 
@@ -349,7 +349,11 @@ void subghz_scene_signal_settings_on_exit(void* context) {
     // Clear views
     variable_item_list_set_selected_item(subghz->variable_item_list, 0);
     variable_item_list_reset(subghz->variable_item_list);
-    byte_input_set_result_callback(subghz->byte_input, NULL, NULL, NULL, NULL, 0);
-    byte_input_set_header_text(subghz->byte_input, "");
+    subghz_release_lazy_view(subghz, SubGhzViewIdVariableItemList);
+    if(subghz->byte_input) {
+        byte_input_set_result_callback(subghz->byte_input, NULL, NULL, NULL, NULL, 0);
+        byte_input_set_header_text(subghz->byte_input, "");
+        subghz_release_lazy_view(subghz, SubGhzViewIdByteInput);
+    }
     furi_string_free(byte_input_text);
 }

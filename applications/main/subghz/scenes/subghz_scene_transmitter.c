@@ -60,6 +60,7 @@ void subghz_scene_transmitter_on_enter(void* context) {
     SubGhz* subghz = context;
 
     subghz_custom_btns_reset();
+    subghz_get_transmitter(subghz);
 
     if(!subghz_scene_transmitter_update_data_show(subghz)) {
         view_dispatcher_send_custom_event(
@@ -154,4 +155,5 @@ void subghz_scene_transmitter_on_exit(void* context) {
     subghz->state_notifications = SubGhzNotificationStateIDLE;
 
     subghz_txrx_reset_dynamic_and_custom_btns(subghz->txrx);
+    subghz_release_lazy_view(subghz, SubGhzViewIdTransmitter);
 }

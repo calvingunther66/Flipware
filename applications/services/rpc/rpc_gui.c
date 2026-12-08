@@ -408,6 +408,7 @@ static void rpc_system_gui_stop_virtual_display_process(const PB_Main* request, 
     gui_remove_view_port(rpc_gui->gui, rpc_gui->virtual_display_view_port);
     view_port_free(rpc_gui->virtual_display_view_port);
     free(rpc_gui->virtual_display_buffer);
+    rpc_gui->virtual_display_buffer = NULL;
     rpc_gui->virtual_display_view_port = NULL;
     rpc_gui->virtual_display_not_empty = false;
 

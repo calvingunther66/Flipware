@@ -111,6 +111,14 @@ SubGhzTxRx* subghz_txrx_alloc(void) {
     instance->rx_callback_context = NULL;
     instance->receiver_filter_set = false;
     instance->receiver_ignore_filter_set = false;
+#ifndef SUBGHZ_ADD_MANUALLY
+    // Initialize radio device registry before loading protocol plugins so external
+    // radio plugin RAM is already reflected in heap headroom checks.
+    subghz_devices_init();
+    instance->radio_device_type = SubGhzRadioDeviceTypeInternal;
+    instance->radio_device_type =
+        subghz_txrx_radio_device_set(instance, SubGhzRadioDeviceTypeExternalCC1101);
+#endif
     // Firmware protocols plus the plugins (preloaded by modulation in subghz, on demand in Add Manually)
     instance->plugins = subghz_plugins_alloc(&subghz_protocol_registry);
 #ifndef SUBGHZ_ADD_MANUALLY
@@ -127,14 +135,6 @@ SubGhzTxRx* subghz_txrx_alloc(void) {
     subghz_worker_set_pair_callback(
         instance->worker, (SubGhzWorkerPairCallback)subghz_receiver_decode);
     subghz_worker_set_context(instance->worker, instance->receiver);
-
-#ifndef SUBGHZ_ADD_MANUALLY
-    //set default device External
-    subghz_devices_init();
-    instance->radio_device_type = SubGhzRadioDeviceTypeInternal;
-    instance->radio_device_type =
-        subghz_txrx_radio_device_set(instance, SubGhzRadioDeviceTypeExternalCC1101);
-#endif
 
     return instance;
 }

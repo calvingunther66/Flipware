@@ -52,7 +52,7 @@ void subghz_scene_set_seed_on_enter(void* context) {
     *((uint32_t*)byte_ptr) = __bswap32(*((uint32_t*)byte_ptr)); // Convert
 
     // Setup view
-    ByteInput* byte_input = subghz->byte_input;
+    ByteInput* byte_input = subghz_get_byte_input(subghz);
     byte_input_set_header_text(byte_input, "Enter SEED in hex");
     byte_input_set_result_callback(
         byte_input, subghz_scene_set_seed_byte_input_callback, NULL, subghz, byte_ptr, byte_count);
@@ -132,4 +132,5 @@ void subghz_scene_set_seed_on_exit(void* context) {
     // Clear view
     byte_input_set_result_callback(subghz->byte_input, NULL, NULL, NULL, NULL, 0);
     byte_input_set_header_text(subghz->byte_input, "");
+    subghz_release_lazy_view(subghz, SubGhzViewIdByteInput);
 }

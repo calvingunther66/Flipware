@@ -254,6 +254,8 @@ static void subghz_scene_add_to_history_callback(
 
 void subghz_scene_receiver_on_enter(void* context) {
     SubGhz* subghz = context;
+    subghz_release_lazy_view(subghz, SubGhzViewIdReadRAW);
+    subghz_get_receiver(subghz);
     SubGhzHistory* history = subghz->history;
 
     FuriString* item_name = furi_string_alloc();
@@ -550,5 +552,6 @@ bool subghz_scene_receiver_on_event(void* context, SceneManagerEvent event) {
 }
 
 void subghz_scene_receiver_on_exit(void* context) {
-    UNUSED(context);
+    SubGhz* subghz = context;
+    subghz_release_lazy_view(subghz, SubGhzViewIdReceiver);
 }

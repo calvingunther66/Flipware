@@ -37,6 +37,9 @@ tag with no section of its own fails the release job.
 - Sub-GHz: moved 43 built-in protocols (`CAME`, `Nice FLO`, `Princeton`, `GateTX`, `Linear`, `Ansonic`, `Holtek_HT12X`, and others) from firmware flash into SD card plugins (`apps_assets/subghz/plugins`) and added `subghz_environment_load_plugins()` so CLI, JS, Add Manually, and unit tests still load them, freeing ~47.7 KB of firmware flash (API 88.1 → 88.2). Design: `documentation/SubGhzPlugins.md` (#47, #176)
 - Main menu: moved the 8 non-List menu styles (`Wii`, `DSi`, `PS4`, `Vertical`, `C64`, `Compact`, `MNTM`, `CoverFlow`) into SD card `.fal` plugins loaded only while the menu is open (saving ~2.2 KB of internal flash), keeping `List` resident as a fallback when no SD card is present or a plugin fails to load (#125)
 
+### Fixed
+- Sub-GHz, Desktop, and Loader: lazy-loaded Sub-GHz views, fixed frozen animation frame buffer sizing, tightened plugin/keystore/history heap reserves, and extended loader/ELF out-of-memory launch guards so Sub-GHz Read keeps >= 10 KiB free heap with RPC connected (#49).
+
 ## flpw-002 - YYYY-MM-DD
 
 Flipware's second release: independent of upstream, about 65 KB more free flash, and the

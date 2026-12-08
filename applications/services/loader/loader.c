@@ -1,5 +1,6 @@
 #include "loader.h"
 #include "loader_i.h"
+#include "loader_mem.h"
 #include <applications.h>
 #include <storage/storage.h>
 #include <furi_hal.h>
@@ -406,12 +407,11 @@ static const FlipperInternalApplication* loader_find_application_by_name(const c
     return NULL;
 }
 
-// Room the app thread needs beyond its stack: the thread object, its name and
-// the first allocations the app makes before it can show anything.
-#define LOADER_APP_HEAP_MARGIN (1024U)
-
-static bool loader_has_memory_for_stack(Loader* loader, size_t stack_size) {
-    if(memmgr_heap_get_max_free_block() >= stack_size + LOADER_APP_HEAP_MARGIN) return true;
+static bool loader_has_memory_for_app(Loader* loader, size_t stack_size, size_t extra_margin) {
+    if(loader_mem_fits(
+           memmgr_get_free_heap(), memmgr_heap_get_max_free_block(), stack_size, extra_margin)) {
+        return true;
+    }
 
     // Asset packs are only icons and fonts; drop them for this app (they are
     // reloaded when it exits) rather than reboot on an out-of-memory crash.
@@ -419,7 +419,13 @@ static bool loader_has_memory_for_stack(Loader* loader, size_t stack_size) {
         FURI_LOG_W(TAG, "Low memory, unloading asset packs");
         loader->app.unloaded_asset_packs = true;
         asset_packs_free();
-        if(memmgr_heap_get_max_free_block() >= stack_size + LOADER_APP_HEAP_MARGIN) return true;
+        if(loader_mem_fits(
+               memmgr_get_free_heap(),
+               memmgr_heap_get_max_free_block(),
+               stack_size,
+               extra_margin)) {
+            return true;
+        }
     }
 
     return false;
@@ -462,7 +468,7 @@ static bool loader_start_internal_app(
         loader->app.unloaded_asset_packs = false;
     }
 
-    if(!loader_has_memory_for_stack(loader, app->stack_size)) {
+    if(!loader_has_memory_for_app(loader, app->stack_size, 0)) {
         if(loader->app.unloaded_asset_packs) {
             loader->app.unloaded_asset_packs = false;
             asset_packs_init();
@@ -608,6 +614,19 @@ static LoaderMessageLoaderStatusResult loader_start_external_app(
             break;
         }
 
+        const size_t stack_size = flipper_application_get_manifest(loader->app.fap)->stack_size;
+        if(!flipper_application_is_plugin(loader->app.fap) &&
+           !loader_has_memory_for_app(loader, stack_size, LOADER_APP_MAP_MARGIN)) {
+            result.value = loader_make_status_error(
+                LoaderStatusErrorInternal,
+                error_message,
+                "Not enough memory to map %s (stack %zu)",
+                path,
+                stack_size);
+            result.error = LoaderStatusErrorOutOfMemory;
+            break;
+        }
+
         FURI_LOG_I(TAG, "Mapping");
         FlipperApplicationLoadStatus load_status =
             flipper_application_map_to_memory(loader->app.fap);
@@ -664,8 +683,7 @@ static LoaderMessageLoaderStatusResult loader_start_external_app(
             break;
         }
 
-        const size_t stack_size = flipper_application_get_manifest(loader->app.fap)->stack_size;
-        if(!loader_has_memory_for_stack(loader, stack_size)) {
+        if(!loader_has_memory_for_app(loader, stack_size, 0)) {
             result.value = loader_make_status_error(
                 LoaderStatusErrorInternal,
                 error_message,
@@ -700,6 +718,7 @@ static LoaderMessageLoaderStatusResult loader_start_external_app(
         event.type = LoaderEventTypeApplicationLoadFailed;
         furi_pubsub_publish(loader->pubsub, &event);
         if(loader->app.unloaded_asset_packs) {
+            loader->app.unloaded_asset_packs = false;
             asset_packs_init();
         }
     }

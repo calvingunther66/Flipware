@@ -25,20 +25,15 @@ void subghz_scene_delete_raw_on_enter(void* context) {
     snprintf(delete_str, sizeof(delete_str), "\e#Delete %s?\e#", furi_string_get_cstr(file_name));
     furi_string_free(file_name);
 
-    widget_add_text_box_element(
-        subghz->widget, 0, 0, 128, 23, AlignCenter, AlignCenter, delete_str, false);
+    Widget* widget = subghz_get_widget(subghz);
 
-    widget_add_string_element(
-        subghz->widget, 38, 25, AlignLeft, AlignTop, FontSecondary, "RAW signal");
+    widget_add_text_box_element(
+        widget, 0, 0, 128, 23, AlignCenter, AlignCenter, delete_str, false);
+
+    widget_add_string_element(widget, 38, 25, AlignLeft, AlignTop, FontSecondary, "RAW signal");
     subghz_txrx_get_frequency_and_modulation(subghz->txrx, frequency_str, modulation_str, false);
     widget_add_string_element(
-        subghz->widget,
-        35,
-        37,
-        AlignLeft,
-        AlignTop,
-        FontSecondary,
-        furi_string_get_cstr(frequency_str));
+        widget, 35, 37, AlignLeft, AlignTop, FontSecondary, furi_string_get_cstr(frequency_str));
 
     widget_add_string_element(
         subghz->widget,
@@ -82,4 +77,5 @@ bool subghz_scene_delete_raw_on_event(void* context, SceneManagerEvent event) {
 void subghz_scene_delete_raw_on_exit(void* context) {
     SubGhz* subghz = context;
     widget_reset(subghz->widget);
+    subghz_release_lazy_view(subghz, SubGhzViewIdWidget);
 }

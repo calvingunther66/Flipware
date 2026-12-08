@@ -16,7 +16,7 @@ void subghz_scene_save_name_on_enter(void* context) {
     SubGhz* subghz = context;
 
     // Setup view
-    TextInput* text_input = subghz->text_input;
+    TextInput* text_input = subghz_get_text_input(subghz);
     bool dev_name_empty = false;
 
     FuriString* file_name = furi_string_alloc();
@@ -189,4 +189,5 @@ void subghz_scene_save_name_on_exit(void* context) {
 
     // Clear view
     text_input_reset(subghz->text_input);
+    subghz_release_lazy_view(subghz, SubGhzViewIdTextInput);
 }

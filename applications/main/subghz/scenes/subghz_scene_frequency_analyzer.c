@@ -22,8 +22,9 @@ void subghz_scene_frequency_analyzer_callback(SubGhzCustomEvent event, void* con
 
 void subghz_scene_frequency_analyzer_on_enter(void* context) {
     SubGhz* subghz = context;
+    SubGhzFrequencyAnalyzer* frequency_analyzer = subghz_get_frequency_analyzer(subghz);
     subghz_frequency_analyzer_set_callback(
-        subghz->subghz_frequency_analyzer, subghz_scene_frequency_analyzer_callback, subghz);
+        frequency_analyzer, subghz_scene_frequency_analyzer_callback, subghz);
     subghz_frequency_analyzer_feedback_level(
         subghz->subghz_frequency_analyzer,
         subghz->last_settings->frequency_analyzer_feedback_level,
@@ -88,4 +89,5 @@ void subghz_scene_frequency_analyzer_on_exit(void* context) {
     subghz->last_settings->frequency_analyzer_trigger =
         subghz_frequency_analyzer_get_trigger_level(subghz->subghz_frequency_analyzer);
     subghz_last_settings_save(subghz->last_settings);
+    subghz_release_lazy_view(subghz, SubGhzViewIdFrequencyAnalyzer);
 }

@@ -265,14 +265,16 @@ static Icon* bubble_animation_clone_first_frame(const Icon* icon_orig) {
     memcpy(icon_clone, icon_orig, sizeof(Icon));
 
     icon_clone->frames = malloc(sizeof(uint8_t*));
-    /* icon bitmap can be either compressed or not. It is compressed if
-     * compressed size is less than original, so max size for bitmap is
-     * uncompressed (width * height) + 1 byte (in uncompressed case)
-     * for compressed header
+    /* Icon frame 0 starts with CompressHeader: byte 0 is is_compressed; when
+     * non-zero, bytes 2..3 store the little-endian compressed payload length
+     * after the 4-byte header; otherwise it is 1 header byte + 1-bpp XBM data.
      */
-    size_t max_bitmap_size = ROUND_UP_TO(icon_orig->width, 8) * icon_orig->height + 1;
-    FURI_CONST_ASSIGN_PTR(icon_clone->frames[0], malloc(max_bitmap_size));
-    memcpy((void*)icon_clone->frames[0], icon_orig->frames[0], max_bitmap_size);
+    const uint8_t* frame = icon_orig->frames[0];
+    size_t frame_size = frame[0] ?
+                            (4U + ((size_t)frame[2] | ((size_t)frame[3] << 8))) :
+                            ((ROUND_UP_TO(icon_orig->width, 8U) / 8U) * icon_orig->height + 1U);
+    FURI_CONST_ASSIGN_PTR(icon_clone->frames[0], malloc(frame_size));
+    memcpy((void*)icon_clone->frames[0], frame, frame_size);
     FURI_CONST_ASSIGN(icon_clone->frame_count, 1);
 
     return icon_clone;

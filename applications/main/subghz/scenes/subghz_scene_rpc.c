@@ -25,7 +25,7 @@ static void subghz_format_file_name_tmp(SubGhz* subghz) {
 }
 
 static void subghz_scene_rpc_emulation_show(SubGhz* subghz) {
-    Popup* popup = subghz->popup;
+    Popup* popup = subghz_get_popup(subghz);
 
     subghz_format_file_name_tmp(subghz);
     popup_set_header(popup, "Sub-GHz", 89, 42, AlignCenter, AlignBottom);
@@ -175,11 +175,13 @@ void subghz_scene_rpc_on_exit(void* context) {
         subghz_blink_stop(subghz);
     }
 
-    Popup* popup = subghz->popup;
-
-    popup_set_header(popup, NULL, 0, 0, AlignCenter, AlignBottom);
-    popup_set_text(popup, NULL, 0, 0, AlignCenter, AlignTop);
-    popup_set_icon(popup, 0, 0, NULL);
+    if(subghz->popup) {
+        Popup* popup = subghz->popup;
+        popup_set_header(popup, NULL, 0, 0, AlignCenter, AlignBottom);
+        popup_set_text(popup, NULL, 0, 0, AlignCenter, AlignTop);
+        popup_set_icon(popup, 0, 0, NULL);
+        subghz_release_lazy_view(subghz, SubGhzViewIdPopup);
+    }
 
     subghz_txrx_reset_dynamic_and_custom_btns(subghz->txrx);
 }

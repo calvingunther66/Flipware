@@ -214,7 +214,8 @@ void subghz_scene_decode_raw_on_enter(void* context) {
     FuriString* item_name = furi_string_alloc();
     FuriString* item_time = furi_string_alloc();
 
-    subghz_view_receiver_set_mode(subghz->subghz_receiver, SubGhzViewReceiverModeFile);
+    SubGhzViewReceiver* subghz_receiver = subghz_get_receiver(subghz);
+    subghz_view_receiver_set_mode(subghz_receiver, SubGhzViewReceiverModeFile);
     subghz_view_receiver_set_callback(
         subghz->subghz_receiver, subghz_scene_decode_raw_callback, subghz);
 
@@ -323,5 +324,6 @@ bool subghz_scene_decode_raw_on_event(void* context, SceneManagerEvent event) {
 }
 
 void subghz_scene_decode_raw_on_exit(void* context) {
-    UNUSED(context);
+    SubGhz* subghz = context;
+    subghz_release_lazy_view(subghz, SubGhzViewIdReceiver);
 }
