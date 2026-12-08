@@ -38,7 +38,7 @@
 
 #define PASSKEY_STATE_MAGIC   0x55324653UL /* "U2FS" */
 #define PASSKEY_STATE_TAG_LEN 12U
-#define PASSKEY_GEN_MAX       0x00FFFFFFUL
+#define PASSKEY_GEN_MAX       0x000FFFFFUL
 
 #ifndef U2F_HOST_TEST
 #define PASSKEY_INT_STATE_PATH INT_PATH(".u2f_passkey.state")
@@ -53,7 +53,11 @@ typedef struct {
     uint8_t pin_locked_out;
     uint8_t always_uv;
     uint8_t warning_seen;
-    uint8_t reserved[16];
+    uint8_t min_pin_length;
+    uint8_t uv_pin_retries;
+    uint8_t uv_pin_locked_out;
+    uint8_t state_v2_init;
+    uint8_t reserved[12];
 } PasskeyIntStatePlain;
 _Static_assert(sizeof(PasskeyIntStatePlain) == 32, "PasskeyIntStatePlain must be 32 bytes");
 
@@ -808,6 +812,65 @@ bool passkey_store_delete_by_index(Fido2CredentialStore* store, const char* dir,
     return true;
 }
 
+bool passkey_store_update_user_info(
+    Fido2CredentialStore* store,
+    const char* dir,
+    size_t index,
+    const uint8_t* user_id,
+    size_t user_id_len,
+    const char* user_name,
+    const char* user_display_name) {
+    if(!store || !dir || index >= store->count || !user_id || user_id_len > FIDO2_MAX_USER_ID_LEN) {
+        return false;
+    }
+    Fido2CredentialRecord* rec = malloc(sizeof(Fido2CredentialRecord));
+    uint8_t* cbor = malloc(PASSKEY_RECORD_MAX_IO);
+    uint8_t* sealed = malloc(PASSKEY_RECORD_MAX_IO);
+    if(!rec || !cbor || !sealed) {
+        free(rec);
+        free(cbor);
+        free(sealed);
+        return false;
+    }
+
+    bool ok = passkey_store_load_by_index(store, dir, index, rec);
+    if(ok) {
+        if(user_id_len > 0) memcpy(rec->user_id, user_id, user_id_len);
+        rec->user_id_len = user_id_len;
+        memset(rec->user_name, 0, sizeof(rec->user_name));
+        if(user_name && user_name[0]) {
+            strncpy(rec->user_name, user_name, sizeof(rec->user_name) - 1);
+        }
+        memset(rec->user_display_name, 0, sizeof(rec->user_display_name));
+        if(user_display_name && user_display_name[0]) {
+            strncpy(rec->user_display_name, user_display_name, sizeof(rec->user_display_name) - 1);
+        }
+
+        size_t cbor_len = 0;
+        size_t sealed_len = 0;
+        ok = passkey_encode_record(rec, cbor, PASSKEY_RECORD_MAX_IO, &cbor_len) &&
+             passkey_seal_record_file(cbor, cbor_len, sealed, PASSKEY_RECORD_MAX_IO, &sealed_len) &&
+             passkey_store_atomic_write(dir, store->entries[index].filename, sealed, sealed_len);
+        if(ok) {
+            memset(store->entries[index].user_name, 0, sizeof(store->entries[index].user_name));
+            if(rec->user_name[0]) {
+                strncpy(
+                    store->entries[index].user_name,
+                    rec->user_name,
+                    sizeof(store->entries[index].user_name) - 1);
+            }
+        }
+    }
+
+    fido2_crypto_secure_zero(rec, sizeof(*rec));
+    fido2_crypto_secure_zero(cbor, PASSKEY_RECORD_MAX_IO);
+    fido2_crypto_secure_zero(sealed, PASSKEY_RECORD_MAX_IO);
+    free(rec);
+    free(cbor);
+    free(sealed);
+    return ok;
+}
+
 bool passkey_store_delete_resident_for_user(
     Fido2CredentialStore* store,
     const char* dir,
@@ -846,6 +909,7 @@ bool passkey_store_wipe_all(Fido2CredentialStore* store, const char* dir) {
         passkey_store_delete_by_index(store, dir, store->count - 1);
     }
     passkey_store_remove_file(dir, "pin.dat");
+    passkey_store_remove_file(dir, "uv_pin.dat");
 
     /* Also remove any remaining .pk files (e.g. from a rejected/corrupt store) */
 #ifndef U2F_HOST_TEST
@@ -903,20 +967,26 @@ static void passkey_rtc_write(uint8_t idx, uint32_t value) {
 
 static uint32_t passkey_rtc_pack_epoch(const PasskeyStoreState* state) {
     uint32_t gen = state->generation & PASSKEY_GEN_MAX;
+    uint32_t uv_retries = (uint32_t)(state->uv_pin_retries & 0x0FU);
     uint32_t retries = (uint32_t)(state->pin_retries & 0x0FU);
     uint32_t locked = state->pin_locked_out ? 1UL : 0UL;
-    return (gen << 8) | (retries << 4) | (locked << 3) | 0x1UL;
+    uint32_t uv_locked = state->uv_pin_locked_out ? 1UL : 0UL;
+    return (gen << 12) | (uv_retries << 8) | (retries << 4) | (locked << 3) | (uv_locked << 2) |
+           0x1UL;
 }
 
 static bool passkey_rtc_compute_tag(const PasskeyStoreState* state, uint32_t* out_tag) {
     static const uint8_t label[13] = {
-        'R', 'T', 'C', '_', 'A', 'N', 'C', 'H', 'O', 'R', '_', 'V', '1'};
-    uint8_t msg[13 + 10];
+        'R', 'T', 'C', '_', 'A', 'N', 'C', 'H', 'O', 'R', '_', 'V', '2'};
+    uint8_t msg[13 + 13];
     memcpy(msg, label, 13);
     passkey_write_le32(msg + 13, state->generation);
     passkey_write_le32(msg + 17, state->counter_floor);
     msg[21] = state->pin_retries;
     msg[22] = state->pin_locked_out ? 1U : 0U;
+    msg[23] = state->uv_pin_retries;
+    msg[24] = state->uv_pin_locked_out ? 1U : 0U;
+    msg[25] = state->min_pin_length;
 
     uint8_t mac_key[32];
     uint8_t digest[32];
@@ -1020,7 +1090,8 @@ static bool passkey_int_unseal(PasskeyIntStatePlain* out_plain) {
         fido2_crypto_enclave_unseal(file.iv, file.sealed, (uint8_t*)out_plain, sizeof(*out_plain));
     fido2_crypto_secure_zero(&file, sizeof(file));
     if(!ok || out_plain->magic != PASSKEY_STATE_MAGIC ||
-       out_plain->pin_retries > FIDO2_PIN_RETRIES_MAX) {
+       out_plain->pin_retries > FIDO2_PIN_RETRIES_MAX ||
+       (out_plain->state_v2_init != 0 && out_plain->uv_pin_retries > FIDO2_UV_PIN_RETRIES_MAX)) {
         fido2_crypto_secure_zero(out_plain, sizeof(*out_plain));
         return false;
     }
@@ -1036,6 +1107,10 @@ static bool passkey_state_persist_raw(const PasskeyStoreState* state) {
         .pin_locked_out = state->pin_locked_out ? 1U : 0U,
         .always_uv = state->always_uv ? 1U : 0U,
         .warning_seen = state->warning_seen ? 1U : 0U,
+        .min_pin_length = state->min_pin_length ? state->min_pin_length : FIDO2_MIN_PIN_LENGTH,
+        .uv_pin_retries = state->uv_pin_retries,
+        .uv_pin_locked_out = state->uv_pin_locked_out ? 1U : 0U,
+        .state_v2_init = 1U,
     };
 
     PasskeyIntStateFile file;
@@ -1089,6 +1164,9 @@ bool passkey_state_load(PasskeyStoreState* state) {
             state->counter_floor = 0;
             state->pin_retries = FIDO2_PIN_RETRIES_MAX;
             state->pin_locked_out = false;
+            state->uv_pin_retries = FIDO2_UV_PIN_RETRIES_MAX;
+            state->uv_pin_locked_out = false;
+            state->min_pin_length = FIDO2_MIN_PIN_LENGTH;
             state->always_uv = false;
             state->warning_seen = false;
             state->rollback_detected = false;
@@ -1096,10 +1174,15 @@ bool passkey_state_load(PasskeyStoreState* state) {
             return passkey_state_persist_raw(state);
         }
         /* RTC indicates prior store, but /int state is missing or tampered */
-        state->generation = (rtc_epoch >> 8) & PASSKEY_GEN_MAX;
+        state->generation = (rtc_epoch >> 12) & PASSKEY_GEN_MAX;
+        state->uv_pin_retries = (uint8_t)((rtc_epoch >> 8) & 0x0FU);
+        if(state->uv_pin_retries > FIDO2_UV_PIN_RETRIES_MAX) state->uv_pin_retries = 0;
         state->pin_retries = (uint8_t)((rtc_epoch >> 4) & 0x0FU);
         if(state->pin_retries > FIDO2_PIN_RETRIES_MAX) state->pin_retries = 0;
         state->pin_locked_out = (((rtc_epoch >> 3) & 0x1UL) != 0) || (state->pin_retries == 0);
+        state->uv_pin_locked_out =
+            (((rtc_epoch >> 2) & 0x1UL) != 0) || (state->uv_pin_retries == 0);
+        state->min_pin_length = FIDO2_MIN_PIN_LENGTH;
         state->rollback_detected = true;
         state->initialized = true;
         return true;
@@ -1109,6 +1192,15 @@ bool passkey_state_load(PasskeyStoreState* state) {
     state->counter_floor = plain.counter_floor;
     state->pin_retries = plain.pin_retries;
     state->pin_locked_out = (plain.pin_locked_out != 0) || (plain.pin_retries == 0);
+    if(plain.state_v2_init) {
+        state->min_pin_length = plain.min_pin_length ? plain.min_pin_length : FIDO2_MIN_PIN_LENGTH;
+        state->uv_pin_retries = plain.uv_pin_retries;
+        state->uv_pin_locked_out = (plain.uv_pin_locked_out != 0) || (plain.uv_pin_retries == 0);
+    } else {
+        state->min_pin_length = FIDO2_MIN_PIN_LENGTH;
+        state->uv_pin_retries = FIDO2_UV_PIN_RETRIES_MAX;
+        state->uv_pin_locked_out = false;
+    }
     state->always_uv = (plain.always_uv != 0);
     state->warning_seen = (plain.warning_seen != 0);
     fido2_crypto_secure_zero(&plain, sizeof(plain));
@@ -1124,15 +1216,19 @@ bool passkey_state_load(PasskeyStoreState* state) {
         return true;
     }
 
-    uint32_t rtc_gen = (rtc_epoch >> 8) & PASSKEY_GEN_MAX;
+    uint32_t rtc_gen = (rtc_epoch >> 12) & PASSKEY_GEN_MAX;
+    uint8_t rtc_uv_retries = (uint8_t)((rtc_epoch >> 8) & 0x0FU);
     uint8_t rtc_retries = (uint8_t)((rtc_epoch >> 4) & 0x0FU);
     bool rtc_locked = (((rtc_epoch >> 3) & 0x1UL) != 0) || (rtc_retries == 0);
+    bool rtc_uv_locked = (((rtc_epoch >> 2) & 0x1UL) != 0) || (rtc_uv_retries == 0);
 
     if(state->generation < rtc_gen) {
         /* SD / /int state is older than MCU RTC anchor */
         state->generation = rtc_gen;
         state->pin_retries = rtc_retries;
         state->pin_locked_out = rtc_locked;
+        state->uv_pin_retries = rtc_uv_retries;
+        state->uv_pin_locked_out = rtc_uv_locked;
         state->rollback_detected = true;
         state->initialized = true;
         return true;
@@ -1141,9 +1237,12 @@ bool passkey_state_load(PasskeyStoreState* state) {
     if(state->generation == rtc_gen) {
         uint32_t expected_tag = 0;
         if(!passkey_rtc_compute_tag(state, &expected_tag) || expected_tag != rtc_tag ||
-           state->pin_retries != rtc_retries || state->pin_locked_out != rtc_locked) {
+           state->pin_retries != rtc_retries || state->pin_locked_out != rtc_locked ||
+           state->uv_pin_retries != rtc_uv_retries || state->uv_pin_locked_out != rtc_uv_locked) {
             state->pin_retries = rtc_retries;
             state->pin_locked_out = rtc_locked;
+            state->uv_pin_retries = rtc_uv_retries;
+            state->uv_pin_locked_out = rtc_uv_locked;
             state->rollback_detected = true;
             state->initialized = true;
             return true;
@@ -1178,6 +1277,10 @@ bool passkey_state_reset(PasskeyStoreState* state) {
     }
     state->pin_retries = FIDO2_PIN_RETRIES_MAX;
     state->pin_locked_out = false;
+    state->uv_pin_retries = FIDO2_UV_PIN_RETRIES_MAX;
+    state->uv_pin_locked_out = false;
+    state->min_pin_length = FIDO2_MIN_PIN_LENGTH;
+    state->always_uv = false;
     state->rollback_detected = false;
     state->initialized = true;
     return passkey_state_persist_raw(state);

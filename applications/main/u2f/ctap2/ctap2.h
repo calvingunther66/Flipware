@@ -45,6 +45,13 @@ typedef void (*Fido2NotifyFn)(void* context);
 typedef uint32_t (*Fido2NowMsFn)(void* context);
 typedef bool (*Fido2IsLockedFn)(void* context);
 typedef void (*Fido2LockedNotifyFn)(void* context);
+typedef Fido2ApprovalResult (*Fido2UvInputFn)(
+    const char* rp_id,
+    uint8_t retries_left,
+    bool retry_warning,
+    char* out_seq,
+    size_t out_seq_cap,
+    void* context);
 
 typedef struct {
     char store_dir[128];
@@ -65,6 +72,16 @@ typedef struct {
     uint8_t queue_client_data_hash[FIDO2_CLIENT_DATA_HASH_LEN];
     char queue_rp_id[FIDO2_MAX_RP_ID_LEN];
 
+    /* Credential management enumeration state */
+    bool cm_rp_active;
+    uint16_t cm_rp_indices[FIDO2_MAX_CREDENTIALS];
+    uint8_t cm_rp_count;
+    uint8_t cm_rp_pos;
+    bool cm_cred_active;
+    uint16_t cm_cred_indices[FIDO2_MAX_CREDENTIALS];
+    uint8_t cm_cred_count;
+    uint8_t cm_cred_pos;
+
     /* Callbacks */
     Fido2ApprovalFn approval_fn;
     Fido2CounterNextFn counter_fn;
@@ -73,6 +90,7 @@ typedef struct {
     Fido2NowMsFn now_ms_fn;
     Fido2IsLockedFn is_locked_fn;
     Fido2LockedNotifyFn locked_notify_fn;
+    Fido2UvInputFn uv_input_fn;
     void* cb_context;
 } Fido2Engine;
 
@@ -93,9 +111,12 @@ void fido2_engine_set_lock_callbacks(
     Fido2IsLockedFn is_locked_fn,
     Fido2LockedNotifyFn locked_notify_fn);
 
+void fido2_engine_set_uv_callback(Fido2Engine* engine, Fido2UvInputFn uv_input_fn);
+
 bool fido2_engine_is_rollback_detected(const Fido2Engine* engine);
 bool fido2_engine_get_always_uv(const Fido2Engine* engine);
 bool fido2_engine_set_always_uv(Fido2Engine* engine, bool always_uv);
+uint8_t fido2_engine_get_min_pin_length(const Fido2Engine* engine);
 bool fido2_engine_get_warning_seen(const Fido2Engine* engine);
 bool fido2_engine_mark_warning_seen(Fido2Engine* engine);
 bool fido2_engine_wipe_and_reset(Fido2Engine* engine);

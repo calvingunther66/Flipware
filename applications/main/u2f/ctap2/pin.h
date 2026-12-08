@@ -14,6 +14,8 @@
 #include "../store/passkey_store.h"
 #include "types.h"
 
+typedef uint8_t (*Fido2UvPromptFn)(const char* rp_id, void* context);
+
 typedef struct {
     bool pin_set;
     uint8_t pin_hash[FIDO2_PIN_HASH_LEN];
@@ -21,6 +23,11 @@ typedef struct {
     uint8_t consecutive_mismatches;
     bool auth_blocked;
     PasskeyStoreState* store_state;
+
+    /* Built-in UV D-pad PIN (separate lockout counter in store_state) */
+    bool uv_pin_set;
+    uint8_t uv_pin_hash[FIDO2_PIN_HASH_LEN];
+    uint8_t uv_pin_retries;
 
     /* Runtime-only secrets */
     uint8_t pin_token[FIDO2_PIN_TOKEN_LEN];
@@ -30,6 +37,9 @@ typedef struct {
     bool pin_token_rp_set;
     uint8_t pin_token_rp_hash[32];
     Fido2P256KeyAgreement key_agreement;
+
+    Fido2UvPromptFn uv_prompt_fn;
+    void* uv_prompt_ctx;
 } Fido2PinState;
 
 bool fido2_pin_init(Fido2PinState* state, const char* store_dir);
@@ -37,9 +47,17 @@ bool fido2_pin_init_with_state(
     Fido2PinState* state,
     const char* store_dir,
     PasskeyStoreState* store_state);
+void fido2_pin_set_uv_callback(Fido2PinState* state, Fido2UvPromptFn uv_prompt_fn, void* ctx);
 void fido2_pin_reset_runtime(Fido2PinState* state);
 bool fido2_pin_is_set(const Fido2PinState* state);
 uint8_t fido2_pin_get_retries(const Fido2PinState* state);
+
+bool fido2_uv_pin_is_set(const Fido2PinState* state);
+bool fido2_uv_pin_is_ready(const Fido2PinState* state);
+uint8_t fido2_uv_pin_get_retries(const Fido2PinState* state);
+uint8_t fido2_uv_pin_set(Fido2PinState* state, const char* store_dir, const char* seq);
+bool fido2_uv_pin_clear(Fido2PinState* state, const char* store_dir);
+uint8_t fido2_uv_pin_verify(Fido2PinState* state, const char* store_dir, const char* seq);
 
 uint8_t fido2_pin_set_plaintext(Fido2PinState* state, const char* store_dir, const char* pin);
 uint8_t fido2_pin_verify_plaintext(Fido2PinState* state, const char* store_dir, const char* pin);

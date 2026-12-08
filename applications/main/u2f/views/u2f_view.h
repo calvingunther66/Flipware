@@ -6,6 +6,7 @@ typedef enum {
     U2fViewActionOk,
     U2fViewActionBack,
     U2fViewActionMenu,
+    U2fViewActionUvSubmit,
 } U2fViewAction;
 
 typedef void (*U2fViewActionCallback)(U2fViewAction action, void* context);
@@ -21,6 +22,7 @@ typedef enum {
     U2fMsgFido2SignIn,
     U2fMsgFido2Reset,
     U2fMsgFido2Select,
+    U2fMsgFido2UvPin,
     U2fMsgLocked,
 } U2fViewMsg;
 
@@ -37,3 +39,12 @@ void u2f_view_set_action_callback(U2fView* u2f, U2fViewActionCallback callback, 
 void u2f_view_set_state(U2fView* u2f, U2fViewMsg msg);
 
 void u2f_view_set_prompt_info(U2fView* u2f, const char* rp_id, const char* account);
+
+void u2f_view_set_uv_prompt(
+    U2fView* u2f,
+    const char* title,
+    const char* rp_id,
+    uint8_t retries_left,
+    bool retry_warning);
+
+void u2f_view_get_uv_seq(U2fView* u2f, char* out_seq, size_t cap);
