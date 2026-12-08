@@ -1,5 +1,6 @@
-// The /releases/ page: lists GitHub releases from /api/releases.
+// The /releases/ page: lists GitHub releases (see releases-api.js).
 import { render } from "./markdown.js";
+import { loadReleases } from "./releases-api.js";
 
 const box = document.getElementById("releases");
 const mb = (n) => (n / 1048576).toFixed(1) + " MB";
@@ -51,8 +52,7 @@ function show(releases) {
   if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
 }
 
-fetch("/api/releases")
-  .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+loadReleases()
   .then((data) => show(data.releases))
   .catch(() => {
     box.textContent = "";
