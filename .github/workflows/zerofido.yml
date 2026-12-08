@@ -1,0 +1,49 @@
+name: 'ZeroFIDO (non-required)'
+
+on:
+  pull_request:
+    paths:
+      - 'applications/system/zerofido/**'
+      - '.github/workflows/zerofido.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ZEROFIDO_COMMIT: 358ef94
+
+jobs:
+  zerofido_native_tests:
+    name: 'zerofido-native-tests'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: 'Fetch upstream at pinned commit'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir up
+          gh api repos/MinorGlitch/zerofido/tarball/$ZEROFIDO_COMMIT | tar xz -C up --strip-components=1
+
+      - name: 'Run upstream native C tests'
+        env:
+          CC: clang
+        run: python3 up/tools/run_protocol_regressions.py
+
+  zerofido_build:
+    name: 'zerofido-build-f7'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: 'Checkout code'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: 'Build ZeroFIDO .fap for f7'
+        run: ./fbt TARGET_HW=7 SKIP_EXTERNAL=1 --extra-ext-apps=zerofido COMPACT=1 DEBUG=0 fap_zerofido
+
+      - name: 'Report .fap size'
+        run: ls -l build/f7-firmware-C/.extapps/zerofido.fap
