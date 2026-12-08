@@ -1,0 +1,31 @@
+# Vendored from https://github.com/MinorGlitch/zerofido @ 358ef94 (see VENDORED.md).
+# USB-only profile with diagnostics and dev flags fixed off; no env-var handling.
+App(
+    appid="zerofido",
+    name="ZeroFIDO",
+    apptype=FlipperAppType.EXTERNAL,
+    targets=["f7"],
+    entry_point="zerofido_main",
+    stack_size=4 * 1024,
+    sources=[
+        "*.c",
+        "!nfc_*.c",
+        "!nfc_trace.c",
+        "!zerofido_usb_diagnostics.c",
+    ],
+    cdefines=[
+        "ZF_RELEASE_DIAGNOSTICS=0",
+        "ZF_USB_DIAGNOSTICS=0",
+        "ZF_AUTO_ACCEPT_REQUESTS=0",
+        "ZF_DEV_SCREENSHOT=0",
+        "ZF_DEV_FIDO2_1=0",
+        "ZF_PACKED_ATTESTATION=1",
+        "ZF_USB_ONLY",
+    ],
+    requires=["gui", "storage", "notification"],
+    fap_icon="icon.png",
+    fap_category="USB",
+    fap_description="FIDO2 passkey security key over USB",
+    fap_author="Alex Stoyanov",
+    fap_version=(0, 8),
+)

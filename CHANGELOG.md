@@ -32,6 +32,7 @@ tag with no section of its own fails the release job.
 ### Added
 - Flash module slots (Phases 1–2): moved `lib/lfrfid` out of resident flash into an on-demand 36 KiB XIP flash slot (`0x080CE000..0x080D7000`, `lfrfid.slot` loaded from `/ext/apps_data/slots/lfrfid.slot`) with zero `.data`/`.bss` RAM overhead, power-loss-safe flash programming, preserved API 88.1 symbols, and a bundled-app multi-library import audit (`scripts/audit_slot_imports.py`, `documentation/ModuleSlots.md`, Part of #106)
 - Website: install Flipware from the browser at flipware-fw.dev/update (Web Serial, Chromium browsers), plus releases, docs and FAQ pages (#175)
+- Passkeys: ZeroFIDO (FIDO2 security key over USB) is bundled as an SD-card app, with its own keys separate from the U2F app. Read `documentation/Passkeys.md` first; keep a backup sign-in method (#171)
 
 ### Updated
 - Sub-GHz: moved 43 built-in protocols (`CAME`, `Nice FLO`, `Princeton`, `GateTX`, `Linear`, `Ansonic`, `Holtek_HT12X`, and others) from firmware flash into SD card plugins (`apps_assets/subghz/plugins`) and added `subghz_environment_load_plugins()` so CLI, JS, Add Manually, and unit tests still load them, freeing ~47.7 KB of firmware flash (API 88.1 → 88.2). Design: `documentation/SubGhzPlugins.md` (#47, #176)
