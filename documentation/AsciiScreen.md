@@ -8,9 +8,13 @@ not an SD plugin.
 - `screen`: one frame, 32 lines of 128 Unicode half-block cells (`▀ ▄ █` and
   space; each cell is two vertically stacked pixels).
 - `screen -s`: a frame about every 100 ms from the cursor home position; Ctrl+C stops.
-- `screen key <up|down|left|right|ok|back> [long]`: sends a short (or long)
-  press to the GUI's input events.
+
+To press buttons, use the existing `input` command (an SD card CLI plugin):
+`input send <up|down|left|right|ok|back> <short|long>`.
+
+With left-handed mode on, the picture is turned back upright. Screens that use a
+vertical orientation print sideways, as they appear on the panel.
 
 The frame is taken from the GUI's framebuffer callback (the hook used by the RPC
-screen stream). It uses a 1 KiB buffer on the command thread's 2 KiB stack and no
-heap. `scripts/emu_screen_check.py` checks it in FlipperEmu.
+screen stream). It uses a 1 KiB buffer on the command thread's 3 KiB stack.
+`scripts/emu_screen_check.py` checks it in FlipperEmu.
