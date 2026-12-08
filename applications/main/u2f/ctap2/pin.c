@@ -13,9 +13,14 @@
 #include "cbor.h"
 #include "crypto.h"
 
-#define PIN_FILE_NAME    "pin.dat"
-#define PIN_FILE_MAGIC   0x50494E32UL
-#define PIN_FILE_VERSION 1U
+#define PIN_FILE_NAME     "pin.dat"
+#define PIN_FILE_MAGIC    0x50494E32UL
+#define UV_PIN_FILE_NAME  "uv_pin.dat"
+#define UV_PIN_FILE_MAGIC 0x55565031UL
+#define PIN_FILE_VERSION  1U
+
+#define FIDO2_PIN_ALLOWED_PERMS \
+    (FIDO2_PIN_PERM_MC | FIDO2_PIN_PERM_GA | FIDO2_PIN_PERM_CM | FIDO2_PIN_PERM_ACFG)
 
 typedef struct {
     uint32_t magic;
@@ -40,6 +45,7 @@ enum {
     PinSubSetPin = 0x03,
     PinSubChangePin = 0x04,
     PinSubGetPinToken = 0x05,
+    PinSubGetPinUvAuthTokenUsingUvWithPermissions = 0x06,
     PinSubGetPinUvAuthTokenUsingPinWithPermissions = 0x09,
 };
 
@@ -94,6 +100,57 @@ static bool fido2_pin_load(Fido2PinState* state, const char* store_dir) {
     return true;
 }
 
+static bool fido2_uv_pin_save(const Fido2PinState* state, const char* store_dir) {
+    Fido2PinSeal plain = {
+        .magic = UV_PIN_FILE_MAGIC,
+        .pin_set = state->uv_pin_set ? 1 : 0,
+        .pin_retries = state->uv_pin_retries,
+        .consecutive_mismatches = 0,
+        .reserved = 0,
+    };
+    memcpy(plain.pin_hash, state->uv_pin_hash, FIDO2_PIN_HASH_LEN);
+
+    Fido2PinFile file = {.version = PIN_FILE_VERSION};
+    fido2_crypto_random(file.iv, sizeof(file.iv));
+    bool ok =
+        fido2_crypto_enclave_seal(file.iv, (const uint8_t*)&plain, file.sealed, sizeof(plain));
+    fido2_crypto_secure_zero(&plain, sizeof(plain));
+    if(!ok) return false;
+
+    ok = passkey_store_atomic_write(
+        store_dir, UV_PIN_FILE_NAME, (const uint8_t*)&file, sizeof(file));
+    fido2_crypto_secure_zero(&file, sizeof(file));
+    if(ok && state->store_state) {
+        state->store_state->uv_pin_retries = state->uv_pin_retries;
+        state->store_state->uv_pin_locked_out = (state->uv_pin_retries == 0);
+        ok = passkey_state_save(state->store_state);
+    }
+    return ok;
+}
+
+static bool fido2_uv_pin_load(Fido2PinState* state, const char* store_dir) {
+    Fido2PinFile file;
+    size_t got = 0;
+    if(!passkey_store_read_file(store_dir, UV_PIN_FILE_NAME, (uint8_t*)&file, sizeof(file), &got) ||
+       got != sizeof(file) || file.version != PIN_FILE_VERSION) {
+        return false;
+    }
+
+    Fido2PinSeal plain;
+    bool ok = fido2_crypto_enclave_unseal(file.iv, file.sealed, (uint8_t*)&plain, sizeof(plain));
+    fido2_crypto_secure_zero(&file, sizeof(file));
+    if(!ok || plain.magic != UV_PIN_FILE_MAGIC || plain.pin_retries > FIDO2_UV_PIN_RETRIES_MAX) {
+        fido2_crypto_secure_zero(&plain, sizeof(plain));
+        return false;
+    }
+
+    state->uv_pin_set = (plain.pin_set != 0);
+    state->uv_pin_retries = plain.pin_retries;
+    memcpy(state->uv_pin_hash, plain.pin_hash, FIDO2_PIN_HASH_LEN);
+    fido2_crypto_secure_zero(&plain, sizeof(plain));
+    return true;
+}
+
 static bool fido2_pin_regen_key_agreement(Fido2PinState* state) {
     return fido2_crypto_p256_generate_keypair(
         state->key_agreement.private_key,
@@ -126,12 +183,29 @@ bool fido2_pin_init_with_state(
             state->pin_retries = store_state->pin_retries;
         }
     }
+    if(!fido2_uv_pin_load(state, store_dir)) {
+        state->uv_pin_set = false;
+        state->uv_pin_retries = FIDO2_UV_PIN_RETRIES_MAX;
+    }
+    if(store_state) {
+        if(store_state->uv_pin_locked_out || store_state->uv_pin_retries == 0) {
+            state->uv_pin_retries = 0;
+        } else if(state->uv_pin_retries > store_state->uv_pin_retries) {
+            state->uv_pin_retries = store_state->uv_pin_retries;
+        }
+    }
     state->auth_blocked = false;
     return fido2_pin_regen_key_agreement(state);
 }
 
 bool fido2_pin_init(Fido2PinState* state, const char* store_dir) {
     return fido2_pin_init_with_state(state, store_dir, NULL);
+}
+
+void fido2_pin_set_uv_callback(Fido2PinState* state, Fido2UvPromptFn uv_prompt_fn, void* ctx) {
+    if(!state) return;
+    state->uv_prompt_fn = uv_prompt_fn;
+    state->uv_prompt_ctx = ctx;
 }
 
 void fido2_pin_reset_runtime(Fido2PinState* state) {
@@ -151,8 +225,37 @@ uint8_t fido2_pin_get_retries(const Fido2PinState* state) {
     return state ? state->pin_retries : 0;
 }
 
-static bool fido2_pin_valid_length(const uint8_t* pin, size_t len) {
-    return pin && len >= FIDO2_MIN_PIN_LENGTH && len <= 63U;
+bool fido2_uv_pin_is_set(const Fido2PinState* state) {
+    return state && state->uv_pin_set;
+}
+
+bool fido2_uv_pin_is_ready(const Fido2PinState* state) {
+    return state && state->uv_pin_set && state->uv_pin_retries > 0 &&
+           (!state->store_state || !state->store_state->uv_pin_locked_out);
+}
+
+uint8_t fido2_uv_pin_get_retries(const Fido2PinState* state) {
+    return state ? state->uv_pin_retries : 0;
+}
+
+static bool fido2_uv_pin_valid_seq(const char* seq, size_t len) {
+    if(!seq || len < FIDO2_UV_PIN_MIN_LENGTH || len > FIDO2_UV_PIN_MAX_LENGTH) return false;
+    for(size_t i = 0; i < len; i++) {
+        char c = seq[i];
+        if(c != 'U' && c != 'D' && c != 'L' && c != 'R' && c != 'O') return false;
+    }
+    return true;
+}
+
+static uint8_t fido2_pin_min_len(const Fido2PinState* state) {
+    if(state && state->store_state && state->store_state->min_pin_length >= FIDO2_MIN_PIN_LENGTH) {
+        return state->store_state->min_pin_length;
+    }
+    return FIDO2_MIN_PIN_LENGTH;
+}
+
+static bool fido2_pin_valid_length(const Fido2PinState* state, const uint8_t* pin, size_t len) {
+    return pin && len >= fido2_pin_min_len(state) && len <= FIDO2_MAX_PIN_LENGTH;
 }
 
 static void
@@ -163,13 +266,79 @@ static void
     fido2_crypto_secure_zero(digest, sizeof(digest));
 }
 
+uint8_t fido2_uv_pin_set(Fido2PinState* state, const char* store_dir, const char* seq) {
+    if(!state || !store_dir || !seq) return FIDO2_ERR_INVALID_PARAMETER;
+    if(state->store_state &&
+       (state->store_state->uv_pin_locked_out || state->uv_pin_retries == 0)) {
+        return FIDO2_ERR_UV_BLOCKED;
+    }
+    size_t len = strlen(seq);
+    if(!fido2_uv_pin_valid_seq(seq, len)) return FIDO2_ERR_PIN_POLICY_VIOLATION;
+
+    /* Domain-separated hash for D-pad UV PIN */
+    uint8_t buf[16];
+    memcpy(buf, "UVDPAD:", 7);
+    memcpy(buf + 7, seq, len);
+    fido2_pin_hash_compute(buf, 7 + len, state->uv_pin_hash);
+    fido2_crypto_secure_zero(buf, sizeof(buf));
+
+    state->uv_pin_set = true;
+    state->uv_pin_retries = FIDO2_UV_PIN_RETRIES_MAX;
+    return fido2_uv_pin_save(state, store_dir) ? FIDO2_OK : FIDO2_ERR_OTHER;
+}
+
+bool fido2_uv_pin_clear(Fido2PinState* state, const char* store_dir) {
+    if(!state || !store_dir) return false;
+    state->uv_pin_set = false;
+    fido2_crypto_secure_zero(state->uv_pin_hash, sizeof(state->uv_pin_hash));
+    state->pin_token_active = false;
+    passkey_store_remove_file(store_dir, UV_PIN_FILE_NAME);
+    return true;
+}
+
+uint8_t fido2_uv_pin_verify(Fido2PinState* state, const char* store_dir, const char* seq) {
+    if(!state || !store_dir || !seq) return FIDO2_ERR_INVALID_PARAMETER;
+    if(!state->uv_pin_set) return FIDO2_ERR_NOT_ALLOWED;
+    if(state->uv_pin_retries == 0 ||
+       (state->store_state && state->store_state->uv_pin_locked_out)) {
+        return FIDO2_ERR_UV_BLOCKED;
+    }
+    size_t len = strlen(seq);
+    if(!fido2_uv_pin_valid_seq(seq, len)) {
+        if(state->uv_pin_retries > 0) state->uv_pin_retries--;
+        fido2_uv_pin_save(state, store_dir);
+        return (state->uv_pin_retries == 0) ? FIDO2_ERR_UV_BLOCKED : FIDO2_ERR_UV_INVALID;
+    }
+
+    uint8_t buf[16];
+    uint8_t candidate[FIDO2_PIN_HASH_LEN];
+    memcpy(buf, "UVDPAD:", 7);
+    memcpy(buf + 7, seq, len);
+    fido2_pin_hash_compute(buf, 7 + len, candidate);
+    fido2_crypto_secure_zero(buf, sizeof(buf));
+
+    bool match =
+        fido2_crypto_constant_time_equal(candidate, state->uv_pin_hash, FIDO2_PIN_HASH_LEN);
+    fido2_crypto_secure_zero(candidate, sizeof(candidate));
+
+    if(match) {
+        state->uv_pin_retries = FIDO2_UV_PIN_RETRIES_MAX;
+        fido2_uv_pin_save(state, store_dir);
+        return FIDO2_OK;
+    }
+
+    if(state->uv_pin_retries > 0) state->uv_pin_retries--;
+    fido2_uv_pin_save(state, store_dir);
+    return (state->uv_pin_retries == 0) ? FIDO2_ERR_UV_BLOCKED : FIDO2_ERR_UV_INVALID;
+}
+
 uint8_t fido2_pin_set_plaintext(Fido2PinState* state, const char* store_dir, const char* pin) {
     if(!state || !store_dir || !pin) return FIDO2_ERR_INVALID_PARAMETER;
     if(state->store_state && (state->store_state->pin_locked_out || state->pin_retries == 0)) {
         return FIDO2_ERR_PIN_BLOCKED;
     }
     size_t len = strlen(pin);
-    if(!fido2_pin_valid_length((const uint8_t*)pin, len)) {
+    if(!fido2_pin_valid_length(state, (const uint8_t*)pin, len)) {
         return FIDO2_ERR_PIN_POLICY_VIOLATION;
     }
     fido2_pin_hash_compute((const uint8_t*)pin, len, state->pin_hash);
@@ -367,7 +536,11 @@ static bool fido2_pin_parse_cose_key(
     return valid_kty && valid_crv && has_x && has_y;
 }
 
-static bool fido2_pin_extract_padded_pin(const uint8_t* block, size_t block_len, size_t* out_len) {
+static bool fido2_pin_extract_padded_pin(
+    const Fido2PinState* state,
+    const uint8_t* block,
+    size_t block_len,
+    size_t* out_len) {
     if(block_len < 64U) return false;
     size_t len = 0;
     while(len < block_len && block[len] != 0) {
@@ -377,7 +550,7 @@ static bool fido2_pin_extract_padded_pin(const uint8_t* block, size_t block_len,
     for(size_t i = len; i < block_len; i++) {
         if(block[i] != 0) return false;
     }
-    if(!fido2_pin_valid_length(block, len)) return false;
+    if(!fido2_pin_valid_length(state, block, len)) return false;
     *out_len = len;
     return true;
 }
@@ -523,7 +696,7 @@ uint8_t fido2_pin_handle_command(
             return FIDO2_ERR_PIN_AUTH_INVALID;
         }
         size_t pin_len = 0;
-        if(!dec_ok || !fido2_pin_extract_padded_pin(plain, plain_len, &pin_len)) {
+        if(!dec_ok || !fido2_pin_extract_padded_pin(state, plain, plain_len, &pin_len)) {
             fido2_crypto_secure_zero(plain, sizeof(plain));
             return FIDO2_ERR_PIN_POLICY_VIOLATION;
         }
@@ -600,7 +773,7 @@ uint8_t fido2_pin_handle_command(
         }
 
         size_t new_len = 0;
-        if(!fido2_pin_extract_padded_pin(dec_new, dec_new_len, &new_len)) {
+        if(!fido2_pin_extract_padded_pin(state, dec_new, dec_new_len, &new_len)) {
             fido2_crypto_secure_zero(dec_new, sizeof(dec_new));
             return FIDO2_ERR_PIN_POLICY_VIOLATION;
         }
@@ -613,6 +786,60 @@ uint8_t fido2_pin_handle_command(
         state->pin_token_active = false;
         return fido2_pin_save(state, store_dir) ? FIDO2_OK : FIDO2_ERR_OTHER;
     }
+    case PinSubGetPinUvAuthTokenUsingUvWithPermissions: {
+        if(!state->uv_pin_set) return FIDO2_ERR_NOT_ALLOWED;
+        if(state->uv_pin_retries == 0 ||
+           (state->store_state && state->store_state->uv_pin_locked_out)) {
+            return FIDO2_ERR_UV_BLOCKED;
+        }
+        if(!has_key_agree || !has_perms) return FIDO2_ERR_MISSING_PARAMETER;
+        if(perms == 0) return FIDO2_ERR_INVALID_PARAMETER;
+        if((perms & ~FIDO2_PIN_ALLOWED_PERMS) != 0) {
+            return FIDO2_ERR_UNAUTHORIZED_PERMISSION;
+        }
+        uint8_t aes_key[32], hmac_key[32];
+        if(!fido2_pin_derive_protocol_keys(state, proto, peer_x, peer_y, aes_key, hmac_key)) {
+            return FIDO2_ERR_INVALID_PARAMETER;
+        }
+        fido2_crypto_secure_zero(hmac_key, sizeof(hmac_key));
+
+        uint8_t uv_res = state->uv_prompt_fn ?
+                             state->uv_prompt_fn(has_rp_id ? rp_id : "", state->uv_prompt_ctx) :
+                             FIDO2_ERR_OPERATION_DENIED;
+        if(uv_res != FIDO2_OK) {
+            fido2_crypto_secure_zero(aes_key, sizeof(aes_key));
+            return uv_res;
+        }
+
+        fido2_crypto_random(state->pin_token, FIDO2_PIN_TOKEN_LEN);
+        state->pin_token_active = true;
+        state->pin_token_issued_ms = now_ms;
+        state->pin_token_permissions = perms;
+        state->pin_token_rp_set = has_rp_id;
+        if(state->pin_token_rp_set) {
+            fido2_crypto_sha256((const uint8_t*)rp_id, strlen(rp_id), state->pin_token_rp_hash);
+        }
+
+        uint8_t enc_token[FIDO2_PIN_TOKEN_LEN + FIDO2_PIN_IV_LEN];
+        size_t enc_token_len = 0;
+        bool enc_ok = fido2_pin_encrypt_with_protocol(
+            proto,
+            aes_key,
+            state->pin_token,
+            FIDO2_PIN_TOKEN_LEN,
+            enc_token,
+            sizeof(enc_token),
+            &enc_token_len);
+        fido2_crypto_secure_zero(aes_key, sizeof(aes_key));
+        if(!enc_ok) return FIDO2_ERR_OTHER;
+
+        if(!fido2_cbor_encode_map(&enc, 1) || !fido2_cbor_encode_uint(&enc, 0x02) ||
+           !fido2_cbor_encode_bytes(&enc, enc_token, enc_token_len)) {
+            return FIDO2_ERR_OTHER;
+        }
+        *out_len = fido2_cbor_encoder_size(&enc);
+        return FIDO2_OK;
+    }
     case PinSubGetPinToken:
     case PinSubGetPinUvAuthTokenUsingPinWithPermissions: {
         if(!state->pin_set) return FIDO2_ERR_PIN_NOT_SET;
@@ -622,7 +849,7 @@ uint8_t fido2_pin_handle_command(
 
         if(sub == PinSubGetPinUvAuthTokenUsingPinWithPermissions) {
             if(!has_perms || perms == 0) return FIDO2_ERR_INVALID_PARAMETER;
-            if((perms & ~(FIDO2_PIN_PERM_MC | FIDO2_PIN_PERM_GA)) != 0) {
+            if((perms & ~FIDO2_PIN_ALLOWED_PERMS) != 0) {
                 return FIDO2_ERR_UNAUTHORIZED_PERMISSION;
             }
         }
@@ -713,7 +940,8 @@ uint8_t fido2_pin_verify_auth(
     size_t pin_auth_len,
     const char* rp_id,
     uint64_t required_perm) {
-    if(!state || !state->pin_set) return FIDO2_ERR_PIN_NOT_SET;
+    if(!state) return FIDO2_ERR_INVALID_PARAMETER;
+    if(!state->pin_set && !state->uv_pin_set) return FIDO2_ERR_PIN_NOT_SET;
     if(!state->pin_token_active) return FIDO2_ERR_PIN_TOKEN_EXPIRED;
     if((uint32_t)(now_ms - state->pin_token_issued_ms) > FIDO2_PIN_TOKEN_TIMEOUT_MS) {
         return FIDO2_ERR_PIN_TOKEN_EXPIRED;

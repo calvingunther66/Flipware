@@ -5,6 +5,7 @@
 enum {
     MenuPasskeys = 0,
     MenuPin,
+    MenuUvPin,
     MenuAlwaysUv,
     MenuDeletePasskeys,
     MenuResetLegacyU2f,
@@ -40,6 +41,19 @@ void u2f_scene_menu_on_enter(void* context) {
     }
     submenu_add_item(app->submenu, pin_label, MenuPin, u2f_scene_menu_callback, app);
 
+    char uv_label[32];
+    if(app->fido2_engine && fido2_uv_pin_is_set(&app->fido2_engine->pin)) {
+        uint8_t uv_retries = fido2_uv_pin_get_retries(&app->fido2_engine->pin);
+        if(uv_retries == 0) {
+            snprintf(uv_label, sizeof(uv_label), "Device PIN (LOCKED)");
+        } else {
+            snprintf(uv_label, sizeof(uv_label), "Device PIN (%u left)", (unsigned)uv_retries);
+        }
+    } else {
+        snprintf(uv_label, sizeof(uv_label), "Device PIN (Not set)");
+    }
+    submenu_add_item(app->submenu, uv_label, MenuUvPin, u2f_scene_menu_callback, app);
+
     bool always_uv = app->fido2_engine && fido2_engine_get_always_uv(app->fido2_engine);
     submenu_add_item(
         app->submenu,
@@ -55,6 +69,9 @@ void u2f_scene_menu_on_enter(void* context) {
     submenu_add_item(app->submenu, "About", MenuAbout, u2f_scene_menu_callback, app);
 
     view_dispatcher_switch_to_view(app->view_dispatcher, U2fAppViewSubmenu);
+    if(app->fido2_engine && !fido2_engine_get_warning_seen(app->fido2_engine)) {
+        scene_manager_next_scene(app->scene_manager, U2fSceneWarning);
+    }
 }
 
 bool u2f_scene_menu_on_event(void* context, SceneManagerEvent event) {
@@ -66,6 +83,9 @@ bool u2f_scene_menu_on_event(void* context, SceneManagerEvent event) {
             return true;
         case MenuPin:
             scene_manager_next_scene(app->scene_manager, U2fScenePin);
+            return true;
+        case MenuUvPin:
+            scene_manager_next_scene(app->scene_manager, U2fSceneUvPin);
             return true;
         case MenuAlwaysUv:
             if(app->fido2_engine) {

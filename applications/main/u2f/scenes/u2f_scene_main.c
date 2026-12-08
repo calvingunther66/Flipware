@@ -15,6 +15,8 @@ static void u2f_scene_main_action_callback(U2fViewAction action, void* context) 
         view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventDeny);
     } else if(action == U2fViewActionMenu) {
         view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventOpenMenu);
+    } else if(action == U2fViewActionUvSubmit) {
+        view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventFido2UvSubmit);
     }
 }
 
@@ -76,6 +78,23 @@ bool u2f_scene_main_on_event(void* context, SceneManagerEvent event) {
             if(app->fido2_prompt_active) {
                 furi_event_flag_set(app->prompt_flags, U2F_PROMPT_FLAG_DENY);
             }
+        } else if(event.event == U2fCustomEventFido2UvSubmit) {
+            if(app->fido2_prompt_active) {
+                u2f_view_get_uv_seq(app->u2f_view, app->uv_prompt_seq, sizeof(app->uv_prompt_seq));
+                furi_event_flag_set(app->prompt_flags, U2F_PROMPT_FLAG_APPROVE);
+            }
+        } else if(event.event == U2fCustomEventFido2UvPrompt) {
+            furi_timer_stop(app->timer);
+            u2f_view_set_uv_prompt(
+                app->u2f_view,
+                "Enter Device PIN",
+                app->fido2_prompt_rp,
+                app->uv_prompt_retries,
+                app->uv_prompt_retry_warning);
+            notification_message(app->notifications, &sequence_display_backlight_on);
+            notification_message(app->notifications, &sequence_single_vibro);
+            notification_message(app->notifications, &sequence_blink_magenta_10);
+            view_dispatcher_switch_to_view(app->view_dispatcher, U2fAppViewMain);
         } else if(event.event == U2fCustomEventFido2Prompt) {
             furi_timer_stop(app->timer);
             u2f_view_set_prompt_info(

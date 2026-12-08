@@ -94,6 +94,62 @@ static Fido2ApprovalResult fido2_app_approval_cb(
     return res;
 }
 
+static Fido2ApprovalResult fido2_app_uv_input_cb(
+    const char* rp_id,
+    uint8_t retries_left,
+    bool retry_warning,
+    char* out_seq,
+    size_t out_seq_cap,
+    void* context) {
+    U2fApp* app = context;
+    if(!app || !app->prompt_flags || !out_seq || out_seq_cap == 0) return Fido2ApprovalDenied;
+
+    memset(app->fido2_prompt_rp, 0, sizeof(app->fido2_prompt_rp));
+    if(rp_id) strncpy(app->fido2_prompt_rp, rp_id, sizeof(app->fido2_prompt_rp) - 1);
+    app->uv_prompt_retries = retries_left;
+    app->uv_prompt_retry_warning = retry_warning;
+    memset(app->uv_prompt_seq, 0, sizeof(app->uv_prompt_seq));
+
+    furi_event_flag_clear(app->prompt_flags, U2F_PROMPT_FLAG_APPROVE | U2F_PROMPT_FLAG_DENY);
+    app->fido2_prompt_active = true;
+    view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventFido2UvPrompt);
+
+    uint32_t start = furi_get_tick();
+    uint32_t timeout_ticks = furi_ms_to_ticks(FIDO2_APPROVAL_TIMEOUT_MS);
+    uint32_t step_ticks = furi_ms_to_ticks(100);
+    Fido2ApprovalResult res = Fido2ApprovalTimeout;
+
+    while((furi_get_tick() - start) < timeout_ticks) {
+        uint32_t flags = furi_event_flag_wait(
+            app->prompt_flags,
+            U2F_PROMPT_FLAG_APPROVE | U2F_PROMPT_FLAG_DENY,
+            FuriFlagWaitAny,
+            step_ticks);
+        if(!(flags & FuriFlagError)) {
+            if(flags & U2F_PROMPT_FLAG_APPROVE) {
+                memset(out_seq, 0, out_seq_cap);
+                strncpy(out_seq, app->uv_prompt_seq, out_seq_cap - 1);
+                memset(app->uv_prompt_seq, 0, sizeof(app->uv_prompt_seq));
+                res = Fido2ApprovalApproved;
+                break;
+            }
+            if(flags & U2F_PROMPT_FLAG_DENY) {
+                res = Fido2ApprovalDenied;
+                break;
+            }
+        }
+        if(app->ctaphid &&
+           ctaphid_poll_cancel_and_keepalive(app->ctaphid, CtaphidKeepaliveUpNeeded)) {
+            res = Fido2ApprovalCanceled;
+            break;
+        }
+    }
+
+    app->fido2_prompt_active = false;
+    view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventFido2PromptEnd);
+    return res;
+}
+
 static uint32_t fido2_app_counter_next_cb(void* context) {
     U2fApp* app = context;
     return (app && app->u2f_instance) ? u2f_counter_next(app->u2f_instance) : 0;
@@ -193,6 +249,7 @@ U2fApp* u2f_app_alloc(void) {
                    app)) {
                 fido2_engine_set_lock_callbacks(
                     app->fido2_engine, fido2_app_is_locked_cb, fido2_app_locked_notify_cb);
+                fido2_engine_set_uv_callback(app->fido2_engine, fido2_app_uv_input_cb);
                 app->ctaphid = ctaphid_start(app->u2f_instance, app->fido2_engine);
             } else {
                 free(app->fido2_engine);
@@ -210,9 +267,6 @@ U2fApp* u2f_app_alloc(void) {
             scene_manager_next_scene(app->scene_manager, U2fSceneError);
         } else {
             scene_manager_next_scene(app->scene_manager, U2fSceneMain);
-            if(app->fido2_engine && !fido2_engine_get_warning_seen(app->fido2_engine)) {
-                scene_manager_next_scene(app->scene_manager, U2fSceneWarning);
-            }
         }
     } else {
         app->error = U2fAppErrorNoFiles;

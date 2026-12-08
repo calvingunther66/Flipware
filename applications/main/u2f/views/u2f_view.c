@@ -2,7 +2,11 @@
 
 #include <assets_icons.h>
 #include <gui/elements.h>
+#include <stdio.h>
 #include <string.h>
+
+#define UV_PIN_MIN_LEN 4U
+#define UV_PIN_MAX_LEN 8U
 
 struct U2fView {
     View* view;
@@ -14,6 +18,11 @@ typedef struct {
     U2fViewMsg display_msg;
     char rp_id[48];
     char account[48];
+    char uv_title[32];
+    char uv_seq[UV_PIN_MAX_LEN + 1];
+    uint8_t uv_len;
+    uint8_t uv_retries;
+    bool uv_retry_warning;
 } U2fModel;
 
 static void
@@ -46,6 +55,38 @@ static void u2f_view_draw_callback(Canvas* canvas, void* _model) {
         return;
     } else if(model->display_msg == U2fMsgFido2Select) {
         u2f_view_draw_prompt(canvas, "Security Key", model->rp_id, model->account);
+        return;
+    } else if(model->display_msg == U2fMsgFido2UvPin) {
+        canvas_set_font(canvas, FontPrimary);
+        canvas_draw_str_aligned(
+            canvas,
+            64,
+            4,
+            AlignCenter,
+            AlignTop,
+            model->uv_title[0] ? model->uv_title : "Enter Device PIN");
+
+        canvas_set_font(canvas, FontSecondary);
+        if(model->uv_retry_warning) {
+            char warn[32];
+            snprintf(warn, sizeof(warn), "Wrong PIN! (%u left)", (unsigned)model->uv_retries);
+            canvas_draw_str_aligned(canvas, 64, 18, AlignCenter, AlignTop, warn);
+        } else if(model->rp_id[0]) {
+            canvas_draw_str_aligned(canvas, 64, 18, AlignCenter, AlignTop, model->rp_id);
+        }
+
+        char dots[32] = {0};
+        size_t pos = 0;
+        for(uint8_t i = 0; i < UV_PIN_MAX_LEN; i++) {
+            if(i > 0) dots[pos++] = ' ';
+            dots[pos++] = (i < model->uv_len) ? '*' : '_';
+        }
+        canvas_set_font(canvas, FontPrimary);
+        canvas_draw_str_aligned(canvas, 64, 32, AlignCenter, AlignTop, dots);
+
+        canvas_set_font(canvas, FontSecondary);
+        elements_button_left(canvas, model->uv_len > 0 ? "Del" : "Deny");
+        elements_button_center(canvas, model->uv_len >= UV_PIN_MIN_LEN ? "Hold OK" : "4-8 keys");
         return;
     }
 
@@ -93,10 +134,70 @@ static bool u2f_view_input_callback(InputEvent* event, void* context) {
     U2fView* u2f = context;
     bool consumed = false;
 
-    if(event->type == InputTypeShort) {
-        U2fViewMsg msg = U2fMsgNotConnected;
-        with_view_model(u2f->view, U2fModel * model, { msg = model->display_msg; }, false);
+    U2fViewMsg msg = U2fMsgNotConnected;
+    with_view_model(u2f->view, U2fModel * model, { msg = model->display_msg; }, false);
 
+    if(msg == U2fMsgFido2UvPin) {
+        if(event->type == InputTypeLong && event->key == InputKeyOk) {
+            bool can_submit = false;
+            with_view_model(
+                u2f->view,
+                U2fModel * model,
+                { can_submit = (model->uv_len >= UV_PIN_MIN_LEN); },
+                false);
+            if(can_submit && u2f->callback) {
+                u2f->callback(U2fViewActionUvSubmit, u2f->context);
+            }
+            return true;
+        }
+        if(event->type == InputTypeShort) {
+            char ch = 0;
+            if(event->key == InputKeyUp)
+                ch = 'U';
+            else if(event->key == InputKeyDown)
+                ch = 'D';
+            else if(event->key == InputKeyLeft)
+                ch = 'L';
+            else if(event->key == InputKeyRight)
+                ch = 'R';
+            else if(event->key == InputKeyOk)
+                ch = 'O';
+
+            if(ch != 0) {
+                with_view_model(
+                    u2f->view,
+                    U2fModel * model,
+                    {
+                        if(model->uv_len < UV_PIN_MAX_LEN) {
+                            model->uv_seq[model->uv_len++] = ch;
+                            model->uv_seq[model->uv_len] = '\0';
+                        }
+                    },
+                    true);
+                return true;
+            } else if(event->key == InputKeyBack) {
+                bool had_chars = false;
+                with_view_model(
+                    u2f->view,
+                    U2fModel * model,
+                    {
+                        if(model->uv_len > 0) {
+                            model->uv_len--;
+                            model->uv_seq[model->uv_len] = '\0';
+                            had_chars = true;
+                        }
+                    },
+                    true);
+                if(!had_chars && u2f->callback) {
+                    u2f->callback(U2fViewActionBack, u2f->context);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    if(event->type == InputTypeShort) {
         if(event->key == InputKeyOk) {
             consumed = true;
             if(u2f->callback) u2f->callback(U2fViewActionOk, u2f->context);
@@ -163,4 +264,41 @@ void u2f_view_set_prompt_info(U2fView* u2f, const char* rp_id, const char* accou
             if(account) strncpy(model->account, account, sizeof(model->account) - 1);
         },
         true);
+}
+
+void u2f_view_set_uv_prompt(
+    U2fView* u2f,
+    const char* title,
+    const char* rp_id,
+    uint8_t retries_left,
+    bool retry_warning) {
+    with_view_model(
+        u2f->view,
+        U2fModel * model,
+        {
+            memset(model->uv_title, 0, sizeof(model->uv_title));
+            memset(model->rp_id, 0, sizeof(model->rp_id));
+            memset(model->uv_seq, 0, sizeof(model->uv_seq));
+            model->uv_len = 0;
+            model->uv_retries = retries_left;
+            model->uv_retry_warning = retry_warning;
+            if(title) strncpy(model->uv_title, title, sizeof(model->uv_title) - 1);
+            if(rp_id) strncpy(model->rp_id, rp_id, sizeof(model->rp_id) - 1);
+            model->display_msg = U2fMsgFido2UvPin;
+        },
+        true);
+}
+
+void u2f_view_get_uv_seq(U2fView* u2f, char* out_seq, size_t cap) {
+    if(!u2f || !out_seq || cap == 0) return;
+    with_view_model(
+        u2f->view,
+        U2fModel * model,
+        {
+            memset(out_seq, 0, cap);
+            strncpy(out_seq, model->uv_seq, cap - 1);
+            memset(model->uv_seq, 0, sizeof(model->uv_seq));
+            model->uv_len = 0;
+        },
+        false);
 }

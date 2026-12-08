@@ -20,6 +20,9 @@ typedef struct {
     uint32_t counter_floor;
     uint8_t pin_retries;
     bool pin_locked_out;
+    uint8_t uv_pin_retries;
+    bool uv_pin_locked_out;
+    uint8_t min_pin_length;
     bool always_uv;
     bool warning_seen;
     bool rollback_detected;
@@ -80,6 +83,15 @@ bool passkey_store_load_by_index(
     Fido2CredentialRecord* out_record);
 
 bool passkey_store_delete_by_index(Fido2CredentialStore* store, const char* dir, size_t index);
+
+bool passkey_store_update_user_info(
+    Fido2CredentialStore* store,
+    const char* dir,
+    size_t index,
+    const uint8_t* user_id,
+    size_t user_id_len,
+    const char* user_name,
+    const char* user_display_name);
 
 bool passkey_store_delete_resident_for_user(
     Fido2CredentialStore* store,

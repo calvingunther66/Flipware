@@ -35,7 +35,11 @@
 #define FIDO2_PIN_AUTH_MAX_LEN      32U
 #define FIDO2_PIN_IV_LEN            16U
 #define FIDO2_PIN_RETRIES_MAX       8U
+#define FIDO2_UV_PIN_RETRIES_MAX    8U
+#define FIDO2_UV_PIN_MIN_LENGTH     4U
+#define FIDO2_UV_PIN_MAX_LENGTH     8U
 #define FIDO2_MIN_PIN_LENGTH        4U
+#define FIDO2_MAX_PIN_LENGTH        63U
 #define FIDO2_PIN_NEW_BLOCK_MAX_LEN 64U
 #define FIDO2_PIN_TOKEN_TIMEOUT_MS  30000U
 
@@ -66,7 +70,9 @@ enum {
     Fido2CmdClientPin = 0x06,
     Fido2CmdReset = 0x07,
     Fido2CmdGetNextAssertion = 0x08,
+    Fido2CmdCredMgmt = 0x0A,
     Fido2CmdSelection = 0x0B,
+    Fido2CmdConfig = 0x0D,
 };
 
 /* CTAP2 status codes */
@@ -97,7 +103,9 @@ enum {
     FIDO2_ERR_PIN_REQUIRED = 0x36,
     FIDO2_ERR_PIN_POLICY_VIOLATION = 0x37,
     FIDO2_ERR_PIN_TOKEN_EXPIRED = 0x38,
+    FIDO2_ERR_UV_BLOCKED = 0x3B,
     FIDO2_ERR_INVALID_SUBCOMMAND = 0x3E,
+    FIDO2_ERR_UV_INVALID = 0x3F,
     FIDO2_ERR_UNAUTHORIZED_PERMISSION = 0x40,
     FIDO2_ERR_OTHER = 0x7F,
 };

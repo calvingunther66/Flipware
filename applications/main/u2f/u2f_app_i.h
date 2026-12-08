@@ -42,6 +42,8 @@ typedef enum {
 
     U2fCustomEventFido2Prompt,
     U2fCustomEventFido2PromptEnd,
+    U2fCustomEventFido2UvPrompt,
+    U2fCustomEventFido2UvSubmit,
     U2fCustomEventFido2Success,
     U2fCustomEventFido2Locked,
 
@@ -92,6 +94,9 @@ struct U2fApp {
     Fido2PromptType fido2_prompt_type;
     char fido2_prompt_rp[48];
     char fido2_prompt_account[48];
+    uint8_t uv_prompt_retries;
+    bool uv_prompt_retry_warning;
+    char uv_prompt_seq[16];
 
     /* UI sub-scene state */
     uint16_t selected_passkey;

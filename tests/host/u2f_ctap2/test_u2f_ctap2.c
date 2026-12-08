@@ -16,11 +16,37 @@
 #include <unistd.h>
 
 typedef struct {
+    char seq[16];
+    Fido2ApprovalResult res;
+    int calls;
+} TestUvCtx;
+
+typedef struct {
     uint32_t counter;
     uint32_t now_ms;
     Fido2ApprovalResult next_approval;
     uint8_t legacy_device_key[32];
+    TestUvCtx* uv_ctx;
 } TestCtx;
+
+static Fido2ApprovalResult test_uv_input_cb(
+    const char* rp_id,
+    uint8_t retries_left,
+    bool retry_warning,
+    char* out_seq,
+    size_t out_seq_cap,
+    void* context) {
+    (void)rp_id;
+    (void)retries_left;
+    (void)retry_warning;
+    TestCtx* ctx = context;
+    TestUvCtx* uv = ctx->uv_ctx;
+    uv->calls++;
+    if(uv->res != Fido2ApprovalApproved) return uv->res;
+    memset(out_seq, 0, out_seq_cap);
+    strncpy(out_seq, uv->seq, out_seq_cap - 1);
+    return Fido2ApprovalApproved;
+}
 
 static Fido2ApprovalResult test_approval_cb(
     Fido2PromptType type,
@@ -278,7 +304,7 @@ static void test_ctap2_full_flow(void) {
     Fido2CborCursor cur;
     fido2_cbor_cursor_init(&cur, resp + 1, rlen - 1);
     size_t mp = 0;
-    assert(fido2_cbor_read_map_start(&cur, &mp) && mp == 7);
+    assert(fido2_cbor_read_map_start(&cur, &mp) && mp == 11);
 
     /* 2. makeCredential (rk=true, none attestation) */
     uint8_t cdh[32];
@@ -844,10 +870,494 @@ static void test_store_hardening(void) {
     passkey_store_set_host_test_env(NULL, NULL, NULL, NULL);
 }
 
+static void test_ctap21_features(void) {
+    char tmp_dir[] = "/tmp/u2f_ctap21_XXXXXX";
+    assert(mkdtemp(tmp_dir) != NULL);
+
+    char state_path[256];
+    snprintf(state_path, sizeof(state_path), "%s/int.state", tmp_dir);
+    char store_dir[256];
+    snprintf(store_dir, sizeof(store_dir), "%s/store", tmp_dir);
+    assert(mkdir(store_dir, 0700) == 0);
+
+    struct {
+        uint32_t rtc[2];
+    } hctx = {{0, 0}};
+    /* Reuse host env with inline static-like fallback by using passkey_store_set_host_test_env */
+    passkey_store_set_host_test_env(state_path, NULL, NULL, NULL);
+    (void)hctx;
+
+    TestUvCtx uv_ctx = {.seq = "UDLR", .res = Fido2ApprovalApproved, .calls = 0};
+    TestCtx ctx = {
+        .counter = 0,
+        .now_ms = 5000,
+        .next_approval = Fido2ApprovalApproved,
+        .uv_ctx = &uv_ctx,
+    };
+
+    Fido2Engine engine;
+    assert(fido2_engine_init(
+        &engine,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    fido2_engine_set_uv_callback(&engine, test_uv_input_cb);
+
+    uint8_t req[1024];
+    uint8_t resp[1100];
+
+    /* 1. Configure Built-in UV D-pad PIN without clientPIN */
+    assert(!fido2_uv_pin_is_set(&engine.pin));
+    assert(fido2_uv_pin_set(&engine.pin, store_dir, "123") == FIDO2_ERR_PIN_POLICY_VIOLATION);
+    assert(fido2_uv_pin_set(&engine.pin, store_dir, "UDLR") == FIDO2_OK);
+    assert(fido2_uv_pin_is_ready(&engine.pin));
+
+    /* getInfo advertises FIDO_2_1, uv=true, credMgmt=true, authnrCfg=true, minPINLength=4 */
+    req[0] = Fido2CmdGetInfo;
+    size_t rlen = fido2_engine_handle_cbor(&engine, req, 1, resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+    Fido2CborCursor cur;
+    fido2_cbor_cursor_init(&cur, resp + 1, rlen - 1);
+    size_t mp = 0;
+    assert(fido2_cbor_read_map_start(&cur, &mp) && mp == 11);
+    bool saw_fido21 = false;
+    bool saw_uv_true = false;
+    bool saw_cred_mgmt = false;
+    bool saw_authnr_cfg = false;
+    uint64_t min_pin_len = 0;
+    for(size_t i = 0; i < mp; i++) {
+        uint64_t k = 0;
+        assert(fido2_cbor_read_uint(&cur, &k));
+        if(k == 0x01) {
+            size_t arr = 0;
+            assert(fido2_cbor_read_array_start(&cur, &arr));
+            for(size_t j = 0; j < arr; j++) {
+                const uint8_t* s = NULL;
+                size_t sl = 0;
+                assert(fido2_cbor_read_text_ptr(&cur, &s, &sl));
+                if(sl == 8 && memcmp(s, "FIDO_2_1", 8) == 0) saw_fido21 = true;
+            }
+        } else if(k == 0x04) {
+            size_t op = 0;
+            assert(fido2_cbor_read_map_start(&cur, &op));
+            for(size_t j = 0; j < op; j++) {
+                const uint8_t* s = NULL;
+                size_t sl = 0;
+                bool b = false;
+                assert(fido2_cbor_read_text_ptr(&cur, &s, &sl));
+                assert(fido2_cbor_read_bool(&cur, &b));
+                if(sl == 2 && memcmp(s, "uv", 2) == 0 && b) saw_uv_true = true;
+                if(sl == 8 && memcmp(s, "credMgmt", 8) == 0 && b) saw_cred_mgmt = true;
+                if(sl == 9 && memcmp(s, "authnrCfg", 9) == 0 && b) saw_authnr_cfg = true;
+            }
+        } else if(k == 0x0D) {
+            assert(fido2_cbor_read_uint(&cur, &min_pin_len));
+        } else {
+            assert(fido2_cbor_skip(&cur));
+        }
+    }
+    assert(saw_fido21 && saw_uv_true && saw_cred_mgmt && saw_authnr_cfg && min_pin_len == 4);
+
+    /* 2. makeCredential with uv=true via D-pad PIN (no clientPIN) */
+    uint8_t cdh[32];
+    memset(cdh, 0x33, sizeof(cdh));
+    const uint8_t uid1[] = {0x11, 0x22};
+    Fido2CborEncoder enc;
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 5);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_bytes(&enc, cdh, 32);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    fido2_cbor_encode_map(&enc, 1);
+    fido2_cbor_encode_text(&enc, "id");
+    fido2_cbor_encode_text(&enc, "site1.example");
+    fido2_cbor_encode_uint(&enc, 0x03);
+    fido2_cbor_encode_map(&enc, 2);
+    fido2_cbor_encode_text(&enc, "id");
+    fido2_cbor_encode_bytes(&enc, uid1, sizeof(uid1));
+    fido2_cbor_encode_text(&enc, "name");
+    fido2_cbor_encode_text(&enc, "alice");
+    fido2_cbor_encode_uint(&enc, 0x04);
+    fido2_cbor_encode_array(&enc, 1);
+    fido2_cbor_encode_map(&enc, 2);
+    fido2_cbor_encode_text(&enc, "type");
+    fido2_cbor_encode_text(&enc, "public-key");
+    fido2_cbor_encode_text(&enc, "alg");
+    fido2_cbor_encode_int(&enc, -7);
+    fido2_cbor_encode_uint(&enc, 0x07);
+    fido2_cbor_encode_map(&enc, 2);
+    fido2_cbor_encode_text(&enc, "rk");
+    fido2_cbor_encode_bool(&enc, true);
+    fido2_cbor_encode_text(&enc, "uv");
+    fido2_cbor_encode_bool(&enc, true);
+    req[0] = Fido2CmdMakeCredential;
+    rlen = fido2_engine_handle_cbor(&engine, req, 1 + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+    assert(uv_ctx.calls == 1);
+
+    /* Create a second RP passkey */
+    const uint8_t uid2[] = {0x33, 0x44};
+    size_t qlen = build_make_cred_req(
+        req, sizeof(req), cdh, "site2.example", uid2, sizeof(uid2), "bob", true, NULL, 0, NULL, 0,
+        0, false);
+    rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+
+    /* 3. getPinUvAuthTokenUsingUvWithPermissions (0x06) for CM + ACFG */
+    Fido2P256KeyAgreement host_ka;
+    assert(fido2_crypto_p256_generate_keypair(host_ka.private_key, host_ka.public_x, host_ka.public_y));
+
+    /* First getKeyAgreement */
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 2);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, FIDO2_PIN_PROTOCOL_V2);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    req[0] = Fido2CmdClientPin;
+    rlen = fido2_engine_handle_cbor(&engine, req, 1 + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+    uint8_t dev_x[32], dev_y[32];
+    fido2_cbor_cursor_init(&cur, resp + 1, rlen - 1);
+    assert(fido2_cbor_read_map_start(&cur, &mp) && mp == 1);
+    uint64_t ka_key = 0;
+    assert(fido2_cbor_read_uint(&cur, &ka_key) && ka_key == 0x01);
+    size_t cp = 0;
+    assert(fido2_cbor_read_map_start(&cur, &cp));
+    for(size_t i = 0; i < cp; i++) {
+        int64_t ck = 0;
+        assert(fido2_cbor_read_int(&cur, &ck));
+        if(ck == -2) {
+            const uint8_t* p = NULL;
+            size_t n = 0;
+            assert(fido2_cbor_read_bytes_ptr(&cur, &p, &n) && n == 32);
+            memcpy(dev_x, p, 32);
+        } else if(ck == -3) {
+            const uint8_t* p = NULL;
+            size_t n = 0;
+            assert(fido2_cbor_read_bytes_ptr(&cur, &p, &n) && n == 32);
+            memcpy(dev_y, p, 32);
+        } else {
+            assert(fido2_cbor_skip(&cur));
+        }
+    }
+
+    uint8_t raw_z[32];
+    assert(fido2_crypto_p256_ecdh_raw(&host_ka, dev_x, dev_y, raw_z));
+    uint8_t aes_key[32];
+    static const char aes_info[] = "CTAP2 AES key";
+    assert(fido2_crypto_hkdf_sha256(
+        NULL, 0, raw_z, 32, (const uint8_t*)aes_info, sizeof(aes_info) - 1, aes_key));
+
+    /* Call subcommand 0x06 (getPinUvAuthTokenUsingUvWithPermissions) */
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 4);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, FIDO2_PIN_PROTOCOL_V2);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    fido2_cbor_encode_uint(&enc, 0x06);
+    fido2_cbor_encode_uint(&enc, 0x03);
+    fido2_cbor_encode_p256_cose_key(&enc, -25, host_ka.public_x, 32, host_ka.public_y, 32);
+    fido2_cbor_encode_uint(&enc, 0x09);
+    fido2_cbor_encode_uint(&enc, FIDO2_PIN_PERM_CM | FIDO2_PIN_PERM_ACFG);
+    req[0] = Fido2CmdClientPin;
+    rlen = fido2_engine_handle_cbor(&engine, req, 1 + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+    fido2_cbor_cursor_init(&cur, resp + 1, rlen - 1);
+    assert(fido2_cbor_read_map_start(&cur, &mp) && mp == 1);
+    uint64_t tk = 0;
+    const uint8_t* enc_tok = NULL;
+    size_t enc_tok_len = 0;
+    assert(fido2_cbor_read_uint(&cur, &tk) && tk == 0x02);
+    assert(fido2_cbor_read_bytes_ptr(&cur, &enc_tok, &enc_tok_len));
+    uint8_t pin_token[32];
+    size_t pt_len = 0;
+    assert(fido2_pin_decrypt_with_protocol(
+               FIDO2_PIN_PROTOCOL_V2, aes_key, enc_tok, enc_tok_len, pin_token, &pt_len) &&
+           pt_len == 32);
+
+    /* 4. credentialManagement: getCredsMetadata (0x01) */
+    uint8_t cm_msg[128];
+    cm_msg[0] = 0x01;
+    uint8_t mac[32];
+    assert(fido2_crypto_hmac_sha256(pin_token, 32, cm_msg, 1, mac));
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 3);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 0x03);
+    fido2_cbor_encode_uint(&enc, FIDO2_PIN_PROTOCOL_V2);
+    fido2_cbor_encode_uint(&enc, 0x04);
+    fido2_cbor_encode_bytes(&enc, mac, 32);
+    req[0] = Fido2CmdCredMgmt;
+    rlen = fido2_engine_handle_cbor(&engine, req, 1 + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+    fido2_cbor_cursor_init(&cur, resp + 1, rlen - 1);
+    assert(fido2_cbor_read_map_start(&cur, &mp) && mp == 2);
+    uint64_t rk_cnt = 0, rem_cnt = 0, rk_k = 0;
+    assert(fido2_cbor_read_uint(&cur, &rk_k) && rk_k == 0x01 &&
+           fido2_cbor_read_uint(&cur, &rk_cnt) && rk_cnt == 2);
+    assert(fido2_cbor_read_uint(&cur, &rk_k) && rk_k == 0x02 &&
+           fido2_cbor_read_uint(&cur, &rem_cnt) && rem_cnt == FIDO2_MAX_CREDENTIALS - 2);
+
+    /* enumerateRPsBegin (0x02) + enumerateRPsGetNextRP (0x03) */
+    cm_msg[0] = 0x02;
+    assert(fido2_crypto_hmac_sha256(pin_token, 32, cm_msg, 1, mac));
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 3);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    fido2_cbor_encode_uint(&enc, 0x03);
+    fido2_cbor_encode_uint(&enc, FIDO2_PIN_PROTOCOL_V2);
+    fido2_cbor_encode_uint(&enc, 0x04);
+    fido2_cbor_encode_bytes(&enc, mac, 32);
+    req[0] = Fido2CmdCredMgmt;
+    rlen = fido2_engine_handle_cbor(&engine, req, 1 + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 1);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 0x03);
+    req[0] = Fido2CmdCredMgmt;
+    rlen = fido2_engine_handle_cbor(&engine, req, 1 + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+
+    /* enumerateCredentialsBegin (0x04) for site1.example */
+    uint8_t rp1_hash[32];
+    fido2_crypto_sha256((const uint8_t*)"site1.example", 13, rp1_hash);
+    uint8_t params_buf[256];
+    Fido2CborEncoder penc;
+    fido2_cbor_encoder_init(&penc, params_buf, sizeof(params_buf));
+    fido2_cbor_encode_map(&penc, 1);
+    fido2_cbor_encode_uint(&penc, 0x01);
+    fido2_cbor_encode_bytes(&penc, rp1_hash, 32);
+    size_t plen = fido2_cbor_encoder_size(&penc);
+    cm_msg[0] = 0x04;
+    memcpy(cm_msg + 1, params_buf, plen);
+    assert(fido2_crypto_hmac_sha256(pin_token, 32, cm_msg, 1 + plen, mac));
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 4);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 0x04);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    fido2_cbor_encode_map(&enc, 1);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_bytes(&enc, rp1_hash, 32);
+    fido2_cbor_encode_uint(&enc, 0x03);
+    fido2_cbor_encode_uint(&enc, FIDO2_PIN_PROTOCOL_V2);
+    fido2_cbor_encode_uint(&enc, 0x04);
+    fido2_cbor_encode_bytes(&enc, mac, 32);
+    req[0] = Fido2CmdCredMgmt;
+    rlen = fido2_engine_handle_cbor(&engine, req, 1 + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+    uint8_t cred1_id[FIDO2_CREDENTIAL_ID_LEN];
+    fido2_cbor_cursor_init(&cur, resp + 1, rlen - 1);
+    assert(fido2_cbor_read_map_start(&cur, &mp) && mp == 5);
+    bool got_cred1 = false;
+    for(size_t i = 0; i < mp; i++) {
+        uint64_t k = 0;
+        assert(fido2_cbor_read_uint(&cur, &k));
+        if(k == 0x07) {
+            size_t dp = 0;
+            assert(fido2_cbor_read_map_start(&cur, &dp));
+            for(size_t j = 0; j < dp; j++) {
+                const uint8_t* dk = NULL;
+                size_t dkl = 0;
+                assert(fido2_cbor_read_text_ptr(&cur, &dk, &dkl));
+                if(dkl == 2 && memcmp(dk, "id", 2) == 0) {
+                    const uint8_t* idp = NULL;
+                    size_t idl = 0;
+                    assert(fido2_cbor_read_bytes_ptr(&cur, &idp, &idl) &&
+                           idl == FIDO2_CREDENTIAL_ID_LEN);
+                    memcpy(cred1_id, idp, idl);
+                    got_cred1 = true;
+                } else {
+                    assert(fido2_cbor_skip(&cur));
+                }
+            }
+        } else {
+            assert(fido2_cbor_skip(&cur));
+        }
+    }
+    assert(got_cred1);
+
+    /* updateUserInformation (0x07) */
+    fido2_cbor_encoder_init(&penc, params_buf, sizeof(params_buf));
+    fido2_cbor_encode_map(&penc, 2);
+    fido2_cbor_encode_uint(&penc, 0x02);
+    fido2_cbor_encode_map(&penc, 2);
+    fido2_cbor_encode_text(&penc, "id");
+    fido2_cbor_encode_bytes(&penc, cred1_id, sizeof(cred1_id));
+    fido2_cbor_encode_text(&penc, "type");
+    fido2_cbor_encode_text(&penc, "public-key");
+    fido2_cbor_encode_uint(&penc, 0x03);
+    fido2_cbor_encode_map(&penc, 2);
+    fido2_cbor_encode_text(&penc, "id");
+    fido2_cbor_encode_bytes(&penc, uid1, sizeof(uid1));
+    fido2_cbor_encode_text(&penc, "name");
+    fido2_cbor_encode_text(&penc, "alice_renamed");
+    plen = fido2_cbor_encoder_size(&penc);
+    cm_msg[0] = 0x07;
+    memcpy(cm_msg + 1, params_buf, plen);
+    assert(fido2_crypto_hmac_sha256(pin_token, 32, cm_msg, 1 + plen, mac));
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 4);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 0x07);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    fido2_cbor_encode_map(&enc, 2);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    fido2_cbor_encode_map(&enc, 2);
+    fido2_cbor_encode_text(&enc, "id");
+    fido2_cbor_encode_bytes(&enc, cred1_id, sizeof(cred1_id));
+    fido2_cbor_encode_text(&enc, "type");
+    fido2_cbor_encode_text(&enc, "public-key");
+    fido2_cbor_encode_uint(&enc, 0x03);
+    fido2_cbor_encode_map(&enc, 2);
+    fido2_cbor_encode_text(&enc, "id");
+    fido2_cbor_encode_bytes(&enc, uid1, sizeof(uid1));
+    fido2_cbor_encode_text(&enc, "name");
+    fido2_cbor_encode_text(&enc, "alice_renamed");
+    fido2_cbor_encode_uint(&enc, 0x03);
+    fido2_cbor_encode_uint(&enc, FIDO2_PIN_PROTOCOL_V2);
+    fido2_cbor_encode_uint(&enc, 0x04);
+    fido2_cbor_encode_bytes(&enc, mac, 32);
+    req[0] = Fido2CmdCredMgmt;
+    rlen = fido2_engine_handle_cbor(&engine, req, 1 + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_OK);
+    assert(strcmp(engine.store.entries[0].user_name, "alice_renamed") == 0);
+
+    /* deleteCredential (0x06) */
+    fido2_cbor_encoder_init(&penc, params_buf, sizeof(params_buf));
+    fido2_cbor_encode_map(&penc, 1);
+    fido2_cbor_encode_uint(&penc, 0x02);
+    fido2_cbor_encode_map(&penc, 2);
+    fido2_cbor_encode_text(&penc, "id");
+    fido2_cbor_encode_bytes(&penc, cred1_id, sizeof(cred1_id));
+    fido2_cbor_encode_text(&penc, "type");
+    fido2_cbor_encode_text(&penc, "public-key");
+    plen = fido2_cbor_encoder_size(&penc);
+    cm_msg[0] = 0x06;
+    memcpy(cm_msg + 1, params_buf, plen);
+    assert(fido2_crypto_hmac_sha256(pin_token, 32, cm_msg, 1 + plen, mac));
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 4);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 0x06);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    fido2_cbor_encode_map(&enc, 1);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    fido2_cbor_encode_map(&enc, 2);
+    fido2_cbor_encode_text(&enc, "id");
+    fido2_cbor_encode_bytes(&enc, cred1_id, sizeof(cred1_id));
+    fido2_cbor_encode_text(&enc, "type");
+    fido2_cbor_encode_text(&enc, "public-key");
+    fido2_cbor_encode_uint(&enc, 0x03);
+    fido2_cbor_encode_uint(&enc, FIDO2_PIN_PROTOCOL_V2);
+    fido2_cbor_encode_uint(&enc, 0x04);
+    fido2_cbor_encode_bytes(&enc, mac, 32);
+    req[0] = Fido2CmdCredMgmt;
+    rlen = fido2_engine_handle_cbor(&engine, req, 1 + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_OK);
+    assert(engine.store.count == 1);
+
+    /* 5. authenticatorConfig (0x0D): toggleAlwaysUv (0x02) and setMinPINLength (0x03) */
+    uint8_t acfg_msg[128];
+    memset(acfg_msg, 0xFF, 32);
+    acfg_msg[32] = Fido2CmdConfig;
+    acfg_msg[33] = 0x02;
+    assert(fido2_crypto_hmac_sha256(pin_token, 32, acfg_msg, 34, mac));
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 3);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    fido2_cbor_encode_uint(&enc, 0x03);
+    fido2_cbor_encode_uint(&enc, FIDO2_PIN_PROTOCOL_V2);
+    fido2_cbor_encode_uint(&enc, 0x04);
+    fido2_cbor_encode_bytes(&enc, mac, 32);
+    req[0] = Fido2CmdConfig;
+    rlen = fido2_engine_handle_cbor(&engine, req, 1 + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_OK);
+    assert(fido2_engine_get_always_uv(&engine));
+
+    /* setMinPINLength = 6 */
+    fido2_cbor_encoder_init(&penc, params_buf, sizeof(params_buf));
+    fido2_cbor_encode_map(&penc, 1);
+    fido2_cbor_encode_uint(&penc, 0x01);
+    fido2_cbor_encode_uint(&penc, 6);
+    plen = fido2_cbor_encoder_size(&penc);
+    acfg_msg[33] = 0x03;
+    memcpy(acfg_msg + 34, params_buf, plen);
+    assert(fido2_crypto_hmac_sha256(pin_token, 32, acfg_msg, 34 + plen, mac));
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 4);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 0x03);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    fido2_cbor_encode_map(&enc, 1);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 6);
+    fido2_cbor_encode_uint(&enc, 0x03);
+    fido2_cbor_encode_uint(&enc, FIDO2_PIN_PROTOCOL_V2);
+    fido2_cbor_encode_uint(&enc, 0x04);
+    fido2_cbor_encode_bytes(&enc, mac, 32);
+    req[0] = Fido2CmdConfig;
+    rlen = fido2_engine_handle_cbor(&engine, req, 1 + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_OK);
+    assert(fido2_engine_get_min_pin_length(&engine) == 6);
+    assert(fido2_pin_set_plaintext(&engine.pin, store_dir, "12345") ==
+           FIDO2_ERR_PIN_POLICY_VIOLATION);
+    assert(fido2_pin_set_plaintext(&engine.pin, store_dir, "123456") == FIDO2_OK);
+
+    /* 6. Built-in UV separate lockout counter & fallback to clientPIN */
+    for(unsigned i = 0; i < FIDO2_UV_PIN_RETRIES_MAX; i++) {
+        uint8_t st_uv = fido2_uv_pin_verify(&engine.pin, store_dir, "UUUU");
+        if(i == FIDO2_UV_PIN_RETRIES_MAX - 1) {
+            assert(st_uv == FIDO2_ERR_UV_BLOCKED);
+        } else {
+            assert(st_uv == FIDO2_ERR_UV_INVALID);
+        }
+    }
+    assert(fido2_uv_pin_get_retries(&engine.pin) == 0);
+    assert(!fido2_uv_pin_is_ready(&engine.pin));
+    /* clientPIN retries are completely separate and still 8! */
+    assert(fido2_pin_get_retries(&engine.pin) == FIDO2_PIN_RETRIES_MAX);
+
+    /* Reload from /int state: UV lockout persists, minPinLength=6 persists */
+    fido2_engine_deinit(&engine);
+    assert(fido2_engine_init(
+        &engine,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    assert(fido2_uv_pin_get_retries(&engine.pin) == 0);
+    assert(fido2_engine_get_min_pin_length(&engine) == 6);
+
+    /* makeCredential with uv=true falls back to FIDO2_ERR_PIN_REQUIRED since clientPIN is set */
+    qlen = build_make_cred_req(
+        req, sizeof(req), cdh, "site3.example", uid1, sizeof(uid1), "carol", true, NULL, 0, NULL, 0,
+        0, false);
+    rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_PIN_REQUIRED);
+
+    fido2_engine_deinit(&engine);
+    passkey_store_set_host_test_env(NULL, NULL, NULL, NULL);
+}
+
 int main(void) {
     test_cbor_codec();
     test_ctap2_full_flow();
     test_store_hardening();
+    test_ctap21_features();
     printf("u2f_ctap2 host tests passed!\n");
     return 0;
 }
