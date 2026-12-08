@@ -644,7 +644,7 @@ static void test_store_hardening(void) {
     DIR* d = opendir(store_dir);
     assert(d != NULL);
     struct dirent* ent;
-    char pk_file_path[300] = {0};
+    char pk_file_path[600] = {0};
     int pk_count = 0;
     while((ent = readdir(d)) != NULL) {
         size_t nlen = strlen(ent->d_name);

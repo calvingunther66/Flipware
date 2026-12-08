@@ -28,12 +28,12 @@
 #define PASSKEY_RECORD_VERSION 1U
 #define PASSKEY_RECORD_MAX_IO  1152U
 
-#define PASSKEY_SEALED_MAGIC       0x46504B32UL /* "FPK2" */
-#define PASSKEY_SEALED_VERSION     2U
-#define PASSKEY_INNER_MAGIC        0x46504B49UL /* "FPKI" */
-#define PASSKEY_SEALED_HDR_LEN     8U
-#define PASSKEY_INNER_HDR_LEN      8U
-#define PASSKEY_HMAC_LEN           32U
+#define PASSKEY_SEALED_MAGIC        0x46504B32UL /* "FPK2" */
+#define PASSKEY_SEALED_VERSION      2U
+#define PASSKEY_INNER_MAGIC         0x46504B49UL /* "FPKI" */
+#define PASSKEY_SEALED_HDR_LEN      8U
+#define PASSKEY_INNER_HDR_LEN       8U
+#define PASSKEY_HMAC_LEN            32U
 #define PASSKEY_FILENAME_RAND_BYTES 16U
 
 #define PASSKEY_STATE_MAGIC   0x55324653UL /* "U2FS" */
@@ -131,9 +131,9 @@ static uint32_t passkey_read_le32(const uint8_t* in) {
 static bool passkey_derive_mac_key(uint8_t out_key[32]) {
     static const uint8_t domain_iv[FIDO2_WRAP_IV_LEN] = {
         'F', 'P', 'K', '2', '_', 'M', 'A', 'C', '_', 'K', 'E', 'Y', '_', 'I', 'V', 0};
-    static const uint8_t domain_const[32] = {
-        'F', 'I', 'D', 'O', '2', '_', 'P', 'A', 'S', 'S', 'K', 'E', 'Y', '_', 'S', 'T',
-        'O', 'R', 'E', '_', 'M', 'A', 'C', '_', 'K', 'E', 'Y', '_', 'V', '2', 0,   0};
+    static const uint8_t domain_const[32] = {'F', 'I', 'D', 'O', '2', '_', 'P', 'A', 'S', 'S', 'K',
+                                             'E', 'Y', '_', 'S', 'T', 'O', 'R', 'E', '_', 'M', 'A',
+                                             'C', '_', 'K', 'E', 'Y', '_', 'V', '2', 0,   0};
     return fido2_crypto_enclave_seal(domain_iv, domain_const, out_key, 32);
 }
 
@@ -507,8 +507,7 @@ static bool passkey_seal_record_file(
     if(!cbor || !out || !out_len || cbor_len == 0 || cbor_len > UINT16_MAX) return false;
     size_t inner_len = PASSKEY_INNER_HDR_LEN + cbor_len;
     size_t padded_len = ((inner_len + 15U) / 16U) * 16U;
-    size_t total_len =
-        PASSKEY_SEALED_HDR_LEN + FIDO2_WRAP_IV_LEN + padded_len + PASSKEY_HMAC_LEN;
+    size_t total_len = PASSKEY_SEALED_HDR_LEN + FIDO2_WRAP_IV_LEN + padded_len + PASSKEY_HMAC_LEN;
     if(total_len > out_cap || padded_len > PASSKEY_RECORD_MAX_IO) return false;
 
     uint8_t* plain = malloc(padded_len);
@@ -565,9 +564,10 @@ static bool passkey_unseal_record_file(
 
     uint8_t mac_key[32];
     uint8_t expected_tag[32];
-    bool mac_ok = passkey_derive_mac_key(mac_key) &&
-                  fido2_crypto_hmac_sha256(mac_key, sizeof(mac_key), file_data, authed_len, expected_tag) &&
-                  fido2_crypto_constant_time_equal(tag, expected_tag, PASSKEY_HMAC_LEN);
+    bool mac_ok =
+        passkey_derive_mac_key(mac_key) &&
+        fido2_crypto_hmac_sha256(mac_key, sizeof(mac_key), file_data, authed_len, expected_tag) &&
+        fido2_crypto_constant_time_equal(tag, expected_tag, PASSKEY_HMAC_LEN);
     fido2_crypto_secure_zero(mac_key, sizeof(mac_key));
     fido2_crypto_secure_zero(expected_tag, sizeof(expected_tag));
     if(!mac_ok) return false;
@@ -760,10 +760,10 @@ bool passkey_store_add(
 
     size_t cbor_len = 0;
     size_t sealed_len = 0;
-    bool ok = passkey_encode_record(record, cbor, PASSKEY_RECORD_MAX_IO, &cbor_len) &&
-              passkey_seal_record_file(
-                  cbor, cbor_len, sealed, PASSKEY_RECORD_MAX_IO, &sealed_len) &&
-              passkey_store_atomic_write(dir, fname, sealed, sealed_len);
+    bool ok =
+        passkey_encode_record(record, cbor, PASSKEY_RECORD_MAX_IO, &cbor_len) &&
+        passkey_seal_record_file(cbor, cbor_len, sealed, PASSKEY_RECORD_MAX_IO, &sealed_len) &&
+        passkey_store_atomic_write(dir, fname, sealed, sealed_len);
 
     fido2_crypto_secure_zero(cbor, PASSKEY_RECORD_MAX_IO);
     fido2_crypto_secure_zero(sealed, PASSKEY_RECORD_MAX_IO);
@@ -967,8 +967,9 @@ static bool passkey_int_write_file(const PasskeyIntStateFile* in_file) {
         storage_file_close(file);
         if(written == sizeof(*in_file) && synced) {
             storage_simply_remove(storage, PASSKEY_INT_STATE_PATH);
-            ok = (storage_common_rename(
-                      storage, PASSKEY_INT_STATE_TMP, PASSKEY_INT_STATE_PATH) == FSE_OK);
+            ok =
+                (storage_common_rename(storage, PASSKEY_INT_STATE_TMP, PASSKEY_INT_STATE_PATH) ==
+                 FSE_OK);
         }
         if(!ok) storage_simply_remove(storage, PASSKEY_INT_STATE_TMP);
     }
@@ -1015,8 +1016,8 @@ static bool passkey_int_unseal(PasskeyIntStatePlain* out_plain) {
         return false;
     }
 
-    bool ok = fido2_crypto_enclave_unseal(
-        file.iv, file.sealed, (uint8_t*)out_plain, sizeof(*out_plain));
+    bool ok =
+        fido2_crypto_enclave_unseal(file.iv, file.sealed, (uint8_t*)out_plain, sizeof(*out_plain));
     fido2_crypto_secure_zero(&file, sizeof(file));
     if(!ok || out_plain->magic != PASSKEY_STATE_MAGIC ||
        out_plain->pin_retries > FIDO2_PIN_RETRIES_MAX) {
@@ -1044,15 +1045,16 @@ static bool passkey_state_persist_raw(const PasskeyStoreState* state) {
     uint8_t mac_key[32];
     uint8_t digest[32];
     uint32_t rtc_tag = 0;
-    bool ok = passkey_derive_mac_key(mac_key) &&
-              fido2_crypto_enclave_seal(file.iv, (const uint8_t*)&plain, file.sealed, sizeof(plain)) &&
-              fido2_crypto_hmac_sha256(
-                  mac_key,
-                  sizeof(mac_key),
-                  (const uint8_t*)&file,
-                  sizeof(file.iv) + sizeof(file.sealed),
-                  digest) &&
-              passkey_rtc_compute_tag(state, &rtc_tag);
+    bool ok =
+        passkey_derive_mac_key(mac_key) &&
+        fido2_crypto_enclave_seal(file.iv, (const uint8_t*)&plain, file.sealed, sizeof(plain)) &&
+        fido2_crypto_hmac_sha256(
+            mac_key,
+            sizeof(mac_key),
+            (const uint8_t*)&file,
+            sizeof(file.iv) + sizeof(file.sealed),
+            digest) &&
+        passkey_rtc_compute_tag(state, &rtc_tag);
     if(ok) {
         memcpy(file.tag, digest, sizeof(file.tag));
         ok = passkey_int_write_file(&file);
