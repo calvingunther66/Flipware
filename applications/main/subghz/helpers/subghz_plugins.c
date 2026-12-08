@@ -9,7 +9,9 @@
 
 #define TAG "SubGhzPlugins"
 
-#define SUBGHZ_PLUGINS_PATH_FORMAT       APP_ASSETS_PATH("plugins/%s")
+// Use EXT_PATH instead of APP_ASSETS_PATH so both subghz and subghz_add_manually
+// resolve to /ext/apps_assets/subghz/plugins/.
+#define SUBGHZ_PLUGINS_PATH_FORMAT       EXT_PATH("apps_assets/subghz/plugins/%s")
 // One bundle id per line; bundles listed there are never loaded (saves RAM)
 #define SUBGHZ_PLUGINS_DISABLED_FILE     EXT_PATH("subghz/assets/disabled_plugins.txt")
 // Free heap that has to be left after a bundle is loaded, so the app and the radio keep working

@@ -65,7 +65,7 @@ static SubGhzEnvironment* subghz_cli_environment_init(void) {
         environment, SUBGHZ_ALUTECH_AT_4N_DIR_NAME);
     subghz_environment_set_nice_flor_s_rainbow_table_file_name(
         environment, SUBGHZ_NICE_FLOR_S_DIR_NAME);
-    subghz_environment_set_protocol_registry(environment, (void*)&subghz_protocol_registry);
+    subghz_environment_load_plugins(environment);
     return environment;
 }
 
@@ -231,9 +231,18 @@ void subghz_cli_command_tx(PipeSide* pipe, FuriString* args, void* context) {
     stream_write_cstring(stream, furi_string_get_cstr(flipper_format_string));
 
     SubGhzEnvironment* environment = subghz_environment_alloc();
-    subghz_environment_set_protocol_registry(environment, (void*)&subghz_protocol_registry);
+    subghz_environment_load_plugins(environment);
 
     SubGhzTransmitter* transmitter = subghz_transmitter_alloc_init(environment, "Princeton");
+    if(!transmitter) {
+        printf("subghz tx: \033[0;31mProtocol not found\033[0m\r\n");
+        subghz_devices_deinit();
+        subghz_cli_radio_device_power_off();
+        flipper_format_free(flipper_format);
+        furi_string_free(flipper_format_string);
+        subghz_environment_free(environment);
+        return;
+    }
     subghz_transmitter_deserialize(transmitter, flipper_format);
 
     subghz_devices_begin(device);

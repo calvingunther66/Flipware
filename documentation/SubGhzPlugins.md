@@ -1,8 +1,8 @@
 # Sub-GHz protocols as SD card plugins
 
 Roadmap 2.3, issue [#47](https://github.com/calvingunther66/Flipware/issues/47).
-Written as the design spike; the first step of it is implemented. What is done, and
-what is next, is at the end.
+Part 1 moved the 29 previously disabled decoders into SD plugins; Part 2 moved 43
+built-in protocols out of firmware flash and added Option C (`subghz_environment_load_plugins`).
 
 ## Why
 
@@ -19,51 +19,57 @@ only SD card space and, while it is loaded, RAM.
 ## What stays in the firmware
 
 - The registry types and functions (`lib/subghz/registry.c`, `receiver.c`,
-  `transmitter.c`, `environment.c`), the protocol base and the block helpers
-  (`lib/subghz/blocks`). Plugins call them through the API table.
-- `subghz_protocol_registry` and every protocol it holds now. The registry is an exported
-  variable, and the command line (`subghz rx`, `decode_raw`), the JS `subghz` module,
-  Seed Capturer, the unit tests and third-party apps decode with it. Taking protocols out
-  of it would change what they do, so that is a separate decision (see "Next").
-- Every protocol that has a function in `targets/f7/api_symbols.csv` (`*_create_data`,
-  `subghz_protocol_marantec_crc8`, the RAW and BinRAW helpers, `secplus_v1_check_fixed`).
-  Add Manually and ProtoPirate link against those.
+  `transmitter.c`, `environment.c`), the protocol base, the block helpers
+  (`lib/subghz/blocks`), and `aes_common.c` / `keeloq_common.c`. Plugins call them
+  through the API table.
+- `subghz_protocol_registry` keeps the 17 protocols that have symbols in
+  `targets/f7/api_symbols.csv`: `keeloq`, `faac_slh`, `nice_flor_s`, `came_atomo`,
+  `somfy_telis`, `somfy_keytis`, `raw`, `secplus_v2`, `secplus_v1`, `marantec`,
+  `phoenix_v2`, `alutech_at_4n`, `kinggates_stylo_4k`, `bin_raw`, `beninca_arc`,
+  `jarolift`, and `ditec_gol4`. Add Manually, Seed Capturer, and third-party apps link
+  against those symbols directly.
+- All `#define SUBGHZ_PROTOCOL_*_NAME` macros stay accessible through
+  `lib/subghz/protocols/protocol_items.h` so `subghz_gen_info.c`, unit tests, and
+  external apps compile unchanged.
 
-One symbol was added to the API: `subghz_block_generic_serialize_common`, which the
-weather, TPMS and pager "generic" helpers use to write the first lines of a `.sub` file
-(API 87.4 to 87.5, one table entry, no new code).
+Part 1 added `subghz_block_generic_serialize_common` (API 87.4 to 87.5). Part 2 exported
+`subghz_custom_btn_set_original`, `subghz_custom_btn_set_max`,
+`subghz_environment_load_plugins`, and `subghz_environment_unload_plugins` (API 88.1 to
+88.2).
 
 ## What is a plugin
 
-`applications/main/subghz/plugins/` holds seven bundles. Each is one `.fal`, one
-`PLUGIN` app in `application.fam` (`subghz_plugin_<id>`, `fal_embedded`, requires
-`subghz`), and one entry point that lists its protocols:
+`applications/main/subghz/plugins/` holds 14 bundles: 7 from Part 1 (29 protocols) and
+7 from Part 2 (43 protocols). Each is one `.fal`, one `PLUGIN` app in `application.fam`
+(`subghz_plugin_<id>`, `fal_embedded`, requires `subghz`), and one entry point that
+lists its protocols:
 
-| Bundle | Protocols | Modulation | `.fal` on the SD card | RAM when loaded |
-| --- | --- | --- | --- | --- |
-| `ws1` | inFactory-TH, ThermoPRO-TX4, Nexus-TH, GT-WT02, GT-WT03, Acurite-606TX, Acurite-609TXC, Acurite-986, Bresser-3CH | AM | 25.2 KiB | 9.3 KiB |
-| `ws2` | LaCrosse_TX, TX141THBv2, Oregon2, Oregon3, Acurite 592TXR, Ambient_Weather | AM | 22.1 KiB | 8.8 KiB |
-| `ws3` | Solight TE44, Auriol HG06061, Oregon-v1, TX8300, Wendox W6726, Auriol AHFL, Kedsum-TH, EMOS E601x, Acurite 5n1, Vauno-EN8822C | AM | 27.0 KiB | 10.0 KiB |
-| `tpms` | Schrader GG4 | AM | 8.2 KiB | 3.3 KiB |
-| `x10` | X10 | AM | 4.0 KiB | 1.0 KiB |
-| `pager` | POCSAG | FM | 6.8 KiB | 2.2 KiB |
-| `bisecur` | Hormann BiSecur | FM | 7.4 KiB | 2.4 KiB |
-
-Sizes are from an `arm-none-eabi-gcc` 13 build of this branch (the CI toolchain gives
-slightly different numbers), RAM is the sections the loader allocates. The three weather
-bundles each carry a copy of `ws_generic.c` (1.6 KiB), because plugins cannot share code
-with each other; one bundle would save 3 KiB but could not be loaded in parts.
-
-The AM set (everything a default `AM650` preset loads) is about 32 KiB of RAM; the FM set
-is under 5 KiB.
+| Bundle | Protocols | Modulation |
+| --- | --- | --- |
+| `remotes1` | GateTX, Nice FLO, CAME, CAME TWEE, Nero Sketch, iDo 117/111, Hormann HSM, Nero Radio | AM |
+| `remotes2` | Princeton, Linear, MegaCode, Holtek, Cham_Code, Power Smart, BETT, Doitrand | AM |
+| `remotes3` | Honeywell Sec, Honeywell, Magellan, Intertechno_V3, Clemsa, SMC5326, LinearDelta3, Dooya | AM |
+| `ht12x` | Holtek_HT12X | AM \| FM |
+| `remotes4` | Mastercode, Legrand, Dickert_MAHS, GangQi, Marantec24, Hollarm, Hay21, Revers_RB2 | AM |
+| `remotes5` | Feron, Roger, Elplast, Treadmill37, Doorbell32, KeyFinder, KeyFinder2, Nord ICE, Allstar Firefly | AM |
+| `ws1` | inFactory-TH, ThermoPRO-TX4, Nexus-TH, GT-WT02, GT-WT03, Acurite-606TX, Acurite-609TXC, Acurite-986, Bresser-3CH | AM |
+| `ws2` | LaCrosse_TX, TX141THBv2, Oregon2, Oregon3, Acurite 592TXR, Ambient_Weather | AM |
+| `ws3` | Solight TE44, Auriol HG06061, Oregon-v1, TX8300, Wendox W6726, Auriol AHFL, Kedsum-TH, EMOS E601x, Acurite 5n1, Vauno-EN8822C | AM |
+| `tpms` | Schrader GG4 | AM |
+| `x10` | X10 | AM |
+| `ansonic` | Ansonic | FM |
+| `pager` | POCSAG | FM |
+| `bisecur` | Hormann BiSecur | FM |
 
 The plugin side is `plugins/subghz_protocol_plugin.h`: a plugin returns a
 `SubGhzProtocolPlugin` (a list of `SubGhzProtocol` pointers in feed order) through the
 usual `FlipperAppPluginDescriptor`.
 
 The bundles were chosen so that the order the decoders see pulses is the one the
-firmware list had (Bresser 3CH before LaCrosse, Solight TE44 before Auriol), and so that
-nothing but the loader's table has to know which protocol is where.
+firmware list had (`Honeywell Sec` before `Honeywell`, `Bresser-3CH` before `LaCrosse_TX`,
+`Solight TE44` before `Auriol HG06061`), with everyday remote bundles listed ahead of
+weather stations so core remotes load first if heap is tight, and so that nothing but
+the loader's table has to know which protocol is where.
 
 ## The loader
 
@@ -98,6 +104,15 @@ a protocol without loading all of them.
   running with what is loaded. The first device run showed the first guard (2x file size
   plus 16 KiB) was far too strict: it skipped four of five AM bundles with 31 KB free
   although ws1 costs about 9 KB.
+- **Add Manually.** `subghz_add_manually.fap` allocates `SubGhzPlugins` without preloading
+  by preset, and `subghz_txrx_gen_data_protocol()` calls `subghz_txrx_ensure_protocol()`
+  to load only the single bundle for the selected protocol on demand (even if disabled).
+- **Environment helper (Option C).** `subghz_environment_load_plugins(env)` loads `.fal`
+  bundles from `/ext/apps_assets/subghz/plugins` in sorted order while keeping a 12 KiB
+  heap reserve, attaches the composed registry to `env`, and falls back cleanly to
+  `subghz_protocol_registry` when the plugin directory is missing. `subghz_environment_unload_plugins(env)`
+  (and `subghz_environment_free(env)`) unloads them again. `subghz_cli`, `js_subghz`, and
+  `subghz_test` use this helper.
 - **Disabling bundles.** `/ext/subghz/assets/disabled_plugins.txt` lists bundle ids to
   skip, separated by spaces or new lines, for example `ws2 ws3`. A saved file still loads
   its bundle.
@@ -130,42 +145,15 @@ it in the same registry. The roadmap asks for receive-only, and that is what is 
 ## Tests
 
 - `tests/host/subghz_plugins`: the table, the sources and the manifest agree.
-- Unit tests (`applications/debug/unit_tests/tests/subghz/subghz_test.c`,
-  `subghz_plugins_decoders_test`): loads the seven `.fal` files from the SD card, checks
-  that all 29 protocols are in the registry next to the firmware ones, and decodes the
-  captures that exist for Bresser-3CH (two), Solight TE44, Vauno-EN8822C, Acurite 592TXR
-  and Hormann BiSecur. The old, disabled copies of these tests are gone.
-- Not covered yet: decoders without a capture (most of the weather stations, TPMS,
-  POCSAG, X10). Sub-GHz captures of them are welcome in `unit_tests/subghz`.
+- Unit tests (`applications/debug/unit_tests/tests/subghz/subghz_test.c`): `subghz_test_init()`
+  and `subghz_plugins_decoders_test` load the `.fal` bundles via
+  `subghz_environment_load_plugins()`, verify all firmware and plugin decoders/encoders
+  (including the 29 Part 1 decoders and 43 Part 2 decoders), and decode the captures.
 
-## Next
-
-Flash is the point of the roadmap item, and this step does not free any: the 29 decoders
-were already out of the image. The next step moves decoders that are built in now.
-
-Measured on the same build, 42 of the 59 built-in protocols have no function in the API
-table. Their code is about 52 KiB (`came`, `nice_flo`, `princeton`, `linear`, `holtek`,
-`honeywell_wdb`, `magellan`, `dooya`, the `keyfinder`s, and so on). Moving them as
-bundles of a few KiB each would free up to that much firmware flash, against 664 bytes
-free today, and would cover the "flash freed is measured in the size report" part of #47.
-
-That step changes what the firmware registry holds, so it needs a decision first:
-
-- **A. Shrink `subghz_protocol_registry`.** Most flash, but the command line, the JS
-  module, Seed Capturer and third-party apps lose those decoders unless they load
-  plugins too. The command line and Seed Capturer are ours; JS and external apps are
-  not.
-- **B. Keep the registry whole, add a second one.** `subghz_protocol_registry` keeps
-  what it has; nothing is freed.
-- **C. Shrink it and add a helper.** Same as A, plus a small exported function that
-  returns the composed registry (loads the plugins), so the command line, JS and
-  third-party apps can opt in with one call. It costs a few hundred bytes of firmware
-  flash.
-
-Recommended: C, after this step has been run on a device. Also open:
+## Future
 
 - A settings screen for the disabled list (today it is a text file).
-- A per-bundle RAM readout, if the 32 KiB AM set turns out to be too much next to the
-  app on a real device (the 2.5 RAM work is changing what the app holds).
+- A per-bundle RAM readout, if the full AM set turns out to be too much next to the
+  app on a real device.
 - Splitting `ws_generic.c` out is not possible without plugin-to-plugin linking; if the
   duplicated 3 x 1.6 KiB matters, merge the weather bundles.

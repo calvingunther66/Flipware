@@ -30,7 +30,7 @@ struct SubGhzTxRx {
 
     bool debug_pin_state;
 
-    // Protocol plugins (NULL in Add Manually, which only needs firmware protocols)
+    // Protocol plugins (loaded on demand in Add Manually to save RAM)
     SubGhzPlugins* plugins;
     SubGhzPluginsModulation plugins_modulation;
     // What the receiver was last given, to give it again when it is allocated again

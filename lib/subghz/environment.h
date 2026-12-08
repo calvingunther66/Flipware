@@ -114,6 +114,24 @@ const SubGhzProtocolRegistry*
 const char* subghz_environment_get_protocol_name_registry(SubGhzEnvironment* instance, size_t idx);
 
 /**
+ * Load protocol plugins from the SD card and attach a composed protocol registry
+ * (built-in protocols followed by loaded plugin protocols) to the environment.
+ * Missing plugin directories or bundles that do not fit within a safe heap reserve are
+ * skipped gracefully; the built-in registry stays attached if no plugins load.
+ * @param instance Pointer to a SubGhzEnvironment instance
+ * @return true if at least one plugin bundle was loaded
+ */
+bool subghz_environment_load_plugins(SubGhzEnvironment* instance);
+
+/**
+ * Unload any protocol plugins previously loaded onto this environment and restore
+ * the built-in protocol registry.
+ * Any SubGhzReceiver or SubGhzTransmitter using this environment must be freed first.
+ * @param instance Pointer to a SubGhzEnvironment instance
+ */
+void subghz_environment_unload_plugins(SubGhzEnvironment* instance);
+
+/**
  * Resetting the parameters used in the keeloq protocol.
  * @param instance Pointer to a SubGhzEnvironment instance
  */

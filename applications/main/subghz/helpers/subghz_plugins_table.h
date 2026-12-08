@@ -20,7 +20,7 @@ typedef struct {
 } SubGhzPluginBundle;
 
 /** Upper bound for the loader's fixed-size slot array */
-#define SUBGHZ_PLUGIN_BUNDLES_MAX 8
+#define SUBGHZ_PLUGIN_BUNDLES_MAX 16
 
 extern const SubGhzPluginBundle subghz_plugin_bundles[];
 extern const size_t subghz_plugin_bundle_count;
