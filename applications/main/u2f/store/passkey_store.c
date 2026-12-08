@@ -820,7 +820,8 @@ bool passkey_store_update_user_info(
     size_t user_id_len,
     const char* user_name,
     const char* user_display_name) {
-    if(!store || !dir || index >= store->count || !user_id || user_id_len > FIDO2_MAX_USER_ID_LEN) {
+    if(!store || !dir || index >= store->count || !user_id ||
+       user_id_len > FIDO2_MAX_USER_ID_LEN) {
         return false;
     }
     Fido2CredentialRecord* rec = malloc(sizeof(Fido2CredentialRecord));
@@ -848,9 +849,10 @@ bool passkey_store_update_user_info(
 
         size_t cbor_len = 0;
         size_t sealed_len = 0;
-        ok = passkey_encode_record(rec, cbor, PASSKEY_RECORD_MAX_IO, &cbor_len) &&
-             passkey_seal_record_file(cbor, cbor_len, sealed, PASSKEY_RECORD_MAX_IO, &sealed_len) &&
-             passkey_store_atomic_write(dir, store->entries[index].filename, sealed, sealed_len);
+        ok =
+            passkey_encode_record(rec, cbor, PASSKEY_RECORD_MAX_IO, &cbor_len) &&
+            passkey_seal_record_file(cbor, cbor_len, sealed, PASSKEY_RECORD_MAX_IO, &sealed_len) &&
+            passkey_store_atomic_write(dir, store->entries[index].filename, sealed, sealed_len);
         if(ok) {
             memset(store->entries[index].user_name, 0, sizeof(store->entries[index].user_name));
             if(rec->user_name[0]) {
@@ -1180,8 +1182,8 @@ bool passkey_state_load(PasskeyStoreState* state) {
         state->pin_retries = (uint8_t)((rtc_epoch >> 4) & 0x0FU);
         if(state->pin_retries > FIDO2_PIN_RETRIES_MAX) state->pin_retries = 0;
         state->pin_locked_out = (((rtc_epoch >> 3) & 0x1UL) != 0) || (state->pin_retries == 0);
-        state->uv_pin_locked_out =
-            (((rtc_epoch >> 2) & 0x1UL) != 0) || (state->uv_pin_retries == 0);
+        state->uv_pin_locked_out = (((rtc_epoch >> 2) & 0x1UL) != 0) ||
+                                   (state->uv_pin_retries == 0);
         state->min_pin_length = FIDO2_MIN_PIN_LENGTH;
         state->rollback_detected = true;
         state->initialized = true;

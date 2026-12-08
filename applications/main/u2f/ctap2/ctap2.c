@@ -231,8 +231,8 @@ static uint8_t
 
     /* 0x01: versions */
     if(!fido2_cbor_encode_uint(&enc, 0x01) || !fido2_cbor_encode_array(&enc, 3) ||
-       !fido2_cbor_encode_text(&enc, "FIDO_2_1") ||
-       !fido2_cbor_encode_text(&enc, "FIDO_2_0") || !fido2_cbor_encode_text(&enc, "U2F_V2")) {
+       !fido2_cbor_encode_text(&enc, "FIDO_2_1") || !fido2_cbor_encode_text(&enc, "FIDO_2_0") ||
+       !fido2_cbor_encode_text(&enc, "U2F_V2")) {
         return FIDO2_ERR_OTHER;
     }
 
@@ -824,7 +824,7 @@ static uint8_t fido2_handle_make_credential(
             goto cleanup;
         } else if(s->has_uv && s->uv) {
             status = fido2_uv_pin_is_set(&engine->pin) ? FIDO2_ERR_UV_BLOCKED :
-                                                          FIDO2_ERR_UNSUPPORTED_OPTION;
+                                                         FIDO2_ERR_UNSUPPORTED_OPTION;
             goto cleanup;
         } else {
             status = FIDO2_ERR_PIN_REQUIRED;
@@ -1484,7 +1484,7 @@ static uint8_t fido2_handle_get_assertion(
             goto cleanup;
         } else if(s->has_uv && s->uv) {
             status = fido2_uv_pin_is_set(&engine->pin) ? FIDO2_ERR_UV_BLOCKED :
-                                                          FIDO2_ERR_UNSUPPORTED_OPTION;
+                                                         FIDO2_ERR_UNSUPPORTED_OPTION;
             goto cleanup;
         } else {
             status = FIDO2_ERR_PIN_REQUIRED;
@@ -1802,7 +1802,8 @@ static uint8_t fido2_cm_parse_cred_id(
             for(size_t j = 0; j < dp; j++) {
                 const uint8_t* dk = NULL;
                 size_t dkl = 0;
-                if(!fido2_cbor_read_text_ptr(&cur, &dk, &dkl)) return FIDO2_ERR_CBOR_UNEXPECTED_TYPE;
+                if(!fido2_cbor_read_text_ptr(&cur, &dk, &dkl))
+                    return FIDO2_ERR_CBOR_UNEXPECTED_TYPE;
                 if(dkl == 2 && memcmp(dk, "id", 2) == 0) {
                     if(!fido2_cbor_read_bytes_ptr(&cur, &id_ptr, &id_len))
                         return FIDO2_ERR_CBOR_UNEXPECTED_TYPE;
@@ -1842,8 +1843,7 @@ static uint8_t fido2_cm_encode_cred_entry(
     if(!fido2_cbor_encode_map(&enc, pairs)) return FIDO2_ERR_OTHER;
 
     /* 0x06: user */
-    size_t upairs =
-        1U + (rec->user_name[0] ? 1U : 0U) + (rec->user_display_name[0] ? 1U : 0U);
+    size_t upairs = 1U + (rec->user_name[0] ? 1U : 0U) + (rec->user_display_name[0] ? 1U : 0U);
     if(!fido2_cbor_encode_uint(&enc, 0x06) || !fido2_cbor_encode_map(&enc, upairs) ||
        !fido2_cbor_encode_text(&enc, "id") ||
        !fido2_cbor_encode_bytes(&enc, rec->user_id, rec->user_id_len)) {
@@ -1873,12 +1873,7 @@ static uint8_t fido2_cm_encode_cred_entry(
     /* 0x08: publicKey */
     if(!fido2_cbor_encode_uint(&enc, 0x08) ||
        !fido2_cbor_encode_p256_cose_key(
-           &enc,
-           -7,
-           rec->public_x,
-           FIDO2_PUBLIC_KEY_LEN,
-           rec->public_y,
-           FIDO2_PUBLIC_KEY_LEN)) {
+           &enc, -7, rec->public_x, FIDO2_PUBLIC_KEY_LEN, rec->public_y, FIDO2_PUBLIC_KEY_LEN)) {
         return FIDO2_ERR_OTHER;
     }
 
@@ -1953,15 +1948,7 @@ static uint8_t fido2_handle_cred_mgmt(
     switch(sub) {
     case 0x01: { /* getCredsMetadata */
         uint8_t st = fido2_cm_verify_auth(
-            engine,
-            0x01,
-            NULL,
-            0,
-            has_pin_proto,
-            pin_proto,
-            has_pin_auth,
-            pin_auth,
-            pin_auth_len);
+            engine, 0x01, NULL, 0, has_pin_proto, pin_proto, has_pin_auth, pin_auth, pin_auth_len);
         if(st != FIDO2_OK) return st;
 
         size_t rk_count = 0;
@@ -1984,15 +1971,7 @@ static uint8_t fido2_handle_cred_mgmt(
     }
     case 0x02: { /* enumerateRPsBegin */
         uint8_t st = fido2_cm_verify_auth(
-            engine,
-            0x02,
-            NULL,
-            0,
-            has_pin_proto,
-            pin_proto,
-            has_pin_auth,
-            pin_auth,
-            pin_auth_len);
+            engine, 0x02, NULL, 0, has_pin_proto, pin_proto, has_pin_auth, pin_auth, pin_auth_len);
         if(st != FIDO2_OK) return st;
 
         engine->cm_rp_active = false;
@@ -2101,8 +2080,8 @@ static uint8_t fido2_handle_cred_mgmt(
         uint8_t enc_st = FIDO2_ERR_OTHER;
         if(passkey_store_load_by_index(
                &engine->store, engine->store_dir, engine->cm_cred_indices[0], rec)) {
-            enc_st = fido2_cm_encode_cred_entry(
-                rec, true, engine->cm_cred_count, out, cap, out_len);
+            enc_st =
+                fido2_cm_encode_cred_entry(rec, true, engine->cm_cred_count, out, cap, out_len);
         }
         fido2_crypto_secure_zero(rec, sizeof(*rec));
         free(rec);
@@ -2338,7 +2317,7 @@ static uint8_t fido2_handle_config(Fido2Engine* engine, const uint8_t* req, size
         return FIDO2_ERR_UNSUPPORTED_OPTION;
     case 0x02: /* toggleAlwaysUv */
         return fido2_engine_set_always_uv(engine, !engine->state.always_uv) ? FIDO2_OK :
-                                                                               FIDO2_ERR_OTHER;
+                                                                              FIDO2_ERR_OTHER;
     case 0x03: { /* setMinPINLength */
         if(!params_raw) return FIDO2_ERR_MISSING_PARAMETER;
         Fido2CborCursor pcur;

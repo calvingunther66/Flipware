@@ -88,7 +88,7 @@ bool u2f_scene_pin_on_event(void* context, SceneManagerEvent event) {
                     text_input_reset(app->text_input);
                     text_input_set_header_text(app->text_input, "Enter new PIN (4+ chars)");
                     text_input_set_minimum_length(
-                app->text_input, fido2_engine_get_min_pin_length(app->fido2_engine));
+                        app->text_input, fido2_engine_get_min_pin_length(app->fido2_engine));
                     text_input_set_result_callback(
                         app->text_input, u2f_scene_pin_text_cb, app, app->pin_input_buf, 64, true);
                     view_dispatcher_switch_to_view(app->view_dispatcher, U2fAppViewTextInput);

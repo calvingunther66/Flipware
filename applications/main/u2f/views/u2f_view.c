@@ -198,7 +198,6 @@ static bool u2f_view_input_callback(InputEvent* event, void* context) {
     }
 
     if(event->type == InputTypeShort) {
-
         if(event->key == InputKeyOk) {
             consumed = true;
             if(u2f->callback) u2f->callback(U2fViewActionOk, u2f->context);

@@ -80,8 +80,7 @@ bool u2f_scene_main_on_event(void* context, SceneManagerEvent event) {
             }
         } else if(event.event == U2fCustomEventFido2UvSubmit) {
             if(app->fido2_prompt_active) {
-                u2f_view_get_uv_seq(
-                    app->u2f_view, app->uv_prompt_seq, sizeof(app->uv_prompt_seq));
+                u2f_view_get_uv_seq(app->u2f_view, app->uv_prompt_seq, sizeof(app->uv_prompt_seq));
                 furi_event_flag_set(app->prompt_flags, U2F_PROMPT_FLAG_APPROVE);
             }
         } else if(event.event == U2fCustomEventFido2UvPrompt) {

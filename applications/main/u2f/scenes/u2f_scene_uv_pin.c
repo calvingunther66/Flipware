@@ -145,8 +145,8 @@ bool u2f_scene_uv_pin_on_event(void* context, SceneManagerEvent event) {
                         app, st == FIDO2_ERR_UV_BLOCKED ? "Device PIN LOCKED!" : "Wrong PIN!");
                 }
             } else if(app->pin_stage == UvPinStageEnterNew) {
-                uint8_t st = fido2_uv_pin_set(
-                    &app->fido2_engine->pin, app->fido2_engine->store_dir, seq);
+                uint8_t st =
+                    fido2_uv_pin_set(&app->fido2_engine->pin, app->fido2_engine->store_dir, seq);
                 memset(seq, 0, sizeof(seq));
                 app->pin_stage = UvPinStageInfo;
                 u2f_scene_uv_pin_show_info(

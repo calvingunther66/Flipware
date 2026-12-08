@@ -13,11 +13,11 @@
 #include "cbor.h"
 #include "crypto.h"
 
-#define PIN_FILE_NAME       "pin.dat"
-#define PIN_FILE_MAGIC      0x50494E32UL
-#define UV_PIN_FILE_NAME    "uv_pin.dat"
-#define UV_PIN_FILE_MAGIC   0x55565031UL
-#define PIN_FILE_VERSION    1U
+#define PIN_FILE_NAME     "pin.dat"
+#define PIN_FILE_MAGIC    0x50494E32UL
+#define UV_PIN_FILE_NAME  "uv_pin.dat"
+#define UV_PIN_FILE_MAGIC 0x55565031UL
+#define PIN_FILE_VERSION  1U
 
 #define FIDO2_PIN_ALLOWED_PERMS \
     (FIDO2_PIN_PERM_MC | FIDO2_PIN_PERM_GA | FIDO2_PIN_PERM_CM | FIDO2_PIN_PERM_ACFG)
@@ -117,7 +117,8 @@ static bool fido2_uv_pin_save(const Fido2PinState* state, const char* store_dir)
     fido2_crypto_secure_zero(&plain, sizeof(plain));
     if(!ok) return false;
 
-    ok = passkey_store_atomic_write(store_dir, UV_PIN_FILE_NAME, (const uint8_t*)&file, sizeof(file));
+    ok = passkey_store_atomic_write(
+        store_dir, UV_PIN_FILE_NAME, (const uint8_t*)&file, sizeof(file));
     fido2_crypto_secure_zero(&file, sizeof(file));
     if(ok && state->store_state) {
         state->store_state->uv_pin_retries = state->uv_pin_retries;
@@ -267,7 +268,8 @@ static void
 
 uint8_t fido2_uv_pin_set(Fido2PinState* state, const char* store_dir, const char* seq) {
     if(!state || !store_dir || !seq) return FIDO2_ERR_INVALID_PARAMETER;
-    if(state->store_state && (state->store_state->uv_pin_locked_out || state->uv_pin_retries == 0)) {
+    if(state->store_state &&
+       (state->store_state->uv_pin_locked_out || state->uv_pin_retries == 0)) {
         return FIDO2_ERR_UV_BLOCKED;
     }
     size_t len = strlen(seq);
@@ -315,7 +317,8 @@ uint8_t fido2_uv_pin_verify(Fido2PinState* state, const char* store_dir, const c
     fido2_pin_hash_compute(buf, 7 + len, candidate);
     fido2_crypto_secure_zero(buf, sizeof(buf));
 
-    bool match = fido2_crypto_constant_time_equal(candidate, state->uv_pin_hash, FIDO2_PIN_HASH_LEN);
+    bool match =
+        fido2_crypto_constant_time_equal(candidate, state->uv_pin_hash, FIDO2_PIN_HASH_LEN);
     fido2_crypto_secure_zero(candidate, sizeof(candidate));
 
     if(match) {
