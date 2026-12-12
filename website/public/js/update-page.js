@@ -11,12 +11,14 @@ const track = (name, params) => {
   if (window.gtag) window.gtag("event", name, params || {});
 };
 
-const POLL_INTERVAL_MS = 3000;
-const POLL_TIMEOUT_MS = 180000;
+export const pollConfig = {
+  intervalMs: 3000,
+  timeoutMs: 180000,
+};
 
 const state = {
   releases: [],
-  pkg: null, // { folder, files, manifest, label, releaseTag }
+  pkg: null, // { folder, files, manifest, label }
   downloaded: new Map(), // release tag -> unpacked package
   transport: null,
   session: null,
@@ -174,7 +176,6 @@ async function prepareRelease() {
     checked = " This release has no checksum file, so the download couldn't be checked against it.";
   }
   const pkg = await unpack(bytes, r.name);
-  pkg.releaseTag = r.tag;
   setStatus("package-status", `${r.name} downloaded.${checked}`, r.package.sha256 ? "ok" : "warn");
   track("installer_package", { source: "release", release: r.tag });
   state.downloaded.set(r.tag, pkg);
@@ -217,14 +218,6 @@ async function preparePackage() {
 }
 
 // ---- Step 2: the Flipper -------------------------------------------------
-
-function pollConfig() {
-  const cfg = (typeof window !== "undefined" && window.__flipwarePollConfig) || {};
-  return {
-    intervalMs: typeof cfg.intervalMs === "number" ? cfg.intervalMs : POLL_INTERVAL_MS,
-    timeoutMs: typeof cfg.timeoutMs === "number" ? cfg.timeoutMs : POLL_TIMEOUT_MS,
-  };
-}
 
 function stopPolling() {
   state.pollToken++;
@@ -362,22 +355,9 @@ function showDevice(d) {
 
 // ---- Step 3: install -----------------------------------------------------
 
-function verifyInstalledFirmware(device, pkg) {
-  const expected = (pkg && (pkg.releaseTag || pkg.manifest?.Info || pkg.label)) || "";
-  const reported = [device.firmware, device.branch, device.info?.firmware_version].filter(Boolean).join(" ").toLowerCase();
-  const version = (device.info?.firmware_version || "").toLowerCase();
-  const candidates = [pkg?.releaseTag, pkg?.label, pkg?.manifest?.Info]
-    .filter((s) => typeof s === "string" && s.trim().length > 0)
-    .map((s) => s.trim().toLowerCase());
-  const matched =
-    candidates.some((c) => reported.includes(c)) ||
-    (version.length > 0 && candidates.some((c) => c.includes(version)));
-  return { matched, expected };
-}
-
-function startPostRebootPolling(installedPkg) {
+function startPostRebootPolling() {
   stopPolling();
-  const { intervalMs, timeoutMs } = pollConfig();
+  const { intervalMs, timeoutMs } = pollConfig;
   const token = ++state.pollToken;
   const startedAt = Date.now();
   state.polling = true;
@@ -438,19 +418,9 @@ function startPostRebootPolling(installedPkg) {
         bindTransportClose(transport);
         showDevice(device);
         setStatus("connect-status", "Auto-connected via USB.", "ok");
-        const { matched, expected } = verifyInstalledFirmware(device, installedPkg);
         $("install-status").dataset.sticky = "1";
-        if (matched) {
-          $("stage").textContent = "Reconnected after reboot · firmware verified";
-          setStatus("install-status", `Reconnected and verified: ${device.name} is now running ${device.firmware}.`, "ok");
-        } else {
-          $("stage").textContent = "Reconnected after reboot · firmware version differs";
-          setStatus(
-            "install-status",
-            `Reconnected, but ${device.name} reports ${device.firmware}${expected ? ` instead of ${expected}` : ""}. Check the Flipper if the update didn't apply.`,
-            "warn",
-          );
-        }
+        $("stage").textContent = "Reconnected after reboot";
+        setStatus("install-status", `Reconnected. ${device.name} now reports ${device.firmware}.`, "ok");
         refresh();
         return;
       }
@@ -489,7 +459,7 @@ function cancelPolling() {
   $("install-status").dataset.sticky = "1";
   setStatus(
     "install-status",
-    "Stopped waiting for the Flipper to reconnect. When it finishes updating, click Connect to verify its firmware.",
+    "Stopped waiting for the Flipper to reconnect. When it finishes updating, click Connect to check its firmware.",
     "warn",
   );
   refresh();
@@ -502,14 +472,12 @@ async function install() {
   $("install-status").dataset.sticky = "";
   refresh();
   const bar = $("bar");
-  let installedPkg = null;
   try {
     if (!state.pkg && fromRelease()) {
       setStatus("install-status", "Downloading the release…");
       state.pkg = await prepareRelease();
     }
     if (!state.pkg) throw new InstallError("Choose the firmware first.");
-    installedPkg = state.pkg;
     const problems = checkFit(state.device, state.pkg);
     if (problems.length) throw new InstallError(problems.join(" "));
     $("progress").hidden = false;
@@ -530,7 +498,7 @@ async function install() {
     $("install-status").dataset.sticky = "1";
     setStatus(
       "install-status",
-      "The Flipper restarted into its updater. Waiting for it to finish updating and reconnect to verify the firmware…",
+      "The Flipper restarted into its updater. Waiting for it to finish updating and reconnect…",
       "ok",
     );
     track("installer_done", {});
@@ -538,7 +506,7 @@ async function install() {
     $("device").hidden = true;
     setStatus("connect-status", "");
     state.busy = false;
-    startPostRebootPolling(installedPkg);
+    startPostRebootPolling();
     return;
   } catch (e) {
     log("error", e.stack || e.message);

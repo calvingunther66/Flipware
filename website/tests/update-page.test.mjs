@@ -87,7 +87,6 @@ async function openPage({ flipperOpts = {}, serial = true, sha = null, getPorts 
     return new Response("{}", { status: 404 });
   };
   Object.defineProperty(window, "isSecureContext", { value: true });
-  if (pollConfig) window.__flipwarePollConfig = pollConfig;
   let requestCount = 0;
   const serialApi = {
     requestPort: async (...args) => {
@@ -101,7 +100,8 @@ async function openPage({ flipperOpts = {}, serial = true, sha = null, getPorts 
   Object.assign(globalThis, { window, document: window.document, fetch: fetchMock, HTMLElement: window.HTMLElement });
   Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
   window.gtag = () => {};
-  await import(`../public/js/update-page.js?${Math.random()}`);
+  const mod = await import(`../public/js/update-page.js?${Math.random()}`);
+  if (pollConfig) Object.assign(mod.pollConfig, pollConfig);
   const $ = (id) => window.document.getElementById(id);
   return { window, $, flipper, proto, fetches, getRequestCount: () => requestCount };
 }
@@ -214,7 +214,7 @@ test("clicking Disconnect stops the RPC session, closes the port, and resets Ste
   assert.equal($("connect-status").textContent, "Disconnected.");
 });
 
-test("post-reboot polling reconnects when Flipper returns and verifies the new firmware", async () => {
+test("post-reboot polling reconnects when Flipper returns and reports its firmware", async () => {
   const proto = await loadProto();
   const initialFlipper = new MockFlipper(proto, { firmwareOrigin: "Momentum", firmwareVersion: "mntm-012" });
   const updatedFlipper = new MockFlipper(proto, { firmwareOrigin: "Flipware", firmwareVersion: "flpw-test" });
@@ -239,14 +239,15 @@ test("post-reboot polling reconnects when Flipper returns and verifies the new f
   assert.equal($("d-firmware").textContent, "Momentum mntm-012");
 
   $("install").click();
-  await until(() => /Reconnected and verified/.test($("install-status").textContent), "post-reboot verification", 15000);
+  await until(() => /Reconnected\./.test($("install-status").textContent), "post-reboot reconnection", 15000);
   assert.equal($("d-firmware").textContent, "Flipware flpw-test");
   assert.equal($("device").hidden, false);
   assert.equal($("connect").textContent, "Disconnect");
   assert.equal($("connect-status").textContent, "Auto-connected via USB.");
   assert.equal($("stop-wait").hidden, true);
-  assert.equal($("stage").textContent, "Reconnected after reboot · firmware verified");
-  assert.match($("install-status").textContent, /Testy is now running Flipware flpw-test/);
+  assert.equal($("stage").textContent, "Reconnected after reboot");
+  assert.equal($("install-status").textContent, "Reconnected. Testy now reports Flipware flpw-test.");
+  assert.ok(!/verified/i.test($("install-status").textContent));
   assert.ok($("install-status").className.includes("ok"));
 });
 
@@ -299,7 +300,7 @@ test("post-reboot polling times out and advises checking the Flipper screen and 
   assert.ok($("install-status").className.includes("warn"));
 });
 
-test("post-reboot polling warns if Flipper returns with unchanged firmware", async () => {
+test("post-reboot polling reports unchanged firmware without claiming it is verified", async () => {
   const proto = await loadProto();
   const initialFlipper = new MockFlipper(proto, { firmwareOrigin: "Momentum", firmwareVersion: "mntm-012" });
   const unchangedFlipper = new MockFlipper(proto, { firmwareOrigin: "Momentum", firmwareVersion: "mntm-012" });
@@ -314,8 +315,8 @@ test("post-reboot polling warns if Flipper returns with unchanged firmware", asy
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   $("install").click();
-  await until(() => /instead of flpw-test/.test($("install-status").textContent), "mismatch warning", 15000);
-  assert.ok($("install-status").className.includes("warn"));
+  await until(() => /now reports Momentum mntm-012/.test($("install-status").textContent), "reconnection report", 15000);
+  assert.ok(!/verified/i.test($("install-status").textContent));
   assert.equal($("d-firmware").textContent, "Momentum mntm-012");
   assert.equal($("stop-wait").hidden, true);
 });
