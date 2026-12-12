@@ -22,13 +22,26 @@ const STATUS = { OK: 0, ERROR: 1, EXIST: 6, NOT_EXIST: 7, INVALID_PARAMETERS: 15
 export class MockFlipper {
   constructor(root, opts = {}) {
     this.Main = root.lookupType("PB.Main");
-    this.opts = { target: "7", locked: false, sd: true, freeSpace: 2 ** 31, corruptOnce: null, failWriteAt: null, chunkOut: 7, ...opts };
+    this.opts = {
+      target: "7",
+      locked: false,
+      sd: true,
+      freeSpace: 2 ** 31,
+      corruptOnce: null,
+      failWriteAt: null,
+      screenStreamError: null,
+      stopScreenStreamError: null,
+      initialFrame: undefined,
+      chunkOut: 7,
+      ...opts,
+    };
     this.files = new Map(); // path -> Uint8Array
     this.dirs = new Set(["/ext", "/int"]);
     this.mode = "text";
     this.inText = "";
     this.inBuf = Buffer.alloc(0);
     this.writing = null; // { id, path, parts }
+    this.streaming = false;
     this.rebooted = null;
     this.updateRequested = null;
     this.listeners = [];
@@ -95,6 +108,11 @@ export class MockFlipper {
   _reply(commandId, content = { empty: {} }, { status = 0, hasNext = false } = {}) {
     const m = this.Main.create({ commandId, commandStatus: status, hasNext, ...content });
     this._send(this.Main.encodeDelimited(m).finish());
+  }
+
+  sendScreenFrame(data, orientation = 0) {
+    const bytes = data || Buffer.alloc(1024, 0xaa);
+    this._reply(0, { guiScreenFrame: { data: bytes, orientation } });
   }
 
   _handle(m) {
@@ -182,6 +200,23 @@ export class MockFlipper {
       case "systemRebootRequest":
         this.rebooted = m.systemRebootRequest.mode || 0;
         return;
+      case "guiStartScreenStreamRequest":
+        if (this.opts.screenStreamError) {
+          return this._reply(id, undefined, { status: this.opts.screenStreamError });
+        }
+        this.streaming = true;
+        this._reply(id);
+        if (this.opts.initialFrame !== false) {
+          const frame = this.opts.initialFrame || { data: Buffer.alloc(1024, 0x55), orientation: 0 };
+          this.sendScreenFrame(frame.data, frame.orientation || 0);
+        }
+        return;
+      case "guiStopScreenStreamRequest":
+        if (this.opts.stopScreenStreamError) {
+          return this._reply(id, undefined, { status: this.opts.stopScreenStreamError });
+        }
+        this.streaming = false;
+        return this._reply(id);
       case "stopSession":
         this.mode = "text";
         return this._reply(id);
