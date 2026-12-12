@@ -1,9 +1,10 @@
 // The /update/ page: wires the installer (js/flipper/*) to the page.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
+import { WebSerialTransport, RpcSession, NoCliError, RpcError, INPUT_TYPE } from "./flipper/rpc.js";
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
 import { inspectDevice, checkFit, installPackage, InstallError } from "./flipper/installer.js";
+import { renderScreenFrame, exportScaledPngDataUrl } from "./flipper/screen.js";
 import { loadReleases as fetchReleases } from "./releases-api.js";
 
 const $ = (id) => document.getElementById(id);
@@ -19,6 +20,10 @@ const state = {
   session: null,
   device: null,
   busy: false,
+  streaming: false,
+  hasFrame: false,
+  updating: false,
+  inputQueue: Promise.resolve(),
 };
 
 const mb = (n) => (n / 1048576).toFixed(1) + " MB";
@@ -34,6 +39,22 @@ function setStatus(id, text, kind = "") {
   el.className = "status" + (kind ? " " + kind : "");
 }
 
+function remoteButtons() {
+  return document.querySelectorAll(".remote-btn[data-key]");
+}
+
+function showScreenOverlay(text) {
+  const overlay = $("screen-overlay");
+  const label = $("screen-overlay-text");
+  if (label) label.textContent = text;
+  if (overlay) overlay.hidden = false;
+}
+
+function hideScreenOverlay() {
+  const overlay = $("screen-overlay");
+  if (overlay) overlay.hidden = true;
+}
+
 function refresh() {
   const problems = state.device && state.pkg ? checkFit(state.device, state.pkg) : [];
   if (state.device && state.pkg && problems.length) setStatus("install-status", problems.join(" "), "bad");
@@ -43,6 +64,10 @@ function refresh() {
   $("connect").disabled = state.busy;
   $("release").disabled = state.busy;
   $("file").disabled = state.busy;
+  const remoteDisabled = !state.session || state.busy || state.updating;
+  for (const btn of remoteButtons()) btn.disabled = remoteDisabled;
+  const saveBtn = $("save-png");
+  if (saveBtn) saveBtn.disabled = !state.hasFrame || state.updating;
 }
 
 // ---- Step 1: the package -------------------------------------------------
@@ -206,10 +231,81 @@ async function preparePackage() {
 
 // ---- Step 2: the Flipper -------------------------------------------------
 
+function hideDevice() {
+  state.streaming = false;
+  state.hasFrame = false;
+  state.updating = false;
+  hideScreenOverlay();
+  $("device").hidden = true;
+  const ws = $("workspace");
+  if (ws) ws.classList.remove("connected");
+}
+
 async function disconnect() {
   const t = state.transport;
   state.transport = state.session = state.device = null;
+  hideDevice();
   if (t) await t.close();
+}
+
+function enqueueInput(key) {
+  if (!state.session || state.busy || state.updating) return;
+  const session = state.session;
+  state.inputQueue = state.inputQueue
+    .catch(() => {})
+    .then(async () => {
+      if (state.session !== session || state.busy || state.updating || session.closed) return;
+      try {
+        await session.sendInputEvent(key, INPUT_TYPE.PRESS);
+        await session.sendInputEvent(key, INPUT_TYPE.SHORT);
+        await session.sendInputEvent(key, INPUT_TYPE.RELEASE);
+      } catch (e) {
+        log("warn", `Remote input ${key} failed: ${e.message}`);
+      }
+    });
+}
+
+function saveScreenPng() {
+  if (!state.hasFrame || state.updating) return;
+  const canvas = $("screen");
+  if (!canvas) return;
+  const url = exportScaledPngDataUrl(canvas, 4);
+  if (!url) return;
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "flipper-screen.png";
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+function isFormControl(el) {
+  if (!el || !el.tagName) return false;
+  const tag = el.tagName.toUpperCase();
+  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return true;
+  if (el.isContentEditable) return true;
+  return false;
+}
+
+const KEY_MAP = {
+  ArrowUp: "UP",
+  ArrowDown: "DOWN",
+  ArrowLeft: "LEFT",
+  ArrowRight: "RIGHT",
+  Enter: "OK",
+  Backspace: "BACK",
+  Escape: "BACK",
+};
+
+function handleKeydown(e) {
+  if (!state.session || state.busy || state.updating) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const key = KEY_MAP[e.key];
+  if (!key) return;
+  if (isFormControl(e.target)) return;
+  if (e.key === "Enter" && e.target && e.target.closest && e.target.closest("button, a, summary")) return;
+  e.preventDefault();
+  enqueueInput(key);
 }
 
 async function connect() {
@@ -241,17 +337,32 @@ async function connect() {
   transport.onClose(() => {
     if (state.transport !== transport) return;
     state.transport = state.session = state.device = null;
-    $("device").hidden = true;
+    hideDevice();
     if (!state.busy) setStatus("connect-status", "The Flipper was disconnected.", "warn");
     refresh();
   });
   const session = new RpcSession(transport, { log });
+  session.onScreenFrame((frame) => {
+    if (state.session !== session || state.updating) return;
+    const canvas = $("screen");
+    if (canvas) renderScreenFrame(canvas, frame);
+    state.hasFrame = true;
+    hideScreenOverlay();
+    refresh();
+  });
   try {
     await session.start();
     const device = await inspectDevice(session);
     state.session = session;
     state.device = device;
     showDevice(device);
+    try {
+      await session.startScreenStream();
+      state.streaming = true;
+    } catch (e) {
+      log("warn", "Live screen stream unavailable: " + e.message);
+      showScreenOverlay("Live screen unavailable");
+    }
     setStatus("connect-status", "Connected.", "ok");
     track("installer_connect", { result: "ok" });
   } catch (e) {
@@ -275,6 +386,8 @@ function showDevice(d) {
   $("d-target").textContent = d.target ? `Flipper Zero, target f${d.target}` : "unknown";
   $("d-sd").textContent = d.sdPresent ? `${mb(d.sdFree)} free` : "none found";
   $("device").hidden = false;
+  const ws = $("workspace");
+  if (ws) ws.classList.add("connected");
 }
 
 // ---- Step 3: install -----------------------------------------------------
@@ -295,6 +408,18 @@ async function install() {
     if (problems.length) throw new InstallError(problems.join(" "));
     $("progress").hidden = false;
     bar.style.width = "0%";
+    state.updating = true;
+    showScreenOverlay("Updating firmware…");
+    refresh();
+    await state.inputQueue.catch(() => {});
+    if (state.streaming && state.session && !state.session.closed) {
+      try {
+        await state.session.stopScreenStream();
+      } catch (e) {
+        log("warn", "Could not stop screen stream before install: " + e.message);
+      }
+      state.streaming = false;
+    }
     setStatus("install-status", "Installing. Keep the Flipper plugged in and this tab open.");
     track("installer_start", { source: fromRelease() ? "release" : "file" });
     await installPackage(state.session, state.pkg, {
@@ -317,11 +442,22 @@ async function install() {
     track("installer_done", {});
     const t = state.transport;
     state.transport = state.session = state.device = null;
-    $("device").hidden = true;
+    hideDevice();
     setStatus("connect-status", "");
     setTimeout(() => t && t.close(), 500);
   } catch (e) {
     log("error", e.stack || e.message);
+    state.updating = false;
+    if (state.session && !state.session.closed && !state.streaming) {
+      try {
+        await state.session.startScreenStream();
+        state.streaming = true;
+        hideScreenOverlay();
+      } catch (err) {
+        log("warn", "Could not resume screen stream: " + err.message);
+        showScreenOverlay("Live screen unavailable");
+      }
+    }
     let msg;
     if (e instanceof InstallError) msg = e.message;
     else if (e instanceof RpcError) msg = `The Flipper stopped the copy (${e.status}). Nothing was flashed. Check the SD card has room and works, then try again.`;
@@ -363,6 +499,12 @@ function init() {
   $("file").addEventListener("change", preparePackage);
   $("connect").addEventListener("click", connect);
   $("install").addEventListener("click", install);
+  for (const btn of remoteButtons()) {
+    btn.addEventListener("click", () => enqueueInput(btn.dataset.key));
+  }
+  const saveBtn = $("save-png");
+  if (saveBtn) saveBtn.addEventListener("click", saveScreenPng);
+  window.addEventListener("keydown", handleKeydown);
   window.addEventListener("beforeunload", (e) => {
     if (state.busy) e.preventDefault();
   });

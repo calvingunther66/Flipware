@@ -12,7 +12,18 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { encodeMain, decodeMain, STATUS, UPDATE_RESULT, REBOOT_MODE } from "./protobuf.js";
+import {
+  encodeMain,
+  decodeMain,
+  STATUS,
+  UPDATE_RESULT,
+  REBOOT_MODE,
+  INPUT_KEY,
+  INPUT_TYPE,
+  SCREEN_ORIENTATION,
+} from "./protobuf.js";
+
+export { INPUT_KEY, INPUT_TYPE, SCREEN_ORIENTATION };
 
 export const USB_FILTER = { usbVendorId: 0x0483, usbProductId: 0x5740 };
 
@@ -64,6 +75,7 @@ export class RpcSession {
     this.buf = new Uint8Array(0);
     this.nextId = 1;
     this.pending = new Map(); // commandId -> { parts, resolve, reject, timer, name }
+    this.screenFrameListeners = new Set();
     this.closed = false;
     this.t.onData((d) => this._onData(d));
     if (this.t.onClose) this.t.onClose(() => this._fail(new Error("The Flipper was disconnected.")));
@@ -102,9 +114,19 @@ export class RpcSession {
     }
   }
 
+  onScreenFrame(cb) {
+    this.screenFrameListeners.add(cb);
+    return () => this.screenFrameListeners.delete(cb);
+  }
+
   _dispatch(msg) {
     const p = this.pending.get(msg.commandId);
-    if (!p) return; // unsolicited (screen frames) or a command we gave up on
+    if (!p) {
+      if (msg.type === "guiScreenFrame" && msg.content) {
+        for (const cb of this.screenFrameListeners) cb(msg.content);
+      }
+      return; // unsolicited or a command we gave up on
+    }
     if (msg.commandStatus) {
       this._settle(msg.commandId);
       p.reject(new RpcError(p.name, msg.commandStatus, msg));
@@ -311,6 +333,22 @@ export class RpcSession {
     const commandId = this.nextId++;
     await this.t.write(encodeMain({ commandId, type: "systemRebootRequest", args: { mode: REBOOT_MODE.UPDATE } }));
     this.closed = true;
+  }
+
+  async startScreenStream() {
+    await this.request("guiStartScreenStreamRequest");
+  }
+
+  async stopScreenStream() {
+    await this.request("guiStopScreenStreamRequest");
+  }
+
+  async sendInputEvent(key, type) {
+    const k = typeof key === "string" ? INPUT_KEY[key] : key;
+    const t = typeof type === "string" ? INPUT_TYPE[type] : type;
+    if (k === undefined) throw new Error("Unknown input key: " + key);
+    if (t === undefined) throw new Error("Unknown input type: " + type);
+    await this.request("guiSendInputEventRequest", { key: k, type: t });
   }
 
   async stop() {

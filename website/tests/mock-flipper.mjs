@@ -22,7 +22,20 @@ const STATUS = { OK: 0, ERROR: 1, EXIST: 6, NOT_EXIST: 7, INVALID_PARAMETERS: 15
 export class MockFlipper {
   constructor(root, opts = {}) {
     this.Main = root.lookupType("PB.Main");
-    this.opts = { target: "7", locked: false, sd: true, freeSpace: 2 ** 31, corruptOnce: null, failWriteAt: null, chunkOut: 7, ...opts };
+    this.opts = {
+      target: "7",
+      locked: false,
+      sd: true,
+      freeSpace: 2 ** 31,
+      corruptOnce: null,
+      failWriteAt: null,
+      failScreenStream: false,
+      failStopScreenStream: false,
+      failInputEvent: false,
+      screenOrientation: 0,
+      chunkOut: 7,
+      ...opts,
+    };
     this.files = new Map(); // path -> Uint8Array
     this.dirs = new Set(["/ext", "/int"]);
     this.mode = "text";
@@ -31,6 +44,9 @@ export class MockFlipper {
     this.writing = null; // { id, path, parts }
     this.rebooted = null;
     this.updateRequested = null;
+    this.screenStreaming = false;
+    this.inputEvents = [];
+    this.frameCounter = 0;
     this.listeners = [];
     this.received = []; // decoded requests, for assertions
     this.corrupted = new Set();
@@ -95,6 +111,16 @@ export class MockFlipper {
   _reply(commandId, content = { empty: {} }, { status = 0, hasNext = false } = {}) {
     const m = this.Main.create({ commandId, commandStatus: status, hasNext, ...content });
     this._send(this.Main.encodeDelimited(m).finish());
+  }
+
+  pushScreenFrame(data = null, orientation = this.opts.screenOrientation) {
+    this.frameCounter++;
+    const buf = data || Buffer.alloc(1024, 0);
+    if (!data) {
+      buf[0] = this.frameCounter & 0xff;
+      buf[1] = 0xaa;
+    }
+    this._reply(0, { guiScreenFrame: { data: buf, orientation } });
   }
 
   _handle(m) {
@@ -182,6 +208,25 @@ export class MockFlipper {
       case "systemRebootRequest":
         this.rebooted = m.systemRebootRequest.mode || 0;
         return;
+      case "guiStartScreenStreamRequest":
+        if (this.opts.failScreenStream) return this._reply(id, undefined, { status: STATUS.ERROR });
+        this.screenStreaming = true;
+        this._reply(id);
+        this.pushScreenFrame();
+        return;
+      case "guiStopScreenStreamRequest":
+        if (this.opts.failStopScreenStream) return this._reply(id, undefined, { status: STATUS.ERROR });
+        this.screenStreaming = false;
+        return this._reply(id);
+      case "guiSendInputEventRequest": {
+        if (this.opts.failInputEvent) return this._reply(id, undefined, { status: STATUS.ERROR });
+        const ev = m.guiSendInputEventRequest;
+        this.inputEvents.push({ key: ev.key || 0, type: ev.type || 0 });
+        this._reply(id);
+        // Emit an updated frame on RELEASE to simulate device UI reacting.
+        if (this.screenStreaming && ev.type === 1) this.pushScreenFrame();
+        return;
+      }
       case "stopSession":
         this.mode = "text";
         return this._reply(id);

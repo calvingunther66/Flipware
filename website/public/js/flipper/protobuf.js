@@ -28,6 +28,10 @@ export const MAIN = {
   storageMkdirRequest: 13,
   storageMd5sumRequest: 14,
   storageMd5sumResponse: 15,
+  guiStartScreenStreamRequest: 20,
+  guiStopScreenStreamRequest: 21,
+  guiScreenFrame: 22,
+  guiSendInputEventRequest: 23,
 };
 
 const CONTENT_NAME = Object.fromEntries(Object.entries(MAIN).map(([k, v]) => [v, k]));
@@ -75,6 +79,11 @@ export const UPDATE_RESULT = {
 };
 
 export const REBOOT_MODE = { OS: 0, DFU: 1, UPDATE: 2 };
+
+// PB_Gui enums (from assets/protobuf/gui.proto).
+export const INPUT_KEY = { UP: 0, DOWN: 1, RIGHT: 2, LEFT: 3, OK: 4, BACK: 5 };
+export const INPUT_TYPE = { PRESS: 0, RELEASE: 1, SHORT: 2, LONG: 3, REPEAT: 4 };
+export const SCREEN_ORIENTATION = { HORIZONTAL: 0, HORIZONTAL_FLIP: 1, VERTICAL: 2, VERTICAL_FLIP: 3 };
 
 // ---- Writer -------------------------------------------------------------
 
@@ -178,6 +187,14 @@ const BODY = {
     const w = new Writer();
     w.string(1, a.path);
     w.message(2, file.finish());
+    return w.finish();
+  },
+  guiStartScreenStreamRequest: () => new Uint8Array(0),
+  guiStopScreenStreamRequest: () => new Uint8Array(0),
+  guiSendInputEventRequest: (a) => {
+    const w = new Writer();
+    w.uint(1, a.key);
+    w.uint(2, a.type);
     return w.finish();
   },
 };
@@ -293,6 +310,15 @@ const DECODE = {
     };
   },
   storageMd5sumResponse: (b) => ({ md5sum: decodeFields(b)[1] ? utf8d.decode(decodeFields(b)[1]) : "" }),
+  guiScreenFrame: (b) => {
+    const f = decodeFields(b);
+    return {
+      data: f[1] || new Uint8Array(0),
+      orientation: f[2] || 0,
+      bgColor: f[3] || 0,
+      fgColor: f[4] || 0,
+    };
+  },
 };
 
 // Try to take one length-delimited PB.Main off the front of buf.

@@ -14,10 +14,11 @@ import { fileURLToPath } from "node:url";
 import { MockFlipper, loadProto } from "./mock-flipper.mjs";
 import { samplePackage, makeTar } from "./package-fixture.mjs";
 import zlib from "node:zlib";
-import { RpcSession, NoCliError, RpcError } from "../public/js/flipper/rpc.js";
+import { RpcSession, NoCliError, RpcError, INPUT_KEY, INPUT_TYPE, SCREEN_ORIENTATION } from "../public/js/flipper/rpc.js";
 import { gunzip, untar, readPackage } from "../public/js/flipper/tar.js";
 import { md5 } from "../public/js/flipper/md5.js";
 import { inspectDevice, installPackage, checkFit } from "../public/js/flipper/installer.js";
+import { decodeFrameToRgba } from "../public/js/flipper/screen.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -172,4 +173,62 @@ test("install: a real release package, if one is around", async (t) => {
     assert.equal(createHash("sha256").update(got).digest("hex"), createHash("sha256").update(f.data).digest("hex"), f.name);
   }
   assert.equal(flipper.rebooted, 2);
+});
+
+test("RPC session: screen stream frames and input events match gui.proto", async () => {
+  const { flipper, session } = await connect();
+  await session.start();
+  const frames = [];
+  const off = session.onScreenFrame((f) => frames.push(f));
+  await session.startScreenStream();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(flipper.screenStreaming, true);
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].data.length, 1024);
+  assert.equal(frames[0].data[0], 1);
+  assert.equal(frames[0].orientation, SCREEN_ORIENTATION.HORIZONTAL);
+
+  await session.sendInputEvent(INPUT_KEY.BACK, INPUT_TYPE.PRESS);
+  await session.sendInputEvent("BACK", "SHORT");
+  await session.sendInputEvent(INPUT_KEY.BACK, INPUT_TYPE.RELEASE);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(flipper.inputEvents, [
+    { key: INPUT_KEY.BACK, type: INPUT_TYPE.PRESS },
+    { key: INPUT_KEY.BACK, type: INPUT_TYPE.SHORT },
+    { key: INPUT_KEY.BACK, type: INPUT_TYPE.RELEASE },
+  ]);
+  assert.equal(frames.length, 2);
+  assert.equal(frames[1].data[0], 2);
+
+  await session.stopScreenStream();
+  assert.equal(flipper.screenStreaming, false);
+  off();
+});
+
+test("screen decoder: handles all four orientations", () => {
+  // Single pixel set at (x=0, y=0): byte 0, bit 0.
+  const data = new Uint8Array(1024);
+  data[0] = 0x01;
+  const isFg = (res, x, y) => res.rgba[(y * res.width + x) * 4] === 0x1b;
+
+  const h = decodeFrameToRgba({ data, orientation: SCREEN_ORIENTATION.HORIZONTAL });
+  assert.equal(h.width, 128);
+  assert.equal(h.height, 64);
+  assert.equal(isFg(h, 0, 0), true);
+  assert.equal(isFg(h, 1, 0), false);
+
+  const hf = decodeFrameToRgba({ data, orientation: SCREEN_ORIENTATION.HORIZONTAL_FLIP });
+  assert.equal(hf.width, 128);
+  assert.equal(hf.height, 64);
+  assert.equal(isFg(hf, 127, 63), true);
+
+  const v = decodeFrameToRgba({ data, orientation: SCREEN_ORIENTATION.VERTICAL });
+  assert.equal(v.width, 64);
+  assert.equal(v.height, 128);
+  assert.equal(isFg(v, 63, 0), true);
+
+  const vf = decodeFrameToRgba({ data, orientation: SCREEN_ORIENTATION.VERTICAL_FLIP });
+  assert.equal(vf.width, 64);
+  assert.equal(vf.height, 128);
+  assert.equal(isFg(vf, 0, 127), true);
 });

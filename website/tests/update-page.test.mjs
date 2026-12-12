@@ -76,9 +76,21 @@ async function openPage({ flipperOpts = {}, serial = true, sha = null } = {}) {
   Object.assign(globalThis, { window, document: window.document, fetch: fetchMock, HTMLElement: window.HTMLElement });
   Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
   window.gtag = () => {};
+  // Stub canvas 2D/PNG in jsdom so live screen rendering and Save PNG work cleanly without native canvas.
+  const canvasStats = { puts: 0 };
+  const fakePng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  window.HTMLCanvasElement.prototype.getContext = function () {
+    return {
+      imageSmoothingEnabled: true,
+      createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: () => { canvasStats.puts++; },
+      drawImage: () => {},
+    };
+  };
+  window.HTMLCanvasElement.prototype.toDataURL = () => fakePng;
   await import(`../public/js/update-page.js?${Math.random()}`);
   const $ = (id) => window.document.getElementById(id);
-  return { window, $, flipper, fetches };
+  return { window, $, flipper, fetches, canvasStats };
 }
 
 test("no Web Serial: the page says so and hides the installer", async () => {
@@ -139,4 +151,116 @@ test("no SD card: Install stays off and the page says why", async () => {
   $("install").click();
   await until(() => $("install-status").className.includes("bad"), "the error");
   assert.match($("install-status").textContent, /no SD card/);
+});
+
+test("connected sidebar streams live screen, sends remote input events, respects form focus, and exports PNG", async () => {
+  const { window, $, flipper, canvasStats } = await openPage();
+  await until(() => $("release").value === "flpw-test", "the release list");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  await until(() => canvasStats.puts >= 1 && !$("save-png").disabled, "first screen frame");
+
+  assert.equal($("device").hidden, false);
+  assert.equal($("workspace").classList.contains("connected"), true);
+  assert.equal($("screen").width, 128);
+  assert.equal($("screen").height, 64);
+
+  // Remote buttons are enabled once connected.
+  const backBtn = window.document.querySelector('.remote-btn[data-key="BACK"]');
+  const upBtn = window.document.querySelector('.remote-btn[data-key="UP"]');
+  assert.equal(backBtn.disabled, false);
+  assert.equal(upBtn.disabled, false);
+
+  // Rapid clicks are serialized as PRESS -> SHORT -> RELEASE per button.
+  backBtn.click();
+  upBtn.click();
+  await until(() => flipper.inputEvents.length === 6, "queued remote input events");
+  assert.deepEqual(flipper.inputEvents, [
+    { key: 5, type: 0 }, // BACK PRESS
+    { key: 5, type: 2 }, // BACK SHORT
+    { key: 5, type: 1 }, // BACK RELEASE
+    { key: 0, type: 0 }, // UP PRESS
+    { key: 0, type: 2 }, // UP SHORT
+    { key: 0, type: 1 }, // UP RELEASE
+  ]);
+  await until(() => canvasStats.puts >= 3, "screen updated after remote input");
+
+  // Keyboard shortcuts work outside form controls, and are disabled inside form controls.
+  $("release").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true }));
+  $("show-pre").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(flipper.inputEvents.length, 6, "form control focus must suppress shortcuts");
+
+  window.document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true }));
+  await until(() => flipper.inputEvents.length === 9, "Backspace keyboard shortcut");
+  assert.deepEqual(flipper.inputEvents.slice(6), [
+    { key: 5, type: 0 },
+    { key: 5, type: 2 },
+    { key: 5, type: 1 },
+  ]);
+
+  // Save PNG downloads a PNG data URL.
+  let downloaded = null;
+  const origClick = window.HTMLAnchorElement.prototype.click;
+  window.HTMLAnchorElement.prototype.click = function () {
+    downloaded = { href: this.href, download: this.download };
+  };
+  try {
+    $("save-png").click();
+  } finally {
+    window.HTMLAnchorElement.prototype.click = origClick;
+  }
+  assert.ok(downloaded, "Save PNG should trigger a download");
+  assert.equal(downloaded.download, "flipper-screen.png");
+  assert.match(downloaded.href, /^data:image\/png;base64,/);
+});
+
+test("Install locks remote controls, stops screen stream before copying files, and shows updating state", async () => {
+  const { window, $, flipper } = await openPage();
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  await until(() => flipper.screenStreaming, "stream started");
+
+  let sawLockedDuringCopy = false;
+  let sawOverlayDuringCopy = false;
+  const origHandle = flipper._handle.bind(flipper);
+  flipper._handle = (m) => {
+    if (m.content === "storageWriteRequest" && !sawLockedDuringCopy) {
+      const btns = [...window.document.querySelectorAll(".remote-btn[data-key]")];
+      sawLockedDuringCopy = btns.every((b) => b.disabled);
+      sawOverlayDuringCopy = !$("screen-overlay").hidden && /Updating/.test($("screen-overlay-text").textContent);
+    }
+    return origHandle(m);
+  };
+
+  $("install").click();
+  await until(() => /restarted into its updater/.test($("install-status").textContent), "install completes", 30000);
+
+  assert.equal(sawLockedDuringCopy, true, "remote controls must be disabled during install");
+  assert.equal(sawOverlayDuringCopy, true, "LCD area must show updating state during install");
+
+  const types = flipper.received.map((m) => m.content);
+  const stopIdx = types.indexOf("guiStopScreenStreamRequest");
+  const firstMkdirIdx = types.indexOf("storageMkdirRequest");
+  const firstWriteIdx = types.indexOf("storageWriteRequest");
+  assert.ok(stopIdx >= 0, "guiStopScreenStreamRequest must be sent");
+  assert.ok(stopIdx < firstMkdirIdx, "screen stream must stop before mkdir");
+  assert.ok(stopIdx < firstWriteIdx, "screen stream must stop before writing files");
+});
+
+test("screen stream errors never block connecting or firmware installation", async () => {
+  const { $, flipper } = await openPage({ flipperOpts: { failScreenStream: true, failStopScreenStream: true } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal($("device").hidden, false);
+  assert.equal($("screen-overlay").hidden, false);
+  assert.match($("screen-overlay-text").textContent, /unavailable/i);
+  assert.equal($("install").disabled, false);
+
+  $("install").click();
+  await until(() => /restarted into its updater/.test($("install-status").textContent), "install completes despite stream error", 30000);
+  assert.equal(flipper.rebooted, 2);
 });
