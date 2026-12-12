@@ -123,16 +123,21 @@ test("loadPackageSha256 skips fetch when SHA256SUMS asset is absent", async () =
   assert.equal(calls.length, 0);
 });
 
-test("loadPackageSha256 returns null on fetch failure without throwing", async () => {
+test("loadPackageSha256 throws on HTTP error or network failure when SHA256SUMS is listed", async () => {
   const { fn } = mock({
-    "/api/download/flpw-test/SHA256SUMS": () => new Response("error", { status: 502 }),
+    "/api/download/flpw-test/SHA256SUMS": () => Response.json({ error: "GitHub answered 502 for SHA256SUMS" }, { status: 502 }),
   });
   const release = {
     tag: "flpw-test",
     package: { name: PKG, size: 123 },
     assets: [{ name: PKG }, { name: "SHA256SUMS" }],
   };
-  const sha = await loadPackageSha256(release, fn);
-  assert.equal(sha, null);
+  await assert.rejects(loadPackageSha256(release, fn), /GitHub answered 502 for SHA256SUMS/);
+  assert.equal(release.package.sha256, undefined);
+
+  const netErr = async () => {
+    throw new TypeError("Failed to fetch");
+  };
+  await assert.rejects(loadPackageSha256(release, netErr), /Failed to fetch/);
   assert.equal(release.package.sha256, undefined);
 });

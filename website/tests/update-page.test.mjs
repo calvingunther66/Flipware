@@ -45,7 +45,7 @@ const until = async (check, what, ms = 20000) => {
   }
 };
 
-async function openPage({ flipperOpts = {}, serial = true, sha = null, hasSums = true, inlineSha = false, failTgzOnce = false } = {}) {
+async function openPage({ flipperOpts = {}, serial = true, sha = null, hasSums = true, inlineSha = false, failTgzOnce = false, failSums = false } = {}) {
   const tgz = samplePackage();
   const sum = sha ?? createHash("sha256").update(tgz).digest("hex");
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/update/" });
@@ -73,6 +73,8 @@ async function openPage({ flipperOpts = {}, serial = true, sha = null, hasSums =
       return new Response(tgz, { headers: { "content-length": String(tgz.length) } });
     }
     if (url === "/api/download/flpw-test/SHA256SUMS" && hasSums) {
+      if (failSums === "network") throw new TypeError("Failed to fetch");
+      if (failSums) return Response.json({ error: "GitHub answered 502 for SHA256SUMS" }, { status: 502 });
       return new Response(`${sum}  ${pkgName}\n`);
     }
     return new Response("{}", { status: 404 });
@@ -143,6 +145,22 @@ test("a release without SHA256SUMS warns and skips fetching SHA256SUMS", async (
   assert.match($("package-status").textContent, /has no checksum file/);
   assert.ok($("package-status").className.includes("warn"));
   assert.equal(flipper.rebooted, 2);
+});
+
+test("when SHA256SUMS is listed but can't be fetched, install fails before anything is copied", async () => {
+  for (const mode of ["502", "network"]) {
+    const { $, flipper, fetches } = await openPage({ failSums: mode });
+    await until(() => $("release").value === "flpw-test", "the release list");
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connect");
+    $("install").click();
+    await until(() => $("install-status").className.includes("bad"), `error for ${mode}`);
+    assert.ok(fetches.includes("/api/download/flpw-test/SHA256SUMS"));
+    assert.match($("install-status").textContent, /Couldn't fetch the release's checksum/);
+    assert.doesNotMatch($("package-status").textContent, /has no checksum file/);
+    assert.equal(flipper.files.size, 0);
+    assert.equal(flipper.rebooted, null);
+  }
 });
 
 test("pre-populated package.sha256 is still honored without refetching SHA256SUMS", async () => {

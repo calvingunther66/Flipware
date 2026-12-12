@@ -153,7 +153,11 @@ async function prepareRelease() {
     fetchWithProgress(url, r.package.size, (got, total) =>
       setStatus("package-status", `Downloading ${r.package.name}: ${total ? Math.floor((got / total) * 100) + "%" : mb(got)}`),
     ),
-    r.package.sha256 ? Promise.resolve(r.package.sha256) : loadPackageSha256(r),
+    r.package.sha256
+      ? Promise.resolve(r.package.sha256)
+      : loadPackageSha256(r).catch((e) => {
+          throw new InstallError(`Couldn't fetch the release's checksum (${e.message}). Try again; nothing was flashed.`);
+        }),
   ]);
   let checked = "";
   if (expectedSha) {
@@ -162,6 +166,8 @@ async function prepareRelease() {
       throw new InstallError(`The download doesn't match the release's checksum (got ${got.slice(0, 12)}…, expected ${expectedSha.slice(0, 12)}…). Try again; if it keeps happening, tell us on GitHub.`);
     }
     checked = " Checksum matches the release.";
+  } else if (Array.isArray(r.assets) && r.assets.some((a) => a.name === "SHA256SUMS")) {
+    checked = " The release's checksum file doesn't list this package, so the download couldn't be checked against it.";
   } else {
     checked = " This release has no checksum file, so the download couldn't be checked against it.";
   }

@@ -58,7 +58,9 @@ async function fromGitHub(fetchFn) {
 /**
  * Resolves the SHA-256 hex digest for a release's update package on demand.
  * Caches the resolved digest on release.package.sha256 in memory so repeated
- * install attempts skip redundant SHA256SUMS fetches.
+ * install attempts skip redundant SHA256SUMS fetches. Returns null when the
+ * release has no SHA256SUMS asset or the file doesn't list this package;
+ * throws if SHA256SUMS is listed but can't be fetched.
  */
 export async function loadPackageSha256(release, fetchFn = (...a) => fetch(...a)) {
   if (!release?.package) return null;
@@ -66,15 +68,14 @@ export async function loadPackageSha256(release, fetchFn = (...a) => fetch(...a)
   if (Array.isArray(release.assets) && !release.assets.some((a) => a.name === "SHA256SUMS")) {
     return null;
   }
-  try {
-    const res = await fetchFn(`/api/download/${encodeURIComponent(release.tag)}/SHA256SUMS`);
-    if (!res.ok) return null;
-    const sha = parseSums(await res.text())[release.package.name] || null;
-    if (sha) release.package.sha256 = sha;
-    return sha;
-  } catch {
-    return null;
+  const res = await fetchFn(`/api/download/${encodeURIComponent(release.tag)}/SHA256SUMS`);
+  if (!res.ok) {
+    const why = (await res.json().catch(() => ({}))).error;
+    throw new Error(why || `HTTP ${res.status}`);
   }
+  const sha = parseSums(await res.text())[release.package.name] || null;
+  if (sha) release.package.sha256 = sha;
+  return sha;
 }
 
 /**

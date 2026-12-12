@@ -102,7 +102,7 @@ test("/api/releases makes exactly 1 outbound fetch even with 30 releases (regres
   );
 });
 
-test("/api/download proxies only this repo's update packages and SHA256SUMS with 24h cache TTL", async () => {
+test("/api/download proxies only this repo's update packages and SHA256SUMS with 1h cache TTL", async () => {
   await withFetch(
     (url) => {
       if (url.endsWith("/SHA256SUMS")) return new Response(`${SHA}  flipper-z-f7-update-flpw-002.tgz\n`);
@@ -111,13 +111,13 @@ test("/api/download proxies only this repo's update packages and SHA256SUMS with
     async (seen) => {
       const ok = await call("/api/download/flpw-002/flipper-z-f7-update-flpw-002.tgz");
       assert.equal(ok.status, 200);
-      assert.equal(ok.headers.get("cache-control"), "public, max-age=86400");
+      assert.equal(ok.headers.get("cache-control"), "public, max-age=3600");
       assert.deepEqual(new Uint8Array(await ok.arrayBuffer()), new Uint8Array([1, 2, 3]));
       assert.equal(seen[0], `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-update-flpw-002.tgz`);
 
       const sums = await call("/api/download/flpw-002/SHA256SUMS");
       assert.equal(sums.status, 200);
-      assert.equal(sums.headers.get("cache-control"), "public, max-age=86400");
+      assert.equal(sums.headers.get("cache-control"), "public, max-age=3600");
       assert.match(await sums.text(), new RegExp(SHA));
       assert.equal(seen[1], `https://github.com/${REPO}/releases/download/flpw-002/SHA256SUMS`);
 

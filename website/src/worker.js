@@ -17,7 +17,7 @@ const UA = "flipware-site (+https://flipware-fw.dev)";
 const PACKAGE_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.tgz$/;
 const TAG_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const LIST_TTL = 300; // seconds
-const FILE_TTL = 86400; // seconds (release assets are immutable)
+const FILE_TTL = 3600;
 
 function json(data, status = 200, extra = {}) {
   return new Response(JSON.stringify(data), {
