@@ -4,7 +4,7 @@
   --ink: #111111;
   --muted: #55554f;
   --line: #d9d9d0;
-  --accent: #2f6df6;
+  --accent: #1d4ed8;
   --lcd: #e9ecdf;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -136,7 +136,7 @@ h3 { font: 700 16px var(--mono); margin: 0 0 6px; }
 .note { color: var(--muted); }
 .tag { font-size: .7rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; vertical-align: middle; margin-left: .4rem; padding: .1rem .4rem; border: 1px solid var(--muted); border-radius: 4px; color: var(--muted); }
 
-code { font-family: var(--mono); font-size: 0.92em; }
+code { font-family: var(--mono); font-size: 0.92em; overflow-wrap: anywhere; }
 
 pre {
   background: var(--surface);
@@ -146,6 +146,8 @@ pre {
   overflow-x: auto;
   font-size: 14px;
 }
+
+pre code { overflow-wrap: normal; }
 
 footer {
   max-width: 980px;
@@ -228,8 +230,11 @@ button.btn:disabled { opacity: .45; cursor: not-allowed; }
   font-size: 14px;
 }
 
-.choice { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 12px; }
+fieldset.choice { border: 0; padding: 0; margin: 0 0 14px; min-width: 0; }
+fieldset.choice legend { padding: 0; margin-bottom: 8px; color: var(--muted); font-size: 13px; font-weight: 500; }
+.choice-options { display: flex; gap: 20px; flex-wrap: wrap; }
 .choice label, label.small { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.field-label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 500; }
 
 select, input[type="file"] {
   font: 15px var(--sans);
@@ -272,12 +277,13 @@ details.log pre { max-height: 260px; overflow: auto; font-size: 12px; white-spac
 .small-print p { color: var(--muted); max-width: 760px; }
 
 /* Releases */
+#releases-status { margin: 0 0 16px; }
 .release { padding: 28px 0; border-top: 1px solid var(--line); }
 .release header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .release header h2 { margin: 0; }
 .release .meta { color: var(--muted); font: 13px var(--mono); }
 .release .notes h3, .release .notes h4 { margin-top: 18px; }
-.release .notes { max-width: 760px; }
+.release .notes { max-width: 760px; width: 100%; min-width: 0; overflow-wrap: break-word; }
 .release .assets { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 .release .assets .btn { padding: 6px 14px; font-size: 13px; }
 

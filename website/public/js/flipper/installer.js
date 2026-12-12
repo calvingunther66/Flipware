@@ -10,7 +10,7 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { md5 } from "./md5.js";
+import { md5Async } from "./md5.js";
 
 export class InstallError extends Error {}
 
@@ -93,12 +93,35 @@ export async function installPackage(session, pkg, { onStage = () => {}, onFile 
     onFile(f.name, i, pkg.files.length);
     onStage(`Copying ${f.name}`);
     let tries = 0;
+    let want = null;
     for (;;) {
       await session.writeFile(path, f.data, (sent) => progress(sentBefore + sent));
       if (!verify) break;
       onStage(`Checking ${f.name}`);
-      const want = md5(f.data);
-      const got = (await session.md5(path)).toLowerCase();
+      const deviceMd5 = session.md5(path);
+      let got;
+      if (want === null) {
+        const ac = new AbortController();
+        const hostMd5 = md5Async(f.data, { signal: ac.signal });
+        let deviceErr = null;
+        const guardedDeviceMd5 = deviceMd5.catch((err) => {
+          deviceErr = err;
+          ac.abort();
+          throw err;
+        });
+        try {
+          const [rawGot, computedWant] = await Promise.all([guardedDeviceMd5, hostMd5]);
+          got = rawGot.toLowerCase();
+          want = computedWant;
+        } catch (err) {
+          ac.abort();
+          hostMd5.catch(() => {});
+          guardedDeviceMd5.catch(() => {});
+          throw deviceErr ?? err;
+        }
+      } else {
+        got = (await deviceMd5).toLowerCase();
+      }
       if (got === want) break;
       if (++tries >= 2) throw new InstallError(`${f.name} arrived damaged twice (MD5 ${got}, expected ${want}). Try another USB cable or port.`);
       onStage(`${f.name} arrived damaged; copying it again`);

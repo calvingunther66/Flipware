@@ -355,6 +355,15 @@ function showDevice(d) {
 
 // ---- Step 3: install -----------------------------------------------------
 
+function setProgress(percent) {
+  const clamped = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
+  const rounded = Math.round(clamped);
+  $("bar").style.width = `${clamped === 0 || clamped === 100 ? clamped : clamped.toFixed(1)}%`;
+  const progressBar = $("progress-bar");
+  progressBar.setAttribute("aria-valuenow", String(rounded));
+  progressBar.setAttribute("aria-valuetext", `${rounded}%`);
+}
+
 function startPostRebootPolling() {
   stopPolling();
   const { intervalMs, timeoutMs } = pollConfig;
@@ -471,7 +480,6 @@ async function install() {
   state.busy = true;
   $("install-status").dataset.sticky = "";
   refresh();
-  const bar = $("bar");
   try {
     if (!state.pkg && fromRelease()) {
       setStatus("install-status", "Downloading the release…");
@@ -481,7 +489,7 @@ async function install() {
     const problems = checkFit(state.device, state.pkg);
     if (problems.length) throw new InstallError(problems.join(" "));
     $("progress").hidden = false;
-    bar.style.width = "0%";
+    setProgress(0);
     setStatus("install-status", "Installing. Keep the Flipper plugged in and this tab open.");
     track("installer_start", { source: fromRelease() ? "release" : "file" });
     await installPackage(state.session, state.pkg, {
@@ -490,10 +498,10 @@ async function install() {
         log("info", s);
       },
       onProgress: (sent, total) => {
-        bar.style.width = `${((sent / total) * 100).toFixed(1)}%`;
+        setProgress(total > 0 ? (sent / total) * 100 : 0);
       },
     });
-    bar.style.width = "100%";
+    setProgress(100);
     $("stage").textContent = "Waiting for Flipper to reboot and reconnect…";
     $("install-status").dataset.sticky = "1";
     setStatus(
