@@ -96,7 +96,35 @@ async function openPage({ flipperOpts = {}, serial = true, sha = null } = {}) {
 test("no Web Serial: the page says so and hides the installer", async () => {
   const { $ } = await openPage({ serial: false });
   assert.equal($("unsupported").hidden, false);
+  assert.equal($("unsupported").getAttribute("role"), "alert");
   assert.equal($("installer").hidden, true);
+});
+
+test("semantic form labels, fieldset grouping, and ARIA progress/status attributes are wired", async () => {
+  const { window, $ } = await openPage();
+  const doc = window.document;
+
+  const fieldset = doc.querySelector("fieldset.choice");
+  assert.ok(fieldset, "source radios are grouped in fieldset.choice");
+  assert.equal(fieldset.querySelector("legend")?.textContent.trim(), "Firmware source");
+  assert.equal(fieldset.querySelectorAll('input[type="radio"][name="source"]').length, 2);
+
+  const fileLabel = doc.querySelector('label[for="file"]');
+  assert.equal(fileLabel?.textContent.trim(), "Firmware update package (.tgz)");
+  assert.equal($("file").getAttribute("aria-describedby"), "file-hint");
+  assert.ok($("file-hint"), "file hint paragraph exists");
+
+  const progressBar = $("progress-bar");
+  assert.equal(progressBar.getAttribute("role"), "progressbar");
+  assert.equal(progressBar.getAttribute("aria-label"), "Firmware installation progress");
+  assert.equal(progressBar.getAttribute("aria-valuemin"), "0");
+  assert.equal(progressBar.getAttribute("aria-valuemax"), "100");
+  assert.equal(progressBar.getAttribute("aria-valuenow"), "0");
+  assert.equal(progressBar.getAttribute("aria-valuetext"), "0%");
+  assert.equal(progressBar.getAttribute("aria-live"), null);
+
+  assert.equal($("stage").getAttribute("aria-live"), "polite");
+  assert.equal($("stage").getAttribute("aria-atomic"), "true");
 });
 
 test("pick the release, connect, install: the Flipper gets the package and restarts into the updater", async () => {
@@ -120,6 +148,8 @@ test("pick the release, connect, install: the Flipper gets the package and resta
   assert.equal(flipper.rebooted, 2);
   assert.equal(flipper.updateRequested, "/ext/update/f7-update-test/update.fuf");
   assert.equal($("bar").style.width, "100%");
+  assert.equal($("progress-bar").getAttribute("aria-valuenow"), "100");
+  assert.equal($("progress-bar").getAttribute("aria-valuetext"), "100%");
 });
 
 test("a download that doesn't match the checksum is refused before anything is copied", async () => {
