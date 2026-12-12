@@ -417,31 +417,6 @@ static void canvas_draw_u8g2_bitmap_int(
     }
 }
 
-static inline void canvas_write_page_byte(
-    uint8_t* dst,
-    uint8_t fg_bits,
-    uint8_t write_mask,
-    uint8_t draw_color,
-    bool transparent) {
-    if(transparent) {
-        if(draw_color == 1u) {
-            *dst |= fg_bits;
-        } else if(draw_color == 0u) {
-            *dst &= (uint8_t)~fg_bits;
-        } else {
-            *dst ^= fg_bits;
-        }
-    } else {
-        if(draw_color == 1u) {
-            *dst = (uint8_t)((*dst & (uint8_t)~write_mask) | fg_bits);
-        } else if(draw_color == 0u) {
-            *dst = (uint8_t)((*dst & (uint8_t)~write_mask) | (write_mask & (uint8_t)~fg_bits));
-        } else {
-            *dst = (uint8_t)((*dst & (uint8_t) ~(write_mask & (uint8_t)~fg_bits)) ^ fg_bits);
-        }
-    }
-}
-
 static void canvas_draw_u8g2_bitmap_r0_fast(
     u8g2_t* u8g2,
     int32_t x,
@@ -449,8 +424,6 @@ static void canvas_draw_u8g2_bitmap_r0_fast(
     size_t width,
     size_t height,
     const uint8_t* bitmap) {
-    if(width == 0 || height == 0) return;
-
 #ifdef U8G2_WITH_CLIP_WINDOW_SUPPORT
     if(u8g2->is_page_clip_window_intersection == 0) return;
 #endif /* U8G2_WITH_CLIP_WINDOW_SUPPORT */
@@ -466,98 +439,67 @@ static void canvas_draw_u8g2_bitmap_r0_fast(
     if(clip_x0 >= clip_x1 || clip_y0 >= clip_y1) return;
 
     uint32_t src_x0 = (uint32_t)(clip_x0 - x);
-    uint32_t src_y0 = (uint32_t)(clip_y0 - y);
     uint32_t visible_w = (uint32_t)(clip_x1 - clip_x0);
+    uint32_t remaining_y = (uint32_t)(clip_y1 - clip_y0);
     size_t row_stride = (width + 7u) >> 3u;
-    uint32_t tile_width = u8g2_GetU8x8(u8g2)->display_info->tile_width;
+    uint32_t page_stride = (uint32_t)u8g2_GetU8x8(u8g2)->display_info->tile_width << 3u;
+    uint32_t page_row = (uint32_t)(clip_y0 - (int32_t)u8g2->pixel_curr_row);
+    uint32_t bit_start = page_row & 7u;
     uint8_t draw_color = u8g2->draw_color;
-    bool transparent = u8g2->bitmap_transparency != 0;
 
-    const uint8_t* page_src_base = bitmap + (size_t)src_y0 * row_stride + (src_x0 >> 3u);
-    int32_t dst_y = clip_y0;
+    const uint8_t* page_src_base =
+        bitmap + (size_t)(uint32_t)(clip_y0 - y) * row_stride + (src_x0 >> 3u);
+    uint8_t* dst_page = u8g2->tile_buf_ptr + (page_row >> 3u) * page_stride + clip_x0;
 
-    while(dst_y < clip_y1) {
-        uint32_t page_row = (uint32_t)(dst_y - (int32_t)u8g2->pixel_curr_row);
-        uint32_t bit_start = page_row & 7u;
-        uint32_t max_rows = 8u - bit_start;
-        uint32_t remaining_y = (uint32_t)(clip_y1 - dst_y);
-        uint32_t rows_in_page = remaining_y < max_rows ? remaining_y : max_rows;
-        uint32_t page_offset = (page_row & ~7u) * tile_width;
-        uint8_t* dst = u8g2->tile_buf_ptr + page_offset + clip_x0;
+    while(remaining_y > 0) {
+        uint32_t rows_in_page = 8u - bit_start;
+        if(rows_in_page > remaining_y) rows_in_page = remaining_y;
 
-        const uint8_t* row_ptrs[8];
-        const uint8_t* src_row = page_src_base;
-        for(uint32_t r = 0; r < rows_in_page; r++) {
-            row_ptrs[r] = src_row;
-            src_row += row_stride;
-        }
+        uint8_t dst_bit_start = (uint8_t)(1u << bit_start);
+        uint8_t bg_write_mask =
+            u8g2->bitmap_transparency ? 0u : (uint8_t)(((1u << rows_in_page) - 1u) << bit_start);
+        uint8_t* dst = dst_page;
+        uint8_t src_mask = (uint8_t)(1u << (src_x0 & 7u));
+        const uint8_t* col_base = page_src_base;
 
-        uint32_t src_bit = src_x0 & 7u;
-        size_t byte_idx = 0;
-        uint32_t remaining_x = visible_w;
+        for(uint32_t col = 0; col < visible_w; col++) {
+            uint8_t fg_bits = 0;
+            uint8_t dst_bit = dst_bit_start;
+            const uint8_t* src_row = col_base;
 
-        if(rows_in_page == 8u) {
-            while(remaining_x > 0) {
-                uint32_t max_cols = 8u - src_bit;
-                uint32_t chunk_cols = remaining_x < max_cols ? remaining_x : max_cols;
-
-                uint8_t s0 = u8x8_pgm_read(row_ptrs[0] + byte_idx) >> src_bit;
-                uint8_t s1 = u8x8_pgm_read(row_ptrs[1] + byte_idx) >> src_bit;
-                uint8_t s2 = u8x8_pgm_read(row_ptrs[2] + byte_idx) >> src_bit;
-                uint8_t s3 = u8x8_pgm_read(row_ptrs[3] + byte_idx) >> src_bit;
-                uint8_t s4 = u8x8_pgm_read(row_ptrs[4] + byte_idx) >> src_bit;
-                uint8_t s5 = u8x8_pgm_read(row_ptrs[5] + byte_idx) >> src_bit;
-                uint8_t s6 = u8x8_pgm_read(row_ptrs[6] + byte_idx) >> src_bit;
-                uint8_t s7 = u8x8_pgm_read(row_ptrs[7] + byte_idx) >> src_bit;
-
-                for(uint32_t c = 0; c < chunk_cols; c++) {
-                    uint8_t fg_bits =
-                        (uint8_t)(((s0 & 1u) << 0u) | ((s1 & 1u) << 1u) | ((s2 & 1u) << 2u) |
-                                  ((s3 & 1u) << 3u) | ((s4 & 1u) << 4u) | ((s5 & 1u) << 5u) |
-                                  ((s6 & 1u) << 6u) | ((s7 & 1u) << 7u));
-                    s0 >>= 1u;
-                    s1 >>= 1u;
-                    s2 >>= 1u;
-                    s3 >>= 1u;
-                    s4 >>= 1u;
-                    s5 >>= 1u;
-                    s6 >>= 1u;
-                    s7 >>= 1u;
-                    canvas_write_page_byte(dst++, fg_bits, 0xFFu, draw_color, transparent);
+            for(uint32_t r = 0; r < rows_in_page; r++) {
+                if(u8x8_pgm_read(src_row) & src_mask) {
+                    fg_bits |= dst_bit;
                 }
-
-                remaining_x -= chunk_cols;
-                byte_idx++;
-                src_bit = 0;
+                src_row += row_stride;
+                dst_bit <<= 1u;
             }
-        } else {
-            uint8_t write_mask = (uint8_t)(((1u << rows_in_page) - 1u) << bit_start);
-            while(remaining_x > 0) {
-                uint32_t max_cols = 8u - src_bit;
-                uint32_t chunk_cols = remaining_x < max_cols ? remaining_x : max_cols;
-                uint8_t s[8];
 
-                for(uint32_t r = 0; r < rows_in_page; r++) {
-                    s[r] = u8x8_pgm_read(row_ptrs[r] + byte_idx) >> src_bit;
+            uint8_t bg_mask = (uint8_t)(bg_write_mask & (uint8_t)~fg_bits);
+            uint8_t d = *dst;
+            if(draw_color == 0u) {
+                d = (uint8_t)((d | bg_mask) & (uint8_t)~fg_bits);
+            } else {
+                d &= (uint8_t)~bg_mask;
+                if(draw_color == 1u) {
+                    d |= fg_bits;
+                } else {
+                    d ^= fg_bits;
                 }
+            }
+            *dst++ = d;
 
-                for(uint32_t c = 0; c < chunk_cols; c++) {
-                    uint8_t fg_bits = 0;
-                    for(uint32_t r = 0; r < rows_in_page; r++) {
-                        fg_bits |= (uint8_t)((s[r] & 1u) << (bit_start + r));
-                        s[r] >>= 1u;
-                    }
-                    canvas_write_page_byte(dst++, fg_bits, write_mask, draw_color, transparent);
-                }
-
-                remaining_x -= chunk_cols;
-                byte_idx++;
-                src_bit = 0;
+            src_mask <<= 1u;
+            if(src_mask == 0u) {
+                src_mask = 1u;
+                col_base++;
             }
         }
 
         page_src_base += (size_t)rows_in_page * row_stride;
-        dst_y += (int32_t)rows_in_page;
+        dst_page += page_stride;
+        remaining_y -= rows_in_page;
+        bit_start = 0;
     }
 }
 
