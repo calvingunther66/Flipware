@@ -68,7 +68,8 @@ async function openPage({ flipperOpts = {}, serial = true, sha = null, openError
   };
   const fetchMock = async (url) => {
     fetches.push(String(url));
-    if (url === "/api/releases" || String(url).includes("api.github.com")) {
+    const parsedUrl = new URL(String(url), "https://flipware-fw.dev");
+    if (url === "/api/releases" || parsedUrl.hostname === "api.github.com") {
       if (releaseFailLeft > 0) {
         releaseFailLeft--;
         return new Response("{}", { status: 502 });
