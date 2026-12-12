@@ -71,7 +71,14 @@ test("renders multiple releases and announces plural count", async () => {
   await until(() => $("releases").getAttribute("aria-busy") === null, "releases load");
   assert.equal($("releases-status").textContent, "Loaded 2 releases.");
   assert.equal($("releases-status").classList.contains("bad"), false);
-  assert.equal($("releases").querySelectorAll("article.release").length, 2);
+  const cards = $("releases").querySelectorAll("article.release");
+  assert.equal(cards.length, 2);
+  assert.equal(cards[0].id, "flpw-002");
+  const install0 = cards[0].querySelector('a[data-cta="release_install"]');
+  assert.equal(install0?.getAttribute("href"), "/update/?tag=flpw-002");
+  assert.equal(cards[1].id, "flpw-001");
+  const install1 = cards[1].querySelector('a[data-cta="release_install"]');
+  assert.equal(install1?.getAttribute("href"), "/update/?tag=flpw-001");
 });
 
 test("announces singular count when one release is loaded", async () => {

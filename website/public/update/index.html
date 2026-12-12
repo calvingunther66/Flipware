@@ -51,6 +51,10 @@
           <select id="release" aria-label="Release"><option>Loading releases…</option></select>
           <label class="small"><input type="checkbox" id="show-pre"> Show pre-releases</label>
           <p id="release-info" class="note small"></p>
+          <details id="release-notes" class="release-notes" hidden>
+            <summary>Release notes</summary>
+            <div id="release-notes-body" class="notes"></div>
+          </details>
         </div>
         <div id="file-pick" hidden>
           <label class="field-label" for="file">Firmware update package (.tgz)</label>
@@ -73,6 +77,7 @@
             <dt>Hardware</dt><dd id="d-target"></dd>
             <dt>SD card</dt><dd id="d-sd"></dd>
           </dl>
+          <p id="version-status" class="version-status" hidden></p>
         </div>
         <p id="connect-status" class="status" role="status"></p>
       </li>

@@ -264,6 +264,38 @@ select, input[type="file"] {
 .device dt { color: var(--muted); font-family: var(--mono); }
 .device dd { margin: 0; }
 
+.version-status {
+  margin: 12px 0 0;
+  font: 14px var(--mono);
+  color: var(--muted);
+}
+.version-status.ok { color: var(--ink); }
+.version-status.warn::before { content: "! "; font-weight: 700; }
+
+.release-notes {
+  margin: 12px 0 0;
+  padding: 12px 16px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.release-notes summary {
+  cursor: pointer;
+  font: 600 14px var(--mono);
+  color: var(--ink);
+}
+.release-notes .notes {
+  margin-top: 10px;
+  font-size: 14px;
+  color: var(--muted);
+  overflow-wrap: break-word;
+}
+.release-notes .notes > :first-child { margin-top: 0; }
+.release-notes .notes > :last-child { margin-bottom: 0; }
+.release-notes .notes h3, .release-notes .notes h4 { margin: 14px 0 6px; color: var(--ink); }
+.release-notes .notes ul, .release-notes .notes ol { padding-left: 20px; margin: 6px 0; }
+.release-notes .notes li { margin-bottom: 4px; }
+
 .progress { margin-top: 16px; }
 .progress .bar { height: 14px; border: 2px solid var(--ink); border-radius: 8px; overflow: hidden; }
 .progress .bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
