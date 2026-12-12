@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { loadReleases, REPO } from "../public/js/releases-api.js";
+import { loadReleases, loadPackageSha256, REPO } from "../public/js/releases-api.js";
 
 const SUM = "a".repeat(64);
 const PKG = "flipper-z-f7-update-flpw-test.tgz";
@@ -40,21 +40,47 @@ test("uses the site's /api/releases when it works, and asks GitHub nothing", asy
   assert.deepEqual(calls, ["/api/releases"]);
 });
 
-test("falls back to GitHub's API when the site's copy fails, keeping the checksum", async () => {
+test("falls back to GitHub's API when the site's copy fails, without eager SHA256SUMS fetches", async () => {
   const { fn, calls } = mock({
     "/api/releases": () => Response.json({ error: "Couldn't reach GitHub: GitHub answered 403" }, { status: 502 }),
     [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json([ghRelease, draft]),
-    "/api/download/flpw-test/SHA256SUMS": () => new Response(`${SUM}  ${PKG}\n${"b".repeat(64)}  other.zip\n`),
   });
   const got = await loadReleases(fn);
   assert.equal(got.source, "github");
   assert.equal(got.releases.length, 1, "drafts are left out");
   const r = got.releases[0];
   assert.equal(r.tag, "flpw-test");
-  assert.deepEqual(r.package, { name: PKG, size: 123, sha256: SUM });
+  assert.deepEqual(r.package, { name: PKG, size: 123 });
   assert.equal(r.assets.length, 2);
+  assert.ok(r.assets.some((a) => a.name === "SHA256SUMS"));
   assert.ok(!("hasSums" in r));
-  assert.ok(calls.includes("/api/download/flpw-test/SHA256SUMS"));
+  assert.deepEqual(calls, ["/api/releases", `https://api.github.com/repos/${REPO}/releases?per_page=30`]);
+  assert.ok(!calls.some((u) => u.includes("SHA256SUMS")));
+});
+
+test("GitHub fallback makes 0 SHA256SUMS requests even with 30 releases (regression)", async () => {
+  const thirty = Array.from({ length: 30 }, (_, i) => {
+    const tag = `flpw-${String(i + 1).padStart(3, "0")}`;
+    const pkg = `flipper-z-f7-update-${tag}.tgz`;
+    return {
+      ...ghRelease,
+      tag_name: tag,
+      name: tag,
+      assets: [
+        { name: pkg, size: 123, browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/${pkg}` },
+        { name: "SHA256SUMS", size: 99, browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/SHA256SUMS` },
+      ],
+    };
+  });
+  const { fn, calls } = mock({
+    "/api/releases": () => Response.json({ error: "rate limited" }, { status: 502 }),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json(thirty),
+  });
+  const got = await loadReleases(fn);
+  assert.equal(got.source, "github");
+  assert.equal(got.releases.length, 30);
+  assert.equal(calls.length, 2);
+  assert.ok(!calls.some((u) => u.includes("SHA256SUMS")));
 });
 
 test("when both fail, the error names both causes", async () => {
@@ -65,12 +91,48 @@ test("when both fail, the error names both causes", async () => {
   await assert.rejects(loadReleases(fn), /GitHub answered 403.*asking GitHub directly: GitHub answered 403/);
 });
 
-test("a missing SHA256SUMS leaves the checksum out rather than failing", async () => {
-  const noSums = { ...ghRelease, assets: [ghRelease.assets[0]] };
-  const { fn } = mock({
-    "/api/releases": () => new Response("oops", { status: 500 }),
-    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json([noSums]),
+test("loadPackageSha256 resolves and caches checksum on demand", async () => {
+  const { fn, calls } = mock({
+    "/api/download/flpw-test/SHA256SUMS": () => new Response(`${SUM}  ${PKG}\n${"b".repeat(64)}  other.zip\n`),
   });
-  const got = await loadReleases(fn);
-  assert.equal(got.releases[0].package.sha256, undefined);
+  const release = {
+    tag: "flpw-test",
+    package: { name: PKG, size: 123 },
+    assets: [{ name: PKG }, { name: "SHA256SUMS" }],
+  };
+  const first = await loadPackageSha256(release, fn);
+  assert.equal(first, SUM);
+  assert.equal(release.package.sha256, SUM);
+  assert.deepEqual(calls, ["/api/download/flpw-test/SHA256SUMS"]);
+
+  // Second call uses the cached value on release.package.sha256 without refetching.
+  const second = await loadPackageSha256(release, fn);
+  assert.equal(second, SUM);
+  assert.equal(calls.length, 1);
+});
+
+test("loadPackageSha256 skips fetch when SHA256SUMS asset is absent", async () => {
+  const { fn, calls } = mock({});
+  const release = {
+    tag: "flpw-test",
+    package: { name: PKG, size: 123 },
+    assets: [{ name: PKG }],
+  };
+  const sha = await loadPackageSha256(release, fn);
+  assert.equal(sha, null);
+  assert.equal(calls.length, 0);
+});
+
+test("loadPackageSha256 returns null on fetch failure without throwing", async () => {
+  const { fn } = mock({
+    "/api/download/flpw-test/SHA256SUMS": () => new Response("error", { status: 502 }),
+  });
+  const release = {
+    tag: "flpw-test",
+    package: { name: PKG, size: 123 },
+    assets: [{ name: PKG }, { name: "SHA256SUMS" }],
+  };
+  const sha = await loadPackageSha256(release, fn);
+  assert.equal(sha, null);
+  assert.equal(release.package.sha256, undefined);
 });
