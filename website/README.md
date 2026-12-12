@@ -18,9 +18,9 @@ script for the web installer.
   - Images in `public/img` come from the firmware's brand art
     (`scripts/flipware_branding.py`).
 - `src/worker.js`: answers `/api/*` only; everything else is a static file.
-  - `GET /api/releases`: the repository's releases from the GitHub API, trimmed,
-    with each update package's SHA-256 taken from the release's `SHA256SUMS`.
-    Cached for five minutes.
+  - `GET /api/releases`: the repository's releases from the GitHub API, trimmed
+    (including each release's `assets` list). Cached for five minutes. Checksums
+    are fetched on demand during install via `/api/download/<tag>/SHA256SUMS`.
   - `GET /api/download/<tag>/<file>`: a release's update package (or
     `SHA256SUMS`), fetched from GitHub. github.com release downloads send no
     CORS headers, so the browser can't fetch them itself. Only

@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 
 import { MockFlipper, loadProto } from "./mock-flipper.mjs";
@@ -18,7 +19,7 @@ import { RpcSession, NoCliError, RpcError } from "../public/js/flipper/rpc.js";
 import { SCREEN_ORIENTATION } from "../public/js/flipper/protobuf.js";
 import { decodeFrameToRgba } from "../public/js/flipper/screen.js";
 import { gunzip, untar, readPackage } from "../public/js/flipper/tar.js";
-import { md5 } from "../public/js/flipper/md5.js";
+import { md5, md5Async } from "../public/js/flipper/md5.js";
 import { inspectDevice, installPackage, checkFit } from "../public/js/flipper/installer.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -44,6 +45,76 @@ test("md5 matches node's", () => {
     const b = Buffer.alloc(n, 0).map((_, i) => (i * 31 + n) & 255);
     assert.equal(md5(new Uint8Array(b)), createHash("md5").update(b).digest("hex"), "length " + n);
   }
+});
+
+test("md5 and md5Async match node's across boundary lengths and non-zero byteOffset subarrays", async () => {
+  const lengths = [0, 1, 55, 56, 63, 64, 65, 119, 120, 127, 128, 129, 1000, 70001, 262143, 262144, 262145];
+  for (const n of lengths) {
+    const pad = 7;
+    const backing = new Uint8Array(n + pad * 2);
+    backing.fill(0xa5);
+    for (let i = 0; i < n; i++) backing[pad + i] = (i * 31 + n) & 255;
+    const view = backing.subarray(pad, pad + n);
+    const expected = createHash("md5").update(view).digest("hex");
+    assert.equal(md5(view), expected, `sync subarray length ${n}`);
+    assert.equal(await md5Async(view), expected, `async subarray length ${n}`);
+  }
+  const small = new Uint8Array(5000).map((_, i) => (i * 17) & 255);
+  assert.equal(await md5Async(small, { chunkSize: 1024 }), createHash("md5").update(small).digest("hex"));
+});
+
+test("md5Async aborts cleanly via AbortSignal", async () => {
+  const preAborted = new AbortController();
+  preAborted.abort(new Error("already cancelled"));
+  await assert.rejects(md5Async(new Uint8Array(1024), { signal: preAborted.signal }), /already cancelled/);
+
+  const ac = new AbortController();
+  const data = new Uint8Array(2 * 1024 * 1024);
+  const timer = setTimeout(() => ac.abort(new Error("cancelled mid-hash")), 0);
+  try {
+    await assert.rejects(md5Async(data, { chunkSize: 64 * 1024, signal: ac.signal }), /cancelled mid-hash/);
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+test("md5Async bounds event-loop timer latency and ArrayBuffer allocation on 10 MB input", async () => {
+  const size = 10 * 1024 * 1024;
+  const data = new Uint8Array(size);
+  for (let i = 0; i < size; i += 4096) data[i] = (i >>> 12) & 255;
+  const expected = createHash("md5").update(data).digest("hex");
+
+  // Warm up JIT before measuring timer latency.
+  await md5Async(new Uint8Array(512 * 1024));
+
+  const abBefore = process.memoryUsage().arrayBuffers;
+  let maxDelay = 0;
+  let ticks = 0;
+  let running = true;
+  let activeTimer = null;
+  const scheduleTick = () => {
+    const start = performance.now();
+    activeTimer = setTimeout(() => {
+      const delay = performance.now() - start - 1;
+      if (delay > maxDelay) maxDelay = delay;
+      ticks++;
+      if (running) scheduleTick();
+    }, 1);
+  };
+  scheduleTick();
+  let digest;
+  try {
+    digest = await md5Async(data);
+  } finally {
+    running = false;
+    clearTimeout(activeTimer);
+  }
+  const abAfter = process.memoryUsage().arrayBuffers;
+
+  assert.equal(digest, expected);
+  assert.ok(ticks > 0, "expected timer ticks to run during md5Async");
+  assert.ok(maxDelay < 15, `expected max 1 ms timer delay < 15 ms, got ${maxDelay.toFixed(2)} ms`);
+  assert.ok(abAfter - abBefore < 1024, `expected arrayBuffers delta < 1024 bytes, got ${abAfter - abBefore}`);
 });
 
 test("package reader: the sample package", async () => {
@@ -163,6 +234,143 @@ test("fit check: target, card and room", async () => {
   assert.match(checkFit({ target: "18", sdPresent: true, sdFree: 2 ** 31 }, pkg)[0], /f7.*f18/);
   assert.match(checkFit({ target: "7", sdPresent: false, sdFree: 0 }, pkg)[0], /no SD card/);
   assert.match(checkFit({ target: "7", sdPresent: true, sdFree: 1000 }, pkg)[0], /free/);
+});
+
+test("install: dispatches session.md5 before md5Async completes", async () => {
+  const { flipper, session } = await connect();
+  await session.start();
+  const large = new Uint8Array(2 * 1024 * 1024);
+  for (let i = 0; i < large.length; i += 4096) large[i] = (i >>> 12) & 255;
+  const pkg = {
+    folder: "f7-update-concurrent",
+    manifest: { Target: "7" },
+    files: [
+      { name: "firmware.dfu", data: large },
+      { name: "update.fuf", data: new TextEncoder().encode("Target: 7\n") },
+    ],
+  };
+
+  let checkingStartedAt = 0;
+  let microtaskRan = false;
+  let dispatchedBeforeMicrotask = false;
+  let dispatchDelayMs = Infinity;
+  const realMd5 = session.md5.bind(session);
+  session.md5 = (p) => {
+    if (p.endsWith("/firmware.dfu")) {
+      dispatchedBeforeMicrotask = !microtaskRan;
+      dispatchDelayMs = performance.now() - checkingStartedAt;
+    }
+    return realMd5(p);
+  };
+
+  await installPackage(session, pkg, {
+    onStage: (s) => {
+      if (s === "Checking firmware.dfu") {
+        checkingStartedAt = performance.now();
+        microtaskRan = false;
+        queueMicrotask(() => {
+          microtaskRan = true;
+        });
+      }
+    },
+  });
+
+  assert.equal(dispatchedBeforeMicrotask, true, "expected session.md5 to dispatch synchronously before awaiting md5Async");
+  assert.ok(dispatchDelayMs < 15, `expected session.md5 to dispatch immediately (< 15 ms), got ${dispatchDelayMs.toFixed(2)} ms`);
+  assert.equal(flipper.rebooted, 2);
+});
+
+test("install: corrupted file retry caches host digest and keeps f.data intact", async () => {
+  const { flipper, session } = await connect();
+  await session.start();
+  const fwData = new Uint8Array(512 * 1024);
+  for (let i = 0; i < fwData.length; i += 257) fwData[i] = i & 255;
+  const snapshot = Uint8Array.from(fwData);
+  const originalBuffer = fwData.buffer;
+  const expectedDigest = createHash("md5").update(fwData).digest("hex");
+
+  const pkg = {
+    folder: "f7-update-retry-cache",
+    manifest: { Target: "7" },
+    files: [
+      { name: "firmware.dfu", data: fwData },
+      { name: "update.fuf", data: new TextEncoder().encode("Target: 7\n") },
+    ],
+  };
+
+  let fwMd5Calls = 0;
+  let retryTimerFired = false;
+  let timerFiredBeforeNextFile = null;
+  let retryTimer = null;
+  const realMd5 = session.md5.bind(session);
+  session.md5 = (p) => {
+    if (p.endsWith("/firmware.dfu")) {
+      fwMd5Calls++;
+      if (fwMd5Calls === 1) return Promise.resolve("0".repeat(32));
+      retryTimer = setTimeout(() => {
+        retryTimerFired = true;
+      }, 0);
+      return Promise.resolve(expectedDigest);
+    }
+    return realMd5(p);
+  };
+
+  const stages = [];
+  try {
+    await installPackage(session, pkg, {
+      onStage: (s) => {
+        stages.push(s);
+        if (s === "Copying update.fuf") {
+          timerFiredBeforeNextFile = retryTimerFired;
+          clearTimeout(retryTimer);
+        }
+      },
+    });
+  } finally {
+    clearTimeout(retryTimer);
+  }
+
+  assert.equal(fwMd5Calls, 2);
+  assert.ok(stages.some((s) => /firmware\.dfu arrived damaged/.test(s)));
+  assert.equal(timerFiredBeforeNextFile, false, "expected retry to reuse cached host MD5 without rehashing f.data");
+  assert.equal(fwData.buffer, originalBuffer);
+  assert.equal(fwData.byteLength, snapshot.length);
+  assert.deepEqual(Buffer.from(fwData), Buffer.from(snapshot));
+  assert.equal(flipper.rebooted, 2);
+});
+
+test("install: device md5 error aborts host md5 and surfaces original error without unhandled rejections", async () => {
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const { flipper, session } = await connect();
+    await session.start();
+    const large = new Uint8Array(4 * 1024 * 1024);
+    const pkg = {
+      folder: "f7-update-md5-fail",
+      manifest: { Target: "7" },
+      files: [
+        { name: "firmware.dfu", data: large },
+        { name: "update.fuf", data: new TextEncoder().encode("Target: 7\n") },
+      ],
+    };
+
+    const rpcErr = new RpcError("storageMd5sumRequest", 11);
+    session.md5 = () =>
+      new Promise((_, reject) => {
+        setTimeout(() => reject(rpcErr), 0);
+      });
+
+    await assert.rejects(installPackage(session, pkg), (err) => err === rpcErr);
+    assert.equal(flipper.rebooted, null);
+
+    // Give any stray timers/promises a turn to settle.
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
 });
 
 test("install: a real release package, if one is around", async (t) => {
