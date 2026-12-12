@@ -306,10 +306,12 @@ async function install() {
     setStatus("install-status", "Installing. Keep the Flipper plugged in and this tab open.");
     track("installer_start", { source: fromRelease() ? "release" : "file" });
     await installPackage(state.session, state.pkg, {
+      hardwareRegion: state.device.region,
       onStage: (s) => {
         $("stage").textContent = s;
         log("info", s);
       },
+      onLog: (level, msg) => log(level, msg),
       onProgress: (sent, total) => {
         setProgress(total > 0 ? (sent / total) * 100 : 0);
       },

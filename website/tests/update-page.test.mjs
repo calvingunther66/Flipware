@@ -11,6 +11,7 @@ import { JSDOM } from "jsdom";
 
 import { MockFlipper, loadProto } from "./mock-flipper.mjs";
 import { samplePackage } from "./package-fixture.mjs";
+import { REGION_API_URL, REGION_FILE_PATH } from "../public/js/flipper/region.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, "../public/update/index.html"), "utf8");
@@ -45,7 +46,7 @@ const until = async (check, what, ms = 20000) => {
   }
 };
 
-async function openPage({ flipperOpts = {}, serial = true, sha = null } = {}) {
+async function openPage({ flipperOpts = {}, serial = true, sha = null, regionResponse = null } = {}) {
   const tgz = samplePackage();
   const sum = sha ?? createHash("sha256").update(tgz).digest("hex");
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/update/" });
@@ -68,6 +69,7 @@ async function openPage({ flipperOpts = {}, serial = true, sha = null } = {}) {
     if (url === `/api/download/flpw-test/${release.package.name}`) {
       return new Response(tgz, { headers: { "content-length": String(tgz.length) } });
     }
+    if (url === REGION_API_URL && regionResponse) return regionResponse();
     return new Response("{}", { status: 404 });
   };
   Object.defineProperty(window, "isSecureContext", { value: true });
@@ -169,4 +171,62 @@ test("no SD card: Install stays off and the page says why", async () => {
   $("install").click();
   await until(() => $("install-status").className.includes("bad"), "the error");
   assert.match($("install-status").textContent, /no SD card/);
+});
+
+test("non-zero hardware_region provisions /int/.region_data and logs stages", async () => {
+  const bundle = {
+    success: {
+      bands: { F_US_433: { start: 433050000, end: 434790000, max_power: 12, duty_cycle: 50 } },
+      countries: { US: ["F_US_433"] },
+      country: "US",
+      default: ["F_US_433"],
+    },
+  };
+  const { $, flipper, fetches } = await openPage({
+    flipperOpts: { region: "1" },
+    regionResponse: () => Response.json(bundle),
+  });
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  $("install").click();
+  await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
+  assert.ok(fetches.includes(REGION_API_URL));
+  assert.ok(flipper.files.has(REGION_FILE_PATH));
+  assert.match($("log").textContent, /Provisioning Sub-GHz region data/);
+  assert.match($("log").textContent, /Writing Sub-GHz region \(US\)/);
+  assert.equal(flipper.rebooted, 2);
+});
+
+test("region API failure aborts when /int/.region_data is missing, and warns + continues when it exists", async () => {
+  // Missing /int/.region_data -> aborts with error, no reboot.
+  {
+    const { $, flipper } = await openPage({
+      flipperOpts: { region: "1" },
+      regionResponse: () => new Response("offline", { status: 503 }),
+    });
+    await until(() => $("release").value === "flpw-test", "the release list");
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connect");
+    $("install").click();
+    await until(() => $("install-status").className.includes("bad"), "the error");
+    assert.match($("install-status").textContent, /no existing \/int\/\.region_data/);
+    assert.equal(flipper.rebooted, null);
+  }
+
+  // Existing /int/.region_data -> logs warning and finishes install.
+  {
+    const { $, flipper } = await openPage({
+      flipperOpts: { region: "1" },
+      regionResponse: () => new Response("offline", { status: 503 }),
+    });
+    flipper.files.set(REGION_FILE_PATH, new Uint8Array([0x0a, 0x02, 0x4a, 0x50]));
+    await until(() => $("release").value === "flpw-test", "the release list");
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connect");
+    $("install").click();
+    await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
+    assert.match($("log").textContent, /warn: Could not refresh Sub-GHz region data/);
+    assert.equal(flipper.rebooted, 2);
+  }
 });

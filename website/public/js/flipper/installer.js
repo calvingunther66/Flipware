@@ -11,6 +11,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { md5Async } from "./md5.js";
+import { encodeRegion } from "./protobuf.js";
+import { fetchRegions, resolveRegion, REGION_FILE_PATH } from "./region.js";
 
 export class InstallError extends Error {}
 
@@ -27,6 +29,7 @@ export async function inspectDevice(session) {
     info,
     name: info.hardware_name || "Flipper",
     target: info.hardware_target || "",
+    region: info.hardware_region || "",
     firmware: [info.firmware_origin_fork, info.firmware_version].filter(Boolean).join(" ") || "unknown firmware",
     branch: info.firmware_branch_name || "",
     api: info.firmware_api_major ? `${info.firmware_api_major}.${info.firmware_api_minor || 0}` : "",
@@ -61,8 +64,49 @@ export function checkFit(device, pkg) {
   return problems;
 }
 
-// onStage(text), onFile(name, index, count), onProgress(sentBytes, totalBytes)
-export async function installPackage(session, pkg, { onStage = () => {}, onFile = () => {}, onProgress = () => {}, verify = true, reboot = true } = {}) {
+async function provisionRegion(session, { onStage, onLog, fetchRegionsFn }) {
+  onStage("Provisioning Sub-GHz region data");
+  let region;
+  try {
+    const data = await fetchRegionsFn();
+    region = resolveRegion(data);
+  } catch (err) {
+    const existing = await session.stat(REGION_FILE_PATH);
+    if (existing && existing.type === "FILE" && existing.size > 0) {
+      onLog("warn", `Could not refresh Sub-GHz region data (${err.message}); keeping existing ${REGION_FILE_PATH}.`);
+      return;
+    }
+    throw new InstallError(
+      `Could not fetch Sub-GHz region data (${err.message}), and this Flipper has no existing ${REGION_FILE_PATH}. Check your internet connection or firewall access to update.flipperzero.one and try again. Nothing was flashed.`,
+    );
+  }
+  const encoded = encodeRegion(region);
+  onStage(`Writing Sub-GHz region (${region.countryCode})`);
+  try {
+    await session.writeFile(REGION_FILE_PATH, encoded);
+  } catch (err) {
+    throw new InstallError(`Could not write ${REGION_FILE_PATH} (${err.message}). Nothing was flashed; try again.`);
+  }
+}
+
+// onStage(text), onFile(name, index, count), onProgress(sentBytes, totalBytes), onLog(level, msg)
+export async function installPackage(
+  session,
+  pkg,
+  {
+    onStage = () => {},
+    onFile = () => {},
+    onProgress = () => {},
+    onLog = () => {},
+    verify = true,
+    reboot = true,
+    hardwareRegion = "0",
+    fetchRegions: fetchRegionsFn = fetchRegions,
+  } = {},
+) {
+  if (hardwareRegion && String(hardwareRegion) !== "0") {
+    await provisionRegion(session, { onStage, onLog, fetchRegionsFn });
+  }
   const base = "/ext/update";
   const dir = `${base}/${pkg.folder}`;
   onStage("Making the update folder on the SD card");

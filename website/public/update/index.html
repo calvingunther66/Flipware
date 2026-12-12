@@ -98,11 +98,13 @@
     <section class="small-print">
       <h2>How it works</h2>
       <p>The page talks to the Flipper the same way qFlipper does, over its USB serial port with the
-        Flipper's RPC protocol. It copies the unpacked update to <code>SD/update/</code>, checks every
-        file's MD5 on the Flipper, asks the Flipper's updater to check the package, and only then restarts
-        into it. If anything goes wrong before the restart, nothing has been flashed. Release packages are
-        checked against the release's <code>SHA256SUMS</code> first. Nothing about your Flipper leaves this
-        page.</p>
+        Flipper's RPC protocol. For Flippers with a hardware region set, it first fetches your country's
+        Sub-GHz band rules from Flipper's region API (<code>update.flipperzero.one</code>) and writes
+        <code>/int/.region_data</code> (or keeps an existing one if offline). It then copies the unpacked
+        update to <code>SD/update/</code>, checks every file's MD5 on the Flipper, asks the Flipper's
+        updater to check the package, and only then restarts into it. If anything goes wrong before the
+        restart, nothing has been flashed. Release packages are checked against the release's
+        <code>SHA256SUMS</code> first. Nothing else about your Flipper leaves this page.</p>
       <p>The idea comes from Momentum's
         <a href="https://github.com/Next-Flip/Momentum-Website">web updater</a> and Flipper Devices'
         <a href="https://github.com/flipperdevices/lab.flipper.net">lab.flipper.net</a>; this installer was
