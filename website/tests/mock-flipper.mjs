@@ -17,14 +17,26 @@ export async function loadProto() {
   return root;
 }
 
-const STATUS = { OK: 0, ERROR: 1, EXIST: 6, NOT_EXIST: 7, INVALID_PARAMETERS: 15, NOT_READY: 5 };
+const STATUS = { OK: 0, ERROR: 1, EXIST: 6, NOT_EXIST: 7, INVALID_PARAMETERS: 15, NOT_READY: 5, DIR_NOT_EMPTY: 18 };
 
 export class MockFlipper {
   constructor(root, opts = {}) {
     this.Main = root.lookupType("PB.Main");
-    this.opts = { target: "7", locked: false, sd: true, freeSpace: 2 ** 31, corruptOnce: null, failWriteAt: null, chunkOut: 7, ...opts };
+    this.opts = {
+      target: "7",
+      locked: false,
+      sd: true,
+      freeSpace: 2 ** 31,
+      protoMajor: 0,
+      protoMinor: 25,
+      corruptOnce: null,
+      failWriteAt: null,
+      chunkOut: 7,
+      ...opts,
+    };
     this.files = new Map(); // path -> Uint8Array
     this.dirs = new Set(["/ext", "/int"]);
+    this.extracted = []; // { tarPath, outPath }
     this.mode = "text";
     this.inText = "";
     this.inBuf = Buffer.alloc(0);
@@ -120,7 +132,7 @@ export class MockFlipper {
         return;
       }
       case "systemProtobufVersionRequest":
-        return this._reply(id, { systemProtobufVersionResponse: { major: 0, minor: 25 } });
+        return this._reply(id, { systemProtobufVersionResponse: { major: this.opts.protoMajor, minor: this.opts.protoMinor } });
       case "storageInfoRequest":
         if (!this.opts.sd) return this._reply(id, undefined, { status: STATUS.NOT_READY });
         return this._reply(id, { storageInfoResponse: { totalSpace: 2 ** 34, freeSpace: this.opts.freeSpace } });
@@ -129,6 +141,76 @@ export class MockFlipper {
         if (this.dirs.has(p)) return this._reply(id, { storageStatResponse: { file: { type: 1, name: p } } });
         if (this.files.has(p)) return this._reply(id, { storageStatResponse: { file: { type: 0, name: p, size: this.files.get(p).length } } });
         return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+      }
+      case "storageListRequest": {
+        const p = m.storageListRequest.path;
+        if (!this.dirs.has(p)) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+        const includeMd5 = !!m.storageListRequest.includeMd5;
+        const maxSize = m.storageListRequest.filterMaxSize || 0;
+        const entries = [];
+        for (const d of this.dirs) {
+          if (d !== p && path.posix.dirname(d) === p) {
+            entries.push({ type: 1, name: path.posix.basename(d) });
+          }
+        }
+        for (const [fp, data] of this.files) {
+          if (path.posix.dirname(fp) === p) {
+            if (maxSize && data.length > maxSize) continue;
+            const entry = { type: 0, name: path.posix.basename(fp), size: data.length };
+            if (includeMd5) entry.md5sum = createHash("md5").update(data).digest("hex");
+            entries.push(entry);
+          }
+        }
+        if (!entries.length) return this._reply(id, { storageListResponse: { file: [] } });
+        // Split across multiple responses (2 per message) to exercise has_next handling.
+        for (let i = 0; i < entries.length; i += 2) {
+          const slice = entries.slice(i, i + 2);
+          this._reply(id, { storageListResponse: { file: slice } }, { hasNext: i + 2 < entries.length });
+        }
+        return;
+      }
+      case "storageReadRequest": {
+        const p = m.storageReadRequest.path;
+        const data = this.files.get(p);
+        if (!data) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+        if (!data.length) {
+          return this._reply(id, { storageReadResponse: { file: { type: 0, data: new Uint8Array(0) } } });
+        }
+        for (let off = 0; off < data.length; off += 512) {
+          const chunk = data.subarray(off, off + 512);
+          this._reply(id, { storageReadResponse: { file: { type: 0, data: chunk } } }, { hasNext: off + 512 < data.length });
+        }
+        return;
+      }
+      case "storageDeleteRequest": {
+        const p = m.storageDeleteRequest.path;
+        const recursive = !!m.storageDeleteRequest.recursive;
+        if (this.files.has(p)) {
+          this.files.delete(p);
+          return this._reply(id);
+        }
+        if (this.dirs.has(p)) {
+          const prefix = p.endsWith("/") ? p : p + "/";
+          const childDirs = [...this.dirs].filter((d) => d.startsWith(prefix));
+          const childFiles = [...this.files.keys()].filter((f) => f.startsWith(prefix));
+          if ((childDirs.length || childFiles.length) && !recursive) {
+            return this._reply(id, undefined, { status: STATUS.DIR_NOT_EMPTY });
+          }
+          for (const d of childDirs) this.dirs.delete(d);
+          for (const f of childFiles) this.files.delete(f);
+          this.dirs.delete(p);
+          return this._reply(id);
+        }
+        return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+      }
+      case "storageTarExtractRequest": {
+        const { tarPath, outPath } = m.storageTarExtractRequest;
+        if (!this.files.has(tarPath) || !this.dirs.has(outPath)) {
+          return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+        }
+        this.extracted.push({ tarPath, outPath });
+        if (this.opts.onTarExtract) this.opts.onTarExtract({ tarPath, outPath, flipper: this });
+        return this._reply(id);
       }
       case "storageMkdirRequest": {
         const p = m.storageMkdirRequest.path;
