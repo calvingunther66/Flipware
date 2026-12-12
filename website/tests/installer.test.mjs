@@ -18,7 +18,7 @@ import zlib from "node:zlib";
 import { RpcSession, NoCliError, RpcError } from "../public/js/flipper/rpc.js";
 import { gunzip, untar, readPackage } from "../public/js/flipper/tar.js";
 import { md5, md5Async } from "../public/js/flipper/md5.js";
-import { inspectDevice, installPackage, checkFit } from "../public/js/flipper/installer.js";
+import { inspectDevice, installPackage, checkFit, InstallError, removeUpdateFolder, describeUpdateResult, describeStatus } from "../public/js/flipper/installer.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -222,8 +222,69 @@ test("install: the updater refusing the package is reported, no restart", async 
   // Make the mock lose update.fuf so the updater refuses it.
   const realSet = flipper.files.set.bind(flipper.files);
   flipper.files.set = (k, v) => (k.endsWith("update.fuf") ? flipper.files : realSet(k, v));
-  await assert.rejects(installPackage(session, pkg, { verify: false }), /refused the package: ManifestFolderNotFound/);
+  await assert.rejects(
+    installPackage(session, pkg, { verify: false }),
+    (e) =>
+      e instanceof InstallError &&
+      /refused the package \(manifest folder not found\)/.test(e.message) &&
+      e.code === "ManifestFolderNotFound" &&
+      e.staleFolder === "f7-update-test",
+  );
   assert.equal(flipper.rebooted, null);
+});
+
+test("RPC session: remove deletes files and directories recursively and ignores missing paths", async () => {
+  const { flipper, session } = await connect();
+  await session.start();
+  await session.mkdir("/ext/update");
+  await session.mkdir("/ext/update/stale");
+  await session.writeFile("/ext/update/stale/a.bin", new Uint8Array([1, 2, 3]));
+  // Non-recursive delete of non-empty dir fails with ERROR_STORAGE_DIR_NOT_EMPTY
+  await assert.rejects(session.remove("/ext/update/stale"), (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_DIR_NOT_EMPTY");
+  // Recursive cleanup via removeUpdateFolder succeeds and removes children
+  await removeUpdateFolder(session, "stale");
+  assert.equal(flipper.dirs.has("/ext/update/stale"), false);
+  assert.equal(flipper.files.has("/ext/update/stale/a.bin"), false);
+  // Repeated cleanup ignores ERROR_STORAGE_NOT_EXIST
+  await removeUpdateFolder(session, "stale");
+  // Rejects path traversal
+  await assert.rejects(removeUpdateFolder(session, "../int"), InstallError);
+});
+
+test("protobuf pre-flight: inspectDevice records version and checkFit gates below 0.6 or unknown", async () => {
+  const pkg = readPackage(untar(await gunzip(samplePackage())));
+
+  const { session: okSession } = await connect({ protobufVersion: { major: 0, minor: 6 } });
+  await okSession.start();
+  const okDev = await inspectDevice(okSession);
+  assert.equal(okDev.protobufMajor, 0);
+  assert.equal(okDev.protobufMinor, 6);
+  assert.deepEqual(checkFit(okDev, pkg), []);
+
+  const { session: oldSession } = await connect({ protobufVersion: { major: 0, minor: 5 } });
+  await oldSession.start();
+  const oldDev = await inspectDevice(oldSession);
+  assert.equal(oldDev.protobufMajor, 0);
+  assert.equal(oldDev.protobufMinor, 5);
+  const oldProblems = checkFit(oldDev, pkg);
+  assert.equal(oldProblems.length, 1);
+  assert.match(oldProblems[0], /0\.5.*qFlipper/);
+
+  const { session: ancientSession } = await connect({ protobufVersion: null });
+  await ancientSession.start();
+  const ancientDev = await inspectDevice(ancientSession);
+  assert.equal(ancientDev.protobufMajor, null);
+  assert.equal(ancientDev.protobufMinor, null);
+  const ancientProblems = checkFit(ancientDev, pkg);
+  assert.equal(ancientProblems.length, 1);
+  assert.match(ancientProblems[0], /qFlipper/);
+});
+
+test("error descriptions map UPDATE_RESULT and STATUS codes to plain sentences", () => {
+  assert.equal(describeUpdateResult("TargetMismatch"), "package is for a different hardware target");
+  assert.equal(describeUpdateResult("IntFull"), "internal storage is full");
+  assert.equal(describeStatus("ERROR_STORAGE_NOT_READY"), "the SD card is not ready or was removed");
+  assert.equal(describeStatus("ERROR_STORAGE_INTERNAL"), "an SD card read/write error occurred");
 });
 
 test("fit check: target, card and room", async () => {
