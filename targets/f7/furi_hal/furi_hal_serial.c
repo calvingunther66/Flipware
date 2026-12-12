@@ -26,6 +26,7 @@ typedef struct {
     FuriSemaphore* tx_dma_sem;
     volatile bool tx_dma_active;
     volatile bool tx_tc_waiting;
+    bool tx_dma_unsupported;
 } FuriHalSerial;
 
 typedef void (*FuriHalSerialControlFunc)(USART_TypeDef*);
@@ -472,8 +473,8 @@ void furi_hal_serial_set_br(FuriHalSerialHandle* handle, uint32_t baud) {
     if(!LL_USART_IsEnabled(periph)) return;
 
     // Wait for transfer complete flag
-    if((furi_hal_serial[id].tx_dma_sem != NULL) && furi_kernel_is_running() &&
-       !FURI_IS_IRQ_MODE()) {
+    if((furi_hal_serial[id].tx_dma_sem != NULL) && !furi_hal_serial[id].tx_dma_unsupported &&
+       furi_kernel_is_running() && !FURI_IS_IRQ_MODE()) {
         furi_hal_serial_wait_tc_it(id);
     } else {
         while(!LL_USART_IsActiveFlag_TC(periph))
@@ -659,8 +660,11 @@ void furi_hal_serial_dma_tx(
     USART_TypeDef* periph = furi_hal_serial_config[id].periph;
     if(!LL_USART_IsEnabled(periph)) return;
 
-    // Fall back to polling TX if RTOS scheduler is not running or in IRQ context
-    if(!furi_kernel_is_running() || FURI_IS_IRQ_MODE()) {
+    FuriHalSerial* serial = &furi_hal_serial[id];
+
+    // Fall back to polling TX if RTOS scheduler is not running, in IRQ context,
+    // or if UART TX DMA requests are not serviced (e.g. emulator without DMAT).
+    if(!furi_kernel_is_running() || FURI_IS_IRQ_MODE() || serial->tx_dma_unsupported) {
         furi_hal_serial_tx(handle, buffer, buffer_size);
         if(wait_complete) {
             furi_hal_serial_tx_wait_complete(handle);
@@ -668,7 +672,6 @@ void furi_hal_serial_dma_tx(
         return;
     }
 
-    FuriHalSerial* serial = &furi_hal_serial[id];
     if(serial->tx_dma_sem == NULL) {
         serial->tx_dma_sem = furi_semaphore_alloc(1, 0);
     }
@@ -697,7 +700,32 @@ void furi_hal_serial_dma_tx(
               LL_DMA_MEMORY_INCREMENT | LL_DMA_PDATAALIGN_BYTE | LL_DMA_MDATAALIGN_BYTE |
               LL_DMA_PRIORITY_MEDIUM | DMA_CCR_TCIE | DMA_CCR_TEIE | DMA_CCR_EN;
 
-    furi_check(furi_semaphore_acquire(serial->tx_dma_sem, FuriWaitForever) == FuriStatusOk);
+    // Wait briefly first; if DMA has not moved even one byte while TXE is set,
+    // UART TX DMA requests are not serviced (e.g. emulator without DMAT).
+    if(furi_semaphore_acquire(serial->tx_dma_sem, furi_ms_to_ticks(5)) != FuriStatusOk) {
+        bool stalled = false;
+        FURI_CRITICAL_ENTER();
+        if(ch->CNDTR == buffer_size && LL_USART_IsActiveFlag_TXE(periph)) {
+            ch->CCR = 0;
+            DMA1->IFCR = cfg->tx_flags;
+            LL_USART_DisableDMAReq_TX(periph);
+            stalled = true;
+        }
+        FURI_CRITICAL_EXIT();
+
+        if(stalled) {
+            furi_hal_interrupt_set_isr(cfg->tx_dma_irq, NULL, NULL);
+            serial->tx_dma_unsupported = true;
+            serial->tx_dma_active = false;
+            furi_hal_serial_tx(handle, buffer, buffer_size);
+            if(wait_complete) {
+                furi_hal_serial_tx_wait_complete(handle);
+            }
+            return;
+        }
+
+        furi_check(furi_semaphore_acquire(serial->tx_dma_sem, FuriWaitForever) == FuriStatusOk);
+    }
 
     furi_hal_interrupt_set_isr(cfg->tx_dma_irq, NULL, NULL);
 
