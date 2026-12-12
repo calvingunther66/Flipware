@@ -5,9 +5,9 @@
 // that fails (GitHub can refuse the Worker's shared Cloudflare address once
 // its unauthenticated rate limit is used up), the page asks GitHub's API
 // directly: it sends CORS headers, and the limit then counts against the
-// visitor's own address. Each package's SHA-256 still comes from the
-// release's SHA256SUMS, fetched through /api/download because github.com
-// downloads have no CORS headers.
+// visitor's own address. A package's SHA-256 is fetched on demand during
+// install from the release's SHA256SUMS through /api/download because
+// github.com downloads have no CORS headers.
 
 export const REPO = "calvingunther66/flipware";
 const PACKAGE_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.tgz$/;
@@ -34,7 +34,6 @@ export function trimRelease(r) {
     url: r.html_url,
     notes: (r.body || "").slice(0, 20000),
     package: pkg ? { name: pkg.name, size: pkg.size } : null,
-    hasSums: assets.some((a) => a.name === "SHA256SUMS"),
     assets: assets.map((a) => ({ name: a.name, size: a.size, url: a.browser_download_url })),
   };
 }
@@ -47,7 +46,15 @@ export function toInstallerRelease(r) {
     prerelease: r.prerelease,
     date: r.date,
     package: r.package,
+    hasSums: Array.isArray(r.assets) ? r.assets.some((a) => a.name === "SHA256SUMS") : !!r.hasSums,
   };
+}
+
+/** Whether the release is known to include a SHA256SUMS asset (or null if unknown). */
+export function releaseHasSums(release) {
+  if (typeof release?.hasSums === "boolean") return release.hasSums;
+  if (Array.isArray(release?.assets)) return release.assets.some((a) => a.name === "SHA256SUMS");
+  return null;
 }
 
 async function fromSite(fetchFn, view) {
@@ -66,20 +73,28 @@ async function fromGitHub(fetchFn, view) {
   });
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   const out = (await res.json()).filter((r) => !r.draft).map(trimRelease);
-  await Promise.all(
-    out.map(async (r) => {
-      if (r.package && r.hasSums) {
-        try {
-          const s = await fetchFn(`/api/download/${encodeURIComponent(r.tag)}/SHA256SUMS`);
-          if (s.ok) r.package.sha256 = parseSums(await s.text())[r.package.name] || null;
-        } catch {
-          /* leave it out; the installer says it couldn't check */
-        }
-      }
-      delete r.hasSums;
-    }),
-  );
   return view === "installer" ? out.map(toInstallerRelease) : out;
+}
+
+/**
+ * Resolves the SHA-256 hex digest for a release's update package on demand.
+ * Caches the resolved digest on release.package.sha256 in memory so repeated
+ * install attempts skip redundant SHA256SUMS fetches. Returns null when the
+ * release has no SHA256SUMS asset or the file doesn't list this package;
+ * throws if SHA256SUMS is listed but can't be fetched.
+ */
+export async function loadPackageSha256(release, fetchFn = (...a) => fetch(...a)) {
+  if (!release?.package) return null;
+  if (release.package.sha256) return release.package.sha256;
+  if (releaseHasSums(release) === false) return null;
+  const res = await fetchFn(`/api/download/${encodeURIComponent(release.tag)}/SHA256SUMS`);
+  if (!res.ok) {
+    const why = (await res.json().catch(() => ({}))).error;
+    throw new Error(why || `HTTP ${res.status}`);
+  }
+  const sha = parseSums(await res.text())[release.package.name] || null;
+  if (sha) release.package.sha256 = sha;
+  return sha;
 }
 
 /**

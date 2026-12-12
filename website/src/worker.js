@@ -2,8 +2,9 @@
 //
 // Everything is served from ./public as static files, except /api/*:
 //   GET /api/releases[?view=installer]
-//                                  trimmed list of GitHub releases, with the
-//                                  update package and its SHA-256 for each
+//                                  trimmed list of GitHub releases (full view
+//                                  includes assets; installer view includes
+//                                  only what /update/ needs, plus hasSums)
 //   GET /api/download/<tag>/<file> the update package (or SHA256SUMS) of a
 //                                  release, fetched from GitHub
 //
@@ -45,7 +46,6 @@ export function parseSums(text) {
 export function trimRelease(r) {
   const assets = r.assets || [];
   const pkg = assets.find((a) => PACKAGE_RE.test(a.name));
-  const sums = assets.find((a) => a.name === "SHA256SUMS");
   return {
     tag: r.tag_name,
     name: r.name || r.tag_name,
@@ -54,7 +54,6 @@ export function trimRelease(r) {
     url: r.html_url,
     notes: (r.body || "").slice(0, 20000),
     package: pkg ? { name: pkg.name, size: pkg.size } : null,
-    sums: sums ? sums.browser_download_url : null,
     assets: assets.map((a) => ({ name: a.name, size: a.size, url: a.browser_download_url })),
   };
 }
@@ -67,6 +66,7 @@ export function toInstallerRelease(r) {
     prerelease: r.prerelease,
     date: r.date,
     package: r.package,
+    hasSums: Array.isArray(r.assets) ? r.assets.some((a) => a.name === "SHA256SUMS") : !!r.hasSums,
   };
 }
 
@@ -115,19 +115,6 @@ async function fullReleases(origin, env, ctx) {
       return json({ error: `Couldn't reach GitHub: ${e.message}` }, 502);
     }
     const out = list.filter((r) => !r.draft).map(trimRelease);
-    // Fill in the SHA-256 of each update package from its SHA256SUMS.
-    await Promise.all(
-      out.map(async (r) => {
-        if (!r.package || !r.sums) return;
-        try {
-          const res = await fetch(r.sums, { headers: { "user-agent": UA }, redirect: "follow" });
-          if (res.ok) r.package.sha256 = parseSums(await res.text())[r.package.name] || null;
-        } catch {
-          /* leave it out; the installer says it couldn't check */
-        }
-      }),
-    );
-    for (const r of out) delete r.sums;
     return json({ repo: REPO, releases: out });
   });
 }
