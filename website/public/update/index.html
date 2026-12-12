@@ -59,8 +59,8 @@
 
       <li class="panel" id="step-connect">
         <h2><span class="num">2</span> Connect your Flipper</h2>
-        <p class="note">Unlock it if it has a PIN, close qFlipper and any other tab that uses it, then press
-          Connect and pick the Flipper in the list.</p>
+        <p class="note">Previously paired Flippers connect automatically. Unlock it if it has a PIN and close
+          qFlipper.</p>
         <button type="button" class="btn" id="connect">Connect</button>
         <div id="device" class="device" hidden>
           <dl>
@@ -77,7 +77,10 @@
         <h2><span class="num">3</span> Install</h2>
         <p class="note">The package is copied to the SD card and checked, then the Flipper restarts into its
           updater. Keep the cable in until the Flipper is back on its desktop.</p>
-        <button type="button" class="btn primary" id="install" disabled>Install</button>
+        <div class="actions">
+          <button type="button" class="btn primary" id="install" disabled>Install</button>
+          <button type="button" class="btn" id="stop-wait" hidden>Stop waiting</button>
+        </div>
         <div class="progress" id="progress" hidden>
           <div class="bar"><span id="bar"></span></div>
           <p id="stage" class="small"></p>

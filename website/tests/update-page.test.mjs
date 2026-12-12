@@ -11,27 +11,42 @@ import { JSDOM } from "jsdom";
 
 import { MockFlipper, loadProto } from "./mock-flipper.mjs";
 import { samplePackage } from "./package-fixture.mjs";
+import { WebSerialTransport, USB_FILTER } from "../public/js/flipper/rpc.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, "../public/update/index.html"), "utf8");
 
 // A Web Serial port backed by a MockFlipper. The readable stream ends when
 // the Flipper restarts, as the real port does.
-function fakePort(flipper) {
+function fakePort(flipper, info = USB_FILTER) {
   let controller;
   return {
+    closed: false,
+    getInfo() {
+      return info;
+    },
     async open() {
+      this.closed = false;
       this.readable = new ReadableStream({ start: (c) => (controller = c) });
       this.writable = new WritableStream({ write: (chunk) => flipper.write(chunk) });
-      flipper.onData((d) => controller.enqueue(d));
+      flipper.onData((d) => {
+        try {
+          controller.enqueue(d);
+        } catch (e) {}
+      });
       const write = flipper.write.bind(flipper);
       flipper.write = async (d) => {
         await write(d);
-        if (flipper.rebooted !== null) setTimeout(() => controller.error(new Error("device lost")), 5);
+        if (flipper.rebooted !== null) setTimeout(() => {
+          try {
+            controller.error(new Error("device lost"));
+          } catch (e) {}
+        }, 5);
       };
     },
     async setSignals() {},
     async close() {
+      this.closed = true;
       this.readable = null;
     },
   };
@@ -45,12 +60,13 @@ const until = async (check, what, ms = 20000) => {
   }
 };
 
-async function openPage({ flipperOpts = {}, serial = true, sha = null } = {}) {
+async function openPage({ flipperOpts = {}, serial = true, sha = null, getPorts = null, requestPort = null, pollConfig = null } = {}) {
   const tgz = samplePackage();
   const sum = sha ?? createHash("sha256").update(tgz).digest("hex");
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/update/" });
   const { window } = dom;
-  const flipper = new MockFlipper(await loadProto(), flipperOpts);
+  const proto = await loadProto();
+  const flipper = new MockFlipper(proto, flipperOpts);
   const fetches = [];
   const release = {
     tag: "flpw-test",
@@ -71,14 +87,23 @@ async function openPage({ flipperOpts = {}, serial = true, sha = null } = {}) {
     return new Response("{}", { status: 404 });
   };
   Object.defineProperty(window, "isSecureContext", { value: true });
-  const nav = serial ? { serial: { requestPort: async () => fakePort(flipper) } } : {};
+  if (pollConfig) window.__flipwarePollConfig = pollConfig;
+  let requestCount = 0;
+  const serialApi = {
+    requestPort: async (...args) => {
+      requestCount++;
+      return requestPort ? requestPort(...args) : fakePort(flipper);
+    },
+    getPorts: async () => (getPorts ? getPorts() : []),
+  };
+  const nav = serial ? { serial: serialApi } : {};
   // The page module reads these as globals.
   Object.assign(globalThis, { window, document: window.document, fetch: fetchMock, HTMLElement: window.HTMLElement });
   Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
   window.gtag = () => {};
   await import(`../public/js/update-page.js?${Math.random()}`);
   const $ = (id) => window.document.getElementById(id);
-  return { window, $, flipper, fetches };
+  return { window, $, flipper, proto, fetches, getRequestCount: () => requestCount };
 }
 
 test("no Web Serial: the page says so and hides the installer", async () => {
@@ -140,3 +165,184 @@ test("no SD card: Install stays off and the page says why", async () => {
   await until(() => $("install-status").className.includes("bad"), "the error");
   assert.match($("install-status").textContent, /no SD card/);
 });
+
+test("WebSerialTransport.findKnown() filters granted ports by USB_FILTER", async () => {
+  const flipperPort = { getInfo: () => ({ usbVendorId: USB_FILTER.usbVendorId, usbProductId: USB_FILTER.usbProductId }) };
+  const otherPort = { getInfo: () => ({ usbVendorId: 0x1234, usbProductId: 0x5678 }) };
+  const noInfoPort = {};
+  Object.defineProperty(globalThis, "navigator", {
+    value: { serial: { getPorts: async () => [otherPort, flipperPort, noInfoPort] } },
+    configurable: true,
+  });
+  const known = await WebSerialTransport.findKnown();
+  assert.equal(known.length, 1);
+  assert.equal(known[0].port, flipperPort);
+});
+
+test("granted Flipper port auto-connects on load without opening the port picker", async () => {
+  const proto = await loadProto();
+  const knownFlipper = new MockFlipper(proto, { firmwareOrigin: "Flipware", firmwareVersion: "flpw-0.1.0" });
+  const port = fakePort(knownFlipper);
+  const { $, getRequestCount } = await openPage({
+    getPorts: () => [port],
+  });
+  await until(() => $("connect-status").textContent === "Auto-connected via USB.", "auto-connect");
+  assert.equal(getRequestCount(), 0, "requestPort must not be called for auto-connect");
+  assert.equal($("device").hidden, false);
+  assert.equal($("d-name").textContent, "Testy");
+  assert.equal($("d-firmware").textContent, "Flipware flpw-0.1.0");
+  assert.equal($("connect").textContent, "Disconnect");
+});
+
+test("clicking Disconnect stops the RPC session, closes the port, and resets Step 2", async () => {
+  const proto = await loadProto();
+  const knownFlipper = new MockFlipper(proto);
+  const port = fakePort(knownFlipper);
+  const { $ } = await openPage({
+    getPorts: () => [port],
+  });
+  await until(() => $("connect").textContent === "Disconnect", "auto-connect");
+  await until(() => $("release").value === "flpw-test", "the release list");
+  assert.equal($("install").disabled, false);
+
+  $("connect").click();
+  await until(() => $("connect").textContent === "Connect", "disconnect");
+  assert.equal(port.closed, true, "serial port should be closed");
+  assert.ok(knownFlipper.received.some((m) => m.content === "stopSession"), "session.stop() should send stopSession");
+  assert.equal($("device").hidden, true);
+  assert.equal($("install").disabled, true);
+  assert.equal($("connect-status").textContent, "Disconnected.");
+});
+
+test("post-reboot polling reconnects when Flipper returns and verifies the new firmware", async () => {
+  const proto = await loadProto();
+  const initialFlipper = new MockFlipper(proto, { firmwareOrigin: "Momentum", firmwareVersion: "mntm-012" });
+  const updatedFlipper = new MockFlipper(proto, { firmwareOrigin: "Flipware", firmwareVersion: "flpw-test" });
+  let pollAttempts = 0;
+  let booted = false;
+
+  const { $ } = await openPage({
+    requestPort: () => fakePort(initialFlipper),
+    getPorts: () => {
+      if (initialFlipper.rebooted === null) return [];
+      pollAttempts++;
+      if (pollAttempts < 2) return []; // still rebooting
+      if (!booted) booted = true;
+      return [fakePort(updatedFlipper)];
+    },
+    pollConfig: { intervalMs: 25, timeoutMs: 5000 },
+  });
+
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal($("d-firmware").textContent, "Momentum mntm-012");
+
+  $("install").click();
+  await until(() => /Reconnected and verified/.test($("install-status").textContent), "post-reboot verification", 15000);
+  assert.equal($("d-firmware").textContent, "Flipware flpw-test");
+  assert.equal($("device").hidden, false);
+  assert.equal($("connect").textContent, "Disconnect");
+  assert.equal($("connect-status").textContent, "Auto-connected via USB.");
+  assert.equal($("stop-wait").hidden, true);
+  assert.equal($("stage").textContent, "Reconnected after reboot · firmware verified");
+  assert.match($("install-status").textContent, /Testy is now running Flipware flpw-test/);
+  assert.ok($("install-status").className.includes("ok"));
+});
+
+test("Stop waiting cancels post-reboot polling cleanly", async () => {
+  const proto = await loadProto();
+  const initialFlipper = new MockFlipper(proto);
+  let pollsAfterStop = 0;
+  let stopped = false;
+
+  const { $ } = await openPage({
+    requestPort: () => fakePort(initialFlipper),
+    getPorts: () => {
+      if (stopped) pollsAfterStop++;
+      return [];
+    },
+    pollConfig: { intervalMs: 25, timeoutMs: 5000 },
+  });
+
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  $("install").click();
+  await until(() => $("stop-wait").hidden === false, "waiting state");
+
+  $("stop-wait").click();
+  stopped = true;
+  assert.equal($("stop-wait").hidden, true);
+  assert.match($("install-status").textContent, /Stopped waiting/);
+  assert.ok($("install-status").className.includes("warn"));
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(pollsAfterStop, 0, "no further polls should occur after Stop waiting");
+});
+
+test("post-reboot polling times out and advises checking the Flipper screen and clicking Connect", async () => {
+  const proto = await loadProto();
+  const initialFlipper = new MockFlipper(proto);
+
+  const { $ } = await openPage({
+    requestPort: () => fakePort(initialFlipper),
+    getPorts: () => [],
+    pollConfig: { intervalMs: 20, timeoutMs: 60 },
+  });
+
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  $("install").click();
+  await until(() => /Check the Flipper's screen and click Connect/.test($("install-status").textContent), "poll timeout", 5000);
+  assert.equal($("stop-wait").hidden, true);
+  assert.ok($("install-status").className.includes("warn"));
+});
+
+test("post-reboot polling warns if Flipper returns with unchanged firmware", async () => {
+  const proto = await loadProto();
+  const initialFlipper = new MockFlipper(proto, { firmwareOrigin: "Momentum", firmwareVersion: "mntm-012" });
+  const unchangedFlipper = new MockFlipper(proto, { firmwareOrigin: "Momentum", firmwareVersion: "mntm-012" });
+
+  const { $ } = await openPage({
+    requestPort: () => fakePort(initialFlipper),
+    getPorts: () => (initialFlipper.rebooted !== null ? [fakePort(unchangedFlipper)] : []),
+    pollConfig: { intervalMs: 20, timeoutMs: 5000 },
+  });
+
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  $("install").click();
+  await until(() => /instead of flpw-test/.test($("install-status").textContent), "mismatch warning", 15000);
+  assert.ok($("install-status").className.includes("warn"));
+  assert.equal($("d-firmware").textContent, "Momentum mntm-012");
+  assert.equal($("stop-wait").hidden, true);
+});
+
+test("clicking Connect manually during post-reboot polling stops polling and connects", async () => {
+  const proto = await loadProto();
+  const initialFlipper = new MockFlipper(proto);
+  const manualFlipper = new MockFlipper(proto, { firmwareOrigin: "Flipware", firmwareVersion: "flpw-test" });
+  let reqIdx = 0;
+
+  const { $ } = await openPage({
+    requestPort: () => fakePort(reqIdx++ === 0 ? initialFlipper : manualFlipper),
+    getPorts: () => [],
+    pollConfig: { intervalMs: 25, timeoutMs: 5000 },
+  });
+
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  $("install").click();
+  await until(() => $("stop-wait").hidden === false, "waiting state");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "manual reconnect");
+  assert.equal($("stop-wait").hidden, true);
+  assert.equal($("d-firmware").textContent, "Flipware flpw-test");
+  assert.equal($("connect").textContent, "Disconnect");
+});
+
+
