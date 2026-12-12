@@ -26,7 +26,7 @@ function rank(name) {
 function show(releases) {
   box.removeAttribute("aria-busy");
   box.textContent = "";
-  status?.classList.remove("bad");
+  status?.classList.remove("bad", "sr-only");
   if (!releases.length) {
     if (status) status.textContent = "No releases yet.";
     return;
@@ -52,7 +52,10 @@ function show(releases) {
     assets.append(el("a", { class: "btn", href: r.url }, "On GitHub"));
     box.append(el("article", { class: "release", id: r.tag }, head, notes, assets));
   }
-  if (status) status.textContent = `Loaded ${releases.length} ${releases.length === 1 ? "release" : "releases"}.`;
+  if (status) {
+    status.classList.add("sr-only");
+    status.textContent = `Loaded ${releases.length} ${releases.length === 1 ? "release" : "releases"}.`;
+  }
   if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
 }
 
@@ -62,6 +65,7 @@ loadReleases()
     box.removeAttribute("aria-busy");
     box.textContent = "";
     if (status) {
+      status.classList.remove("sr-only");
       status.classList.add("bad");
       status.textContent = "Couldn't load the releases right now.";
     }

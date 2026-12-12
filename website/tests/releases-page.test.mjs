@@ -57,6 +57,7 @@ test("initial markup has polite live status region and busy releases container",
   const releases = dom.window.document.getElementById("releases");
   assert.equal(status.getAttribute("role"), "status");
   assert.equal(status.getAttribute("aria-live"), "polite");
+  assert.equal(status.classList.contains("sr-only"), false);
   assert.equal(status.textContent, "Loading releases…");
   assert.equal(releases.getAttribute("aria-busy"), "true");
 });
@@ -71,6 +72,7 @@ test("renders multiple releases and announces plural count", async () => {
   await until(() => $("releases").getAttribute("aria-busy") === null, "releases load");
   assert.equal($("releases-status").textContent, "Loaded 2 releases.");
   assert.equal($("releases-status").classList.contains("bad"), false);
+  assert.equal($("releases-status").classList.contains("sr-only"), true);
   assert.equal($("releases").querySelectorAll("article.release").length, 2);
 });
 
@@ -83,6 +85,7 @@ test("announces singular count when one release is loaded", async () => {
   });
   await until(() => $("releases").getAttribute("aria-busy") === null, "single release load");
   assert.equal($("releases-status").textContent, "Loaded 1 release.");
+  assert.equal($("releases-status").classList.contains("sr-only"), true);
   assert.equal($("releases").querySelectorAll("article.release").length, 1);
 });
 
@@ -96,6 +99,7 @@ test("announces empty state when no releases are returned", async () => {
   await until(() => $("releases").getAttribute("aria-busy") === null, "empty releases load");
   assert.equal($("releases-status").textContent, "No releases yet.");
   assert.equal($("releases-status").classList.contains("bad"), false);
+  assert.equal($("releases-status").classList.contains("sr-only"), false);
   assert.equal($("releases").textContent, "");
 });
 
@@ -103,6 +107,7 @@ test("announces error with bad class and keeps GitHub fallback link on failure",
   const { $ } = await openPage(async () => new Response("{}", { status: 503 }));
   await until(() => $("releases").getAttribute("aria-busy") === null, "releases failure");
   assert.equal($("releases-status").classList.contains("bad"), true);
+  assert.equal($("releases-status").classList.contains("sr-only"), false);
   assert.equal($("releases-status").textContent, "Couldn't load the releases right now.");
   const link = $("releases").querySelector("a");
   assert.ok(link);
