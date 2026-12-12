@@ -135,17 +135,45 @@
 
   function setupCopy() {
     document.querySelectorAll("[data-copy]").forEach(function (btn) {
+      var resetTimer = null;
       btn.addEventListener("click", function () {
         var target = document.getElementById(btn.getAttribute("data-copy"));
         if (!target) return;
-        var text = target.innerText;
+        var container = btn.closest ? btn.closest(".code") : null;
+        var status = container ? container.querySelector("[data-copy-status]") : null;
+        var text = target.innerText || target.textContent || "";
+        var announce = function (message) {
+          if (!status) return;
+          status.textContent = "";
+          status.textContent = message;
+        };
         var done = function () {
+          if (resetTimer) clearTimeout(resetTimer);
           btn.textContent = "Copied";
-          setTimeout(function () {
+          announce("Build commands copied to clipboard");
+          resetTimer = setTimeout(function () {
             btn.textContent = "Copy";
+            if (status) status.textContent = "";
+            resetTimer = null;
           }, 1500);
         };
-        if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, function () {});
+        var fail = function () {
+          if (resetTimer) {
+            clearTimeout(resetTimer);
+            resetTimer = null;
+          }
+          btn.textContent = "Copy";
+          announce("Copy failed. Select and copy the commands manually.");
+        };
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try {
+            Promise.resolve(navigator.clipboard.writeText(text)).then(done, fail);
+          } catch (e) {
+            fail();
+          }
+        } else {
+          fail();
+        }
         track("copy_command", { command: btn.getAttribute("data-copy") });
       });
     });
