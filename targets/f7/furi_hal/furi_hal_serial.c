@@ -20,6 +20,12 @@
 #define FURI_HAL_SERIAL_LPUART_DMA_INSTANCE (DMA1)
 #define FURI_HAL_SERIAL_LPUART_DMA_CHANNEL  (LL_DMA_CHANNEL_7)
 
+#define FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE (DMA1)
+#define FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL  (LL_DMA_CHANNEL_4)
+
+#define FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE (DMA1)
+#define FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL  (LL_DMA_CHANNEL_5)
+
 typedef struct {
     uint8_t* buffer_rx_ptr;
     size_t buffer_rx_index_write;
@@ -29,6 +35,9 @@ typedef struct {
     FuriHalSerialAsyncRxCallback rx_byte_callback;
     FuriHalSerialDmaRxCallback rx_dma_callback;
     void* context;
+    FuriSemaphore* tx_dma_sem;
+    volatile bool tx_dma_active;
+    volatile bool tx_tc_waiting;
 } FuriHalSerial;
 
 typedef void (*FuriHalSerialControlFunc)(USART_TypeDef*);
@@ -96,6 +105,15 @@ static void furi_hal_serial_async_rx_configure(
 static void furi_hal_serial_usart_irq_callback(void* context) {
     UNUSED(context);
 
+    if(LL_USART_IsEnabledIT_TC(USART1) && LL_USART_IsActiveFlag_TC(USART1)) {
+        LL_USART_DisableIT_TC(USART1);
+        LL_USART_ClearFlag_TC(USART1);
+        if(furi_hal_serial[FuriHalSerialIdUsart].tx_tc_waiting) {
+            furi_hal_serial[FuriHalSerialIdUsart].tx_tc_waiting = false;
+            furi_semaphore_release(furi_hal_serial[FuriHalSerialIdUsart].tx_dma_sem);
+        }
+    }
+
     FuriHalSerialRxEvent event = 0;
     // Notification flags
     if(USART1->ISR & USART_ISR_RXNE_RXFNE) {
@@ -123,22 +141,46 @@ static void furi_hal_serial_usart_irq_callback(void* context) {
         event |= FuriHalSerialRxEventParityError;
     }
 
-    if(furi_hal_serial[FuriHalSerialIdUsart].buffer_rx_ptr == NULL) {
-        if(furi_hal_serial[FuriHalSerialIdUsart].rx_byte_callback) {
-            furi_hal_serial[FuriHalSerialIdUsart].rx_byte_callback(
-                furi_hal_serial[FuriHalSerialIdUsart].handle,
-                event,
-                furi_hal_serial[FuriHalSerialIdUsart].context);
-        }
-    } else {
-        if(furi_hal_serial[FuriHalSerialIdUsart].rx_dma_callback) {
-            furi_hal_serial[FuriHalSerialIdUsart].rx_dma_callback(
-                furi_hal_serial[FuriHalSerialIdUsart].handle,
-                event,
-                furi_hal_serial_dma_bytes_available(FuriHalSerialIdUsart),
-                furi_hal_serial[FuriHalSerialIdUsart].context);
+    if(event) {
+        if(furi_hal_serial[FuriHalSerialIdUsart].buffer_rx_ptr == NULL) {
+            if(furi_hal_serial[FuriHalSerialIdUsart].rx_byte_callback) {
+                furi_hal_serial[FuriHalSerialIdUsart].rx_byte_callback(
+                    furi_hal_serial[FuriHalSerialIdUsart].handle,
+                    event,
+                    furi_hal_serial[FuriHalSerialIdUsart].context);
+            }
+        } else {
+            if(furi_hal_serial[FuriHalSerialIdUsart].rx_dma_callback) {
+                furi_hal_serial[FuriHalSerialIdUsart].rx_dma_callback(
+                    furi_hal_serial[FuriHalSerialIdUsart].handle,
+                    event,
+                    furi_hal_serial_dma_bytes_available(FuriHalSerialIdUsart),
+                    furi_hal_serial[FuriHalSerialIdUsart].context);
+            }
         }
     }
+}
+
+static void furi_hal_serial_usart_dma_tx_isr(void* context) {
+    UNUSED(context);
+#if FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL == LL_DMA_CHANNEL_4
+    const bool tc = LL_DMA_IsActiveFlag_TC4(FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE);
+    const bool te = LL_DMA_IsActiveFlag_TE4(FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE);
+    if(tc || te) {
+        if(tc) LL_DMA_ClearFlag_TC4(FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE);
+        if(te) LL_DMA_ClearFlag_TE4(FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE);
+        LL_DMA_DisableIT_TC(
+            FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL);
+        LL_DMA_DisableIT_TE(
+            FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL);
+        LL_DMA_DisableChannel(
+            FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL);
+        LL_USART_DisableDMAReq_TX(USART1);
+        furi_semaphore_release(furi_hal_serial[FuriHalSerialIdUsart].tx_dma_sem);
+    }
+#else
+#error Update this code. Would you kindly?
+#endif
 }
 
 static void furi_hal_serial_usart_dma_rx_isr(void* context) {
@@ -297,6 +339,15 @@ static void furi_hal_serial_usart_init(FuriHalSerialHandle* handle, uint32_t bau
 static void furi_hal_serial_lpuart_irq_callback(void* context) {
     UNUSED(context);
 
+    if(LL_LPUART_IsEnabledIT_TC(LPUART1) && LL_LPUART_IsActiveFlag_TC(LPUART1)) {
+        LL_LPUART_DisableIT_TC(LPUART1);
+        LL_LPUART_ClearFlag_TC(LPUART1);
+        if(furi_hal_serial[FuriHalSerialIdLpuart].tx_tc_waiting) {
+            furi_hal_serial[FuriHalSerialIdLpuart].tx_tc_waiting = false;
+            furi_semaphore_release(furi_hal_serial[FuriHalSerialIdLpuart].tx_dma_sem);
+        }
+    }
+
     FuriHalSerialRxEvent event = 0;
     // Notification flags
     if(LPUART1->ISR & USART_ISR_RXNE_RXFNE) {
@@ -324,21 +375,123 @@ static void furi_hal_serial_lpuart_irq_callback(void* context) {
         event |= FuriHalSerialRxEventParityError;
     }
 
-    if(furi_hal_serial[FuriHalSerialIdLpuart].buffer_rx_ptr == NULL) {
-        if(furi_hal_serial[FuriHalSerialIdLpuart].rx_byte_callback) {
-            furi_hal_serial[FuriHalSerialIdLpuart].rx_byte_callback(
-                furi_hal_serial[FuriHalSerialIdLpuart].handle,
-                event,
-                furi_hal_serial[FuriHalSerialIdLpuart].context);
+    if(event) {
+        if(furi_hal_serial[FuriHalSerialIdLpuart].buffer_rx_ptr == NULL) {
+            if(furi_hal_serial[FuriHalSerialIdLpuart].rx_byte_callback) {
+                furi_hal_serial[FuriHalSerialIdLpuart].rx_byte_callback(
+                    furi_hal_serial[FuriHalSerialIdLpuart].handle,
+                    event,
+                    furi_hal_serial[FuriHalSerialIdLpuart].context);
+            }
+        } else {
+            if(furi_hal_serial[FuriHalSerialIdLpuart].rx_dma_callback) {
+                furi_hal_serial[FuriHalSerialIdLpuart].rx_dma_callback(
+                    furi_hal_serial[FuriHalSerialIdLpuart].handle,
+                    event,
+                    furi_hal_serial_dma_bytes_available(FuriHalSerialIdLpuart),
+                    furi_hal_serial[FuriHalSerialIdLpuart].context);
+            }
         }
-    } else {
-        if(furi_hal_serial[FuriHalSerialIdLpuart].rx_dma_callback) {
-            furi_hal_serial[FuriHalSerialIdLpuart].rx_dma_callback(
-                furi_hal_serial[FuriHalSerialIdLpuart].handle,
-                event,
-                furi_hal_serial_dma_bytes_available(FuriHalSerialIdLpuart),
-                furi_hal_serial[FuriHalSerialIdLpuart].context);
+    }
+}
+
+static void furi_hal_serial_lpuart_dma_tx_isr(void* context) {
+    UNUSED(context);
+#if FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL == LL_DMA_CHANNEL_5
+    const bool tc = LL_DMA_IsActiveFlag_TC5(FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE);
+    const bool te = LL_DMA_IsActiveFlag_TE5(FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE);
+    if(tc || te) {
+        if(tc) LL_DMA_ClearFlag_TC5(FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE);
+        if(te) LL_DMA_ClearFlag_TE5(FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE);
+        LL_DMA_DisableIT_TC(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL);
+        LL_DMA_DisableIT_TE(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL);
+        LL_DMA_DisableChannel(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL);
+        LL_LPUART_DisableDMAReq_TX(LPUART1);
+        furi_semaphore_release(furi_hal_serial[FuriHalSerialIdLpuart].tx_dma_sem);
+    }
+#else
+#error Update this code. Would you kindly?
+#endif
+}
+
+static void furi_hal_serial_dma_tx_wait_idle(FuriHalSerialId id) {
+    while(furi_hal_serial[id].tx_dma_active) {
+        if(furi_kernel_is_running() && !FURI_IS_IRQ_MODE()) {
+            furi_delay_tick(1);
         }
+    }
+}
+
+static void furi_hal_serial_wait_tc_it(FuriHalSerialId id) {
+    FuriHalSerial* serial = &furi_hal_serial[id];
+    const bool has_rx_isr = (serial->rx_byte_callback != NULL) ||
+                            (serial->rx_dma_callback != NULL);
+
+    if(id == FuriHalSerialIdUsart) {
+        if(LL_USART_IsActiveFlag_TC(USART1)) return;
+        if(!has_rx_isr) {
+            furi_hal_interrupt_set_isr(
+                FuriHalInterruptIdUart1, furi_hal_serial_usart_irq_callback, NULL);
+        }
+        serial->tx_tc_waiting = true;
+        LL_USART_EnableIT_TC(USART1);
+        furi_check(furi_semaphore_acquire(serial->tx_dma_sem, FuriWaitForever) == FuriStatusOk);
+        if(!has_rx_isr) {
+            furi_hal_interrupt_set_isr(FuriHalInterruptIdUart1, NULL, NULL);
+        }
+    } else if(id == FuriHalSerialIdLpuart) {
+        if(LL_LPUART_IsActiveFlag_TC(LPUART1)) return;
+        if(!has_rx_isr) {
+            furi_hal_interrupt_set_isr(
+                FuriHalInterruptIdLpUart1, furi_hal_serial_lpuart_irq_callback, NULL);
+        }
+        serial->tx_tc_waiting = true;
+        LL_LPUART_EnableIT_TC(LPUART1);
+        furi_check(furi_semaphore_acquire(serial->tx_dma_sem, FuriWaitForever) == FuriStatusOk);
+        if(!has_rx_isr) {
+            furi_hal_interrupt_set_isr(FuriHalInterruptIdLpUart1, NULL, NULL);
+        }
+    }
+}
+
+static void furi_hal_serial_deinit_dma_tx(FuriHalSerialId id) {
+    FuriHalSerial* serial = &furi_hal_serial[id];
+    if(id == FuriHalSerialIdUsart) {
+        LL_USART_DisableIT_TC(USART1);
+        LL_USART_DisableDMAReq_TX(USART1);
+        LL_DMA_DisableChannel(
+            FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL);
+        LL_DMA_DisableIT_TC(
+            FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL);
+        LL_DMA_DisableIT_TE(
+            FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL);
+        LL_DMA_ClearFlag_TC4(FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE);
+        LL_DMA_ClearFlag_TE4(FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE);
+        LL_DMA_DeInit(FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL);
+        furi_hal_interrupt_set_isr(FuriHalInterruptIdDma1Ch4, NULL, NULL);
+    } else if(id == FuriHalSerialIdLpuart) {
+        LL_LPUART_DisableIT_TC(LPUART1);
+        LL_LPUART_DisableDMAReq_TX(LPUART1);
+        LL_DMA_DisableChannel(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL);
+        LL_DMA_DisableIT_TC(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL);
+        LL_DMA_DisableIT_TE(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL);
+        LL_DMA_ClearFlag_TC5(FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE);
+        LL_DMA_ClearFlag_TE5(FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE);
+        LL_DMA_DeInit(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL);
+        furi_hal_interrupt_set_isr(FuriHalInterruptIdDma1Ch5, NULL, NULL);
+    }
+    serial->tx_tc_waiting = false;
+    serial->tx_dma_active = false;
+    if(serial->tx_dma_sem != NULL) {
+        furi_semaphore_free(serial->tx_dma_sem);
+        serial->tx_dma_sem = NULL;
     }
 }
 
@@ -578,12 +731,19 @@ static uint32_t furi_hal_serial_get_prescaler(FuriHalSerialHandle* handle, uint3
 
 void furi_hal_serial_set_br(FuriHalSerialHandle* handle, uint32_t baud) {
     furi_check(handle);
+    furi_hal_serial_dma_tx_wait_idle(handle->id);
     uint32_t prescaler = furi_hal_serial_get_prescaler(handle, baud);
+    const bool use_tc_it = (furi_hal_serial[handle->id].tx_dma_sem != NULL) &&
+                           furi_kernel_is_running() && !FURI_IS_IRQ_MODE();
     if(handle->id == FuriHalSerialIdUsart) {
         if(LL_USART_IsEnabled(USART1)) {
             // Wait for transfer complete flag
-            while(!LL_USART_IsActiveFlag_TC(USART1))
-                ;
+            if(use_tc_it) {
+                furi_hal_serial_wait_tc_it(FuriHalSerialIdUsart);
+            } else {
+                while(!LL_USART_IsActiveFlag_TC(USART1))
+                    ;
+            }
             LL_USART_Disable(USART1);
             uint32_t uartclk = LL_RCC_GetUSARTClockFreq(LL_RCC_USART1_CLKSOURCE);
             LL_USART_SetPrescaler(USART1, prescaler);
@@ -594,8 +754,12 @@ void furi_hal_serial_set_br(FuriHalSerialHandle* handle, uint32_t baud) {
     } else if(handle->id == FuriHalSerialIdLpuart) {
         if(LL_LPUART_IsEnabled(LPUART1)) {
             // Wait for transfer complete flag
-            while(!LL_LPUART_IsActiveFlag_TC(LPUART1))
-                ;
+            if(use_tc_it) {
+                furi_hal_serial_wait_tc_it(FuriHalSerialIdLpuart);
+            } else {
+                while(!LL_LPUART_IsActiveFlag_TC(LPUART1))
+                    ;
+            }
             LL_LPUART_Disable(LPUART1);
             uint32_t uartclk = LL_RCC_GetLPUARTClockFreq(LL_RCC_LPUART1_CLKSOURCE);
             LL_LPUART_SetPrescaler(LPUART1, prescaler);
@@ -667,6 +831,8 @@ void furi_hal_serial_configure_framing(
     // Extend data word to account for parity bit
     if(parity != FuriHalSerialParityNone) data_bits++;
 
+    furi_hal_serial_dma_tx_wait_idle(handle->id);
+
     if(handle->id == FuriHalSerialIdUsart) {
         if(LL_USART_IsEnabled(USART1)) {
             // Wait for transfer complete flag
@@ -693,7 +859,9 @@ void furi_hal_serial_configure_framing(
 
 void furi_hal_serial_deinit(FuriHalSerialHandle* handle) {
     furi_check(handle);
+    furi_hal_serial_dma_tx_wait_idle(handle->id);
     furi_hal_serial_async_rx_configure(handle, NULL, NULL);
+    furi_hal_serial_deinit_dma_tx(handle->id);
     if(handle->id == FuriHalSerialIdUsart) {
         if(furi_hal_bus_is_enabled(FuriHalBusUSART1)) {
             furi_hal_bus_disable(FuriHalBusUSART1);
@@ -722,6 +890,7 @@ void furi_hal_serial_deinit(FuriHalSerialHandle* handle) {
 
 void furi_hal_serial_suspend(FuriHalSerialHandle* handle) {
     furi_check(handle);
+    furi_hal_serial_dma_tx_wait_idle(handle->id);
     if(handle->id == FuriHalSerialIdLpuart && LL_LPUART_IsEnabled(LPUART1)) {
         LL_LPUART_Disable(LPUART1);
     } else if(handle->id == FuriHalSerialIdUsart && LL_USART_IsEnabled(USART1)) {
@@ -785,6 +954,143 @@ void furi_hal_serial_tx_wait_complete(FuriHalSerialHandle* handle) {
         while(!LL_LPUART_IsActiveFlag_TC(LPUART1))
             ;
     }
+}
+
+void furi_hal_serial_dma_tx(
+    FuriHalSerialHandle* handle,
+    const uint8_t* buffer,
+    size_t buffer_size,
+    bool wait_complete) {
+    furi_check(handle);
+    if(buffer_size == 0) return;
+    furi_check(buffer);
+
+    if(handle->id == FuriHalSerialIdUsart) {
+        if(LL_USART_IsEnabled(USART1) == 0) return;
+    } else if(handle->id == FuriHalSerialIdLpuart) {
+        if(LL_LPUART_IsEnabled(LPUART1) == 0) return;
+    } else {
+        furi_crash();
+    }
+
+    // Fall back to polling TX if RTOS scheduler is not running or in IRQ context
+    if(!furi_kernel_is_running() || FURI_IS_IRQ_MODE()) {
+        furi_hal_serial_tx(handle, buffer, buffer_size);
+        if(wait_complete) {
+            furi_hal_serial_tx_wait_complete(handle);
+        }
+        return;
+    }
+
+    FuriHalSerial* serial = &furi_hal_serial[handle->id];
+    if(serial->tx_dma_sem == NULL) {
+        serial->tx_dma_sem = furi_semaphore_alloc(1, 0);
+    }
+
+    // Drain any stale token before starting a new transfer
+    while(furi_semaphore_acquire(serial->tx_dma_sem, 0) == FuriStatusOk) {
+    }
+
+    serial->tx_dma_active = true;
+
+    if(handle->id == FuriHalSerialIdUsart) {
+        LL_DMA_DisableChannel(
+            FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL);
+        LL_DMA_SetMemoryAddress(
+            FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE,
+            FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL,
+            (uint32_t)buffer);
+        LL_DMA_SetPeriphAddress(
+            FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE,
+            FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL,
+            (uint32_t) & (USART1->TDR));
+        LL_DMA_ConfigTransfer(
+            FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE,
+            FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL,
+            LL_DMA_DIRECTION_MEMORY_TO_PERIPH | LL_DMA_MODE_NORMAL | LL_DMA_PERIPH_NOINCREMENT |
+                LL_DMA_MEMORY_INCREMENT | LL_DMA_PDATAALIGN_BYTE | LL_DMA_MDATAALIGN_BYTE |
+                LL_DMA_PRIORITY_MEDIUM);
+        LL_DMA_SetDataLength(
+            FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE,
+            FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL,
+            buffer_size);
+        LL_DMA_SetPeriphRequest(
+            FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE,
+            FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL,
+            LL_DMAMUX_REQ_USART1_TX);
+
+        LL_DMA_ClearFlag_TC4(FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE);
+        LL_DMA_ClearFlag_TE4(FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE);
+        LL_USART_ClearFlag_TC(USART1);
+
+        furi_hal_interrupt_set_isr(
+            FuriHalInterruptIdDma1Ch4, furi_hal_serial_usart_dma_tx_isr, NULL);
+
+        LL_DMA_EnableIT_TC(
+            FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL);
+        LL_DMA_EnableIT_TE(
+            FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL);
+        LL_USART_EnableDMAReq_TX(USART1);
+        LL_DMA_EnableChannel(
+            FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL);
+
+        furi_check(furi_semaphore_acquire(serial->tx_dma_sem, FuriWaitForever) == FuriStatusOk);
+
+        furi_hal_interrupt_set_isr(FuriHalInterruptIdDma1Ch4, NULL, NULL);
+        LL_DMA_DeInit(FURI_HAL_SERIAL_USART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_USART_TX_DMA_CHANNEL);
+    } else {
+        LL_DMA_DisableChannel(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL);
+        LL_DMA_SetMemoryAddress(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE,
+            FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL,
+            (uint32_t)buffer);
+        LL_DMA_SetPeriphAddress(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE,
+            FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL,
+            (uint32_t) & (LPUART1->TDR));
+        LL_DMA_ConfigTransfer(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE,
+            FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL,
+            LL_DMA_DIRECTION_MEMORY_TO_PERIPH | LL_DMA_MODE_NORMAL | LL_DMA_PERIPH_NOINCREMENT |
+                LL_DMA_MEMORY_INCREMENT | LL_DMA_PDATAALIGN_BYTE | LL_DMA_MDATAALIGN_BYTE |
+                LL_DMA_PRIORITY_MEDIUM);
+        LL_DMA_SetDataLength(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE,
+            FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL,
+            buffer_size);
+        LL_DMA_SetPeriphRequest(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE,
+            FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL,
+            LL_DMAMUX_REQ_LPUART1_TX);
+
+        LL_DMA_ClearFlag_TC5(FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE);
+        LL_DMA_ClearFlag_TE5(FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE);
+        LL_LPUART_ClearFlag_TC(LPUART1);
+
+        furi_hal_interrupt_set_isr(
+            FuriHalInterruptIdDma1Ch5, furi_hal_serial_lpuart_dma_tx_isr, NULL);
+
+        LL_DMA_EnableIT_TC(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL);
+        LL_DMA_EnableIT_TE(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL);
+        LL_LPUART_EnableDMAReq_TX(LPUART1);
+        LL_DMA_EnableChannel(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL);
+
+        furi_check(furi_semaphore_acquire(serial->tx_dma_sem, FuriWaitForever) == FuriStatusOk);
+
+        furi_hal_interrupt_set_isr(FuriHalInterruptIdDma1Ch5, NULL, NULL);
+        LL_DMA_DeInit(
+            FURI_HAL_SERIAL_LPUART_TX_DMA_INSTANCE, FURI_HAL_SERIAL_LPUART_TX_DMA_CHANNEL);
+    }
+
+    if(wait_complete) {
+        furi_hal_serial_wait_tc_it(handle->id);
+    }
+
+    serial->tx_dma_active = false;
 }
 
 static void furi_hal_serial_event_init(FuriHalSerialHandle* handle, bool report_errors) {

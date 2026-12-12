@@ -102,6 +102,27 @@ void furi_hal_serial_tx(FuriHalSerialHandle* handle, const uint8_t* buffer, size
  */
 void furi_hal_serial_tx_wait_complete(FuriHalSerialHandle* handle);
 
+/** Transmits data via DMA without CPU busy-waiting
+ *
+ * Uses memory-to-peripheral normal-mode DMA and sleeps the calling thread on
+ * an internal semaphore until DMA transfer completes. When `wait_complete` is
+ * true, also sleeps on the hardware TC interrupt until the shift register has
+ * drained (e.g. before changing baud rate).
+ *
+ * Falls back to polling `furi_hal_serial_tx` if the RTOS kernel is not running
+ * or if called from IRQ context.
+ *
+ * @param      handle         Serial handle
+ * @param      buffer         data
+ * @param      buffer_size    data size (in bytes)
+ * @param      wait_complete  wait for hardware TC (shift register drain) via interrupt
+ */
+void furi_hal_serial_dma_tx(
+    FuriHalSerialHandle* handle,
+    const uint8_t* buffer,
+    size_t buffer_size,
+    bool wait_complete);
+
 /** Serial RX events */
 typedef enum {
     FuriHalSerialRxEventData = (1 << 0), /**< Data: new data available */
