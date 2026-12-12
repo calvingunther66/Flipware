@@ -227,8 +227,11 @@ button.btn:disabled { opacity: .45; cursor: not-allowed; }
   font-size: 14px;
 }
 
-.choice { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 12px; }
+fieldset.choice { border: 0; padding: 0; margin: 0 0 14px; min-width: 0; }
+fieldset.choice legend { padding: 0; margin-bottom: 8px; color: var(--muted); font-size: 13px; font-weight: 500; }
+.choice-options { display: flex; gap: 20px; flex-wrap: wrap; }
 .choice label, label.small { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.field-label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 500; }
 
 select, input[type="file"] {
   font: 15px var(--sans);
