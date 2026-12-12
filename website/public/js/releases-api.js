@@ -39,8 +39,20 @@ export function trimRelease(r) {
   };
 }
 
-async function fromSite(fetchFn) {
-  const res = await fetchFn("/api/releases");
+/** Slim release shape used by /update/ (matches /api/releases?view=installer). */
+export function toInstallerRelease(r) {
+  return {
+    tag: r.tag,
+    name: r.name,
+    prerelease: r.prerelease,
+    date: r.date,
+    package: r.package,
+  };
+}
+
+async function fromSite(fetchFn, view) {
+  const url = view === "installer" ? "/api/releases?view=installer" : "/api/releases";
+  const res = await fetchFn(url);
   if (!res.ok) {
     const why = (await res.json().catch(() => ({}))).error;
     throw new Error(why || `HTTP ${res.status}`);
@@ -48,7 +60,7 @@ async function fromSite(fetchFn) {
   return (await res.json()).releases;
 }
 
-async function fromGitHub(fetchFn) {
+async function fromGitHub(fetchFn, view) {
   const res = await fetchFn(`https://api.github.com/repos/${REPO}/releases?per_page=30`, {
     headers: { accept: "application/vnd.github+json" },
   });
@@ -67,22 +79,30 @@ async function fromGitHub(fetchFn) {
       delete r.hasSums;
     }),
   );
-  return out;
+  return view === "installer" ? out.map(toInstallerRelease) : out;
 }
 
 /**
  * Returns { releases, source } where source is "site" or "github".
  * Throws only when both ways fail; the message names both causes.
  */
-export async function loadReleases(fetchFn = (...a) => fetch(...a)) {
+export async function loadReleases(fetchFnOrOpts, opts) {
+  let fetchFn = (...a) => fetch(...a);
+  let view = opts?.view;
+  if (typeof fetchFnOrOpts === "function") {
+    fetchFn = fetchFnOrOpts;
+  } else if (fetchFnOrOpts && typeof fetchFnOrOpts === "object") {
+    if (typeof fetchFnOrOpts.fetchFn === "function") fetchFn = fetchFnOrOpts.fetchFn;
+    if (fetchFnOrOpts.view !== undefined) view = fetchFnOrOpts.view;
+  }
   let first;
   try {
-    return { releases: await fromSite(fetchFn), source: "site" };
+    return { releases: await fromSite(fetchFn, view), source: "site" };
   } catch (e) {
     first = e;
   }
   try {
-    return { releases: await fromGitHub(fetchFn), source: "github" };
+    return { releases: await fromGitHub(fetchFn, view), source: "github" };
   } catch (e) {
     throw new Error(`${first.message}; asking GitHub directly: ${e.message}`);
   }

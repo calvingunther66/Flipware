@@ -74,3 +74,46 @@ test("a missing SHA256SUMS leaves the checksum out rather than failing", async (
   const got = await loadReleases(fn);
   assert.equal(got.releases[0].package.sha256, undefined);
 });
+
+test("view=installer requests /api/releases?view=installer", async () => {
+  const slim = [{ tag: "flpw-test", name: "flpw-test", prerelease: false, date: "2026-12-07T00:00:00Z", package: { name: PKG, size: 123, sha256: SUM } }];
+  const { fn, calls } = mock({ "/api/releases?view=installer": () => Response.json({ releases: slim }) });
+  const got = await loadReleases(fn, { view: "installer" });
+  assert.equal(got.source, "site");
+  assert.deepEqual(got.releases, slim);
+  assert.deepEqual(calls, ["/api/releases?view=installer"]);
+
+  const gotObj = await loadReleases({ view: "installer", fetchFn: fn });
+  assert.equal(gotObj.source, "site");
+  assert.deepEqual(gotObj.releases, slim);
+  assert.deepEqual(calls, ["/api/releases?view=installer", "/api/releases?view=installer"]);
+});
+
+test("view=installer falls back to GitHub and trims to installer fields with checksum", async () => {
+  const noPkg = { ...ghRelease, tag_name: "flpw-empty", name: "flpw-empty", assets: [] };
+  const { fn, calls } = mock({
+    "/api/releases?view=installer": () => Response.json({ error: "Couldn't reach GitHub: GitHub answered 403" }, { status: 502 }),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json([ghRelease, draft, noPkg]),
+    "/api/download/flpw-test/SHA256SUMS": () => new Response(`${SUM}  ${PKG}\n`),
+  });
+  const got = await loadReleases(fn, { view: "installer" });
+  assert.equal(got.source, "github");
+  assert.deepEqual(got.releases, [
+    {
+      tag: "flpw-test",
+      name: "flpw-test",
+      prerelease: false,
+      date: "2026-12-07T00:00:00Z",
+      package: { name: PKG, size: 123, sha256: SUM },
+    },
+    {
+      tag: "flpw-empty",
+      name: "flpw-empty",
+      prerelease: false,
+      date: "2026-12-07T00:00:00Z",
+      package: null,
+    },
+  ]);
+  assert.ok(calls.includes("/api/releases?view=installer"));
+  assert.ok(calls.includes("/api/download/flpw-test/SHA256SUMS"));
+});

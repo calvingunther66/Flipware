@@ -95,7 +95,7 @@ function showReleaseInfo() {
 
 async function loadReleases() {
   try {
-    const { releases, source } = await fetchReleases();
+    const { releases, source } = await fetchReleases({ view: "installer" });
     if (source !== "site") log("info", "Release list came straight from GitHub; the site's copy wasn't available.");
     state.releases = releases;
     fillReleases();
