@@ -34,6 +34,8 @@ export class MockFlipper {
       failInputEvent: false,
       screenOrientation: 0,
       chunkOut: 7,
+      firmwareOrigin: "Momentum",
+      firmwareVersion: "mntm-012",
       ...opts,
     };
     this.files = new Map(); // path -> Uint8Array
@@ -135,8 +137,8 @@ export class MockFlipper {
         const kv = [
           ["hardware_name", "Testy"],
           ["hardware_target", this.opts.target],
-          ["firmware_origin_fork", "Momentum"],
-          ["firmware_version", "mntm-012"],
+          ["firmware_origin_fork", this.opts.firmwareOrigin],
+          ["firmware_version", this.opts.firmwareVersion],
           ["firmware_api_major", "87"],
           ["firmware_api_minor", "4"],
         ];
