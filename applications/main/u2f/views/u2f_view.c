@@ -137,6 +137,16 @@ static bool u2f_view_input_callback(InputEvent* event, void* context) {
     U2fViewMsg msg = U2fMsgNotConnected;
     with_view_model(u2f->view, U2fModel * model, { msg = model->display_msg; }, false);
 
+    // Only the physical buttons count: RPC, `input send`, ASCII fallback and
+    // expansion modules all inject events marked as software.
+    if(event->sequence_source != INPUT_SEQUENCE_SOURCE_HARDWARE) {
+        if(msg == U2fMsgFido2UvPin || u2f_view_is_fido2_prompt(msg) || msg == U2fMsgRegister ||
+           msg == U2fMsgAuth) {
+            return true;
+        }
+        return false;
+    }
+
     if(msg == U2fMsgFido2UvPin) {
         if(event->type == InputTypeLong && event->key == InputKeyOk) {
             bool can_submit = false;

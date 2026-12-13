@@ -371,6 +371,7 @@ void view_dispatcher_handle_ascii(ViewDispatcher* view_dispatcher, AsciiEvent* e
             if(fallback_key != InputKeyMAX) {
                 // Fallback to directional input, needs press-short-release complementarity
                 InputEvent fallback_event = {
+                    .sequence_source = INPUT_SEQUENCE_SOURCE_SOFTWARE,
                     .key = fallback_key,
                     .type = InputTypePress,
                 };

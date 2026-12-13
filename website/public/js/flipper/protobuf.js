@@ -25,6 +25,7 @@ export const MAIN = {
   storageStatRequest: 24,
   storageStatResponse: 25,
   storageWriteRequest: 11,
+  storageDeleteRequest: 12,
   storageMkdirRequest: 13,
   storageMd5sumRequest: 14,
   storageMd5sumResponse: 15,
@@ -118,6 +119,23 @@ class Writer {
     this.tag(field, 0);
     this.varint(n);
   }
+  int32(field, n) {
+    if (!n) return; // proto3 default is not sent
+    this.tag(field, 0);
+    if (n >= 0) {
+      this.varint(n);
+      return;
+    }
+    // Negative protobuf int32 values are sign-extended to 64-bit two's-complement varints.
+    let v = BigInt.asUintN(64, BigInt(n | 0));
+    const out = [];
+    while (v > 127n) {
+      out.push(Number((v & 127n) | 128n));
+      v >>= 7n;
+    }
+    out.push(Number(v));
+    this.bytes(Uint8Array.from(out));
+  }
   bool(field, b) {
     if (!b) return;
     this.tag(field, 0);
@@ -192,11 +210,33 @@ const BODY = {
     w.message(2, file.finish());
     return w.finish();
   },
+  storageDeleteRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.path);
+    w.bool(2, !!a.recursive);
+    return w.finish();
+  },
 };
 
 function pathOnly(a) {
   const w = new Writer();
   w.string(1, a.path);
+  return w.finish();
+}
+
+// Encode PB.Region (raw message bytes, not length-delimited) for /int/.region_data.
+export function encodeRegion({ countryCode, bands = [] }) {
+  const w = new Writer();
+  const code = typeof countryCode === "string" ? utf8.encode(countryCode) : countryCode;
+  w.bytesField(1, code);
+  for (const band of bands) {
+    const b = new Writer();
+    b.uint(1, band.start >>> 0);
+    b.uint(2, band.end >>> 0);
+    b.int32(3, band.powerLimit ?? band.power_limit ?? 0);
+    b.uint(4, (band.dutyCycle ?? band.duty_cycle ?? 0) >>> 0);
+    w.message(2, b.finish());
+  }
   return w.finish();
 }
 

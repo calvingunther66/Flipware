@@ -27,9 +27,10 @@ jobs:
           gh api repos/MinorGlitch/zerofido/tarball/$ZEROFIDO_COMMIT | tar xz -C up --strip-components=1
 
       - name: 'Run upstream native C tests'
-        env:
-          CC: clang
-        run: python3 up/tools/run_protocol_regressions.py
+        run: |
+          CC_BIN="$(mktemp -d)"
+          ln -sf "$(command -v clang)" "$CC_BIN/cc"
+          PATH="$CC_BIN:$PATH" python3 up/tools/run_protocol_regressions.py
 
   zerofido_build:
     name: 'zerofido-build-f7'
