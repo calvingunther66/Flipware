@@ -152,6 +152,7 @@ typedef struct {
     uint8_t attempt_count;
     KeysDict* mf_classic_system_dict;
     KeysDict* mf_classic_user_dict;
+    uint8_t nested_dict_index;
     // Hardnested
     uint8_t nt_enc_msb
         [32]; // Bit-packed array to track which unique most significant bytes have been seen (256 bits = 32 bytes)
@@ -256,6 +257,13 @@ MfClassicError mf_classic_process_error(Iso14443_3aError error);
 MfClassicPoller* mf_classic_poller_alloc(Iso14443_3aPoller* iso14443_3a_poller);
 
 void mf_classic_poller_free(MfClassicPoller* instance);
+
+MfClassicKey* mf_classic_poller_search_dicts_for_nonce_key(
+    MfClassicPollerDictAttackContext* dict_attack_ctx,
+    MfClassicNestedNonceArray* nonce_array,
+    KeysDict* system_dict,
+    KeysDict* user_dict,
+    bool is_weak);
 
 #ifdef __cplusplus
 }

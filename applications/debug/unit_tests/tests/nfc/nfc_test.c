@@ -18,6 +18,7 @@
 #include <nfc/protocols/felica/felica.h>
 #include <nfc/protocols/felica/felica_poller_sync.h>
 #include <nfc/protocols/mf_classic/mf_classic_poller.h>
+#include <nfc/protocols/mf_classic/mf_classic_poller_i.h>
 #include <nfc/protocols/iso15693_3/iso15693_3_poller.h>
 #include <nfc/protocols/slix/slix.h>
 #include <nfc/protocols/slix/slix_i.h>
@@ -33,8 +34,10 @@
 
 #define TAG "NfcTest"
 
-#define NFC_TEST_NFC_DEV_PATH                  EXT_PATH("unit_tests/nfc/nfc_device_test.nfc")
-#define NFC_APP_MF_CLASSIC_DICT_UNIT_TEST_PATH EXT_PATH("unit_tests/mf_dict.nfc")
+#define NFC_TEST_NFC_DEV_PATH                         EXT_PATH("unit_tests/nfc/nfc_device_test.nfc")
+#define NFC_APP_MF_CLASSIC_DICT_UNIT_TEST_PATH        EXT_PATH("unit_tests/mf_dict.nfc")
+#define NFC_APP_MF_CLASSIC_NESTED_USER_DICT_TEST_PATH EXT_PATH("unit_tests/mf_nested_user.nfc")
+#define NFC_APP_MF_CLASSIC_NESTED_SYS_DICT_TEST_PATH  EXT_PATH("unit_tests/mf_nested_sys.nfc")
 
 #define NFC_TEST_FLAG_WORKER_DONE (1)
 
@@ -655,6 +658,265 @@ MU_TEST(mf_classic_dict_test) {
         "Remove test dict failed");
 }
 
+static bool nfc_test_key_matches_nonce(
+    const MfClassicKey* key,
+    const MfClassicNestedNonce* nonce,
+    bool is_weak) {
+    uint32_t nt_enc_plain = crypto1_decrypt_nt_enc(nonce->cuid, nonce->nt_enc, *key);
+    if(is_weak && !crypto1_is_weak_prng_nonce(nt_enc_plain)) {
+        return false;
+    }
+    return crypto1_nonce_matches_encrypted_parity_bits(
+        nt_enc_plain, nt_enc_plain ^ nonce->nt_enc, nonce->par);
+}
+
+static void nfc_test_make_key(uint64_t val, MfClassicKey* out) {
+    bit_lib_num_to_bytes_be(val, sizeof(MfClassicKey), out->data);
+}
+
+static KeysDict* nfc_test_create_dict_with_keys(
+    Storage* storage,
+    const char* path,
+    const MfClassicKey* keys,
+    size_t count) {
+    if(storage_common_stat(storage, path, NULL) == FSE_OK) {
+        storage_simply_remove(storage, path);
+    }
+
+    KeysDict* dict = keys_dict_alloc(path, KeysDictModeOpenAlways, sizeof(MfClassicKey));
+    if(!dict) return NULL;
+
+    for(size_t i = 0; i < count; i++) {
+        if(!keys_dict_add_key(dict, keys[i].data, sizeof(MfClassicKey))) {
+            keys_dict_free(dict);
+            return NULL;
+        }
+    }
+
+    return dict;
+}
+
+MU_TEST(mf_classic_nested_dict_resume_test) {
+    Storage* storage = nfc_test->storage;
+
+    // Deterministic non-weak nonce (~1/8 of keys match parity bits)
+    MfClassicNestedNonce nonce = {
+        .cuid = 0x12345678,
+        .nt_enc = 0x87654321,
+        .par = 0x0E,
+    };
+    MfClassicNestedNonceArray nonce_array = {
+        .nonces = &nonce,
+        .count = 1,
+    };
+
+    // Collect deterministic matching and non-matching keys
+    MfClassicKey matching[6];
+    MfClassicKey non_matching[6];
+    size_t match_cnt = 0;
+    size_t non_match_cnt = 0;
+    for(uint64_t v = 0xA00000000001ULL;
+        (match_cnt < COUNT_OF(matching)) || (non_match_cnt < COUNT_OF(non_matching));
+        v++) {
+        MfClassicKey candidate;
+        nfc_test_make_key(v, &candidate);
+        if(nfc_test_key_matches_nonce(&candidate, &nonce, false)) {
+            if(match_cnt < COUNT_OF(matching)) matching[match_cnt++] = candidate;
+        } else {
+            if(non_match_cnt < COUNT_OF(non_matching)) non_matching[non_match_cnt++] = candidate;
+        }
+    }
+
+    // 1. Fresh search, multi-resume across user_dict and system_dict, EOF transition
+    const MfClassicKey user_keys[] = {
+        non_matching[0],
+        matching[0],
+        non_matching[1],
+        matching[1], // Last key in user_dict to test EOF transition
+    };
+    const MfClassicKey sys_keys[] = {
+        matching[2],
+        non_matching[2],
+        matching[3],
+        non_matching[3],
+    };
+
+    KeysDict* user_dict = nfc_test_create_dict_with_keys(
+        storage, NFC_APP_MF_CLASSIC_NESTED_USER_DICT_TEST_PATH, user_keys, COUNT_OF(user_keys));
+    KeysDict* sys_dict = nfc_test_create_dict_with_keys(
+        storage, NFC_APP_MF_CLASSIC_NESTED_SYS_DICT_TEST_PATH, sys_keys, COUNT_OF(sys_keys));
+    mu_assert(user_dict != NULL, "user_dict alloc failed");
+    mu_assert(sys_dict != NULL, "sys_dict alloc failed");
+
+    MfClassicPollerDictAttackContext ctx = {};
+    ctx.nested_phase = MfClassicNestedPhaseDictAttack;
+
+    // Fresh search -> matching[0] in user_dict
+    MfClassicKey* found = mf_classic_poller_search_dicts_for_nonce_key(
+        &ctx, &nonce_array, sys_dict, user_dict, false);
+    mu_assert(found != NULL, "Expected matching[0]");
+    mu_assert(memcmp(found->data, matching[0].data, sizeof(MfClassicKey)) == 0, "Wrong key #0");
+    mu_assert(ctx.nested_dict_index == 0, "Expected user_dict index");
+    ctx.current_key = *found;
+    free(found);
+
+    // Resume within user_dict -> matching[1] (last key in user_dict)
+    ctx.nested_phase = MfClassicNestedPhaseDictAttackResume;
+    found = mf_classic_poller_search_dicts_for_nonce_key(
+        &ctx, &nonce_array, sys_dict, user_dict, false);
+    mu_assert(found != NULL, "Expected matching[1]");
+    mu_assert(memcmp(found->data, matching[1].data, sizeof(MfClassicKey)) == 0, "Wrong key #1");
+    mu_assert(ctx.nested_dict_index == 0, "Expected user_dict index");
+    ctx.current_key = *found;
+    free(found);
+
+    // Resume across user_dict EOF -> matching[2] at byte 0 of system_dict
+    found = mf_classic_poller_search_dicts_for_nonce_key(
+        &ctx, &nonce_array, sys_dict, user_dict, false);
+    mu_assert(found != NULL, "Expected matching[2]");
+    mu_assert(memcmp(found->data, matching[2].data, sizeof(MfClassicKey)) == 0, "Wrong key #2");
+    mu_assert(ctx.nested_dict_index == 1, "Expected system_dict index");
+    ctx.current_key = *found;
+    free(found);
+
+    // Resume within system_dict -> matching[3]
+    found = mf_classic_poller_search_dicts_for_nonce_key(
+        &ctx, &nonce_array, sys_dict, user_dict, false);
+    mu_assert(found != NULL, "Expected matching[3]");
+    mu_assert(memcmp(found->data, matching[3].data, sizeof(MfClassicKey)) == 0, "Wrong key #3");
+    mu_assert(ctx.nested_dict_index == 1, "Expected system_dict index");
+    ctx.current_key = *found;
+    free(found);
+
+    // Resume past system_dict EOF -> NULL
+    found = mf_classic_poller_search_dicts_for_nonce_key(
+        &ctx, &nonce_array, sys_dict, user_dict, false);
+    mu_assert(found == NULL, "Expected NULL at EOF");
+
+    // 2. Fresh search after exhaustion rewinds both dictionaries
+    ctx.nested_phase = MfClassicNestedPhaseDictAttack;
+    found = mf_classic_poller_search_dicts_for_nonce_key(
+        &ctx, &nonce_array, sys_dict, user_dict, false);
+    mu_assert(found != NULL, "Expected rewind to matching[0]");
+    mu_assert(
+        memcmp(found->data, matching[0].data, sizeof(MfClassicKey)) == 0,
+        "Fresh search did not rewind user_dict");
+    mu_assert(ctx.nested_dict_index == 0, "Expected user_dict index after rewind");
+    free(found);
+
+    // 3. Missing user_dict (NULL)
+    ctx.nested_phase = MfClassicNestedPhaseDictAttack;
+    found =
+        mf_classic_poller_search_dicts_for_nonce_key(&ctx, &nonce_array, sys_dict, NULL, false);
+    mu_assert(found != NULL, "Expected matching[2] with NULL user_dict");
+    mu_assert(
+        memcmp(found->data, matching[2].data, sizeof(MfClassicKey)) == 0, "Wrong sys key #0");
+    mu_assert(ctx.nested_dict_index == 1, "Expected system_dict index");
+    free(found);
+
+    ctx.nested_phase = MfClassicNestedPhaseDictAttackResume;
+    found =
+        mf_classic_poller_search_dicts_for_nonce_key(&ctx, &nonce_array, sys_dict, NULL, false);
+    mu_assert(found != NULL, "Expected matching[3] on resume with NULL user_dict");
+    mu_assert(
+        memcmp(found->data, matching[3].data, sizeof(MfClassicKey)) == 0, "Wrong sys key #1");
+    free(found);
+
+    found =
+        mf_classic_poller_search_dicts_for_nonce_key(&ctx, &nonce_array, sys_dict, NULL, false);
+    mu_assert(found == NULL, "Expected NULL after system_dict EOF");
+
+    keys_dict_free(user_dict);
+    keys_dict_free(sys_dict);
+
+    // 4. Duplicate keys across both dictionaries must advance strictly forward without looping
+    const MfClassicKey dup_user_keys[] = {matching[0], matching[0]};
+    const MfClassicKey dup_sys_keys[] = {matching[0], matching[1]};
+
+    user_dict = nfc_test_create_dict_with_keys(
+        storage,
+        NFC_APP_MF_CLASSIC_NESTED_USER_DICT_TEST_PATH,
+        dup_user_keys,
+        COUNT_OF(dup_user_keys));
+    sys_dict = nfc_test_create_dict_with_keys(
+        storage,
+        NFC_APP_MF_CLASSIC_NESTED_SYS_DICT_TEST_PATH,
+        dup_sys_keys,
+        COUNT_OF(dup_sys_keys));
+    mu_assert(user_dict != NULL, "dup user_dict alloc failed");
+    mu_assert(sys_dict != NULL, "dup sys_dict alloc failed");
+
+    const MfClassicKey* dup_expected[] = {&matching[0], &matching[0], &matching[0], &matching[1]};
+    ctx.nested_phase = MfClassicNestedPhaseDictAttack;
+    for(size_t i = 0; i < COUNT_OF(dup_expected); i++) {
+        found = mf_classic_poller_search_dicts_for_nonce_key(
+            &ctx, &nonce_array, sys_dict, user_dict, false);
+        mu_assert(found != NULL, "Expected duplicate candidate");
+        mu_assert(
+            memcmp(found->data, dup_expected[i]->data, sizeof(MfClassicKey)) == 0,
+            "Duplicate progression mismatch");
+        ctx.current_key = *found;
+        free(found);
+        ctx.nested_phase = MfClassicNestedPhaseDictAttackResume;
+    }
+    found = mf_classic_poller_search_dicts_for_nonce_key(
+        &ctx, &nonce_array, sys_dict, user_dict, false);
+    mu_assert(found == NULL, "Duplicate keys caused infinite resume loop");
+
+    keys_dict_free(user_dict);
+    keys_dict_free(sys_dict);
+
+    // 5. Repeated-resume benchmark on a fixed dictionary (strictly forward, no revisited keys)
+    const size_t bench_key_count = 128;
+    MfClassicKey* bench_keys = malloc(bench_key_count * sizeof(MfClassicKey));
+    mu_assert(bench_keys != NULL, "bench_keys alloc failed");
+
+    size_t expected_matches = 0;
+    for(size_t i = 0; i < bench_key_count; i++) {
+        nfc_test_make_key(0xB00000000001ULL + i, &bench_keys[i]);
+        if(nfc_test_key_matches_nonce(&bench_keys[i], &nonce, false)) {
+            expected_matches++;
+        }
+    }
+    mu_assert(expected_matches > 1, "Expected multiple matching keys in benchmark dict");
+
+    sys_dict = nfc_test_create_dict_with_keys(
+        storage, NFC_APP_MF_CLASSIC_NESTED_SYS_DICT_TEST_PATH, bench_keys, bench_key_count);
+    mu_assert(sys_dict != NULL, "bench sys_dict alloc failed");
+
+    uint32_t start_tick = furi_get_tick();
+    size_t observed_matches = 0;
+    uint64_t prev_key_val = 0;
+    ctx.nested_phase = MfClassicNestedPhaseDictAttack;
+    while((found = mf_classic_poller_search_dicts_for_nonce_key(
+               &ctx, &nonce_array, sys_dict, NULL, false)) != NULL) {
+        uint64_t cur_key_val = bit_lib_bytes_to_num_be(found->data, sizeof(MfClassicKey));
+        mu_assert(cur_key_val > prev_key_val, "Resumed search revisited a prior key");
+        prev_key_val = cur_key_val;
+        ctx.current_key = *found;
+        free(found);
+        observed_matches++;
+        ctx.nested_phase = MfClassicNestedPhaseDictAttackResume;
+    }
+    uint32_t elapsed_ticks = furi_get_tick() - start_tick;
+
+    mu_assert(
+        observed_matches == expected_matches,
+        "Observed match count did not equal expected matches");
+    FURI_LOG_I(
+        TAG,
+        "Nested dict resume bench: %zu keys, %zu resumes in %lu ticks",
+        bench_key_count,
+        observed_matches,
+        elapsed_ticks);
+
+    keys_dict_free(sys_dict);
+    free(bench_keys);
+
+    storage_simply_remove(storage, NFC_APP_MF_CLASSIC_NESTED_USER_DICT_TEST_PATH);
+    storage_simply_remove(storage, NFC_APP_MF_CLASSIC_NESTED_SYS_DICT_TEST_PATH);
+}
+
 static FelicaError
     felica_do_request_response(FelicaData* felica_data, const FelicaCardKey* card_key) {
     NfcDeviceData* nfc_device = nfc_device_alloc();
@@ -1233,6 +1495,7 @@ MU_TEST_SUITE(nfc) {
     MU_RUN_TEST(mf_classic_value_block);
     MU_RUN_TEST(mf_classic_send_frame_test);
     MU_RUN_TEST(mf_classic_dict_test);
+    MU_RUN_TEST(mf_classic_nested_dict_resume_test);
     MU_RUN_TEST(felica_read);
     MU_RUN_TEST(felica_read_auth);
 
