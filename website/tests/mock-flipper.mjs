@@ -226,10 +226,47 @@ export class MockFlipper {
         }
         return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
       }
+      case "storageRenameRequest": {
+        const { oldPath, newPath } = m.storageRenameRequest;
+        if (!oldPath || !newPath) return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
+        if (this.files.has(newPath) || this.dirs.has(newPath)) {
+          return this._reply(id, undefined, { status: STATUS.EXIST });
+        }
+        if (!this.dirs.has(path.posix.dirname(newPath))) {
+          return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+        }
+        if (this.files.has(oldPath)) {
+          const data = this.files.get(oldPath);
+          this.files.delete(oldPath);
+          this.files.set(newPath, data);
+          return this._reply(id);
+        }
+        if (this.dirs.has(oldPath)) {
+          const prefix = oldPath.endsWith("/") ? oldPath : oldPath + "/";
+          const newPrefix = newPath.endsWith("/") ? newPath : newPath + "/";
+          const childDirs = [...this.dirs].filter((d) => d.startsWith(prefix));
+          const childFiles = [...this.files.entries()].filter(([f]) => f.startsWith(prefix));
+          this.dirs.delete(oldPath);
+          this.dirs.add(newPath);
+          for (const d of childDirs) {
+            this.dirs.delete(d);
+            this.dirs.add(newPrefix + d.slice(prefix.length));
+          }
+          for (const [f, data] of childFiles) {
+            this.files.delete(f);
+            this.files.set(newPrefix + f.slice(prefix.length), data);
+          }
+          return this._reply(id);
+        }
+        return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+      }
       case "storageTarExtractRequest": {
         const { tarPath, outPath } = m.storageTarExtractRequest;
         if (!this.files.has(tarPath) || !this.dirs.has(outPath)) {
           return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+        }
+        if (this.opts.tarExtractError) {
+          return this._reply(id, undefined, { status: this.opts.tarExtractError });
         }
         this.extracted.push({ tarPath, outPath });
         if (this.opts.onTarExtract) this.opts.onTarExtract({ tarPath, outPath, flipper: this });

@@ -17,6 +17,7 @@
 
 export const REPO = "calvingunther66/flipware";
 export const ASSET_PACKS_URL = "https://up.momentum-fw.dev/asset-packs/directory.json";
+export const ASSET_PACKS_ORIGIN = new URL(ASSET_PACKS_URL).origin;
 const GITHUB_API = "https://api.github.com";
 const UA = "flipware-site (+https://flipware-fw.dev)";
 
@@ -186,10 +187,37 @@ async function assetPacksCatalog(request, ctx) {
   });
 }
 
+function isAllowedPackOrigin(url) {
+  try {
+    return new URL(url).origin === ASSET_PACKS_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchPackArchive(target) {
+  let url = target;
+  for (let hops = 0; hops <= 3; hops++) {
+    if (!isAllowedPackOrigin(url)) return null;
+    const res = await fetch(url, { headers: { "user-agent": UA }, redirect: "manual" });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      if (!loc) return res;
+      url = new URL(loc, url).href;
+      continue;
+    }
+    return res;
+  }
+  return null;
+}
+
 async function downloadAssetPack(request, ctx) {
   const target = new URL(request.url).searchParams.get("url");
   if (!target) {
     return json({ error: "Missing url query parameter." }, 400);
+  }
+  if (!isAllowedPackOrigin(target)) {
+    return json({ error: `Only asset packs hosted on ${ASSET_PACKS_ORIGIN} can be downloaded here.` }, 400);
   }
   const catalogRes = await assetPacksCatalog(request, ctx);
   if (catalogRes.status !== 200) {
@@ -199,7 +227,7 @@ async function downloadAssetPack(request, ctx) {
   const allowed = new Set();
   for (const pack of catalog.packs || []) {
     for (const file of pack.files || []) {
-      if (file && file.type === "pack_targz" && typeof file.url === "string") {
+      if (file && file.type === "pack_targz" && typeof file.url === "string" && isAllowedPackOrigin(file.url)) {
         allowed.add(file.url);
       }
     }
@@ -210,9 +238,12 @@ async function downloadAssetPack(request, ctx) {
   return cached(request, ctx, FILE_TTL, async () => {
     let res;
     try {
-      res = await fetch(target, { headers: { "user-agent": UA }, redirect: "follow" });
+      res = await fetchPackArchive(target);
     } catch (e) {
       return json({ error: `Couldn't reach asset pack host: ${e.message}` }, 502);
+    }
+    if (!res) {
+      return json({ error: `Asset pack download redirected outside ${ASSET_PACKS_ORIGIN}` }, 502);
     }
     if (!res.ok) return json({ error: `Asset pack host answered ${res.status}` }, res.status === 404 ? 404 : 502);
     const rawName = new URL(target).pathname.split("/").pop() || "pack.tar.gz";

@@ -424,3 +424,41 @@ test("/api/asset-packs/download caches different pack URLs under distinct canoni
     );
   });
 });
+
+test("/api/asset-packs/download rejects off-origin URLs even if listed in catalog and refuses cross-origin redirects", async () => {
+  const offOriginUrl = "https://evil.example/builds/asset-packs/bad/download/bad.tar.gz";
+  const redirectUrl = "https://up.momentum-fw.dev/builds/asset-packs/redir/download/redir.tar.gz";
+  const catalogWithBadHost = {
+    packs: [
+      {
+        id: "bad-host",
+        name: "Bad Host",
+        files: [{ url: offOriginUrl, type: "pack_targz", sha256: "4".repeat(64) }],
+      },
+      {
+        id: "redir-pack",
+        name: "Redir Pack",
+        files: [{ url: redirectUrl, type: "pack_targz", sha256: "5".repeat(64) }],
+      },
+    ],
+  };
+
+  await withFetch(
+    (url) => {
+      if (url === ASSET_PACKS_URL) return Response.json(catalogWithBadHost);
+      if (url === redirectUrl) {
+        return new Response(null, { status: 302, headers: { location: "https://evil.example/hijack.tar.gz" } });
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async (seen) => {
+      const badRes = await call(`/api/asset-packs/download?url=${encodeURIComponent(offOriginUrl)}`);
+      assert.equal(badRes.status, 400);
+      assert.ok(!seen.includes(offOriginUrl), "off-origin URL must never be fetched");
+
+      const redirRes = await call(`/api/asset-packs/download?url=${encodeURIComponent(redirectUrl)}`);
+      assert.equal(redirRes.status, 502);
+      assert.ok(!seen.includes("https://evil.example/hijack.tar.gz"), "cross-origin redirect must not be followed");
+    },
+  );
+});

@@ -64,9 +64,12 @@ test("RPC storage methods: listDir, readFile, deletePath, tarExtract match .prot
   const readBack = await session.readFile("/ext/demo/big.bin");
   assert.deepEqual(Buffer.from(readBack), Buffer.from(big));
 
-  // tarExtract
+  // tarExtract & rename
   await session.tarExtract("/ext/demo/big.bin", "/ext/demo/sub");
   assert.deepEqual(flipper.extracted, [{ tarPath: "/ext/demo/big.bin", outPath: "/ext/demo/sub" }]);
+  await session.rename("/ext/demo/a.txt", "/ext/demo/a-renamed.txt");
+  assert.equal(await session.stat("/ext/demo/a.txt"), null);
+  assert.ok(await session.stat("/ext/demo/a-renamed.txt"));
 
   // non-recursive delete of non-empty dir fails with ERROR_STORAGE_DIR_NOT_EMPTY
   await assert.rejects(session.deletePath("/ext/demo"), (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_DIR_NOT_EMPTY");
@@ -134,9 +137,9 @@ test("installPack verifies SHA-256 before writing, extracts, cleans up tmp, and 
 
   // Successful install + update + remove lifecycle
   const { flipper, session } = await connect({
-    onTarExtract: ({ flipper: f }) => {
-      f.dirs.add(`${PACKS_DIR}/Retro`);
-      f.files.set(`${PACKS_DIR}/Retro/manifest.txt`, enc.encode("v1"));
+    onTarExtract: ({ outPath, flipper: f }) => {
+      f.dirs.add(`${outPath}/Retro`);
+      f.files.set(`${outPath}/Retro/manifest.txt`, enc.encode("v1"));
     },
   });
 
@@ -144,15 +147,19 @@ test("installPack verifies SHA-256 before writing, extracts, cleans up tmp, and 
     fetchArchive: async () => archiveBytes,
   });
   assert.deepEqual(manifest1, { sha256: archiveSha, folders: ["Retro"] });
-  // Temp archive cleaned up
+  // Temp archive and staging dir cleaned up
   assert.equal(flipper.files.has(`${TMP_DIR}/retro-pack.tar.gz`), false);
-  // Extraction called
-  assert.deepEqual(flipper.extracted, [{ tarPath: `${TMP_DIR}/retro-pack.tar.gz`, outPath: PACKS_DIR }]);
+  assert.equal(flipper.dirs.has(`${TMP_DIR}/retro-pack.stage`), false);
+  assert.equal(flipper.dirs.has(`${TMP_DIR}/retro-pack.bak`), false);
+  // Extraction targeted staging directory, then moved into PACKS_DIR
+  assert.deepEqual(flipper.extracted, [{ tarPath: `${TMP_DIR}/retro-pack.tar.gz`, outPath: `${TMP_DIR}/retro-pack.stage` }]);
+  assert.equal(flipper.dirs.has(`${PACKS_DIR}/Retro`), true);
+  assert.equal(dec.decode(flipper.files.get(`${PACKS_DIR}/Retro/manifest.txt`)), "v1");
   // Manifest written in Momentum format
   const rawManifest = JSON.parse(dec.decode(flipper.files.get(`${MANIFESTS_DIR}/retro-pack.pack`)));
   assert.deepEqual(rawManifest, { sha256: archiveSha, folders: ["Retro"] });
 
-  // Update: old folder is deleted before new archive is extracted
+  // Failed extract on update: old pack folders and manifest stay intact
   const archiveV2 = enc.encode("fake-tar-gz-bytes-v2");
   const shaV2 = sha(archiveV2);
   const packV2 = {
@@ -160,11 +167,29 @@ test("installPack verifies SHA-256 before writing, extracts, cleans up tmp, and 
     files: [{ ...pack.files[0], sha256: shaV2 }],
     stats: { folders: ["RetroV2"] },
   };
+  const installedBeforeFail = await readInstalledManifests(session);
+  assert.equal(getPackStatus(packV2, installedBeforeFail), "update");
+
+  flipper.opts.tarExtractError = 11; // ERROR_STORAGE_INTERNAL
+  await assert.rejects(
+    installPack(session, packV2, {
+      fetchArchive: async () => archiveV2,
+      installedManifest: installedBeforeFail.get("retro-pack"),
+    }),
+    (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_INTERNAL",
+  );
+  flipper.opts.tarExtractError = null;
+  assert.equal(flipper.dirs.has(`${PACKS_DIR}/Retro`), true, "old pack folder must remain intact after failed extract");
+  assert.equal(dec.decode(flipper.files.get(`${PACKS_DIR}/Retro/manifest.txt`)), "v1");
+  assert.equal(flipper.files.has(`${TMP_DIR}/retro-pack.tar.gz`), false, "temp archive cleaned up after failed extract");
+  assert.equal(flipper.dirs.has(`${TMP_DIR}/retro-pack.stage`), false, "staging dir cleaned up after failed extract");
+
+  // Update: old folder stays intact during extraction, then is replaced after swap
   let oldFolderExistedAtExtract = null;
-  flipper.opts.onTarExtract = ({ flipper: f }) => {
+  flipper.opts.onTarExtract = ({ outPath, flipper: f }) => {
     oldFolderExistedAtExtract = f.dirs.has(`${PACKS_DIR}/Retro`);
-    f.dirs.add(`${PACKS_DIR}/RetroV2`);
-    f.files.set(`${PACKS_DIR}/RetroV2/manifest.txt`, enc.encode("v2"));
+    f.dirs.add(`${outPath}/RetroV2`);
+    f.files.set(`${outPath}/RetroV2/manifest.txt`, enc.encode("v2"));
   };
 
   const installedMap = await readInstalledManifests(session);
@@ -174,9 +199,14 @@ test("installPack verifies SHA-256 before writing, extracts, cleans up tmp, and 
     fetchArchive: async () => archiveV2,
     installedManifest: installedMap.get("retro-pack"),
   });
-  assert.equal(oldFolderExistedAtExtract, false, "old pack folder should be removed before extraction");
+  assert.equal(oldFolderExistedAtExtract, true, "old pack folder should still exist while new archive extracts");
+  assert.equal(flipper.dirs.has(`${PACKS_DIR}/Retro`), false, "old pack folder should be removed after staged swap");
+  assert.equal(flipper.dirs.has(`${PACKS_DIR}/RetroV2`), true, "new pack folder should be moved into PACKS_DIR");
+  assert.equal(dec.decode(flipper.files.get(`${PACKS_DIR}/RetroV2/manifest.txt`)), "v2");
   assert.deepEqual(manifest2, { sha256: shaV2, folders: ["RetroV2"] });
   assert.equal(flipper.files.has(`${TMP_DIR}/retro-pack.tar.gz`), false);
+  assert.equal(flipper.dirs.has(`${TMP_DIR}/retro-pack.stage`), false);
+  assert.equal(flipper.dirs.has(`${TMP_DIR}/retro-pack.bak`), false);
 
   // Remove: deletes folders and manifest
   await removePack(session, packV2, { installedManifest: manifest2 });

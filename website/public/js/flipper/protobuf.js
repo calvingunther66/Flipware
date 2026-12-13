@@ -33,6 +33,7 @@ export const MAIN = {
   storageMkdirRequest: 13,
   storageMd5sumRequest: 14,
   storageMd5sumResponse: 15,
+  storageRenameRequest: 30,
   storageTarExtractRequest: 71,
   guiStartScreenStreamRequest: 20,
   guiStopScreenStreamRequest: 21,
@@ -204,6 +205,12 @@ const BODY = {
   },
   storageMkdirRequest: (a) => pathOnly(a),
   storageMd5sumRequest: (a) => pathOnly(a),
+  storageRenameRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.oldPath);
+    w.string(2, a.newPath);
+    return w.finish();
+  },
   storageTarExtractRequest: (a) => {
     const w = new Writer();
     w.string(1, a.tarPath);

@@ -111,11 +111,12 @@ async function deletePackFolders(session, folders) {
  * Steps:
  * 1. Download .tar.gz archive via fetchArchive(url, onDownloadProgress).
  * 2. Verify SHA-256 against catalog entry before touching the Flipper.
- * 3. If updating/reflashing, remove previous folders listed in installedManifest.
- * 4. Upload archive to /ext/.tmp/flipware/<pack.id>.tar.gz.
- * 5. Extract archive to /ext/asset_packs via storageTarExtractRequest.
- * 6. Remove temporary archive from /ext/.tmp/flipware/.
- * 7. Write Momentum-compatible manifest to /ext/asset_packs/.manifests/<pack.id>.pack.
+ * 3. Upload archive to /ext/.tmp/flipware/<pack.id>.tar.gz.
+ * 4. Extract archive to a staging folder /ext/.tmp/flipware/<pack.id>.stage via
+ *    storageTarExtractRequest so a failed extract never removes the existing pack.
+ * 5. Back up any previous/colliding folders, move staged folders into /ext/asset_packs
+ *    (rolling back on failure), and delete temporary/backup files.
+ * 6. Write Momentum-compatible manifest to /ext/asset_packs/.manifests/<pack.id>.pack.
  */
 export async function installPack(
   session,
@@ -155,14 +156,13 @@ export async function installPack(
     }
   }
 
-  if (installedManifest?.folders?.length) {
-    onStage("Removing previous version…", 0);
-    await deletePackFolders(session, installedManifest.folders);
-  }
-
   await ensureDirs(session);
   const tmpPath = `${TMP_DIR}/${pack.id}.tar.gz`;
+  const stageDir = `${TMP_DIR}/${pack.id}.stage`;
+  const backupDir = `${TMP_DIR}/${pack.id}.bak`;
   let uploaded = false;
+  let stageCreated = false;
+  let backupCreated = false;
   try {
     onStage("Uploading to Flipper…", 0);
     await session.writeFile(tmpPath, bytes, (sent, total) => {
@@ -171,8 +171,72 @@ export async function installPack(
     });
     uploaded = true;
 
+    await session.deletePath(stageDir, { recursive: true });
+    await session.mkdir(stageDir);
+    stageCreated = true;
+
     onStage("Extracting on Flipper…", 100);
-    await session.tarExtract(tmpPath, PACKS_DIR);
+    await session.tarExtract(tmpPath, stageDir);
+
+    // Free SD space immediately once extraction completes.
+    await session.deletePath(tmpPath);
+    uploaded = false;
+
+    const stagedEntries = (await session.listDir(stageDir)) || [];
+    const stagedNames = stagedEntries.map((e) => e.name).filter(isSafeSegment);
+
+    const toReplace = [];
+    const seenReplace = new Set();
+    for (const folder of installedManifest?.folders || []) {
+      if (isSafeFolderPath(folder) && !seenReplace.has(folder)) {
+        seenReplace.add(folder);
+        toReplace.push(folder);
+      }
+    }
+    for (const name of stagedNames) {
+      if (!seenReplace.has(name)) {
+        seenReplace.add(name);
+        toReplace.push(name);
+      }
+    }
+
+    const backedUp = [];
+    const movedIn = [];
+    if (toReplace.length) {
+      await session.deletePath(backupDir, { recursive: true });
+      await session.mkdir(backupDir);
+      backupCreated = true;
+    }
+
+    onStage("Installing extracted pack…", 100);
+    try {
+      for (let i = 0; i < toReplace.length; i++) {
+        const orig = `${PACKS_DIR}/${toReplace[i]}`;
+        if (await session.stat(orig)) {
+          const bak = `${backupDir}/${i}`;
+          await session.rename(orig, bak);
+          backedUp.push({ orig, bak });
+        }
+      }
+      for (const name of stagedNames) {
+        const src = `${stageDir}/${name}`;
+        const dest = `${PACKS_DIR}/${name}`;
+        await session.rename(src, dest);
+        movedIn.push(dest);
+      }
+    } catch (swapErr) {
+      for (const dest of movedIn) {
+        try {
+          await session.deletePath(dest, { recursive: true });
+        } catch {}
+      }
+      for (const { orig, bak } of backedUp.reverse()) {
+        try {
+          await session.rename(bak, orig);
+        } catch {}
+      }
+      throw swapErr;
+    }
   } finally {
     if (uploaded) {
       try {
@@ -180,6 +244,16 @@ export async function installPack(
       } catch {
         // Ignore cleanup failure if the Flipper disconnected mid-operation.
       }
+    }
+    if (stageCreated) {
+      try {
+        await session.deletePath(stageDir, { recursive: true });
+      } catch {}
+    }
+    if (backupCreated) {
+      try {
+        await session.deletePath(backupDir, { recursive: true });
+      } catch {}
     }
   }
 

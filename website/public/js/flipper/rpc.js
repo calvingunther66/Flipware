@@ -286,6 +286,11 @@ export class RpcSession {
     }
   }
 
+  // Rename or move a file or folder on the Flipper's storage.
+  async rename(oldPath, newPath) {
+    await this.request("storageRenameRequest", { oldPath, newPath }, { timeout: 60000 });
+  }
+
   // Extract a .tar or .tar.gz archive on the Flipper's SD card (protobuf >= 0.23).
   async tarExtract(tarPath, outPath) {
     await this.request("storageTarExtractRequest", { tarPath, outPath }, { timeout: 300000 });
