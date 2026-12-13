@@ -11,10 +11,12 @@
   <script type="module" src="/js/update-page.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top">
     <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
-    <nav>
+    <nav aria-label="Primary">
       <a href="/update/" aria-current="page">Install</a>
+      <a href="/asset-packs/">Asset Packs</a>
       <a href="/#features">Features</a>
       <a href="/releases/">Releases</a>
       <a href="/docs/">Docs</a>
@@ -23,7 +25,7 @@
     </nav>
   </header>
 
-  <main>
+  <main id="main" tabindex="-1">
     <section class="page-head">
       <h1>Install in your browser</h1>
       <p class="lede left">Plug your Flipper Zero into this computer with a USB cable, pick a release and press
