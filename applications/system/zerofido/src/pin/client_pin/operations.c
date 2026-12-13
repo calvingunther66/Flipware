@@ -163,7 +163,8 @@ static uint8_t zf_client_pin_decrypt_new_pin(const ZfClientPinRequest *request,
     size_t decrypted_len = 0;
 
     if (!zf_pin_protocol_decrypt(request->pin_protocol, protocol_keys, request->new_pin_enc,
-                                 request->new_pin_enc_len, new_pin_plain, &decrypted_len) ||
+                                 request->new_pin_enc_len, new_pin_plain, new_pin_plain_len,
+                                 &decrypted_len) ||
         decrypted_len != new_pin_plain_len) {
         ZF_PIN_OP_DIAG("cmd=CP newpin decrypt fail dec=%u exp=%u", (unsigned)decrypted_len,
                        (unsigned)new_pin_plain_len);
@@ -290,7 +291,8 @@ uint8_t zf_client_pin_handle_change_pin(Storage *storage, ZfClientPinState *stat
         goto cleanup;
     }
     if (!zf_pin_protocol_decrypt(request->pin_protocol, protocol_keys, request->pin_hash_enc,
-                                 request->pin_hash_enc_len, current_pin_hash, &decrypted_len) ||
+                                 request->pin_hash_enc_len, current_pin_hash,
+                                 sizeof(scratch->current_pin_hash), &decrypted_len) ||
         decrypted_len != ZF_PIN_HASH_LEN) {
         status = zf_pin_auth_failure(storage, state);
         goto cleanup;
@@ -384,7 +386,8 @@ uint8_t zf_client_pin_handle_get_pin_token(
                                     request->pin_hash_enc_len);
     ZF_PIN_OP_DIAG("cmd=%s decrypt", permissions_mode ? "CP-PT" : "CP-TK");
     if (!zf_pin_protocol_decrypt(request->pin_protocol, protocol_keys, request->pin_hash_enc,
-                                 request->pin_hash_enc_len, pin_hash_plain, &pin_hash_plain_len) ||
+                                 request->pin_hash_enc_len, pin_hash_plain,
+                                 sizeof(scratch->pin_hash_plain), &pin_hash_plain_len) ||
         pin_hash_plain_len != ZF_PIN_HASH_LEN) {
         status = zf_pin_auth_failure(storage, state);
         goto cleanup;
