@@ -71,24 +71,109 @@
   function setupBanner() {
     var banner = document.getElementById("consent");
     if (!banner) return;
-    var show = function () {
-      banner.hidden = false;
-    };
-    if (!choice) show();
+    var reopen = document.getElementById("consent-open");
+    var hasDialogApi =
+      typeof banner.showModal === "function" &&
+      typeof banner.show === "function" &&
+      typeof banner.close === "function";
+    var returnFocusTo = null;
+    var isModalOpen = false;
+
+    function isOpen() {
+      return hasDialogApi ? banner.open : banner.hasAttribute("open") && !banner.hidden;
+    }
+
+    function restoreFocus() {
+      if (isOpen()) return;
+      isModalOpen = false;
+      if (returnFocusTo) {
+        var target = returnFocusTo;
+        returnFocusTo = null;
+        if (typeof target.focus === "function") target.focus();
+      }
+    }
+
+    function openNonModal() {
+      returnFocusTo = null;
+      isModalOpen = false;
+      if (hasDialogApi) {
+        if (!banner.open) {
+          var prevFocus = document.activeElement;
+          banner.show();
+          if (banner.contains(document.activeElement)) {
+            if (prevFocus && prevFocus !== document.body && typeof prevFocus.focus === "function") {
+              prevFocus.focus({ preventScroll: true });
+            } else if (typeof document.activeElement.blur === "function") {
+              document.activeElement.blur();
+            }
+          }
+        }
+      } else {
+        banner.setAttribute("open", "");
+        banner.hidden = false;
+      }
+    }
+
+    function openModal(trigger) {
+      if (hasDialogApi) {
+        if (banner.open) banner.close();
+        returnFocusTo = trigger || null;
+        isModalOpen = true;
+        banner.showModal();
+      } else {
+        returnFocusTo = trigger || null;
+        isModalOpen = true;
+        banner.setAttribute("open", "");
+        banner.hidden = false;
+        var firstBtn = banner.querySelector("button");
+        if (firstBtn && typeof firstBtn.focus === "function") firstBtn.focus();
+      }
+    }
+
+    function closeBanner() {
+      if (hasDialogApi) {
+        if (banner.open) banner.close();
+      } else {
+        banner.removeAttribute("open");
+        banner.hidden = true;
+        restoreFocus();
+      }
+    }
+
+    if (!choice) openNonModal();
+
     banner.addEventListener("click", function (e) {
-      var v = e.target && e.target.getAttribute("data-consent");
+      var target = e.target && e.target.closest ? e.target.closest("[data-consent], [data-consent-close]") : e.target;
+      if (!target) return;
+      if (target.hasAttribute("data-consent-close")) {
+        closeBanner();
+        return;
+      }
+      var v = target.getAttribute("data-consent");
       if (!v) return;
       choice = v;
       saveChoice(v);
       gtag("consent", "update", { analytics_storage: v });
-      banner.hidden = true;
+      closeBanner();
     });
-    var reopen = document.getElementById("consent-open");
-    if (reopen)
+
+    banner.addEventListener("cancel", function () {
+      if (!hasDialogApi) closeBanner();
+    });
+    banner.addEventListener("close", restoreFocus);
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && isOpen() && (!isModalOpen || !hasDialogApi)) {
+        closeBanner();
+      }
+    });
+
+    if (reopen) {
       reopen.addEventListener("click", function (e) {
         e.preventDefault();
-        show();
+        openModal(reopen);
       });
+    }
   }
 
   function setupCtas() {

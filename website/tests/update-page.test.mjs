@@ -48,7 +48,7 @@ const until = async (check, what, ms = 20000) => {
   }
 };
 
-async function openPage({ flipperOpts = {}, serial = true, sha = null, openError = null, failReleases = false, clipboard = undefined, hasSums = true, inlineSha = false, failTgzOnce = false, failSums = false } = {}) {
+async function openPage({ flipperOpts = {}, serial = true, sha = null, openError = null, failReleases = false, clipboard = undefined, hasSums = true, inlineSha = false, failTgzOnce = false, failSums = false, releases = null } = {}) {
   const tgz = samplePackage();
   const sum = sha ?? createHash("sha256").update(tgz).digest("hex");
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/update/" });
@@ -62,21 +62,20 @@ async function openPage({ flipperOpts = {}, serial = true, sha = null, openError
     name: "flpw-test",
     prerelease: false,
     date: "2026-12-07T00:00:00Z",
-    url: "https://github.com/calvingunther66/flipware/releases/tag/flpw-test",
-    notes: "",
     package: inlineSha ? { name: pkgName, size: tgz.length, sha256: sum } : { name: pkgName, size: tgz.length },
-    assets: hasSums ? [{ name: pkgName, size: tgz.length }, { name: "SHA256SUMS", size: 120 }] : [{ name: pkgName, size: tgz.length }],
+    hasSums,
   };
+  const list = releases ?? [release];
   let tgzAttempts = 0;
   const fetchMock = async (url) => {
     fetches.push(String(url));
     const parsedUrl = new URL(String(url), "https://flipware-fw.dev");
-    if (url === "/api/releases" || parsedUrl.hostname === "api.github.com") {
+    if (url === "/api/releases?view=installer" || parsedUrl.hostname === "api.github.com") {
       if (releaseFailLeft > 0) {
         releaseFailLeft--;
         return new Response("{}", { status: 502 });
       }
-      return Response.json({ releases: [release] });
+      return Response.json({ releases: list });
     }
     if (url === `/api/download/flpw-test/${release.package.name}`) {
       tgzAttempts += 1;
@@ -421,4 +420,12 @@ test("Copy log and Download log work with and without navigator.clipboard", asyn
   $2("log").textContent = "fallback test\n";
   $2("copy-log").click();
   await until(() => /Copy unavailable|Copied/.test($2("log-status").textContent), "fallback status");
+});
+
+test("requests /api/releases?view=installer and preserves empty-state message when releases lack packages", async () => {
+  const { $, fetches } = await openPage({
+    releases: [{ tag: "v1.0.0", name: "First", prerelease: false, date: "2026-11-01T00:00:00Z", package: null, hasSums: false }],
+  });
+  await until(() => $("release").textContent.includes("No release with an update package yet"), "empty package message");
+  assert.deepEqual(fetches, ["/api/releases?view=installer"]);
 });
