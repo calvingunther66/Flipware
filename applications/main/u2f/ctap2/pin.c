@@ -467,10 +467,11 @@ bool fido2_pin_decrypt_with_protocol(
     const uint8_t* enc,
     size_t enc_len,
     uint8_t* plain,
+    size_t plain_capacity,
     size_t* plain_len) {
     if(!aes_key || !enc || !plain || !plain_len) return false;
     if(protocol == FIDO2_PIN_PROTOCOL_V1) {
-        if(enc_len == 0 || (enc_len % 16U) != 0) return false;
+        if(enc_len == 0 || (enc_len % 16U) != 0 || enc_len > plain_capacity) return false;
         uint8_t zero_iv[16] = {0};
         if(!fido2_crypto_aes256_cbc_decrypt(aes_key, zero_iv, enc, plain, enc_len)) return false;
         *plain_len = enc_len;
@@ -480,6 +481,7 @@ bool fido2_pin_decrypt_with_protocol(
         const uint8_t* iv = enc;
         const uint8_t* ct = enc + FIDO2_PIN_IV_LEN;
         size_t ct_len = enc_len - FIDO2_PIN_IV_LEN;
+        if(ct_len > plain_capacity) return false;
         if(!fido2_crypto_aes256_cbc_decrypt(aes_key, iv, ct, plain, ct_len)) return false;
         *plain_len = ct_len;
         return true;
@@ -723,9 +725,10 @@ uint8_t fido2_pin_handle_command(
             proto, hmac_key, new_pin_enc, new_pin_enc_len, NULL, 0, pin_auth, pin_auth_len);
         uint8_t plain[80] = {0};
         size_t plain_len = 0;
-        bool dec_ok = mac_ok && new_pin_enc_len <= sizeof(plain) &&
-                      fido2_pin_decrypt_with_protocol(
-                          proto, aes_key, new_pin_enc, new_pin_enc_len, plain, &plain_len);
+        bool dec_ok =
+            mac_ok && new_pin_enc_len <= sizeof(plain) &&
+            fido2_pin_decrypt_with_protocol(
+                proto, aes_key, new_pin_enc, new_pin_enc_len, plain, sizeof(plain), &plain_len);
         fido2_crypto_secure_zero(aes_key, sizeof(aes_key));
         fido2_crypto_secure_zero(hmac_key, sizeof(hmac_key));
 
@@ -773,12 +776,24 @@ uint8_t fido2_pin_handle_command(
         size_t dec_hash_len = 0;
         uint8_t dec_new[80] = {0};
         size_t dec_new_len = 0;
-        bool dec_ok =
-            mac_ok && pin_hash_enc_len <= sizeof(dec_hash) && new_pin_enc_len <= sizeof(dec_new) &&
-            fido2_pin_decrypt_with_protocol(
-                proto, aes_key, pin_hash_enc, pin_hash_enc_len, dec_hash, &dec_hash_len) &&
-            fido2_pin_decrypt_with_protocol(
-                proto, aes_key, new_pin_enc, new_pin_enc_len, dec_new, &dec_new_len);
+        bool dec_ok = mac_ok && pin_hash_enc_len <= sizeof(dec_hash) &&
+                      new_pin_enc_len <= sizeof(dec_new) &&
+                      fido2_pin_decrypt_with_protocol(
+                          proto,
+                          aes_key,
+                          pin_hash_enc,
+                          pin_hash_enc_len,
+                          dec_hash,
+                          sizeof(dec_hash),
+                          &dec_hash_len) &&
+                      fido2_pin_decrypt_with_protocol(
+                          proto,
+                          aes_key,
+                          new_pin_enc,
+                          new_pin_enc_len,
+                          dec_new,
+                          sizeof(dec_new),
+                          &dec_new_len);
         fido2_crypto_secure_zero(aes_key, sizeof(aes_key));
         fido2_crypto_secure_zero(hmac_key, sizeof(hmac_key));
 
@@ -899,9 +914,14 @@ uint8_t fido2_pin_handle_command(
 
         uint8_t dec_hash[32] = {0};
         size_t dec_hash_len = 0;
-        bool dec_ok = pin_hash_enc_len <= sizeof(dec_hash) &&
-                      fido2_pin_decrypt_with_protocol(
-                          proto, aes_key, pin_hash_enc, pin_hash_enc_len, dec_hash, &dec_hash_len);
+        bool dec_ok = pin_hash_enc_len <= sizeof(dec_hash) && fido2_pin_decrypt_with_protocol(
+                                                                  proto,
+                                                                  aes_key,
+                                                                  pin_hash_enc,
+                                                                  pin_hash_enc_len,
+                                                                  dec_hash,
+                                                                  sizeof(dec_hash),
+                                                                  &dec_hash_len);
         fido2_crypto_secure_zero(hmac_key, sizeof(hmac_key));
 
         if(!dec_ok || dec_hash_len != FIDO2_PIN_HASH_LEN) {

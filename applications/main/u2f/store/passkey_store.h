@@ -95,6 +95,13 @@ bool passkey_store_update_user_info(
     const char* user_name,
     const char* user_display_name);
 
+bool passkey_store_has_resident_for_user(
+    const Fido2CredentialStore* store,
+    const char* dir,
+    const char* rp_id,
+    const uint8_t* user_id,
+    size_t user_id_len);
+
 bool passkey_store_delete_resident_for_user(
     Fido2CredentialStore* store,
     const char* dir,

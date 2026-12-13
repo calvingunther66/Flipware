@@ -140,7 +140,7 @@ function show(releases) {
     notes.innerHTML = r.notes ? render(r.notes, { headingOffset: 1 }) : "<p>No notes.</p>";
     const assets = el("div", { class: "assets" });
     if (r.package) {
-      assets.append(el("a", { class: "btn primary", href: "/update/", "data-cta": "release_install" }, "Install in browser"));
+      assets.append(el("a", { class: "btn primary", href: "/update/?tag=" + encodeURIComponent(r.tag), "data-cta": "release_install" }, "Install in browser"));
     }
     for (const a of [...(r.assets || [])].filter((a) => rank(a.name) < 99).sort((x, y) => rank(x.name) - rank(y.name))) {
       assets.append(el("a", { class: "btn", href: a.url }, `${a.name}${a.size && a.size >= 104858 ? ` (${mb(a.size)})` : ""}`));

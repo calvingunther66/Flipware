@@ -174,10 +174,10 @@ export class MockFlipper {
           ["hardware_name", "Testy"],
           ["hardware_target", this.opts.target],
           ["hardware_region", String(this.opts.region)],
-          ["firmware_origin_fork", this.opts.firmwareOrigin],
-          ["firmware_version", this.opts.firmwareVersion],
-          ["firmware_api_major", String(this.opts.firmwareApiMajor)],
-          ["firmware_api_minor", String(this.opts.firmwareApiMinor)],
+          ["firmware_origin_fork", this.opts.firmware_origin_fork ?? this.opts.firmwareOrigin],
+          ["firmware_version", this.opts.firmware_version ?? this.opts.firmwareVersion],
+          ["firmware_api_major", String(this.opts.firmware_api_major ?? this.opts.firmwareApiMajor)],
+          ["firmware_api_minor", String(this.opts.firmware_api_minor ?? this.opts.firmwareApiMinor)],
         ];
         if (this.opts.firmwareBuildDate) kv.push(["firmware_build_date", this.opts.firmwareBuildDate]);
         if (this.opts.radioAlive === true) {

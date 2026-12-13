@@ -532,7 +532,13 @@ static void test_ctap2_full_flow(void) {
     uint8_t pin_token[32];
     size_t pin_token_len = 0;
     assert(fido2_pin_decrypt_with_protocol(
-        FIDO2_PIN_PROTOCOL_V2, aes_key, enc_tok, enc_tok_len, pin_token, &pin_token_len));
+        FIDO2_PIN_PROTOCOL_V2,
+        aes_key,
+        enc_tok,
+        enc_tok_len,
+        pin_token,
+        sizeof(pin_token),
+        &pin_token_len));
     assert(pin_token_len == 32);
 
     uint8_t mc_pin_auth[32];
@@ -1115,7 +1121,13 @@ static void test_ctap21_features(void) {
     uint8_t pin_token[32];
     size_t pt_len = 0;
     assert(fido2_pin_decrypt_with_protocol(
-               FIDO2_PIN_PROTOCOL_V2, aes_key, enc_tok, enc_tok_len, pin_token, &pt_len) &&
+               FIDO2_PIN_PROTOCOL_V2,
+               aes_key,
+               enc_tok,
+               enc_tok_len,
+               pin_token,
+               sizeof(pin_token),
+               &pt_len) &&
            pt_len == 32);
 
     /* 4. credentialManagement: getCredsMetadata (0x01) */
@@ -1386,6 +1398,219 @@ static void test_ctap21_features(void) {
         0, false);
     rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
     assert(rlen == 1 && resp[0] == FIDO2_ERR_PIN_REQUIRED);
+
+    fido2_engine_deinit(&engine);
+    passkey_store_set_host_test_env(NULL, NULL, NULL, NULL);
+}
+
+static int count_pk_files(const char* dir_path) {
+    DIR* d = opendir(dir_path);
+    assert(d != NULL);
+    struct dirent* ent;
+    int pk_count = 0;
+    while((ent = readdir(d)) != NULL) {
+        size_t nl = strlen(ent->d_name);
+        if(nl > 3 && strcmp(ent->d_name + nl - 3, ".pk") == 0) pk_count++;
+    }
+    closedir(d);
+    return pk_count;
+}
+
+static void test_resident_overwrite_deferred(void) {
+    char tmp_dir[] = "/tmp/u2f_rk_defer_XXXXXX";
+    assert(mkdtemp(tmp_dir) != NULL);
+
+    char state_path[256];
+    snprintf(state_path, sizeof(state_path), "%s/int.state", tmp_dir);
+    char store_dir[256];
+    snprintf(store_dir, sizeof(store_dir), "%s/store", tmp_dir);
+    assert(mkdir(store_dir, 0700) == 0);
+    passkey_store_set_host_test_env(state_path, NULL, NULL, NULL);
+
+    TestCtx ctx = {.counter = 0, .now_ms = 1000, .next_approval = Fido2ApprovalApproved};
+    memset(ctx.legacy_device_key, 0x42, sizeof(ctx.legacy_device_key));
+
+    Fido2Engine engine;
+    assert(fido2_engine_init(
+        &engine,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+
+    uint8_t req[1024];
+    uint8_t resp[1100];
+    uint8_t cdh[32];
+    memset(cdh, 0xBB, sizeof(cdh));
+    const uint8_t uid[] = {0x01, 0x02, 0x03, 0x04};
+
+    /* 1. Seed 1 resident passkey for ("example.com", {0x01,0x02,0x03,0x04}) */
+    size_t qlen = build_make_cred_req(
+        req,
+        sizeof(req),
+        cdh,
+        "example.com",
+        uid,
+        sizeof(uid),
+        "alice@example.com",
+        true,
+        NULL,
+        0,
+        NULL,
+        0,
+        0,
+        false);
+    size_t rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+    assert(engine.store.count == 1);
+    assert(count_pk_files(store_dir) == 1);
+
+    uint8_t orig_cred_id[FIDO2_CREDENTIAL_ID_LEN];
+    memcpy(orig_cred_id, engine.store.entries[0].credential_id, FIDO2_CREDENTIAL_ID_LEN);
+
+    /* 2. Denied / timed-out / canceled makeCredential must NOT delete existing resident key */
+    const struct {
+        Fido2ApprovalResult approval;
+        uint8_t expected_status;
+    } cases[] = {
+        {Fido2ApprovalDenied, FIDO2_ERR_OPERATION_DENIED},
+        {Fido2ApprovalTimeout, FIDO2_ERR_USER_ACTION_TIMEOUT},
+        {Fido2ApprovalCanceled, FIDO2_ERR_KEEPALIVE_CANCEL},
+    };
+    for(size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        ctx.next_approval = cases[i].approval;
+        rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+        assert(rlen == 1 && resp[0] == cases[i].expected_status);
+        assert(engine.store.count == 1);
+        assert(count_pk_files(store_dir) == 1);
+        assert(
+            memcmp(engine.store.entries[0].credential_id, orig_cred_id, FIDO2_CREDENTIAL_ID_LEN) ==
+            0);
+    }
+
+    /* Reload from disk to confirm the original credential is still persisted */
+    Fido2CredentialStore reloaded;
+    assert(passkey_store_init(&reloaded, store_dir));
+    assert(reloaded.count == 1);
+    assert(memcmp(reloaded.entries[0].credential_id, orig_cred_id, FIDO2_CREDENTIAL_ID_LEN) == 0);
+
+    /* 3. Approved makeCredential replaces the existing resident credential */
+    ctx.next_approval = Fido2ApprovalApproved;
+    rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+    assert(engine.store.count == 1);
+    assert(count_pk_files(store_dir) == 1);
+    assert(
+        memcmp(engine.store.entries[0].credential_id, orig_cred_id, FIDO2_CREDENTIAL_ID_LEN) != 0);
+
+    uint8_t replaced_cred_id[FIDO2_CREDENTIAL_ID_LEN];
+    memcpy(replaced_cred_id, engine.store.entries[0].credential_id, FIDO2_CREDENTIAL_ID_LEN);
+
+    /* 4. Fill store to FIDO2_MAX_CREDENTIALS and verify full-store overwrite behavior */
+    for(size_t i = 1; i < FIDO2_MAX_CREDENTIALS; i++) {
+        uint8_t fill_uid[4] = {0x10, 0x20, (uint8_t)(i >> 8), (uint8_t)i};
+        char uname[32];
+        snprintf(uname, sizeof(uname), "user%zu@example.com", i);
+        size_t flen = build_make_cred_req(
+            req,
+            sizeof(req),
+            cdh,
+            "example.com",
+            fill_uid,
+            sizeof(fill_uid),
+            uname,
+            true,
+            NULL,
+            0,
+            NULL,
+            0,
+            0,
+            false);
+        rlen = fido2_engine_handle_cbor(&engine, req, flen, resp, sizeof(resp));
+        assert(rlen > 1 && resp[0] == FIDO2_OK);
+    }
+    assert(engine.store.count == FIDO2_MAX_CREDENTIALS);
+    assert(count_pk_files(store_dir) == (int)FIDO2_MAX_CREDENTIALS);
+
+    /* New user at full capacity -> KEY_STORE_FULL */
+    const uint8_t new_uid[] = {0x99, 0x99, 0x99, 0x99};
+    size_t nlen = build_make_cred_req(
+        req,
+        sizeof(req),
+        cdh,
+        "example.com",
+        new_uid,
+        sizeof(new_uid),
+        "new@example.com",
+        true,
+        NULL,
+        0,
+        NULL,
+        0,
+        0,
+        false);
+    rlen = fido2_engine_handle_cbor(&engine, req, nlen, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_KEY_STORE_FULL);
+    assert(engine.store.count == FIDO2_MAX_CREDENTIALS);
+    assert(count_pk_files(store_dir) == (int)FIDO2_MAX_CREDENTIALS);
+
+    /* Non-resident key for existing user at full capacity -> KEY_STORE_FULL */
+    size_t nrk_len = build_make_cred_req(
+        req,
+        sizeof(req),
+        cdh,
+        "example.com",
+        uid,
+        sizeof(uid),
+        "alice@example.com",
+        false,
+        NULL,
+        0,
+        NULL,
+        0,
+        0,
+        false);
+    rlen = fido2_engine_handle_cbor(&engine, req, nrk_len, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_KEY_STORE_FULL);
+    assert(engine.store.count == FIDO2_MAX_CREDENTIALS);
+    assert(count_pk_files(store_dir) == (int)FIDO2_MAX_CREDENTIALS);
+
+    /* Denied overwrite of existing resident key at full capacity -> intact */
+    qlen = build_make_cred_req(
+        req,
+        sizeof(req),
+        cdh,
+        "example.com",
+        uid,
+        sizeof(uid),
+        "alice@example.com",
+        true,
+        NULL,
+        0,
+        NULL,
+        0,
+        0,
+        false);
+    ctx.next_approval = Fido2ApprovalDenied;
+    rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_OPERATION_DENIED);
+    assert(engine.store.count == FIDO2_MAX_CREDENTIALS);
+    assert(count_pk_files(store_dir) == (int)FIDO2_MAX_CREDENTIALS);
+    size_t found_idx = 0;
+    assert(passkey_store_find_by_id(
+        &engine.store, replaced_cred_id, FIDO2_CREDENTIAL_ID_LEN, &found_idx));
+
+    /* Approved overwrite of existing resident key at full capacity -> succeeds */
+    ctx.next_approval = Fido2ApprovalApproved;
+    rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+    assert(engine.store.count == FIDO2_MAX_CREDENTIALS);
+    assert(count_pk_files(store_dir) == (int)FIDO2_MAX_CREDENTIALS);
+    assert(!passkey_store_find_by_id(
+        &engine.store, replaced_cred_id, FIDO2_CREDENTIAL_ID_LEN, &found_idx));
 
     fido2_engine_deinit(&engine);
     passkey_store_set_host_test_env(NULL, NULL, NULL, NULL);
@@ -1921,6 +2146,33 @@ static void parse_assertion_auth_data(
     assert(*out_ad != NULL && *out_ad_len >= 37);
 }
 
+static void extract_hmac_secret_output(
+    const uint8_t* resp,
+    size_t rlen,
+    uint8_t* out_enc,
+    size_t out_cap,
+    size_t* out_len) {
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+    const uint8_t* auth_data = NULL;
+    size_t auth_len = 0;
+    parse_assertion_auth_data(resp, rlen, &auth_data, &auth_len);
+    assert(auth_len > 37 && (auth_data[32] & 0x80U) != 0);
+    Fido2CborCursor ecur;
+    fido2_cbor_cursor_init(&ecur, auth_data + 37, auth_len - 37);
+    size_t emp = 0;
+    assert(fido2_cbor_read_map_start(&ecur, &emp) && emp == 1);
+    const uint8_t* ek = NULL;
+    size_t ekl = 0;
+    assert(
+        fido2_cbor_read_text_ptr(&ecur, &ek, &ekl) && ekl == 11 &&
+        memcmp(ek, "hmac-secret", 11) == 0);
+    const uint8_t* ev = NULL;
+    size_t evl = 0;
+    assert(fido2_cbor_read_bytes_ptr(&ecur, &ev, &evl) && evl <= out_cap);
+    memcpy(out_enc, ev, evl);
+    *out_len = evl;
+}
+
 static void decrypt_hmac_secret_from_auth_data(
     const uint8_t* ad,
     size_t ad_len,
@@ -1943,8 +2195,333 @@ static void decrypt_hmac_secret_from_auth_data(
     size_t plain_len = 0;
     assert(
         fido2_pin_decrypt_with_protocol(
-            FIDO2_PIN_PROTOCOL_V2, aes_key, enc_out, enc_out_len, out_secret, &plain_len) &&
+            FIDO2_PIN_PROTOCOL_V2, aes_key, enc_out, enc_out_len, out_secret, 32, &plain_len) &&
         plain_len == 32);
+}
+
+static void test_hmac_secret_and_pin_decrypt_capacity(void) {
+    /* 1. Direct capacity checks on fido2_pin_decrypt_with_protocol */
+    uint8_t key[32];
+    memset(key, 0x42, sizeof(key));
+    uint8_t plain_in[80];
+    memset(plain_in, 'A', sizeof(plain_in));
+    uint8_t enc_v1_80[80];
+    size_t enc_len = 0;
+    assert(fido2_pin_encrypt_with_protocol(
+        FIDO2_PIN_PROTOCOL_V1,
+        key,
+        plain_in,
+        sizeof(plain_in),
+        enc_v1_80,
+        sizeof(enc_v1_80),
+        &enc_len));
+    assert(enc_len == 80);
+
+    uint8_t small_buf[64];
+    size_t dec_len = 0;
+    assert(!fido2_pin_decrypt_with_protocol(
+        FIDO2_PIN_PROTOCOL_V1,
+        key,
+        enc_v1_80,
+        sizeof(enc_v1_80),
+        small_buf,
+        sizeof(small_buf),
+        &dec_len));
+
+    uint8_t enc_v2_80[80];
+    assert(fido2_pin_encrypt_with_protocol(
+        FIDO2_PIN_PROTOCOL_V2, key, plain_in, 64, enc_v2_80, sizeof(enc_v2_80), &enc_len));
+    assert(enc_len == 80);
+
+    uint8_t tiny_buf[32];
+    assert(!fido2_pin_decrypt_with_protocol(
+        FIDO2_PIN_PROTOCOL_V2,
+        key,
+        enc_v2_80,
+        sizeof(enc_v2_80),
+        tiny_buf,
+        sizeof(tiny_buf),
+        &dec_len));
+    assert(fido2_pin_decrypt_with_protocol(
+        FIDO2_PIN_PROTOCOL_V2,
+        key,
+        enc_v2_80,
+        sizeof(enc_v2_80),
+        small_buf,
+        sizeof(small_buf),
+        &dec_len));
+    assert(dec_len == 64 && memcmp(small_buf, plain_in, 64) == 0);
+
+    /* 2. End-to-end GetAssertion hmac-secret tests under ASan/UBSan */
+    char tmp_dir[] = "/tmp/fido2_hmac_test_XXXXXX";
+    assert(mkdtemp(tmp_dir) != NULL);
+
+    TestCtx ctx = {
+        .counter = 0,
+        .now_ms = 1000,
+        .next_approval = Fido2ApprovalApproved,
+        .uv_ctx = NULL,
+    };
+    memset(ctx.legacy_device_key, 0x33, sizeof(ctx.legacy_device_key));
+
+    Fido2Engine engine;
+    assert(fido2_engine_init(
+        &engine,
+        tmp_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+
+    /* Create resident credential with hmac-secret extension enabled */
+    uint8_t cdh[32];
+    memset(cdh, 0xAB, sizeof(cdh));
+    uint8_t uid[16] = {1, 2, 3, 4};
+    uint8_t req[FIDO2_MAX_MSG_SIZE];
+    uint8_t resp[FIDO2_MAX_MSG_SIZE];
+    Fido2CborEncoder enc;
+    assert(fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1));
+    req[0] = Fido2CmdMakeCredential;
+    assert(fido2_cbor_encode_map(&enc, 6));
+    assert(fido2_cbor_encode_uint(&enc, 0x01) && fido2_cbor_encode_bytes(&enc, cdh, 32));
+    assert(
+        fido2_cbor_encode_uint(&enc, 0x02) && fido2_cbor_encode_map(&enc, 1) &&
+        fido2_cbor_encode_text(&enc, "id") && fido2_cbor_encode_text(&enc, "hmac.example"));
+    assert(
+        fido2_cbor_encode_uint(&enc, 0x03) && fido2_cbor_encode_map(&enc, 2) &&
+        fido2_cbor_encode_text(&enc, "id") && fido2_cbor_encode_bytes(&enc, uid, sizeof(uid)) &&
+        fido2_cbor_encode_text(&enc, "name") && fido2_cbor_encode_text(&enc, "hmac_user"));
+    assert(
+        fido2_cbor_encode_uint(&enc, 0x04) && fido2_cbor_encode_array(&enc, 1) &&
+        fido2_cbor_encode_map(&enc, 2) && fido2_cbor_encode_text(&enc, "type") &&
+        fido2_cbor_encode_text(&enc, "public-key") && fido2_cbor_encode_text(&enc, "alg") &&
+        fido2_cbor_encode_int(&enc, -7));
+    assert(
+        fido2_cbor_encode_uint(&enc, 0x06) && fido2_cbor_encode_map(&enc, 1) &&
+        fido2_cbor_encode_text(&enc, "hmac-secret") && fido2_cbor_encode_bool(&enc, true));
+    assert(
+        fido2_cbor_encode_uint(&enc, 0x07) && fido2_cbor_encode_map(&enc, 1) &&
+        fido2_cbor_encode_text(&enc, "rk") && fido2_cbor_encode_bool(&enc, true));
+    size_t rlen = fido2_engine_handle_cbor(
+        &engine, req, 1U + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+
+    /* Generate host key agreement pair and derive Protocol V1 and V2 shared keys */
+    Fido2P256KeyAgreement host_ka;
+    assert(fido2_crypto_p256_generate_keypair(
+        host_ka.private_key, host_ka.public_x, host_ka.public_y));
+    uint8_t raw_z[32];
+    assert(fido2_crypto_p256_ecdh_raw(
+        &host_ka, engine.pin.key_agreement.public_x, engine.pin.key_agreement.public_y, raw_z));
+
+    uint8_t shared_key_v1[32];
+    fido2_crypto_sha256(raw_z, sizeof(raw_z), shared_key_v1);
+
+    uint8_t hmac_key_v2[32], aes_key_v2[32];
+    assert(fido2_crypto_hkdf_sha256(
+        NULL, 0, raw_z, sizeof(raw_z), (const uint8_t*)"CTAP2 HMAC key", 14, hmac_key_v2));
+    assert(fido2_crypto_hkdf_sha256(
+        NULL, 0, raw_z, sizeof(raw_z), (const uint8_t*)"CTAP2 AES key", 13, aes_key_v2));
+
+    /* Regression: Protocol V1 with 80-byte saltEnc and valid saltAuth must return INVALID_LENGTH */
+    uint8_t plain_80[80], salt_enc_80[80], zero_iv[16] = {0}, mac_full[32];
+    memset(plain_80, 'A', sizeof(plain_80));
+    assert(fido2_crypto_aes256_cbc_encrypt(
+        shared_key_v1, zero_iv, plain_80, salt_enc_80, sizeof(plain_80)));
+    assert(fido2_crypto_hmac_sha256(shared_key_v1, 32, salt_enc_80, sizeof(salt_enc_80), mac_full));
+    size_t qlen = build_hmac_secret_get_assert_req(
+        req,
+        sizeof(req),
+        "hmac.example",
+        cdh,
+        true,
+        true,
+        host_ka.public_x,
+        host_ka.public_y,
+        salt_enc_80,
+        sizeof(salt_enc_80),
+        mac_full,
+        16,
+        FIDO2_PIN_PROTOCOL_V1,
+        NULL,
+        0,
+        0);
+    rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_INVALID_LENGTH);
+
+    /* Invalid Protocol V1 lengths (16B, 48B) must also return INVALID_LENGTH */
+    const size_t bad_v1_lens[] = {16, 48};
+    for(size_t i = 0; i < sizeof(bad_v1_lens) / sizeof(bad_v1_lens[0]); i++) {
+        size_t blen = bad_v1_lens[i];
+        uint8_t bad_enc[48];
+        assert(fido2_crypto_aes256_cbc_encrypt(shared_key_v1, zero_iv, plain_80, bad_enc, blen));
+        assert(fido2_crypto_hmac_sha256(shared_key_v1, 32, bad_enc, blen, mac_full));
+        qlen = build_hmac_secret_get_assert_req(
+            req,
+            sizeof(req),
+            "hmac.example",
+            cdh,
+            true,
+            true,
+            host_ka.public_x,
+            host_ka.public_y,
+            bad_enc,
+            blen,
+            mac_full,
+            16,
+            FIDO2_PIN_PROTOCOL_V1,
+            NULL,
+            0,
+            0);
+        rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+        assert(rlen == 1 && resp[0] == FIDO2_ERR_INVALID_LENGTH);
+    }
+
+    /* Invalid Protocol V2 lengths (32B, 64B) must return INVALID_LENGTH */
+    const size_t bad_v2_lens[] = {16, 48};
+    for(size_t i = 0; i < sizeof(bad_v2_lens) / sizeof(bad_v2_lens[0]); i++) {
+        size_t pt_len = bad_v2_lens[i];
+        uint8_t bad_enc[64];
+        size_t bad_enc_len = 0;
+        assert(fido2_pin_encrypt_with_protocol(
+            FIDO2_PIN_PROTOCOL_V2,
+            aes_key_v2,
+            plain_80,
+            pt_len,
+            bad_enc,
+            sizeof(bad_enc),
+            &bad_enc_len));
+        assert(fido2_crypto_hmac_sha256(hmac_key_v2, 32, bad_enc, bad_enc_len, mac_full));
+        qlen = build_hmac_secret_get_assert_req(
+            req,
+            sizeof(req),
+            "hmac.example",
+            cdh,
+            true,
+            true,
+            host_ka.public_x,
+            host_ka.public_y,
+            bad_enc,
+            bad_enc_len,
+            mac_full,
+            32,
+            FIDO2_PIN_PROTOCOL_V2,
+            NULL,
+            0,
+            0);
+        rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+        assert(rlen == 1 && resp[0] == FIDO2_ERR_INVALID_LENGTH);
+    }
+
+    /* Valid 1-salt (32B) and 2-salt (64B) requests under both Protocol V1 and Protocol V2 */
+    uint8_t salts[64];
+    for(size_t i = 0; i < sizeof(salts); i++) {
+        salts[i] = (uint8_t)(0x10U + i);
+    }
+
+    const size_t salt_lens[] = {32, 64};
+    for(size_t i = 0; i < sizeof(salt_lens) / sizeof(salt_lens[0]); i++) {
+        size_t slen = salt_lens[i];
+
+        /* Protocol V1 (32B or 64B saltEnc) */
+        uint8_t v1_salt_enc[64];
+        size_t v1_salt_enc_len = 0;
+        assert(fido2_pin_encrypt_with_protocol(
+            FIDO2_PIN_PROTOCOL_V1,
+            shared_key_v1,
+            salts,
+            slen,
+            v1_salt_enc,
+            sizeof(v1_salt_enc),
+            &v1_salt_enc_len));
+        assert(v1_salt_enc_len == slen);
+        assert(fido2_crypto_hmac_sha256(shared_key_v1, 32, v1_salt_enc, v1_salt_enc_len, mac_full));
+        qlen = build_hmac_secret_get_assert_req(
+            req,
+            sizeof(req),
+            "hmac.example",
+            cdh,
+            true,
+            true,
+            host_ka.public_x,
+            host_ka.public_y,
+            v1_salt_enc,
+            v1_salt_enc_len,
+            mac_full,
+            16,
+            FIDO2_PIN_PROTOCOL_V1,
+            NULL,
+            0,
+            0);
+        rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+        uint8_t out_enc_v1[FIDO2_HMAC_OUTPUT_MAX_LEN];
+        size_t out_enc_v1_len = 0;
+        extract_hmac_secret_output(resp, rlen, out_enc_v1, sizeof(out_enc_v1), &out_enc_v1_len);
+        assert(out_enc_v1_len == slen);
+        uint8_t out_plain_v1[64];
+        size_t out_plain_v1_len = 0;
+        assert(fido2_pin_decrypt_with_protocol(
+            FIDO2_PIN_PROTOCOL_V1,
+            shared_key_v1,
+            out_enc_v1,
+            out_enc_v1_len,
+            out_plain_v1,
+            sizeof(out_plain_v1),
+            &out_plain_v1_len));
+        assert(out_plain_v1_len == slen);
+
+        /* Protocol V2 (48B or 80B saltEnc) */
+        uint8_t v2_salt_enc[80];
+        size_t v2_salt_enc_len = 0;
+        assert(fido2_pin_encrypt_with_protocol(
+            FIDO2_PIN_PROTOCOL_V2,
+            aes_key_v2,
+            salts,
+            slen,
+            v2_salt_enc,
+            sizeof(v2_salt_enc),
+            &v2_salt_enc_len));
+        assert(v2_salt_enc_len == slen + FIDO2_PIN_IV_LEN);
+        assert(fido2_crypto_hmac_sha256(hmac_key_v2, 32, v2_salt_enc, v2_salt_enc_len, mac_full));
+        qlen = build_hmac_secret_get_assert_req(
+            req,
+            sizeof(req),
+            "hmac.example",
+            cdh,
+            true,
+            true,
+            host_ka.public_x,
+            host_ka.public_y,
+            v2_salt_enc,
+            v2_salt_enc_len,
+            mac_full,
+            32,
+            FIDO2_PIN_PROTOCOL_V2,
+            NULL,
+            0,
+            0);
+        rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+        uint8_t out_enc_v2[FIDO2_HMAC_OUTPUT_MAX_LEN];
+        size_t out_enc_v2_len = 0;
+        extract_hmac_secret_output(resp, rlen, out_enc_v2, sizeof(out_enc_v2), &out_enc_v2_len);
+        assert(out_enc_v2_len == slen + FIDO2_PIN_IV_LEN);
+        uint8_t out_plain_v2[64];
+        size_t out_plain_v2_len = 0;
+        assert(fido2_pin_decrypt_with_protocol(
+            FIDO2_PIN_PROTOCOL_V2,
+            aes_key_v2,
+            out_enc_v2,
+            out_enc_v2_len,
+            out_plain_v2,
+            sizeof(out_plain_v2),
+            &out_plain_v2_len));
+        assert(out_plain_v2_len == slen);
+        assert(memcmp(out_plain_v1, out_plain_v2, slen) == 0);
+    }
+
+    fido2_engine_deinit(&engine);
 }
 
 static void test_hmac_secret_requires_up_or_uv(void) {
@@ -2164,7 +2741,13 @@ static void test_hmac_secret_requires_up_or_uv(void) {
     size_t pt_len = 0;
     assert(
         fido2_pin_decrypt_with_protocol(
-            FIDO2_PIN_PROTOCOL_V2, aes_key, enc_tok, enc_tok_len, pin_token, &pt_len) &&
+            FIDO2_PIN_PROTOCOL_V2,
+            aes_key,
+            enc_tok,
+            enc_tok_len,
+            pin_token,
+            sizeof(pin_token),
+            &pt_len) &&
         pt_len == 32);
 
     uint8_t ga_pin_auth[32];
@@ -2204,8 +2787,10 @@ static void test_hmac_secret_requires_up_or_uv(void) {
 int main(void) {
     test_cbor_codec();
     test_ctap2_full_flow();
+    test_resident_overwrite_deferred();
     test_store_hardening();
     test_ctap21_features();
+    test_hmac_secret_and_pin_decrypt_capacity();
     test_config_requires_auth();
     test_pin_anti_rollback();
     test_hmac_secret_requires_up_or_uv();
