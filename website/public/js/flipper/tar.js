@@ -79,13 +79,16 @@ export function readPackage(entries) {
   if (!fuf) throw new Error("This is not a Flipper update package (no update.fuf inside)");
   const folder = fuf.name.includes("/") ? fuf.name.slice(0, fuf.name.lastIndexOf("/")) : "";
   if (folder.includes("/")) throw new Error("update.fuf is nested too deep in the package");
+  if (folder && (folder === "." || folder === ".." || folder.includes("\\") || !/^[A-Za-z0-9._-]+$/.test(folder))) {
+    throw new Error("The package has an unsafe folder name: " + folder);
+  }
   const files = [];
   for (const e of entries) {
     if (e.type !== "file") continue;
     const inside = folder ? e.name.startsWith(folder + "/") : true;
     if (!inside) continue;
     const rel = folder ? e.name.slice(folder.length + 1) : e.name;
-    if (!rel || rel.split("/").some((p) => p === ".." || p === "")) {
+    if (!rel || rel.includes("\\") || rel.split("/").some((p) => p === "." || p === ".." || p === "")) {
       throw new Error("The package has a file with a bad name: " + e.name);
     }
     if (!/^[\x20-\x7e]+$/.test(rel)) throw new Error("The package has a file name the Flipper cannot store: " + rel);

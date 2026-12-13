@@ -60,35 +60,51 @@ bool flipper_format_buffered_file_open_existing(FlipperFormat* flipper_format, c
         flipper_format->stream, path, FSAM_READ_WRITE, FSOM_OPEN_EXISTING);
 }
 
-bool flipper_format_file_open_append(FlipperFormat* flipper_format, const char* path) {
-    furi_check(flipper_format);
-
-    bool result =
-        file_stream_open(flipper_format->stream, path, FSAM_READ_WRITE, FSOM_OPEN_APPEND);
+static bool flipper_format_open_append_ensure_eol(Stream* stream) {
+    bool result = false;
 
     // Add EOL if it is not there
-    if(stream_size(flipper_format->stream) >= 1) {
+    if(stream_size(stream) >= 1) {
         do {
             char last_char;
-            result = false;
 
-            if(!stream_seek(flipper_format->stream, -1, StreamOffsetFromEnd)) break;
+            if(!stream_seek(stream, -1, StreamOffsetFromEnd)) break;
 
-            uint16_t bytes_were_read =
-                stream_read(flipper_format->stream, (uint8_t*)&last_char, 1);
+            uint16_t bytes_were_read = stream_read(stream, (uint8_t*)&last_char, 1);
             if(bytes_were_read != 1) break;
 
             if(last_char != flipper_format_eoln) {
-                if(!flipper_format_stream_write_eol(flipper_format->stream)) break;
+                if(!flipper_format_stream_write_eol(stream)) break;
             }
 
             result = true;
         } while(false);
     } else {
-        stream_seek(flipper_format->stream, 0, StreamOffsetFromEnd);
+        result = stream_seek(stream, 0, StreamOffsetFromEnd);
     }
 
     return result;
+}
+
+bool flipper_format_file_open_append(FlipperFormat* flipper_format, const char* path) {
+    furi_check(flipper_format);
+
+    if(!file_stream_open(flipper_format->stream, path, FSAM_READ_WRITE, FSOM_OPEN_APPEND)) {
+        return false;
+    }
+
+    return flipper_format_open_append_ensure_eol(flipper_format->stream);
+}
+
+bool flipper_format_buffered_file_open_append(FlipperFormat* flipper_format, const char* path) {
+    furi_check(flipper_format);
+
+    if(!buffered_file_stream_open(
+           flipper_format->stream, path, FSAM_READ_WRITE, FSOM_OPEN_APPEND)) {
+        return false;
+    }
+
+    return flipper_format_open_append_ensure_eol(flipper_format->stream);
 }
 
 bool flipper_format_file_open_always(FlipperFormat* flipper_format, const char* path) {

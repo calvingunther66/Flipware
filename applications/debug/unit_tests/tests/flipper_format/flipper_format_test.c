@@ -306,6 +306,46 @@ static bool test_delete_last_key(const char* file_name) {
     return result;
 }
 
+static bool storage_read_string_equals(const char* path, const char* expected) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+    bool result = false;
+    const size_t expected_len = strlen(expected);
+    char* buffer = malloc(expected_len + 1);
+
+    do {
+        if(!storage_file_open(file, path, FSAM_READ, FSOM_OPEN_EXISTING)) break;
+        if(storage_file_size(file) != expected_len) break;
+        if(storage_file_read(file, buffer, expected_len) != expected_len) break;
+        result = (memcmp(buffer, expected, expected_len) == 0);
+    } while(false);
+
+    free(buffer);
+    storage_file_close(file);
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+
+    return result;
+}
+
+static bool test_append_key_buffered(const char* file_name) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    bool result = false;
+    FlipperFormat* file = flipper_format_buffered_file_alloc(storage);
+
+    do {
+        if(!flipper_format_buffered_file_open_append(file, file_name)) break;
+        if(!flipper_format_write_string_cstr(file, test_string_key, test_string_data)) break;
+        if(!flipper_format_buffered_file_close(file)) break;
+        result = true;
+    } while(false);
+
+    flipper_format_free(file);
+    furi_record_close(RECORD_STORAGE);
+
+    return result;
+}
+
 static bool test_append_key(const char* file_name) {
     Storage* storage = furi_record_open(RECORD_STORAGE);
     bool result = false;
@@ -523,6 +563,42 @@ MU_TEST(flipper_format_multikey_test) {
     mu_assert(test_read_multikey(TEST_DIR "ff_multiline.test"), "Multikey read test error");
 }
 
+MU_TEST(flipper_format_buffered_append_test) {
+    const char* empty_path = TEST_DIR "ff_buf_append_empty.test";
+    const char* with_lf_path = TEST_DIR "ff_buf_append_lf.test";
+    const char* without_lf_path = TEST_DIR "ff_buf_append_nolf.test";
+    const char* missing_dir_path = TEST_DIR "nonexistent_dir/ff_buf_append.test";
+
+    mu_assert(storage_write_string(empty_path, ""), "Write empty file failed");
+    mu_assert(test_append_key_buffered(empty_path), "Buffered append failed [Empty]");
+    mu_assert(
+        storage_read_string_equals(empty_path, "String data: String\n"),
+        "Buffered append content mismatch [Empty]");
+
+    mu_assert(
+        storage_write_string(with_lf_path, "Filetype: Flipper File test\nVersion: 666\n"),
+        "Write trailing LF file failed");
+    mu_assert(test_append_key_buffered(with_lf_path), "Buffered append failed [Trailing LF]");
+    mu_assert(
+        storage_read_string_equals(
+            with_lf_path, "Filetype: Flipper File test\nVersion: 666\nString data: String\n"),
+        "Buffered append content mismatch [Trailing LF]");
+
+    mu_assert(
+        storage_write_string(without_lf_path, "Filetype: Flipper File test\nVersion: 666"),
+        "Write no-LF file failed");
+    mu_assert(
+        test_append_key_buffered(without_lf_path), "Buffered append failed [No trailing LF]");
+    mu_assert(
+        storage_read_string_equals(
+            without_lf_path, "Filetype: Flipper File test\nVersion: 666\nString data: String\n"),
+        "Buffered append content mismatch [No trailing LF]");
+
+    mu_assert(
+        !test_append_key_buffered(missing_dir_path),
+        "Buffered append should fail on nonexistent directory");
+}
+
 MU_TEST(flipper_format_oddities_test) {
     mu_assert(
         storage_write_string(test_file_oddities, test_data_odd), "Write test error [Oddities]");
@@ -542,6 +618,7 @@ MU_TEST_SUITE(flipper_format) {
     MU_RUN_TEST(flipper_format_update_2_test);
     MU_RUN_TEST(flipper_format_update_2_result_test);
     MU_RUN_TEST(flipper_format_multikey_test);
+    MU_RUN_TEST(flipper_format_buffered_append_test);
     MU_RUN_TEST(flipper_format_oddities_test);
     tests_teardown();
 }
