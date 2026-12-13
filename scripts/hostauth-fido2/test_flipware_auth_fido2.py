@@ -18,19 +18,35 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import flipware_auth_fido2 as fa
 
 
-def make_challenge(uid_hex: str, action: int = 1, epoch: int = 1, counter: int = 1) -> tuple[bytes, str]:
+def make_challenge(
+    uid_hex: str, action: int = 1, epoch: int = 1, counter: int = 1
+) -> tuple[bytes, str]:
     uid = bytes.fromhex(uid_hex)
-    raw = fa.TAG + bytes([action, 8]) + uid + struct.pack(">II", epoch, counter) + os.urandom(32)
+    raw = (
+        fa.TAG
+        + bytes([action, 8])
+        + uid
+        + struct.pack(">II", epoch, counter)
+        + os.urandom(32)
+    )
     return raw, fa.b64url(raw)
 
 
 def make_auth_data(flags: int = fa.FLAG_UP | fa.FLAG_UV, count: int = 1) -> bytes:
-    return hashlib.sha256(fa.RP_ID.encode()).digest() + bytes([flags]) + struct.pack(">I", count)
+    return (
+        hashlib.sha256(fa.RP_ID.encode()).digest()
+        + bytes([flags])
+        + struct.pack(">I", count)
+    )
 
 
 class TestDeviceBoundAndGrantValidation(unittest.TestCase):
     def test_rejects_backup_eligible_and_backed_up(self):
-        for flag in (fa.FLAG_UP | fa.FLAG_BE, fa.FLAG_UP | fa.FLAG_BS, fa.FLAG_UP | fa.FLAG_BE | fa.FLAG_BS):
+        for flag in (
+            fa.FLAG_UP | fa.FLAG_BE,
+            fa.FLAG_UP | fa.FLAG_BS,
+            fa.FLAG_UP | fa.FLAG_BE | fa.FLAG_BS,
+        ):
             with self.assertRaises(fa.Fail):
                 fa.check_device_bound(flag)
             with self.assertRaises(fa.Fail):
@@ -58,7 +74,9 @@ class TestDeviceBoundAndGrantValidation(unittest.TestCase):
 
 class TestLinuxUdevRemediation(unittest.TestCase):
     def test_linux_missing_hid_prints_udev_remediation(self):
-        fake_hid = types.SimpleNamespace(CtapHidDevice=types.SimpleNamespace(list_devices=lambda: iter([])))
+        fake_hid = types.SimpleNamespace(
+            CtapHidDevice=types.SimpleNamespace(list_devices=lambda: iter([]))
+        )
         fake_client = types.SimpleNamespace(
             ClientDataCollector=object,
             UserInteraction=object,
@@ -68,7 +86,9 @@ class TestLinuxUdevRemediation(unittest.TestCase):
             CollectedClientData=object,
             PublicKeyCredentialCreationOptions=object,
         )
-        with mock.patch.object(fa.platform, "system", return_value="Linux"), mock.patch.dict(
+        with mock.patch.object(
+            fa.platform, "system", return_value="Linux"
+        ), mock.patch.dict(
             "sys.modules",
             {
                 "fido2": types.SimpleNamespace(),
@@ -113,19 +133,29 @@ class TestWatchLoop(unittest.TestCase):
             return True
 
         args = types.SimpleNamespace(port=None, no_grant=False)
-        with mock.patch.object(fa, "flipper_ports", side_effect=fake_ports), mock.patch.object(
+        with mock.patch.object(
+            fa, "flipper_ports", side_effect=fake_ports
+        ), mock.patch.object(
             fa, "unlock_device", side_effect=fake_unlock
-        ), mock.patch.object(fa.time, "sleep", return_value=None):
+        ), mock.patch.object(
+            fa.time, "sleep", return_value=None
+        ):
             fa.cmd_watch(args)
 
         # Should unlock once on initial attach, skip while staying attached, and unlock again on replug
-        self.assertEqual(unlocked_ports, [("/dev/ttyACM0", True), ("/dev/ttyACM0", True)])
+        self.assertEqual(
+            unlocked_ports, [("/dev/ttyACM0", True), ("/dev/ttyACM0", True)]
+        )
 
 
 class TestGrantServerIPC(unittest.TestCase):
-    def _start_server(self, sock_path: Path, uid: str, deadline: float, max_unlocks: int, signer):
+    def _start_server(
+        self, sock_path: Path, uid: str, deadline: float, max_unlocks: int, signer
+    ):
         record = {"uid": uid, "uv": 1, "credential_id": "AAAA"}
-        server = fa.GrantServer(record=record, deadline=deadline, max_unlocks=max_unlocks, signer=signer)
+        server = fa.GrantServer(
+            record=record, deadline=deadline, max_unlocks=max_unlocks, signer=signer
+        )
         stop_flag = [False]
         t = threading.Thread(
             target=fa._run_unix_grant_server,
@@ -143,11 +173,19 @@ class TestGrantServerIPC(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             sock = Path(tmp) / "grant.sock"
             with mock.patch.object(fa, "store_dir", return_value=Path(tmp)):
+
                 def fake_signer(_raw, _ch):
-                    return make_auth_data(fa.FLAG_UP | fa.FLAG_UV), b"\x30\x06\x02\x01\x01\x02\x01\x01"
+                    return (
+                        make_auth_data(fa.FLAG_UP | fa.FLAG_UV),
+                        b"\x30\x06\x02\x01\x01\x02\x01\x01",
+                    )
 
                 server, stop_flag, t = self._start_server(
-                    sock, uid, time.monotonic() + 30.0, max_unlocks=2, signer=fake_signer
+                    sock,
+                    uid,
+                    time.monotonic() + 30.0,
+                    max_unlocks=2,
+                    signer=fake_signer,
                 )
                 try:
                     # Socket permissions must be 0600
@@ -192,11 +230,18 @@ class TestGrantServerIPC(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             sock = Path(tmp) / "grant.sock"
             with mock.patch.object(fa, "store_dir", return_value=Path(tmp)):
+
                 def require_touch(_raw, _ch):
-                    raise fa.ApprovalLost("hardware security key requires fresh physical touch")
+                    raise fa.ApprovalLost(
+                        "hardware security key requires fresh physical touch"
+                    )
 
                 server, stop_flag, t = self._start_server(
-                    sock, uid, time.monotonic() + 30.0, max_unlocks=5, signer=require_touch
+                    sock,
+                    uid,
+                    time.monotonic() + 30.0,
+                    max_unlocks=5,
+                    signer=require_touch,
                 )
                 try:
                     _, ch = make_challenge(uid)
@@ -216,7 +261,11 @@ class TestGrantServerIPC(unittest.TestCase):
             sock = Path(tmp) / "grant.sock"
             with mock.patch.object(fa, "store_dir", return_value=Path(tmp)):
                 server, stop_flag, t = self._start_server(
-                    sock, uid, time.monotonic() + 0.15, max_unlocks=5, signer=lambda r, c: (make_auth_data(), b"\x01")
+                    sock,
+                    uid,
+                    time.monotonic() + 0.15,
+                    max_unlocks=5,
+                    signer=lambda r, c: (make_auth_data(), b"\x01"),
                 )
                 t.join(timeout=2.0)
                 self.assertFalse(t.is_alive())

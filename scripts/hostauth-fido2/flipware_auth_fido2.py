@@ -46,6 +46,7 @@ class Fail(Exception):
 
 class ApprovalLost(Exception):
     """Raised when the authenticator requires fresh user presence or verification."""
+
     pass
 
 
@@ -311,7 +312,9 @@ def resolve_grant_uid(requested: str | None) -> str:
         return requested.lower()
     uids = stored_uids()
     if not uids:
-        raise Fail("This computer has no Flipper key. Run `flipware-auth enroll` first.")
+        raise Fail(
+            "This computer has no Flipper key. Run `flipware-auth enroll` first."
+        )
     if len(uids) > 1:
         raise Fail(
             f"This computer has keys for several Flippers ({', '.join(uids)}). Pick one with --uid."
@@ -399,9 +402,7 @@ def make_client(interactive: bool = True):
             )
 
         def request_pin(self, permissions, rp_id):
-            raise ApprovalLost(
-                "authenticator requires fresh PIN/user verification"
-            )
+            raise ApprovalLost("authenticator requires fresh PIN/user verification")
 
     dev = next(CtapHidDevice.list_devices(), None)
     if dev is None:
@@ -410,7 +411,9 @@ def make_client(interactive: bool = True):
         raise Fail("No FIDO2 security key found (and no Windows WebAuthn API).")
     interaction = Prompt() if interactive else FailClosedInteraction()
     return (
-        Fido2Client(dev, client_data_collector=Collector(), user_interaction=interaction),
+        Fido2Client(
+            dev, client_data_collector=Collector(), user_interaction=interaction
+        ),
         "ctap-hid",
     )
 
@@ -453,7 +456,9 @@ def grant_log(text: str):
         pass
 
 
-def _read_socket_line(conn: socket.socket, limit: int = 1024, within: float = 3.0) -> str | None:
+def _read_socket_line(
+    conn: socket.socket, limit: int = 1024, within: float = 3.0
+) -> str | None:
     buf = bytearray()
     deadline = time.monotonic() + within
     while len(buf) < limit:
@@ -676,7 +681,10 @@ def _run_windows_grant_server(server: GrantServer, pipe_name: str, stop_flag):
             pipe = kernel32.CreateNamedPipeW(
                 pipe_name,
                 PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                PIPE_TYPE_BYTE
+                | PIPE_READMODE_BYTE
+                | PIPE_WAIT
+                | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
                 2048,
                 2048,
@@ -710,11 +718,20 @@ def _run_windows_grant_server(server: GrantServer, pipe_name: str, stop_flag):
                     continue
                 buf = ctypes.create_string_buffer(1024)
                 nread = wintypes.DWORD(0)
-                if kernel32.ReadFile(pipe, buf, 1024, ctypes.byref(nread), None) and nread.value > 0:
-                    line = buf.raw[: nread.value].decode("utf-8", "replace").splitlines()[0]
+                if (
+                    kernel32.ReadFile(pipe, buf, 1024, ctypes.byref(nread), None)
+                    and nread.value > 0
+                ):
+                    line = (
+                        buf.raw[: nread.value]
+                        .decode("utf-8", "replace")
+                        .splitlines()[0]
+                    )
                     reply = (server.handle_line(line) + "\n").encode("utf-8")
                     nwritten = wintypes.DWORD(0)
-                    kernel32.WriteFile(pipe, reply, len(reply), ctypes.byref(nwritten), None)
+                    kernel32.WriteFile(
+                        pipe, reply, len(reply), ctypes.byref(nwritten), None
+                    )
                     kernel32.FlushFileBuffers(pipe)
                 kernel32.DisconnectNamedPipe(pipe)
             finally:
@@ -764,11 +781,16 @@ class GrantClient:
         try:
             payload = (line + "\n").encode("utf-8")
             nwritten = wintypes.DWORD(0)
-            if not kernel32.WriteFile(handle, payload, len(payload), ctypes.byref(nwritten), None):
+            if not kernel32.WriteFile(
+                handle, payload, len(payload), ctypes.byref(nwritten), None
+            ):
                 return None
             buf = ctypes.create_string_buffer(2048)
             nread = wintypes.DWORD(0)
-            if not kernel32.ReadFile(handle, buf, 2048, ctypes.byref(nread), None) or nread.value == 0:
+            if (
+                not kernel32.ReadFile(handle, buf, 2048, ctypes.byref(nread), None)
+                or nread.value == 0
+            ):
                 return None
             return buf.raw[: nread.value].decode("utf-8", "replace").splitlines()[0]
         finally:
@@ -862,7 +884,9 @@ def _make_fido2_grant_signer(client, record: dict):
             raise ApprovalLost(str(e))
         if bytes(result.response.client_data) != client_data_json(challenge_b64):
             raise ApprovalLost("client data mismatch")
-        return bytes(result.response.authenticator_data), bytes(result.response.signature)
+        return bytes(result.response.authenticator_data), bytes(
+            result.response.signature
+        )
 
     return _sign
 
@@ -1039,7 +1063,9 @@ def unlock_device(port=None, use_grant: bool = True) -> bool:
             sig_bytes = bytes(result.response.signature)
             cd_bytes = bytes(result.response.client_data)
 
-        line = assertion_to_response(auth_data_bytes, sig_bytes, cd_bytes, ch["challenge"])
+        line = assertion_to_response(
+            auth_data_bytes, sig_bytes, cd_bytes, ch["challenge"]
+        )
         try:
             replies = flipper.command(line, timeout=10)
         except Fail:
@@ -1086,7 +1112,9 @@ def _self_command_prefix() -> list[str]:
 
 
 def cmd_grant(args):
-    hours = validate_grant_hours(args.hours if args.hours is not None else GRANT_DEFAULT_HOURS)
+    hours = validate_grant_hours(
+        args.hours if args.hours is not None else GRANT_DEFAULT_HOURS
+    )
     max_unlocks = validate_max_unlocks(
         args.max_unlocks if args.max_unlocks is not None else GRANT_DEFAULT_MAX_UNLOCKS
     )
@@ -1121,10 +1149,9 @@ def cmd_grant(args):
         "text": True,
     }
     if platform.system() == "Windows":
-        popen_kwargs["creationflags"] = (
-            getattr(subprocess, "DETACHED_PROCESS", 0)
-            | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        )
+        popen_kwargs["creationflags"] = getattr(
+            subprocess, "DETACHED_PROCESS", 0
+        ) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     else:
         popen_kwargs["start_new_session"] = True
 
@@ -1141,7 +1168,9 @@ def cmd_grant(args):
     text = line.strip()
     if not text:
         proc.terminate()
-        raise Fail("The grant did not start (no answer from background helper). Nothing is granted.")
+        raise Fail(
+            "The grant did not start (no answer from background helper). Nothing is granted."
+        )
     if text.startswith("ready "):
         try:
             seconds = int(text[6:])
@@ -1174,9 +1203,13 @@ def cmd_grant_serve(args):
         os.umask(0o077)
 
     try:
-        hours = validate_grant_hours(args.hours if args.hours is not None else GRANT_DEFAULT_HOURS)
+        hours = validate_grant_hours(
+            args.hours if args.hours is not None else GRANT_DEFAULT_HOURS
+        )
         max_unlocks = validate_max_unlocks(
-            args.max_unlocks if args.max_unlocks is not None else GRANT_DEFAULT_MAX_UNLOCKS
+            args.max_unlocks
+            if args.max_unlocks is not None
+            else GRANT_DEFAULT_MAX_UNLOCKS
         )
         uid = resolve_grant_uid(args.uid)
         record = store_load(uid)
@@ -1407,7 +1440,9 @@ def main():
         default=GRANT_DEFAULT_HOURS,
         help=f"grant duration in hours (default {GRANT_DEFAULT_HOURS:g}, max {GRANT_MAX_HOURS:g})",
     )
-    g.add_argument("--uid", help="Flipper UID to grant (default: the only enrolled key)")
+    g.add_argument(
+        "--uid", help="Flipper UID to grant (default: the only enrolled key)"
+    )
     g.add_argument(
         "--max-unlocks",
         type=int,
