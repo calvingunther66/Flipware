@@ -861,11 +861,9 @@ static uint8_t fido2_handle_make_credential(
         goto cleanup;
     }
 
-    if(s->rk) {
-        passkey_store_delete_resident_for_user(
-            &engine->store, engine->store_dir, s->rp_id, s->user_id, s->user_id_len);
-    }
-    if(engine->store.count >= FIDO2_MAX_CREDENTIALS) {
+    if(engine->store.count >= FIDO2_MAX_CREDENTIALS &&
+       (!s->rk || !passkey_store_has_resident_for_user(
+                      &engine->store, engine->store_dir, s->rp_id, s->user_id, s->user_id_len))) {
         status = FIDO2_ERR_KEY_STORE_FULL;
         goto cleanup;
     }
@@ -1000,6 +998,14 @@ static uint8_t fido2_handle_make_credential(
            !fido2_cbor_encode_uint(&resp_enc, 0x02) ||
            !fido2_cbor_encode_bytes(&resp_enc, s->auth_data, ad_len) ||
            !fido2_cbor_encode_uint(&resp_enc, 0x03) || !fido2_cbor_encode_map(&resp_enc, 0)) {
+            status = FIDO2_ERR_OTHER;
+            goto cleanup;
+        }
+    }
+
+    if(s->rk) {
+        if(!passkey_store_delete_resident_for_user(
+               &engine->store, engine->store_dir, s->rp_id, s->user_id, s->user_id_len)) {
             status = FIDO2_ERR_OTHER;
             goto cleanup;
         }

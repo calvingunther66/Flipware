@@ -873,13 +873,55 @@ bool passkey_store_update_user_info(
     return ok;
 }
 
+static bool passkey_record_matches_user(
+    const Fido2CredentialRecord* rec,
+    const char* rp_id,
+    const uint8_t* user_id,
+    size_t user_id_len) {
+    return strcmp(rec->rp_id, rp_id) == 0 && rec->user_id_len == user_id_len &&
+           (user_id_len == 0 || memcmp(rec->user_id, user_id, user_id_len) == 0);
+}
+
+bool passkey_store_has_resident_for_user(
+    const Fido2CredentialStore* store,
+    const char* dir,
+    const char* rp_id,
+    const uint8_t* user_id,
+    size_t user_id_len) {
+    if(!store || !dir || !rp_id || (user_id_len > 0 && !user_id)) return false;
+    if(store->count == 0) return false;
+    uint8_t rp_hash[32];
+    fido2_crypto_sha256((const uint8_t*)rp_id, strlen(rp_id), rp_hash);
+
+    Fido2CredentialRecord* rec = malloc(sizeof(Fido2CredentialRecord));
+    if(!rec) return false;
+
+    bool found = false;
+    for(size_t i = store->count; i > 0; i--) {
+        size_t idx = i - 1;
+        if(!store->entries[idx].resident_key ||
+           memcmp(store->entries[idx].rp_id_hash, rp_hash, 32) != 0) {
+            continue;
+        }
+        if(passkey_store_load_by_index(store, dir, idx, rec) &&
+           passkey_record_matches_user(rec, rp_id, user_id, user_id_len)) {
+            found = true;
+            break;
+        }
+    }
+
+    fido2_crypto_secure_zero(rec, sizeof(*rec));
+    free(rec);
+    return found;
+}
+
 bool passkey_store_delete_resident_for_user(
     Fido2CredentialStore* store,
     const char* dir,
     const char* rp_id,
     const uint8_t* user_id,
     size_t user_id_len) {
-    if(!store || !dir || !rp_id) return false;
+    if(!store || !dir || !rp_id || (user_id_len > 0 && !user_id)) return false;
     uint8_t rp_hash[32];
     fido2_crypto_sha256((const uint8_t*)rp_id, strlen(rp_id), rp_hash);
 
@@ -893,8 +935,7 @@ bool passkey_store_delete_resident_for_user(
             continue;
         }
         if(passkey_store_load_by_index(store, dir, idx, rec)) {
-            if(strcmp(rec->rp_id, rp_id) == 0 && rec->user_id_len == user_id_len &&
-               (user_id_len == 0 || memcmp(rec->user_id, user_id, user_id_len) == 0)) {
+            if(passkey_record_matches_user(rec, rp_id, user_id, user_id_len)) {
                 passkey_store_delete_by_index(store, dir, idx);
             }
         }
