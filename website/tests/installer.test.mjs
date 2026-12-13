@@ -16,6 +16,8 @@ import { MockFlipper, loadProto } from "./mock-flipper.mjs";
 import { samplePackage, makeTar } from "./package-fixture.mjs";
 import zlib from "node:zlib";
 import { RpcSession, NoCliError, RpcError } from "../public/js/flipper/rpc.js";
+import { SCREEN_ORIENTATION } from "../public/js/flipper/protobuf.js";
+import { decodeFrameToRgba } from "../public/js/flipper/screen.js";
 import { gunzip, untar, readPackage } from "../public/js/flipper/tar.js";
 import { md5, md5Async } from "../public/js/flipper/md5.js";
 import { inspectDevice, installPackage, checkFit, InstallError, removeUpdateFolder, describeUpdateResult, describeStatus } from "../public/js/flipper/installer.js";
@@ -470,4 +472,64 @@ test("install: a real release package, if one is around", async (t) => {
     assert.equal(createHash("sha256").update(got).digest("hex"), createHash("sha256").update(f.data).digest("hex"), f.name);
   }
   assert.equal(flipper.rebooted, 2);
+});
+
+test("RPC session: screen stream start, unsolicited frame dispatch, and stop", async () => {
+  const { flipper, session } = await connect({ initialFrame: false });
+  await session.start();
+  const frames = [];
+  const off = session.onScreenFrame((f) => frames.push(f));
+
+  await session.startScreenStream();
+  assert.equal(flipper.streaming, true);
+
+  const raw = new Uint8Array(1024);
+  raw[0] = 0b00000001; // (x=0, y=0)
+  raw[127] = 0b00000010; // (x=127, y=1)
+  flipper.sendScreenFrame(raw, SCREEN_ORIENTATION.VERTICAL);
+
+  // An intervening RPC request still gets its own reply while unsolicited frames arrive.
+  await session.ping();
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].orientation, SCREEN_ORIENTATION.VERTICAL);
+  assert.deepEqual(Array.from(frames[0].data.subarray(0, 128)), Array.from(raw.subarray(0, 128)));
+
+  off();
+  await session.stopScreenStream();
+  assert.equal(flipper.streaming, false);
+  const types = flipper.received.map((m) => m.content);
+  assert.ok(types.includes("guiStartScreenStreamRequest"));
+  assert.ok(types.includes("guiStopScreenStreamRequest"));
+});
+
+test("screen renderer: decodes all four Flipper orientations to exact pixel coordinates", () => {
+  // Put a single lit pixel at raw (x=2, y=1).
+  const raw = new Uint8Array(1024);
+  raw[2] = 1 << 1;
+
+  const pixelAlpha = (img, x, y) => img.rgba[(y * img.width + x) * 4 + 3];
+
+  const h = decodeFrameToRgba(raw, SCREEN_ORIENTATION.HORIZONTAL);
+  assert.equal(h.width, 128);
+  assert.equal(h.height, 64);
+  assert.equal(pixelAlpha(h, 2, 1), 255);
+  assert.equal(pixelAlpha(h, 0, 0), 0);
+
+  const hf = decodeFrameToRgba(raw, SCREEN_ORIENTATION.HORIZONTAL_FLIP);
+  assert.equal(hf.width, 128);
+  assert.equal(hf.height, 64);
+  assert.equal(pixelAlpha(hf, 125, 62), 255);
+  assert.equal(pixelAlpha(hf, 2, 1), 0);
+
+  const v = decodeFrameToRgba(raw, SCREEN_ORIENTATION.VERTICAL);
+  assert.equal(v.width, 64);
+  assert.equal(v.height, 128);
+  assert.equal(pixelAlpha(v, 62, 2), 255);
+  assert.equal(pixelAlpha(v, 2, 1), 0);
+
+  const vf = decodeFrameToRgba(raw, SCREEN_ORIENTATION.VERTICAL_FLIP);
+  assert.equal(vf.width, 64);
+  assert.equal(vf.height, 128);
+  assert.equal(pixelAlpha(vf, 1, 125), 255);
+  assert.equal(pixelAlpha(vf, 2, 1), 0);
 });
