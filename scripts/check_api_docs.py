@@ -40,7 +40,11 @@ def read_api_version(csv_path: Path) -> str:
     if len(lines) < 2:
         raise ValueError(f"{csv_path} has fewer than 2 lines")
     parts = [p.strip() for p in lines[1].split(",")]
-    if len(parts) < 3 or parts[0] != "Version" or not re.fullmatch(r"\d+\.\d+", parts[2]):
+    if (
+        len(parts) < 3
+        or parts[0] != "Version"
+        or not re.fullmatch(r"\d+\.\d+", parts[2])
+    ):
         raise ValueError(f"Unexpected API version line in {csv_path}:L2: {lines[1]!r}")
     return parts[2]
 
@@ -96,7 +100,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"::error::{err}", file=sys.stderr)
         return 1
 
-    print(f"OK: compatibility docs match API {version} ({len(doc_paths)} files checked)")
+    print(
+        f"OK: compatibility docs match API {version} ({len(doc_paths)} files checked)"
+    )
     return 0
 
 
