@@ -266,6 +266,23 @@ bool storage_dir_read(File* file, FileInfo* fileinfo, char* name, uint16_t name_
 bool storage_dir_rewind(File* file);
 
 /**
+ * @brief Get the current directory access position.
+ *
+ * @param file pointer to a file instance representing the directory in question.
+ * @return current directory offset.
+ */
+uint32_t storage_dir_tell(File* file);
+
+/**
+ * @brief Change the current access position in a directory.
+ *
+ * @param file pointer to a file instance representing the directory in question.
+ * @param offset directory offset previously obtained from storage_dir_tell().
+ * @return true if the access position was successfully changed, false otherwise.
+ */
+bool storage_dir_seek(File* file, uint32_t offset);
+
+/**
  * @brief Check whether a directory exists.
  * 
  * @param storage pointer to a storage API instance.

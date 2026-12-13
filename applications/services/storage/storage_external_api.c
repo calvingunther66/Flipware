@@ -12,27 +12,33 @@
 
 #define TAG "StorageApi"
 
-#define S_API_PROLOGUE FuriApiLock lock = api_lock_alloc_locked();
+static __attribute__((noinline)) void storage_api_send_message(
+    Storage* storage,
+    StorageCommand command,
+    SAData* data,
+    SAReturn* return_data) {
+    FuriApiLock lock = api_lock_alloc_locked();
+    StorageMessage message = {
+        .lock = lock,
+        .command = command,
+        .data = data,
+        .return_data = return_data,
+    };
+    furi_check(
+        furi_message_queue_put(storage->message_queue, &message, FuriWaitForever) == FuriStatusOk);
+    api_lock_wait_unlock_and_free(lock);
+}
+
+#define S_API_PROLOGUE SAReturn return_data
 
 #define S_FILE_API_PROLOGUE           \
     furi_check(file);                 \
     Storage* storage = file->storage; \
     furi_check(storage);
 
-#define S_API_EPILOGUE                                                               \
-    furi_check(                                                                      \
-        furi_message_queue_put(storage->message_queue, &message, FuriWaitForever) == \
-        FuriStatusOk);                                                               \
-    api_lock_wait_unlock_and_free(lock)
+#define S_API_EPILOGUE storage_api_send_message(storage, command, &data, &return_data)
 
-#define S_API_MESSAGE(_command)      \
-    SAReturn return_data;            \
-    StorageMessage message = {       \
-        .lock = lock,                \
-        .command = _command,         \
-        .data = &data,               \
-        .return_data = &return_data, \
-    };
+#define S_API_MESSAGE(_command) StorageCommand command = _command
 
 #define S_API_DATA_FILE   \
     SAData data = {       \
@@ -42,6 +48,7 @@
 
 #define S_RETURN_BOOL    (return_data.bool_value);
 #define S_RETURN_UINT16  (return_data.uint16_value);
+#define S_RETURN_UINT32  (return_data.uint32_value);
 #define S_RETURN_UINT64  (return_data.uint64_value);
 #define S_RETURN_ERROR   (return_data.error_value);
 #define S_RETURN_CSTRING (return_data.cstring_value);
@@ -423,6 +430,30 @@ bool storage_dir_rewind(File* file) {
     S_API_PROLOGUE;
     S_API_DATA_FILE;
     S_API_MESSAGE(StorageCommandDirRewind);
+    S_API_EPILOGUE;
+    return S_RETURN_BOOL;
+}
+
+uint32_t storage_dir_tell(File* file) {
+    S_FILE_API_PROLOGUE;
+    S_API_PROLOGUE;
+    S_API_DATA_FILE;
+    S_API_MESSAGE(StorageCommandDirTell);
+    S_API_EPILOGUE;
+    return S_RETURN_UINT32;
+}
+
+bool storage_dir_seek(File* file, uint32_t offset) {
+    S_FILE_API_PROLOGUE;
+    S_API_PROLOGUE;
+
+    SAData data = {
+        .dseek = {
+            .file = file,
+            .offset = offset,
+        }};
+
+    S_API_MESSAGE(StorageCommandDirSeek);
     S_API_EPILOGUE;
     return S_RETURN_BOOL;
 }
