@@ -22,7 +22,20 @@ const STATUS = { OK: 0, ERROR: 1, EXIST: 6, NOT_EXIST: 7, INVALID_PARAMETERS: 15
 export class MockFlipper {
   constructor(root, opts = {}) {
     this.Main = root.lookupType("PB.Main");
-    this.opts = { target: "7", region: "0", locked: false, sd: true, freeSpace: 2 ** 31, corruptOnce: null, failWriteAt: null, failWritePath: null, chunkOut: 7, ...opts };
+    this.opts = {
+      target: "7",
+      region: "0",
+      locked: false,
+      sd: true,
+      freeSpace: 2 ** 31,
+      corruptOnce: null,
+      failWriteAt: null,
+      failWritePath: null,
+      chunkOut: 7,
+      firmwareOrigin: "Momentum",
+      firmwareVersion: "mntm-012",
+      ...opts,
+    };
     this.files = new Map(); // path -> Uint8Array
     this.dirs = new Set(["/ext", "/int"]);
     this.mode = "text";
@@ -110,8 +123,8 @@ export class MockFlipper {
           ["hardware_name", "Testy"],
           ["hardware_target", this.opts.target],
           ["hardware_region", String(this.opts.region)],
-          ["firmware_origin_fork", "Momentum"],
-          ["firmware_version", "mntm-012"],
+          ["firmware_origin_fork", this.opts.firmwareOrigin],
+          ["firmware_version", this.opts.firmwareVersion],
           ["firmware_api_major", "87"],
           ["firmware_api_minor", "4"],
         ];
