@@ -56,6 +56,10 @@
           <select id="release" aria-label="Release"><option>Loading releases…</option></select>
           <label class="small"><input type="checkbox" id="show-pre"> Show pre-releases</label>
           <p id="release-info" class="note small"></p>
+          <details id="release-notes" class="release-notes" hidden>
+            <summary>Release notes</summary>
+            <div id="release-notes-body" class="notes"></div>
+          </details>
         </div>
         <div id="file-pick" hidden>
           <label class="field-label" for="file">Firmware update package (.tgz)</label>
@@ -123,6 +127,7 @@
           <div class="meta-row"><dt>Internal:</dt><dd id="d-int"></dd></div>
           <div class="meta-row"><dt>Databases:</dt><dd id="d-db"></dd></div>
         </dl>
+        <p id="version-status" class="version-status" hidden></p>
         <p id="sd-hint" class="device-hint" hidden>Having trouble detecting your SD card? See the <a href="/faq/#no-answer">Troubleshooting FAQ</a>.</p>
       </aside>
     </div>
