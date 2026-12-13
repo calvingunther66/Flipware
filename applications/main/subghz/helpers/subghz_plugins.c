@@ -102,11 +102,9 @@ static void subghz_plugins_rebuild_registry(SubGhzPlugins* instance) {
     memcpy(&instance->registry, &registry, sizeof(registry));
 }
 
-static bool subghz_plugins_fits_in_heap(const char* path) {
-    Storage* storage = furi_record_open(RECORD_STORAGE);
+static bool subghz_plugins_fits_in_heap(Storage* storage, const char* path) {
     FileInfo info;
     bool ok = storage_common_stat(storage, path, &info) == FSE_OK;
-    furi_record_close(RECORD_STORAGE);
     if(!ok) {
         FURI_LOG_W(TAG, "%s is missing", path);
         return false;
@@ -126,7 +124,7 @@ static bool subghz_plugins_fits_in_heap(const char* path) {
     return true;
 }
 
-static bool subghz_plugins_load_slot(SubGhzPlugins* instance, size_t index) {
+static bool subghz_plugins_load_slot(SubGhzPlugins* instance, Storage* storage, size_t index) {
     SubGhzPluginSlot* slot = &instance->slots[index];
     furi_assert(!slot->loaded);
 
@@ -134,7 +132,7 @@ static bool subghz_plugins_load_slot(SubGhzPlugins* instance, size_t index) {
         furi_string_alloc_printf(SUBGHZ_PLUGINS_PATH_FORMAT, subghz_plugin_bundles[index].file);
     bool loaded = false;
     do {
-        if(!subghz_plugins_fits_in_heap(furi_string_get_cstr(path))) break;
+        if(!subghz_plugins_fits_in_heap(storage, furi_string_get_cstr(path))) break;
 
         slot->manager = plugin_manager_alloc(
             SUBGHZ_PROTOCOL_PLUGIN_APP_ID,
@@ -231,14 +229,25 @@ bool subghz_plugins_select(SubGhzPlugins* instance, SubGhzPluginsModulation modu
             changed = true;
         }
     }
+    Storage* storage = NULL;
     for(size_t i = 0; i < subghz_plugin_bundle_count; i++) {
         SubGhzPluginSlot* slot = &instance->slots[i];
         if(!slot->wanted || slot->loaded) continue;
-        if(slot->disabled || !subghz_plugins_load_slot(instance, i)) {
+        if(slot->disabled) {
+            instance->skipped++;
+            continue;
+        }
+        if(!storage) {
+            storage = furi_record_open(RECORD_STORAGE);
+        }
+        if(!subghz_plugins_load_slot(instance, storage, i)) {
             instance->skipped++;
         } else {
             changed = true;
         }
+    }
+    if(storage) {
+        furi_record_close(RECORD_STORAGE);
     }
     if(changed) subghz_plugins_rebuild_registry(instance);
     return changed;
@@ -272,7 +281,10 @@ bool subghz_plugins_ensure_protocol(SubGhzPlugins* instance, const char* protoco
     SubGhzPluginSlot* slot = &instance->slots[index];
     if(slot->loaded) return false;
     // Opening a file is an explicit ask: load it even if the bundle was disabled
-    if(!subghz_plugins_load_slot(instance, index)) return false;
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    bool loaded = subghz_plugins_load_slot(instance, storage, index);
+    furi_record_close(RECORD_STORAGE);
+    if(!loaded) return false;
     slot->pinned = true;
     subghz_plugins_rebuild_registry(instance);
     return true;

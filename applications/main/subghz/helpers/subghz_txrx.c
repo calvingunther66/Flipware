@@ -32,8 +32,10 @@ static void subghz_txrx_radio_device_power_off(SubGhzTxRx* instance) {
 // allocated again afterwards from the new registry.
 static void subghz_txrx_receiver_free_for_plugins(SubGhzTxRx* instance) {
     instance->decoder_result = NULL;
-    subghz_receiver_free(instance->receiver);
-    instance->receiver = NULL;
+    if(instance->receiver) {
+        subghz_receiver_free(instance->receiver);
+        instance->receiver = NULL;
+    }
 }
 
 static void subghz_txrx_receiver_alloc_with_plugins(SubGhzTxRx* instance) {
@@ -61,24 +63,35 @@ static bool subghz_txrx_plugins_can_change(SubGhzTxRx* instance) {
 #ifndef SUBGHZ_ADD_MANUALLY
 /** Load the plugins that suit the modulation of the current preset, unload the others. */
 static void subghz_txrx_plugins_follow_preset(SubGhzTxRx* instance) {
-    if(!subghz_txrx_plugins_can_change(instance)) return;
+    if(!instance->plugins_follow_preset || !subghz_txrx_plugins_can_change(instance)) return;
     SubGhzPluginsModulation modulation =
         subghz_plugins_modulation_for_preset(furi_string_get_cstr(instance->preset->name));
-    if(modulation == instance->plugins_modulation) return;
+    if(instance->plugins_selected && modulation == instance->plugins_modulation) return;
 
     subghz_txrx_receiver_free_for_plugins(instance);
     subghz_plugins_select(instance->plugins, modulation);
     instance->plugins_modulation = modulation;
+    instance->plugins_selected = true;
     subghz_txrx_receiver_alloc_with_plugins(instance);
+}
+
+void subghz_txrx_set_plugins_follow_preset(SubGhzTxRx* instance, bool follow) {
+    furi_assert(instance);
+    instance->plugins_follow_preset = follow;
 }
 #else
 static void subghz_txrx_plugins_follow_preset(SubGhzTxRx* instance) {
     UNUSED(instance);
 }
+
+void subghz_txrx_set_plugins_follow_preset(SubGhzTxRx* instance, bool follow) {
+    UNUSED(instance);
+    UNUSED(follow);
+}
 #endif
 
 SubGhzTxRx* subghz_txrx_alloc(void) {
-    SubGhzTxRx* instance = malloc(sizeof(SubGhzTxRx));
+    SubGhzTxRx* instance = calloc(1, sizeof(SubGhzTxRx));
     instance->setting = subghz_setting_alloc();
     subghz_setting_load(instance->setting, EXT_PATH("subghz/assets/setting_user"));
 
@@ -119,22 +132,17 @@ SubGhzTxRx* subghz_txrx_alloc(void) {
     instance->radio_device_type =
         subghz_txrx_radio_device_set(instance, SubGhzRadioDeviceTypeExternalCC1101);
 #endif
-    // Firmware protocols plus the plugins (preloaded by modulation in subghz, on demand in Add Manually)
+    // Firmware protocols plus the plugins (deferred until preset is resolved, or on demand)
     instance->plugins = subghz_plugins_alloc(&subghz_protocol_registry);
-#ifndef SUBGHZ_ADD_MANUALLY
-    instance->plugins_modulation =
-        subghz_plugins_modulation_for_preset(furi_string_get_cstr(instance->preset->name));
-    subghz_plugins_select(instance->plugins, instance->plugins_modulation);
-#endif
     subghz_environment_set_protocol_registry(
         instance->environment, subghz_plugins_get_registry(instance->plugins));
-    instance->receiver = subghz_receiver_alloc_init(instance->environment);
+    instance->receiver = NULL;
 
     subghz_worker_set_overrun_callback(
         instance->worker, (SubGhzWorkerOverrunCallback)subghz_receiver_reset);
     subghz_worker_set_pair_callback(
         instance->worker, (SubGhzWorkerPairCallback)subghz_receiver_decode);
-    subghz_worker_set_context(instance->worker, instance->receiver);
+    subghz_worker_set_context(instance->worker, NULL);
 
     return instance;
 }
@@ -152,7 +160,9 @@ void subghz_txrx_free(SubGhzTxRx* instance) {
 #endif
 
     subghz_worker_free(instance->worker);
-    subghz_receiver_free(instance->receiver);
+    if(instance->receiver) {
+        subghz_receiver_free(instance->receiver);
+    }
     subghz_environment_free(instance->environment);
     // After the receiver: its decoders run plugin code
     subghz_plugins_free(instance->plugins);
@@ -452,6 +462,9 @@ void subghz_txrx_rx_start(SubGhzTxRx* instance) {
     subghz_txrx_stop(instance);
     // Picks up a preset that was set while receiving
     subghz_txrx_plugins_follow_preset(instance);
+    if(!instance->receiver) {
+        subghz_txrx_receiver_alloc_with_plugins(instance);
+    }
     subghz_txrx_begin(
         instance,
         subghz_setting_get_preset_data_by_name(
@@ -674,6 +687,15 @@ void subghz_txrx_ensure_protocol(SubGhzTxRx* instance, const char* protocol_name
 bool subghz_txrx_load_decoder_by_name_protocol(SubGhzTxRx* instance, const char* name_protocol) {
     furi_assert(instance);
     furi_assert(name_protocol);
+    if(!instance->receiver) {
+        subghz_txrx_ensure_protocol(instance, name_protocol);
+        if(!instance->receiver) {
+            subghz_txrx_receiver_alloc_with_plugins(instance);
+        }
+        instance->decoder_result =
+            subghz_receiver_search_decoder_base_by_name(instance->receiver, name_protocol);
+        return instance->decoder_result != NULL;
+    }
     instance->decoder_result =
         subghz_receiver_search_decoder_base_by_name(instance->receiver, name_protocol);
     // A saved file or Add Manually can need a protocol from a plugin that is not loaded
@@ -711,7 +733,9 @@ void subghz_txrx_receiver_set_filter(SubGhzTxRx* instance, SubGhzProtocolFlag fi
     furi_assert(instance);
     instance->receiver_filter = filter;
     instance->receiver_filter_set = true;
-    subghz_receiver_set_filter(instance->receiver, filter);
+    if(instance->receiver) {
+        subghz_receiver_set_filter(instance->receiver, filter);
+    }
 }
 
 void subghz_txrx_receiver_set_ignore_filter(
@@ -720,7 +744,9 @@ void subghz_txrx_receiver_set_ignore_filter(
     furi_assert(instance);
     instance->receiver_ignore_filter = ignore_filter;
     instance->receiver_ignore_filter_set = true;
-    subghz_receiver_set_ignore_filter(instance->receiver, ignore_filter);
+    if(instance->receiver) {
+        subghz_receiver_set_ignore_filter(instance->receiver, ignore_filter);
+    }
 }
 
 void subghz_txrx_set_rx_callback(
@@ -729,7 +755,9 @@ void subghz_txrx_set_rx_callback(
     void* context) {
     instance->rx_callback = callback;
     instance->rx_callback_context = context;
-    subghz_receiver_set_rx_callback(instance->receiver, callback, context);
+    if(instance->receiver) {
+        subghz_receiver_set_rx_callback(instance->receiver, callback, context);
+    }
 }
 
 void subghz_txrx_set_raw_file_encoder_worker_callback_end(
@@ -831,6 +859,9 @@ void subghz_txrx_reset_dynamic_and_custom_btns(SubGhzTxRx* instance) {
 
 SubGhzReceiver* subghz_txrx_get_receiver(SubGhzTxRx* instance) {
     furi_assert(instance);
+    if(!instance->receiver) {
+        subghz_txrx_receiver_alloc_with_plugins(instance);
+    }
     return instance->receiver;
 }
 

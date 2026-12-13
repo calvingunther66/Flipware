@@ -284,6 +284,7 @@ SubGhz* subghz_alloc(bool alloc_for_tx_only) {
             subghz->last_settings->frequency = last_frequency;
         }
 
+        subghz_txrx_set_plugins_follow_preset(subghz->txrx, true);
         subghz_txrx_set_preset_internal(
             subghz->txrx,
             subghz->last_settings->frequency,
