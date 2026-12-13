@@ -123,6 +123,13 @@ int8_t u8g2_GetGlyphWidth(u8g2_t* u8g2, uint16_t requested_encoding) {
     (void)requested_encoding;
     return 0;
 }
+void u8x8_utf8_init(u8x8_t* u8x8) {
+    (void)u8x8;
+}
+uint16_t u8x8_utf8_next(u8x8_t* u8x8, uint8_t b) {
+    (void)u8x8;
+    return b ? b : 0x0ffff;
+}
 u8g2_uint_t u8g2_DrawGlyph(u8g2_t* u8g2, u8g2_uint_t x, u8g2_uint_t y, uint16_t encoding) {
     (void)u8g2;
     (void)x;

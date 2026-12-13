@@ -456,7 +456,7 @@ test("diagnostics: healthy device reports power, radio, SD, internal storage, an
   assert.equal(dev.intFree, 128 * 1024);
   assert.equal(dev.databasesPresent, true);
 
-  const files = await session.list("/ext");
+  const files = await session.listOrEmpty("/ext");
   assert.deepEqual(
     files.map((f) => [f.type, f.name]),
     [
@@ -465,7 +465,7 @@ test("diagnostics: healthy device reports power, radio, SD, internal storage, an
       ["DIR", "subghz"],
     ],
   );
-  assert.deepEqual(await session.list("/ext/does-not-exist"), []);
+  assert.deepEqual(await session.listOrEmpty("/ext/does-not-exist"), []);
 });
 
 test("fit check: blocks battery below 50% and allows 50% or unavailable", async () => {
@@ -495,7 +495,7 @@ test("diagnostics: corrupt radio, missing Manifest, no SD, and ERROR_NOT_IMPLEME
     assert.equal(dev.sdPresent, false);
     assert.equal(dev.intPresent, true);
     assert.equal(dev.databasesPresent, null);
-    assert.deepEqual(await session.list("/ext"), []);
+    assert.deepEqual(await session.listOrEmpty("/ext"), []);
   }
   {
     const { session } = await connect({ powerInfoNotImplemented: true, radioAlive: null });

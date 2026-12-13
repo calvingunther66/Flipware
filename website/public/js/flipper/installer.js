@@ -115,7 +115,7 @@ export async function inspectDevice(session) {
   let extFiles = null;
   if (sd) {
     try {
-      extFiles = await session.list("/ext");
+      extFiles = await session.listOrEmpty("/ext");
     } catch (e) {
       extFiles = null;
     }

@@ -546,7 +546,7 @@ async function recheckSd() {
     state.device.sdTotal = sd.totalSpace;
     state.device.sdFree = sd.freeSpace;
     try {
-      const extFiles = await state.session.list("/ext");
+      const extFiles = await state.session.listOrEmpty("/ext");
       state.device.databasesPresent = extFiles.some((f) => f.name === "Manifest");
     } catch (e) {
       state.device.databasesPresent = null;

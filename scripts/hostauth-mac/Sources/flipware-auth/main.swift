@@ -265,6 +265,45 @@ func revokeAll(_ options: Options) throws {
     print("Every computer was revoked on Flipper \(device.uid).")
 }
 
+/// Offline protocol self-test (no Flipper or Secure Enclave needed).
+func selftest() throws {
+    let uid = Data([0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF])
+    var raw = Data(HostAuth.tag)
+    raw.append(HostAuth.actionUnlock)
+    raw.append(UInt8(HostAuth.uidLength))
+    raw.append(uid)
+    raw.append(contentsOf: [0, 0, 0, 7, 0, 0, 0, 9])
+    raw.append(Data(repeating: 0x42, count: HostAuth.nonceLength))
+    let challenge = raw.base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+    guard let decoded = Data(base64url: challenge),
+        let binding = HostAuth.parseBinding(decoded),
+        binding.action == HostAuth.actionUnlock,
+        binding.uid == uid,
+        binding.epoch == 7,
+        binding.counter == 9
+    else { fail("selftest: binding round-trip failed") }
+
+    let authData = HostAuth.authenticatorData(flags: HostAuth.flagUP | HostAuth.flagUV)
+    guard authData.count == 37 else { fail("selftest: unexpected authenticatorData length") }
+    let clientData = HostAuth.clientData(challenge: challenge)
+    var message = authData
+    message.append(Data(SHA256.hash(data: clientData)))
+
+    let key = P256.Signing.PrivateKey()
+    let sig = try key.signature(for: message)
+    let der = try P256.Signing.ECDSASignature(derRepresentation: sig.derRepresentation)
+    guard key.publicKey.isValidSignature(der, for: message) else {
+        fail("selftest: signature verification failed")
+    }
+    guard HostAuth.sanitizeLabel("  My Mac\tBook  ") == "My Mac?Book",
+        HostAuth.sanitizeLabel(String(repeating: "x", count: 50)).count == 29
+    else { fail("selftest: label sanitization failed") }
+    print("selftest ok")
+}
+
 let options = Options(CommandLine.arguments)
 do {
     switch options.command {
@@ -277,6 +316,7 @@ do {
     case "revoke-grant": revokeGrant()
     case "grant-serve": grantServe(options)  // started by `grant`, not for direct use
     case "grant-selftest": try grantSelftest(options)
+    case "selftest": try selftest()
     case "revoke-all": try revokeAll(options)
     default:
         print(
@@ -289,6 +329,7 @@ do {
                                                           (default 1, at most 2; default 25 unlocks)
               revoke-grant                                end a grant now
               grant-selftest [--wait SECONDS]             check the grant works on this Mac (no Flipper)
+              selftest                                    check message formatting (no hardware needed)
               watch                                       unlock whenever a locked Flipper is plugged in
               status                                      includes the grant, if any
               forget [--local-only]                       revoke on the Flipper and delete the local key

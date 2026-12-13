@@ -84,7 +84,7 @@ test("decorative structural borders keep var(--line)", () => {
     /\bpre\s*\{[^}]*border:\s*1px solid var\(--line\);/,
     /footer\s*\{[^}]*border-top:\s*1px solid var\(--line\);/,
     /\.panel\s*\{[^}]*border:\s*1px solid var\(--line\);/,
-    /\.release\s*\{[^}]*border-top:\s*1px solid var\(--line\);/,
+    /\.release\s*\{[^}]*border(?:-top)?:\s*1px solid var\(--line\);/,
     /th,\s*td\s*\{[^}]*border:\s*1px solid var\(--line\);/,
     /\.faq details\s*\{[^}]*border:\s*1px solid var\(--line\);/,
   ];

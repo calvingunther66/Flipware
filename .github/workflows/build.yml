@@ -306,8 +306,104 @@ jobs:
             gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$file"
           fi
 
+  hostauth:
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os_name: macos
+            runner: macos-latest
+            archive: flipware-auth-macos.tar.gz
+          - os_name: windows
+            runner: windows-latest
+            archive: flipware-auth-windows.zip
+          - os_name: linux
+            runner: ubuntu-latest
+            archive: flipware-auth-linux.tar.gz
+    steps:
+      - name: "Checkout code"
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: "Build universal macOS flipware-auth"
+        if: matrix.os_name == 'macos'
+        run: |
+          set -e
+          cd scripts/hostauth-mac
+          swift build -c release --arch arm64 --arch x86_64
+          bin=".build/apple/Products/Release/flipware-auth"
+          file "$bin"
+          lipo -info "$bin"
+          "$bin" --help
+          "$bin" selftest
+          mkdir -p ../../dist/hostauth/stage
+          cp "$bin" README.md ../../dist/hostauth/stage/
+          chmod +x ../../dist/hostauth/stage/flipware-auth
+          tar -C ../../dist/hostauth/stage -czf ../../dist/hostauth/flipware-auth-macos.tar.gz \
+            flipware-auth README.md
+
+      - name: "Build standalone Linux flipware-auth"
+        if: matrix.os_name == 'linux'
+        run: |
+          set -e
+          python3 -m venv "$RUNNER_TEMP/hostauth-venv"
+          "$RUNNER_TEMP/hostauth-venv/bin/pip" install --quiet \
+            "fido2>=2.2,<3" pyserial "cryptography>=42,<51" pyinstaller
+          "$RUNNER_TEMP/hostauth-venv/bin/pyinstaller" \
+            --onefile --clean --name flipware-auth \
+            --collect-submodules fido2 \
+            --collect-submodules serial.tools \
+            --distpath dist/hostauth/bin \
+            --workpath "$RUNNER_TEMP/pyinstaller-work" \
+            --specpath "$RUNNER_TEMP/pyinstaller-spec" \
+            scripts/hostauth-fido2/flipware_auth_fido2.py
+          chmod +x dist/hostauth/bin/flipware-auth
+          mkdir -p "$RUNNER_TEMP/clean-home"
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/clean-home" dist/hostauth/bin/flipware-auth --help
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/clean-home" dist/hostauth/bin/flipware-auth selftest
+          mkdir -p dist/hostauth/stage
+          cp dist/hostauth/bin/flipware-auth \
+             scripts/hostauth-fido2/70-flipware-hostauth.rules \
+             scripts/hostauth-fido2/README.md \
+             dist/hostauth/stage/
+          tar -C dist/hostauth/stage -czf dist/hostauth/flipware-auth-linux.tar.gz \
+            flipware-auth 70-flipware-hostauth.rules README.md
+
+      - name: "Build standalone Windows flipware-auth"
+        if: matrix.os_name == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m venv "$env:RUNNER_TEMP\hostauth-venv"
+          & "$env:RUNNER_TEMP\hostauth-venv\Scripts\pip.exe" install --quiet `
+            "fido2>=2.2,<3" pyserial "cryptography>=42,<51" pyinstaller
+          & "$env:RUNNER_TEMP\hostauth-venv\Scripts\pyinstaller.exe" `
+            --onefile --clean --name flipware-auth `
+            --collect-submodules fido2 `
+            --collect-submodules serial.tools `
+            --distpath dist\hostauth\bin `
+            --workpath "$env:RUNNER_TEMP\pyinstaller-work" `
+            --specpath "$env:RUNNER_TEMP\pyinstaller-spec" `
+            scripts\hostauth-fido2\flipware_auth_fido2.py
+          & dist\hostauth\bin\flipware-auth.exe --help
+          & dist\hostauth\bin\flipware-auth.exe selftest
+          New-Item -ItemType Directory -Force -Path dist\hostauth\stage | Out-Null
+          Copy-Item dist\hostauth\bin\flipware-auth.exe, scripts\hostauth-fido2\README.md dist\hostauth\stage\
+          Compress-Archive -Path dist\hostauth\stage\* -DestinationPath dist\hostauth\flipware-auth-windows.zip -Force
+
+      - name: "Upload hostauth archive"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: flipware-auth-${{ matrix.os_name }}
+          path: dist/hostauth/${{ matrix.archive }}
+
   release:
-    needs: build
+    needs: [build, hostauth]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/flpw-')
     permissions:
       contents: write
