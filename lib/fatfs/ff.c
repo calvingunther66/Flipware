@@ -4293,6 +4293,55 @@ FRESULT f_readdir (
 
 
 
+
+/*-----------------------------------------------------------------------*/
+/* Get Current Directory Table Offset                                    */
+/*-----------------------------------------------------------------------*/
+
+DWORD f_telldir (
+	DIR* dp			/* Pointer to the open directory object */
+)
+{
+	FRESULT res;
+	FATFS *fs;
+	DWORD ofs = 0;
+
+
+	res = validate(&dp->obj, &fs);	/* Check validity of the directory object */
+	if (res == FR_OK) {
+		ofs = dp->dptr;
+#if _FS_REENTRANT
+		unlock_fs(fs, FR_OK);		/* Unlock volume */
+#endif
+	}
+	return ofs;
+}
+
+
+
+
+/*-----------------------------------------------------------------------*/
+/* Move Directory Table Offset                                           */
+/*-----------------------------------------------------------------------*/
+
+FRESULT f_seekdir (
+	DIR* dp,		/* Pointer to the open directory object */
+	DWORD ofs		/* Offset of directory table */
+)
+{
+	FRESULT res;
+	FATFS *fs;
+
+
+	res = validate(&dp->obj, &fs);	/* Check validity of the directory object */
+	if (res == FR_OK) {
+		res = dir_sdi(dp, ofs);		/* Set directory index */
+	}
+	LEAVE_FF(fs, res);
+}
+
+
+
 #if _USE_FIND
 /*-----------------------------------------------------------------------*/
 /* Find Next File                                                        */

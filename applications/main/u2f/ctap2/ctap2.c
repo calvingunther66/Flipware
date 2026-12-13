@@ -97,10 +97,10 @@ bool fido2_engine_init(
     engine->cb_context = cb_context;
 
     if(!passkey_state_load(&engine->state)) return false;
+    if(!fido2_pin_init_with_state(&engine->pin, engine->store_dir, &engine->state)) return false;
     if(!engine->state.rollback_detected) {
         if(!passkey_store_init(&engine->store, engine->store_dir)) return false;
     }
-    if(!fido2_pin_init_with_state(&engine->pin, engine->store_dir, &engine->state)) return false;
     fido2_pin_set_uv_callback(&engine->pin, fido2_engine_uv_prompt_cb, engine);
     engine->usb_connect_ms = fido2_now_ms(engine);
     return true;
