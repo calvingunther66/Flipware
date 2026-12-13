@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Manage files in your browser · Flipware</title>
+  <meta name="description" content="Browse your Flipper Zero SD card and internal storage, transfer files, and download or restore .tgz backups in your browser over USB.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+  <script type="module" src="/js/files-page.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/files/" aria-current="page">Files</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="page-head">
+      <h1>Manage files in your browser</h1>
+      <p class="lede left">Browse your Flipper Zero SD card, transfer files, and download a backup over USB.
+        Nothing leaves this page.</p>
+    </section>
+
+    <div id="unsupported" class="panel warn" role="alert" hidden>
+      <h2>This browser can't reach a Flipper over USB</h2>
+      <p>The file manager needs Web Serial, which Chrome, Edge, Opera and other Chromium browsers have on
+        Windows, macOS, Linux and ChromeOS. Phones and tablets can't do it. You can also manage files with
+        <a href="https://flipperzero.one/update">qFlipper</a> or by reading the
+        <a href="/#install">SD card directly</a>.</p>
+    </div>
+
+    <div id="file-manager">
+      <section class="panel device-bar" aria-label="Device connection">
+        <div id="connect-bar" class="device-bar-row">
+          <p class="note small">Unlock your Flipper if it has a PIN, close qFlipper and any other tab using it,
+            then connect over USB.</p>
+          <button type="button" class="btn primary btn-sm" id="connect">Connect</button>
+        </div>
+        <div id="connected-bar" class="device-bar-row" hidden>
+          <div id="device-summary" class="device-summary">
+            Connected: <strong id="d-name"></strong> · <span id="d-firmware"></span> · <span id="d-storage"></span>
+          </div>
+          <button type="button" class="btn btn-sm" id="disconnect">Disconnect</button>
+        </div>
+        <p id="connect-status" class="status" role="status"></p>
+      </section>
+
+      <section id="empty-state" class="panel empty-state">
+        <h2>No Flipper connected yet</h2>
+        <p class="note">Connect your Flipper Zero over USB to browse <code>/ext</code> (SD card) and
+          <code>/int</code> (internal storage), upload or download captures, organize folders, and create
+          or restore <code>.tgz</code> backups locally in this tab.</p>
+      </section>
+
+      <section id="explorer" class="panel explorer" aria-label="File explorer" hidden>
+        <div class="explorer-toolbar">
+          <div class="root-toggle" role="group" aria-label="Storage root">
+            <button type="button" class="btn btn-sm root-btn" id="root-ext" data-root="/ext" aria-pressed="true">SD card (/ext)</button>
+            <button type="button" class="btn btn-sm root-btn" id="root-int" data-root="/int" aria-pressed="false">Internal (/int)</button>
+          </div>
+          <div class="explorer-actions">
+            <button type="button" class="btn btn-sm" id="upload-btn">Upload files</button>
+            <input type="file" id="upload-input" multiple hidden>
+            <button type="button" class="btn btn-sm" id="mkdir-btn">New folder</button>
+            <button type="button" class="btn btn-sm" id="backup-btn">Back up SD (.tgz)</button>
+            <button type="button" class="btn btn-sm" id="restore-btn">Restore .tgz</button>
+          </div>
+        </div>
+
+        <div class="breadcrumb-bar">
+          <nav id="breadcrumbs" class="breadcrumbs" aria-label="Current folder"></nav>
+          <span id="storage-detail" class="storage-detail"></span>
+        </div>
+
+        <div class="progress" id="progress" hidden>
+          <div class="bar" id="progress-bar" role="progressbar" aria-label="Transfer progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%"><span id="bar"></span></div>
+          <p id="stage" class="small" aria-live="polite" aria-atomic="true"></p>
+        </div>
+        <p id="files-status" class="status" role="status"></p>
+
+        <div class="file-table-wrap">
+          <table id="file-explorer-table" class="file-table">
+            <thead>
+              <tr>
+                <th scope="col" class="col-select"><input type="checkbox" id="select-all" aria-label="Select all items"></th>
+                <th scope="col" aria-sort="ascending"><button type="button" class="sort-btn" data-sort="name">Name</button></th>
+                <th scope="col" aria-sort="none"><button type="button" class="sort-btn" data-sort="type">Type</button></th>
+                <th scope="col" aria-sort="none"><button type="button" class="sort-btn" data-sort="size">Size</button></th>
+                <th scope="col" class="col-actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="file-list"></tbody>
+          </table>
+        </div>
+
+        <div id="dropzone" class="dropzone">Drop files here to upload to /ext</div>
+      </section>
+    </div>
+
+    <details class="log">
+      <summary>Details for bug reports</summary>
+      <pre id="log"></pre>
+    </details>
+
+    <section class="small-print">
+      <h2>How it works</h2>
+      <p>The page talks directly to your Flipper Zero over Web Serial using the same RPC storage commands as
+        qFlipper. Files, folder listings, and <code>.tgz</code> backups stay completely inside your browser tab
+        and are never sent to a server.</p>
+    </section>
+  </main>
+
+  <dialog id="mkdir-dialog" class="modal" aria-labelledby="mkdir-title">
+    <form id="mkdir-form" method="dialog">
+      <h2 id="mkdir-title" class="modal-title">New folder</h2>
+      <label class="field-label" for="mkdir-name">Folder name (ASCII characters only)</label>
+      <input type="text" id="mkdir-name" class="text-input" autocomplete="off" required>
+      <p id="mkdir-error" class="status bad" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-sm" data-modal-cancel>Cancel</button>
+        <button type="submit" class="btn primary btn-sm">Create</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="rename-dialog" class="modal" aria-labelledby="rename-title">
+    <form id="rename-form" method="dialog">
+      <h2 id="rename-title" class="modal-title">Rename</h2>
+      <label class="field-label" for="rename-name">New name (ASCII characters only)</label>
+      <input type="text" id="rename-name" class="text-input" autocomplete="off" required>
+      <p id="rename-error" class="status bad" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-sm" data-modal-cancel>Cancel</button>
+        <button type="submit" class="btn primary btn-sm">Rename</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog" class="modal" aria-labelledby="confirm-title">
+    <h2 id="confirm-title" class="modal-title">Confirm</h2>
+    <p id="confirm-message" class="modal-body"></p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-sm" id="confirm-cancel">Cancel</button>
+      <button type="button" class="btn primary btn-sm" id="confirm-ok">Confirm</button>
+    </div>
+  </dialog>
+
+  <dialog id="backup-dialog" class="modal" aria-labelledby="backup-title">
+    <form id="backup-form" method="dialog">
+      <h2 id="backup-title" class="modal-title">Download backup (.tgz)</h2>
+      <div id="backup-ext-options">
+        <fieldset class="choice">
+          <legend>What to include</legend>
+          <div class="choice-stack">
+            <label><input type="radio" name="backup-scope" value="current" checked> Current folder (<code id="backup-current-path">/ext</code>)</label>
+            <label id="backup-selected-label"><input type="radio" name="backup-scope" value="selected" id="backup-selected-radio"> Selected items (<span id="backup-selected-count">0</span>)</label>
+            <label><input type="radio" name="backup-scope" value="full"> Full SD card (<code>/ext</code>)</label>
+          </div>
+        </fieldset>
+      </div>
+      <p id="backup-int-note" class="modal-body" hidden>Creates an internal storage backup on the Flipper using
+        <code>storageBackupCreate</code> (requires an SD card for the temporary archive), downloads it as a
+        <code>.tgz</code> file, and removes the temporary file from the SD card.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-sm" data-modal-cancel>Cancel</button>
+        <button type="submit" class="btn primary btn-sm" id="backup-start">Download .tgz</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="restore-dialog" class="modal" aria-labelledby="restore-title">
+    <form id="restore-form" method="dialog">
+      <h2 id="restore-title" class="modal-title">Restore backup (.tgz)</h2>
+      <label class="field-label" for="restore-input">Backup archive (<code>.tgz</code> or <code>.tar</code>)</label>
+      <input type="file" id="restore-input" accept=".tgz,.tar.gz,.tar,application/gzip,application/x-gzip,application/x-tar">
+      <p id="restore-target" class="note small"></p>
+      <p id="restore-summary" class="note small"></p>
+      <p id="restore-error" class="status bad" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-sm" data-modal-cancel>Cancel</button>
+        <button type="submit" class="btn primary btn-sm" id="restore-start" disabled>Restore</button>
+      </div>
+    </form>
+  </dialog>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+</body>
+</html>

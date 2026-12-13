@@ -18,9 +18,14 @@
 
 // Written only by the control thread, read from anywhere.
 static volatile bool expansion_module_present = false;
+static volatile bool expansion_connection_established = false;
 
 bool expansion_is_module_present(void) {
     return expansion_module_present;
+}
+
+bool expansion_is_connection_established(void) {
+    return expansion_connection_established;
 }
 
 // Asked by the SD HAL before an I/O error retry cuts ext3.3V (header pin 9).
@@ -46,6 +51,7 @@ typedef enum {
     ExpansionMessageTypeIsConnected,
     ExpansionMessageTypeSetCoprocCallback,
     ExpansionMessageTypeCoprocSend,
+    ExpansionMessageTypeCoprocCancel,
 } ExpansionMessageType;
 
 typedef struct {
@@ -53,14 +59,12 @@ typedef struct {
     void* context;
 } ExpansionMessageCoprocCallback;
 
-// Points to a struct on the calling thread's stack; the handler fills in
-// ::success before the api_lock is released, mirroring is_connected above.
+// Points to a struct on the calling thread's stack; the handler validates
+// connection state, enqueues ::req to the worker, and sets ::enqueued before
+// api_lock is unlocked immediately. The caller thread then waits on req->done.
 typedef struct {
-    uint16_t job_id;
-    uint8_t task_type;
-    const uint8_t* data;
-    size_t data_size;
-    bool success;
+    ExpansionCoprocTxRequest* req;
+    bool enqueued;
 } ExpansionMessageCoprocSend;
 
 typedef union {
@@ -68,6 +72,7 @@ typedef union {
     bool* is_connected;
     ExpansionMessageCoprocCallback coproc_callback;
     ExpansionMessageCoprocSend* coproc_send;
+    ExpansionCoprocTxRequest* coproc_cancel;
 } ExpansionMessageData;
 
 typedef struct {
@@ -281,15 +286,22 @@ static void expansion_control_handler_set_coproc_callback(
 
 static void
     expansion_control_handler_coproc_send(Expansion* instance, const ExpansionMessageData* data) {
-    ExpansionMessageCoprocSend* req = data->coproc_send;
+    ExpansionMessageCoprocSend* send = data->coproc_send;
 
     if(instance->state != ExpansionStateConnectionEstablished) {
-        req->success = false;
+        send->enqueued = false;
         return;
     }
 
-    req->success = expansion_worker_coproc_send(
-        instance->worker, req->job_id, req->task_type, req->data, req->data_size);
+    send->enqueued = expansion_worker_coproc_enqueue(instance->worker, send->req);
+}
+
+static void
+    expansion_control_handler_coproc_cancel(Expansion* instance, const ExpansionMessageData* data) {
+    if(instance->state == ExpansionStateRunning ||
+       instance->state == ExpansionStateConnectionEstablished) {
+        expansion_worker_coproc_cancel(instance->worker, data->coproc_cancel);
+    }
 }
 
 typedef void (*ExpansionControlHandler)(Expansion*, const ExpansionMessageData*);
@@ -305,6 +317,7 @@ static const ExpansionControlHandler expansion_control_handlers[] = {
     [ExpansionMessageTypeIsConnected] = expansion_control_handler_is_connected,
     [ExpansionMessageTypeSetCoprocCallback] = expansion_control_handler_set_coproc_callback,
     [ExpansionMessageTypeCoprocSend] = expansion_control_handler_coproc_send,
+    [ExpansionMessageTypeCoprocCancel] = expansion_control_handler_coproc_cancel,
 };
 
 static int32_t expansion_control(void* context) {
@@ -321,6 +334,7 @@ static int32_t expansion_control(void* context) {
         expansion_control_handlers[message.type](instance, &message.data);
         expansion_module_present = instance->state == ExpansionStateRunning ||
                                    instance->state == ExpansionStateConnectionEstablished;
+        expansion_connection_established = instance->state == ExpansionStateConnectionEstablished;
 
         if(message.api_lock != NULL) {
             api_lock_unlock(message.api_lock);
@@ -459,24 +473,54 @@ bool expansion_coproc_send(
     size_t data_size) {
     furi_check(instance);
 
-    ExpansionMessageCoprocSend req = {
+    ExpansionCoprocTxRequest req = {
         .job_id = job_id,
         .task_type = task_type,
         .data = data,
         .data_size = data_size,
         .success = false,
+        .done = furi_semaphore_alloc(1, 0),
+    };
+
+    ExpansionMessageCoprocSend send = {
+        .req = &req,
+        .enqueued = false,
     };
 
     ExpansionMessage message = {
         .type = ExpansionMessageTypeCoprocSend,
-        .data.coproc_send = &req,
+        .data.coproc_send = &send,
         .api_lock = api_lock_alloc_locked(),
     };
 
-    // Blocks the shared control thread for the duration of the (chunked)
-    // transfer - see expansion_coproc_send() doc comment in expansion.h.
+    // Hand off the request via the control thread, which validates connection
+    // state, enqueues to the worker non-blockingly, and unlocks api_lock
+    // immediately so control messages are never stalled by the transfer.
     furi_message_queue_put(instance->queue, &message, FuriWaitForever);
     api_lock_wait_unlock_and_free(message.api_lock);
 
-    return req.success;
+    bool success = false;
+    if(send.enqueued) {
+        const uint32_t wait_ms = expansion_worker_coproc_wait_timeout_ms(data_size);
+        FuriStatus done_status = furi_semaphore_acquire(req.done, furi_ms_to_ticks(wait_ms));
+        if(done_status != FuriStatusOk) {
+            // Timed out: detach &req from the worker via the control thread
+            // before returning so the worker can never touch stack memory.
+            ExpansionMessage cancel_msg = {
+                .type = ExpansionMessageTypeCoprocCancel,
+                .data.coproc_cancel = &req,
+                .api_lock = api_lock_alloc_locked(),
+            };
+            furi_message_queue_put(instance->queue, &cancel_msg, FuriWaitForever);
+            api_lock_wait_unlock_and_free(cancel_msg.api_lock);
+
+            done_status = furi_semaphore_acquire(req.done, 0);
+        }
+        if(done_status == FuriStatusOk) {
+            success = req.success;
+        }
+    }
+
+    furi_semaphore_free(req.done);
+    return success;
 }

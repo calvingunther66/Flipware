@@ -16,9 +16,11 @@ import { MockFlipper, loadProto } from "./mock-flipper.mjs";
 import { samplePackage, makeTar } from "./package-fixture.mjs";
 import zlib from "node:zlib";
 import { RpcSession, NoCliError, RpcError } from "../public/js/flipper/rpc.js";
+import { SCREEN_ORIENTATION } from "../public/js/flipper/protobuf.js";
+import { decodeFrameToRgba } from "../public/js/flipper/screen.js";
 import { gunzip, untar, readPackage } from "../public/js/flipper/tar.js";
 import { md5, md5Async } from "../public/js/flipper/md5.js";
-import { inspectDevice, installPackage, checkFit } from "../public/js/flipper/installer.js";
+import { inspectDevice, installPackage, checkFit, InstallError, removeUpdateFolder, describeUpdateResult, describeStatus } from "../public/js/flipper/installer.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -131,6 +133,125 @@ test("package reader: refuses what is not an update package", async () => {
   assert.throws(() => untar(bad), /damaged/);
   const evil = makeTar([["x/update.fuf", Buffer.from("Target: 7\n")], ["x/../../int/boom", Buffer.from("x")]]);
   assert.throws(() => readPackage(untar(evil)), /bad name/);
+  const dotDotSlash = makeTar([["././update.fuf", Buffer.from("Target: 7\n")]]);
+  assert.throws(() => readPackage(untar(dotDotSlash)), /unsafe folder name/);
+  const parentFolder = makeTar([["../update.fuf", Buffer.from("Target: 7\n")]]);
+  assert.throws(() => readPackage(untar(parentFolder)), /unsafe folder name/);
+  const backslashFolder = makeTar([["a\\b/update.fuf", Buffer.from("Target: 7\n")]]);
+  assert.throws(() => readPackage(untar(backslashFolder)), /unsafe folder name/);
+  assert.throws(() => readPackage([{ name: "./update.fuf", type: "file", size: 10, data: Buffer.from("Target: 7\n") }]), /unsafe folder name/);
+});
+
+test("package reader: rejects traversal, dot, backslash, and unsafe folder or entry paths", async () => {
+  const fuf = Buffer.from("Filetype: Flipper firmware upgrade configuration\nVersion: 2\nTarget: 7\n");
+
+  // Crafted .tgz with ../update.fuf and ../canary.txt (parent traversal via folder)
+  const parentTraversalTgz = new Uint8Array(
+    zlib.gzipSync(
+      makeTar([
+        ["../update.fuf", fuf],
+        ["../canary.txt", Buffer.from("CANARY_TRAVERSAL_TEST\n")],
+      ]),
+    ),
+  );
+  const parentEntries = untar(await gunzip(parentTraversalTgz));
+  assert.throws(() => readPackage(parentEntries), /unsafe folder name/);
+
+  // Direct ./update.fuf entry (or ././update.fuf through untar) produces folder "."
+  assert.throws(() => readPackage([{ name: "./update.fuf", type: "file", size: fuf.length, data: fuf }]), /unsafe folder name/);
+  const doubleDotSlash = makeTar([["././update.fuf", fuf]]);
+  assert.throws(() => readPackage(untar(doubleDotSlash)), /unsafe folder name/);
+
+  // Backslash folder name such as a\..\b/update.fuf
+  const backslashFolder = makeTar([
+    ["a\\..\\b/update.fuf", fuf],
+    ["a\\..\\b/canary.txt", Buffer.from("x")],
+  ]);
+  assert.throws(() => readPackage(untar(backslashFolder)), /unsafe folder name/);
+
+  // Non-allowlisted characters in folder name
+  const spaceFolder = makeTar([["bad folder/update.fuf", fuf]]);
+  assert.throws(() => readPackage(untar(spaceFolder)), /unsafe folder name/);
+
+  // Dot segments and backslashes in relative entry paths
+  const dotRel = makeTar([
+    ["f7-update-0.105.0/update.fuf", fuf],
+    ["f7-update-0.105.0/./firmware.dfu", Buffer.from("x")],
+  ]);
+  assert.throws(() => readPackage(untar(dotRel)), /bad name/);
+
+  const nestedDotRel = makeTar([
+    ["f7-update-0.105.0/update.fuf", fuf],
+    ["f7-update-0.105.0/sub/./firmware.dfu", Buffer.from("x")],
+  ]);
+  assert.throws(() => readPackage(untar(nestedDotRel)), /bad name/);
+
+  const backslashRel = makeTar([
+    ["f7-update-0.105.0/update.fuf", fuf],
+    ["f7-update-0.105.0/sub\\..\\canary.txt", Buffer.from("x")],
+  ]);
+  assert.throws(() => readPackage(untar(backslashRel)), /bad name/);
+
+  // Valid flat archive (update.fuf at root) and leading ./ stripped by untar() remain supported
+  const flatPkg = readPackage(
+    untar(
+      makeTar([
+        ["update.fuf", fuf],
+        ["firmware.dfu", Buffer.from("fw")],
+      ]),
+    ),
+  );
+  assert.equal(flatPkg.folder, "update");
+  assert.deepEqual(flatPkg.files.map((f) => f.name).sort(), ["firmware.dfu", "update.fuf"]);
+
+  const dotSlashRootPkg = readPackage(
+    untar(
+      makeTar([
+        ["./update.fuf", fuf],
+        ["./firmware.dfu", Buffer.from("fw")],
+      ]),
+    ),
+  );
+  assert.equal(dotSlashRootPkg.folder, "update");
+  assert.deepEqual(dotSlashRootPkg.files.map((f) => f.name).sort(), ["firmware.dfu", "update.fuf"]);
+
+  const dotSlashFolderPkg = readPackage(
+    untar(
+      makeTar([
+        ["./f7-update-0.105.0/update.fuf", fuf],
+        ["./f7-update-0.105.0/firmware.dfu", Buffer.from("fw")],
+      ]),
+    ),
+  );
+  assert.equal(dotSlashFolderPkg.folder, "f7-update-0.105.0");
+  assert.deepEqual(dotSlashFolderPkg.files.map((f) => f.name).sort(), ["firmware.dfu", "update.fuf"]);
+});
+
+test("install: rejects unsafe package folder or file names before any RPC storage calls", async () => {
+  const { flipper, session } = await connect();
+  await session.start();
+  const baseReceived = flipper.received.length;
+  const fufData = new TextEncoder().encode("Target: 7\n");
+
+  for (const folder of ["", ".", "..", "a/b", "a\\b", "bad folder", "../escape"]) {
+    await assert.rejects(
+      installPackage(session, { folder, manifest: { Target: "7" }, files: [{ name: "update.fuf", data: fufData }] }),
+      (err) => err instanceof InstallError && /unsafe folder name/.test(err.message),
+      `expected folder ${JSON.stringify(folder)} to be rejected`,
+    );
+  }
+
+  for (const name of ["", ".", "..", "../canary.txt", "sub/./a.bin", "sub\\..\\a.bin", "/abs.bin", "a//b.bin"]) {
+    await assert.rejects(
+      installPackage(session, { folder: "f7-update-safe", manifest: { Target: "7" }, files: [{ name, data: fufData }] }),
+      (err) => err instanceof InstallError && /bad name/.test(err.message),
+      `expected file name ${JSON.stringify(name)} to be rejected`,
+    );
+  }
+
+  assert.equal(flipper.received.length, baseReceived, "expected no RPC calls when package paths are unsafe");
+  assert.equal(flipper.files.size, 0);
+  assert.equal(flipper.rebooted, null);
 });
 
 test("package reader: a real release package, if one is around", async (t) => {
@@ -222,8 +343,91 @@ test("install: the updater refusing the package is reported, no restart", async 
   // Make the mock lose update.fuf so the updater refuses it.
   const realSet = flipper.files.set.bind(flipper.files);
   flipper.files.set = (k, v) => (k.endsWith("update.fuf") ? flipper.files : realSet(k, v));
-  await assert.rejects(installPackage(session, pkg, { verify: false }), /refused the package: ManifestFolderNotFound/);
+  await assert.rejects(
+    installPackage(session, pkg, { verify: false }),
+    (e) =>
+      e instanceof InstallError &&
+      /refused the package \(manifest folder not found\)/.test(e.message) &&
+      e.code === "ManifestFolderNotFound" &&
+      e.staleFolder === "f7-update-test",
+  );
   assert.equal(flipper.rebooted, null);
+});
+
+test("RPC session: remove deletes files and directories recursively and ignores missing paths", async () => {
+  const { flipper, session } = await connect();
+  await session.start();
+  await session.mkdir("/ext/update");
+  await session.mkdir("/ext/update/stale");
+  await session.writeFile("/ext/update/stale/a.bin", new Uint8Array([1, 2, 3]));
+  // Non-recursive delete of non-empty dir fails with ERROR_STORAGE_DIR_NOT_EMPTY
+  await assert.rejects(session.remove("/ext/update/stale"), (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_DIR_NOT_EMPTY");
+  // Recursive cleanup via removeUpdateFolder succeeds and removes children
+  await removeUpdateFolder(session, "stale");
+  assert.equal(flipper.dirs.has("/ext/update/stale"), false);
+  assert.equal(flipper.files.has("/ext/update/stale/a.bin"), false);
+  // Repeated cleanup ignores ERROR_STORAGE_NOT_EXIST
+  await removeUpdateFolder(session, "stale");
+  // Rejects path traversal, dot folders, and non-single-segment folder names
+  await session.mkdir("/ext/update/keep");
+  await session.writeFile("/ext/update/keep/a.bin", new Uint8Array([9]));
+  for (const bad of ["", ".", "..", "...", "../int", "a/b", "a\\b", " stale", "stale ", "a\x00b", null]) {
+    await assert.rejects(removeUpdateFolder(session, bad), InstallError, `expected removeUpdateFolder to reject ${JSON.stringify(bad)}`);
+  }
+  assert.equal(flipper.dirs.has("/ext/update/keep"), true);
+  assert.equal(flipper.files.has("/ext/update/keep/a.bin"), true);
+  await assert.rejects(
+    installPackage(session, { folder: ".", manifest: { Target: "7" }, files: [{ name: "update.fuf", data: new Uint8Array([1]) }] }),
+    InstallError,
+  );
+});
+
+test("protobuf pre-flight: inspectDevice records version and checkFit gates below 0.6 or unknown", async () => {
+  const pkg = readPackage(untar(await gunzip(samplePackage())));
+
+  const { session: okSession } = await connect({ protobufVersion: { major: 0, minor: 6 } });
+  await okSession.start();
+  const okDev = await inspectDevice(okSession);
+  assert.equal(okDev.protobufMajor, 0);
+  assert.equal(okDev.protobufMinor, 6);
+  assert.deepEqual(checkFit(okDev, pkg), []);
+
+  const { session: oldSession } = await connect({ protobufVersion: { major: 0, minor: 5 } });
+  await oldSession.start();
+  const oldDev = await inspectDevice(oldSession);
+  assert.equal(oldDev.protobufMajor, 0);
+  assert.equal(oldDev.protobufMinor, 5);
+  const oldProblems = checkFit(oldDev, pkg);
+  assert.equal(oldProblems.length, 1);
+  assert.match(oldProblems[0], /0\.5.*qFlipper/);
+
+  const { session: ancientSession } = await connect({ protobufVersion: null });
+  await ancientSession.start();
+  const ancientDev = await inspectDevice(ancientSession);
+  assert.equal(ancientDev.protobufMajor, null);
+  assert.equal(ancientDev.protobufMinor, null);
+  const ancientProblems = checkFit(ancientDev, pkg);
+  assert.equal(ancientProblems.length, 1);
+  assert.match(ancientProblems[0], /qFlipper/);
+
+  const { session: emptySession } = await connect({ protobufVersion: "empty" });
+  await emptySession.start();
+  const emptyDev = await inspectDevice(emptySession);
+  assert.equal(emptyDev.protobufMajor, null);
+  assert.equal(emptyDev.protobufMinor, null);
+  assert.match(checkFit(emptyDev, pkg)[0], /qFlipper/);
+
+  // Transient RPC errors (e.g. ERROR_BUSY = 4) propagate instead of being misreported as firmware too old.
+  const { session: busySession } = await connect({ protobufVersion: 4 });
+  await busySession.start();
+  await assert.rejects(inspectDevice(busySession), (e) => e instanceof RpcError && e.status === "ERROR_BUSY");
+});
+
+test("error descriptions map UPDATE_RESULT and STATUS codes to plain sentences", () => {
+  assert.equal(describeUpdateResult("TargetMismatch"), "package is for a different hardware target");
+  assert.equal(describeUpdateResult("IntFull"), "internal storage is full");
+  assert.equal(describeStatus("ERROR_STORAGE_NOT_READY"), "the SD card is not ready or was removed");
+  assert.equal(describeStatus("ERROR_STORAGE_INTERNAL"), "an SD card read/write error occurred");
 });
 
 test("fit check: target, card and room", async () => {
@@ -380,4 +584,64 @@ test("install: a real release package, if one is around", async (t) => {
     assert.equal(createHash("sha256").update(got).digest("hex"), createHash("sha256").update(f.data).digest("hex"), f.name);
   }
   assert.equal(flipper.rebooted, 2);
+});
+
+test("RPC session: screen stream start, unsolicited frame dispatch, and stop", async () => {
+  const { flipper, session } = await connect({ initialFrame: false });
+  await session.start();
+  const frames = [];
+  const off = session.onScreenFrame((f) => frames.push(f));
+
+  await session.startScreenStream();
+  assert.equal(flipper.streaming, true);
+
+  const raw = new Uint8Array(1024);
+  raw[0] = 0b00000001; // (x=0, y=0)
+  raw[127] = 0b00000010; // (x=127, y=1)
+  flipper.sendScreenFrame(raw, SCREEN_ORIENTATION.VERTICAL);
+
+  // An intervening RPC request still gets its own reply while unsolicited frames arrive.
+  await session.ping();
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].orientation, SCREEN_ORIENTATION.VERTICAL);
+  assert.deepEqual(Array.from(frames[0].data.subarray(0, 128)), Array.from(raw.subarray(0, 128)));
+
+  off();
+  await session.stopScreenStream();
+  assert.equal(flipper.streaming, false);
+  const types = flipper.received.map((m) => m.content);
+  assert.ok(types.includes("guiStartScreenStreamRequest"));
+  assert.ok(types.includes("guiStopScreenStreamRequest"));
+});
+
+test("screen renderer: decodes all four Flipper orientations to exact pixel coordinates", () => {
+  // Put a single lit pixel at raw (x=2, y=1).
+  const raw = new Uint8Array(1024);
+  raw[2] = 1 << 1;
+
+  const pixelAlpha = (img, x, y) => img.rgba[(y * img.width + x) * 4 + 3];
+
+  const h = decodeFrameToRgba(raw, SCREEN_ORIENTATION.HORIZONTAL);
+  assert.equal(h.width, 128);
+  assert.equal(h.height, 64);
+  assert.equal(pixelAlpha(h, 2, 1), 255);
+  assert.equal(pixelAlpha(h, 0, 0), 0);
+
+  const hf = decodeFrameToRgba(raw, SCREEN_ORIENTATION.HORIZONTAL_FLIP);
+  assert.equal(hf.width, 128);
+  assert.equal(hf.height, 64);
+  assert.equal(pixelAlpha(hf, 125, 62), 255);
+  assert.equal(pixelAlpha(hf, 2, 1), 0);
+
+  const v = decodeFrameToRgba(raw, SCREEN_ORIENTATION.VERTICAL);
+  assert.equal(v.width, 64);
+  assert.equal(v.height, 128);
+  assert.equal(pixelAlpha(v, 62, 2), 255);
+  assert.equal(pixelAlpha(v, 2, 1), 0);
+
+  const vf = decodeFrameToRgba(raw, SCREEN_ORIENTATION.VERTICAL_FLIP);
+  assert.equal(vf.width, 64);
+  assert.equal(vf.height, 128);
+  assert.equal(pixelAlpha(vf, 1, 125), 255);
+  assert.equal(pixelAlpha(vf, 2, 1), 0);
 });

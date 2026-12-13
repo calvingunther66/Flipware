@@ -58,10 +58,16 @@ jobs:
           set -e
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
             --name "flipper-z-f7-$TAG" --dir packages
+          for os_name in macos windows linux ; do
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+              --name "flipware-auth-$os_name" --dir packages/hostauth-$os_name
+          done
           # Gather the files in one flat folder, whatever folders the artifact kept.
           mkdir release-files
           for f in "flipper-z-f7-update-$TAG.tgz" "flipper-z-f7-update-$TAG.zip" \
-                   "flipper-z-f7-full-$TAG.dfu" "flipper-z-f7-sdk-$TAG.zip" ; do
+                   "flipper-z-f7-full-$TAG.dfu" "flipper-z-f7-sdk-$TAG.zip" \
+                   "flipware-auth-macos.tar.gz" "flipware-auth-windows.zip" \
+                   "flipware-auth-linux.tar.gz" ; do
             found=$(find packages -type f -name "$f" | head -n1)
             if [ -z "$found" ] ; then
               echo "::error::The Build artifact for $TAG is missing $f"
@@ -70,7 +76,8 @@ jobs:
             fi
             cp "$found" release-files/
           done
-          python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS release-files/flipper-z-f7-*
+          python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
+            release-files/flipper-z-f7-* release-files/flipware-auth-*
           cat release-files/SHA256SUMS
 
       - name: "Publish the release"

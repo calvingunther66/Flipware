@@ -151,6 +151,16 @@ bool flipper_format_buffered_file_open_existing(FlipperFormat* flipper_format, c
  */
 bool flipper_format_file_open_append(FlipperFormat* flipper_format, const char* path);
 
+/** Open existing file for writing and add values to the end of file, buffered
+ * mode. Use only if FlipperFormat allocated as a buffered file.
+ *
+ * @param      flipper_format  Pointer to a FlipperFormat instance
+ * @param      path            File path
+ *
+ * @return     True on success
+ */
+bool flipper_format_buffered_file_open_append(FlipperFormat* flipper_format, const char* path);
+
 /** Open file. Creates a new file, or deletes the contents of the file if it
  * already exists. Use only if FlipperFormat allocated as a file.
  *

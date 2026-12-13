@@ -3,12 +3,18 @@
 
 import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
-import { inspectDevice, checkFit, installPackage, InstallError } from "./flipper/installer.js";
+import { inspectDevice, checkFit, installPackage, InstallError, describeStatus, removeUpdateFolder } from "./flipper/installer.js";
+import { renderScreenFrame, clearScreen } from "./flipper/screen.js";
 import { loadReleases as fetchReleases, loadPackageSha256, releaseHasSums } from "./releases-api.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
   if (window.gtag) window.gtag("event", name, params || {});
+};
+
+export const pollConfig = {
+  intervalMs: 3000,
+  timeoutMs: 180000,
 };
 
 const state = {
@@ -18,7 +24,13 @@ const state = {
   transport: null,
   session: null,
   device: null,
+  streaming: false,
+  unsubscribeScreen: null,
   busy: false,
+  userDisconnected: false,
+  polling: false,
+  pollTimer: null,
+  pollToken: 0,
 };
 
 const mb = (n) => (n / 1048576).toFixed(1) + " MB";
@@ -28,21 +40,51 @@ function log(level, msg) {
   $("log").textContent += line;
 }
 
-function setStatus(id, text, kind = "") {
+function setStatus(id, text, kind = "", options = {}) {
   const el = $(id);
-  el.textContent = text;
+  el.textContent = "";
   el.className = "status" + (kind ? " " + kind : "");
+  const actions = options.actions || [];
+  const link = options.link || null;
+  if (!text && !actions.length && !link) return;
+  if (text) el.append(document.createTextNode(text));
+  if (actions.length || link) {
+    const wrap = document.createElement("span");
+    wrap.className = "status-actions" + (options.blockActions ? " status-actions-row" : "");
+    for (const act of actions) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-inline";
+      btn.textContent = act.label;
+      if (act.disabled) btn.disabled = true;
+      btn.addEventListener("click", act.onClick);
+      wrap.append(btn);
+    }
+    if (link) {
+      const a = document.createElement("a");
+      a.className = "status-link";
+      a.href = link.href;
+      a.textContent = link.text;
+      wrap.append(a);
+    }
+    el.append(wrap);
+  }
 }
 
 function refresh() {
-  const problems = state.device && state.pkg ? checkFit(state.device, state.pkg) : [];
-  if (state.device && state.pkg && problems.length) setStatus("install-status", problems.join(" "), "bad");
-  else if (!state.busy && !$("install-status").dataset.sticky) setStatus("install-status", "");
+  const problems = state.device ? checkFit(state.device, state.pkg) : [];
+  if (state.device && problems.length) setStatus("install-status", problems.join(" "), "bad");
+  else if (!state.busy && !state.polling && !$("install-status").dataset.sticky) setStatus("install-status", "");
   const ready = state.pkg || (fromRelease() && selectedRelease());
-  $("install").disabled = state.busy || !ready || !state.session || problems.length > 0;
+  const connected = !!state.session;
+  $("install").disabled = state.busy || state.polling || !ready || !connected || problems.length > 0;
+  $("connect").textContent = connected ? "Disconnect" : "Connect";
   $("connect").disabled = state.busy;
+  const stopWait = $("stop-wait");
+  if (stopWait) stopWait.hidden = !state.polling;
   $("release").disabled = state.busy;
   $("file").disabled = state.busy;
+  if ($("recheck-sd")) $("recheck-sd").disabled = state.busy || !state.session;
 }
 
 // ---- Step 1: the package -------------------------------------------------
@@ -94,15 +136,20 @@ function showReleaseInfo() {
 }
 
 async function loadReleases() {
+  setStatus("package-status", "");
   try {
     const { releases, source } = await fetchReleases({ view: "installer" });
     if (source !== "site") log("info", "Release list came straight from GitHub; the site's copy wasn't available.");
     state.releases = releases;
     fillReleases();
+    return true;
   } catch (e) {
     log("error", "Loading releases: " + e.message);
     $("release").innerHTML = "<option>Couldn't load the releases</option>";
-    setStatus("package-status", "Couldn't load the list of releases from GitHub. Try again later, or use a package on this computer.", "bad");
+    setStatus("package-status", "Couldn't load the list of releases from GitHub. Try again or use a local package.", "bad", {
+      actions: [{ label: "Retry", onClick: () => loadReleases().then((ok) => ok && preparePackage()) }],
+    });
+    return false;
   }
 }
 
@@ -215,13 +262,193 @@ async function preparePackage() {
 
 // ---- Step 2: the Flipper -------------------------------------------------
 
+function setScreenUpdating(updating) {
+  $("screen").hidden = updating;
+  $("screen-updating").hidden = !updating;
+}
+
+function resetScreen() {
+  if (state.unsubscribeScreen) {
+    state.unsubscribeScreen();
+    state.unsubscribeScreen = null;
+  }
+  state.streaming = false;
+  setScreenUpdating(false);
+  clearScreen($("screen"));
+}
+
+async function startScreenStream(session) {
+  resetScreen();
+  $("screen-wrap").hidden = false;
+  state.streaming = true;
+  state.unsubscribeScreen = session.onScreenFrame((frame) => {
+    if (state.session !== session || !state.streaming) return;
+    renderScreenFrame($("screen"), frame.data, frame.orientation);
+  });
+  try {
+    await session.startScreenStream();
+  } catch (e) {
+    resetScreen();
+    $("screen-wrap").hidden = true;
+    log("warn", "Live screen preview unavailable: " + e.message);
+  }
+}
+
+async function stopScreenStreamSafely(session) {
+  const wasStreaming = state.streaming;
+  if (state.unsubscribeScreen) {
+    state.unsubscribeScreen();
+    state.unsubscribeScreen = null;
+  }
+  state.streaming = false;
+  if (!wasStreaming || !session || session.closed) return;
+  try {
+    await session.stopScreenStream();
+  } catch (e) {
+    log("warn", "Could not stop screen stream cleanly: " + e.message);
+  }
+}
+
+function stopPolling() {
+  state.pollToken++;
+  state.polling = false;
+  if (state.pollTimer) {
+    clearTimeout(state.pollTimer);
+    state.pollTimer = null;
+  }
+}
+
 async function disconnect() {
+  const s = state.session;
   const t = state.transport;
   state.transport = state.session = state.device = null;
+  await stopScreenStreamSafely(s);
+  resetScreen();
+  $("device").hidden = true;
+  if (s) {
+    try {
+      await s.stop();
+    } catch (e) {}
+  }
   if (t) await t.close();
 }
 
+function describePortOpenError(e) {
+  switch (e && e.name) {
+    case "NetworkError":
+      return "Couldn't open the Flipper's USB port (it may be busy or disconnected). Close qFlipper, lab.flipper.net and any other tab or app using it, then try again.";
+    case "InvalidStateError":
+      return "The Flipper's USB port is already open in this browser. Close any other tab using it, or unplug and replug the Flipper.";
+    case "SecurityError":
+    case "NotAllowedError":
+      return "The browser blocked access to the Flipper's USB port. Check your OS USB permissions (on Linux, check the dialout/uucp group) and try again.";
+    default:
+      return `Couldn't open the Flipper's USB port (${(e && e.name) || "error"}: ${(e && e.message) || "unknown error"}). Unplug and replug the Flipper, then try again.`;
+  }
+}
+
+function bindTransportClose(transport) {
+  transport.onClose(() => {
+    if (state.transport !== transport) return;
+    resetScreen();
+    state.transport = state.session = state.device = null;
+    $("device").hidden = true;
+    if (!state.busy && !state.polling) setStatus("connect-status", "The Flipper was disconnected.", "warn");
+    refresh();
+  });
+}
+
+async function openTransport(transport, { silent = false, connectMessage = "Connected." } = {}) {
+  await disconnect();
+  state.busy = true;
+  refresh();
+  try {
+    if (!silent) setStatus("connect-status", "Connecting…");
+    await transport.open();
+  } catch (e) {
+    state.busy = false;
+    refresh();
+    log(silent ? "debug" : "error", `${e.name}: ${e.message}`);
+    if (!silent) {
+      setStatus("connect-status", describePortOpenError(e), "bad", {
+        actions: [{ label: "Retry", onClick: connect }],
+        link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
+      });
+    }
+    return false;
+  }
+  state.transport = transport;
+  bindTransportClose(transport);
+  const session = new RpcSession(transport, { log });
+  try {
+    await session.start();
+    const device = await inspectDevice(session);
+    state.session = session;
+    state.device = device;
+    showDevice(device);
+    await startScreenStream(session);
+    setStatus("connect-status", connectMessage, "ok");
+    track("installer_connect", { result: "ok" });
+    state.busy = false;
+    refresh();
+    return true;
+  } catch (e) {
+    log(silent ? "debug" : "error", e.stack || e.message);
+    await disconnect();
+    if (!silent) {
+      if (e instanceof NoCliError) {
+        setStatus(
+          "connect-status",
+          "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.",
+          "bad",
+          {
+            actions: [{ label: "Retry", onClick: connect }],
+            link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
+          },
+        );
+        track("installer_connect", { result: "no_answer" });
+      } else {
+        setStatus("connect-status", "Connecting failed: " + e.message, "bad", {
+          actions: [{ label: "Retry", onClick: connect }],
+          link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
+        });
+        track("installer_connect", { result: "error" });
+      }
+    }
+    state.busy = false;
+    refresh();
+    return false;
+  }
+}
+
+async function tryAutoConnect() {
+  if (state.userDisconnected || state.busy || state.session) return false;
+  let known;
+  try {
+    known = await WebSerialTransport.findKnown();
+  } catch (e) {
+    log("debug", "Checking granted ports failed: " + e.message);
+    return false;
+  }
+  if (!known.length || state.userDisconnected || state.busy || state.session) return false;
+  return openTransport(known[0], { silent: true, connectMessage: "Auto-connected via USB." });
+}
+
+async function manualDisconnect() {
+  state.userDisconnected = true;
+  stopPolling();
+  state.busy = true;
+  refresh();
+  await disconnect();
+  $("device").hidden = true;
+  setStatus("connect-status", "Disconnected.");
+  state.busy = false;
+  refresh();
+}
+
 async function connect() {
+  stopPolling();
+  state.userDisconnected = false;
   setStatus("connect-status", "");
   $("install-status").dataset.sticky = "";
   let transport;
@@ -230,52 +457,18 @@ async function connect() {
   } catch (e) {
     if (e.name === "NotFoundError") return; // closed the picker without choosing
     log("error", e.message);
-    setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad");
+    setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad", {
+      actions: [{ label: "Retry", onClick: connect }],
+      link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
+    });
     return;
   }
-  await disconnect();
-  state.busy = true;
-  refresh();
-  try {
-    setStatus("connect-status", "Connecting…");
-    await transport.open();
-  } catch (e) {
-    state.busy = false;
-    refresh();
-    log("error", `${e.name}: ${e.message}`);
-    setStatus("connect-status", "The Flipper's USB port is busy. Close qFlipper, lab.flipper.net and any other tab or app using it, then try again.", "bad");
-    return;
-  }
-  state.transport = transport;
-  transport.onClose(() => {
-    if (state.transport !== transport) return;
-    state.transport = state.session = state.device = null;
-    $("device").hidden = true;
-    if (!state.busy) setStatus("connect-status", "The Flipper was disconnected.", "warn");
-    refresh();
-  });
-  const session = new RpcSession(transport, { log });
-  try {
-    await session.start();
-    const device = await inspectDevice(session);
-    state.session = session;
-    state.device = device;
-    showDevice(device);
-    setStatus("connect-status", "Connected.", "ok");
-    track("installer_connect", { result: "ok" });
-  } catch (e) {
-    log("error", e.stack || e.message);
-    await disconnect();
-    if (e instanceof NoCliError) {
-      setStatus("connect-status", "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.", "bad");
-      track("installer_connect", { result: "no_answer" });
-    } else {
-      setStatus("connect-status", "Connecting failed: " + e.message, "bad");
-      track("installer_connect", { result: "error" });
-    }
-  }
-  state.busy = false;
-  refresh();
+  await openTransport(transport, { silent: false, connectMessage: "Connected." });
+}
+
+function onConnectClick() {
+  if (state.session || state.transport) return manualDisconnect();
+  return connect();
 }
 
 function showDevice(d) {
@@ -283,7 +476,27 @@ function showDevice(d) {
   $("d-firmware").textContent = d.firmware + (d.branch && !/^\d|^flpw/.test(d.branch) ? ` (${d.branch})` : "");
   $("d-target").textContent = d.target ? `Flipper Zero, target f${d.target}` : "unknown";
   $("d-sd").textContent = d.sdPresent ? `${mb(d.sdFree)} free` : "none found";
+  if ($("sd-hint")) $("sd-hint").hidden = d.sdPresent;
   $("device").hidden = false;
+}
+
+async function recheckSd() {
+  if (!state.session || !state.device || state.busy) return;
+  state.busy = true;
+  refresh();
+  try {
+    const sd = await state.session.storageInfo("/ext");
+    state.device.sdPresent = true;
+    state.device.sdFree = sd.freeSpace;
+    log("info", `SD card re-check: ${mb(sd.freeSpace)} free`);
+  } catch (e) {
+    state.device.sdPresent = false;
+    state.device.sdFree = 0;
+    log("info", "SD card re-check: none found");
+  }
+  showDevice(state.device);
+  state.busy = false;
+  refresh();
 }
 
 // ---- Step 3: install -----------------------------------------------------
@@ -297,8 +510,120 @@ function setProgress(percent) {
   progressBar.setAttribute("aria-valuetext", `${rounded}%`);
 }
 
+function startPostRebootPolling() {
+  stopPolling();
+  const { intervalMs, timeoutMs } = pollConfig;
+  const token = ++state.pollToken;
+  const startedAt = Date.now();
+  state.polling = true;
+  refresh();
+
+  const schedule = () => {
+    if (!state.polling || state.pollToken !== token) return;
+    const timer = setTimeout(tick, intervalMs);
+    if (timer && typeof timer.unref === "function") timer.unref();
+    state.pollTimer = timer;
+  };
+
+  const tick = async () => {
+    state.pollTimer = null;
+    if (!state.polling || state.pollToken !== token || state.userDisconnected || state.session) {
+      stopPolling();
+      refresh();
+      return;
+    }
+    if (Date.now() - startedAt >= timeoutMs) {
+      stopPolling();
+      $("stage").textContent = "Timed out waiting for the Flipper to reconnect.";
+      $("install-status").dataset.sticky = "1";
+      setStatus(
+        "install-status",
+        "The Flipper didn't reconnect within 3 minutes. Check the Flipper's screen and click Connect when it's back on the desktop.",
+        "warn",
+      );
+      refresh();
+      return;
+    }
+
+    let transport = null;
+    try {
+      const known = await WebSerialTransport.findKnown();
+      if (!state.polling || state.pollToken !== token) return;
+      if (known.length) {
+        transport = known[0];
+        await transport.open();
+        if (!state.polling || state.pollToken !== token) {
+          await transport.close();
+          return;
+        }
+        const session = new RpcSession(transport, { log });
+        await session.start();
+        const device = await inspectDevice(session);
+        if (!state.polling || state.pollToken !== token) {
+          try {
+            await session.stop();
+          } catch (e) {}
+          await transport.close();
+          return;
+        }
+        stopPolling();
+        state.transport = transport;
+        state.session = session;
+        state.device = device;
+        bindTransportClose(transport);
+        showDevice(device);
+        await startScreenStream(session);
+        setStatus("connect-status", "Auto-connected via USB.", "ok");
+        $("install-status").dataset.sticky = "1";
+        $("stage").textContent = "Reconnected after reboot";
+        setStatus("install-status", `Reconnected. ${device.name} now reports ${device.firmware}.`, "ok");
+        refresh();
+        return;
+      }
+    } catch (e) {
+      log("debug", "Waiting for Flipper to return: " + e.message);
+      if (transport) {
+        try {
+          await transport.close();
+        } catch (err) {}
+      }
+    }
+
+    if (!state.polling || state.pollToken !== token) return;
+    if (Date.now() - startedAt >= timeoutMs) {
+      stopPolling();
+      $("stage").textContent = "Timed out waiting for the Flipper to reconnect.";
+      $("install-status").dataset.sticky = "1";
+      setStatus(
+        "install-status",
+        "The Flipper didn't reconnect within 3 minutes. Check the Flipper's screen and click Connect when it's back on the desktop.",
+        "warn",
+      );
+      refresh();
+      return;
+    }
+    schedule();
+  };
+
+  schedule();
+}
+
+function cancelPolling() {
+  if (!state.polling) return;
+  stopPolling();
+  $("stage").textContent = "Stopped waiting for reconnection.";
+  $("install-status").dataset.sticky = "1";
+  setStatus(
+    "install-status",
+    "Stopped waiting for the Flipper to reconnect. When it finishes updating, click Connect to check its firmware.",
+    "warn",
+  );
+  refresh();
+}
+
 async function install() {
   if (!state.session) return;
+  stopPolling();
   state.busy = true;
   $("install-status").dataset.sticky = "";
   refresh();
@@ -313,42 +638,147 @@ async function install() {
     $("progress").hidden = false;
     setProgress(0);
     setStatus("install-status", "Installing. Keep the Flipper plugged in and this tab open.");
+    await stopScreenStreamSafely(state.session);
+    if (!$("screen-wrap").hidden) setScreenUpdating(true);
     track("installer_start", { source: fromRelease() ? "release" : "file" });
     await installPackage(state.session, state.pkg, {
+      hardwareRegion: state.device.region,
       onStage: (s) => {
         $("stage").textContent = s;
         log("info", s);
       },
+      onLog: (level, msg) => log(level, msg),
       onProgress: (sent, total) => {
         setProgress(total > 0 ? (sent / total) * 100 : 0);
       },
     });
     setProgress(100);
-    $("stage").textContent = "Done here. The Flipper is updating.";
+    $("stage").textContent = "Waiting for Flipper to reboot and reconnect…";
     $("install-status").dataset.sticky = "1";
     setStatus(
       "install-status",
-      "The Flipper restarted into its updater. Watch its screen: it flashes the firmware, unpacks the files and restarts again on its own. Leave it plugged in until it's back on the desktop. You can close this page.",
+      "The Flipper restarted into its updater. Waiting for it to finish updating and reconnect…",
       "ok",
     );
     track("installer_done", {});
-    const t = state.transport;
-    state.transport = state.session = state.device = null;
+    await disconnect();
     $("device").hidden = true;
     setStatus("connect-status", "");
-    setTimeout(() => t && t.close(), 500);
+    state.busy = false;
+    startPostRebootPolling();
+    return;
   } catch (e) {
     log("error", e.stack || e.message);
     let msg;
     if (e instanceof InstallError) msg = e.message;
-    else if (e instanceof RpcError) msg = `The Flipper stopped the copy (${e.status}). Nothing was flashed. Check the SD card has room and works, then try again.`;
+    else if (e instanceof RpcError) msg = `The Flipper stopped the copy (${describeStatus(e.status)}). Nothing was flashed. Check the SD card has room and works, then try again.`;
     else msg = `The install stopped: ${e.message} Nothing was flashed; the Flipper still runs what it had.`;
+    const actions = [{ label: "Retry", onClick: install }];
+    if (e instanceof InstallError && e.staleFolder) {
+      const folder = e.staleFolder;
+      actions.push({ label: "Clean stale update", onClick: (ev) => cleanStaleUpdate(folder, ev.currentTarget) });
+    }
     $("install-status").dataset.sticky = "1";
-    setStatus("install-status", msg, "bad");
+    setStatus("install-status", msg, "bad", {
+      actions,
+      link: { href: "/faq/#stuck", text: "Recovery FAQ" },
+      blockActions: true,
+    });
     track("installer_error", { kind: e instanceof InstallError ? "install" : e instanceof RpcError ? e.status : "other" });
   }
   state.busy = false;
   refresh();
+}
+
+async function cleanStaleUpdate(folder, btn) {
+  if (!state.session) {
+    $("install-status").dataset.sticky = "1";
+    setStatus("install-status", "Connect your Flipper first to clean the stale update folder.", "warn");
+    return;
+  }
+  if (state.busy) return;
+  state.busy = true;
+  if (btn) btn.disabled = true;
+  refresh();
+  setStatus("install-status", `Removing SD/update/${folder}…`);
+  try {
+    await removeUpdateFolder(state.session, folder);
+    log("info", `Removed stale update folder /ext/update/${folder}`);
+    try {
+      const sd = await state.session.storageInfo("/ext");
+      if (state.device) {
+        state.device.sdPresent = true;
+        state.device.sdFree = sd.freeSpace;
+        showDevice(state.device);
+      }
+    } catch (e) {
+      // Ignore refresh error; folder deletion already succeeded.
+    }
+    $("install-status").dataset.sticky = "1";
+    setStatus("install-status", `Removed stale update folder SD/update/${folder}.`, "ok");
+  } catch (e) {
+    log("error", e.stack || e.message);
+    $("install-status").dataset.sticky = "1";
+    setStatus(
+      "install-status",
+      `Couldn't remove SD/update/${folder}: ${e instanceof RpcError ? describeStatus(e.status) : e.message}`,
+      "bad",
+      {
+        actions: [{ label: "Clean stale update", onClick: (ev) => cleanStaleUpdate(folder, ev.currentTarget) }],
+        link: { href: "/faq/#stuck", text: "Recovery FAQ" },
+        blockActions: true,
+      },
+    );
+  }
+  state.busy = false;
+  refresh();
+}
+
+// ---- Log export ----------------------------------------------------------
+
+async function copyLog() {
+  const text = $("log").textContent;
+  const status = $("log-status");
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      if (status) status.textContent = "Copied.";
+      return;
+    } catch (e) {
+      // Fall through to fallback below.
+    }
+  }
+  let copied = false;
+  if (typeof document.execCommand === "function") {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.append(ta);
+    ta.select();
+    try {
+      copied = document.execCommand("copy");
+    } catch (e) {
+      copied = false;
+    }
+    ta.remove();
+  }
+  if (status) status.textContent = copied ? "Copied." : "Copy unavailable — use Download log.";
+}
+
+function downloadLog() {
+  const text = $("log").textContent;
+  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "flipware-installer-log.txt";
+  document.body.append(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  if ($("log-status")) $("log-status").textContent = "Downloaded.";
 }
 
 // ---- Page setup ----------------------------------------------------------
@@ -378,13 +808,19 @@ function init() {
     preparePackage();
   });
   $("file").addEventListener("change", preparePackage);
-  $("connect").addEventListener("click", connect);
+  $("connect").addEventListener("click", onConnectClick);
   $("install").addEventListener("click", install);
+  if ($("recheck-sd")) $("recheck-sd").addEventListener("click", recheckSd);
+  if ($("copy-log")) $("copy-log").addEventListener("click", copyLog);
+  if ($("download-log")) $("download-log").addEventListener("click", downloadLog);
+  const stopWait = $("stop-wait");
+  if (stopWait) stopWait.addEventListener("click", cancelPolling);
   window.addEventListener("beforeunload", (e) => {
     if (state.busy) e.preventDefault();
   });
   refresh();
-  loadReleases().then(preparePackage);
+  loadReleases().then((ok) => ok && preparePackage());
+  tryAutoConnect();
 }
 
 init();

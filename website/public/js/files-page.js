@@ -1,0 +1,1072 @@
+// The /files/ page: browser SD & internal file manager and .tgz backup/restore
+// over Web Serial using the Flipper RPC storage protocol.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
+import { gunzip, untar, gzip, createTgz } from "./flipper/tar.js";
+import { inspectDevice } from "./flipper/installer.js";
+
+const $ = (id) => document.getElementById(id);
+const track = (name, params) => {
+  if (window.gtag) window.gtag("event", name, params || {});
+};
+
+const INT_BACKUP_TEMP = "/ext/.flipware-int-backup.tar";
+const INT_RESTORE_TEMP = "/ext/.flipware-int-restore.tar";
+
+const state = {
+  transport: null,
+  session: null,
+  device: null,
+  root: "/ext",
+  path: "/ext",
+  storageInfo: null, // { totalSpace, freeSpace }
+  entries: [], // [{ name, type: "DIR" | "FILE", size }]
+  selected: new Set(), // full paths in current dir
+  sortBy: "name",
+  sortDir: "asc",
+  busy: false,
+  pendingRestore: null, // { fileName, rawBytes, entries }
+};
+
+// ---- Helpers -------------------------------------------------------------
+
+export function isAsciiPath(p) {
+  return typeof p === "string" && p.length > 0 && /^[\x20-\x7e]+$/.test(p);
+}
+
+export function validateEntryName(name) {
+  if (!name || !name.trim()) return "Name cannot be empty.";
+  if (name === "." || name === "..") return "Name cannot be '.' or '..'.";
+  if (name.includes("/") || name.includes("\\")) return "Name cannot contain '/' or '\\'.";
+  if (!/^[\x20-\x7e]+$/.test(name)) return "Flipper storage only supports ASCII characters in names.";
+  return null;
+}
+
+export function isProtectedIntPath(p) {
+  return p === "/int" || p.startsWith("/int/");
+}
+
+export function formatBytes(n) {
+  if (!Number.isFinite(n) || n < 0) return "0 B";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+function joinPath(dir, name) {
+  return dir.endsWith("/") ? dir + name : `${dir}/${name}`;
+}
+
+function parentPath(p, root) {
+  if (p === root) return root;
+  const idx = p.lastIndexOf("/");
+  if (idx <= root.length) return root;
+  return p.slice(0, idx);
+}
+
+export function formatRpcError(err) {
+  if (err instanceof NoCliError) {
+    return "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.";
+  }
+  if (err instanceof RpcError) {
+    switch (err.status) {
+      case "ERROR_STORAGE_NOT_READY":
+        return "Storage is not ready. Make sure an SD card is inserted and mounted, then try again.";
+      case "ERROR_STORAGE_EXIST":
+        return "A file or folder with that name already exists.";
+      case "ERROR_STORAGE_NOT_EXIST":
+        return "That file or folder no longer exists on the Flipper. Try refreshing the folder.";
+      case "ERROR_STORAGE_DENIED":
+        return "Access denied by the Flipper for that path. System files on /int may be protected.";
+      case "ERROR_STORAGE_INVALID_NAME":
+        return "The Flipper rejected that name. Use only printable ASCII characters and avoid special symbols.";
+      case "ERROR_STORAGE_DIR_NOT_EMPTY":
+        return "That folder is not empty. Confirm recursive deletion to remove it and its contents.";
+      case "ERROR_STORAGE_INTERNAL":
+        return "The Flipper reported an internal storage error. Check that the SD card has free space and is seated properly.";
+      case "ERROR_BUSY":
+        return "The Flipper is busy with another operation. Close any running app on the Flipper and try again.";
+      default:
+        return `The Flipper returned an error (${err.status}). Check the USB cable and storage, then try again.`;
+    }
+  }
+  return err && err.message ? err.message : String(err);
+}
+
+function log(level, msg) {
+  const el = $("log");
+  if (!el) return;
+  el.textContent += `[${new Date().toISOString().slice(11, 19)}] ${level}: ${msg}\n`;
+}
+
+function setStatus(id, text, kind = "") {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text;
+  el.className = "status" + (kind ? " " + kind : "");
+}
+
+function setProgress(percent, stageText = "") {
+  const wrap = $("progress");
+  if (percent === null) {
+    wrap.hidden = true;
+    return;
+  }
+  wrap.hidden = false;
+  const clamped = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
+  const rounded = Math.round(clamped);
+  $("bar").style.width = `${clamped === 0 || clamped === 100 ? clamped : clamped.toFixed(1)}%`;
+  const bar = $("progress-bar");
+  bar.setAttribute("aria-valuenow", String(rounded));
+  bar.setAttribute("aria-valuetext", `${rounded}%`);
+  if (stageText !== undefined) $("stage").textContent = stageText;
+}
+
+function openDialog(dialog) {
+  if (typeof dialog.showModal === "function") {
+    if (!dialog.open) dialog.showModal();
+  } else {
+    dialog.setAttribute("open", "");
+    dialog.hidden = false;
+  }
+}
+
+function closeDialog(dialog) {
+  if (typeof dialog.close === "function") {
+    if (dialog.open) dialog.close();
+  } else {
+    dialog.removeAttribute("open");
+    dialog.hidden = true;
+  }
+}
+
+function confirmAction({ title, message, confirmText = "Confirm" }) {
+  const dialog = $("confirm-dialog");
+  $("confirm-title").textContent = title;
+  $("confirm-message").textContent = message;
+  $("confirm-ok").textContent = confirmText;
+  return new Promise((resolve) => {
+    const cleanup = (result) => {
+      $("confirm-ok").removeEventListener("click", onOk);
+      $("confirm-cancel").removeEventListener("click", onCancel);
+      dialog.removeEventListener("cancel", onCancel);
+      closeDialog(dialog);
+      resolve(result);
+    };
+    const onOk = () => cleanup(true);
+    const onCancel = (e) => {
+      if (e && e.type === "cancel") e.preventDefault();
+      cleanup(false);
+    };
+    $("confirm-ok").addEventListener("click", onOk);
+    $("confirm-cancel").addEventListener("click", onCancel);
+    dialog.addEventListener("cancel", onCancel);
+    openDialog(dialog);
+  });
+}
+
+function triggerDownload(bytes, filename, mime = "application/octet-stream") {
+  const blob = new Blob([bytes], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ---- UI Rendering --------------------------------------------------------
+
+function refreshControls() {
+  const connected = !!state.session;
+  $("connect-bar").hidden = connected;
+  $("connected-bar").hidden = !connected;
+  $("empty-state").hidden = connected;
+  $("explorer").hidden = !connected;
+
+  $("connect").disabled = state.busy;
+  $("disconnect").disabled = state.busy;
+  $("root-ext").disabled = state.busy || !connected;
+  $("root-int").disabled = state.busy || !connected;
+  $("upload-btn").disabled = state.busy || !connected;
+  $("mkdir-btn").disabled = state.busy || !connected;
+  $("backup-btn").disabled = state.busy || !connected;
+  $("restore-btn").disabled = state.busy || !connected;
+
+  $("root-ext").setAttribute("aria-pressed", String(state.root === "/ext"));
+  $("root-int").setAttribute("aria-pressed", String(state.root === "/int"));
+  $("backup-btn").textContent = state.root === "/int" ? "Back up Internal (.tgz)" : "Back up SD (.tgz)";
+  $("dropzone").textContent = `Drop files here to upload to ${state.path}`;
+
+  if (state.device) {
+    $("d-name").textContent = state.device.name;
+    $("d-firmware").textContent = state.device.firmware;
+    const label = state.root === "/int" ? "Internal" : "SD card";
+    if (state.storageInfo) {
+      $("d-storage").textContent = `${label}: ${formatBytes(state.storageInfo.freeSpace)} free`;
+      $("storage-detail").textContent = `${formatBytes(state.storageInfo.freeSpace)} free of ${formatBytes(state.storageInfo.totalSpace)}`;
+    } else {
+      $("d-storage").textContent = `${label}: unavailable`;
+      $("storage-detail").textContent = "";
+    }
+  }
+}
+
+function renderBreadcrumbs() {
+  const nav = $("breadcrumbs");
+  nav.innerHTML = "";
+  const parts = state.path.split("/").filter(Boolean); // ["ext", "subghz", ...]
+  let accum = "";
+  parts.forEach((part, idx) => {
+    if (idx > 0) {
+      const sep = document.createElement("span");
+      sep.className = "crumb-sep";
+      sep.textContent = "/";
+      nav.append(sep);
+    }
+    accum += "/" + part;
+    const target = accum;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "crumb-btn";
+    btn.textContent = idx === 0 ? "/" + part : part;
+    if (idx === parts.length - 1) {
+      btn.setAttribute("aria-current", "location");
+      btn.disabled = true;
+    } else {
+      btn.disabled = state.busy;
+      btn.addEventListener("click", () => navigateTo(target));
+    }
+    nav.append(btn);
+  });
+}
+
+function sortedEntries() {
+  const dir = state.sortDir === "asc" ? 1 : -1;
+  return [...state.entries].sort((a, b) => {
+    if (state.sortBy === "type") {
+      if (a.type !== b.type) return (a.type === "DIR" ? -1 : 1) * dir;
+      return a.name.localeCompare(b.name);
+    }
+    if (state.sortBy === "size") {
+      const sa = a.type === "DIR" ? -1 : a.size;
+      const sb = b.type === "DIR" ? -1 : b.size;
+      if (sa !== sb) return (sa - sb) * dir;
+      return a.name.localeCompare(b.name);
+    }
+    // Default "name": folders first, then alphabetical
+    if (a.type !== b.type) return a.type === "DIR" ? -1 : 1;
+    return a.name.localeCompare(b.name) * dir;
+  });
+}
+
+function updateSortHeaders() {
+  for (const th of document.querySelectorAll("#file-explorer-table thead th[aria-sort]")) {
+    const btn = th.querySelector(".sort-btn");
+    if (!btn) continue;
+    const col = btn.dataset.sort;
+    th.setAttribute("aria-sort", col === state.sortBy ? (state.sortDir === "asc" ? "ascending" : "descending") : "none");
+  }
+}
+
+function renderTable() {
+  const tbody = $("file-list");
+  tbody.innerHTML = "";
+  updateSortHeaders();
+
+  if (state.path !== state.root) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td class="col-select"></td><td></td><td class="col-type">Parent folder</td><td class="col-size">—</td><td class="col-actions"></td>`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "entry-link";
+    btn.textContent = "..";
+    btn.disabled = state.busy;
+    btn.addEventListener("click", () => navigateTo(parentPath(state.path, state.root)));
+    tr.children[1].append(btn);
+    tbody.append(tr);
+  }
+
+  const list = sortedEntries();
+  if (!list.length) {
+    const tr = document.createElement("tr");
+    tr.className = "empty-row";
+    const td = document.createElement("td");
+    td.colSpan = 5;
+    td.textContent = "This folder is empty.";
+    tr.append(td);
+    tbody.append(tr);
+  }
+
+  for (const entry of list) {
+    const fullPath = joinPath(state.path, entry.name);
+    const isDir = entry.type === "DIR";
+    const tr = document.createElement("tr");
+
+    // Selection checkbox
+    const tdSel = document.createElement("td");
+    tdSel.className = "col-select";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = state.selected.has(fullPath);
+    cb.disabled = state.busy;
+    cb.setAttribute("aria-label", `Select ${entry.name}`);
+    cb.addEventListener("change", () => {
+      if (cb.checked) state.selected.add(fullPath);
+      else state.selected.delete(fullPath);
+      syncSelectAll();
+    });
+    tdSel.append(cb);
+    tr.append(tdSel);
+
+    // Name
+    const tdName = document.createElement("td");
+    if (isDir) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "entry-link";
+      btn.textContent = entry.name + "/";
+      btn.disabled = state.busy;
+      btn.addEventListener("click", () => navigateTo(fullPath));
+      tdName.append(btn);
+    } else {
+      tdName.textContent = entry.name;
+    }
+    tr.append(tdName);
+
+    // Type
+    const tdType = document.createElement("td");
+    tdType.className = "col-type";
+    tdType.textContent = isDir ? "Folder" : "File";
+    tr.append(tdType);
+
+    // Size
+    const tdSize = document.createElement("td");
+    tdSize.className = "col-size";
+    tdSize.textContent = isDir ? "—" : formatBytes(entry.size);
+    tr.append(tdSize);
+
+    // Actions
+    const tdAct = document.createElement("td");
+    tdAct.className = "col-actions";
+    const addAction = (label, handler, sepBefore = false) => {
+      if (sepBefore) {
+        const sep = document.createElement("span");
+        sep.className = "action-sep";
+        sep.textContent = "·";
+        tdAct.append(sep);
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "action-link";
+      btn.textContent = label;
+      btn.disabled = state.busy;
+      btn.addEventListener("click", handler);
+      tdAct.append(btn);
+    };
+    if (!isDir) {
+      addAction("Download", () => downloadEntry(entry), false);
+      addAction("Rename", () => openRenameDialog(entry), true);
+      addAction("Delete", () => deleteEntry(entry), true);
+    } else {
+      addAction("Rename", () => openRenameDialog(entry), false);
+      addAction("Delete", () => deleteEntry(entry), true);
+    }
+    tr.append(tdAct);
+    tbody.append(tr);
+  }
+  syncSelectAll();
+}
+
+function syncSelectAll() {
+  const all = $("select-all");
+  if (!all) return;
+  all.disabled = state.busy || state.entries.length === 0;
+  all.checked = state.entries.length > 0 && state.selected.size === state.entries.length;
+}
+
+function renderAll() {
+  refreshControls();
+  if (state.session) {
+    renderBreadcrumbs();
+    renderTable();
+  }
+}
+
+// ---- Connection Lifecycle ------------------------------------------------
+
+async function disconnect({ quiet = false } = {}) {
+  const s = state.session;
+  const t = state.transport;
+  state.session = null;
+  state.transport = null;
+  state.device = null;
+  state.storageInfo = null;
+  state.entries = [];
+  state.selected.clear();
+  if (s) {
+    try {
+      await s.stop();
+    } catch (e) {}
+  }
+  if (t) {
+    try {
+      await t.close();
+    } catch (e) {}
+  }
+  setProgress(null);
+  if (!quiet) setStatus("connect-status", "Disconnected.");
+  setStatus("files-status", "");
+  renderAll();
+}
+
+async function connect() {
+  setStatus("connect-status", "");
+  setStatus("files-status", "");
+  let transport;
+  try {
+    transport = await WebSerialTransport.request();
+  } catch (e) {
+    if (e.name === "NotFoundError") return;
+    log("error", e.message);
+    setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad");
+    return;
+  }
+  await disconnect({ quiet: true });
+  state.busy = true;
+  renderAll();
+  try {
+    setStatus("connect-status", "Connecting…");
+    await transport.open();
+  } catch (e) {
+    state.busy = false;
+    renderAll();
+    log("error", `${e.name}: ${e.message}`);
+    setStatus("connect-status", "The Flipper's USB port is busy. Close qFlipper, lab.flipper.net and any other tab or app using it, then try again.", "bad");
+    return;
+  }
+  state.transport = transport;
+  transport.onClose(() => {
+    if (state.transport !== transport) return;
+    state.transport = state.session = state.device = null;
+    state.storageInfo = null;
+    state.entries = [];
+    state.selected.clear();
+    setProgress(null);
+    if (!state.busy) setStatus("connect-status", "The Flipper was disconnected.", "warn");
+    renderAll();
+  });
+  const session = new RpcSession(transport, { log });
+  try {
+    await session.start();
+    const device = await inspectDevice(session);
+    state.session = session;
+    state.device = device;
+    state.root = "/ext";
+    state.path = "/ext";
+    setStatus("connect-status", "");
+    track("files_connect", { result: "ok" });
+    await loadDirectory("/ext", { refreshStorage: true });
+  } catch (e) {
+    log("error", e.stack || e.message);
+    await disconnect({ quiet: true });
+    setStatus("connect-status", formatRpcError(e), "bad");
+    track("files_connect", { result: e instanceof NoCliError ? "no_answer" : "error" });
+  }
+  state.busy = false;
+  renderAll();
+}
+
+// ---- Directory Navigation & Storage --------------------------------------
+
+async function refreshStorageInfo(root = state.root) {
+  if (!state.session) return;
+  try {
+    state.storageInfo = await state.session.storageInfo(root);
+  } catch (e) {
+    state.storageInfo = null;
+    log("warn", `storageInfo(${root}): ${e.message}`);
+  }
+}
+
+async function loadDirectory(targetPath, { refreshStorage = false } = {}) {
+  if (!state.session) return;
+  if (refreshStorage) await refreshStorageInfo(state.root);
+  const entries = await state.session.list(targetPath);
+  state.path = targetPath;
+  state.entries = entries;
+  state.selected.clear();
+}
+
+async function navigateTo(targetPath) {
+  if (!state.session || state.busy) return;
+  state.busy = true;
+  setStatus("files-status", "");
+  renderAll();
+  try {
+    await loadDirectory(targetPath);
+  } catch (e) {
+    log("error", `list(${targetPath}): ${e.message}`);
+    setStatus("files-status", formatRpcError(e), "bad");
+  }
+  state.busy = false;
+  renderAll();
+}
+
+async function switchRoot(root) {
+  if (!state.session || state.busy || state.root === root) return;
+  state.busy = true;
+  setStatus("files-status", "");
+  const prevRoot = state.root;
+  state.root = root;
+  renderAll();
+  try {
+    await loadDirectory(root, { refreshStorage: true });
+  } catch (e) {
+    log("error", `switchRoot(${root}): ${e.message}`);
+    state.root = prevRoot;
+    setStatus("files-status", formatRpcError(e), "bad");
+  }
+  state.busy = false;
+  renderAll();
+}
+
+// ---- File Operations -----------------------------------------------------
+
+async function runBusy(fn) {
+  if (!state.session || state.busy) return;
+  state.busy = true;
+  setStatus("files-status", "");
+  renderAll();
+  try {
+    await fn();
+  } catch (e) {
+    log("error", e.stack || e.message);
+    setStatus("files-status", formatRpcError(e), "bad");
+  } finally {
+    setProgress(null);
+    state.busy = false;
+    renderAll();
+  }
+}
+
+async function downloadEntry(entry) {
+  const fullPath = joinPath(state.path, entry.name);
+  await runBusy(async () => {
+    setProgress(0, `Downloading ${entry.name}…`);
+    const bytes = await state.session.readFile(fullPath, (received) => {
+      const pct = entry.size > 0 ? (received / entry.size) * 100 : 100;
+      setProgress(pct, `Downloading ${entry.name} (${formatBytes(received)}${entry.size ? " / " + formatBytes(entry.size) : ""})`);
+    });
+    setProgress(100, `Downloaded ${entry.name}`);
+    triggerDownload(bytes, entry.name);
+    setStatus("files-status", `Downloaded ${entry.name} (${formatBytes(bytes.length)}).`, "ok");
+    track("files_download", {});
+  });
+}
+
+async function uploadFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length || !state.session || state.busy) return;
+
+  for (const f of files) {
+    const err = validateEntryName(f.name);
+    if (err) {
+      setStatus("files-status", `Cannot upload "${f.name}": ${err}`, "bad");
+      return;
+    }
+  }
+
+  if (isProtectedIntPath(state.path)) {
+    const ok = await confirmAction({
+      title: "Write to internal storage (/int)?",
+      message: `You are about to upload ${files.length} file${files.length === 1 ? "" : "s"} to ${state.path}. Modifying internal storage can affect Flipper system settings or keys.`,
+      confirmText: "Upload to /int",
+    });
+    if (!ok) return;
+  }
+
+  const existingNames = new Set(state.entries.map((e) => e.name.toLowerCase()));
+  const conflicts = files.filter((f) => existingNames.has(f.name.toLowerCase()));
+  if (conflicts.length) {
+    const ok = await confirmAction({
+      title: "Overwrite existing files?",
+      message: `${conflicts.map((f) => f.name).join(", ")} already exist${conflicts.length === 1 ? "s" : ""} in ${state.path}. Overwrite?`,
+      confirmText: "Overwrite",
+    });
+    if (!ok) return;
+  }
+
+  await runBusy(async () => {
+    const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+    let sentBefore = 0;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const target = joinPath(state.path, f.name);
+      setProgress(totalBytes > 0 ? (sentBefore / totalBytes) * 100 : 0, `Uploading ${f.name} (${i + 1}/${files.length})…`);
+      await state.session.writeFile(target, bytes, (sent) => {
+        const pct = totalBytes > 0 ? ((sentBefore + sent) / totalBytes) * 100 : 100;
+        setProgress(pct, `Uploading ${f.name} (${i + 1}/${files.length})`);
+      });
+      sentBefore += bytes.length;
+    }
+    setProgress(100, "Upload complete");
+    await loadDirectory(state.path, { refreshStorage: true });
+    setStatus("files-status", `Uploaded ${files.length} file${files.length === 1 ? "" : "s"} to ${state.path}.`, "ok");
+    track("files_upload", { count: files.length });
+  });
+}
+
+function openMkdirDialog() {
+  if (!state.session || state.busy) return;
+  $("mkdir-name").value = "";
+  setStatus("mkdir-error", "");
+  openDialog($("mkdir-dialog"));
+  $("mkdir-name").focus();
+}
+
+async function submitMkdir(e) {
+  e.preventDefault();
+  const name = $("mkdir-name").value.trim();
+  const err = validateEntryName(name);
+  if (err) {
+    setStatus("mkdir-error", err, "bad");
+    return;
+  }
+  closeDialog($("mkdir-dialog"));
+
+  const target = joinPath(state.path, name);
+  if (isProtectedIntPath(target)) {
+    const ok = await confirmAction({
+      title: "Create folder in /int?",
+      message: `Create "${target}" inside internal storage? Modifying /int can affect Flipper system settings.`,
+      confirmText: "Create folder",
+    });
+    if (!ok) return;
+  }
+
+  await runBusy(async () => {
+    await state.session.mkdir(target);
+    await loadDirectory(state.path);
+    setStatus("files-status", `Created folder ${name}/.`, "ok");
+    track("files_mkdir", {});
+  });
+}
+
+let renameTarget = null;
+function openRenameDialog(entry) {
+  if (!state.session || state.busy) return;
+  renameTarget = entry;
+  $("rename-title").textContent = `Rename ${entry.type === "DIR" ? "folder" : "file"}`;
+  $("rename-name").value = entry.name;
+  setStatus("rename-error", "");
+  openDialog($("rename-dialog"));
+  $("rename-name").focus();
+}
+
+async function submitRename(e) {
+  e.preventDefault();
+  if (!renameTarget) return;
+  const newName = $("rename-name").value.trim();
+  const err = validateEntryName(newName);
+  if (err) {
+    setStatus("rename-error", err, "bad");
+    return;
+  }
+  const entry = renameTarget;
+  renameTarget = null;
+  closeDialog($("rename-dialog"));
+  if (newName === entry.name) return;
+
+  const oldPath = joinPath(state.path, entry.name);
+  const newPath = joinPath(state.path, newName);
+
+  if (isProtectedIntPath(oldPath)) {
+    const ok = await confirmAction({
+      title: "Rename item in /int?",
+      message: `Rename "${oldPath}" to "${newPath}"? Renaming internal system files can reset Flipper settings or keys.`,
+      confirmText: "Rename",
+    });
+    if (!ok) return;
+  }
+
+  await runBusy(async () => {
+    await state.session.rename(oldPath, newPath);
+    await loadDirectory(state.path);
+    setStatus("files-status", `Renamed ${entry.name} to ${newName}.`, "ok");
+    track("files_rename", {});
+  });
+}
+
+async function deleteEntry(entry) {
+  if (!state.session || state.busy) return;
+  const fullPath = joinPath(state.path, entry.name);
+  if (fullPath === "/ext" || fullPath === "/int") return;
+  const isDir = entry.type === "DIR";
+  const intWarn = isProtectedIntPath(fullPath)
+    ? " Warning: this is inside internal storage (/int) and may affect Flipper system settings or keys."
+    : "";
+  const ok = await confirmAction({
+    title: isDir ? `Delete folder "${entry.name}"?` : `Delete "${entry.name}"?`,
+    message: isDir
+      ? `This will permanently delete "${fullPath}" and every file and subfolder inside it.${intWarn}`
+      : `This will permanently delete "${fullPath}" from your Flipper.${intWarn}`,
+    confirmText: "Delete",
+  });
+  if (!ok) return;
+
+  await runBusy(async () => {
+    await state.session.delete(fullPath, isDir);
+    await loadDirectory(state.path, { refreshStorage: true });
+    setStatus("files-status", `Deleted ${entry.name}${isDir ? "/" : ""}.`, "ok");
+    track("files_delete", { type: isDir ? "dir" : "file" });
+  });
+}
+
+// ---- Backup & Restore ----------------------------------------------------
+
+function openBackupDialog() {
+  if (!state.session || state.busy) return;
+  const isInt = state.root === "/int";
+  $("backup-title").textContent = isInt ? "Back up internal storage (.tgz)" : "Back up SD card (.tgz)";
+  $("backup-ext-options").hidden = isInt;
+  $("backup-int-note").hidden = !isInt;
+  if (!isInt) {
+    $("backup-current-path").textContent = state.path;
+    const count = state.selected.size;
+    $("backup-selected-count").textContent = String(count);
+    $("backup-selected-radio").disabled = count === 0;
+    const currentRadio = document.querySelector('input[name="backup-scope"][value="current"]');
+    if (count > 0) $("backup-selected-radio").checked = true;
+    else if (currentRadio) currentRadio.checked = true;
+  }
+  openDialog($("backup-dialog"));
+}
+
+async function collectTree(session, remotePath, archivePrefix, out, onScan) {
+  const items = await session.list(remotePath);
+  if (archivePrefix) out.push({ type: "dir", archiveName: archivePrefix, remotePath, size: 0 });
+  for (const item of items) {
+    const childRemote = joinPath(remotePath, item.name);
+    const childArchive = archivePrefix ? `${archivePrefix}/${item.name}` : item.name;
+    if (item.type === "DIR") {
+      onScan(childRemote);
+      await collectTree(session, childRemote, childArchive, out, onScan);
+    } else {
+      out.push({ type: "file", archiveName: childArchive, remotePath: childRemote, size: item.size || 0 });
+    }
+  }
+}
+
+async function submitBackup(e) {
+  e.preventDefault();
+  closeDialog($("backup-dialog"));
+  const stamp = new Date().toISOString().slice(0, 10);
+  const devName = (state.device && state.device.name ? state.device.name : "flipper").replace(/[^A-Za-z0-9_-]+/g, "_");
+
+  if (state.root === "/int") {
+    await runBusy(async () => {
+      setProgress(10, "Creating internal storage backup on Flipper…");
+      await state.session.backupCreate(INT_BACKUP_TEMP);
+      try {
+        setProgress(35, "Downloading internal backup archive…");
+        const tarBytes = await state.session.readFile(INT_BACKUP_TEMP, (got) => {
+          setProgress(35, `Downloading internal backup (${formatBytes(got)})…`);
+        });
+        setProgress(85, "Compressing backup (.tgz)…");
+        const tgz = await gzip(tarBytes);
+        const filename = `${devName}-int-backup-${stamp}.tgz`;
+        triggerDownload(tgz, filename, "application/gzip");
+        setProgress(100, "Backup complete");
+        setStatus("files-status", `Saved internal storage backup as ${filename} (${formatBytes(tgz.length)}).`, "ok");
+        track("files_backup", { scope: "int" });
+      } finally {
+        try {
+          await state.session.delete(INT_BACKUP_TEMP, false);
+        } catch (err) {
+          log("warn", `cleanup ${INT_BACKUP_TEMP}: ${err.message}`);
+        }
+      }
+    });
+    return;
+  }
+
+  const scopeEl = document.querySelector('input[name="backup-scope"]:checked');
+  const scope = scopeEl ? scopeEl.value : "current";
+
+  await runBusy(async () => {
+    const plan = [];
+    setProgress(0, "Scanning folders…");
+    if (scope === "full") {
+      await collectTree(state.session, "/ext", "", plan, (p) => setProgress(0, `Scanning ${p}…`));
+    } else if (scope === "selected") {
+      for (const fullPath of state.selected) {
+        const entry = state.entries.find((item) => joinPath(state.path, item.name) === fullPath);
+        if (!entry) continue;
+        if (entry.type === "DIR") {
+          await collectTree(state.session, fullPath, entry.name, plan, (p) => setProgress(0, `Scanning ${p}…`));
+        } else {
+          plan.push({ type: "file", archiveName: entry.name, remotePath: fullPath, size: entry.size || 0 });
+        }
+      }
+    } else {
+      const prefix = state.path === "/ext" ? "" : state.path.slice(state.path.lastIndexOf("/") + 1);
+      await collectTree(state.session, state.path, prefix, plan, (p) => setProgress(0, `Scanning ${p}…`));
+    }
+
+    const fileItems = plan.filter((x) => x.type === "file");
+    const totalBytes = fileItems.reduce((sum, f) => sum + f.size, 0);
+    let readBefore = 0;
+    const tarEntries = [];
+
+    for (const item of plan) {
+      if (item.type === "dir") {
+        tarEntries.push({ name: item.archiveName, type: "dir" });
+        continue;
+      }
+      setProgress(totalBytes > 0 ? (readBefore / totalBytes) * 90 : 0, `Reading ${item.remotePath}…`);
+      const data = await state.session.readFile(item.remotePath, (got) => {
+        const pct = totalBytes > 0 ? ((readBefore + got) / totalBytes) * 90 : 50;
+        setProgress(pct, `Reading ${item.remotePath}`);
+      });
+      readBefore += data.length;
+      tarEntries.push({ name: item.archiveName, type: "file", data });
+    }
+
+    setProgress(95, "Compressing backup (.tgz)…");
+    const tgz = await createTgz(tarEntries);
+    const label = scope === "full" ? "ext-backup" : scope === "selected" ? "selected-backup" : (state.path.split("/").pop() || "ext") + "-backup";
+    const filename = `${devName}-${label}-${stamp}.tgz`;
+    triggerDownload(tgz, filename, "application/gzip");
+    setProgress(100, "Backup complete");
+    setStatus("files-status", `Saved backup ${filename} (${fileItems.length} file${fileItems.length === 1 ? "" : "s"}, ${formatBytes(tgz.length)}).`, "ok");
+    track("files_backup", { scope, files: fileItems.length });
+  });
+}
+
+function isGzip(bytes) {
+  return bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+}
+
+function parseRestoreEntries(entries) {
+  const dirs = [];
+  const files = [];
+  for (const e of entries) {
+    const clean = e.name.replace(/^\.\//, "").replace(/^\/+/, "").replace(/\/+$/, "");
+    if (!clean) continue;
+    const parts = clean.split("/");
+    if (parts.some((p) => p === "" || p === "." || p === "..")) {
+      throw new Error("The archive contains an unsafe path: " + e.name);
+    }
+    if (!isAsciiPath(clean)) {
+      throw new Error("The archive contains a non-ASCII path the Flipper cannot store: " + clean);
+    }
+    if (e.type === "dir") dirs.push(clean);
+    else if (e.type === "file") files.push({ name: clean, data: e.data });
+  }
+  return { dirs, files };
+}
+
+function openRestoreDialog() {
+  if (!state.session || state.busy) return;
+  state.pendingRestore = null;
+  $("restore-input").value = "";
+  $("restore-start").disabled = true;
+  setStatus("restore-error", "");
+  $("restore-summary").textContent = "";
+  $("restore-target").textContent =
+    state.root === "/int"
+      ? "Target: Internal storage (/int) via storageBackupRestore. Existing internal settings will be overwritten."
+      : `Target folder: ${state.path}. Matching files in this folder will be overwritten.`;
+  openDialog($("restore-dialog"));
+}
+
+async function onRestoreFileChange() {
+  state.pendingRestore = null;
+  $("restore-start").disabled = true;
+  setStatus("restore-error", "");
+  $("restore-summary").textContent = "";
+  const file = $("restore-input").files && $("restore-input").files[0];
+  if (!file) return;
+  try {
+    const rawBytes = new Uint8Array(await file.arrayBuffer());
+    const tarBytes = isGzip(rawBytes) ? await gunzip(rawBytes) : rawBytes;
+    const parsed = parseRestoreEntries(untar(tarBytes));
+    const total = parsed.files.reduce((s, f) => s + f.data.length, 0);
+    state.pendingRestore = { fileName: file.name, tarBytes, ...parsed };
+    $("restore-summary").textContent = `Ready: ${parsed.files.length} file${parsed.files.length === 1 ? "" : "s"}, ${parsed.dirs.length} folder${parsed.dirs.length === 1 ? "" : "s"} (${formatBytes(total)}).`;
+    $("restore-start").disabled = false;
+  } catch (e) {
+    setStatus("restore-error", "Couldn't read archive: " + e.message, "bad");
+  }
+}
+
+async function submitRestore(e) {
+  e.preventDefault();
+  const pending = state.pendingRestore;
+  if (!pending) return;
+  closeDialog($("restore-dialog"));
+
+  const isInt = state.root === "/int";
+  const ok = await confirmAction({
+    title: isInt ? "Restore internal storage (/int)?" : `Restore archive to ${state.path}?`,
+    message: isInt
+      ? `Restore "${pending.fileName}" to /int? This overwrites Flipper internal settings and keys.`
+      : `Extract ${pending.files.length} file${pending.files.length === 1 ? "" : "s"} from "${pending.fileName}" into ${state.path}? Existing files with the same paths will be overwritten.`,
+    confirmText: "Restore",
+  });
+  if (!ok) return;
+
+  await runBusy(async () => {
+    if (isInt) {
+      setProgress(0, "Uploading internal backup archive to Flipper…");
+      await state.session.writeFile(INT_RESTORE_TEMP, pending.tarBytes, (sent, total) => {
+        setProgress(total > 0 ? (sent / total) * 80 : 50, `Uploading archive (${formatBytes(sent)} / ${formatBytes(total)})`);
+      });
+      try {
+        setProgress(85, "Restoring internal storage on Flipper…");
+        await state.session.backupRestore(INT_RESTORE_TEMP);
+      } finally {
+        try {
+          await state.session.delete(INT_RESTORE_TEMP, false);
+        } catch (err) {
+          log("warn", `cleanup ${INT_RESTORE_TEMP}: ${err.message}`);
+        }
+      }
+      await loadDirectory(state.path, { refreshStorage: true });
+      setProgress(100, "Restore complete");
+      setStatus("files-status", `Restored internal storage from ${pending.fileName}.`, "ok");
+      track("files_restore", { scope: "int" });
+      return;
+    }
+
+    const made = new Set([state.path]);
+    const ensureDir = async (relDir) => {
+      const parts = relDir.split("/").filter(Boolean);
+      let cur = state.path;
+      for (const p of parts) {
+        cur = joinPath(cur, p);
+        if (!made.has(cur)) {
+          await state.session.mkdir(cur);
+          made.add(cur);
+        }
+      }
+    };
+
+    for (const d of pending.dirs) await ensureDir(d);
+
+    const totalBytes = pending.files.reduce((s, f) => s + f.data.length, 0);
+    let sentBefore = 0;
+    for (let i = 0; i < pending.files.length; i++) {
+      const f = pending.files[i];
+      const slash = f.name.lastIndexOf("/");
+      if (slash > 0) await ensureDir(f.name.slice(0, slash));
+      const target = joinPath(state.path, f.name);
+      setProgress(totalBytes > 0 ? (sentBefore / totalBytes) * 100 : 0, `Restoring ${f.name} (${i + 1}/${pending.files.length})…`);
+      await state.session.writeFile(target, f.data, (sent) => {
+        const pct = totalBytes > 0 ? ((sentBefore + sent) / totalBytes) * 100 : 100;
+        setProgress(pct, `Restoring ${f.name} (${i + 1}/${pending.files.length})`);
+      });
+      sentBefore += f.data.length;
+    }
+
+    await loadDirectory(state.path, { refreshStorage: true });
+    setProgress(100, "Restore complete");
+    setStatus("files-status", `Restored ${pending.files.length} file${pending.files.length === 1 ? "" : "s"} to ${state.path}.`, "ok");
+    track("files_restore", { scope: "ext", files: pending.files.length });
+  });
+}
+
+// ---- Page Setup ----------------------------------------------------------
+
+function init() {
+  if (!WebSerialTransport.supported() || !window.isSecureContext) {
+    $("unsupported").hidden = false;
+    $("file-manager").hidden = true;
+    track("files_unsupported", {});
+    return;
+  }
+
+  $("connect").addEventListener("click", connect);
+  $("disconnect").addEventListener("click", () => disconnect());
+  $("root-ext").addEventListener("click", () => switchRoot("/ext"));
+  $("root-int").addEventListener("click", () => switchRoot("/int"));
+
+  $("upload-btn").addEventListener("click", () => {
+    $("upload-input").value = "";
+    $("upload-input").click();
+  });
+  $("upload-input").addEventListener("change", () => uploadFiles($("upload-input").files));
+
+  $("mkdir-btn").addEventListener("click", openMkdirDialog);
+  $("mkdir-form").addEventListener("submit", submitMkdir);
+  $("rename-form").addEventListener("submit", submitRename);
+
+  $("backup-btn").addEventListener("click", openBackupDialog);
+  $("backup-form").addEventListener("submit", submitBackup);
+
+  $("restore-btn").addEventListener("click", openRestoreDialog);
+  $("restore-input").addEventListener("change", onRestoreFileChange);
+  $("restore-form").addEventListener("submit", submitRestore);
+
+  for (const btn of document.querySelectorAll("[data-modal-cancel]")) {
+    btn.addEventListener("click", () => {
+      const dialog = btn.closest("dialog");
+      if (dialog) closeDialog(dialog);
+    });
+  }
+
+  $("select-all").addEventListener("change", () => {
+    const checked = $("select-all").checked;
+    state.selected.clear();
+    if (checked) {
+      for (const e of state.entries) state.selected.add(joinPath(state.path, e.name));
+    }
+    renderTable();
+  });
+
+  for (const btn of document.querySelectorAll(".sort-btn")) {
+    btn.addEventListener("click", () => {
+      const col = btn.dataset.sort;
+      if (state.sortBy === col) state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
+      else {
+        state.sortBy = col;
+        state.sortDir = "asc";
+      }
+      renderTable();
+    });
+  }
+
+  const dropzone = $("dropzone");
+  const explorer = $("explorer");
+  const setDrag = (on) => dropzone.classList.toggle("drag-over", on);
+  for (const el of [explorer, dropzone]) {
+    el.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      if (!state.busy && state.session) setDrag(true);
+    });
+    el.addEventListener("dragleave", (e) => {
+      if (!explorer.contains(e.relatedTarget)) setDrag(false);
+    });
+    el.addEventListener("drop", (e) => {
+      e.preventDefault();
+      setDrag(false);
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+        uploadFiles(e.dataTransfer.files);
+      }
+    });
+  }
+
+  window.addEventListener("beforeunload", (e) => {
+    if (state.busy) e.preventDefault();
+  });
+
+  renderAll();
+}
+
+init();
