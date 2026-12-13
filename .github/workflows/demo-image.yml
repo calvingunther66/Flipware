@@ -1,0 +1,83 @@
+name: "Web demo image"
+
+# Builds the container of the website's /demo/ page (website/demo/Dockerfile:
+# FlipperEmu running a Flipware release behind a small WebSocket server), starts
+# it, and talks to it as the page does: the Flipper comes up, a button press
+# changes its screen. Nothing is pushed or deployed (deploying stays manual,
+# see website/demo/README.md). About 15 minutes, because QEMU is built.
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - "website/demo/**"
+      - ".github/emulator/flipperemu.pin"
+      - ".github/workflows/demo-image.yml"
+  pull_request:
+    paths:
+      - "website/demo/**"
+      - ".github/emulator/flipperemu.pin"
+      - ".github/workflows/demo-image.yml"
+  workflow_dispatch:
+    inputs:
+      firmware-tag:
+        description: "Flipware release tag to run in it (or latest)"
+        type: string
+        default: "flpw-002"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  demo-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: "Checkout code"
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          sparse-checkout: |
+            website/demo
+            .github/emulator
+
+      - name: "Build the image"
+        env:
+          TAG: ${{ inputs.firmware-tag || 'flpw-002' }}
+        run: docker build --build-arg "FIRMWARE_TAG=$TAG" -t flipware-demo website/demo 2>&1 | tee build.log
+
+      - name: "Did the image get its snapshot"
+        run: |
+          grep -E "make-snapshot|firmware:" build.log || true
+          docker run --rm --entrypoint sh flipware-demo -c 'ls /opt/flipperemu/devices/demo/snapshots' \
+            | tee snapshots.txt
+          grep -qx demo snapshots.txt
+
+      - name: "Start it"
+        run: docker run -d --name demo -p 8080:8080 -e SESSION_SECONDS=300 flipware-demo
+
+      - name: "Talk to it like the page does"
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install --quiet websockets
+          /tmp/venv/bin/python website/demo/tests/e2e_container.py ws://127.0.0.1:8080/ws screens
+
+      - name: "Its log"
+        if: always()
+        run: docker logs demo > demo.log 2>&1 || true
+
+      - name: "Keep the screens and logs"
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: demo-image
+          path: |
+            screens/
+            demo.log
+            build.log
+          if-no-files-found: ignore

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Try Flipware in your browser · Flipware</title>
+  <meta name="description" content="Run Flipware in an emulated Flipper Zero and press its buttons, right here in your browser. No Flipper needed.">
+  <meta name="demo-endpoint" content="wss://demo.flipware-fw.dev/session">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+  <script type="module" src="/js/demo-page.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav>
+      <a href="/update/">Install</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/" aria-current="page">Demo</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="page-head">
+      <h1>Try Flipware in your browser</h1>
+      <p class="lede left">A Flipper Zero running Flipware, emulated on our server with
+        <a href="https://github.com/calvingunther66/FlipperEmu">FlipperEmu</a>. Press its buttons and look around.
+        It's the real firmware, not a mock-up. Each visit gets a fresh Flipper for a few minutes, and nothing
+        you do is kept.</p>
+    </section>
+
+    <div id="unsupported" class="panel warn" role="alert" hidden>
+      <h2>This browser can't run the demo</h2>
+      <p>It needs WebSocket and canvas support. Any current browser has both.</p>
+    </div>
+
+    <div id="demo" class="demo">
+      <div class="flipper" aria-label="Emulated Flipper Zero">
+        <div class="flipper-screen" id="screen-box">
+          <canvas id="screen" width="128" height="64" role="img" aria-label="The Flipper's screen"></canvas>
+          <div id="overlay" class="overlay">
+            <button id="start" class="btn primary" type="button" data-cta="demo_start">Start the demo</button>
+          </div>
+        </div>
+        <div class="pad" role="group" aria-label="Flipper buttons">
+          <button type="button" class="key up" data-key="up" aria-label="Up">&#9650;</button>
+          <button type="button" class="key left" data-key="left" aria-label="Left">&#9664;</button>
+          <button type="button" class="key ok" data-key="ok" aria-label="OK">OK</button>
+          <button type="button" class="key right" data-key="right" aria-label="Right">&#9654;</button>
+          <button type="button" class="key down" data-key="down" aria-label="Down">&#9660;</button>
+          <button type="button" class="key back" data-key="back" aria-label="Back">&#8617;</button>
+        </div>
+      </div>
+
+      <div class="demo-side">
+        <p id="status" class="status" role="status" aria-live="polite">Press Start to get a Flipper.</p>
+        <p id="timer" class="timer" hidden></p>
+        <h2>Controls</h2>
+        <table class="keys">
+          <tr><td>Arrow keys</td><td>Up, Down, Left, Right</td></tr>
+          <tr><td>Enter</td><td>OK</td></tr>
+          <tr><td>Backspace or Esc</td><td>Back</td></tr>
+        </table>
+        <p class="note">Hold Back at the desktop for a moment to see the Flipper's power-off prompt. Press OK on the
+          desktop to open the main menu.</p>
+        <p class="note">It's an emulator, so there are no radios: Sub-GHz, NFC, RFID, infrared and Bluetooth
+          have nothing to talk to here. To use those, <a href="/update/">install Flipware</a> on a real Flipper.</p>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <p>The emulator is <a href="https://github.com/calvingunther66/FlipperEmu">FlipperEmu</a>; the
+      <a href="https://github.com/calvingunther66/Flipware/tree/dev/website/demo">demo's code</a> is in the
+      Flipware repository.</p>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+</body>
+</html>
