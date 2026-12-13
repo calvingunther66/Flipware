@@ -13,6 +13,7 @@ and runs one test; a non-zero exit means it failed.
 | `subghz_compare` | Sub-GHz capture compare (the test source sits in `applications/main/subghz/helpers/tests/`) |
 | `infrared_decoder` | Every infrared protocol round-trips, and random and damaged timings never break a decoder (ASan and UBSan) |
 | `text_input` | On-screen keyboard drawing with texts up to 600 characters and every cursor position (ASan and UBSan) |
+| `u2f_view` | U2F/FIDO2 prompt and Device UV PIN hardware-only input enforcement (ASan and UBSan) |
 | `release_notes` | Release notes are read from the tag's `CHANGELOG.md` section only |
 | `size_report` | `scripts/size_report.py`: ELF section and symbol sizes, radio address, comparison with the last build, and the free-flash and growth gates |
 
