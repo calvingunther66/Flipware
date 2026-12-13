@@ -451,3 +451,18 @@ test("slim view=installer payload constructs View on GitHub link and lazily load
   assert.equal($("release-notes-body").textContent.trim(), "No release notes provided.");
   assert.deepEqual(fetches, ["/api/releases?view=installer", "/api/releases"]);
 });
+
+test("unparseable firmware tag not in the release list shows neutral status instead of Update available", async () => {
+  const { $ } = await openPage({
+    query: "?tag=flpw-002",
+    releases: makeReleases(),
+    flipperOpts: { firmware_origin_fork: "Flipware", firmware_version: "dev-abc1234" },
+  });
+  await until(() => $("release").value === "flpw-002", "release loaded");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+  assert.equal($("version-status").hidden, false);
+  assert.equal($("version-status").textContent, "Installed: dev-abc1234 · Selected: flpw-002");
+  assert.equal($("version-status").className, "version-status");
+  assert.equal($("install").textContent, "Install");
+});

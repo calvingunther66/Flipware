@@ -82,7 +82,7 @@ function compareVersions(installed, target) {
   const ai = state.releases.findIndex((r) => r.tag.toLowerCase() === installed.toLowerCase());
   const bi = state.releases.findIndex((r) => r.tag.toLowerCase() === target.toLowerCase());
   if (ai >= 0 && bi >= 0) return ai - bi;
-  return 1;
+  return null;
 }
 
 function compareFirmware(device, release) {
@@ -102,6 +102,9 @@ function compareFirmware(device, release) {
     return { text: `Up to date (${ver})`, cta: "Reinstall", kind: "ok" };
   }
   const cmp = compareVersions(ver, target);
+  if (cmp === null) {
+    return { text: `Installed: ${ver} · Selected: ${target}`, cta: "Install", kind: "" };
+  }
   if (cmp > 0) {
     return { text: `Update available: ${ver} → ${target}`, cta: "Update", kind: "ok" };
   }
