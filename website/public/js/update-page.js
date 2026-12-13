@@ -4,7 +4,7 @@
 import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
 import { inspectDevice, checkFit, installPackage, InstallError } from "./flipper/installer.js";
-import { loadReleases as fetchReleases, loadPackageSha256 } from "./releases-api.js";
+import { loadReleases as fetchReleases, loadPackageSha256, releaseHasSums, REPO } from "./releases-api.js";
 import { render } from "./markdown.js";
 
 const STORAGE_KEY = "flipware_selected_release";
@@ -211,6 +211,32 @@ function selectedRelease() {
   return state.releases.find((r) => r.tag === $("release").value) || null;
 }
 
+let fullNotesPromise = null;
+async function loadReleaseNotes() {
+  if (fullNotesPromise) return fullNotesPromise;
+  fullNotesPromise = fetchReleases()
+    .then(({ releases }) => {
+      const byTag = new Map(releases.map((r) => [r.tag, r]));
+      for (const rel of state.releases) {
+        const full = byTag.get(rel.tag);
+        if (full) {
+          rel.notes = full.notes ?? "";
+          if (full.url) rel.url = full.url;
+        } else if (rel.notes === undefined) {
+          rel.notes = "";
+        }
+      }
+      showReleaseInfo();
+    })
+    .catch((e) => {
+      fullNotesPromise = null;
+      log("error", "Loading release notes: " + e.message);
+      const notesBody = $("release-notes-body");
+      if (notesBody) notesBody.innerHTML = "<p>Couldn't load release notes.</p>";
+    });
+  return fullNotesPromise;
+}
+
 function showReleaseInfo() {
   const r = selectedRelease();
   const info = $("release-info");
@@ -223,24 +249,32 @@ function showReleaseInfo() {
     return;
   }
   info.append(`${r.package.name}, ${mb(r.package.size)}`);
-  if (r.url) {
+  const releaseUrl = r.url || (r.tag ? `https://github.com/${REPO}/releases/tag/${encodeURIComponent(r.tag)}` : "");
+  if (releaseUrl) {
     info.append(" · ");
     const a = document.createElement("a");
-    a.href = r.url;
+    a.href = releaseUrl;
     a.target = "_blank";
     a.rel = "noopener";
     a.textContent = "View on GitHub";
     info.append(a);
   }
   if (notesBox && notesBody) {
-    notesBody.innerHTML = r.notes && r.notes.trim() ? render(r.notes, { headingOffset: 2 }) : "<p>No release notes provided.</p>";
     notesBox.hidden = false;
+    if (typeof r.notes === "string") {
+      notesBody.innerHTML = r.notes.trim() ? render(r.notes, { headingOffset: 2 }) : "<p>No release notes provided.</p>";
+    } else if (notesBox.open) {
+      notesBody.innerHTML = "<p>Loading release notes…</p>";
+      loadReleaseNotes();
+    } else {
+      notesBody.textContent = "";
+    }
   }
 }
 
 async function loadReleases() {
   try {
-    const { releases, source } = await fetchReleases();
+    const { releases, source } = await fetchReleases({ view: "installer" });
     if (source !== "site") log("info", "Release list came straight from GitHub; the site's copy wasn't available.");
     state.releases = releases;
     fillReleases({ initial: true });
@@ -311,7 +345,7 @@ async function prepareRelease() {
       throw new InstallError(`The download doesn't match the release's checksum (got ${got.slice(0, 12)}…, expected ${expectedSha.slice(0, 12)}…). Try again; if it keeps happening, tell us on GitHub.`);
     }
     checked = " Checksum matches the release.";
-  } else if (Array.isArray(r.assets) && r.assets.some((a) => a.name === "SHA256SUMS")) {
+  } else if (releaseHasSums(r)) {
     checked = " The release's checksum file doesn't list this package, so the download couldn't be checked against it.";
   } else {
     checked = " This release has no checksum file, so the download couldn't be checked against it.";
@@ -542,6 +576,17 @@ function init() {
     showReleaseInfo();
     preparePackage();
   });
+  const notesBox = $("release-notes");
+  if (notesBox) {
+    notesBox.addEventListener("toggle", () => {
+      if (!notesBox.open) return;
+      const r = selectedRelease();
+      if (r && typeof r.notes !== "string") {
+        $("release-notes-body").innerHTML = "<p>Loading release notes…</p>";
+        loadReleaseNotes();
+      }
+    });
+  }
   $("file").addEventListener("change", preparePackage);
   $("connect").addEventListener("click", connect);
   $("install").addEventListener("click", install);

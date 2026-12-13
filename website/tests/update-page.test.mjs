@@ -55,6 +55,7 @@ async function openPage({
   failSums = false,
   query = "",
   releases = null,
+  fullReleases = null,
   savedRelease = null,
   brokenStorage = false,
 } = {}) {
@@ -81,16 +82,16 @@ async function openPage({
     name: "flpw-test",
     prerelease: false,
     date: "2026-12-07T00:00:00Z",
-    url: "https://github.com/calvingunther66/flipware/releases/tag/flpw-test",
-    notes: "",
     package: inlineSha ? { name: pkgName, size: tgz.length, sha256: sum } : { name: pkgName, size: tgz.length },
-    assets: hasSums ? [{ name: pkgName, size: tgz.length }, { name: "SHA256SUMS", size: 120 }] : [{ name: pkgName, size: tgz.length }],
+    hasSums,
   };
   const releaseList = releases ?? [defaultRelease];
+  const fullReleaseList = fullReleases ?? releaseList;
   let tgzAttempts = 0;
   const fetchMock = async (reqUrl) => {
     fetches.push(String(reqUrl));
-    if (reqUrl === "/api/releases") return Response.json({ releases: releaseList });
+    if (reqUrl === "/api/releases?view=installer") return Response.json({ releases: releaseList });
+    if (reqUrl === "/api/releases") return Response.json({ releases: fullReleaseList });
     const match = releaseList.find(
       (r) => r.package && reqUrl === `/api/download/${encodeURIComponent(r.tag)}/${encodeURIComponent(r.package.name)}`,
     );
@@ -407,4 +408,46 @@ test("older release selected and switching from non-Flipware firmware show accur
   await until(() => other.$("connect-status").textContent === "Connected.", "connected");
   assert.match(other.$("version-status").textContent, /Switching from Momentum mntm-012/);
   assert.equal(other.$("install").textContent, "Install");
+});
+
+test("requests /api/releases?view=installer and preserves empty-state message when releases lack packages", async () => {
+  const { $, fetches } = await openPage({
+    releases: [{ tag: "v1.0.0", name: "First", prerelease: false, date: "2026-11-01T00:00:00Z", package: null, hasSums: false }],
+  });
+  await until(() => $("release").textContent.includes("No release with an update package yet"), "empty package message");
+  assert.deepEqual(fetches, ["/api/releases?view=installer"]);
+});
+
+test("slim view=installer payload constructs View on GitHub link and lazily loads release notes on expand", async () => {
+  const slim = makeReleases().map(({ tag, name, prerelease, date, package: pkg }) => ({
+    tag,
+    name,
+    prerelease,
+    date,
+    package: pkg,
+    hasSums: true,
+  }));
+  const { window, $, fetches } = await openPage({
+    query: "?tag=flpw-002",
+    releases: slim,
+    fullReleases: makeReleases(),
+  });
+  await until(() => $("release").value === "flpw-002", "slim flpw-002 selected");
+  assert.deepEqual(fetches, ["/api/releases?view=installer"]);
+
+  const link = $("release-info").querySelector("a");
+  assert.equal(link?.getAttribute("href"), "https://github.com/calvingunther66/flipware/releases/tag/flpw-002");
+
+  const notesBox = $("release-notes");
+  assert.equal(notesBox.hidden, false);
+  notesBox.open = true;
+  notesBox.dispatchEvent(new window.Event("toggle"));
+  await until(() => $("release-notes-body").querySelector("code")?.textContent === "Sub-GHz", "lazy notes rendered");
+  assert.deepEqual(fetches, ["/api/releases?view=installer", "/api/releases"]);
+
+  // Switching releases reuses the already-fetched notes without refetching /api/releases.
+  $("release").value = "flpw-001";
+  $("release").dispatchEvent(new window.Event("change"));
+  assert.equal($("release-notes-body").textContent.trim(), "No release notes provided.");
+  assert.deepEqual(fetches, ["/api/releases?view=installer", "/api/releases"]);
 });
