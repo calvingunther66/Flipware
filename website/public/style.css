@@ -291,7 +291,7 @@ select, input[type="file"] {
 }
 
 .status { min-height: 1.2em; margin: 12px 0 0; font-size: 15px; }
-.status:empty { display: none; }
+.status:empty { height: 0; min-height: 0; margin: 0; overflow: hidden; }
 .status.ok::before { content: "✓ "; font-weight: 700; }
 .status.bad { color: #b3261e; }
 .status.bad::before { content: "✕ "; font-weight: 700; }
@@ -311,7 +311,8 @@ select, input[type="file"] {
 .progress { margin-top: 16px; }
 .progress .bar { height: 14px; border: 2px solid var(--ink); border-radius: 8px; overflow: hidden; }
 .progress .bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
-.progress p { margin: 8px 0 0; color: var(--muted); font-family: var(--mono); }
+#stage { margin: 8px 0 0; color: var(--muted); font-family: var(--mono); }
+#stage:empty { height: 0; min-height: 0; margin: 0; overflow: hidden; }
 
 details.log { margin: 8px 0 32px; color: var(--muted); font-size: 14px; }
 details.log summary { cursor: pointer; }
@@ -320,7 +321,7 @@ details.log pre { max-height: 260px; overflow: auto; font-size: 12px; white-spac
 .small-print p { color: var(--muted); max-width: 760px; }
 
 /* Releases */
-#releases-status { margin: 0 0 16px; }
+#releases-status:not(:empty) { margin: 0 0 16px; }
 .release { padding: 28px 0; border-top: 1px solid var(--line); }
 .release header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .release header h2 { margin: 0; }
