@@ -4,6 +4,7 @@
 import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
 import { inspectDevice, checkFit, installPackage, InstallError } from "./flipper/installer.js";
+import { renderScreenFrame, clearScreen } from "./flipper/screen.js";
 import { loadReleases as fetchReleases, loadPackageSha256, releaseHasSums, REPO } from "./releases-api.js";
 import { render } from "./markdown.js";
 
@@ -26,6 +27,8 @@ const state = {
   transport: null,
   session: null,
   device: null,
+  streaming: false,
+  unsubscribeScreen: null,
   busy: false,
   requestedTag: "",
   missingTag: "",
@@ -416,6 +419,53 @@ async function preparePackage() {
 
 // ---- Step 2: the Flipper -------------------------------------------------
 
+function setScreenUpdating(updating) {
+  $("screen").hidden = updating;
+  $("screen-updating").hidden = !updating;
+}
+
+function resetScreen() {
+  if (state.unsubscribeScreen) {
+    state.unsubscribeScreen();
+    state.unsubscribeScreen = null;
+  }
+  state.streaming = false;
+  setScreenUpdating(false);
+  clearScreen($("screen"));
+}
+
+async function startScreenStream(session) {
+  resetScreen();
+  $("screen-wrap").hidden = false;
+  state.streaming = true;
+  state.unsubscribeScreen = session.onScreenFrame((frame) => {
+    if (state.session !== session || !state.streaming) return;
+    renderScreenFrame($("screen"), frame.data, frame.orientation);
+  });
+  try {
+    await session.startScreenStream();
+  } catch (e) {
+    resetScreen();
+    $("screen-wrap").hidden = true;
+    log("warn", "Live screen preview unavailable: " + e.message);
+  }
+}
+
+async function stopScreenStreamSafely(session) {
+  const wasStreaming = state.streaming;
+  if (state.unsubscribeScreen) {
+    state.unsubscribeScreen();
+    state.unsubscribeScreen = null;
+  }
+  state.streaming = false;
+  if (!wasStreaming || !session || session.closed) return;
+  try {
+    await session.stopScreenStream();
+  } catch (e) {
+    log("warn", "Could not stop screen stream cleanly: " + e.message);
+  }
+}
+
 function stopPolling() {
   state.pollToken++;
   state.polling = false;
@@ -429,6 +479,9 @@ async function disconnect() {
   const s = state.session;
   const t = state.transport;
   state.transport = state.session = state.device = null;
+  await stopScreenStreamSafely(s);
+  resetScreen();
+  $("device").hidden = true;
   if (s) {
     try {
       await s.stop();
@@ -440,6 +493,7 @@ async function disconnect() {
 function bindTransportClose(transport) {
   transport.onClose(() => {
     if (state.transport !== transport) return;
+    resetScreen();
     state.transport = state.session = state.device = null;
     $("device").hidden = true;
     if (!state.busy && !state.polling) setStatus("connect-status", "The Flipper was disconnected.", "warn");
@@ -472,6 +526,7 @@ async function openTransport(transport, { silent = false, connectMessage = "Conn
     state.session = session;
     state.device = device;
     showDevice(device);
+    await startScreenStream(session);
     setStatus("connect-status", connectMessage, "ok");
     track("installer_connect", { result: "ok" });
     state.busy = false;
@@ -623,6 +678,7 @@ function startPostRebootPolling() {
         state.device = device;
         bindTransportClose(transport);
         showDevice(device);
+        await startScreenStream(session);
         setStatus("connect-status", "Auto-connected via USB.", "ok");
         $("install-status").dataset.sticky = "1";
         $("stage").textContent = "Reconnected after reboot";
@@ -688,6 +744,8 @@ async function install() {
     $("progress").hidden = false;
     setProgress(0);
     setStatus("install-status", "Installing. Keep the Flipper plugged in and this tab open.");
+    await stopScreenStreamSafely(state.session);
+    if (!$("screen-wrap").hidden) setScreenUpdating(true);
     track("installer_start", { source: fromRelease() ? "release" : "file" });
     await installPackage(state.session, state.pkg, {
       onStage: (s) => {

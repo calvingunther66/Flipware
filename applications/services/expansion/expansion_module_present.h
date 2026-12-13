@@ -16,6 +16,9 @@ extern "C" {
 /** True from module detection until the module disconnects. */
 bool expansion_is_module_present(void);
 
+/** True while an expansion module has completed handshake and is connected. */
+bool expansion_is_connection_established(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -32,9 +32,7 @@
     (8UL * (sizeof(ExpansionFrame) + sizeof(ExpansionFrameChecksum)))
 // Bytes copied out of the HAL DMA ring per step inside the IRQ callback. Kept
 // small because it lives on the interrupt stack.
-#define EXPANSION_WORKER_DMA_CHUNK_SIZE       (32UL)
-// Granularity at which a blocked coproc sender notices the worker has exited.
-#define EXPANSION_WORKER_COPROC_WAIT_SLICE_MS (50UL)
+#define EXPANSION_WORKER_DMA_CHUNK_SIZE (32UL)
 
 /**
  * @brief Maximum reassembled size of a single coprocessor job message.
@@ -69,32 +67,24 @@ typedef enum {
     (ExpansionWorkerFlagData | ExpansionWorkerFlagStop | ExpansionWorkerFlagError | \
      ExpansionWorkerFlagCoprocTx)
 
-// Outbound coprocessor job request, submitted by an arbitrary caller thread
-// (via expansion_worker_coproc_send()) and always executed by the worker's
-// own thread - never touch tx_semaphore or the UART handle from any other
-// thread; both are owned exclusively by the worker thread for their entire
-// lifetime, and reading/using them from elsewhere raced against the worker's
-// own connect/teardown handling (the root cause of two prior full-device
-// hangs, since a foreign thread could be mid-way through a raw busy-wait
-// UART TX or blocked acquiring a semaphore the worker thread had just freed
-// out from under it).
-typedef struct {
-    uint16_t job_id;
-    uint8_t task_type;
-    const uint8_t* data;
-    size_t data_size;
-    bool success;
-    FuriSemaphore* done;
-} ExpansionCoprocTxRequest;
-
+// ExpansionCoprocTxRequest is defined in expansion_worker.h. Outbound
+// coprocessor job requests are always executed by the worker's own thread -
+// never touch tx_semaphore or the UART handle from any other thread.
 struct ExpansionWorker {
     FuriThread* thread;
     FuriStreamBuffer* rx_buf;
     FuriMutex* tx_mutex;
 
+    // Leaf mutex synchronizing coproc_tx_closed, coproc_tx_active, and
+    // coproc_tx_queue between the worker thread, ExpansionSrv enqueue/cancel,
+    // and teardown. Never held while acquiring tx_semaphore/tx_mutex or
+    // performing UART I/O.
+    FuriMutex* coproc_tx_mutex;
+
     // Single-slot handoff for outbound coprocessor job requests; capacity 1
     // is sufficient because callers are already serialized one-job-at-a-time
-    // by coproc_run()'s own mutex. Only ever drained by the worker thread.
+    // by coproc_run()'s own mutex. Only ever drained by the worker thread
+    // (or cancelled on caller timeout under coproc_tx_mutex).
     FuriMessageQueue* coproc_tx_queue;
 
     // Shared outbound ack gate: the link permits only one un-acked chunked
@@ -209,33 +199,58 @@ typedef enum {
     ExpansionCoprocChunkSent, // Acquired tx_semaphore and sent - wait for its ack.
     ExpansionCoprocChunkBusy, // tx_semaphore currently held by RPC - retry on the next ack.
     ExpansionCoprocChunkFailed, // A real send failure - give up on this job.
+    ExpansionCoprocChunkCancelled, // Request was cancelled before chunk could be built.
 } ExpansionCoprocChunkResult;
 
-static ExpansionCoprocChunkResult
-    expansion_worker_coproc_send_chunk(ExpansionWorker* instance, uint16_t chunk_seq);
+static ExpansionCoprocChunkResult expansion_worker_coproc_send_chunk(
+    ExpansionWorker* instance,
+    uint16_t chunk_seq,
+    ExpansionCoprocTxRequest** out_req);
 
-// Finishes the active multi-chunk coproc send with the given result,
-// releasing its caller (blocked on req->done in expansion_worker_coproc_send()).
-static void expansion_worker_finish_coproc_tx(ExpansionWorker* instance, bool success) {
+// Finishes the active multi-chunk coproc send with the given result if it
+// still matches `expected_req` (or unconditionally if `expected_req == NULL`),
+// releasing its caller (blocked on req->done).
+static void expansion_worker_finish_coproc_tx(
+    ExpansionWorker* instance,
+    ExpansionCoprocTxRequest* expected_req,
+    bool success) {
+    furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
     ExpansionCoprocTxRequest* req = instance->coproc_tx_active;
-    instance->coproc_tx_active = NULL;
-    req->success = success;
-    furi_semaphore_release(req->done);
+    if(req != NULL && (expected_req == NULL || req == expected_req)) {
+        instance->coproc_tx_active = NULL;
+        req->success = success;
+        furi_semaphore_release(req->done);
+    }
+    furi_mutex_release(instance->coproc_tx_mutex);
 }
 
 // Attempts to (re)send instance->coproc_tx_chunk_next. On Busy, leaves state
 // as-is for a retry on the next ack (see coproc_tx_chunk_sent's doc comment
 // on the struct). On Failed, ends the job.
 static void expansion_worker_attempt_coproc_chunk(ExpansionWorker* instance) {
-    switch(expansion_worker_coproc_send_chunk(instance, instance->coproc_tx_chunk_next)) {
+    ExpansionCoprocTxRequest* req = NULL;
+    const ExpansionCoprocChunkResult res =
+        expansion_worker_coproc_send_chunk(instance, instance->coproc_tx_chunk_next, &req);
+
+    switch(res) {
     case ExpansionCoprocChunkSent:
-        instance->coproc_tx_chunk_sent = true;
+        furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
+        if(instance->coproc_tx_active == req) {
+            instance->coproc_tx_chunk_sent = true;
+        }
+        furi_mutex_release(instance->coproc_tx_mutex);
         break;
     case ExpansionCoprocChunkBusy:
-        instance->coproc_tx_chunk_sent = false;
+        furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
+        if(instance->coproc_tx_active == req) {
+            instance->coproc_tx_chunk_sent = false;
+        }
+        furi_mutex_release(instance->coproc_tx_mutex);
         break;
     case ExpansionCoprocChunkFailed:
-        expansion_worker_finish_coproc_tx(instance, false);
+        expansion_worker_finish_coproc_tx(instance, req, false);
+        break;
+    case ExpansionCoprocChunkCancelled:
         break;
     }
 }
@@ -243,10 +258,17 @@ static void expansion_worker_attempt_coproc_chunk(ExpansionWorker* instance) {
 // Drains any pending outbound coprocessor job requests and attempts the
 // first chunk. Only ever called from the worker's own thread.
 static void expansion_worker_service_coproc_tx(ExpansionWorker* instance) {
-    if(instance->coproc_tx_active) return;
+    furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
+    if(instance->coproc_tx_active) {
+        furi_mutex_release(instance->coproc_tx_mutex);
+        return;
+    }
 
     ExpansionCoprocTxRequest* req = NULL;
-    if(furi_message_queue_get(instance->coproc_tx_queue, &req, 0) != FuriStatusOk) return;
+    if(furi_message_queue_get(instance->coproc_tx_queue, &req, 0) != FuriStatusOk) {
+        furi_mutex_release(instance->coproc_tx_mutex);
+        return;
+    }
 
     instance->coproc_tx_active = req;
     instance->coproc_tx_chunk_next = 0;
@@ -256,6 +278,7 @@ static void expansion_worker_service_coproc_tx(ExpansionWorker* instance) {
             1 :
             (uint16_t)((req->data_size + EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE - 1) /
                        EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE);
+    furi_mutex_release(instance->coproc_tx_mutex);
 
     expansion_worker_attempt_coproc_chunk(instance);
 }
@@ -266,16 +289,25 @@ static void expansion_worker_service_coproc_tx(ExpansionWorker* instance) {
 // last chunk); if our last attempt never actually got a chunk out (someone
 // else's ack, e.g. RPC's), retries the same chunk now that a slot is free.
 static void expansion_worker_advance_coproc_tx(ExpansionWorker* instance) {
-    if(!instance->coproc_tx_active) return;
+    furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
+    if(!instance->coproc_tx_active) {
+        furi_mutex_release(instance->coproc_tx_mutex);
+        return;
+    }
 
     if(instance->coproc_tx_chunk_sent) {
         instance->coproc_tx_chunk_next++;
         if(instance->coproc_tx_chunk_next >= instance->coproc_tx_chunk_total) {
-            expansion_worker_finish_coproc_tx(instance, true);
+            ExpansionCoprocTxRequest* req = instance->coproc_tx_active;
+            instance->coproc_tx_active = NULL;
+            req->success = true;
+            furi_semaphore_release(req->done);
+            furi_mutex_release(instance->coproc_tx_mutex);
             return;
         }
         instance->coproc_tx_chunk_sent = false;
     }
+    furi_mutex_release(instance->coproc_tx_mutex);
 
     expansion_worker_attempt_coproc_chunk(instance);
 }
@@ -355,9 +387,7 @@ static inline bool
 static size_t
     expansion_worker_send_callback(const uint8_t* data, size_t data_size, void* context) {
     ExpansionWorker* instance = context;
-    furi_hal_serial_tx(instance->serial_handle, data, data_size);
-    furi_hal_serial_tx_wait_complete(instance->serial_handle);
-    return data_size;
+    return furi_hal_serial_dma_tx(instance->serial_handle, data, data_size, false) ? data_size : 0;
 }
 
 static inline bool
@@ -713,26 +743,25 @@ static int32_t expansion_worker(void* context) {
 
     furi_hal_serial_dma_rx_stop(instance->serial_handle);
 
-    // Release any coproc sender still blocked in expansion_worker_coproc_send():
-    // the link is gone, so its chunks will never be acked. Without this the
-    // caller sat out its whole per-chunk budget (250 ms x (chunks + 2), ~19 s
-    // for a 4 KiB job) before falling back to local compute.
-    //
-    // Order matters: `req` lives on the sender's stack and the sender frees
-    // its semaphore as soon as it sees coproc_tx_closed, so the flag must be
-    // raised only AFTER every request already handed to us has been released.
-    // A sender that then sees the flag either was already released (its
-    // zero-timeout acquire succeeds) or queued after the drain, in which case
-    // we never touch its request.
+    // Release any coproc sender still waiting on its completion semaphore:
+    // the link is gone, so its chunks will never be acked. Synchronized under
+    // coproc_tx_mutex with expansion_worker_coproc_enqueue() so every enqueued
+    // request is guaranteed to be signaled immediately on teardown and no
+    // request can be enqueued after coproc_tx_closed is set.
+    furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
+    instance->coproc_tx_closed = true;
     if(instance->coproc_tx_active) {
-        expansion_worker_finish_coproc_tx(instance, false);
+        ExpansionCoprocTxRequest* req = instance->coproc_tx_active;
+        instance->coproc_tx_active = NULL;
+        req->success = false;
+        furi_semaphore_release(req->done);
     }
     ExpansionCoprocTxRequest* stale_req = NULL;
     while(furi_message_queue_get(instance->coproc_tx_queue, &stale_req, 0) == FuriStatusOk) {
         stale_req->success = false;
         furi_semaphore_release(stale_req->done);
     }
-    instance->coproc_tx_closed = true;
+    furi_mutex_release(instance->coproc_tx_mutex);
 
     if(instance->state == ExpansionWorkerStateRpcActive) {
         expansion_worker_rpc_session_close(instance);
@@ -763,6 +792,7 @@ ExpansionWorker* expansion_worker_alloc(FuriHalSerialId serial_id) {
         TAG "Worker", EXPANSION_WORKER_STACK_SZIE, expansion_worker, instance);
     instance->rx_buf = furi_stream_buffer_alloc(EXPANSION_WORKER_BUFFER_SIZE, 1);
     instance->tx_mutex = furi_mutex_alloc(FuriMutexTypeNormal);
+    instance->coproc_tx_mutex = furi_mutex_alloc(FuriMutexTypeNormal);
     instance->coproc_tx_queue = furi_message_queue_alloc(1, sizeof(ExpansionCoprocTxRequest*));
     instance->tx_semaphore = NULL;
     instance->coproc_tx_active = NULL;
@@ -791,6 +821,7 @@ void expansion_worker_free(ExpansionWorker* instance) {
     furi_thread_join(instance->thread);
     furi_thread_free(instance->thread);
     furi_mutex_free(instance->tx_mutex);
+    furi_mutex_free(instance->coproc_tx_mutex);
     furi_message_queue_free(instance->coproc_tx_queue);
     free(instance->coproc_rx_buf);
     free(instance);
@@ -827,9 +858,21 @@ void expansion_worker_stop(ExpansionWorker* instance) {
 // it just sent, since that ack can only ever be processed by this same
 // thread returning to its normal receive loop (see the struct comment on
 // coproc_tx_active for the self-deadlock this replaced).
-static ExpansionCoprocChunkResult
-    expansion_worker_coproc_send_chunk(ExpansionWorker* instance, uint16_t chunk_seq) {
-    const ExpansionCoprocTxRequest* req = instance->coproc_tx_active;
+static ExpansionCoprocChunkResult expansion_worker_coproc_send_chunk(
+    ExpansionWorker* instance,
+    uint16_t chunk_seq,
+    ExpansionCoprocTxRequest** out_req) {
+    // Snapshot the current chunk into a stack-allocated ExpansionFrame while
+    // holding coproc_tx_mutex, then release the mutex before touching
+    // tx_semaphore or UART DMA so a concurrent cancel can never race with
+    // reading req->data.
+    furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
+    ExpansionCoprocTxRequest* req = instance->coproc_tx_active;
+    if(req == NULL) {
+        furi_mutex_release(instance->coproc_tx_mutex);
+        return ExpansionCoprocChunkCancelled;
+    }
+
     const uint16_t chunk_total = instance->coproc_tx_chunk_total;
     const size_t offset = (size_t)chunk_seq * EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE;
     const size_t chunk_len =
@@ -852,6 +895,9 @@ static ExpansionCoprocChunkResult
             },
     };
     memcpy(frame.content.coproc.payload, req->data + offset, chunk_len);
+    furi_mutex_release(instance->coproc_tx_mutex);
+
+    if(out_req) *out_req = req;
 
     // Non-blocking: if RPC currently holds tx_semaphore, don't wait for it
     // here (this thread is the only one that can ever process the ack that
@@ -869,6 +915,50 @@ static ExpansionCoprocChunkResult
     return ExpansionCoprocChunkSent;
 }
 
+uint32_t expansion_worker_coproc_wait_timeout_ms(size_t data_size) {
+    const uint32_t chunk_total =
+        data_size == 0 ? 1 :
+                         (uint32_t)((data_size + EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE - 1) /
+                                    EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE);
+    return EXPANSION_PROTOCOL_TIMEOUT_MS * (chunk_total + 2);
+}
+
+bool expansion_worker_coproc_enqueue(ExpansionWorker* instance, ExpansionCoprocTxRequest* req) {
+    furi_check(instance);
+    furi_check(req);
+
+    bool enqueued = false;
+    furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
+    if(!instance->coproc_tx_closed) {
+        ExpansionCoprocTxRequest* req_ptr = req;
+        if(furi_message_queue_put(instance->coproc_tx_queue, &req_ptr, 0) == FuriStatusOk) {
+            furi_thread_flags_set(
+                furi_thread_get_id(instance->thread), ExpansionWorkerFlagCoprocTx);
+            enqueued = true;
+        }
+    }
+    furi_mutex_release(instance->coproc_tx_mutex);
+    return enqueued;
+}
+
+void expansion_worker_coproc_cancel(ExpansionWorker* instance, ExpansionCoprocTxRequest* req) {
+    furi_check(instance);
+    furi_check(req);
+
+    furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
+    if(instance->coproc_tx_active == req) {
+        instance->coproc_tx_active = NULL;
+    } else {
+        ExpansionCoprocTxRequest* queued_req = NULL;
+        if(furi_message_queue_get(instance->coproc_tx_queue, &queued_req, 0) == FuriStatusOk) {
+            if(queued_req != req) {
+                furi_message_queue_put(instance->coproc_tx_queue, &queued_req, 0);
+            }
+        }
+    }
+    furi_mutex_release(instance->coproc_tx_mutex);
+}
+
 bool expansion_worker_coproc_send(
     ExpansionWorker* instance,
     uint16_t job_id,
@@ -877,10 +967,7 @@ bool expansion_worker_coproc_send(
     size_t data_size) {
     // Never touch tx_semaphore or the UART handle from this (caller's)
     // thread - hand the request to the worker thread and block on a
-    // dedicated, bounded-wait completion semaphore instead. `data` is only
-    // read by the worker thread before this function returns, so it's safe
-    // for it to point at the caller's stack/heap buffer for the duration of
-    // this call.
+    // dedicated, bounded-wait completion semaphore instead.
     ExpansionCoprocTxRequest req = {
         .job_id = job_id,
         .task_type = task_type,
@@ -889,37 +976,15 @@ bool expansion_worker_coproc_send(
         .success = false,
         .done = furi_semaphore_alloc(1, 0),
     };
-    ExpansionCoprocTxRequest* req_ptr = &req;
 
     bool success = false;
-
-    const FuriStatus put_status = furi_message_queue_put(
-        instance->coproc_tx_queue, &req_ptr, furi_ms_to_ticks(EXPANSION_PROTOCOL_TIMEOUT_MS));
-
-    if(put_status == FuriStatusOk) {
-        furi_thread_flags_set(furi_thread_get_id(instance->thread), ExpansionWorkerFlagCoprocTx);
-
-        // Sized to THIS request's chunk count (not the worst-case max
-        // message size) so a small job isn't stuck with a multi-second
-        // budget - a timeout here should only happen if the worker thread is
-        // wedged elsewhere, a condition this whole redesign exists to
-        // eliminate.
-        const uint32_t chunk_total =
-            data_size == 0 ?
-                1 :
-                (uint32_t)((data_size + EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE - 1) /
-                           EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE);
-        const uint32_t wait_ms = EXPANSION_PROTOCOL_TIMEOUT_MS * (chunk_total + 2);
-        // Wait in slices so a worker that exits after we queued (link lost)
-        // ends the wait at once instead of after the whole budget.
-        FuriStatus done_status = FuriStatusErrorTimeout;
-        for(uint32_t waited = 0; waited < wait_ms;
-            waited += EXPANSION_WORKER_COPROC_WAIT_SLICE_MS) {
-            done_status = furi_semaphore_acquire(
-                req.done, furi_ms_to_ticks(EXPANSION_WORKER_COPROC_WAIT_SLICE_MS));
-            if(done_status == FuriStatusOk || instance->coproc_tx_closed) break;
+    if(expansion_worker_coproc_enqueue(instance, &req)) {
+        const uint32_t wait_ms = expansion_worker_coproc_wait_timeout_ms(data_size);
+        FuriStatus done_status = furi_semaphore_acquire(req.done, furi_ms_to_ticks(wait_ms));
+        if(done_status != FuriStatusOk) {
+            expansion_worker_coproc_cancel(instance, &req);
+            done_status = furi_semaphore_acquire(req.done, 0);
         }
-        if(done_status != FuriStatusOk) done_status = furi_semaphore_acquire(req.done, 0);
         if(done_status == FuriStatusOk) {
             success = req.success;
         }
