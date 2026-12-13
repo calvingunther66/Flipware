@@ -35,13 +35,28 @@ const isAscii = (s) => typeof s === "string" && /^[\x20-\x7e]+$/.test(s);
 export class MockFlipper {
   constructor(root, opts = {}) {
     this.Main = root.lookupType("PB.Main");
-    this.opts = { target: "7", locked: false, sd: true, freeSpace: 2 ** 31, corruptOnce: null, failWriteAt: null, chunkOut: 7, ...opts };
+    this.opts = {
+      target: "7",
+      locked: false,
+      sd: true,
+      freeSpace: 2 ** 31,
+      corruptOnce: null,
+      failWriteAt: null,
+      screenStreamError: null,
+      stopScreenStreamError: null,
+      initialFrame: undefined,
+      chunkOut: 7,
+      firmwareOrigin: "Momentum",
+      firmwareVersion: "mntm-012",
+      ...opts,
+    };
     this.files = new Map(); // path -> Uint8Array
     this.dirs = new Set(["/ext", "/int"]);
     this.mode = "text";
     this.inText = "";
     this.inBuf = Buffer.alloc(0);
     this.writing = null; // { id, path, parts }
+    this.streaming = false;
     this.rebooted = null;
     this.updateRequested = null;
     this.listeners = [];
@@ -110,6 +125,11 @@ export class MockFlipper {
     this._send(this.Main.encodeDelimited(m).finish());
   }
 
+  sendScreenFrame(data, orientation = 0) {
+    const bytes = data || Buffer.alloc(1024, 0xaa);
+    this._reply(0, { guiScreenFrame: { data: bytes, orientation } });
+  }
+
   _handle(m) {
     const id = m.commandId;
     if (this.writing && (m.content !== "storageWriteRequest" || m.commandId !== this.writing.id)) {
@@ -122,8 +142,8 @@ export class MockFlipper {
         const kv = [
           ["hardware_name", "Testy"],
           ["hardware_target", this.opts.target],
-          ["firmware_origin_fork", "Momentum"],
-          ["firmware_version", "mntm-012"],
+          ["firmware_origin_fork", this.opts.firmwareOrigin],
+          ["firmware_version", this.opts.firmwareVersion],
           ["firmware_api_major", "87"],
           ["firmware_api_minor", "4"],
         ];
@@ -357,6 +377,23 @@ export class MockFlipper {
       case "systemRebootRequest":
         this.rebooted = m.systemRebootRequest.mode || 0;
         return;
+      case "guiStartScreenStreamRequest":
+        if (this.opts.screenStreamError) {
+          return this._reply(id, undefined, { status: this.opts.screenStreamError });
+        }
+        this.streaming = true;
+        this._reply(id);
+        if (this.opts.initialFrame !== false) {
+          const frame = this.opts.initialFrame || { data: Buffer.alloc(1024, 0x55), orientation: 0 };
+          this.sendScreenFrame(frame.data, frame.orientation || 0);
+        }
+        return;
+      case "guiStopScreenStreamRequest":
+        if (this.opts.stopScreenStreamError) {
+          return this._reply(id, undefined, { status: this.opts.stopScreenStreamError });
+        }
+        this.streaming = false;
+        return this._reply(id);
       case "stopSession":
         this.mode = "text";
         return this._reply(id);

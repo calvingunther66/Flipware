@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import struct
 import sys
 import time
@@ -72,6 +73,14 @@ def parse_binding(raw: bytes):
     uid = raw[i + 2 : i + 10]
     epoch, counter = struct.unpack(">II", raw[i + 10 : i + 18])
     return {"action": action, "uid": uid.hex(), "epoch": epoch, "counter": counter}
+
+
+def validate_uid(uid: str) -> str:
+    if not isinstance(uid, str) or not re.fullmatch(r"[0-9a-f]{16}", uid):
+        raise Fail(
+            f"Invalid Flipper UID {uid!r}: expected 16 lowercase hex characters."
+        )
+    return uid
 
 
 def fingerprint(pub65: bytes) -> str:
@@ -212,6 +221,7 @@ class Flipper:
             raise Fail(
                 f"This Flipper speaks host sign-in v{info.get('v')}; this tool speaks v{PROTOCOL}."
             )
+        info["uid"] = validate_uid(info["uid"])
         info["fps"] = [f.get("fp") for k, w, f in replies if k == "key"]
         return info
 
@@ -237,17 +247,22 @@ def store_dir() -> Path:
 
 
 def store_path(uid: str) -> Path:
-    return store_dir() / f"{uid}.json"
+    uid = validate_uid(uid)
+    base = store_dir()
+    path = base / f"{uid}.json"
+    if path.resolve().parent != base.resolve():
+        raise Fail(f"Refusing to access key path outside {base}.")
+    return path
 
 
 def store_save(uid, record):
+    path = store_path(uid)
     d = store_dir()
     d.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(d, 0o700)
     except OSError:
         pass
-    path = store_path(uid)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(record, indent=2))
     os.replace(tmp, path)
@@ -508,9 +523,10 @@ def cmd_forget(args):
         # Lost Flipper, or its key list was already reset: just drop the local record.
         # The credential itself lives in the authenticator; remove it there too
         # (Windows: Settings > Accounts > Passkeys; security key: its manager app).
+        uid = validate_uid(args.uid) if args.uid is not None else None
         removed = 0
         for p in store_dir().glob("*.json") if store_dir().exists() else []:
-            if args.uid is None or p.stem == args.uid:
+            if uid is None or p.stem == uid:
                 p.unlink()
                 removed += 1
         print(f"Deleted {removed} local record(s).")
@@ -600,6 +616,37 @@ def cmd_selftest(args):
         pass
     assert sanitize_label("  héllo\tworld  ") == "h?llo?world"
     assert len(sanitize_label("x" * 50)) == 29
+    good_uid = "0123456789abcdef"
+    assert validate_uid(good_uid) == good_uid
+    good_path = store_path(good_uid)
+    assert good_path.name == f"{good_uid}.json"
+    assert good_path.resolve().parent == store_dir().resolve()
+    for bad_uid in (
+        "../canary",
+        "/tmp/canary",
+        "a/b",
+        "0123456789ABCDEF",
+        "0123456789abcde",
+        "0123456789abcdef0",
+        "0123456789abcdeg",
+        "0123456789abcdef\n",
+        "",
+    ):
+        for fn in (validate_uid, store_path):
+            try:
+                fn(bad_uid)
+                raise AssertionError(f"{fn.__name__} accepted invalid UID {bad_uid!r}")
+            except Fail:
+                pass
+    fake_flipper = Flipper.__new__(Flipper)
+    fake_flipper.command = lambda _: [
+        ("info", [], {"v": PROTOCOL, "rp": RP_ID, "uid": "../canary"})
+    ]
+    try:
+        fake_flipper.info()
+        raise AssertionError("Flipper.info accepted invalid UID")
+    except Fail:
+        pass
     print("selftest ok")
 
 
