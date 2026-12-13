@@ -97,6 +97,7 @@ bool fido2_pin_decrypt_with_protocol(
     const uint8_t* enc,
     size_t enc_len,
     uint8_t* plain,
+    size_t plain_capacity,
     size_t* plain_len);
 
 bool fido2_pin_encrypt_with_protocol(
