@@ -354,6 +354,19 @@ export class WebSerialTransport {
     return new WebSerialTransport(port);
   }
 
+  // Return previously granted Flipper ports without opening the browser picker.
+  static async findKnown() {
+    if (!WebSerialTransport.supported() || typeof navigator.serial.getPorts !== "function") return [];
+    const ports = await navigator.serial.getPorts();
+    return ports
+      .filter((port) => {
+        if (typeof port.getInfo !== "function") return false;
+        const info = port.getInfo();
+        return info && info.usbVendorId === USB_FILTER.usbVendorId && info.usbProductId === USB_FILTER.usbProductId;
+      })
+      .map((port) => new WebSerialTransport(port));
+  }
+
   async open() {
     // The Flipper's port is USB CDC: the baud rate is ignored, but required.
     await this.port.open({ baudRate: 230400, bufferSize: 65536 });
