@@ -642,10 +642,12 @@ async function install() {
     if (!$("screen-wrap").hidden) setScreenUpdating(true);
     track("installer_start", { source: fromRelease() ? "release" : "file" });
     await installPackage(state.session, state.pkg, {
+      hardwareRegion: state.device.region,
       onStage: (s) => {
         $("stage").textContent = s;
         log("info", s);
       },
+      onLog: (level, msg) => log(level, msg),
       onProgress: (sent, total) => {
         setProgress(total > 0 ? (sent / total) * 100 : 0);
       },

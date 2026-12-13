@@ -24,6 +24,7 @@ export class MockFlipper {
     this.Main = root.lookupType("PB.Main");
     this.opts = {
       target: "7",
+      region: "0",
       locked: false,
       sd: true,
       freeSpace: 2 ** 31,
@@ -31,6 +32,7 @@ export class MockFlipper {
       updateResult: null,
       corruptOnce: null,
       failWriteAt: null,
+      failWritePath: null,
       screenStreamError: null,
       stopScreenStreamError: null,
       initialFrame: undefined,
@@ -131,6 +133,7 @@ export class MockFlipper {
         const kv = [
           ["hardware_name", "Testy"],
           ["hardware_target", this.opts.target],
+          ["hardware_region", String(this.opts.region)],
           ["firmware_origin_fork", this.opts.firmwareOrigin],
           ["firmware_version", this.opts.firmwareVersion],
           ["firmware_api_major", "87"],
@@ -201,6 +204,10 @@ export class MockFlipper {
         if (data.length > 512) throw new Error("chunk over 512 bytes");
         this.writing.parts.push(data);
         this.writing.size += data.length;
+        if (this.opts.failWritePath && this.writing.path === this.opts.failWritePath) {
+          this.writing = null;
+          return this._reply(id, undefined, { status: 11 /* STORAGE_INTERNAL */ });
+        }
         if (this.opts.failWriteAt !== null && this.writing.size >= this.opts.failWriteAt) {
           this.writing = null;
           this.opts.failWriteAt = null;
