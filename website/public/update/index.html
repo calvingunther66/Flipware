@@ -68,15 +68,19 @@
           reconnects automatically.</p>
         <button type="button" class="btn" id="connect">Connect</button>
         <div id="device" class="device" hidden>
+          <div id="screen-wrap" class="lcd device-lcd">
+            <canvas id="screen" width="128" height="64" role="img" aria-label="Live Flipper Zero screen"></canvas>
+            <div id="screen-updating" class="screen-updating" hidden>Updating…</div>
+          </div>
           <dl>
-            <dt>Name</dt><dd id="d-name"></dd>
-            <dt>Firmware</dt><dd id="d-firmware"></dd>
-            <dt>Hardware</dt><dd id="d-target"></dd>
-            <dt>Battery</dt><dd id="d-battery"></dd>
-            <dt>Radio FW</dt><dd id="d-radio"></dd>
-            <dt>SD card</dt><dd id="d-sd"></dd>
-            <dt>Internal</dt><dd id="d-int"></dd>
-            <dt>Databases</dt><dd id="d-db"></dd>
+            <div class="device-field"><dt>Name:</dt><dd id="d-name"></dd></div>
+            <div class="device-field"><dt>Firmware:</dt><dd id="d-firmware"></dd></div>
+            <div class="device-field"><dt>Hardware:</dt><dd id="d-target"></dd></div>
+            <div class="device-field"><dt>Battery:</dt><dd id="d-battery"></dd></div>
+            <div class="device-field"><dt>Radio FW:</dt><dd id="d-radio"></dd></div>
+            <div class="device-field"><dt>SD card:</dt><dd id="d-sd"></dd></div>
+            <div class="device-field"><dt>Internal:</dt><dd id="d-int"></dd></div>
+            <div class="device-field"><dt>Databases:</dt><dd id="d-db"></dd></div>
           </dl>
         </div>
         <p id="connect-status" class="status" role="status"></p>
@@ -92,8 +96,8 @@
         </div>
         <div class="progress" id="progress" hidden>
           <div class="bar" id="progress-bar" role="progressbar" aria-label="Firmware installation progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%"><span id="bar"></span></div>
-          <p id="stage" class="small" aria-live="polite" aria-atomic="true"></p>
         </div>
+        <p id="stage" class="small" aria-live="polite" aria-atomic="true"></p>
         <p id="install-status" class="status" role="status"></p>
       </li>
     </ol>
