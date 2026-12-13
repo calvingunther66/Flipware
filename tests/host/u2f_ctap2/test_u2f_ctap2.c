@@ -1391,6 +1391,128 @@ static void test_ctap21_features(void) {
     passkey_store_set_host_test_env(NULL, NULL, NULL, NULL);
 }
 
+static void test_config_requires_auth(void) {
+    char tmp_dir[] = "/tmp/u2f_cfg_auth_XXXXXX";
+    assert(mkdtemp(tmp_dir) != NULL);
+
+    char state_path[256];
+    snprintf(state_path, sizeof(state_path), "%s/int.state", tmp_dir);
+    char store_dir[256];
+    snprintf(store_dir, sizeof(store_dir), "%s/store", tmp_dir);
+    assert(mkdir(store_dir, 0700) == 0);
+
+    passkey_store_set_host_test_env(state_path, NULL, NULL, NULL);
+
+    TestCtx ctx = {
+        .counter = 0,
+        .now_ms = 5000,
+        .next_approval = Fido2ApprovalApproved,
+        .uv_ctx = NULL,
+    };
+
+    Fido2Engine engine;
+    assert(fido2_engine_init(
+        &engine,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+
+    assert(!fido2_pin_is_set(&engine.pin));
+    assert(!fido2_uv_pin_is_set(&engine.pin));
+    assert(fido2_engine_get_min_pin_length(&engine) == FIDO2_MIN_PIN_LENGTH);
+    assert(!fido2_engine_get_always_uv(&engine));
+
+    uint8_t req[256];
+    uint8_t resp[256];
+    Fido2CborEncoder enc;
+    size_t rlen = 0;
+
+    /* 1. Unauthenticated setMinPINLength (0x03) = 63 on fresh engine -> PIN_NOT_SET */
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 2);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 0x03);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    fido2_cbor_encode_map(&enc, 1);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 63);
+    req[0] = Fido2CmdConfig;
+    rlen = fido2_engine_handle_cbor(
+        &engine, req, 1U + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_PIN_NOT_SET);
+    assert(fido2_engine_get_min_pin_length(&engine) == FIDO2_MIN_PIN_LENGTH);
+    assert(!fido2_engine_get_always_uv(&engine));
+
+    /* 2. Unauthenticated toggleAlwaysUv (0x02) on fresh engine -> PIN_NOT_SET */
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 1);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    req[0] = Fido2CmdConfig;
+    rlen = fido2_engine_handle_cbor(
+        &engine, req, 1U + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_PIN_NOT_SET);
+    assert(fido2_engine_get_min_pin_length(&engine) == FIDO2_MIN_PIN_LENGTH);
+    assert(!fido2_engine_get_always_uv(&engine));
+
+    /* 3. Sending pinUvAuthParam when no PIN or UV PIN is set -> PIN_NOT_SET */
+    uint8_t dummy_auth[32];
+    memset(dummy_auth, 0xAA, sizeof(dummy_auth));
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 3);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    fido2_cbor_encode_uint(&enc, 0x03);
+    fido2_cbor_encode_uint(&enc, FIDO2_PIN_PROTOCOL_V2);
+    fido2_cbor_encode_uint(&enc, 0x04);
+    fido2_cbor_encode_bytes(&enc, dummy_auth, sizeof(dummy_auth));
+    req[0] = Fido2CmdConfig;
+    rlen = fido2_engine_handle_cbor(
+        &engine, req, 1U + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_PIN_NOT_SET);
+    assert(!fido2_engine_get_always_uv(&engine));
+
+    /* 4. Missing subCommand -> MISSING_PARAMETER */
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 0);
+    req[0] = Fido2CmdConfig;
+    rlen = fido2_engine_handle_cbor(
+        &engine, req, 1U + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_MISSING_PARAMETER);
+    assert(fido2_engine_get_min_pin_length(&engine) == FIDO2_MIN_PIN_LENGTH);
+    assert(!fido2_engine_get_always_uv(&engine));
+
+    /* 5. Unsupported subCommand (0x01) on fresh engine -> PIN_NOT_SET */
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 1);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    req[0] = Fido2CmdConfig;
+    rlen = fido2_engine_handle_cbor(
+        &engine, req, 1U + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_PIN_NOT_SET);
+
+    /* 6. Once a PIN is set, unauthenticated request -> PIN_REQUIRED */
+    assert(fido2_pin_set_plaintext(&engine.pin, store_dir, "1234") == FIDO2_OK);
+    fido2_cbor_encoder_init(&enc, req + 1, sizeof(req) - 1);
+    fido2_cbor_encode_map(&enc, 1);
+    fido2_cbor_encode_uint(&enc, 0x01);
+    fido2_cbor_encode_uint(&enc, 0x02);
+    req[0] = Fido2CmdConfig;
+    rlen = fido2_engine_handle_cbor(
+        &engine, req, 1U + fido2_cbor_encoder_size(&enc), resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_PIN_REQUIRED);
+    assert(fido2_engine_get_min_pin_length(&engine) == FIDO2_MIN_PIN_LENGTH);
+    assert(!fido2_engine_get_always_uv(&engine));
+
+    fido2_engine_deinit(&engine);
+    passkey_store_set_host_test_env(NULL, NULL, NULL, NULL);
+}
+
 static void test_pin_anti_rollback(void) {
     char tmp_dir[] = "/tmp/u2f_pin_rb_XXXXXX";
     assert(mkdtemp(tmp_dir) != NULL);
@@ -2084,6 +2206,7 @@ int main(void) {
     test_ctap2_full_flow();
     test_store_hardening();
     test_ctap21_features();
+    test_config_requires_auth();
     test_pin_anti_rollback();
     test_hmac_secret_requires_up_or_uv();
     printf("u2f_ctap2 host tests passed!\n");

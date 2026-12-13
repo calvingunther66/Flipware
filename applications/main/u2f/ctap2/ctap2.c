@@ -2287,31 +2287,28 @@ static uint8_t fido2_handle_config(Fido2Engine* engine, const uint8_t* req, size
     if(cur.ptr != cur.end) return FIDO2_ERR_INVALID_CBOR;
     if(!has_sub) return FIDO2_ERR_MISSING_PARAMETER;
 
-    if(has_pin_auth) {
-        if(!fido2_pin_is_set(&engine->pin) && !fido2_uv_pin_is_set(&engine->pin)) {
-            return FIDO2_ERR_PIN_NOT_SET;
-        }
-        if(!has_pin_proto) return FIDO2_ERR_MISSING_PARAMETER;
-        if(34U + params_len > 256U) return FIDO2_ERR_INVALID_LENGTH;
-        uint8_t msg[256];
-        memset(msg, 0xFF, 32);
-        msg[32] = Fido2CmdConfig;
-        msg[33] = (uint8_t)sub;
-        if(params_len > 0) memcpy(msg + 34, params_raw, params_len);
-        uint8_t st = fido2_pin_verify_auth(
-            &engine->pin,
-            fido2_now_ms(engine),
-            pin_proto,
-            msg,
-            34U + params_len,
-            pin_auth,
-            pin_auth_len,
-            NULL,
-            FIDO2_PIN_PERM_ACFG);
-        if(st != FIDO2_OK) return st;
-    } else if(fido2_pin_is_set(&engine->pin) || fido2_uv_pin_is_set(&engine->pin)) {
-        return FIDO2_ERR_PIN_REQUIRED;
+    if(!fido2_pin_is_set(&engine->pin) && !fido2_uv_pin_is_set(&engine->pin)) {
+        return FIDO2_ERR_PIN_NOT_SET;
     }
+    if(!has_pin_auth) return FIDO2_ERR_PIN_REQUIRED;
+    if(!has_pin_proto) return FIDO2_ERR_MISSING_PARAMETER;
+    if(34U + params_len > 256U) return FIDO2_ERR_INVALID_LENGTH;
+    uint8_t msg[256];
+    memset(msg, 0xFF, 32);
+    msg[32] = Fido2CmdConfig;
+    msg[33] = (uint8_t)sub;
+    if(params_len > 0) memcpy(msg + 34, params_raw, params_len);
+    uint8_t st = fido2_pin_verify_auth(
+        &engine->pin,
+        fido2_now_ms(engine),
+        pin_proto,
+        msg,
+        34U + params_len,
+        pin_auth,
+        pin_auth_len,
+        NULL,
+        FIDO2_PIN_PERM_ACFG);
+    if(st != FIDO2_OK) return st;
 
     switch(sub) {
     case 0x01: /* enableEnterpriseAttestation */
