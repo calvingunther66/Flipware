@@ -343,6 +343,32 @@ bool storage_process_dir_rewind(Storage* app, File* file) {
     return ret;
 }
 
+static uint32_t storage_process_dir_tell(Storage* app, File* file) {
+    uint32_t ret = 0;
+    StorageData* storage = get_storage_by_file(file, app->storage);
+
+    if(storage == NULL) {
+        file->error_id = FSE_INVALID_PARAMETER;
+    } else {
+        FS_CALL(storage, dir.tell(storage, file));
+    }
+
+    return ret;
+}
+
+static bool storage_process_dir_seek(Storage* app, File* file, uint32_t offset) {
+    bool ret = false;
+    StorageData* storage = get_storage_by_file(file, app->storage);
+
+    if(storage == NULL) {
+        file->error_id = FSE_INVALID_PARAMETER;
+    } else {
+        FS_CALL(storage, dir.seek(storage, file, offset));
+    }
+
+    return ret;
+}
+
 /******************* Common FS Functions *******************/
 
 static FS_Error
@@ -704,6 +730,14 @@ void storage_process_message_internal(Storage* app, StorageMessage* message) {
     case StorageCommandDirRewind:
         message->return_data->bool_value =
             storage_process_dir_rewind(app, message->data->file.file);
+        break;
+    case StorageCommandDirTell:
+        message->return_data->uint32_value =
+            storage_process_dir_tell(app, message->data->file.file);
+        break;
+    case StorageCommandDirSeek:
+        message->return_data->bool_value =
+            storage_process_dir_seek(app, message->data->dseek.file, message->data->dseek.offset);
         break;
 
     // Common operations

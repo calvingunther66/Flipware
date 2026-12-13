@@ -423,11 +423,17 @@ static inline ExpansionProtocolStatus expansion_protocol_encode(
         return ExpansionProtocolStatusErrorFormat;
     }
 
-    const ExpansionFrameChecksum checksum =
-        expansion_protocol_get_checksum((const uint8_t*)frame, encoded_size);
+    uint8_t buffer[sizeof(ExpansionFrame) + sizeof(ExpansionFrameChecksum)];
+    const uint8_t* frame_bytes = (const uint8_t*)frame;
+    ExpansionFrameChecksum checksum = 0;
+    for(size_t i = 0; i < encoded_size; i++) {
+        buffer[i] = frame_bytes[i];
+        checksum ^= frame_bytes[i];
+    }
+    buffer[encoded_size] = checksum;
 
-    if((send((const uint8_t*)frame, encoded_size, context) != encoded_size) ||
-       (send(&checksum, sizeof(checksum), context) != sizeof(checksum))) {
+    const size_t total_size = encoded_size + sizeof(checksum);
+    if(send(buffer, total_size, context) != total_size) {
         return ExpansionProtocolStatusErrorCommunication;
     } else {
         return ExpansionProtocolStatusOk;

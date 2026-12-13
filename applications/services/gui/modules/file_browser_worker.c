@@ -14,10 +14,12 @@
 
 #define TAG "BrowserWorker"
 
-#define ASSETS_DIR          "assets"
-#define BROWSER_ROOT        STORAGE_EXT_PATH_PREFIX
-#define FILE_NAME_LEN_MAX   254
-#define LONG_LOAD_THRESHOLD 100
+#define ASSETS_DIR                   "assets"
+#define BROWSER_ROOT                 STORAGE_EXT_PATH_PREFIX
+#define FILE_NAME_LEN_MAX            254
+#define LONG_LOAD_THRESHOLD          100
+#define BROWSER_CHECKPOINT_STRIDE    25u
+#define BROWSER_CHECKPOINT_MAX_COUNT 400u
 
 typedef enum {
     WorkerEvtStop = (1 << 0),
@@ -63,7 +65,48 @@ struct BrowserWorker {
     bool keep_selection;
     FuriString* select_next;
     FuriString* passed_ext_filter;
+
+    uint32_t* checkpoints;
+    uint16_t checkpoints_cnt;
+    uint16_t checkpoints_cap;
+    uint32_t checkpoint_stride;
+    uint32_t checkpoint_timestamp;
+    bool checkpoint_valid;
 };
+
+static void browser_checkpoints_clear(BrowserWorker* browser) {
+    free(browser->checkpoints);
+    browser->checkpoints = NULL;
+    browser->checkpoints_cnt = 0;
+    browser->checkpoints_cap = 0;
+    browser->checkpoint_stride = BROWSER_CHECKPOINT_STRIDE;
+    browser->checkpoint_timestamp = 0;
+    browser->checkpoint_valid = false;
+}
+
+static void browser_checkpoints_push(BrowserWorker* browser, uint32_t dir_offset) {
+    if(browser->checkpoints_cnt >= BROWSER_CHECKPOINT_MAX_COUNT) {
+        uint16_t new_cnt = 0;
+        for(uint16_t i = 0; i < browser->checkpoints_cnt; i += 2) {
+            browser->checkpoints[new_cnt++] = browser->checkpoints[i];
+        }
+        browser->checkpoints_cnt = new_cnt;
+        browser->checkpoint_stride *= 2;
+    }
+    if(browser->checkpoints_cnt == browser->checkpoints_cap) {
+        uint16_t new_cap = browser->checkpoints_cap + 16;
+        if(new_cap > BROWSER_CHECKPOINT_MAX_COUNT) {
+            new_cap = BROWSER_CHECKPOINT_MAX_COUNT;
+        }
+        uint32_t* new_buf = realloc(browser->checkpoints, (size_t)new_cap * sizeof(uint32_t));
+        if(!new_buf) {
+            return;
+        }
+        browser->checkpoints = new_buf;
+        browser->checkpoints_cap = new_cap;
+    }
+    browser->checkpoints[browser->checkpoints_cnt++] = dir_offset;
+}
 
 static bool browser_path_is_file(FuriString* path) {
     bool state = false;
@@ -193,10 +236,12 @@ static bool browser_folder_init(
     FuriString* name_str;
     name_str = furi_string_alloc();
 
-    *item_cnt = 0;
+    const char* path_cstr = furi_string_get_cstr(path);
+    uint32_t count = 0;
     *file_idx = -1;
+    browser_checkpoints_clear(browser);
 
-    if(storage_dir_open(directory, furi_string_get_cstr(path))) {
+    if(storage_dir_open(directory, path_cstr)) {
         state = true;
         while(1) {
             if(!storage_dir_read(directory, &file_info, name_temp, FILE_NAME_LEN_MAX)) {
@@ -206,12 +251,18 @@ static bool browser_folder_init(
                 total_files_cnt++;
                 furi_string_set(name_str, name_temp);
                 if(browser_filter_by_name(browser, name_str, file_info_is_dir(&file_info))) {
+                    if(count == 0) {
+                        browser_checkpoints_push(browser, 0);
+                    }
                     if(!furi_string_empty(filename)) {
                         if(furi_string_cmp(name_str, filename) == 0) {
-                            *file_idx = *item_cnt;
+                            *file_idx = count;
                         }
                     }
-                    (*item_cnt)++;
+                    count++;
+                    if((count % browser->checkpoint_stride) == 0) {
+                        browser_checkpoints_push(browser, storage_dir_tell(directory));
+                    }
                 }
                 if(total_files_cnt == LONG_LOAD_THRESHOLD) {
                     // There are too many files in folder and counting them will take some time - send callback to app
@@ -221,12 +272,27 @@ static bool browser_folder_init(
                 }
             }
         }
+        if((count > 0) && ((count % browser->checkpoint_stride) == 0) &&
+           (browser->checkpoints_cnt > 0)) {
+            browser->checkpoints_cnt--;
+        }
     }
+    *item_cnt = count;
 
     furi_string_free(name_str);
 
     storage_dir_close(directory);
     storage_file_free(directory);
+
+    if(state) {
+        uint32_t timestamp = 0;
+        if(storage_common_timestamp(storage, path_cstr, &timestamp) == FSE_OK) {
+            browser->checkpoint_timestamp = timestamp;
+            browser->checkpoint_valid = true;
+        } else {
+            browser_checkpoints_clear(browser);
+        }
+    }
 
     furi_record_close(RECORD_STORAGE);
 
@@ -248,28 +314,57 @@ static bool browser_folder_load_chunked(
     FuriString* name_str;
     name_str = furi_string_alloc();
 
+    const char* path_cstr = furi_string_get_cstr(path);
     uint32_t items_cnt = 0;
+    bool cancelled = false;
 
     do {
-        if(!storage_dir_open(directory, furi_string_get_cstr(path))) {
+        if(!storage_dir_open(directory, path_cstr)) {
             break;
         }
 
-        items_cnt = 0;
-        while(items_cnt < offset) {
+        uint32_t skip_cnt = 0;
+        if(browser->checkpoint_valid && (browser->checkpoints_cnt > 0)) {
+            uint32_t current_timestamp = 0;
+            if((storage_common_timestamp(storage, path_cstr, &current_timestamp) == FSE_OK) &&
+               (current_timestamp == browser->checkpoint_timestamp)) {
+                uint32_t cp_idx = offset / browser->checkpoint_stride;
+                if(cp_idx >= browser->checkpoints_cnt) {
+                    cp_idx = browser->checkpoints_cnt - 1;
+                }
+                if(cp_idx > 0) {
+                    if(storage_dir_seek(directory, browser->checkpoints[cp_idx])) {
+                        skip_cnt = cp_idx * browser->checkpoint_stride;
+                    } else {
+                        browser_checkpoints_clear(browser);
+                        if(!storage_dir_rewind(directory)) {
+                            break;
+                        }
+                    }
+                }
+            } else {
+                browser_checkpoints_clear(browser);
+            }
+        }
+
+        while(skip_cnt < offset) {
+            if(furi_thread_flags_get() & WORKER_FLAGS_CANCEL_LOAD) {
+                cancelled = true;
+                break;
+            }
             if(!storage_dir_read(directory, &file_info, name_temp, FILE_NAME_LEN_MAX)) {
                 break;
             }
             if(storage_file_get_error(directory) == FSE_OK) {
                 furi_string_set(name_str, name_temp);
                 if(browser_filter_by_name(browser, name_str, file_info_is_dir(&file_info))) {
-                    items_cnt++;
+                    skip_cnt++;
                 }
             } else {
                 break;
             }
         }
-        if(items_cnt != offset) {
+        if(cancelled || (skip_cnt != offset)) {
             break;
         }
 
@@ -279,13 +374,17 @@ static bool browser_folder_load_chunked(
 
         items_cnt = 0;
         while(items_cnt < count) {
+            if(furi_thread_flags_get() & WORKER_FLAGS_CANCEL_LOAD) {
+                cancelled = true;
+                break;
+            }
             if(!storage_dir_read(directory, &file_info, name_temp, FILE_NAME_LEN_MAX)) {
                 break;
             }
             if(storage_file_get_error(directory) == FSE_OK) {
                 furi_string_set(name_str, name_temp);
                 if(browser_filter_by_name(browser, name_str, file_info_is_dir(&file_info))) {
-                    furi_string_printf(name_str, "%s/%s", furi_string_get_cstr(path), name_temp);
+                    furi_string_printf(name_str, "%s/%s", path_cstr, name_temp);
                     if(browser->list_item_cb) {
                         browser->list_item_cb(
                             browser->cb_ctx, name_str, file_info_is_dir(&file_info), false);
@@ -295,6 +394,9 @@ static bool browser_folder_load_chunked(
             } else {
                 break;
             }
+        }
+        if(cancelled) {
+            break;
         }
         if(browser->list_item_cb) {
             browser->list_item_cb(browser->cb_ctx, NULL, false, true);
@@ -308,7 +410,7 @@ static bool browser_folder_load_chunked(
 
     furi_record_close(RECORD_STORAGE);
 
-    return items_cnt == count;
+    return !cancelled && (items_cnt == count);
 }
 
 // Load all files at once, may cause memory overflow so need to limit that to about 400 files
@@ -393,6 +495,7 @@ static int32_t browser_worker(void* context) {
         furi_check((flags & FuriFlagError) == 0);
 
         if(flags & WorkerEvtConfigChange) {
+            browser_checkpoints_clear(browser);
             if(browser->keep_selection && furi_string_start_with(path, browser->path_next)) {
                 // New path is parent of current, keep prev selected in new view
                 furi_string_set(filename, path);
@@ -431,6 +534,7 @@ static int32_t browser_worker(void* context) {
         }
 
         if(flags & WorkerEvtFolderEnter) {
+            browser_checkpoints_clear(browser);
             furi_string_set(path, browser->path_next);
             bool is_root = browser_folder_check_and_switch(path);
 
@@ -450,6 +554,7 @@ static int32_t browser_worker(void* context) {
         }
 
         if(flags & WorkerEvtFolderExit) {
+            browser_checkpoints_clear(browser);
             path_extract_basename(furi_string_get_cstr(path), filename);
 
             browser_path_trim(path);
@@ -471,6 +576,7 @@ static int32_t browser_worker(void* context) {
         }
 
         if(flags & WorkerEvtFolderRefresh) {
+            browser_checkpoints_clear(browser);
             furi_string_set(filename, browser->select_next);
 
             bool is_root = browser_folder_check_and_switch(path);
@@ -501,6 +607,7 @@ static int32_t browser_worker(void* context) {
         }
 
         if(flags & WorkerEvtStop) {
+            browser_checkpoints_clear(browser);
             break;
         }
     }
@@ -536,6 +643,13 @@ BrowserWorker* file_browser_worker_alloc(
         furi_string_set_str(browser->path_start, base_path);
     }
 
+    browser->checkpoints = NULL;
+    browser->checkpoints_cnt = 0;
+    browser->checkpoints_cap = 0;
+    browser->checkpoint_stride = BROWSER_CHECKPOINT_STRIDE;
+    browser->checkpoint_timestamp = 0;
+    browser->checkpoint_valid = false;
+
     browser->thread = furi_thread_alloc_ex("BrowserWorker", 2048, browser_worker, browser);
     furi_thread_start(browser->thread);
 
@@ -556,6 +670,7 @@ void file_browser_worker_free(BrowserWorker* browser) {
     furi_string_free(browser->select_next);
 
     ExtFilterArray_clear(browser->ext_filter);
+    browser_checkpoints_clear(browser);
 
     free(browser);
 }

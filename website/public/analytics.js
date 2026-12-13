@@ -71,24 +71,176 @@
   function setupBanner() {
     var banner = document.getElementById("consent");
     if (!banner) return;
-    var show = function () {
-      banner.hidden = false;
-    };
-    if (!choice) show();
+    var reopen = document.getElementById("consent-open");
+    var hasDialogApi =
+      typeof banner.showModal === "function" &&
+      typeof banner.show === "function" &&
+      typeof banner.close === "function";
+    var returnFocusTo = null;
+    var isModalOpen = false;
+    var root = document.documentElement;
+    var resizeObserver = null;
+    var watchingClearance = false;
+
+    function isOpen() {
+      return hasDialogApi ? banner.open : banner.hasAttribute("open") && !banner.hidden;
+    }
+
+    function isNonModalOpen() {
+      return isOpen() && !isModalOpen;
+    }
+
+    function updateClearance() {
+      if (!isNonModalOpen()) {
+        clearClearance();
+        return;
+      }
+      var rect = banner.getBoundingClientRect();
+      root.style.setProperty("--consent-clearance", Math.ceil(rect.height + 32) + "px");
+    }
+
+    function handleFocusIn(e) {
+      if (!isNonModalOpen()) return;
+      var target = e.target;
+      if (!target || target === document || target === window) return;
+      if (banner.contains(target)) return;
+      if (typeof target.getBoundingClientRect !== "function") return;
+      var dialogRect = banner.getBoundingClientRect();
+      if (dialogRect.height <= 0) return;
+      var safeBottom = dialogRect.top - 16;
+      var targetRect = target.getBoundingClientRect();
+      if (targetRect.bottom > safeBottom) {
+        var delta = Math.ceil(targetRect.bottom - safeBottom);
+        if (typeof targetRect.top === "number" && isFinite(targetRect.top)) {
+          var maxDelta = Math.max(0, Math.floor(targetRect.top - 16));
+          if (delta > maxDelta) delta = maxDelta;
+        }
+        if (delta > 0 && typeof window.scrollBy === "function") {
+          window.scrollBy(0, delta);
+        }
+      }
+    }
+
+    function startClearance() {
+      updateClearance();
+      if (watchingClearance) return;
+      watchingClearance = true;
+      if (typeof window.ResizeObserver === "function") {
+        resizeObserver = new window.ResizeObserver(updateClearance);
+        resizeObserver.observe(banner);
+      }
+      window.addEventListener("resize", updateClearance);
+      document.addEventListener("focusin", handleFocusIn);
+    }
+
+    function clearClearance() {
+      root.style.removeProperty("--consent-clearance");
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+        resizeObserver = null;
+      }
+      if (watchingClearance) {
+        watchingClearance = false;
+        window.removeEventListener("resize", updateClearance);
+        document.removeEventListener("focusin", handleFocusIn);
+      }
+    }
+
+    function restoreFocus() {
+      if (isOpen()) return;
+      isModalOpen = false;
+      clearClearance();
+      if (returnFocusTo) {
+        var target = returnFocusTo;
+        returnFocusTo = null;
+        if (typeof target.focus === "function") target.focus();
+      }
+    }
+
+    function openNonModal() {
+      returnFocusTo = null;
+      isModalOpen = false;
+      if (hasDialogApi) {
+        if (!banner.open) {
+          var prevFocus = document.activeElement;
+          banner.show();
+          if (banner.contains(document.activeElement)) {
+            if (prevFocus && prevFocus !== document.body && typeof prevFocus.focus === "function") {
+              prevFocus.focus({ preventScroll: true });
+            } else if (typeof document.activeElement.blur === "function") {
+              document.activeElement.blur();
+            }
+          }
+        }
+      } else {
+        banner.setAttribute("open", "");
+        banner.hidden = false;
+      }
+      startClearance();
+    }
+
+    function openModal(trigger) {
+      clearClearance();
+      if (hasDialogApi) {
+        if (banner.open) banner.close();
+        returnFocusTo = trigger || null;
+        isModalOpen = true;
+        banner.showModal();
+      } else {
+        returnFocusTo = trigger || null;
+        isModalOpen = true;
+        banner.setAttribute("open", "");
+        banner.hidden = false;
+        var firstBtn = banner.querySelector("button");
+        if (firstBtn && typeof firstBtn.focus === "function") firstBtn.focus();
+      }
+    }
+
+    function closeBanner() {
+      clearClearance();
+      if (hasDialogApi) {
+        if (banner.open) banner.close();
+      } else {
+        banner.removeAttribute("open");
+        banner.hidden = true;
+        restoreFocus();
+      }
+    }
+
+    if (!choice) openNonModal();
+
     banner.addEventListener("click", function (e) {
-      var v = e.target && e.target.getAttribute("data-consent");
+      var target = e.target && e.target.closest ? e.target.closest("[data-consent], [data-consent-close]") : e.target;
+      if (!target) return;
+      if (target.hasAttribute("data-consent-close")) {
+        closeBanner();
+        return;
+      }
+      var v = target.getAttribute("data-consent");
       if (!v) return;
       choice = v;
       saveChoice(v);
       gtag("consent", "update", { analytics_storage: v });
-      banner.hidden = true;
+      closeBanner();
     });
-    var reopen = document.getElementById("consent-open");
-    if (reopen)
+
+    banner.addEventListener("cancel", function () {
+      if (!hasDialogApi) closeBanner();
+    });
+    banner.addEventListener("close", restoreFocus);
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && isOpen() && (!isModalOpen || !hasDialogApi)) {
+        closeBanner();
+      }
+    });
+
+    if (reopen) {
       reopen.addEventListener("click", function (e) {
         e.preventDefault();
-        show();
+        openModal(reopen);
       });
+    }
   }
 
   function setupCtas() {
@@ -135,17 +287,45 @@
 
   function setupCopy() {
     document.querySelectorAll("[data-copy]").forEach(function (btn) {
+      var resetTimer = null;
       btn.addEventListener("click", function () {
         var target = document.getElementById(btn.getAttribute("data-copy"));
         if (!target) return;
-        var text = target.innerText;
+        var container = btn.closest ? btn.closest(".code") : null;
+        var status = container ? container.querySelector("[data-copy-status]") : null;
+        var text = target.innerText || target.textContent || "";
+        var announce = function (message) {
+          if (!status) return;
+          status.textContent = "";
+          status.textContent = message;
+        };
         var done = function () {
+          if (resetTimer) clearTimeout(resetTimer);
           btn.textContent = "Copied";
-          setTimeout(function () {
+          announce("Build commands copied to clipboard");
+          resetTimer = setTimeout(function () {
             btn.textContent = "Copy";
+            if (status) status.textContent = "";
+            resetTimer = null;
           }, 1500);
         };
-        if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, function () {});
+        var fail = function () {
+          if (resetTimer) {
+            clearTimeout(resetTimer);
+            resetTimer = null;
+          }
+          btn.textContent = "Copy";
+          announce("Copy failed. Select and copy the commands manually.");
+        };
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try {
+            Promise.resolve(navigator.clipboard.writeText(text)).then(done, fail);
+          } catch (e) {
+            fail();
+          }
+        } else {
+          fail();
+        }
         track("copy_command", { command: btn.getAttribute("data-copy") });
       });
     });

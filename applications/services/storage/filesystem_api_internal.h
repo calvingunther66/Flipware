@@ -132,6 +132,17 @@ typedef struct {
  *      @brief Rewind to first object info in directory
  *      @param file pointer to file object
  *      @return success flag
+ *
+ *  @var FS_Dir_Api::tell
+ *      @brief Get current directory offset
+ *      @param file pointer to file object
+ *      @return current directory offset
+ *
+ *  @var FS_Dir_Api::seek
+ *      @brief Seek to a directory offset previously returned by tell
+ *      @param file pointer to file object
+ *      @param offset directory offset
+ *      @return success flag
  */
 typedef struct {
     bool (*const open)(void* context, File* file, const char* path);
@@ -143,6 +154,8 @@ typedef struct {
         char* name,
         uint16_t name_length);
     bool (*const rewind)(void* context, File* file);
+    uint32_t (*const tell)(void* context, File* file);
+    bool (*const seek)(void* context, File* file, uint32_t offset);
 } FS_Dir_Api;
 
 /** Common api structure

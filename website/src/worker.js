@@ -1,8 +1,10 @@
 // Flipware website Worker.
 //
 // Everything is served from ./public as static files, except /api/*:
-//   GET /api/releases              trimmed list of GitHub releases, with the
-//                                  update package and its SHA-256 for each
+//   GET /api/releases[?view=installer]
+//                                  trimmed list of GitHub releases (full view
+//                                  includes assets; installer view includes
+//                                  only what /update/ needs, plus hasSums)
 //   GET /api/download/<tag>/<file> the update package (or SHA256SUMS) of a
 //                                  release, fetched from GitHub
 //
@@ -44,7 +46,6 @@ export function parseSums(text) {
 export function trimRelease(r) {
   const assets = r.assets || [];
   const pkg = assets.find((a) => PACKAGE_RE.test(a.name));
-  const sums = assets.find((a) => a.name === "SHA256SUMS");
   return {
     tag: r.tag_name,
     name: r.name || r.tag_name,
@@ -53,14 +54,34 @@ export function trimRelease(r) {
     url: r.html_url,
     notes: (r.body || "").slice(0, 20000),
     package: pkg ? { name: pkg.name, size: pkg.size } : null,
-    sums: sums ? sums.browser_download_url : null,
     assets: assets.map((a) => ({ name: a.name, size: a.size, url: a.browser_download_url })),
   };
 }
 
+/** Keep only what the /update/ web installer reads from a trimmed release. */
+export function toInstallerRelease(r) {
+  return {
+    tag: r.tag,
+    name: r.name,
+    prerelease: r.prerelease,
+    date: r.date,
+    package: r.package,
+    hasSums: Array.isArray(r.assets) ? r.assets.some((a) => a.name === "SHA256SUMS") : !!r.hasSums,
+  };
+}
+
+function canonicalCacheUrl(requestOrUrl) {
+  const u = new URL(typeof requestOrUrl === "string" ? requestOrUrl : requestOrUrl.url);
+  const clean = new URL(u.pathname, u.origin);
+  if (u.pathname === "/api/releases" && u.searchParams.get("view") === "installer") {
+    clean.searchParams.set("view", "installer");
+  }
+  return clean.href;
+}
+
 async function cached(request, ctx, ttl, make) {
   const cache = typeof caches !== "undefined" ? caches.default : null;
-  const key = new Request(request.url, { method: "GET" });
+  const key = new Request(canonicalCacheUrl(request), { method: "GET" });
   if (cache) {
     const hit = await cache.match(key);
     if (hit) return hit;
@@ -85,8 +106,8 @@ async function ghJson(path, env) {
   return res.json();
 }
 
-async function releases(request, env, ctx) {
-  return cached(request, ctx, LIST_TTL, async () => {
+async function fullReleases(origin, env, ctx) {
+  return cached(`${origin}/api/releases`, ctx, LIST_TTL, async () => {
     let list;
     try {
       list = await ghJson(`/repos/${REPO}/releases?per_page=30`, env);
@@ -94,20 +115,26 @@ async function releases(request, env, ctx) {
       return json({ error: `Couldn't reach GitHub: ${e.message}` }, 502);
     }
     const out = list.filter((r) => !r.draft).map(trimRelease);
-    // Fill in the SHA-256 of each update package from its SHA256SUMS.
-    await Promise.all(
-      out.map(async (r) => {
-        if (!r.package || !r.sums) return;
-        try {
-          const res = await fetch(r.sums, { headers: { "user-agent": UA }, redirect: "follow" });
-          if (res.ok) r.package.sha256 = parseSums(await res.text())[r.package.name] || null;
-        } catch {
-          /* leave it out; the installer says it couldn't check */
-        }
-      }),
-    );
-    for (const r of out) delete r.sums;
     return json({ repo: REPO, releases: out });
+  });
+}
+
+async function releases(request, env, ctx) {
+  const url = new URL(request.url);
+  const views = url.searchParams.getAll("view");
+  if (views.length > 1) {
+    return json({ error: "Unsupported view parameter. Use 'full' or 'installer'." }, 400);
+  }
+  const view = views.length === 0 ? "full" : views[0];
+  if (view !== "full" && view !== "installer") {
+    return json({ error: "Unsupported view parameter. Use 'full' or 'installer'." }, 400);
+  }
+  if (view === "full") return fullReleases(url.origin, env, ctx);
+  return cached(`${url.origin}/api/releases?view=installer`, ctx, LIST_TTL, async () => {
+    const full = await fullReleases(url.origin, env, ctx);
+    if (full.status !== 200) return full;
+    const data = await full.json();
+    return json({ repo: data.repo, releases: data.releases.map(toInstallerRelease) });
   });
 }
 
