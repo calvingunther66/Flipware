@@ -1,0 +1,47 @@
+{
+  // Flipware web demo: FlipperEmu running Flipware in a container, one per
+  // visitor, streamed to the page at flipware-fw.dev/demo/. A Worker of its
+  // own, so the site's deploy (../wrangler.jsonc) never builds this image.
+  // Deploy with: npx wrangler deploy (from this folder; Docker must be running,
+  // and the account needs the Workers Paid plan). See README.md.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "flipware-demo",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "routes": [{ "pattern": "demo.flipware-fw.dev", "custom_domain": true }],
+
+  "vars": {
+    // Pages that may open a session (the Origin header). For `wrangler dev`
+    // add "http://localhost:8787" with the site's own dev server.
+    "ALLOWED_ORIGINS": "https://flipware-fw.dev,https://www.flipware-fw.dev",
+    // What a visitor gets, in seconds, once the Flipper is up.
+    "SESSION_SECONDS": "180"
+    // "DEMO_DISABLED": "1"   // the kill switch: sessions answer 503
+  },
+
+  "containers": [
+    {
+      "class_name": "EmulatorSession",
+      "image": "./Dockerfile",
+      "image_build_context": ".",
+      // The most Flippers running at once, which is the most this can cost
+      // per hour. A visitor over that gets "all busy".
+      "max_instances": 4,
+      // One vCPU: QEMU's CPU emulation is single-threaded and wants all of one.
+      "instance_type": "standard-2"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "EMULATOR", "class_name": "EmulatorSession" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["EmulatorSession"] }],
+
+  // Optional, recommended: sessions a visitor may start (by IP) before a
+  // container is started for them. `namespace_id` is any number that is
+  // yours alone in the account.
+  // "ratelimits": [
+  //   { "name": "RATE_LIMIT", "namespace_id": "1001", "simple": { "limit": 3, "period": 60 } }
+  // ],
+
+  "observability": { "enabled": true }
+}

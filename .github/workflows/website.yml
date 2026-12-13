@@ -55,3 +55,27 @@ jobs:
 
       - name: "Run tests"
         run: npm test
+
+  demo-tests:
+    # The demo container's WebSocket server (a fake FlipperEmu behind it) and the
+    # demo Worker's routes. The container image itself is built by demo-image.yml.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: "Checkout code"
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: "Set up Node"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: "Run tests"
+        working-directory: website/demo
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install --quiet websockets
+          PATH=/tmp/venv/bin:$PATH npm test

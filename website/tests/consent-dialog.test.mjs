@@ -1,5 +1,5 @@
 // Tests for the shared native <dialog> analytics consent banner and modal across
-// all five public pages.
+// all the public pages.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -17,6 +17,7 @@ const PAGES = [
   "releases/index.html",
   "docs/index.html",
   "faq/index.html",
+  "demo/index.html",
 ];
 
 function installDialogShim(window, dialog) {
