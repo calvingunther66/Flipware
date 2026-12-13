@@ -15,6 +15,7 @@
     <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
     <nav aria-label="Primary">
       <a href="/update/">Install</a>
+      <a href="/asset-packs/">Asset Packs</a>
       <a href="/#features">Features</a>
       <a href="/releases/">Releases</a>
       <a href="/docs/">Docs</a>
@@ -61,7 +62,18 @@
       <details id="keep">
         <summary>Do I lose my files or settings?</summary>
         <p>No. Your own files on the SD card stay, and the updater keeps system settings. Coming from Momentum,
-          your Momentum settings and asset packs carry over. A backup of the SD card is still a good idea.</p>
+          your Momentum settings and <a href="/asset-packs/">asset packs</a> carry over. A backup of the SD card
+          is still a good idea.</p>
+      </details>
+      <details id="asset-packs">
+        <summary>How do I install or update asset packs?</summary>
+        <p>Open the <a href="/asset-packs/">Asset Packs</a> page, connect your Flipper over USB in Chrome, Edge
+          or another Chromium browser, and press <strong>Install</strong>, <strong>Update</strong> or
+          <strong>Remove</strong> on any pack. Packs installed here use the same
+          <code>SD/asset_packs/.manifests/</code> format as Momentum, so existing packs are detected
+          automatically. On browsers without Web Serial, click <strong>Download ZIP</strong> and extract the pack
+          folder into <code>SD/asset_packs/</code> on your SD card, then pick it in
+          <strong>Momentum &gt; Interface &gt; Asset Pack</strong>.</p>
       </details>
       <details id="apps">
         <summary>Do my apps still work?</summary>

@@ -14,6 +14,7 @@ const analyticsScript = fs.readFileSync(path.join(publicDir, "analytics.js"), "u
 const PAGES = [
   "index.html",
   "update/index.html",
+  "asset-packs/index.html",
   "releases/index.html",
   "docs/index.html",
   "faq/index.html",
