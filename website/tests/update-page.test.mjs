@@ -101,7 +101,7 @@ async function openPage({
   const proto = await loadProto();
   let flipper = new MockFlipper(proto, flipperOpts);
   let currentPort = null;
-  const canvasOps = { putImageData: [], clearRect: 0 };
+  const canvasOps = { putImageData: [], clearRect: 0, drawImage: [], fillRect: [] };
   window.HTMLCanvasElement.prototype.getContext = function (kind) {
     if (kind !== "2d") return null;
     return {
@@ -110,7 +110,12 @@ async function openPage({
       clearRect: () => {
         canvasOps.clearRect++;
       },
+      fillRect: (x, y, w, h) => canvasOps.fillRect.push({ x, y, w, h }),
+      drawImage: (src, x, y, w, h) => canvasOps.drawImage.push({ w, h }),
     };
+  };
+  window.HTMLCanvasElement.prototype.toDataURL = function () {
+    return "data:image/png;base64,iVBORw0KGgo=";
   };
   const fetches = [];
   let releaseFailLeft = typeof failReleases === "number" ? failReleases : failReleases ? Infinity : 0;
@@ -501,15 +506,16 @@ test("Copy log and Download log work with and without navigator.clipboard", asyn
 });
 
 test("live LCD mirror: connects, renders rotated frames, stops before install, and shows updating state", async () => {
-  const { $, flipper, canvasOps } = await openPage();
+  const { window, $, flipper, canvasOps } = await openPage();
   await until(() => $("release").value === "flpw-test", "the release list");
 
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   await until(() => canvasOps.putImageData.length >= 1, "initial screen frame");
+  assert.equal($("workspace").classList.contains("connected"), true);
   assert.equal($("screen-wrap").hidden, false);
   assert.equal($("screen").hidden, false);
-  assert.equal($("screen-updating").hidden, true);
+  assert.equal($("screen-overlay").hidden, true);
   assert.equal($("screen").width, 128);
   assert.equal($("screen").height, 64);
 
@@ -523,10 +529,17 @@ test("live LCD mirror: connects, renders rotated frames, stops before install, a
   assert.equal($("screen").dataset.orientation, "vertical");
 
   let sawUpdatingDuringInstall = false;
+  let sawRemoteLockedDuringInstall = false;
   const origHandle = flipper._handle.bind(flipper);
   flipper._handle = (m) => {
-    if (m.content === "storageMkdirRequest" && !$("screen-updating").hidden && $("screen").hidden) {
-      sawUpdatingDuringInstall = true;
+    if (m.content === "storageMkdirRequest") {
+      if (!$("screen-overlay").hidden && /Updating firmware/.test($("screen-overlay-text").textContent)) {
+        sawUpdatingDuringInstall = true;
+      }
+      const remoteBtns = [...window.document.querySelectorAll(".remote-btn")];
+      if (remoteBtns.length === 6 && remoteBtns.every((b) => b.disabled) && $("save-png").disabled) {
+        sawRemoteLockedDuringInstall = true;
+      }
     }
     return origHandle(m);
   };
@@ -534,7 +547,8 @@ test("live LCD mirror: connects, renders rotated frames, stops before install, a
   $("install").click();
   await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
 
-  assert.equal(sawUpdatingDuringInstall, true, "preview should show updating state during install");
+  assert.equal(sawUpdatingDuringInstall, true, "preview should show updating overlay during install");
+  assert.equal(sawRemoteLockedDuringInstall, true, "remote controls and Save PNG should be locked during install");
   const types = flipper.received.map((m) => m.content);
   const stopIdx = types.indexOf("guiStopScreenStreamRequest");
   const mkdirIdx = types.indexOf("storageMkdirRequest");
@@ -550,13 +564,118 @@ test("live LCD mirror: RPC error on startScreenStream logs warning, keeps fields
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   assert.equal($("device").hidden, false);
   assert.equal($("d-name").textContent, "Testy");
-  assert.equal($("screen-wrap").hidden, true);
+  assert.equal($("screen-overlay").hidden, false);
+  assert.match($("screen-overlay-text").textContent, /Live screen unavailable/);
+  assert.equal($("save-png").disabled, true);
   assert.match($("log").textContent, /warn: Live screen preview unavailable/);
   assert.equal($("install").disabled, false);
 
   $("install").click();
   await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
   assert.equal(flipper.rebooted, 2);
+});
+
+test("remote controls: button clicks and keyboard shortcuts send serialized PRESS/SHORT/RELEASE and respect form focus", async () => {
+  const { window, $, flipper, canvasOps } = await openPage({ flipperOpts: { frameOnInput: true } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  await until(() => canvasOps.putImageData.length >= 1, "initial frame");
+
+  const okBtn = window.document.querySelector('.remote-btn[data-key="OK"]');
+  const backBtn = window.document.querySelector('.remote-btn[data-key="BACK"]');
+  assert.equal(okBtn.disabled, false);
+  okBtn.click();
+  backBtn.click();
+  await until(() => flipper.inputEvents.length === 6, "serialized remote clicks");
+  assert.deepEqual(flipper.inputEvents, [
+    { key: 4, type: 0 },
+    { key: 4, type: 2 },
+    { key: 4, type: 1 },
+    { key: 5, type: 0 },
+    { key: 5, type: 2 },
+    { key: 5, type: 1 },
+  ]);
+  await until(() => canvasOps.putImageData.length >= 3, "frames updated after input");
+
+  // Keyboard shortcut when focus is on body sends UP (key 0).
+  window.document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+  await until(() => flipper.inputEvents.length === 9, "keyboard ArrowUp");
+  assert.deepEqual(flipper.inputEvents.slice(6), [
+    { key: 0, type: 0 },
+    { key: 0, type: 2 },
+    { key: 0, type: 1 },
+  ]);
+
+  // Shortcuts inside form controls (#release, #show-pre) or Enter on a button must be ignored.
+  $("release").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  $("show-pre").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+  $("connect").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(flipper.inputEvents.length, 9, "form-focused shortcuts must not send input events");
+
+  // Shortcuts must be ignored (and not preventDefault'd) when a <dialog> is open or targeted.
+  const dialog = $("consent");
+  dialog.setAttribute("open", "");
+  const escOnBody = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  window.document.body.dispatchEvent(escOnBody);
+  assert.equal(escOnBody.defaultPrevented, false, "Escape must not be prevented while a dialog is open");
+  const escInDialog = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  dialog.querySelector("[data-consent-close]").dispatchEvent(escInDialog);
+  assert.equal(escInDialog.defaultPrevented, false, "Escape inside dialog must not be prevented");
+  const bsInDialog = new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
+  dialog.dispatchEvent(bsInDialog);
+  assert.equal(bsInDialog.defaultPrevented, false, "Backspace inside dialog must not be prevented");
+  dialog.removeAttribute("open");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(flipper.inputEvents.length, 9, "dialog-open shortcuts must not send input events");
+});
+
+test("Save PNG: disabled until first frame, then exports 4x scaled PNG with opaque background", async () => {
+  const { window, $, flipper, canvasOps } = await openPage({ flipperOpts: { initialFrame: false } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal($("save-png").disabled, true, "Save PNG stays disabled before first frame");
+
+  flipper.sendScreenFrame(new Uint8Array(1024), 0);
+  await until(() => !$("save-png").disabled, "Save PNG enabled after frame");
+
+  let downloaded = null;
+  const origClick = window.HTMLAnchorElement.prototype.click;
+  window.HTMLAnchorElement.prototype.click = function () {
+    downloaded = { href: this.href, download: this.download };
+  };
+  try {
+    $("save-png").click();
+  } finally {
+    window.HTMLAnchorElement.prototype.click = origClick;
+  }
+
+  assert.ok(downloaded, "Save PNG should trigger download");
+  assert.equal(downloaded.download, "flipper-screen.png");
+  assert.match(downloaded.href, /^data:image\/png;base64,/);
+  assert.ok(canvasOps.fillRect.some((r) => r.w === 512 && r.h === 256), "fills 4x background before drawImage");
+  assert.ok(canvasOps.drawImage.some((d) => d.w === 512 && d.h === 256), "scales 128x64 canvas by 4x");
+});
+
+test("install failure while connected resumes live screen stream and unlocks remote controls", async () => {
+  const { window, $, flipper, canvasOps } = await openPage({ flipperOpts: { updateResult: 2 } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  await until(() => canvasOps.putImageData.length >= 1, "initial frame");
+
+  const framesBefore = canvasOps.putImageData.length;
+  $("install").click();
+  await until(() => $("install-status").className.includes("bad"), "install error", 20000);
+  await until(() => canvasOps.putImageData.length > framesBefore, "resumed screen frame after install error");
+  assert.equal(flipper.streaming, true);
+  assert.equal($("screen-overlay").hidden, true);
+  assert.equal(window.document.querySelector('.remote-btn[data-key="OK"]').disabled, false);
 });
 
 test("live LCD mirror: disconnect hides device and clears canvas, reconnect starts a fresh stream", async () => {

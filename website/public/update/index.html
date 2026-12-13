@@ -10,7 +10,7 @@
   <script src="/analytics.js"></script>
   <script type="module" src="/js/update-page.js"></script>
 </head>
-<body>
+<body class="update-page">
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top">
     <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
@@ -40,7 +40,8 @@
         <a href="/#install">install with qFlipper or from the SD card</a>.</p>
     </div>
 
-    <ol id="installer" class="flow">
+    <div id="workspace" class="update-workspace">
+      <ol id="installer" class="flow">
       <li class="panel" id="step-firmware">
         <h2><span class="num">1</span> Choose the firmware</h2>
         <fieldset class="choice">
@@ -71,19 +72,6 @@
           reconnects automatically. Want to back up your SD card first? Open the
           <a href="/files/">file manager</a>.</p>
         <button type="button" class="btn" id="connect">Connect</button>
-        <div id="device" class="device" hidden>
-          <div id="screen-wrap" class="lcd device-lcd">
-            <canvas id="screen" width="128" height="64" role="img" aria-label="Live Flipper Zero screen"></canvas>
-            <div id="screen-updating" class="screen-updating" hidden>Updating…</div>
-          </div>
-          <dl>
-            <div class="device-field"><dt>Name:</dt><dd id="d-name"></dd></div>
-            <div class="device-field"><dt>Firmware:</dt><dd id="d-firmware"></dd></div>
-            <div class="device-field"><dt>Hardware:</dt><dd id="d-target"></dd></div>
-            <div class="device-field"><dt>SD card:</dt><dd class="device-sd"><span id="d-sd"></span><button type="button" class="btn-inline" id="recheck-sd">Re-check SD</button></dd></div>
-          </dl>
-          <p id="sd-hint" class="device-hint" hidden>Having trouble detecting your SD card? See the <a href="/faq/#no-answer">Troubleshooting FAQ</a>.</p>
-        </div>
         <p id="connect-status" class="status" role="status"></p>
       </li>
 
@@ -101,7 +89,38 @@
         <p id="stage" class="small" aria-live="polite" aria-atomic="true"></p>
         <p id="install-status" class="status" role="status"></p>
       </li>
-    </ol>
+      </ol>
+
+      <aside id="device" class="panel device-sidebar" aria-label="Connected Flipper" hidden>
+        <h2>Connected Flipper</h2>
+        <div id="screen-wrap" class="lcd-bezel">
+          <div class="lcd-screen">
+            <canvas id="screen" width="128" height="64" role="img" aria-label="Live Flipper Zero screen"></canvas>
+            <div id="screen-overlay" class="lcd-overlay" hidden>
+              <span id="screen-overlay-text"></span>
+            </div>
+          </div>
+        </div>
+        <div class="remote-bar">
+          <div class="remote-keys" role="group" aria-label="Flipper remote controls">
+            <button type="button" class="remote-btn" data-key="UP" aria-label="Up" title="Up (Arrow Up)" disabled>↑</button>
+            <button type="button" class="remote-btn" data-key="DOWN" aria-label="Down" title="Down (Arrow Down)" disabled>↓</button>
+            <button type="button" class="remote-btn" data-key="LEFT" aria-label="Left" title="Left (Arrow Left)" disabled>←</button>
+            <button type="button" class="remote-btn" data-key="RIGHT" aria-label="Right" title="Right (Arrow Right)" disabled>→</button>
+            <button type="button" class="remote-btn remote-ok" data-key="OK" title="OK (Enter)" disabled>OK</button>
+            <button type="button" class="remote-btn remote-back" data-key="BACK" title="Back (Backspace)" disabled>Back</button>
+          </div>
+          <button type="button" id="save-png" class="save-png" disabled>Save PNG</button>
+        </div>
+        <dl class="device-meta">
+          <div class="meta-row"><dt>Name:</dt><dd id="d-name"></dd></div>
+          <div class="meta-row"><dt>Firmware:</dt><dd id="d-firmware"></dd></div>
+          <div class="meta-row"><dt>Hardware:</dt><dd id="d-target"></dd></div>
+          <div class="meta-row"><dt>SD card:</dt><dd class="device-sd"><span id="d-sd"></span><button type="button" class="btn-inline" id="recheck-sd">Re-check SD</button></dd></div>
+        </dl>
+        <p id="sd-hint" class="device-hint" hidden>Having trouble detecting your SD card? See the <a href="/faq/#no-answer">Troubleshooting FAQ</a>.</p>
+      </aside>
+    </div>
 
     <details class="log">
       <summary>Details for bug reports</summary>
