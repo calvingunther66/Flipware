@@ -34,10 +34,13 @@ export const MAIN = {
   storageMd5sumRequest: 14,
   storageMd5sumResponse: 15,
   storageRenameRequest: 30,
+  storageBackupCreateRequest: 42,
+  storageBackupRestoreRequest: 43,
   storageTarExtractRequest: 71,
   guiStartScreenStreamRequest: 20,
   guiStopScreenStreamRequest: 21,
   guiScreenFrame: 22,
+  guiSendInputEventRequest: 23,
 };
 
 const CONTENT_NAME = Object.fromEntries(Object.entries(MAIN).map(([k, v]) => [v, k]));
@@ -85,6 +88,9 @@ export const UPDATE_RESULT = {
 };
 
 export const REBOOT_MODE = { OS: 0, DFU: 1, UPDATE: 2 };
+
+export const INPUT_KEY = { UP: 0, DOWN: 1, RIGHT: 2, LEFT: 3, OK: 4, BACK: 5 };
+export const INPUT_TYPE = { PRESS: 0, RELEASE: 1, SHORT: 2, LONG: 3, REPEAT: 4 };
 
 export const SCREEN_ORIENTATION = {
   HORIZONTAL: 0,
@@ -199,6 +205,12 @@ const BODY = {
   stopSession: () => new Uint8Array(0),
   guiStartScreenStreamRequest: () => new Uint8Array(0),
   guiStopScreenStreamRequest: () => new Uint8Array(0),
+  guiSendInputEventRequest: (a) => {
+    const w = new Writer();
+    w.uint(1, a.key);
+    w.uint(2, a.type);
+    return w.finish();
+  },
   systemUpdateRequest: (a) => {
     const w = new Writer();
     w.string(1, a.updateManifest);
@@ -217,7 +229,7 @@ const BODY = {
   storageDeleteRequest: (a) => {
     const w = new Writer();
     w.string(1, a.path);
-    w.bool(2, a.recursive);
+    w.bool(2, !!a.recursive);
     return w.finish();
   },
   storageMkdirRequest: (a) => pathOnly(a),
@@ -240,6 +252,16 @@ const BODY = {
     const w = new Writer();
     w.string(1, a.path);
     w.message(2, file.finish());
+    return w.finish();
+  },
+  storageBackupCreateRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.archivePath);
+    return w.finish();
+  },
+  storageBackupRestoreRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.archivePath);
     return w.finish();
   },
 };
@@ -348,7 +370,7 @@ function decodeFile(buf) {
     type: file[1] === 1 ? "DIR" : "FILE",
     name: file[2] ? utf8d.decode(file[2]) : "",
     size: file[3] || 0,
-    data: file[4] || new Uint8Array(0),
+    data: file[4] ? Uint8Array.from(file[4]) : new Uint8Array(0),
     md5sum: file[5] ? utf8d.decode(file[5]) : "",
   };
 }

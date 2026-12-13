@@ -6,6 +6,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import protobuf from "protobufjs";
+import { tar, untar } from "../public/js/flipper/tar.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const PROTO_DIR = path.resolve(here, "../../assets/protobuf");
@@ -17,7 +18,20 @@ export async function loadProto() {
   return root;
 }
 
-const STATUS = { OK: 0, ERROR: 1, NOT_IMPLEMENTED: 3, NOT_READY: 5, EXIST: 6, NOT_EXIST: 7, INVALID_PARAMETERS: 15, DIR_NOT_EMPTY: 18 };
+const STATUS = {
+  OK: 0,
+  ERROR: 1,
+  NOT_IMPLEMENTED: 3,
+  NOT_READY: 5,
+  EXIST: 6,
+  NOT_EXIST: 7,
+  DENIED: 9,
+  INVALID_NAME: 10,
+  INVALID_PARAMETERS: 15,
+  DIR_NOT_EMPTY: 18,
+};
+
+const isAscii = (s) => typeof s === "string" && /^[\x20-\x7e]+$/.test(s);
 
 export class MockFlipper {
   constructor(root, opts = {}) {
@@ -39,6 +53,7 @@ export class MockFlipper {
       screenStreamError: null,
       stopScreenStreamError: null,
       initialFrame: undefined,
+      frameOnInput: false,
       chunkOut: 7,
       firmwareOrigin: "Momentum",
       firmwareVersion: "mntm-012",
@@ -52,6 +67,7 @@ export class MockFlipper {
     this.inBuf = Buffer.alloc(0);
     this.writing = null; // { id, path, parts }
     this.streaming = false;
+    this.inputEvents = [];
     this.rebooted = null;
     this.updateRequested = null;
     this.listeners = [];
@@ -159,9 +175,16 @@ export class MockFlipper {
           return this._reply(id);
         }
         return this._reply(id, { systemProtobufVersionResponse: this.opts.protobufVersion });
-      case "storageInfoRequest":
+      case "storageInfoRequest": {
+        const p = m.storageInfoRequest.path || "/ext";
+        if (p === "/int" || p.startsWith("/int/")) {
+          return this._reply(id, {
+            storageInfoResponse: { totalSpace: 256 * 1024, freeSpace: this.opts.intFreeSpace ?? 120 * 1024 },
+          });
+        }
         if (!this.opts.sd) return this._reply(id, undefined, { status: STATUS.NOT_READY });
         return this._reply(id, { storageInfoResponse: { totalSpace: 2 ** 34, freeSpace: this.opts.freeSpace } });
+      }
       case "storageStatRequest": {
         const p = m.storageStatRequest.path;
         if (this.dirs.has(p)) return this._reply(id, { storageStatResponse: { file: { type: 1, name: p } } });
@@ -169,25 +192,46 @@ export class MockFlipper {
         return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
       }
       case "storageListRequest": {
-        const p = m.storageListRequest.path;
+        const req = m.storageListRequest;
+        const p = req.path;
+        if (!p) return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
+        if (p === "/") {
+          return this._reply(id, {
+            storageListResponse: {
+              file: [
+                { type: 1, name: "any", size: 0 },
+                { type: 1, name: "int", size: 0 },
+                { type: 1, name: "ext", size: 0 },
+              ],
+            },
+          });
+        }
+        if ((p === "/ext" || p.startsWith("/ext/")) && !this.opts.sd) {
+          return this._reply(id, undefined, { status: STATUS.NOT_READY });
+        }
         if (!this.dirs.has(p)) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
-        const includeMd5 = !!m.storageListRequest.includeMd5;
-        const maxSize = m.storageListRequest.filterMaxSize || 0;
+        const includeMd5 = !!req.includeMd5;
+        const maxSize = req.filterMaxSize || 0;
         const entries = [];
         for (const d of this.dirs) {
           if (d !== p && path.posix.dirname(d) === p) {
-            entries.push({ type: 1, name: path.posix.basename(d) });
+            const name = path.posix.basename(d);
+            if (isAscii(name)) entries.push({ type: 1, name, size: 0 });
           }
         }
-        for (const [fp, data] of this.files) {
-          if (path.posix.dirname(fp) === p) {
+        for (const [f, data] of this.files) {
+          if (path.posix.dirname(f) === p) {
+            const name = path.posix.basename(f);
+            if (!isAscii(name)) continue;
             if (maxSize && data.length > maxSize) continue;
-            const entry = { type: 0, name: path.posix.basename(fp), size: data.length };
-            if (includeMd5) entry.md5sum = createHash("md5").update(data).digest("hex");
-            entries.push(entry);
+            const item = { type: 0, name, size: data.length };
+            if (includeMd5) item.md5sum = createHash("md5").update(data).digest("hex");
+            entries.push(item);
           }
         }
-        if (!entries.length) return this._reply(id, { storageListResponse: { file: [] } });
+        if (!entries.length) {
+          return this._reply(id, { storageListResponse: { file: [] } });
+        }
         // Split across multiple responses (2 per message) to exercise has_next handling.
         for (let i = 0; i < entries.length; i += 2) {
           const slice = entries.slice(i, i + 2);
@@ -197,6 +241,7 @@ export class MockFlipper {
       }
       case "storageReadRequest": {
         const p = m.storageReadRequest.path;
+        if (!p) return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
         const data = this.files.get(p);
         if (!data) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
         if (!data.length) {
@@ -211,6 +256,7 @@ export class MockFlipper {
       case "storageDeleteRequest": {
         const p = m.storageDeleteRequest.path;
         const recursive = !!m.storageDeleteRequest.recursive;
+        if (!p) return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
         if (this.files.has(p)) {
           this.files.delete(p);
           return this._reply(id);
@@ -232,6 +278,7 @@ export class MockFlipper {
       case "storageRenameRequest": {
         const { oldPath, newPath } = m.storageRenameRequest;
         if (!oldPath || !newPath) return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
+        if (!isAscii(newPath)) return this._reply(id, undefined, { status: STATUS.INVALID_NAME });
         if (this.files.has(newPath) || this.dirs.has(newPath)) {
           return this._reply(id, undefined, { status: STATUS.EXIST });
         }
@@ -263,6 +310,47 @@ export class MockFlipper {
         }
         return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
       }
+      case "storageBackupCreateRequest": {
+        const archivePath = m.storageBackupCreateRequest.archivePath;
+        if (!archivePath || !this.dirs.has(path.posix.dirname(archivePath))) {
+          return this._reply(id, undefined, { status: STATUS.ERROR });
+        }
+        const entries = [];
+        for (const d of this.dirs) {
+          if (d.startsWith("/int/")) entries.push({ name: d.slice("/int/".length), type: "dir" });
+        }
+        for (const [f, data] of this.files) {
+          if (f.startsWith("/int/")) entries.push({ name: f.slice("/int/".length), type: "file", data });
+        }
+        this.files.set(archivePath, tar(entries));
+        return this._reply(id);
+      }
+      case "storageBackupRestoreRequest": {
+        const archivePath = m.storageBackupRestoreRequest.archivePath;
+        const raw = archivePath ? this.files.get(archivePath) : null;
+        if (!raw) return this._reply(id, undefined, { status: STATUS.ERROR });
+        try {
+          const entries = untar(raw);
+          for (const e of entries) {
+            const clean = e.name.replace(/^\.\//, "").replace(/^\/+/, "").replace(/\/+$/, "");
+            if (!clean) continue;
+            const target = "/int/" + clean;
+            if (e.type === "dir") {
+              this.dirs.add(target);
+            } else if (e.type === "file") {
+              let dir = path.posix.dirname(target);
+              while (dir && dir !== "/" && !this.dirs.has(dir)) {
+                this.dirs.add(dir);
+                dir = path.posix.dirname(dir);
+              }
+              this.files.set(target, Uint8Array.from(e.data));
+            }
+          }
+          return this._reply(id);
+        } catch (e) {
+          return this._reply(id, undefined, { status: STATUS.ERROR });
+        }
+      }
       case "storageTarExtractRequest": {
         const { tarPath, outPath } = m.storageTarExtractRequest;
         if (!this.files.has(tarPath) || !this.dirs.has(outPath)) {
@@ -277,6 +365,7 @@ export class MockFlipper {
       }
       case "storageMkdirRequest": {
         const p = m.storageMkdirRequest.path;
+        if (!isAscii(p)) return this._reply(id, undefined, { status: STATUS.INVALID_NAME });
         if (this.dirs.has(p)) return this._reply(id, undefined, { status: STATUS.EXIST });
         if (!this.dirs.has(path.posix.dirname(p))) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
         this.dirs.add(p);
@@ -348,6 +437,16 @@ export class MockFlipper {
         }
         this.streaming = false;
         return this._reply(id);
+      case "guiSendInputEventRequest": {
+        const ev = m.guiSendInputEventRequest || {};
+        this.inputEvents.push({ key: ev.key || 0, type: ev.type || 0 });
+        this._reply(id);
+        if (this.streaming && this.opts.frameOnInput && ev.type === 1 /* RELEASE */) {
+          const updated = Buffer.alloc(1024, (this.inputEvents.length * 17) & 0xff);
+          this.sendScreenFrame(updated, 0);
+        }
+        return;
+      }
       case "stopSession":
         this.mode = "text";
         return this._reply(id);

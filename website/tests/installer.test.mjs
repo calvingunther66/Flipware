@@ -16,7 +16,7 @@ import { MockFlipper, loadProto } from "./mock-flipper.mjs";
 import { samplePackage, makeTar } from "./package-fixture.mjs";
 import zlib from "node:zlib";
 import { RpcSession, NoCliError, RpcError } from "../public/js/flipper/rpc.js";
-import { SCREEN_ORIENTATION } from "../public/js/flipper/protobuf.js";
+import { SCREEN_ORIENTATION, INPUT_KEY, INPUT_TYPE } from "../public/js/flipper/protobuf.js";
 import { decodeFrameToRgba } from "../public/js/flipper/screen.js";
 import { gunzip, untar, readPackage } from "../public/js/flipper/tar.js";
 import { md5, md5Async } from "../public/js/flipper/md5.js";
@@ -644,4 +644,21 @@ test("screen renderer: decodes all four Flipper orientations to exact pixel coor
   assert.equal(vf.height, 128);
   assert.equal(pixelAlpha(vf, 1, 125), 255);
   assert.equal(pixelAlpha(vf, 2, 1), 0);
+});
+
+test("RPC session: sendInputEvent encodes guiSendInputEventRequest against gui.proto", async () => {
+  const { flipper, session } = await connect({ initialFrame: false });
+  await session.start();
+  await session.sendInputEvent("OK", INPUT_TYPE.PRESS);
+  await session.sendInputEvent(INPUT_KEY.OK, "SHORT");
+  await session.sendInputEvent("OK", "RELEASE");
+  await session.sendInputEvent("BACK", INPUT_TYPE.PRESS);
+  assert.deepEqual(flipper.inputEvents, [
+    { key: INPUT_KEY.OK, type: INPUT_TYPE.PRESS },
+    { key: INPUT_KEY.OK, type: INPUT_TYPE.SHORT },
+    { key: INPUT_KEY.OK, type: INPUT_TYPE.RELEASE },
+    { key: INPUT_KEY.BACK, type: INPUT_TYPE.PRESS },
+  ]);
+  await assert.rejects(session.sendInputEvent("NOPE", INPUT_TYPE.PRESS), /Unknown input key/);
+  await assert.rejects(session.sendInputEvent("OK", "NOPE"), /Unknown input type/);
 });
