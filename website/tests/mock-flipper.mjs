@@ -6,6 +6,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import protobuf from "protobufjs";
+import { tar, untar } from "../public/js/flipper/tar.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const PROTO_DIR = path.resolve(here, "../../assets/protobuf");
@@ -17,7 +18,19 @@ export async function loadProto() {
   return root;
 }
 
-const STATUS = { OK: 0, ERROR: 1, EXIST: 6, NOT_EXIST: 7, INVALID_PARAMETERS: 15, NOT_READY: 5 };
+const STATUS = {
+  OK: 0,
+  ERROR: 1,
+  NOT_READY: 5,
+  EXIST: 6,
+  NOT_EXIST: 7,
+  DENIED: 9,
+  INVALID_NAME: 10,
+  INVALID_PARAMETERS: 15,
+  DIR_NOT_EMPTY: 18,
+};
+
+const isAscii = (s) => typeof s === "string" && /^[\x20-\x7e]+$/.test(s);
 
 export class MockFlipper {
   constructor(root, opts = {}) {
@@ -121,17 +134,179 @@ export class MockFlipper {
       }
       case "systemProtobufVersionRequest":
         return this._reply(id, { systemProtobufVersionResponse: { major: 0, minor: 25 } });
-      case "storageInfoRequest":
+      case "storageInfoRequest": {
+        const p = m.storageInfoRequest.path || "/ext";
+        if (p === "/int" || p.startsWith("/int/")) {
+          return this._reply(id, {
+            storageInfoResponse: { totalSpace: 256 * 1024, freeSpace: this.opts.intFreeSpace ?? 120 * 1024 },
+          });
+        }
         if (!this.opts.sd) return this._reply(id, undefined, { status: STATUS.NOT_READY });
         return this._reply(id, { storageInfoResponse: { totalSpace: 2 ** 34, freeSpace: this.opts.freeSpace } });
+      }
       case "storageStatRequest": {
         const p = m.storageStatRequest.path;
         if (this.dirs.has(p)) return this._reply(id, { storageStatResponse: { file: { type: 1, name: p } } });
         if (this.files.has(p)) return this._reply(id, { storageStatResponse: { file: { type: 0, name: p, size: this.files.get(p).length } } });
         return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
       }
+      case "storageListRequest": {
+        const req = m.storageListRequest;
+        const p = req.path;
+        if (!p) return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
+        if (p === "/") {
+          return this._reply(id, {
+            storageListResponse: {
+              file: [
+                { type: 1, name: "any", size: 0 },
+                { type: 1, name: "int", size: 0 },
+                { type: 1, name: "ext", size: 0 },
+              ],
+            },
+          });
+        }
+        if ((p === "/ext" || p.startsWith("/ext/")) && !this.opts.sd) {
+          return this._reply(id, undefined, { status: STATUS.NOT_READY });
+        }
+        if (!this.dirs.has(p)) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+        const entries = [];
+        for (const d of this.dirs) {
+          if (d !== p && path.posix.dirname(d) === p) {
+            const name = path.posix.basename(d);
+            if (isAscii(name)) entries.push({ type: 1, name, size: 0 });
+          }
+        }
+        for (const [f, data] of this.files) {
+          if (path.posix.dirname(f) === p) {
+            const name = path.posix.basename(f);
+            if (!isAscii(name)) continue;
+            if (req.filterMaxSize && data.length > req.filterMaxSize) continue;
+            const item = { type: 0, name, size: data.length };
+            if (req.includeMd5) item.md5sum = createHash("md5").update(data).digest("hex");
+            entries.push(item);
+          }
+        }
+        if (!entries.length) {
+          return this._reply(id, { storageListResponse: { file: [] } });
+        }
+        const PAGE = 4;
+        for (let i = 0; i < entries.length; i += PAGE) {
+          const slice = entries.slice(i, i + PAGE);
+          this._reply(id, { storageListResponse: { file: slice } }, { hasNext: i + PAGE < entries.length });
+        }
+        return;
+      }
+      case "storageReadRequest": {
+        const p = m.storageReadRequest.path;
+        if (!p) return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
+        const data = this.files.get(p);
+        if (!data) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+        if (!data.length) {
+          return this._reply(id, { storageReadResponse: { file: { data: new Uint8Array(0) } } });
+        }
+        for (let off = 0; off < data.length; off += 512) {
+          const chunk = data.subarray(off, off + 512);
+          this._reply(id, { storageReadResponse: { file: { data: chunk } } }, { hasNext: off + 512 < data.length });
+        }
+        return;
+      }
+      case "storageDeleteRequest": {
+        const p = m.storageDeleteRequest.path;
+        const recursive = !!m.storageDeleteRequest.recursive;
+        if (!p) return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
+        if (this.files.has(p)) {
+          this.files.delete(p);
+          return this._reply(id);
+        }
+        if (this.dirs.has(p)) {
+          const prefix = p + "/";
+          const childDirs = [...this.dirs].filter((d) => d.startsWith(prefix));
+          const childFiles = [...this.files.keys()].filter((f) => f.startsWith(prefix));
+          if ((childDirs.length || childFiles.length) && !recursive) {
+            return this._reply(id, undefined, { status: STATUS.DIR_NOT_EMPTY });
+          }
+          for (const f of childFiles) this.files.delete(f);
+          for (const d of childDirs) this.dirs.delete(d);
+          this.dirs.delete(p);
+          return this._reply(id);
+        }
+        // Firmware returns OK when deleting a non-existent path (rpc_storage.c:L565).
+        return this._reply(id);
+      }
+      case "storageRenameRequest": {
+        const oldPath = m.storageRenameRequest.oldPath;
+        const newPath = m.storageRenameRequest.newPath;
+        if (!oldPath) return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
+        if (!isAscii(newPath)) return this._reply(id, undefined, { status: STATUS.INVALID_NAME });
+        if (!this.dirs.has(path.posix.dirname(newPath))) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+        if (this.files.has(newPath) || this.dirs.has(newPath)) return this._reply(id, undefined, { status: STATUS.EXIST });
+        if (this.files.has(oldPath)) {
+          this.files.set(newPath, this.files.get(oldPath));
+          this.files.delete(oldPath);
+          return this._reply(id);
+        }
+        if (this.dirs.has(oldPath)) {
+          const prefix = oldPath + "/";
+          const movesFiles = [...this.files.entries()].filter(([f]) => f.startsWith(prefix));
+          const movesDirs = [...this.dirs].filter((d) => d.startsWith(prefix));
+          this.dirs.delete(oldPath);
+          this.dirs.add(newPath);
+          for (const d of movesDirs) {
+            this.dirs.delete(d);
+            this.dirs.add(newPath + d.slice(oldPath.length));
+          }
+          for (const [f, data] of movesFiles) {
+            this.files.delete(f);
+            this.files.set(newPath + f.slice(oldPath.length), data);
+          }
+          return this._reply(id);
+        }
+        return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+      }
+      case "storageBackupCreateRequest": {
+        const archivePath = m.storageBackupCreateRequest.archivePath;
+        if (!archivePath || !this.dirs.has(path.posix.dirname(archivePath))) {
+          return this._reply(id, undefined, { status: STATUS.ERROR });
+        }
+        const entries = [];
+        for (const d of this.dirs) {
+          if (d.startsWith("/int/")) entries.push({ name: d.slice("/int/".length), type: "dir" });
+        }
+        for (const [f, data] of this.files) {
+          if (f.startsWith("/int/")) entries.push({ name: f.slice("/int/".length), type: "file", data });
+        }
+        this.files.set(archivePath, tar(entries));
+        return this._reply(id);
+      }
+      case "storageBackupRestoreRequest": {
+        const archivePath = m.storageBackupRestoreRequest.archivePath;
+        const raw = archivePath ? this.files.get(archivePath) : null;
+        if (!raw) return this._reply(id, undefined, { status: STATUS.ERROR });
+        try {
+          const entries = untar(raw);
+          for (const e of entries) {
+            const clean = e.name.replace(/^\.\//, "").replace(/^\/+/, "").replace(/\/+$/, "");
+            if (!clean) continue;
+            const target = "/int/" + clean;
+            if (e.type === "dir") {
+              this.dirs.add(target);
+            } else if (e.type === "file") {
+              let dir = path.posix.dirname(target);
+              while (dir && dir !== "/" && !this.dirs.has(dir)) {
+                this.dirs.add(dir);
+                dir = path.posix.dirname(dir);
+              }
+              this.files.set(target, Uint8Array.from(e.data));
+            }
+          }
+          return this._reply(id);
+        } catch (e) {
+          return this._reply(id, undefined, { status: STATUS.ERROR });
+        }
+      }
       case "storageMkdirRequest": {
         const p = m.storageMkdirRequest.path;
+        if (!isAscii(p)) return this._reply(id, undefined, { status: STATUS.INVALID_NAME });
         if (this.dirs.has(p)) return this._reply(id, undefined, { status: STATUS.EXIST });
         if (!this.dirs.has(path.posix.dirname(p))) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
         this.dirs.add(p);

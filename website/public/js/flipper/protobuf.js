@@ -24,10 +24,18 @@ export const MAIN = {
   storageInfoResponse: 29,
   storageStatRequest: 24,
   storageStatResponse: 25,
+  storageListRequest: 7,
+  storageListResponse: 8,
+  storageReadRequest: 9,
+  storageReadResponse: 10,
   storageWriteRequest: 11,
+  storageDeleteRequest: 12,
   storageMkdirRequest: 13,
   storageMd5sumRequest: 14,
   storageMd5sumResponse: 15,
+  storageRenameRequest: 30,
+  storageBackupCreateRequest: 42,
+  storageBackupRestoreRequest: 43,
 };
 
 const CONTENT_NAME = Object.fromEntries(Object.entries(MAIN).map(([k, v]) => [v, k]));
@@ -170,6 +178,14 @@ const BODY = {
   },
   storageInfoRequest: (a) => pathOnly(a),
   storageStatRequest: (a) => pathOnly(a),
+  storageListRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.path);
+    w.bool(2, a.includeMd5);
+    w.uint(3, a.filterMaxSize);
+    return w.finish();
+  },
+  storageReadRequest: (a) => pathOnly(a),
   storageMkdirRequest: (a) => pathOnly(a),
   storageMd5sumRequest: (a) => pathOnly(a),
   storageWriteRequest: (a) => {
@@ -178,6 +194,28 @@ const BODY = {
     const w = new Writer();
     w.string(1, a.path);
     w.message(2, file.finish());
+    return w.finish();
+  },
+  storageDeleteRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.path);
+    w.bool(2, a.recursive);
+    return w.finish();
+  },
+  storageRenameRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.oldPath);
+    w.string(2, a.newPath);
+    return w.finish();
+  },
+  storageBackupCreateRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.archivePath);
+    return w.finish();
+  },
+  storageBackupRestoreRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.archivePath);
     return w.finish();
   },
 };
@@ -289,6 +327,34 @@ const DECODE = {
         type: file[1] === 1 ? "DIR" : "FILE",
         name: file[2] ? utf8d.decode(file[2]) : "",
         size: file[3] || 0,
+      },
+    };
+  },
+  storageListResponse: (b) => {
+    const files = [];
+    for (const [f, wire, v] of new Reader(b).fields()) {
+      if (f === 1 && wire === 2) {
+        const file = decodeFields(v);
+        files.push({
+          type: file[1] === 1 ? "DIR" : "FILE",
+          name: file[2] ? utf8d.decode(file[2]) : "",
+          size: file[3] || 0,
+          md5sum: file[5] ? utf8d.decode(file[5]) : "",
+        });
+      }
+    }
+    return { files };
+  },
+  storageReadResponse: (b) => {
+    const f = decodeFields(b);
+    if (!f[1]) return { file: null };
+    const file = decodeFields(f[1]);
+    return {
+      file: {
+        type: file[1] === 1 ? "DIR" : "FILE",
+        name: file[2] ? utf8d.decode(file[2]) : "",
+        size: file[3] || 0,
+        data: file[4] ? Uint8Array.from(file[4]) : new Uint8Array(0),
       },
     };
   },
