@@ -78,10 +78,11 @@
             <div class="device-field"><dt>Hardware:</dt><dd id="d-target"></dd></div>
             <div class="device-field"><dt>Battery:</dt><dd id="d-battery"></dd></div>
             <div class="device-field"><dt>Radio FW:</dt><dd id="d-radio"></dd></div>
-            <div class="device-field"><dt>SD card:</dt><dd id="d-sd"></dd></div>
+            <div class="device-field"><dt>SD card:</dt><dd class="device-sd"><span id="d-sd"></span><button type="button" class="btn-inline" id="recheck-sd">Re-check SD</button></dd></div>
             <div class="device-field"><dt>Internal:</dt><dd id="d-int"></dd></div>
             <div class="device-field"><dt>Databases:</dt><dd id="d-db"></dd></div>
           </dl>
+          <p id="sd-hint" class="device-hint" hidden>Having trouble detecting your SD card? See the <a href="/faq/#no-answer">Troubleshooting FAQ</a>.</p>
         </div>
         <p id="connect-status" class="status" role="status"></p>
       </li>
@@ -104,17 +105,24 @@
 
     <details class="log">
       <summary>Details for bug reports</summary>
+      <div class="log-actions">
+        <span id="log-status" class="small" role="status" aria-live="polite"></span>
+        <button type="button" class="btn-inline" id="copy-log">Copy log</button>
+        <button type="button" class="btn-inline" id="download-log">Download log</button>
+      </div>
       <pre id="log"></pre>
     </details>
 
     <section class="small-print">
       <h2>How it works</h2>
       <p>The page talks to the Flipper the same way qFlipper does, over its USB serial port with the
-        Flipper's RPC protocol. It copies the unpacked update to <code>SD/update/</code>, checks every
-        file's MD5 on the Flipper, asks the Flipper's updater to check the package, and only then restarts
-        into it. If anything goes wrong before the restart, nothing has been flashed. Release packages are
-        checked against the release's <code>SHA256SUMS</code> first. Nothing about your Flipper leaves this
-        page.</p>
+        Flipper's RPC protocol. For Flippers with a hardware region set, it first fetches your country's
+        Sub-GHz band rules from Flipper's region API (<code>update.flipperzero.one</code>) and writes
+        <code>/int/.region_data</code> (or keeps an existing one if offline). It then copies the unpacked
+        update to <code>SD/update/</code>, checks every file's MD5 on the Flipper, asks the Flipper's
+        updater to check the package, and only then restarts into it. If anything goes wrong before the
+        restart, nothing has been flashed. Release packages are checked against the release's
+        <code>SHA256SUMS</code> first. Nothing else about your Flipper leaves this page.</p>
       <p>The idea comes from Momentum's
         <a href="https://github.com/Next-Flip/Momentum-Website">web updater</a> and Flipper Devices'
         <a href="https://github.com/flipperdevices/lab.flipper.net">lab.flipper.net</a>; this installer was

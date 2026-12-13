@@ -26,7 +26,7 @@ struct StoredKey: Codable {
 
 enum KeyStoreError: Error, CustomStringConvertible {
     case noSecureEnclave, noTouchID, accessControl, missing(String), oldFormat(String)
-    case cancelled, invalidated(String), signing(String)
+    case cancelled, invalidated(String), signing(String), invalidUID(String)
 
     var description: String {
         switch self {
@@ -45,6 +45,8 @@ enum KeyStoreError: Error, CustomStringConvertible {
                 Unlock the Flipper with its PIN, then run `flipware-auth forget` and `flipware-auth enroll`.
                 """
         case .signing(let why): return "The Secure Enclave did not sign: \(why)"
+        case .invalidUID(let uid):
+            return "Invalid Flipper UID '\(uid)': expected \(HostAuth.uidLength * 2) lowercase hex characters."
         }
     }
 }
@@ -55,7 +57,15 @@ enum KeyStore {
             .appendingPathComponent("Flipware/hostauth", isDirectory: true)
     }
 
-    static func url(uid: String) -> URL { directory.appendingPathComponent("\(uid).json") }
+    static func url(uid: String) throws -> URL {
+        guard HostAuth.isValidUID(uid) else { throw KeyStoreError.invalidUID(uid) }
+        let base = directory.standardizedFileURL
+        let candidate = directory.appendingPathComponent("\(uid).json").standardizedFileURL
+        guard candidate.deletingLastPathComponent() == base else {
+            throw KeyStoreError.invalidUID(uid)
+        }
+        return candidate
+    }
 
     static func biometryState() -> Data? {
         let context = LAContext()
@@ -88,7 +98,11 @@ enum KeyStore {
     /// UIDs of every Flipper this Mac has a key for.
     static func storedUIDs() -> [String] {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        return files.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) }.sorted()
+        return files
+            .filter { $0.hasSuffix(".json") }
+            .map { String($0.dropLast(5)) }
+            .filter(HostAuth.isValidUID)
+            .sorted()
     }
 
     /// Throws when a Touch ID finger change has permanently invalidated the key.
@@ -103,6 +117,7 @@ enum KeyStore {
     static func create(uid: String, label: String, policy: KeyPolicy) throws
         -> (StoredKey, SecureEnclave.P256.Signing.PrivateKey)
     {
+        guard HostAuth.isValidUID(uid) else { throw KeyStoreError.invalidUID(uid) }
         guard SecureEnclave.isAvailable else { throw KeyStoreError.noSecureEnclave }
         let state = biometryState()
         if policy == .biometryCurrentSet && state == nil { throw KeyStoreError.noTouchID }
@@ -121,16 +136,18 @@ enum KeyStore {
     }
 
     static func save(_ key: StoredKey) throws {
+        let fileURL = try url(uid: key.uid)
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
         let data = try JSONEncoder().encode(key)
-        try data.write(to: url(uid: key.uid), options: [.atomic])
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url(uid: key.uid).path)
+        try data.write(to: fileURL, options: [.atomic])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
     }
 
     static func load(uid: String) throws -> StoredKey {
-        guard let data = try? Data(contentsOf: url(uid: uid)) else { throw KeyStoreError.missing(uid) }
+        let fileURL = try url(uid: uid)
+        guard let data = try? Data(contentsOf: fileURL) else { throw KeyStoreError.missing(uid) }
         guard let key = try? JSONDecoder().decode(StoredKey.self, from: data), key.version == 2 else {
             throw KeyStoreError.oldFormat(uid)
         }
@@ -138,7 +155,8 @@ enum KeyStore {
     }
 
     static func delete(uid: String) throws {
-        try FileManager.default.removeItem(at: url(uid: uid))
+        let fileURL = try url(uid: uid)
+        try FileManager.default.removeItem(at: fileURL)
     }
 
     /// Signs SHA-256(message) with the enclave key. The key's access control makes

@@ -17,13 +17,14 @@ export async function loadProto() {
   return root;
 }
 
-const STATUS = { OK: 0, ERROR: 1, EXIST: 6, NOT_EXIST: 7, INVALID_PARAMETERS: 15, NOT_READY: 5 };
+const STATUS = { OK: 0, ERROR: 1, NOT_IMPLEMENTED: 3, NOT_READY: 5, EXIST: 6, NOT_EXIST: 7, INVALID_PARAMETERS: 15, DIR_NOT_EMPTY: 18 };
 
 export class MockFlipper {
   constructor(root, opts = {}) {
     this.Main = root.lookupType("PB.Main");
     this.opts = {
       target: "7",
+      region: "0",
       locked: false,
       sd: true,
       totalSpace: 2 ** 34,
@@ -45,8 +46,11 @@ export class MockFlipper {
         { type: 0, name: "Manifest", size: 4096 },
         { type: 1, name: "subghz" },
       ],
+      protobufVersion: { major: 0, minor: 25 },
+      updateResult: null,
       corruptOnce: null,
       failWriteAt: null,
+      failWritePath: null,
       screenStreamError: null,
       stopScreenStreamError: null,
       initialFrame: undefined,
@@ -147,6 +151,7 @@ export class MockFlipper {
         const kv = [
           ["hardware_name", "Testy"],
           ["hardware_target", this.opts.target],
+          ["hardware_region", String(this.opts.region)],
           ["firmware_origin_fork", this.opts.firmwareOrigin],
           ["firmware_version", this.opts.firmwareVersion],
           ["firmware_api_major", "87"],
@@ -183,7 +188,16 @@ export class MockFlipper {
         return;
       }
       case "systemProtobufVersionRequest":
-        return this._reply(id, { systemProtobufVersionResponse: { major: 0, minor: 25 } });
+        if (this.opts.protobufVersion === null) {
+          return this._reply(id, undefined, { status: STATUS.NOT_IMPLEMENTED });
+        }
+        if (typeof this.opts.protobufVersion === "number") {
+          return this._reply(id, undefined, { status: this.opts.protobufVersion });
+        }
+        if (this.opts.protobufVersion === "empty") {
+          return this._reply(id);
+        }
+        return this._reply(id, { systemProtobufVersionResponse: this.opts.protobufVersion });
       case "storageInfoRequest":
         if (m.storageInfoRequest.path === "/int") {
           if (this.opts.intFail) return this._reply(id, undefined, { status: STATUS.NOT_READY });
@@ -219,6 +233,27 @@ export class MockFlipper {
         this.dirs.add(p);
         return this._reply(id);
       }
+      case "storageDeleteRequest": {
+        const p = m.storageDeleteRequest.path;
+        const recursive = !!m.storageDeleteRequest.recursive;
+        if (this.files.has(p)) {
+          this.files.delete(p);
+          return this._reply(id);
+        }
+        if (this.dirs.has(p)) {
+          const prefix = p + "/";
+          const childFiles = [...this.files.keys()].filter((k) => k.startsWith(prefix));
+          const childDirs = [...this.dirs].filter((d) => d.startsWith(prefix));
+          if ((childFiles.length || childDirs.length) && !recursive) {
+            return this._reply(id, undefined, { status: STATUS.DIR_NOT_EMPTY });
+          }
+          for (const k of childFiles) this.files.delete(k);
+          for (const d of childDirs) this.dirs.delete(d);
+          this.dirs.delete(p);
+          return this._reply(id);
+        }
+        return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+      }
       case "storageWriteRequest": {
         const w = m.storageWriteRequest;
         if (!this.writing) {
@@ -231,6 +266,10 @@ export class MockFlipper {
         if (data.length > 512) throw new Error("chunk over 512 bytes");
         this.writing.parts.push(data);
         this.writing.size += data.length;
+        if (this.opts.failWritePath && this.writing.path === this.opts.failWritePath) {
+          this.writing = null;
+          return this._reply(id, undefined, { status: 11 /* STORAGE_INTERNAL */ });
+        }
         if (this.opts.failWriteAt !== null && this.writing.size >= this.opts.failWriteAt) {
           this.writing = null;
           this.opts.failWriteAt = null;
@@ -258,8 +297,8 @@ export class MockFlipper {
       case "systemUpdateRequest": {
         const p = m.systemUpdateRequest.updateManifest;
         this.updateRequested = p;
-        const ok = this.files.has(p);
-        return this._reply(id, { systemUpdateResponse: { code: ok ? 0 : 2 } }, { status: ok ? 0 : STATUS.INVALID_PARAMETERS });
+        const code = this.opts.updateResult !== null ? this.opts.updateResult : this.files.has(p) ? 0 : 2;
+        return this._reply(id, { systemUpdateResponse: { code } }, { status: code === 0 ? 0 : STATUS.INVALID_PARAMETERS });
       }
       case "systemRebootRequest":
         this.rebooted = m.systemRebootRequest.mode || 0;
