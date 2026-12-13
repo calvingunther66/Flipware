@@ -20,15 +20,6 @@ App(
         "modules/js_flipper.c",
         "modules/js_tests.c",
     ],
-    fap_private_libs=[
-        # mJS lives here, not in the firmware: the runtime is only needed by the JS
-        # runner and the `js` CLI plugin, and the JS module plugins reach it
-        # through plugin_api/app_api_table_i.h.
-        Lib(
-            name="mjs",
-            cflags=["-Wno-redundant-decls", "-Wno-unused-function"],
-        ),
-    ],
 )
 
 App(
@@ -47,21 +38,12 @@ App(
         "modules/js_tests.c",
     ],
     fap_libs=["assets"],
-    fap_private_libs=[
-        # mJS lives here, not in the firmware: the runtime is only needed by the JS
-        # runner and the `js` CLI plugin, and the JS module plugins reach it
-        # through plugin_api/app_api_table_i.h.
-        Lib(
-            name="mjs",
-            cflags=["-Wno-redundant-decls", "-Wno-unused-function"],
-        ),
-    ],
 )
 
 App(
     # Unit tests for the JS runtime. Built only with FIRMWARE_APP_SET=unit_tests (it is a
     # plugin of the unit_tests startup app), and defined here rather than with the other
-    # test plugins because it compiles the runtime and the mJS library like cli_js above.
+    # test plugins because it compiles the JS runtime like cli_js above (mJS itself is in the firmware).
     # Keep unit_tests as its only parent: any parent in the build would ship it on the SD card.
     appid="test_js",
     targets=["f7"],
@@ -78,12 +60,6 @@ App(
         "modules/js_tests.c",
     ],
     fap_libs=["assets"],
-    fap_private_libs=[
-        Lib(
-            name="mjs",
-            cflags=["-Wno-redundant-decls", "-Wno-unused-function"],
-        ),
-    ],
 )
 
 App(

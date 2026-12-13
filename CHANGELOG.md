@@ -30,6 +30,9 @@ tag with no section of its own fails the release job.
 - Bluetooth: fixed a pairing reboot ("MPU fault, possibly stack overflow") caused by LTO inlining STM32WPAN HCI command buffers into the BLE event handler and low stack headroom in the BT service (#178)
 - Sub-GHz: `subghz decode_raw` on the USB CLI no longer reboots the Flipper with "out of memory" (#214)
 
+### Updated
+- The JavaScript engine (mJS, about 41 KB) is back in the firmware, with its 77 `mjs_*` functions exported again, so native apps built for API 87.x that call them (for example Fast JS) load again. JS Runner and the `js` command no longer carry their own copy, which should also free about 41 KB of RAM while a script runs. API 88.2 -> 88.3 (only adds exports). Reverses the mJS half of #119; the Infrared icons stay in the Infrared app.
+
 ### Added
 - Host sign-in: CI now builds and publishes prebuilt `flipware-auth` desktop binaries for macOS (Universal), Windows (64-bit), and Linux (x86_64, with bundled `70-flipware-hostauth.rules` udev rules) in every release and `SHA256SUMS`; added `watch`, `grant`, and `revoke-grant` parity to `scripts/hostauth-fido2` and direct OS download cards on `/releases/`
 - CLI: `screen` prints the 128x64 display as half-block characters over USB serial, and `screen -s` streams it; pair it with `input send` to drive menus (`documentation/AsciiScreen.md`)
