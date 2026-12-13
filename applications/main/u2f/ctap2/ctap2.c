@@ -1166,6 +1166,7 @@ static uint8_t fido2_compute_hmac_secret_ext(
     size_t* ext_len) {
     *ext_len = 0;
     if(!s->has_hmac_secret || !rec->hmac_secret) return FIDO2_OK;
+    if(!s->up && !uv_verified) return FIDO2_ERR_OPERATION_DENIED;
 
     uint8_t aes_key[32], hmac_key[32];
     if(!fido2_pin_derive_protocol_keys(

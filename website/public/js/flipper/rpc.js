@@ -64,6 +64,7 @@ export class RpcSession {
     this.buf = new Uint8Array(0);
     this.nextId = 1;
     this.pending = new Map(); // commandId -> { parts, resolve, reject, timer, name }
+    this.screenFrameListeners = new Set();
     this.closed = false;
     this.t.onData((d) => this._onData(d));
     if (this.t.onClose) this.t.onClose(() => this._fail(new Error("The Flipper was disconnected.")));
@@ -102,9 +103,25 @@ export class RpcSession {
     }
   }
 
+  onScreenFrame(cb) {
+    this.screenFrameListeners.add(cb);
+    return () => this.screenFrameListeners.delete(cb);
+  }
+
   _dispatch(msg) {
     const p = this.pending.get(msg.commandId);
-    if (!p) return; // unsolicited (screen frames) or a command we gave up on
+    if (!p) {
+      if (msg.type === "guiScreenFrame" && !msg.commandStatus && msg.content) {
+        for (const cb of this.screenFrameListeners) {
+          try {
+            cb(msg.content);
+          } catch (e) {
+            this.log("error", "Screen frame listener failed: " + e.message);
+          }
+        }
+      }
+      return;
+    }
     if (msg.commandStatus) {
       this._settle(msg.commandId);
       p.reject(new RpcError(p.name, msg.commandStatus, msg));
@@ -238,6 +255,14 @@ export class RpcSession {
     return res.content.md5sum;
   }
 
+  async startScreenStream() {
+    await this.request("guiStartScreenStreamRequest");
+  }
+
+  async stopScreenStream() {
+    await this.request("guiStopScreenStreamRequest", {}, { timeout: 3000 });
+  }
+
   // Write a whole file. The Flipper answers once, after the last chunk, or
   // early with an error; an early error stops the write.
   async writeFile(path, data, onProgress = () => {}) {
@@ -343,6 +368,19 @@ export class WebSerialTransport {
   static async request() {
     const port = await navigator.serial.requestPort({ filters: [USB_FILTER] });
     return new WebSerialTransport(port);
+  }
+
+  // Return previously granted Flipper ports without opening the browser picker.
+  static async findKnown() {
+    if (!WebSerialTransport.supported() || typeof navigator.serial.getPorts !== "function") return [];
+    const ports = await navigator.serial.getPorts();
+    return ports
+      .filter((port) => {
+        if (typeof port.getInfo !== "function") return false;
+        const info = port.getInfo();
+        return info && info.usbVendorId === USB_FILTER.usbVendorId && info.usbProductId === USB_FILTER.usbProductId;
+      })
+      .map((port) => new WebSerialTransport(port));
   }
 
   async open() {
