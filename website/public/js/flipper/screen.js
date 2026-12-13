@@ -92,3 +92,31 @@ export function clearScreen(canvas) {
   const ctx = canvas.getContext && canvas.getContext("2d");
   if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
+
+// Render an upscaled, crisp (nearest-neighbor) PNG data URL from a canvas.
+// Fills the background first because renderScreenFrame leaves inactive pixels
+// transparent so the bezel's LCD background shows through on the page.
+export function exportScaledPngDataUrl(canvas, scale = 4, { bg = "#c5d1be" } = {}) {
+  const w = (canvas.width || SCREEN_WIDTH) * scale;
+  const h = (canvas.height || SCREEN_HEIGHT) * scale;
+  const out = document.createElement("canvas");
+  out.width = w;
+  out.height = h;
+  let ctx = null;
+  try {
+    ctx = out.getContext && out.getContext("2d");
+  } catch (e) {
+    ctx = null;
+  }
+  if (ctx && typeof ctx.drawImage === "function") {
+    if (bg && typeof ctx.fillRect === "function") {
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+    }
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(canvas, 0, 0, w, h);
+    if (typeof out.toDataURL === "function") return out.toDataURL("image/png");
+  }
+  if (typeof canvas.toDataURL === "function") return canvas.toDataURL("image/png");
+  return null;
+}

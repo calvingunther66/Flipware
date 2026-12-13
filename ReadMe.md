@@ -44,6 +44,12 @@ the USB stream. Both features stay in preview until Stage 3 of the
 released build. The Flipper-side code for coprocessor offload is in this
 repository; the RP2040 side is part of the same VGM firmware work.
 
+- **Unlock from your computer.** A Mac (Touch ID) or a Windows or Linux
+  computer (Windows Hello or a security key) can unlock the PIN lock over USB.
+  Each computer enrolls its own key with your Flipper, and you confirm it on the
+  device. Set it up with [the Mac tool](scripts/hostauth-mac/README.md) or
+  [the Windows and Linux tool](scripts/hostauth-fido2/README.md).
+
 What it inherited is still here: asset packs, the main menu and lock screen
 customisation, Bad KB, and the extended Sub-GHz and NFC tools.
 

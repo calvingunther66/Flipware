@@ -1,0 +1,192 @@
+// Tests for the /demo/ page: the emulated Flipper's screen on a canvas, and its buttons.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { JSDOM } from "jsdom";
+import { frameToRgba, clock, endpoint, setupDemo, W, H, FRAME } from "../public/js/demo-page.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const html = fs.readFileSync(path.join(here, "../public/demo/index.html"), "utf8");
+const LCD = (W * H) / 8;
+
+class FakeSocket {
+  static all = [];
+  static OPEN = 1;
+  constructor(url) {
+    this.url = url;
+    this.readyState = 0;
+    this.sent = [];
+    FakeSocket.all.push(this);
+  }
+  send(t) { this.sent.push(t); }
+  open() { this.readyState = 1; this.onopen?.(); }
+  json(o) { this.onmessage?.({ data: JSON.stringify(o) }); }
+  frame(fill, tag = FRAME) {
+    const b = new Uint8Array(1 + LCD).fill(fill, 1);
+    b[0] = tag;
+    this.onmessage?.({ data: b.buffer });
+  }
+  close(code = 1000) { this.readyState = 3; this.onclose?.({ code }); }
+}
+
+function page(url = "https://flipware-fw.dev/demo/") {
+  FakeSocket.all = [];
+  const dom = new JSDOM(html, { url });
+  const { document, window } = dom.window;
+  const puts = [];
+  document.getElementById("screen").getContext = () => ({
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+    putImageData: (img) => puts.push(Uint8ClampedArray.from(img.data)),
+    clearRect() {},
+  });
+  const demo = setupDemo(document, window.location, FakeSocket);
+  return { dom, document, window, demo, puts, socket: () => FakeSocket.all.at(-1) };
+}
+const text = (d, id) => d.getElementById(id).textContent;
+const key = (window, type, k, extra = {}) =>
+  window.document.dispatchEvent(new window.KeyboardEvent(type, { key: k, bubbles: true, cancelable: true, ...extra }));
+
+test("a dark pixel and a lit one, leftmost pixel in the top bit", () => {
+  const bytes = new Uint8Array(LCD);
+  bytes[0] = 0b10000000; // x=0,y=0 dark
+  bytes[16 * 3 + 1] = 0b00000001; // x=15,y=3
+  const px = frameToRgba(bytes);
+  assert.deepEqual([...px.slice(0, 4)], [0x1a, 0x0e, 0x04, 255]);
+  assert.deepEqual([...px.slice(4, 8)], [0xff, 0x8c, 0x1a, 255]);
+  const i = (3 * W + 15) * 4;
+  assert.deepEqual([...px.slice(i, i + 3)], [0x1a, 0x0e, 0x04]);
+  assert.deepEqual([...frameToRgba(bytes, 0).slice(4, 7)], [Math.round(0xff * 0.18), Math.round(0x8c * 0.18), Math.round(0x1a * 0.18)]);
+});
+
+test("the clock", () => {
+  assert.equal(clock(161), "2:41");
+  assert.equal(clock(5), "0:05");
+  assert.equal(clock(-3), "0:00");
+});
+
+test("the endpoint comes from the page, and only localhost may change it", () => {
+  const { document, window } = page();
+  assert.equal(endpoint(document, window.location), "wss://demo.flipware-fw.dev/session");
+  const evil = new JSDOM(html, { url: "https://flipware-fw.dev/demo/?endpoint=wss://evil.example/s" }).window;
+  assert.equal(endpoint(evil.document, evil.location), "wss://demo.flipware-fw.dev/session");
+  const local = new JSDOM(html, { url: "http://localhost:8787/demo/?endpoint=ws://localhost:8080/ws" }).window;
+  assert.equal(endpoint(local.document, local.location), "ws://localhost:8080/ws");
+});
+
+test("nothing connects until Start is pressed", () => {
+  const { document, demo } = page();
+  assert.equal(FakeSocket.all.length, 0);
+  assert.equal(demo.live, false);
+  assert.ok([...document.querySelectorAll(".pad .key")].every((b) => b.disabled));
+  document.getElementById("start").click();
+  assert.equal(FakeSocket.all.length, 1);
+  assert.equal(FakeSocket.all[0].url, "wss://demo.flipware-fw.dev/session");
+});
+
+test("a session: pictures are drawn, buttons and keys are sent, time is shown", () => {
+  const { document, window, puts, socket } = page();
+  document.getElementById("start").click();
+  const s = socket();
+  s.open();
+  s.json({ t: "state", state: "starting" });
+  assert.match(text(document, "status"), /Starting/);
+  s.json({ t: "state", state: "running" });
+  s.frame(0xff);
+  assert.equal(document.getElementById("overlay").hidden, true);
+  assert.equal(puts.length, 1);
+  assert.deepEqual([...puts[0].slice(0, 3)], [0x1a, 0x0e, 0x04]);
+  s.json({ t: "time", left: 161 });
+  assert.equal(text(document, "timer"), "2:41 left");
+  s.json({ t: "backlight", v: 0 });
+  assert.equal(puts.length, 2);
+
+  // buttons on the page
+  const ok = document.querySelector('[data-key="ok"]');
+  assert.equal(ok.disabled, false);
+  ok.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true }));
+  ok.dispatchEvent(new window.MouseEvent("pointerup", { bubbles: true }));
+  // the keyboard
+  key(window, "keydown", "ArrowUp");
+  key(window, "keydown", "ArrowUp", { repeat: true });
+  key(window, "keyup", "ArrowUp");
+  key(window, "keydown", "Backspace");
+  key(window, "keyup", "Backspace");
+  key(window, "keydown", "Escape");
+  key(window, "keydown", "a"); // nothing
+  key(window, "keydown", "Enter", { ctrlKey: true }); // not ours
+  assert.deepEqual(s.sent, ["press ok", "release ok", "press up", "release up", "press back", "release back", "press back"]);
+  // a key still down when the page loses focus is let go
+  window.dispatchEvent(new window.Event("blur"));
+  assert.equal(s.sent.at(-1), "release back");
+});
+
+test("a picture of the wrong size or kind is ignored", () => {
+  const { document, puts, socket } = page();
+  document.getElementById("start").click();
+  const s = socket();
+  s.open();
+  s.json({ t: "state", state: "running" });
+  s.onmessage({ data: new Uint8Array(10).buffer });
+  s.frame(0, 0x07);
+  s.onmessage({ data: "not json" });
+  assert.equal(puts.length, 0);
+});
+
+test("the end of a session and a new one", () => {
+  const { document, socket } = page();
+  document.getElementById("start").click();
+  let s = socket();
+  s.open();
+  s.json({ t: "state", state: "running" });
+  s.json({ t: "state", state: "ended", reason: "time" });
+  s.close(1000);
+  assert.match(text(document, "status"), /Time's up/);
+  assert.equal(document.getElementById("overlay").hidden, false);
+  assert.equal(document.getElementById("start").textContent, "Start again");
+  assert.equal(document.getElementById("timer").hidden, true);
+  document.getElementById("start").click();
+  assert.notEqual(socket(), s);
+  assert.equal(FakeSocket.all.length, 2);
+});
+
+test("the keys do nothing once it is over", () => {
+  const { window, document, socket } = page();
+  document.getElementById("start").click();
+  const s = socket();
+  s.open();
+  s.json({ t: "state", state: "running" });
+  s.close(1006);
+  key(window, "keydown", "Enter");
+  assert.deepEqual(s.sent, []);
+});
+
+test("busy, power off, never connected", () => {
+  let p = page();
+  p.document.getElementById("start").click();
+  p.socket().close(1013);
+  assert.match(text(p.document, "status"), /in use/);
+
+  p = page();
+  p.document.getElementById("start").click();
+  p.socket().open();
+  p.socket().json({ t: "state", state: "running" });
+  p.socket().json({ t: "state", state: "off" });
+  p.socket().close(1000);
+  assert.match(text(p.document, "status"), /switched off/);
+
+  p = page();
+  p.document.getElementById("start").click();
+  p.socket().close(1006);
+  assert.match(text(p.document, "status"), /isn't available/);
+  assert.equal(p.document.getElementById("start").disabled, false);
+});
+
+test("a browser with no WebSocket is told so", () => {
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/demo/" });
+  const { document } = dom.window;
+  document.getElementById("screen").getContext = () => ({});
+  assert.equal(setupDemo(document, dom.window.location, null), null);
+  assert.equal(document.getElementById("unsupported").hidden, false);
+});
