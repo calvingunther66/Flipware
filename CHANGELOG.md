@@ -30,6 +30,7 @@ tag with no section of its own fails the release job.
 - Bluetooth: fixed a pairing reboot ("MPU fault, possibly stack overflow") caused by LTO inlining STM32WPAN HCI command buffers into the BLE event handler and low stack headroom in the BT service (#178)
 
 ### Added
+- Host sign-in: CI now builds and publishes prebuilt `flipware-auth` desktop binaries for macOS (Universal), Windows (64-bit), and Linux (x86_64, with bundled `70-flipware-hostauth.rules` udev rules) in every release and `SHA256SUMS`; added `watch`, `grant`, and `revoke-grant` parity to `scripts/hostauth-fido2` and direct OS download cards on `/releases/`
 - CLI: `screen` prints the 128x64 display as half-block characters over USB serial, and `screen -s` streams it; pair it with `input send` to drive menus (`documentation/AsciiScreen.md`)
 - Flash module slots (Phases 1–2): moved `lib/lfrfid` out of resident flash into an on-demand 36 KiB XIP flash slot (`0x080CE000..0x080D7000`, `lfrfid.slot` loaded from `/ext/apps_data/slots/lfrfid.slot`) with zero `.data`/`.bss` RAM overhead, power-loss-safe flash programming, preserved API 88.1 symbols, and a bundled-app multi-library import audit (`scripts/audit_slot_imports.py`, `documentation/ModuleSlots.md`, Part of #106)
 - U2F: FIDO2/CTAP2.0 passkeys (`makeCredential`, `getAssertion`, `getNextAssertion`, `clientPIN` P1/P2, `credProtect`, `hmac-secret`, Passkeys/PIN/Reset/About UI) while keeping legacy U2F keys working over both CTAP1 and CTAP2 (`documentation/Passkeys.md`, #172)
