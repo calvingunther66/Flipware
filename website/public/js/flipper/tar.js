@@ -77,10 +77,8 @@ export function isValidUpdateFolder(folder) {
   return (
     typeof folder === "string" &&
     folder.length > 0 &&
-    folder.trim() === folder &&
-    !/[/\\]/.test(folder) &&
-    /^[\x20-\x7e]+$/.test(folder) &&
-    !/^\.+$/.test(folder)
+    !/^\.+$/.test(folder) &&
+    /^[A-Za-z0-9._-]+$/.test(folder)
   );
 }
 
@@ -92,7 +90,7 @@ export function readPackage(entries) {
   const folder = fuf.name.includes("/") ? fuf.name.slice(0, fuf.name.lastIndexOf("/")) : "";
   if (folder.includes("/")) throw new Error("update.fuf is nested too deep in the package");
   if (folder && !isValidUpdateFolder(folder)) {
-    throw new Error("The package has a bad update folder name: " + folder);
+    throw new Error("The package has an unsafe folder name: " + folder);
   }
   const files = [];
   for (const e of entries) {
@@ -100,7 +98,7 @@ export function readPackage(entries) {
     const inside = folder ? e.name.startsWith(folder + "/") : true;
     if (!inside) continue;
     const rel = folder ? e.name.slice(folder.length + 1) : e.name;
-    if (!rel || rel.split("/").some((p) => p === "." || p === ".." || p === "")) {
+    if (!rel || rel.includes("\\") || rel.split("/").some((p) => p === "." || p === ".." || p === "")) {
       throw new Error("The package has a file with a bad name: " + e.name);
     }
     if (!/^[\x20-\x7e]+$/.test(rel)) throw new Error("The package has a file name the Flipper cannot store: " + rel);

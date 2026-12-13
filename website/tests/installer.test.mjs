@@ -134,12 +134,124 @@ test("package reader: refuses what is not an update package", async () => {
   const evil = makeTar([["x/update.fuf", Buffer.from("Target: 7\n")], ["x/../../int/boom", Buffer.from("x")]]);
   assert.throws(() => readPackage(untar(evil)), /bad name/);
   const dotDotSlash = makeTar([["././update.fuf", Buffer.from("Target: 7\n")]]);
-  assert.throws(() => readPackage(untar(dotDotSlash)), /bad update folder name/);
+  assert.throws(() => readPackage(untar(dotDotSlash)), /unsafe folder name/);
   const parentFolder = makeTar([["../update.fuf", Buffer.from("Target: 7\n")]]);
-  assert.throws(() => readPackage(untar(parentFolder)), /bad update folder name/);
+  assert.throws(() => readPackage(untar(parentFolder)), /unsafe folder name/);
   const backslashFolder = makeTar([["a\\b/update.fuf", Buffer.from("Target: 7\n")]]);
-  assert.throws(() => readPackage(untar(backslashFolder)), /bad update folder name/);
-  assert.throws(() => readPackage([{ name: "./update.fuf", type: "file", size: 10, data: Buffer.from("Target: 7\n") }]), /bad update folder name/);
+  assert.throws(() => readPackage(untar(backslashFolder)), /unsafe folder name/);
+  assert.throws(() => readPackage([{ name: "./update.fuf", type: "file", size: 10, data: Buffer.from("Target: 7\n") }]), /unsafe folder name/);
+});
+
+test("package reader: rejects traversal, dot, backslash, and unsafe folder or entry paths", async () => {
+  const fuf = Buffer.from("Filetype: Flipper firmware upgrade configuration\nVersion: 2\nTarget: 7\n");
+
+  // Crafted .tgz with ../update.fuf and ../canary.txt (parent traversal via folder)
+  const parentTraversalTgz = new Uint8Array(
+    zlib.gzipSync(
+      makeTar([
+        ["../update.fuf", fuf],
+        ["../canary.txt", Buffer.from("CANARY_TRAVERSAL_TEST\n")],
+      ]),
+    ),
+  );
+  const parentEntries = untar(await gunzip(parentTraversalTgz));
+  assert.throws(() => readPackage(parentEntries), /unsafe folder name/);
+
+  // Direct ./update.fuf entry (or ././update.fuf through untar) produces folder "."
+  assert.throws(() => readPackage([{ name: "./update.fuf", type: "file", size: fuf.length, data: fuf }]), /unsafe folder name/);
+  const doubleDotSlash = makeTar([["././update.fuf", fuf]]);
+  assert.throws(() => readPackage(untar(doubleDotSlash)), /unsafe folder name/);
+
+  // Backslash folder name such as a\..\b/update.fuf
+  const backslashFolder = makeTar([
+    ["a\\..\\b/update.fuf", fuf],
+    ["a\\..\\b/canary.txt", Buffer.from("x")],
+  ]);
+  assert.throws(() => readPackage(untar(backslashFolder)), /unsafe folder name/);
+
+  // Non-allowlisted characters in folder name
+  const spaceFolder = makeTar([["bad folder/update.fuf", fuf]]);
+  assert.throws(() => readPackage(untar(spaceFolder)), /unsafe folder name/);
+
+  // Dot segments and backslashes in relative entry paths
+  const dotRel = makeTar([
+    ["f7-update-0.105.0/update.fuf", fuf],
+    ["f7-update-0.105.0/./firmware.dfu", Buffer.from("x")],
+  ]);
+  assert.throws(() => readPackage(untar(dotRel)), /bad name/);
+
+  const nestedDotRel = makeTar([
+    ["f7-update-0.105.0/update.fuf", fuf],
+    ["f7-update-0.105.0/sub/./firmware.dfu", Buffer.from("x")],
+  ]);
+  assert.throws(() => readPackage(untar(nestedDotRel)), /bad name/);
+
+  const backslashRel = makeTar([
+    ["f7-update-0.105.0/update.fuf", fuf],
+    ["f7-update-0.105.0/sub\\..\\canary.txt", Buffer.from("x")],
+  ]);
+  assert.throws(() => readPackage(untar(backslashRel)), /bad name/);
+
+  // Valid flat archive (update.fuf at root) and leading ./ stripped by untar() remain supported
+  const flatPkg = readPackage(
+    untar(
+      makeTar([
+        ["update.fuf", fuf],
+        ["firmware.dfu", Buffer.from("fw")],
+      ]),
+    ),
+  );
+  assert.equal(flatPkg.folder, "update");
+  assert.deepEqual(flatPkg.files.map((f) => f.name).sort(), ["firmware.dfu", "update.fuf"]);
+
+  const dotSlashRootPkg = readPackage(
+    untar(
+      makeTar([
+        ["./update.fuf", fuf],
+        ["./firmware.dfu", Buffer.from("fw")],
+      ]),
+    ),
+  );
+  assert.equal(dotSlashRootPkg.folder, "update");
+  assert.deepEqual(dotSlashRootPkg.files.map((f) => f.name).sort(), ["firmware.dfu", "update.fuf"]);
+
+  const dotSlashFolderPkg = readPackage(
+    untar(
+      makeTar([
+        ["./f7-update-0.105.0/update.fuf", fuf],
+        ["./f7-update-0.105.0/firmware.dfu", Buffer.from("fw")],
+      ]),
+    ),
+  );
+  assert.equal(dotSlashFolderPkg.folder, "f7-update-0.105.0");
+  assert.deepEqual(dotSlashFolderPkg.files.map((f) => f.name).sort(), ["firmware.dfu", "update.fuf"]);
+});
+
+test("install: rejects unsafe package folder or file names before any RPC storage calls", async () => {
+  const { flipper, session } = await connect();
+  await session.start();
+  const baseReceived = flipper.received.length;
+  const fufData = new TextEncoder().encode("Target: 7\n");
+
+  for (const folder of ["", ".", "..", "a/b", "a\\b", "bad folder", "../escape"]) {
+    await assert.rejects(
+      installPackage(session, { folder, manifest: { Target: "7" }, files: [{ name: "update.fuf", data: fufData }] }),
+      (err) => err instanceof InstallError && /unsafe folder name/.test(err.message),
+      `expected folder ${JSON.stringify(folder)} to be rejected`,
+    );
+  }
+
+  for (const name of ["", ".", "..", "../canary.txt", "sub/./a.bin", "sub\\..\\a.bin", "/abs.bin", "a//b.bin"]) {
+    await assert.rejects(
+      installPackage(session, { folder: "f7-update-safe", manifest: { Target: "7" }, files: [{ name, data: fufData }] }),
+      (err) => err instanceof InstallError && /bad name/.test(err.message),
+      `expected file name ${JSON.stringify(name)} to be rejected`,
+    );
+  }
+
+  assert.equal(flipper.received.length, baseReceived, "expected no RPC calls when package paths are unsafe");
+  assert.equal(flipper.files.size, 0);
+  assert.equal(flipper.rebooted, null);
 });
 
 test("package reader: a real release package, if one is around", async (t) => {

@@ -4,6 +4,7 @@
 #include <furi.h>
 #include <furi_hal.h>
 #include <furi_hal_random.h>
+#include <furi_hal_usb_hid_u2f.h>
 
 #include <mbedtls/sha256.h>
 #include <mbedtls/md.h>
@@ -66,6 +67,16 @@ typedef struct {
     uint8_t cert[];
 } FURI_PACKED U2fRegisterResp;
 
+#define U2F_CTAPHID_MAX_PAYLOAD_LEN ((HID_U2F_PACKET_LEN - 7U) + 128U * (HID_U2F_PACKET_LEN - 5U))
+#define U2F_MAX_DER_SIGNATURE_LEN   72U
+#define U2F_STATUS_LEN              2U
+#define U2F_REGISTER_MAX_CERT_LEN                                                        \
+    (U2F_CTAPHID_MAX_PAYLOAD_LEN - sizeof(U2fRegisterResp) - U2F_MAX_DER_SIGNATURE_LEN - \
+     U2F_STATUS_LEN)
+_Static_assert(
+    U2F_CERT_MAX_LEN <= U2F_REGISTER_MAX_CERT_LEN,
+    "U2F_CERT_MAX_LEN exceeds CTAPHID register response capacity");
+
 typedef struct {
     uint8_t cla;
     uint8_t ins;
@@ -101,9 +112,9 @@ struct U2fData {
     mbedtls_ecp_group group;
 };
 
-static int u2f_uecc_random_cb(void* context, uint8_t* dest, unsigned size) {
+static int u2f_uecc_random_cb(void* context, uint8_t* dest, size_t size) {
     UNUSED(context);
-    furi_hal_random_fill_buf(dest, size);
+    furi_hal_random_fill_buf(dest, (uint32_t)size);
     return 0;
 }
 
@@ -313,8 +324,21 @@ static uint16_t u2f_register(U2fData* U2F, uint8_t* buf) {
     resp->reserved = 0x05;
     memcpy(&(resp->pub_key), &pub_key, sizeof(U2fPubKey));
     memcpy(&(resp->key_handle), &handle, sizeof(U2fKeyHandle));
-    uint32_t cert_len = u2f_data_cert_load(resp->cert);
+    uint32_t cert_len = u2f_data_cert_load(resp->cert, U2F_REGISTER_MAX_CERT_LEN);
+    if(cert_len == 0 || cert_len > U2F_REGISTER_MAX_CERT_LEN) {
+        FURI_LOG_E(TAG, "Certificate load failed");
+        U2F->ready = false;
+        if(U2F->callback != NULL) U2F->callback(U2fNotifyError, U2F->context);
+        memcpy(&buf[0], state_not_supported, 2);
+        return 2;
+    }
     uint8_t signature_len = u2f_der_encode_signature(resp->cert + cert_len, signature);
+    if(sizeof(U2fRegisterResp) + cert_len + signature_len + U2F_STATUS_LEN >
+       U2F_CTAPHID_MAX_PAYLOAD_LEN) {
+        FURI_LOG_E(TAG, "Register response exceeds payload buffer");
+        memcpy(&buf[0], state_wrong_data, 2);
+        return 2;
+    }
     memcpy(resp->cert + cert_len + signature_len, state_no_error, 2);
 
     return sizeof(U2fRegisterResp) + cert_len + signature_len + 2;
