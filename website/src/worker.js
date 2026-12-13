@@ -7,12 +7,17 @@
 //                                  only what /update/ needs, plus hasSums)
 //   GET /api/download/<tag>/<file> the update package (or SHA256SUMS) of a
 //                                  release, fetched from GitHub
+//   GET /api/asset-packs           cached Momentum asset-packs catalog
+//   GET /api/asset-packs/download  allowlisted .tar.gz pack archive proxy
 //
 // The proxy exists because github.com release downloads send no CORS
 // headers, so the web installer can't fetch them from the browser directly.
-// It only ever fetches this repository's own release assets.
+// It only ever fetches this repository's own release assets or allowlisted
+// asset pack archives from the cached catalog.
 
 export const REPO = "calvingunther66/flipware";
+export const ASSET_PACKS_URL = "https://up.momentum-fw.dev/asset-packs/directory.json";
+export const ASSET_PACKS_ORIGIN = new URL(ASSET_PACKS_URL).origin;
 const GITHUB_API = "https://api.github.com";
 const UA = "flipware-site (+https://flipware-fw.dev)";
 
@@ -75,6 +80,8 @@ function canonicalCacheUrl(requestOrUrl) {
   const clean = new URL(u.pathname, u.origin);
   if (u.pathname === "/api/releases" && u.searchParams.get("view") === "installer") {
     clean.searchParams.set("view", "installer");
+  } else if (u.pathname === "/api/asset-packs/download" && u.searchParams.has("url")) {
+    clean.searchParams.set("url", u.searchParams.get("url"));
   }
   return clean.href;
 }
@@ -157,12 +164,109 @@ async function download(request, env, ctx, tag, file) {
   });
 }
 
+async function assetPacksCatalog(request, ctx) {
+  const catalogReq = new Request(new URL("/api/asset-packs", request.url), { method: "GET" });
+  return cached(catalogReq, ctx, LIST_TTL, async () => {
+    let res;
+    try {
+      res = await fetch(ASSET_PACKS_URL, { headers: { "user-agent": UA, accept: "application/json" } });
+    } catch (e) {
+      return json({ error: `Couldn't reach asset packs catalog: ${e.message}` }, 502);
+    }
+    if (!res.ok) return json({ error: `Asset packs catalog answered ${res.status}` }, 502);
+    let data;
+    try {
+      data = await res.json();
+    } catch (e) {
+      return json({ error: "Asset packs catalog returned invalid JSON" }, 502);
+    }
+    if (!data || !Array.isArray(data.packs)) {
+      return json({ error: "Asset packs catalog had an unexpected format" }, 502);
+    }
+    return json(data);
+  });
+}
+
+function isAllowedPackOrigin(url) {
+  try {
+    return new URL(url).origin === ASSET_PACKS_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchPackArchive(target) {
+  let url = target;
+  for (let hops = 0; hops <= 3; hops++) {
+    if (!isAllowedPackOrigin(url)) return null;
+    const res = await fetch(url, { headers: { "user-agent": UA }, redirect: "manual" });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      if (!loc) return res;
+      url = new URL(loc, url).href;
+      continue;
+    }
+    return res;
+  }
+  return null;
+}
+
+async function downloadAssetPack(request, ctx) {
+  const target = new URL(request.url).searchParams.get("url");
+  if (!target) {
+    return json({ error: "Missing url query parameter." }, 400);
+  }
+  if (!isAllowedPackOrigin(target)) {
+    return json({ error: `Only asset packs hosted on ${ASSET_PACKS_ORIGIN} can be downloaded here.` }, 400);
+  }
+  const catalogRes = await assetPacksCatalog(request, ctx);
+  if (catalogRes.status !== 200) {
+    return catalogRes;
+  }
+  const catalog = await catalogRes.json();
+  const allowed = new Set();
+  for (const pack of catalog.packs || []) {
+    for (const file of pack.files || []) {
+      if (file && file.type === "pack_targz" && typeof file.url === "string" && isAllowedPackOrigin(file.url)) {
+        allowed.add(file.url);
+      }
+    }
+  }
+  if (!allowed.has(target)) {
+    return json({ error: "Only allowlisted .tar.gz asset packs from the catalog can be downloaded here." }, 400);
+  }
+  return cached(request, ctx, FILE_TTL, async () => {
+    let res;
+    try {
+      res = await fetchPackArchive(target);
+    } catch (e) {
+      return json({ error: `Couldn't reach asset pack host: ${e.message}` }, 502);
+    }
+    if (!res) {
+      return json({ error: `Asset pack download redirected outside ${ASSET_PACKS_ORIGIN}` }, 502);
+    }
+    if (!res.ok) return json({ error: `Asset pack host answered ${res.status}` }, res.status === 404 ? 404 : 502);
+    const rawName = new URL(target).pathname.split("/").pop() || "pack.tar.gz";
+    const safeName = rawName.replace(/[^A-Za-z0-9._-]/g, "_");
+    const headers = new Headers({
+      "content-type": "application/gzip",
+      "cache-control": `public, max-age=${FILE_TTL}`,
+      "content-disposition": `attachment; filename="${safeName}"`,
+    });
+    const len = res.headers.get("content-length");
+    if (len) headers.set("content-length", len);
+    return new Response(res.body, { status: 200, headers });
+  });
+}
+
 export async function handleApi(request, env, ctx) {
   const url = new URL(request.url);
   if (request.method !== "GET" && request.method !== "HEAD") {
     return json({ error: "Method not allowed" }, 405, { allow: "GET, HEAD" });
   }
   if (url.pathname === "/api/releases") return releases(request, env, ctx);
+  if (url.pathname === "/api/asset-packs") return assetPacksCatalog(request, ctx);
+  if (url.pathname === "/api/asset-packs/download") return downloadAssetPack(request, ctx);
   const m = /^\/api\/download\/([^/]+)\/([^/]+)$/.exec(url.pathname);
   if (m) return download(request, env, ctx, decodeURIComponent(m[1]), decodeURIComponent(m[2]));
   return json({ error: "Not found" }, 404);

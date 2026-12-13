@@ -11,6 +11,7 @@ import { JSDOM } from "jsdom";
 
 import { MockFlipper, loadProto } from "./mock-flipper.mjs";
 import { samplePackage } from "./package-fixture.mjs";
+import { REGION_API_URL, REGION_FILE_PATH } from "../public/js/flipper/region.js";
 import { WebSerialTransport, USB_FILTER } from "../public/js/flipper/rpc.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -84,6 +85,7 @@ async function openPage({
   failTgzOnce = false,
   failSums = false,
   releases = null,
+  regionResponse = null,
   getPorts = null,
   requestPort = null,
   pollConfig = null,
@@ -148,6 +150,7 @@ async function openPage({
       if (failSums) return Response.json({ error: "GitHub answered 502 for SHA256SUMS" }, { status: 502 });
       return new Response(`${sum}  ${pkgName}\n`);
     }
+    if (url === REGION_API_URL && regionResponse) return regionResponse();
     return new Response("{}", { status: 404 });
   };
   Object.defineProperty(window, "isSecureContext", { value: true });
@@ -611,6 +614,22 @@ test("remote controls: button clicks and keyboard shortcuts send serialized PRES
   $("connect").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(flipper.inputEvents.length, 9, "form-focused shortcuts must not send input events");
+
+  // Shortcuts must be ignored (and not preventDefault'd) when a <dialog> is open or targeted.
+  const dialog = $("consent");
+  dialog.setAttribute("open", "");
+  const escOnBody = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  window.document.body.dispatchEvent(escOnBody);
+  assert.equal(escOnBody.defaultPrevented, false, "Escape must not be prevented while a dialog is open");
+  const escInDialog = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  dialog.querySelector("[data-consent-close]").dispatchEvent(escInDialog);
+  assert.equal(escInDialog.defaultPrevented, false, "Escape inside dialog must not be prevented");
+  const bsInDialog = new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
+  dialog.dispatchEvent(bsInDialog);
+  assert.equal(bsInDialog.defaultPrevented, false, "Backspace inside dialog must not be prevented");
+  dialog.removeAttribute("open");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(flipper.inputEvents.length, 9, "dialog-open shortcuts must not send input events");
 });
 
 test("Save PNG: disabled until first frame, then exports 4x scaled PNG with opaque background", async () => {
@@ -865,6 +884,64 @@ test("requests /api/releases?view=installer and preserves empty-state message wh
   });
   await until(() => $("release").textContent.includes("No release with an update package yet"), "empty package message");
   assert.deepEqual(fetches, ["/api/releases?view=installer"]);
+});
+
+test("non-zero hardware_region provisions /int/.region_data and logs stages", async () => {
+  const bundle = {
+    success: {
+      bands: { F_US_433: { start: 433050000, end: 434790000, max_power: 12, duty_cycle: 50 } },
+      countries: { US: ["F_US_433"] },
+      country: "US",
+      default: ["F_US_433"],
+    },
+  };
+  const { $, flipper, fetches } = await openPage({
+    flipperOpts: { region: "1" },
+    regionResponse: () => Response.json(bundle),
+  });
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  $("install").click();
+  await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
+  assert.ok(fetches.includes(REGION_API_URL));
+  assert.ok(flipper.files.has(REGION_FILE_PATH));
+  assert.match($("log").textContent, /Provisioning Sub-GHz region data/);
+  assert.match($("log").textContent, /Writing Sub-GHz region \(US\)/);
+  assert.equal(flipper.rebooted, 2);
+});
+
+test("region API failure aborts when /int/.region_data is missing, and warns + continues when it exists", async () => {
+  // Missing /int/.region_data -> aborts with error, no reboot.
+  {
+    const { $, flipper } = await openPage({
+      flipperOpts: { region: "1" },
+      regionResponse: () => new Response("offline", { status: 503 }),
+    });
+    await until(() => $("release").value === "flpw-test", "the release list");
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connect");
+    $("install").click();
+    await until(() => $("install-status").className.includes("bad"), "the error");
+    assert.match($("install-status").textContent, /no existing \/int\/\.region_data/);
+    assert.equal(flipper.rebooted, null);
+  }
+
+  // Existing /int/.region_data -> logs warning and finishes install.
+  {
+    const { $, flipper } = await openPage({
+      flipperOpts: { region: "1" },
+      regionResponse: () => new Response("offline", { status: 503 }),
+    });
+    flipper.files.set(REGION_FILE_PATH, new Uint8Array([0x0a, 0x02, 0x4a, 0x50]));
+    await until(() => $("release").value === "flpw-test", "the release list");
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connect");
+    $("install").click();
+    await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
+    assert.match($("log").textContent, /warn: Could not refresh Sub-GHz region data/);
+    assert.equal(flipper.rebooted, 2);
+  }
 });
 
 test("status and stage live regions remain exposed on initial load and after clearing", async () => {
