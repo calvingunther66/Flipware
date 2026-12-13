@@ -51,7 +51,11 @@ enum Grant {
 
     /// Which Flipper's key to grant: --uid, or the only key this Mac has.
     static func resolveUID(_ requested: String?) throws -> String {
-        if let requested { return requested.lowercased() }
+        if let requested {
+            let uid = requested.lowercased()
+            guard HostAuth.isValidUID(uid) else { throw KeyStoreError.invalidUID(requested) }
+            return uid
+        }
         let uids = KeyStore.storedUIDs()
         if uids.isEmpty { throw GrantError.noKey }
         if uids.count > 1 { throw GrantError.severalKeys(uids) }

@@ -22,7 +22,8 @@ You need:
 With the Flipper plugged in and **unlocked**, and no app open:
 
 1. `git clone https://github.com/calvingunther66/Flipware.git`
-2. `cd Flipware/scripts/hostauth-mac && swift build -c release`
+2. `cd Flipware/scripts/hostauth-mac && swift build -c release` (or use the prebuilt binary
+   below and run `./flipware-auth` in place of `.build/release/flipware-auth`)
 3. `.build/release/flipware-auth enroll`, then hold OK on the Flipper when both show the
    same fingerprint.
 4. Only for timed grants: `.build/release/flipware-auth enroll-grant`, and hold OK again.
@@ -30,7 +31,24 @@ With the Flipper plugged in and **unlocked**, and no app open:
 From then on, `unlock` and `grant` work as below. To update the tool, pull and build again;
 your enrolled keys stay. If you used grants before they needed `enroll-grant`, run step 4 once.
 
-## Commands
+## Download (prebuilt universal binary)
+
+Every Flipware release publishes a prebuilt universal macOS binary (Apple Silicon + Intel) — no Xcode or Swift toolchain needed:
+
+1. Download `flipware-auth-macos.tar.gz` and `SHA256SUMS` from the [Flipware releases page](https://github.com/calvingunther66/Flipware/releases/latest) (or [flipware-fw.dev/releases](https://flipware-fw.dev/releases/)).
+2. Verify the checksum and extract:
+
+```sh
+shasum -a 256 --check --ignore-missing SHA256SUMS
+tar -xzf flipware-auth-macos.tar.gz
+./flipware-auth selftest
+./flipware-auth enroll --label "My MacBook"   # Flipper unlocked; hold OK on it
+./flipware-auth watch                         # unlock whenever a locked Flipper is plugged in
+```
+
+Move `flipware-auth` to a directory on your `PATH` (for example `/usr/local/bin/flipware-auth`) to run it from anywhere.
+
+## Build from source
 
 ```sh
 cd scripts/hostauth-mac

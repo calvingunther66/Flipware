@@ -259,10 +259,113 @@ MU_TEST(storage_dir_exists_test) {
     furi_record_close(RECORD_STORAGE);
 }
 
+#define STORAGE_DIR_SEEK_TEST_DIR   UNIT_TESTS_PATH("dir_seek_test")
+#define STORAGE_DIR_SEEK_TEST_FILES 36
+#define STORAGE_DIR_SEEK_TEST_DIRS  2
+#define STORAGE_DIR_SEEK_TEST_TOTAL (STORAGE_DIR_SEEK_TEST_FILES + STORAGE_DIR_SEEK_TEST_DIRS - 3)
+
+MU_TEST(storage_dir_tell_seek) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    storage_simply_remove_recursive(storage, STORAGE_DIR_SEEK_TEST_DIR);
+    mu_assert_int_eq(FSE_OK, storage_common_mkdir(storage, STORAGE_DIR_SEEK_TEST_DIR));
+
+    FuriString* path = furi_string_alloc();
+    for(size_t i = 0; i < STORAGE_DIR_SEEK_TEST_FILES; i++) {
+        if(i % 2 == 0) {
+            furi_string_printf(path, "%s/f%02zu.txt", STORAGE_DIR_SEEK_TEST_DIR, i);
+        } else {
+            furi_string_printf(
+                path, "%s/long_filename_entry_%02zu_dir_seek.txt", STORAGE_DIR_SEEK_TEST_DIR, i);
+        }
+        mu_check(storage_file_create(storage, furi_string_get_cstr(path), "x"));
+    }
+    for(size_t i = 0; i < STORAGE_DIR_SEEK_TEST_DIRS; i++) {
+        furi_string_printf(path, "%s/subdir_%02zu", STORAGE_DIR_SEEK_TEST_DIR, i);
+        mu_assert_int_eq(FSE_OK, storage_common_mkdir(storage, furi_string_get_cstr(path)));
+    }
+    // Remove a few entries to create deleted directory slots
+    const size_t removed[] = {3, 14, 27};
+    for(size_t i = 0; i < COUNT_OF(removed); i++) {
+        if(removed[i] % 2 == 0) {
+            furi_string_printf(path, "%s/f%02zu.txt", STORAGE_DIR_SEEK_TEST_DIR, removed[i]);
+        } else {
+            furi_string_printf(
+                path,
+                "%s/long_filename_entry_%02zu_dir_seek.txt",
+                STORAGE_DIR_SEEK_TEST_DIR,
+                removed[i]);
+        }
+        mu_assert_int_eq(FSE_OK, storage_common_remove(storage, furi_string_get_cstr(path)));
+    }
+    furi_string_free(path);
+
+    uint32_t offsets[STORAGE_DIR_SEEK_TEST_TOTAL];
+    bool is_dirs[STORAGE_DIR_SEEK_TEST_TOTAL];
+    FuriString* names[STORAGE_DIR_SEEK_TEST_TOTAL];
+    for(size_t i = 0; i < STORAGE_DIR_SEEK_TEST_TOTAL; i++) {
+        names[i] = furi_string_alloc();
+    }
+
+    File* dir = storage_file_alloc(storage);
+    FileInfo file_info;
+    char name_buf[128];
+
+    // Reference pass: record offset before each entry and entry metadata
+    mu_check(storage_dir_open(dir, STORAGE_DIR_SEEK_TEST_DIR));
+    mu_assert_int_eq(0, (int)storage_dir_tell(dir));
+
+    size_t count = 0;
+    while(count < STORAGE_DIR_SEEK_TEST_TOTAL) {
+        uint32_t pos = storage_dir_tell(dir);
+        if(!storage_dir_read(dir, &file_info, name_buf, sizeof(name_buf))) {
+            break;
+        }
+        offsets[count] = pos;
+        is_dirs[count] = file_info_is_dir(&file_info);
+        furi_string_set_str(names[count], name_buf);
+        count++;
+    }
+    mu_check(!storage_dir_read(dir, &file_info, name_buf, sizeof(name_buf)));
+    mu_assert_int_eq(STORAGE_DIR_SEEK_TEST_TOTAL, (int)count);
+    mu_check(storage_dir_close(dir));
+
+    // Reopen and seek to forward, backward, end, and start checkpoints
+    mu_check(storage_dir_open(dir, STORAGE_DIR_SEEK_TEST_DIR));
+    const size_t seek_indices[] = {25, 10, 34, 1, 0, 17};
+    for(size_t s = 0; s < COUNT_OF(seek_indices); s++) {
+        size_t start_idx = seek_indices[s];
+        mu_check(storage_dir_seek(dir, offsets[start_idx]));
+        mu_assert_int_eq((int)offsets[start_idx], (int)storage_dir_tell(dir));
+
+        for(size_t i = start_idx; i < count; i++) {
+            mu_check(storage_dir_read(dir, &file_info, name_buf, sizeof(name_buf)));
+            mu_assert_string_eq(furi_string_get_cstr(names[i]), name_buf);
+            mu_check(file_info_is_dir(&file_info) == is_dirs[i]);
+        }
+        mu_check(!storage_dir_read(dir, &file_info, name_buf, sizeof(name_buf)));
+    }
+
+    // Invalid unaligned offset must fail, and seeking back to 0 must recover cleanly
+    mu_check(!storage_dir_seek(dir, 1));
+    mu_check(storage_dir_seek(dir, 0));
+    mu_check(storage_dir_read(dir, &file_info, name_buf, sizeof(name_buf)));
+    mu_assert_string_eq(furi_string_get_cstr(names[0]), name_buf);
+
+    mu_check(storage_dir_close(dir));
+    storage_file_free(dir);
+
+    for(size_t i = 0; i < STORAGE_DIR_SEEK_TEST_TOTAL; i++) {
+        furi_string_free(names[i]);
+    }
+    storage_simply_remove_recursive(storage, STORAGE_DIR_SEEK_TEST_DIR);
+    furi_record_close(RECORD_STORAGE);
+}
+
 MU_TEST_SUITE(storage_dir) {
     MU_RUN_TEST(storage_dir_open_close);
     MU_RUN_TEST(storage_dir_open_lock);
     MU_RUN_TEST(storage_dir_exists_test);
+    MU_RUN_TEST(storage_dir_tell_seek);
 }
 
 static const char* const storage_copy_test_paths[] = {
