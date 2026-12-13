@@ -550,6 +550,12 @@ input[type="file"]:focus-visible {
   text-align: right;
   word-break: break-word;
 }
+.device-meta dd.bad, .device-meta dd .bad { color: #b3261e; }
+.device-meta dd.warn, .device-meta dd .warn { color: #8a5300; }
+@media (prefers-color-scheme: dark) {
+  .device-meta dd.bad, .device-meta dd .bad { color: #ff8a80; }
+  .device-meta dd.warn, .device-meta dd .warn { color: #ffd180; }
+}
 .device-sd { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .device-hint { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
 

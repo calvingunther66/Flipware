@@ -11,7 +11,7 @@ import { tar, untar, gzip, gunzip, createTgz } from "../public/js/flipper/tar.js
 
 async function connect(opts) {
   const root = await loadProto();
-  const flipper = new MockFlipper(root, opts);
+  const flipper = new MockFlipper(root, { extFiles: null, ...opts });
   const session = new RpcSession(flipper, { timeout: 3000 });
   await session.start();
   return { flipper, session };

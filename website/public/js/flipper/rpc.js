@@ -239,6 +239,13 @@ export class RpcSession {
     return info;
   }
 
+  async powerInfo() {
+    const parts = await this.request("systemPowerInfoRequest");
+    const info = {};
+    for (const p of parts) if (p.content && p.content.key) info[p.content.key] = p.content.value;
+    return info;
+  }
+
   async protobufVersion() {
     const [res] = await this.request("systemProtobufVersionRequest");
     return res.content;
@@ -247,6 +254,23 @@ export class RpcSession {
   async storageInfo(path) {
     const [res] = await this.request("storageInfoRequest", { path });
     return res.content;
+  }
+
+  // [] when the path does not exist or storage is not ready.
+  async listOrEmpty(path) {
+    try {
+      const parts = await this.request("storageListRequest", { path });
+      const files = [];
+      for (const p of parts) {
+        if (p.content && Array.isArray(p.content.file)) files.push(...p.content.file);
+      }
+      return files;
+    } catch (e) {
+      if (e instanceof RpcError && (e.status === "ERROR_STORAGE_NOT_EXIST" || e.status === "ERROR_STORAGE_NOT_READY")) {
+        return [];
+      }
+      throw e;
+    }
   }
 
   // null when the path does not exist.

@@ -41,7 +41,25 @@ export class MockFlipper {
       region: "0",
       locked: false,
       sd: true,
+      totalSpace: 2 ** 34,
       freeSpace: 2 ** 31,
+      intTotal: 256 * 1024,
+      intFree: 128 * 1024,
+      intFail: false,
+      batteryLevel: 85,
+      chargeState: "discharging",
+      powerInfoNotImplemented: false,
+      firmwareBuildDate: "2026-11-18",
+      radioAlive: true,
+      radioStackMajor: "1",
+      radioStackMinor: "20",
+      radioStackSub: "0",
+      radioStackType: "1",
+      extFiles: [
+        { type: 1, name: "apps" },
+        { type: 0, name: "Manifest", size: 4096 },
+        { type: 1, name: "subghz" },
+      ],
       protobufVersion:
         opts.protoMajor !== undefined || opts.protoMinor !== undefined
           ? { major: opts.protoMajor ?? 0, minor: opts.protoMinor ?? 25 }
@@ -159,8 +177,33 @@ export class MockFlipper {
           ["firmware_api_major", "87"],
           ["firmware_api_minor", "4"],
         ];
+        if (this.opts.firmwareBuildDate) kv.push(["firmware_build_date", this.opts.firmwareBuildDate]);
+        if (this.opts.radioAlive === true) {
+          kv.push(
+            ["radio_alive", "true"],
+            ["radio_stack_major", String(this.opts.radioStackMajor)],
+            ["radio_stack_minor", String(this.opts.radioStackMinor)],
+            ["radio_stack_sub", String(this.opts.radioStackSub)],
+            ["radio_stack_type", String(this.opts.radioStackType)],
+          );
+        } else if (this.opts.radioAlive === false) {
+          kv.push(["radio_alive", "false"]);
+        }
         kv.forEach(([key, value], i) =>
           this._reply(id, { systemDeviceInfoResponse: { key, value } }, { hasNext: i < kv.length - 1 })
+        );
+        return;
+      }
+      case "systemPowerInfoRequest": {
+        if (this.opts.powerInfoNotImplemented) return this._reply(id, undefined, { status: 3 /* NOT_IMPLEMENTED */ });
+        const kv = [
+          ["charge_level", String(this.opts.batteryLevel)],
+          ["charge_state", String(this.opts.chargeState)],
+          ["battery_health", "99"],
+          ["battery_cycles", "42"],
+        ];
+        kv.forEach(([key, value], i) =>
+          this._reply(id, { systemPowerInfoResponse: { key, value } }, { hasNext: i < kv.length - 1 })
         );
         return;
       }
@@ -178,12 +221,13 @@ export class MockFlipper {
       case "storageInfoRequest": {
         const p = m.storageInfoRequest.path || "/ext";
         if (p === "/int" || p.startsWith("/int/")) {
+          if (this.opts.intFail) return this._reply(id, undefined, { status: STATUS.NOT_READY });
           return this._reply(id, {
-            storageInfoResponse: { totalSpace: 256 * 1024, freeSpace: this.opts.intFreeSpace ?? 120 * 1024 },
+            storageInfoResponse: { totalSpace: this.opts.intTotal, freeSpace: this.opts.intFreeSpace ?? this.opts.intFree },
           });
         }
         if (!this.opts.sd) return this._reply(id, undefined, { status: STATUS.NOT_READY });
-        return this._reply(id, { storageInfoResponse: { totalSpace: 2 ** 34, freeSpace: this.opts.freeSpace } });
+        return this._reply(id, { storageInfoResponse: { totalSpace: this.opts.totalSpace, freeSpace: this.opts.freeSpace } });
       }
       case "storageStatRequest": {
         const p = m.storageStatRequest.path;
@@ -213,10 +257,14 @@ export class MockFlipper {
         const includeMd5 = !!req.includeMd5;
         const maxSize = req.filterMaxSize || 0;
         const entries = [];
+        const seen = new Set();
         for (const d of this.dirs) {
           if (d !== p && path.posix.dirname(d) === p) {
             const name = path.posix.basename(d);
-            if (isAscii(name)) entries.push({ type: 1, name, size: 0 });
+            if (isAscii(name)) {
+              seen.add(name);
+              entries.push({ type: 1, name, size: 0 });
+            }
           }
         }
         for (const [f, data] of this.files) {
@@ -224,9 +272,15 @@ export class MockFlipper {
             const name = path.posix.basename(f);
             if (!isAscii(name)) continue;
             if (maxSize && data.length > maxSize) continue;
+            seen.add(name);
             const item = { type: 0, name, size: data.length };
             if (includeMd5) item.md5sum = createHash("md5").update(data).digest("hex");
             entries.push(item);
+          }
+        }
+        if (p === "/ext" && this.opts.extFiles) {
+          for (const f of this.opts.extFiles) {
+            if (!seen.has(f.name)) entries.push(f);
           }
         }
         if (!entries.length) {

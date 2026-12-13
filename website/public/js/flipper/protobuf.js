@@ -20,6 +20,8 @@ export const MAIN = {
   systemProtobufVersionResponse: 40,
   systemUpdateRequest: 41,
   systemUpdateResponse: 46,
+  systemPowerInfoRequest: 44,
+  systemPowerInfoResponse: 45,
   storageInfoRequest: 28,
   storageInfoResponse: 29,
   storageStatRequest: 24,
@@ -202,6 +204,7 @@ const BODY = {
   },
   systemDeviceInfoRequest: () => new Uint8Array(0),
   systemProtobufVersionRequest: () => new Uint8Array(0),
+  systemPowerInfoRequest: () => new Uint8Array(0),
   stopSession: () => new Uint8Array(0),
   guiStartScreenStreamRequest: () => new Uint8Array(0),
   guiStopScreenStreamRequest: () => new Uint8Array(0),
@@ -379,6 +382,10 @@ const DECODE = {
   empty: () => ({}),
   systemPingResponse: (b) => ({ data: decodeFields(b)[1] || new Uint8Array(0) }),
   systemDeviceInfoResponse: (b) => {
+    const f = decodeFields(b);
+    return { key: f[1] ? utf8d.decode(f[1]) : "", value: f[2] ? utf8d.decode(f[2]) : "" };
+  },
+  systemPowerInfoResponse: (b) => {
     const f = decodeFields(b);
     return { key: f[1] ? utf8d.decode(f[1]) : "", value: f[2] ? utf8d.decode(f[2]) : "" };
   },
