@@ -175,3 +175,31 @@ test("groups flipware-auth macOS, Windows, and Linux binaries into the desktop C
   assert.equal(firmwareBtns.some((t) => t.includes("flipper-z-f7-update-flpw-003.zip")), true);
   assert.equal(firmwareBtns.some((t) => t.includes("SHA256SUMS")), true);
 });
+
+test("filters channel === 'dev' rolling builds out of the tagged release list", async () => {
+  const devRel = {
+    ...sampleRelease("flpw-dev"),
+    name: "flpw-dev-a1b2c3d4",
+    prerelease: true,
+    channel: "dev",
+  };
+  const rcRel = {
+    ...sampleRelease("flpw-003-rc1"),
+    prerelease: true,
+    channel: "rc",
+  };
+  const stableRel = {
+    ...sampleRelease("flpw-002"),
+    channel: "release",
+  };
+  const { $ } = await openPage(async (url) => {
+    if (url === "/api/releases") {
+      return Response.json({ releases: [devRel, rcRel, stableRel] });
+    }
+    return new Response("{}", { status: 404 });
+  });
+  await until(() => $("releases").getAttribute("aria-busy") === null, "filtered releases load");
+  const ids = [...$("releases").querySelectorAll("article.release")].map((a) => a.id);
+  assert.deepEqual(ids, ["flpw-003-rc1", "flpw-002"]);
+  assert.equal($("releases-status").textContent, "Loaded 2 releases.");
+});

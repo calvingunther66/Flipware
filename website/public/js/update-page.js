@@ -17,10 +17,33 @@ export const pollConfig = {
   timeoutMs: 180000,
 };
 
+const CHANNEL_STORAGE_KEY = "flipware-channel";
+const UNRELEASED_CHANGELOG_URL = "https://github.com/calvingunther66/flipware/blob/dev/CHANGELOG.md#unreleased";
+
+function readSavedChannel() {
+  try {
+    const saved = window.localStorage?.getItem(CHANNEL_STORAGE_KEY);
+    return saved === "dev" ? "dev" : "release";
+  } catch (e) {
+    return "release";
+  }
+}
+
+function saveChannel(channel) {
+  try {
+    window.localStorage?.setItem(CHANNEL_STORAGE_KEY, channel);
+  } catch (e) {
+    // Ignore storage errors (e.g., private browsing).
+  }
+}
+
 const state = {
   releases: [],
+  releasesLoaded: false,
+  releasesError: false,
+  channel: "release",
   pkg: null, // { folder, files, manifest, label }
-  downloaded: new Map(), // release tag -> unpacked package
+  downloaded: new Map(), // `${tag}:${pkgName}` -> unpacked package
   transport: null,
   session: null,
   device: null,
@@ -112,6 +135,7 @@ function refresh() {
   if (stopWait) stopWait.hidden = !state.polling;
   $("release").disabled = state.busy;
   $("file").disabled = state.busy;
+  for (const btn of document.querySelectorAll(".channel-btn")) btn.disabled = state.busy;
   if ($("recheck-sd")) $("recheck-sd").disabled = state.busy || !state.session;
   const remoteDisabled = !connected || state.busy || state.updating;
   for (const btn of remoteButtons()) btn.disabled = remoteDisabled;
@@ -121,19 +145,44 @@ function refresh() {
 
 // ---- Step 1: the package -------------------------------------------------
 
+function isDevRelease(r) {
+  return r?.channel === "dev" || r?.tag === "flpw-dev";
+}
+
+function formatDate(iso) {
+  return iso ? new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
+}
+
 function releaseLabel(r) {
-  const date = r.date ? new Date(r.date).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
+  const date = formatDate(r.date);
   return `${r.name}${r.prerelease ? " (pre-release)" : ""}${date ? " · " + date : ""}`;
+}
+
+function devBuildName(r) {
+  if (r?.package?.name) {
+    const m = /^flipper-z-f7-update-(.+)\.tgz$/.exec(r.package.name);
+    if (m) return m[1];
+  }
+  return r?.name || r?.tag || "flpw-dev";
+}
+
+function devRelease() {
+  return state.releases.find((r) => isDevRelease(r) && r.package) || null;
+}
+
+function packageCacheKey(r) {
+  return r?.package ? `${r.tag}:${r.package.name}` : r?.tag || "";
 }
 
 function fillReleases() {
   const pre = $("show-pre").checked;
   const sel = $("release");
-  const list = state.releases.filter((r) => r.package && (pre || !r.prerelease));
+  const tagged = state.releases.filter((r) => !isDevRelease(r));
+  const list = tagged.filter((r) => r.package && (pre || !r.prerelease));
   sel.innerHTML = "";
   if (!list.length) {
     const o = document.createElement("option");
-    o.textContent = state.releases.length ? "No release with an update package yet" : "No releases found";
+    o.textContent = tagged.length ? "No release with an update package yet" : "No releases found";
     sel.append(o);
     $("release-info").textContent = "";
     return;
@@ -152,10 +201,62 @@ function fromRelease() {
 }
 
 function selectedRelease() {
-  return state.releases.find((r) => r.tag === $("release").value) || null;
+  if (state.channel === "dev") return devRelease();
+  return state.releases.find((r) => !isDevRelease(r) && r.tag === $("release").value) || null;
+}
+
+function showDevSummary() {
+  const title = $("dev-build-title");
+  const meta = $("dev-build-meta");
+  if (!title || !meta) return;
+  title.textContent = "";
+  meta.textContent = "";
+  if (!state.releasesLoaded) {
+    title.textContent = state.releasesError ? "Couldn't load the dev build" : "Loading dev build…";
+    return;
+  }
+  const r = devRelease();
+  if (!r) {
+    title.textContent = "No dev build available yet";
+    meta.append("Check back after the next passing dev build, or see ");
+    const a = document.createElement("a");
+    a.href = UNRELEASED_CHANGELOG_URL;
+    a.textContent = "Unreleased changelog";
+    meta.append(a);
+    return;
+  }
+  const date = formatDate(r.date);
+  title.textContent = `${devBuildName(r)}${date ? " · " + date : ""}`;
+  meta.append(`${r.package.name}, ${mb(r.package.size)}. `);
+  const a = document.createElement("a");
+  a.href = UNRELEASED_CHANGELOG_URL;
+  a.textContent = "Unreleased changelog";
+  meta.append(a);
+}
+
+function renderChannel() {
+  const isDev = state.channel === "dev";
+  const relBtn = $("channel-release");
+  const devBtn = $("channel-dev");
+  if (relBtn) relBtn.setAttribute("aria-pressed", String(!isDev));
+  if (devBtn) devBtn.setAttribute("aria-pressed", String(isDev));
+  if ($("release-controls")) $("release-controls").hidden = isDev;
+  if ($("release-info")) $("release-info").hidden = isDev;
+  if ($("dev-summary")) $("dev-summary").hidden = !isDev;
+  if ($("dev-warning")) $("dev-warning").hidden = !isDev;
+  if (isDev) showDevSummary();
+  else showReleaseInfo();
+}
+
+function setChannel(channel, { persist = true } = {}) {
+  const next = channel === "dev" ? "dev" : "release";
+  state.channel = next;
+  if (persist) saveChannel(next);
+  renderChannel();
 }
 
 function showReleaseInfo() {
+  if (state.channel === "dev") return;
   const r = selectedRelease();
   const info = $("release-info");
   info.textContent = "";
@@ -168,16 +269,21 @@ function showReleaseInfo() {
 }
 
 async function loadReleases() {
+  state.releasesError = false;
   setStatus("package-status", "");
   try {
     const { releases, source } = await fetchReleases({ view: "installer" });
     if (source !== "site") log("info", "Release list came straight from GitHub; the site's copy wasn't available.");
     state.releases = releases;
+    state.releasesLoaded = true;
     fillReleases();
+    renderChannel();
     return true;
   } catch (e) {
+    state.releasesError = true;
     log("error", "Loading releases: " + e.message);
     $("release").innerHTML = "<option>Couldn't load the releases</option>";
+    renderChannel();
     setStatus("package-status", "Couldn't load the list of releases from GitHub. Try again or use a local package.", "bad", {
       actions: [{ label: "Retry", onClick: () => loadReleases().then((ok) => ok && preparePackage()) }],
     });
@@ -226,7 +332,8 @@ async function unpack(bytes, label) {
 async function prepareRelease() {
   const r = selectedRelease();
   if (!r) return null;
-  if (state.downloaded.has(r.tag)) return state.downloaded.get(r.tag);
+  const cacheKey = packageCacheKey(r);
+  if (state.downloaded.has(cacheKey)) return state.downloaded.get(cacheKey);
   const url = `/api/download/${encodeURIComponent(r.tag)}/${encodeURIComponent(r.package.name)}`;
   const [bytes, expectedSha] = await Promise.all([
     fetchWithProgress(url, r.package.size, (got, total) =>
@@ -250,10 +357,11 @@ async function prepareRelease() {
   } else {
     checked = " This release has no checksum file, so the download couldn't be checked against it.";
   }
-  const pkg = await unpack(bytes, r.name);
-  setStatus("package-status", `${r.name} downloaded.${checked}`, expectedSha ? "ok" : "warn");
-  track("installer_package", { source: "release", release: r.tag });
-  state.downloaded.set(r.tag, pkg);
+  const label = isDevRelease(r) ? devBuildName(r) : r.name;
+  const pkg = await unpack(bytes, label);
+  setStatus("package-status", `${label} downloaded.${checked}`, expectedSha ? "ok" : "warn");
+  track("installer_package", { source: "release", release: r.tag, channel: state.channel });
+  state.downloaded.set(cacheKey, pkg);
   return pkg;
 }
 
@@ -279,7 +387,7 @@ async function preparePackage() {
       pkg = await prepareFile(f);
     } else {
       const r = selectedRelease();
-      pkg = r ? state.downloaded.get(r.tag) || null : null;
+      pkg = r ? state.downloaded.get(packageCacheKey(r)) || null : null;
       if (r && !pkg) setStatus("package-status", "It's downloaded and checked when you press Install.");
     }
     if (job !== packageJob) return; // the choice changed meanwhile
@@ -964,6 +1072,14 @@ function init() {
       preparePackage();
     });
   }
+  for (const btn of document.querySelectorAll(".channel-btn")) {
+    btn.addEventListener("click", () => {
+      if (state.busy || btn.dataset.channel === state.channel) return;
+      setChannel(btn.dataset.channel, { persist: true });
+      preparePackage();
+    });
+  }
+  setChannel(readSavedChannel(), { persist: false });
   $("show-pre").addEventListener("change", () => {
     fillReleases();
     preparePackage();

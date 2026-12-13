@@ -89,6 +89,7 @@ async function openPage({
   getPorts = null,
   requestPort = null,
   pollConfig = null,
+  savedChannel = null,
 } = {}) {
   if (cleanupPrevPage) {
     cleanupPrevPage();
@@ -98,6 +99,9 @@ async function openPage({
   const sum = sha ?? createHash("sha256").update(tgz).digest("hex");
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/update/" });
   const { window } = dom;
+  if (savedChannel !== null) {
+    window.localStorage.setItem("flipware-channel", savedChannel);
+  }
   const proto = await loadProto();
   let flipper = new MockFlipper(proto, flipperOpts);
   let currentPort = null;
@@ -140,15 +144,18 @@ async function openPage({
       }
       return Response.json({ releases: list });
     }
-    if (url === `/api/download/flpw-test/${release.package.name}`) {
+    if (url === `/api/download/flpw-test/${release.package.name}` || url.startsWith("/api/download/flpw-dev/flipper-z-f7-update-flpw-dev-")) {
       tgzAttempts += 1;
       if (failTgzOnce && tgzAttempts === 1) return Response.json({ error: "transient error" }, { status: 502 });
       return new Response(tgz, { headers: { "content-length": String(tgz.length) } });
     }
-    if (url === "/api/download/flpw-test/SHA256SUMS" && hasSums) {
+    if ((url === "/api/download/flpw-test/SHA256SUMS" || url === "/api/download/flpw-dev/SHA256SUMS") && hasSums) {
       if (failSums === "network") throw new TypeError("Failed to fetch");
       if (failSums) return Response.json({ error: "GitHub answered 502 for SHA256SUMS" }, { status: 502 });
-      return new Response(`${sum}  ${pkgName}\n`);
+      const devEntry = list.find((r) => r.tag === "flpw-dev" && r.package);
+      const lines = [`${sum}  ${pkgName}`];
+      if (devEntry) lines.push(`${sum}  ${devEntry.package.name}`);
+      return new Response(lines.join("\n") + "\n");
     }
     if (url === REGION_API_URL && regionResponse) return regionResponse();
     return new Response("{}", { status: 404 });
@@ -1041,4 +1048,119 @@ test("style.css collapses empty status and stage live regions without hiding the
   assert.match(stageEmptyRule[1], /\boverflow\s*:\s*hidden\b/i);
 
   assert.doesNotMatch(styleCss, /#releases-status\s*\{[^}]*\bmargin\b/i, "#releases-status margin must not override .status:empty");
+});
+
+test("channel switcher defaults to Release, switches to Dev with summary/warning/changelog, and installs with SHA-256 check", async () => {
+  const tgz = samplePackage();
+  const releases = [
+    {
+      tag: "flpw-dev",
+      name: "flpw-dev-a1b2c3d4",
+      prerelease: true,
+      channel: "dev",
+      date: "2026-12-12T12:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz", size: tgz.length },
+      hasSums: true,
+    },
+    {
+      tag: "flpw-003-rc1",
+      name: "flpw-003-rc1",
+      prerelease: true,
+      channel: "rc",
+      date: "2026-12-10T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-003-rc1.tgz", size: tgz.length },
+      hasSums: true,
+    },
+    {
+      tag: "flpw-002",
+      name: "flpw-002",
+      prerelease: false,
+      channel: "release",
+      date: "2026-12-07T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-002.tgz", size: tgz.length },
+      hasSums: true,
+    },
+  ];
+  const { window, $, flipper, fetches } = await openPage({ releases });
+  await until(() => $("release").value === "flpw-002", "stable release loaded");
+
+  // First-time visitor defaults to Release channel; flpw-dev is excluded from dropdown.
+  assert.equal($("channel-release").getAttribute("aria-pressed"), "true");
+  assert.equal($("channel-dev").getAttribute("aria-pressed"), "false");
+  assert.equal($("release-controls").hidden, false);
+  assert.equal($("dev-summary").hidden, true);
+  assert.equal($("dev-warning").hidden, true);
+  assert.deepEqual([...$("release").options].map((o) => o.value), ["flpw-002"]);
+
+  // Show pre-releases reveals -rc1, still excluding flpw-dev.
+  $("show-pre").checked = true;
+  $("show-pre").dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.deepEqual([...$("release").options].map((o) => o.value), ["flpw-003-rc1", "flpw-002"]);
+
+  // Switch to Dev channel.
+  $("channel-dev").click();
+  assert.equal($("channel-release").getAttribute("aria-pressed"), "false");
+  assert.equal($("channel-dev").getAttribute("aria-pressed"), "true");
+  assert.equal(window.localStorage.getItem("flipware-channel"), "dev");
+  assert.equal($("release-controls").hidden, true);
+  assert.equal($("dev-summary").hidden, false);
+  assert.equal($("dev-warning").hidden, false);
+  assert.match($("dev-build-title").textContent, /flpw-dev-a1b2c3d4/);
+  assert.match($("dev-build-meta").textContent, /flipper-z-f7-update-flpw-dev-a1b2c3d4\.tgz/);
+  const link = $("dev-build-meta").querySelector("a");
+  assert.ok(link);
+  assert.equal(link.getAttribute("href"), "https://github.com/calvingunther66/flipware/blob/dev/CHANGELOG.md#unreleased");
+  assert.match($("dev-warning").textContent, /Built from the latest dev commit/);
+
+  // Connect and install the Dev build; verify SHA256SUMS + .tgz download and reboot.
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal($("install").disabled, false);
+  $("install").click();
+  await until(() => /restarted into its updater/.test($("install-status").textContent), "dev install", 30000);
+  assert.ok(fetches.includes("/api/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz"));
+  assert.ok(fetches.includes("/api/download/flpw-dev/SHA256SUMS"));
+  assert.match($("package-status").textContent, /Checksum matches the release/);
+  assert.equal(flipper.rebooted, 2);
+});
+
+test("reloading /update/ restores Dev channel from localStorage without breaking local .tgz upload", async () => {
+  const tgz = samplePackage();
+  const releases = [
+    {
+      tag: "flpw-dev",
+      name: "flpw-dev-deadbeef",
+      prerelease: true,
+      channel: "dev",
+      date: "2026-12-13T12:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-dev-deadbeef.tgz", size: tgz.length },
+      hasSums: true,
+    },
+    {
+      tag: "flpw-002",
+      name: "flpw-002",
+      prerelease: false,
+      channel: "release",
+      date: "2026-12-07T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-002.tgz", size: tgz.length },
+      hasSums: true,
+    },
+  ];
+  const { window, $ } = await openPage({ releases, savedChannel: "dev" });
+  await until(() => /flpw-dev-deadbeef/.test($("dev-build-title").textContent), "restored dev channel");
+  assert.equal($("channel-dev").getAttribute("aria-pressed"), "true");
+  assert.equal($("dev-summary").hidden, false);
+  assert.equal($("dev-warning").hidden, false);
+
+  // Switch to local .tgz file source: hides #release-pick and accepts a local file cleanly.
+  const fileRadio = window.document.querySelector('input[name="source"][value="file"]');
+  fileRadio.checked = true;
+  fileRadio.dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.equal($("release-pick").hidden, true);
+  assert.equal($("file-pick").hidden, false);
+
+  const file = { name: "local-dev.tgz", arrayBuffer: async () => tgz.buffer.slice(tgz.byteOffset, tgz.byteOffset + tgz.byteLength) };
+  Object.defineProperty($("file"), "files", { value: [file], configurable: true });
+  $("file").dispatchEvent(new window.Event("change", { bubbles: true }));
+  await until(() => /local-dev\.tgz is ready/.test($("package-status").textContent), "local tgz unpacked");
 });

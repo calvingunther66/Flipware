@@ -24,6 +24,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      suffix: ${{ steps.names.outputs.suffix }}
+      commit_sha: ${{ steps.names.outputs.commit_sha }}
     permissions:
       contents: read
       actions: read # download the size report of the build to compare with
@@ -404,7 +407,7 @@ jobs:
 
   release:
     needs: [build, hostauth]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/flpw-')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/flpw-') && github.ref != 'refs/tags/flpw-dev'
     permissions:
       contents: write
       actions: read
@@ -425,3 +428,78 @@ jobs:
       actions: read
       packages: write
     uses: ./.github/workflows/emulator.yml
+
+  # Maintains the rolling flpw-dev pre-release on GitHub after both build and
+  # emulator checks pass on a push to dev.
+  dev-release:
+    needs: [build, emulator]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: flpw-dev
+      SUFFIX: ${{ needs.build.outputs.suffix }}
+    steps:
+      - name: "Checkout code"
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          ref: ${{ github.sha }}
+
+      - name: "Download dev update package and generate SHA256SUMS"
+        run: |
+          set -e
+          python3 .github/workflow_data/release.py check-tag "$TAG"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "flipper-z-f7-$SUFFIX" --dir packages
+          mkdir -p release-files
+          pkg="flipper-z-f7-update-$SUFFIX.tgz"
+          found=$(find packages -type f -name "$pkg" | head -n1)
+          if [ -z "$found" ] ; then
+            echo "::error::The Build artifact for $SUFFIX is missing $pkg"
+            find packages -type f
+            exit 1
+          fi
+          cp "$found" "release-files/$pkg"
+          python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
+            "release-files/$pkg"
+          cat release-files/SHA256SUMS
+
+      - name: "Write dev release notes"
+        run: |
+          python3 .github/workflow_data/release.py notes --tag "$TAG" \
+            --commit "$GITHUB_SHA" \
+            --changelog CHANGELOG.md \
+            --template .github/workflow_data/release.md \
+            --out release-notes.md
+
+      - name: "Publish rolling flpw-dev pre-release"
+        run: |
+          set -e
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"
+          pkg="flipper-z-f7-update-$SUFFIX.tgz"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release-files/*
+            old_assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq --arg keep "$pkg" \
+              '.assets[].name | select(startswith("flipper-z-f7-update-") and endswith(".tgz") and . != $keep)')
+            for asset in $old_assets ; do
+              gh release delete-asset "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --yes
+            done
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "$SUFFIX" \
+              --target "$GITHUB_SHA" \
+              --notes-file release-notes.md \
+              --prerelease
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --draft --title "$SUFFIX" --notes-file release-notes.md --prerelease
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release-files/*
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isPrerelease,assets \
+            --jq '"\(.url) prerelease=\(.isPrerelease) files=\([.assets[].name] | join(", "))"'

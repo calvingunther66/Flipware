@@ -100,6 +100,7 @@ class Tags(unittest.TestCase):
         self.assertEqual(release.parse_tag("flpw-001"), ("flpw-001", False))
         self.assertEqual(release.parse_tag("flpw-001-rc1"), ("flpw-001", True))
         self.assertEqual(release.parse_tag("flpw-12-rc10"), ("flpw-12", True))
+        self.assertEqual(release.parse_tag("flpw-dev"), ("flpw-dev", True))
 
     def test_not_release_tags(self):
         for tag in (
@@ -117,6 +118,7 @@ class Tags(unittest.TestCase):
 
     def test_rc_is_prerelease(self):
         self.assertTrue(release.is_prerelease("flpw-001-rc2"))
+        self.assertTrue(release.is_prerelease("flpw-dev"))
         self.assertFalse(release.is_prerelease("flpw-001"))
         self.assertFalse(release.is_prerelease("whatever"))
 
@@ -137,6 +139,35 @@ class NotesBody(unittest.TestCase):
             release.release_notes_body("## Unreleased\n- u\n", "flpw-001-rc1"), "- u"
         )
         self.assertIsNone(release.release_notes_body("# nothing\n", "flpw-001-rc1"))
+
+    def test_dev_uses_unreleased_and_commit_sha(self):
+        self.assertEqual(
+            release.release_notes_body(SAMPLE, "flpw-dev"),
+            "### Added\n- Not released yet",
+        )
+        self.assertEqual(
+            release.release_notes_body("## Unreleased\n\n## flpw-001 - d\n- a\n", "flpw-dev"),
+            "No unreleased changelog entries yet.",
+        )
+        with open(os.path.join(ROOT, ".github", "workflow_data", "release.md")) as f:
+            template = f.read()
+        sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+        notes = release.render_notes(template, "flpw-dev", "### Added\n- Dev change", commit=sha)
+        self.assertTrue(notes.startswith("> **Development build.**"))
+        self.assertIn("a1b2c3d4", notes)
+        self.assertIn(f"commit/{sha}", notes)
+        self.assertIn(
+            "releases/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz",
+            notes,
+        )
+        self.assertIn("releases/download/flpw-dev/SHA256SUMS", notes)
+        self.assertIn("blob/dev/CHANGELOG.md#unreleased", notes)
+        self.assertIn("- Dev change", notes)
+        for urlpart in notes.split("https://")[1:]:
+            self.assertTrue(
+                urlpart.startswith("github.com/calvingunther66/Flipware"),
+                urlpart[:60],
+            )
 
     def test_render_uses_flipware_links_only(self):
         with open(os.path.join(ROOT, ".github", "workflow_data", "release.md")) as f:
