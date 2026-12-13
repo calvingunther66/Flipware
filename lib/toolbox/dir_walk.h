@@ -5,6 +5,10 @@
 extern "C" {
 #endif
 
+#ifndef DIR_WALK_MAX_OPEN_DIRS
+#define DIR_WALK_MAX_OPEN_DIRS 8
+#endif
+
 typedef struct DirWalk DirWalk;
 
 typedef enum {
