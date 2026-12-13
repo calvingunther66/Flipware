@@ -188,6 +188,7 @@ typedef struct {
     sem_t tx_dma_sem;
     atomic_bool tx_dma_active;
     atomic_bool tx_tc_waiting;
+    atomic_bool tx_tc_flag;
     atomic_bool tx_dma_error;
     atomic_bool periph_enabled;
     atomic_bool inject_te_error;
@@ -231,8 +232,11 @@ static void* sim_dma_hw_thread(void* arg) {
     sem_post(&ser->tx_dma_sem);
 
     if(job->trigger_tc) {
-        /* Shift register drains last byte */
+        /* Shift register drains last byte. TC is a latched status flag, so
+         * the interrupt fires now if TCIE is already on, or as soon as the
+         * driver turns TCIE on (see sim_serial_dma_tx). */
         sleep_us(byte_us);
+        atomic_store(&ser->tx_tc_flag, true);
         if(atomic_exchange(&ser->tx_tc_waiting, false)) {
             atomic_fetch_add(&ser->uart_tc_irqs, 1);
             sem_post(&ser->tx_dma_sem);
@@ -246,6 +250,7 @@ static bool sim_serial_dma_tx(SimSerial* ser, const uint8_t* buf, size_t len, bo
     if(len == 0) return true;
     if(!atomic_load(&ser->periph_enabled)) return false;
     atomic_store(&ser->tx_dma_error, false);
+    atomic_store(&ser->tx_tc_flag, false); /* writing TDR clears TC */
     atomic_store(&ser->tx_dma_active, true);
 
     SimDmaJob* job = malloc(sizeof(SimDmaJob));
@@ -266,6 +271,13 @@ static bool sim_serial_dma_tx(SimSerial* ser, const uint8_t* buf, size_t len, bo
 
     if(ok && wait_complete) {
         atomic_store(&ser->tx_tc_waiting, true);
+        /* Enabling TCIE while TC is already set raises the interrupt at once,
+         * as on the STM32. Without this the test raced the 1-byte drain time
+         * and failed whenever the runner was slow to schedule this thread. */
+        if(atomic_load(&ser->tx_tc_flag) && atomic_exchange(&ser->tx_tc_waiting, false)) {
+            atomic_fetch_add(&ser->uart_tc_irqs, 1);
+            sem_post(&ser->tx_dma_sem);
+        }
         ok = sem_timedwait_ms(&ser->tx_dma_sem, 100U) == 0;
         if(!ok) {
             atomic_store(&ser->tx_tc_waiting, false);
@@ -303,6 +315,7 @@ static void test_dma_tx_completion(void) {
         sem_init(&ser.tx_dma_sem, 0, 0);
         atomic_init(&ser.tx_dma_active, false);
         atomic_init(&ser.tx_tc_waiting, false);
+        atomic_init(&ser.tx_tc_flag, false);
         atomic_init(&ser.tx_dma_error, false);
         atomic_init(&ser.periph_enabled, true);
         atomic_init(&ser.inject_te_error, false);
