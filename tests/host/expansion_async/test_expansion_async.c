@@ -188,7 +188,10 @@ typedef struct {
     sem_t tx_dma_sem;
     atomic_bool tx_dma_active;
     atomic_bool tx_tc_waiting;
+    atomic_bool tx_dma_error;
     atomic_bool periph_enabled;
+    atomic_bool inject_te_error;
+    atomic_bool inject_stall;
     atomic_uint poll_spins;
     atomic_uint dma_tc_irqs;
     atomic_uint uart_tc_irqs;
@@ -207,10 +210,21 @@ typedef struct {
 static void* sim_dma_hw_thread(void* arg) {
     SimDmaJob* job = arg;
     SimSerial* ser = job->ser;
+    if(atomic_load(&ser->inject_stall)) {
+        /* Simulate mid-transfer hardware stall: DMA never fires TC/TE */
+        free(job);
+        return NULL;
+    }
     /* Simulate DMA pumping bytes to TDR (~10 bits/byte at baud) */
     uint64_t byte_us = (10ULL * 1000000ULL) / ser->baud;
     if(byte_us < 1) byte_us = 1;
     sleep_us(byte_us * job->len);
+    if(atomic_load(&ser->inject_te_error)) {
+        atomic_store(&ser->tx_dma_error, true);
+        sem_post(&ser->tx_dma_sem);
+        free(job);
+        return NULL;
+    }
     memcpy(ser->wire_buf, job->src, job->len);
     ser->wire_len = job->len;
     atomic_fetch_add(&ser->dma_tc_irqs, 1);
@@ -228,8 +242,10 @@ static void* sim_dma_hw_thread(void* arg) {
     return NULL;
 }
 
-static void sim_serial_dma_tx(SimSerial* ser, const uint8_t* buf, size_t len, bool wait_complete) {
-    if(len == 0 || !atomic_load(&ser->periph_enabled)) return;
+static bool sim_serial_dma_tx(SimSerial* ser, const uint8_t* buf, size_t len, bool wait_complete) {
+    if(len == 0) return true;
+    if(!atomic_load(&ser->periph_enabled)) return false;
+    atomic_store(&ser->tx_dma_error, false);
     atomic_store(&ser->tx_dma_active, true);
 
     SimDmaJob* job = malloc(sizeof(SimDmaJob));
@@ -241,16 +257,29 @@ static void sim_serial_dma_tx(SimSerial* ser, const uint8_t* buf, size_t len, bo
     pthread_t hw;
     assert(pthread_create(&hw, NULL, sim_dma_hw_thread, job) == 0);
 
-    /* Sleep on DMA TC semaphore — zero TXE/TC polling spins */
-    assert(sem_wait(&ser->tx_dma_sem) == 0);
+    /* Sleep on DMA TC semaphore with bounded timeout — zero TXE/TC polling spins */
+    const uint32_t timeout_ms = (uint32_t)len * 2U + 50U;
+    bool ok = sem_timedwait_ms(&ser->tx_dma_sem, timeout_ms) == 0;
+    if(ok && atomic_load(&ser->tx_dma_error)) {
+        ok = false;
+    }
 
-    if(wait_complete) {
+    if(ok && wait_complete) {
         atomic_store(&ser->tx_tc_waiting, true);
-        assert(sem_wait(&ser->tx_dma_sem) == 0);
+        ok = sem_timedwait_ms(&ser->tx_dma_sem, 100U) == 0;
+        if(!ok) {
+            atomic_store(&ser->tx_tc_waiting, false);
+        }
     }
 
     pthread_join(hw, NULL);
     atomic_store(&ser->tx_dma_active, false);
+    return ok;
+}
+
+static size_t sim_worker_send_cb(const uint8_t* data, size_t data_size, void* context) {
+    SimSerial* ser = context;
+    return sim_serial_dma_tx(ser, data, data_size, false) ? data_size : 0;
 }
 
 static void sim_serial_set_br(SimSerial* ser, uint32_t new_baud) {
@@ -274,13 +303,16 @@ static void test_dma_tx_completion(void) {
         sem_init(&ser.tx_dma_sem, 0, 0);
         atomic_init(&ser.tx_dma_active, false);
         atomic_init(&ser.tx_tc_waiting, false);
+        atomic_init(&ser.tx_dma_error, false);
         atomic_init(&ser.periph_enabled, true);
+        atomic_init(&ser.inject_te_error, false);
+        atomic_init(&ser.inject_stall, false);
         atomic_init(&ser.poll_spins, 0);
         atomic_init(&ser.dma_tc_irqs, 0);
         atomic_init(&ser.uart_tc_irqs, 0);
 
         /* Normal mode: DMA TC wakes thread without TC interrupt */
-        sim_serial_dma_tx(&ser, frame67, sizeof(frame67), false);
+        assert(sim_serial_dma_tx(&ser, frame67, sizeof(frame67), false));
         assert(ser.wire_len == sizeof(frame67));
         assert(memcmp(ser.wire_buf, frame67, sizeof(frame67)) == 0);
         assert(atomic_load(&ser.poll_spins) == 0);
@@ -288,10 +320,26 @@ static void test_dma_tx_completion(void) {
         assert(atomic_load(&ser.uart_tc_irqs) == 0);
 
         /* Drain mode (e.g. before set_br): waits on TC interrupt */
-        sim_serial_dma_tx(&ser, frame67, sizeof(frame67), true);
+        assert(sim_serial_dma_tx(&ser, frame67, sizeof(frame67), true));
         assert(atomic_load(&ser.poll_spins) == 0);
         assert(atomic_load(&ser.dma_tc_irqs) == 2);
         assert(atomic_load(&ser.uart_tc_irqs) == 1);
+
+        /* TEIE transfer error propagates false -> ExpansionProtocolStatusErrorCommunication */
+        atomic_store(&ser.inject_te_error, true);
+        ExpansionFrame hb = {.header.type = ExpansionFrameTypeHeartbeat};
+        assert(
+            expansion_protocol_encode(&hb, sim_worker_send_cb, &ser) ==
+            ExpansionProtocolStatusErrorCommunication);
+        atomic_store(&ser.inject_te_error, false);
+
+        /* Partial stall hits bounded timeout and returns false without hanging */
+        atomic_store(&ser.inject_stall, true);
+        const uint64_t t0 = now_ns_mono();
+        assert(!sim_serial_dma_tx(&ser, frame67, 4, false));
+        const double elapsed_ms = (double)(now_ns_mono() - t0) / 1e6;
+        assert(elapsed_ms >= 50.0 && elapsed_ms < 500.0);
+        atomic_store(&ser.inject_stall, false);
 
         sim_serial_set_br(&ser, 115200);
         assert(ser.baud == 115200);
@@ -299,7 +347,7 @@ static void test_dma_tx_completion(void) {
         sem_destroy(&ser.tx_dma_sem);
     }
 
-    printf("[PASS] test_dma_tx_completion (USART1 + LPUART1, 0 polling spins)\n");
+    printf("[PASS] test_dma_tx_completion (USART1 + LPUART1, TEIE + bounded timeout)\n");
 }
 
 /* =========================================================================

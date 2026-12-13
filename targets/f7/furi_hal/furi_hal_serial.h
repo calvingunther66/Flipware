@@ -109,15 +109,16 @@ void furi_hal_serial_tx_wait_complete(FuriHalSerialHandle* handle);
  * true, also sleeps on the hardware TC interrupt until the shift register has
  * drained (e.g. before changing baud rate).
  *
- * Falls back to polling `furi_hal_serial_tx` if the RTOS kernel is not running
- * or if called from IRQ context.
+ * Falls back to polling `furi_hal_serial_tx` if the RTOS kernel is not running,
+ * if called from IRQ context, or if UART TX DMA requests are not serviced.
  *
  * @param      handle         Serial handle
  * @param      buffer         data
  * @param      buffer_size    data size (in bytes)
  * @param      wait_complete  wait for hardware TC (shift register drain) via interrupt
+ * @return     true on success, false on disabled peripheral, DMA transfer error, or timeout
  */
-void furi_hal_serial_dma_tx(
+bool furi_hal_serial_dma_tx(
     FuriHalSerialHandle* handle,
     const uint8_t* buffer,
     size_t buffer_size,

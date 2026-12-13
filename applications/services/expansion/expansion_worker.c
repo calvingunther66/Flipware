@@ -387,8 +387,7 @@ static inline bool
 static size_t
     expansion_worker_send_callback(const uint8_t* data, size_t data_size, void* context) {
     ExpansionWorker* instance = context;
-    furi_hal_serial_dma_tx(instance->serial_handle, data, data_size, false);
-    return data_size;
+    return furi_hal_serial_dma_tx(instance->serial_handle, data, data_size, false) ? data_size : 0;
 }
 
 static inline bool
