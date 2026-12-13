@@ -236,11 +236,12 @@ static bool browser_folder_init(
     FuriString* name_str;
     name_str = furi_string_alloc();
 
-    *item_cnt = 0;
+    const char* path_cstr = furi_string_get_cstr(path);
+    uint32_t count = 0;
     *file_idx = -1;
     browser_checkpoints_clear(browser);
 
-    if(storage_dir_open(directory, furi_string_get_cstr(path))) {
+    if(storage_dir_open(directory, path_cstr)) {
         state = true;
         while(1) {
             if(!storage_dir_read(directory, &file_info, name_temp, FILE_NAME_LEN_MAX)) {
@@ -250,16 +251,16 @@ static bool browser_folder_init(
                 total_files_cnt++;
                 furi_string_set(name_str, name_temp);
                 if(browser_filter_by_name(browser, name_str, file_info_is_dir(&file_info))) {
-                    if(*item_cnt == 0) {
+                    if(count == 0) {
                         browser_checkpoints_push(browser, 0);
                     }
                     if(!furi_string_empty(filename)) {
                         if(furi_string_cmp(name_str, filename) == 0) {
-                            *file_idx = *item_cnt;
+                            *file_idx = count;
                         }
                     }
-                    (*item_cnt)++;
-                    if((*item_cnt % browser->checkpoint_stride) == 0) {
+                    count++;
+                    if((count % browser->checkpoint_stride) == 0) {
                         browser_checkpoints_push(browser, storage_dir_tell(directory));
                     }
                 }
@@ -271,11 +272,12 @@ static bool browser_folder_init(
                 }
             }
         }
-        if((*item_cnt > 0) && ((*item_cnt % browser->checkpoint_stride) == 0) &&
+        if((count > 0) && ((count % browser->checkpoint_stride) == 0) &&
            (browser->checkpoints_cnt > 0)) {
             browser->checkpoints_cnt--;
         }
     }
+    *item_cnt = count;
 
     furi_string_free(name_str);
 
@@ -284,7 +286,7 @@ static bool browser_folder_init(
 
     if(state) {
         uint32_t timestamp = 0;
-        if(storage_common_timestamp(storage, furi_string_get_cstr(path), &timestamp) == FSE_OK) {
+        if(storage_common_timestamp(storage, path_cstr, &timestamp) == FSE_OK) {
             browser->checkpoint_timestamp = timestamp;
             browser->checkpoint_valid = true;
         } else {
@@ -312,19 +314,19 @@ static bool browser_folder_load_chunked(
     FuriString* name_str;
     name_str = furi_string_alloc();
 
+    const char* path_cstr = furi_string_get_cstr(path);
     uint32_t items_cnt = 0;
     bool cancelled = false;
 
     do {
-        if(!storage_dir_open(directory, furi_string_get_cstr(path))) {
+        if(!storage_dir_open(directory, path_cstr)) {
             break;
         }
 
         uint32_t skip_cnt = 0;
         if(browser->checkpoint_valid && (browser->checkpoints_cnt > 0)) {
             uint32_t current_timestamp = 0;
-            if((storage_common_timestamp(
-                    storage, furi_string_get_cstr(path), &current_timestamp) == FSE_OK) &&
+            if((storage_common_timestamp(storage, path_cstr, &current_timestamp) == FSE_OK) &&
                (current_timestamp == browser->checkpoint_timestamp)) {
                 uint32_t cp_idx = offset / browser->checkpoint_stride;
                 if(cp_idx >= browser->checkpoints_cnt) {
@@ -382,7 +384,7 @@ static bool browser_folder_load_chunked(
             if(storage_file_get_error(directory) == FSE_OK) {
                 furi_string_set(name_str, name_temp);
                 if(browser_filter_by_name(browser, name_str, file_info_is_dir(&file_info))) {
-                    furi_string_printf(name_str, "%s/%s", furi_string_get_cstr(path), name_temp);
+                    furi_string_printf(name_str, "%s/%s", path_cstr, name_temp);
                     if(browser->list_item_cb) {
                         browser->list_item_cb(
                             browser->cb_ctx, name_str, file_info_is_dir(&file_info), false);
@@ -394,7 +396,6 @@ static bool browser_folder_load_chunked(
             }
         }
         if(cancelled) {
-            FURI_LOG_D(TAG, "Chunked load cancelled after %lu items", items_cnt);
             break;
         }
         if(browser->list_item_cb) {
