@@ -8,6 +8,7 @@
  * Firmware-internal: not part of the app SDK.
  */
 #include <stdbool.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,6 +19,9 @@ bool expansion_is_module_present(void);
 
 /** True while an expansion module has completed handshake and is connected. */
 bool expansion_is_connection_established(void);
+
+/** Monotonically increasing generation counter incremented on each new connection (never 0 once connected). */
+uint32_t expansion_get_connection_generation(void);
 
 #ifdef __cplusplus
 }

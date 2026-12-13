@@ -64,6 +64,30 @@ static bool coproc_fallback_decompress(
     return success;
 }
 
+static inline uint16_t coproc_read_u16_le(const uint8_t* p) {
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static inline uint32_t coproc_read_u32_le(const uint8_t* p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+           ((uint32_t)p[3] << 24);
+}
+
+bool coproc_hello_decode(const uint8_t* data, size_t data_size, CoprocCapabilities* out) {
+    if(!data || !out || data_size < COPROC_HELLO_MIN_SIZE) return false;
+    if(data[0] < COPROC_PROTOCOL_VERSION) return false;
+
+    out->protocol_version = data[0];
+    out->fw_major = data[1];
+    out->fw_minor = data[2];
+    out->fw_patch = data[3];
+    out->task_mask = coproc_read_u32_le(&data[4]);
+    out->max_payload = coproc_read_u16_le(&data[8]);
+    out->reserved = coproc_read_u16_le(&data[10]);
+    out->baud_rate = data_size >= COPROC_HELLO_FULL_SIZE ? coproc_read_u32_le(&data[12]) : 0;
+    return true;
+}
+
 void coproc_expansion_callback(
     void* context,
     uint16_t job_id,
@@ -73,6 +97,26 @@ void coproc_expansion_callback(
     Coproc* instance = context;
 
     furi_mutex_acquire(instance->pending_mutex, FuriWaitForever);
+
+    // job_id == 0 is reserved for the module's unsolicited capability hello
+    // announcement sent after baud-rate negotiation.
+    if(job_id == 0) {
+        CoprocCapabilities caps;
+        if(!is_error && coproc_hello_decode(data, data_size, &caps)) {
+            instance->capabilities = caps;
+            instance->capabilities_gen = expansion_get_connection_generation();
+            FURI_LOG_I(
+                TAG,
+                "Module hello: fw %u.%u.%u proto v%u tasks 0x%08lx",
+                caps.fw_major,
+                caps.fw_minor,
+                caps.fw_patch,
+                caps.protocol_version,
+                (unsigned long)caps.task_mask);
+        }
+        furi_mutex_release(instance->pending_mutex);
+        return;
+    }
 
     if(instance->pending_job_id == job_id) {
         // A result bigger than the caller's buffer would otherwise be cut
@@ -94,11 +138,10 @@ void coproc_expansion_callback(
         instance->pending_result_success = !is_error;
         instance->pending_delivered = true;
 
-        // Unlock while holding pending_mutex (furi_event_flag_set is
-        // non-blocking) so that once coproc_run() retires pending_job_id
-        // under pending_mutex, no callback can ever reference pending_lock
-        // again and coproc_run() can always free it safely without leaking.
-        api_lock_unlock(instance->pending_lock);
+        // Signal while holding pending_mutex (furi_event_flag_set is
+        // non-blocking) so a timed-out job retired under pending_mutex can
+        // never race with waking the next caller's wait.
+        furi_event_flag_set(instance->pending_event, COPROC_PENDING_EVENT);
         furi_mutex_release(instance->pending_mutex);
         return;
     }
@@ -119,7 +162,13 @@ void coproc_srv_on_system_start(void) {
     instance->pending_mutex = furi_mutex_alloc(FuriMutexTypeNormal);
     instance->pending_job_id = 0;
     instance->pending_output = NULL;
-    instance->pending_lock = NULL;
+    instance->pending_output_capacity = 0;
+    instance->pending_result_size = 0;
+    instance->pending_result_success = false;
+    instance->pending_delivered = false;
+    instance->pending_event = furi_event_flag_alloc();
+    memset(&instance->capabilities, 0, sizeof(instance->capabilities));
+    instance->capabilities_gen = 0;
 
     for(size_t i = 0; i < CoprocTaskCount; i++) {
         instance->fallbacks[i] = NULL;
@@ -145,9 +194,30 @@ bool coproc_is_available(Coproc* instance) {
     return expansion_is_connected(instance->expansion);
 }
 
+bool coproc_get_capabilities(Coproc* instance, CoprocCapabilities* out) {
+    furi_check(instance);
+    furi_check(out);
+
+    if(!expansion_is_connection_established()) return false;
+    const uint32_t gen = expansion_get_connection_generation();
+    if(gen == 0) return false;
+
+    furi_mutex_acquire(instance->pending_mutex, FuriWaitForever);
+    const bool valid = instance->capabilities_gen == gen;
+    if(valid) {
+        *out = instance->capabilities;
+    }
+    furi_mutex_release(instance->pending_mutex);
+    return valid;
+}
+
 bool coproc_supports(Coproc* instance, CoprocTaskType task) {
     furi_check(instance);
-    return task < CoprocTaskCount && coproc_is_available(instance);
+    if(task >= CoprocTaskCount) return false;
+
+    CoprocCapabilities caps;
+    if(!coproc_get_capabilities(instance, &caps)) return false;
+    return (caps.task_mask & (1UL << (uint32_t)task)) != 0;
 }
 
 void coproc_register_fallback(
@@ -181,27 +251,26 @@ bool coproc_run(
 
     bool offloaded = false;
     bool delivered = false;
-    FuriApiLock lock = NULL;
+    bool attempted = false;
     const uint32_t start_tick = furi_get_tick();
 
-    if(expansion_is_connection_established()) {
+    if(coproc_supports(instance, task)) {
+        attempted = true;
         // job_mutex-serialized, so a plain increment is safe; skip 0, which
-        // means "no job pending" in pending_job_id.
+        // means "no job pending" in pending_job_id and is reserved for hello.
         do {
             instance->next_job_id++;
         } while(instance->next_job_id == 0);
         const uint16_t job_id = instance->next_job_id;
 
-        lock = api_lock_alloc_locked();
-
         furi_mutex_acquire(instance->pending_mutex, FuriWaitForever);
+        furi_event_flag_clear(instance->pending_event, COPROC_PENDING_EVENT);
         instance->pending_job_id = job_id;
         instance->pending_output = output;
         instance->pending_output_capacity = *output_size;
         instance->pending_result_size = 0;
         instance->pending_result_success = false;
         instance->pending_delivered = false;
-        instance->pending_lock = lock;
         furi_mutex_release(instance->pending_mutex);
 
         const bool sent =
@@ -209,7 +278,10 @@ bool coproc_run(
 
         if(sent) {
             furi_event_flag_wait(
-                lock, API_LOCK_EVENT, FuriFlagWaitAny, furi_ms_to_ticks(timeout_ms));
+                instance->pending_event,
+                COPROC_PENDING_EVENT,
+                FuriFlagWaitAny,
+                furi_ms_to_ticks(timeout_ms));
         }
 
         furi_mutex_acquire(instance->pending_mutex, FuriWaitForever);
@@ -220,21 +292,17 @@ bool coproc_run(
         }
         if(instance->pending_job_id == job_id) {
             // Retire: a late callback for this job_id will no longer match
-            // and will leave `output`/`lock` alone - see coproc_expansion_callback().
+            // and will leave `output`/`pending_event` alone.
             instance->pending_job_id = 0;
             instance->pending_output = NULL;
-            instance->pending_lock = NULL;
         }
+        furi_event_flag_clear(instance->pending_event, COPROC_PENDING_EVENT);
         furi_mutex_release(instance->pending_mutex);
     }
 
     furi_mutex_release(instance->job_mutex);
 
-    if(lock) {
-        api_lock_free(lock);
-    }
-
-    if(lock) {
+    if(attempted) {
         // Round-trip timing for the link (send, module compute, result
         // back). Debug level so it costs nothing unless the log level is
         // raised; use it to compare baud rates / RX paths on hardware.

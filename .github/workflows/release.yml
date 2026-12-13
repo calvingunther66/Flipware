@@ -20,6 +20,17 @@ name: "Release"
 
 on:
   workflow_call:
+    inputs:
+      vgm_repo:
+        description: "Repository hosting Flipware VGM firmware .uf2 releases"
+        required: false
+        type: string
+        default: "calvingunther66/video-game-module"
+      vgm_tag:
+        description: "Optional VGM release tag to bundle (defaults to latest release)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -33,6 +44,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
+      VGM_REPO: ${{ inputs.vgm_repo || 'calvingunther66/video-game-module' }}
+      VGM_TAG: ${{ inputs.vgm_tag }}
     steps:
       - name: "Checkout code"
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -62,6 +75,18 @@ jobs:
             gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
               --name "flipware-auth-$os_name" --dir packages/hostauth-$os_name
           done
+          # Download the matching Flipware VGM .uf2 firmware release.
+          mkdir -p packages/vgm
+          if [ -n "$VGM_TAG" ] ; then
+            gh release download "$VGM_TAG" --repo "$VGM_REPO" --pattern '*.uf2' --dir packages/vgm
+          else
+            gh release download --repo "$VGM_REPO" --pattern '*.uf2' --dir packages/vgm
+          fi
+          vgm_uf2=$(find packages/vgm -type f -name '*.uf2' | sort | head -n1)
+          if [ -z "$vgm_uf2" ] ; then
+            echo "::error::No .uf2 firmware asset found in $VGM_REPO releases (${VGM_TAG:-latest})"
+            exit 1
+          fi
           # Gather the files in one flat folder, whatever folders the artifact kept.
           mkdir release-files
           for f in "flipper-z-f7-update-$TAG.tgz" "flipper-z-f7-update-$TAG.zip" \
@@ -76,8 +101,10 @@ jobs:
             fi
             cp "$found" release-files/
           done
+          cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"
           python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
-            release-files/flipper-z-f7-* release-files/flipware-auth-*
+            release-files/flipper-z-f7-* release-files/flipware-auth-* release-files/flipware-vgm-*.uf2
+          (cd release-files && sha256sum --check SHA256SUMS)
           cat release-files/SHA256SUMS
 
       - name: "Publish the release"

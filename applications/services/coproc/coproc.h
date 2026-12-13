@@ -40,9 +40,12 @@ typedef struct Coproc Coproc;
 /**
  * @brief Enumeration of supported task types.
  *
- * A connected module is assumed to support every task type in this
- * enumeration (there is no runtime capability query yet - a natural
- * follow-up once more task types exist and modules may differ).
+ * When a Flipware-compatible expansion module connects, it announces its
+ * capabilities via a COPROC_TASK_HELLO frame (protocol v2), reporting its
+ * firmware version, protocol version, and a bitmask of supported tasks.
+ * coproc_supports() checks that negotiated bitmask rather than assuming
+ * every connected module supports all tasks, keeping full backward
+ * compatibility with stock VGM firmware 0.1.0.
  */
 typedef enum {
     CoprocTaskCrc32, /**< CRC-32, IEEE 802.3 polynomial. Pipeline smoke test; not a speed win, see warning above. */
@@ -56,6 +59,38 @@ typedef enum {
     CoprocTaskGpio = 4,
     CoprocTaskCount,
 } CoprocTaskType;
+
+/**
+ * @brief Capability hello task type and wire format constants.
+ *
+ * Sent by a Flipware-compatible expansion module as an unsolicited
+ * ExpansionFrameTypeCoproc result frame (job_id = 0, task_type =
+ * COPROC_TASK_HELLO, flags = First | Last) after baud-rate negotiation:
+ *
+ *   [0]      u8  protocol_version  (>= COPROC_PROTOCOL_VERSION)
+ *   [1]      u8  fw_major
+ *   [2]      u8  fw_minor
+ *   [3]      u8  fw_patch
+ *   [4..7]   u32 task_mask (LE)    bit N set => CoprocTaskType N supported
+ *   [8..9]   u16 max_payload (LE)  maximum reassembled message size in bytes
+ *   [10..11] u16 reserved (LE)     0
+ *   [12..15] u32 baud_rate (LE)    optional; negotiated link baud rate
+ */
+#define COPROC_TASK_HELLO       (0xFFU)
+#define COPROC_PROTOCOL_VERSION (2U)
+#define COPROC_HELLO_MIN_SIZE   (12U)
+#define COPROC_HELLO_FULL_SIZE  (16U)
+
+typedef struct {
+    uint8_t protocol_version;
+    uint8_t fw_major;
+    uint8_t fw_minor;
+    uint8_t fw_patch;
+    uint32_t task_mask;
+    uint16_t max_payload;
+    uint16_t reserved;
+    uint32_t baud_rate;
+} CoprocCapabilities;
 
 /**
  * @brief CoprocTaskGpio wire format.

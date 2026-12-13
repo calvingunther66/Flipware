@@ -1,4 +1,4 @@
-#include "coproc.h"
+#include "coproc_i.h"
 
 #include <furi.h>
 #include <toolbox/cli/cli_command.h>
@@ -15,6 +15,7 @@
 
 static void coproc_cli_print_usage(void) {
     printf("Usage:\r\n");
+    printf("vgm info\r\n");
     printf("vgm gpio <pin> <cmd> [arg]\r\n");
     printf("  pin: RP2040 GPIO on the VGM breakout (16, 17, 21-29; ADC on 26-29)\r\n");
     printf("  cmd:\r\n");
@@ -22,6 +23,28 @@ static void coproc_cli_print_usage(void) {
     printf("    write <0|1>            drive an output pin\r\n");
     printf("    read                   read the pin level\r\n");
     printf("    adc                    raw 12-bit ADC sample and mV\r\n");
+}
+
+static void coproc_cli_info(void) {
+    Coproc* coproc = furi_record_open(RECORD_COPROC);
+    if(!coproc_is_available(coproc)) {
+        printf("VGM: not attached\r\n");
+    } else {
+        CoprocCapabilities caps;
+        if(!coproc_get_capabilities(coproc, &caps)) {
+            printf("VGM: attached (stock firmware, no Flipware coprocessor support)\r\n");
+        } else {
+            printf(
+                "VGM: Flipware %u.%u.%u (coproc v%u, tasks 0x%08lx, max %u B)\r\n",
+                caps.fw_major,
+                caps.fw_minor,
+                caps.fw_patch,
+                caps.protocol_version,
+                (unsigned long)caps.task_mask,
+                caps.max_payload);
+        }
+    }
+    furi_record_close(RECORD_COPROC);
 }
 
 static const char* coproc_cli_gpio_status_name(uint8_t status) {
@@ -100,6 +123,19 @@ static void coproc_cli_gpio(FuriString* args) {
         }
 
         Coproc* coproc = furi_record_open(RECORD_COPROC);
+        if(!coproc_is_available(coproc)) {
+            furi_record_close(RECORD_COPROC);
+            printf(
+                "No VGM attached (check GPIO connection and Settings -> Expansion Modules)\r\n");
+            break;
+        }
+        if(!coproc_supports(coproc, CoprocTaskGpio)) {
+            furi_record_close(RECORD_COPROC);
+            printf(
+                "Attached VGM firmware does not support coprocessor GPIO (install Flipware VGM firmware)\r\n");
+            break;
+        }
+
         uint8_t result[COPROC_GPIO_RECORD_SIZE] = {0};
         size_t result_size = sizeof(result);
         const bool ok = coproc_run(
@@ -114,8 +150,7 @@ static void coproc_cli_gpio(FuriString* args) {
         furi_record_close(RECORD_COPROC);
 
         if(!ok || result_size != COPROC_GPIO_RECORD_SIZE) {
-            printf(
-                "No answer from the VGM (not attached, or its firmware lacks the GPIO task)\r\n");
+            printf("VGM timed out or failed to answer GPIO request\r\n");
             break;
         }
 
@@ -148,8 +183,14 @@ static void coproc_cli(PipeSide* pipe, FuriString* args, void* context) {
     UNUSED(context);
     FuriString* cmd = furi_string_alloc();
 
-    if(args_read_string_and_trim(args, cmd) && furi_string_cmp_str(cmd, "gpio") == 0) {
-        coproc_cli_gpio(args);
+    if(args_read_string_and_trim(args, cmd)) {
+        if(furi_string_cmp_str(cmd, "gpio") == 0) {
+            coproc_cli_gpio(args);
+        } else if(furi_string_cmp_str(cmd, "info") == 0) {
+            coproc_cli_info();
+        } else {
+            coproc_cli_print_usage();
+        }
     } else {
         coproc_cli_print_usage();
     }

@@ -1253,3 +1253,249 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
 table.keys { border-collapse: collapse; font-size: 15px; }
 table.keys td { padding: 4px 16px 4px 0; }
 table.keys td:first-child { font-family: var(--mono); color: var(--muted); white-space: nowrap; }
+
+/* ---- VGM USB Display Viewer (/vgm/) ---- */
+
+.vgm-panel {
+  padding: 0;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+}
+
+.vgm-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.vgm-status {
+  font: 500 13px/1.4 var(--mono);
+  color: var(--muted);
+}
+
+.vgm-status.bad {
+  color: #b3261e;
+}
+
+@media (prefers-color-scheme: dark) {
+  .vgm-status.bad {
+    color: #ff8a80;
+  }
+}
+
+.vgm-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.vgm-controls .btn-sm {
+  border-color: var(--control-border);
+}
+
+.vgm-controls .btn-sm.primary {
+  border-color: var(--ink);
+}
+
+.vgm-controls .btn-sm:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+.vgm-scale-group {
+  display: inline-flex;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.scale-btn {
+  padding: 6px 10px;
+  border: 0;
+  border-right: 1px solid var(--control-border);
+  background: var(--surface);
+  color: var(--muted);
+  font: 600 12px/1.2 var(--mono);
+  cursor: pointer;
+}
+
+.scale-btn:last-child {
+  border-right: 0;
+}
+
+.scale-btn:hover {
+  color: var(--ink);
+}
+
+.scale-btn.is-active,
+.scale-btn[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.scale-btn:focus-visible,
+.vgm-controls .btn-sm:focus-visible,
+#vgm-canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.vgm-stage {
+  padding: 24px 20px;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow-x: auto;
+}
+
+.vgm-bezel {
+  display: inline-block;
+  padding: 10px;
+  background: var(--lcd);
+  border: 3px solid var(--ink);
+  border-radius: 6px;
+  max-width: 100%;
+  user-select: none;
+}
+
+.vgm-bezel:fullscreen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #111111;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+
+.vgm-bezel:fullscreen #vgm-canvas {
+  width: min(100vw, calc(100vh * 4 / 3)) !important;
+  height: min(100vh, calc(100vw * 3 / 4)) !important;
+}
+
+.vgm-screen-wrap {
+  position: relative;
+  border: 1px solid var(--ink);
+  background: #d8dcc8;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+#vgm-canvas {
+  display: block;
+  width: 640px;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  cursor: crosshair;
+}
+
+.vgm-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  text-align: center;
+  background: rgba(216, 220, 200, 0.92);
+  color: #1c1c1a;
+  font: 600 13px/1.5 var(--mono);
+}
+
+.vgm-overlay[hidden] {
+  display: none;
+}
+
+.vgm-overlay p {
+  margin: 0;
+  max-width: 360px;
+}
+
+.vgm-footer-bar {
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.vgm-hint {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.vgm-info-panel {
+  border-top: 1px solid var(--line);
+}
+
+.vgm-info-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+}
+
+@media (max-width: 720px) {
+  .vgm-info-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.vgm-info-col h2 {
+  font-size: 18px;
+  margin: 0 0 12px;
+}
+
+.vgm-meta {
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+
+.vgm-meta-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.vgm-meta dt {
+  font: 500 12px var(--mono);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.vgm-meta dd {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+  text-align: right;
+  word-break: break-word;
+}
+
+.vgm-firmware-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.vgm-firmware-col p {
+  margin: 0;
+}
+
+.vgm-firmware-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
