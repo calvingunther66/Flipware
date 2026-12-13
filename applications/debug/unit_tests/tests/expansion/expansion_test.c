@@ -96,10 +96,12 @@ typedef struct {
     void* data_out;
     size_t size_available;
     size_t size_sent;
+    size_t call_count;
 } TestExpansionSendStream;
 
 static size_t test_expansion_send_callback(const uint8_t* data, size_t data_size, void* context) {
     TestExpansionSendStream* stream = context;
+    stream->call_count++;
     const size_t size_sent = MIN(data_size, stream->size_available);
 
     memcpy(stream->data_out + stream->size_sent, data, size_sent);
@@ -142,6 +144,7 @@ MU_TEST(test_expansion_encode_decode_frame) {
         .data_out = &encoded_data,
         .size_available = sizeof(encoded_data),
         .size_sent = 0,
+        .call_count = 0,
     };
 
     const size_t encoded_size = expansion_frame_get_encoded_size(&frame_in);
@@ -149,6 +152,7 @@ MU_TEST(test_expansion_encode_decode_frame) {
     mu_assert_int_eq(
         expansion_protocol_encode(&frame_in, test_expansion_send_callback, &send_stream),
         ExpansionProtocolStatusOk);
+    mu_assert_int_eq(1, send_stream.call_count);
     mu_assert_int_eq(encoded_size + sizeof(ExpansionFrameChecksum), send_stream.size_sent);
     mu_assert_int_eq(
         expansion_protocol_get_checksum((const uint8_t*)&frame_in, encoded_size),
@@ -187,10 +191,88 @@ MU_TEST(test_expansion_garbage_input) {
     }
 }
 
+MU_TEST(test_expansion_single_write_all_frames) {
+    ExpansionFrame frames[6] = {
+        {
+            .header.type = ExpansionFrameTypeHeartbeat,
+        },
+        {
+            .header.type = ExpansionFrameTypeStatus,
+            .content.status.error = ExpansionFrameErrorNone,
+        },
+        {
+            .header.type = ExpansionFrameTypeBaudRate,
+            .content.baud_rate.baud = 1843200,
+        },
+        {
+            .header.type = ExpansionFrameTypeControl,
+            .content.control.command = ExpansionFrameControlCommandStartRpc,
+        },
+        {
+            .header.type = ExpansionFrameTypeData,
+            .content.data.size = EXPANSION_PROTOCOL_MAX_DATA_SIZE,
+        },
+        {
+            .header.type = ExpansionFrameTypeCoproc,
+            .content.coproc =
+                {
+                    .job_id = 42,
+                    .task_type = 1,
+                    .flags = ExpansionFrameCoprocFlagRequest | ExpansionFrameCoprocFlagFirst |
+                             ExpansionFrameCoprocFlagLast,
+                    .chunk_seq = 0,
+                    .chunk_total = 1,
+                    .payload_len = EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE,
+                },
+        },
+    };
+
+    for(size_t i = 0; i < EXPANSION_PROTOCOL_MAX_DATA_SIZE; i++) {
+        frames[4].content.data.bytes[i] = (uint8_t)(i ^ 0x5A);
+    }
+    for(size_t i = 0; i < EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE; i++) {
+        frames[5].content.coproc.payload[i] = (uint8_t)(i ^ 0xA5);
+    }
+
+    for(size_t idx = 0; idx < COUNT_OF(frames); idx++) {
+        uint8_t encoded_data[sizeof(ExpansionFrame) + sizeof(ExpansionFrameChecksum)];
+        memset(encoded_data, 0, sizeof(encoded_data));
+
+        TestExpansionSendStream send_stream = {
+            .data_out = encoded_data,
+            .size_available = sizeof(encoded_data),
+            .size_sent = 0,
+            .call_count = 0,
+        };
+
+        const size_t encoded_size = expansion_frame_get_encoded_size(&frames[idx]);
+        mu_assert_int_eq(
+            expansion_protocol_encode(&frames[idx], test_expansion_send_callback, &send_stream),
+            ExpansionProtocolStatusOk);
+        mu_assert_int_eq(1, send_stream.call_count);
+        mu_assert_int_eq(encoded_size + sizeof(ExpansionFrameChecksum), send_stream.size_sent);
+        mu_assert_int_eq(
+            expansion_protocol_get_checksum((const uint8_t*)&frames[idx], encoded_size),
+            encoded_data[encoded_size]);
+
+        TestExpansionReceiveStream recv_stream = {
+            .data_in = encoded_data,
+            .size_available = send_stream.size_sent,
+            .size_received = 0,
+        };
+        ExpansionFrame decoded = {};
+        mu_assert_int_eq(
+            expansion_protocol_decode(&decoded, test_expansion_receive_callback, &recv_stream),
+            ExpansionProtocolStatusOk);
+        mu_assert_mem_eq(&frames[idx], &decoded, encoded_size);
+    }
+}
+
 MU_TEST_SUITE(test_expansion_suite) {
     MU_RUN_TEST(test_expansion_encoded_size);
     MU_RUN_TEST(test_expansion_remaining_size);
     MU_RUN_TEST(test_expansion_encode_decode_frame);
+    MU_RUN_TEST(test_expansion_single_write_all_frames);
     MU_RUN_TEST(test_expansion_garbage_input);
 }
 

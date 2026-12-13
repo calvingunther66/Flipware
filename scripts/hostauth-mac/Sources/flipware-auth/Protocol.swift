@@ -10,6 +10,15 @@ enum HostAuth {
     static let tag = Array("flipware-hostauth-v2".utf8)
     static let actionUnlock: UInt8 = 1
     static let uidLength = 8
+
+    /// A Flipper UID is 8 bytes encoded as 16 lowercase ASCII hex characters, matching `Data.hexString`.
+    static func isValidUID(_ uid: String) -> Bool {
+        let bytes = uid.utf8
+        guard bytes.count == uidLength * 2 else { return false }
+        return bytes.allSatisfy { b in
+            (b >= 0x30 && b <= 0x39) || (b >= 0x61 && b <= 0x66)
+        }
+    }
     static let nonceLength = 32
     /// tag || action || uid_len || uid || epoch(4) || counter(4) || nonce
     static let bindingLength = tag.count + 2 + uidLength + 4 + 4 + nonceLength  // 70
