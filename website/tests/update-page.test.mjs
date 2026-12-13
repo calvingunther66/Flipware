@@ -14,6 +14,7 @@ import { samplePackage } from "./package-fixture.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, "../public/update/index.html"), "utf8");
+const styleCss = fs.readFileSync(path.join(here, "../public/style.css"), "utf8");
 
 // A Web Serial port backed by a MockFlipper. The readable stream ends when
 // the Flipper restarts, as the real port does.
@@ -246,4 +247,56 @@ test("requests /api/releases?view=installer and preserves empty-state message wh
   });
   await until(() => $("release").textContent.includes("No release with an update package yet"), "empty package message");
   assert.deepEqual(fetches, ["/api/releases?view=installer"]);
+});
+
+test("status and stage live regions remain exposed on initial load and after clearing", async () => {
+  const { window, $ } = await openPage();
+  const doc = window.document;
+
+  const statusIds = ["package-status", "connect-status", "install-status"];
+  for (const id of [...statusIds, "stage"]) {
+    const el = $(id);
+    assert.ok(el, `#${id} exists`);
+    assert.equal(el.closest("[hidden]"), null, `#${id} must not have a [hidden] ancestor on initial load`);
+  }
+  for (const id of statusIds) {
+    assert.equal($(id).getAttribute("role"), "status", `#${id} has stable role="status"`);
+  }
+  assert.equal($("progress").hidden, true, "progress bar wrapper starts hidden until install starts");
+
+  // Wait for initial release status, then switch to local file source to clear #package-status.
+  await until(() => $("release").value === "flpw-test", "the release list");
+  assert.notEqual($("package-status").textContent, "");
+
+  const fileRadio = doc.querySelector('input[name="source"][value="file"]');
+  fileRadio.checked = true;
+  fileRadio.dispatchEvent(new window.Event("change", { bubbles: true }));
+
+  assert.equal($("package-status").textContent, "");
+  assert.equal($("package-status").getAttribute("role"), "status");
+  assert.equal($("package-status").closest("[hidden]"), null);
+});
+
+test("style.css collapses empty status and stage live regions without hiding them from assistive tech", () => {
+  const statusEmptyRule = styleCss.match(/\.status:empty\s*\{([^}]*)\}/);
+  assert.ok(statusEmptyRule, ".status:empty rule exists in style.css");
+  assert.doesNotMatch(statusEmptyRule[1], /\bdisplay\s*:\s*none\b/i);
+  assert.doesNotMatch(statusEmptyRule[1], /\bvisibility\s*:\s*hidden\b/i);
+  assert.doesNotMatch(statusEmptyRule[1], /\bcontent-visibility\s*:\s*hidden\b/i);
+  assert.match(statusEmptyRule[1], /\bheight\s*:\s*0\b/i);
+  assert.match(statusEmptyRule[1], /\bmin-height\s*:\s*0\b/i);
+  assert.match(statusEmptyRule[1], /\bmargin\s*:\s*0\b/i);
+  assert.match(statusEmptyRule[1], /\boverflow\s*:\s*hidden\b/i);
+
+  const stageEmptyRule = styleCss.match(/#stage:empty\s*\{([^}]*)\}/);
+  assert.ok(stageEmptyRule, "#stage:empty rule exists in style.css");
+  assert.doesNotMatch(stageEmptyRule[1], /\bdisplay\s*:\s*none\b/i);
+  assert.doesNotMatch(stageEmptyRule[1], /\bvisibility\s*:\s*hidden\b/i);
+  assert.doesNotMatch(stageEmptyRule[1], /\bcontent-visibility\s*:\s*hidden\b/i);
+  assert.match(stageEmptyRule[1], /\bheight\s*:\s*0\b/i);
+  assert.match(stageEmptyRule[1], /\bmin-height\s*:\s*0\b/i);
+  assert.match(stageEmptyRule[1], /\bmargin\s*:\s*0\b/i);
+  assert.match(stageEmptyRule[1], /\boverflow\s*:\s*hidden\b/i);
+
+  assert.doesNotMatch(styleCss, /#releases-status\s*\{[^}]*\bmargin\b/i, "#releases-status margin must not override .status:empty");
 });
