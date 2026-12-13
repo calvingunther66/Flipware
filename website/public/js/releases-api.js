@@ -38,8 +38,28 @@ export function trimRelease(r) {
   };
 }
 
-async function fromSite(fetchFn) {
-  const res = await fetchFn("/api/releases");
+/** Slim release shape used by /update/ (matches /api/releases?view=installer). */
+export function toInstallerRelease(r) {
+  return {
+    tag: r.tag,
+    name: r.name,
+    prerelease: r.prerelease,
+    date: r.date,
+    package: r.package,
+    hasSums: Array.isArray(r.assets) ? r.assets.some((a) => a.name === "SHA256SUMS") : !!r.hasSums,
+  };
+}
+
+/** Whether the release is known to include a SHA256SUMS asset (or null if unknown). */
+export function releaseHasSums(release) {
+  if (typeof release?.hasSums === "boolean") return release.hasSums;
+  if (Array.isArray(release?.assets)) return release.assets.some((a) => a.name === "SHA256SUMS");
+  return null;
+}
+
+async function fromSite(fetchFn, view) {
+  const url = view === "installer" ? "/api/releases?view=installer" : "/api/releases";
+  const res = await fetchFn(url);
   if (!res.ok) {
     const why = (await res.json().catch(() => ({}))).error;
     throw new Error(why || `HTTP ${res.status}`);
@@ -47,12 +67,13 @@ async function fromSite(fetchFn) {
   return (await res.json()).releases;
 }
 
-async function fromGitHub(fetchFn) {
+async function fromGitHub(fetchFn, view) {
   const res = await fetchFn(`https://api.github.com/repos/${REPO}/releases?per_page=30`, {
     headers: { accept: "application/vnd.github+json" },
   });
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-  return (await res.json()).filter((r) => !r.draft).map(trimRelease);
+  const out = (await res.json()).filter((r) => !r.draft).map(trimRelease);
+  return view === "installer" ? out.map(toInstallerRelease) : out;
 }
 
 /**
@@ -65,9 +86,7 @@ async function fromGitHub(fetchFn) {
 export async function loadPackageSha256(release, fetchFn = (...a) => fetch(...a)) {
   if (!release?.package) return null;
   if (release.package.sha256) return release.package.sha256;
-  if (Array.isArray(release.assets) && !release.assets.some((a) => a.name === "SHA256SUMS")) {
-    return null;
-  }
+  if (releaseHasSums(release) === false) return null;
   const res = await fetchFn(`/api/download/${encodeURIComponent(release.tag)}/SHA256SUMS`);
   if (!res.ok) {
     const why = (await res.json().catch(() => ({}))).error;
@@ -82,15 +101,23 @@ export async function loadPackageSha256(release, fetchFn = (...a) => fetch(...a)
  * Returns { releases, source } where source is "site" or "github".
  * Throws only when both ways fail; the message names both causes.
  */
-export async function loadReleases(fetchFn = (...a) => fetch(...a)) {
+export async function loadReleases(fetchFnOrOpts, opts) {
+  let fetchFn = (...a) => fetch(...a);
+  let view = opts?.view;
+  if (typeof fetchFnOrOpts === "function") {
+    fetchFn = fetchFnOrOpts;
+  } else if (fetchFnOrOpts && typeof fetchFnOrOpts === "object") {
+    if (typeof fetchFnOrOpts.fetchFn === "function") fetchFn = fetchFnOrOpts.fetchFn;
+    if (fetchFnOrOpts.view !== undefined) view = fetchFnOrOpts.view;
+  }
   let first;
   try {
-    return { releases: await fromSite(fetchFn), source: "site" };
+    return { releases: await fromSite(fetchFn, view), source: "site" };
   } catch (e) {
     first = e;
   }
   try {
-    return { releases: await fromGitHub(fetchFn), source: "github" };
+    return { releases: await fromGitHub(fetchFn, view), source: "github" };
   } catch (e) {
     throw new Error(`${first.message}; asking GitHub directly: ${e.message}`);
   }
