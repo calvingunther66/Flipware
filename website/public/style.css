@@ -298,15 +298,64 @@ select, input[type="file"] {
 .status.warn::before { content: "! "; font-weight: 700; }
 @media (prefers-color-scheme: dark) { .status.bad { color: #ff8a80; } }
 
-.device dl {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 4px 16px;
-  margin: 16px 0 0;
-  font-size: 15px;
+.device {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
 }
-.device dt { color: var(--muted); font-family: var(--mono); }
-.device dd { margin: 0; }
+.device[hidden] { display: none; }
+
+.device-lcd {
+  flex: 0 0 auto;
+  padding: 10px;
+}
+.device-lcd[hidden] { display: none; }
+
+.device-lcd canvas {
+  display: block;
+  width: 256px;
+  height: 128px;
+  max-width: 100%;
+  image-rendering: pixelated;
+}
+.device-lcd canvas[data-orientation="vertical"] {
+  width: 128px;
+  height: 256px;
+}
+.device-lcd canvas[hidden] { display: none; }
+
+.screen-updating {
+  display: grid;
+  place-items: center;
+  width: 256px;
+  height: 128px;
+  max-width: 100%;
+  color: #111111;
+  font: 700 14px var(--mono);
+  text-align: center;
+}
+.screen-updating[hidden] { display: none; }
+
+.device dl {
+  flex: 1 1 280px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px 24px;
+  margin: 0;
+  font: 14px/1.4 var(--mono);
+}
+.device-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: baseline;
+}
+.device dt { color: var(--muted); }
+.device dd { margin: 0; font-weight: 600; color: var(--ink); }
 
 .progress { margin-top: 16px; }
 .progress .bar { height: 14px; border: 2px solid var(--ink); border-radius: 8px; overflow: hidden; }
