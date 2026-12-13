@@ -4,6 +4,7 @@
   --ink: #111111;
   --muted: #55554f;
   --line: #d9d9d0;
+  --control-border: #76766e;
   --accent: #1d4ed8;
   --lcd: #e9ecdf;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -17,6 +18,7 @@
     --ink: #f2f2ee;
     --muted: #a3a39b;
     --line: #2a2d30;
+    --control-border: #767a80;
     --accent: #6f9bff;
     --lcd: #d9dccf;
   }
@@ -165,7 +167,7 @@ footer {
   top: 10px;
   right: 10px;
   padding: 4px 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 6px;
   background: var(--bg);
   color: var(--ink);
@@ -277,11 +279,18 @@ select, input[type="file"] {
   font: 15px var(--sans);
   color: var(--ink);
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   padding: 8px 10px;
   max-width: 100%;
   margin: 0 12px 8px 0;
+}
+
+.copy:focus-visible,
+select:focus-visible,
+input[type="file"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .status { min-height: 1.2em; margin: 12px 0 0; font-size: 15px; }
