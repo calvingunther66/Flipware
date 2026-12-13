@@ -20,10 +20,14 @@ export const MAIN = {
   systemProtobufVersionResponse: 40,
   systemUpdateRequest: 41,
   systemUpdateResponse: 46,
+  systemPowerInfoRequest: 44,
+  systemPowerInfoResponse: 45,
   storageInfoRequest: 28,
   storageInfoResponse: 29,
   storageStatRequest: 24,
   storageStatResponse: 25,
+  storageListRequest: 7,
+  storageListResponse: 8,
   storageWriteRequest: 11,
   storageMkdirRequest: 13,
   storageMd5sumRequest: 14,
@@ -162,6 +166,7 @@ const BODY = {
   },
   systemDeviceInfoRequest: () => new Uint8Array(0),
   systemProtobufVersionRequest: () => new Uint8Array(0),
+  systemPowerInfoRequest: () => new Uint8Array(0),
   stopSession: () => new Uint8Array(0),
   systemUpdateRequest: (a) => {
     const w = new Writer();
@@ -170,6 +175,13 @@ const BODY = {
   },
   storageInfoRequest: (a) => pathOnly(a),
   storageStatRequest: (a) => pathOnly(a),
+  storageListRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.path);
+    w.bool(2, a.includeMd5);
+    w.uint(3, a.filterMaxSize);
+    return w.finish();
+  },
   storageMkdirRequest: (a) => pathOnly(a),
   storageMd5sumRequest: (a) => pathOnly(a),
   storageWriteRequest: (a) => {
@@ -264,10 +276,23 @@ function decodeFields(buf) {
   return out;
 }
 
+function decodeFile(buf) {
+  const file = decodeFields(buf);
+  return {
+    type: file[1] === 1 ? "DIR" : "FILE",
+    name: file[2] ? utf8d.decode(file[2]) : "",
+    size: file[3] || 0,
+  };
+}
+
 const DECODE = {
   empty: () => ({}),
   systemPingResponse: (b) => ({ data: decodeFields(b)[1] || new Uint8Array(0) }),
   systemDeviceInfoResponse: (b) => {
+    const f = decodeFields(b);
+    return { key: f[1] ? utf8d.decode(f[1]) : "", value: f[2] ? utf8d.decode(f[2]) : "" };
+  },
+  systemPowerInfoResponse: (b) => {
     const f = decodeFields(b);
     return { key: f[1] ? utf8d.decode(f[1]) : "", value: f[2] ? utf8d.decode(f[2]) : "" };
   },
@@ -283,14 +308,14 @@ const DECODE = {
   storageStatResponse: (b) => {
     const f = decodeFields(b);
     if (!f[1]) return { file: null };
-    const file = decodeFields(f[1]);
-    return {
-      file: {
-        type: file[1] === 1 ? "DIR" : "FILE",
-        name: file[2] ? utf8d.decode(file[2]) : "",
-        size: file[3] || 0,
-      },
-    };
+    return { file: decodeFile(f[1]) };
+  },
+  storageListResponse: (b) => {
+    const file = [];
+    for (const [f, wire, v] of new Reader(b).fields()) {
+      if (f === 1 && wire === 2) file.push(decodeFile(v));
+    }
+    return { file };
   },
   storageMd5sumResponse: (b) => ({ md5sum: decodeFields(b)[1] ? utf8d.decode(decodeFields(b)[1]) : "" }),
 };

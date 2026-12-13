@@ -22,7 +22,34 @@ const STATUS = { OK: 0, ERROR: 1, EXIST: 6, NOT_EXIST: 7, INVALID_PARAMETERS: 15
 export class MockFlipper {
   constructor(root, opts = {}) {
     this.Main = root.lookupType("PB.Main");
-    this.opts = { target: "7", locked: false, sd: true, freeSpace: 2 ** 31, corruptOnce: null, failWriteAt: null, chunkOut: 7, ...opts };
+    this.opts = {
+      target: "7",
+      locked: false,
+      sd: true,
+      totalSpace: 2 ** 34,
+      freeSpace: 2 ** 31,
+      intTotal: 256 * 1024,
+      intFree: 128 * 1024,
+      intFail: false,
+      batteryLevel: 85,
+      chargeState: "discharging",
+      powerInfoNotImplemented: false,
+      firmwareBuildDate: "2026-11-18",
+      radioAlive: true,
+      radioStackMajor: "1",
+      radioStackMinor: "20",
+      radioStackSub: "0",
+      radioStackType: "1",
+      extFiles: [
+        { type: 1, name: "apps" },
+        { type: 0, name: "Manifest", size: 4096 },
+        { type: 1, name: "subghz" },
+      ],
+      corruptOnce: null,
+      failWriteAt: null,
+      chunkOut: 7,
+      ...opts,
+    };
     this.files = new Map(); // path -> Uint8Array
     this.dirs = new Set(["/ext", "/int"]);
     this.mode = "text";
@@ -114,16 +141,60 @@ export class MockFlipper {
           ["firmware_api_major", "87"],
           ["firmware_api_minor", "4"],
         ];
+        if (this.opts.firmwareBuildDate) kv.push(["firmware_build_date", this.opts.firmwareBuildDate]);
+        if (this.opts.radioAlive === true) {
+          kv.push(
+            ["radio_alive", "true"],
+            ["radio_stack_major", String(this.opts.radioStackMajor)],
+            ["radio_stack_minor", String(this.opts.radioStackMinor)],
+            ["radio_stack_sub", String(this.opts.radioStackSub)],
+            ["radio_stack_type", String(this.opts.radioStackType)],
+          );
+        } else if (this.opts.radioAlive === false) {
+          kv.push(["radio_alive", "false"]);
+        }
         kv.forEach(([key, value], i) =>
           this._reply(id, { systemDeviceInfoResponse: { key, value } }, { hasNext: i < kv.length - 1 })
+        );
+        return;
+      }
+      case "systemPowerInfoRequest": {
+        if (this.opts.powerInfoNotImplemented) return this._reply(id, undefined, { status: 3 /* NOT_IMPLEMENTED */ });
+        const kv = [
+          ["charge_level", String(this.opts.batteryLevel)],
+          ["charge_state", String(this.opts.chargeState)],
+          ["battery_health", "99"],
+          ["battery_cycles", "42"],
+        ];
+        kv.forEach(([key, value], i) =>
+          this._reply(id, { systemPowerInfoResponse: { key, value } }, { hasNext: i < kv.length - 1 })
         );
         return;
       }
       case "systemProtobufVersionRequest":
         return this._reply(id, { systemProtobufVersionResponse: { major: 0, minor: 25 } });
       case "storageInfoRequest":
+        if (m.storageInfoRequest.path === "/int") {
+          if (this.opts.intFail) return this._reply(id, undefined, { status: STATUS.NOT_READY });
+          return this._reply(id, { storageInfoResponse: { totalSpace: this.opts.intTotal, freeSpace: this.opts.intFree } });
+        }
         if (!this.opts.sd) return this._reply(id, undefined, { status: STATUS.NOT_READY });
-        return this._reply(id, { storageInfoResponse: { totalSpace: 2 ** 34, freeSpace: this.opts.freeSpace } });
+        return this._reply(id, { storageInfoResponse: { totalSpace: this.opts.totalSpace, freeSpace: this.opts.freeSpace } });
+      case "storageListRequest": {
+        const p = m.storageListRequest.path;
+        if (p === "/ext") {
+          if (!this.opts.sd) return this._reply(id, undefined, { status: STATUS.NOT_READY });
+          const files = this.opts.extFiles || [];
+          if (!files.length) return this._reply(id, { empty: {} });
+          // Send in chunks of 2 to exercise multi-part hasNext responses.
+          for (let i = 0; i < files.length; i += 2) {
+            const batch = files.slice(i, i + 2);
+            this._reply(id, { storageListResponse: { file: batch } }, { hasNext: i + 2 < files.length });
+          }
+          return;
+        }
+        return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+      }
       case "storageStatRequest": {
         const p = m.storageStatRequest.path;
         if (this.dirs.has(p)) return this._reply(id, { storageStatResponse: { file: { type: 1, name: p } } });

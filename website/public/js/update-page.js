@@ -3,7 +3,7 @@
 
 import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
-import { inspectDevice, checkFit, installPackage, InstallError } from "./flipper/installer.js";
+import { inspectDevice, checkFit, installPackage, InstallError, MIN_BATTERY_LEVEL } from "./flipper/installer.js";
 import { loadReleases as fetchReleases, loadPackageSha256, releaseHasSums } from "./releases-api.js";
 
 const $ = (id) => document.getElementById(id);
@@ -23,6 +23,13 @@ const state = {
 
 const mb = (n) => (n / 1048576).toFixed(1) + " MB";
 
+function formatBytes(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1048576) return `${Math.round(n / 1024)} KB`;
+  if (n < 1073741824) return `${(n / 1048576).toFixed(1)} MB`;
+  return `${(n / 1073741824).toFixed(1)} GB`;
+}
+
 function log(level, msg) {
   const line = `[${new Date().toISOString().slice(11, 19)}] ${level}: ${msg}\n`;
   $("log").textContent += line;
@@ -35,8 +42,8 @@ function setStatus(id, text, kind = "") {
 }
 
 function refresh() {
-  const problems = state.device && state.pkg ? checkFit(state.device, state.pkg) : [];
-  if (state.device && state.pkg && problems.length) setStatus("install-status", problems.join(" "), "bad");
+  const problems = state.device ? checkFit(state.device, state.pkg) : [];
+  if (state.device && problems.length) setStatus("install-status", problems.join(" "), "bad");
   else if (!state.busy && !$("install-status").dataset.sticky) setStatus("install-status", "");
   const ready = state.pkg || (fromRelease() && selectedRelease());
   $("install").disabled = state.busy || !ready || !state.session || problems.length > 0;
@@ -278,11 +285,62 @@ async function connect() {
   refresh();
 }
 
+function setDeviceField(id, text, kind = "") {
+  const el = $(id);
+  el.textContent = text;
+  el.className = kind;
+}
+
 function showDevice(d) {
   $("d-name").textContent = d.name;
-  $("d-firmware").textContent = d.firmware + (d.branch && !/^\d|^flpw/.test(d.branch) ? ` (${d.branch})` : "");
+  const fwMeta = [];
+  if (d.branch && !/^\d|^flpw/.test(d.branch)) fwMeta.push(d.branch);
+  if (d.firmwareBuildDate) fwMeta.push(d.firmwareBuildDate);
+  $("d-firmware").textContent = d.firmware + (fwMeta.length ? ` (${fwMeta.join(", ")})` : "");
   $("d-target").textContent = d.target ? `Flipper Zero, target f${d.target}` : "unknown";
-  $("d-sd").textContent = d.sdPresent ? `${mb(d.sdFree)} free` : "none found";
+
+  if (Number.isFinite(d.batteryLevel)) {
+    const stateText = d.chargeState ? ` (${d.chargeState})` : "";
+    const low = d.batteryLevel < MIN_BATTERY_LEVEL;
+    setDeviceField("d-battery", `${d.batteryLevel}%${stateText}${low ? `, below ${MIN_BATTERY_LEVEL}% minimum` : ""}`, low ? "bad" : "");
+  } else {
+    setDeviceField("d-battery", "Unavailable");
+  }
+
+  if (d.radioAlive === true) {
+    const label = d.radioVersion ? `${d.radioVersion}${d.radioStackType ? ` (${d.radioStackType})` : ""}` : "Alive";
+    setDeviceField("d-radio", label);
+  } else if (d.radioAlive === false) {
+    setDeviceField("d-radio", "Corrupt (radio stack not running)", "bad");
+  } else {
+    setDeviceField("d-radio", "Unavailable");
+  }
+
+  if (d.sdPresent) {
+    const sdText =
+      d.sdTotal > 0
+        ? `${formatBytes(Math.max(0, d.sdTotal - d.sdFree))} / ${formatBytes(d.sdTotal)} (${formatBytes(d.sdFree)} free)`
+        : `${formatBytes(d.sdFree)} free`;
+    setDeviceField("d-sd", sdText);
+  } else {
+    setDeviceField("d-sd", "none found", "bad");
+  }
+
+  if (d.intPresent) {
+    const intUsed = Math.max(0, d.intTotal - d.intFree);
+    setDeviceField("d-int", `${formatBytes(intUsed)} / ${formatBytes(d.intTotal)}`);
+  } else {
+    setDeviceField("d-int", "Unavailable");
+  }
+
+  if (d.databasesPresent === true) {
+    setDeviceField("d-db", "Present");
+  } else if (d.databasesPresent === false) {
+    setDeviceField("d-db", "Missing", "warn");
+  } else {
+    setDeviceField("d-db", "Unavailable");
+  }
+
   $("device").hidden = false;
 }
 

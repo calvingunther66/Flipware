@@ -301,6 +301,12 @@ select, input[type="file"] {
 }
 .device dt { color: var(--muted); font-family: var(--mono); }
 .device dd { margin: 0; }
+.device dd.bad { color: #b3261e; }
+.device dd.warn { color: #8a5300; }
+@media (prefers-color-scheme: dark) {
+  .device dd.bad { color: #ff8a80; }
+  .device dd.warn { color: #ffd180; }
+}
 
 .progress { margin-top: 16px; }
 .progress .bar { height: 14px; border: 2px solid var(--ink); border-radius: 8px; overflow: hidden; }

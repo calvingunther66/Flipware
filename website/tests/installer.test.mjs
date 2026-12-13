@@ -234,6 +234,76 @@ test("fit check: target, card and room", async () => {
   assert.match(checkFit({ target: "7", sdPresent: true, sdFree: 1000 }, pkg)[0], /free/);
 });
 
+test("diagnostics: healthy device reports power, radio, SD, internal storage, and databases", async () => {
+  const { session } = await connect();
+  await session.start();
+  const dev = await inspectDevice(session);
+  assert.equal(dev.firmwareBuildDate, "2026-11-18");
+  assert.equal(dev.batteryLevel, 85);
+  assert.equal(dev.chargeState, "discharging");
+  assert.equal(dev.radioAlive, true);
+  assert.equal(dev.radioVersion, "1.20.0");
+  assert.equal(dev.radioStackType, "BLE Full");
+  assert.equal(dev.sdPresent, true);
+  assert.equal(dev.sdTotal, 2 ** 34);
+  assert.equal(dev.sdFree, 2 ** 31);
+  assert.equal(dev.intPresent, true);
+  assert.equal(dev.intTotal, 256 * 1024);
+  assert.equal(dev.intFree, 128 * 1024);
+  assert.equal(dev.databasesPresent, true);
+
+  const files = await session.list("/ext");
+  assert.deepEqual(
+    files.map((f) => [f.type, f.name]),
+    [
+      ["DIR", "apps"],
+      ["FILE", "Manifest"],
+      ["DIR", "subghz"],
+    ],
+  );
+  assert.deepEqual(await session.list("/ext/does-not-exist"), []);
+});
+
+test("fit check: blocks battery below 50% and allows 50% or unavailable", async () => {
+  const pkg = readPackage(untar(await gunzip(samplePackage())));
+  assert.deepEqual(checkFit({ target: "7", sdPresent: true, sdFree: 2 ** 31, batteryLevel: 50 }, pkg), []);
+  assert.deepEqual(checkFit({ target: "7", sdPresent: true, sdFree: 2 ** 31, batteryLevel: null }, pkg), []);
+  const low = checkFit({ target: "7", sdPresent: true, sdFree: 2 ** 31, batteryLevel: 49 }, pkg);
+  assert.equal(low.length, 1);
+  assert.match(low[0], /Battery is at 49%\. Charge the Flipper to at least 50% before updating\./);
+  const lowNoPkg = checkFit({ target: "7", sdPresent: true, sdFree: 2 ** 31, batteryLevel: 0 }, null);
+  assert.match(lowNoPkg[0], /Battery is at 0%/);
+});
+
+test("diagnostics: corrupt radio, missing Manifest, no SD, and ERROR_NOT_IMPLEMENTED fallbacks", async () => {
+  {
+    const { session } = await connect({ radioAlive: false, extFiles: [{ type: 1, name: "apps" }] });
+    await session.start();
+    const dev = await inspectDevice(session);
+    assert.equal(dev.radioAlive, false);
+    assert.equal(dev.radioVersion, "");
+    assert.equal(dev.databasesPresent, false);
+  }
+  {
+    const { session } = await connect({ sd: false });
+    await session.start();
+    const dev = await inspectDevice(session);
+    assert.equal(dev.sdPresent, false);
+    assert.equal(dev.intPresent, true);
+    assert.equal(dev.databasesPresent, null);
+    assert.deepEqual(await session.list("/ext"), []);
+  }
+  {
+    const { session } = await connect({ powerInfoNotImplemented: true, radioAlive: null });
+    await session.start();
+    const dev = await inspectDevice(session);
+    assert.equal(dev.batteryLevel, null);
+    assert.equal(dev.chargeState, "");
+    assert.equal(dev.radioAlive, null);
+    assert.deepEqual(checkFit(dev, null), []);
+  }
+});
+
 test("install: dispatches session.md5 before md5Async completes", async () => {
   const { flipper, session } = await connect();
   await session.start();
