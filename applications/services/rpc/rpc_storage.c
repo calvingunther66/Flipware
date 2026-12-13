@@ -42,17 +42,11 @@ static RpcStorageStats rpc_storage_stats = {0};
 
 void rpc_system_storage_get_stats(RpcStorageStats* stats) {
     furi_assert(stats);
-    stats->read_calls = __atomic_load_n(&rpc_storage_stats.read_calls, __ATOMIC_RELAXED);
-    stats->write_calls = __atomic_load_n(&rpc_storage_stats.write_calls, __ATOMIC_RELAXED);
-    stats->read_bytes = __atomic_load_n(&rpc_storage_stats.read_bytes, __ATOMIC_RELAXED);
-    stats->write_bytes = __atomic_load_n(&rpc_storage_stats.write_bytes, __ATOMIC_RELAXED);
+    *stats = rpc_storage_stats;
 }
 
 void rpc_system_storage_reset_stats(void) {
-    __atomic_store_n(&rpc_storage_stats.read_calls, 0, __ATOMIC_RELAXED);
-    __atomic_store_n(&rpc_storage_stats.write_calls, 0, __ATOMIC_RELAXED);
-    __atomic_store_n(&rpc_storage_stats.read_bytes, 0, __ATOMIC_RELAXED);
-    __atomic_store_n(&rpc_storage_stats.write_bytes, 0, __ATOMIC_RELAXED);
+    memset(&rpc_storage_stats, 0, sizeof(rpc_storage_stats));
 }
 
 static uint8_t* rpc_system_storage_alloc_staging_buffer(void) {
@@ -64,15 +58,15 @@ static uint8_t* rpc_system_storage_alloc_staging_buffer(void) {
 
 static size_t rpc_system_storage_file_read(File* file, void* buffer, size_t size) {
     size_t bytes_read = storage_file_read(file, buffer, size);
-    __atomic_fetch_add(&rpc_storage_stats.read_calls, 1, __ATOMIC_RELAXED);
-    __atomic_fetch_add(&rpc_storage_stats.read_bytes, bytes_read, __ATOMIC_RELAXED);
+    rpc_storage_stats.read_calls++;
+    rpc_storage_stats.read_bytes += bytes_read;
     return bytes_read;
 }
 
 static size_t rpc_system_storage_file_write(File* file, const void* buffer, size_t size) {
     size_t bytes_written = storage_file_write(file, buffer, size);
-    __atomic_fetch_add(&rpc_storage_stats.write_calls, 1, __ATOMIC_RELAXED);
-    __atomic_fetch_add(&rpc_storage_stats.write_bytes, bytes_written, __ATOMIC_RELAXED);
+    rpc_storage_stats.write_calls++;
+    rpc_storage_stats.write_bytes += bytes_written;
     return bytes_written;
 }
 
@@ -103,10 +97,8 @@ static void rpc_system_storage_reset_state(
         }
 
         if(rpc_storage->state == RpcStorageStateWriting) {
-            if(rpc_storage->write_buffer) {
-                free(rpc_storage->write_buffer);
-                rpc_storage->write_buffer = NULL;
-            }
+            free(rpc_storage->write_buffer);
+            rpc_storage->write_buffer = NULL;
             rpc_storage->write_buffer_used = 0;
             storage_file_close(rpc_storage->file);
             storage_file_free(rpc_storage->file);
@@ -461,60 +453,42 @@ static void rpc_system_storage_read_process(const PB_Main* request, void* contex
         response->command_status = PB_CommandStatus_OK;
         response->content.storage_read_response.has_file = true;
 
+        size_t chunk_cap = MIN(size_left, MAX_DATA_SIZE);
+        pb_bytes_array_t* chunk_data = malloc(PB_BYTES_ARRAY_T_ALLOCSIZE(chunk_cap));
+        response->content.storage_read_response.file.data = chunk_data;
+
         if(size_left == 0) {
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Warray-bounds"
-            response->content.storage_read_response.file.data =
-                malloc(PB_BYTES_ARRAY_T_ALLOCSIZE(0));
-            response->content.storage_read_response.file.data->size = 0;
-#pragma GCC diagnostic pop
+            chunk_data->size = 0;
             response->has_next = false;
             rpc_send(session, response);
         } else {
-            size_t chunk_cap = MIN(size_left, MAX_DATA_SIZE);
-            pb_bytes_array_t* chunk_data = malloc(PB_BYTES_ARRAY_T_ALLOCSIZE(chunk_cap));
-            response->content.storage_read_response.file.data = chunk_data;
-
             uint8_t* staging_buf =
                 (size_left > MAX_DATA_SIZE) ? rpc_system_storage_alloc_staging_buffer() : NULL;
+            uint8_t* read_buf = staging_buf ? staging_buf : chunk_data->bytes;
+            size_t read_cap = staging_buf ? STAGING_BUFFER_SIZE : MAX_DATA_SIZE;
 
-            if(staging_buf) {
-                while((size_left != 0) && fs_operation_success) {
-                    size_t batch_size = MIN(size_left, STAGING_BUFFER_SIZE);
-                    size_t bytes_read =
-                        rpc_system_storage_file_read(file, staging_buf, batch_size);
-                    if(bytes_read != batch_size) {
-                        fs_operation_success = false;
-                        break;
-                    }
-
-                    size_t offset = 0;
-                    while(offset < bytes_read) {
-                        size_t chunk_size = MIN(bytes_read - offset, MAX_DATA_SIZE);
-                        memcpy(chunk_data->bytes, staging_buf + offset, chunk_size);
-                        chunk_data->size = chunk_size;
-                        offset += chunk_size;
-                        size_left -= chunk_size;
-                        response->has_next = (size_left > 0);
-                        rpc_send(session, response);
-                    }
+            while(size_left != 0) {
+                size_t batch_size = MIN(size_left, read_cap);
+                size_t bytes_read = rpc_system_storage_file_read(file, read_buf, batch_size);
+                if(bytes_read != batch_size) {
+                    fs_operation_success = false;
+                    break;
                 }
-                free(staging_buf);
-            } else {
-                while((size_left != 0) && fs_operation_success) {
-                    size_t read_size = MIN(size_left, MAX_DATA_SIZE);
-                    size_t bytes_read =
-                        rpc_system_storage_file_read(file, chunk_data->bytes, read_size);
-                    if(bytes_read != read_size) {
-                        fs_operation_success = false;
-                        break;
+
+                size_t offset = 0;
+                while(offset < bytes_read) {
+                    size_t chunk_size = MIN(bytes_read - offset, MAX_DATA_SIZE);
+                    if(staging_buf) {
+                        memcpy(chunk_data->bytes, staging_buf + offset, chunk_size);
                     }
-                    chunk_data->size = bytes_read;
-                    size_left -= bytes_read;
+                    chunk_data->size = chunk_size;
+                    offset += chunk_size;
+                    size_left -= chunk_size;
                     response->has_next = (size_left > 0);
                     rpc_send(session, response);
                 }
             }
+            free(staging_buf);
         }
 
         pb_release(&PB_Main_msg, response);
