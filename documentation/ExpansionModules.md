@@ -167,7 +167,7 @@ Instead, a Flipware-compatible module announces its capabilities immediately aft
 | 10..11 | `reserved`         | `uint16_t` (LE) | Reserved (`0`).                                                        |
 | 12..15 | `baud_rate`        | `uint32_t` (LE) | Optional; negotiated UART baud rate (e.g. `2000000`).                  |
 
-When a stock VGM `0.1.0` connects, it sends no `COPROC_TASK_HELLO` frame, so `coproc_supports()` returns `false` for all tasks, `coproc_run()` skips UART offload and uses local fallbacks (or fails fast), and HDMI screen mirroring over RPC continues uninterrupted. Capabilities are automatically invalidated whenever the expansion module disconnects or reconnects.
+When a stock VGM `0.1.0` connects (at `1,843,200` baud), it sends no `COPROC_TASK_HELLO` frame, so `coproc_supports()` returns `false` for all tasks, `coproc_run()` skips UART offload and uses local fallbacks (or fails fast), and HDMI screen mirroring over RPC continues uninterrupted. For backward compatibility with Flipware VGM protocol v1 firmware (and FlipperEmu), a module that negotiates `2,000,000` baud without sending `COPROC_TASK_HELLO` is treated as protocol v1 (supporting tasks `0..4`); if a v2 `COPROC_TASK_HELLO` arrives on the same connection, its explicit `task_mask` takes precedence. Capabilities are automatically invalidated whenever the expansion module disconnects or reconnects.
 
 ## Communication flow
 

@@ -23,6 +23,9 @@ bool expansion_is_connection_established(void);
 /** Monotonically increasing generation counter incremented on each new connection (never 0 once connected). */
 uint32_t expansion_get_connection_generation(void);
 
+/** Negotiated UART baud rate for the active connection (0 when disconnected). */
+uint32_t expansion_get_connection_baud_rate(void);
+
 #ifdef __cplusplus
 }
 #endif

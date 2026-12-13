@@ -98,6 +98,7 @@ static struct Expansion g_expansion;
 static Coproc* g_coproc = NULL;
 static bool g_connected = false;
 static uint32_t g_conn_gen = 0;
+static uint32_t g_baud_rate = 0;
 static ExpansionCoprocCallback g_cb = NULL;
 static void* g_cb_ctx = NULL;
 
@@ -124,6 +125,10 @@ bool expansion_is_connection_established(void) {
 
 uint32_t expansion_get_connection_generation(void) {
     return g_conn_gen;
+}
+
+uint32_t expansion_get_connection_baud_rate(void) {
+    return g_baud_rate;
 }
 
 bool expansion_is_connected(Expansion* instance) {
@@ -185,13 +190,19 @@ void furi_record_create(const char* name, void* data) {
 /* Declaration from coproc.c */
 void coproc_srv_on_system_start(void);
 
-static void connect_module(void) {
+static void connect_module_baud(uint32_t baud_rate) {
     g_conn_gen++;
+    g_baud_rate = baud_rate;
     g_connected = true;
+}
+
+static void connect_module(void) {
+    connect_module_baud(1843200UL);
 }
 
 static void disconnect_module(void) {
     g_connected = false;
+    g_baud_rate = 0;
 }
 
 static void send_hello(
@@ -396,12 +407,59 @@ static void test_repeated_timeouts_zero_leaks(void) {
     printf("[PASS] test_repeated_timeouts_zero_leaks (500 timeouts, 0 allocations)\n");
 }
 
+static void test_legacy_v1_vgm_compatibility(void) {
+    /* Flipware VGM v1 / FlipperEmu connects at 2 Mbaud without sending hello */
+    connect_module_baud(2000000UL);
+    assert(coproc_is_available(g_coproc));
+    assert(coproc_supports(g_coproc, CoprocTaskCrc32));
+    assert(coproc_supports(g_coproc, CoprocTaskCompressHeatshrink));
+    assert(coproc_supports(g_coproc, CoprocTaskDecompressHeatshrink));
+    assert(coproc_supports(g_coproc, CoprocTaskGpio));
+
+    CoprocCapabilities caps;
+    assert(coproc_get_capabilities(g_coproc, &caps));
+    assert(caps.protocol_version == 1);
+    assert(caps.baud_rate == 2000000UL);
+
+    /* Offload GPIO succeeds over v1 link */
+    g_send_behavior = SendBehaviorRespondOk;
+    g_reply_payload[0] = CoprocGpioStatusOk;
+    g_reply_payload[1] = 1;
+    g_reply_payload[2] = 0;
+    g_reply_len = 3;
+    g_send_calls = 0;
+
+    uint8_t req[3] = {CoprocGpioOpRead, 16, 0};
+    uint8_t resp[3] = {0};
+    size_t resp_size = sizeof(resp);
+    bool offloaded = false;
+    assert(
+        coproc_run(g_coproc, CoprocTaskGpio, req, sizeof(req), resp, &resp_size, 500, &offloaded));
+    assert(offloaded);
+    assert(g_send_calls == 1);
+
+    /* A subsequent v2 hello overrides the v1 fallback with exact task_mask */
+    send_hello(2, 1, 2, 3, (1UL << CoprocTaskCrc32), 4096, 2000000);
+    assert(coproc_get_capabilities(g_coproc, &caps));
+    assert(caps.protocol_version == 2);
+    assert(coproc_supports(g_coproc, CoprocTaskCrc32));
+    assert(!coproc_supports(g_coproc, CoprocTaskGpio));
+
+    /* Hot-swap to stock VGM (1,843,200 baud, no hello) disables offload */
+    disconnect_module();
+    connect_module();
+    assert(!coproc_supports(g_coproc, CoprocTaskCrc32));
+    assert(!coproc_supports(g_coproc, CoprocTaskGpio));
+    printf("[PASS] test_legacy_v1_vgm_compatibility\n");
+}
+
 int main(void) {
     coproc_srv_on_system_start();
     assert(g_coproc != NULL);
 
     test_hello_decode();
     test_stock_vgm_detection_and_fallback();
+    test_legacy_v1_vgm_compatibility();
     test_flipware_vgm_hello_and_hotswap();
     test_repeated_timeouts_zero_leaks();
 

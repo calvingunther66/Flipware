@@ -154,6 +154,13 @@ bool coproc_is_available(Coproc* instance) {
     return expansion_is_connected(instance->expansion);
 }
 
+// Flipware VGM protocol v1 (and FlipperEmu's emulated VGM) negotiates 2 Mbaud
+// without sending COPROC_TASK_HELLO, whereas stock VGM 0.1.0 negotiates
+// 1,843,200 baud. Treat 2 Mbaud modules without a v2 hello as protocol v1.
+#define COPROC_LEGACY_V1_BAUD_RATE   (2000000UL)
+#define COPROC_LEGACY_V1_TASK_MASK   ((1UL << CoprocTaskCount) - 1UL)
+#define COPROC_LEGACY_V1_MAX_PAYLOAD (4096U)
+
 bool coproc_get_capabilities(Coproc* instance, CoprocCapabilities* out) {
     if(!instance || !out || !expansion_is_connection_established()) return false;
     const uint32_t gen = expansion_get_connection_generation();
@@ -165,7 +172,18 @@ bool coproc_get_capabilities(Coproc* instance, CoprocCapabilities* out) {
         *out = instance->capabilities;
     }
     furi_mutex_release(instance->pending_mutex);
-    return valid;
+    if(valid) return true;
+
+    if(expansion_get_connection_baud_rate() == COPROC_LEGACY_V1_BAUD_RATE) {
+        *out = (CoprocCapabilities){
+            .protocol_version = 1,
+            .task_mask = COPROC_LEGACY_V1_TASK_MASK,
+            .max_payload = COPROC_LEGACY_V1_MAX_PAYLOAD,
+            .baud_rate = COPROC_LEGACY_V1_BAUD_RATE,
+        };
+        return true;
+    }
+    return false;
 }
 
 bool coproc_supports(Coproc* instance, CoprocTaskType task) {
