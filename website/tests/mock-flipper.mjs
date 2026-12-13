@@ -134,6 +134,12 @@ export class MockFlipper {
         if (this.opts.protobufVersion === null) {
           return this._reply(id, undefined, { status: STATUS.NOT_IMPLEMENTED });
         }
+        if (typeof this.opts.protobufVersion === "number") {
+          return this._reply(id, undefined, { status: this.opts.protobufVersion });
+        }
+        if (this.opts.protobufVersion === "empty") {
+          return this._reply(id);
+        }
         return this._reply(id, { systemProtobufVersionResponse: this.opts.protobufVersion });
       case "storageInfoRequest":
         if (!this.opts.sd) return this._reply(id, undefined, { status: STATUS.NOT_READY });

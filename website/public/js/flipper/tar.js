@@ -72,6 +72,18 @@ export function untar(b) {
   return out;
 }
 
+// A plain single path segment safe to use under /ext/update/<folder>.
+export function isValidUpdateFolder(folder) {
+  return (
+    typeof folder === "string" &&
+    folder.length > 0 &&
+    folder.trim() === folder &&
+    !/[/\\]/.test(folder) &&
+    /^[\x20-\x7e]+$/.test(folder) &&
+    !/^\.+$/.test(folder)
+  );
+}
+
 // What the installer needs from a package: the folder that holds update.fuf
 // and the files in it, with paths relative to that folder.
 export function readPackage(entries) {
@@ -79,13 +91,16 @@ export function readPackage(entries) {
   if (!fuf) throw new Error("This is not a Flipper update package (no update.fuf inside)");
   const folder = fuf.name.includes("/") ? fuf.name.slice(0, fuf.name.lastIndexOf("/")) : "";
   if (folder.includes("/")) throw new Error("update.fuf is nested too deep in the package");
+  if (folder && !isValidUpdateFolder(folder)) {
+    throw new Error("The package has a bad update folder name: " + folder);
+  }
   const files = [];
   for (const e of entries) {
     if (e.type !== "file") continue;
     const inside = folder ? e.name.startsWith(folder + "/") : true;
     if (!inside) continue;
     const rel = folder ? e.name.slice(folder.length + 1) : e.name;
-    if (!rel || rel.split("/").some((p) => p === ".." || p === "")) {
+    if (!rel || rel.split("/").some((p) => p === "." || p === ".." || p === "")) {
       throw new Error("The package has a file with a bad name: " + e.name);
     }
     if (!/^[\x20-\x7e]+$/.test(rel)) throw new Error("The package has a file name the Flipper cannot store: " + rel);

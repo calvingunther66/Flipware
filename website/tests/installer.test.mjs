@@ -131,6 +131,13 @@ test("package reader: refuses what is not an update package", async () => {
   assert.throws(() => untar(bad), /damaged/);
   const evil = makeTar([["x/update.fuf", Buffer.from("Target: 7\n")], ["x/../../int/boom", Buffer.from("x")]]);
   assert.throws(() => readPackage(untar(evil)), /bad name/);
+  const dotDotSlash = makeTar([["././update.fuf", Buffer.from("Target: 7\n")]]);
+  assert.throws(() => readPackage(untar(dotDotSlash)), /bad update folder name/);
+  const parentFolder = makeTar([["../update.fuf", Buffer.from("Target: 7\n")]]);
+  assert.throws(() => readPackage(untar(parentFolder)), /bad update folder name/);
+  const backslashFolder = makeTar([["a\\b/update.fuf", Buffer.from("Target: 7\n")]]);
+  assert.throws(() => readPackage(untar(backslashFolder)), /bad update folder name/);
+  assert.throws(() => readPackage([{ name: "./update.fuf", type: "file", size: 10, data: Buffer.from("Target: 7\n") }]), /bad update folder name/);
 });
 
 test("package reader: a real release package, if one is around", async (t) => {
@@ -247,8 +254,18 @@ test("RPC session: remove deletes files and directories recursively and ignores 
   assert.equal(flipper.files.has("/ext/update/stale/a.bin"), false);
   // Repeated cleanup ignores ERROR_STORAGE_NOT_EXIST
   await removeUpdateFolder(session, "stale");
-  // Rejects path traversal
-  await assert.rejects(removeUpdateFolder(session, "../int"), InstallError);
+  // Rejects path traversal, dot folders, and non-single-segment folder names
+  await session.mkdir("/ext/update/keep");
+  await session.writeFile("/ext/update/keep/a.bin", new Uint8Array([9]));
+  for (const bad of ["", ".", "..", "...", "../int", "a/b", "a\\b", " stale", "stale ", "a\x00b", null]) {
+    await assert.rejects(removeUpdateFolder(session, bad), InstallError, `expected removeUpdateFolder to reject ${JSON.stringify(bad)}`);
+  }
+  assert.equal(flipper.dirs.has("/ext/update/keep"), true);
+  assert.equal(flipper.files.has("/ext/update/keep/a.bin"), true);
+  await assert.rejects(
+    installPackage(session, { folder: ".", manifest: { Target: "7" }, files: [{ name: "update.fuf", data: new Uint8Array([1]) }] }),
+    InstallError,
+  );
 });
 
 test("protobuf pre-flight: inspectDevice records version and checkFit gates below 0.6 or unknown", async () => {
@@ -278,6 +295,18 @@ test("protobuf pre-flight: inspectDevice records version and checkFit gates belo
   const ancientProblems = checkFit(ancientDev, pkg);
   assert.equal(ancientProblems.length, 1);
   assert.match(ancientProblems[0], /qFlipper/);
+
+  const { session: emptySession } = await connect({ protobufVersion: "empty" });
+  await emptySession.start();
+  const emptyDev = await inspectDevice(emptySession);
+  assert.equal(emptyDev.protobufMajor, null);
+  assert.equal(emptyDev.protobufMinor, null);
+  assert.match(checkFit(emptyDev, pkg)[0], /qFlipper/);
+
+  // Transient RPC errors (e.g. ERROR_BUSY = 4) propagate instead of being misreported as firmware too old.
+  const { session: busySession } = await connect({ protobufVersion: 4 });
+  await busySession.start();
+  await assert.rejects(inspectDevice(busySession), (e) => e instanceof RpcError && e.status === "ERROR_BUSY");
 });
 
 test("error descriptions map UPDATE_RESULT and STATUS codes to plain sentences", () => {

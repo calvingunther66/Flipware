@@ -12,6 +12,7 @@
 
 import { md5Async } from "./md5.js";
 import { RpcError } from "./rpc.js";
+import { isValidUpdateFolder } from "./tar.js";
 
 export class InstallError extends Error {
   constructor(message, { code = null, staleFolder = null } = {}) {
@@ -59,7 +60,7 @@ export function describeStatus(status) {
 }
 
 export async function removeUpdateFolder(session, folder) {
-  if (!folder || /[/\\]|\.\./.test(folder)) {
+  if (!isValidUpdateFolder(folder)) {
     throw new InstallError("Invalid update folder name.");
   }
   await session.remove(`/ext/update/${folder}`, { recursive: true });
@@ -77,7 +78,7 @@ export async function inspectDevice(session) {
       protobufMinor = proto.minor;
     }
   } catch (e) {
-    if (!(e instanceof RpcError)) throw e;
+    if (!(e instanceof RpcError && e.status === "ERROR_NOT_IMPLEMENTED")) throw e;
   }
   let sd = null;
   try {
@@ -136,6 +137,9 @@ export function checkFit(device, pkg = null) {
 
 // onStage(text), onFile(name, index, count), onProgress(sentBytes, totalBytes)
 export async function installPackage(session, pkg, { onStage = () => {}, onFile = () => {}, onProgress = () => {}, verify = true, reboot = true } = {}) {
+  if (!isValidUpdateFolder(pkg.folder)) {
+    throw new InstallError("Invalid update folder name.");
+  }
   const base = "/ext/update";
   const dir = `${base}/${pkg.folder}`;
   onStage("Making the update folder on the SD card");
