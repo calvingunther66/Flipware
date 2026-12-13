@@ -45,7 +45,7 @@ const until = async (check, what, ms = 20000) => {
   }
 };
 
-async function openPage({ flipperOpts = {}, serial = true, sha = null, hasSums = true, inlineSha = false, failTgzOnce = false, failSums = false } = {}) {
+async function openPage({ flipperOpts = {}, serial = true, sha = null, hasSums = true, inlineSha = false, failTgzOnce = false, failSums = false, releases = null } = {}) {
   const tgz = samplePackage();
   const sum = sha ?? createHash("sha256").update(tgz).digest("hex");
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/update/" });
@@ -58,15 +58,14 @@ async function openPage({ flipperOpts = {}, serial = true, sha = null, hasSums =
     name: "flpw-test",
     prerelease: false,
     date: "2026-12-07T00:00:00Z",
-    url: "https://github.com/calvingunther66/flipware/releases/tag/flpw-test",
-    notes: "",
     package: inlineSha ? { name: pkgName, size: tgz.length, sha256: sum } : { name: pkgName, size: tgz.length },
-    assets: hasSums ? [{ name: pkgName, size: tgz.length }, { name: "SHA256SUMS", size: 120 }] : [{ name: pkgName, size: tgz.length }],
+    hasSums,
   };
+  const list = releases ?? [release];
   let tgzAttempts = 0;
   const fetchMock = async (url) => {
     fetches.push(String(url));
-    if (url === "/api/releases") return Response.json({ releases: [release] });
+    if (url === "/api/releases?view=installer") return Response.json({ releases: list });
     if (url === `/api/download/flpw-test/${release.package.name}`) {
       tgzAttempts += 1;
       if (failTgzOnce && tgzAttempts === 1) return Response.json({ error: "transient error" }, { status: 502 });
@@ -363,4 +362,12 @@ test("screen stream errors never block connecting or firmware installation", asy
   $("install").click();
   await until(() => /restarted into its updater/.test($("install-status").textContent), "install completes despite stream error", 30000);
   assert.equal(flipper.rebooted, 2);
+});
+
+test("requests /api/releases?view=installer and preserves empty-state message when releases lack packages", async () => {
+  const { $, fetches } = await openPage({
+    releases: [{ tag: "v1.0.0", name: "First", prerelease: false, date: "2026-11-01T00:00:00Z", package: null, hasSums: false }],
+  });
+  await until(() => $("release").textContent.includes("No release with an update package yet"), "empty package message");
+  assert.deepEqual(fetches, ["/api/releases?view=installer"]);
 });

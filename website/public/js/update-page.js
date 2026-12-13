@@ -5,7 +5,7 @@ import { WebSerialTransport, RpcSession, NoCliError, RpcError, INPUT_TYPE } from
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
 import { inspectDevice, checkFit, installPackage, InstallError } from "./flipper/installer.js";
 import { renderScreenFrame, exportScaledPngDataUrl } from "./flipper/screen.js";
-import { loadReleases as fetchReleases, loadPackageSha256 } from "./releases-api.js";
+import { loadReleases as fetchReleases, loadPackageSha256, releaseHasSums } from "./releases-api.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -120,7 +120,7 @@ function showReleaseInfo() {
 
 async function loadReleases() {
   try {
-    const { releases, source } = await fetchReleases();
+    const { releases, source } = await fetchReleases({ view: "installer" });
     if (source !== "site") log("info", "Release list came straight from GitHub; the site's copy wasn't available.");
     state.releases = releases;
     fillReleases();
@@ -191,7 +191,7 @@ async function prepareRelease() {
       throw new InstallError(`The download doesn't match the release's checksum (got ${got.slice(0, 12)}…, expected ${expectedSha.slice(0, 12)}…). Try again; if it keeps happening, tell us on GitHub.`);
     }
     checked = " Checksum matches the release.";
-  } else if (Array.isArray(r.assets) && r.assets.some((a) => a.name === "SHA256SUMS")) {
+  } else if (releaseHasSums(r)) {
     checked = " The release's checksum file doesn't list this package, so the download couldn't be checked against it.";
   } else {
     checked = " This release has no checksum file, so the download couldn't be checked against it.";
