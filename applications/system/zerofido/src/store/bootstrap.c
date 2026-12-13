@@ -19,6 +19,7 @@
 
 #include <string.h>
 
+#include "../pin/store/state_store.h"
 #include "../zerofido_crypto.h"
 #include "../zerofido_storage.h"
 #include "../zerofido_store.h"
@@ -143,6 +144,10 @@ bool zf_store_bootstrap_wipe_app_data(Storage *storage) {
         return false;
     }
 
-    return zf_storage_for_each_dir_entry(storage, ZF_APP_DATA_DIR, name, sizeof(name),
-                                         zf_store_bootstrap_wipe_visitor, &context);
+    if (!zf_storage_for_each_dir_entry(storage, ZF_APP_DATA_DIR, name, sizeof(name),
+                                       zf_store_bootstrap_wipe_visitor, &context)) {
+        return false;
+    }
+
+    return zf_pin_state_store_clear(storage);
 }
