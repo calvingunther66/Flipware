@@ -28,6 +28,7 @@ tag with no section of its own fails the release job.
 
 ### Fixed
 - Bluetooth: fixed a pairing reboot ("MPU fault, possibly stack overflow") caused by LTO inlining STM32WPAN HCI command buffers into the BLE event handler and low stack headroom in the BT service (#178)
+- Sub-GHz: `subghz decode_raw` on the USB CLI no longer reboots the Flipper with "out of memory" (#214)
 
 ### Added
 - CLI: `screen` prints the 128x64 display as half-block characters over USB serial, and `screen -s` streams it; pair it with `input send` to drive menus (`documentation/AsciiScreen.md`)
