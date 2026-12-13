@@ -1,5 +1,6 @@
 #include "coproc_i.h"
 
+#include <expansion/expansion_module_present.h>
 #include <lib/toolbox/crc32_calc.h>
 #include <lib/toolbox/compress.h>
 
@@ -93,11 +94,12 @@ void coproc_expansion_callback(
         instance->pending_result_success = !is_error;
         instance->pending_delivered = true;
 
-        FuriApiLock lock = instance->pending_lock;
+        // Unlock while holding pending_mutex (furi_event_flag_set is
+        // non-blocking) so that once coproc_run() retires pending_job_id
+        // under pending_mutex, no callback can ever reference pending_lock
+        // again and coproc_run() can always free it safely without leaking.
+        api_lock_unlock(instance->pending_lock);
         furi_mutex_release(instance->pending_mutex);
-        // Wakes coproc_run(); ownership of freeing `lock` belongs to
-        // coproc_run() from here on, not to this callback - see coproc_run().
-        api_lock_unlock(lock);
         return;
     }
 
@@ -182,7 +184,7 @@ bool coproc_run(
     FuriApiLock lock = NULL;
     const uint32_t start_tick = furi_get_tick();
 
-    if(expansion_is_connected(instance->expansion)) {
+    if(expansion_is_connection_established()) {
         // job_mutex-serialized, so a plain increment is safe; skip 0, which
         // means "no job pending" in pending_job_id.
         do {
@@ -229,13 +231,7 @@ bool coproc_run(
     furi_mutex_release(instance->job_mutex);
 
     if(lock) {
-        if(delivered) {
-            api_lock_free(lock);
-        }
-        // else: intentionally leaked - a result may still arrive and
-        // reference it from coproc_expansion_callback(); freeing here would
-        // race a concurrent api_lock_unlock() on freed memory. Acceptable
-        // for occasional jobs; see the struct comment in coproc_i.h.
+        api_lock_free(lock);
     }
 
     if(lock) {
