@@ -26,65 +26,40 @@ static bool coproc_fallback_crc32(
     return true;
 }
 
-static bool coproc_fallback_compress(
+static bool coproc_fallback_heatshrink(
     const uint8_t* input,
     size_t input_size,
     uint8_t* output,
     size_t* output_size,
     void* context) {
-    UNUSED(context);
-
     Compress* compress =
         compress_alloc(CompressTypeHeatshrink, &compress_config_heatshrink_default);
     size_t result_size = 0;
     const bool success =
-        compress_encode(compress, (uint8_t*)input, input_size, output, *output_size, &result_size);
+        context ? compress_encode(
+                      compress, (uint8_t*)input, input_size, output, *output_size, &result_size) :
+                  compress_decode(
+                      compress, (uint8_t*)input, input_size, output, *output_size, &result_size);
     compress_free(compress);
 
     if(success) *output_size = result_size;
     return success;
 }
 
-static bool coproc_fallback_decompress(
-    const uint8_t* input,
-    size_t input_size,
-    uint8_t* output,
-    size_t* output_size,
-    void* context) {
-    UNUSED(context);
-
-    Compress* compress =
-        compress_alloc(CompressTypeHeatshrink, &compress_config_heatshrink_default);
-    size_t result_size = 0;
-    const bool success =
-        compress_decode(compress, (uint8_t*)input, input_size, output, *output_size, &result_size);
-    compress_free(compress);
-
-    if(success) *output_size = result_size;
-    return success;
-}
-
-static inline uint16_t coproc_read_u16_le(const uint8_t* p) {
-    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
-}
-
-static inline uint32_t coproc_read_u32_le(const uint8_t* p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
-           ((uint32_t)p[3] << 24);
-}
+_Static_assert(
+    sizeof(CoprocCapabilities) == COPROC_HELLO_FULL_SIZE,
+    "CoprocCapabilities must match wire layout");
 
 bool coproc_hello_decode(const uint8_t* data, size_t data_size, CoprocCapabilities* out) {
-    if(!data || !out || data_size < COPROC_HELLO_MIN_SIZE) return false;
-    if(data[0] < COPROC_PROTOCOL_VERSION) return false;
+    if(!data || !out || data_size < COPROC_HELLO_MIN_SIZE || data[0] < COPROC_PROTOCOL_VERSION) {
+        return false;
+    }
 
-    out->protocol_version = data[0];
-    out->fw_major = data[1];
-    out->fw_minor = data[2];
-    out->fw_patch = data[3];
-    out->task_mask = coproc_read_u32_le(&data[4]);
-    out->max_payload = coproc_read_u16_le(&data[8]);
-    out->reserved = coproc_read_u16_le(&data[10]);
-    out->baud_rate = data_size >= COPROC_HELLO_FULL_SIZE ? coproc_read_u32_le(&data[12]) : 0;
+    out->baud_rate = 0;
+    memcpy(
+        out,
+        data,
+        data_size >= COPROC_HELLO_FULL_SIZE ? COPROC_HELLO_FULL_SIZE : COPROC_HELLO_MIN_SIZE);
     return true;
 }
 
@@ -107,11 +82,10 @@ void coproc_expansion_callback(
             instance->capabilities_gen = expansion_get_connection_generation();
             FURI_LOG_I(
                 TAG,
-                "Module hello: fw %u.%u.%u proto v%u tasks 0x%08lx",
+                "Hello %u.%u.%u m=%lx",
                 caps.fw_major,
                 caps.fw_minor,
                 caps.fw_patch,
-                caps.protocol_version,
                 (unsigned long)caps.task_mask);
         }
         furi_mutex_release(instance->pending_mutex);
@@ -155,34 +129,20 @@ void coproc_expansion_callback(
 // share this struct through its mutexes, so an idle thread (1 KB stack plus
 // thread object and queue) bought nothing.
 void coproc_srv_on_system_start(void) {
-    Coproc* instance = malloc(sizeof(Coproc));
+    Coproc* instance = calloc(1, sizeof(Coproc));
 
     instance->job_mutex = furi_mutex_alloc(FuriMutexTypeNormal);
-    instance->next_job_id = 0;
     instance->pending_mutex = furi_mutex_alloc(FuriMutexTypeNormal);
-    instance->pending_job_id = 0;
-    instance->pending_output = NULL;
-    instance->pending_output_capacity = 0;
-    instance->pending_result_size = 0;
-    instance->pending_result_success = false;
-    instance->pending_delivered = false;
     instance->pending_event = furi_event_flag_alloc();
-    memset(&instance->capabilities, 0, sizeof(instance->capabilities));
-    instance->capabilities_gen = 0;
-
-    for(size_t i = 0; i < CoprocTaskCount; i++) {
-        instance->fallbacks[i] = NULL;
-        instance->fallback_contexts[i] = NULL;
-    }
 
     instance->expansion = furi_record_open(RECORD_EXPANSION);
     expansion_set_coproc_callback(instance->expansion, coproc_expansion_callback, instance);
 
     coproc_register_fallback(instance, CoprocTaskCrc32, coproc_fallback_crc32, NULL);
     coproc_register_fallback(
-        instance, CoprocTaskCompressHeatshrink, coproc_fallback_compress, NULL);
+        instance, CoprocTaskCompressHeatshrink, coproc_fallback_heatshrink, (void*)1);
     coproc_register_fallback(
-        instance, CoprocTaskDecompressHeatshrink, coproc_fallback_decompress, NULL);
+        instance, CoprocTaskDecompressHeatshrink, coproc_fallback_heatshrink, NULL);
     // CoprocTaskHidInject and CoprocTaskGpio act on the module's own hardware,
     // so they have no local fallback: coproc_run() returns false without one.
 
@@ -195,10 +155,7 @@ bool coproc_is_available(Coproc* instance) {
 }
 
 bool coproc_get_capabilities(Coproc* instance, CoprocCapabilities* out) {
-    furi_check(instance);
-    furi_check(out);
-
-    if(!expansion_is_connection_established()) return false;
+    if(!instance || !out || !expansion_is_connection_established()) return false;
     const uint32_t gen = expansion_get_connection_generation();
     if(gen == 0) return false;
 

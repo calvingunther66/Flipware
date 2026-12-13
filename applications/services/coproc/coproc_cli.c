@@ -14,57 +14,44 @@
 #define COPROC_CLI_GPIO_TIMEOUT_MS (500UL)
 
 static void coproc_cli_print_usage(void) {
-    printf("Usage:\r\n");
-    printf("vgm info\r\n");
-    printf("vgm gpio <pin> <cmd> [arg]\r\n");
-    printf("  pin: RP2040 GPIO on the VGM breakout (16, 17, 21-29; ADC on 26-29)\r\n");
-    printf("  cmd:\r\n");
-    printf("    mode <in|out|up|down>  set direction / pull\r\n");
-    printf("    write <0|1>            drive an output pin\r\n");
-    printf("    read                   read the pin level\r\n");
-    printf("    adc                    raw 12-bit ADC sample and mV\r\n");
+    printf("Usage:\r\n"
+           "vgm info\r\n"
+           "vgm gpio <pin> <cmd> [arg]\r\n"
+           "  pin: RP2040 GPIO on the VGM breakout (16, 17, 21-29; ADC on 26-29)\r\n"
+           "  cmd:\r\n"
+           "    mode <in|out|up|down>  set direction / pull\r\n"
+           "    write <0|1>            drive an output pin\r\n"
+           "    read                   read the pin level\r\n"
+           "    adc                    raw 12-bit ADC sample and mV\r\n");
 }
 
 static void coproc_cli_info(void) {
     Coproc* coproc = furi_record_open(RECORD_COPROC);
+    CoprocCapabilities caps;
     if(!coproc_is_available(coproc)) {
         printf("VGM: not attached\r\n");
+    } else if(!coproc_get_capabilities(coproc, &caps)) {
+        printf("VGM: stock fw (no coproc)\r\n");
     } else {
-        CoprocCapabilities caps;
-        if(!coproc_get_capabilities(coproc, &caps)) {
-            printf("VGM: attached (stock firmware, no Flipware coprocessor support)\r\n");
-        } else {
-            printf(
-                "VGM: Flipware %u.%u.%u (coproc v%u, tasks 0x%08lx, max %u B)\r\n",
-                caps.fw_major,
-                caps.fw_minor,
-                caps.fw_patch,
-                caps.protocol_version,
-                (unsigned long)caps.task_mask,
-                caps.max_payload);
-        }
+        printf(
+            "VGM: Flipware %u.%u.%u (v%u, tasks 0x%lx, max %uB)\r\n",
+            caps.fw_major,
+            caps.fw_minor,
+            caps.fw_patch,
+            caps.protocol_version,
+            (unsigned long)caps.task_mask,
+            caps.max_payload);
     }
     furi_record_close(RECORD_COPROC);
 }
 
-static const char* coproc_cli_gpio_status_name(uint8_t status) {
-    switch(status) {
-    case CoprocGpioStatusOk:
-        return "ok";
-    case CoprocGpioStatusBadPin:
-        return "refused: not a VGM breakout pin";
-    case CoprocGpioStatusBadOp:
-        return "refused: unknown op";
-    case CoprocGpioStatusBadArg:
-        return "refused: bad argument";
-    case CoprocGpioStatusNoAdc:
-        return "refused: pin has no ADC (26-29 only)";
-    case CoprocGpioStatusNotOutput:
-        return "refused: pin is not an output (vgm gpio <pin> mode out)";
-    default:
-        return "unknown status";
-    }
-}
+static const char* const coproc_cli_gpio_errors[] = {
+    [CoprocGpioStatusBadPin] = "not a VGM breakout pin",
+    [CoprocGpioStatusBadOp] = "unknown op",
+    [CoprocGpioStatusBadArg] = "bad argument",
+    [CoprocGpioStatusNoAdc] = "pin has no ADC (26-29 only)",
+    [CoprocGpioStatusNotOutput] = "pin is not an output (vgm gpio <pin> mode out)",
+};
 
 static bool coproc_cli_parse_mode(const char* word, uint8_t* mode) {
     if(!strcmp(word, "in") || !strcmp(word, "input")) {
@@ -123,41 +110,40 @@ static void coproc_cli_gpio(FuriString* args) {
         }
 
         Coproc* coproc = furi_record_open(RECORD_COPROC);
-        if(!coproc_is_available(coproc)) {
-            furi_record_close(RECORD_COPROC);
-            printf(
-                "No VGM attached (check GPIO connection and Settings -> Expansion Modules)\r\n");
-            break;
-        }
-        if(!coproc_supports(coproc, CoprocTaskGpio)) {
-            furi_record_close(RECORD_COPROC);
-            printf(
-                "Attached VGM firmware does not support coprocessor GPIO (install Flipware VGM firmware)\r\n");
-            break;
-        }
-
         uint8_t result[COPROC_GPIO_RECORD_SIZE] = {0};
         size_t result_size = sizeof(result);
-        const bool ok = coproc_run(
-            coproc,
-            CoprocTaskGpio,
-            record,
-            sizeof(record),
-            result,
-            &result_size,
-            COPROC_CLI_GPIO_TIMEOUT_MS,
-            NULL);
+        bool ok = false;
+        if(!coproc_is_available(coproc)) {
+            printf("VGM: not attached\r\n");
+        } else if(!coproc_supports(coproc, CoprocTaskGpio)) {
+            printf("VGM: no GPIO coproc (install Flipware VGM fw)\r\n");
+        } else {
+            ok = coproc_run(
+                coproc,
+                CoprocTaskGpio,
+                record,
+                sizeof(record),
+                result,
+                &result_size,
+                COPROC_CLI_GPIO_TIMEOUT_MS,
+                NULL);
+            if(!ok || result_size != COPROC_GPIO_RECORD_SIZE) {
+                printf("VGM: GPIO request timed out\r\n");
+                ok = false;
+            }
+        }
         furi_record_close(RECORD_COPROC);
 
-        if(!ok || result_size != COPROC_GPIO_RECORD_SIZE) {
-            printf("VGM timed out or failed to answer GPIO request\r\n");
-            break;
-        }
+        if(!ok) break;
 
         const uint8_t status = result[0];
         const uint16_t value = (uint16_t)(result[1] | (result[2] << 8));
         if(status != CoprocGpioStatusOk) {
-            printf("GPIO %d: %s\r\n", pin, coproc_cli_gpio_status_name(status));
+            if(status < COUNT_OF(coproc_cli_gpio_errors) && coproc_cli_gpio_errors[status]) {
+                printf("GPIO %d: refused: %s\r\n", pin, coproc_cli_gpio_errors[status]);
+            } else {
+                printf("GPIO %d: unknown status\r\n", pin);
+            }
             break;
         }
 
@@ -183,14 +169,10 @@ static void coproc_cli(PipeSide* pipe, FuriString* args, void* context) {
     UNUSED(context);
     FuriString* cmd = furi_string_alloc();
 
-    if(args_read_string_and_trim(args, cmd)) {
-        if(furi_string_cmp_str(cmd, "gpio") == 0) {
-            coproc_cli_gpio(args);
-        } else if(furi_string_cmp_str(cmd, "info") == 0) {
-            coproc_cli_info();
-        } else {
-            coproc_cli_print_usage();
-        }
+    if(args_read_string_and_trim(args, cmd) && furi_string_cmp_str(cmd, "gpio") == 0) {
+        coproc_cli_gpio(args);
+    } else if(furi_string_cmp_str(cmd, "info") == 0) {
+        coproc_cli_info();
     } else {
         coproc_cli_print_usage();
     }

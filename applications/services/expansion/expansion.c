@@ -263,12 +263,14 @@ static void expansion_control_handler_connection_established(
     Expansion* instance,
     const ExpansionMessageData* data) {
     UNUSED(data);
-    if(instance->state != ExpansionStateRunning &&
-       instance->state != ExpansionStateConnectionEstablished) {
+    if(instance->state != ExpansionStateRunning) {
         return;
     }
 
     instance->state = ExpansionStateConnectionEstablished;
+    uint32_t next_gen = expansion_connection_generation + 1;
+    if(next_gen == 0) next_gen = 1;
+    expansion_connection_generation = next_gen;
 }
 
 static void
@@ -337,15 +339,9 @@ static int32_t expansion_control(void* context) {
 
         furi_check(message.type < COUNT_OF(expansion_control_handlers));
         expansion_control_handlers[message.type](instance, &message.data);
-        const bool was_connected = expansion_connection_established;
-        const bool now_connected = instance->state == ExpansionStateConnectionEstablished;
-        if(!was_connected && now_connected) {
-            uint32_t next_gen = expansion_connection_generation + 1;
-            if(next_gen == 0) next_gen = 1;
-            expansion_connection_generation = next_gen;
-        }
-        expansion_module_present = instance->state == ExpansionStateRunning || now_connected;
-        expansion_connection_established = now_connected;
+        expansion_module_present = instance->state == ExpansionStateRunning ||
+                                   instance->state == ExpansionStateConnectionEstablished;
+        expansion_connection_established = instance->state == ExpansionStateConnectionEstablished;
 
         if(message.api_lock != NULL) {
             api_lock_unlock(message.api_lock);
