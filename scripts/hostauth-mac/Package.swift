@@ -14,6 +14,11 @@ let package = Package(
                 .linkedFramework("LocalAuthentication"),
                 .linkedFramework("Security"),
             ]
-        )
+        ),
+        .testTarget(
+            name: "flipware-authTests",
+            dependencies: ["flipware-auth"],
+            path: "Tests/flipware-authTests"
+        ),
     ]
 )

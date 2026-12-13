@@ -64,14 +64,19 @@
       <li class="panel" id="step-connect">
         <h2><span class="num">2</span> Connect your Flipper</h2>
         <p class="note">Unlock it if it has a PIN, close qFlipper and any other tab that uses it, then press
-          Connect and pick the Flipper in the list.</p>
+          Connect and pick the Flipper in the list. A Flipper this browser was allowed to use before
+          reconnects automatically.</p>
         <button type="button" class="btn" id="connect">Connect</button>
         <div id="device" class="device" hidden>
+          <div id="screen-wrap" class="lcd device-lcd">
+            <canvas id="screen" width="128" height="64" role="img" aria-label="Live Flipper Zero screen"></canvas>
+            <div id="screen-updating" class="screen-updating" hidden>Updating…</div>
+          </div>
           <dl>
-            <dt>Name</dt><dd id="d-name"></dd>
-            <dt>Firmware</dt><dd id="d-firmware"></dd>
-            <dt>Hardware</dt><dd id="d-target"></dd>
-            <dt>SD card</dt><dd id="d-sd"></dd>
+            <div class="device-field"><dt>Name:</dt><dd id="d-name"></dd></div>
+            <div class="device-field"><dt>Firmware:</dt><dd id="d-firmware"></dd></div>
+            <div class="device-field"><dt>Hardware:</dt><dd id="d-target"></dd></div>
+            <div class="device-field"><dt>SD card:</dt><dd id="d-sd"></dd></div>
           </dl>
         </div>
         <p id="connect-status" class="status" role="status"></p>
@@ -81,11 +86,14 @@
         <h2><span class="num">3</span> Install</h2>
         <p class="note">The package is copied to the SD card and checked, then the Flipper restarts into its
           updater. Keep the cable in until the Flipper is back on its desktop.</p>
-        <button type="button" class="btn primary" id="install" disabled>Install</button>
+        <div class="actions">
+          <button type="button" class="btn primary" id="install" disabled>Install</button>
+          <button type="button" class="btn" id="stop-wait" hidden>Stop waiting</button>
+        </div>
         <div class="progress" id="progress" hidden>
           <div class="bar" id="progress-bar" role="progressbar" aria-label="Firmware installation progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%"><span id="bar"></span></div>
-          <p id="stage" class="small" aria-live="polite" aria-atomic="true"></p>
         </div>
+        <p id="stage" class="small" aria-live="polite" aria-atomic="true"></p>
         <p id="install-status" class="status" role="status"></p>
       </li>
     </ol>

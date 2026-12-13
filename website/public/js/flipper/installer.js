@@ -63,8 +63,31 @@ export function checkFit(device, pkg) {
 
 // onStage(text), onFile(name, index, count), onProgress(sentBytes, totalBytes)
 export async function installPackage(session, pkg, { onStage = () => {}, onFile = () => {}, onProgress = () => {}, verify = true, reboot = true } = {}) {
+  const folder = pkg?.folder;
+  if (
+    typeof folder !== "string" ||
+    !folder ||
+    folder === "." ||
+    folder === ".." ||
+    folder.includes("/") ||
+    folder.includes("\\") ||
+    !/^[A-Za-z0-9._-]+$/.test(folder)
+  ) {
+    throw new InstallError(`The package has an unsafe folder name: ${folder}`);
+  }
+  for (const f of pkg.files) {
+    if (
+      typeof f?.name !== "string" ||
+      !f.name ||
+      f.name.includes("\\") ||
+      f.name.split("/").some((p) => p === "." || p === ".." || p === "") ||
+      !/^[\x20-\x7e]+$/.test(f.name)
+    ) {
+      throw new InstallError(`The package has a file with a bad name: ${f?.name}`);
+    }
+  }
   const base = "/ext/update";
-  const dir = `${base}/${pkg.folder}`;
+  const dir = `${base}/${folder}`;
   onStage("Making the update folder on the SD card");
   await session.mkdir(base);
   await session.mkdir(dir);
