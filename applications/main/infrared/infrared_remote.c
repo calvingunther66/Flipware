@@ -136,18 +136,21 @@ InfraredErrorCode infrared_remote_append_signal(
     const InfraredSignal* signal,
     const char* name) {
     Storage* storage = furi_record_open(RECORD_STORAGE);
-    FlipperFormat* ff = flipper_format_file_alloc(storage);
+    FlipperFormat* ff = flipper_format_buffered_file_alloc(storage);
 
     InfraredErrorCode error = InfraredErrorCodeNone;
     const char* path = furi_string_get_cstr(remote->path);
 
     do {
-        if(!flipper_format_file_open_append(ff, path)) {
+        if(!flipper_format_buffered_file_open_append(ff, path)) {
             error = InfraredErrorCodeFileOperationFailed;
             break;
         }
 
         error = infrared_signal_save(signal, ff, name);
+        if(!flipper_format_buffered_file_close(ff) && !INFRARED_ERROR_PRESENT(error)) {
+            error = InfraredErrorCodeFileOperationFailed;
+        }
         if(INFRARED_ERROR_PRESENT(error)) break;
 
         StringArray_push_back(remote->signal_names, name);

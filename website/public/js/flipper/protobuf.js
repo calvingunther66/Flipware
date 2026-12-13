@@ -28,6 +28,9 @@ export const MAIN = {
   storageMkdirRequest: 13,
   storageMd5sumRequest: 14,
   storageMd5sumResponse: 15,
+  guiStartScreenStreamRequest: 20,
+  guiStopScreenStreamRequest: 21,
+  guiScreenFrame: 22,
 };
 
 const CONTENT_NAME = Object.fromEntries(Object.entries(MAIN).map(([k, v]) => [v, k]));
@@ -75,6 +78,13 @@ export const UPDATE_RESULT = {
 };
 
 export const REBOOT_MODE = { OS: 0, DFU: 1, UPDATE: 2 };
+
+export const SCREEN_ORIENTATION = {
+  HORIZONTAL: 0,
+  HORIZONTAL_FLIP: 1,
+  VERTICAL: 2,
+  VERTICAL_FLIP: 3,
+};
 
 // ---- Writer -------------------------------------------------------------
 
@@ -180,6 +190,8 @@ const BODY = {
   systemDeviceInfoRequest: () => new Uint8Array(0),
   systemProtobufVersionRequest: () => new Uint8Array(0),
   stopSession: () => new Uint8Array(0),
+  guiStartScreenStreamRequest: () => new Uint8Array(0),
+  guiStopScreenStreamRequest: () => new Uint8Array(0),
   systemUpdateRequest: (a) => {
     const w = new Writer();
     w.string(1, a.updateManifest);
@@ -326,6 +338,10 @@ const DECODE = {
     };
   },
   storageMd5sumResponse: (b) => ({ md5sum: decodeFields(b)[1] ? utf8d.decode(decodeFields(b)[1]) : "" }),
+  guiScreenFrame: (b) => {
+    const f = decodeFields(b);
+    return { data: f[1] || new Uint8Array(0), orientation: f[2] || 0 };
+  },
 };
 
 // Try to take one length-delimited PB.Main off the front of buf.

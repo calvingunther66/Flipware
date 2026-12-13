@@ -11,11 +11,24 @@
 #pragma once
 
 #include <furi_hal_serial_types.h>
+#include <furi/core/semaphore.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
 
 #include "expansion.h"
+
+/**
+ * @brief Outbound coprocessor job request handed off to the worker thread.
+ */
+typedef struct {
+    uint16_t job_id;
+    uint8_t task_type;
+    const uint8_t* data;
+    size_t data_size;
+    bool success;
+    FuriSemaphore* done;
+} ExpansionCoprocTxRequest;
 
 /**
  * @brief Expansion worker opaque type declaration.
@@ -130,3 +143,34 @@ bool expansion_worker_coproc_send(
     uint8_t task_type,
     const uint8_t* data,
     size_t data_size);
+
+/**
+ * @brief Non-blocking enqueue of a coprocessor job request to the worker thread.
+ *
+ * Caller retains ownership of `req` until `req->done` is signaled or
+ * `expansion_worker_coproc_cancel()` returns.
+ *
+ * @param[in,out] instance pointer to the worker instance.
+ * @param[in,out] req      request struct whose `done` semaphore will be released on completion.
+ * @returns true if enqueued, false if the worker is closed or queue is full.
+ */
+bool expansion_worker_coproc_enqueue(ExpansionWorker* instance, ExpansionCoprocTxRequest* req);
+
+/**
+ * @brief Detach a previously enqueued coprocessor request on caller timeout.
+ *
+ * After this call returns, the worker is guaranteed never to touch `req` or
+ * `req->done` again.
+ *
+ * @param[in,out] instance pointer to the worker instance.
+ * @param[in]     req      request pointer previously passed to expansion_worker_coproc_enqueue().
+ */
+void expansion_worker_coproc_cancel(ExpansionWorker* instance, ExpansionCoprocTxRequest* req);
+
+/**
+ * @brief Compute the bounded wait timeout (in ms) for a coprocessor job of `data_size` bytes.
+ *
+ * @param[in] data_size size of the job payload in bytes.
+ * @returns timeout in milliseconds.
+ */
+uint32_t expansion_worker_coproc_wait_timeout_ms(size_t data_size);
