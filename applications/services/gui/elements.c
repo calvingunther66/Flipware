@@ -4,7 +4,7 @@
 #include <furi_hal_resources.h>
 #include <furi_hal.h>
 
-#include <gui/canvas.h>
+#include <gui/canvas_i.h>
 #include <gui/icon_i.h>
 #include <gui/icon_animation_i.h>
 
@@ -663,13 +663,11 @@ void elements_string_fit_width(Canvas* canvas, FuriString* string, size_t width)
     furi_check(canvas);
     furi_check(string);
 
-    size_t len_px = canvas_string_width(canvas, furi_string_get_cstr(string));
-    if(len_px > width) {
-        width -= canvas_string_width(canvas, "...");
-        do {
-            furi_string_left(string, furi_string_size(string) - 1);
-            len_px = canvas_string_width(canvas, furi_string_get_cstr(string));
-        } while(len_px > width);
+    size_t ellipsis_width = canvas_string_width(canvas, "...");
+    size_t fit_len = 0;
+    if(!canvas_string_fit_width(
+           canvas, furi_string_get_cstr(string), width, ellipsis_width, &fit_len)) {
+        furi_string_left(string, fit_len);
         furi_string_cat(string, "...");
     }
 }
@@ -699,16 +697,16 @@ void elements_scrollable_text_line_centered(
 
     FuriString* line = furi_string_alloc_set(string);
 
-    size_t len_px = canvas_string_width(canvas, furi_string_get_cstr(line));
     bool marquee = momentum_settings.scroll_marquee;
-    if(len_px > width) {
+    if(!canvas_string_fit_width(canvas, furi_string_get_cstr(line), width, 0, NULL)) {
         if(centered && !marquee) {
             centered = false;
             x -= width / 2;
         }
 
         if(ellipsis) {
-            width -= canvas_string_width(canvas, "...");
+            size_t ellipsis_width = canvas_string_width(canvas, "...");
+            width = (width > ellipsis_width) ? (width - ellipsis_width) : 0;
         }
 
         // Calculate scroll size
@@ -747,10 +745,9 @@ void elements_scrollable_text_line_centered(
             }
         }
 
-        len_px = canvas_string_width(canvas, furi_string_get_cstr(line));
-        while(len_px > width) {
-            furi_string_left(line, furi_string_size(line) - 1);
-            len_px = canvas_string_width(canvas, furi_string_get_cstr(line));
+        size_t fit_len = 0;
+        if(!canvas_string_fit_width(canvas, furi_string_get_cstr(line), width, 0, &fit_len)) {
+            furi_string_left(line, fit_len);
         }
 
         if(ellipsis) {
