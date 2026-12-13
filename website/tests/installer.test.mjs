@@ -20,7 +20,7 @@ import { SCREEN_ORIENTATION } from "../public/js/flipper/protobuf.js";
 import { decodeFrameToRgba } from "../public/js/flipper/screen.js";
 import { gunzip, untar, readPackage } from "../public/js/flipper/tar.js";
 import { md5, md5Async } from "../public/js/flipper/md5.js";
-import { inspectDevice, installPackage, checkFit, InstallError } from "../public/js/flipper/installer.js";
+import { inspectDevice, installPackage, checkFit, InstallError, removeUpdateFolder, describeUpdateResult, describeStatus } from "../public/js/flipper/installer.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -133,6 +133,13 @@ test("package reader: refuses what is not an update package", async () => {
   assert.throws(() => untar(bad), /damaged/);
   const evil = makeTar([["x/update.fuf", Buffer.from("Target: 7\n")], ["x/../../int/boom", Buffer.from("x")]]);
   assert.throws(() => readPackage(untar(evil)), /bad name/);
+  const dotDotSlash = makeTar([["././update.fuf", Buffer.from("Target: 7\n")]]);
+  assert.throws(() => readPackage(untar(dotDotSlash)), /unsafe folder name/);
+  const parentFolder = makeTar([["../update.fuf", Buffer.from("Target: 7\n")]]);
+  assert.throws(() => readPackage(untar(parentFolder)), /unsafe folder name/);
+  const backslashFolder = makeTar([["a\\b/update.fuf", Buffer.from("Target: 7\n")]]);
+  assert.throws(() => readPackage(untar(backslashFolder)), /unsafe folder name/);
+  assert.throws(() => readPackage([{ name: "./update.fuf", type: "file", size: 10, data: Buffer.from("Target: 7\n") }]), /unsafe folder name/);
 });
 
 test("package reader: rejects traversal, dot, backslash, and unsafe folder or entry paths", async () => {
@@ -336,8 +343,91 @@ test("install: the updater refusing the package is reported, no restart", async 
   // Make the mock lose update.fuf so the updater refuses it.
   const realSet = flipper.files.set.bind(flipper.files);
   flipper.files.set = (k, v) => (k.endsWith("update.fuf") ? flipper.files : realSet(k, v));
-  await assert.rejects(installPackage(session, pkg, { verify: false }), /refused the package: ManifestFolderNotFound/);
+  await assert.rejects(
+    installPackage(session, pkg, { verify: false }),
+    (e) =>
+      e instanceof InstallError &&
+      /refused the package \(manifest folder not found\)/.test(e.message) &&
+      e.code === "ManifestFolderNotFound" &&
+      e.staleFolder === "f7-update-test",
+  );
   assert.equal(flipper.rebooted, null);
+});
+
+test("RPC session: remove deletes files and directories recursively and ignores missing paths", async () => {
+  const { flipper, session } = await connect();
+  await session.start();
+  await session.mkdir("/ext/update");
+  await session.mkdir("/ext/update/stale");
+  await session.writeFile("/ext/update/stale/a.bin", new Uint8Array([1, 2, 3]));
+  // Non-recursive delete of non-empty dir fails with ERROR_STORAGE_DIR_NOT_EMPTY
+  await assert.rejects(session.remove("/ext/update/stale"), (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_DIR_NOT_EMPTY");
+  // Recursive cleanup via removeUpdateFolder succeeds and removes children
+  await removeUpdateFolder(session, "stale");
+  assert.equal(flipper.dirs.has("/ext/update/stale"), false);
+  assert.equal(flipper.files.has("/ext/update/stale/a.bin"), false);
+  // Repeated cleanup ignores ERROR_STORAGE_NOT_EXIST
+  await removeUpdateFolder(session, "stale");
+  // Rejects path traversal, dot folders, and non-single-segment folder names
+  await session.mkdir("/ext/update/keep");
+  await session.writeFile("/ext/update/keep/a.bin", new Uint8Array([9]));
+  for (const bad of ["", ".", "..", "...", "../int", "a/b", "a\\b", " stale", "stale ", "a\x00b", null]) {
+    await assert.rejects(removeUpdateFolder(session, bad), InstallError, `expected removeUpdateFolder to reject ${JSON.stringify(bad)}`);
+  }
+  assert.equal(flipper.dirs.has("/ext/update/keep"), true);
+  assert.equal(flipper.files.has("/ext/update/keep/a.bin"), true);
+  await assert.rejects(
+    installPackage(session, { folder: ".", manifest: { Target: "7" }, files: [{ name: "update.fuf", data: new Uint8Array([1]) }] }),
+    InstallError,
+  );
+});
+
+test("protobuf pre-flight: inspectDevice records version and checkFit gates below 0.6 or unknown", async () => {
+  const pkg = readPackage(untar(await gunzip(samplePackage())));
+
+  const { session: okSession } = await connect({ protobufVersion: { major: 0, minor: 6 } });
+  await okSession.start();
+  const okDev = await inspectDevice(okSession);
+  assert.equal(okDev.protobufMajor, 0);
+  assert.equal(okDev.protobufMinor, 6);
+  assert.deepEqual(checkFit(okDev, pkg), []);
+
+  const { session: oldSession } = await connect({ protobufVersion: { major: 0, minor: 5 } });
+  await oldSession.start();
+  const oldDev = await inspectDevice(oldSession);
+  assert.equal(oldDev.protobufMajor, 0);
+  assert.equal(oldDev.protobufMinor, 5);
+  const oldProblems = checkFit(oldDev, pkg);
+  assert.equal(oldProblems.length, 1);
+  assert.match(oldProblems[0], /0\.5.*qFlipper/);
+
+  const { session: ancientSession } = await connect({ protobufVersion: null });
+  await ancientSession.start();
+  const ancientDev = await inspectDevice(ancientSession);
+  assert.equal(ancientDev.protobufMajor, null);
+  assert.equal(ancientDev.protobufMinor, null);
+  const ancientProblems = checkFit(ancientDev, pkg);
+  assert.equal(ancientProblems.length, 1);
+  assert.match(ancientProblems[0], /qFlipper/);
+
+  const { session: emptySession } = await connect({ protobufVersion: "empty" });
+  await emptySession.start();
+  const emptyDev = await inspectDevice(emptySession);
+  assert.equal(emptyDev.protobufMajor, null);
+  assert.equal(emptyDev.protobufMinor, null);
+  assert.match(checkFit(emptyDev, pkg)[0], /qFlipper/);
+
+  // Transient RPC errors (e.g. ERROR_BUSY = 4) propagate instead of being misreported as firmware too old.
+  const { session: busySession } = await connect({ protobufVersion: 4 });
+  await busySession.start();
+  await assert.rejects(inspectDevice(busySession), (e) => e instanceof RpcError && e.status === "ERROR_BUSY");
+});
+
+test("error descriptions map UPDATE_RESULT and STATUS codes to plain sentences", () => {
+  assert.equal(describeUpdateResult("TargetMismatch"), "package is for a different hardware target");
+  assert.equal(describeUpdateResult("IntFull"), "internal storage is full");
+  assert.equal(describeStatus("ERROR_STORAGE_NOT_READY"), "the SD card is not ready or was removed");
+  assert.equal(describeStatus("ERROR_STORAGE_INTERNAL"), "an SD card read/write error occurred");
 });
 
 test("fit check: target, card and room", async () => {
