@@ -46,14 +46,14 @@ function fakePort(flipper, info = USB_FILTER) {
         }, 5);
       };
     },
+    async setSignals() {},
     disconnect() {
       if (controller) {
         const c = controller;
         controller = null;
-        c.error(new Error("disconnected"));
+        c.error(new Error("device lost"));
       }
     },
-    async setSignals() {},
     async close() {
       controller = null;
       this.closed = true;
@@ -70,10 +70,15 @@ const until = async (check, what, ms = 20000) => {
   }
 };
 
+let cleanupPrevPage = null;
+
 async function openPage({
   flipperOpts = {},
   serial = true,
   sha = null,
+  openError = null,
+  failReleases = false,
+  clipboard = undefined,
   hasSums = true,
   inlineSha = false,
   failTgzOnce = false,
@@ -83,6 +88,10 @@ async function openPage({
   requestPort = null,
   pollConfig = null,
 } = {}) {
+  if (cleanupPrevPage) {
+    cleanupPrevPage();
+    cleanupPrevPage = null;
+  }
   const tgz = samplePackage();
   const sum = sha ?? createHash("sha256").update(tgz).digest("hex");
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/update/" });
@@ -90,7 +99,24 @@ async function openPage({
   const proto = await loadProto();
   let flipper = new MockFlipper(proto, flipperOpts);
   let currentPort = null;
+  const canvasOps = { putImageData: [], clearRect: 0, drawImage: [], fillRect: [] };
+  window.HTMLCanvasElement.prototype.getContext = function (kind) {
+    if (kind !== "2d") return null;
+    return {
+      createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: (img, x, y) => canvasOps.putImageData.push({ width: img.width, height: img.height, x, y, data: img.data }),
+      clearRect: () => {
+        canvasOps.clearRect++;
+      },
+      fillRect: (x, y, w, h) => canvasOps.fillRect.push({ x, y, w, h }),
+      drawImage: (src, x, y, w, h) => canvasOps.drawImage.push({ w, h }),
+    };
+  };
+  window.HTMLCanvasElement.prototype.toDataURL = function () {
+    return "data:image/png;base64,iVBORw0KGgo=";
+  };
   const fetches = [];
+  let releaseFailLeft = typeof failReleases === "number" ? failReleases : failReleases ? Infinity : 0;
   const pkgName = "flipper-z-f7-update-flpw-test.tgz";
   const release = {
     tag: "flpw-test",
@@ -104,7 +130,14 @@ async function openPage({
   let tgzAttempts = 0;
   const fetchMock = async (url) => {
     fetches.push(String(url));
-    if (url === "/api/releases?view=installer") return Response.json({ releases: list });
+    const parsedUrl = new URL(String(url), "https://flipware-fw.dev");
+    if (url === "/api/releases?view=installer" || parsedUrl.hostname === "api.github.com") {
+      if (releaseFailLeft > 0) {
+        releaseFailLeft--;
+        return new Response("{}", { status: 502 });
+      }
+      return Response.json({ releases: list });
+    }
     if (url === `/api/download/flpw-test/${release.package.name}`) {
       tgzAttempts += 1;
       if (failTgzOnce && tgzAttempts === 1) return Response.json({ error: "transient error" }, { status: 502 });
@@ -118,11 +151,25 @@ async function openPage({
     return new Response("{}", { status: 404 });
   };
   Object.defineProperty(window, "isSecureContext", { value: true });
+  let openErrToThrow = openError;
   let requestCount = 0;
   const serialApi = {
     requestPort: async (...args) => {
       requestCount++;
-      if (requestPort) return requestPort(...args);
+      if (openErrToThrow) {
+        const err = openErrToThrow;
+        openErrToThrow = null;
+        return {
+          async open() {
+            throw err;
+          },
+          async close() {},
+        };
+      }
+      if (requestPort) {
+        currentPort = requestPort(...args);
+        return currentPort;
+      }
       if (currentPort) flipper = new MockFlipper(proto, flipperOpts);
       currentPort = fakePort(flipper);
       return currentPort;
@@ -130,26 +177,18 @@ async function openPage({
     getPorts: async () => (getPorts ? getPorts() : []),
   };
   const nav = serial ? { serial: serialApi } : {};
+  if (clipboard !== undefined) nav.clipboard = clipboard;
   // The page module reads these as globals.
   Object.assign(globalThis, { window, document: window.document, fetch: fetchMock, HTMLElement: window.HTMLElement });
   Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
   window.gtag = () => {};
-  // Stub canvas 2D/PNG in jsdom so live screen rendering and Save PNG work cleanly without native canvas.
-  const canvasStats = { puts: 0, clearRect: 0 };
-  const fakePng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-  window.HTMLCanvasElement.prototype.getContext = function () {
-    return {
-      imageSmoothingEnabled: true,
-      createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
-      putImageData: () => { canvasStats.puts++; },
-      clearRect: () => { canvasStats.clearRect++; },
-      drawImage: () => {},
-    };
-  };
-  window.HTMLCanvasElement.prototype.toDataURL = () => fakePng;
   const mod = await import(`../public/js/update-page.js?${Math.random()}`);
   if (pollConfig) Object.assign(mod.pollConfig, pollConfig);
   const $ = (id) => window.document.getElementById(id);
+  cleanupPrevPage = () => {
+    const sw = $("stop-wait");
+    if (sw && !sw.hidden) sw.click();
+  };
   return {
     window,
     $,
@@ -158,7 +197,7 @@ async function openPage({
     flipper,
     proto,
     fetches,
-    canvasStats,
+    canvasOps,
     getRequestCount: () => requestCount,
   };
 }
@@ -314,63 +353,277 @@ test("no SD card: Install stays off and the page says why", async () => {
   assert.match($("install-status").textContent, /no SD card/);
 });
 
-test("connected sidebar streams live screen, sends remote input events, respects form focus, and exports PNG", async () => {
-  const { window, $, flipper, canvasStats } = await openPage();
+test("release load failure shows inline Retry button that recovers", async () => {
+  // First 2 requests (/api/releases + GitHub fallback) fail, then Retry succeeds.
+  const { $ } = await openPage({ failReleases: 2 });
+  await until(() => $("package-status").className.includes("bad"), "release error");
+  const retryBtn = $("package-status").querySelector("button");
+  assert.equal(retryBtn?.textContent, "Retry");
+  retryBtn.click();
+  await until(() => $("release").value === "flpw-test", "release retry success");
+  assert.ok(!$("package-status").className.includes("bad"));
+});
+
+test("distinct port-open errors show accurate message, Retry button, and /faq/#no-answer link", async () => {
+  const secErr = Object.assign(new Error("permission denied"), { name: "SecurityError" });
+  const { $ } = await openPage({ openError: secErr });
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").className.includes("bad"), "security error");
+  assert.match($("connect-status").textContent, /permissions/i);
+  const link = $("connect-status").querySelector("a");
+  assert.equal(link?.getAttribute("href"), "/faq/#no-answer");
+  const retryBtn = $("connect-status").querySelector("button");
+  assert.equal(retryBtn?.textContent, "Retry");
+  // Clicking Retry now succeeds on the next requestPort call.
+  retryBtn.click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect after retry");
+});
+
+test("PIN-locked Flipper shows Retry button and /faq/#no-answer link", async () => {
+  const { $ } = await openPage({ flipperOpts: { locked: true } });
+  $("connect").click();
+  await until(() => $("connect-status").className.includes("bad"), "no cli error", 15000);
+  assert.equal($("connect-status").querySelector("button")?.textContent, "Retry");
+  assert.equal($("connect-status").querySelector("a")?.getAttribute("href"), "/faq/#no-answer");
+});
+
+test("protobuf below 0.6 blocks Install upfront and directs user to qFlipper", async () => {
+  const { $ } = await openPage({ flipperOpts: { protobufVersion: { major: 0, minor: 5 } } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal($("install").disabled, true);
+  assert.match($("install-status").textContent, /0\.5.*qFlipper/);
+});
+
+test("Re-check SD re-probes storageInfo without reconnecting", async () => {
+  const { $, flipper } = await openPage({ flipperOpts: { sd: false } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal($("d-sd").textContent, "none found");
+  assert.equal($("sd-hint").hidden, false);
+  assert.equal($("install").disabled, true);
+
+  // User inserts SD card and clicks Re-check SD.
+  flipper.opts.sd = true;
+  $("recheck-sd").click();
+  await until(() => /MB free/.test($("d-sd").textContent), "sd re-check");
+  assert.equal($("sd-hint").hidden, true);
+  assert.equal($("install").disabled, false);
+});
+
+test("refused package shows Retry, Clean stale update, and /faq/#stuck link, and cleanup deletes folder", async () => {
+  const { $, flipper } = await openPage({ flipperOpts: { updateResult: 2 } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  $("install").click();
+  await until(() => $("install-status").className.includes("bad"), "install error", 20000);
+  assert.match($("install-status").textContent, /manifest folder not found/);
+  const buttons = [...$("install-status").querySelectorAll("button")].map((b) => b.textContent);
+  assert.deepEqual(buttons, ["Retry", "Clean stale update"]);
+  assert.equal($("install-status").querySelector("a")?.getAttribute("href"), "/faq/#stuck");
+  assert.ok(flipper.dirs.has("/ext/update/f7-update-test"), "stale folder exists before cleanup");
+
+  const cleanBtn = [...$("install-status").querySelectorAll("button")].find((b) => b.textContent === "Clean stale update");
+  cleanBtn.click();
+  await until(() => $("install-status").className.includes("ok"), "cleanup ok");
+  assert.equal(flipper.dirs.has("/ext/update/f7-update-test"), false, "stale folder removed");
+});
+
+test("Clean stale update after disconnect shows warning without RPC", async () => {
+  const { $, flipper, getPort } = await openPage({ flipperOpts: { updateResult: 2 } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  $("install").click();
+  await until(() => $("install-status").className.includes("bad"), "install error", 20000);
+
+  const cleanBtn = [...$("install-status").querySelectorAll("button")].find((b) => b.textContent === "Clean stale update");
+  assert.ok(cleanBtn);
+
+  // Unplug USB before clicking Clean stale update.
+  getPort().disconnect();
+  await until(() => $("connect-status").textContent === "The Flipper was disconnected.", "disconnect");
+
+  const receivedBefore = flipper.received.length;
+  cleanBtn.click();
+  await until(() => $("install-status").className.includes("warn"), "disconnect warning");
+  assert.match($("install-status").textContent, /Connect your Flipper first/);
+  assert.equal(flipper.received.length, receivedBefore, "no RPC sent after disconnect");
+});
+
+test("Copy log and Download log work with and without navigator.clipboard", async () => {
+  let copiedText = null;
+  const { $ } = await openPage({
+    clipboard: {
+      writeText: async (t) => {
+        copiedText = t;
+      },
+    },
+  });
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("log").textContent = "[12:00:00] info: test line\n";
+
+  $("copy-log").click();
+  await until(() => $("log-status").textContent === "Copied.", "copied status");
+  assert.equal(copiedText, "[12:00:00] info: test line\n");
+
+  // Download log creates a blob URL and clicks an anchor with flipware-installer-log.txt.
+  let createdBlob = null;
+  let revokedUrl = null;
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = (b) => {
+    createdBlob = b;
+    return "blob:test-log";
+  };
+  URL.revokeObjectURL = (u) => {
+    revokedUrl = u;
+  };
+  try {
+    $("download-log").click();
+    assert.ok(createdBlob);
+    assert.equal(await createdBlob.text(), "[12:00:00] info: test line\n");
+    assert.equal(revokedUrl, "blob:test-log");
+    assert.equal($("log-status").textContent, "Downloaded.");
+  } finally {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+  }
+
+  // Without navigator.clipboard, Copy log falls back gracefully and doesn't throw.
+  const { $ : $2 } = await openPage({ clipboard: undefined });
+  await until(() => $2("release").value === "flpw-test", "the release list 2");
+  $2("log").textContent = "fallback test\n";
+  $2("copy-log").click();
+  await until(() => /Copy unavailable|Copied/.test($2("log-status").textContent), "fallback status");
+});
+
+test("live LCD mirror: connects, renders rotated frames, stops before install, and shows updating state", async () => {
+  const { window, $, flipper, canvasOps } = await openPage();
   await until(() => $("release").value === "flpw-test", "the release list");
 
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
-  await until(() => canvasStats.puts >= 1 && !$("save-png").disabled, "first screen frame");
-
-  assert.equal($("device").hidden, false);
+  await until(() => canvasOps.putImageData.length >= 1, "initial screen frame");
   assert.equal($("workspace").classList.contains("connected"), true);
+  assert.equal($("screen-wrap").hidden, false);
+  assert.equal($("screen").hidden, false);
+  assert.equal($("screen-overlay").hidden, true);
   assert.equal($("screen").width, 128);
   assert.equal($("screen").height, 64);
 
-  // Push a vertical frame and confirm canvas resizes cleanly.
+  // Push a vertical frame and confirm canvas resizes without clipping.
   const vert = new Uint8Array(1024);
   vert[0] = 1;
-  flipper.pushScreenFrame(vert, 2);
-  await until(() => canvasStats.puts >= 2, "vertical screen frame");
+  flipper.sendScreenFrame(vert, 2);
+  await until(() => canvasOps.putImageData.length >= 2, "vertical screen frame");
   assert.equal($("screen").width, 64);
   assert.equal($("screen").height, 128);
   assert.equal($("screen").dataset.orientation, "vertical");
 
-  // Remote buttons are enabled once connected.
+  let sawUpdatingDuringInstall = false;
+  let sawRemoteLockedDuringInstall = false;
+  const origHandle = flipper._handle.bind(flipper);
+  flipper._handle = (m) => {
+    if (m.content === "storageMkdirRequest") {
+      if (!$("screen-overlay").hidden && /Updating firmware/.test($("screen-overlay-text").textContent)) {
+        sawUpdatingDuringInstall = true;
+      }
+      const remoteBtns = [...window.document.querySelectorAll(".remote-btn")];
+      if (remoteBtns.length === 6 && remoteBtns.every((b) => b.disabled) && $("save-png").disabled) {
+        sawRemoteLockedDuringInstall = true;
+      }
+    }
+    return origHandle(m);
+  };
+
+  $("install").click();
+  await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
+
+  assert.equal(sawUpdatingDuringInstall, true, "preview should show updating overlay during install");
+  assert.equal(sawRemoteLockedDuringInstall, true, "remote controls and Save PNG should be locked during install");
+  const types = flipper.received.map((m) => m.content);
+  const stopIdx = types.indexOf("guiStopScreenStreamRequest");
+  const mkdirIdx = types.indexOf("storageMkdirRequest");
+  assert.ok(stopIdx >= 0, "guiStopScreenStreamRequest must be sent");
+  assert.ok(mkdirIdx > stopIdx, "guiStopScreenStreamRequest must precede storageMkdirRequest");
+});
+
+test("live LCD mirror: RPC error on startScreenStream logs warning, keeps fields visible, and allows install", async () => {
+  const { $, flipper } = await openPage({ flipperOpts: { screenStreamError: 3 /* ERROR_NOT_IMPLEMENTED */ } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal($("device").hidden, false);
+  assert.equal($("d-name").textContent, "Testy");
+  assert.equal($("screen-overlay").hidden, false);
+  assert.match($("screen-overlay-text").textContent, /Live screen unavailable/);
+  assert.equal($("save-png").disabled, true);
+  assert.match($("log").textContent, /warn: Live screen preview unavailable/);
+  assert.equal($("install").disabled, false);
+
+  $("install").click();
+  await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
+  assert.equal(flipper.rebooted, 2);
+});
+
+test("remote controls: button clicks and keyboard shortcuts send serialized PRESS/SHORT/RELEASE and respect form focus", async () => {
+  const { window, $, flipper, canvasOps } = await openPage({ flipperOpts: { frameOnInput: true } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  await until(() => canvasOps.putImageData.length >= 1, "initial frame");
+
+  const okBtn = window.document.querySelector('.remote-btn[data-key="OK"]');
   const backBtn = window.document.querySelector('.remote-btn[data-key="BACK"]');
-  const upBtn = window.document.querySelector('.remote-btn[data-key="UP"]');
-  assert.equal(backBtn.disabled, false);
-  assert.equal(upBtn.disabled, false);
-
-  // Rapid clicks are serialized as PRESS -> SHORT -> RELEASE per button.
+  assert.equal(okBtn.disabled, false);
+  okBtn.click();
   backBtn.click();
-  upBtn.click();
-  await until(() => flipper.inputEvents.length === 6, "queued remote input events");
+  await until(() => flipper.inputEvents.length === 6, "serialized remote clicks");
   assert.deepEqual(flipper.inputEvents, [
-    { key: 5, type: 0 }, // BACK PRESS
-    { key: 5, type: 2 }, // BACK SHORT
-    { key: 5, type: 1 }, // BACK RELEASE
-    { key: 0, type: 0 }, // UP PRESS
-    { key: 0, type: 2 }, // UP SHORT
-    { key: 0, type: 1 }, // UP RELEASE
-  ]);
-  await until(() => canvasStats.puts >= 4, "screen updated after remote input");
-
-  // Keyboard shortcuts work outside form controls, and are disabled inside form controls.
-  $("release").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true }));
-  $("show-pre").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-  await new Promise((r) => setTimeout(r, 40));
-  assert.equal(flipper.inputEvents.length, 6, "form control focus must suppress shortcuts");
-
-  window.document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true }));
-  await until(() => flipper.inputEvents.length === 9, "Backspace keyboard shortcut");
-  assert.deepEqual(flipper.inputEvents.slice(6), [
+    { key: 4, type: 0 },
+    { key: 4, type: 2 },
+    { key: 4, type: 1 },
     { key: 5, type: 0 },
     { key: 5, type: 2 },
     { key: 5, type: 1 },
   ]);
+  await until(() => canvasOps.putImageData.length >= 3, "frames updated after input");
 
-  // Save PNG downloads a PNG data URL.
+  // Keyboard shortcut when focus is on body sends UP (key 0).
+  window.document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+  await until(() => flipper.inputEvents.length === 9, "keyboard ArrowUp");
+  assert.deepEqual(flipper.inputEvents.slice(6), [
+    { key: 0, type: 0 },
+    { key: 0, type: 2 },
+    { key: 0, type: 1 },
+  ]);
+
+  // Shortcuts inside form controls (#release, #show-pre) or Enter on a button must be ignored.
+  $("release").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  $("show-pre").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+  $("connect").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(flipper.inputEvents.length, 9, "form-focused shortcuts must not send input events");
+});
+
+test("Save PNG: disabled until first frame, then exports 4x scaled PNG with opaque background", async () => {
+  const { window, $, flipper, canvasOps } = await openPage({ flipperOpts: { initialFrame: false } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal($("save-png").disabled, true, "Save PNG stays disabled before first frame");
+
+  flipper.sendScreenFrame(new Uint8Array(1024), 0);
+  await until(() => !$("save-png").disabled, "Save PNG enabled after frame");
+
   let downloaded = null;
   const origClick = window.HTMLAnchorElement.prototype.click;
   window.HTMLAnchorElement.prototype.click = function () {
@@ -381,79 +634,51 @@ test("connected sidebar streams live screen, sends remote input events, respects
   } finally {
     window.HTMLAnchorElement.prototype.click = origClick;
   }
-  assert.ok(downloaded, "Save PNG should trigger a download");
+
+  assert.ok(downloaded, "Save PNG should trigger download");
   assert.equal(downloaded.download, "flipper-screen.png");
   assert.match(downloaded.href, /^data:image\/png;base64,/);
+  assert.ok(canvasOps.fillRect.some((r) => r.w === 512 && r.h === 256), "fills 4x background before drawImage");
+  assert.ok(canvasOps.drawImage.some((d) => d.w === 512 && d.h === 256), "scales 128x64 canvas by 4x");
 });
 
-test("Install locks remote controls, stops screen stream before copying files, and shows updating state", async () => {
-  const { window, $, flipper } = await openPage();
+test("install failure while connected resumes live screen stream and unlocks remote controls", async () => {
+  const { window, $, flipper, canvasOps } = await openPage({ flipperOpts: { updateResult: 2 } });
   await until(() => $("release").value === "flpw-test", "the release list");
+
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
-  await until(() => flipper.screenStreaming, "stream started");
+  await until(() => canvasOps.putImageData.length >= 1, "initial frame");
 
-  let sawLockedDuringCopy = false;
-  let sawOverlayDuringCopy = false;
-  const origHandle = flipper._handle.bind(flipper);
-  flipper._handle = (m) => {
-    if (m.content === "storageWriteRequest" && !sawLockedDuringCopy) {
-      const btns = [...window.document.querySelectorAll(".remote-btn[data-key]")];
-      sawLockedDuringCopy = btns.every((b) => b.disabled);
-      sawOverlayDuringCopy = !$("screen-overlay").hidden && /Updating/.test($("screen-overlay-text").textContent);
-    }
-    return origHandle(m);
-  };
-
+  const framesBefore = canvasOps.putImageData.length;
   $("install").click();
-  await until(() => /restarted into its updater/.test($("install-status").textContent), "install completes", 30000);
-
-  assert.equal(sawLockedDuringCopy, true, "remote controls must be disabled during install");
-  assert.equal(sawOverlayDuringCopy, true, "LCD area must show updating state during install");
-
-  const types = flipper.received.map((m) => m.content);
-  const stopIdx = types.indexOf("guiStopScreenStreamRequest");
-  const firstMkdirIdx = types.indexOf("storageMkdirRequest");
-  const firstWriteIdx = types.indexOf("storageWriteRequest");
-  assert.ok(stopIdx >= 0, "guiStopScreenStreamRequest must be sent");
-  assert.ok(stopIdx < firstMkdirIdx, "screen stream must stop before mkdir");
-  assert.ok(stopIdx < firstWriteIdx, "screen stream must stop before writing files");
+  await until(() => $("install-status").className.includes("bad"), "install error", 20000);
+  await until(() => canvasOps.putImageData.length > framesBefore, "resumed screen frame after install error");
+  assert.equal(flipper.streaming, true);
+  assert.equal($("screen-overlay").hidden, true);
+  assert.equal(window.document.querySelector('.remote-btn[data-key="OK"]').disabled, false);
 });
 
-test("screen stream errors never block connecting or firmware installation", async () => {
-  const { $, flipper } = await openPage({ flipperOpts: { failScreenStream: true, failStopScreenStream: true } });
-  await until(() => $("release").value === "flpw-test", "the release list");
-  $("connect").click();
-  await until(() => $("connect-status").textContent === "Connected.", "connect");
-  assert.equal($("device").hidden, false);
-  assert.equal($("screen-overlay").hidden, false);
-  assert.match($("screen-overlay-text").textContent, /unavailable/i);
-  assert.equal($("install").disabled, false);
-
-  $("install").click();
-  await until(() => /restarted into its updater/.test($("install-status").textContent), "install completes despite stream error", 30000);
-  assert.equal(flipper.rebooted, 2);
-});
-
-test("disconnect hides device and clears canvas, reconnect starts a fresh stream", async () => {
-  const { $, getPort, getFlipper, canvasStats } = await openPage();
+test("live LCD mirror: disconnect hides device and clears canvas, reconnect starts a fresh stream", async () => {
+  const { $, getPort, getFlipper, canvasOps } = await openPage();
   await until(() => $("release").value === "flpw-test", "the release list");
 
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
-  await until(() => canvasStats.puts >= 1, "first stream frame");
+  await until(() => canvasOps.putImageData.length >= 1, "first stream frame");
 
-  const clearsBefore = canvasStats.clearRect;
+  const clearsBefore = canvasOps.clearRect;
   getPort().disconnect();
   await until(() => $("device").hidden === true, "disconnect hides device");
-  assert.ok(canvasStats.clearRect > clearsBefore, "disconnect clears canvas");
+  assert.ok(canvasOps.clearRect > clearsBefore, "disconnect clears canvas");
 
-  const framesBefore = canvasStats.puts;
+  const framesBefore = canvasOps.putImageData.length;
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "reconnect");
-  await until(() => canvasStats.puts > framesBefore, "fresh stream frame after reconnect");
-  assert.equal(getFlipper().screenStreaming, true);
+  await until(() => canvasOps.putImageData.length > framesBefore, "fresh stream frame after reconnect");
+  assert.equal(getFlipper().streaming, true);
 });
+
 test("WebSerialTransport.findKnown() filters granted ports by USB_FILTER", async () => {
   const flipperPort = { getInfo: () => ({ usbVendorId: USB_FILTER.usbVendorId, usbProductId: USB_FILTER.usbProductId }) };
   const otherPort = { getInfo: () => ({ usbVendorId: 0x1234, usbProductId: 0x5678 }) };

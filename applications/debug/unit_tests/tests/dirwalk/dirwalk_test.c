@@ -1,6 +1,7 @@
 #include "../test.h" // IWYU pragma: keep
 #include <furi.h>
 #include <m-dict.h>
+#include <storage/storage_i.h>
 #include <toolbox/dir_walk.h>
 
 static const char* const storage_test_dirwalk_paths[] = {
@@ -254,6 +255,136 @@ MU_TEST_1(test_dirwalk_filter, Storage* storage) {
     storage_test_paths_free(paths);
 }
 
+static size_t test_dirwalk_ext_open_count(Storage* storage) {
+    return StorageFileList_size(storage->storage[ST_EXT].files);
+}
+
+static void test_dirwalk_create_nested(Storage* storage, const char* base, size_t depth) {
+    FuriString* cur = furi_string_alloc_set(base);
+    FuriString* tmp = furi_string_alloc();
+
+    storage_common_mkdir(storage, base);
+    for(size_t level = 1; level <= depth; level++) {
+        furi_string_printf(tmp, "%s/a%zu", furi_string_get_cstr(cur), level);
+        write_file_13DA(storage, furi_string_get_cstr(tmp));
+
+        furi_string_printf(tmp, "%s/d%zu", furi_string_get_cstr(cur), level);
+        storage_common_mkdir(storage, furi_string_get_cstr(tmp));
+
+        furi_string_printf(tmp, "%s/z%zu", furi_string_get_cstr(cur), level);
+        write_file_13DA(storage, furi_string_get_cstr(tmp));
+
+        furi_string_cat_printf(cur, "/d%zu", level);
+    }
+    furi_string_printf(tmp, "%s/leaf", furi_string_get_cstr(cur));
+    write_file_13DA(storage, furi_string_get_cstr(tmp));
+
+    furi_string_free(tmp);
+    furi_string_free(cur);
+}
+
+static void test_dirwalk_verify_depth(Storage* storage, const char* base, size_t depth) {
+    const size_t baseline = test_dirwalk_ext_open_count(storage);
+    const size_t expected_entries = 3 * depth + 1;
+
+    storage_simply_remove_recursive(storage, base);
+    test_dirwalk_create_nested(storage, base, depth);
+
+    FuriString* path = furi_string_alloc();
+    FileInfo fileinfo;
+
+    // Full walk
+    DirWalk* dir_walk = dir_walk_alloc(storage);
+    mu_check(dir_walk_open(dir_walk, base));
+    size_t count = 0;
+    DirWalkResult res;
+    while((res = dir_walk_read(dir_walk, path, &fileinfo)) == DirWalkOK) {
+        count++;
+    }
+    mu_check(res == DirWalkLast);
+    mu_check(count == expected_entries);
+    mu_check(test_dirwalk_ext_open_count(storage) == baseline);
+    dir_walk_free(dir_walk);
+    mu_check(test_dirwalk_ext_open_count(storage) == baseline);
+
+    // Early exit via dir_walk_free without dir_walk_close
+    dir_walk = dir_walk_alloc(storage);
+    mu_check(dir_walk_open(dir_walk, base));
+    for(size_t i = 0; i < depth && i < expected_entries; i++) {
+        mu_check(dir_walk_read(dir_walk, path, &fileinfo) == DirWalkOK);
+    }
+    dir_walk_free(dir_walk);
+    mu_check(test_dirwalk_ext_open_count(storage) == baseline);
+
+    // Early exit via dir_walk_close
+    dir_walk = dir_walk_alloc(storage);
+    mu_check(dir_walk_open(dir_walk, base));
+    for(size_t i = 0; i < depth && i < expected_entries; i++) {
+        mu_check(dir_walk_read(dir_walk, path, &fileinfo) == DirWalkOK);
+    }
+    dir_walk_close(dir_walk);
+    mu_check(test_dirwalk_ext_open_count(storage) == baseline);
+    dir_walk_free(dir_walk);
+    mu_check(test_dirwalk_ext_open_count(storage) == baseline);
+
+    furi_string_free(path);
+    storage_simply_remove_recursive(storage, base);
+}
+
+MU_TEST_1(test_dirwalk_depths_and_cleanup, Storage* storage) {
+    const size_t baseline = test_dirwalk_ext_open_count(storage);
+
+    // Shallower than, equal to, and deeper than DIR_WALK_MAX_OPEN_DIRS
+    test_dirwalk_verify_depth(storage, EXT_PATH("dirwalk_d"), 3);
+    test_dirwalk_verify_depth(storage, EXT_PATH("dirwalk_d"), DIR_WALK_MAX_OPEN_DIRS - 1);
+    test_dirwalk_verify_depth(storage, EXT_PATH("dirwalk_d"), DIR_WALK_MAX_OPEN_DIRS + 3);
+
+    // Error return (non-existent path) restores open handle baseline and preserves error
+    DirWalk* dir_walk = dir_walk_alloc(storage);
+    mu_check(!dir_walk_open(dir_walk, EXT_PATH("dirwalk_missing_path")));
+    mu_check(dir_walk_get_error(dir_walk) == FSE_NOT_EXIST);
+    mu_check(test_dirwalk_ext_open_count(storage) == baseline);
+    dir_walk_free(dir_walk);
+    mu_check(test_dirwalk_ext_open_count(storage) == baseline);
+}
+
+MU_TEST_1(test_dirwalk_wide_subdirs, Storage* storage) {
+    const char* base = EXT_PATH("dirwalk_wide");
+    const size_t baseline = test_dirwalk_ext_open_count(storage);
+    const size_t subdirs = 12;
+    const size_t root_files = 12;
+
+    storage_simply_remove_recursive(storage, base);
+    storage_common_mkdir(storage, base);
+
+    FuriString* path = furi_string_alloc();
+    for(size_t i = 0; i < root_files; i++) {
+        furi_string_printf(path, "%s/f%02zu", base, i);
+        write_file_13DA(storage, furi_string_get_cstr(path));
+    }
+    for(size_t i = 0; i < subdirs; i++) {
+        furi_string_printf(path, "%s/d%02zu", base, i);
+        storage_common_mkdir(storage, furi_string_get_cstr(path));
+        furi_string_printf(path, "%s/d%02zu/item", base, i);
+        write_file_13DA(storage, furi_string_get_cstr(path));
+    }
+
+    FileInfo fileinfo;
+    DirWalk* dir_walk = dir_walk_alloc(storage);
+    mu_check(dir_walk_open(dir_walk, base));
+    size_t count = 0;
+    while(dir_walk_read(dir_walk, path, &fileinfo) == DirWalkOK) {
+        count++;
+    }
+    mu_check(count == root_files + subdirs * 2);
+    mu_check(test_dirwalk_ext_open_count(storage) == baseline);
+    dir_walk_free(dir_walk);
+    mu_check(test_dirwalk_ext_open_count(storage) == baseline);
+
+    furi_string_free(path);
+    storage_simply_remove_recursive(storage, base);
+}
+
 MU_TEST_SUITE(test_dirwalk_suite) {
     Storage* storage = furi_record_open(RECORD_STORAGE);
     storage_dirs_create(storage, EXT_PATH("dirwalk"));
@@ -261,6 +392,8 @@ MU_TEST_SUITE(test_dirwalk_suite) {
     MU_RUN_TEST_1(test_dirwalk_full, storage);
     MU_RUN_TEST_1(test_dirwalk_no_recursive, storage);
     MU_RUN_TEST_1(test_dirwalk_filter, storage);
+    MU_RUN_TEST_1(test_dirwalk_depths_and_cleanup, storage);
+    MU_RUN_TEST_1(test_dirwalk_wide_subdirs, storage);
 
     storage_simply_remove_recursive(storage, EXT_PATH("dirwalk"));
     furi_record_close(RECORD_STORAGE);

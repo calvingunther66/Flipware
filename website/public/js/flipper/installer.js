@@ -11,12 +11,75 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { md5Async } from "./md5.js";
+import { RpcError } from "./rpc.js";
+import { isValidUpdateFolder } from "./tar.js";
 
-export class InstallError extends Error {}
+export class InstallError extends Error {
+  constructor(message, { code = null, staleFolder = null } = {}) {
+    super(message);
+    this.name = "InstallError";
+    this.code = code;
+    this.staleFolder = staleFolder;
+  }
+}
+
+export const UPDATE_RESULT_MESSAGES = {
+  ManifestPathInvalid: "manifest path is invalid",
+  ManifestFolderNotFound: "manifest folder not found",
+  ManifestInvalid: "update manifest is invalid",
+  StageMissing: "a required stage file is missing",
+  StageIntegrityError: "stage file integrity check failed",
+  ManifestPointerError: "manifest pointer error",
+  TargetMismatch: "package is for a different hardware target",
+  OutdatedManifestVersion: "manifest version is outdated",
+  IntFull: "internal storage is full",
+  UnspecifiedError: "unspecified updater error",
+};
+
+export const STATUS_MESSAGES = {
+  ERROR: "an unexpected Flipper error occurred",
+  ERROR_BUSY: "the Flipper is busy (another app or session may be using it)",
+  ERROR_NOT_IMPLEMENTED: "the Flipper's firmware does not support this command",
+  ERROR_STORAGE_NOT_READY: "the SD card is not ready or was removed",
+  ERROR_STORAGE_DENIED: "SD card access was denied (it may be write-protected)",
+  ERROR_STORAGE_INTERNAL: "an SD card read/write error occurred",
+  ERROR_STORAGE_NOT_EXIST: "a file or folder on the SD card disappeared",
+  ERROR_STORAGE_DIR_NOT_EMPTY: "a folder on the SD card was not empty",
+  ERROR_STORAGE_INVALID_NAME: "a file name is invalid for the SD card",
+  ERROR_STORAGE_INVALID_PARAMETER: "the Flipper rejected a storage parameter",
+  ERROR_CONTINUOUS_COMMAND_INTERRUPTED: "the USB transfer was interrupted",
+  ERROR_APP_SYSTEM_LOCKED: "another app is running on the Flipper — return to the desktop first",
+};
+
+export function describeUpdateResult(code) {
+  return UPDATE_RESULT_MESSAGES[code] || code;
+}
+
+export function describeStatus(status) {
+  return STATUS_MESSAGES[status] || status;
+}
+
+export async function removeUpdateFolder(session, folder) {
+  if (!isValidUpdateFolder(folder)) {
+    throw new InstallError("Invalid update folder name.");
+  }
+  await session.remove(`/ext/update/${folder}`, { recursive: true });
+}
 
 // Device info keys come back as "hardware_target", "firmware_version" and so on.
 export async function inspectDevice(session) {
   const info = await session.deviceInfo();
+  let protobufMajor = null;
+  let protobufMinor = null;
+  try {
+    const proto = await session.protobufVersion();
+    if (proto && typeof proto.major === "number" && typeof proto.minor === "number") {
+      protobufMajor = proto.major;
+      protobufMinor = proto.minor;
+    }
+  } catch (e) {
+    if (!(e instanceof RpcError && e.status === "ERROR_NOT_IMPLEMENTED")) throw e;
+  }
   let sd = null;
   try {
     sd = await session.storageInfo("/ext");
@@ -30,6 +93,8 @@ export async function inspectDevice(session) {
     firmware: [info.firmware_origin_fork, info.firmware_version].filter(Boolean).join(" ") || "unknown firmware",
     branch: info.firmware_branch_name || "",
     api: info.firmware_api_major ? `${info.firmware_api_major}.${info.firmware_api_minor || 0}` : "",
+    protobufMajor,
+    protobufMinor,
     sdPresent: !!sd,
     sdFree: sd ? sd.freeSpace : 0,
   };
@@ -46,15 +111,24 @@ export function roomNeeded(pkg) {
   return packageSize(pkg) + (res ? res.data.length * 3 : 0) + 4 * 1024 * 1024;
 }
 
-export function checkFit(device, pkg) {
+export function checkFit(device, pkg = null) {
   const problems = [];
-  const target = pkg.manifest.Target;
-  if (target && device.target && String(target) !== String(device.target)) {
-    problems.push(`This package is for hardware target f${target}, and this Flipper is f${device.target}.`);
+  if (device.protobufMajor === null) {
+    problems.push("This Flipper's firmware is too old for the web installer (could not read RPC version). Update it once with qFlipper first.");
+  } else if (typeof device.protobufMajor === "number" && device.protobufMajor === 0 && (device.protobufMinor ?? 0) < 6) {
+    problems.push(
+      `This Flipper's firmware is too old for the web installer (RPC v${device.protobufMajor}.${device.protobufMinor ?? 0}; needs 0.6 or newer). Update it once with qFlipper first.`,
+    );
+  }
+  if (pkg) {
+    const target = pkg.manifest.Target;
+    if (target && device.target && String(target) !== String(device.target)) {
+      problems.push(`This package is for hardware target f${target}, and this Flipper is f${device.target}.`);
+    }
   }
   if (!device.sdPresent) {
     problems.push("The Flipper has no SD card (or it is not ready). The update is copied to the card, so it needs one.");
-  } else if (device.sdFree < roomNeeded(pkg)) {
+  } else if (pkg && device.sdFree < roomNeeded(pkg)) {
     const mb = (n) => (n / 1048576).toFixed(0) + " MB";
     problems.push(`The SD card has ${mb(device.sdFree)} free; the update needs about ${mb(roomNeeded(pkg))}.`);
   }
@@ -64,15 +138,7 @@ export function checkFit(device, pkg) {
 // onStage(text), onFile(name, index, count), onProgress(sentBytes, totalBytes)
 export async function installPackage(session, pkg, { onStage = () => {}, onFile = () => {}, onProgress = () => {}, verify = true, reboot = true } = {}) {
   const folder = pkg?.folder;
-  if (
-    typeof folder !== "string" ||
-    !folder ||
-    folder === "." ||
-    folder === ".." ||
-    folder.includes("/") ||
-    folder.includes("\\") ||
-    !/^[A-Za-z0-9._-]+$/.test(folder)
-  ) {
+  if (!isValidUpdateFolder(folder)) {
     throw new InstallError(`The package has an unsafe folder name: ${folder}`);
   }
   for (const f of pkg.files) {
@@ -146,7 +212,12 @@ export async function installPackage(session, pkg, { onStage = () => {}, onFile 
         got = (await deviceMd5).toLowerCase();
       }
       if (got === want) break;
-      if (++tries >= 2) throw new InstallError(`${f.name} arrived damaged twice (MD5 ${got}, expected ${want}). Try another USB cable or port.`);
+      if (++tries >= 2) {
+        throw new InstallError(
+          `${f.name} arrived damaged twice (MD5 ${got}, expected ${want}). Try another USB cable or port.`,
+          { code: "MD5_MISMATCH", staleFolder: pkg.folder },
+        );
+      }
       onStage(`${f.name} arrived damaged; copying it again`);
     }
     sentBefore += f.data.length;
@@ -156,7 +227,10 @@ export async function installPackage(session, pkg, { onStage = () => {}, onFile 
   onStage("Asking the Flipper's updater to check the package");
   const result = await session.prepareUpdate(`${dir}/update.fuf`);
   if (result !== "OK") {
-    throw new InstallError(`The Flipper refused the package: ${result}. Nothing was flashed; the package is in SD/update/${pkg.folder}.`);
+    throw new InstallError(
+      `The Flipper refused the package (${describeUpdateResult(result)}). Nothing was flashed.`,
+      { code: result, staleFolder: pkg.folder },
+    );
   }
   if (reboot) {
     onStage("Restarting into the updater");

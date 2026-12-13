@@ -15,11 +15,12 @@ import { fileURLToPath } from "node:url";
 import { MockFlipper, loadProto } from "./mock-flipper.mjs";
 import { samplePackage, makeTar } from "./package-fixture.mjs";
 import zlib from "node:zlib";
-import { RpcSession, NoCliError, RpcError, INPUT_KEY, INPUT_TYPE, SCREEN_ORIENTATION } from "../public/js/flipper/rpc.js";
+import { RpcSession, NoCliError, RpcError } from "../public/js/flipper/rpc.js";
+import { SCREEN_ORIENTATION, INPUT_KEY, INPUT_TYPE } from "../public/js/flipper/protobuf.js";
+import { decodeFrameToRgba } from "../public/js/flipper/screen.js";
 import { gunzip, untar, readPackage } from "../public/js/flipper/tar.js";
 import { md5, md5Async } from "../public/js/flipper/md5.js";
-import { inspectDevice, installPackage, checkFit, InstallError } from "../public/js/flipper/installer.js";
-import { decodeFrameToRgba } from "../public/js/flipper/screen.js";
+import { inspectDevice, installPackage, checkFit, InstallError, removeUpdateFolder, describeUpdateResult, describeStatus } from "../public/js/flipper/installer.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -132,6 +133,13 @@ test("package reader: refuses what is not an update package", async () => {
   assert.throws(() => untar(bad), /damaged/);
   const evil = makeTar([["x/update.fuf", Buffer.from("Target: 7\n")], ["x/../../int/boom", Buffer.from("x")]]);
   assert.throws(() => readPackage(untar(evil)), /bad name/);
+  const dotDotSlash = makeTar([["././update.fuf", Buffer.from("Target: 7\n")]]);
+  assert.throws(() => readPackage(untar(dotDotSlash)), /unsafe folder name/);
+  const parentFolder = makeTar([["../update.fuf", Buffer.from("Target: 7\n")]]);
+  assert.throws(() => readPackage(untar(parentFolder)), /unsafe folder name/);
+  const backslashFolder = makeTar([["a\\b/update.fuf", Buffer.from("Target: 7\n")]]);
+  assert.throws(() => readPackage(untar(backslashFolder)), /unsafe folder name/);
+  assert.throws(() => readPackage([{ name: "./update.fuf", type: "file", size: 10, data: Buffer.from("Target: 7\n") }]), /unsafe folder name/);
 });
 
 test("package reader: rejects traversal, dot, backslash, and unsafe folder or entry paths", async () => {
@@ -335,8 +343,91 @@ test("install: the updater refusing the package is reported, no restart", async 
   // Make the mock lose update.fuf so the updater refuses it.
   const realSet = flipper.files.set.bind(flipper.files);
   flipper.files.set = (k, v) => (k.endsWith("update.fuf") ? flipper.files : realSet(k, v));
-  await assert.rejects(installPackage(session, pkg, { verify: false }), /refused the package: ManifestFolderNotFound/);
+  await assert.rejects(
+    installPackage(session, pkg, { verify: false }),
+    (e) =>
+      e instanceof InstallError &&
+      /refused the package \(manifest folder not found\)/.test(e.message) &&
+      e.code === "ManifestFolderNotFound" &&
+      e.staleFolder === "f7-update-test",
+  );
   assert.equal(flipper.rebooted, null);
+});
+
+test("RPC session: remove deletes files and directories recursively and ignores missing paths", async () => {
+  const { flipper, session } = await connect();
+  await session.start();
+  await session.mkdir("/ext/update");
+  await session.mkdir("/ext/update/stale");
+  await session.writeFile("/ext/update/stale/a.bin", new Uint8Array([1, 2, 3]));
+  // Non-recursive delete of non-empty dir fails with ERROR_STORAGE_DIR_NOT_EMPTY
+  await assert.rejects(session.remove("/ext/update/stale"), (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_DIR_NOT_EMPTY");
+  // Recursive cleanup via removeUpdateFolder succeeds and removes children
+  await removeUpdateFolder(session, "stale");
+  assert.equal(flipper.dirs.has("/ext/update/stale"), false);
+  assert.equal(flipper.files.has("/ext/update/stale/a.bin"), false);
+  // Repeated cleanup ignores ERROR_STORAGE_NOT_EXIST
+  await removeUpdateFolder(session, "stale");
+  // Rejects path traversal, dot folders, and non-single-segment folder names
+  await session.mkdir("/ext/update/keep");
+  await session.writeFile("/ext/update/keep/a.bin", new Uint8Array([9]));
+  for (const bad of ["", ".", "..", "...", "../int", "a/b", "a\\b", " stale", "stale ", "a\x00b", null]) {
+    await assert.rejects(removeUpdateFolder(session, bad), InstallError, `expected removeUpdateFolder to reject ${JSON.stringify(bad)}`);
+  }
+  assert.equal(flipper.dirs.has("/ext/update/keep"), true);
+  assert.equal(flipper.files.has("/ext/update/keep/a.bin"), true);
+  await assert.rejects(
+    installPackage(session, { folder: ".", manifest: { Target: "7" }, files: [{ name: "update.fuf", data: new Uint8Array([1]) }] }),
+    InstallError,
+  );
+});
+
+test("protobuf pre-flight: inspectDevice records version and checkFit gates below 0.6 or unknown", async () => {
+  const pkg = readPackage(untar(await gunzip(samplePackage())));
+
+  const { session: okSession } = await connect({ protobufVersion: { major: 0, minor: 6 } });
+  await okSession.start();
+  const okDev = await inspectDevice(okSession);
+  assert.equal(okDev.protobufMajor, 0);
+  assert.equal(okDev.protobufMinor, 6);
+  assert.deepEqual(checkFit(okDev, pkg), []);
+
+  const { session: oldSession } = await connect({ protobufVersion: { major: 0, minor: 5 } });
+  await oldSession.start();
+  const oldDev = await inspectDevice(oldSession);
+  assert.equal(oldDev.protobufMajor, 0);
+  assert.equal(oldDev.protobufMinor, 5);
+  const oldProblems = checkFit(oldDev, pkg);
+  assert.equal(oldProblems.length, 1);
+  assert.match(oldProblems[0], /0\.5.*qFlipper/);
+
+  const { session: ancientSession } = await connect({ protobufVersion: null });
+  await ancientSession.start();
+  const ancientDev = await inspectDevice(ancientSession);
+  assert.equal(ancientDev.protobufMajor, null);
+  assert.equal(ancientDev.protobufMinor, null);
+  const ancientProblems = checkFit(ancientDev, pkg);
+  assert.equal(ancientProblems.length, 1);
+  assert.match(ancientProblems[0], /qFlipper/);
+
+  const { session: emptySession } = await connect({ protobufVersion: "empty" });
+  await emptySession.start();
+  const emptyDev = await inspectDevice(emptySession);
+  assert.equal(emptyDev.protobufMajor, null);
+  assert.equal(emptyDev.protobufMinor, null);
+  assert.match(checkFit(emptyDev, pkg)[0], /qFlipper/);
+
+  // Transient RPC errors (e.g. ERROR_BUSY = 4) propagate instead of being misreported as firmware too old.
+  const { session: busySession } = await connect({ protobufVersion: 4 });
+  await busySession.start();
+  await assert.rejects(inspectDevice(busySession), (e) => e instanceof RpcError && e.status === "ERROR_BUSY");
+});
+
+test("error descriptions map UPDATE_RESULT and STATUS codes to plain sentences", () => {
+  assert.equal(describeUpdateResult("TargetMismatch"), "package is for a different hardware target");
+  assert.equal(describeUpdateResult("IntFull"), "internal storage is full");
+  assert.equal(describeStatus("ERROR_STORAGE_NOT_READY"), "the SD card is not ready or was removed");
+  assert.equal(describeStatus("ERROR_STORAGE_INTERNAL"), "an SD card read/write error occurred");
 });
 
 test("fit check: target, card and room", async () => {
@@ -495,63 +586,79 @@ test("install: a real release package, if one is around", async (t) => {
   assert.equal(flipper.rebooted, 2);
 });
 
-test("RPC session: screen stream frames and input events match gui.proto", async () => {
-  const { flipper, session } = await connect();
+test("RPC session: screen stream start, unsolicited frame dispatch, and stop", async () => {
+  const { flipper, session } = await connect({ initialFrame: false });
   await session.start();
   const frames = [];
   const off = session.onScreenFrame((f) => frames.push(f));
+
   await session.startScreenStream();
-  await new Promise((r) => setTimeout(r, 30));
-  assert.equal(flipper.screenStreaming, true);
-  assert.equal(frames.length, 1);
-  assert.equal(frames[0].data.length, 1024);
-  assert.equal(frames[0].data[0], 1);
-  assert.equal(frames[0].orientation, SCREEN_ORIENTATION.HORIZONTAL);
+  assert.equal(flipper.streaming, true);
 
-  // Intervening RPC requests still get their own replies while streaming.
+  const raw = new Uint8Array(1024);
+  raw[0] = 0b00000001; // (x=0, y=0)
+  raw[127] = 0b00000010; // (x=127, y=1)
+  flipper.sendScreenFrame(raw, SCREEN_ORIENTATION.VERTICAL);
+
+  // An intervening RPC request still gets its own reply while unsolicited frames arrive.
   await session.ping();
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].orientation, SCREEN_ORIENTATION.VERTICAL);
+  assert.deepEqual(Array.from(frames[0].data.subarray(0, 128)), Array.from(raw.subarray(0, 128)));
 
-  await session.sendInputEvent(INPUT_KEY.BACK, INPUT_TYPE.PRESS);
-  await session.sendInputEvent("BACK", "SHORT");
-  await session.sendInputEvent(INPUT_KEY.BACK, INPUT_TYPE.RELEASE);
-  await new Promise((r) => setTimeout(r, 30));
-  assert.deepEqual(flipper.inputEvents, [
-    { key: INPUT_KEY.BACK, type: INPUT_TYPE.PRESS },
-    { key: INPUT_KEY.BACK, type: INPUT_TYPE.SHORT },
-    { key: INPUT_KEY.BACK, type: INPUT_TYPE.RELEASE },
-  ]);
-  assert.equal(frames.length, 2);
-  assert.equal(frames[1].data[0], 2);
-
-  await session.stopScreenStream();
-  assert.equal(flipper.screenStreaming, false);
   off();
+  await session.stopScreenStream();
+  assert.equal(flipper.streaming, false);
+  const types = flipper.received.map((m) => m.content);
+  assert.ok(types.includes("guiStartScreenStreamRequest"));
+  assert.ok(types.includes("guiStopScreenStreamRequest"));
 });
 
-test("screen decoder: handles all four orientations", () => {
-  // Single pixel set at (x=0, y=0): byte 0, bit 0.
-  const data = new Uint8Array(1024);
-  data[0] = 0x01;
-  const isFg = (res, x, y) => res.rgba[(y * res.width + x) * 4] === 0x1b;
+test("screen renderer: decodes all four Flipper orientations to exact pixel coordinates", () => {
+  // Put a single lit pixel at raw (x=2, y=1).
+  const raw = new Uint8Array(1024);
+  raw[2] = 1 << 1;
 
-  const h = decodeFrameToRgba({ data, orientation: SCREEN_ORIENTATION.HORIZONTAL });
+  const pixelAlpha = (img, x, y) => img.rgba[(y * img.width + x) * 4 + 3];
+
+  const h = decodeFrameToRgba(raw, SCREEN_ORIENTATION.HORIZONTAL);
   assert.equal(h.width, 128);
   assert.equal(h.height, 64);
-  assert.equal(isFg(h, 0, 0), true);
-  assert.equal(isFg(h, 1, 0), false);
+  assert.equal(pixelAlpha(h, 2, 1), 255);
+  assert.equal(pixelAlpha(h, 0, 0), 0);
 
-  const hf = decodeFrameToRgba({ data, orientation: SCREEN_ORIENTATION.HORIZONTAL_FLIP });
+  const hf = decodeFrameToRgba(raw, SCREEN_ORIENTATION.HORIZONTAL_FLIP);
   assert.equal(hf.width, 128);
   assert.equal(hf.height, 64);
-  assert.equal(isFg(hf, 127, 63), true);
+  assert.equal(pixelAlpha(hf, 125, 62), 255);
+  assert.equal(pixelAlpha(hf, 2, 1), 0);
 
-  const v = decodeFrameToRgba({ data, orientation: SCREEN_ORIENTATION.VERTICAL });
+  const v = decodeFrameToRgba(raw, SCREEN_ORIENTATION.VERTICAL);
   assert.equal(v.width, 64);
   assert.equal(v.height, 128);
-  assert.equal(isFg(v, 63, 0), true);
+  assert.equal(pixelAlpha(v, 62, 2), 255);
+  assert.equal(pixelAlpha(v, 2, 1), 0);
 
-  const vf = decodeFrameToRgba({ data, orientation: SCREEN_ORIENTATION.VERTICAL_FLIP });
+  const vf = decodeFrameToRgba(raw, SCREEN_ORIENTATION.VERTICAL_FLIP);
   assert.equal(vf.width, 64);
   assert.equal(vf.height, 128);
-  assert.equal(isFg(vf, 0, 127), true);
+  assert.equal(pixelAlpha(vf, 1, 125), 255);
+  assert.equal(pixelAlpha(vf, 2, 1), 0);
+});
+
+test("RPC session: sendInputEvent encodes guiSendInputEventRequest against gui.proto", async () => {
+  const { flipper, session } = await connect({ initialFrame: false });
+  await session.start();
+  await session.sendInputEvent("OK", INPUT_TYPE.PRESS);
+  await session.sendInputEvent(INPUT_KEY.OK, "SHORT");
+  await session.sendInputEvent("OK", "RELEASE");
+  await session.sendInputEvent("BACK", INPUT_TYPE.PRESS);
+  assert.deepEqual(flipper.inputEvents, [
+    { key: INPUT_KEY.OK, type: INPUT_TYPE.PRESS },
+    { key: INPUT_KEY.OK, type: INPUT_TYPE.SHORT },
+    { key: INPUT_KEY.OK, type: INPUT_TYPE.RELEASE },
+    { key: INPUT_KEY.BACK, type: INPUT_TYPE.PRESS },
+  ]);
+  await assert.rejects(session.sendInputEvent("NOPE", INPUT_TYPE.PRESS), /Unknown input key/);
+  await assert.rejects(session.sendInputEvent("OK", "NOPE"), /Unknown input type/);
 });

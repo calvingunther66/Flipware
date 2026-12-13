@@ -131,7 +131,7 @@ export class RpcSession {
           }
         }
       }
-      return; // unsolicited or a command we gave up on
+      return;
     }
     if (msg.commandStatus) {
       this._settle(msg.commandId);
@@ -261,9 +261,34 @@ export class RpcSession {
     }
   }
 
+  // Delete a file or folder; one that is already gone is fine.
+  async remove(path, { recursive = false } = {}) {
+    try {
+      await this.request("storageDeleteRequest", { path, recursive });
+    } catch (e) {
+      if (!(e instanceof RpcError && e.status === "ERROR_STORAGE_NOT_EXIST")) throw e;
+    }
+  }
+
   async md5(path) {
     const [res] = await this.request("storageMd5sumRequest", { path }, { timeout: 120000 });
     return res.content.md5sum;
+  }
+
+  async startScreenStream() {
+    await this.request("guiStartScreenStreamRequest");
+  }
+
+  async stopScreenStream() {
+    await this.request("guiStopScreenStreamRequest", {}, { timeout: 3000 });
+  }
+
+  async sendInputEvent(key, type) {
+    const k = typeof key === "string" ? INPUT_KEY[key] : key;
+    const t = typeof type === "string" ? INPUT_TYPE[type] : type;
+    if (k === undefined) throw new Error("Unknown input key: " + key);
+    if (t === undefined) throw new Error("Unknown input type: " + type);
+    await this.request("guiSendInputEventRequest", { key: k, type: t });
   }
 
   // Write a whole file. The Flipper answers once, after the last chunk, or
@@ -339,22 +364,6 @@ export class RpcSession {
     const commandId = this.nextId++;
     await this.t.write(encodeMain({ commandId, type: "systemRebootRequest", args: { mode: REBOOT_MODE.UPDATE } }));
     this.closed = true;
-  }
-
-  async startScreenStream() {
-    await this.request("guiStartScreenStreamRequest");
-  }
-
-  async stopScreenStream() {
-    await this.request("guiStopScreenStreamRequest", {}, { timeout: 3000 });
-  }
-
-  async sendInputEvent(key, type) {
-    const k = typeof key === "string" ? INPUT_KEY[key] : key;
-    const t = typeof type === "string" ? INPUT_TYPE[type] : type;
-    if (k === undefined) throw new Error("Unknown input key: " + key);
-    if (t === undefined) throw new Error("Unknown input type: " + type);
-    await this.request("guiSendInputEventRequest", { key: k, type: t });
   }
 
   async stop() {

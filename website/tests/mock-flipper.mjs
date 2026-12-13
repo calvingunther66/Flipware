@@ -17,7 +17,7 @@ export async function loadProto() {
   return root;
 }
 
-const STATUS = { OK: 0, ERROR: 1, EXIST: 6, NOT_EXIST: 7, INVALID_PARAMETERS: 15, NOT_READY: 5 };
+const STATUS = { OK: 0, ERROR: 1, NOT_IMPLEMENTED: 3, NOT_READY: 5, EXIST: 6, NOT_EXIST: 7, INVALID_PARAMETERS: 15, DIR_NOT_EMPTY: 18 };
 
 export class MockFlipper {
   constructor(root, opts = {}) {
@@ -27,12 +27,14 @@ export class MockFlipper {
       locked: false,
       sd: true,
       freeSpace: 2 ** 31,
+      protobufVersion: { major: 0, minor: 25 },
+      updateResult: null,
       corruptOnce: null,
       failWriteAt: null,
-      failScreenStream: false,
-      failStopScreenStream: false,
-      failInputEvent: false,
-      screenOrientation: 0,
+      screenStreamError: null,
+      stopScreenStreamError: null,
+      initialFrame: undefined,
+      frameOnInput: false,
       chunkOut: 7,
       firmwareOrigin: "Momentum",
       firmwareVersion: "mntm-012",
@@ -44,11 +46,10 @@ export class MockFlipper {
     this.inText = "";
     this.inBuf = Buffer.alloc(0);
     this.writing = null; // { id, path, parts }
+    this.streaming = false;
+    this.inputEvents = [];
     this.rebooted = null;
     this.updateRequested = null;
-    this.screenStreaming = false;
-    this.inputEvents = [];
-    this.frameCounter = 0;
     this.listeners = [];
     this.received = []; // decoded requests, for assertions
     this.corrupted = new Set();
@@ -115,14 +116,9 @@ export class MockFlipper {
     this._send(this.Main.encodeDelimited(m).finish());
   }
 
-  pushScreenFrame(data = null, orientation = this.opts.screenOrientation) {
-    this.frameCounter++;
-    const buf = data || Buffer.alloc(1024, 0);
-    if (!data) {
-      buf[0] = this.frameCounter & 0xff;
-      buf[1] = 0xaa;
-    }
-    this._reply(0, { guiScreenFrame: { data: buf, orientation } });
+  sendScreenFrame(data, orientation = 0) {
+    const bytes = data || Buffer.alloc(1024, 0xaa);
+    this._reply(0, { guiScreenFrame: { data: bytes, orientation } });
   }
 
   _handle(m) {
@@ -148,7 +144,16 @@ export class MockFlipper {
         return;
       }
       case "systemProtobufVersionRequest":
-        return this._reply(id, { systemProtobufVersionResponse: { major: 0, minor: 25 } });
+        if (this.opts.protobufVersion === null) {
+          return this._reply(id, undefined, { status: STATUS.NOT_IMPLEMENTED });
+        }
+        if (typeof this.opts.protobufVersion === "number") {
+          return this._reply(id, undefined, { status: this.opts.protobufVersion });
+        }
+        if (this.opts.protobufVersion === "empty") {
+          return this._reply(id);
+        }
+        return this._reply(id, { systemProtobufVersionResponse: this.opts.protobufVersion });
       case "storageInfoRequest":
         if (!this.opts.sd) return this._reply(id, undefined, { status: STATUS.NOT_READY });
         return this._reply(id, { storageInfoResponse: { totalSpace: 2 ** 34, freeSpace: this.opts.freeSpace } });
@@ -164,6 +169,27 @@ export class MockFlipper {
         if (!this.dirs.has(path.posix.dirname(p))) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
         this.dirs.add(p);
         return this._reply(id);
+      }
+      case "storageDeleteRequest": {
+        const p = m.storageDeleteRequest.path;
+        const recursive = !!m.storageDeleteRequest.recursive;
+        if (this.files.has(p)) {
+          this.files.delete(p);
+          return this._reply(id);
+        }
+        if (this.dirs.has(p)) {
+          const prefix = p + "/";
+          const childFiles = [...this.files.keys()].filter((k) => k.startsWith(prefix));
+          const childDirs = [...this.dirs].filter((d) => d.startsWith(prefix));
+          if ((childFiles.length || childDirs.length) && !recursive) {
+            return this._reply(id, undefined, { status: STATUS.DIR_NOT_EMPTY });
+          }
+          for (const k of childFiles) this.files.delete(k);
+          for (const d of childDirs) this.dirs.delete(d);
+          this.dirs.delete(p);
+          return this._reply(id);
+        }
+        return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
       }
       case "storageWriteRequest": {
         const w = m.storageWriteRequest;
@@ -204,29 +230,37 @@ export class MockFlipper {
       case "systemUpdateRequest": {
         const p = m.systemUpdateRequest.updateManifest;
         this.updateRequested = p;
-        const ok = this.files.has(p);
-        return this._reply(id, { systemUpdateResponse: { code: ok ? 0 : 2 } }, { status: ok ? 0 : STATUS.INVALID_PARAMETERS });
+        const code = this.opts.updateResult !== null ? this.opts.updateResult : this.files.has(p) ? 0 : 2;
+        return this._reply(id, { systemUpdateResponse: { code } }, { status: code === 0 ? 0 : STATUS.INVALID_PARAMETERS });
       }
       case "systemRebootRequest":
         this.rebooted = m.systemRebootRequest.mode || 0;
         return;
       case "guiStartScreenStreamRequest":
-        if (this.opts.failScreenStream) return this._reply(id, undefined, { status: STATUS.ERROR });
-        this.screenStreaming = true;
+        if (this.opts.screenStreamError) {
+          return this._reply(id, undefined, { status: this.opts.screenStreamError });
+        }
+        this.streaming = true;
         this._reply(id);
-        this.pushScreenFrame();
+        if (this.opts.initialFrame !== false) {
+          const frame = this.opts.initialFrame || { data: Buffer.alloc(1024, 0x55), orientation: 0 };
+          this.sendScreenFrame(frame.data, frame.orientation || 0);
+        }
         return;
       case "guiStopScreenStreamRequest":
-        if (this.opts.failStopScreenStream) return this._reply(id, undefined, { status: STATUS.ERROR });
-        this.screenStreaming = false;
+        if (this.opts.stopScreenStreamError) {
+          return this._reply(id, undefined, { status: this.opts.stopScreenStreamError });
+        }
+        this.streaming = false;
         return this._reply(id);
       case "guiSendInputEventRequest": {
-        if (this.opts.failInputEvent) return this._reply(id, undefined, { status: STATUS.ERROR });
-        const ev = m.guiSendInputEventRequest;
+        const ev = m.guiSendInputEventRequest || {};
         this.inputEvents.push({ key: ev.key || 0, type: ev.type || 0 });
         this._reply(id);
-        // Emit an updated frame on RELEASE to simulate device UI reacting.
-        if (this.screenStreaming && ev.type === 1) this.pushScreenFrame();
+        if (this.streaming && this.opts.frameOnInput && ev.type === 1 /* RELEASE */) {
+          const updated = Buffer.alloc(1024, (this.inputEvents.length * 17) & 0xff);
+          this.sendScreenFrame(updated, 0);
+        }
         return;
       }
       case "stopSession":
