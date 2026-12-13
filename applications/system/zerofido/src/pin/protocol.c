@@ -99,11 +99,15 @@ bool zf_pin_protocol_derive_keys(const ZfClientPinState *state, uint64_t pin_pro
 
 bool zf_pin_protocol_decrypt(uint64_t pin_protocol, uint8_t keys[ZF_PIN_PROTOCOL_KEYS_LEN],
                              const uint8_t *ciphertext, size_t ciphertext_len, uint8_t *plaintext,
-                             size_t *plaintext_len) {
-    if (!ciphertext || !plaintext || !plaintext_len) {
+                             size_t plaintext_capacity, size_t *plaintext_len) {
+    if (!keys || !ciphertext || !plaintext || !plaintext_len) {
         return false;
     }
     if (pin_protocol == ZF_PIN_PROTOCOL_V1) {
+        if (ciphertext_len == 0U || (ciphertext_len % 16U) != 0U ||
+            plaintext_capacity < ciphertext_len) {
+            return false;
+        }
         if (!zf_crypto_aes256_cbc_zero_iv_decrypt(zf_pin_protocol_aes_key(keys), ciphertext,
                                                   plaintext, ciphertext_len)) {
             return false;
@@ -116,12 +120,16 @@ bool zf_pin_protocol_decrypt(uint64_t pin_protocol, uint8_t keys[ZF_PIN_PROTOCOL
         return false;
     }
 
-    if (!zf_crypto_aes256_cbc_decrypt(zf_pin_protocol_aes_key(keys), ciphertext,
-                                      ciphertext + ZF_PIN_PROTOCOL2_IV_LEN, plaintext,
-                                      ciphertext_len - ZF_PIN_PROTOCOL2_IV_LEN)) {
+    size_t out_len = ciphertext_len - ZF_PIN_PROTOCOL2_IV_LEN;
+    if (plaintext_capacity < out_len) {
         return false;
     }
-    *plaintext_len = ciphertext_len - ZF_PIN_PROTOCOL2_IV_LEN;
+
+    if (!zf_crypto_aes256_cbc_decrypt(zf_pin_protocol_aes_key(keys), ciphertext,
+                                      ciphertext + ZF_PIN_PROTOCOL2_IV_LEN, plaintext, out_len)) {
+        return false;
+    }
+    *plaintext_len = out_len;
     return true;
 }
 

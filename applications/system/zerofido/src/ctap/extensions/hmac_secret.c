@@ -29,6 +29,17 @@ static uint8_t zf_hmac_secret_finish(ZfHmacSecretScratch *scratch, uint8_t statu
     return status;
 }
 
+static bool zf_hmac_secret_salt_enc_len_is_valid(uint64_t pin_protocol, size_t salt_enc_len) {
+    if (pin_protocol == ZF_PIN_PROTOCOL_V1) {
+        return salt_enc_len == 32U || salt_enc_len == 64U;
+    }
+    if (pin_protocol == ZF_PIN_PROTOCOL_V2) {
+        return salt_enc_len == (32U + ZF_PIN_PROTOCOL2_IV_LEN) ||
+               salt_enc_len == (64U + ZF_PIN_PROTOCOL2_IV_LEN);
+    }
+    return false;
+}
+
 uint8_t zf_ctap_hmac_secret_parse_get_assertion_input(ZfCborCursor *cursor,
                                                       ZfGetAssertionRequest *request) {
     size_t pairs = 0;
@@ -145,9 +156,12 @@ uint8_t zf_ctap_hmac_secret_build_extension(const ZfClientPinState *pin_state,
             request->hmac_secret_salt_auth_len)) {
         return zf_hmac_secret_finish(scratch, ZF_CTAP_ERR_PIN_AUTH_INVALID);
     }
-    if (!zf_pin_protocol_decrypt(request->hmac_secret_pin_protocol, scratch->protocol_keys,
+    if (!zf_hmac_secret_salt_enc_len_is_valid(request->hmac_secret_pin_protocol,
+                                              request->hmac_secret_salt_enc_len) ||
+        !zf_pin_protocol_decrypt(request->hmac_secret_pin_protocol, scratch->protocol_keys,
                                  request->hmac_secret_salt_enc, request->hmac_secret_salt_enc_len,
-                                 scratch->salt_plain, &salt_plain_len) ||
+                                 scratch->salt_plain, sizeof(scratch->salt_plain),
+                                 &salt_plain_len) ||
         (salt_plain_len != 32U && salt_plain_len != 64U)) {
         return zf_hmac_secret_finish(scratch, ZF_CTAP_ERR_INVALID_PARAMETER);
     }

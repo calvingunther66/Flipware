@@ -41,7 +41,7 @@ bool zf_pin_protocol_derive_keys(const ZfClientPinState *state, uint64_t pin_pro
                                  uint8_t keys[ZF_PIN_PROTOCOL_KEYS_LEN]);
 bool zf_pin_protocol_decrypt(uint64_t pin_protocol, uint8_t keys[ZF_PIN_PROTOCOL_KEYS_LEN],
                              const uint8_t *ciphertext, size_t ciphertext_len, uint8_t *plaintext,
-                             size_t *plaintext_len);
+                             size_t plaintext_capacity, size_t *plaintext_len);
 bool zf_pin_protocol_encrypt(uint64_t pin_protocol, uint8_t keys[ZF_PIN_PROTOCOL_KEYS_LEN],
                              const uint8_t *plaintext, size_t plaintext_len, uint8_t *out,
                              size_t out_capacity, size_t *out_len);
