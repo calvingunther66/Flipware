@@ -9,6 +9,25 @@ assertion, which the Flipper verifies. Protocol and threat model:
 cancel, revoke, back-off, grants; `documentation/HostAuthHardwareTest.md` section A,
 results in issue #43). The message format is also checked against OpenSSL.
 
+## Download (prebuilt universal binary)
+
+Every Flipware release publishes a prebuilt universal macOS binary (Apple Silicon + Intel) — no Xcode or Swift toolchain needed:
+
+1. Download `flipware-auth-macos.tar.gz` and `SHA256SUMS` from the [Flipware releases page](https://github.com/calvingunther66/Flipware/releases/latest) (or [flipware-fw.dev/releases](https://flipware-fw.dev/releases/)).
+2. Verify the checksum and extract:
+
+```sh
+shasum -a 256 --check --ignore-missing SHA256SUMS
+tar -xzf flipware-auth-macos.tar.gz
+./flipware-auth selftest
+./flipware-auth enroll --label "My MacBook"   # Flipper unlocked; hold OK on it
+./flipware-auth watch                         # unlock whenever a locked Flipper is plugged in
+```
+
+Move `flipware-auth` to a directory on your `PATH` (for example `/usr/local/bin/flipware-auth`) to run it from anywhere.
+
+## Build from source
+
 ```sh
 cd scripts/hostauth-mac
 swift build -c release

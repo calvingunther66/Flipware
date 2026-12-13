@@ -835,6 +835,17 @@ static void test_store_hardening(void) {
 
     /* 7. 8-wrong-PIN permanent lockout survives reboot & SD pin.dat restore */
     assert(fido2_pin_set_plaintext(&engine.pin, store_dir, "123456") == FIDO2_OK);
+
+    /* Save backup of pin.dat when retries == 8 to simulate SD card restore */
+    char pin_path[300];
+    snprintf(pin_path, sizeof(pin_path), "%s/pin.dat", store_dir);
+    uint8_t pin_backup[128];
+    FILE* pinf = fopen(pin_path, "rb");
+    assert(pinf != NULL);
+    size_t pin_backup_len = fread(pin_backup, 1, sizeof(pin_backup), pinf);
+    fclose(pinf);
+    assert(pin_backup_len > 0);
+
     for(int i = 0; i < 8; i++) {
         if(i > 0 && (i % 3) == 0) {
             fido2_engine_on_usb_connect(&engine);
@@ -851,7 +862,29 @@ static void test_store_hardening(void) {
     assert(fido2_pin_get_retries(&engine.pin) == 0);
     assert(engine.state.pin_locked_out);
 
-    /* Reboot + delete pin.dat: lockout MUST persist */
+    /* Reboot + restore older pin.dat backup: lockout MUST persist */
+    fido2_engine_deinit(&engine);
+    pinf = fopen(pin_path, "wb");
+    assert(pinf != NULL);
+    assert(fwrite(pin_backup, 1, pin_backup_len, pinf) == pin_backup_len);
+    fclose(pinf);
+    assert(fido2_engine_init(
+        &engine,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    assert(!fido2_engine_is_rollback_detected(&engine));
+    assert(fido2_pin_get_retries(&engine.pin) == 0);
+    assert(engine.state.pin_locked_out);
+    assert(fido2_pin_set_plaintext(&engine.pin, store_dir, "654321") == FIDO2_ERR_PIN_BLOCKED);
+    rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_PIN_BLOCKED);
+
+    /* Reboot + delete pin.dat: lockout persists AND rollback_detected blocks commands */
     fido2_engine_deinit(&engine);
     passkey_store_remove_file(store_dir, "pin.dat");
     assert(fido2_engine_init(
@@ -863,14 +896,17 @@ static void test_store_hardening(void) {
         NULL,
         test_now_ms_cb,
         &ctx));
+    assert(fido2_engine_is_rollback_detected(&engine));
+    assert(fido2_pin_is_set(&engine.pin));
     assert(fido2_pin_get_retries(&engine.pin) == 0);
     assert(engine.state.pin_locked_out);
     assert(fido2_pin_set_plaintext(&engine.pin, store_dir, "654321") == FIDO2_ERR_PIN_BLOCKED);
     rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
-    assert(rlen == 1 && resp[0] == FIDO2_ERR_PIN_BLOCKED);
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_OPERATION_DENIED);
 
-    /* Only wipe/reset clears lockout */
+    /* Only wipe/reset clears lockout and rollback */
     assert(fido2_engine_wipe_and_reset(&engine));
+    assert(!fido2_engine_is_rollback_detected(&engine));
     assert(fido2_pin_get_retries(&engine.pin) == FIDO2_PIN_RETRIES_MAX);
     assert(!engine.state.pin_locked_out);
 
@@ -1364,6 +1400,338 @@ static void test_ctap21_features(void) {
     assert(rlen == 1 && resp[0] == FIDO2_ERR_PIN_REQUIRED);
 
     fido2_engine_deinit(&engine);
+    passkey_store_set_host_test_env(NULL, NULL, NULL, NULL);
+}
+
+static void test_pin_anti_rollback(void) {
+    char tmp_dir[] = "/tmp/u2f_pin_rb_XXXXXX";
+    assert(mkdtemp(tmp_dir) != NULL);
+
+    char state_path[256];
+    snprintf(state_path, sizeof(state_path), "%s/int.state", tmp_dir);
+    char store_dir[256];
+    snprintf(store_dir, sizeof(store_dir), "%s/store", tmp_dir);
+    assert(mkdir(store_dir, 0700) == 0);
+    char pin_path[300];
+    snprintf(pin_path, sizeof(pin_path), "%s/pin.dat", store_dir);
+    char uv_pin_path[300];
+    snprintf(uv_pin_path, sizeof(uv_pin_path), "%s/uv_pin.dat", store_dir);
+
+    HardeningHostCtx hctx = {0};
+    passkey_store_set_host_test_env(state_path, hardening_rtc_get, hardening_rtc_set, &hctx);
+
+    TestCtx ctx = {.counter = 0, .now_ms = 1000, .next_approval = Fido2ApprovalApproved};
+
+    /* Build reusable CTAP2 requests: toggleAlwaysUv, clientPin(setPin), getAssertion */
+    uint8_t toggle_req[64];
+    Fido2CborEncoder enc;
+    assert(fido2_cbor_encoder_init(&enc, toggle_req + 1, sizeof(toggle_req) - 1));
+    toggle_req[0] = Fido2CmdConfig;
+    assert(fido2_cbor_encode_map(&enc, 1));
+    assert(fido2_cbor_encode_uint(&enc, 0x01) && fido2_cbor_encode_uint(&enc, 0x02));
+    size_t toggle_len = 1 + fido2_cbor_encoder_size(&enc);
+
+    uint8_t setpin_req[64];
+    assert(fido2_cbor_encoder_init(&enc, setpin_req + 1, sizeof(setpin_req) - 1));
+    setpin_req[0] = Fido2CmdClientPin;
+    assert(fido2_cbor_encode_map(&enc, 2));
+    assert(fido2_cbor_encode_uint(&enc, 0x01) && fido2_cbor_encode_uint(&enc, FIDO2_PIN_PROTOCOL_V2));
+    assert(fido2_cbor_encode_uint(&enc, 0x02) && fido2_cbor_encode_uint(&enc, 0x03));
+    size_t setpin_len = 1 + fido2_cbor_encoder_size(&enc);
+
+    uint8_t cdh[32];
+    memset(cdh, 0x5A, sizeof(cdh));
+    uint8_t ga_req[128];
+    assert(fido2_cbor_encoder_init(&enc, ga_req + 1, sizeof(ga_req) - 1));
+    ga_req[0] = Fido2CmdGetAssertion;
+    assert(fido2_cbor_encode_map(&enc, 2));
+    assert(fido2_cbor_encode_uint(&enc, 0x01) && fido2_cbor_encode_text(&enc, "rollback.example"));
+    assert(fido2_cbor_encode_uint(&enc, 0x02) && fido2_cbor_encode_bytes(&enc, cdh, sizeof(cdh)));
+    size_t ga_len = 1 + fido2_cbor_encoder_size(&enc);
+
+    uint8_t resp[256];
+    size_t rlen = 0;
+
+    /* 1. End-to-end: configure PIN + UV PIN + alwaysUv + credential, then delete both PIN files */
+    Fido2Engine engine;
+    assert(fido2_engine_init(
+        &engine,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    assert(fido2_pin_set_plaintext(&engine.pin, store_dir, "123456") == FIDO2_OK);
+    assert(fido2_uv_pin_set(&engine.pin, store_dir, "UDLR") == FIDO2_OK);
+    assert(fido2_engine_set_always_uv(&engine, true));
+    assert(engine.state.pin_set && engine.state.uv_pin_set);
+
+    Fido2CredentialRecord rec;
+    const uint8_t uid[] = {0xAA, 0xBB, 0xCC};
+    assert(passkey_store_prepare_credential(
+        &rec, "rollback.example", uid, sizeof(uid), "alice", "Alice", true, 1, false));
+    assert(passkey_store_add(&engine.store, store_dir, &rec));
+    fido2_engine_deinit(&engine);
+
+    assert(unlink(pin_path) == 0);
+    assert(unlink(uv_pin_path) == 0);
+
+    Fido2Engine engine2;
+    assert(fido2_engine_init(
+        &engine2,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    assert(fido2_engine_is_rollback_detected(&engine2));
+    assert(fido2_pin_is_set(&engine2.pin));
+    assert(fido2_uv_pin_is_set(&engine2.pin));
+    assert(engine2.store.count == 0);
+
+    rlen = fido2_engine_handle_cbor(&engine2, toggle_req, toggle_len, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_OPERATION_DENIED);
+    rlen = fido2_engine_handle_cbor(&engine2, setpin_req, setpin_len, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_OPERATION_DENIED);
+    rlen = fido2_engine_handle_cbor(&engine2, ga_req, ga_len, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_OPERATION_DENIED);
+
+    /* Factory reset recovers cleanly and persists cleared flags across reboot */
+    assert(fido2_engine_wipe_and_reset(&engine2));
+    assert(!fido2_engine_is_rollback_detected(&engine2));
+    assert(!fido2_pin_is_set(&engine2.pin));
+    assert(!fido2_uv_pin_is_set(&engine2.pin));
+    assert(!engine2.state.pin_set && !engine2.state.uv_pin_set);
+    fido2_engine_deinit(&engine2);
+
+    assert(fido2_engine_init(
+        &engine2,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    assert(!fido2_engine_is_rollback_detected(&engine2));
+
+    /* 2. Deleting only pin.dat triggers rollback_detected */
+    assert(fido2_pin_set_plaintext(&engine2.pin, store_dir, "123456") == FIDO2_OK);
+    fido2_engine_deinit(&engine2);
+    assert(unlink(pin_path) == 0);
+
+    assert(fido2_engine_init(
+        &engine2,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    assert(fido2_engine_is_rollback_detected(&engine2));
+    assert(fido2_pin_is_set(&engine2.pin));
+    rlen = fido2_engine_handle_cbor(&engine2, ga_req, ga_len, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_OPERATION_DENIED);
+    assert(fido2_engine_wipe_and_reset(&engine2));
+
+    /* 3. Deleting only uv_pin.dat triggers rollback_detected */
+    assert(fido2_uv_pin_set(&engine2.pin, store_dir, "UDLR") == FIDO2_OK);
+    fido2_engine_deinit(&engine2);
+    assert(unlink(uv_pin_path) == 0);
+
+    assert(fido2_engine_init(
+        &engine2,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    assert(fido2_engine_is_rollback_detected(&engine2));
+    assert(fido2_uv_pin_is_set(&engine2.pin));
+    rlen = fido2_engine_handle_cbor(&engine2, ga_req, ga_len, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_OPERATION_DENIED);
+    assert(fido2_engine_wipe_and_reset(&engine2));
+
+    /* 4. Tampering with pin.dat triggers rollback_detected */
+    assert(fido2_pin_set_plaintext(&engine2.pin, store_dir, "123456") == FIDO2_OK);
+    fido2_engine_deinit(&engine2);
+    uint8_t raw[128];
+    FILE* f = fopen(pin_path, "rb");
+    assert(f != NULL);
+    size_t n = fread(raw, 1, sizeof(raw), f);
+    fclose(f);
+    assert(n > 24);
+    raw[20] ^= 0xFF;
+    f = fopen(pin_path, "wb");
+    assert(f != NULL);
+    assert(fwrite(raw, 1, n, f) == n);
+    fclose(f);
+
+    assert(fido2_engine_init(
+        &engine2,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    assert(fido2_engine_is_rollback_detected(&engine2));
+    assert(fido2_pin_is_set(&engine2.pin));
+    assert(fido2_engine_wipe_and_reset(&engine2));
+
+    /* 5. Legitimate fido2_uv_pin_clear does NOT trigger rollback_detected */
+    assert(fido2_uv_pin_set(&engine2.pin, store_dir, "UDLR") == FIDO2_OK);
+    assert(engine2.state.uv_pin_set);
+    assert(fido2_uv_pin_clear(&engine2.pin, store_dir));
+    assert(!fido2_uv_pin_is_set(&engine2.pin));
+    assert(!engine2.state.uv_pin_set);
+    fido2_engine_deinit(&engine2);
+
+    assert(fido2_engine_init(
+        &engine2,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    assert(!fido2_engine_is_rollback_detected(&engine2));
+    assert(!fido2_uv_pin_is_set(&engine2.pin));
+    assert(!engine2.state.uv_pin_set);
+
+    /* 6. Upgrade migration from legacy V2 /int state (reserved=0, V2 RTC tag) backfills PIN flags */
+    assert(fido2_pin_set_plaintext(&engine2.pin, store_dir, "123456") == FIDO2_OK);
+    assert(fido2_uv_pin_set(&engine2.pin, store_dir, "UDLR") == FIDO2_OK);
+    uint32_t gen = engine2.state.generation;
+    uint32_t floor = engine2.state.counter_floor;
+    uint8_t min_pin = engine2.state.min_pin_length;
+    fido2_engine_deinit(&engine2);
+
+    /* Craft legacy V2 /int/.u2f_passkey.state with state_v2_init=1, pin_set=0, uv_pin_set=0 */
+    typedef struct {
+        uint32_t magic;
+        uint32_t generation;
+        uint32_t counter_floor;
+        uint8_t pin_retries;
+        uint8_t pin_locked_out;
+        uint8_t always_uv;
+        uint8_t warning_seen;
+        uint8_t min_pin_length;
+        uint8_t uv_pin_retries;
+        uint8_t uv_pin_locked_out;
+        uint8_t state_v2_init;
+        uint8_t reserved[12];
+    } LegacyV2Plain;
+    typedef struct {
+        uint8_t iv[FIDO2_WRAP_IV_LEN];
+        uint8_t sealed[32];
+        uint8_t tag[12];
+    } LegacyV2File;
+
+    LegacyV2Plain v2_plain = {
+        .magic = 0x55324653UL,
+        .generation = gen,
+        .counter_floor = floor,
+        .pin_retries = FIDO2_PIN_RETRIES_MAX,
+        .pin_locked_out = 0,
+        .always_uv = 0,
+        .warning_seen = 0,
+        .min_pin_length = min_pin,
+        .uv_pin_retries = FIDO2_UV_PIN_RETRIES_MAX,
+        .uv_pin_locked_out = 0,
+        .state_v2_init = 1U,
+    };
+    LegacyV2File v2_file = {0};
+    fido2_crypto_random(v2_file.iv, sizeof(v2_file.iv));
+    assert(fido2_crypto_enclave_seal(
+        v2_file.iv, (const uint8_t*)&v2_plain, v2_file.sealed, sizeof(v2_plain)));
+
+    /* Derive the same MAC key used by passkey_store.c */
+    static const uint8_t domain_iv[FIDO2_WRAP_IV_LEN] = {
+        'F', 'P', 'K', '2', '_', 'M', 'A', 'C', '_', 'K', 'E', 'Y', '_', 'I', 'V', 0};
+    static const uint8_t domain_const[32] = {'F', 'I', 'D', 'O', '2', '_', 'P', 'A', 'S', 'S', 'K',
+                                             'E', 'Y', '_', 'S', 'T', 'O', 'R', 'E', '_', 'M', 'A',
+                                             'C', '_', 'K', 'E', 'Y', '_', 'V', '2', 0,   0};
+    uint8_t mac_key[32];
+    assert(fido2_crypto_enclave_seal(domain_iv, domain_const, mac_key, sizeof(mac_key)));
+    uint8_t digest[32];
+    assert(fido2_crypto_hmac_sha256(
+        mac_key,
+        sizeof(mac_key),
+        (const uint8_t*)&v2_file,
+        sizeof(v2_file.iv) + sizeof(v2_file.sealed),
+        digest));
+    memcpy(v2_file.tag, digest, sizeof(v2_file.tag));
+
+    f = fopen(state_path, "wb");
+    assert(f != NULL);
+    assert(fwrite(&v2_file, 1, sizeof(v2_file), f) == sizeof(v2_file));
+    fclose(f);
+
+    /* Compute legacy V2 RTC anchor tag (26 bytes, "RTC_ANCHOR_V2") */
+    uint8_t rtc_msg[26];
+    memcpy(rtc_msg, "RTC_ANCHOR_V2", 13);
+    rtc_msg[13] = (uint8_t)gen;
+    rtc_msg[14] = (uint8_t)(gen >> 8);
+    rtc_msg[15] = (uint8_t)(gen >> 16);
+    rtc_msg[16] = (uint8_t)(gen >> 24);
+    rtc_msg[17] = (uint8_t)floor;
+    rtc_msg[18] = (uint8_t)(floor >> 8);
+    rtc_msg[19] = (uint8_t)(floor >> 16);
+    rtc_msg[20] = (uint8_t)(floor >> 24);
+    rtc_msg[21] = FIDO2_PIN_RETRIES_MAX;
+    rtc_msg[22] = 0;
+    rtc_msg[23] = FIDO2_UV_PIN_RETRIES_MAX;
+    rtc_msg[24] = 0;
+    rtc_msg[25] = min_pin;
+    assert(fido2_crypto_hmac_sha256(mac_key, sizeof(mac_key), rtc_msg, sizeof(rtc_msg), digest));
+    uint32_t v2_rtc_tag = (uint32_t)digest[0] | ((uint32_t)digest[1] << 8) |
+                          ((uint32_t)digest[2] << 16) | ((uint32_t)digest[3] << 24);
+    hctx.rtc_regs[0] = ((gen & 0x000FFFFFUL) << 12) | ((uint32_t)FIDO2_UV_PIN_RETRIES_MAX << 8) |
+                       ((uint32_t)FIDO2_PIN_RETRIES_MAX << 4) | 0x1UL;
+    hctx.rtc_regs[1] = v2_rtc_tag;
+
+    /* First boot after upgrade: no false rollback, PIN flags backfilled */
+    assert(fido2_engine_init(
+        &engine2,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    assert(!fido2_engine_is_rollback_detected(&engine2));
+    assert(fido2_pin_is_set(&engine2.pin));
+    assert(fido2_uv_pin_is_set(&engine2.pin));
+    assert(engine2.state.pin_set);
+    assert(engine2.state.uv_pin_set);
+    fido2_engine_deinit(&engine2);
+
+    /* Subsequent deletion of pin.dat is now caught! */
+    assert(unlink(pin_path) == 0);
+    assert(fido2_engine_init(
+        &engine2,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+    assert(fido2_engine_is_rollback_detected(&engine2));
+    assert(fido2_pin_is_set(&engine2.pin));
+
+    fido2_engine_deinit(&engine2);
     passkey_store_set_host_test_env(NULL, NULL, NULL, NULL);
 }
 
@@ -2087,6 +2455,7 @@ int main(void) {
     test_store_hardening();
     test_ctap21_features();
     test_hmac_secret_and_pin_decrypt_capacity();
+    test_pin_anti_rollback();
     test_hmac_secret_requires_up_or_uv();
     printf("u2f_ctap2 host tests passed!\n");
     return 0;

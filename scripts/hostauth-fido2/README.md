@@ -11,15 +11,70 @@ See `documentation/HostAuth.md`.
 against a real Flipper in December 2026 (`documentation/HostAuthHardwareTest.md`
 section B; issue #43 says with which authenticator).
 
+## Download (prebuilt binaries)
+
+Every Flipware release publishes standalone executables for Windows and Linux — no Python installation needed:
+
+- **Windows (64-bit):** `flipware-auth-windows.zip` from the [Flipware releases page](https://github.com/calvingunther66/Flipware/releases/latest) (or [flipware-fw.dev/releases](https://flipware-fw.dev/releases/)).
+- **Linux (x86_64):** `flipware-auth-linux.tar.gz` (includes `flipware-auth` and `70-flipware-hostauth.rules`).
+- **Checksums:** verify your download against `SHA256SUMS` from the same release.
+
+### Windows quick start
+
+```powershell
+# Verify checksum against SHA256SUMS, then extract flipware-auth-windows.zip
+.\flipware-auth.exe selftest
+.\flipware-auth.exe enroll --label "Desk PC"    # Flipper unlocked; hold OK on it
+.\flipware-auth.exe watch                       # unlock whenever a locked Flipper is plugged in
+```
+
+### Linux quick start (with udev rules)
+
 ```sh
-pip install "fido2>=2.0" pyserial
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf flipware-auth-linux.tar.gz
+sudo cp 70-flipware-hostauth.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger
+# Unplug and replug your Flipper Zero and FIDO2 security key
+./flipware-auth selftest
+./flipware-auth enroll --label "Linux Box"      # Flipper unlocked; hold OK on it
+./flipware-auth watch                           # unlock whenever a locked Flipper is plugged in
+```
+
+## Commands
+
+```sh
+flipware-auth selftest
+flipware-auth enroll --label "Desk PC"          # Flipper unlocked; hold OK on it
+flipware-auth unlock [--no-grant]               # Flipper locked
+flipware-auth watch [--no-grant]                # poll USB every 2 s and unlock newly attached locked Flippers
+flipware-auth grant [--hours 1] [--max-unlocks 25]  # timed grant (max 2 hours)
+flipware-auth revoke-grant                      # end an active timed grant now
+flipware-auth status                            # Flipper lock, key, and grant status
+flipware-auth forget [--local-only]
+flipware-auth revoke-all
+```
+
+### Timed grant limits
+
+- Maximum duration is **2 hours** (larger `--hours` values are rejected, not clamped) and default cap is **25 unlocks** (`--max-unlocks`), measured on a monotonic clock.
+- The grant lives only in the background helper process's memory behind a local IPC endpoint (Windows named pipe with owner-only DACL; Linux Unix socket `0600` with `SO_PEERCRED` check). No unencrypted session tokens are written to disk.
+- **Fail-closed:** if the authenticator requires fresh user presence or verification, the grant stops immediately and `unlock` falls back to interactive approval.
+- **Linux hardware security key note:** USB FIDO2 security keys enforce physical touch (`UP`) in hardware on every assertion. `grant` never bypasses user presence; it surfaces this hardware limit and fails closed when fresh touch or PIN is required.
+
+## Run from source (Python)
+
+```sh
+pip install "fido2>=2.2,<3" pyserial "cryptography>=42,<51"
 python flipware_auth_fido2.py selftest
 python flipware_auth_fido2.py enroll --label "Desk PC"    # Flipper unlocked; hold OK on it
 python flipware_auth_fido2.py unlock                       # Flipper locked
+python flipware_auth_fido2.py watch                        # unlock whenever a locked Flipper is plugged in
+python flipware_auth_fido2.py grant --hours 1              # timed grant (max 2 h)
+python flipware_auth_fido2.py revoke-grant
 python flipware_auth_fido2.py status
 python flipware_auth_fido2.py forget [--local-only]
 python flipware_auth_fido2.py revoke-all
 ```
 
-On Linux the security key needs udev access (most distributions ship rules for
-common keys, or see the libfido2 udev rules).
+On Linux the security key and Flipper serial port need udev access — install `70-flipware-hostauth.rules` as shown above.

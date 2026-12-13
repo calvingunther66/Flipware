@@ -127,10 +127,17 @@ export class RpcSession {
       p.reject(new RpcError(p.name, msg.commandStatus, msg));
       return;
     }
-    p.parts.push(msg);
+    if (p.onPart) p.onPart(msg);
+    else p.parts.push(msg);
     if (!msg.hasNext) {
       this._settle(msg.commandId);
       p.resolve(p.parts);
+    } else if (p.timeoutMs) {
+      clearTimeout(p.timer);
+      p.timer = setTimeout(() => {
+        this.pending.delete(msg.commandId);
+        p.reject(new Error(`${p.name}: the Flipper did not answer`));
+      }, p.timeoutMs);
     }
   }
 
@@ -188,15 +195,16 @@ export class RpcSession {
     await this.ping();
   }
 
-  request(type, args = {}, { timeout } = {}) {
+  request(type, args = {}, { timeout, onPart } = {}) {
     if (this.closed) return Promise.reject(new Error("The connection is closed"));
     const commandId = this.nextId++;
+    const timeoutMs = timeout || this.timeout;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(commandId);
         reject(new Error(`${type}: the Flipper did not answer`));
-      }, timeout || this.timeout);
-      this.pending.set(commandId, { parts: [], resolve, reject, timer, name: type });
+      }, timeoutMs);
+      this.pending.set(commandId, { parts: [], resolve, reject, timer, timeoutMs, onPart, name: type });
       this.t.write(encodeMain({ commandId, type, args })).catch((e) => {
         this._settle(commandId);
         reject(e);
@@ -241,12 +249,99 @@ export class RpcSession {
     }
   }
 
+  async list(path, { includeMd5 = false, filterMaxSize = 0 } = {}) {
+    const parts = await this.request("storageListRequest", { path, includeMd5, filterMaxSize });
+    const files = [];
+    for (const p of parts) {
+      if (p.content && Array.isArray(p.content.file)) files.push(...p.content.file);
+    }
+    return files;
+  }
+
+  // List a directory; returns null when the path does not exist.
+  async listDir(path, { includeMd5 = false, filterMaxSize = 0 } = {}) {
+    try {
+      return await this.list(path, { includeMd5, filterMaxSize });
+    } catch (e) {
+      if (e instanceof RpcError && e.status === "ERROR_STORAGE_NOT_EXIST") return null;
+      throw e;
+    }
+  }
+
+  // Read a whole file into a Uint8Array.
+  async readFile(path, onProgress = () => {}) {
+    const chunks = [];
+    let total = 0;
+    await this.request(
+      "storageReadRequest",
+      { path },
+      {
+        timeout: 60000,
+        onPart: (msg) => {
+          const data = msg.content && msg.content.file && msg.content.file.data;
+          if (data && data.length) {
+            chunks.push(data);
+            total += data.length;
+          }
+          onProgress(total);
+        },
+      },
+    );
+    const out = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) {
+      out.set(c, off);
+      off += c.length;
+    }
+    return out;
+  }
+
+  async delete(path, recursive = false) {
+    await this.request("storageDeleteRequest", { path, recursive }, { timeout: 60000 });
+  }
+
+  // Delete a file or folder; one that is already gone is fine.
+  async deletePath(path, { recursive = false } = {}) {
+    try {
+      await this.request("storageDeleteRequest", { path, recursive }, { timeout: 60000 });
+    } catch (e) {
+      if (!(e instanceof RpcError && e.status === "ERROR_STORAGE_NOT_EXIST")) throw e;
+    }
+  }
+
+  // Rename or move a file or folder on the Flipper's storage.
+  async rename(oldPath, newPath) {
+    await this.request("storageRenameRequest", { oldPath, newPath }, { timeout: 60000 });
+  }
+
+  async backupCreate(archivePath) {
+    await this.request("storageBackupCreateRequest", { archivePath }, { timeout: 120000 });
+  }
+
+  async backupRestore(archivePath) {
+    await this.request("storageBackupRestoreRequest", { archivePath }, { timeout: 120000 });
+  }
+
+  // Extract a .tar or .tar.gz archive on the Flipper's SD card (protobuf >= 0.23).
+  async tarExtract(tarPath, outPath) {
+    await this.request("storageTarExtractRequest", { tarPath, outPath }, { timeout: 300000 });
+  }
+
   // Make a folder; one that is already there is fine.
   async mkdir(path) {
     try {
       await this.request("storageMkdirRequest", { path });
     } catch (e) {
       if (!(e instanceof RpcError && e.status === "ERROR_STORAGE_EXIST")) throw e;
+    }
+  }
+
+  // Delete a file or folder; one that is already gone is fine.
+  async remove(path, { recursive = false } = {}) {
+    try {
+      await this.request("storageDeleteRequest", { path, recursive });
+    } catch (e) {
+      if (!(e instanceof RpcError && e.status === "ERROR_STORAGE_NOT_EXIST")) throw e;
     }
   }
 

@@ -69,6 +69,7 @@ static bool fido2_pin_save(const Fido2PinState* state, const char* store_dir) {
     ok = passkey_store_atomic_write(store_dir, PIN_FILE_NAME, (const uint8_t*)&file, sizeof(file));
     fido2_crypto_secure_zero(&file, sizeof(file));
     if(ok && state->store_state) {
+        state->store_state->pin_set = state->pin_set;
         state->store_state->pin_retries = state->pin_retries;
         state->store_state->pin_locked_out = (state->pin_retries == 0);
         ok = passkey_state_save(state->store_state);
@@ -121,6 +122,7 @@ static bool fido2_uv_pin_save(const Fido2PinState* state, const char* store_dir)
         store_dir, UV_PIN_FILE_NAME, (const uint8_t*)&file, sizeof(file));
     fido2_crypto_secure_zero(&file, sizeof(file));
     if(ok && state->store_state) {
+        state->store_state->uv_pin_set = state->uv_pin_set;
         state->store_state->uv_pin_retries = state->uv_pin_retries;
         state->store_state->uv_pin_locked_out = (state->uv_pin_retries == 0);
         ok = passkey_state_save(state->store_state);
@@ -167,13 +169,29 @@ bool fido2_pin_init_with_state(
     state->store_state = store_state;
     if(!fido2_crypto_enclave_ensure()) return false;
 
+    bool backfill_state = false;
+
     if(!fido2_pin_load(state, store_dir)) {
-        state->pin_set = false;
         state->pin_retries = FIDO2_PIN_RETRIES_MAX;
         state->consecutive_mismatches = 0;
+        if(store_state && store_state->pin_set) {
+            state->pin_set = true;
+            store_state->rollback_detected = true;
+        } else {
+            state->pin_set = false;
+        }
     } else {
         /* Power-on/app-start clears auth_blocked */
         state->consecutive_mismatches = 0;
+        if(store_state) {
+            if(store_state->pin_set && !state->pin_set) {
+                state->pin_set = true;
+                store_state->rollback_detected = true;
+            } else if(state->pin_set && !store_state->pin_set) {
+                store_state->pin_set = true;
+                backfill_state = true;
+            }
+        }
     }
     if(store_state) {
         if(store_state->pin_locked_out || store_state->pin_retries == 0) {
@@ -184,14 +202,30 @@ bool fido2_pin_init_with_state(
         }
     }
     if(!fido2_uv_pin_load(state, store_dir)) {
-        state->uv_pin_set = false;
         state->uv_pin_retries = FIDO2_UV_PIN_RETRIES_MAX;
+        if(store_state && store_state->uv_pin_set) {
+            state->uv_pin_set = true;
+            store_state->rollback_detected = true;
+        } else {
+            state->uv_pin_set = false;
+        }
+    } else if(store_state) {
+        if(store_state->uv_pin_set && !state->uv_pin_set) {
+            state->uv_pin_set = true;
+            store_state->rollback_detected = true;
+        } else if(state->uv_pin_set && !store_state->uv_pin_set) {
+            store_state->uv_pin_set = true;
+            backfill_state = true;
+        }
     }
     if(store_state) {
         if(store_state->uv_pin_locked_out || store_state->uv_pin_retries == 0) {
             state->uv_pin_retries = 0;
         } else if(state->uv_pin_retries > store_state->uv_pin_retries) {
             state->uv_pin_retries = store_state->uv_pin_retries;
+        }
+        if(backfill_state && !store_state->rollback_detected) {
+            if(!passkey_state_save(store_state)) return false;
         }
     }
     state->auth_blocked = false;
@@ -289,6 +323,10 @@ uint8_t fido2_uv_pin_set(Fido2PinState* state, const char* store_dir, const char
 
 bool fido2_uv_pin_clear(Fido2PinState* state, const char* store_dir) {
     if(!state || !store_dir) return false;
+    if(state->store_state) {
+        state->store_state->uv_pin_set = false;
+        if(!passkey_state_save(state->store_state)) return false;
+    }
     state->uv_pin_set = false;
     fido2_crypto_secure_zero(state->uv_pin_hash, sizeof(state->uv_pin_hash));
     state->pin_token_active = false;

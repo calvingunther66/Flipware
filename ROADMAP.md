@@ -435,7 +435,8 @@ Issue: [#48](https://github.com/calvingunther66/Flipware/issues/48)
 
 - Move mJS into the JS app (77 exported functions) at the next API major
   bump (principle 4). **Done** in [#119](https://github.com/calvingunther66/Flipware/pull/119):
-  41,264 B of flash, API 88.0.
+  41,264 B of flash, API 88.0. **Reversed for compatibility** (December 2026): mJS is back in the
+  firmware with its `mjs_*` exports, API 88.3, so apps built for 87.x that use it load again.
 - Remove duplicate built-in fonts. **Nothing to remove:** only 5 of about
   1,674 fonts are referenced and the linker already drops the rest.
 - Move rarely used built-in icons and animations to SD asset packs.

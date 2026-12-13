@@ -1,0 +1,686 @@
+// The /asset-packs/ page: catalog browser, preview carousels, and Web Serial
+// asset pack installer/updater/remover.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
+import { inspectDevice } from "./flipper/installer.js";
+import {
+  supportsTarExtract,
+  readInstalledManifests,
+  getPackStatus,
+  getPackTarFile,
+  getPackZipFile,
+  installPack,
+  removePack,
+  PackQueue,
+  PackError,
+  sortPacks,
+  filterPacks,
+} from "./flipper/packs.js";
+
+const $ = (id) => document.getElementById(id);
+const track = (name, params) => {
+  if (window.gtag) window.gtag("event", name, params || {});
+};
+
+const state = {
+  packs: [],
+  catalogLoaded: false,
+  query: "",
+  sort: "new-updates",
+  filter: "all",
+  transport: null,
+  session: null,
+  device: null,
+  protoVersion: null,
+  supportsTar: false,
+  installed: new Map(), // packId -> { sha256, folders }
+  connecting: false,
+  slideIndex: new Map(), // packId -> number
+  progress: new Map(), // packId -> { stage, percent }
+  errors: new Map(), // packId -> string
+};
+
+const queue = new PackQueue({
+  onChange: () => renderCards(),
+});
+
+function log(level, msg) {
+  const el = $("log");
+  if (!el) return;
+  const line = `[${new Date().toISOString().slice(11, 19)}] ${level}: ${msg}\n`;
+  el.textContent += line;
+}
+
+function setStatus(id, text, kind = "") {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text;
+  el.className = "status" + (kind ? " " + kind : "");
+}
+
+function formatBytes(n) {
+  if (!Number.isFinite(n) || n <= 0) return "0 MB";
+  if (n >= 1073741824) return (n / 1073741824).toFixed(1) + " GB";
+  return (n / 1048576).toFixed(1) + " MB";
+}
+
+function formatDate(unixSec) {
+  if (!unixSec) return "";
+  const d = new Date(unixSec * 1000);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+function formatCounts(stats) {
+  if (!stats) return "";
+  const parts = [];
+  if (stats.anims > 0) parts.push(`${stats.anims} animation${stats.anims === 1 ? "" : "s"}`);
+  if (stats.icons > 0) parts.push(`${stats.icons} icon${stats.icons === 1 ? "" : "s"}`);
+  const fontCount = Array.isArray(stats.fonts) ? stats.fonts.length : Number(stats.fonts) || 0;
+  if (fontCount > 0) parts.push(`${fontCount} font${fontCount === 1 ? "" : "s"}`);
+  const passportCount = Array.isArray(stats.passport) ? stats.passport.length : Number(stats.passport) || 0;
+  if (passportCount > 0) parts.push(`${passportCount} passport${passportCount === 1 ? "" : "s"}`);
+  if (!parts.length && stats.packs > 0) parts.push(`${stats.packs} pack${stats.packs === 1 ? "" : "s"}`);
+  return parts.join(" · ");
+}
+
+function isWebSerialAvailable() {
+  return WebSerialTransport.supported() && window.isSecureContext;
+}
+
+// ---- Device Bar ----------------------------------------------------------
+
+function renderDeviceBar() {
+  const summary = $("device-summary");
+  const connectBtn = $("connect");
+  const disconnectBtn = $("disconnect");
+  const protoWarning = $("proto-warning");
+  const protoWarningText = $("proto-warning-text");
+
+  summary.textContent = "";
+  const sep = () => {
+    const s = document.createElement("span");
+    s.className = "sep";
+    s.textContent = " · ";
+    return s;
+  };
+
+  if (state.device && state.session) {
+    const d = state.device;
+    const count = state.installed.size;
+    summary.append(
+      d.name,
+      sep(),
+      d.firmware,
+      sep(),
+      d.sdPresent ? `${formatBytes(d.sdFree)} free` : "No SD card",
+      sep(),
+      `${count} pack${count === 1 ? "" : "s"} installed`,
+    );
+    connectBtn.hidden = true;
+    disconnectBtn.hidden = false;
+    disconnectBtn.disabled = queue.busy;
+
+    if (!state.supportsTar && state.protoVersion) {
+      protoWarningText.textContent = `This Flipper reports RPC protobuf v${state.protoVersion.major}.${state.protoVersion.minor}. Installing packs over USB requires protobuf v0.23 or newer.`;
+      protoWarning.hidden = false;
+    } else if (!d.sdPresent) {
+      protoWarningText.textContent = "No SD card detected. Insert a formatted SD card to install or remove asset packs.";
+      protoWarning.hidden = false;
+    } else {
+      protoWarning.hidden = true;
+    }
+    return;
+  }
+
+  protoWarning.hidden = true;
+  disconnectBtn.hidden = true;
+
+  if (!isWebSerialAvailable()) {
+    summary.append("Web Serial requires a Chromium desktop browser", sep(), "Browse previews and download ZIPs below");
+    connectBtn.hidden = true;
+  } else {
+    summary.append("No Flipper connected", sep(), "Plug in over USB to install, update, or remove packs");
+    connectBtn.hidden = false;
+    connectBtn.disabled = state.connecting;
+    connectBtn.textContent = state.connecting ? "Connecting…" : "Connect";
+  }
+}
+
+async function disconnect(message = "") {
+  queue.clearPending(new Error("The Flipper was disconnected."));
+  const t = state.transport;
+  const s = state.session;
+  state.transport = null;
+  state.session = null;
+  state.device = null;
+  state.protoVersion = null;
+  state.supportsTar = false;
+  state.installed = new Map();
+  state.progress.clear();
+  if (s) {
+    try {
+      await s.stop();
+    } catch {
+      /* ignore */
+    }
+  }
+  if (t) await t.close();
+  if (message) setStatus("connect-status", message, "warn");
+  else setStatus("connect-status", "");
+  renderDeviceBar();
+  renderCards();
+}
+
+async function connect() {
+  setStatus("connect-status", "");
+  let transport;
+  try {
+    transport = await WebSerialTransport.request();
+  } catch (e) {
+    if (e.name === "NotFoundError") return;
+    log("error", e.message);
+    setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad");
+    return;
+  }
+  await disconnect();
+  state.connecting = true;
+  renderDeviceBar();
+  try {
+    setStatus("connect-status", "Connecting…");
+    await transport.open();
+  } catch (e) {
+    state.connecting = false;
+    renderDeviceBar();
+    log("error", `${e.name}: ${e.message}`);
+    setStatus(
+      "connect-status",
+      "The Flipper's USB port is busy. Close qFlipper, lab.flipper.net and any other tab or app using it, then try again.",
+      "bad",
+    );
+    return;
+  }
+  state.transport = transport;
+  transport.onClose(() => {
+    if (state.transport !== transport) return;
+    queue.clearPending(new Error("The Flipper was disconnected."));
+    state.transport = null;
+    state.session = null;
+    state.device = null;
+    state.protoVersion = null;
+    state.supportsTar = false;
+    state.installed = new Map();
+    state.progress.clear();
+    setStatus("connect-status", "The Flipper was disconnected.", "warn");
+    renderDeviceBar();
+    renderCards();
+  });
+
+  const session = new RpcSession(transport, { log });
+  try {
+    await session.start();
+    const device = await inspectDevice(session);
+    const protoVersion = await session.protobufVersion();
+    const canTar = supportsTarExtract(protoVersion);
+    const installed = device.sdPresent ? await readInstalledManifests(session) : new Map();
+
+    state.session = session;
+    state.device = device;
+    state.protoVersion = protoVersion;
+    state.supportsTar = canTar;
+    state.installed = installed;
+    state.errors.clear();
+    log("info", `Connected to ${device.name} (${device.firmware}, protobuf ${protoVersion.major}.${protoVersion.minor}, ${installed.size} installed packs)`);
+    setStatus("connect-status", "Connected.", "ok");
+    track("packs_connect", { result: "ok", installed: installed.size });
+  } catch (e) {
+    log("error", e.stack || e.message);
+    await disconnect();
+    if (e instanceof NoCliError) {
+      setStatus(
+        "connect-status",
+        "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.",
+        "bad",
+      );
+      track("packs_connect", { result: "no_answer" });
+    } else {
+      setStatus("connect-status", "Connecting failed: " + e.message, "bad");
+      track("packs_connect", { result: "error" });
+    }
+  }
+  state.connecting = false;
+  renderDeviceBar();
+  renderCards();
+}
+
+// ---- Archive Fetcher & Pack Actions --------------------------------------
+
+async function fetchArchive(archiveUrl, onProgress) {
+  const proxyUrl = `/api/asset-packs/download?url=${encodeURIComponent(archiveUrl)}`;
+  const res = await fetch(proxyUrl);
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))).error;
+    throw new PackError(err || `Download failed (HTTP ${res.status})`);
+  }
+  const total = Number(res.headers.get("content-length")) || 0;
+  if (!res.body) {
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    onProgress(bytes.length, bytes.length);
+    return bytes;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let got = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    got += value.length;
+    onProgress(got, total);
+  }
+  const out = new Uint8Array(got);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return out;
+}
+
+async function refreshSdFree() {
+  if (!state.session || !state.device) return;
+  try {
+    const sd = await state.session.storageInfo("/ext");
+    state.device.sdPresent = true;
+    state.device.sdFree = sd.freeSpace;
+  } catch {
+    /* keep existing value */
+  }
+}
+
+function enqueuePackAction(pack, action) {
+  if (!state.session || !state.device) return;
+  state.errors.delete(pack.id);
+  queue
+    .enqueue(pack.id, action, async () => {
+      if (!state.session) throw new PackError("The Flipper was disconnected.");
+      const installedManifest = state.installed.get(pack.id) || null;
+      const updateProgress = (stage, percent) => {
+        state.progress.set(pack.id, { stage, percent });
+        renderCards();
+      };
+      try {
+        if (action === "remove") {
+          await removePack(state.session, pack, {
+            installedManifest,
+            onStage: (stage) => updateProgress(stage, 50),
+          });
+          state.installed.delete(pack.id);
+          log("info", `Removed pack ${pack.id}`);
+          track("packs_remove", { pack: pack.id });
+        } else {
+          const manifest = await installPack(state.session, pack, {
+            fetchArchive,
+            installedManifest,
+            onStage: (stage, pct) => updateProgress(stage, pct),
+            onProgress: (phase, done, total, pct) => {
+              const label = phase === "download" ? `Downloading… ${pct}%` : `Uploading to Flipper… ${pct}%`;
+              updateProgress(label, pct);
+            },
+          });
+          state.installed.set(pack.id, manifest);
+          log("info", `${action} completed for pack ${pack.id}`);
+          track("packs_install", { pack: pack.id, action });
+        }
+        await refreshSdFree();
+      } catch (e) {
+        log("error", `${action} ${pack.id}: ${e.stack || e.message}`);
+        const msg =
+          e instanceof PackError
+            ? e.message
+            : e instanceof RpcError
+              ? `Flipper storage error (${e.status}). Check your SD card and try again.`
+              : e.message;
+        state.errors.set(pack.id, msg);
+      } finally {
+        state.progress.delete(pack.id);
+        renderDeviceBar();
+        renderCards();
+      }
+    })
+    .catch(() => {
+      // Queue cleared on disconnect.
+    });
+}
+
+// ---- Catalog Rendering ---------------------------------------------------
+
+function renderPreviewCarousel(pack) {
+  const wrap = document.createElement("div");
+  wrap.className = "pack-preview";
+
+  const stage = document.createElement("div");
+  stage.className = "pack-stage";
+
+  const urls = Array.isArray(pack.preview_urls) ? pack.preview_urls.filter(Boolean) : [];
+  let idx = state.slideIndex.get(pack.id) || 0;
+  if (idx >= urls.length) idx = 0;
+
+  if (urls.length) {
+    const img = document.createElement("img");
+    img.className = "pack-img";
+    img.src = urls[idx];
+    img.alt = `${pack.name} preview ${idx + 1} of ${urls.length}`;
+    img.loading = "lazy";
+    stage.append(img);
+
+    if (urls.length > 1) {
+      const prev = document.createElement("button");
+      prev.type = "button";
+      prev.className = "carousel-btn carousel-prev";
+      prev.setAttribute("aria-label", "Previous preview");
+      prev.textContent = "‹";
+
+      const next = document.createElement("button");
+      next.type = "button";
+      next.className = "carousel-btn carousel-next";
+      next.setAttribute("aria-label", "Next preview");
+      next.textContent = "›";
+
+      const dotsWrap = document.createElement("div");
+      dotsWrap.className = "pack-dots";
+      const dots = urls.map((_, i) => {
+        const dot = document.createElement("button");
+        dot.type = "button";
+        dot.className = "pack-dot" + (i === idx ? " active" : "");
+        dot.setAttribute("aria-label", `Preview ${i + 1}`);
+        dot.addEventListener("click", () => setSlide(i));
+        dotsWrap.append(dot);
+        return dot;
+      });
+
+      const setSlide = (nextIdx) => {
+        idx = (nextIdx + urls.length) % urls.length;
+        state.slideIndex.set(pack.id, idx);
+        img.src = urls[idx];
+        img.alt = `${pack.name} preview ${idx + 1} of ${urls.length}`;
+        dots.forEach((d, i) => d.classList.toggle("active", i === idx));
+      };
+
+      prev.addEventListener("click", () => setSlide(idx - 1));
+      next.addEventListener("click", () => setSlide(idx + 1));
+
+      stage.append(prev, next);
+      wrap.append(stage, dotsWrap);
+      return wrap;
+    }
+  } else {
+    const empty = document.createElement("div");
+    empty.className = "pack-no-preview";
+    empty.textContent = "No preview available";
+    stage.append(empty);
+  }
+
+  wrap.append(stage);
+  return wrap;
+}
+
+function renderCard(pack) {
+  const card = document.createElement("article");
+  card.className = "pack-card";
+  card.dataset.packId = pack.id;
+
+  const top = document.createElement("div");
+
+  // Header
+  const head = document.createElement("div");
+  head.className = "pack-head";
+  const titleWrap = document.createElement("div");
+  const h2 = document.createElement("h2");
+  h2.className = "pack-title";
+  h2.textContent = pack.name || pack.id;
+  const author = document.createElement("p");
+  author.className = "pack-author";
+  author.textContent = pack.author ? `by ${pack.author}` : "";
+  titleWrap.append(h2, author);
+  head.append(titleWrap);
+
+  const status = state.session ? getPackStatus(pack, state.installed) : "available";
+  if (status === "update" || status === "installed") {
+    const badge = document.createElement("span");
+    badge.className = "pack-badge" + (status === "update" ? " pack-badge-update" : "");
+    badge.textContent = status === "update" ? "Update available" : "Installed";
+    head.append(badge);
+  } else if (pack.source_url) {
+    const src = document.createElement("a");
+    src.className = "pack-source";
+    src.href = pack.source_url;
+    src.target = "_blank";
+    src.rel = "noopener noreferrer";
+    src.textContent = "Source";
+    head.append(src);
+  }
+
+  top.append(head, renderPreviewCarousel(pack));
+
+  // Metadata
+  const meta = document.createElement("div");
+  meta.className = "pack-meta";
+  if (pack.description) {
+    const desc = document.createElement("p");
+    desc.className = "pack-desc";
+    desc.textContent = pack.description;
+    meta.append(desc);
+  }
+  const counts = formatCounts(pack.stats);
+  if (counts) {
+    const countsEl = document.createElement("p");
+    countsEl.className = "pack-counts";
+    countsEl.textContent = counts;
+    meta.append(countsEl);
+  }
+  const updated = formatDate(pack.stats?.updated);
+  if (updated) {
+    const dateEl = document.createElement("p");
+    dateEl.className = "pack-updated";
+    dateEl.textContent = `Updated ${updated}`;
+    meta.append(dateEl);
+  }
+  top.append(meta);
+  card.append(top);
+
+  // Footer: progress bar OR action buttons
+  const footer = document.createElement("div");
+  footer.className = "pack-footer";
+
+  const activeProgress = state.progress.get(pack.id);
+  if (queue.isActive(pack.id) && activeProgress) {
+    const prog = document.createElement("div");
+    prog.className = "pack-progress";
+    const label = document.createElement("p");
+    label.className = "pack-progress-label";
+    label.textContent = activeProgress.stage;
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    const fill = document.createElement("span");
+    fill.style.width = `${Math.max(4, Math.min(100, activeProgress.percent || 0))}%`;
+    bar.append(fill);
+    prog.append(label, bar);
+    footer.append(prog);
+  } else {
+    const actions = document.createElement("div");
+    actions.className = "pack-actions";
+
+    const zip = getPackZipFile(pack);
+    if (zip) {
+      const a = document.createElement("a");
+      a.className = "btn btn-sm";
+      a.href = zip.url;
+      a.rel = "noopener noreferrer";
+      a.textContent = "Download ZIP";
+      actions.append(a);
+    }
+
+    const tar = getPackTarFile(pack);
+    if (state.session && state.device) {
+      if (!state.supportsTar) {
+        const up = document.createElement("a");
+        up.className = "btn btn-sm primary";
+        up.href = "/update/";
+        up.textContent = "Update firmware";
+        actions.append(up);
+      } else if (state.device.sdPresent && tar) {
+        if (queue.isQueued(pack.id)) {
+          const qBtn = document.createElement("button");
+          qBtn.type = "button";
+          qBtn.className = "btn btn-sm";
+          qBtn.disabled = true;
+          qBtn.textContent = "Queued…";
+          actions.append(qBtn);
+        } else if (status === "available") {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn btn-sm primary";
+          btn.dataset.action = "install";
+          btn.textContent = "Install";
+          btn.addEventListener("click", () => enqueuePackAction(pack, "install"));
+          actions.append(btn);
+        } else if (status === "update") {
+          const upBtn = document.createElement("button");
+          upBtn.type = "button";
+          upBtn.className = "btn btn-sm primary";
+          upBtn.dataset.action = "update";
+          upBtn.textContent = "Update";
+          upBtn.addEventListener("click", () => enqueuePackAction(pack, "update"));
+
+          const rmBtn = document.createElement("button");
+          rmBtn.type = "button";
+          rmBtn.className = "btn btn-sm pack-remove";
+          rmBtn.dataset.action = "remove";
+          rmBtn.textContent = "Remove";
+          rmBtn.addEventListener("click", () => enqueuePackAction(pack, "remove"));
+          actions.append(upBtn, rmBtn);
+        } else {
+          const reBtn = document.createElement("button");
+          reBtn.type = "button";
+          reBtn.className = "btn btn-sm";
+          reBtn.dataset.action = "reflash";
+          reBtn.textContent = "Reflash";
+          reBtn.addEventListener("click", () => enqueuePackAction(pack, "reflash"));
+
+          const rmBtn = document.createElement("button");
+          rmBtn.type = "button";
+          rmBtn.className = "btn btn-sm pack-remove";
+          rmBtn.dataset.action = "remove";
+          rmBtn.textContent = "Remove";
+          rmBtn.addEventListener("click", () => enqueuePackAction(pack, "remove"));
+          actions.append(reBtn, rmBtn);
+        }
+      }
+    }
+
+    footer.append(actions);
+  }
+
+  const errMsg = state.errors.get(pack.id);
+  if (errMsg) {
+    const errEl = document.createElement("p");
+    errEl.className = "status bad pack-error";
+    errEl.textContent = errMsg;
+    footer.append(errEl);
+  }
+
+  card.append(footer);
+  return card;
+}
+
+function renderCards() {
+  const grid = $("packs-grid");
+  if (!grid) return;
+  grid.innerHTML = "";
+  if (!state.catalogLoaded) return;
+
+  const filtered = filterPacks(state.packs, {
+    query: state.query,
+    filter: state.filter,
+    installedMap: state.installed,
+  });
+  const sorted = sortPacks(filtered, state.sort);
+
+  if (!sorted.length) {
+    const msg =
+      (state.filter === "installed" || state.filter === "updates") && !state.session
+        ? "Connect your Flipper Zero over USB to view installed packs and available updates."
+        : state.filter === "updates"
+          ? "All installed asset packs are up to date."
+          : state.filter === "installed"
+            ? "No asset packs from this catalog are installed on your Flipper yet."
+            : "No asset packs match your search.";
+    setStatus("catalog-status", msg);
+    return;
+  }
+
+  setStatus("catalog-status", "");
+  const frag = document.createDocumentFragment();
+  for (const pack of sorted) frag.append(renderCard(pack));
+  grid.append(frag);
+}
+
+async function loadCatalog() {
+  setStatus("catalog-status", "Loading asset packs…");
+  try {
+    const res = await fetch("/api/asset-packs");
+    if (!res.ok) {
+      const why = (await res.json().catch(() => ({}))).error;
+      throw new Error(why || `HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    state.packs = Array.isArray(data.packs) ? data.packs : [];
+    state.catalogLoaded = true;
+    log("info", `Loaded ${state.packs.length} asset packs`);
+    renderCards();
+  } catch (e) {
+    log("error", "Loading catalog: " + e.message);
+    setStatus("catalog-status", "Couldn't load the asset packs catalog. Try reloading in a moment.", "bad");
+  }
+}
+
+// ---- Page Setup ----------------------------------------------------------
+
+function init() {
+  $("connect").addEventListener("click", connect);
+  $("disconnect").addEventListener("click", () => disconnect());
+
+  $("pack-search").addEventListener("input", (e) => {
+    state.query = e.target.value;
+    renderCards();
+  });
+
+  $("pack-sort").addEventListener("change", (e) => {
+    state.sort = e.target.value;
+    renderCards();
+  });
+
+  const filterButtons = [...document.querySelectorAll(".filter-btn")];
+  for (const btn of filterButtons) {
+    btn.addEventListener("click", () => {
+      state.filter = btn.dataset.filter || "all";
+      for (const b of filterButtons) {
+        const active = b === btn;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-pressed", String(active));
+      }
+      renderCards();
+    });
+  }
+
+  window.addEventListener("beforeunload", (e) => {
+    if (queue.busy) e.preventDefault();
+  });
+
+  renderDeviceBar();
+  loadCatalog();
+}
+
+init();
