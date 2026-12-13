@@ -9,6 +9,29 @@ assertion, which the Flipper verifies. Protocol and threat model:
 cancel, revoke, back-off, grants; `documentation/HostAuthHardwareTest.md` section A,
 results in issue #43). The message format is also checked against OpenSSL.
 
+## Set up on your own Mac and Flipper
+
+Keys are made on your Mac and enrolled with your Flipper. Nothing in this repository is tied
+to a particular computer or device.
+
+You need:
+- A Flipper on Flipware `flpw-002` or newer, with a PIN set.
+- A Mac with a Secure Enclave and Touch ID, and the Xcode command line tools
+  (`xcode-select --install`).
+
+With the Flipper plugged in and **unlocked**, and no app open:
+
+1. `git clone https://github.com/calvingunther66/Flipware.git`
+2. `cd Flipware/scripts/hostauth-mac && swift build -c release`
+3. `.build/release/flipware-auth enroll`, then hold OK on the Flipper when both show the
+   same fingerprint.
+4. Only for timed grants: `.build/release/flipware-auth enroll-grant`, and hold OK again.
+
+From then on, `unlock` and `grant` work as below. To update the tool, pull and build again;
+your enrolled keys stay. If you used grants before they needed `enroll-grant`, run step 4 once.
+
+## Commands
+
 ```sh
 cd scripts/hostauth-mac
 swift build -c release
