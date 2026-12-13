@@ -131,6 +131,30 @@ void canvas_remove_framebuffer_callback(
     CanvasCommitCallback callback,
     void* context);
 
+/** Fit UTF-8 string prefix within max_width pixels in a single pass
+ *
+ * Scans the string once using u8g2's UTF-8 decoder and glyph width formula.
+ * When the full string fits within max_width, returns true and sets *fit_len
+ * (if non-NULL) to the measured byte length (up to '\0' or '\n').
+ * When the string overflows max_width, stops scanning immediately, sets
+ * *fit_len (if non-NULL) to the longest complete UTF-8 prefix byte length
+ * fitting within max_width - ellipsis_width (clamped to 0), and returns false.
+ *
+ * @param      canvas          Canvas instance
+ * @param      str             UTF-8 C-string
+ * @param      max_width       Maximum width in pixels
+ * @param      ellipsis_width  Width in pixels to reserve when overflowing (0 if none)
+ * @param[out] fit_len         Optional output for longest fitting prefix byte length
+ *
+ * @return     true if the full string fits within max_width, false if it overflows
+ */
+bool canvas_string_fit_width(
+    Canvas* canvas,
+    const char* str,
+    size_t max_width,
+    size_t ellipsis_width,
+    size_t* fit_len);
+
 #ifdef __cplusplus
 }
 #endif
