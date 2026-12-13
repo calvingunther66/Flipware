@@ -11,10 +11,12 @@
   <script type="module" src="/js/update-page.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top">
     <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
-    <nav>
+    <nav aria-label="Primary">
       <a href="/update/" aria-current="page">Install</a>
+      <a href="/asset-packs/">Asset Packs</a>
       <a href="/demo/">Demo</a>
       <a href="/#features">Features</a>
       <a href="/releases/">Releases</a>
@@ -24,7 +26,7 @@
     </nav>
   </header>
 
-  <main>
+  <main id="main" tabindex="-1">
     <section class="page-head">
       <h1>Install in your browser</h1>
       <p class="lede left">Plug your Flipper Zero into this computer with a USB cable, pick a release and press
@@ -65,15 +67,21 @@
       <li class="panel" id="step-connect">
         <h2><span class="num">2</span> Connect your Flipper</h2>
         <p class="note">Unlock it if it has a PIN, close qFlipper and any other tab that uses it, then press
-          Connect and pick the Flipper in the list.</p>
+          Connect and pick the Flipper in the list. A Flipper this browser was allowed to use before
+          reconnects automatically.</p>
         <button type="button" class="btn" id="connect">Connect</button>
         <div id="device" class="device" hidden>
+          <div id="screen-wrap" class="lcd device-lcd">
+            <canvas id="screen" width="128" height="64" role="img" aria-label="Live Flipper Zero screen"></canvas>
+            <div id="screen-updating" class="screen-updating" hidden>Updating…</div>
+          </div>
           <dl>
-            <dt>Name</dt><dd id="d-name"></dd>
-            <dt>Firmware</dt><dd id="d-firmware"></dd>
-            <dt>Hardware</dt><dd id="d-target"></dd>
-            <dt>SD card</dt><dd id="d-sd"></dd>
+            <div class="device-field"><dt>Name:</dt><dd id="d-name"></dd></div>
+            <div class="device-field"><dt>Firmware:</dt><dd id="d-firmware"></dd></div>
+            <div class="device-field"><dt>Hardware:</dt><dd id="d-target"></dd></div>
+            <div class="device-field"><dt>SD card:</dt><dd class="device-sd"><span id="d-sd"></span><button type="button" class="btn-inline" id="recheck-sd">Re-check SD</button></dd></div>
           </dl>
+          <p id="sd-hint" class="device-hint" hidden>Having trouble detecting your SD card? See the <a href="/faq/#no-answer">Troubleshooting FAQ</a>.</p>
         </div>
         <p id="connect-status" class="status" role="status"></p>
       </li>
@@ -82,28 +90,38 @@
         <h2><span class="num">3</span> Install</h2>
         <p class="note">The package is copied to the SD card and checked, then the Flipper restarts into its
           updater. Keep the cable in until the Flipper is back on its desktop.</p>
-        <button type="button" class="btn primary" id="install" disabled>Install</button>
+        <div class="actions">
+          <button type="button" class="btn primary" id="install" disabled>Install</button>
+          <button type="button" class="btn" id="stop-wait" hidden>Stop waiting</button>
+        </div>
         <div class="progress" id="progress" hidden>
           <div class="bar" id="progress-bar" role="progressbar" aria-label="Firmware installation progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%"><span id="bar"></span></div>
-          <p id="stage" class="small" aria-live="polite" aria-atomic="true"></p>
         </div>
+        <p id="stage" class="small" aria-live="polite" aria-atomic="true"></p>
         <p id="install-status" class="status" role="status"></p>
       </li>
     </ol>
 
     <details class="log">
       <summary>Details for bug reports</summary>
+      <div class="log-actions">
+        <span id="log-status" class="small" role="status" aria-live="polite"></span>
+        <button type="button" class="btn-inline" id="copy-log">Copy log</button>
+        <button type="button" class="btn-inline" id="download-log">Download log</button>
+      </div>
       <pre id="log"></pre>
     </details>
 
     <section class="small-print">
       <h2>How it works</h2>
       <p>The page talks to the Flipper the same way qFlipper does, over its USB serial port with the
-        Flipper's RPC protocol. It copies the unpacked update to <code>SD/update/</code>, checks every
-        file's MD5 on the Flipper, asks the Flipper's updater to check the package, and only then restarts
-        into it. If anything goes wrong before the restart, nothing has been flashed. Release packages are
-        checked against the release's <code>SHA256SUMS</code> first. Nothing about your Flipper leaves this
-        page.</p>
+        Flipper's RPC protocol. For Flippers with a hardware region set, it first fetches your country's
+        Sub-GHz band rules from Flipper's region API (<code>update.flipperzero.one</code>) and writes
+        <code>/int/.region_data</code> (or keeps an existing one if offline). It then copies the unpacked
+        update to <code>SD/update/</code>, checks every file's MD5 on the Flipper, asks the Flipper's
+        updater to check the package, and only then restarts into it. If anything goes wrong before the
+        restart, nothing has been flashed. Release packages are checked against the release's
+        <code>SHA256SUMS</code> first. Nothing else about your Flipper leaves this page.</p>
       <p>The idea comes from Momentum's
         <a href="https://github.com/Next-Flip/Momentum-Website">web updater</a> and Flipper Devices'
         <a href="https://github.com/flipperdevices/lab.flipper.net">lab.flipper.net</a>; this installer was

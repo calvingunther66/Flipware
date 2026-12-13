@@ -70,7 +70,12 @@ bool u2f_data_cert_check(void) {
     if(storage_file_open(file, U2F_CERT_FILE, FSAM_READ, FSOM_OPEN_EXISTING)) {
         do {
             // Read header to check certificate size
-            size_t file_size = storage_file_size(file);
+            uint64_t file_size = storage_file_size(file);
+            if(file_size < 4 || file_size > U2F_CERT_MAX_LEN) {
+                FURI_LOG_E(TAG, "Wrong certificate length");
+                break;
+            }
+
             size_t len_cur = storage_file_read(file, file_buf, 4);
             if(len_cur != 4) break;
 
@@ -79,7 +84,27 @@ bool u2f_data_cert_check(void) {
                 break;
             }
 
-            size_t temp_len = ((file_buf[2] << 8) | (file_buf[3])) + 4;
+            size_t temp_len = 0;
+            if(file_buf[1] < 0x80) {
+                temp_len = (size_t)file_buf[1] + 2;
+            } else if(file_buf[1] == 0x81) {
+                if(file_buf[2] < 0x80) {
+                    FURI_LOG_E(TAG, "Wrong certificate header");
+                    break;
+                }
+                temp_len = (size_t)file_buf[2] + 3;
+            } else if(file_buf[1] == 0x82) {
+                size_t der_len = ((size_t)file_buf[2] << 8) | (size_t)file_buf[3];
+                if(der_len < 0x100) {
+                    FURI_LOG_E(TAG, "Wrong certificate header");
+                    break;
+                }
+                temp_len = der_len + 4;
+            } else {
+                FURI_LOG_E(TAG, "Wrong certificate header");
+                break;
+            }
+
             if(temp_len != file_size) {
                 FURI_LOG_E(TAG, "Wrong certificate length");
                 break;
@@ -96,18 +121,21 @@ bool u2f_data_cert_check(void) {
     return state;
 }
 
-uint32_t u2f_data_cert_load(uint8_t* cert) {
+uint32_t u2f_data_cert_load(uint8_t* cert, size_t max_len) {
     furi_assert(cert);
 
     Storage* fs_api = furi_record_open(RECORD_STORAGE);
     File* file = storage_file_alloc(fs_api);
-    uint32_t file_size = 0;
     uint32_t len_cur = 0;
 
     if(storage_file_open(file, U2F_CERT_FILE, FSAM_READ, FSOM_OPEN_EXISTING)) {
-        file_size = storage_file_size(file);
-        len_cur = storage_file_read(file, cert, file_size);
-        if(len_cur != file_size) len_cur = 0;
+        uint64_t file_size = storage_file_size(file);
+        if(file_size == 0 || file_size > U2F_CERT_MAX_LEN || file_size > max_len) {
+            FURI_LOG_E(TAG, "Certificate size out of bounds");
+        } else {
+            len_cur = storage_file_read(file, cert, (size_t)file_size);
+            if(len_cur != file_size) len_cur = 0;
+        }
     }
 
     storage_file_close(file);

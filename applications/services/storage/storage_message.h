@@ -51,6 +51,11 @@ typedef struct {
 } SADataDRead;
 
 typedef struct {
+    File* file;
+    uint32_t offset;
+} SADataDSeek;
+
+typedef struct {
     const char* path;
     uint32_t* timestamp;
     FuriThreadId thread_id;
@@ -117,6 +122,7 @@ typedef union {
 
     SADataDOpen dopen;
     SADataDRead dread;
+    SADataDSeek dseek;
 
     SADataCTimestamp ctimestamp;
     SADataCStat cstat;
@@ -138,6 +144,7 @@ typedef union {
 typedef union {
     bool bool_value;
     uint16_t uint16_value;
+    uint32_t uint32_value;
     uint64_t uint64_value;
     FS_Error error_value;
     const char* cstring_value;
@@ -158,6 +165,8 @@ typedef enum {
     StorageCommandDirClose,
     StorageCommandDirRead,
     StorageCommandDirRewind,
+    StorageCommandDirTell,
+    StorageCommandDirSeek,
     StorageCommandCommonTimestamp,
     StorageCommandCommonStat,
     StorageCommandCommonRemove,
