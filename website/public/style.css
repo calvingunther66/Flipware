@@ -1175,3 +1175,75 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
   font-size: 13px;
 }
 
+/* The emulated Flipper on /demo/ */
+.demo { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; padding-bottom: 32px; }
+.flipper {
+  background: #f08a1b;
+  border: 3px solid var(--ink);
+  border-radius: 26px;
+  padding: 18px 18px 22px;
+  width: min(100%, 420px);
+  box-sizing: border-box;
+}
+.flipper-screen {
+  position: relative;
+  background: #17110a;
+  border-radius: 10px;
+  padding: 10px;
+  line-height: 0;
+}
+.flipper-screen canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2 / 1;
+  image-rendering: pixelated;
+  background: #ff8c1a;
+  border-radius: 3px;
+}
+.overlay {
+  position: absolute;
+  inset: 10px;
+  display: grid;
+  place-items: center;
+  background: rgba(23, 17, 10, .78);
+  border-radius: 3px;
+  line-height: 1.6;
+}
+.overlay[hidden] { display: none; }
+.overlay .btn { background: #ff8c1a; color: #17110a; border-color: #17110a; }
+.pad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-areas: ". up ." "left ok right" "back down .";
+  gap: 8px;
+  margin: 18px auto 0;
+  max-width: 260px;
+}
+.key {
+  font: 700 16px var(--mono);
+  min-height: 52px;
+  border-radius: 12px;
+  border: 2px solid #17110a;
+  background: #fff7ec;
+  color: #17110a;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.key:active:not(:disabled) { background: #ffd9a8; transform: translateY(1px); }
+.key:disabled { opacity: .5; cursor: not-allowed; }
+.key:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.key.up { grid-area: up; }
+.key.left { grid-area: left; }
+.key.ok { grid-area: ok; border-radius: 50%; }
+.key.right { grid-area: right; }
+.key.down { grid-area: down; }
+.key.back { grid-area: back; }
+.demo-side { flex: 1 1 280px; min-width: 0; max-width: 480px; }
+.demo-side h2 { font-size: 18px; margin-top: 24px; }
+.timer { font: 700 28px var(--mono); margin: 8px 0 0; }
+table.keys { border-collapse: collapse; font-size: 15px; }
+table.keys td { padding: 4px 16px 4px 0; }
+table.keys td:first-child { font-family: var(--mono); color: var(--muted); white-space: nowrap; }
