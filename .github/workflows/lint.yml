@@ -37,3 +37,6 @@ jobs:
 
       - name: "Check formatting"
         run: ./fbt lint_all
+
+      - name: "Check API version in compatibility docs"
+        run: python3 scripts/check_api_docs.py

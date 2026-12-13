@@ -75,6 +75,8 @@ export class MockFlipper {
       chunkOut: 7,
       firmwareOrigin: "Momentum",
       firmwareVersion: "mntm-012",
+      firmwareApiMajor: "87",
+      firmwareApiMinor: "4",
       ...opts,
     };
     this.files = new Map(); // path -> Uint8Array
@@ -174,8 +176,8 @@ export class MockFlipper {
           ["hardware_region", String(this.opts.region)],
           ["firmware_origin_fork", this.opts.firmwareOrigin],
           ["firmware_version", this.opts.firmwareVersion],
-          ["firmware_api_major", "87"],
-          ["firmware_api_minor", "4"],
+          ["firmware_api_major", String(this.opts.firmwareApiMajor)],
+          ["firmware_api_minor", String(this.opts.firmwareApiMinor)],
         ];
         if (this.opts.firmwareBuildDate) kv.push(["firmware_build_date", this.opts.firmwareBuildDate]);
         if (this.opts.radioAlive === true) {
