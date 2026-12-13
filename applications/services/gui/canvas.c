@@ -274,6 +274,60 @@ uint16_t canvas_string_width(Canvas* canvas, const char* str) {
     return u8g2_GetUTF8Width(&canvas->fb, str);
 }
 
+bool canvas_string_fit_width(
+    Canvas* canvas,
+    const char* str,
+    size_t max_width,
+    size_t ellipsis_width,
+    size_t* fit_len) {
+    furi_check(canvas);
+    if(!str) {
+        if(fit_len) *fit_len = 0;
+        return true;
+    }
+
+    u8g2_t* u8g2 = &canvas->fb;
+    const size_t truncated_max_width =
+        (max_width > ellipsis_width) ? (max_width - ellipsis_width) : 0;
+
+    u8g2->font_decode.glyph_width = 0;
+    u8x8_utf8_init(u8g2_GetU8x8(u8g2));
+
+    u8g2_long_t w = 0;
+    u8g2_uint_t dx = 0;
+    size_t fit_len_trunc = 0;
+    const char* p = str;
+
+    for(;;) {
+        const uint16_t e = u8x8_utf8_next(u8g2_GetU8x8(u8g2), (uint8_t)*p);
+        if(e == 0x0ffff) {
+            if(fit_len) *fit_len = (size_t)(p - str);
+            return true;
+        }
+        p++;
+        if(e != 0x0fffe) {
+            dx = u8g2_GetGlyphWidth(u8g2, e);
+            w += dx;
+
+            u8g2_long_t prefix_w = w;
+            if(u8g2->font_decode.glyph_width != 0) {
+                prefix_w -= dx;
+                prefix_w += u8g2->font_decode.glyph_width;
+                prefix_w += u8g2->glyph_x_offset;
+            }
+
+            const u8g2_uint_t exact_w = (u8g2_uint_t)prefix_w;
+            if(exact_w > max_width) {
+                if(fit_len) *fit_len = fit_len_trunc;
+                return false;
+            }
+            if(exact_w <= truncated_max_width) {
+                fit_len_trunc = (size_t)(p - str);
+            }
+        }
+    }
+}
+
 size_t canvas_glyph_width(Canvas* canvas, uint16_t symbol) {
     furi_check(canvas);
     return u8g2_GetGlyphWidth(&canvas->fb, symbol);

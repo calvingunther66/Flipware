@@ -261,8 +261,10 @@ This fails safe.
 
 ### Windows / Linux (`scripts/hostauth-fido2`)
 
+- **Prebuilt binaries:** every release publishes standalone `flipware-auth-windows.zip` and `flipware-auth-linux.tar.gz` (with `70-flipware-hostauth.rules`) alongside `flipware-auth-macos.tar.gz` and `SHA256SUMS`.
 - **Windows:** uses the system WebAuthn API through python-fido2's `WindowsClient`, so Windows Hello and security keys work with Windows' own prompts.
-- **Elsewhere:** uses the first FIDO2 security key over USB HID, asking for its PIN when needed.
+- **Elsewhere:** uses the first FIDO2 security key over USB HID, asking for its PIN when needed (and prints udev setup steps referencing `70-flipware-hostauth.rules` on Linux when no HID key is accessible).
+- **Commands:** `enroll [--label] [--require-uv]`, `unlock [--no-grant]`, `watch [--no-grant]` (polls USB serial `0483:5740` every 2 s), `grant [--hours N] [--uid] [--max-unlocks]` (max 2 hours, default 25 unlocks, local Unix socket or owner-only Windows named pipe, fails closed if fresh user presence is required; hardware security keys on Linux still require physical touch per assertion), `revoke-grant`, `status`, `forget [--local-only]`, `revoke-all`, `selftest`.
 - **Enrollment:**
   - Refuses backup-eligible (synced) credentials and anything that is not ES256.
   - Enrolls `uv=1` if the authenticator verified the user at registration; `--require-uv` forces it.

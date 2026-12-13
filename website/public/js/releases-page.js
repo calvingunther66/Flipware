@@ -17,10 +17,106 @@ function el(tag, attrs = {}, ...kids) {
 }
 
 // Files a person might want, in this order; the rest stay on GitHub.
+const HOSTAUTH_PLATFORMS = [
+  {
+    key: "macos",
+    title: "macOS (Universal)",
+    desc: "Touch ID, watch, and timed grant",
+    match: /^flipware-auth-macos(?:-[A-Za-z0-9._-]+)?\.tar\.gz$/,
+  },
+  {
+    key: "windows",
+    title: "Windows (64-bit)",
+    desc: "Windows Hello, watch, and timed grant",
+    match: /^flipware-auth-windows(?:-[A-Za-z0-9._-]+)?\.zip$/,
+  },
+  {
+    key: "linux",
+    title: "Linux (x86_64)",
+    desc: "FIDO2 USB key, watch, and udev rules",
+    match: /^flipware-auth-linux(?:-[A-Za-z0-9._-]+)?\.tar\.gz$/,
+  },
+];
+
+function isHostAuthAsset(name) {
+  return HOSTAUTH_PLATFORMS.some((p) => p.match.test(name));
+}
+
 const ORDER = [/\.tgz$/, /\.zip$/, /\.dfu$/, /^SHA256SUMS$/];
 function rank(name) {
+  if (isHostAuthAsset(name)) return 99;
   const i = ORDER.findIndex((re) => re.test(name));
   return i < 0 ? 99 : i;
+}
+
+const HOSTAUTH_CMD = "flipware-auth enroll && flipware-auth watch";
+
+function buildHostAuthPanel(release) {
+  const matched = HOSTAUTH_PLATFORMS.map((p) => ({
+    platform: p,
+    asset: (release.assets || []).find((a) => p.match.test(a.name)),
+  })).filter((entry) => entry.asset);
+
+  if (!matched.length) return null;
+
+  const grid = el("div", { class: "hostauth-grid" });
+  for (const { platform, asset } of matched) {
+    const label = asset.name;
+    grid.append(
+      el(
+        "div",
+        { class: "hostauth-card", "data-os": platform.key },
+        el(
+          "div",
+          {},
+          el("h4", {}, platform.title),
+          el("p", { class: "hostauth-card-desc" }, platform.desc),
+        ),
+        el(
+          "a",
+          {
+            class: "btn primary hostauth-btn",
+            href: asset.url,
+            "data-cta": `release_hostauth_${platform.key}`,
+          },
+          label,
+        ),
+      ),
+    );
+  }
+
+  const copyBtn = el("button", { type: "button", class: "copy-inline" }, "Copy");
+  copyBtn.addEventListener("click", () => {
+    const clip = globalThis.navigator?.clipboard;
+    if (clip && typeof clip.writeText === "function") {
+      clip.writeText(HOSTAUTH_CMD).then(() => {
+        copyBtn.textContent = "Copied";
+        setTimeout(() => {
+          copyBtn.textContent = "Copy";
+        }, 1500);
+      }).catch(() => {});
+    }
+  });
+
+  const cmdBox = el(
+    "div",
+    { class: "hostauth-cmd" },
+    el("code", {}, HOSTAUTH_CMD),
+    copyBtn,
+  );
+
+  return el(
+    "section",
+    { class: "hostauth-panel", "aria-label": `Host sign-in desktop CLI for ${release.name}` },
+    el("h3", { class: "hostauth-title" }, "Host sign-in desktop CLI (flipware-auth)"),
+    el(
+      "p",
+      { class: "hostauth-desc" },
+      "Unlock a PIN-locked Flipper Zero over USB with Touch ID, Windows Hello, or a FIDO2 security key. No build tools or Python needed.",
+    ),
+    grid,
+    cmdBox,
+  );
 }
 
 function show(releases) {
@@ -46,11 +142,23 @@ function show(releases) {
     if (r.package) {
       assets.append(el("a", { class: "btn primary", href: "/update/?tag=" + encodeURIComponent(r.tag), "data-cta": "release_install" }, "Install in browser"));
     }
-    for (const a of [...r.assets].filter((a) => rank(a.name) < 99).sort((x, y) => rank(x.name) - rank(y.name))) {
-      assets.append(el("a", { class: "btn", href: a.url }, `${a.name}${a.size ? ` (${mb(a.size)})` : ""}`));
+    for (const a of [...(r.assets || [])].filter((a) => rank(a.name) < 99).sort((x, y) => rank(x.name) - rank(y.name))) {
+      assets.append(el("a", { class: "btn", href: a.url }, `${a.name}${a.size && a.size >= 104858 ? ` (${mb(a.size)})` : ""}`));
     }
     assets.append(el("a", { class: "btn", href: r.url }, "On GitHub"));
-    box.append(el("article", { class: "release", id: r.tag }, head, notes, assets));
+    const firmwareBlock = el(
+      "div",
+      { class: "firmware-packages" },
+      el("h3", { class: "section-label" }, "Firmware packages"),
+      assets,
+    );
+    const article = el("article", { class: "release", id: r.tag }, head, notes, firmwareBlock);
+    const hostAuthPanel = buildHostAuthPanel(r);
+    if (hostAuthPanel) {
+      box.append(el("div", { class: "release-entry" }, article, hostAuthPanel));
+    } else {
+      box.append(el("div", { class: "release-entry" }, article));
+    }
   }
   if (status) status.textContent = `Loaded ${releases.length} ${releases.length === 1 ? "release" : "releases"}.`;
   if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
