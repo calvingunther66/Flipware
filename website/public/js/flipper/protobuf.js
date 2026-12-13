@@ -25,6 +25,7 @@ export const MAIN = {
   storageStatRequest: 24,
   storageStatResponse: 25,
   storageWriteRequest: 11,
+  storageDeleteRequest: 12,
   storageMkdirRequest: 13,
   storageMd5sumRequest: 14,
   storageMd5sumResponse: 15,
@@ -190,6 +191,12 @@ const BODY = {
     const w = new Writer();
     w.string(1, a.path);
     w.message(2, file.finish());
+    return w.finish();
+  },
+  storageDeleteRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.path);
+    w.bool(2, !!a.recursive);
     return w.finish();
   },
 };

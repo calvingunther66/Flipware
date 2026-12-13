@@ -250,6 +250,15 @@ export class RpcSession {
     }
   }
 
+  // Delete a file or folder; one that is already gone is fine.
+  async remove(path, { recursive = false } = {}) {
+    try {
+      await this.request("storageDeleteRequest", { path, recursive });
+    } catch (e) {
+      if (!(e instanceof RpcError && e.status === "ERROR_STORAGE_NOT_EXIST")) throw e;
+    }
+  }
+
   async md5(path) {
     const [res] = await this.request("storageMd5sumRequest", { path }, { timeout: 120000 });
     return res.content.md5sum;
