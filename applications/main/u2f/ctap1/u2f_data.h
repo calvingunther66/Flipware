@@ -12,11 +12,13 @@ extern "C" {
 #define U2F_KEY_FILE      U2F_DATA_FOLDER "key.u2f"
 #define U2F_CNT_FILE      U2F_DATA_FOLDER "cnt.u2f"
 
+#define U2F_CERT_MAX_LEN 2048U
+
 bool u2f_data_check(bool cert_only);
 
 bool u2f_data_cert_check(void);
 
-uint32_t u2f_data_cert_load(uint8_t* cert);
+uint32_t u2f_data_cert_load(uint8_t* cert, size_t max_len);
 
 bool u2f_data_cert_key_load(uint8_t* cert_key);
 

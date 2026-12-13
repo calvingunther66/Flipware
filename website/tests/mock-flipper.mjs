@@ -17,7 +17,7 @@ export async function loadProto() {
   return root;
 }
 
-const STATUS = { OK: 0, ERROR: 1, EXIST: 6, NOT_EXIST: 7, INVALID_PARAMETERS: 15, NOT_READY: 5, DIR_NOT_EMPTY: 18 };
+const STATUS = { OK: 0, ERROR: 1, NOT_IMPLEMENTED: 3, NOT_READY: 5, EXIST: 6, NOT_EXIST: 7, INVALID_PARAMETERS: 15, DIR_NOT_EMPTY: 18 };
 
 export class MockFlipper {
   constructor(root, opts = {}) {
@@ -27,8 +27,11 @@ export class MockFlipper {
       locked: false,
       sd: true,
       freeSpace: 2 ** 31,
-      protoMajor: 0,
-      protoMinor: 25,
+      protobufVersion:
+        opts.protoMajor !== undefined || opts.protoMinor !== undefined
+          ? { major: opts.protoMajor ?? 0, minor: opts.protoMinor ?? 25 }
+          : { major: 0, minor: 25 },
+      updateResult: null,
       corruptOnce: null,
       failWriteAt: null,
       screenStreamError: null,
@@ -143,7 +146,16 @@ export class MockFlipper {
         return;
       }
       case "systemProtobufVersionRequest":
-        return this._reply(id, { systemProtobufVersionResponse: { major: this.opts.protoMajor, minor: this.opts.protoMinor } });
+        if (this.opts.protobufVersion === null) {
+          return this._reply(id, undefined, { status: STATUS.NOT_IMPLEMENTED });
+        }
+        if (typeof this.opts.protobufVersion === "number") {
+          return this._reply(id, undefined, { status: this.opts.protobufVersion });
+        }
+        if (this.opts.protobufVersion === "empty") {
+          return this._reply(id);
+        }
+        return this._reply(id, { systemProtobufVersionResponse: this.opts.protobufVersion });
       case "storageInfoRequest":
         if (!this.opts.sd) return this._reply(id, undefined, { status: STATUS.NOT_READY });
         return this._reply(id, { storageInfoResponse: { totalSpace: 2 ** 34, freeSpace: this.opts.freeSpace } });
@@ -269,8 +281,8 @@ export class MockFlipper {
       case "systemUpdateRequest": {
         const p = m.systemUpdateRequest.updateManifest;
         this.updateRequested = p;
-        const ok = this.files.has(p);
-        return this._reply(id, { systemUpdateResponse: { code: ok ? 0 : 2 } }, { status: ok ? 0 : STATUS.INVALID_PARAMETERS });
+        const code = this.opts.updateResult !== null ? this.opts.updateResult : this.files.has(p) ? 0 : 2;
+        return this._reply(id, { systemUpdateResponse: { code } }, { status: code === 0 ? 0 : STATUS.INVALID_PARAMETERS });
       }
       case "systemRebootRequest":
         this.rebooted = m.systemRebootRequest.mode || 0;

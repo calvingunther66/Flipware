@@ -119,10 +119,11 @@
       <h2>Build it yourself</h2>
 <div class="code">
         <button class="copy" type="button" data-copy="build-cmd">Copy</button>
-<pre><code id="build-cmd">git clone --recursive --jobs 8 https://github.com/calvingunther66/Flipware.git
+<pre tabindex="0" role="region" aria-label="Build commands"><code id="build-cmd">git clone --recursive --jobs 8 https://github.com/calvingunther66/Flipware.git
 cd Flipware
 ./fbt flash_usb_full     # flash over USB
 ./fbt updater_package    # build a .tgz update package</code></pre>
+        <span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span>
       </div>
     </section>
 

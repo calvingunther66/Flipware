@@ -77,8 +77,9 @@
             <div class="device-field"><dt>Name:</dt><dd id="d-name"></dd></div>
             <div class="device-field"><dt>Firmware:</dt><dd id="d-firmware"></dd></div>
             <div class="device-field"><dt>Hardware:</dt><dd id="d-target"></dd></div>
-            <div class="device-field"><dt>SD card:</dt><dd id="d-sd"></dd></div>
+            <div class="device-field"><dt>SD card:</dt><dd class="device-sd"><span id="d-sd"></span><button type="button" class="btn-inline" id="recheck-sd">Re-check SD</button></dd></div>
           </dl>
+          <p id="sd-hint" class="device-hint" hidden>Having trouble detecting your SD card? See the <a href="/faq/#no-answer">Troubleshooting FAQ</a>.</p>
         </div>
         <p id="connect-status" class="status" role="status"></p>
       </li>
@@ -101,6 +102,11 @@
 
     <details class="log">
       <summary>Details for bug reports</summary>
+      <div class="log-actions">
+        <span id="log-status" class="small" role="status" aria-live="polite"></span>
+        <button type="button" class="btn-inline" id="copy-log">Copy log</button>
+        <button type="button" class="btn-inline" id="download-log">Download log</button>
+      </div>
       <pre id="log"></pre>
     </details>
 

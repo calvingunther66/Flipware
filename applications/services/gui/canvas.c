@@ -417,6 +417,92 @@ static void canvas_draw_u8g2_bitmap_int(
     }
 }
 
+static void canvas_draw_u8g2_bitmap_r0_fast(
+    u8g2_t* u8g2,
+    int32_t x,
+    int32_t y,
+    size_t width,
+    size_t height,
+    const uint8_t* bitmap) {
+#ifdef U8G2_WITH_CLIP_WINDOW_SUPPORT
+    if(u8g2->is_page_clip_window_intersection == 0) return;
+#endif /* U8G2_WITH_CLIP_WINDOW_SUPPORT */
+
+    int32_t x1 = x + (int32_t)width;
+    int32_t y1 = y + (int32_t)height;
+
+    int32_t clip_x0 = x > (int32_t)u8g2->user_x0 ? x : (int32_t)u8g2->user_x0;
+    int32_t clip_x1 = x1 < (int32_t)u8g2->user_x1 ? x1 : (int32_t)u8g2->user_x1;
+    int32_t clip_y0 = y > (int32_t)u8g2->user_y0 ? y : (int32_t)u8g2->user_y0;
+    int32_t clip_y1 = y1 < (int32_t)u8g2->user_y1 ? y1 : (int32_t)u8g2->user_y1;
+
+    if(clip_x0 >= clip_x1 || clip_y0 >= clip_y1) return;
+
+    uint32_t src_x0 = (uint32_t)(clip_x0 - x);
+    uint32_t visible_w = (uint32_t)(clip_x1 - clip_x0);
+    uint32_t remaining_y = (uint32_t)(clip_y1 - clip_y0);
+    size_t row_stride = (width + 7u) >> 3u;
+    uint32_t page_stride = (uint32_t)u8g2_GetU8x8(u8g2)->display_info->tile_width << 3u;
+    uint32_t page_row = (uint32_t)(clip_y0 - (int32_t)u8g2->pixel_curr_row);
+    uint32_t bit_start = page_row & 7u;
+    uint8_t draw_color = u8g2->draw_color;
+
+    const uint8_t* page_src_base =
+        bitmap + (size_t)(uint32_t)(clip_y0 - y) * row_stride + (src_x0 >> 3u);
+    uint8_t* dst_page = u8g2->tile_buf_ptr + (page_row >> 3u) * page_stride + clip_x0;
+
+    while(remaining_y > 0) {
+        uint32_t rows_in_page = 8u - bit_start;
+        if(rows_in_page > remaining_y) rows_in_page = remaining_y;
+
+        uint8_t dst_bit_start = (uint8_t)(1u << bit_start);
+        uint8_t bg_write_mask =
+            u8g2->bitmap_transparency ? 0u : (uint8_t)(((1u << rows_in_page) - 1u) << bit_start);
+        uint8_t* dst = dst_page;
+        uint8_t src_mask = (uint8_t)(1u << (src_x0 & 7u));
+        const uint8_t* col_base = page_src_base;
+
+        for(uint32_t col = 0; col < visible_w; col++) {
+            uint8_t fg_bits = 0;
+            uint8_t dst_bit = dst_bit_start;
+            const uint8_t* src_row = col_base;
+
+            for(uint32_t r = 0; r < rows_in_page; r++) {
+                if(u8x8_pgm_read(src_row) & src_mask) {
+                    fg_bits |= dst_bit;
+                }
+                src_row += row_stride;
+                dst_bit <<= 1u;
+            }
+
+            uint8_t bg_mask = (uint8_t)(bg_write_mask & (uint8_t)~fg_bits);
+            uint8_t d = *dst;
+            if(draw_color == 0u) {
+                d = (uint8_t)((d | bg_mask) & (uint8_t)~fg_bits);
+            } else {
+                d &= (uint8_t)~bg_mask;
+                if(draw_color == 1u) {
+                    d |= fg_bits;
+                } else {
+                    d ^= fg_bits;
+                }
+            }
+            *dst++ = d;
+
+            src_mask <<= 1u;
+            if(src_mask == 0u) {
+                src_mask = 1u;
+                col_base++;
+            }
+        }
+
+        page_src_base += (size_t)rows_in_page * row_stride;
+        dst_page += page_stride;
+        remaining_y -= rows_in_page;
+        bit_start = 0;
+    }
+}
+
 void canvas_draw_u8g2_bitmap(
     u8g2_t* u8g2,
     int32_t x,
@@ -431,7 +517,11 @@ void canvas_draw_u8g2_bitmap(
 
     switch(rotation) {
     case IconRotation0:
-        canvas_draw_u8g2_bitmap_int(u8g2, x, y, width, height, 0, 0, bitmap);
+        if(u8g2->cb == U8G2_R0 && u8g2->ll_hvline == u8g2_ll_hvline_vertical_top_lsb) {
+            canvas_draw_u8g2_bitmap_r0_fast(u8g2, x, y, width, height, bitmap);
+        } else {
+            canvas_draw_u8g2_bitmap_int(u8g2, x, y, width, height, 0, 0, bitmap);
+        }
         break;
     case IconRotation90:
         canvas_draw_u8g2_bitmap_int(u8g2, x, y, width, height, 0, 1, bitmap);
