@@ -68,6 +68,7 @@ async function openPage({
   inlineSha = false,
   failTgzOnce = false,
   failSums = false,
+  releases = null,
   getPorts = null,
   requestPort = null,
   pollConfig = null,
@@ -85,15 +86,14 @@ async function openPage({
     name: "flpw-test",
     prerelease: false,
     date: "2026-12-07T00:00:00Z",
-    url: "https://github.com/calvingunther66/flipware/releases/tag/flpw-test",
-    notes: "",
     package: inlineSha ? { name: pkgName, size: tgz.length, sha256: sum } : { name: pkgName, size: tgz.length },
-    assets: hasSums ? [{ name: pkgName, size: tgz.length }, { name: "SHA256SUMS", size: 120 }] : [{ name: pkgName, size: tgz.length }],
+    hasSums,
   };
+  const list = releases ?? [release];
   let tgzAttempts = 0;
   const fetchMock = async (url) => {
     fetches.push(String(url));
-    if (url === "/api/releases") return Response.json({ releases: [release] });
+    if (url === "/api/releases?view=installer") return Response.json({ releases: list });
     if (url === `/api/download/flpw-test/${release.package.name}`) {
       tgzAttempts += 1;
       if (failTgzOnce && tgzAttempts === 1) return Response.json({ error: "transient error" }, { status: 502 });
@@ -457,4 +457,10 @@ test("clicking Connect manually during post-reboot polling stops polling and con
   assert.equal($("connect").textContent, "Disconnect");
 });
 
-
+test("requests /api/releases?view=installer and preserves empty-state message when releases lack packages", async () => {
+  const { $, fetches } = await openPage({
+    releases: [{ tag: "v1.0.0", name: "First", prerelease: false, date: "2026-11-01T00:00:00Z", package: null, hasSums: false }],
+  });
+  await until(() => $("release").textContent.includes("No release with an update package yet"), "empty package message");
+  assert.deepEqual(fetches, ["/api/releases?view=installer"]);
+});
