@@ -11,11 +11,13 @@
   <script type="module" src="/js/update-page.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top">
     <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
-    <nav>
+    <nav aria-label="Primary">
       <a href="/update/" aria-current="page">Install</a>
       <a href="/files/">Files</a>
+      <a href="/asset-packs/">Asset Packs</a>
       <a href="/#features">Features</a>
       <a href="/releases/">Releases</a>
       <a href="/docs/">Docs</a>
@@ -24,7 +26,7 @@
     </nav>
   </header>
 
-  <main>
+  <main id="main" tabindex="-1">
     <section class="page-head">
       <h1>Install in your browser</h1>
       <p class="lede left">Plug your Flipper Zero into this computer with a USB cable, pick a release and press
@@ -114,11 +116,13 @@
     <section class="small-print">
       <h2>How it works</h2>
       <p>The page talks to the Flipper the same way qFlipper does, over its USB serial port with the
-        Flipper's RPC protocol. It copies the unpacked update to <code>SD/update/</code>, checks every
-        file's MD5 on the Flipper, asks the Flipper's updater to check the package, and only then restarts
-        into it. If anything goes wrong before the restart, nothing has been flashed. Release packages are
-        checked against the release's <code>SHA256SUMS</code> first. Nothing about your Flipper leaves this
-        page.</p>
+        Flipper's RPC protocol. For Flippers with a hardware region set, it first fetches your country's
+        Sub-GHz band rules from Flipper's region API (<code>update.flipperzero.one</code>) and writes
+        <code>/int/.region_data</code> (or keeps an existing one if offline). It then copies the unpacked
+        update to <code>SD/update/</code>, checks every file's MD5 on the Flipper, asks the Flipper's
+        updater to check the package, and only then restarts into it. If anything goes wrong before the
+        restart, nothing has been flashed. Release packages are checked against the release's
+        <code>SHA256SUMS</code> first. Nothing else about your Flipper leaves this page.</p>
       <p>The idea comes from Momentum's
         <a href="https://github.com/Next-Flip/Momentum-Website">web updater</a> and Flipper Devices'
         <a href="https://github.com/flipperdevices/lab.flipper.net">lab.flipper.net</a>; this installer was

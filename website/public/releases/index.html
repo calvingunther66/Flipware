@@ -11,11 +11,13 @@
   <script type="module" src="/js/releases-page.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top">
     <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
-    <nav>
+    <nav aria-label="Primary">
       <a href="/update/">Install</a>
       <a href="/files/">Files</a>
+      <a href="/asset-packs/">Asset Packs</a>
       <a href="/#features">Features</a>
       <a href="/releases/" aria-current="page">Releases</a>
       <a href="/docs/">Docs</a>
@@ -24,7 +26,7 @@
     </nav>
   </header>
 
-  <main>
+  <main id="main" tabindex="-1">
     <section class="page-head">
       <h1>Releases</h1>
       <p class="lede left">Every Flipware release, newest first, with what changed. Install one from the

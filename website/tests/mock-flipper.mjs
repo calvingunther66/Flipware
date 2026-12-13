@@ -38,13 +38,18 @@ export class MockFlipper {
     this.Main = root.lookupType("PB.Main");
     this.opts = {
       target: "7",
+      region: "0",
       locked: false,
       sd: true,
       freeSpace: 2 ** 31,
-      protobufVersion: { major: 0, minor: 25 },
+      protobufVersion:
+        opts.protoMajor !== undefined || opts.protoMinor !== undefined
+          ? { major: opts.protoMajor ?? 0, minor: opts.protoMinor ?? 25 }
+          : { major: 0, minor: 25 },
       updateResult: null,
       corruptOnce: null,
       failWriteAt: null,
+      failWritePath: null,
       screenStreamError: null,
       stopScreenStreamError: null,
       initialFrame: undefined,
@@ -55,6 +60,7 @@ export class MockFlipper {
     };
     this.files = new Map(); // path -> Uint8Array
     this.dirs = new Set(["/ext", "/int"]);
+    this.extracted = []; // { tarPath, outPath }
     this.mode = "text";
     this.inText = "";
     this.inBuf = Buffer.alloc(0);
@@ -145,6 +151,7 @@ export class MockFlipper {
         const kv = [
           ["hardware_name", "Testy"],
           ["hardware_target", this.opts.target],
+          ["hardware_region", String(this.opts.region)],
           ["firmware_origin_fork", this.opts.firmwareOrigin],
           ["firmware_version", this.opts.firmwareVersion],
           ["firmware_api_major", "87"],
@@ -201,6 +208,8 @@ export class MockFlipper {
           return this._reply(id, undefined, { status: STATUS.NOT_READY });
         }
         if (!this.dirs.has(p)) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+        const includeMd5 = !!req.includeMd5;
+        const maxSize = req.filterMaxSize || 0;
         const entries = [];
         for (const d of this.dirs) {
           if (d !== p && path.posix.dirname(d) === p) {
@@ -212,19 +221,19 @@ export class MockFlipper {
           if (path.posix.dirname(f) === p) {
             const name = path.posix.basename(f);
             if (!isAscii(name)) continue;
-            if (req.filterMaxSize && data.length > req.filterMaxSize) continue;
+            if (maxSize && data.length > maxSize) continue;
             const item = { type: 0, name, size: data.length };
-            if (req.includeMd5) item.md5sum = createHash("md5").update(data).digest("hex");
+            if (includeMd5) item.md5sum = createHash("md5").update(data).digest("hex");
             entries.push(item);
           }
         }
         if (!entries.length) {
           return this._reply(id, { storageListResponse: { file: [] } });
         }
-        const PAGE = 4;
-        for (let i = 0; i < entries.length; i += PAGE) {
-          const slice = entries.slice(i, i + PAGE);
-          this._reply(id, { storageListResponse: { file: slice } }, { hasNext: i + PAGE < entries.length });
+        // Split across multiple responses (2 per message) to exercise has_next handling.
+        for (let i = 0; i < entries.length; i += 2) {
+          const slice = entries.slice(i, i + 2);
+          this._reply(id, { storageListResponse: { file: slice } }, { hasNext: i + 2 < entries.length });
         }
         return;
       }
@@ -234,11 +243,11 @@ export class MockFlipper {
         const data = this.files.get(p);
         if (!data) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
         if (!data.length) {
-          return this._reply(id, { storageReadResponse: { file: { data: new Uint8Array(0) } } });
+          return this._reply(id, { storageReadResponse: { file: { type: 0, data: new Uint8Array(0) } } });
         }
         for (let off = 0; off < data.length; off += 512) {
           const chunk = data.subarray(off, off + 512);
-          this._reply(id, { storageReadResponse: { file: { data: chunk } } }, { hasNext: off + 512 < data.length });
+          this._reply(id, { storageReadResponse: { file: { type: 0, data: chunk } } }, { hasNext: off + 512 < data.length });
         }
         return;
       }
@@ -251,44 +260,49 @@ export class MockFlipper {
           return this._reply(id);
         }
         if (this.dirs.has(p)) {
-          const prefix = p + "/";
+          const prefix = p.endsWith("/") ? p : p + "/";
           const childDirs = [...this.dirs].filter((d) => d.startsWith(prefix));
           const childFiles = [...this.files.keys()].filter((f) => f.startsWith(prefix));
           if ((childDirs.length || childFiles.length) && !recursive) {
             return this._reply(id, undefined, { status: STATUS.DIR_NOT_EMPTY });
           }
-          for (const f of childFiles) this.files.delete(f);
           for (const d of childDirs) this.dirs.delete(d);
+          for (const f of childFiles) this.files.delete(f);
           this.dirs.delete(p);
           return this._reply(id);
         }
         return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
       }
       case "storageRenameRequest": {
-        const oldPath = m.storageRenameRequest.oldPath;
-        const newPath = m.storageRenameRequest.newPath;
-        if (!oldPath) return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
+        const { oldPath, newPath } = m.storageRenameRequest;
+        if (!oldPath || !newPath) return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
         if (!isAscii(newPath)) return this._reply(id, undefined, { status: STATUS.INVALID_NAME });
-        if (!this.dirs.has(path.posix.dirname(newPath))) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
-        if (this.files.has(newPath) || this.dirs.has(newPath)) return this._reply(id, undefined, { status: STATUS.EXIST });
+        if (this.files.has(newPath) || this.dirs.has(newPath)) {
+          return this._reply(id, undefined, { status: STATUS.EXIST });
+        }
+        if (!this.dirs.has(path.posix.dirname(newPath))) {
+          return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+        }
         if (this.files.has(oldPath)) {
-          this.files.set(newPath, this.files.get(oldPath));
+          const data = this.files.get(oldPath);
           this.files.delete(oldPath);
+          this.files.set(newPath, data);
           return this._reply(id);
         }
         if (this.dirs.has(oldPath)) {
-          const prefix = oldPath + "/";
-          const movesFiles = [...this.files.entries()].filter(([f]) => f.startsWith(prefix));
-          const movesDirs = [...this.dirs].filter((d) => d.startsWith(prefix));
+          const prefix = oldPath.endsWith("/") ? oldPath : oldPath + "/";
+          const newPrefix = newPath.endsWith("/") ? newPath : newPath + "/";
+          const childDirs = [...this.dirs].filter((d) => d.startsWith(prefix));
+          const childFiles = [...this.files.entries()].filter(([f]) => f.startsWith(prefix));
           this.dirs.delete(oldPath);
           this.dirs.add(newPath);
-          for (const d of movesDirs) {
+          for (const d of childDirs) {
             this.dirs.delete(d);
-            this.dirs.add(newPath + d.slice(oldPath.length));
+            this.dirs.add(newPrefix + d.slice(prefix.length));
           }
-          for (const [f, data] of movesFiles) {
+          for (const [f, data] of childFiles) {
             this.files.delete(f);
-            this.files.set(newPath + f.slice(oldPath.length), data);
+            this.files.set(newPrefix + f.slice(prefix.length), data);
           }
           return this._reply(id);
         }
@@ -335,6 +349,18 @@ export class MockFlipper {
           return this._reply(id, undefined, { status: STATUS.ERROR });
         }
       }
+      case "storageTarExtractRequest": {
+        const { tarPath, outPath } = m.storageTarExtractRequest;
+        if (!this.files.has(tarPath) || !this.dirs.has(outPath)) {
+          return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+        }
+        if (this.opts.tarExtractError) {
+          return this._reply(id, undefined, { status: this.opts.tarExtractError });
+        }
+        this.extracted.push({ tarPath, outPath });
+        if (this.opts.onTarExtract) this.opts.onTarExtract({ tarPath, outPath, flipper: this });
+        return this._reply(id);
+      }
       case "storageMkdirRequest": {
         const p = m.storageMkdirRequest.path;
         if (!isAscii(p)) return this._reply(id, undefined, { status: STATUS.INVALID_NAME });
@@ -355,6 +381,10 @@ export class MockFlipper {
         if (data.length > 512) throw new Error("chunk over 512 bytes");
         this.writing.parts.push(data);
         this.writing.size += data.length;
+        if (this.opts.failWritePath && this.writing.path === this.opts.failWritePath) {
+          this.writing = null;
+          return this._reply(id, undefined, { status: 11 /* STORAGE_INTERNAL */ });
+        }
         if (this.opts.failWriteAt !== null && this.writing.size >= this.opts.failWriteAt) {
           this.writing = null;
           this.opts.failWriteAt = null;

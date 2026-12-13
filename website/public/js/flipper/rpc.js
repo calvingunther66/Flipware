@@ -253,11 +253,22 @@ export class RpcSession {
     const parts = await this.request("storageListRequest", { path, includeMd5, filterMaxSize });
     const files = [];
     for (const p of parts) {
-      if (p.content && p.content.files) files.push(...p.content.files);
+      if (p.content && Array.isArray(p.content.file)) files.push(...p.content.file);
     }
     return files;
   }
 
+  // List a directory; returns null when the path does not exist.
+  async listDir(path, { includeMd5 = false, filterMaxSize = 0 } = {}) {
+    try {
+      return await this.list(path, { includeMd5, filterMaxSize });
+    } catch (e) {
+      if (e instanceof RpcError && e.status === "ERROR_STORAGE_NOT_EXIST") return null;
+      throw e;
+    }
+  }
+
+  // Read a whole file into a Uint8Array.
   async readFile(path, onProgress = () => {}) {
     const chunks = [];
     let total = 0;
@@ -265,6 +276,7 @@ export class RpcSession {
       "storageReadRequest",
       { path },
       {
+        timeout: 60000,
         onPart: (msg) => {
           const data = msg.content && msg.content.file && msg.content.file.data;
           if (data && data.length) {
@@ -285,11 +297,21 @@ export class RpcSession {
   }
 
   async delete(path, recursive = false) {
-    await this.request("storageDeleteRequest", { path, recursive });
+    await this.request("storageDeleteRequest", { path, recursive }, { timeout: 60000 });
   }
 
+  // Delete a file or folder; one that is already gone is fine.
+  async deletePath(path, { recursive = false } = {}) {
+    try {
+      await this.request("storageDeleteRequest", { path, recursive }, { timeout: 60000 });
+    } catch (e) {
+      if (!(e instanceof RpcError && e.status === "ERROR_STORAGE_NOT_EXIST")) throw e;
+    }
+  }
+
+  // Rename or move a file or folder on the Flipper's storage.
   async rename(oldPath, newPath) {
-    await this.request("storageRenameRequest", { oldPath, newPath });
+    await this.request("storageRenameRequest", { oldPath, newPath }, { timeout: 60000 });
   }
 
   async backupCreate(archivePath) {
@@ -298,6 +320,11 @@ export class RpcSession {
 
   async backupRestore(archivePath) {
     await this.request("storageBackupRestoreRequest", { archivePath }, { timeout: 120000 });
+  }
+
+  // Extract a .tar or .tar.gz archive on the Flipper's SD card (protobuf >= 0.23).
+  async tarExtract(tarPath, outPath) {
+    await this.request("storageTarExtractRequest", { tarPath, outPath }, { timeout: 300000 });
   }
 
   // Make a folder; one that is already there is fine.

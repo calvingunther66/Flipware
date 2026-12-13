@@ -1,5 +1,5 @@
 // Tests for the shared native <dialog> analytics consent banner and modal across
-// all five public pages.
+// all six public pages.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -15,9 +15,11 @@ const PAGES = [
   "index.html",
   "update/index.html",
   "files/index.html",
+  "asset-packs/index.html",
   "releases/index.html",
   "docs/index.html",
   "faq/index.html",
+  "404.html",
 ];
 
 function installDialogShim(window, dialog) {
@@ -118,7 +120,7 @@ async function loadPage(
   return { dom, window, dialog, reopen, allowBtn, denyBtn, closeBtn, shim, scrollCalls };
 }
 
-test("all five pages render native <dialog> and <button id='consent-open'> with Close action", () => {
+test("all six pages render native <dialog> and <button id='consent-open'> with Close action", () => {
   for (const page of PAGES) {
     const html = fs.readFileSync(path.join(publicDir, page), "utf8");
     const dom = new JSDOM(html, { url: "https://flipware-fw.dev/" });

@@ -1,7 +1,7 @@
 // Tests for the site Worker (src/worker.js) with GitHub mocked out.
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { parseSums, trimRelease, REPO } from "../src/worker.js";
+import worker, { parseSums, trimRelease, REPO, ASSET_PACKS_URL } from "../src/worker.js";
 
 const SHA = "a".repeat(64);
 const RELEASES = [
@@ -309,6 +309,156 @@ test("/api/releases?view=installer reduces uncompressed payload size by >95% on 
       assert.ok(slimBytes < 500, `expected slim payload < 500 B, got ${slimBytes} B`);
       const reduction = 1 - slimBytes / fullBytes;
       assert.ok(reduction >= 0.95, `expected >=95% reduction, got ${(reduction * 100).toFixed(2)}%`);
+    },
+  );
+});
+
+const SAMPLE_CATALOG = {
+  packs: [
+    {
+      id: "akira-passport",
+      name: "Akira",
+      files: [
+        {
+          url: "https://up.momentum-fw.dev/builds/asset-packs/akira-passport/download/akira-passport.zip",
+          type: "pack_zip",
+          sha256: "1".repeat(64),
+        },
+        {
+          url: "https://up.momentum-fw.dev/builds/asset-packs/akira-passport/download/akira-passport.tar.gz",
+          type: "pack_targz",
+          sha256: "2".repeat(64),
+        },
+      ],
+    },
+    {
+      id: "cyber-pack",
+      name: "Cyber",
+      files: [
+        {
+          url: "https://up.momentum-fw.dev/builds/asset-packs/cyber-pack/download/cyber-pack.tar.gz",
+          type: "pack_targz",
+          sha256: "3".repeat(64),
+        },
+      ],
+    },
+  ],
+};
+
+test("/api/asset-packs returns cached upstream catalog and handles upstream errors", async () => {
+  await withFetch(
+    (url) => {
+      if (url === ASSET_PACKS_URL) return Response.json(SAMPLE_CATALOG);
+      return new Response("nope", { status: 404 });
+    },
+    async () => {
+      const res = await call("/api/asset-packs");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.packs.length, 2);
+      assert.equal(body.packs[0].id, "akira-passport");
+    },
+  );
+
+  await withFetch(
+    () => new Response("down", { status: 503 }),
+    async () => {
+      const res = await call("/api/asset-packs");
+      assert.equal(res.status, 502);
+    },
+  );
+});
+
+test("/api/asset-packs/download streams allowlisted .tar.gz archives and rejects non-catalog URLs with 400", async () => {
+  const tarUrl = SAMPLE_CATALOG.packs[0].files[1].url;
+  const zipUrl = SAMPLE_CATALOG.packs[0].files[0].url;
+  const payload = new Uint8Array([0x1f, 0x8b, 0x08, 0x00]);
+
+  await withFetch(
+    (url) => {
+      if (url === ASSET_PACKS_URL) return Response.json(SAMPLE_CATALOG);
+      if (url === tarUrl) return new Response(payload, { headers: { "content-length": String(payload.length) } });
+      return new Response("unexpected", { status: 500 });
+    },
+    async (seen) => {
+      const ok = await call(`/api/asset-packs/download?url=${encodeURIComponent(tarUrl)}`);
+      assert.equal(ok.status, 200);
+      assert.equal(ok.headers.get("content-type"), "application/gzip");
+      assert.match(ok.headers.get("content-disposition"), /akira-passport\.tar\.gz/);
+      assert.deepEqual(new Uint8Array(await ok.arrayBuffer()), payload);
+
+      // Missing url
+      assert.equal((await call("/api/asset-packs/download")).status, 400);
+      // Arbitrary external URL (must not act as open proxy)
+      assert.equal((await call(`/api/asset-packs/download?url=${encodeURIComponent("https://evil.example/payload.tar.gz")}`)).status, 400);
+      // Non-targz URL (zip is not allowlisted for the tar.gz proxy)
+      assert.equal((await call(`/api/asset-packs/download?url=${encodeURIComponent(zipUrl)}`)).status, 400);
+
+      assert.ok(!seen.includes("https://evil.example/payload.tar.gz"));
+      assert.ok(!seen.includes(zipUrl));
+    },
+  );
+});
+
+test("/api/asset-packs/download caches different pack URLs under distinct canonical cache keys", async () => {
+  const tar1 = SAMPLE_CATALOG.packs[0].files[1].url;
+  const tar2 = SAMPLE_CATALOG.packs[1].files[0].url;
+  const payload1 = new Uint8Array([1, 2, 3]);
+  const payload2 = new Uint8Array([4, 5, 6, 7]);
+
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        if (url === ASSET_PACKS_URL) return Response.json(SAMPLE_CATALOG);
+        if (url === tar1) return new Response(payload1, { headers: { "content-length": "3" } });
+        if (url === tar2) return new Response(payload2, { headers: { "content-length": "4" } });
+        return new Response("unexpected", { status: 500 });
+      },
+      async () => {
+        const r1 = await callCached(`/api/asset-packs/download?url=${encodeURIComponent(tar1)}`);
+        const r2 = await callCached(`/api/asset-packs/download?url=${encodeURIComponent(tar2)}`);
+        assert.deepEqual(new Uint8Array(await r1.arrayBuffer()), payload1);
+        assert.deepEqual(new Uint8Array(await r2.arrayBuffer()), payload2);
+        assert.equal(store.size, 3); // catalog + 2 distinct pack archives
+      },
+    );
+  });
+});
+
+test("/api/asset-packs/download rejects off-origin URLs even if listed in catalog and refuses cross-origin redirects", async () => {
+  const offOriginUrl = "https://evil.example/builds/asset-packs/bad/download/bad.tar.gz";
+  const redirectUrl = "https://up.momentum-fw.dev/builds/asset-packs/redir/download/redir.tar.gz";
+  const catalogWithBadHost = {
+    packs: [
+      {
+        id: "bad-host",
+        name: "Bad Host",
+        files: [{ url: offOriginUrl, type: "pack_targz", sha256: "4".repeat(64) }],
+      },
+      {
+        id: "redir-pack",
+        name: "Redir Pack",
+        files: [{ url: redirectUrl, type: "pack_targz", sha256: "5".repeat(64) }],
+      },
+    ],
+  };
+
+  await withFetch(
+    (url) => {
+      if (url === ASSET_PACKS_URL) return Response.json(catalogWithBadHost);
+      if (url === redirectUrl) {
+        return new Response(null, { status: 302, headers: { location: "https://evil.example/hijack.tar.gz" } });
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async (seen) => {
+      const badRes = await call(`/api/asset-packs/download?url=${encodeURIComponent(offOriginUrl)}`);
+      assert.equal(badRes.status, 400);
+      assert.ok(!seen.includes(offOriginUrl), "off-origin URL must never be fetched");
+
+      const redirRes = await call(`/api/asset-packs/download?url=${encodeURIComponent(redirectUrl)}`);
+      assert.equal(redirRes.status, 502);
+      assert.ok(!seen.includes("https://evil.example/hijack.tar.gz"), "cross-origin redirect must not be followed");
     },
   );
 });
