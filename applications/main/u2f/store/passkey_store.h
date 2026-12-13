@@ -18,8 +18,10 @@
 typedef struct {
     uint32_t generation;
     uint32_t counter_floor;
+    bool pin_set;
     uint8_t pin_retries;
     bool pin_locked_out;
+    bool uv_pin_set;
     uint8_t uv_pin_retries;
     bool uv_pin_locked_out;
     uint8_t min_pin_length;
