@@ -4,7 +4,7 @@
 import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
 import { inspectDevice, checkFit, installPackage, InstallError } from "./flipper/installer.js";
-import { loadReleases as fetchReleases } from "./releases-api.js";
+import { loadReleases as fetchReleases, loadPackageSha256, releaseHasSums } from "./releases-api.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -95,7 +95,7 @@ function showReleaseInfo() {
 
 async function loadReleases() {
   try {
-    const { releases, source } = await fetchReleases();
+    const { releases, source } = await fetchReleases({ view: "installer" });
     if (source !== "site") log("info", "Release list came straight from GitHub; the site's copy wasn't available.");
     state.releases = releases;
     fillReleases();
@@ -149,21 +149,30 @@ async function prepareRelease() {
   if (!r) return null;
   if (state.downloaded.has(r.tag)) return state.downloaded.get(r.tag);
   const url = `/api/download/${encodeURIComponent(r.tag)}/${encodeURIComponent(r.package.name)}`;
-  const bytes = await fetchWithProgress(url, r.package.size, (got, total) =>
-    setStatus("package-status", `Downloading ${r.package.name}: ${total ? Math.floor((got / total) * 100) + "%" : mb(got)}`),
-  );
+  const [bytes, expectedSha] = await Promise.all([
+    fetchWithProgress(url, r.package.size, (got, total) =>
+      setStatus("package-status", `Downloading ${r.package.name}: ${total ? Math.floor((got / total) * 100) + "%" : mb(got)}`),
+    ),
+    r.package.sha256
+      ? Promise.resolve(r.package.sha256)
+      : loadPackageSha256(r).catch((e) => {
+          throw new InstallError(`Couldn't fetch the release's checksum (${e.message}). Try again; nothing was flashed.`);
+        }),
+  ]);
   let checked = "";
-  if (r.package.sha256) {
+  if (expectedSha) {
     const got = await sha256(bytes);
-    if (got !== r.package.sha256) {
-      throw new InstallError(`The download doesn't match the release's checksum (got ${got.slice(0, 12)}…, expected ${r.package.sha256.slice(0, 12)}…). Try again; if it keeps happening, tell us on GitHub.`);
+    if (got !== expectedSha) {
+      throw new InstallError(`The download doesn't match the release's checksum (got ${got.slice(0, 12)}…, expected ${expectedSha.slice(0, 12)}…). Try again; if it keeps happening, tell us on GitHub.`);
     }
     checked = " Checksum matches the release.";
+  } else if (releaseHasSums(r)) {
+    checked = " The release's checksum file doesn't list this package, so the download couldn't be checked against it.";
   } else {
     checked = " This release has no checksum file, so the download couldn't be checked against it.";
   }
   const pkg = await unpack(bytes, r.name);
-  setStatus("package-status", `${r.name} downloaded.${checked}`, r.package.sha256 ? "ok" : "warn");
+  setStatus("package-status", `${r.name} downloaded.${checked}`, expectedSha ? "ok" : "warn");
   track("installer_package", { source: "release", release: r.tag });
   state.downloaded.set(r.tag, pkg);
   return pkg;
@@ -279,12 +288,20 @@ function showDevice(d) {
 
 // ---- Step 3: install -----------------------------------------------------
 
+function setProgress(percent) {
+  const clamped = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
+  const rounded = Math.round(clamped);
+  $("bar").style.width = `${clamped === 0 || clamped === 100 ? clamped : clamped.toFixed(1)}%`;
+  const progressBar = $("progress-bar");
+  progressBar.setAttribute("aria-valuenow", String(rounded));
+  progressBar.setAttribute("aria-valuetext", `${rounded}%`);
+}
+
 async function install() {
   if (!state.session) return;
   state.busy = true;
   $("install-status").dataset.sticky = "";
   refresh();
-  const bar = $("bar");
   try {
     if (!state.pkg && fromRelease()) {
       setStatus("install-status", "Downloading the release…");
@@ -294,7 +311,7 @@ async function install() {
     const problems = checkFit(state.device, state.pkg);
     if (problems.length) throw new InstallError(problems.join(" "));
     $("progress").hidden = false;
-    bar.style.width = "0%";
+    setProgress(0);
     setStatus("install-status", "Installing. Keep the Flipper plugged in and this tab open.");
     track("installer_start", { source: fromRelease() ? "release" : "file" });
     await installPackage(state.session, state.pkg, {
@@ -303,10 +320,10 @@ async function install() {
         log("info", s);
       },
       onProgress: (sent, total) => {
-        bar.style.width = `${((sent / total) * 100).toFixed(1)}%`;
+        setProgress(total > 0 ? (sent / total) * 100 : 0);
       },
     });
-    bar.style.width = "100%";
+    setProgress(100);
     $("stage").textContent = "Done here. The Flipper is updating.";
     $("install-status").dataset.sticky = "1";
     setStatus(
