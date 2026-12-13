@@ -211,7 +211,7 @@ const BODY = {
   storageDeleteRequest: (a) => {
     const w = new Writer();
     w.string(1, a.path);
-    w.bool(2, a.recursive);
+    w.bool(2, !!a.recursive);
     return w.finish();
   },
   storageRenameRequest: (a) => {

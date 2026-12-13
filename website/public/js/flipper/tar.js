@@ -184,6 +184,16 @@ export function untar(b) {
   return out;
 }
 
+// A plain single path segment safe to use under /ext/update/<folder>.
+export function isValidUpdateFolder(folder) {
+  return (
+    typeof folder === "string" &&
+    folder.length > 0 &&
+    !/^\.+$/.test(folder) &&
+    /^[A-Za-z0-9._-]+$/.test(folder)
+  );
+}
+
 // What the installer needs from a package: the folder that holds update.fuf
 // and the files in it, with paths relative to that folder.
 export function readPackage(entries) {
@@ -191,7 +201,7 @@ export function readPackage(entries) {
   if (!fuf) throw new Error("This is not a Flipper update package (no update.fuf inside)");
   const folder = fuf.name.includes("/") ? fuf.name.slice(0, fuf.name.lastIndexOf("/")) : "";
   if (folder.includes("/")) throw new Error("update.fuf is nested too deep in the package");
-  if (folder && (folder === "." || folder === ".." || folder.includes("\\") || !/^[A-Za-z0-9._-]+$/.test(folder))) {
+  if (folder && !isValidUpdateFolder(folder)) {
     throw new Error("The package has an unsafe folder name: " + folder);
   }
   const files = [];
