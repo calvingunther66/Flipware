@@ -24,10 +24,19 @@ export const MAIN = {
   storageInfoResponse: 29,
   storageStatRequest: 24,
   storageStatResponse: 25,
+  storageListRequest: 7,
+  storageListResponse: 8,
+  storageReadRequest: 9,
+  storageReadResponse: 10,
   storageWriteRequest: 11,
+  storageDeleteRequest: 12,
   storageMkdirRequest: 13,
   storageMd5sumRequest: 14,
   storageMd5sumResponse: 15,
+  storageRenameRequest: 30,
+  storageBackupCreateRequest: 42,
+  storageBackupRestoreRequest: 43,
+  storageTarExtractRequest: 71,
   guiStartScreenStreamRequest: 20,
   guiStopScreenStreamRequest: 21,
   guiScreenFrame: 22,
@@ -118,6 +127,23 @@ class Writer {
     this.tag(field, 0);
     this.varint(n);
   }
+  int32(field, n) {
+    if (!n) return; // proto3 default is not sent
+    this.tag(field, 0);
+    if (n >= 0) {
+      this.varint(n);
+      return;
+    }
+    // Negative protobuf int32 values are sign-extended to 64-bit two's-complement varints.
+    let v = BigInt.asUintN(64, BigInt(n | 0));
+    const out = [];
+    while (v > 127n) {
+      out.push(Number((v & 127n) | 128n));
+      v >>= 7n;
+    }
+    out.push(Number(v));
+    this.bytes(Uint8Array.from(out));
+  }
   bool(field, b) {
     if (!b) return;
     this.tag(field, 0);
@@ -182,8 +208,34 @@ const BODY = {
   },
   storageInfoRequest: (a) => pathOnly(a),
   storageStatRequest: (a) => pathOnly(a),
+  storageListRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.path);
+    w.bool(2, a.includeMd5);
+    w.uint(3, a.filterMaxSize);
+    return w.finish();
+  },
+  storageReadRequest: (a) => pathOnly(a),
+  storageDeleteRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.path);
+    w.bool(2, !!a.recursive);
+    return w.finish();
+  },
   storageMkdirRequest: (a) => pathOnly(a),
   storageMd5sumRequest: (a) => pathOnly(a),
+  storageRenameRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.oldPath);
+    w.string(2, a.newPath);
+    return w.finish();
+  },
+  storageTarExtractRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.tarPath);
+    w.string(2, a.outPath);
+    return w.finish();
+  },
   storageWriteRequest: (a) => {
     const file = new Writer();
     file.bytesField(4, a.data); // PB_Storage.File.data
@@ -192,11 +244,37 @@ const BODY = {
     w.message(2, file.finish());
     return w.finish();
   },
+  storageBackupCreateRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.archivePath);
+    return w.finish();
+  },
+  storageBackupRestoreRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.archivePath);
+    return w.finish();
+  },
 };
 
 function pathOnly(a) {
   const w = new Writer();
   w.string(1, a.path);
+  return w.finish();
+}
+
+// Encode PB.Region (raw message bytes, not length-delimited) for /int/.region_data.
+export function encodeRegion({ countryCode, bands = [] }) {
+  const w = new Writer();
+  const code = typeof countryCode === "string" ? utf8.encode(countryCode) : countryCode;
+  w.bytesField(1, code);
+  for (const band of bands) {
+    const b = new Writer();
+    b.uint(1, band.start >>> 0);
+    b.uint(2, band.end >>> 0);
+    b.int32(3, band.powerLimit ?? band.power_limit ?? 0);
+    b.uint(4, (band.dutyCycle ?? band.duty_cycle ?? 0) >>> 0);
+    w.message(2, b.finish());
+  }
   return w.finish();
 }
 
@@ -276,6 +354,17 @@ function decodeFields(buf) {
   return out;
 }
 
+function decodeFile(buf) {
+  const file = decodeFields(buf);
+  return {
+    type: file[1] === 1 ? "DIR" : "FILE",
+    name: file[2] ? utf8d.decode(file[2]) : "",
+    size: file[3] || 0,
+    data: file[4] ? Uint8Array.from(file[4]) : new Uint8Array(0),
+    md5sum: file[5] ? utf8d.decode(file[5]) : "",
+  };
+}
+
 const DECODE = {
   empty: () => ({}),
   systemPingResponse: (b) => ({ data: decodeFields(b)[1] || new Uint8Array(0) }),
@@ -295,14 +384,23 @@ const DECODE = {
   storageStatResponse: (b) => {
     const f = decodeFields(b);
     if (!f[1]) return { file: null };
-    const file = decodeFields(f[1]);
-    return {
-      file: {
-        type: file[1] === 1 ? "DIR" : "FILE",
-        name: file[2] ? utf8d.decode(file[2]) : "",
-        size: file[3] || 0,
-      },
-    };
+    const { type, name, size } = decodeFile(f[1]);
+    return { file: { type, name, size } };
+  },
+  storageListResponse: (b) => {
+    const files = [];
+    for (const [f, wire, v] of new Reader(b).fields()) {
+      if (f === 1 && wire === 2) {
+        const { type, name, size, md5sum } = decodeFile(v);
+        files.push({ type, name, size, md5sum });
+      }
+    }
+    return { file: files };
+  },
+  storageReadResponse: (b) => {
+    const f = decodeFields(b);
+    if (!f[1]) return { file: null };
+    return { file: decodeFile(f[1]) };
   },
   storageMd5sumResponse: (b) => ({ md5sum: decodeFields(b)[1] ? utf8d.decode(decodeFields(b)[1]) : "" }),
   guiScreenFrame: (b) => {
