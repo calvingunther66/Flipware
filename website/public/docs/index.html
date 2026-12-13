@@ -10,9 +10,10 @@
   <script src="/analytics.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top">
     <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
-    <nav>
+    <nav aria-label="Primary">
       <a href="/update/">Install</a>
       <a href="/#features">Features</a>
       <a href="/releases/">Releases</a>
@@ -22,7 +23,7 @@
     </nav>
   </header>
 
-  <main>
+  <main id="main" tabindex="-1">
     <section class="page-head">
       <h1>Docs</h1>
       <p class="lede left">Guides live in the <a href="https://github.com/calvingunther66/flipware/wiki">wiki</a>;

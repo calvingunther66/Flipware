@@ -10,9 +10,10 @@
   <script src="analytics.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top">
     <a class="brand" href="#"><img src="img/favicon.png" alt="" width="20" height="20"> Flipware</a>
-    <nav>
+    <nav aria-label="Primary">
       <a href="/update/" data-cta="nav_install">Install</a>
       <a href="#features">Features</a>
       <a href="/releases/" data-cta="nav_releases">Releases</a>
@@ -22,12 +23,14 @@
     </nav>
   </header>
 
-  <main>
+  <main id="main" tabindex="-1">
     <section class="hero">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="img/flipware_logo_dark.png">
-        <img class="wordmark" src="img/flipware_logo_light.png" alt="Flipware">
-      </picture>
+      <h1>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="img/flipware_logo_dark.png">
+          <img class="wordmark" src="img/flipware_logo_light.png" alt="Flipware">
+        </picture>
+      </h1>
       <p class="tagline">Open-source custom firmware for Flipper Zero.</p>
       <p class="lede">Everything Momentum offers, plus compute offload to the Video Game Module's RP2040,
         and a VGM desktop and USB display stream in preview.</p>
