@@ -1,21 +1,17 @@
 // Timed unlock grant: one Touch ID approval lets this Mac (and agents running as you)
 // unlock the Flipper without a fingerprint each time, for at most two hours.
 //
-// How it works, and why nothing is stored:
+// How it works:
 // - `flipware-auth grant` starts a background process (`grant-serve`). It asks for Touch ID
-//   once, against the same Secure Enclave key `unlock` uses, and keeps that approved
-//   LAContext in memory only.
+//   once, uses that approval to open the sealed grant key (GrantKey.swift), and keeps the
+//   opened key in memory only. The main key, which `unlock` uses, is never used by a grant.
 // - It listens on a Unix socket (mode 0600, same-user peers only). `flipware-auth unlock`
 //   sends it the Flipper's challenge; it checks the challenge is an unlock for the enrolled
-//   Flipper, signs it with the approved context and returns the signature. It never signs
-//   anything else, and the private key still never leaves the Secure Enclave.
-// - The approval only exists inside that process. When the time is up, the unlock count is
-//   used up, `revoke-grant` is run, or the process dies (logout, reboot, kill), the process
-//   exits and the approval goes with it: the next unlock asks for Touch ID again. (Measured
-//   on a Mac: LAContext.invalidate() alone does NOT stop a key object already bound to that
-//   context from signing, so the process exit is what ends the grant, not invalidate().)
-//   There is no grant file or Keychain item to steal, copy or forget to delete.
-//   The Flipper is unchanged: it can't tell a granted unlock from a fresh Touch ID.
+//   Flipper, signs it with the grant key and returns the signature. It never signs
+//   anything else, and the private key never leaves the Secure Enclave.
+// - When the time is up, the unlock count is used up, `revoke-grant` is run, or the process
+//   dies (logout, reboot, kill), the process exits and the opened key goes with it: the next
+//   unlock asks for Touch ID again. The time limit is enforced by this code, not by macOS.
 import CryptoKit
 import Darwin
 import Foundation
@@ -23,6 +19,7 @@ import LocalAuthentication
 
 enum GrantError: Error, CustomStringConvertible {
     case hours(Double), noKey, severalKeys([String]), alreadyActive, unusable(String), socketPath
+    case noGrantKey(String), badGrantKey(String), sealInvalidated(String)
 
     var description: String {
         switch self {
@@ -34,6 +31,12 @@ enum GrantError: Error, CustomStringConvertible {
         case .alreadyActive: return "A grant is already active. Run `flipware-auth revoke-grant` first to replace it."
         case .unusable(let why): return "No grant was started: \(why)"
         case .socketPath: return "The grant socket path is too long for a Unix socket."
+        case .noGrantKey(let uid):
+            return "Timed grants need a grant key, and this Mac has none for Flipper \(uid). Unlock the Flipper, then run `flipware-auth enroll-grant` once."
+        case .badGrantKey(let uid):
+            return "The grant key file for Flipper \(uid) can't be read. Run `flipware-auth forget-grant`, then `flipware-auth enroll-grant`."
+        case .sealInvalidated(let uid):
+            return "The Touch ID fingerprints changed, so the grant key for Flipper \(uid) can no longer be opened. Unlock the Flipper with its PIN, then run `flipware-auth forget-grant` and `flipware-auth enroll-grant`."
         }
     }
 }
@@ -129,7 +132,7 @@ enum Grant {
         final class Result: @unchecked Sendable { var error: Error?; var ok = false }
         let result = Result()
         let done = DispatchSemaphore(value: 0)
-        context.evaluateAccessControl(access, operation: .useKeySign, localizedReason: reason) { ok, error in
+        context.evaluateAccessControl(access, operation: .useKeyKeyExchange, localizedReason: reason) { ok, error in
             result.ok = ok
             result.error = error
             done.signal()
@@ -151,17 +154,15 @@ enum Grant {
 var grantStopRequested: sig_atomic_t = 0
 
 final class GrantServer {
-    let stored: StoredKey
+    let uid: String
     let key: SecureEnclave.P256.Signing.PrivateKey
-    let context: LAContext
     let deadline: TimeInterval  // monotonic
     var unlocksLeft: Int
     var revoked = false
 
-    init(stored: StoredKey, key: SecureEnclave.P256.Signing.PrivateKey, context: LAContext, deadline: TimeInterval, maxUnlocks: Int) {
-        self.stored = stored
+    init(uid: String, key: SecureEnclave.P256.Signing.PrivateKey, deadline: TimeInterval, maxUnlocks: Int) {
+        self.uid = uid
         self.key = key
-        self.context = context
         self.deadline = deadline
         self.unlocksLeft = maxUnlocks
     }
@@ -197,7 +198,7 @@ final class GrantServer {
         switch parts.first {
         case "status":
             let left = Int(max(0, deadline - Grant.monotonicNow()))
-            Grant.writeLine(client, "ok uid=\(stored.uid) seconds=\(left) unlocks-left=\(unlocksLeft)")
+            Grant.writeLine(client, "ok uid=\(self.uid) seconds=\(left) unlocks-left=\(unlocksLeft)")
         case "revoke":
             Grant.log("revoked by pid \(pid)")
             revoked = true
@@ -218,7 +219,7 @@ final class GrantServer {
         guard text.utf8.count == 94,
             text.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }),
             let raw = Data(base64url: text), let binding = HostAuth.parseBinding(raw),
-            binding.action == HostAuth.actionUnlock, binding.uid.hexString == stored.uid
+            binding.action == HostAuth.actionUnlock, binding.uid.hexString == self.uid
         else { return "error not-an-unlock-for-this-flipper" }
 
         var message = HostAuth.authenticatorData(flags: HostAuth.flagUP | HostAuth.flagUV)
@@ -228,10 +229,9 @@ final class GrantServer {
             unlocksLeft -= 1
             return "ok \(signature.hexString)"
         } catch {
-            // The approval is gone (the system dropped it): fail closed, never prompt unattended
-            revoked = true
-            Grant.log("approval lost: \(error)")
-            return "error approval-lost"
+            // Never prompts: the grant key has no biometry. Keep the grant, a later request may work.
+            Grant.log("sign failed: \(error)")
+            return "error sign-failed"
         }
     }
 }
@@ -258,8 +258,9 @@ func grantServe(_ options: Options) -> Never {
         let hours = options.hours ?? Grant.defaultHours
         guard hours > 0, hours <= Grant.maxHours else { throw GrantError.hours(hours) }
         let uid = try Grant.resolveUID(options.uid)
-        let stored = try KeyStore.load(uid: uid)
-        try KeyStore.checkNotInvalidated(stored)
+        _ = try KeyStore.load(uid: uid)
+        let file = try GrantKey.load(uid: uid)
+        try GrantKey.checkNotInvalidated(file)
         guard var addr = Grant.address() else { throw GrantError.socketPath }
 
         if GrantClient.status() != nil { throw GrantError.alreadyActive }
@@ -268,16 +269,16 @@ func grantServe(_ options: Options) -> Never {
         unlink(Grant.socketPath)  // a stale socket from a crashed grant
 
         // One Touch ID for the whole window
+        GrantKey.hardenProcess()  // before the key is opened
         let context = LAContext()
         let length = hours == hours.rounded() ? "\(Int(hours)) hour(s)" : String(format: "%.1f hours", hours)
         try Grant.approve(
-            context, policy: stored.policy,
+            context, policy: file.policy,
             reason: "let this Mac unlock Flipper \(uid) without Touch ID for \(length)")
-        context.interactionNotAllowed = true  // from here on a lost approval fails, it never prompts
-
-        let key = try SecureEnclave.P256.Signing.PrivateKey(
-            dataRepresentation: stored.keyBlob, authenticationContext: context)
-        // Prove the approval carries over before reporting success
+        context.interactionNotAllowed = true  // the seal opens with this approval or not at all
+        let key = try GrantKey.open(file, context: context)
+        context.invalidate()
+        // Prove the key works before reporting success
         _ = try key.signature(for: Data("flipware-auth grant self-check".utf8))
 
         let listener = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -294,7 +295,7 @@ func grantServe(_ options: Options) -> Never {
 
         let maxUnlocks = options.maxUnlocks ?? Grant.defaultMaxUnlocks
         let server = GrantServer(
-            stored: stored, key: key, context: context,
+            uid: uid, key: key,
             deadline: Grant.monotonicNow() + hours * 3600, maxUnlocks: maxUnlocks)
         Grant.log("started uid=\(uid) hours=\(hours) max-unlocks=\(maxUnlocks) pid=\(getpid())")
         report("ready \(Int(hours * 3600))")
@@ -305,10 +306,9 @@ func grantServe(_ options: Options) -> Never {
 
         server.run(listener: listener)
 
-        context.invalidate()
         close(listener)
         unlink(Grant.socketPath)
-        Grant.log("ended (\(server.revoked ? "revoked or approval lost" : grantStopRequested != 0 ? "signal" : "time is up"))")
+        Grant.log("ended (\(server.revoked ? "revoked" : grantStopRequested != 0 ? "signal" : "time is up"))")
         exit(0)
     } catch {
         die("\(error)")
@@ -391,6 +391,7 @@ func grantCommand(_ options: Options) throws {
     guard hours > 0, hours <= Grant.maxHours else { throw GrantError.hours(hours) }
     let uid = try Grant.resolveUID(options.uid)
     _ = try KeyStore.load(uid: uid)
+    try GrantKey.checkNotInvalidated(GrantKey.load(uid: uid))  // say so before any prompt
     if GrantClient.status() != nil { throw GrantError.alreadyActive }
 
     guard let exe = Bundle.main.executableURL else { fail("Can't find this program's path to start the grant.") }
@@ -439,58 +440,47 @@ func revokeGrant() {
     }
 }
 
-/// `flipware-auth grant-selftest [--wait SECONDS]`: checks on this Mac, with no Flipper, that
-/// one Touch ID approval keeps working (also past the 5 minute LAContext reuse limit), and
-/// that the approval belongs to that one context: a fresh context can't sign without a new
-/// prompt. (invalidate() is not tested as a stop: on macOS a key already bound to the context
-/// keeps signing, so the grant ends by its process exiting.) The throwaway Secure Enclave
-/// key is not stored.
+/// `flipware-auth grant-selftest [--wait SECONDS]`: checks on this Mac, with no Flipper, that a
+/// sealed grant key can't be opened without Touch ID, and that once opened it keeps signing
+/// after the roughly 10 minutes macOS honours that approval. The throwaway keys are not stored.
 func grantSelftest(_ options: Options) throws {
-    guard SecureEnclave.isAvailable else { throw KeyStoreError.noSecureEnclave }
-    let access = try KeyStore.accessControl(policy: options.policy)
-    let probe = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access)
+    let made = try GrantKey.create(uid: "selftest", policy: options.policy)
+    let publicKey = try P256.Signing.PublicKey(x963Representation: made.publicKeyX963)
+
+    let silent = LAContext()
+    silent.interactionNotAllowed = true
+    var ok = (try? GrantKey.open(made.file, context: silent)) == nil
+    print("\(ok ? "PASS" : "FAIL"): without Touch ID the sealed key \(ok ? "stays shut" : "opened")")
+
     let context = LAContext()
     print("Touch ID: approve the self-test (nothing is unlocked).")
     try Grant.approve(context, policy: options.policy, reason: "self-test of the timed unlock grant (no Flipper involved)")
     context.interactionNotAllowed = true
-    let key = try SecureEnclave.P256.Signing.PrivateKey(
-        dataRepresentation: probe.dataRepresentation, authenticationContext: context)
+    let key = try GrantKey.open(made.file, context: context)
 
-    func trySign(_ label: String, expectSuccess: Bool) -> Bool {
+    func trySign(_ label: String) -> Bool {
         let message = Data(label.utf8)
-        let outcome: Bool
         do {
-            let sig = try key.signature(for: message)
-            outcome = probe.publicKey.isValidSignature(sig, for: message)
+            let signature = try key.signature(for: message)
+            let pass = publicKey.isValidSignature(signature, for: message)
+            print("\(pass ? "PASS" : "FAIL"): \(label)")
+            return pass
         } catch {
-            outcome = false
-            if expectSuccess { print("  error: \(error)") }
+            print("FAIL: \(label): \(error)")
+            return false
         }
-        let pass = outcome == expectSuccess
-        print("\(pass ? "PASS" : "FAIL"): \(label) \(outcome ? "signed without a prompt" : "refused")")
-        return pass
     }
 
-    var ok = trySign("sign right after approval", expectSuccess: true)
-    ok = trySign("sign again immediately", expectSuccess: true) && ok
+    ok = trySign("sign right after approval") && ok
     if let wait = options.wait, wait > 0 {
-        print("Waiting \(Int(wait)) s (use 330 or more to pass the 5 minute reuse limit)...")
+        print("Waiting \(Int(wait)) s (use 660 or more to pass the 10 minute limit)...")
+        fflush(stdout)
         sleep(UInt32(wait))
-        ok = trySign("sign after \(Int(wait)) s", expectSuccess: true) && ok
-    }
-    // A different context has no approval: with prompts disallowed it must refuse
-    let other = LAContext()
-    other.interactionNotAllowed = true
-    if let fresh = try? SecureEnclave.P256.Signing.PrivateKey(
-        dataRepresentation: probe.dataRepresentation, authenticationContext: other)
-    {
-        let refused = (try? fresh.signature(for: Data("no approval".utf8))) == nil
-        print("\(refused ? "PASS" : "FAIL"): a context without approval \(refused ? "was refused" : "signed")")
-        ok = refused && ok
-    } else {
-        print("PASS: a context without approval could not even load the key")
+        ok = trySign("sign after \(Int(wait)) s") && ok
+        let stillApproved = (try? GrantKey.open(made.file, context: context)) != nil
+        print("note: the Touch ID approval itself is \(stillApproved ? "still valid" : "gone by now, which a grant no longer depends on")")
     }
     context.invalidate()
-    print(ok ? "Self-test passed: the grant approach works on this Mac." : "Self-test FAILED: do not rely on `grant` on this Mac.")
+    print(ok ? "Self-test passed: timed grants work on this Mac." : "Self-test FAILED: do not rely on `grant` on this Mac.")
     if !ok { exit(1) }
 }

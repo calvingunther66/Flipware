@@ -174,7 +174,11 @@ func unlock(_ options: Options, port existing: SerialPort? = nil) throws -> Bool
         return true
     }
     if replies.contains(where: { $0.kind == "error" }) {
-        fail("Sign-in refused: \(errorText(replies))")
+        let hint =
+            granted == nil
+            ? ""
+            : "\nThe grant key may no longer be enrolled. Use `unlock --no-grant`, then `forget-grant` and `enroll-grant`."
+        fail("Sign-in refused: \(errorText(replies))" + hint)
     }
     try port.sync()  // the restarted shell prints a fresh banner and prompt
     let after = try info(port)
@@ -210,6 +214,12 @@ func status(_ options: Options) throws {
     } else {
         print("This Mac has no key for it.")
     }
+    if let file = try? GrantKey.load(uid: device.uid) {
+        let enrolled = device.locked ? "unknown while locked" : (device.fingerprints.contains(file.fingerprint) ? "yes" : "no")
+        print("Grant key: \(HostAuth.grouped(file.fingerprint)), enrolled on the Flipper: \(enrolled)")
+    } else {
+        print("Grant key: none (`flipware-auth enroll-grant` enables timed grants).")
+    }
     if let grant = GrantClient.status() {
         print("Unlock grant: active for Flipper \(grant.uid), \(formatDuration(grant.seconds)) left, \(grant.unlocksLeft) unlock(s) left.")
     } else {
@@ -217,15 +227,70 @@ func status(_ options: Options) throws {
     }
 }
 
-/// Revoke this Mac's key on the Flipper and delete it here. With --local-only
-/// (Flipper lost, or its key list already reset) only the local key is deleted.
+/// Make the sealed second key that timed grants sign with, and enroll it on the Flipper.
+func enrollGrant(_ options: Options) throws {
+    let port = try openPort(options)
+    let device = try info(port)
+    if device.locked { fail("Unlock the Flipper first, then run enroll-grant.") }
+    guard let main = try? KeyStore.load(uid: device.uid) else { fail("Run `flipware-auth enroll` first.") }
+    if GrantKey.exists(uid: device.uid) {
+        fail("This Mac already has a grant key for Flipper \(device.uid). Run `flipware-auth forget-grant` first.")
+    }
+
+    let label = String(HostAuth.sanitizeLabel(options.label).prefix(23)).trimmingCharacters(in: .whitespaces) + " grant"
+    let made = try GrantKey.create(uid: device.uid, policy: main.policy)
+    print("Fingerprint: \(HostAuth.grouped(made.file.fingerprint))")
+    print("Check that the Flipper shows the same fingerprint, then hold OK on it (Back cancels).")
+
+    let replies = try port.command("hostauth enroll \(made.publicKeyX963.hexString) 1 \(label)", timeout: 75)
+    guard let ok = replies.first(where: { $0.kind == "ok" }), ok.fields["fp"] == made.file.fingerprint else {
+        fail("Enrollment failed: \(errorText(replies))")
+    }
+    do {
+        try GrantKey.save(made.file)
+    } catch {
+        _ = try? port.command("hostauth revoke \(made.file.fingerprint)")  // don't leave an orphan
+        throw error
+    }
+    print("Grant key enrolled with Flipper \(device.uid). `flipware-auth grant` can now be used.")
+}
+
+/// Revoke one fingerprint on the Flipper. "not-found" counts as done.
+func revoke(_ fingerprint: String, on port: SerialPort) throws {
+    let replies = try port.command("hostauth revoke \(fingerprint)")
+    if replies.contains(where: { $0.kind == "ok" }) { return }
+    if replies.first(where: { $0.kind == "error" })?.words.first == "not-found" { return }
+    fail("The Flipper did not revoke the key (\(errorText(replies))); the local key was kept.")
+}
+
+/// Revoke and delete the grant key only. --local-only just deletes it here.
+func forgetGrant(_ options: Options) throws {
+    _ = GrantClient.revoke()  // a running grant holds this key
+    if options.localOnly {
+        let uid = try Grant.resolveUID(options.uid)
+        try GrantKey.delete(uid: uid)
+        print("Deleted this Mac's grant key for Flipper \(uid). It may still be listed on the Flipper.")
+        return
+    }
+    let port = try openPort(options)
+    let device = try info(port)
+    if device.locked { fail("Unlock the Flipper first (or use --local-only).") }
+    guard GrantKey.exists(uid: device.uid) else { fail("This Mac has no grant key for Flipper \(device.uid).") }
+    if let file = try? GrantKey.load(uid: device.uid) { try revoke(file.fingerprint, on: port) }
+    try GrantKey.delete(uid: device.uid)
+    print("Revoked and deleted this Mac's grant key for Flipper \(device.uid).")
+}
+
+/// Revoke this Mac's keys on the Flipper and delete them here. With --local-only
+/// (Flipper lost, or its key list already reset) only the local keys are deleted.
 func forget(_ options: Options) throws {
+    _ = GrantClient.revoke()
     if options.localOnly {
         guard let path = options.port ?? (try? SerialPort.autodetect()) else {
             // No Flipper attached: forget every local key
             let files = (try? FileManager.default.contentsOfDirectory(atPath: KeyStore.directory.path)) ?? []
-            for file in files where file.hasSuffix(".json") {
-                try KeyStore.delete(uid: String(file.dropLast(5)))
+            for file in files where file.hasSuffix(".json") || file.hasSuffix(".\(GrantKey.fileExtension)") {
+                try FileManager.default.removeItem(at: KeyStore.directory.appendingPathComponent(file))
             }
             print("Deleted \(files.filter { $0.hasSuffix(".json") }.count) local key(s).")
             return
@@ -233,6 +298,7 @@ func forget(_ options: Options) throws {
         var opts = options
         opts.port = path
         let device = try info(try openPort(opts))
+        try GrantKey.delete(uid: device.uid)
         try KeyStore.delete(uid: device.uid)
         print("Deleted this Mac's key for Flipper \(device.uid). It may still be listed on the Flipper; it can't be used without this Mac.")
         return
@@ -243,10 +309,9 @@ func forget(_ options: Options) throws {
     guard let local = try? KeyStore.load(uid: device.uid) else {
         fail("This Mac has no key for Flipper \(device.uid).")
     }
-    let replies = try port.command("hostauth revoke \(local.fingerprint)")
-    if !replies.contains(where: { $0.kind == "ok" }) {
-        fail("The Flipper did not revoke the key (\(errorText(replies))); the local key was kept.")
-    }
+    if let file = try? GrantKey.load(uid: device.uid) { try revoke(file.fingerprint, on: port) }
+    try GrantKey.delete(uid: device.uid)
+    try revoke(local.fingerprint, on: port)
     try KeyStore.delete(uid: device.uid)
     print("Revoked on the Flipper and deleted this Mac's key for Flipper \(device.uid).")
 }
@@ -258,6 +323,8 @@ func revokeAll(_ options: Options) throws {
     if device.locked { fail("Unlock the Flipper first.") }
     let replies = try port.command("hostauth revoke all")
     guard replies.contains(where: { $0.kind == "ok" }) else { fail("Revoke failed: \(errorText(replies))") }
+    _ = GrantClient.revoke()
+    try? GrantKey.delete(uid: device.uid)
     try? KeyStore.delete(uid: device.uid)
     print("Every computer was revoked on Flipper \(device.uid).")
 }
@@ -271,6 +338,8 @@ do {
     case "status": try status(options)
     case "forget": try forget(options)
     case "grant": try grantCommand(options)
+    case "enroll-grant": try enrollGrant(options)
+    case "forget-grant": try forgetGrant(options)
     case "revoke-grant": revokeGrant()
     case "grant-serve": grantServe(options)  // started by `grant`, not for direct use
     case "grant-selftest": try grantSelftest(options)
@@ -281,6 +350,7 @@ do {
             usage: flipware-auth <command> [--port PATH]
               enroll [--label NAME] [--allow-password]   Flipper unlocked; hold OK on it to confirm
               unlock [--no-grant]                         Flipper locked; Touch ID on the Mac (or an active grant)
+              enroll-grant [--label NAME]                 once, before the first grant; hold OK on the Flipper
               grant [--hours N] [--uid UID] [--max-unlocks N]
                                                           one Touch ID, then unlocks need none for up to N hours
                                                           (default 1, at most 2; default 25 unlocks)
@@ -288,7 +358,8 @@ do {
               grant-selftest [--wait SECONDS]             check the grant works on this Mac (no Flipper)
               watch                                       unlock whenever a locked Flipper is plugged in
               status                                      includes the grant, if any
-              forget [--local-only]                       revoke on the Flipper and delete the local key
+              forget [--local-only]                       revoke on the Flipper and delete the local keys
+              forget-grant [--local-only]                 the same for the grant key only
               revoke-all                                  revoke every computer on the Flipper
             """)
     }

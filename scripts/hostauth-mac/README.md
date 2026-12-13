@@ -16,32 +16,36 @@ swift build -c release
 .build/release/flipware-auth unlock                         # Flipper locked; Touch ID on the Mac
 .build/release/flipware-auth watch                          # unlock whenever a locked Flipper is plugged in
 .build/release/flipware-auth status
+.build/release/flipware-auth enroll-grant                   # once, for timed grants; hold OK on the Flipper
 .build/release/flipware-auth grant --hours 1.5              # one Touch ID, then unlocks need none for 1.5 h (max 2)
 .build/release/flipware-auth revoke-grant                   # end the grant now
-.build/release/flipware-auth forget                         # revoke on the Flipper, delete the local key
+.build/release/flipware-auth forget                         # revoke on the Flipper, delete the local keys
+.build/release/flipware-auth forget-grant                   # the same for the grant key only
 .build/release/flipware-auth forget --local-only            # delete the local key only (lost Flipper)
 .build/release/flipware-auth revoke-all                     # revoke every computer on the Flipper
 ```
 
 ## Timed grant (unlock without a fingerprint each time)
 
+Run `flipware-auth enroll-grant` once, with the Flipper unlocked, and hold OK on it. Then
 `flipware-auth grant [--hours N]` asks for Touch ID once. For up to N hours (default 1, at
 most 2), `flipware-auth unlock` and `watch` (yours, or run by an agent as you) sign in
 without another fingerprint. Then it ends by itself.
 
-- **Nothing is stored.** A small background process keeps the one approval in memory and signs
-  only unlock assertions for your enrolled Flipper, through a Unix socket in the key folder
-  (mode 0600, same user only). The private key stays in the Secure Enclave.
-- **Fails closed.** It ends at the deadline (a clock that keeps counting while the Mac sleeps),
-  after `--max-unlocks` unlocks (default 25), on `revoke-grant`, on logout or restart, or if the
-  system drops the approval. macOS did that after about 16 minutes while the Mac was left alone (probably
-  the screen locking), so keep the Mac awake and unlocked while you rely on a grant (`caffeinate -di`). Ending means the background process
-  exits; after that, `unlock` asks for Touch ID again.
+- **A second key.** macOS drops a Touch ID approval after about 10 minutes, so grants sign
+  with their own Secure Enclave key, which takes one of the Flipper's 4 key slots. It is
+  stored sealed: opening it needs Touch ID.
+- **Ends by itself** at the deadline (a clock that keeps counting while the Mac sleeps),
+  after `--max-unlocks` unlocks (default 25), on `revoke-grant`, on logout or restart.
+  Ending means the background process exits and the opened key goes with it.
+- The process exiting is what ends a grant, not the Secure Enclave. A program that managed
+  to copy the key out of the running process could keep using it on this Mac until you run
+  `forget-grant`. Details: `documentation/HostAuth.md`.
 - `flipware-auth status` shows the grant and the time left. Every use is logged to
   `~/Library/Application Support/Flipware/hostauth/grant.log`.
 - `unlock --no-grant` ignores an active grant and asks for Touch ID.
-- `grant-selftest [--wait 330]` checks, with no Flipper, that one approval keeps signing (also
-  past 5 minutes) and belongs to that process only. Run it once after building.
+- `grant-selftest [--wait 660]` checks, with no Flipper, that the sealed key stays shut
+  without Touch ID and keeps signing past 10 minutes once opened.
 
 While a grant is active, any program running as you can unlock a Flipper that is plugged in.
 Only grant when you want that.
