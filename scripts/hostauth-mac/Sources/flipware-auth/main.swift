@@ -78,6 +78,9 @@ func info(_ port: SerialPort) throws -> DeviceInfo {
     guard line.fields["v"] == HostAuth.protocolVersion, line.fields["rp"] == HostAuth.rpId else {
         fail("This Flipper speaks host sign-in v\(line.fields["v"] ?? "?"); this tool speaks v\(HostAuth.protocolVersion).")
     }
+    guard HostAuth.isValidUID(uid) else {
+        throw KeyStoreError.invalidUID(uid)
+    }
     return DeviceInfo(
         uid: uid, locked: line.fields["locked"] == "1", pinSet: line.fields["pin"] == "1",
         keys: Int(line.fields["keys"] ?? "0") ?? 0,
@@ -223,11 +226,11 @@ func forget(_ options: Options) throws {
     if options.localOnly {
         guard let path = options.port ?? (try? SerialPort.autodetect()) else {
             // No Flipper attached: forget every local key
-            let files = (try? FileManager.default.contentsOfDirectory(atPath: KeyStore.directory.path)) ?? []
-            for file in files where file.hasSuffix(".json") {
-                try KeyStore.delete(uid: String(file.dropLast(5)))
+            let uids = KeyStore.storedUIDs()
+            for uid in uids {
+                try KeyStore.delete(uid: uid)
             }
-            print("Deleted \(files.filter { $0.hasSuffix(".json") }.count) local key(s).")
+            print("Deleted \(uids.count) local key(s).")
             return
         }
         var opts = options

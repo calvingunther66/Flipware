@@ -14,8 +14,13 @@
 1. `application.fam` replaced with a fixed manifest: USB profile only (`ZF_USB_ONLY`), diagnostics
    and dev flags off, `nfc_*.c` and diagnostics sources excluded, no env-var handling,
    `targets=["f7"]`, `fap_category="USB"`. Upstream's profile switches were removed.
-
-No source file under `src/` is modified.
+2. Enclave-sealed internal flash PIN state anchor (`src/pin/store/internal.h`,
+   `src/pin/store/state_store.c`, `src/store/bootstrap.c`): persists a sealed anchor under
+   `INT_PATH(".zerofido_pin.state")` tracking PIN presence, monotonic generation, retry count,
+   lockout state, and PIN hash digest; fails closed if `/ext/apps_data/zerofido/client_pin_v2.bin`
+   is deleted or rolled back, removes the deletion fallback in `zf_pin_state_store_fail_closed`,
+   lazily migrates existing v1 SD card PIN files, and clears the anchor only on explicit PIN clear
+   or factory reset after all credential files are wiped.
 
 ## Updating
 

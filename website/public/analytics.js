@@ -78,14 +78,78 @@
       typeof banner.close === "function";
     var returnFocusTo = null;
     var isModalOpen = false;
+    var root = document.documentElement;
+    var resizeObserver = null;
+    var watchingClearance = false;
 
     function isOpen() {
       return hasDialogApi ? banner.open : banner.hasAttribute("open") && !banner.hidden;
     }
 
+    function isNonModalOpen() {
+      return isOpen() && !isModalOpen;
+    }
+
+    function updateClearance() {
+      if (!isNonModalOpen()) {
+        clearClearance();
+        return;
+      }
+      var rect = banner.getBoundingClientRect();
+      root.style.setProperty("--consent-clearance", Math.ceil(rect.height + 32) + "px");
+    }
+
+    function handleFocusIn(e) {
+      if (!isNonModalOpen()) return;
+      var target = e.target;
+      if (!target || target === document || target === window) return;
+      if (banner.contains(target)) return;
+      if (typeof target.getBoundingClientRect !== "function") return;
+      var dialogRect = banner.getBoundingClientRect();
+      if (dialogRect.height <= 0) return;
+      var safeBottom = dialogRect.top - 16;
+      var targetRect = target.getBoundingClientRect();
+      if (targetRect.bottom > safeBottom) {
+        var delta = Math.ceil(targetRect.bottom - safeBottom);
+        if (typeof targetRect.top === "number" && isFinite(targetRect.top)) {
+          var maxDelta = Math.max(0, Math.floor(targetRect.top - 16));
+          if (delta > maxDelta) delta = maxDelta;
+        }
+        if (delta > 0 && typeof window.scrollBy === "function") {
+          window.scrollBy(0, delta);
+        }
+      }
+    }
+
+    function startClearance() {
+      updateClearance();
+      if (watchingClearance) return;
+      watchingClearance = true;
+      if (typeof window.ResizeObserver === "function") {
+        resizeObserver = new window.ResizeObserver(updateClearance);
+        resizeObserver.observe(banner);
+      }
+      window.addEventListener("resize", updateClearance);
+      document.addEventListener("focusin", handleFocusIn);
+    }
+
+    function clearClearance() {
+      root.style.removeProperty("--consent-clearance");
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+        resizeObserver = null;
+      }
+      if (watchingClearance) {
+        watchingClearance = false;
+        window.removeEventListener("resize", updateClearance);
+        document.removeEventListener("focusin", handleFocusIn);
+      }
+    }
+
     function restoreFocus() {
       if (isOpen()) return;
       isModalOpen = false;
+      clearClearance();
       if (returnFocusTo) {
         var target = returnFocusTo;
         returnFocusTo = null;
@@ -112,9 +176,11 @@
         banner.setAttribute("open", "");
         banner.hidden = false;
       }
+      startClearance();
     }
 
     function openModal(trigger) {
+      clearClearance();
       if (hasDialogApi) {
         if (banner.open) banner.close();
         returnFocusTo = trigger || null;
@@ -131,6 +197,7 @@
     }
 
     function closeBanner() {
+      clearClearance();
       if (hasDialogApi) {
         if (banner.open) banner.close();
       } else {
@@ -220,17 +287,45 @@
 
   function setupCopy() {
     document.querySelectorAll("[data-copy]").forEach(function (btn) {
+      var resetTimer = null;
       btn.addEventListener("click", function () {
         var target = document.getElementById(btn.getAttribute("data-copy"));
         if (!target) return;
-        var text = target.innerText;
+        var container = btn.closest ? btn.closest(".code") : null;
+        var status = container ? container.querySelector("[data-copy-status]") : null;
+        var text = target.innerText || target.textContent || "";
+        var announce = function (message) {
+          if (!status) return;
+          status.textContent = "";
+          status.textContent = message;
+        };
         var done = function () {
+          if (resetTimer) clearTimeout(resetTimer);
           btn.textContent = "Copied";
-          setTimeout(function () {
+          announce("Build commands copied to clipboard");
+          resetTimer = setTimeout(function () {
             btn.textContent = "Copy";
+            if (status) status.textContent = "";
+            resetTimer = null;
           }, 1500);
         };
-        if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, function () {});
+        var fail = function () {
+          if (resetTimer) {
+            clearTimeout(resetTimer);
+            resetTimer = null;
+          }
+          btn.textContent = "Copy";
+          announce("Copy failed. Select and copy the commands manually.");
+        };
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try {
+            Promise.resolve(navigator.clipboard.writeText(text)).then(done, fail);
+          } catch (e) {
+            fail();
+          }
+        } else {
+          fail();
+        }
         track("copy_command", { command: btn.getAttribute("data-copy") });
       });
     });
