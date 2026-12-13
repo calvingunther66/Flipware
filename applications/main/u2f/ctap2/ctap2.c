@@ -1037,7 +1037,7 @@ static uint8_t fido2_encode_assertion_response(
     uint8_t* out,
     size_t cap,
     size_t* out_len) {
-    uint8_t auth_data[128];
+    uint8_t auth_data[160];
     size_t ad_len = 0;
     memcpy(auth_data + ad_len, rp_hash, 32);
     ad_len += 32;
@@ -1186,10 +1186,24 @@ static uint8_t fido2_compute_hmac_secret_ext(
         return FIDO2_ERR_PIN_AUTH_INVALID;
     }
 
+    bool valid_enc_len = (s->hmac_proto == FIDO2_PIN_PROTOCOL_V1) ?
+                             (s->hmac_salt_enc_len == 32U || s->hmac_salt_enc_len == 64U) :
+                             (s->hmac_salt_enc_len == 48U || s->hmac_salt_enc_len == 80U);
+    if(!valid_enc_len) {
+        fido2_crypto_secure_zero(aes_key, sizeof(aes_key));
+        return FIDO2_ERR_INVALID_LENGTH;
+    }
+
     uint8_t plain_salts[FIDO2_HMAC_SALT_MAX_LEN];
     size_t plain_len = 0;
     if(!fido2_pin_decrypt_with_protocol(
-           s->hmac_proto, aes_key, s->hmac_salt_enc, s->hmac_salt_enc_len, plain_salts, &plain_len) ||
+           s->hmac_proto,
+           aes_key,
+           s->hmac_salt_enc,
+           s->hmac_salt_enc_len,
+           plain_salts,
+           sizeof(plain_salts),
+           &plain_len) ||
        (plain_len != 32U && plain_len != 64U)) {
         fido2_crypto_secure_zero(aes_key, sizeof(aes_key));
         fido2_crypto_secure_zero(plain_salts, sizeof(plain_salts));
