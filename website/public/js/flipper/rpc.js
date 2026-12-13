@@ -12,7 +12,18 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { encodeMain, decodeMain, STATUS, UPDATE_RESULT, REBOOT_MODE } from "./protobuf.js";
+import {
+  encodeMain,
+  decodeMain,
+  STATUS,
+  UPDATE_RESULT,
+  REBOOT_MODE,
+  INPUT_KEY,
+  INPUT_TYPE,
+  SCREEN_ORIENTATION,
+} from "./protobuf.js";
+
+export { INPUT_KEY, INPUT_TYPE, SCREEN_ORIENTATION };
 
 export const USB_FILTER = { usbVendorId: 0x0483, usbProductId: 0x5740 };
 
@@ -380,6 +391,14 @@ export class RpcSession {
 
   async stopScreenStream() {
     await this.request("guiStopScreenStreamRequest", {}, { timeout: 3000 });
+  }
+
+  async sendInputEvent(key, type) {
+    const k = typeof key === "string" ? INPUT_KEY[key] : key;
+    const t = typeof type === "string" ? INPUT_TYPE[type] : type;
+    if (k === undefined) throw new Error("Unknown input key: " + key);
+    if (t === undefined) throw new Error("Unknown input type: " + type);
+    await this.request("guiSendInputEventRequest", { key: k, type: t });
   }
 
   // Write a whole file. The Flipper answers once, after the last chunk, or

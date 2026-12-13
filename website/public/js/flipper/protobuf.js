@@ -42,6 +42,7 @@ export const MAIN = {
   guiStartScreenStreamRequest: 20,
   guiStopScreenStreamRequest: 21,
   guiScreenFrame: 22,
+  guiSendInputEventRequest: 23,
 };
 
 const CONTENT_NAME = Object.fromEntries(Object.entries(MAIN).map(([k, v]) => [v, k]));
@@ -89,6 +90,9 @@ export const UPDATE_RESULT = {
 };
 
 export const REBOOT_MODE = { OS: 0, DFU: 1, UPDATE: 2 };
+
+export const INPUT_KEY = { UP: 0, DOWN: 1, RIGHT: 2, LEFT: 3, OK: 4, BACK: 5 };
+export const INPUT_TYPE = { PRESS: 0, RELEASE: 1, SHORT: 2, LONG: 3, REPEAT: 4 };
 
 export const SCREEN_ORIENTATION = {
   HORIZONTAL: 0,
@@ -204,6 +208,12 @@ const BODY = {
   stopSession: () => new Uint8Array(0),
   guiStartScreenStreamRequest: () => new Uint8Array(0),
   guiStopScreenStreamRequest: () => new Uint8Array(0),
+  guiSendInputEventRequest: (a) => {
+    const w = new Writer();
+    w.uint(1, a.key);
+    w.uint(2, a.type);
+    return w.finish();
+  },
   systemUpdateRequest: (a) => {
     const w = new Writer();
     w.string(1, a.updateManifest);

@@ -71,6 +71,7 @@ export class MockFlipper {
       screenStreamError: null,
       stopScreenStreamError: null,
       initialFrame: undefined,
+      frameOnInput: false,
       chunkOut: 7,
       firmwareOrigin: "Momentum",
       firmwareVersion: "mntm-012",
@@ -84,6 +85,7 @@ export class MockFlipper {
     this.inBuf = Buffer.alloc(0);
     this.writing = null; // { id, path, parts }
     this.streaming = false;
+    this.inputEvents = [];
     this.rebooted = null;
     this.updateRequested = null;
     this.listeners = [];
@@ -489,6 +491,16 @@ export class MockFlipper {
         }
         this.streaming = false;
         return this._reply(id);
+      case "guiSendInputEventRequest": {
+        const ev = m.guiSendInputEventRequest || {};
+        this.inputEvents.push({ key: ev.key || 0, type: ev.type || 0 });
+        this._reply(id);
+        if (this.streaming && this.opts.frameOnInput && ev.type === 1 /* RELEASE */) {
+          const updated = Buffer.alloc(1024, (this.inputEvents.length * 17) & 0xff);
+          this.sendScreenFrame(updated, 0);
+        }
+        return;
+      }
       case "stopSession":
         this.mode = "text";
         return this._reply(id);
