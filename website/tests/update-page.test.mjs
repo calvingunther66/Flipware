@@ -270,8 +270,13 @@ test("pick the release, connect, install: the Flipper gets the package and resta
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   assert.equal($("d-name").textContent, "Testy");
+  assert.equal($("d-firmware").textContent, "Momentum mntm-012 (2026-11-18)");
   assert.equal($("d-target").textContent, "Flipper Zero, target f7");
-  assert.match($("d-sd").textContent, /MB free/);
+  assert.equal($("d-battery").textContent, "85% (discharging)");
+  assert.equal($("d-radio").textContent, "1.20.0 (BLE Full)");
+  assert.equal($("d-sd").textContent, "14.0 GB / 16.0 GB (2.0 GB free)");
+  assert.equal($("d-int").textContent, "128 KB / 256 KB");
+  assert.equal($("d-db").textContent, "Present");
   assert.equal($("install").disabled, false);
 
   $("install").click();
@@ -371,6 +376,8 @@ test("no SD card: Install stays off and the page says why", async () => {
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   assert.equal($("d-sd").textContent, "none found");
+  assert.equal($("d-db").textContent, "Unavailable");
+  assert.equal($("install").disabled, true);
   $("install").click();
   await until(() => $("install-status").className.includes("bad"), "the error");
   assert.match($("install-status").textContent, /no SD card/);
@@ -517,6 +524,43 @@ test("older release selected and switching from non-Flipware firmware show accur
   assert.equal(other.$("install").textContent, "Install");
 });
 
+test("low battery: highlights battery warning and disables Install immediately after connect", async () => {
+  const { $ } = await openPage({ flipperOpts: { batteryLevel: 38, chargeState: "charging" } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal($("d-battery").textContent, "38% (charging), below 50% minimum");
+  assert.equal($("d-battery").className, "bad");
+  assert.equal($("install").disabled, true);
+  assert.ok($("install-status").className.includes("bad"));
+  assert.equal($("install-status").textContent, "Battery is at 38%. Charge the Flipper to at least 50% before updating.");
+});
+
+test("corrupt radio stack and missing Manifest show warnings in device diagnostics", async () => {
+  const { $ } = await openPage({ flipperOpts: { radioAlive: false, extFiles: [{ type: 1, name: "apps" }] } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.match($("d-radio").textContent, /Corrupt/);
+  assert.equal($("d-radio").className, "bad");
+  assert.equal($("d-db").textContent, "Missing");
+  assert.equal($("d-db").className, "warn");
+  assert.equal($("install").disabled, false);
+});
+
+test("older firmware without powerInfo or radio_alive shows Unavailable and does not block install", async () => {
+  const { $, flipper } = await openPage({ flipperOpts: { powerInfoNotImplemented: true, radioAlive: null } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal($("d-battery").textContent, "Unavailable");
+  assert.equal($("d-radio").textContent, "Unavailable");
+  assert.equal($("install").disabled, false);
+  $("install").click();
+  await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
+  assert.equal(flipper.rebooted, 2);
+});
+
 test("release load failure shows inline Retry button that recovers", async () => {
   // First 2 requests (/api/releases + GitHub fallback) fail, then Retry succeeds.
   const { $ } = await openPage({ failReleases: 2 });
@@ -567,13 +611,16 @@ test("Re-check SD re-probes storageInfo without reconnecting", async () => {
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   assert.equal($("d-sd").textContent, "none found");
+  assert.equal($("d-db").textContent, "Unavailable");
   assert.equal($("sd-hint").hidden, false);
   assert.equal($("install").disabled, true);
 
   // User inserts SD card and clicks Re-check SD.
   flipper.opts.sd = true;
   $("recheck-sd").click();
-  await until(() => /MB free/.test($("d-sd").textContent), "sd re-check");
+  await until(() => /GB free/.test($("d-sd").textContent), "sd re-check");
+  assert.equal($("d-sd").textContent, "14.0 GB / 16.0 GB (2.0 GB free)");
+  assert.equal($("d-db").textContent, "Present");
   assert.equal($("sd-hint").hidden, true);
   assert.equal($("install").disabled, false);
 });
@@ -883,7 +930,7 @@ test("granted Flipper port auto-connects on load without opening the port picker
   assert.equal(getRequestCount(), 0, "requestPort must not be called for auto-connect");
   assert.equal($("device").hidden, false);
   assert.equal($("d-name").textContent, "Testy");
-  assert.equal($("d-firmware").textContent, "Flipware flpw-0.1.0");
+  assert.equal($("d-firmware").textContent, "Flipware flpw-0.1.0 (2026-11-18)");
   assert.equal($("connect").textContent, "Disconnect");
 });
 
@@ -929,11 +976,11 @@ test("post-reboot polling reconnects when Flipper returns and reports its firmwa
   await until(() => $("release").value === "flpw-test", "the release list");
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
-  assert.equal($("d-firmware").textContent, "Momentum mntm-012");
+  assert.equal($("d-firmware").textContent, "Momentum mntm-012 (2026-11-18)");
 
   $("install").click();
   await until(() => /Reconnected\./.test($("install-status").textContent), "post-reboot reconnection", 15000);
-  assert.equal($("d-firmware").textContent, "Flipware flpw-test");
+  assert.equal($("d-firmware").textContent, "Flipware flpw-test (2026-11-18)");
   assert.equal($("device").hidden, false);
   assert.equal($("connect").textContent, "Disconnect");
   assert.equal($("connect-status").textContent, "Auto-connected via USB.");
@@ -1010,7 +1057,7 @@ test("post-reboot polling reports unchanged firmware without claiming it is veri
   $("install").click();
   await until(() => /now reports Momentum mntm-012/.test($("install-status").textContent), "reconnection report", 15000);
   assert.ok(!/verified/i.test($("install-status").textContent));
-  assert.equal($("d-firmware").textContent, "Momentum mntm-012");
+  assert.equal($("d-firmware").textContent, "Momentum mntm-012 (2026-11-18)");
   assert.equal($("stop-wait").hidden, true);
 });
 
@@ -1035,7 +1082,7 @@ test("clicking Connect manually during post-reboot polling stops polling and con
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "manual reconnect");
   assert.equal($("stop-wait").hidden, true);
-  assert.equal($("d-firmware").textContent, "Flipware flpw-test");
+  assert.equal($("d-firmware").textContent, "Flipware flpw-test (2026-11-18)");
   assert.equal($("connect").textContent, "Disconnect");
 });
 

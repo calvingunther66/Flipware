@@ -40,7 +40,7 @@ const until = async (check, what, ms = 10000) => {
 async function openFilesPage({ flipperOpts = {}, serial = true, seed = null } = {}) {
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/files/" });
   const { window } = dom;
-  const flipper = new MockFlipper(await loadProto(), flipperOpts);
+  const flipper = new MockFlipper(await loadProto(), { extFiles: null, ...flipperOpts });
   if (seed) seed(flipper);
 
   const downloads = [];

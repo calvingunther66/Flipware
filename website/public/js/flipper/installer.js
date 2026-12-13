@@ -68,6 +68,18 @@ export async function removeUpdateFolder(session, folder) {
   await session.remove(`/ext/update/${folder}`, { recursive: true });
 }
 
+export const MIN_BATTERY_LEVEL = 50;
+
+const RADIO_STACK_TYPES = {
+  1: "BLE Full",
+  2: "BLE HCI",
+  3: "BLE Light",
+  4: "BLE Beacon",
+  5: "BLE Basic",
+  6: "BLE Full Ext Adv",
+  7: "BLE HCI Ext Adv",
+};
+
 // Device info keys come back as "hardware_target", "firmware_version" and so on.
 export async function inspectDevice(session) {
   const info = await session.deviceInfo();
@@ -88,18 +100,68 @@ export async function inspectDevice(session) {
   } catch (e) {
     sd = null; // no card, or the card is not ready
   }
+  let intStorage = null;
+  try {
+    intStorage = await session.storageInfo("/int");
+  } catch (e) {
+    intStorage = null;
+  }
+  let power = null;
+  try {
+    power = await session.powerInfo();
+  } catch (e) {
+    power = null; // older firmware may return ERROR_NOT_IMPLEMENTED
+  }
+  let extFiles = null;
+  if (sd) {
+    try {
+      extFiles = await session.listOrEmpty("/ext");
+    } catch (e) {
+      extFiles = null;
+    }
+  }
+
+  let batteryLevel = null;
+  if (power && power.charge_level !== undefined && power.charge_level !== "") {
+    const parsed = Number(power.charge_level);
+    if (Number.isFinite(parsed)) batteryLevel = parsed;
+  }
+
+  const radioAlive = info.radio_alive === "true" ? true : info.radio_alive === "false" ? false : null;
+  const radioVersion =
+    radioAlive === true && info.radio_stack_major !== undefined && info.radio_stack_major !== ""
+      ? `${info.radio_stack_major}.${info.radio_stack_minor ?? 0}.${info.radio_stack_sub ?? 0}`
+      : "";
+  const radioTypeNum = info.radio_stack_type !== undefined && info.radio_stack_type !== "" ? Number(info.radio_stack_type) : null;
+  const radioStackType =
+    radioAlive === true && radioTypeNum !== null && Number.isFinite(radioTypeNum)
+      ? RADIO_STACK_TYPES[radioTypeNum] || ""
+      : "";
+
   return {
     info,
+    power,
     name: info.hardware_name || "Flipper",
     target: info.hardware_target || "",
     region: info.hardware_region || "",
     firmware: [info.firmware_origin_fork, info.firmware_version].filter(Boolean).join(" ") || "unknown firmware",
+    firmwareBuildDate: info.firmware_build_date || "",
     branch: info.firmware_branch_name || "",
     api: info.firmware_api_major ? `${info.firmware_api_major}.${info.firmware_api_minor || 0}` : "",
+    batteryLevel,
+    chargeState: power && power.charge_state ? power.charge_state : "",
+    radioAlive,
+    radioVersion,
+    radioStackType,
     protobufMajor,
     protobufMinor,
     sdPresent: !!sd,
+    sdTotal: sd ? sd.totalSpace : 0,
     sdFree: sd ? sd.freeSpace : 0,
+    intPresent: !!intStorage,
+    intTotal: intStorage ? intStorage.totalSpace : 0,
+    intFree: intStorage ? intStorage.freeSpace : 0,
+    databasesPresent: extFiles === null ? null : extFiles.some((f) => f.name === "Manifest"),
   };
 }
 
@@ -116,6 +178,9 @@ export function roomNeeded(pkg) {
 
 export function checkFit(device, pkg = null) {
   const problems = [];
+  if (Number.isFinite(device.batteryLevel) && device.batteryLevel < MIN_BATTERY_LEVEL) {
+    problems.push(`Battery is at ${device.batteryLevel}%. Charge the Flipper to at least ${MIN_BATTERY_LEVEL}% before updating.`);
+  }
   if (device.protobufMajor === null) {
     problems.push("This Flipper's firmware is too old for the web installer (could not read RPC version). Update it once with qFlipper first.");
   } else if (typeof device.protobufMajor === "number" && device.protobufMajor === 0 && (device.protobufMinor ?? 0) < 6) {
@@ -123,11 +188,9 @@ export function checkFit(device, pkg = null) {
       `This Flipper's firmware is too old for the web installer (RPC v${device.protobufMajor}.${device.protobufMinor ?? 0}; needs 0.6 or newer). Update it once with qFlipper first.`,
     );
   }
-  if (pkg) {
-    const target = pkg.manifest.Target;
-    if (target && device.target && String(target) !== String(device.target)) {
-      problems.push(`This package is for hardware target f${target}, and this Flipper is f${device.target}.`);
-    }
+  const target = pkg && pkg.manifest ? pkg.manifest.Target : null;
+  if (target && device.target && String(target) !== String(device.target)) {
+    problems.push(`This package is for hardware target f${target}, and this Flipper is f${device.target}.`);
   }
   if (!device.sdPresent) {
     problems.push("The Flipper has no SD card (or it is not ready). The update is copied to the card, so it needs one.");

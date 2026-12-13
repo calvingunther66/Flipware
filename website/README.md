@@ -13,6 +13,7 @@ script for the web installer.
     protocol over Web Serial (`rpc.js`, `protobuf.js`), reading update
     packages (`tar.js`), MD5 (`md5.js`) and the install steps (`installer.js`).
   - `js/update-page.js`, `js/releases-page.js`, `js/markdown.js`: page code.
+  - `demo/`, `js/demo-page.js`: the web demo page (see below).
   - `analytics.js`: Google Analytics with a consent banner; the events it
     sends are listed at the top. The installer sends nothing about the Flipper.
   - Images in `public/img` come from the firmware's brand art
@@ -34,6 +35,12 @@ script for the web installer.
   GitHub mocked. Set `FLIPWARE_PACKAGE=path/to/flipper-z-f7-update-*.tgz` to
   also install a real release package into the mock. CI runs them in
   `.github/workflows/website.yml`.
+
+## The web demo
+
+`public/demo/` is the page that runs Flipware in an emulated Flipper and shows its screen; the emulator
+runs in a container behind a Worker of its own in `demo/` (own `wrangler.jsonc`, deployed apart from the
+site). How it works, what it costs and how to deploy it: [demo/README.md](demo/README.md).
 
 ## How the web installer works
 
