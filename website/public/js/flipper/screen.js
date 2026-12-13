@@ -112,3 +112,17 @@ export function exportScaledPngDataUrl(canvas, scale = 4) {
   if (typeof canvas.toDataURL === "function") return canvas.toDataURL("image/png");
   return null;
 }
+
+export function clearScreen(canvas) {
+  if (!canvas) return;
+  canvas.width = LCD_WIDTH;
+  canvas.height = LCD_HEIGHT;
+  if (canvas.dataset) canvas.dataset.orientation = "horizontal";
+  let ctx = null;
+  try {
+    ctx = canvas.getContext && canvas.getContext("2d");
+  } catch (e) {
+    ctx = null;
+  }
+  if (ctx && typeof ctx.clearRect === "function") ctx.clearRect(0, 0, canvas.width, canvas.height);
+}

@@ -396,6 +396,9 @@ test("RPC session: screen stream frames and input events match gui.proto", async
   assert.equal(frames[0].data[0], 1);
   assert.equal(frames[0].orientation, SCREEN_ORIENTATION.HORIZONTAL);
 
+  // Intervening RPC requests still get their own replies while streaming.
+  await session.ping();
+
   await session.sendInputEvent(INPUT_KEY.BACK, INPUT_TYPE.PRESS);
   await session.sendInputEvent("BACK", "SHORT");
   await session.sendInputEvent(INPUT_KEY.BACK, INPUT_TYPE.RELEASE);

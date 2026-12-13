@@ -122,8 +122,14 @@ export class RpcSession {
   _dispatch(msg) {
     const p = this.pending.get(msg.commandId);
     if (!p) {
-      if (msg.type === "guiScreenFrame" && msg.content) {
-        for (const cb of this.screenFrameListeners) cb(msg.content);
+      if (msg.type === "guiScreenFrame" && !msg.commandStatus && msg.content) {
+        for (const cb of this.screenFrameListeners) {
+          try {
+            cb(msg.content);
+          } catch (e) {
+            this.log("error", "Screen frame listener failed: " + e.message);
+          }
+        }
       }
       return; // unsolicited or a command we gave up on
     }
@@ -340,7 +346,7 @@ export class RpcSession {
   }
 
   async stopScreenStream() {
-    await this.request("guiStopScreenStreamRequest");
+    await this.request("guiStopScreenStreamRequest", {}, { timeout: 3000 });
   }
 
   async sendInputEvent(key, type) {

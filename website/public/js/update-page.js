@@ -4,7 +4,7 @@
 import { WebSerialTransport, RpcSession, NoCliError, RpcError, INPUT_TYPE } from "./flipper/rpc.js";
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
 import { inspectDevice, checkFit, installPackage, InstallError } from "./flipper/installer.js";
-import { renderScreenFrame, exportScaledPngDataUrl } from "./flipper/screen.js";
+import { renderScreenFrame, exportScaledPngDataUrl, clearScreen } from "./flipper/screen.js";
 import { loadReleases as fetchReleases, loadPackageSha256, releaseHasSums } from "./releases-api.js";
 
 const $ = (id) => document.getElementById(id);
@@ -24,6 +24,7 @@ const state = {
   transport: null,
   session: null,
   device: null,
+  unsubscribeScreen: null,
   busy: false,
   streaming: false,
   hasFrame: false,
@@ -254,13 +255,29 @@ async function preparePackage() {
 // ---- Step 2: the Flipper -------------------------------------------------
 
 function hideDevice() {
+  if (state.unsubscribeScreen) {
+    state.unsubscribeScreen();
+    state.unsubscribeScreen = null;
+  }
   state.streaming = false;
   state.hasFrame = false;
   state.updating = false;
   hideScreenOverlay();
+  clearScreen($("screen"));
   $("device").hidden = true;
   const ws = $("workspace");
   if (ws) ws.classList.remove("connected");
+}
+
+async function stopScreenStreamSafely(session) {
+  const wasStreaming = state.streaming;
+  state.streaming = false;
+  if (!wasStreaming || !session || session.closed) return;
+  try {
+    await session.stopScreenStream();
+  } catch (e) {
+    log("warn", "Could not stop screen stream cleanly: " + e.message);
+  }
 }
 
 function stopPolling() {
@@ -276,6 +293,7 @@ async function disconnect() {
   const s = state.session;
   const t = state.transport;
   state.transport = state.session = state.device = null;
+  await stopScreenStreamSafely(s);
   hideDevice();
   if (s) {
     try {
@@ -286,7 +304,8 @@ async function disconnect() {
 }
 
 function attachScreenListener(session) {
-  session.onScreenFrame((frame) => {
+  if (state.unsubscribeScreen) state.unsubscribeScreen();
+  state.unsubscribeScreen = session.onScreenFrame((frame) => {
     if (state.session !== session || state.updating) return;
     const canvas = $("screen");
     if (canvas) renderScreenFrame(canvas, frame);
@@ -625,14 +644,7 @@ async function install() {
     showScreenOverlay("Updating firmware…");
     refresh();
     await state.inputQueue.catch(() => {});
-    if (state.streaming && state.session && !state.session.closed) {
-      try {
-        await state.session.stopScreenStream();
-      } catch (e) {
-        log("warn", "Could not stop screen stream before install: " + e.message);
-      }
-      state.streaming = false;
-    }
+    await stopScreenStreamSafely(state.session);
     setStatus("install-status", "Installing. Keep the Flipper plugged in and this tab open.");
     track("installer_start", { source: fromRelease() ? "release" : "file" });
     await installPackage(state.session, state.pkg, {

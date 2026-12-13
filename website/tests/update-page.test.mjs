@@ -15,6 +15,7 @@ import { WebSerialTransport, USB_FILTER } from "../public/js/flipper/rpc.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, "../public/update/index.html"), "utf8");
+const styleCss = fs.readFileSync(path.join(here, "../public/style.css"), "utf8");
 
 // A Web Serial port backed by a MockFlipper. The readable stream ends when
 // the Flipper restarts, as the real port does.
@@ -30,6 +31,7 @@ function fakePort(flipper, info = USB_FILTER) {
       this.readable = new ReadableStream({ start: (c) => (controller = c) });
       this.writable = new WritableStream({ write: (chunk) => flipper.write(chunk) });
       flipper.onData((d) => {
+        if (!controller) return;
         try {
           controller.enqueue(d);
         } catch (e) {}
@@ -39,13 +41,21 @@ function fakePort(flipper, info = USB_FILTER) {
         await write(d);
         if (flipper.rebooted !== null) setTimeout(() => {
           try {
-            controller.error(new Error("device lost"));
+            if (controller) controller.error(new Error("device lost"));
           } catch (e) {}
         }, 5);
       };
     },
+    disconnect() {
+      if (controller) {
+        const c = controller;
+        controller = null;
+        c.error(new Error("disconnected"));
+      }
+    },
     async setSignals() {},
     async close() {
+      controller = null;
       this.closed = true;
       this.readable = null;
     },
@@ -78,7 +88,8 @@ async function openPage({
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/update/" });
   const { window } = dom;
   const proto = await loadProto();
-  const flipper = new MockFlipper(proto, flipperOpts);
+  let flipper = new MockFlipper(proto, flipperOpts);
+  let currentPort = null;
   const fetches = [];
   const pkgName = "flipper-z-f7-update-flpw-test.tgz";
   const release = {
@@ -111,7 +122,10 @@ async function openPage({
   const serialApi = {
     requestPort: async (...args) => {
       requestCount++;
-      return requestPort ? requestPort(...args) : fakePort(flipper);
+      if (requestPort) return requestPort(...args);
+      if (currentPort) flipper = new MockFlipper(proto, flipperOpts);
+      currentPort = fakePort(flipper);
+      return currentPort;
     },
     getPorts: async () => (getPorts ? getPorts() : []),
   };
@@ -121,13 +135,14 @@ async function openPage({
   Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
   window.gtag = () => {};
   // Stub canvas 2D/PNG in jsdom so live screen rendering and Save PNG work cleanly without native canvas.
-  const canvasStats = { puts: 0 };
+  const canvasStats = { puts: 0, clearRect: 0 };
   const fakePng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
   window.HTMLCanvasElement.prototype.getContext = function () {
     return {
       imageSmoothingEnabled: true,
       createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
       putImageData: () => { canvasStats.puts++; },
+      clearRect: () => { canvasStats.clearRect++; },
       drawImage: () => {},
     };
   };
@@ -135,7 +150,17 @@ async function openPage({
   const mod = await import(`../public/js/update-page.js?${Math.random()}`);
   if (pollConfig) Object.assign(mod.pollConfig, pollConfig);
   const $ = (id) => window.document.getElementById(id);
-  return { window, $, flipper, proto, fetches, canvasStats, getRequestCount: () => requestCount };
+  return {
+    window,
+    $,
+    getFlipper: () => flipper,
+    getPort: () => currentPort,
+    flipper,
+    proto,
+    fetches,
+    canvasStats,
+    getRequestCount: () => requestCount,
+  };
 }
 
 test("no Web Serial: the page says so and hides the installer", async () => {
@@ -302,6 +327,15 @@ test("connected sidebar streams live screen, sends remote input events, respects
   assert.equal($("screen").width, 128);
   assert.equal($("screen").height, 64);
 
+  // Push a vertical frame and confirm canvas resizes cleanly.
+  const vert = new Uint8Array(1024);
+  vert[0] = 1;
+  flipper.pushScreenFrame(vert, 2);
+  await until(() => canvasStats.puts >= 2, "vertical screen frame");
+  assert.equal($("screen").width, 64);
+  assert.equal($("screen").height, 128);
+  assert.equal($("screen").dataset.orientation, "vertical");
+
   // Remote buttons are enabled once connected.
   const backBtn = window.document.querySelector('.remote-btn[data-key="BACK"]');
   const upBtn = window.document.querySelector('.remote-btn[data-key="UP"]');
@@ -320,7 +354,7 @@ test("connected sidebar streams live screen, sends remote input events, respects
     { key: 0, type: 2 }, // UP SHORT
     { key: 0, type: 1 }, // UP RELEASE
   ]);
-  await until(() => canvasStats.puts >= 3, "screen updated after remote input");
+  await until(() => canvasStats.puts >= 4, "screen updated after remote input");
 
   // Keyboard shortcuts work outside form controls, and are disabled inside form controls.
   $("release").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true }));
@@ -401,6 +435,25 @@ test("screen stream errors never block connecting or firmware installation", asy
   assert.equal(flipper.rebooted, 2);
 });
 
+test("disconnect hides device and clears canvas, reconnect starts a fresh stream", async () => {
+  const { $, getPort, getFlipper, canvasStats } = await openPage();
+  await until(() => $("release").value === "flpw-test", "the release list");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  await until(() => canvasStats.puts >= 1, "first stream frame");
+
+  const clearsBefore = canvasStats.clearRect;
+  getPort().disconnect();
+  await until(() => $("device").hidden === true, "disconnect hides device");
+  assert.ok(canvasStats.clearRect > clearsBefore, "disconnect clears canvas");
+
+  const framesBefore = canvasStats.puts;
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "reconnect");
+  await until(() => canvasStats.puts > framesBefore, "fresh stream frame after reconnect");
+  assert.equal(getFlipper().screenStreaming, true);
+});
 test("WebSerialTransport.findKnown() filters granted ports by USB_FILTER", async () => {
   const flipperPort = { getInfo: () => ({ usbVendorId: USB_FILTER.usbVendorId, usbProductId: USB_FILTER.usbProductId }) };
   const otherPort = { getInfo: () => ({ usbVendorId: 0x1234, usbProductId: 0x5678 }) };
@@ -587,4 +640,56 @@ test("requests /api/releases?view=installer and preserves empty-state message wh
   });
   await until(() => $("release").textContent.includes("No release with an update package yet"), "empty package message");
   assert.deepEqual(fetches, ["/api/releases?view=installer"]);
+});
+
+test("status and stage live regions remain exposed on initial load and after clearing", async () => {
+  const { window, $ } = await openPage();
+  const doc = window.document;
+
+  const statusIds = ["package-status", "connect-status", "install-status"];
+  for (const id of [...statusIds, "stage"]) {
+    const el = $(id);
+    assert.ok(el, `#${id} exists`);
+    assert.equal(el.closest("[hidden]"), null, `#${id} must not have a [hidden] ancestor on initial load`);
+  }
+  for (const id of statusIds) {
+    assert.equal($(id).getAttribute("role"), "status", `#${id} has stable role="status"`);
+  }
+  assert.equal($("progress").hidden, true, "progress bar wrapper starts hidden until install starts");
+
+  // Wait for initial release status, then switch to local file source to clear #package-status.
+  await until(() => $("release").value === "flpw-test", "the release list");
+  assert.notEqual($("package-status").textContent, "");
+
+  const fileRadio = doc.querySelector('input[name="source"][value="file"]');
+  fileRadio.checked = true;
+  fileRadio.dispatchEvent(new window.Event("change", { bubbles: true }));
+
+  assert.equal($("package-status").textContent, "");
+  assert.equal($("package-status").getAttribute("role"), "status");
+  assert.equal($("package-status").closest("[hidden]"), null);
+});
+
+test("style.css collapses empty status and stage live regions without hiding them from assistive tech", () => {
+  const statusEmptyRule = styleCss.match(/\.status:empty\s*\{([^}]*)\}/);
+  assert.ok(statusEmptyRule, ".status:empty rule exists in style.css");
+  assert.doesNotMatch(statusEmptyRule[1], /\bdisplay\s*:\s*none\b/i);
+  assert.doesNotMatch(statusEmptyRule[1], /\bvisibility\s*:\s*hidden\b/i);
+  assert.doesNotMatch(statusEmptyRule[1], /\bcontent-visibility\s*:\s*hidden\b/i);
+  assert.match(statusEmptyRule[1], /\bheight\s*:\s*0\b/i);
+  assert.match(statusEmptyRule[1], /\bmin-height\s*:\s*0\b/i);
+  assert.match(statusEmptyRule[1], /\bmargin\s*:\s*0\b/i);
+  assert.match(statusEmptyRule[1], /\boverflow\s*:\s*hidden\b/i);
+
+  const stageEmptyRule = styleCss.match(/#stage:empty\s*\{([^}]*)\}/);
+  assert.ok(stageEmptyRule, "#stage:empty rule exists in style.css");
+  assert.doesNotMatch(stageEmptyRule[1], /\bdisplay\s*:\s*none\b/i);
+  assert.doesNotMatch(stageEmptyRule[1], /\bvisibility\s*:\s*hidden\b/i);
+  assert.doesNotMatch(stageEmptyRule[1], /\bcontent-visibility\s*:\s*hidden\b/i);
+  assert.match(stageEmptyRule[1], /\bheight\s*:\s*0\b/i);
+  assert.match(stageEmptyRule[1], /\bmin-height\s*:\s*0\b/i);
+  assert.match(stageEmptyRule[1], /\bmargin\s*:\s*0\b/i);
+  assert.match(stageEmptyRule[1], /\boverflow\s*:\s*hidden\b/i);
+
+  assert.doesNotMatch(styleCss, /#releases-status\s*\{[^}]*\bmargin\b/i, "#releases-status margin must not override .status:empty");
 });
