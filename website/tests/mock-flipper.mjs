@@ -172,8 +172,8 @@ export class MockFlipper {
           ["hardware_name", "Testy"],
           ["hardware_target", this.opts.target],
           ["hardware_region", String(this.opts.region)],
-          ["firmware_origin_fork", this.opts.firmwareOrigin],
-          ["firmware_version", this.opts.firmwareVersion],
+          ["firmware_origin_fork", this.opts.firmware_origin_fork ?? this.opts.firmwareOrigin],
+          ["firmware_version", this.opts.firmware_version ?? this.opts.firmwareVersion],
           ["firmware_api_major", "87"],
           ["firmware_api_minor", "4"],
         ];

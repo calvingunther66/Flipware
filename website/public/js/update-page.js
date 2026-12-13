@@ -5,7 +5,10 @@ import { WebSerialTransport, RpcSession, NoCliError, RpcError, INPUT_TYPE } from
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
 import { inspectDevice, checkFit, installPackage, InstallError, MIN_BATTERY_LEVEL, describeStatus, removeUpdateFolder } from "./flipper/installer.js";
 import { renderScreenFrame, clearScreen, exportScaledPngDataUrl } from "./flipper/screen.js";
-import { loadReleases as fetchReleases, loadPackageSha256, releaseHasSums } from "./releases-api.js";
+import { loadReleases as fetchReleases, loadPackageSha256, releaseHasSums, REPO } from "./releases-api.js";
+import { render } from "./markdown.js";
+
+const STORAGE_KEY = "flipware_selected_release";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -53,6 +56,8 @@ const state = {
   unsubscribeScreen: null,
   inputQueue: Promise.resolve(),
   busy: false,
+  requestedTag: "",
+  missingTag: "",
   userDisconnected: false,
   polling: false,
   pollTimer: null,
@@ -60,6 +65,92 @@ const state = {
 };
 
 const mb = (n) => (n / 1048576).toFixed(1) + " MB";
+
+function readSavedRelease() {
+  try {
+    return window.localStorage.getItem(STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function saveSelectedRelease(tag) {
+  try {
+    if (tag) window.localStorage.setItem(STORAGE_KEY, tag);
+  } catch {
+    // Ignore storage errors in restricted browser modes.
+  }
+}
+
+function updateUrlTag(tag) {
+  try {
+    const url = new URL(window.location.href);
+    if (tag) url.searchParams.set("tag", tag);
+    else url.searchParams.delete("tag");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  } catch {
+    // Ignore history errors in restricted environments.
+  }
+}
+
+function parseVersion(tag) {
+  const clean = String(tag || "").trim().replace(/^(?:flpw-|v)/i, "");
+  const m = /^(\d+(?:\.\d+)*)(?:[-.](.+))?$/.exec(clean);
+  if (!m) return null;
+  return {
+    nums: m[1].split(".").map((n) => parseInt(n, 10)),
+    pre: m[2] ? m[2].toLowerCase() : "",
+  };
+}
+
+function compareVersions(installed, target) {
+  const a = parseVersion(installed);
+  const b = parseVersion(target);
+  if (a && b) {
+    const len = Math.max(a.nums.length, b.nums.length);
+    for (let i = 0; i < len; i++) {
+      const diff = (b.nums[i] || 0) - (a.nums[i] || 0);
+      if (diff !== 0) return diff;
+    }
+    if (!a.pre && !b.pre) return 0;
+    if (a.pre && !b.pre) return 1;
+    if (!a.pre && b.pre) return -1;
+    return b.pre.localeCompare(a.pre, undefined, { numeric: true });
+  }
+  const ai = state.releases.findIndex((r) => r.tag.toLowerCase() === installed.toLowerCase());
+  const bi = state.releases.findIndex((r) => r.tag.toLowerCase() === target.toLowerCase());
+  if (ai >= 0 && bi >= 0) return ai - bi;
+  return null;
+}
+
+function compareFirmware(device, release) {
+  if (!device || !release) return null;
+  const fork = (device.info?.firmware_origin_fork || "").trim();
+  const ver = (device.info?.firmware_version || "").trim();
+  const target = (release.tag || "").trim();
+  if (!target) return null;
+  const isFlipware = /^flipware$/i.test(fork) || /^flpw-/i.test(ver);
+  if (!isFlipware) {
+    return { text: `Switching from ${device.firmware}`, cta: "Install", kind: "" };
+  }
+  if (!ver) {
+    return { text: `Update available: ${target}`, cta: "Update", kind: "ok" };
+  }
+  if (ver.toLowerCase() === target.toLowerCase()) {
+    return { text: `Up to date (${ver})`, cta: "Reinstall", kind: "ok" };
+  }
+  const cmp = compareVersions(ver, target);
+  if (cmp === null) {
+    return { text: `Installed: ${ver} · Selected: ${target}`, cta: "Install", kind: "" };
+  }
+  if (cmp > 0) {
+    return { text: `Update available: ${ver} → ${target}`, cta: "Update", kind: "ok" };
+  }
+  if (cmp < 0) {
+    return { text: `Older release selected (${ver} → ${target})`, cta: "Install", kind: "warn" };
+  }
+  return { text: `Up to date (${ver})`, cta: "Reinstall", kind: "ok" };
+}
 
 function formatBytes(n) {
   if (n < 1024) return `${n} B`;
@@ -127,7 +218,21 @@ function refresh() {
   if (state.device && problems.length) setStatus("install-status", problems.join(" "), "bad");
   else if (!state.busy && !state.polling && !$("install-status").dataset.sticky) setStatus("install-status", "");
   const ready = state.pkg || (fromRelease() && selectedRelease());
+  const cmp = state.device && fromRelease() ? compareFirmware(state.device, selectedRelease()) : null;
+  const vs = $("version-status");
+  if (vs) {
+    if (cmp) {
+      vs.textContent = cmp.text;
+      vs.className = "version-status" + (cmp.kind ? " " + cmp.kind : "");
+      vs.hidden = false;
+    } else {
+      vs.textContent = "";
+      vs.className = "version-status";
+      vs.hidden = true;
+    }
+  }
   const connected = !!state.session;
+  $("install").textContent = cmp ? cmp.cta : "Install";
   $("install").disabled = state.busy || state.polling || !ready || !connected || problems.length > 0;
   $("connect").textContent = connected ? "Disconnect" : "Connect";
   $("connect").disabled = state.busy;
@@ -174,17 +279,46 @@ function packageCacheKey(r) {
   return r?.package ? `${r.tag}:${r.package.name}` : r?.tag || "";
 }
 
-function fillReleases() {
-  const pre = $("show-pre").checked;
+function fillReleases({ initial = false } = {}) {
   const sel = $("release");
+  const prev = sel.value;
   const tagged = state.releases.filter((r) => !isDevRelease(r));
+  let desiredTag = prev;
+  if (initial) {
+    state.missingTag = "";
+    const urlTag = state.requestedTag;
+    if (urlTag) {
+      const match = tagged.find((r) => r.package && r.tag === urlTag);
+      if (match) {
+        if (match.prerelease) $("show-pre").checked = true;
+        desiredTag = match.tag;
+        if (state.channel !== "release") setChannel("release", { persist: false });
+      } else if (urlTag === "flpw-dev" && devRelease()) {
+        setChannel("dev", { persist: false });
+      } else {
+        state.missingTag = urlTag;
+        desiredTag = "";
+        if (state.channel !== "release") setChannel("release", { persist: false });
+      }
+    } else {
+      const savedTag = readSavedRelease();
+      if (savedTag) {
+        const match = tagged.find((r) => r.package && r.tag === savedTag);
+        if (match) {
+          if (match.prerelease) $("show-pre").checked = true;
+          desiredTag = match.tag;
+        }
+      }
+    }
+  }
+  const pre = $("show-pre").checked;
   const list = tagged.filter((r) => r.package && (pre || !r.prerelease));
   sel.innerHTML = "";
   if (!list.length) {
     const o = document.createElement("option");
     o.textContent = tagged.length ? "No release with an update package yet" : "No releases found";
     sel.append(o);
-    $("release-info").textContent = "";
+    showReleaseInfo();
     return;
   }
   for (const r of list) {
@@ -192,6 +326,9 @@ function fillReleases() {
     o.value = r.tag;
     o.textContent = releaseLabel(r);
     sel.append(o);
+  }
+  if (desiredTag && list.some((r) => r.tag === desiredTag)) {
+    sel.value = desiredTag;
   }
   showReleaseInfo();
 }
@@ -242,6 +379,7 @@ function renderChannel() {
   if (devBtn) devBtn.setAttribute("aria-pressed", String(isDev));
   if ($("release-controls")) $("release-controls").hidden = isDev;
   if ($("release-info")) $("release-info").hidden = isDev;
+  if ($("release-notes") && isDev) $("release-notes").hidden = true;
   if ($("dev-summary")) $("dev-summary").hidden = !isDev;
   if ($("dev-warning")) $("dev-warning").hidden = !isDev;
   if (isDev) showDevSummary();
@@ -255,17 +393,66 @@ function setChannel(channel, { persist = true } = {}) {
   renderChannel();
 }
 
+let fullNotesPromise = null;
+async function loadReleaseNotes() {
+  if (fullNotesPromise) return fullNotesPromise;
+  fullNotesPromise = fetchReleases()
+    .then(({ releases }) => {
+      const byTag = new Map(releases.map((r) => [r.tag, r]));
+      for (const rel of state.releases) {
+        const full = byTag.get(rel.tag);
+        if (full) {
+          rel.notes = full.notes ?? "";
+          if (full.url) rel.url = full.url;
+        } else if (rel.notes === undefined) {
+          rel.notes = "";
+        }
+      }
+      showReleaseInfo();
+    })
+    .catch((e) => {
+      fullNotesPromise = null;
+      log("error", "Loading release notes: " + e.message);
+      const notesBody = $("release-notes-body");
+      if (notesBody) notesBody.innerHTML = "<p>Couldn't load release notes.</p>";
+    });
+  return fullNotesPromise;
+}
+
 function showReleaseInfo() {
   if (state.channel === "dev") return;
   const r = selectedRelease();
   const info = $("release-info");
+  const notesBox = $("release-notes");
+  const notesBody = $("release-notes-body");
   info.textContent = "";
-  if (!r) return;
-  info.append(`${r.package.name}, ${mb(r.package.size)}. `);
-  const a = document.createElement("a");
-  a.href = `/releases/#${encodeURIComponent(r.tag)}`;
-  a.textContent = "What's new";
-  info.append(a);
+  if (!r) {
+    if (notesBox) notesBox.hidden = true;
+    if (notesBody) notesBody.textContent = "";
+    return;
+  }
+  info.append(`${r.package.name}, ${mb(r.package.size)}`);
+  const releaseUrl = r.url || (r.tag ? `https://github.com/${REPO}/releases/tag/${encodeURIComponent(r.tag)}` : "");
+  if (releaseUrl) {
+    info.append(" · ");
+    const a = document.createElement("a");
+    a.href = releaseUrl;
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.textContent = "View on GitHub";
+    info.append(a);
+  }
+  if (notesBox && notesBody) {
+    notesBox.hidden = false;
+    if (typeof r.notes === "string") {
+      notesBody.innerHTML = r.notes.trim() ? render(r.notes, { headingOffset: 2 }) : "<p>No release notes provided.</p>";
+    } else if (notesBox.open) {
+      notesBody.innerHTML = "<p>Loading release notes…</p>";
+      loadReleaseNotes();
+    } else {
+      notesBody.textContent = "";
+    }
+  }
 }
 
 async function loadReleases() {
@@ -276,7 +463,7 @@ async function loadReleases() {
     if (source !== "site") log("info", "Release list came straight from GitHub; the site's copy wasn't available.");
     state.releases = releases;
     state.releasesLoaded = true;
-    fillReleases();
+    fillReleases({ initial: true });
     renderChannel();
     return true;
   } catch (e) {
@@ -388,7 +575,13 @@ async function preparePackage() {
     } else {
       const r = selectedRelease();
       pkg = r ? state.downloaded.get(packageCacheKey(r)) || null : null;
-      if (r && !pkg) setStatus("package-status", "It's downloaded and checked when you press Install.");
+      if (r && !pkg) {
+        if (state.missingTag && state.channel !== "dev") {
+          setStatus("package-status", `Release "${state.missingTag}" wasn't found; showing ${r.name} instead. It's downloaded and checked when you press Install.`, "warn");
+        } else {
+          setStatus("package-status", "It's downloaded and checked when you press Install.");
+        }
+      }
     }
     if (job !== packageJob) return; // the choice changed meanwhile
     state.pkg = pkg;
@@ -1063,6 +1256,7 @@ function init() {
     track("installer_unsupported", {});
     return;
   }
+  state.requestedTag = new URLSearchParams(window.location.search).get("tag") || "";
   for (const r of document.querySelectorAll('input[name="source"]')) {
     r.addEventListener("change", () => {
       const file = r.value === "file" && r.checked;
@@ -1075,19 +1269,44 @@ function init() {
   for (const btn of document.querySelectorAll(".channel-btn")) {
     btn.addEventListener("click", () => {
       if (state.busy || btn.dataset.channel === state.channel) return;
+      state.missingTag = "";
       setChannel(btn.dataset.channel, { persist: true });
       preparePackage();
     });
   }
   setChannel(readSavedChannel(), { persist: false });
   $("show-pre").addEventListener("change", () => {
+    const before = $("release").value;
+    state.missingTag = "";
     fillReleases();
+    const after = selectedRelease()?.tag || "";
+    if (after && after !== before) {
+      saveSelectedRelease(after);
+      updateUrlTag(after);
+    }
     preparePackage();
   });
   $("release").addEventListener("change", () => {
+    state.missingTag = "";
+    const r = selectedRelease();
+    if (r) {
+      saveSelectedRelease(r.tag);
+      updateUrlTag(r.tag);
+    }
     showReleaseInfo();
     preparePackage();
   });
+  const notesBox = $("release-notes");
+  if (notesBox) {
+    notesBox.addEventListener("toggle", () => {
+      if (!notesBox.open) return;
+      const r = selectedRelease();
+      if (r && typeof r.notes !== "string") {
+        $("release-notes-body").innerHTML = "<p>Loading release notes…</p>";
+        loadReleaseNotes();
+      }
+    });
+  }
   $("file").addEventListener("change", preparePackage);
   $("connect").addEventListener("click", onConnectClick);
   $("install").addEventListener("click", install);
