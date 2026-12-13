@@ -42,6 +42,7 @@
 
 #define S_RETURN_BOOL    (return_data.bool_value);
 #define S_RETURN_UINT16  (return_data.uint16_value);
+#define S_RETURN_UINT32  (return_data.uint32_value);
 #define S_RETURN_UINT64  (return_data.uint64_value);
 #define S_RETURN_ERROR   (return_data.error_value);
 #define S_RETURN_CSTRING (return_data.cstring_value);
@@ -423,6 +424,30 @@ bool storage_dir_rewind(File* file) {
     S_API_PROLOGUE;
     S_API_DATA_FILE;
     S_API_MESSAGE(StorageCommandDirRewind);
+    S_API_EPILOGUE;
+    return S_RETURN_BOOL;
+}
+
+uint32_t storage_dir_tell(File* file) {
+    S_FILE_API_PROLOGUE;
+    S_API_PROLOGUE;
+    S_API_DATA_FILE;
+    S_API_MESSAGE(StorageCommandDirTell);
+    S_API_EPILOGUE;
+    return S_RETURN_UINT32;
+}
+
+bool storage_dir_seek(File* file, uint32_t offset) {
+    S_FILE_API_PROLOGUE;
+    S_API_PROLOGUE;
+
+    SAData data = {
+        .dseek = {
+            .file = file,
+            .offset = offset,
+        }};
+
+    S_API_MESSAGE(StorageCommandDirSeek);
     S_API_EPILOGUE;
     return S_RETURN_BOOL;
 }
