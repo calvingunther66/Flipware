@@ -1403,6 +1403,219 @@ static void test_ctap21_features(void) {
     passkey_store_set_host_test_env(NULL, NULL, NULL, NULL);
 }
 
+static int count_pk_files(const char* dir_path) {
+    DIR* d = opendir(dir_path);
+    assert(d != NULL);
+    struct dirent* ent;
+    int pk_count = 0;
+    while((ent = readdir(d)) != NULL) {
+        size_t nl = strlen(ent->d_name);
+        if(nl > 3 && strcmp(ent->d_name + nl - 3, ".pk") == 0) pk_count++;
+    }
+    closedir(d);
+    return pk_count;
+}
+
+static void test_resident_overwrite_deferred(void) {
+    char tmp_dir[] = "/tmp/u2f_rk_defer_XXXXXX";
+    assert(mkdtemp(tmp_dir) != NULL);
+
+    char state_path[256];
+    snprintf(state_path, sizeof(state_path), "%s/int.state", tmp_dir);
+    char store_dir[256];
+    snprintf(store_dir, sizeof(store_dir), "%s/store", tmp_dir);
+    assert(mkdir(store_dir, 0700) == 0);
+    passkey_store_set_host_test_env(state_path, NULL, NULL, NULL);
+
+    TestCtx ctx = {.counter = 0, .now_ms = 1000, .next_approval = Fido2ApprovalApproved};
+    memset(ctx.legacy_device_key, 0x42, sizeof(ctx.legacy_device_key));
+
+    Fido2Engine engine;
+    assert(fido2_engine_init(
+        &engine,
+        store_dir,
+        test_approval_cb,
+        test_counter_next_cb,
+        test_legacy_derive_cb,
+        NULL,
+        test_now_ms_cb,
+        &ctx));
+
+    uint8_t req[1024];
+    uint8_t resp[1100];
+    uint8_t cdh[32];
+    memset(cdh, 0xBB, sizeof(cdh));
+    const uint8_t uid[] = {0x01, 0x02, 0x03, 0x04};
+
+    /* 1. Seed 1 resident passkey for ("example.com", {0x01,0x02,0x03,0x04}) */
+    size_t qlen = build_make_cred_req(
+        req,
+        sizeof(req),
+        cdh,
+        "example.com",
+        uid,
+        sizeof(uid),
+        "alice@example.com",
+        true,
+        NULL,
+        0,
+        NULL,
+        0,
+        0,
+        false);
+    size_t rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+    assert(engine.store.count == 1);
+    assert(count_pk_files(store_dir) == 1);
+
+    uint8_t orig_cred_id[FIDO2_CREDENTIAL_ID_LEN];
+    memcpy(orig_cred_id, engine.store.entries[0].credential_id, FIDO2_CREDENTIAL_ID_LEN);
+
+    /* 2. Denied / timed-out / canceled makeCredential must NOT delete existing resident key */
+    const struct {
+        Fido2ApprovalResult approval;
+        uint8_t expected_status;
+    } cases[] = {
+        {Fido2ApprovalDenied, FIDO2_ERR_OPERATION_DENIED},
+        {Fido2ApprovalTimeout, FIDO2_ERR_USER_ACTION_TIMEOUT},
+        {Fido2ApprovalCanceled, FIDO2_ERR_KEEPALIVE_CANCEL},
+    };
+    for(size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        ctx.next_approval = cases[i].approval;
+        rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+        assert(rlen == 1 && resp[0] == cases[i].expected_status);
+        assert(engine.store.count == 1);
+        assert(count_pk_files(store_dir) == 1);
+        assert(
+            memcmp(engine.store.entries[0].credential_id, orig_cred_id, FIDO2_CREDENTIAL_ID_LEN) ==
+            0);
+    }
+
+    /* Reload from disk to confirm the original credential is still persisted */
+    Fido2CredentialStore reloaded;
+    assert(passkey_store_init(&reloaded, store_dir));
+    assert(reloaded.count == 1);
+    assert(memcmp(reloaded.entries[0].credential_id, orig_cred_id, FIDO2_CREDENTIAL_ID_LEN) == 0);
+
+    /* 3. Approved makeCredential replaces the existing resident credential */
+    ctx.next_approval = Fido2ApprovalApproved;
+    rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+    assert(engine.store.count == 1);
+    assert(count_pk_files(store_dir) == 1);
+    assert(
+        memcmp(engine.store.entries[0].credential_id, orig_cred_id, FIDO2_CREDENTIAL_ID_LEN) != 0);
+
+    uint8_t replaced_cred_id[FIDO2_CREDENTIAL_ID_LEN];
+    memcpy(replaced_cred_id, engine.store.entries[0].credential_id, FIDO2_CREDENTIAL_ID_LEN);
+
+    /* 4. Fill store to FIDO2_MAX_CREDENTIALS and verify full-store overwrite behavior */
+    for(size_t i = 1; i < FIDO2_MAX_CREDENTIALS; i++) {
+        uint8_t fill_uid[4] = {0x10, 0x20, (uint8_t)(i >> 8), (uint8_t)i};
+        char uname[32];
+        snprintf(uname, sizeof(uname), "user%zu@example.com", i);
+        size_t flen = build_make_cred_req(
+            req,
+            sizeof(req),
+            cdh,
+            "example.com",
+            fill_uid,
+            sizeof(fill_uid),
+            uname,
+            true,
+            NULL,
+            0,
+            NULL,
+            0,
+            0,
+            false);
+        rlen = fido2_engine_handle_cbor(&engine, req, flen, resp, sizeof(resp));
+        assert(rlen > 1 && resp[0] == FIDO2_OK);
+    }
+    assert(engine.store.count == FIDO2_MAX_CREDENTIALS);
+    assert(count_pk_files(store_dir) == (int)FIDO2_MAX_CREDENTIALS);
+
+    /* New user at full capacity -> KEY_STORE_FULL */
+    const uint8_t new_uid[] = {0x99, 0x99, 0x99, 0x99};
+    size_t nlen = build_make_cred_req(
+        req,
+        sizeof(req),
+        cdh,
+        "example.com",
+        new_uid,
+        sizeof(new_uid),
+        "new@example.com",
+        true,
+        NULL,
+        0,
+        NULL,
+        0,
+        0,
+        false);
+    rlen = fido2_engine_handle_cbor(&engine, req, nlen, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_KEY_STORE_FULL);
+    assert(engine.store.count == FIDO2_MAX_CREDENTIALS);
+    assert(count_pk_files(store_dir) == (int)FIDO2_MAX_CREDENTIALS);
+
+    /* Non-resident key for existing user at full capacity -> KEY_STORE_FULL */
+    size_t nrk_len = build_make_cred_req(
+        req,
+        sizeof(req),
+        cdh,
+        "example.com",
+        uid,
+        sizeof(uid),
+        "alice@example.com",
+        false,
+        NULL,
+        0,
+        NULL,
+        0,
+        0,
+        false);
+    rlen = fido2_engine_handle_cbor(&engine, req, nrk_len, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_KEY_STORE_FULL);
+    assert(engine.store.count == FIDO2_MAX_CREDENTIALS);
+    assert(count_pk_files(store_dir) == (int)FIDO2_MAX_CREDENTIALS);
+
+    /* Denied overwrite of existing resident key at full capacity -> intact */
+    qlen = build_make_cred_req(
+        req,
+        sizeof(req),
+        cdh,
+        "example.com",
+        uid,
+        sizeof(uid),
+        "alice@example.com",
+        true,
+        NULL,
+        0,
+        NULL,
+        0,
+        0,
+        false);
+    ctx.next_approval = Fido2ApprovalDenied;
+    rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen == 1 && resp[0] == FIDO2_ERR_OPERATION_DENIED);
+    assert(engine.store.count == FIDO2_MAX_CREDENTIALS);
+    assert(count_pk_files(store_dir) == (int)FIDO2_MAX_CREDENTIALS);
+    size_t found_idx = 0;
+    assert(passkey_store_find_by_id(
+        &engine.store, replaced_cred_id, FIDO2_CREDENTIAL_ID_LEN, &found_idx));
+
+    /* Approved overwrite of existing resident key at full capacity -> succeeds */
+    ctx.next_approval = Fido2ApprovalApproved;
+    rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
+    assert(rlen > 1 && resp[0] == FIDO2_OK);
+    assert(engine.store.count == FIDO2_MAX_CREDENTIALS);
+    assert(count_pk_files(store_dir) == (int)FIDO2_MAX_CREDENTIALS);
+    assert(!passkey_store_find_by_id(
+        &engine.store, replaced_cred_id, FIDO2_CREDENTIAL_ID_LEN, &found_idx));
+
+    fido2_engine_deinit(&engine);
+    passkey_store_set_host_test_env(NULL, NULL, NULL, NULL);
+}
+
 static void test_config_requires_auth(void) {
     char tmp_dir[] = "/tmp/u2f_cfg_auth_XXXXXX";
     assert(mkdtemp(tmp_dir) != NULL);
@@ -2574,6 +2787,7 @@ static void test_hmac_secret_requires_up_or_uv(void) {
 int main(void) {
     test_cbor_codec();
     test_ctap2_full_flow();
+    test_resident_overwrite_deferred();
     test_store_hardening();
     test_ctap21_features();
     test_hmac_secret_and_pin_decrypt_capacity();
