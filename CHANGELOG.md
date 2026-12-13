@@ -29,6 +29,9 @@ tag with no section of its own fails the release job.
 ### Fixed
 - Bluetooth: fixed a pairing reboot ("MPU fault, possibly stack overflow") caused by LTO inlining STM32WPAN HCI command buffers into the BLE event handler and low stack headroom in the BT service (#178)
 
+### Updated
+- The JavaScript engine (mJS, about 41 KB) is back in the firmware, with its 77 `mjs_*` functions exported again, so native apps built for API 87.x that call them (for example Fast JS) load again. JS Runner and the `js` command no longer carry their own copy, which should also free about 41 KB of RAM while a script runs. API 88.2 -> 88.3 (only adds exports). Reverses the mJS half of #119; the Infrared icons stay in the Infrared app.
+
 ### Added
 - CLI: `screen` prints the 128x64 display as half-block characters over USB serial, and `screen -s` streams it; pair it with `input send` to drive menus (`documentation/AsciiScreen.md`)
 - Flash module slots (Phases 1–2): moved `lib/lfrfid` out of resident flash into an on-demand 36 KiB XIP flash slot (`0x080CE000..0x080D7000`, `lfrfid.slot` loaded from `/ext/apps_data/slots/lfrfid.slot`) with zero `.data`/`.bss` RAM overhead, power-loss-safe flash programming, preserved API 88.1 symbols, and a bundled-app multi-library import audit (`scripts/audit_slot_imports.py`, `documentation/ModuleSlots.md`, Part of #106)
