@@ -658,6 +658,91 @@ MU_TEST(mf_classic_dict_test) {
         "Remove test dict failed");
 }
 
+static bool nfc_test_write_raw_file(Storage* storage, const char* path, const char* content) {
+    File* file = storage_file_alloc(storage);
+    size_t len = strlen(content);
+    bool ok = storage_file_open(file, path, FSAM_WRITE, FSOM_CREATE_ALWAYS) &&
+              (storage_file_write(file, content, len) == len);
+    storage_file_close(file);
+    storage_file_free(file);
+    return ok;
+}
+
+static bool nfc_test_verify_raw_file(Storage* storage, const char* path, const char* expected) {
+    File* file = storage_file_alloc(storage);
+    size_t expected_len = strlen(expected);
+    bool ok = false;
+    if(storage_file_open(file, path, FSAM_READ, FSOM_OPEN_EXISTING)) {
+        uint64_t actual_size = storage_file_size(file);
+        if(actual_size == expected_len) {
+            char* buf = malloc(expected_len + 1);
+            if(buf) {
+                size_t bytes_read = storage_file_read(file, buf, expected_len);
+                ok = (bytes_read == expected_len) && (memcmp(buf, expected, expected_len) == 0);
+                free(buf);
+            }
+        }
+    }
+    storage_file_close(file);
+    storage_file_free(file);
+    return ok;
+}
+
+MU_TEST(mf_classic_dict_readonly_test) {
+    Storage* storage = nfc_test->storage;
+    const MfClassicKey expected_keys[] = {
+        {{0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5}},
+        {{0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5}},
+        {{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}},
+    };
+    const char* cases[] = {
+        "# With trailing newline\nA0A1A2A3A4A5\nB0B1B2B3B4B5\nFFFFFFFFFFFF\n",
+        "# Without trailing newline\nA0A1A2A3A4A5\nB0B1B2B3B4B5\nFFFFFFFFFFFF",
+    };
+
+    for(size_t c = 0; c < COUNT_OF(cases); c++) {
+        mu_assert(
+            nfc_test_write_raw_file(storage, NFC_APP_MF_CLASSIC_DICT_UNIT_TEST_PATH, cases[c]),
+            "Write test dict failed");
+
+        KeysDict* dict = keys_dict_alloc(
+            NFC_APP_MF_CLASSIC_DICT_UNIT_TEST_PATH,
+            KeysDictModeOpenExistingReadOnly,
+            sizeof(MfClassicKey));
+        mu_assert(dict != NULL, "keys_dict_alloc(ReadOnly) failed");
+        mu_assert(keys_dict_get_total_keys(dict) == 0, "ReadOnly mode should skip line counting");
+
+        MfClassicKey key_dut = {};
+        size_t key_idx = 0;
+        while(keys_dict_get_next_key(dict, key_dut.data, sizeof(MfClassicKey))) {
+            mu_assert(key_idx < COUNT_OF(expected_keys), "Unexpected extra key read");
+            mu_assert(
+                memcmp(expected_keys[key_idx].data, key_dut.data, sizeof(MfClassicKey)) == 0,
+                "ReadOnly key data mismatch");
+            key_idx++;
+        }
+        mu_assert(key_idx == COUNT_OF(expected_keys), "ReadOnly key count mismatch");
+
+        mu_assert(keys_dict_rewind(dict), "ReadOnly rewind failed");
+        mu_assert(
+            keys_dict_get_next_key(dict, key_dut.data, sizeof(MfClassicKey)),
+            "ReadOnly read after rewind failed");
+        mu_assert(
+            memcmp(expected_keys[0].data, key_dut.data, sizeof(MfClassicKey)) == 0,
+            "ReadOnly first key after rewind mismatch");
+
+        keys_dict_free(dict);
+
+        mu_assert(
+            nfc_test_verify_raw_file(storage, NFC_APP_MF_CLASSIC_DICT_UNIT_TEST_PATH, cases[c]),
+            "ReadOnly mode modified dictionary file");
+    }
+
+    mu_assert(
+        storage_simply_remove(storage, NFC_APP_MF_CLASSIC_DICT_UNIT_TEST_PATH),
+        "Remove test dict failed");
+}
+
 static bool nfc_test_key_matches_nonce(
     const MfClassicKey* key,
     const MfClassicNestedNonce* nonce,
@@ -1495,6 +1580,7 @@ MU_TEST_SUITE(nfc) {
     MU_RUN_TEST(mf_classic_value_block);
     MU_RUN_TEST(mf_classic_send_frame_test);
     MU_RUN_TEST(mf_classic_dict_test);
+    MU_RUN_TEST(mf_classic_dict_readonly_test);
     MU_RUN_TEST(mf_classic_nested_dict_resume_test);
     MU_RUN_TEST(felica_read);
     MU_RUN_TEST(felica_read_auth);

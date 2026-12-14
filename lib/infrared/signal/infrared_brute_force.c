@@ -5,7 +5,7 @@
 #include <m-array.h>
 #include <flipper_format/flipper_format.h>
 
-#include "infrared_signal.h"
+#include "infrared_signal_i.h"
 
 #define TAG "InfraredBruteforce"
 
@@ -105,7 +105,7 @@ InfraredErrorCode infrared_brute_force_calculate_messages_ex(
     Storage* storage = furi_record_open(RECORD_STORAGE);
     FlipperFormat* ff = flipper_format_buffered_file_alloc(storage);
     FuriString* signal_name = furi_string_alloc();
-    InfraredSignal* signal = infrared_signal_alloc();
+    FuriString* scratch = furi_string_alloc();
 
     do {
         if(!flipper_format_buffered_file_open_existing(ff, brute_force->db_filename)) {
@@ -142,8 +142,8 @@ InfraredErrorCode infrared_brute_force_calculate_messages_ex(
         uint32_t auto_detect_button_index = 0;
         while(infrared_signal_read_name(ff, signal_name) == InfraredErrorCodeNone) {
             size_t signal_start = flipper_format_tell(ff);
-            error = infrared_signal_read_body(signal, ff);
-            signal_valid = (!INFRARED_ERROR_PRESENT(error)) && infrared_signal_is_valid(signal);
+            error = infrared_signal_validate_body(ff, scratch);
+            signal_valid = !INFRARED_ERROR_PRESENT(error);
             if(!signal_valid) break;
 
             InfraredBruteForceRecord* record =
@@ -167,7 +167,7 @@ InfraredErrorCode infrared_brute_force_calculate_messages_ex(
         if(!signal_valid) break;
     } while(false);
 
-    infrared_signal_free(signal);
+    furi_string_free(scratch);
     furi_string_free(signal_name);
 
     flipper_format_free(ff);

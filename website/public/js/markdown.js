@@ -13,22 +13,39 @@ function safeUrl(u, base) {
   }
 }
 
+function formatEmphasis(s) {
+  return s
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
+}
+
 export function inline(text, base) {
   const codes = [];
-  let s = text.replace(/`([^`]+)`/g, (_, c) => {
+  const links = [];
+  const stashLink = (html) => {
+    links.push(html);
+    return `\u0000a${links.length - 1}\u0000`;
+  };
+  let s = text.replace(/\u0000/g, "").replace(/`([^`]+)`/g, (_, c) => {
     codes.push(c);
-    return `\u0000${codes.length - 1}\u0000`;
+    return `\u0000c${codes.length - 1}\u0000`;
   });
   s = esc(s);
   s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label, href) => {
     const url = safeUrl(href.replace(/&amp;/g, "&"), base);
-    return url ? `<a href="${esc(url)}">${label}</a>` : label;
+    return url ? stashLink(`<a href="${esc(url)}">${formatEmphasis(label)}</a>`) : label;
   });
-  s = s.replace(/(^|[\s(])(https:\/\/[^\s<)]+)/g, (m, pre, href) => `${pre}<a href="${href}">${href}</a>`);
-  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  s = s.replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
+  s = s.replace(/(^|[\s(])(https:\/\/[^\s<)]+)/g, (m, pre, href) => `${pre}${stashLink(`<a href="${href}">${href}</a>`)}`);
+  s = formatEmphasis(s);
   s = s.replace(/(^|\W)@([A-Za-z0-9-]{1,39})\b/g, '$1<a href="https://github.com/$2">@$2</a>');
-  s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`);
+  s = s.replace(/\u0000a(\d+)\u0000/g, (m, i) => {
+    const idx = Number(i);
+    return idx >= 0 && idx < links.length ? links[idx] : m;
+  });
+  s = s.replace(/\u0000c(\d+)\u0000/g, (m, i) => {
+    const idx = Number(i);
+    return idx >= 0 && idx < codes.length ? `<code>${esc(codes[idx])}</code>` : m;
+  });
   return s;
 }
 

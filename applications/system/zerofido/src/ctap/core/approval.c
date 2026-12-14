@@ -42,6 +42,9 @@ static uint8_t zf_ctap_status_from_interaction_state(ZfApprovalState state,
 uint8_t zf_ctap_request_approval(ZerofidoApp *app, const char *operation, const char *rp_id,
                                  const char *user_text, ZfTransportSessionId session_id) {
     bool approved = false;
+    if (furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock)) {
+        return ZF_CTAP_ERR_OPERATION_DENIED;
+    }
     if (!zerofido_ui_request_approval(app, ZfUiProtocolFido2, operation, rp_id, user_text,
                                       session_id, &approved)) {
         return ZF_CTAP_ERR_USER_ACTION_TIMEOUT;
@@ -58,6 +61,9 @@ uint8_t zf_ctap_request_assertion_selection(ZerofidoApp *app, const char *rp_id,
                                             const uint16_t *match_indices, size_t match_count,
                                             ZfTransportSessionId session_id,
                                             uint32_t *selected_record_index) {
+    if (furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock)) {
+        return ZF_CTAP_ERR_OPERATION_DENIED;
+    }
     if (!zerofido_ui_request_assertion_selection(app, rp_id, match_indices, match_count, session_id,
                                                  selected_record_index)) {
         return zf_ctap_status_from_interaction_state(zerofido_ui_get_interaction_state(app), true);

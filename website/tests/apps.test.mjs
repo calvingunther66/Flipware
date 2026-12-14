@@ -124,3 +124,59 @@ test("installApp deletes file and throws on Flipper MD5 mismatch", async () => {
   assert.equal(flipper.files.has(targetPath), false, "Corrupt .fap must be removed on MD5 mismatch");
   await session.stop();
 });
+
+test("scanInstalledApps lists without includeMd5 and hashes only matched catalog apps with app.md5", async () => {
+  const { flipper, session } = await connectMock();
+  flipper.dirs.add(APPS_DIR);
+  flipper.dirs.add(`${APPS_DIR}/Tools`);
+
+  const matchedBytes = enc.encode("\x7fELF-matched-catalog-app");
+  const mismatchedOnSd = enc.encode("\x7fELF-stale-on-device");
+  const mismatchedCatalog = enc.encode("\x7fELF-newer-in-catalog");
+  const noMd5Bytes = enc.encode("\x7fELF-no-md5-catalog-app");
+
+  flipper.files.set(`${APPS_DIR}/Tools/matched_app.fap`, matchedBytes);
+  flipper.files.set(`${APPS_DIR}/Tools/mismatched_app.fap`, mismatchedOnSd);
+  flipper.files.set(`${APPS_DIR}/Tools/no_md5_app.fap`, noMd5Bytes);
+  for (let i = 0; i < 25; i++) {
+    flipper.files.set(`${APPS_DIR}/Tools/third_party_${i}.fap`, enc.encode(`\x7fELF-third-party-${i}`));
+  }
+
+  const catalog = [
+    { id: "matched_app", category: "Tools", sd_category: "Tools", file: "matched_app.fap", md5: md5(matchedBytes) },
+    { id: "mismatched_app", category: "Tools", sd_category: "Tools", file: "mismatched_app.fap", md5: md5(mismatchedCatalog) },
+    { id: "no_md5_app", category: "Tools", sd_category: "Tools", file: "no_md5_app.fap" },
+    { id: "not_installed", category: "Tools", sd_category: "Tools", file: "not_installed.fap", md5: md5(enc.encode("absent")) },
+  ];
+
+  flipper.received.length = 0;
+  const installed = await scanInstalledApps(session, catalog);
+
+  const listReqs = flipper.received.filter((m) => m.content === "storageListRequest");
+  assert.equal(listReqs.length, 1);
+  assert.equal(listReqs[0].storageListRequest.path, `${APPS_DIR}/Tools`);
+  assert.equal(Boolean(listReqs[0].storageListRequest.includeMd5), false, "storageListRequest must not set includeMd5");
+
+  const md5Paths = flipper.received
+    .filter((m) => m.content === "storageMd5sumRequest")
+    .map((m) => m.storageMd5sumRequest.path)
+    .sort();
+  assert.deepEqual(
+    md5Paths,
+    [`${APPS_DIR}/Tools/matched_app.fap`, `${APPS_DIR}/Tools/mismatched_app.fap`],
+    "storageMd5sumRequest must run only for matched catalog apps with app.md5",
+  );
+
+  assert.equal(installed.size, 2);
+  assert.deepEqual(installed.get("matched_app"), {
+    path: `${APPS_DIR}/Tools/matched_app.fap`,
+    md5: md5(matchedBytes),
+  });
+  assert.equal(installed.has("mismatched_app"), false, "mismatched MD5 must exclude app");
+  assert.deepEqual(installed.get("no_md5_app"), {
+    path: `${APPS_DIR}/Tools/no_md5_app.fap`,
+    md5: "",
+  });
+  assert.equal(installed.has("not_installed"), false);
+  await session.stop();
+});

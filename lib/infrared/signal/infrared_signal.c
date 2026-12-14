@@ -1,8 +1,9 @@
-#include "infrared_signal.h"
+#include "infrared_signal_i.h"
 
 #include <stdlib.h>
 #include <string.h>
 #include <core/check.h>
+#include <toolbox/strint.h>
 #include <infrared_worker.h>
 #include <infrared_transmit.h>
 
@@ -165,42 +166,106 @@ static inline InfraredErrorCode
     return error;
 }
 
+static inline bool infrared_signal_is_space(char c) {
+    return (c == ' ') || (c == '\t') || (c == '\r');
+}
+
+static InfraredErrorCode infrared_signal_read_message_fields(
+    InfraredMessage* message,
+    FlipperFormat* ff,
+    FuriString* buf) {
+    if(!flipper_format_read_string(ff, INFRARED_SIGNAL_PROTOCOL_KEY, buf)) {
+        return InfraredErrorCodeSignalMessageUnableToReadProtocol;
+    }
+
+    message->protocol = infrared_get_protocol_by_name(furi_string_get_cstr(buf));
+
+    if(!flipper_format_read_hex(ff, INFRARED_SIGNAL_ADDRESS_KEY, (uint8_t*)&message->address, 4)) {
+        return InfraredErrorCodeSignalMessageUnableToReadAddress;
+    }
+    if(!flipper_format_read_hex(ff, INFRARED_SIGNAL_COMMAND_KEY, (uint8_t*)&message->command, 4)) {
+        return InfraredErrorCodeSignalMessageUnableToReadCommand;
+    }
+
+    if(!infrared_signal_is_message_valid(message)) {
+        return InfraredErrorCodeSignalMessageIsInvalid;
+    }
+
+    return InfraredErrorCodeNone;
+}
+
 static inline InfraredErrorCode
-    infrared_signal_read_message(InfraredSignal* signal, FlipperFormat* ff) {
-    FuriString* buf;
-    buf = furi_string_alloc();
-    InfraredErrorCode error = InfraredErrorCodeNone;
-
-    do {
-        if(!flipper_format_read_string(ff, INFRARED_SIGNAL_PROTOCOL_KEY, buf)) {
-            error = InfraredErrorCodeSignalMessageUnableToReadProtocol;
-            break;
-        }
-
-        InfraredMessage message;
-        message.protocol = infrared_get_protocol_by_name(furi_string_get_cstr(buf));
-
-        if(!flipper_format_read_hex(
-               ff, INFRARED_SIGNAL_ADDRESS_KEY, (uint8_t*)&message.address, 4)) {
-            error = InfraredErrorCodeSignalMessageUnableToReadAddress;
-            break;
-        }
-        if(!flipper_format_read_hex(
-               ff, INFRARED_SIGNAL_COMMAND_KEY, (uint8_t*)&message.command, 4)) {
-            error = InfraredErrorCodeSignalMessageUnableToReadCommand;
-            break;
-        }
-
-        if(!infrared_signal_is_message_valid(&message)) {
-            error = InfraredErrorCodeSignalMessageIsInvalid;
-            break;
-        }
-
+    infrared_signal_read_message(InfraredSignal* signal, FlipperFormat* ff, FuriString* buf) {
+    InfraredMessage message;
+    InfraredErrorCode error = infrared_signal_read_message_fields(&message, ff, buf);
+    if(!INFRARED_ERROR_PRESENT(error)) {
         infrared_signal_set_message(signal, &message);
-    } while(false);
-
-    furi_string_free(buf);
+    }
     return error;
+}
+
+static inline InfraredErrorCode
+    infrared_signal_validate_message(FlipperFormat* ff, FuriString* scratch) {
+    InfraredMessage message;
+    return infrared_signal_read_message_fields(&message, ff, scratch);
+}
+
+static inline InfraredErrorCode
+    infrared_signal_validate_raw(FlipperFormat* ff, FuriString* scratch) {
+    uint32_t frequency;
+    if(!flipper_format_read_uint32(ff, INFRARED_SIGNAL_FREQUENCY_KEY, &frequency, 1)) {
+        return InfraredErrorCodeSignalRawUnableToReadFrequency;
+    }
+
+    float duty_cycle;
+    if(!flipper_format_read_float(ff, INFRARED_SIGNAL_DUTY_CYCLE_KEY, &duty_cycle, 1)) {
+        return InfraredErrorCodeSignalRawUnableToReadDutyCycle;
+    }
+
+    if(!flipper_format_read_string(ff, INFRARED_SIGNAL_DATA_KEY, scratch)) {
+        return InfraredErrorCodeSignalRawUnableToReadTimingsSize;
+    }
+
+    const char* cursor = furi_string_get_cstr(scratch);
+    size_t timings_size = 0;
+    bool parse_failed = false;
+
+    while(*cursor != '\0') {
+        while(infrared_signal_is_space(*cursor)) {
+            cursor++;
+        }
+        if(*cursor == '\0') break;
+
+        timings_size++;
+        if(timings_size > MAX_TIMINGS_AMOUNT) {
+            return InfraredErrorCodeSignalRawUnableToReadTooLongData;
+        }
+
+        if(!parse_failed) {
+            char* parse_end = NULL;
+            uint32_t timing = 0;
+            if((strint_to_uint32(cursor, &parse_end, &timing, 10) == StrintParseNoError) &&
+               ((*parse_end == '\0') || infrared_signal_is_space(*parse_end))) {
+                cursor = parse_end;
+                continue;
+            }
+            parse_failed = true;
+        }
+
+        while((*cursor != '\0') && !infrared_signal_is_space(*cursor)) {
+            cursor++;
+        }
+    }
+
+    if(timings_size == 0) {
+        return InfraredErrorCodeSignalRawUnableToReadTimingsSize;
+    }
+
+    if(parse_failed) {
+        return InfraredErrorCodeSignalRawUnableToReadData;
+    }
+
+    return InfraredErrorCodeNone;
 }
 
 static inline InfraredErrorCode
@@ -261,7 +326,7 @@ InfraredErrorCode infrared_signal_read_body(InfraredSignal* signal, FlipperForma
         if(furi_string_equal(tmp, INFRARED_SIGNAL_TYPE_RAW)) {
             error = infrared_signal_read_raw(signal, ff);
         } else if(furi_string_equal(tmp, INFRARED_SIGNAL_TYPE_PARSED)) {
-            error = infrared_signal_read_message(signal, ff);
+            error = infrared_signal_read_message(signal, ff, tmp);
         } else {
             FURI_LOG_E(TAG, "Unknown signal type: %s", furi_string_get_cstr(tmp));
             error = InfraredErrorCodeSignalTypeUnknown;
@@ -272,6 +337,21 @@ InfraredErrorCode infrared_signal_read_body(InfraredSignal* signal, FlipperForma
     furi_string_free(tmp);
 
     return error;
+}
+
+InfraredErrorCode infrared_signal_validate_body(FlipperFormat* ff, FuriString* scratch) {
+    if(!flipper_format_read_string(ff, INFRARED_SIGNAL_TYPE_KEY, scratch)) {
+        return InfraredErrorCodeSignalUnableToReadType;
+    }
+
+    if(furi_string_equal(scratch, INFRARED_SIGNAL_TYPE_RAW)) {
+        return infrared_signal_validate_raw(ff, scratch);
+    } else if(furi_string_equal(scratch, INFRARED_SIGNAL_TYPE_PARSED)) {
+        return infrared_signal_validate_message(ff, scratch);
+    } else {
+        FURI_LOG_E(TAG, "Unknown signal type: %s", furi_string_get_cstr(scratch));
+        return InfraredErrorCodeSignalTypeUnknown;
+    }
 }
 
 InfraredSignal* infrared_signal_alloc(void) {
