@@ -1355,7 +1355,7 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
 }
 .key:active:not(:disabled) { background: #ffd9a8; transform: translateY(1px); }
 .key:disabled { opacity: .5; cursor: not-allowed; }
-.key:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.key:focus-visible { outline: 3px solid #17110a; outline-offset: 2px; }
 .key.up { grid-area: up; }
 .key.left { grid-area: left; }
 .key.ok { grid-area: ok; border-radius: 50%; }
@@ -1366,6 +1366,7 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
 .demo-side h2 { font-size: 18px; margin-top: 24px; }
 .timer { font: 700 28px var(--mono); margin: 8px 0 0; }
 table.keys { border-collapse: collapse; font-size: 15px; }
+table.keys th { padding: 4px 16px 6px 0; text-align: left; }
 table.keys td { padding: 4px 16px 4px 0; }
 table.keys td:first-child { font-family: var(--mono); color: var(--muted); white-space: nowrap; }
 
