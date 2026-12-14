@@ -30,6 +30,7 @@ Canvas* canvas_init(void) {
     // Setup u8g2
     u8g2_Setup_st756x_flipper(&canvas->fb, U8G2_R0, u8x8_hw_spi_stm32, u8g2_gpio_and_delay_stm32);
     canvas->orientation = CanvasOrientationHorizontal;
+    canvas->scroll_overflow = false;
     // Initialize display
     u8g2_InitDisplay(&canvas->fb);
     // Wake up display
@@ -68,6 +69,7 @@ void canvas_reset(Canvas* canvas) {
     canvas_set_color(canvas, ColorBlack);
     canvas_set_font(canvas, FontSecondary);
     canvas_set_font_direction(canvas, CanvasDirectionLeftToRight);
+    canvas_reset_scroll_overflow(canvas);
 }
 
 void canvas_commit(Canvas* canvas) {
