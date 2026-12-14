@@ -11,6 +11,7 @@ extern "C" {
 typedef enum {
     KeysDictModeOpenExisting,
     KeysDictModeOpenAlways,
+    KeysDictModeOpenExistingReadOnly,
 } KeysDictMode;
 
 typedef struct KeysDict KeysDict;

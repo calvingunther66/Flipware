@@ -190,3 +190,85 @@ test("a browser with no WebSocket is told so", () => {
   assert.equal(setupDemo(document, dom.window.location, null), null);
   assert.equal(document.getElementById("unsupported").hidden, false);
 });
+
+test("keypad buttons activate with Space and Enter without triggering ok", () => {
+  const { document, window, socket } = page();
+  document.getElementById("start").click();
+  const s = socket();
+  s.open();
+  s.json({ t: "state", state: "running" });
+
+  const up = document.querySelector('[data-key="up"]');
+  const back = document.querySelector('[data-key="back"]');
+  const dispatch = (el, type, k, extra = {}) =>
+    el.dispatchEvent(new window.KeyboardEvent(type, { key: k, bubbles: true, cancelable: true, ...extra }));
+
+  dispatch(up, "keydown", " ");
+  dispatch(up, "keydown", " ", { repeat: true });
+  dispatch(up, "keyup", " ");
+  dispatch(back, "keydown", "Enter");
+  dispatch(back, "keydown", "Enter", { repeat: true });
+  dispatch(back, "keyup", "Enter");
+  // Modified keys are ignored so browser shortcuts keep working
+  dispatch(up, "keydown", "Enter", { ctrlKey: true });
+  dispatch(up, "keydown", " ", { altKey: true });
+  dispatch(back, "keydown", "Enter", { metaKey: true });
+
+  assert.deepEqual(s.sent, ["press up", "release up", "press back", "release back"]);
+  assert.equal(s.sent.includes("press ok"), false);
+});
+
+test("blur releases a held keypad button and global Enter still triggers ok", () => {
+  const { document, window, socket } = page();
+  document.getElementById("start").click();
+  const s = socket();
+  s.open();
+  s.json({ t: "state", state: "running" });
+
+  const left = document.querySelector('[data-key="left"]');
+  left.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+  left.dispatchEvent(new window.Event("blur"));
+  key(window, "keydown", "Enter");
+  key(window, "keyup", "Enter");
+
+  assert.deepEqual(s.sent, ["press left", "release left", "press ok", "release ok"]);
+});
+
+test("click activates keypad buttons for assistive tech without duplicating pointer taps", () => {
+  const { document, window, socket } = page();
+  document.getElementById("start").click();
+  const s = socket();
+  s.open();
+  s.json({ t: "state", state: "running" });
+
+  const right = document.querySelector('[data-key="right"]');
+  right.click();
+  assert.deepEqual(s.sent, ["press right", "release right"]);
+
+  // Pointer tap followed by synthetic click sends only one press/release pair
+  const down = document.querySelector('[data-key="down"]');
+  down.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true }));
+  down.dispatchEvent(new window.MouseEvent("pointerup", { bubbles: true }));
+  down.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  assert.deepEqual(s.sent, ["press right", "release right", "press down", "release down"]);
+});
+
+test("demo markup exposes flipper region role, controls table headers, and high-contrast focus ring", () => {
+  const { document } = page();
+  const flipper = document.querySelector(".flipper");
+  assert.equal(flipper.getAttribute("role"), "region");
+  assert.equal(flipper.getAttribute("aria-label"), "Emulated Flipper Zero");
+
+  const headers = [...document.querySelectorAll("table.keys thead th")];
+  assert.deepEqual(
+    headers.map((th) => [th.getAttribute("scope"), th.textContent.trim()]),
+    [
+      ["col", "Key"],
+      ["col", "Flipper button"],
+    ],
+  );
+  assert.equal(document.querySelectorAll("table.keys tbody tr").length, 3);
+
+  const css = fs.readFileSync(path.join(here, "../public/style.css"), "utf8");
+  assert.match(css, /\.key:focus-visible\s*\{[^}]*outline:\s*3px\s+solid\s+#17110a;[^}]*outline-offset:\s*2px;/);
+});

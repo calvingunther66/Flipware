@@ -105,7 +105,7 @@ export async function scanInstalledApps(session, apps) {
     const dirPath = `${APPS_DIR}/${cat}`;
     let entries;
     try {
-      entries = await session.listDir(dirPath, { includeMd5: true });
+      entries = await session.listDir(dirPath);
     } catch {
       entries = null;
     }

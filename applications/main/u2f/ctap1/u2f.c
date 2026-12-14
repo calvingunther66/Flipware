@@ -59,6 +59,7 @@ typedef struct {
     uint8_t challenge[U2F_CHALLENGE_SIZE];
     uint8_t app_id[U2F_APP_ID_SIZE];
 } FURI_PACKED U2fRegisterReq;
+_Static_assert(sizeof(U2fRegisterReq) == 71, "U2fRegisterReq size mismatch");
 
 typedef struct {
     uint8_t reserved;
@@ -87,6 +88,7 @@ typedef struct {
     uint8_t app_id[U2F_APP_ID_SIZE];
     U2fKeyHandle key_handle;
 } FURI_PACKED U2fAuthReq;
+_Static_assert(sizeof(U2fAuthReq) == 136, "U2fAuthReq size mismatch");
 
 typedef struct {
     uint8_t user_present;
@@ -97,7 +99,9 @@ typedef struct {
 static const uint8_t ver_str[] = {"U2F_V2"};
 
 static const uint8_t state_no_error[] = {0x90, 0x00};
+static const uint8_t state_wrong_length[] = {0x67, 0x00};
 static const uint8_t state_not_supported[] = {0x6D, 0x00};
+static const uint8_t state_cla_not_supported[] = {0x6E, 0x00};
 static const uint8_t state_user_missing[] = {0x69, 0x85};
 static const uint8_t state_wrong_data[] = {0x6A, 0x80};
 static const uint8_t state_incorrect_p1p2[] = {0x6A, 0x86};
@@ -247,7 +251,7 @@ static void u2f_ecc_compute_public_key(
 
 ///////////////////////////////////////////
 
-static uint16_t u2f_register(U2fData* U2F, uint8_t* buf) {
+static uint16_t u2f_register(U2fData* U2F, uint8_t* buf, uint16_t len) {
     U2fRegisterReq* req = (U2fRegisterReq*)buf;
     U2fRegisterResp* resp = (U2fRegisterResp*)buf;
     U2fKeyHandle handle;
@@ -255,6 +259,16 @@ static uint16_t u2f_register(U2fData* U2F, uint8_t* buf) {
     U2fPubKey pub_key;
     uint8_t hash[U2F_HASH_SIZE];
     uint8_t signature[U2F_EC_BIGNUM_SIZE * 2];
+
+    if(len < sizeof(U2fRegisterReq) || len > (sizeof(U2fRegisterReq) + 2U)) {
+        memcpy(&buf[0], state_wrong_length, 2);
+        return 2;
+    }
+    if(req->len[0] != 0x00 || req->len[1] != 0x00 ||
+       req->len[2] != (U2F_CHALLENGE_SIZE + U2F_APP_ID_SIZE)) {
+        memcpy(&buf[0], state_wrong_length, 2);
+        return 2;
+    }
 
     if(u2f_data_check(false) == false) {
         U2F->ready = false;
@@ -349,7 +363,7 @@ static inline uint32_t u2f_to_big_endian(uint32_t a) {
     return __builtin_bswap32(a);
 }
 
-static uint16_t u2f_authenticate(U2fData* U2F, uint8_t* buf) {
+static uint16_t u2f_authenticate(U2fData* U2F, uint8_t* buf, uint16_t len) {
     U2fAuthReq* req = (U2fAuthReq*)buf;
     U2fAuthResp* resp = (U2fAuthResp*)buf;
     uint8_t priv_key[U2F_EC_KEY_SIZE];
@@ -359,9 +373,30 @@ static uint16_t u2f_authenticate(U2fData* U2F, uint8_t* buf) {
     uint8_t signature[U2F_HASH_SIZE * 2];
     uint32_t be_u2f_counter;
 
+    if(len < 7 || req->len[0] != 0x00) {
+        memcpy(&buf[0], state_wrong_length, 2);
+        return 2;
+    }
+    uint16_t lc = ((uint16_t)req->len[1] << 8) | req->len[2];
+    if(len < (7U + lc) || len > (9U + lc)) {
+        memcpy(&buf[0], state_wrong_length, 2);
+        return 2;
+    }
+    if(lc < (U2F_CHALLENGE_SIZE + U2F_APP_ID_SIZE + 1U)) {
+        memcpy(&buf[0], state_wrong_length, 2);
+        return 2;
+    }
+    if(lc != (U2F_CHALLENGE_SIZE + U2F_APP_ID_SIZE + 1U + req->key_handle.len)) {
+        memcpy(&buf[0], state_wrong_length, 2);
+        return 2;
+    }
     if(req->p1 != U2fCheckOnly && req->p1 != U2fEnforce && req->p1 != U2fDontEnforce) {
         FURI_LOG_W(TAG, "Invalid auth P1: 0x%02X", req->p1);
         memcpy(&buf[0], state_incorrect_p1p2, 2);
+        return 2;
+    }
+    if(len < sizeof(U2fAuthReq) || req->key_handle.len != (U2F_HASH_SIZE * 2)) {
+        memcpy(&buf[0], state_wrong_data, 2);
         return 2;
     }
 
@@ -455,7 +490,15 @@ static uint16_t u2f_authenticate(U2fData* U2F, uint8_t* buf) {
 uint16_t u2f_msg_parse(U2fData* U2F, uint8_t* buf, uint16_t len) {
     furi_assert(U2F);
     if(!U2F->ready) return 0;
-    if((buf[0] != 0x00) && (len < 5)) return 0;
+    if(!buf || len < 2) return 0;
+    if(len < 4) {
+        memcpy(&buf[0], state_wrong_length, 2);
+        return 2;
+    }
+    if(buf[0] != 0x00) {
+        memcpy(&buf[0], state_cla_not_supported, 2);
+        return 2;
+    }
     if(buf[1] == U2F_CMD_REGISTER) { // Register request
         if(furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock)) {
             U2F->user_present = false;
@@ -463,7 +506,7 @@ uint16_t u2f_msg_parse(U2fData* U2F, uint8_t* buf, uint16_t len) {
             memcpy(&buf[0], state_user_missing, 2);
             return 2;
         }
-        return u2f_register(U2F, buf);
+        return u2f_register(U2F, buf, len);
 
     } else if(buf[1] == U2F_CMD_AUTHENTICATE) { // Authenticate request
         if(furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock)) {
@@ -472,9 +515,15 @@ uint16_t u2f_msg_parse(U2fData* U2F, uint8_t* buf, uint16_t len) {
             memcpy(&buf[0], state_user_missing, 2);
             return 2;
         }
-        return u2f_authenticate(U2F, buf);
+        return u2f_authenticate(U2F, buf, len);
 
     } else if(buf[1] == U2F_CMD_VERSION) { // Get U2F version string
+        bool valid_version_len = (len == 4) || (len == 5) || (len == 7 && buf[4] == 0x00) ||
+                                 (len == 9 && buf[4] == 0x00 && buf[5] == 0x00 && buf[6] == 0x00);
+        if(!valid_version_len) {
+            memcpy(&buf[0], state_wrong_length, 2);
+            return 2;
+        }
         memcpy(&buf[0], ver_str, 6);
         memcpy(&buf[6], state_no_error, 2);
         return 8;

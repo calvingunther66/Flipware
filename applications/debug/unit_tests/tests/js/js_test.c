@@ -17,6 +17,7 @@
 typedef enum {
     JsTestsFinished = 1,
     JsTestsError = 2,
+    JsTestsPrinted = 4,
 } JsTestFlag;
 
 typedef struct {
@@ -28,6 +29,7 @@ static void js_test_callback(JsThreadEvent event, const char* msg, void* param) 
     JsTestCallbackContext* context = param;
     if(event == JsThreadEventPrint) {
         FURI_LOG_I("js_test", "%s", msg);
+        furi_event_flag_set(context->event_flags, JsTestsPrinted);
     } else if(event == JsThreadEventError || event == JsThreadEventErrorTrace) {
         context->error_string = furi_string_alloc_set_str(msg);
         furi_event_flag_set(context->event_flags, JsTestsFinished | JsTestsError);
@@ -74,6 +76,34 @@ MU_TEST(js_test_event_loop) {
 }
 MU_TEST(js_test_storage) {
     js_test_run(JS_SCRIPT_PATH("storage"));
+}
+MU_TEST(js_test_stop_infinite_loop) {
+    JsTestCallbackContext* context = malloc(sizeof(JsTestCallbackContext));
+    context->event_flags = furi_event_flag_alloc();
+    context->error_string = NULL;
+
+    JsThread* thread = js_thread_run(JS_SCRIPT_PATH("stop_loop"), js_test_callback, context);
+    uint32_t start_flags = furi_event_flag_wait(
+        context->event_flags, JsTestsPrinted | JsTestsFinished, FuriFlagWaitAny, 5000);
+    if((start_flags & FuriFlagError) == 0 && (start_flags & JsTestsFinished) == 0) {
+        furi_delay_ms(10);
+    }
+
+    js_thread_stop(thread);
+
+    uint32_t end_flags = furi_event_flag_get(context->event_flags);
+    FuriString* error_string = context->error_string;
+    furi_event_flag_free(context->event_flags);
+    free(context);
+
+    if(start_flags & JsTestsError) {
+        mu_fail(furi_string_get_cstr(error_string));
+    }
+    if(error_string) {
+        furi_string_free(error_string);
+    }
+    mu_assert((start_flags & FuriFlagError) == 0, "stop_loop failed to start");
+    mu_assert((end_flags & JsTestsFinished) != 0, "stop_loop did not finish cleanly");
 }
 
 static void js_value_test_compatibility_matrix(struct mjs* mjs) {
@@ -385,6 +415,7 @@ MU_TEST_SUITE(test_js) {
     MU_RUN_TEST(js_test_math);
     MU_RUN_TEST(js_test_event_loop);
     MU_RUN_TEST(js_test_storage);
+    MU_RUN_TEST(js_test_stop_infinite_loop);
 }
 
 int run_minunit_test_js(void) {
