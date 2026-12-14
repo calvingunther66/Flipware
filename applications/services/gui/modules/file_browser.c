@@ -2,6 +2,8 @@
 #include "file_browser_worker.h"
 #include "file_browser_worker_i.h"
 
+#include <gui/canvas_i.h>
+#include <gui/view_i.h>
 #include <gui/elements.h>
 #include <assets_icons.h>
 #include <toolbox/path.h>
@@ -129,7 +131,7 @@ struct FileBrowser {
     void* item_context;
 
     FuriString* result_path;
-    FuriTimer* scroll_timer;
+    ViewScrollTimer scroll;
 
     bool select_right;
 };
@@ -148,6 +150,7 @@ typedef struct {
     const Icon* file_icon;
     bool hide_ext;
     size_t scroll_counter;
+    bool scroll_needed;
 
     int32_t button_held_for_ticks;
 } FileBrowserModel;
@@ -169,23 +172,16 @@ static void
     browser_list_item_cb(void* context, FuriString* item_path, bool is_folder, bool is_last);
 static void browser_long_load_cb(void* context);
 
-static void file_browser_scroll_timer_callback(void* context) {
-    furi_check(context);
-    FileBrowser* browser = context;
-    with_view_model(browser->view, FileBrowserModel * model, { model->scroll_counter++; }, true);
-}
-
 static void file_browser_view_enter_callback(void* context) {
     furi_check(context);
     FileBrowser* browser = context;
-    with_view_model(browser->view, FileBrowserModel * model, { model->scroll_counter = 0; }, true);
-    furi_timer_start(browser->scroll_timer, SCROLL_INTERVAL);
+    view_scroll_timer_enter(&browser->scroll);
 }
 
 static void file_browser_view_exit_callback(void* context) {
     furi_check(context);
     FileBrowser* browser = context;
-    furi_timer_stop(browser->scroll_timer);
+    view_scroll_timer_exit(&browser->scroll);
 }
 
 FileBrowser* file_browser_alloc(FuriString* result_path) {
@@ -200,8 +196,11 @@ FileBrowser* file_browser_alloc(FuriString* result_path) {
     view_set_enter_callback(browser->view, file_browser_view_enter_callback);
     view_set_exit_callback(browser->view, file_browser_view_exit_callback);
 
-    browser->scroll_timer =
-        furi_timer_alloc(file_browser_scroll_timer_callback, FuriTimerTypePeriodic, browser);
+    view_scroll_timer_init(
+        &browser->scroll,
+        browser->view,
+        offsetof(FileBrowserModel, scroll_counter),
+        offsetof(FileBrowserModel, scroll_needed));
 
     browser->result_path = result_path;
 
@@ -214,7 +213,7 @@ FileBrowser* file_browser_alloc(FuriString* result_path) {
 void file_browser_free(FileBrowser* browser) {
     furi_check(browser);
 
-    furi_timer_free(browser->scroll_timer);
+    view_scroll_timer_deinit(&browser->scroll);
 
     with_view_model(
         browser->view, FileBrowserModel * model, { items_array_clear(model->items); }, false);
@@ -516,6 +515,7 @@ static void
                         model->item_idx - ITEM_LIST_LEN_MAX / 2, (int32_t)model->item_cnt, 0);
                 } else {
                     model->list_loading = false;
+                    model->scroll_counter = 0;
                 }
             },
             true);
@@ -523,6 +523,7 @@ static void
             file_browser_worker_load(browser->worker, load_offset, ITEM_LIST_LEN_MAX);
         } else {
             browser_update_offset(browser);
+            view_scroll_timer_arm(&browser->scroll);
         }
     }
 }
@@ -563,6 +564,7 @@ static void browser_draw_loading(Canvas* canvas, FileBrowserModel* model) {
 static void browser_draw_list(Canvas* canvas, FileBrowserModel* model) {
     uint32_t array_size = items_array_size(model->items);
     bool show_scrollbar = model->item_cnt > LIST_ITEMS;
+    bool scroll_needed = false;
 
     FuriString* filename;
     filename = furi_string_alloc();
@@ -595,8 +597,9 @@ static void browser_draw_list(Canvas* canvas, FileBrowserModel* model) {
             furi_string_set(filename, ". .");
         }
 
+        const bool selected = !model->list_loading && model->item_idx == idx;
         size_t scroll_counter = model->scroll_counter;
-        if(!model->list_loading && model->item_idx == idx) {
+        if(selected) {
             browser_draw_frame(canvas, i, show_scrollbar);
             if(scroll_counter < SCROLL_DELAY) {
                 scroll_counter = 0;
@@ -618,6 +621,7 @@ static void browser_draw_list(Canvas* canvas, FileBrowserModel* model) {
             canvas_draw_icon(
                 canvas, 2, Y_OFFSET + 1 + i * FRAME_HEIGHT, BrowserItemIcons[item_type]);
         }
+        canvas_reset_scroll_overflow(canvas);
         elements_scrollable_text_line(
             canvas,
             15,
@@ -626,7 +630,12 @@ static void browser_draw_list(Canvas* canvas, FileBrowserModel* model) {
             filename,
             scroll_counter,
             (model->item_idx != idx));
+        if(selected) {
+            scroll_needed = canvas_has_scroll_overflow(canvas);
+        }
     }
+
+    model->scroll_needed = scroll_needed;
 
     if(show_scrollbar) {
         elements_scrollbar_pos(
@@ -657,6 +666,7 @@ static void file_browser_view_draw_callback(Canvas* canvas, void* _model) {
     FileBrowserModel* model = _model;
 
     if(model->folder_loading) {
+        model->scroll_needed = false;
         browser_draw_loading(canvas, model);
     } else {
         browser_draw_list(canvas, model);
@@ -769,6 +779,7 @@ static bool file_browser_view_input_callback(InputEvent* event, void* context) {
                 },
                 true);
             browser_update_offset(browser);
+            view_scroll_timer_arm(&browser->scroll);
             consumed = true;
         } else if(event->type == InputTypeRelease) {
             with_view_model(
