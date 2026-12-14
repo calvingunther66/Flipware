@@ -228,10 +228,10 @@ test("backs up and restores /int using storageBackupCreate and storageBackupRest
   // Back up /int
   $("backup-btn").click();
   $("backup-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
-  await until(() => downloads.length === 1, "int backup download");
+  await until(() => downloads.length === 1 && !$("backup-btn").disabled, "int backup download");
   assert.match(downloads[0].filename, /Testy-int-backup-.*\.tgz$/);
-  // Temp file cleaned up
-  assert.equal(flipper.files.has("/ext/.flipware-int-backup.tar"), false);
+  // Temp file cleaned up (the page deletes it after starting the download)
+  await until(() => !flipper.files.has("/ext/.flipware-int-backup.tar"), "int backup temp file removed");
 
   // Wipe /int/.bt.settings and restore from the downloaded backup
   flipper.files.delete("/int/.bt.settings");
@@ -245,9 +245,9 @@ test("backs up and restores /int using storageBackupCreate and storageBackupRest
   $("restore-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
   await until(() => $("confirm-dialog").hasAttribute("open"), "int restore confirm");
   $("confirm-ok").click();
-  await until(() => flipper.files.has("/int/.bt.settings"), "int restore finished");
+  await until(() => flipper.files.has("/int/.bt.settings") && !$("restore-btn").disabled, "int restore finished");
   assert.equal(new TextDecoder().decode(flipper.files.get("/int/.bt.settings")), "bt-int-data");
-  assert.equal(flipper.files.has("/ext/.flipware-int-restore.tar"), false);
+  await until(() => !flipper.files.has("/ext/.flipware-int-restore.tar"), "int restore temp file removed");
 });
 
 test("PIN-locked Flipper shows actionable NoCliError message", async () => {
@@ -293,13 +293,14 @@ test("exposes accessible labels, hidden separators, select-all indeterminate sta
   assert.deepEqual(
     garageActions.map((b) => [b.textContent, b.getAttribute("aria-label")]),
     [
+      ["Edit", "Edit garage_door.sub"],
       ["Download", "Download garage_door.sub"],
       ["Rename", "Rename garage_door.sub"],
       ["Delete", "Delete garage_door.sub"],
     ],
   );
   const actionSeps = [...garageRow.querySelectorAll(".action-sep")];
-  assert.equal(actionSeps.length, 2);
+  assert.equal(actionSeps.length, 3);
   for (const sep of actionSeps) {
     assert.equal(sep.getAttribute("aria-hidden"), "true");
   }
@@ -309,6 +310,7 @@ test("exposes accessible labels, hidden separators, select-all indeterminate sta
   assert.deepEqual(
     capturedActions.map((b) => [b.textContent, b.getAttribute("aria-label")]),
     [
+      ["Download", "Download captured"],
       ["Rename", "Rename captured"],
       ["Delete", "Delete captured"],
     ],
@@ -396,4 +398,262 @@ test("exposes accessible labels, hidden separators, select-all indeterminate sta
   assert.equal($("restore-input").getAttribute("aria-invalid"), "true");
   $("restore-btn").click();
   assert.equal($("restore-input").getAttribute("aria-invalid"), null);
+});
+
+function makeFakeFile(name, content, webkitRelativePath = "") {
+  const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
+  return {
+    name,
+    size: bytes.length,
+    webkitRelativePath,
+    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  };
+}
+
+function makeFileEntry(name, content) {
+  const file = makeFakeFile(name, content);
+  return {
+    isFile: true,
+    isDirectory: false,
+    name,
+    file: (cb) => cb(file),
+  };
+}
+
+function makeDirEntry(name, children) {
+  return {
+    isFile: false,
+    isDirectory: true,
+    name,
+    createReader() {
+      // Simulate multi-batch readEntries behavior (1 item per call, then [])
+      let idx = 0;
+      return {
+        readEntries(cb) {
+          if (idx < children.length) {
+            cb([children[idx++]]);
+          } else {
+            cb([]);
+          }
+        },
+      };
+    },
+  };
+}
+
+test("uploads a nested folder via #upload-folder-input, validates paths, and prompts on top-level conflict", async () => {
+  const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // 1. Reject unsafe relative path segments (.. and non-ASCII)
+  const badFiles = [
+    makeFakeFile("evil.txt", "nope", "../escape/evil.txt"),
+  ];
+  Object.defineProperty($("upload-folder-input"), "files", { value: badFiles, configurable: true });
+  $("upload-folder-input").dispatchEvent(new window.Event("change"));
+  assert.match($("files-status").textContent, /Cannot upload/);
+  assert.equal($("files-status").className.includes("bad"), true);
+
+  const nonAsciiFiles = [
+    makeFakeFile("caf\u00e9.txt", "nope", "folder/caf\u00e9.txt"),
+  ];
+  Object.defineProperty($("upload-folder-input"), "files", { value: nonAsciiFiles, configurable: true });
+  $("upload-folder-input").dispatchEvent(new window.Event("change"));
+  assert.match($("files-status").textContent, /ASCII/);
+
+  // 2. Upload valid nested folder tree
+  const nestedFiles = [
+    makeFakeFile("a.sub", "Filetype: SubGhz\nA", "my_captures/a.sub"),
+    makeFakeFile("b.sub", "Filetype: SubGhz\nB", "my_captures/nested/deep/b.sub"),
+  ];
+  Object.defineProperty($("upload-folder-input"), "files", { value: nestedFiles, configurable: true });
+  $("upload-folder-input").dispatchEvent(new window.Event("change"));
+  await until(() => $("files-status").textContent.includes("Uploaded 2 files"), "nested folder upload");
+
+  assert.equal(flipper.dirs.has("/ext/my_captures"), true);
+  assert.equal(flipper.dirs.has("/ext/my_captures/nested"), true);
+  assert.equal(flipper.dirs.has("/ext/my_captures/nested/deep"), true);
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/my_captures/a.sub")), "Filetype: SubGhz\nA");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/my_captures/nested/deep/b.sub")), "Filetype: SubGhz\nB");
+
+  // 3. Re-uploading conflicting top-level folder prompts for overwrite confirmation
+  const conflictFiles = [
+    makeFakeFile("a.sub", "updated-a", "my_captures/a.sub"),
+  ];
+  Object.defineProperty($("upload-folder-input"), "files", { value: conflictFiles, configurable: true });
+  $("upload-folder-input").dispatchEvent(new window.Event("change"));
+  await until(() => $("confirm-dialog").hasAttribute("open"), "conflict confirm dialog");
+  assert.match($("confirm-message").textContent, /my_captures/);
+  $("confirm-ok").click();
+  await until(() => new TextDecoder().decode(flipper.files.get("/ext/my_captures/a.sub")) === "updated-a", "overwrite completed");
+});
+
+test("drag-and-drop traverses dropped FileSystemDirectoryEntry trees via webkitGetAsEntry()", async () => {
+  const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const droppedTree = makeDirEntry("dropped_pack", [
+    makeFileEntry("readme.md", "# Dropped Pack\n"),
+    makeDirEntry("ir", [
+      makeFileEntry("ac.ir", "Filetype: IR signals file\n"),
+    ]),
+    makeDirEntry("empty_sub", []),
+  ]);
+
+  const dropEvent = new window.Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(dropEvent, "dataTransfer", {
+    value: {
+      items: [{ webkitGetAsEntry: () => droppedTree }],
+      files: [],
+    },
+  });
+  $("dropzone").dispatchEvent(dropEvent);
+
+  await until(() => $("files-status").textContent.includes("Uploaded 2 files"), "drag-and-drop folder upload");
+  assert.equal(flipper.dirs.has("/ext/dropped_pack"), true);
+  assert.equal(flipper.dirs.has("/ext/dropped_pack/ir"), true);
+  assert.equal(flipper.dirs.has("/ext/dropped_pack/empty_sub"), true);
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/dropped_pack/readme.md")), "# Dropped Pack\n");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/dropped_pack/ir/ac.ir")), "Filetype: IR signals file\n");
+});
+
+test("batch deletes multiple selected files and folders via Delete selected toolbar button", async () => {
+  const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Hidden when nothing is selected
+  assert.equal($("delete-selected-btn").hidden, true);
+
+  // Select both subghz/ and readme.txt via select-all
+  $("select-all").checked = true;
+  $("select-all").dispatchEvent(new window.Event("change"));
+  assert.equal($("delete-selected-btn").hidden, false);
+  assert.equal($("delete-selected-btn").textContent, "Delete selected (2)");
+
+  // Click Delete selected (2) -> confirm dialog appears
+  $("delete-selected-btn").click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  assert.match($("confirm-title").textContent, /Delete 2 selected items\?/);
+  assert.match($("confirm-message").textContent, /recursively/);
+  $("confirm-ok").click();
+
+  await until(() => $("files-status").textContent.includes("Deleted 2 items"), "batch delete completed");
+  assert.equal(flipper.dirs.has("/ext/subghz"), false);
+  assert.equal(flipper.files.has("/ext/subghz/garage_door.sub"), false);
+  assert.equal(flipper.files.has("/ext/readme.txt"), false);
+  assert.equal($("delete-selected-btn").hidden, true);
+});
+
+test("downloads a folder as a valid .tgz archive from the folder row Download action", async () => {
+  const { $, downloads } = await openFilesPage({ seed: seedSampleSd });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const subRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("subghz/"));
+  const dlBtn = [...subRow.querySelectorAll(".action-link")].find((b) => b.textContent === "Download");
+  assert.ok(dlBtn, "folder row has Download action");
+  dlBtn.click();
+
+  await until(() => downloads.length === 1 && $("files-status").textContent.includes("Downloaded subghz.tgz"), "folder download");
+  assert.equal(downloads[0].filename, "subghz.tgz");
+
+  const tgzBytes = new Uint8Array(await downloads[0].blob.arrayBuffer());
+  const unpacked = untar(await gunzip(tgzBytes));
+  const fileNames = unpacked.filter((e) => e.type === "file").map((e) => e.name).sort();
+  assert.deepEqual(fileNames, ["subghz/garage_door.sub", "subghz/gate_remote.sub"]);
+  const dirNames = unpacked.filter((e) => e.type === "dir").map((e) => e.name).sort();
+  assert.equal(dirNames.includes("subghz/captured"), true);
+});
+
+test("modal editor opens editable files, guards unsaved changes, saves edits, and rejects binary or >512 KB files", async () => {
+  const { window, $, flipper } = await openFilesPage({
+    seed: (f) => {
+      seedSampleSd(f);
+      f.files.set("/ext/binary.txt", new Uint8Array([0x41, 0x00, 0x42, 0x43]));
+      f.files.set("/ext/huge.log", new Uint8Array(513 * 1024).fill(0x61));
+      f.files.set("/ext/app.fap", new Uint8Array([0x7f, 0x45, 0x4c, 0x46]));
+      f.files.set("/int/config.cfg", new TextEncoder().encode("mode=1\n"));
+    },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Non-editable .fap file has no Edit button and plain text name
+  const fapRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("app.fap"));
+  assert.equal([...fapRow.querySelectorAll(".action-link")].some((b) => b.textContent === "Edit"), false);
+  assert.equal(fapRow.querySelector(".entry-file-link"), null);
+
+  // Reject binary file (contains NUL byte)
+  const binRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("binary.txt"));
+  binRow.querySelector(".entry-file-link").click();
+  await until(() => $("files-status").textContent.includes("binary file detected"), "binary rejection");
+  assert.equal($("editor-dialog").hasAttribute("open"), false);
+
+  // Reject >512 KB file
+  const hugeRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("huge.log"));
+  hugeRow.querySelector(".entry-file-link").click();
+  assert.match($("files-status").textContent, /larger than 512 KB/);
+  assert.equal($("editor-dialog").hasAttribute("open"), false);
+
+  // Open readme.txt by clicking its clickable file name
+  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("readme.txt"));
+  assert.ok(readmeRow.querySelector(".entry-file-link"), "editable file name is a clickable button");
+  readmeRow.querySelector(".entry-file-link").click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "editor opened");
+  assert.equal($("editor-title").textContent, "Edit readme.txt");
+  assert.equal($("editor-path").textContent, "/ext/readme.txt");
+  assert.equal($("editor-textarea").value, "hello flipware");
+  assert.equal($("editor-dirty").hidden, true);
+  assert.equal($("editor-meta").textContent, "14 B · UTF-8");
+
+  // Edit text -> dirty badge appears and byte counter updates
+  $("editor-textarea").value = "hello flipware updated!";
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  assert.equal($("editor-dirty").hidden, false);
+  assert.equal($("editor-meta").textContent, "23 B · UTF-8");
+
+  // Attempting to close via Escape (cancel) prompts for discard; cancelling keeps editor open
+  $("editor-dialog").dispatchEvent(new window.Event("cancel", { cancelable: true }));
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  assert.match($("confirm-title").textContent, /Discard unsaved changes/);
+  $("confirm-cancel").click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal($("editor-dialog").hasAttribute("open"), true);
+
+  // Save edits -> writes back via session.writeFile and closes editor
+  $("editor-save").click();
+  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved readme.txt"), "editor saved");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/readme.txt")), "hello flipware updated!");
+
+  // Re-open via Edit action button, make dirty, then confirm Discard
+  const readmeRowAfter = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("readme.txt"));
+  const editBtn = [...readmeRowAfter.querySelectorAll(".action-link")].find((b) => b.textContent === "Edit");
+  assert.ok(editBtn, "editable file has Edit row action");
+  editBtn.click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "editor reopened");
+  $("editor-textarea").value = "discard me";
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  $("editor-close").click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  $("confirm-ok").click();
+  await until(() => !$("editor-dialog").hasAttribute("open"), "editor discarded and closed");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/readme.txt")), "hello flipware updated!");
+
+  // Saving an /int file prompts for /int confirmation
+  $("root-int").click();
+  await until(() => $("file-list").textContent.includes("config.cfg"), "switched to /int");
+  const cfgRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("config.cfg"));
+  cfgRow.querySelector(".entry-file-link").click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "/int editor opened");
+  $("editor-textarea").value = "mode=2\n";
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  $("editor-save").click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  assert.match($("confirm-title").textContent, /internal storage \(\/int\)/);
+  $("confirm-ok").click();
+  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved config.cfg"), "/int file saved");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/int/config.cfg")), "mode=2\n");
 });

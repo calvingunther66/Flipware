@@ -17,6 +17,8 @@
 
 #include "../zerofido_ui.h"
 
+#include <gui/elements.h>
+#include <input/input.h>
 #include <string.h>
 
 #include "../transport/adapter.h"
@@ -24,6 +26,12 @@
 #include "../zerofido_notify.h"
 #include "../zerofido_runtime_config.h"
 #include "../zerofido_ui_i.h"
+
+typedef struct {
+    char header[sizeof(((ZfApprovalPrompt *)0)->operation)];
+    char body[160];
+    bool active;
+} ZfApprovalViewModel;
 
 /*
  * Approval terminal transitions are one-shot: only Pending can complete, and a
@@ -40,20 +48,89 @@ static bool zerofido_ui_finish_interaction_locked(ZerofidoApp *app, ZfApprovalSt
     return true;
 }
 
-static void zerofido_dialog_result_callback(DialogExResult result, void *context) {
-    ZerofidoApp *app = context;
+static void zerofido_approval_complete(ZerofidoApp *app, bool approved) {
     bool finished = false;
     furi_assert(app);
 
     furi_mutex_acquire(app->ui_mutex, FuriWaitForever);
     finished = zerofido_ui_finish_interaction_locked(
-        app, result == DialogExResultRight ? ZfApprovalApproved : ZfApprovalDenied);
+        app, approved ? ZfApprovalApproved : ZfApprovalDenied);
     furi_mutex_release(app->ui_mutex);
     if (finished) {
         zf_transport_notify_interaction_changed(app);
     }
 
     zerofido_ui_dispatch_custom_event(app, ZfEventHideApproval);
+}
+
+static void zerofido_approval_draw_callback(Canvas *canvas, void *_model) {
+    const ZfApprovalViewModel *model = _model;
+    furi_assert(model);
+
+    canvas_clear(canvas);
+    canvas_set_color(canvas, ColorBlack);
+    if (!model->active) {
+        return;
+    }
+
+    canvas_set_font(canvas, FontPrimary);
+    if (model->header[0] != '\0') {
+        elements_multiline_text_aligned(canvas, 64, 0, AlignCenter, AlignTop, model->header);
+    }
+
+    canvas_set_font(canvas, FontSecondary);
+    if (model->body[0] != '\0') {
+        elements_multiline_text_aligned(canvas, 64, 28, AlignCenter, AlignCenter, model->body);
+    }
+
+    elements_button_left(canvas, "Deny");
+    elements_button_right(canvas, "Approve");
+}
+
+static bool zerofido_approval_input_callback(InputEvent *event, void *context) {
+    ZerofidoApp *app = context;
+    bool active = false;
+    furi_assert(app);
+
+    /*
+     * Only physical buttons count: RPC, `input send`, ASCII fallback, and
+     * expansion modules all inject events marked as software. Consume them so
+     * they cannot approve, deny, or fall through to default navigation.
+     */
+    if (event->sequence_source != INPUT_SEQUENCE_SOURCE_HARDWARE) {
+        return true;
+    }
+
+    if (app->approval_view) {
+        with_view_model(app->approval_view, ZfApprovalViewModel * model,
+                        { active = model->active; }, false);
+    }
+    if (!active || event->type != InputTypeShort) {
+        return false;
+    }
+
+    if (event->key == InputKeyRight) {
+        zerofido_approval_complete(app, true);
+        return true;
+    }
+    if (event->key == InputKeyLeft) {
+        zerofido_approval_complete(app, false);
+        return true;
+    }
+
+    return false;
+}
+
+void zerofido_ui_approval_bind_view(ZerofidoApp *app) {
+    furi_assert(app);
+    furi_assert(app->approval_view);
+
+    view_allocate_model(app->approval_view, ViewModelTypeLocking, sizeof(ZfApprovalViewModel));
+    view_set_context(app->approval_view, app);
+    view_set_draw_callback(app->approval_view, zerofido_approval_draw_callback);
+    view_set_input_callback(app->approval_view, zerofido_approval_input_callback);
+    with_view_model(app->approval_view, ZfApprovalViewModel * model,
+                    { memset(model, 0, sizeof(*model)); }, false);
 }
 
 static void zerofido_ui_prepare_interaction_locked(ZerofidoApp *app, ZfInteractionKind kind,
@@ -194,12 +271,18 @@ bool zerofido_ui_request_assertion_selection(ZerofidoApp *app, const char *rp_id
 }
 
 void zerofido_ui_show_interaction(ZerofidoApp *app) {
+    char header[sizeof(app->approval.details.approval.operation)];
     char body[160];
     ZfInteractionKind kind = ZfInteractionKindApproval;
+
+    header[0] = '\0';
+    body[0] = '\0';
 
     furi_mutex_acquire(app->ui_mutex, FuriWaitForever);
     kind = app->approval.kind;
     if (kind == ZfInteractionKindApproval) {
+        strncpy(header, app->approval.details.approval.operation, sizeof(header) - 1);
+        header[sizeof(header) - 1] = '\0';
         zf_ui_format_approval_body(body, sizeof(body), app->approval.details.approval.protocol,
                                    app->approval.target_id,
                                    app->approval.details.approval.user_text);
@@ -210,15 +293,15 @@ void zerofido_ui_show_interaction(ZerofidoApp *app) {
         if (!zerofido_ui_ensure_view(app, ZfViewApproval)) {
             return;
         }
-        dialog_ex_reset(app->approval_view);
-        dialog_ex_set_context(app->approval_view, app);
-        dialog_ex_set_result_callback(app->approval_view, zerofido_dialog_result_callback);
-        dialog_ex_set_header(app->approval_view, app->approval.details.approval.operation, 64, 0,
-                             AlignCenter, AlignTop);
-        dialog_ex_set_text(app->approval_view, body, 64, 28, AlignCenter, AlignCenter);
-        dialog_ex_set_left_button_text(app->approval_view, "Deny");
-        dialog_ex_set_center_button_text(app->approval_view, NULL);
-        dialog_ex_set_right_button_text(app->approval_view, "Approve");
+        with_view_model(
+            app->approval_view, ZfApprovalViewModel * model,
+            {
+                memset(model, 0, sizeof(*model));
+                strncpy(model->header, header, sizeof(model->header) - 1);
+                strncpy(model->body, body, sizeof(model->body) - 1);
+                model->active = true;
+            },
+            true);
     }
 
     zerofido_notify_prompt(app);
@@ -245,7 +328,8 @@ void zerofido_ui_hide_interaction(ZerofidoApp *app) {
     }
 
     if (kind == ZfInteractionKindApproval && app->approval_view) {
-        dialog_ex_reset(app->approval_view);
+        with_view_model(app->approval_view, ZfApprovalViewModel * model,
+                        { memset(model, 0, sizeof(*model)); }, true);
     }
     zerofido_ui_switch_to_view(app, ZfViewStatus);
     if (approval_state == ZfApprovalTimedOut) {

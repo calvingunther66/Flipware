@@ -78,6 +78,11 @@ uint8_t zf_ctap_dispatch_command(ZerofidoApp *app, const ZfResolvedCapabilities 
                                  size_t *response_body_len) {
     uint8_t status = ZF_CTAP_ERR_INVALID_COMMAND;
 
+    if (cmd != ZfCtapeCmdGetInfo && furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock)) {
+        *response_body_len = 0;
+        return ZF_CTAP_ERR_OPERATION_DENIED;
+    }
+
     switch (cmd) {
     case ZfCtapeCmdGetInfo: {
         bool pin_is_set = false;

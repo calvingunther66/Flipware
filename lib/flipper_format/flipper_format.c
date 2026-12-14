@@ -1,7 +1,6 @@
 #include <core/check.h>
 #include <toolbox/stream/stream.h>
 #include <toolbox/stream/string_stream.h>
-#include <toolbox/stream/file_stream.h>
 #include <toolbox/stream/buffered_file_stream.h>
 #include "flipper_format.h"
 #include "flipper_format_i.h"
@@ -36,10 +35,7 @@ FlipperFormat* flipper_format_string_alloc(void) {
 }
 
 FlipperFormat* flipper_format_file_alloc(Storage* storage) {
-    FlipperFormat* flipper_format = malloc(sizeof(FlipperFormat));
-    flipper_format->stream = file_stream_alloc(storage);
-    flipper_format->strict_mode = false;
-    return flipper_format;
+    return flipper_format_buffered_file_alloc(storage);
 }
 
 FlipperFormat* flipper_format_buffered_file_alloc(Storage* storage) {
@@ -50,8 +46,7 @@ FlipperFormat* flipper_format_buffered_file_alloc(Storage* storage) {
 }
 
 bool flipper_format_file_open_existing(FlipperFormat* flipper_format, const char* path) {
-    furi_check(flipper_format);
-    return file_stream_open(flipper_format->stream, path, FSAM_READ_WRITE, FSOM_OPEN_EXISTING);
+    return flipper_format_buffered_file_open_existing(flipper_format, path);
 }
 
 bool flipper_format_buffered_file_open_existing(FlipperFormat* flipper_format, const char* path) {
@@ -87,13 +82,7 @@ static bool flipper_format_open_append_ensure_eol(Stream* stream) {
 }
 
 bool flipper_format_file_open_append(FlipperFormat* flipper_format, const char* path) {
-    furi_check(flipper_format);
-
-    if(!file_stream_open(flipper_format->stream, path, FSAM_READ_WRITE, FSOM_OPEN_APPEND)) {
-        return false;
-    }
-
-    return flipper_format_open_append_ensure_eol(flipper_format->stream);
+    return flipper_format_buffered_file_open_append(flipper_format, path);
 }
 
 bool flipper_format_buffered_file_open_append(FlipperFormat* flipper_format, const char* path) {
@@ -108,8 +97,7 @@ bool flipper_format_buffered_file_open_append(FlipperFormat* flipper_format, con
 }
 
 bool flipper_format_file_open_always(FlipperFormat* flipper_format, const char* path) {
-    furi_check(flipper_format);
-    return file_stream_open(flipper_format->stream, path, FSAM_READ_WRITE, FSOM_CREATE_ALWAYS);
+    return flipper_format_buffered_file_open_always(flipper_format, path);
 }
 
 bool flipper_format_buffered_file_open_always(FlipperFormat* flipper_format, const char* path) {
@@ -120,12 +108,12 @@ bool flipper_format_buffered_file_open_always(FlipperFormat* flipper_format, con
 
 bool flipper_format_file_open_new(FlipperFormat* flipper_format, const char* path) {
     furi_check(flipper_format);
-    return file_stream_open(flipper_format->stream, path, FSAM_READ_WRITE, FSOM_CREATE_NEW);
+    return buffered_file_stream_open(
+        flipper_format->stream, path, FSAM_READ_WRITE, FSOM_CREATE_NEW);
 }
 
 bool flipper_format_file_close(FlipperFormat* flipper_format) {
-    furi_check(flipper_format);
-    return file_stream_close(flipper_format->stream);
+    return flipper_format_buffered_file_close(flipper_format);
 }
 
 bool flipper_format_buffered_file_close(FlipperFormat* flipper_format) {
