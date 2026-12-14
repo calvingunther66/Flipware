@@ -17,16 +17,22 @@
 #include <momentum/momentum.h>
 #include <storage/storage.h>
 
-#define TAG "Menu"
+#define TAG                          "Menu"
+#define MENU_STYLE_WORKER_STACK_SIZE 2048U
+
+typedef enum {
+    MenuStyleWorkerFlagRequest = (1U << 0),
+    MenuStyleWorkerFlagStop = (1U << 1),
+} MenuStyleWorkerFlag;
+
+#define MENU_STYLE_WORKER_FLAGS_ALL (MenuStyleWorkerFlagRequest | MenuStyleWorkerFlagStop)
 
 struct Menu {
     View* view;
 
     FuriTimer* scroll_timer;
+    FuriThread* style_worker;
     PluginManager* style_plugin_manager;
-    const MenuStylePlugin* style_plugin;
-    MenuStyle loaded_style;
-    bool style_load_failed;
 };
 
 struct MenuItem {
@@ -50,6 +56,11 @@ struct MenuModel {
 
     const MenuStylePlugin* style_plugin;
     MenuStyle loaded_style;
+    MenuStyle requested_style;
+    uint32_t style_request_seq;
+    uint32_t style_handled_seq;
+    bool style_load_failed;
+    bool style_worker_stop;
 };
 
 static const char* const menu_style_plugin_names[MenuStyleCount] = {
@@ -187,77 +198,181 @@ static const MenuStyleHelpers menu_style_helpers = {
     .dolphin_level = menu_helper_dolphin_level,
 };
 
-static void menu_unload_style_plugin(Menu* menu, bool update) {
+static MenuStyle menu_normalize_style(MenuStyle style) {
+    if(style >= MenuStyleCount || style == MenuStyleList ||
+       menu_style_plugin_names[style] == NULL) {
+        return MenuStyleList;
+    }
+    return style;
+}
+
+static void menu_request_style_plugin(Menu* menu, bool force_retry, bool update_on_clear) {
+    MenuStyle desired = menu_normalize_style(momentum_settings.menu_style);
+    bool notify_worker = false;
+    bool need_update = false;
+
     with_view_model(
         menu->view,
         MenuModel * model,
         {
-            model->style_plugin = NULL;
-            model->loaded_style = MenuStyleList;
+            if(force_retry) {
+                model->style_load_failed = false;
+            }
+
+            bool request_active = (model->style_request_seq != model->style_handled_seq);
+
+            if(desired == MenuStyleList) {
+                bool had_active_plugin = (model->style_plugin != NULL);
+                bool had_style_state = had_active_plugin || model->loaded_style != MenuStyleList;
+                if(had_style_state) {
+                    model->style_plugin = NULL;
+                    model->loaded_style = MenuStyleList;
+                    need_update = (had_active_plugin && update_on_clear);
+                }
+                model->style_load_failed = false;
+                if(had_style_state || model->requested_style != MenuStyleList || request_active) {
+                    model->requested_style = MenuStyleList;
+                    model->style_request_seq++;
+                    notify_worker = true;
+                }
+            } else {
+                bool already_loaded =
+                    (model->loaded_style == desired && model->style_plugin != NULL);
+                bool already_failed = (model->loaded_style == desired && model->style_load_failed);
+                bool already_pending = (request_active && model->requested_style == desired);
+
+                if(!already_loaded && !already_failed && !already_pending) {
+                    model->requested_style = desired;
+                    model->style_request_seq++;
+                    notify_worker = true;
+                }
+            }
         },
-        update);
+        need_update);
 
-    if(menu->style_plugin_manager) {
-        plugin_manager_free(menu->style_plugin_manager);
-        menu->style_plugin_manager = NULL;
+    if(notify_worker) {
+        furi_thread_flags_set(furi_thread_get_id(menu->style_worker), MenuStyleWorkerFlagRequest);
     }
-
-    menu->style_plugin = NULL;
-    menu->loaded_style = MenuStyleList;
 }
 
-static void menu_ensure_style_plugin(Menu* menu, bool update) {
-    MenuStyle desired = momentum_settings.menu_style;
-    if(desired >= MenuStyleCount || desired == MenuStyleList ||
-       menu_style_plugin_names[desired] == NULL) {
-        if(menu->style_plugin_manager || menu->style_plugin ||
-           menu->loaded_style != MenuStyleList) {
-            menu_unload_style_plugin(menu, update);
-        }
-        menu->style_load_failed = false;
-        return;
-    }
+static int32_t menu_style_worker(void* context) {
+    Menu* menu = context;
 
-    if(menu->loaded_style == desired && (menu->style_plugin != NULL || menu->style_load_failed)) {
-        return;
-    }
-
-    menu_unload_style_plugin(menu, false);
-
-    PluginManager* pm = plugin_manager_alloc(
-        MENU_STYLE_PLUGIN_APP_ID, MENU_STYLE_PLUGIN_API_VERSION, firmware_api_interface);
-    FuriString* path = furi_string_alloc_printf(
-        EXT_PATH("apps_data/gui/plugins/%s.fal"), menu_style_plugin_names[desired]);
-    const char* path_cstr = furi_string_get_cstr(path);
-
-    PluginManagerError error = plugin_manager_load_single(pm, path_cstr);
-    const MenuStylePlugin* plugin = NULL;
-    if(error == PluginManagerErrorNone && plugin_manager_get_count(pm) > 0) {
-        plugin = plugin_manager_get_ep(pm, 0);
-    }
-
-    if(plugin && plugin->draw && plugin->input) {
-        menu->style_plugin_manager = pm;
-        menu->style_plugin = plugin;
-        menu->loaded_style = desired;
-        menu->style_load_failed = false;
+    while(true) {
+        MenuStyle desired = MenuStyleList;
+        uint32_t seq = 0;
+        bool has_work = false;
+        bool should_stop = false;
 
         with_view_model(
             menu->view,
             MenuModel * model,
             {
-                model->style_plugin = plugin;
-                model->loaded_style = desired;
+                should_stop = model->style_worker_stop;
+                if(!should_stop && model->style_request_seq != model->style_handled_seq) {
+                    desired = model->requested_style;
+                    seq = model->style_request_seq;
+                    has_work = true;
+                }
             },
-            update);
-    } else {
-        FURI_LOG_W(TAG, "Failed to load menu style %s, falling back to List", path_cstr);
-        plugin_manager_free(pm);
-        menu->loaded_style = desired;
-        menu->style_load_failed = true;
+            false);
+
+        if(should_stop) {
+            break;
+        }
+
+        if(!has_work) {
+            uint32_t flags = furi_thread_flags_wait(
+                MENU_STYLE_WORKER_FLAGS_ALL, FuriFlagWaitAny, FuriWaitForever);
+            if(flags & FuriFlagError) {
+                continue;
+            }
+            if(flags & MenuStyleWorkerFlagStop) {
+                break;
+            }
+            continue;
+        }
+
+        if(desired == MenuStyleList) {
+            PluginManager* old_pm = menu->style_plugin_manager;
+            menu->style_plugin_manager = NULL;
+            if(old_pm) {
+                plugin_manager_free(old_pm);
+            }
+
+            with_view_model(
+                menu->view,
+                MenuModel * model,
+                {
+                    if(!model->style_worker_stop && model->style_request_seq == seq) {
+                        model->style_plugin = NULL;
+                        model->loaded_style = MenuStyleList;
+                        model->style_load_failed = false;
+                        model->style_handled_seq = seq;
+                    }
+                },
+                false);
+            continue;
+        }
+
+        PluginManager* pm = plugin_manager_alloc(
+            MENU_STYLE_PLUGIN_APP_ID, MENU_STYLE_PLUGIN_API_VERSION, firmware_api_interface);
+        FuriString* path = furi_string_alloc_printf(
+            EXT_PATH("apps_data/gui/plugins/%s.fal"), menu_style_plugin_names[desired]);
+        const char* path_cstr = furi_string_get_cstr(path);
+
+        PluginManagerError error = plugin_manager_load_single(pm, path_cstr);
+        const MenuStylePlugin* plugin = NULL;
+        if(error == PluginManagerErrorNone && plugin_manager_get_count(pm) > 0) {
+            plugin = plugin_manager_get_ep(pm, 0);
+        }
+
+        bool loaded_ok = (plugin && plugin->draw && plugin->input);
+        if(!loaded_ok) {
+            FURI_LOG_W(TAG, "Failed to load menu style %s, falling back to List", path_cstr);
+            plugin_manager_free(pm);
+            pm = NULL;
+            plugin = NULL;
+        }
+
+        furi_string_free(path);
+
+        bool commit = false;
+        bool trigger_update = false;
+        with_view_model(
+            menu->view,
+            MenuModel * model,
+            {
+                if(!model->style_worker_stop && model->style_request_seq == seq) {
+                    commit = true;
+                    if(loaded_ok) {
+                        model->style_plugin = plugin;
+                        model->loaded_style = desired;
+                        model->style_load_failed = false;
+                        trigger_update = true;
+                    } else {
+                        trigger_update = (model->style_plugin != NULL);
+                        model->style_plugin = NULL;
+                        model->loaded_style = desired;
+                        model->style_load_failed = true;
+                    }
+                    model->style_handled_seq = seq;
+                }
+            },
+            trigger_update);
+
+        if(commit) {
+            PluginManager* old_pm = menu->style_plugin_manager;
+            menu->style_plugin_manager = pm;
+            if(old_pm) {
+                plugin_manager_free(old_pm);
+            }
+        } else if(pm) {
+            plugin_manager_free(pm);
+        }
     }
 
-    furi_string_free(path);
+    return 0;
 }
 
 static void menu_draw_callback(Canvas* canvas, void* _model) {
@@ -299,9 +414,7 @@ static bool menu_input_callback(InputEvent* event, void* context) {
     Menu* menu = context;
     bool consumed = true;
 
-    if(menu->loaded_style != momentum_settings.menu_style) {
-        menu_ensure_style_plugin(menu, true);
-    }
+    menu_request_style_plugin(menu, false, true);
 
     if(event->type == InputTypeShort || event->type == InputTypeRepeat) {
         if(event->key == InputKeyOk) {
@@ -311,15 +424,20 @@ static bool menu_input_callback(InputEvent* event, void* context) {
         } else if(
             event->key == InputKeyUp || event->key == InputKeyDown || event->key == InputKeyLeft ||
             event->key == InputKeyRight) {
-            if(momentum_settings.menu_style != MenuStyleList &&
-               menu->loaded_style == momentum_settings.menu_style && menu->style_plugin &&
-               menu->style_plugin->input) {
-                with_view_model(
-                    menu->view,
-                    MenuModel * model,
-                    { menu->style_plugin->input(event, model, &menu_style_helpers); },
-                    true);
-            } else {
+            bool handled_by_plugin = false;
+            with_view_model(
+                menu->view,
+                MenuModel * model,
+                {
+                    if(momentum_settings.menu_style != MenuStyleList &&
+                       model->loaded_style == momentum_settings.menu_style &&
+                       model->style_plugin && model->style_plugin->input) {
+                        model->style_plugin->input(event, model, &menu_style_helpers);
+                        handled_by_plugin = true;
+                    }
+                },
+                handled_by_plugin);
+            if(!handled_by_plugin) {
                 switch(event->key) {
                 case InputKeyUp:
                     menu_process_up(menu);
@@ -348,8 +466,7 @@ static void menu_scroll_timer_callback(void* context) {
 
 static void menu_enter(void* context) {
     Menu* menu = context;
-    menu->style_load_failed = false;
-    menu_ensure_style_plugin(menu, false);
+    menu_request_style_plugin(menu, true, false);
     with_view_model(
         menu->view,
         MenuModel * model,
@@ -383,9 +500,6 @@ Menu* menu_alloc(void) {
     Menu* menu = malloc(sizeof(Menu));
     menu->view = view_alloc();
     menu->style_plugin_manager = NULL;
-    menu->style_plugin = NULL;
-    menu->loaded_style = MenuStyleList;
-    menu->style_load_failed = false;
 
     view_set_context(menu->view, menu);
     view_allocate_model(menu->view, ViewModelTypeLocking, sizeof(MenuModel));
@@ -406,8 +520,17 @@ Menu* menu_alloc(void) {
             model->vertical_offset = 0;
             model->style_plugin = NULL;
             model->loaded_style = MenuStyleList;
+            model->requested_style = MenuStyleList;
+            model->style_request_seq = 0;
+            model->style_handled_seq = 0;
+            model->style_load_failed = false;
+            model->style_worker_stop = false;
         },
         true);
+
+    menu->style_worker = furi_thread_alloc_ex(
+        "MenuStyleWorker", MENU_STYLE_WORKER_STACK_SIZE, menu_style_worker, menu);
+    furi_thread_start(menu->style_worker);
 
     return menu;
 }
@@ -415,8 +538,24 @@ Menu* menu_alloc(void) {
 void menu_free(Menu* menu) {
     furi_check(menu);
 
+    with_view_model(
+        menu->view,
+        MenuModel * model,
+        {
+            model->style_worker_stop = true;
+            model->style_plugin = NULL;
+            model->loaded_style = MenuStyleList;
+        },
+        false);
+    furi_thread_flags_set(furi_thread_get_id(menu->style_worker), MenuStyleWorkerFlagStop);
+    furi_thread_join(menu->style_worker);
+    furi_thread_free(menu->style_worker);
+
     menu_reset(menu);
-    menu_unload_style_plugin(menu, false);
+    if(menu->style_plugin_manager) {
+        plugin_manager_free(menu->style_plugin_manager);
+        menu->style_plugin_manager = NULL;
+    }
     with_view_model(menu->view, MenuModel * model, { MenuItemArray_clear(model->items); }, false);
     view_free(menu->view);
     furi_timer_free(menu->scroll_timer);

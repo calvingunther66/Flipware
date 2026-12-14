@@ -102,8 +102,27 @@ jobs:
             cp "$found" release-files/
           done
           cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"
+
+      - name: "Build curated .fap catalog"
+        run: |
+          set -e
+          python3 -m pip install --quiet --upgrade ufbt
+          python3 .github/workflow_data/build_catalog.py \
+            --tag "$TAG" \
+            --api-csv targets/f7/api_symbols.csv \
+            --manifest .github/workflow_data/catalog_apps.json \
+            --sdk "release-files/flipper-z-f7-sdk-$TAG.zip" \
+            --out-dir release-files \
+            --allow-partial
+
+      - name: "Generate SHA256SUMS"
+        run: |
+          set -e
+          shopt -s nullglob
           python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
-            release-files/flipper-z-f7-* release-files/flipware-auth-* release-files/flipware-vgm-*.uf2
+            release-files/flipper-z-f7-* release-files/flipware-auth-* \
+            release-files/flipware-vgm-*.uf2 \
+            release-files/catalog.json release-files/*.fap
           (cd release-files && sha256sum --check SHA256SUMS)
           cat release-files/SHA256SUMS
 

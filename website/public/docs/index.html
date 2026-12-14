@@ -15,6 +15,7 @@
     <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
     <nav aria-label="Primary">
       <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
       <a href="/files/">Files</a>
       <a href="/asset-packs/">Asset Packs</a>
       <a href="/demo/">Demo</a>
@@ -39,6 +40,7 @@
       <h2>Guides</h2>
       <ul class="links">
         <li><a href="https://github.com/calvingunther66/flipware/wiki/Installing-and-Updating">Installing and updating</a> <span>web installer, qFlipper, SD card, going back</span></li>
+        <li><a href="/apps/">Apps catalog</a> <span>install ABI-matched API 88.3 <code>.fap</code> apps over USB or download them directly</span></li>
         <li><a href="/asset-packs/">Asset packs</a> <span>browse community animations, icons and fonts and install, update or remove them over USB or ZIP</span></li>
         <li><a href="https://github.com/calvingunther66/flipware/wiki/Features">Features</a> <span>everything Flipware adds to Momentum, and what's been tested on a real Flipper</span></li>
         <li><a href="https://github.com/calvingunther66/flipware/wiki/Video-Game-Module">Video Game Module</a> <span>coprocessor offload, GPIO expander, desktop over HDMI and USB</span></li>
@@ -48,6 +50,25 @@
         <li><a href="https://github.com/calvingunther66/flipware/wiki/Building-from-Source">Building from source</a> <span>toolchain, <code>./fbt</code>, flashing your own build</span></li>
         <li><a href="https://github.com/calvingunther66/flipware/wiki/Contributing">Contributing</a> <span>issues, pull requests and the changelog</span></li>
       </ul>
+    </section>
+
+    <section id="rebuild-fap">
+      <h2>Rebuilding third-party <code>.fap</code> apps (API 88.3)</h2>
+      <p class="note">Need a Momentum 87.x or unlisted app that is not in the <a href="/apps/">Apps catalog</a>?
+        Point <a href="https://pypi.org/project/ufbt/">uFBT</a> at the release SDK archive
+        (<code>flipper-z-f7-sdk-&lt;tag&gt;.zip</code>) from the
+        <a href="https://github.com/calvingunther66/flipware/releases/latest">latest Flipware release</a>
+        (or browse <a href="/releases/">Releases</a>) and compile the app locally. If the app used the
+        94 Infrared button icons removed from firmware flash in API 88.0, add <code>fap_libs=["assets"]</code>
+        to its <code>application.fam</code>.</p>
+      <div class="code">
+        <button class="copy" type="button" data-copy="rebuild-fap-cmd">Copy</button>
+<pre tabindex="0" role="region" aria-label="Rebuild .fap commands"><code id="rebuild-fap-cmd">pip install --upgrade ufbt
+ufbt update --url=https://github.com/calvingunther66/Flipware/releases/download/&lt;tag&gt;/flipper-z-f7-sdk-&lt;tag&gt;.zip
+cd /path/to/your-app
+ufbt</code></pre>
+        <span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span>
+      </div>
     </section>
 
     <section id="reference">

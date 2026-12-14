@@ -1562,29 +1562,30 @@ NfcCommand mf_classic_poller_handler_nested_collect_nt_enc(MfClassicPoller* inst
     return command;
 }
 
-static MfClassicKey* search_dicts_for_nonce_key(
+MfClassicKey* mf_classic_poller_search_dicts_for_nonce_key(
     MfClassicPollerDictAttackContext* dict_attack_ctx,
     MfClassicNestedNonceArray* nonce_array,
     KeysDict* system_dict,
     KeysDict* user_dict,
     bool is_weak) {
+    furi_assert(dict_attack_ctx);
+    furi_assert(nonce_array);
+
     MfClassicKey stack_key;
     KeysDict* dicts[] = {user_dict, system_dict};
     bool is_resumed = dict_attack_ctx->nested_phase == MfClassicNestedPhaseDictAttackResume;
-    bool found_resume_point = false;
 
-    for(int i = 0; i < 2; i++) {
+    if(!is_resumed) {
+        for(size_t i = 0; i < COUNT_OF(dicts); i++) {
+            if(dicts[i]) keys_dict_rewind(dicts[i]);
+        }
+        dict_attack_ctx->nested_dict_index = 0;
+    }
+
+    for(size_t i = dict_attack_ctx->nested_dict_index; i < COUNT_OF(dicts); i++) {
+        dict_attack_ctx->nested_dict_index = i;
         if(!dicts[i]) continue;
-        keys_dict_rewind(dicts[i]);
         while(keys_dict_get_next_key(dicts[i], stack_key.data, sizeof(MfClassicKey))) {
-            if(is_resumed && !found_resume_point) {
-                found_resume_point =
-                    (memcmp(
-                         dict_attack_ctx->current_key.data,
-                         stack_key.data,
-                         sizeof(MfClassicKey)) == 0);
-                continue;
-            }
             bool full_match = true;
             for(uint8_t j = 0; j < nonce_array->count; j++) {
                 // Verify nonce matches encrypted parity bits for all nonces
@@ -1609,6 +1610,7 @@ static MfClassicKey* search_dicts_for_nonce_key(
         }
     }
 
+    dict_attack_ctx->nested_dict_index = COUNT_OF(dicts);
     return NULL;
 }
 
@@ -1701,7 +1703,7 @@ NfcCommand mf_classic_poller_handler_nested_dict_attack(MfClassicPoller* instanc
         if((is_weak && (dict_attack_ctx->nested_nonce.count == 1)) ||
            (is_last_iter_for_hard_key && (dict_attack_ctx->nested_nonce.count == 8))) {
             // Identify key candidates
-            MfClassicKey* key_candidate = search_dicts_for_nonce_key(
+            MfClassicKey* key_candidate = mf_classic_poller_search_dicts_for_nonce_key(
                 dict_attack_ctx,
                 &dict_attack_ctx->nested_nonce,
                 dict_attack_ctx->mf_classic_system_dict,

@@ -1,5 +1,6 @@
 #include <core/common_defines.h>
 #include <core/memmgr.h>
+#include <core/memmgr_heap.h>
 #include <core/record.h>
 #include <rpc/rpc.h>
 #include <rpc/rpc_i.h>
@@ -19,6 +20,8 @@
 #define MAX_NAME_LENGTH 254
 
 static const size_t MAX_DATA_SIZE = 512;
+static const size_t STAGING_BUFFER_SIZE = 4096;
+static const size_t STAGING_HEAP_RESERVE = 1024;
 
 typedef enum {
     RpcStorageStateIdle = 0,
@@ -29,9 +32,54 @@ typedef struct {
     RpcSession* session;
     Storage* api;
     File* file;
+    uint8_t* write_buffer;
+    size_t write_buffer_used;
     RpcStorageState state;
     uint32_t current_command_id;
 } RpcStorageSystem;
+
+static RpcStorageStats rpc_storage_stats = {0};
+
+void rpc_system_storage_get_stats(RpcStorageStats* stats) {
+    furi_assert(stats);
+    *stats = rpc_storage_stats;
+}
+
+void rpc_system_storage_reset_stats(void) {
+    memset(&rpc_storage_stats, 0, sizeof(rpc_storage_stats));
+}
+
+static uint8_t* rpc_system_storage_alloc_staging_buffer(void) {
+    if(memmgr_heap_get_max_free_block() < STAGING_BUFFER_SIZE + STAGING_HEAP_RESERVE) {
+        return NULL;
+    }
+    return malloc(STAGING_BUFFER_SIZE);
+}
+
+static size_t rpc_system_storage_file_read(File* file, void* buffer, size_t size) {
+    size_t bytes_read = storage_file_read(file, buffer, size);
+    rpc_storage_stats.read_calls++;
+    rpc_storage_stats.read_bytes += bytes_read;
+    return bytes_read;
+}
+
+static size_t rpc_system_storage_file_write(File* file, const void* buffer, size_t size) {
+    size_t bytes_written = storage_file_write(file, buffer, size);
+    rpc_storage_stats.write_calls++;
+    rpc_storage_stats.write_bytes += bytes_written;
+    return bytes_written;
+}
+
+static bool rpc_system_storage_write_flush(RpcStorageSystem* rpc_storage) {
+    if(rpc_storage->write_buffer_used == 0) {
+        return true;
+    }
+    size_t to_write = rpc_storage->write_buffer_used;
+    size_t written =
+        rpc_system_storage_file_write(rpc_storage->file, rpc_storage->write_buffer, to_write);
+    rpc_storage->write_buffer_used = 0;
+    return (written == to_write);
+}
 
 static void rpc_system_storage_reset_state(
     RpcStorageSystem* rpc_storage,
@@ -49,8 +97,12 @@ static void rpc_system_storage_reset_state(
         }
 
         if(rpc_storage->state == RpcStorageStateWriting) {
+            free(rpc_storage->write_buffer);
+            rpc_storage->write_buffer = NULL;
+            rpc_storage->write_buffer_used = 0;
             storage_file_close(rpc_storage->file);
             storage_file_free(rpc_storage->file);
+            rpc_storage->file = NULL;
         }
 
         rpc_storage->state = RpcStorageStateIdle;
@@ -388,46 +440,61 @@ static void rpc_system_storage_read_process(const PB_Main* request, void* contex
 
     /* use same message memory to send response */
     PB_Main* response = malloc(sizeof(PB_Main));
+    memset(response, 0, sizeof(PB_Main));
     const char* path = request->content.storage_read_request.path;
     File* file = storage_file_alloc(rpc_storage->api);
     bool fs_operation_success = storage_file_open(file, path, FSAM_READ, FSOM_OPEN_EXISTING);
 
     if(fs_operation_success) {
         size_t size_left = storage_file_size(file);
-        do {
-            response->command_id = request->command_id;
-            response->which_content = PB_Main_storage_read_response_tag;
-            response->command_status = PB_CommandStatus_OK;
 
-            size_t read_size = MIN(size_left, MAX_DATA_SIZE);
-            if(read_size) {
-                response->content.storage_read_response.has_file = true;
-                response->content.storage_read_response.file.data =
-                    malloc(PB_BYTES_ARRAY_T_ALLOCSIZE(read_size));
-                uint8_t* buffer = &response->content.storage_read_response.file.data->bytes[0];
-                uint16_t* read_size_msg = &response->content.storage_read_response.file.data->size;
+        response->command_id = request->command_id;
+        response->which_content = PB_Main_storage_read_response_tag;
+        response->command_status = PB_CommandStatus_OK;
+        response->content.storage_read_response.has_file = true;
 
-                *read_size_msg = storage_file_read(file, buffer, read_size);
-                size_left -= *read_size_msg;
-                fs_operation_success = (*read_size_msg == read_size);
+        size_t chunk_cap = MIN(size_left, MAX_DATA_SIZE);
+        /* An empty file gives PB_BYTES_ARRAY_T_ALLOCSIZE(0), which is smaller
+         * than pb_bytes_array_t itself, so never allocate less than the struct. */
+        pb_bytes_array_t* chunk_data =
+            malloc(MAX(PB_BYTES_ARRAY_T_ALLOCSIZE(chunk_cap), sizeof(pb_bytes_array_t)));
+        response->content.storage_read_response.file.data = chunk_data;
 
-                response->has_next = fs_operation_success && (size_left > 0);
-            } else {
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Warray-bounds"
-                response->content.storage_read_response.file.data =
-                    malloc(PB_BYTES_ARRAY_T_ALLOCSIZE(0));
-                response->content.storage_read_response.file.data->size = 0;
-#pragma GCC diagnostic pop
-                response->content.storage_read_response.has_file = true;
-                response->has_next = false;
-                fs_operation_success = true;
+        if(size_left == 0) {
+            chunk_data->size = 0;
+            response->has_next = false;
+            rpc_send(session, response);
+        } else {
+            uint8_t* staging_buf =
+                (size_left > MAX_DATA_SIZE) ? rpc_system_storage_alloc_staging_buffer() : NULL;
+            uint8_t* read_buf = staging_buf ? staging_buf : chunk_data->bytes;
+            size_t read_cap = staging_buf ? STAGING_BUFFER_SIZE : MAX_DATA_SIZE;
+
+            while(size_left != 0) {
+                size_t batch_size = MIN(size_left, read_cap);
+                size_t bytes_read = rpc_system_storage_file_read(file, read_buf, batch_size);
+                if(bytes_read != batch_size) {
+                    fs_operation_success = false;
+                    break;
+                }
+
+                size_t offset = 0;
+                while(offset < bytes_read) {
+                    size_t chunk_size = MIN(bytes_read - offset, MAX_DATA_SIZE);
+                    if(staging_buf) {
+                        memcpy(chunk_data->bytes, staging_buf + offset, chunk_size);
+                    }
+                    chunk_data->size = chunk_size;
+                    offset += chunk_size;
+                    size_left -= chunk_size;
+                    response->has_next = (size_left > 0);
+                    rpc_send(session, response);
+                }
             }
+            free(staging_buf);
+        }
 
-            if(fs_operation_success) {
-                rpc_send_and_release(session, response);
-            }
-        } while((size_left != 0) && fs_operation_success);
+        pb_release(&PB_Main_msg, response);
     }
 
     if(!fs_operation_success) {
@@ -470,9 +537,14 @@ static void rpc_system_storage_write_process(const PB_Main* request, void* conte
         rpc_storage->file = storage_file_alloc(rpc_storage->api);
         rpc_storage->current_command_id = request->command_id;
         rpc_storage->state = RpcStorageStateWriting;
+        rpc_storage->write_buffer = NULL;
+        rpc_storage->write_buffer_used = 0;
         const char* path = request->content.storage_write_request.path;
         fs_operation_success =
             storage_file_open(rpc_storage->file, path, FSAM_WRITE, FSOM_CREATE_ALWAYS);
+        if(fs_operation_success && request->has_next) {
+            rpc_storage->write_buffer = rpc_system_storage_alloc_staging_buffer();
+        }
     }
 
     File* file = rpc_storage->file;
@@ -484,8 +556,34 @@ static void rpc_system_storage_write_process(const PB_Main* request, void* conte
            request->content.storage_write_request.file.data->size) {
             uint8_t* buffer = request->content.storage_write_request.file.data->bytes;
             size_t buffer_size = request->content.storage_write_request.file.data->size;
-            size_t written_size = storage_file_write(file, buffer, buffer_size);
-            fs_operation_success = (written_size == buffer_size);
+
+            if(rpc_storage->write_buffer) {
+                size_t offset = 0;
+                while(offset < buffer_size) {
+                    size_t space = STAGING_BUFFER_SIZE - rpc_storage->write_buffer_used;
+                    size_t to_copy = MIN(buffer_size - offset, space);
+                    memcpy(
+                        rpc_storage->write_buffer + rpc_storage->write_buffer_used,
+                        buffer + offset,
+                        to_copy);
+                    rpc_storage->write_buffer_used += to_copy;
+                    offset += to_copy;
+
+                    if(rpc_storage->write_buffer_used == STAGING_BUFFER_SIZE) {
+                        if(!rpc_system_storage_write_flush(rpc_storage)) {
+                            fs_operation_success = false;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                size_t written_size = rpc_system_storage_file_write(file, buffer, buffer_size);
+                fs_operation_success = (written_size == buffer_size);
+            }
+        }
+
+        if(fs_operation_success && !request->has_next) {
+            fs_operation_success = rpc_system_storage_write_flush(rpc_storage);
         }
 
         send_response = !request->has_next;
@@ -773,7 +871,11 @@ void* rpc_system_storage_alloc(RpcSession* session) {
     RpcStorageSystem* rpc_storage = malloc(sizeof(RpcStorageSystem));
     rpc_storage->api = furi_record_open(RECORD_STORAGE);
     rpc_storage->session = session;
+    rpc_storage->file = NULL;
+    rpc_storage->write_buffer = NULL;
+    rpc_storage->write_buffer_used = 0;
     rpc_storage->state = RpcStorageStateIdle;
+    rpc_storage->current_command_id = 0;
 
     RpcHandler rpc_handler = {
         .message_handler = NULL,

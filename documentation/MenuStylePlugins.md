@@ -31,8 +31,8 @@ Each non-List style lives under `applications/services/gui/modules/menu_styles/`
 
 ## Lifecycle and fallback
 
-1. **Load on enter:** When `menu_enter()` runs (or if `momentum_settings.menu_style` changes while open) and the active style is not `MenuStyleList`, `menu.c` loads `/ext/apps_data/gui/plugins/<name>.fal` via `PluginManager` (`MENU_STYLE_PLUGIN_APP_ID = "gui"`, `MENU_STYLE_PLUGIN_API_VERSION = 1`).
-2. **Unload on free:** `menu_free()` clears the model pointer and frees the `PluginManager`, leaving 0 bytes of plugin RAM allocated when the menu is closed.
+1. **Async load on enter and style switch:** When `menu_enter()` runs (or if `momentum_settings.menu_style` changes while open) and the active style is not `MenuStyleList`, `menu.c` queues a non-blocking request on its internal background worker thread (`MenuStyleWorker`) to load `/ext/apps_data/gui/plugins/<name>.fal` via `PluginManager` (`MENU_STYLE_PLUGIN_APP_ID = "gui"`, `MENU_STYLE_PLUGIN_API_VERSION = 1`). Resident `MenuStyleList` renders immediately while the plugin loads, and the worker updates `MenuModel` and triggers a redraw once ready.
+2. **Unload on free:** `menu_free()` signals and joins `MenuStyleWorker`, clears the model pointer, and frees the `PluginManager`, leaving 0 bytes of plugin RAM allocated when the menu is closed.
 3. **Fallback:** If the SD card is absent, the `.fal` file is missing, or the plugin API version mismatches, `menu.c` logs `FURI_LOG_W("Menu", "Failed to load menu style ..., falling back to List")` once per enter and falls back seamlessly to resident `MenuStyleList`.
 
 ## Measured flash savings (`f7`, `COMPACT=1 DEBUG=0`)

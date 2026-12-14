@@ -176,14 +176,7 @@ void subghz_environment_unload_plugins(SubGhzEnvironment* instance) {
     instance->plugins = NULL;
 }
 
-bool subghz_environment_load_plugins(SubGhzEnvironment* instance) {
-    furi_check(instance);
-
-    subghz_environment_unload_plugins(instance);
-    instance->protocol_registry = &subghz_protocol_registry;
-
-    Storage* storage = furi_record_open(RECORD_STORAGE);
-    subghz_environment_ensure_plugin_assets(storage);
+static size_t subghz_environment_scan_plugin_dir(Storage* storage, char*** out_names) {
     File* dir = storage_file_alloc(storage);
     char** names = NULL;
     size_t name_count = 0;
@@ -204,12 +197,30 @@ bool subghz_environment_load_plugins(SubGhzEnvironment* instance) {
             names[name_count++] = copy;
         }
         storage_dir_close(dir);
-    } else {
-        FURI_LOG_I(TAG, "Plugin directory missing: %s", SUBGHZ_ENV_PLUGINS_DIR);
     }
     storage_file_free(dir);
+    *out_names = names;
+    return name_count;
+}
+
+bool subghz_environment_load_plugins(SubGhzEnvironment* instance) {
+    furi_check(instance);
+
+    subghz_environment_unload_plugins(instance);
+    instance->protocol_registry = &subghz_protocol_registry;
+
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    char** names = NULL;
+    size_t name_count = subghz_environment_scan_plugin_dir(storage, &names);
+    if(name_count == 0) {
+        free(names);
+        names = NULL;
+        subghz_environment_ensure_plugin_assets(storage);
+        name_count = subghz_environment_scan_plugin_dir(storage, &names);
+    }
 
     if(name_count == 0) {
+        FURI_LOG_I(TAG, "Plugin directory missing: %s", SUBGHZ_ENV_PLUGINS_DIR);
         free(names);
         furi_record_close(RECORD_STORAGE);
         return false;

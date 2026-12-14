@@ -18,6 +18,8 @@ typedef enum {
 
 typedef struct {
     const SubGhzDevice* radio_device;
+    SubGhzEnvironment* environment;
+    bool plugins_loaded;
     int frequency;
     bool is_external;
     JsSubghzRadioState state;
@@ -248,19 +250,6 @@ static void js_subghz_transmit_file(struct mjs* mjs) {
         return;
     }
 
-    SubGhzEnvironment* environment = subghz_environment_alloc();
-    if(!subghz_environment_load_keystore(environment, SUBGHZ_KEYSTORE_DIR_NAME)) {
-        FURI_LOG_W(TAG, "Load_keystore keeloq_mfcodes - failed to load");
-    }
-    if(!subghz_environment_load_keystore(environment, SUBGHZ_KEYSTORE_DIR_USER_NAME)) {
-        FURI_LOG_W(TAG, "Load_keystore keeloq_mfcodes_user - failed to load");
-    }
-    subghz_environment_set_alutech_at_4n_rainbow_table_file_name(
-        environment, SUBGHZ_ALUTECH_AT_4N_DIR_NAME);
-    subghz_environment_set_nice_flor_s_rainbow_table_file_name(
-        environment, SUBGHZ_NICE_FLOR_S_DIR_NAME);
-    subghz_environment_load_plugins(environment);
-
     FuriString* temp_str = furi_string_alloc();
     SubGhzTransmitter* transmitter = NULL;
     uint32_t temp_data32 = 0;
@@ -360,7 +349,31 @@ static void js_subghz_transmit_file(struct mjs* mjs) {
             repeat = 1;
         }
 
-        transmitter = subghz_transmitter_alloc_init(environment, furi_string_get_cstr(temp_str));
+        if(!js_subghz->environment) {
+            SubGhzEnvironment* environment = subghz_environment_alloc();
+            if(!subghz_environment_load_keystore(environment, SUBGHZ_KEYSTORE_DIR_NAME)) {
+                FURI_LOG_W(TAG, "Load_keystore keeloq_mfcodes - failed to load");
+            }
+            if(!subghz_environment_load_keystore(environment, SUBGHZ_KEYSTORE_DIR_USER_NAME)) {
+                FURI_LOG_W(TAG, "Load_keystore keeloq_mfcodes_user - failed to load");
+            }
+            subghz_environment_set_alutech_at_4n_rainbow_table_file_name(
+                environment, SUBGHZ_ALUTECH_AT_4N_DIR_NAME);
+            subghz_environment_set_nice_flor_s_rainbow_table_file_name(
+                environment, SUBGHZ_NICE_FLOR_S_DIR_NAME);
+            subghz_environment_set_protocol_registry(environment, &subghz_protocol_registry);
+            js_subghz->environment = environment;
+        }
+
+        if(!js_subghz->plugins_loaded &&
+           !subghz_protocol_registry_get_by_name(
+               &subghz_protocol_registry, furi_string_get_cstr(temp_str))) {
+            subghz_environment_load_plugins(js_subghz->environment);
+            js_subghz->plugins_loaded = true;
+        }
+
+        transmitter =
+            subghz_transmitter_alloc_init(js_subghz->environment, furi_string_get_cstr(temp_str));
         if(!transmitter) {
             mjs_prepend_errorf(mjs, MJS_INTERNAL_ERROR, "Failed to init transmitter");
             break;
@@ -417,8 +430,10 @@ static void js_subghz_transmit_file(struct mjs* mjs) {
     if(transmitter) {
         subghz_transmitter_free(transmitter);
     }
+    if(js_subghz->environment) {
+        subghz_environment_reset_keeloq(js_subghz->environment);
+    }
     furi_string_free(temp_str);
-    subghz_environment_free(environment);
 
     if(fff_raw) {
         flipper_format_free(fff_raw);
@@ -489,7 +504,7 @@ static void js_subghz_end(struct mjs* mjs) {
 
 static void* js_subghz_create(struct mjs* mjs, mjs_val_t* object, JsModules* modules) {
     UNUSED(modules);
-    JsSubghzInst* js_subghz = malloc(sizeof(JsSubghzInst));
+    JsSubghzInst* js_subghz = calloc(1, sizeof(JsSubghzInst));
     mjs_val_t subghz_obj = mjs_mk_object(mjs);
 
     subghz_devices_init();
@@ -517,6 +532,10 @@ static void js_subghz_destroy(void* inst) {
     if(js_subghz->radio_device) {
         subghz_devices_sleep(js_subghz->radio_device);
         radio_device_loader_end(js_subghz->radio_device);
+    }
+
+    if(js_subghz->environment) {
+        subghz_environment_free(js_subghz->environment);
     }
 
     subghz_devices_deinit();

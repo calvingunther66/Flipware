@@ -2784,6 +2784,97 @@ static void test_hmac_secret_requires_up_or_uv(void) {
     passkey_store_set_host_test_env(NULL, NULL, NULL, NULL);
 }
 
+static void test_enclave_mac_key_reuse(void) {
+    char base_tmpl[] = "/tmp/u2f_reuse_XXXXXX";
+    char* base_dir = mkdtemp(base_tmpl);
+    assert(base_dir != NULL);
+
+    char store_dir[256];
+    char state_path[256];
+    snprintf(store_dir, sizeof(store_dir), "%s/passkeys", base_dir);
+    snprintf(state_path, sizeof(state_path), "%s/int_state.bin", base_dir);
+    assert(mkdir(store_dir, 0700) == 0);
+
+    HardeningHostCtx hctx = {0};
+    passkey_store_set_host_test_env(state_path, hardening_rtc_get, hardening_rtc_set, &hctx);
+
+    /* 1. Empty passkey directory performs zero MAC key derivations */
+    Fido2CredentialStore store;
+    fido2_crypto_test_reset_enclave_seal_count();
+    assert(passkey_store_init(&store, store_dir));
+    assert(store.count == 0);
+    assert(fido2_crypto_test_get_enclave_seal_count() == 0);
+
+    /* 2. Populate FIDO2_MAX_CREDENTIALS (32) passkeys and verify passkey_store_init derives MAC key once */
+    for(size_t i = 0; i < FIDO2_MAX_CREDENTIALS; i++) {
+        char rp_id[48];
+        char user_name[48];
+        uint8_t uid[4] = {(uint8_t)i, 0xA5, 0x5A, (uint8_t)(i ^ 0xFFU)};
+        snprintf(rp_id, sizeof(rp_id), "rp%zu.example", i);
+        snprintf(user_name, sizeof(user_name), "user%zu", i);
+
+        Fido2CredentialRecord rec;
+        assert(passkey_store_prepare_credential(
+            &rec, rp_id, uid, sizeof(uid), user_name, user_name, true, 1, false));
+        assert(passkey_store_add(&store, store_dir, &rec));
+    }
+    assert(store.count == FIDO2_MAX_CREDENTIALS);
+
+    Fido2CredentialStore reloaded;
+    fido2_crypto_test_reset_enclave_seal_count();
+    assert(passkey_store_init(&reloaded, store_dir));
+    assert(reloaded.count == FIDO2_MAX_CREDENTIALS);
+    assert(fido2_crypto_test_get_enclave_seal_count() == 1);
+
+    /* Spot-check single-record load still unseals properly with a stack-local MAC key */
+    Fido2CredentialRecord loaded_rec;
+    fido2_crypto_test_reset_enclave_seal_count();
+    assert(passkey_store_load_by_index(&reloaded, store_dir, 0, &loaded_rec));
+    assert(loaded_rec.in_use);
+    assert(fido2_crypto_test_get_enclave_seal_count() == 1);
+
+    /* 3. Fresh passkey_state_load derives MAC key once + seals state once = 2 enclave seals */
+    PasskeyStoreState state;
+    fido2_crypto_test_reset_enclave_seal_count();
+    assert(passkey_state_load(&state));
+    assert(state.initialized && !state.rollback_detected);
+    assert(fido2_crypto_test_get_enclave_seal_count() == 2);
+
+    /* 4. passkey_state_save derives MAC key once + seals state once = 2 enclave seals */
+    state.counter_floor = 42;
+    fido2_crypto_test_reset_enclave_seal_count();
+    assert(passkey_state_save(&state));
+    assert(fido2_crypto_test_get_enclave_seal_count() == 2);
+
+    /* 5. Normal passkey_state_load shares MAC key between int_unseal and rtc_compute_tag = 1 enclave seal */
+    PasskeyStoreState loaded_state;
+    fido2_crypto_test_reset_enclave_seal_count();
+    assert(passkey_state_load(&loaded_state));
+    assert(loaded_state.initialized && !loaded_state.rollback_detected);
+    assert(loaded_state.generation == state.generation);
+    assert(loaded_state.counter_floor == 42);
+    assert(fido2_crypto_test_get_enclave_seal_count() == 1);
+
+    /* 6. Rollback when /int state is missing performs zero MAC key derivations */
+    assert(unlink(state_path) == 0);
+    PasskeyStoreState rollback_state;
+    fido2_crypto_test_reset_enclave_seal_count();
+    assert(passkey_state_load(&rollback_state));
+    assert(rollback_state.initialized && rollback_state.rollback_detected);
+    assert(fido2_crypto_test_get_enclave_seal_count() == 0);
+
+    /* 7. Wipe all removes all .pk files */
+    assert(passkey_store_wipe_all(&reloaded, store_dir));
+    assert(reloaded.count == 0);
+    Fido2CredentialStore after_wipe;
+    fido2_crypto_test_reset_enclave_seal_count();
+    assert(passkey_store_init(&after_wipe, store_dir));
+    assert(after_wipe.count == 0);
+    assert(fido2_crypto_test_get_enclave_seal_count() == 0);
+
+    passkey_store_set_host_test_env(NULL, NULL, NULL, NULL);
+}
+
 int main(void) {
     test_cbor_codec();
     test_ctap2_full_flow();
@@ -2794,6 +2885,7 @@ int main(void) {
     test_config_requires_auth();
     test_pin_anti_rollback();
     test_hmac_secret_requires_up_or_uv();
+    test_enclave_mac_key_reuse();
     printf("u2f_ctap2 host tests passed!\n");
     return 0;
 }

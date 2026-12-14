@@ -498,3 +498,123 @@ test("/api/asset-packs/download rejects off-origin URLs even if listed in catalo
     },
   );
 });
+
+test("/api/apps proxies latest release catalog.json with CORS headers and caches it", async () => {
+  const catalog = {
+    schema_version: 1,
+    tag: "flpw-003",
+    api_version: "88.3",
+    sdk_asset: "flipper-z-f7-sdk-flpw-003.zip",
+    apps: [
+      {
+        id: "nfc_magic",
+        name: "NFC Magic",
+        category: "NFC",
+        file: "nfc_magic.fap",
+        sha256: SHA,
+      },
+    ],
+  };
+  const releasesWithCatalog = [
+    {
+      tag_name: "flpw-003",
+      name: "flpw-003",
+      prerelease: false,
+      draft: false,
+      published_at: "2026-12-10T00:00:00Z",
+      html_url: `https://github.com/${REPO}/releases/tag/flpw-003`,
+      body: "Notes",
+      assets: [
+        { name: "catalog.json", size: 512, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/catalog.json` },
+        { name: "nfc_magic.fap", size: 42000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/nfc_magic.fap` },
+        { name: "flipper-z-f7-sdk-flpw-003.zip", size: 1000000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/flipper-z-f7-sdk-flpw-003.zip` },
+        { name: "SHA256SUMS", size: 200, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/SHA256SUMS` },
+      ],
+    },
+  ];
+
+  await withCache(async (callCached) => {
+    await withFetch(
+      (url) => {
+        if (url.startsWith("https://api.github.com/")) return Response.json(releasesWithCatalog);
+        if (url === `https://github.com/${REPO}/releases/download/flpw-003/catalog.json`) {
+          return Response.json(catalog);
+        }
+        return new Response("unexpected", { status: 500 });
+      },
+      async (seen) => {
+        const res1 = await callCached("/api/apps");
+        assert.equal(res1.status, 200);
+        assert.equal(res1.headers.get("access-control-allow-origin"), "*");
+        const body = await res1.json();
+        assert.equal(body.tag, "flpw-003");
+        assert.equal(body.api_version, "88.3");
+        assert.equal(body.apps.length, 1);
+        assert.equal(body.apps[0].file, "nfc_magic.fap");
+        assert.equal(body.sdk_url, `https://github.com/${REPO}/releases/download/flpw-003/flipper-z-f7-sdk-flpw-003.zip`);
+
+        const res2 = await callCached("/api/apps");
+        assert.equal(res2.status, 200);
+        assert.equal(seen.length, 2); // releases + catalog.json, then cached
+      },
+    );
+  });
+});
+
+test("/api/apps returns empty catalog gracefully when no release has catalog.json yet", async () => {
+  await withFetch(
+    (url) => {
+      if (url.startsWith("https://api.github.com/")) return Response.json(RELEASES);
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("access-control-allow-origin"), "*");
+      const body = await res.json();
+      assert.equal(body.tag, "flpw-002");
+      assert.deepEqual(body.apps, []);
+    },
+  );
+});
+
+test("/api/apps/download serves only signed .fap assets in SHA256SUMS with CORS headers", async () => {
+  const fapBytes = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 2, 3]);
+  await withFetch(
+    (url) => {
+      if (url === `https://github.com/${REPO}/releases/download/flpw-003/SHA256SUMS`) {
+        return new Response(`${SHA}  nfc_magic.fap\n`);
+      }
+      if (url === `https://github.com/${REPO}/releases/download/flpw-003/nfc_magic.fap`) {
+        return new Response(fapBytes, { headers: { "content-length": String(fapBytes.length) } });
+      }
+      return new Response("not found", { status: 404 });
+    },
+    async (seen) => {
+      const ok = await call("/api/apps/download/flpw-003/nfc_magic.fap");
+      assert.equal(ok.status, 200);
+      assert.equal(ok.headers.get("access-control-allow-origin"), "*");
+      assert.equal(ok.headers.get("content-type"), "application/octet-stream");
+      assert.equal(ok.headers.get("cache-control"), "public, max-age=3600");
+      assert.deepEqual(new Uint8Array(await ok.arrayBuffer()), fapBytes);
+
+      // Unsigned .fap not listed in SHA256SUMS must be rejected with 400
+      const unsigned = await call("/api/apps/download/flpw-003/unsigned.fap");
+      assert.equal(unsigned.status, 400);
+      assert.equal(unsigned.headers.get("access-control-allow-origin"), "*");
+
+      // Path traversal and non-.fap files must be rejected without touching GitHub
+      const beforeBad = seen.length;
+      for (const bad of [
+        "/api/apps/download/flpw-003/evil.sh",
+        "/api/apps/download/..%2F..%2Fx/nfc_magic.fap",
+        "/api/apps/download/flpw-003/..%2Fnfc_magic.fap",
+      ]) {
+        const res = await call(bad);
+        assert.equal(res.status, 400, bad);
+      }
+      assert.equal(seen.length, beforeBad);
+    },
+  );
+});
+

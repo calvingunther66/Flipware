@@ -49,7 +49,7 @@ static void subghz_cli_radio_device_power_off(void) {
     furi_record_close(RECORD_POWER);
 }
 
-static SubGhzEnvironment* subghz_cli_environment_init(void) {
+static SubGhzEnvironment* subghz_cli_environment_init(bool load_plugins) {
     SubGhzEnvironment* environment = subghz_environment_alloc();
     if(subghz_environment_load_keystore(environment, SUBGHZ_KEYSTORE_DIR_NAME)) {
         printf("Load_keystore keeloq_mfcodes \033[0;32mOK\033[0m\r\n");
@@ -65,7 +65,11 @@ static SubGhzEnvironment* subghz_cli_environment_init(void) {
         environment, SUBGHZ_ALUTECH_AT_4N_DIR_NAME);
     subghz_environment_set_nice_flor_s_rainbow_table_file_name(
         environment, SUBGHZ_NICE_FLOR_S_DIR_NAME);
-    subghz_environment_load_plugins(environment);
+    if(load_plugins) {
+        subghz_environment_load_plugins(environment);
+    } else {
+        subghz_environment_set_protocol_registry(environment, &subghz_protocol_registry);
+    }
     return environment;
 }
 
@@ -343,7 +347,7 @@ void subghz_cli_command_rx(PipeSide* pipe, FuriString* args, void* context) {
     instance->stream =
         furi_stream_buffer_alloc(sizeof(LevelDuration) * 1024, sizeof(LevelDuration));
 
-    SubGhzEnvironment* environment = subghz_cli_environment_init();
+    SubGhzEnvironment* environment = subghz_cli_environment_init(true);
 
     SubGhzReceiver* receiver = subghz_receiver_alloc_init(environment);
     subghz_receiver_set_filter(receiver, SubGhzProtocolFlag_Decodable);
@@ -527,7 +531,7 @@ void subghz_cli_command_decode_raw(PipeSide* pipe, FuriString* args, void* conte
         // to their reserve, which is too small for its stream buffer and thread stack
         SubGhzFileEncoderWorker* file_worker_encoder = subghz_file_encoder_worker_alloc();
 
-        SubGhzEnvironment* environment = subghz_cli_environment_init();
+        SubGhzEnvironment* environment = subghz_cli_environment_init(true);
 
         SubGhzReceiver* receiver = subghz_receiver_alloc_init(environment);
         subghz_receiver_set_filter(receiver, SubGhzProtocolFlag_Decodable);
@@ -613,7 +617,7 @@ void subghz_cli_command_tx_from_file(PipeSide* pipe, FuriString* args, void* con
 
     subghz_devices_init();
 
-    SubGhzEnvironment* environment = subghz_cli_environment_init();
+    SubGhzEnvironment* environment = subghz_cli_environment_init(false);
 
     do {
         if(furi_string_size(args)) {
@@ -721,6 +725,11 @@ void subghz_cli_command_tx_from_file(PipeSide* pipe, FuriString* args, void* con
         if(!flipper_format_read_string(fff_data_file, "Protocol", temp_str)) {
             printf("subghz tx_from_file: \033[0;31mMissing protocol\033[0m\r\n");
             break;
+        }
+
+        if(!subghz_protocol_registry_get_by_name(
+               &subghz_protocol_registry, furi_string_get_cstr(temp_str))) {
+            subghz_environment_load_plugins(environment);
         }
 
         SubGhzProtocolStatus status;

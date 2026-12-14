@@ -120,3 +120,8 @@ bool fido2_crypto_enclave_unseal(
     const uint8_t* sealed,
     uint8_t* plain,
     size_t len);
+
+#ifdef U2F_HOST_TEST
+void fido2_crypto_test_reset_enclave_seal_count(void);
+uint32_t fido2_crypto_test_get_enclave_seal_count(void);
+#endif

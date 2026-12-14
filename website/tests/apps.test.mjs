@@ -1,0 +1,126 @@
+// Unit and MockFlipper RPC tests for website/public/js/flipper/apps.js.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+
+import { MockFlipper, loadProto } from "./mock-flipper.mjs";
+import { RpcSession } from "../public/js/flipper/rpc.js";
+import {
+  APPS_DIR,
+  AppInstallError,
+  checkApiCompatibility,
+  filterApps,
+  scanInstalledApps,
+  installApp,
+} from "../public/js/flipper/apps.js";
+
+const enc = new TextEncoder();
+const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
+const md5 = (buf) => createHash("md5").update(buf).digest("hex");
+
+async function connectMock(opts = {}) {
+  const flipper = new MockFlipper(await loadProto(), opts);
+  const session = new RpcSession(flipper);
+  await session.start();
+  return { flipper, session };
+}
+
+test("checkApiCompatibility distinguishes match, minor warning, and major mismatch", () => {
+  assert.equal(checkApiCompatibility("88.3", "88.3").level, "ok");
+  assert.equal(checkApiCompatibility("88.4", "88.3").level, "ok");
+
+  const minor = checkApiCompatibility("88.2", "88.3");
+  assert.equal(minor.level, "warn");
+  assert.equal(minor.compatible, true);
+
+  const major = checkApiCompatibility("87.1", "88.3");
+  assert.equal(major.level, "mismatch");
+  assert.equal(major.compatible, false);
+  assert.match(major.message, /87\.1/);
+  assert.match(major.message, /88\.3/);
+});
+
+test("filterApps filters by category and search query", () => {
+  const apps = [
+    { id: "a", name: "Sub-GHz Remote", category: "Sub-GHz", description: "Custom remote", file: "subghz_remote.fap" },
+    { id: "b", name: "NFC Magic", category: "NFC", description: "Write magic cards", file: "nfc_magic.fap" },
+    { id: "c", name: "UART Terminal", category: "GPIO", description: "Serial terminal", file: "uart_terminal.fap" },
+  ];
+  assert.equal(filterApps(apps, { category: "All" }).length, 3);
+  assert.deepEqual(filterApps(apps, { category: "NFC" }).map((a) => a.id), ["b"]);
+  assert.deepEqual(filterApps(apps, { query: "serial" }).map((a) => a.id), ["c"]);
+  assert.deepEqual(filterApps(apps, { category: "Sub-GHz", query: "magic" }).length, 0);
+});
+
+test("installApp verifies SHA-256 before writing, writes to /ext/apps/<cat>/<file>, and verifies MD5", async () => {
+  const { flipper, session } = await connectMock({ firmwareOrigin: "Flipware", firmwareVersion: "flpw-003", firmwareApiMajor: "88", firmwareApiMinor: "3" });
+  const bytes = enc.encode("\x7fELF-fake-fap-binary-v1");
+  const app = {
+    id: "nfc_magic",
+    name: "NFC Magic",
+    category: "NFC",
+    sd_category: "NFC",
+    file: "nfc_magic.fap",
+    sha256: sha256(bytes),
+    md5: md5(bytes),
+  };
+
+  const stages = [];
+  const res = await installApp(session, app, {
+    fetchBinary: async () => bytes,
+    onProgress: (p) => stages.push(p.stage),
+  });
+
+  assert.equal(res.path, `${APPS_DIR}/NFC/nfc_magic.fap`);
+  assert.equal(res.md5, md5(bytes));
+  assert.deepEqual(flipper.files.get(`${APPS_DIR}/NFC/nfc_magic.fap`), bytes);
+  assert.ok(stages.some((s) => s.includes("SHA-256")));
+  assert.ok(stages.some((s) => s.includes("MD5")));
+
+  const installed = await scanInstalledApps(session, [app]);
+  assert.ok(installed.has("nfc_magic"));
+  assert.equal(installed.get("nfc_magic").md5, md5(bytes));
+  await session.stop();
+});
+
+test("installApp aborts before touching the Flipper on SHA-256 mismatch", async () => {
+  const { flipper, session } = await connectMock();
+  const bytes = enc.encode("tampered-binary");
+  const app = {
+    id: "nfc_magic",
+    name: "NFC Magic",
+    category: "NFC",
+    sd_category: "NFC",
+    file: "nfc_magic.fap",
+    sha256: "f".repeat(64),
+  };
+
+  await assert.rejects(
+    () => installApp(session, app, { fetchBinary: async () => bytes }),
+    (err) => err instanceof AppInstallError && /SHA-256 mismatch/.test(err.message),
+  );
+  assert.equal(flipper.files.size, 0, "Flipper SD must not be written when SHA-256 fails");
+  await session.stop();
+});
+
+test("installApp deletes file and throws on Flipper MD5 mismatch", async () => {
+  const targetPath = `${APPS_DIR}/GPIO/uart_terminal.fap`;
+  const { flipper, session } = await connectMock({ corruptOnce: "uart_terminal.fap" });
+  const bytes = enc.encode("\x7fELF-uart-terminal");
+  const app = {
+    id: "uart_terminal",
+    name: "UART Terminal",
+    category: "GPIO",
+    sd_category: "GPIO",
+    file: "uart_terminal.fap",
+    sha256: sha256(bytes),
+    md5: md5(bytes),
+  };
+
+  await assert.rejects(
+    () => installApp(session, app, { fetchBinary: async () => bytes }),
+    (err) => err instanceof AppInstallError && /MD5 verification failed/.test(err.message),
+  );
+  assert.equal(flipper.files.has(targetPath), false, "Corrupt .fap must be removed on MD5 mismatch");
+  await session.stop();
+});

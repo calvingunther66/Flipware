@@ -1,0 +1,203 @@
+// Flipware web app catalog: ABI compatibility checks, installed .fap detection,
+// SHA-256 verification before transfer, and SD card install + MD5 verification
+// over Flipper RPC. Page-agnostic so tests can run directly against MockFlipper.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { md5Async } from "./md5.js";
+import { sha256Hex } from "./packs.js";
+
+export const APPS_DIR = "/ext/apps";
+export const CATEGORIES = ["All", "Sub-GHz", "NFC", "Infrared", "GPIO", "Tools"];
+
+const FAP_FILE_RE = /^[A-Za-z0-9._-]+\.fap$/;
+const SAFE_CATEGORY_RE = /^[A-Za-z0-9 _-]+$/;
+const SHA256_RE = /^[0-9a-f]{64}$/i;
+
+export class AppInstallError extends Error {}
+
+export function isValidFapFile(name) {
+  return typeof name === "string" && FAP_FILE_RE.test(name);
+}
+
+export function isValidCategory(name) {
+  return typeof name === "string" && SAFE_CATEGORY_RE.test(name) && name !== "." && name !== "..";
+}
+
+export function appSdCategory(app) {
+  return app?.sd_category || app?.category || "";
+}
+
+export function appSdPath(app) {
+  const cat = appSdCategory(app);
+  const file = app?.file;
+  if (!isValidCategory(cat)) throw new AppInstallError(`Invalid app category: ${cat}`);
+  if (!isValidFapFile(file)) throw new AppInstallError(`Invalid .fap filename: ${file}`);
+  return `${APPS_DIR}/${cat}/${file}`;
+}
+
+export function parseApiVersion(api) {
+  if (typeof api !== "string") return null;
+  const m = /^(\d+)\.(\d+)$/.exec(api.trim());
+  if (!m) return null;
+  return { major: Number(m[1]), minor: Number(m[2]) };
+}
+
+/**
+ * Compare connected device API version against catalog API version.
+ * Returns { compatible, level: "ok" | "warn" | "mismatch", message }.
+ */
+export function checkApiCompatibility(deviceApi, catalogApi) {
+  const dev = parseApiVersion(deviceApi);
+  const cat = parseApiVersion(catalogApi);
+  if (!dev || !cat) {
+    return { compatible: true, level: "ok", message: "" };
+  }
+  if (dev.major !== cat.major) {
+    return {
+      compatible: false,
+      level: "mismatch",
+      message: `This Flipper reports API ${dev.major}.${dev.minor}, while catalog apps are built for Flipware API ${cat.major}.${cat.minor}. Update to Flipware to avoid "App Too New" or load errors.`,
+    };
+  }
+  if (dev.minor < cat.minor) {
+    return {
+      compatible: true,
+      level: "warn",
+      message: `This Flipper reports API ${dev.major}.${dev.minor}; catalog apps target API ${cat.major}.${cat.minor}. Apps using newer API exports may require updating Flipware.`,
+    };
+  }
+  return { compatible: true, level: "ok", message: "" };
+}
+
+/**
+ * Filter catalog apps by category and search query.
+ */
+export function filterApps(apps, { query = "", category = "All" } = {}) {
+  const q = String(query || "").trim().toLowerCase();
+  const cat = category || "All";
+  return (apps || []).filter((app) => {
+    if (cat !== "All" && app.category !== cat) return false;
+    if (!q) return true;
+    const hay = `${app.name || ""} ${app.description || ""} ${app.category || ""} ${app.file || ""}`.toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+/**
+ * Scan /ext/apps/<category> on the connected Flipper to see which catalog apps
+ * are already installed (and their MD5 hashes when available).
+ * Returns Map<app.id, { path, md5 }>.
+ */
+export async function scanInstalledApps(session, apps) {
+  const installed = new Map();
+  if (!Array.isArray(apps) || !apps.length) return installed;
+
+  const byCategory = new Map();
+  for (const app of apps) {
+    const cat = appSdCategory(app);
+    if (!isValidCategory(cat) || !isValidFapFile(app.file)) continue;
+    if (!byCategory.has(cat)) byCategory.set(cat, []);
+    byCategory.get(cat).push(app);
+  }
+
+  for (const [cat, catApps] of byCategory.entries()) {
+    const dirPath = `${APPS_DIR}/${cat}`;
+    let entries;
+    try {
+      entries = await session.listDir(dirPath, { includeMd5: true });
+    } catch {
+      entries = null;
+    }
+    if (!entries) continue;
+    const byName = new Map();
+    for (const entry of entries) {
+      if (entry && entry.type === "FILE" && entry.name) {
+        byName.set(entry.name, entry);
+      }
+    }
+    for (const app of catApps) {
+      const hit = byName.get(app.file);
+      if (!hit) continue;
+      const path = `${dirPath}/${app.file}`;
+      let deviceMd5 = typeof hit.md5sum === "string" && hit.md5sum ? hit.md5sum.toLowerCase() : "";
+      if (!deviceMd5 && app.md5) {
+        try {
+          deviceMd5 = (await session.md5(path)).toLowerCase();
+        } catch {
+          deviceMd5 = "";
+        }
+      }
+      if (!app.md5 || !deviceMd5 || deviceMd5 === app.md5.toLowerCase()) {
+        installed.set(app.id, { path, md5: deviceMd5 });
+      }
+    }
+  }
+  return installed;
+}
+
+/**
+ * Download a .fap binary, verify its SHA-256 before touching the Flipper,
+ * write it to /ext/apps/<category>/<file>, and verify its MD5 on the Flipper.
+ */
+export async function installApp(
+  session,
+  app,
+  { fetchBinary, onProgress = () => {}, log = () => {} } = {},
+) {
+  const cat = appSdCategory(app);
+  const path = appSdPath(app);
+  if (!app?.sha256 || !SHA256_RE.test(app.sha256)) {
+    throw new AppInstallError(`Catalog entry for ${app?.name || "app"} is missing a valid SHA-256 checksum.`);
+  }
+  if (typeof fetchBinary !== "function") {
+    throw new AppInstallError("Missing fetchBinary implementation.");
+  }
+
+  onProgress({ stage: "Downloading…", percent: 10 });
+  const bytes = await fetchBinary(app);
+  if (!(bytes instanceof Uint8Array) || bytes.length === 0) {
+    throw new AppInstallError(`Downloaded ${app.file} was empty.`);
+  }
+
+  onProgress({ stage: "Verifying SHA-256…", percent: 30 });
+  const actualSha = await sha256Hex(bytes);
+  const expectedSha = app.sha256.toLowerCase();
+  if (actualSha !== expectedSha) {
+    throw new AppInstallError(
+      `SHA-256 mismatch for ${app.file}: expected ${expectedSha.slice(0, 12)}…, got ${actualSha.slice(0, 12)}….`,
+    );
+  }
+  log("info", `${app.file}: SHA-256 verified (${actualSha.slice(0, 12)}…)`);
+
+  const expectedMd5 = (await md5Async(bytes)).toLowerCase();
+  if (app.md5 && app.md5.toLowerCase() !== expectedMd5) {
+    throw new AppInstallError(`MD5 mismatch against catalog for ${app.file}.`);
+  }
+
+  onProgress({ stage: "Preparing SD folder…", percent: 40 });
+  await session.mkdir(APPS_DIR);
+  await session.mkdir(`${APPS_DIR}/${cat}`);
+
+  onProgress({ stage: "Writing to SD…", percent: 50 });
+  await session.writeFile(path, bytes, (written, total) => {
+    const pct = total > 0 ? 50 + Math.round((written / total) * 35) : 70;
+    onProgress({ stage: `Writing (${Math.min(100, Math.round((written / Math.max(1, total)) * 100))}%)…`, percent: pct });
+  });
+
+  onProgress({ stage: "Verifying MD5 on Flipper…", percent: 90 });
+  const deviceMd5 = (await session.md5(path)).toLowerCase();
+  if (deviceMd5 !== expectedMd5) {
+    try {
+      await session.deletePath(path);
+    } catch {
+      /* best effort cleanup */
+    }
+    throw new AppInstallError(
+      `MD5 verification failed on Flipper for ${app.file}: expected ${expectedMd5}, got ${deviceMd5}.`,
+    );
+  }
+  log("info", `${app.file}: installed to ${path} (MD5 ${deviceMd5})`);
+  onProgress({ stage: "Installed", percent: 100 });
+  return { path, md5: deviceMd5, sha256: actualSha, size: bytes.length };
+}

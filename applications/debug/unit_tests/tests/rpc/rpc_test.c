@@ -1092,6 +1092,151 @@ MU_TEST(test_storage_write) {
     test_storage_write_run(TEST_DIR "test2.txt", 512, 3, ++command_id, PB_CommandStatus_OK);
 }
 
+static uint8_t test_storage_pattern_byte(size_t index) {
+    return (uint8_t)((index * 37u + 17u) & 0xFFu);
+}
+
+static void test_storage_staged_roundtrip(const char* path, size_t total_size) {
+    uint32_t write_cmd_id = ++command_id;
+    size_t sent = 0;
+
+    /* Write file in MAX_DATA_SIZE (512-byte) chunks */
+    do {
+        size_t chunk_size = MIN(total_size - sent, MAX_DATA_SIZE);
+        PB_Main request = {0};
+        request.command_id = write_cmd_id;
+        request.command_status = PB_CommandStatus_OK;
+        request.which_content = PB_Main_storage_write_request_tag;
+        request.content.storage_write_request.path = strdup(path);
+        request.content.storage_write_request.has_file = true;
+        request.content.storage_write_request.file.data =
+            malloc(PB_BYTES_ARRAY_T_ALLOCSIZE(chunk_size));
+        request.content.storage_write_request.file.data->size = chunk_size;
+        for(size_t i = 0; i < chunk_size; ++i) {
+            request.content.storage_write_request.file.data->bytes[i] =
+                test_storage_pattern_byte(sent + i);
+        }
+        sent += chunk_size;
+        request.has_next = (sent < total_size);
+        test_rpc_encode_and_feed_one(&request, 0);
+    } while(sent < total_size);
+
+    MsgList_t expected_msg_list;
+    MsgList_init(expected_msg_list);
+    test_rpc_add_empty_to_list(expected_msg_list, PB_CommandStatus_OK, write_cmd_id);
+    test_rpc_decode_and_compare(expected_msg_list, 0);
+    test_rpc_free_msg_list(expected_msg_list);
+
+    /* Read file back and stream-verify each <= 512-byte response frame */
+    uint32_t read_cmd_id = ++command_id;
+    PB_Main read_request = {0};
+    test_rpc_create_simple_message(
+        &read_request, PB_Main_storage_read_request_tag, path, read_cmd_id);
+    test_rpc_encode_and_feed_one(&read_request, 0);
+    pb_release(&PB_Main_msg, &read_request);
+
+    rpc_session[0].timeout = furi_get_tick() + MAX_RECEIVE_OUTPUT_TIMEOUT;
+    pb_istream_t istream = {
+        .callback = test_rpc_pb_stream_read,
+        .state = &rpc_session[0],
+        .errmsg = NULL,
+        .bytes_left = 0x7FFFFFFF,
+    };
+
+    size_t received = 0;
+    bool expect_more = true;
+    while(expect_more) {
+        PB_Main result = {.cb_content.funcs.decode = NULL};
+        mu_check(pb_decode_ex(&istream, &PB_Main_msg, &result, PB_DECODE_DELIMITED));
+        mu_assert_int_eq(read_cmd_id, result.command_id);
+        mu_assert_int_eq(PB_CommandStatus_OK, result.command_status);
+        mu_assert_int_eq(PB_Main_storage_read_response_tag, result.which_content);
+        mu_check(result.content.storage_read_response.has_file);
+        mu_check(result.content.storage_read_response.file.data != NULL);
+
+        size_t chunk_size = result.content.storage_read_response.file.data->size;
+        mu_check(chunk_size <= MAX_DATA_SIZE);
+        mu_check(received + chunk_size <= total_size);
+        for(size_t i = 0; i < chunk_size; ++i) {
+            mu_assert_int_eq(
+                test_storage_pattern_byte(received + i),
+                result.content.storage_read_response.file.data->bytes[i]);
+        }
+        received += chunk_size;
+        expect_more = result.has_next;
+        pb_release(&PB_Main_msg, &result);
+    }
+    mu_assert_int_eq(total_size, received);
+}
+
+MU_TEST(test_storage_staged_transfer) {
+    /* Boundary file sizes: 0, 1, 512, 513, 4096, 4097 */
+    const size_t sizes[] = {0, 1, 512, 513, 4096, 4097};
+    for(size_t i = 0; i < COUNT_OF(sizes); ++i) {
+        test_storage_staged_roundtrip(TEST_DIR "staged_edge.bin", sizes[i]);
+    }
+
+    /* Multi-sector batching regression check: 16 KB = 32 x 512-byte chunks -> <= 4 storage calls */
+    const size_t multi_size = 16384;
+    rpc_system_storage_reset_stats();
+    test_storage_staged_roundtrip(TEST_DIR "staged_16k.bin", multi_size);
+
+    RpcStorageStats stats = {0};
+    rpc_system_storage_get_stats(&stats);
+    mu_assert_int_eq(multi_size, stats.write_bytes);
+    mu_assert_int_eq(multi_size, stats.read_bytes);
+    mu_check(stats.write_calls > 0 && stats.write_calls <= (multi_size / 4096));
+    mu_check(stats.read_calls > 0 && stats.read_calls <= (multi_size / 4096));
+
+    /* Interrupted write with new command_id releases staging buffer without leaking heap */
+    size_t heap_before = memmgr_get_free_heap();
+    uint32_t interrupted_cmd_id = ++command_id;
+    uint32_t next_cmd_id = ++command_id;
+
+    PB_Main partial_write = {0};
+    partial_write.command_id = interrupted_cmd_id;
+    partial_write.command_status = PB_CommandStatus_OK;
+    partial_write.which_content = PB_Main_storage_write_request_tag;
+    partial_write.has_next = true;
+    partial_write.content.storage_write_request.path = strdup(TEST_DIR "staged_interrupted.bin");
+    partial_write.content.storage_write_request.has_file = true;
+    partial_write.content.storage_write_request.file.data =
+        malloc(PB_BYTES_ARRAY_T_ALLOCSIZE(MAX_DATA_SIZE));
+    partial_write.content.storage_write_request.file.data->size = MAX_DATA_SIZE;
+    memset(partial_write.content.storage_write_request.file.data->bytes, 0xA5, MAX_DATA_SIZE);
+    test_rpc_encode_and_feed_one(&partial_write, 0);
+
+    PB_Main interrupt_stat = {0};
+    test_rpc_create_simple_message(
+        &interrupt_stat, PB_Main_storage_stat_request_tag, TEST_DIR "staged_16k.bin", next_cmd_id);
+    test_rpc_encode_and_feed_one(&interrupt_stat, 0);
+    pb_release(&PB_Main_msg, &interrupt_stat);
+
+    rpc_session[0].timeout = furi_get_tick() + MAX_RECEIVE_OUTPUT_TIMEOUT;
+    pb_istream_t istream = {
+        .callback = test_rpc_pb_stream_read,
+        .state = &rpc_session[0],
+        .errmsg = NULL,
+        .bytes_left = 0x7FFFFFFF,
+    };
+
+    PB_Main interrupt_resp = {.cb_content.funcs.decode = NULL};
+    mu_check(pb_decode_ex(&istream, &PB_Main_msg, &interrupt_resp, PB_DECODE_DELIMITED));
+    mu_assert_int_eq(interrupted_cmd_id, interrupt_resp.command_id);
+    mu_assert_int_eq(
+        PB_CommandStatus_ERROR_CONTINUOUS_COMMAND_INTERRUPTED, interrupt_resp.command_status);
+    pb_release(&PB_Main_msg, &interrupt_resp);
+
+    PB_Main stat_resp = {.cb_content.funcs.decode = NULL};
+    mu_check(pb_decode_ex(&istream, &PB_Main_msg, &stat_resp, PB_DECODE_DELIMITED));
+    mu_assert_int_eq(next_cmd_id, stat_resp.command_id);
+    mu_assert_int_eq(PB_CommandStatus_OK, stat_resp.command_status);
+    pb_release(&PB_Main_msg, &stat_resp);
+
+    size_t heap_after = memmgr_get_free_heap();
+    mu_check(heap_after >= heap_before);
+}
+
 MU_TEST(test_storage_interrupt_continuous_same_system) {
     MsgList_t input_msg_list;
     MsgList_init(input_msg_list);
@@ -1496,6 +1641,7 @@ MU_TEST_SUITE(test_rpc_storage) {
     MU_RUN_TEST(test_storage_read);
     MU_RUN_TEST(test_storage_write_read);
     MU_RUN_TEST(test_storage_write);
+    MU_RUN_TEST(test_storage_staged_transfer);
     MU_RUN_TEST(test_storage_delete);
     MU_RUN_TEST(test_storage_delete_recursive);
     MU_RUN_TEST(test_storage_mkdir);

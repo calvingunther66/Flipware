@@ -229,6 +229,14 @@ void subghz_txrx_speaker_set_state(SubGhzTxRx* instance, SubGhzSpeakerState stat
 SubGhzSpeakerState subghz_txrx_speaker_get_state(SubGhzTxRx* instance);
 
 /**
+ * Enable or disable automatic preset-based protocol plugin loading.
+ *
+ * @param instance Pointer to a SubGhzTxRx
+ * @param follow True to load modulation plugin bundles when the preset changes
+ */
+void subghz_txrx_set_plugins_follow_preset(SubGhzTxRx* instance, bool follow);
+
+/**
  * Ensure the plugin bundle for a protocol (if any) is loaded and rebuild the receiver if needed.
  *
  * @param instance Pointer to a SubGhzTxRx

@@ -60,6 +60,16 @@ void rpc_cli_command_start_session(PipeSide* pipe, FuriString* args, void* conte
 
 PB_CommandStatus rpc_system_storage_get_error(FS_Error fs_error);
 
+typedef struct {
+    uint32_t read_calls;
+    uint32_t write_calls;
+    uint32_t read_bytes;
+    uint32_t write_bytes;
+} RpcStorageStats;
+
+void rpc_system_storage_get_stats(RpcStorageStats* stats);
+void rpc_system_storage_reset_stats(void);
+
 #ifdef __cplusplus
 }
 #endif
