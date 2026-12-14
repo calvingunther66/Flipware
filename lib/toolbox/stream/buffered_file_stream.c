@@ -132,6 +132,65 @@ static bool buffered_file_stream_seek(
     bool success = true;
     int32_t new_offset = offset;
 
+    if(!stream->sync_pending) {
+        const size_t cache_size = stream_cache_size(stream->cache);
+        if(cache_size > 0 &&
+           (offset_type == StreamOffsetFromStart || offset_type == StreamOffsetFromCurrent)) {
+            const size_t cache_end = stream_tell(stream->file_stream);
+            furi_assert(cache_end >= cache_size);
+            const size_t cache_start = cache_end - cache_size;
+            const size_t cache_pos = stream_cache_pos(stream->cache);
+            const size_t current_pos = cache_start + cache_pos;
+
+            bool has_target = false;
+            size_t target = 0;
+
+            if(offset_type == StreamOffsetFromStart) {
+                if(offset >= 0) {
+                    target = (size_t)offset;
+                    has_target = true;
+                }
+            } else {
+                if(offset >= 0) {
+                    if((size_t)offset <= cache_end - current_pos) {
+                        target = current_pos + (size_t)offset;
+                        has_target = true;
+                    }
+                } else {
+                    const size_t back = (size_t)(-(uint32_t)offset);
+                    if(back <= current_pos) {
+                        target = current_pos - back;
+                        has_target = true;
+                    }
+                }
+            }
+
+            if(has_target) {
+                if(target >= cache_start && target <= cache_end) {
+                    const int32_t delta = (int32_t)(target - cache_start) - (int32_t)cache_pos;
+                    stream_cache_seek(stream->cache, delta);
+                    return true;
+                } else if(target < cache_start) {
+                    const size_t block_start = target - (target % STREAM_CACHE_MAX_SIZE);
+                    if(!stream_seek(
+                           stream->file_stream, (int32_t)block_start, StreamOffsetFromStart)) {
+                        stream_cache_drop(stream->cache);
+                        return false;
+                    }
+                    const size_t filled = stream_cache_fill(stream->cache, stream->file_stream);
+                    const size_t cache_offset = target - block_start;
+                    if(filled >= cache_offset) {
+                        stream_cache_seek(stream->cache, (int32_t)cache_offset);
+                        return true;
+                    }
+                    stream_cache_drop(stream->cache);
+                    return stream_seek(
+                        stream->file_stream, (int32_t)target, StreamOffsetFromStart);
+                }
+            }
+        }
+    }
+
     if(offset_type == StreamOffsetFromCurrent) {
         new_offset -= stream_cache_seek(stream->cache, offset);
         if(new_offset < 0) {

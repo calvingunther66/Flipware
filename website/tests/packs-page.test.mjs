@@ -696,3 +696,53 @@ test("disconnecting mid-install cancels pending animation frame so stale progres
     else delete globalThis.cancelAnimationFrame;
   }
 });
+
+test("connect() sends exactly 3 RPCs before readInstalledManifests and handles old/busy protobuf responses", async () => {
+  const summarize = (msgs) =>
+    msgs
+      .filter((m) => m.content !== "systemPingRequest")
+      .map((m) => {
+        if (m.content === "storageInfoRequest") return `storageInfoRequest(${m.storageInfoRequest.path})`;
+        if (m.content === "storageListRequest") return `storageListRequest(${m.storageListRequest.path})`;
+        return m.content;
+      });
+
+  // Normal connect: exactly 3 RPCs before readInstalledManifests starts listing MANIFESTS_DIR
+  {
+    const { $, flipper } = await openPage();
+    await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connect");
+
+    const rpcs = summarize(flipper.received);
+    const manifestsIdx = rpcs.indexOf(`storageListRequest(${MANIFESTS_DIR})`);
+    assert.ok(manifestsIdx >= 0, "expected readInstalledManifests to list manifests dir");
+    assert.deepEqual(rpcs.slice(0, manifestsIdx), [
+      "systemDeviceInfoRequest",
+      "systemProtobufVersionRequest",
+      "storageInfoRequest(/ext)",
+    ]);
+  }
+
+  // Ancient firmware returning ERROR_NOT_IMPLEMENTED for protobufVersion connects safely with supportsTar = false
+  {
+    const { window, $ } = await openPage({ flipperOpts: { protobufVersion: null } });
+    await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "ancient connect");
+    assert.equal(window.document.querySelector('[data-action="install"]'), null);
+    assert.ok(window.document.querySelectorAll('a[href="/update/"]').length >= 2);
+  }
+
+  // Transient RpcError (ERROR_BUSY = 4) propagates and fails connect
+  {
+    const { $ } = await openPage({ flipperOpts: { protobufVersion: 4 } });
+    await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+    $("connect").click();
+    await until(() => $("connect-status").className.includes("bad"), "busy error status");
+    assert.match($("connect-status").textContent, /Connecting failed:/);
+  }
+});

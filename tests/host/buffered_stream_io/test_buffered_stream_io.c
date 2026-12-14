@@ -7,6 +7,7 @@
 #include <toolbox/stream/stream.h>
 #include <toolbox/stream/file_stream.h>
 #include <toolbox/stream/buffered_file_stream.h>
+#include <update_util/resources/manifest.h>
 
 #include <assert.h>
 #include <stdio.h>
@@ -36,6 +37,7 @@ struct Storage {
     MemFile files[MAX_FILES];
     StorageCounters counters;
     bool fail_next_write;
+    size_t short_read_limit;
 };
 
 struct File {
@@ -43,6 +45,7 @@ struct File {
     MemFile* mem;
     size_t pos;
     bool open;
+    FS_AccessMode access_mode;
     FS_Error error;
 };
 
@@ -160,6 +163,7 @@ bool storage_file_open(
 
     file->mem = f;
     file->open = true;
+    file->access_mode = access_mode;
     file->error = FSE_OK;
     return true;
 }
@@ -209,9 +213,16 @@ bool storage_file_truncate(File* file) {
 
 size_t storage_file_read(File* file, void* buff, size_t bytes_to_read) {
     file->storage->counters.read_calls++;
+    assert((file->access_mode & FSAM_READ) != 0);
     if(!file->open || !file->mem) return 0;
     size_t avail = (file->pos < file->mem->size) ? (file->mem->size - file->pos) : 0;
     size_t n = bytes_to_read < avail ? bytes_to_read : avail;
+    if(file->storage->short_read_limit > 0) {
+        if(n > file->storage->short_read_limit) {
+            n = file->storage->short_read_limit;
+        }
+        file->storage->short_read_limit = 0;
+    }
     if(n > 0) {
         memcpy(buff, file->mem->data + file->pos, n);
         file->pos += n;
@@ -498,6 +509,225 @@ static void test_infrared_raw_append_1024_ipc(void) {
     printf("PASS test_infrared_raw_append_1024_ipc\n");
 }
 
+static void test_buffered_backward_seek_cache(void) {
+    Storage* storage = mock_storage_alloc();
+
+    const size_t line_count = 100;
+    size_t line_offsets[100];
+    FuriString* content = furi_string_alloc();
+    FuriString* expected = furi_string_alloc();
+    FuriString* actual = furi_string_alloc();
+
+    for(size_t i = 0; i < line_count; i++) {
+        line_offsets[i] = furi_string_size(content);
+        furi_string_cat_printf(
+            content, "LINE_%03zu:abcdefghijklmnopqrstuvwxyz0123456789:%03zu\n", i, line_count - i);
+    }
+    const size_t total_size = furi_string_size(content);
+    assert(total_size > 4096);
+    mock_storage_seed(storage, "/lines.txt", furi_string_get_cstr(content));
+
+    Stream* stream = buffered_file_stream_alloc(storage);
+    assert(buffered_file_stream_open(stream, "/lines.txt", FSAM_READ, FSOM_OPEN_EXISTING));
+
+    /* Read forward to EOF */
+    while(stream_read_line(stream, actual)) {
+    }
+    assert(stream_tell(stream) == total_size);
+    assert(stream_eof(stream));
+
+    /* Backward traversal using stream_seek_to_char and StreamOffsetFromStart */
+    mock_storage_reset_counters(storage);
+    size_t cursor = total_size;
+    for(size_t idx = line_count; idx > 0; idx--) {
+        const size_t i = idx - 1;
+        assert(stream_seek(stream, (int32_t)cursor, StreamOffsetFromStart));
+        assert(stream_tell(stream) == cursor);
+        assert(stream_eof(stream) == (cursor == total_size));
+
+        assert(stream_seek_to_char(stream, '\n', StreamDirectionBackward));
+        assert(stream_tell(stream) == cursor - 1);
+        assert(!stream_eof(stream));
+
+        if(i > 0) {
+            assert(stream_seek_to_char(stream, '\n', StreamDirectionBackward));
+            assert(stream_tell(stream) == line_offsets[i] - 1);
+            assert(stream_seek(stream, (int32_t)line_offsets[i], StreamOffsetFromStart));
+        } else {
+            assert(!stream_seek_to_char(stream, '\n', StreamDirectionBackward));
+            assert(stream_seek(stream, 0, StreamOffsetFromStart));
+        }
+
+        assert(stream_tell(stream) == line_offsets[i]);
+        assert(!stream_eof(stream));
+
+        furi_string_printf(
+            expected, "LINE_%03zu:abcdefghijklmnopqrstuvwxyz0123456789:%03zu\n", i, line_count - i);
+        assert(stream_read_line(stream, actual));
+        assert(furi_string_equal(expected, actual));
+        assert(stream_tell(stream) == cursor);
+
+        cursor = line_offsets[i];
+    }
+    StorageCounters back_c = storage->counters;
+    printf(
+        "Backward seek_to_char over %zu bytes (%zu lines): %zu reads, %zu seeks\n",
+        total_size,
+        line_count,
+        back_c.read_calls,
+        back_c.seek_calls);
+    fflush(stdout);
+    assert(back_c.read_calls <= 50);
+
+    /* In-cache StreamOffsetFromStart and StreamOffsetFromCurrent should trigger 0 reads/seeks */
+    assert(stream_seek(stream, 2048, StreamOffsetFromStart));
+    uint8_t byte = 0;
+    assert(stream_read(stream, &byte, 1) == 1);
+    assert(byte == (uint8_t)furi_string_get_char(content, 2048));
+    mock_storage_reset_counters(storage);
+    assert(stream_seek(stream, 2500, StreamOffsetFromStart));
+    assert(stream_tell(stream) == 2500);
+    assert(stream_seek(stream, -200, StreamOffsetFromCurrent));
+    assert(stream_tell(stream) == 2300);
+    assert(stream_seek(stream, 3072, StreamOffsetFromStart));
+    assert(stream_tell(stream) == 3072);
+    assert(stream_seek(stream, 2048, StreamOffsetFromStart));
+    assert(stream_tell(stream) == 2048);
+    assert(stream_read(stream, &byte, 1) == 1);
+    assert(byte == (uint8_t)furi_string_get_char(content, 2048));
+    assert(storage->counters.read_calls == 0);
+    assert(storage->counters.seek_calls == 0);
+
+    /* Short SD read fallback during backward aligned refill */
+    storage->short_read_limit = 16;
+    assert(stream_seek(stream, 500, StreamOffsetFromStart));
+    assert(stream_tell(stream) == 500);
+    assert(stream_read(stream, &byte, 1) == 1);
+    assert(byte == (uint8_t)furi_string_get_char(content, 500));
+
+    /* Out-of-bounds and StreamOffsetFromEnd checks */
+    assert(!stream_seek(stream, -10, StreamOffsetFromStart));
+    assert(stream_tell(stream) == 0);
+    assert(!stream_eof(stream));
+
+    assert(!stream_seek(stream, (int32_t)(total_size + 128), StreamOffsetFromStart));
+    assert(stream_tell(stream) == total_size);
+    assert(stream_eof(stream));
+
+    assert(stream_seek(stream, 10, StreamOffsetFromStart));
+    assert(stream_read(stream, &byte, 1) == 1);
+    assert(!stream_seek(stream, -100, StreamOffsetFromCurrent));
+    assert(stream_tell(stream) == 0);
+
+    assert(stream_seek(stream, -12, StreamOffsetFromEnd));
+    assert(stream_tell(stream) == total_size - 12);
+    assert(!stream_eof(stream));
+
+    assert(buffered_file_stream_close(stream));
+    stream_free(stream);
+
+    /* Write-only stream (FSAM_WRITE): seeking must never trigger a read */
+    Stream* wstream = buffered_file_stream_alloc(storage);
+    assert(buffered_file_stream_open(wstream, "/write_only.bin", FSAM_WRITE, FSOM_CREATE_ALWAYS));
+    mock_storage_reset_counters(storage);
+    const char* payload = "0123456789abcdef";
+    assert(stream_write(wstream, (const uint8_t*)payload, 16) == 16);
+    assert(stream_seek(wstream, 4, StreamOffsetFromStart));
+    assert(stream_write(wstream, (const uint8_t*)"XXXX", 4) == 4);
+    assert(buffered_file_stream_close(wstream));
+    stream_free(wstream);
+    assert(storage->counters.read_calls == 0);
+    assert_file_equals(storage, "/write_only.bin", "0123XXXX89abcdef");
+
+    furi_string_free(content);
+    furi_string_free(expected);
+    furi_string_free(actual);
+    mock_storage_free(storage);
+    printf("PASS test_buffered_backward_seek_cache\n");
+}
+
+static void test_manifest_backward_traversal_ipc(void) {
+    Storage* storage = mock_storage_alloc();
+
+    FuriString* manifest = furi_string_alloc();
+    furi_string_cat_str(manifest, "V:1\nT:1700000000\n");
+
+    const size_t dir_count = 20;
+    const size_t file_count = 80;
+    const size_t total_entries = 2 + dir_count + file_count;
+
+    for(size_t i = 0; i < dir_count; i++) {
+        furi_string_cat_printf(manifest, "D:apps_data/dir_%02zu/subdir_%02zu\n", i / 4, i);
+    }
+    for(size_t i = 0; i < file_count; i++) {
+        furi_string_cat_printf(
+            manifest,
+            "F:%016zx%016zx:%zu:apps_data/dir_%02zu/file_%03zu.bin\n",
+            i + 1,
+            i * 31 + 7,
+            (i + 1) * 128,
+            i % 5,
+            i);
+    }
+
+    const size_t manifest_len = furi_string_size(manifest);
+    assert(manifest_len > 4096);
+    mock_storage_seed(storage, "/Manifest", furi_string_get_cstr(manifest));
+
+    ResourceManifestReader* reader = resource_manifest_reader_alloc(storage);
+    assert(resource_manifest_reader_open(reader, "/Manifest"));
+
+    /* Forward pass: capture all entries */
+    ResourceManifestEntryType* types = calloc(total_entries, sizeof(ResourceManifestEntryType));
+    uint32_t* sizes = calloc(total_entries, sizeof(uint32_t));
+    FuriString** names = calloc(total_entries, sizeof(FuriString*));
+
+    size_t forward_count = 0;
+    ResourceManifestEntry* entry = NULL;
+    while((entry = resource_manifest_reader_next(reader))) {
+        assert(forward_count < total_entries);
+        types[forward_count] = entry->type;
+        sizes[forward_count] = entry->size;
+        names[forward_count] = furi_string_alloc_set(entry->name);
+        forward_count++;
+    }
+    assert(forward_count == total_entries);
+
+    /* Backward pass: measure underlying storage reads and verify exact reverse sequence */
+    mock_storage_reset_counters(storage);
+    size_t backward_count = 0;
+    while((entry = resource_manifest_reader_previous(reader))) {
+        assert(backward_count < total_entries);
+        const size_t expected_idx = total_entries - 1 - backward_count;
+        assert(entry->type == types[expected_idx]);
+        assert(entry->size == sizes[expected_idx]);
+        assert(furi_string_equal(entry->name, names[expected_idx]));
+        backward_count++;
+    }
+    StorageCounters back_c = storage->counters;
+    assert(backward_count == total_entries);
+
+    printf(
+        "Manifest backward traversal (%zu bytes, %zu entries): %zu reads, %zu seeks\n",
+        manifest_len,
+        total_entries,
+        back_c.read_calls,
+        back_c.seek_calls);
+    fflush(stdout);
+    assert(back_c.read_calls <= 100);
+
+    resource_manifest_reader_free(reader);
+    for(size_t i = 0; i < total_entries; i++) {
+        furi_string_free(names[i]);
+    }
+    free(names);
+    free(sizes);
+    free(types);
+    furi_string_free(manifest);
+    mock_storage_free(storage);
+    printf("PASS test_manifest_backward_traversal_ipc\n");
+}
+
 static void test_flipper_format_multikey_parse_ipc(void) {
     Storage* storage = mock_storage_alloc();
 
@@ -766,5 +996,7 @@ int main(void) {
     test_flipper_format_multikey_parse_ipc();
     test_buffered_file_stream_open_reuses_clean_cache();
     test_flipper_format_file_crud_and_cursor();
+    test_buffered_backward_seek_cache();
+    test_manifest_backward_traversal_ipc();
     return 0;
 }

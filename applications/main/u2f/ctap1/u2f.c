@@ -104,6 +104,7 @@ static const uint8_t state_not_supported[] = {0x6D, 0x00};
 static const uint8_t state_cla_not_supported[] = {0x6E, 0x00};
 static const uint8_t state_user_missing[] = {0x69, 0x85};
 static const uint8_t state_wrong_data[] = {0x6A, 0x80};
+static const uint8_t state_incorrect_p1p2[] = {0x6A, 0x86};
 
 struct U2fData {
     uint8_t device_key[U2F_EC_KEY_SIZE];
@@ -390,7 +391,8 @@ static uint16_t u2f_authenticate(U2fData* U2F, uint8_t* buf, uint16_t len) {
         return 2;
     }
     if(req->p1 != U2fCheckOnly && req->p1 != U2fEnforce && req->p1 != U2fDontEnforce) {
-        memcpy(&buf[0], state_wrong_data, 2);
+        FURI_LOG_W(TAG, "Invalid auth P1: 0x%02X", req->p1);
+        memcpy(&buf[0], state_incorrect_p1p2, 2);
         return 2;
     }
     if(len < sizeof(U2fAuthReq) || req->key_handle.len != (U2F_HASH_SIZE * 2)) {
@@ -498,9 +500,21 @@ uint16_t u2f_msg_parse(U2fData* U2F, uint8_t* buf, uint16_t len) {
         return 2;
     }
     if(buf[1] == U2F_CMD_REGISTER) { // Register request
+        if(furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock)) {
+            U2F->user_present = false;
+            if(U2F->callback != NULL) U2F->callback(U2fNotifyLocked, U2F->context);
+            memcpy(&buf[0], state_user_missing, 2);
+            return 2;
+        }
         return u2f_register(U2F, buf, len);
 
     } else if(buf[1] == U2F_CMD_AUTHENTICATE) { // Authenticate request
+        if(furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock)) {
+            U2F->user_present = false;
+            if(U2F->callback != NULL) U2F->callback(U2fNotifyLocked, U2F->context);
+            memcpy(&buf[0], state_user_missing, 2);
+            return 2;
+        }
         return u2f_authenticate(U2F, buf, len);
 
     } else if(buf[1] == U2F_CMD_VERSION) { // Get U2F version string
