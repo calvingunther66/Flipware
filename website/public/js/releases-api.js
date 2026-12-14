@@ -10,7 +10,29 @@
 // github.com downloads have no CORS headers.
 
 export const REPO = "calvingunther66/flipware";
+export const SITE_ORIGIN = "https://flipware-fw.dev";
+export const DIRECTORY_URL = `${SITE_ORIGIN}/firmware/directory.json`;
 const PACKAGE_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.tgz$/;
+
+/** Map a release to the directory.json / Flipper Lab channel name. */
+export function directoryChannel(release) {
+  const channel = release?.channel || classifyChannel(release);
+  return release?.prerelease || channel !== "release" ? "development" : "release";
+}
+
+/** Build the Worker CORS-enabled download URL for a release asset. */
+export function buildDownloadUrl(tag, fileName, origin = SITE_ORIGIN) {
+  const base = origin && /^https?:\/\//i.test(origin) ? origin.replace(/\/$/, "") : SITE_ORIGIN;
+  return `${base}/api/download/${encodeURIComponent(tag)}/${encodeURIComponent(fileName)}`;
+}
+
+/** Build the Flipper Lab / Mobile App universal link for a release's .tgz package. */
+export function buildMobileInstallUrl(release, origin = SITE_ORIGIN) {
+  if (!release?.tag || !release?.package?.name) return "";
+  const downloadUrl = buildDownloadUrl(release.tag, release.package.name, origin);
+  const channel = directoryChannel(release);
+  return `https://lab.flipper.net/?url=${encodeURIComponent(downloadUrl)}&channel=${encodeURIComponent(channel)}&version=${encodeURIComponent(release.tag)}`;
+}
 
 /** Parse a SHA256SUMS file ("<hex>  <name>" per line) into a map. */
 export function parseSums(text) {

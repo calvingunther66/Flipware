@@ -234,11 +234,73 @@ async function openPage({
   };
 }
 
-test("no Web Serial: the page says so and hides the installer", async () => {
-  const { $ } = await openPage({ serial: false });
-  assert.equal($("unsupported").hidden, false);
-  assert.equal($("unsupported").getAttribute("role"), "alert");
-  assert.equal($("installer").hidden, true);
+test("no Web Serial: loads releases, shows Bluetooth install panel, updates links on selection, and copies channel URL", async () => {
+  const copied = [];
+  const releases = [
+    {
+      tag: "flpw-002",
+      name: "flpw-002",
+      prerelease: false,
+      channel: "release",
+      date: "2026-12-07T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-002.tgz", size: 12800000 },
+      hasSums: true,
+    },
+    {
+      tag: "flpw-003-rc1",
+      name: "flpw-003-rc1",
+      prerelease: true,
+      channel: "rc",
+      date: "2026-12-10T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-003-rc1.tgz", size: 12900000 },
+      hasSums: true,
+    },
+  ];
+  const { $, window } = await openPage({
+    serial: false,
+    releases,
+    clipboard: {
+      writeText: async (text) => {
+        copied.push(text);
+      },
+    },
+  });
+
+  await until(() => $("release").value === "flpw-002", "releases loaded without Web Serial");
+
+  assert.equal($("page-title").textContent, "Install on your phone");
+  assert.equal($("installer").hidden, false);
+  assert.equal($("step-firmware").hidden, false);
+  assert.equal($("source-choice").hidden, true);
+  assert.equal($("step-bluetooth").hidden, false);
+  assert.equal($("step-connect").hidden, true);
+  assert.equal($("step-install").hidden, true);
+
+  const expectedDl002 = "https://flipware-fw.dev/api/download/flpw-002/flipper-z-f7-update-flpw-002.tgz";
+  assert.equal(
+    $("mobile-install-link").getAttribute("href"),
+    `https://lab.flipper.net/?url=${encodeURIComponent(expectedDl002)}&channel=release&version=flpw-002`,
+  );
+  assert.equal($("mobile-download-link").getAttribute("href"), expectedDl002);
+  assert.equal($("channel-url").value, "https://flipware-fw.dev/firmware/directory.json");
+
+  // Selecting a pre-release updates the Flipper Mobile App and .tgz links.
+  $("show-pre").checked = true;
+  $("show-pre").dispatchEvent(new window.Event("change"));
+  $("release").value = "flpw-003-rc1";
+  $("release").dispatchEvent(new window.Event("change"));
+
+  const expectedDlRc = "https://flipware-fw.dev/api/download/flpw-003-rc1/flipper-z-f7-update-flpw-003-rc1.tgz";
+  assert.equal(
+    $("mobile-install-link").getAttribute("href"),
+    `https://lab.flipper.net/?url=${encodeURIComponent(expectedDlRc)}&channel=development&version=flpw-003-rc1`,
+  );
+  assert.equal($("mobile-download-link").getAttribute("href"), expectedDlRc);
+
+  // Copy button copies directory.json URL and shows feedback.
+  $("copy-channel-url").click();
+  await until(() => $("copy-channel-url").textContent === "Copied", "channel url copied");
+  assert.deepEqual(copied, ["https://flipware-fw.dev/firmware/directory.json"]);
 });
 
 test("semantic form labels, fieldset grouping, and ARIA progress/status attributes are wired", async () => {

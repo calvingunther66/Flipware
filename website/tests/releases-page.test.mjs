@@ -76,9 +76,22 @@ test("renders multiple releases and announces plural count", async () => {
   assert.equal(cards[0].id, "flpw-002");
   const install0 = cards[0].querySelector('a[data-cta="release_install"]');
   assert.equal(install0?.getAttribute("href"), "/update/?tag=flpw-002");
+  const mobile0 = cards[0].querySelector('a[data-cta="release_install_mobile"]');
+  assert.equal(mobile0?.textContent, "Install on Mobile (Bluetooth)");
+  const dl0 = "https://flipware-fw.dev/api/download/flpw-002/flipper-z-f7-update-flpw-002.tgz";
+  assert.equal(
+    mobile0?.getAttribute("href"),
+    `https://lab.flipper.net/?url=${encodeURIComponent(dl0)}&channel=release&version=flpw-002`,
+  );
   assert.equal(cards[1].id, "flpw-001");
   const install1 = cards[1].querySelector('a[data-cta="release_install"]');
   assert.equal(install1?.getAttribute("href"), "/update/?tag=flpw-001");
+  const mobile1 = cards[1].querySelector('a[data-cta="release_install_mobile"]');
+  const dl1 = "https://flipware-fw.dev/api/download/flpw-001/flipper-z-f7-update-flpw-001.tgz";
+  assert.equal(
+    mobile1?.getAttribute("href"),
+    `https://lab.flipper.net/?url=${encodeURIComponent(dl1)}&channel=release&version=flpw-001`,
+  );
 });
 
 test("announces singular count when one release is loaded", async () => {
