@@ -134,6 +134,15 @@ static bool buffered_file_stream_seek(
 
     if(!stream->sync_pending) {
         const size_t cache_size = stream_cache_size(stream->cache);
+        /* A relative seek that stays inside the cache needs no Storage IPC,
+         * not even a tell (line readers do one of these per line). */
+        if(cache_size > 0 && offset_type == StreamOffsetFromCurrent) {
+            const int64_t in_cache = (int64_t)stream_cache_pos(stream->cache) + offset;
+            if(in_cache >= 0 && in_cache <= (int64_t)cache_size) {
+                stream_cache_seek(stream->cache, offset);
+                return true;
+            }
+        }
         if(cache_size > 0 &&
            (offset_type == StreamOffsetFromStart || offset_type == StreamOffsetFromCurrent)) {
             const size_t cache_pos = stream_cache_pos(stream->cache);
