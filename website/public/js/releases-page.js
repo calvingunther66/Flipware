@@ -42,7 +42,7 @@ function isHostAuthAsset(name) {
   return HOSTAUTH_PLATFORMS.some((p) => p.match.test(name));
 }
 
-const ORDER = [/\.tgz$/, /\.zip$/, /\.dfu$/, /^SHA256SUMS$/];
+const ORDER = [/\.tgz$/, /\.zip$/, /\.uf2$/, /\.dfu$/, /^SHA256SUMS$/];
 function rank(name) {
   if (isHostAuthAsset(name)) return 99;
   const i = ORDER.findIndex((re) => re.test(name));
@@ -146,6 +146,10 @@ function show(releases) {
     const assets = el("div", { class: "assets" });
     if (r.package) {
       assets.append(el("a", { class: "btn primary", href: "/update/?tag=" + encodeURIComponent(r.tag), "data-cta": "release_install" }, "Install in browser"));
+    }
+    const hasUf2 = (r.assets || []).some((a) => /\.uf2$/i.test(a.name));
+    if (hasUf2) {
+      assets.append(el("a", { class: "btn", href: "/vgm/", "data-cta": "release_vgm_viewer" }, "Open VGM Viewer"));
     }
     for (const a of [...(r.assets || [])].filter((a) => rank(a.name) < 99).sort((x, y) => rank(x.name) - rank(y.name))) {
       assets.append(el("a", { class: "btn", href: a.url }, `${a.name}${a.size && a.size >= 104858 ? ` (${mb(a.size)})` : ""}`));

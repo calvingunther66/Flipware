@@ -4,6 +4,7 @@
 >### [📦 Zipped archive (.zip)](https://github.com/calvingunther66/Flipware/releases/download/{VERSION_TAG}/flipper-z-f7-update-{VERSION_TAG}.zip)
 
 Other files in this release:
+- [`flipware-vgm-{VERSION_TAG}.uf2`](https://github.com/calvingunther66/Flipware/releases/download/{VERSION_TAG}/flipware-vgm-{VERSION_TAG}.uf2): matching Flipware Video Game Module firmware (`.uf2`) for desktop HDMI/USB streaming and coprocessor offload
 - [`flipper-z-f7-full-{VERSION_TAG}.dfu`](https://github.com/calvingunther66/Flipware/releases/download/{VERSION_TAG}/flipper-z-f7-full-{VERSION_TAG}.dfu): the whole firmware as one DFU image, for flashing in DFU mode (recovery)
 - [`flipper-z-f7-sdk-{VERSION_TAG}.zip`](https://github.com/calvingunther66/Flipware/releases/download/{VERSION_TAG}/flipper-z-f7-sdk-{VERSION_TAG}.zip): the SDK for building apps against this release
 - Host sign-in desktop CLI (`flipware-auth`):

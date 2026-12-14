@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VGM USB Display Viewer · Flipware</title>
+  <meta name="description" content="Stream and control the Flipware Video Game Module 320x240 desktop over USB-C directly in your browser using Web Serial.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+  <script type="module" src="/js/vgm-page.js"></script>
+</head>
+<body class="vgm-page">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/files/">Files</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/" aria-current="page">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="page-head">
+      <h1>VGM USB Display Viewer</h1>
+      <p class="lede left">Stream and control the Video Game Module desktop over USB-C in your browser. No app needed.</p>
+    </section>
+
+    <div id="unsupported" class="panel warn" role="alert" hidden>
+      <h2>This browser can't open the VGM USB display port</h2>
+      <p>The browser viewer needs Web Serial, which is available in Chrome, Edge, Opera, and other Chromium browsers on Windows, macOS, Linux, and ChromeOS. You can still use the <a href="/#features">HDMI desktop</a> directly on a monitor or download firmware files from <a href="/releases/">Releases</a>.</p>
+    </div>
+
+    <section class="panel vgm-panel" aria-label="VGM Display Stream">
+      <div class="vgm-toolbar">
+        <span id="connection-status" class="vgm-status" role="status" aria-live="polite">Not connected — plug in your VGM over USB-C</span>
+        <div class="vgm-controls">
+          <button type="button" class="btn btn-sm primary" id="btn-connect">Connect</button>
+          <button type="button" class="btn btn-sm" id="btn-refresh" disabled>Refresh</button>
+          <div class="vgm-scale-group" role="group" aria-label="Display scale">
+            <button type="button" class="scale-btn" data-scale="1" aria-pressed="false">1x</button>
+            <button type="button" class="scale-btn is-active" data-scale="2" aria-pressed="true">2x</button>
+            <button type="button" class="scale-btn" data-scale="3" aria-pressed="false">3x</button>
+          </div>
+          <button type="button" class="btn btn-sm" id="btn-fullscreen">Fullscreen</button>
+          <button type="button" class="btn btn-sm" id="btn-disconnect" hidden>Disconnect</button>
+        </div>
+      </div>
+
+      <div class="vgm-stage">
+        <div id="vgm-bezel" class="vgm-bezel">
+          <div class="vgm-screen-wrap">
+            <canvas id="vgm-canvas" width="320" height="240" tabindex="0" role="application" aria-label="Flipware VGM Desktop Screen"></canvas>
+            <div id="vgm-overlay" class="vgm-overlay">
+              <p id="vgm-overlay-text">Connect your Video Game Module over USB-C and pick the VGM Display port.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="vgm-footer-bar">
+        <p id="input-hint" class="vgm-hint">Click the screen to send mouse clicks, scroll wheel, and keyboard input to the VGM.</p>
+      </div>
+    </section>
+
+    <section class="panel vgm-info-panel" aria-label="Connection details and firmware downloads">
+      <div class="vgm-info-grid">
+        <div class="vgm-info-col">
+          <h2>Connection &amp; Firmware</h2>
+          <dl class="vgm-meta">
+            <div class="vgm-meta-row">
+              <dt>Display</dt>
+              <dd id="vgm-meta-resolution">320×240 (awaiting HELLO)</dd>
+            </div>
+            <div class="vgm-meta-row">
+              <dt>Link</dt>
+              <dd id="vgm-meta-link">Not connected</dd>
+            </div>
+            <div class="vgm-meta-row">
+              <dt>Stream</dt>
+              <dd id="vgm-meta-stream">Row-diffed RLE (idle)</dd>
+            </div>
+            <div class="vgm-meta-row">
+              <dt>Input</dt>
+              <dd id="vgm-meta-input">Keyboard &amp; Mouse</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="vgm-info-col vgm-firmware-col">
+          <div>
+            <h2>Need VGM Firmware?</h2>
+            <p class="note small">Flipware VGM features require Flipware VGM firmware. Flash the latest <code>.uf2</code> build to your Video Game Module over USB-C to enable desktop streaming and coprocessor tasks.</p>
+          </div>
+          <div class="vgm-firmware-actions">
+            <a id="vgm-download-uf2" class="btn btn-sm" href="/releases/" data-cta="vgm_download_uf2">Download VGM .uf2</a>
+            <a class="small" href="https://docs.flipper.net/zero/video-game-module/firmware-update">How to update VGM firmware</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="small-print">
+      <h2>How it works</h2>
+      <p>Everything runs locally in your browser. This page opens the Video Game Module's second USB-C serial interface (<code>VGM Display</code>) with Web Serial, decodes <code>HELLO</code>, row-diffed RLE <code>ROW</code>, and <code>FRAME</code> packets onto the canvas, and forwards <code>KEY</code>, <code>CLICK</code>, <code>WHEEL</code>, and <code>REFRESH</code> commands back over USB. No screen contents or keystrokes ever leave your computer.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+</body>
+</html>

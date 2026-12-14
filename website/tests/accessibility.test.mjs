@@ -14,6 +14,7 @@ const publicDir = path.join(here, "../public");
 const pages = [
   { file: "index.html", url: "https://flipware-fw.dev/" },
   { file: "update/index.html", url: "https://flipware-fw.dev/update/" },
+  { file: "vgm/index.html", url: "https://flipware-fw.dev/vgm/" },
   { file: "apps/index.html", url: "https://flipware-fw.dev/apps/" },
   { file: "releases/index.html", url: "https://flipware-fw.dev/releases/" },
   { file: "docs/index.html", url: "https://flipware-fw.dev/docs/" },

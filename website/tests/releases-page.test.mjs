@@ -183,6 +183,32 @@ test("groups flipware-auth macOS, Windows, and Linux binaries into the desktop C
   assert.equal(firmwareBtns.some((t) => t.includes("SHA256SUMS")), true);
 });
 
+test("surfaces VGM .uf2 download and links to /vgm/ when a release includes a .uf2 asset", async () => {
+  const rel = sampleRelease("flpw-003");
+  rel.assets.push({
+    name: "flipware-vgm-flpw-003.uf2",
+    size: 524288,
+    url: "https://github.com/calvingunther66/flipware/releases/download/flpw-003/flipware-vgm-flpw-003.uf2",
+  });
+  const { $ } = await openPage(async (url) => {
+    if (url === "/api/releases") {
+      return Response.json({ releases: [rel] });
+    }
+    return new Response("{}", { status: 404 });
+  });
+  await until(() => $("releases").getAttribute("aria-busy") === null, "release with uf2 load");
+
+  const links = [...$("releases").querySelector("article.release .assets").querySelectorAll("a")];
+  const viewerLink = links.find((a) => a.getAttribute("href") === "/vgm/");
+  const uf2Link = links.find((a) => a.textContent.includes("flipware-vgm-flpw-003.uf2"));
+  assert.ok(viewerLink, "links directly to /vgm/");
+  assert.ok(uf2Link, "surfaces the VGM .uf2 download");
+  assert.equal(
+    uf2Link.getAttribute("href"),
+    "https://github.com/calvingunther66/flipware/releases/download/flpw-003/flipware-vgm-flpw-003.uf2",
+  );
+});
+
 test("filters channel === 'dev' rolling builds out of the tagged release list", async () => {
   const devRel = {
     ...sampleRelease("flpw-dev"),

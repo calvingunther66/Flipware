@@ -1,0 +1,297 @@
+// Tests for /vgm/ WebSerial USB Display Viewer and its wire protocol codec.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { JSDOM } from "jsdom";
+
+import {
+  MAGIC0,
+  MAGIC1,
+  MSG_HELLO,
+  MSG_ROW,
+  MSG_FRAME,
+  MSG_REFRESH,
+  MSG_KEY,
+  MSG_CLICK,
+  MSG_WHEEL,
+  USB_DISPLAY_KEY,
+  VgmStreamParser,
+  encodeRefresh,
+  encodeKey,
+  encodeClick,
+  encodeWheel,
+  mapKeyboardEvent,
+  mapPointerToFramebuffer,
+} from "../public/js/vgm-protocol.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const vgmHtml = fs.readFileSync(path.join(here, "../public/vgm/index.html"), "utf8");
+
+function makeDeviceFrame(type, payload) {
+  const out = new Uint8Array(5 + payload.length);
+  out[0] = MAGIC0;
+  out[1] = MAGIC1;
+  out[2] = type;
+  out[3] = payload.length & 0xff;
+  out[4] = (payload.length >> 8) & 0xff;
+  out.set(payload, 5);
+  return out;
+}
+
+function makeHelloFrame(w, h, paletteRgb) {
+  const count = paletteRgb.length / 3;
+  const payload = new Uint8Array(6 + paletteRgb.length);
+  payload[0] = w & 0xff;
+  payload[1] = (w >> 8) & 0xff;
+  payload[2] = h & 0xff;
+  payload[3] = (h >> 8) & 0xff;
+  payload[4] = count & 0xff;
+  payload[5] = (count >> 8) & 0xff;
+  payload.set(paletteRgb, 6);
+  return makeDeviceFrame(MSG_HELLO, payload);
+}
+
+function makeRowFrame(y, rlePairs) {
+  const payload = new Uint8Array(2 + rlePairs.length);
+  payload[0] = y & 0xff;
+  payload[1] = (y >> 8) & 0xff;
+  payload.set(rlePairs, 2);
+  return makeDeviceFrame(MSG_ROW, payload);
+}
+
+function makeFrameMarker(seq) {
+  return makeDeviceFrame(MSG_FRAME, new Uint8Array([seq & 0xff, (seq >> 8) & 0xff]));
+}
+
+test("vgm-protocol: encodes REFRESH, KEY, CLICK, and WHEEL packets accurately", () => {
+  assert.deepEqual([...encodeRefresh()], [0xa5, 0x5a, MSG_REFRESH, 0x00, 0x00]);
+  assert.deepEqual([...encodeKey(USB_DISPLAY_KEY.ENTER, false)], [0xa5, 0x5a, MSG_KEY, 0x02, 0x00, 5, 0]);
+  assert.deepEqual([...encodeKey(USB_DISPLAY_KEY.ENTER, true)], [0xa5, 0x5a, MSG_KEY, 0x02, 0x00, 5, 1]);
+  assert.deepEqual([...encodeClick(300, 200, 0)], [0xa5, 0x5a, MSG_CLICK, 0x05, 0x00, 0x2c, 0x01, 0xc8, 0x00, 0x00]);
+  assert.deepEqual([...encodeWheel(1)], [0xa5, 0x5a, MSG_WHEEL, 0x01, 0x00, 0x01]);
+  assert.deepEqual([...encodeWheel(-1)], [0xa5, 0x5a, MSG_WHEEL, 0x01, 0x00, 0xff]);
+});
+
+test("vgm-protocol: parses HELLO, RLE ROW, and FRAME across split chunks and resyncs after garbage", () => {
+  const events = [];
+  const parser = new VgmStreamParser({
+    onHello: (info) => events.push(["hello", info.width, info.height, info.paletteCount]),
+    onFrame: (info) => events.push(["frame", info.seq, info.width, info.height]),
+  });
+
+  // 4x2 framebuffer, 2 palette colors: #ff8c24 (index 0) and #1c1c1a (index 1)
+  const hello = makeHelloFrame(4, 2, [0xff, 0x8c, 0x24, 0x1c, 0x1c, 0x1a]);
+  const row0 = makeRowFrame(0, [2, 0, 2, 1]);
+  const row1 = makeRowFrame(1, [4, 1]);
+  const frame = makeFrameMarker(7);
+
+  const garbage = new Uint8Array([0x00, 0xa5, 0x01, 0x99]);
+  const stream = new Uint8Array(garbage.length + hello.length + row0.length + row1.length + frame.length);
+  let off = 0;
+  for (const part of [garbage, hello, row0, row1, frame]) {
+    stream.set(part, off);
+    off += part.length;
+  }
+
+  // Feed 3 bytes at a time to verify arbitrary chunk boundary reassembly.
+  for (let i = 0; i < stream.length; i += 3) {
+    parser.feed(stream.subarray(i, Math.min(stream.length, i + 3)));
+  }
+
+  assert.deepEqual(events, [
+    ["hello", 4, 2, 2],
+    ["frame", 7, 4, 2],
+  ]);
+
+  // Row 0: pixels 0,1 = #ff8c24, pixels 2,3 = #1c1c1a
+  assert.deepEqual([...parser.rgba.slice(0, 16)], [
+    0xff, 0x8c, 0x24, 0xff,
+    0xff, 0x8c, 0x24, 0xff,
+    0x1c, 0x1c, 0x1a, 0xff,
+    0x1c, 0x1c, 0x1a, 0xff,
+  ]);
+  // Row 1: all 4 pixels = #1c1c1a
+  assert.deepEqual([...parser.rgba.slice(16, 20)], [0x1c, 0x1c, 0x1a, 0xff]);
+});
+
+test("vgm-protocol: maps keyboard events and pointer coordinates cleanly", () => {
+  assert.deepEqual(mapKeyboardEvent({ key: "ArrowUp" }), { key: USB_DISPLAY_KEY.UP, longPress: false });
+  assert.deepEqual(mapKeyboardEvent({ key: "Tab", shiftKey: false }), { key: USB_DISPLAY_KEY.TAB, longPress: false });
+  assert.deepEqual(mapKeyboardEvent({ key: "Tab", shiftKey: true }), { key: USB_DISPLAY_KEY.SHIFT_TAB, longPress: false });
+  assert.deepEqual(mapKeyboardEvent({ key: "Escape" }), { key: USB_DISPLAY_KEY.ESC, longPress: false });
+  assert.deepEqual(mapKeyboardEvent({ key: "Backspace" }), { key: USB_DISPLAY_KEY.BACKSPACE, longPress: false });
+  assert.equal(mapKeyboardEvent({ key: "ArrowUp", ctrlKey: true }), null);
+  assert.equal(mapKeyboardEvent({ key: "a" }), null);
+
+  const rect = { left: 100, top: 50, width: 640, height: 480 };
+  assert.deepEqual(mapPointerToFramebuffer(100, 50, rect, 320, 240), { x: 0, y: 0 });
+  assert.deepEqual(mapPointerToFramebuffer(420, 290, rect, 320, 240), { x: 160, y: 120 });
+  assert.deepEqual(mapPointerToFramebuffer(900, 900, rect, 320, 240), { x: 319, y: 239 });
+});
+
+async function openVgmPage({ serial, releases = [] } = {}) {
+  const dom = new JSDOM(vgmHtml, { url: "https://flipware-fw.dev/vgm/" });
+  const { window } = dom;
+  const putImageCalls = [];
+  const canvasEl = window.document.getElementById("vgm-canvas");
+  canvasEl.getContext = () => ({
+    createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData: (img, x, y) => putImageCalls.push({ width: img.width, height: img.height, x, y }),
+  });
+  canvasEl.getBoundingClientRect = () => ({ left: 0, top: 0, width: 640, height: 480 });
+
+  if (serial !== undefined) {
+    Object.defineProperty(window.navigator, "serial", { value: serial, configurable: true });
+  } else {
+    delete window.navigator.serial;
+  }
+
+  Object.defineProperty(globalThis, "navigator", {
+    value: window.navigator,
+    configurable: true,
+    writable: true,
+  });
+  Object.assign(globalThis, {
+    window,
+    document: window.document,
+    location: window.location,
+    fetch: async (url) => {
+      if (url === "/api/releases") return Response.json({ releases });
+      return new Response("{}", { status: 404 });
+    },
+  });
+
+  await import(`../public/js/vgm-page.js?${Math.random()}`);
+  const $ = (id) => window.document.getElementById(id);
+  return { window, $, putImageCalls };
+}
+
+test("/vgm/ shows compatibility warning without throwing in browsers lacking Web Serial", async () => {
+  const { $ } = await openVgmPage({ serial: undefined });
+  assert.equal($("unsupported").hidden, false);
+  assert.equal($("btn-connect").disabled, true);
+  assert.equal($("btn-refresh").disabled, true);
+  assert.match($("connection-status").textContent, /Web Serial unavailable/);
+});
+
+test("/vgm/ connects via Web Serial, renders frames, and forwards CLICK, WHEEL, KEY, and REFRESH", async () => {
+  const written = [];
+  const signals = [];
+  let pushChunk;
+  let closeStream;
+
+  const mockPort = {
+    async open() {},
+    async setSignals(s) {
+      signals.push(s);
+    },
+    async close() {},
+    readable: {
+      getReader() {
+        return {
+          read() {
+            return new Promise((resolve) => {
+              pushChunk = (value) => resolve({ value, done: false });
+              closeStream = () => resolve({ value: undefined, done: true });
+            });
+          },
+          async cancel() {
+            closeStream?.();
+          },
+          releaseLock() {},
+        };
+      },
+    },
+    writable: {
+      getWriter() {
+        return {
+          async write(bytes) {
+            written.push([...bytes]);
+          },
+          releaseLock() {},
+        };
+      },
+    },
+  };
+
+  const mockSerial = {
+    async requestPort() {
+      return mockPort;
+    },
+    addEventListener() {},
+  };
+
+  const { window, $, putImageCalls } = await openVgmPage({
+    serial: mockSerial,
+    releases: [
+      {
+        tag: "flpw-003",
+        assets: [
+          {
+            name: "flipware-vgm-flpw-003.uf2",
+            url: "https://github.com/calvingunther66/Flipware/releases/download/flpw-003/flipware-vgm-flpw-003.uf2",
+          },
+        ],
+      },
+    ],
+  });
+
+  assert.equal($("unsupported").hidden, true);
+  $("btn-connect").click();
+  await new Promise((r) => setTimeout(r, 20));
+
+  // Asserted DTR and sent initial REFRESH
+  assert.deepEqual(signals, [{ dataTerminalReady: true, requestToSend: true }]);
+  assert.deepEqual(written[0], [...encodeRefresh()]);
+
+  // Feed HELLO + ROW + FRAME
+  const hello = makeHelloFrame(320, 240, [0xd8, 0xdc, 0xc8, 0x1c, 0x1c, 0x1a]);
+  const row = makeRowFrame(0, [200, 0, 120, 1]);
+  const frame = makeFrameMarker(1);
+  const packet = new Uint8Array(hello.length + row.length + frame.length);
+  packet.set(hello, 0);
+  packet.set(row, hello.length);
+  packet.set(frame, hello.length + row.length);
+  pushChunk(packet);
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(putImageCalls.length, 1);
+  assert.equal(putImageCalls[0].width, 320);
+  assert.equal(putImageCalls[0].height, 240);
+  assert.equal($("vgm-overlay").hidden, true);
+  assert.match($("connection-status").textContent, /Connected: Flipware VGM \(320×240/);
+
+  // Send CLICK, WHEEL, KEY, and REFRESH
+  const canvas = $("vgm-canvas");
+  canvas.dispatchEvent(new window.MouseEvent("click", { clientX: 320, clientY: 240, button: 0 }));
+  canvas.dispatchEvent(new window.WheelEvent("wheel", { deltaY: 120 }));
+  canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown" }));
+  $("btn-refresh").click();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.deepEqual(written[1], [...encodeClick(160, 120, 0)]);
+  assert.deepEqual(written[2], [...encodeWheel(1)]);
+  assert.deepEqual(written[3], [...encodeKey(USB_DISPLAY_KEY.DOWN, false)]);
+  assert.deepEqual(written[4], [...encodeRefresh()]);
+
+  // Scale button toggles to 3x
+  const btn3x = window.document.querySelector('.scale-btn[data-scale="3"]');
+  btn3x.click();
+  assert.equal(btn3x.getAttribute("aria-pressed"), "true");
+  assert.equal(canvas.style.width, "960px");
+  assert.equal(canvas.style.aspectRatio, "320 / 240");
+
+  // UF2 download link resolved to latest release asset
+  assert.equal(
+    $("vgm-download-uf2").getAttribute("href"),
+    "https://github.com/calvingunther66/Flipware/releases/download/flpw-003/flipware-vgm-flpw-003.uf2",
+  );
+
+  // Disconnect cleans up cleanly
+  $("btn-disconnect").click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal($("btn-connect").hidden, false);
+  assert.equal($("btn-disconnect").hidden, true);
+});

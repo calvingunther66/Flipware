@@ -10,8 +10,15 @@
 #include <rpc/rpc.h>
 
 #include "expansion_protocol.h"
+#include "expansion_module_present.h"
 
 #define TAG "ExpansionSrv"
+
+static volatile uint32_t expansion_connection_baud_rate = 0;
+
+uint32_t expansion_get_connection_baud_rate(void) {
+    return expansion_connection_baud_rate;
+}
 
 // Was 768 bytes, sized for the original shallow call depth (frame
 // decode/encode only). Servicing outbound coprocessor sends now happens on
@@ -506,6 +513,7 @@ static bool expansion_worker_handle_state_handshake(
         if(furi_hal_serial_is_baud_rate_supported(instance->serial_handle, baud_rate)) {
             instance->state = ExpansionWorkerStateConnected;
             instance->tx_semaphore = furi_semaphore_alloc(1, 1);
+            expansion_connection_baud_rate = baud_rate;
             instance->callback(instance->cb_context, ExpansionWorkerCallbackReasonConnected);
             // Send response at previous baud rate
             if(!expansion_worker_send_status_response(instance, ExpansionFrameErrorNone)) break;
@@ -817,6 +825,7 @@ ExpansionWorker* expansion_worker_alloc(FuriHalSerialId serial_id) {
 }
 
 void expansion_worker_free(ExpansionWorker* instance) {
+    expansion_connection_baud_rate = 0;
     furi_stream_buffer_free(instance->rx_buf);
     furi_thread_join(instance->thread);
     furi_thread_free(instance->thread);
