@@ -14,6 +14,7 @@ typedef enum {
     U2fNotifyConnect,
     U2fNotifyDisconnect,
     U2fNotifyError,
+    U2fNotifyLocked,
 } U2fNotifyEvent;
 
 typedef struct U2fData U2fData;

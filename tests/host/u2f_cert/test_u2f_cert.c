@@ -129,6 +129,11 @@ void furi_hal_random_fill_buf(uint8_t* buf, uint32_t len) {
     }
 }
 
+bool furi_hal_rtc_is_flag_set(FuriHalRtcFlag flag) {
+    UNUSED(flag);
+    return false;
+}
+
 bool furi_hal_crypto_enclave_ensure_key(uint8_t slot) {
     UNUSED(slot);
     return true;
