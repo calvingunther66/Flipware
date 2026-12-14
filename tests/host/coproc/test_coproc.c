@@ -453,6 +453,30 @@ static void test_legacy_v1_vgm_compatibility(void) {
     printf("[PASS] test_legacy_v1_vgm_compatibility\n");
 }
 
+/* The expansion worker moves the connection generation at the handshake, on
+ * the same thread that later delivers the hello, but the control thread only
+ * marks the connection established afterwards. A hello that lands in between
+ * must still count once the connection is established. */
+static void test_hello_before_connection_established(void) {
+    disconnect_module();
+    g_conn_gen++;
+    g_baud_rate = 1843200UL;
+    g_connected = false;
+
+    const uint32_t mask = 1UL << CoprocTaskCrc32;
+    send_hello(2, 1, 1, 0, mask, 4096, 1843200UL);
+    assert(!coproc_supports(g_coproc, CoprocTaskCrc32));
+
+    g_connected = true;
+    assert(coproc_supports(g_coproc, CoprocTaskCrc32));
+    CoprocCapabilities caps;
+    assert(coproc_get_capabilities(g_coproc, &caps));
+    assert(caps.fw_minor == 1);
+
+    disconnect_module();
+    printf("[PASS] test_hello_before_connection_established\n");
+}
+
 int main(void) {
     coproc_srv_on_system_start();
     assert(g_coproc != NULL);
@@ -461,6 +485,7 @@ int main(void) {
     test_stock_vgm_detection_and_fallback();
     test_legacy_v1_vgm_compatibility();
     test_flipware_vgm_hello_and_hotswap();
+    test_hello_before_connection_established();
     test_repeated_timeouts_zero_leaks();
 
     furi_mutex_free(g_coproc->job_mutex);

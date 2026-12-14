@@ -75,17 +75,23 @@ jobs:
             gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
               --name "flipware-auth-$os_name" --dir packages/hostauth-$os_name
           done
-          # Download the matching Flipware VGM .uf2 firmware release.
+          # Download the matching Flipware VGM .uf2 firmware release. A tag
+          # asked for by name must exist; without one the .uf2 is optional, so
+          # a VGM repo with no .uf2 release yet doesn't block the release.
           mkdir -p packages/vgm
           if [ -n "$VGM_TAG" ] ; then
             gh release download "$VGM_TAG" --repo "$VGM_REPO" --pattern '*.uf2' --dir packages/vgm
           else
-            gh release download --repo "$VGM_REPO" --pattern '*.uf2' --dir packages/vgm
+            gh release download --repo "$VGM_REPO" --pattern '*.uf2' --dir packages/vgm || true
           fi
           vgm_uf2=$(find packages/vgm -type f -name '*.uf2' | sort | head -n1)
           if [ -z "$vgm_uf2" ] ; then
-            echo "::error::No .uf2 firmware asset found in $VGM_REPO releases (${VGM_TAG:-latest})"
-            exit 1
+            if [ -n "$VGM_TAG" ] ; then
+              echo "::error::No .uf2 firmware asset found in $VGM_REPO release $VGM_TAG"
+              exit 1
+            fi
+            echo "::warning::No .uf2 firmware release found in $VGM_REPO; releasing without the VGM firmware"
+            sed -i '/flipware-vgm-/d' release-notes.md
           fi
           # Gather the files in one flat folder, whatever folders the artifact kept.
           mkdir release-files
@@ -101,7 +107,9 @@ jobs:
             fi
             cp "$found" release-files/
           done
-          cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"
+          if [ -n "$vgm_uf2" ] ; then
+            cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"
+          fi
 
       - name: "Build curated .fap catalog"
         run: |
