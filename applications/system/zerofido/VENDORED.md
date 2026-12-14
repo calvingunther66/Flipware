@@ -21,6 +21,12 @@
    is deleted or rolled back, removes the deletion fallback in `zf_pin_state_store_fail_closed`,
    lazily migrates existing v1 SD card PIN files, and clears the anchor only on explicit PIN clear
    or factory reset after all credential files are wiped.
+3. Hardware-only input and device PIN-lock enforcement (`src/zerofido_app_i.h`, `src/zerofido_ui_i.h`,
+   `src/ui/approval_state.c`, `src/ui/views.c`, `src/ctap/core/approval.c`, `src/ctap/dispatch.c`,
+   `src/u2f/adapter.c`, `src/pin/client_pin/operations.c`): replaces `DialogEx`/`Submenu` on
+   `approval_view`, `pin_confirm_view`, and `credentials_menu` with custom `View` handlers that
+   consume and ignore all non-hardware `InputEvent`s (`sequence_source != INPUT_SEQUENCE_SOURCE_HARDWARE`),
+   and gates CTAP2, ClientPIN, and U2F operations on `furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock)`.
 
 ## Updating
 

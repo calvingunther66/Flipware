@@ -82,11 +82,20 @@ for bug reports and feature requests, open an
 
 ## Install
 
-Download the latest release from the
-[releases page](https://github.com/calvingunther66/Flipware/releases/latest)
-and install it like this. The full guide, with moving over from Momentum or the
-official firmware, checking the download and going back, is
+Install directly in your browser or over Bluetooth from
+[flipware-fw.dev/update](https://flipware-fw.dev/update/), download the latest
+release from the
+[releases page](https://github.com/calvingunther66/Flipware/releases/latest), or
+subscribe to the update channel at `https://flipware-fw.dev/firmware/directory.json`.
+The full guide, with moving over from Momentum or the official firmware,
+checking the download and going back, is
 [documentation/Install.md](documentation/Install.md).
+
+> <details><summary><code>Flipper Mobile App (iOS &amp; Android, Bluetooth)</code></summary><ul>
+>   <li>Install the Flipper Mobile App and pair your Flipper Zero over Bluetooth</li>
+>   <li>Open <a href="https://flipware-fw.dev/update/">flipware-fw.dev/update</a> or a GitHub release on your phone</li>
+>   <li>Tap <code>Install via Flipper Mobile App</code> (or download the <code>.tgz</code> and use <code>Install from file</code> in the app)</li>
+> </ul></details>
 
 > <details><summary><code>qFlipper package (.tgz)</code></summary><ul>
 >   <li>Download the .tgz from the latest release</li>

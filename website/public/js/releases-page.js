@@ -1,6 +1,6 @@
 // The /releases/ page: lists GitHub releases (see releases-api.js).
 import { render } from "./markdown.js";
-import { loadReleases } from "./releases-api.js";
+import { loadReleases, buildMobileInstallUrl } from "./releases-api.js";
 
 const box = document.getElementById("releases");
 const status = document.getElementById("releases-status");
@@ -101,7 +101,7 @@ function buildHostAuthPanel(release) {
   const cmdBox = el(
     "div",
     { class: "hostauth-cmd" },
-    el("code", {}, HOSTAUTH_CMD),
+    el("code", { tabindex: "0", role: "region", "aria-label": "Host sign-in CLI command" }, HOSTAUTH_CMD),
     copyBtn,
   );
 
@@ -146,6 +146,22 @@ function show(releases) {
     const assets = el("div", { class: "assets" });
     if (r.package) {
       assets.append(el("a", { class: "btn primary", href: "/update/?tag=" + encodeURIComponent(r.tag), "data-cta": "release_install" }, "Install in browser"));
+      const mobileUrl = buildMobileInstallUrl(r, window.location?.origin);
+      if (mobileUrl) {
+        assets.append(
+          el(
+            "a",
+            {
+              class: "btn",
+              href: mobileUrl,
+              target: "_blank",
+              rel: "noopener",
+              "data-cta": "release_install_mobile",
+            },
+            "Install on Mobile (Bluetooth)",
+          ),
+        );
+      }
     }
     const hasUf2 = (r.assets || []).some((a) => /\.uf2$/i.test(a.name));
     if (hasUf2) {

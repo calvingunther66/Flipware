@@ -73,6 +73,8 @@ KeysDict* keys_dict_alloc(const char* path, KeysDictMode mode, size_t key_size) 
     Storage* storage = furi_record_open(RECORD_STORAGE);
     instance->stream = buffered_file_stream_alloc(storage);
 
+    bool read_only = (mode == KeysDictModeOpenExistingReadOnly);
+    FS_AccessMode access_mode = read_only ? FSAM_READ : FSAM_READ_WRITE;
     FS_OpenMode open_mode = (mode == KeysDictModeOpenAlways) ? FSOM_OPEN_ALWAYS :
                                                                FSOM_OPEN_EXISTING;
 
@@ -82,32 +84,31 @@ KeysDict* keys_dict_alloc(const char* path, KeysDictMode mode, size_t key_size) 
 
     instance->total_keys = 0;
 
-    bool file_exists =
-        buffered_file_stream_open(instance->stream, path, FSAM_READ_WRITE, open_mode);
+    bool file_exists = buffered_file_stream_open(instance->stream, path, access_mode, open_mode);
 
     if(!file_exists) {
         buffered_file_stream_close(instance->stream);
-    } else {
+    } else if(!read_only) {
         // Eventually add new line character in the last line to avoid skipping keys
         keys_dict_add_ending_new_line(instance);
-    }
 
-    FuriString* line = furi_string_alloc();
+        FuriString* line = furi_string_alloc();
 
-    bool is_endfile = false;
+        bool is_endfile = false;
 
-    // In this loop we only count the entries in the file
-    // We prefer not to load the whole file in memory for space reasons
-    while(file_exists && !is_endfile) {
-        bool read_key = keys_dict_read_key_line(instance, line, &is_endfile);
-        if(read_key) {
-            instance->total_keys++;
+        // In this loop we only count the entries in the file
+        // We prefer not to load the whole file in memory for space reasons
+        while(!is_endfile) {
+            bool read_key = keys_dict_read_key_line(instance, line, &is_endfile);
+            if(read_key) {
+                instance->total_keys++;
+            }
         }
-    }
-    stream_rewind(instance->stream);
-    FURI_LOG_I(TAG, "Loaded dictionary with %zu keys", instance->total_keys);
+        stream_rewind(instance->stream);
+        FURI_LOG_I(TAG, "Loaded dictionary with %zu keys", instance->total_keys);
 
-    furi_string_free(line);
+        furi_string_free(line);
+    }
 
     return instance;
 }

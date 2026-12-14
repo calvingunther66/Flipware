@@ -131,3 +131,31 @@ test("faq #bug and /docs/ include GitHub Discussions links", () => {
     "/docs/ #project links to GitHub Discussions",
   );
 });
+
+test("scrollable tool regions are keyboard-focusable with named region landmarks and focus-visible styles", () => {
+  const scrollableRegions = [
+    { file: "apps/index.html", url: "https://flipware-fw.dev/apps/", selector: "#sdk-command" },
+    { file: "apps/index.html", url: "https://flipware-fw.dev/apps/", selector: "pre#log" },
+    { file: "files/index.html", url: "https://flipware-fw.dev/files/", selector: ".file-table-wrap" },
+    { file: "files/index.html", url: "https://flipware-fw.dev/files/", selector: "pre#log" },
+    { file: "update/index.html", url: "https://flipware-fw.dev/update/", selector: "pre#log" },
+    { file: "asset-packs/index.html", url: "https://flipware-fw.dev/asset-packs/", selector: "pre#log" },
+  ];
+
+  for (const entry of scrollableRegions) {
+    const doc = loadPage(entry);
+    const el = doc.querySelector(entry.selector);
+    assert.ok(el, `${entry.file}: has ${entry.selector}`);
+    assert.equal(el.getAttribute("tabindex"), "0", `${entry.file}: ${entry.selector} has tabindex="0"`);
+    assert.equal(el.getAttribute("role"), "region", `${entry.file}: ${entry.selector} has role="region"`);
+    const label = (el.getAttribute("aria-label") || "").trim();
+    assert.ok(label.length > 0, `${entry.file}: ${entry.selector} has a non-empty aria-label`);
+  }
+
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+  assert.match(
+    css,
+    /\.hostauth-cmd code:focus-visible,\s*\.file-table-wrap:focus-visible,\s*pre:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*2px;/,
+    "style.css applies shared accent focus-visible outline to pre, .hostauth-cmd code, and .file-table-wrap",
+  );
+});
