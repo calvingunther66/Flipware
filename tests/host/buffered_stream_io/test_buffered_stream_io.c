@@ -2,7 +2,9 @@
 #include <storage/storage.h>
 #include <flipper_format/flipper_format.h>
 #include <flipper_format/flipper_format_i.h>
+#include <flipper_format/flipper_format_stream.h>
 #include <toolbox/stream/stream.h>
+#include <toolbox/stream/file_stream.h>
 #include <toolbox/stream/buffered_file_stream.h>
 
 #include <assert.h>
@@ -262,11 +264,10 @@ bool storage_get_next_filename(
     uint8_t max_len) {
     (void)storage;
     (void)dirname;
-    (void)filename;
     (void)fileextension;
-    (void)nextfilename;
     (void)max_len;
-    return false;
+    furi_string_set_str((FuriString*)nextfilename, filename);
+    return true;
 }
 
 /* Tests */
@@ -347,18 +348,19 @@ static void test_subghz_raw_write_and_playback_ipc(void) {
         samples[i] = (i % 2 == 0) ? (int32_t)(300 + (i % 7) * 50) : -(int32_t)(250 + (i % 5) * 40);
     }
 
-    /* Unbuffered write */
-    FlipperFormat* ff_unbuf = flipper_format_file_alloc(storage);
-    assert(flipper_format_file_open_always(ff_unbuf, "/raw_unbuf.sub"));
-    assert(flipper_format_write_header_cstr(ff_unbuf, "Flipper SubGhz RAW File", 1));
-    assert(flipper_format_write_string_cstr(ff_unbuf, "Protocol", "RAW"));
+    /* flipper_format_file_alloc (now buffered) write */
+    FlipperFormat* ff_file = flipper_format_file_alloc(storage);
+    assert(flipper_format_file_open_always(ff_file, "/raw_file.sub"));
+    assert(flipper_format_write_header_cstr(ff_file, "Flipper SubGhz RAW File", 1));
+    assert(flipper_format_write_string_cstr(ff_file, "Protocol", "RAW"));
+    assert(buffered_file_stream_sync(flipper_format_get_raw_stream(ff_file)));
     mock_storage_reset_counters(storage);
-    assert(flipper_format_write_int32(ff_unbuf, "RAW_Data", samples, 512));
-    assert(flipper_format_file_close(ff_unbuf));
-    StorageCounters unbuf_write = storage->counters;
-    flipper_format_free(ff_unbuf);
+    assert(flipper_format_write_int32(ff_file, "RAW_Data", samples, 512));
+    assert(flipper_format_file_close(ff_file));
+    StorageCounters file_write = storage->counters;
+    flipper_format_free(ff_file);
 
-    /* Buffered write */
+    /* Explicit flipper_format_buffered_file_alloc write */
     FlipperFormat* ff_buf = flipper_format_buffered_file_alloc(storage);
     assert(flipper_format_buffered_file_open_always(ff_buf, "/raw_buf.sub"));
     assert(flipper_format_write_header_cstr(ff_buf, "Flipper SubGhz RAW File", 1));
@@ -371,35 +373,35 @@ static void test_subghz_raw_write_and_playback_ipc(void) {
     flipper_format_free(ff_buf);
 
     /* Verify byte-identical output */
-    size_t unbuf_len = 0, buf_len = 0;
-    const uint8_t* unbuf_bytes = mock_storage_get_bytes(storage, "/raw_unbuf.sub", &unbuf_len);
+    size_t file_len = 0, buf_len = 0;
+    const uint8_t* file_bytes = mock_storage_get_bytes(storage, "/raw_file.sub", &file_len);
     const uint8_t* buf_bytes = mock_storage_get_bytes(storage, "/raw_buf.sub", &buf_len);
-    assert(unbuf_len == buf_len);
-    assert(memcmp(unbuf_bytes, buf_bytes, unbuf_len) == 0);
+    assert(file_len == buf_len);
+    assert(memcmp(file_bytes, buf_bytes, file_len) == 0);
 
     printf(
-        "Sub-GHz RAW 512-sample write: unbuffered=%zu writes, buffered=%zu writes (bytes=%zu)\n",
-        unbuf_write.write_calls,
+        "Sub-GHz RAW 512-sample write: file_alloc=%zu writes, buffered_alloc=%zu writes (bytes=%zu)\n",
+        file_write.write_calls,
         buf_write.write_calls,
         buf_len);
-    assert(unbuf_write.write_calls > 500);
+    assert(file_write.write_calls <= 4);
     assert(buf_write.write_calls <= 4);
 
-    /* Unbuffered playback (matching subghz_file_encoder_worker_thread) */
-    FuriString* line_unbuf = furi_string_alloc();
+    /* flipper_format_file_alloc (now buffered) playback */
+    FuriString* line_file = furi_string_alloc();
     FuriString* proto = furi_string_alloc();
-    ff_unbuf = flipper_format_file_alloc(storage);
-    assert(flipper_format_file_open_existing(ff_unbuf, "/raw_buf.sub"));
-    assert(flipper_format_read_string(ff_unbuf, "Protocol", proto));
-    Stream* s_unbuf = flipper_format_get_raw_stream(ff_unbuf);
-    stream_seek(s_unbuf, 1, StreamOffsetFromCurrent);
+    ff_file = flipper_format_file_alloc(storage);
+    assert(flipper_format_file_open_existing(ff_file, "/raw_buf.sub"));
+    assert(flipper_format_read_string(ff_file, "Protocol", proto));
+    Stream* s_file = flipper_format_get_raw_stream(ff_file);
+    stream_seek(s_file, 1, StreamOffsetFromCurrent);
     mock_storage_reset_counters(storage);
-    assert(stream_read_line(s_unbuf, line_unbuf));
-    StorageCounters unbuf_read = storage->counters;
-    assert(flipper_format_file_close(ff_unbuf));
-    flipper_format_free(ff_unbuf);
+    assert(stream_read_line(s_file, line_file));
+    StorageCounters file_read = storage->counters;
+    assert(flipper_format_file_close(ff_file));
+    flipper_format_free(ff_file);
 
-    /* Buffered playback */
+    /* Explicit flipper_format_buffered_file_alloc playback */
     FuriString* line_buf = furi_string_alloc();
     ff_buf = flipper_format_buffered_file_alloc(storage);
     assert(flipper_format_buffered_file_open_existing(ff_buf, "/raw_buf.sub"));
@@ -412,19 +414,19 @@ static void test_subghz_raw_write_and_playback_ipc(void) {
     assert(flipper_format_buffered_file_close(ff_buf));
     flipper_format_free(ff_buf);
 
-    assert(furi_string_equal(line_unbuf, line_buf));
+    assert(furi_string_equal(line_file, line_buf));
     printf(
-        "Sub-GHz RAW 512-sample playback: unbuffered=(%zu reads, %zu seeks), buffered=(%zu reads, %zu seeks)\n",
-        unbuf_read.read_calls,
-        unbuf_read.seek_calls,
+        "Sub-GHz RAW 512-sample playback: file_alloc=(%zu reads, %zu seeks), buffered_alloc=(%zu reads, %zu seeks)\n",
+        file_read.read_calls,
+        file_read.seek_calls,
         buf_read.read_calls,
         buf_read.seek_calls);
-    assert(unbuf_read.read_calls >= 70);
-    assert(unbuf_read.seek_calls >= 1);
+    assert(file_read.read_calls <= 4);
+    assert(file_read.seek_calls == 0);
     assert(buf_read.read_calls <= 4);
     assert(buf_read.seek_calls == 0);
 
-    furi_string_free(line_unbuf);
+    furi_string_free(line_file);
     furi_string_free(line_buf);
     furi_string_free(proto);
     mock_storage_free(storage);
@@ -442,24 +444,24 @@ static void test_infrared_raw_append_1024_ipc(void) {
     const float duty_cycle = 0.33f;
 
     const char* header = "Filetype: IR signals file\nVersion: 1";
-    mock_storage_seed(storage, "/ir_unbuf.ir", header);
+    mock_storage_seed(storage, "/ir_file.ir", header);
     mock_storage_seed(storage, "/ir_buf.ir", header);
 
-    /* Unbuffered append */
+    /* flipper_format_file_alloc (now buffered) append */
     mock_storage_reset_counters(storage);
-    FlipperFormat* ff_unbuf = flipper_format_file_alloc(storage);
-    assert(flipper_format_file_open_append(ff_unbuf, "/ir_unbuf.ir"));
-    assert(flipper_format_write_comment_cstr(ff_unbuf, ""));
-    assert(flipper_format_write_string_cstr(ff_unbuf, "name", "RawBtn"));
-    assert(flipper_format_write_string_cstr(ff_unbuf, "type", "raw"));
-    assert(flipper_format_write_uint32(ff_unbuf, "frequency", &freq, 1));
-    assert(flipper_format_write_float(ff_unbuf, "duty_cycle", &duty_cycle, 1));
-    assert(flipper_format_write_uint32(ff_unbuf, "data", timings, 1024));
-    assert(flipper_format_file_close(ff_unbuf));
-    StorageCounters unbuf_ir = storage->counters;
-    flipper_format_free(ff_unbuf);
+    FlipperFormat* ff_file = flipper_format_file_alloc(storage);
+    assert(flipper_format_file_open_append(ff_file, "/ir_file.ir"));
+    assert(flipper_format_write_comment_cstr(ff_file, ""));
+    assert(flipper_format_write_string_cstr(ff_file, "name", "RawBtn"));
+    assert(flipper_format_write_string_cstr(ff_file, "type", "raw"));
+    assert(flipper_format_write_uint32(ff_file, "frequency", &freq, 1));
+    assert(flipper_format_write_float(ff_file, "duty_cycle", &duty_cycle, 1));
+    assert(flipper_format_write_uint32(ff_file, "data", timings, 1024));
+    assert(flipper_format_file_close(ff_file));
+    StorageCounters file_ir = storage->counters;
+    flipper_format_free(ff_file);
 
-    /* Buffered append */
+    /* Explicit flipper_format_buffered_file_alloc append */
     mock_storage_reset_counters(storage);
     FlipperFormat* ff_buf = flipper_format_buffered_file_alloc(storage);
     assert(flipper_format_buffered_file_open_append(ff_buf, "/ir_buf.ir"));
@@ -473,27 +475,291 @@ static void test_infrared_raw_append_1024_ipc(void) {
     StorageCounters buf_ir = storage->counters;
     flipper_format_free(ff_buf);
 
-    size_t unbuf_len = 0, buf_len = 0;
-    const uint8_t* unbuf_bytes = mock_storage_get_bytes(storage, "/ir_unbuf.ir", &unbuf_len);
+    size_t file_len = 0, buf_len = 0;
+    const uint8_t* file_bytes = mock_storage_get_bytes(storage, "/ir_file.ir", &file_len);
     const uint8_t* buf_bytes = mock_storage_get_bytes(storage, "/ir_buf.ir", &buf_len);
-    assert(unbuf_len == buf_len);
-    assert(memcmp(unbuf_bytes, buf_bytes, unbuf_len) == 0);
+    assert(file_len == buf_len);
+    assert(memcmp(file_bytes, buf_bytes, file_len) == 0);
 
     printf(
-        "Infrared 1024-timing raw append: unbuffered=%zu writes, buffered=%zu writes (bytes=%zu)\n",
-        unbuf_ir.write_calls,
+        "Infrared 1024-timing raw append: file_alloc=%zu writes, buffered_alloc=%zu writes (bytes=%zu)\n",
+        file_ir.write_calls,
         buf_ir.write_calls,
         buf_len);
-    assert(unbuf_ir.write_calls > 1000);
+    assert(file_ir.write_calls <= 6);
     assert(buf_ir.write_calls <= 6);
 
     mock_storage_free(storage);
     printf("PASS test_infrared_raw_append_1024_ipc\n");
 }
 
+static void test_flipper_format_multikey_parse_ipc(void) {
+    Storage* storage = mock_storage_alloc();
+
+    /* Build a multi-key FlipperFormat file spanning multiple 1024-byte cache blocks */
+    const size_t key_count = 48;
+    FuriString* content = furi_string_alloc_set("Filetype: Flipper MultiKey Benchmark\n"
+                                                "Version: 2\n"
+                                                "# Benchmark payload with mixed key types\n");
+    for(size_t i = 0; i < key_count; i++) {
+        furi_string_cat_printf(
+            content,
+            "Str_%02zu: value_%02zu_payload\n"
+            "Num_%02zu: %zu %zu\n"
+            "Hex_%02zu: %02X %02X %02X %02X\n",
+            i,
+            i,
+            i,
+            i * 100 + 1,
+            i * 100 + 2,
+            i,
+            (unsigned)(i & 0xFF),
+            (unsigned)((i + 1) & 0xFF),
+            (unsigned)((i + 2) & 0xFF),
+            (unsigned)((i + 3) & 0xFF));
+    }
+    const size_t file_size = furi_string_size(content);
+    assert(file_size > 2048);
+    mock_storage_seed(storage, "/multikey.fff", furi_string_get_cstr(content));
+    furi_string_free(content);
+
+    FuriString* filetype = furi_string_alloc();
+    FuriString* str_val = furi_string_alloc();
+    uint32_t version = 0;
+    uint32_t nums[2];
+    uint8_t hex[4];
+    char key_buf[32];
+    char exp_buf[64];
+
+    /* 1. Unbuffered FileStream baseline (pre-change behavior) */
+    Stream* raw = file_stream_alloc(storage);
+    assert(file_stream_open(raw, "/multikey.fff", FSAM_READ, FSOM_OPEN_EXISTING));
+    mock_storage_reset_counters(storage);
+    assert(flipper_format_stream_read_value_line(
+        raw, "Filetype", FlipperStreamValueStr, filetype, 1, false));
+    assert(flipper_format_stream_read_value_line(
+        raw, "Version", FlipperStreamValueUint32, &version, 1, false));
+    for(size_t i = 0; i < key_count; i++) {
+        snprintf(key_buf, sizeof(key_buf), "Str_%02zu", i);
+        assert(flipper_format_stream_read_value_line(
+            raw, key_buf, FlipperStreamValueStr, str_val, 1, false));
+        snprintf(key_buf, sizeof(key_buf), "Num_%02zu", i);
+        assert(flipper_format_stream_read_value_line(
+            raw, key_buf, FlipperStreamValueUint32, nums, 2, false));
+        snprintf(key_buf, sizeof(key_buf), "Hex_%02zu", i);
+        assert(flipper_format_stream_read_value_line(
+            raw, key_buf, FlipperStreamValueHex, hex, 4, false));
+    }
+    StorageCounters unbuf = storage->counters;
+    assert(file_stream_close(raw));
+    stream_free(raw);
+
+    /* 2. flipper_format_file_alloc (buffered) */
+    FlipperFormat* ff = flipper_format_file_alloc(storage);
+    assert(flipper_format_file_open_existing(ff, "/multikey.fff"));
+    mock_storage_reset_counters(storage);
+    assert(flipper_format_read_header(ff, filetype, &version));
+    assert(furi_string_cmp_str(filetype, "Flipper MultiKey Benchmark") == 0);
+    assert(version == 2);
+    for(size_t i = 0; i < key_count; i++) {
+        snprintf(key_buf, sizeof(key_buf), "Str_%02zu", i);
+        snprintf(exp_buf, sizeof(exp_buf), "value_%02zu_payload", i);
+        assert(flipper_format_read_string(ff, key_buf, str_val));
+        assert(furi_string_cmp_str(str_val, exp_buf) == 0);
+
+        snprintf(key_buf, sizeof(key_buf), "Num_%02zu", i);
+        assert(flipper_format_read_uint32(ff, key_buf, nums, 2));
+        assert(nums[0] == i * 100 + 1 && nums[1] == i * 100 + 2);
+
+        snprintf(key_buf, sizeof(key_buf), "Hex_%02zu", i);
+        assert(flipper_format_read_hex(ff, key_buf, hex, 4));
+        assert(hex[0] == (uint8_t)(i & 0xFF));
+        assert(hex[1] == (uint8_t)((i + 1) & 0xFF));
+        assert(hex[2] == (uint8_t)((i + 2) & 0xFF));
+        assert(hex[3] == (uint8_t)((i + 3) & 0xFF));
+    }
+    StorageCounters buf = storage->counters;
+    assert(flipper_format_file_close(ff));
+    flipper_format_free(ff);
+
+    printf(
+        "Multi-key parse (%zu bytes, %zu keys): unbuffered=(%zu reads, %zu seeks, %zu tells, %zu sizes), "
+        "flipper_format_file_alloc=(%zu reads, %zu seeks, %zu tells, %zu sizes)\n",
+        file_size,
+        key_count * 3 + 2,
+        unbuf.read_calls,
+        unbuf.seek_calls,
+        unbuf.tell_calls,
+        unbuf.size_calls,
+        buf.read_calls,
+        buf.seek_calls,
+        buf.tell_calls,
+        buf.size_calls);
+    fflush(stdout);
+
+    /* Unbuffered baseline must show the multi-IPC-per-token pathology */
+    assert(unbuf.seek_calls >= key_count * 3);
+    assert(unbuf.read_calls >= key_count * 3);
+
+    /* Buffered flipper_format_file_alloc must coalesce reads and keep in-cache seeks out of StorageSrv */
+    assert(buf.read_calls * 10 < unbuf.read_calls);
+    assert(buf.seek_calls * 20 < unbuf.seek_calls);
+
+    /* 3. Single-cache-block (< 1024 B) multi-key parse must have 0 seeks and 1 read IPC */
+    FuriString* small = furi_string_alloc_set("Filetype: Small\nVersion: 1\n");
+    for(size_t i = 0; i < 16; i++) {
+        furi_string_cat_printf(small, "Key_%02zu: val_%02zu\n", i, i);
+    }
+    furi_string_cat_str(small, "# trailing comment past 32-byte parser read chunk\n");
+    assert(furi_string_size(small) < 1024);
+    mock_storage_seed(storage, "/small.fff", furi_string_get_cstr(small));
+    furi_string_free(small);
+
+    ff = flipper_format_file_alloc(storage);
+    assert(flipper_format_file_open_existing(ff, "/small.fff"));
+    mock_storage_reset_counters(storage);
+    assert(flipper_format_read_header(ff, filetype, &version));
+    for(size_t i = 0; i < 16; i++) {
+        snprintf(key_buf, sizeof(key_buf), "Key_%02zu", i);
+        snprintf(exp_buf, sizeof(exp_buf), "val_%02zu", i);
+        assert(flipper_format_read_string(ff, key_buf, str_val));
+        assert(furi_string_cmp_str(str_val, exp_buf) == 0);
+    }
+    StorageCounters small_buf = storage->counters;
+    assert(flipper_format_file_close(ff));
+    flipper_format_free(ff);
+    printf(
+        "Single-block multi-key parse (18 keys): flipper_format_file_alloc=(%zu reads, %zu seeks)\n",
+        small_buf.read_calls,
+        small_buf.seek_calls);
+    fflush(stdout);
+    assert(small_buf.read_calls == 1);
+    assert(small_buf.seek_calls == 0);
+
+    furi_string_free(filetype);
+    furi_string_free(str_val);
+    mock_storage_free(storage);
+    printf("PASS test_flipper_format_multikey_parse_ipc\n");
+}
+
+static void test_buffered_file_stream_open_reuses_clean_cache(void) {
+    Storage* storage = mock_storage_alloc();
+    mock_storage_seed(storage, "/file_a.txt", "AAAAAAAAAA_STALE_READ_DATA_FROM_A");
+    mock_storage_seed(storage, "/file_b.txt", "BBBBBBBBBB_FRESH_DATA_FROM_B");
+
+    /* 1. Reopen after partial read without closing must drop stale read cache */
+    Stream* stream = buffered_file_stream_alloc(storage);
+    assert(buffered_file_stream_open(stream, "/file_a.txt", FSAM_READ, FSOM_OPEN_EXISTING));
+    uint8_t buf[32] = {0};
+    assert(stream_read(stream, buf, 5) == 5);
+    assert(memcmp(buf, "AAAAA", 5) == 0);
+
+    assert(buffered_file_stream_open(stream, "/file_b.txt", FSAM_READ, FSOM_OPEN_EXISTING));
+    memset(buf, 0, sizeof(buf));
+    assert(stream_read(stream, buf, 10) == 10);
+    assert(memcmp(buf, "BBBBBBBBBB", 10) == 0);
+    assert(buffered_file_stream_close(stream));
+    stream_free(stream);
+
+    /* 2. Reopen after dirty write without closing must reset sync_pending */
+    mock_storage_seed(storage, "/write_a.txt", "");
+    mock_storage_seed(storage, "/target_b.txt", "UNCHANGED_B");
+    stream = buffered_file_stream_alloc(storage);
+    assert(buffered_file_stream_open(stream, "/write_a.txt", FSAM_READ_WRITE, FSOM_CREATE_ALWAYS));
+    assert(stream_write_cstring(stream, "DIRTY_A") == 7);
+    assert(
+        buffered_file_stream_open(stream, "/target_b.txt", FSAM_READ_WRITE, FSOM_OPEN_EXISTING));
+    assert(buffered_file_stream_close(stream));
+    stream_free(stream);
+    assert_file_equals(storage, "/target_b.txt", "UNCHANGED_B");
+
+    /* 3. FlipperFormat handle reuse via flipper_format_file_open_existing */
+    mock_storage_seed(storage, "/ff_a.fff", "Filetype: A\nVersion: 1\nKey: FromA\n");
+    mock_storage_seed(storage, "/ff_b.fff", "Filetype: B\nVersion: 2\nKey: FromB\n");
+    FlipperFormat* ff = flipper_format_file_alloc(storage);
+    FuriString* val = furi_string_alloc();
+    uint32_t ver = 0;
+
+    assert(flipper_format_file_open_existing(ff, "/ff_a.fff"));
+    assert(flipper_format_read_header(ff, val, &ver));
+    assert(furi_string_cmp_str(val, "A") == 0 && ver == 1);
+
+    /* Reopen without closing A */
+    assert(flipper_format_file_open_existing(ff, "/ff_b.fff"));
+    assert(flipper_format_read_header(ff, val, &ver));
+    assert(furi_string_cmp_str(val, "B") == 0 && ver == 2);
+    assert(flipper_format_read_string(ff, "Key", val));
+    assert(furi_string_cmp_str(val, "FromB") == 0);
+    assert(flipper_format_file_close(ff));
+
+    flipper_format_free(ff);
+    furi_string_free(val);
+    mock_storage_free(storage);
+    printf("PASS test_buffered_file_stream_open_reuses_clean_cache\n");
+}
+
+static void test_flipper_format_file_crud_and_cursor(void) {
+    Storage* storage = mock_storage_alloc();
+    const char* path = "/crud.fff";
+
+    /* open_new succeeds on fresh path, writes flush on free without explicit close */
+    FlipperFormat* ff = flipper_format_file_alloc(storage);
+    assert(flipper_format_file_open_new(ff, path));
+    assert(flipper_format_write_header_cstr(ff, "CRUD Test", 1));
+    assert(flipper_format_write_string_cstr(ff, "Alpha", "one"));
+    const uint32_t init_u32 = 42;
+    assert(flipper_format_write_uint32(ff, "Beta", &init_u32, 1));
+    assert(flipper_format_write_string_cstr(ff, "Gamma", "three"));
+    flipper_format_free(ff);
+
+    /* open_new fails on existing path */
+    ff = flipper_format_file_alloc(storage);
+    assert(!flipper_format_file_open_new(ff, path));
+    flipper_format_free(ff);
+
+    /* update, delete, seek, tell, rewind */
+    ff = flipper_format_file_alloc(storage);
+    assert(flipper_format_file_open_existing(ff, path));
+    assert(flipper_format_tell(ff) == 0);
+    assert(flipper_format_update_string_cstr(ff, "Alpha", "ONE_UPDATED"));
+    assert(flipper_format_rewind(ff));
+    assert(flipper_format_tell(ff) == 0);
+    assert(flipper_format_delete_key(ff, "Beta"));
+    assert(flipper_format_file_close(ff));
+    flipper_format_free(ff);
+
+    /* verify final contents */
+    ff = flipper_format_file_alloc(storage);
+    FuriString* s = furi_string_alloc();
+    uint32_t ver = 0;
+    assert(flipper_format_file_open_existing(ff, path));
+    assert(flipper_format_read_header(ff, s, &ver));
+    assert(furi_string_cmp_str(s, "CRUD Test") == 0 && ver == 1);
+    size_t after_header = flipper_format_tell(ff);
+    assert(after_header > 0);
+    assert(flipper_format_read_string(ff, "Alpha", s));
+    assert(furi_string_cmp_str(s, "ONE_UPDATED") == 0);
+    assert(!flipper_format_key_exist(ff, "Beta"));
+    assert(flipper_format_read_string(ff, "Gamma", s));
+    assert(furi_string_cmp_str(s, "three") == 0);
+    assert(flipper_format_seek(ff, (int32_t)after_header, FlipperFormatOffsetFromStart));
+    assert(flipper_format_tell(ff) == after_header);
+    assert(flipper_format_read_string(ff, "Alpha", s));
+    assert(furi_string_cmp_str(s, "ONE_UPDATED") == 0);
+    assert(flipper_format_file_close(ff));
+    flipper_format_free(ff);
+
+    furi_string_free(s);
+    mock_storage_free(storage);
+    printf("PASS test_flipper_format_file_crud_and_cursor\n");
+}
+
 int main(void) {
     test_buffered_append_cases();
     test_subghz_raw_write_and_playback_ipc();
     test_infrared_raw_append_1024_ipc();
+    test_flipper_format_multikey_parse_ipc();
+    test_buffered_file_stream_open_reuses_clean_cache();
+    test_flipper_format_file_crud_and_cursor();
     return 0;
 }

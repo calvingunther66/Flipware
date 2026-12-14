@@ -61,6 +61,8 @@ bool buffered_file_stream_open(
     furi_check(_stream);
     BufferedFileStream* stream = (BufferedFileStream*)_stream;
     furi_check(stream->stream_base.vtable == &buffered_file_stream_vtable);
+    stream_cache_drop(stream->cache);
+    stream->sync_pending = false;
     return file_stream_open(stream->file_stream, path, access_mode, open_mode);
 }
 
