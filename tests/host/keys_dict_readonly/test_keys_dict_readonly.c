@@ -50,6 +50,10 @@ struct File {
     FS_Error error;
 };
 
+size_t memmgr_heap_get_max_free_block(void) {
+    return 65536;
+}
+
 static Storage* g_storage = NULL;
 
 void* furi_record_open(const char* name) {
@@ -64,10 +68,6 @@ void furi_record_close(const char* name) {
     assert(g_storage != NULL);
     assert(g_storage->record_open_count > 0);
     g_storage->record_open_count--;
-}
-
-size_t memmgr_heap_get_max_free_block(void) {
-    return 65536;
 }
 
 static Storage* mock_storage_alloc(void) {
