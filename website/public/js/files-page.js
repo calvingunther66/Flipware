@@ -588,7 +588,13 @@ const connection = new FlipperConnection({
     renderAll();
   },
   onConnected: async ({ session, transport, auto }) => {
-    const device = await inspectDevice(session);
+    const device = await inspectDevice(session, {
+      protobuf: false,
+      extStorage: false,
+      intStorage: false,
+      power: false,
+      extFiles: false,
+    });
     state.transport = transport;
     state.session = session;
     state.device = device;

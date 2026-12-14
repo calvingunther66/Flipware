@@ -211,8 +211,17 @@ const connection = new FlipperConnection({
     renderCards();
   },
   onConnected: async ({ session, transport, auto }) => {
-    const device = await inspectDevice(session);
-    const protoVersion = await session.protobufVersion();
+    const device = await inspectDevice(session, {
+      protobuf: true,
+      extStorage: true,
+      intStorage: false,
+      power: false,
+      extFiles: false,
+    });
+    const protoVersion =
+      device.protobufMajor !== null && device.protobufMinor !== null
+        ? { major: device.protobufMajor, minor: device.protobufMinor }
+        : null;
     const canTar = supportsTarExtract(protoVersion);
     const installed = device.sdPresent ? await readInstalledManifests(session) : new Map();
 
@@ -224,7 +233,8 @@ const connection = new FlipperConnection({
     state.supportsTar = canTar;
     state.installed = installed;
     state.errors.clear();
-    log("info", `Connected to ${device.name} (${device.firmware}, protobuf ${protoVersion.major}.${protoVersion.minor}, ${installed.size} installed packs)`);
+    const protoLabel = protoVersion ? `${protoVersion.major}.${protoVersion.minor}` : "unknown";
+    log("info", `Connected to ${device.name} (${device.firmware}, protobuf ${protoLabel}, ${installed.size} installed packs)`);
     setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
     track("packs_connect", { result: "ok", installed: installed.size });
     renderDeviceBar();

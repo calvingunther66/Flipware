@@ -81,39 +81,56 @@ const RADIO_STACK_TYPES = {
 };
 
 // Device info keys come back as "hardware_target", "firmware_version" and so on.
-export async function inspectDevice(session) {
+export async function inspectDevice(
+  session,
+  {
+    protobuf: probeProtobuf = true,
+    extStorage: probeExtStorage = true,
+    intStorage: probeIntStorage = true,
+    power: probePower = true,
+    extFiles: probeExtFiles = true,
+  } = {},
+) {
   const info = await session.deviceInfo();
   let protobufMajor = null;
   let protobufMinor = null;
-  try {
-    const proto = await session.protobufVersion();
-    if (proto && typeof proto.major === "number" && typeof proto.minor === "number") {
-      protobufMajor = proto.major;
-      protobufMinor = proto.minor;
+  if (probeProtobuf) {
+    try {
+      const proto = await session.protobufVersion();
+      if (proto && typeof proto.major === "number" && typeof proto.minor === "number") {
+        protobufMajor = proto.major;
+        protobufMinor = proto.minor;
+      }
+    } catch (e) {
+      if (!(e instanceof RpcError && e.status === "ERROR_NOT_IMPLEMENTED")) throw e;
     }
-  } catch (e) {
-    if (!(e instanceof RpcError && e.status === "ERROR_NOT_IMPLEMENTED")) throw e;
   }
   let sd = null;
-  try {
-    sd = await session.storageInfo("/ext");
-  } catch (e) {
-    sd = null; // no card, or the card is not ready
+  if (probeExtStorage) {
+    try {
+      sd = await session.storageInfo("/ext");
+    } catch (e) {
+      sd = null; // no card, or the card is not ready
+    }
   }
   let intStorage = null;
-  try {
-    intStorage = await session.storageInfo("/int");
-  } catch (e) {
-    intStorage = null;
+  if (probeIntStorage) {
+    try {
+      intStorage = await session.storageInfo("/int");
+    } catch (e) {
+      intStorage = null;
+    }
   }
   let power = null;
-  try {
-    power = await session.powerInfo();
-  } catch (e) {
-    power = null; // older firmware may return ERROR_NOT_IMPLEMENTED
+  if (probePower) {
+    try {
+      power = await session.powerInfo();
+    } catch (e) {
+      power = null; // older firmware may return ERROR_NOT_IMPLEMENTED
+    }
   }
   let extFiles = null;
-  if (sd) {
+  if (probeExtFiles && sd) {
     try {
       extFiles = await session.listOrEmpty("/ext");
     } catch (e) {

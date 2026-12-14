@@ -517,12 +517,98 @@ MU_TEST(stream_buffered_large_file_test) {
     furi_string_free(output_data);
 }
 
+MU_TEST(stream_buffered_backward_seek_test) {
+    const size_t line_count = 96;
+    size_t line_offsets[96];
+
+    FuriString* input_data = furi_string_alloc();
+    FuriString* expected_line = furi_string_alloc();
+    FuriString* actual_line = furi_string_alloc();
+
+    for(size_t i = 0; i < line_count; ++i) {
+        line_offsets[i] = furi_string_size(input_data);
+        furi_string_cat_printf(
+            input_data, "L:%03zu:0123456789abcdef0123456789abcdef:%03zu\n", i, line_count - i);
+    }
+
+    const size_t total_size = furi_string_size(input_data);
+    mu_check(total_size > 4096);
+
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    Stream* stream = buffered_file_stream_alloc(storage);
+    mu_check(
+        buffered_file_stream_open(stream, FILESTREAM_PATH, FSAM_READ_WRITE, FSOM_CREATE_ALWAYS));
+    mu_assert_int_eq(total_size, stream_write_string(stream, input_data));
+    mu_check(buffered_file_stream_sync(stream));
+
+    // Read forward to EOF to populate read cache
+    mu_check(stream_rewind(stream));
+    while(stream_read_line(stream, actual_line)) {
+    }
+    mu_assert_int_eq(total_size, stream_tell(stream));
+    mu_check(stream_eof(stream));
+
+    // Step backward across all lines using stream_seek_to_char and StreamOffsetFromStart
+    size_t cursor = total_size;
+    for(size_t idx = line_count; idx > 0; --idx) {
+        const size_t i = idx - 1;
+        mu_check(stream_seek(stream, (int32_t)cursor, StreamOffsetFromStart));
+        mu_assert_int_eq(cursor, stream_tell(stream));
+        mu_check(stream_eof(stream) == (cursor == total_size));
+
+        // Seek back past the trailing '\n' of line i
+        mu_check(stream_seek_to_char(stream, '\n', StreamDirectionBackward));
+        mu_assert_int_eq(cursor - 1, stream_tell(stream));
+        mu_check(!stream_eof(stream));
+
+        if(i > 0) {
+            mu_check(stream_seek_to_char(stream, '\n', StreamDirectionBackward));
+            mu_assert_int_eq(line_offsets[i] - 1, stream_tell(stream));
+            mu_check(stream_seek(stream, (int32_t)line_offsets[i], StreamOffsetFromStart));
+        } else {
+            mu_check(!stream_seek_to_char(stream, '\n', StreamDirectionBackward));
+            mu_check(stream_seek(stream, 0, StreamOffsetFromStart));
+        }
+
+        mu_assert_int_eq(line_offsets[i], stream_tell(stream));
+        mu_check(!stream_eof(stream));
+
+        furi_string_printf(
+            expected_line, "L:%03zu:0123456789abcdef0123456789abcdef:%03zu\n", i, line_count - i);
+        mu_check(stream_read_line(stream, actual_line));
+        mu_check(furi_string_equal(expected_line, actual_line));
+        mu_assert_int_eq(cursor, stream_tell(stream));
+
+        cursor = line_offsets[i];
+    }
+
+    // Verify out-of-bounds and StreamOffsetFromEnd semantics
+    mu_check(!stream_seek(stream, -5, StreamOffsetFromStart));
+    mu_assert_int_eq(0, stream_tell(stream));
+    mu_check(!stream_eof(stream));
+
+    mu_check(!stream_seek(stream, (int32_t)(total_size + 64), StreamOffsetFromStart));
+    mu_assert_int_eq(total_size, stream_tell(stream));
+    mu_check(stream_eof(stream));
+
+    mu_check(stream_seek(stream, -10, StreamOffsetFromEnd));
+    mu_assert_int_eq(total_size - 10, stream_tell(stream));
+    mu_check(!stream_eof(stream));
+
+    stream_free(stream);
+    furi_record_close(RECORD_STORAGE);
+    furi_string_free(input_data);
+    furi_string_free(expected_line);
+    furi_string_free(actual_line);
+}
+
 MU_TEST_SUITE(stream_suite) {
     MU_RUN_TEST(stream_write_read_save_load_test);
     MU_RUN_TEST(stream_composite_test);
     MU_RUN_TEST(stream_split_test);
     MU_RUN_TEST(stream_buffered_write_after_read_test);
     MU_RUN_TEST(stream_buffered_large_file_test);
+    MU_RUN_TEST(stream_buffered_backward_seek_test);
 }
 
 int run_minunit_test_stream(void) {

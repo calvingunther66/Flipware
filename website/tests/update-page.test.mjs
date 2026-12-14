@@ -1626,6 +1626,30 @@ test("manual Disconnect stores sessionStorage opt-out flag that pauses auto-reco
   assert.equal(window.sessionStorage.getItem(MANUAL_DISCONNECT_KEY), "1");
 });
 
+test("/update/ connect() continues to run all 6 diagnostic RPCs via inspectDevice(session)", async () => {
+  const { $, flipper } = await openPage();
+  await until(() => !$("connect").disabled, "ready to connect");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  const rpcs = flipper.received
+    .filter((m) => m.content !== "systemPingRequest")
+    .map((m) => {
+      if (m.content === "storageInfoRequest") return `storageInfoRequest(${m.storageInfoRequest.path})`;
+      if (m.content === "storageListRequest") return `storageListRequest(${m.storageListRequest.path})`;
+      return m.content;
+    });
+
+  assert.deepEqual(rpcs.slice(0, 6), [
+    "systemDeviceInfoRequest",
+    "systemProtobufVersionRequest",
+    "storageInfoRequest(/ext)",
+    "storageInfoRequest(/int)",
+    "systemPowerInfoRequest",
+    "storageListRequest(/ext)",
+  ]);
+});
+
 test("post-reboot polling timeout shows /faq/#stuck recovery link", async () => {
   const proto = await loadProto();
   const initialFlipper = new MockFlipper(proto);
