@@ -463,7 +463,13 @@ async function connect() {
   const session = new RpcSession(transport, { log });
   try {
     await session.start();
-    const device = await inspectDevice(session);
+    const device = await inspectDevice(session, {
+      protobuf: false,
+      extStorage: false,
+      intStorage: false,
+      power: false,
+      extFiles: false,
+    });
     state.session = session;
     state.device = device;
     state.root = "/ext";
