@@ -21,6 +21,7 @@ const statusEl = $("connection-status");
 const btnConnect = $("btn-connect");
 const btnDisconnect = $("btn-disconnect");
 const btnRefresh = $("btn-refresh");
+const btnCaptureKeys = $("btn-capture-keys");
 const btnFullscreen = $("btn-fullscreen");
 const scaleButtons = [...document.querySelectorAll(".scale-btn")];
 const bezelEl = $("vgm-bezel");
@@ -50,6 +51,7 @@ let frameCount = 0;
 let fpsWindowStart = 0;
 let fps = 0;
 let hasFrame = false;
+let keyboardCaptured = false;
 
 const ctx = canvas?.getContext ? canvas.getContext("2d") : null;
 let imageData = null;
@@ -73,17 +75,52 @@ function updateCanvasScale(scale) {
   }
 }
 
+function updateInputHint() {
+  if (!inputHint) return;
+  if (!writer) {
+    inputHint.textContent = "Connect a Flipware VGM to stream mouse clicks, scroll wheel, and keyboard input.";
+  } else if (keyboardCaptured) {
+    inputHint.textContent =
+      "Keyboard captured: arrow, Enter, Esc, Tab, and Backspace keys stream to the VGM. Press Alt+Shift+E to release keyboard capture.";
+  } else {
+    inputHint.textContent =
+      "Keyboard not captured (Tab navigates the page). Click the screen, press Enter or Space, or use Capture keys to send keyboard input (Alt+Shift+E to release).";
+  }
+}
+
+function setKeyboardCaptured(captured) {
+  keyboardCaptured = Boolean(captured && writer);
+  if (btnCaptureKeys) {
+    btnCaptureKeys.setAttribute("aria-pressed", keyboardCaptured ? "true" : "false");
+    btnCaptureKeys.classList.toggle("is-active", keyboardCaptured);
+  }
+  updateInputHint();
+}
+
+function syncFullscreenButton() {
+  if (!btnFullscreen) return;
+  const active = Boolean(document.fullscreenElement);
+  btnFullscreen.setAttribute("aria-pressed", active ? "true" : "false");
+  btnFullscreen.classList.toggle("is-active", active);
+}
+
 function updateControls(connected) {
   if (connected) {
     if (btnDisconnect) btnDisconnect.hidden = false;
     transferFocus(btnConnect, btnDisconnect);
     if (btnConnect) btnConnect.hidden = true;
     if (btnRefresh) btnRefresh.disabled = false;
+    if (btnCaptureKeys) btnCaptureKeys.disabled = false;
+    updateInputHint();
   } else {
     if (btnConnect) btnConnect.hidden = false;
-    transferFocus(btnDisconnect, btnConnect) || transferFocus(btnRefresh, btnConnect);
+    transferFocus(btnDisconnect, btnConnect) ||
+      transferFocus(btnRefresh, btnConnect) ||
+      transferFocus(btnCaptureKeys, btnConnect);
     if (btnDisconnect) btnDisconnect.hidden = true;
     if (btnRefresh) btnRefresh.disabled = true;
+    if (btnCaptureKeys) btnCaptureKeys.disabled = true;
+    setKeyboardCaptured(false);
   }
   if (overlayEl) overlayEl.hidden = connected && hasFrame;
   if (metaLink) {
@@ -209,6 +246,7 @@ async function disconnect(reasonText = "Not connected — plug in your VGM over 
     fpsWindowStart = 0;
     parser.resetBuffer();
     disconnecting = false;
+    setKeyboardCaptured(false);
     updateControls(false);
     if (overlayText) {
       overlayText.textContent = "Connect your Video Game Module over USB-C and pick the VGM Display port.";
@@ -290,6 +328,7 @@ async function connect() {
   frameCount = 0;
   fpsWindowStart = 0;
   parser.resetBuffer();
+  setKeyboardCaptured(false);
   updateControls(true);
   if (overlayText) {
     overlayText.textContent = "Waiting for HELLO from VGM Display…";
@@ -322,6 +361,13 @@ function wireEvents() {
     });
   }
 
+  btnCaptureKeys?.addEventListener("click", () => {
+    if (!writer) return;
+    const next = !keyboardCaptured;
+    setKeyboardCaptured(next);
+    if (next) canvas?.focus?.();
+  });
+
   btnFullscreen?.addEventListener("click", () => {
     const target = bezelEl || canvas;
     if (!target) return;
@@ -332,19 +378,25 @@ function wireEvents() {
     }
   });
 
+  document.addEventListener("fullscreenchange", syncFullscreenButton);
+
   canvas?.addEventListener("click", (event) => {
     canvas.focus?.();
-    if (inputHint) {
-      inputHint.textContent = writer
-        ? "Input captured: mouse clicks, scroll wheel, and arrow/Enter/Esc/Tab/Backspace keys stream to the VGM."
-        : "Connect a Flipware VGM to stream mouse clicks, scroll wheel, and keyboard input.";
+    if (!writer) {
+      setKeyboardCaptured(false);
+      return;
     }
-    if (!writer) return;
+    setKeyboardCaptured(true);
     const rect = canvas.getBoundingClientRect();
     const pt = mapPointerToFramebuffer(event.clientX, event.clientY, rect, fbWidth, fbHeight);
     if (pt) {
       sendBytes(encodeClick(pt.x, pt.y, event.button ?? 0));
     }
+  });
+
+  canvas?.addEventListener("blur", (event) => {
+    if (event.relatedTarget === btnCaptureKeys) return;
+    if (keyboardCaptured) setKeyboardCaptured(false);
   });
 
   canvas?.addEventListener(
@@ -360,6 +412,30 @@ function wireEvents() {
 
   canvas?.addEventListener("keydown", (event) => {
     if (!writer) return;
+    const isReleaseChord =
+      event.altKey &&
+      event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      (event.code === "KeyE" || event.key?.toLowerCase() === "e");
+    if (keyboardCaptured && isReleaseChord) {
+      event.preventDefault();
+      setKeyboardCaptured(false);
+      return;
+    }
+    if (!keyboardCaptured) {
+      const isCaptureTrigger =
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        (event.key === "Enter" || event.key === " " || event.key === "Spacebar" || event.code === "Space");
+      if (isCaptureTrigger) {
+        event.preventDefault();
+        setKeyboardCaptured(true);
+      }
+      return;
+    }
     const mapped = mapKeyboardEvent(event);
     if (!mapped) return;
     event.preventDefault();
@@ -398,10 +474,13 @@ function init() {
   if (metaInput) metaInput.textContent = "Keyboard & Mouse";
 
   const supported = typeof navigator !== "undefined" && "serial" in navigator;
+  setKeyboardCaptured(false);
+  syncFullscreenButton();
   if (!supported) {
     if (unsupportedEl) unsupportedEl.hidden = false;
     if (btnConnect) btnConnect.disabled = true;
     if (btnRefresh) btnRefresh.disabled = true;
+    if (btnCaptureKeys) btnCaptureKeys.disabled = true;
     if (overlayText) {
       overlayText.textContent = "Web Serial is not available in this browser. Open this page in Chrome or Edge on desktop.";
     }
