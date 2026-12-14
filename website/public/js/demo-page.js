@@ -214,14 +214,61 @@ export function setupDemo(doc = document, loc = location, WS = globalThis.WebSoc
 
   startBtn.addEventListener("click", start);
 
+  const isActivateKey = (k) => k === "Enter" || k === " " || k === "Spacebar";
+
   keyButtons.forEach((b) => {
     const key = b.dataset.key;
+    let pointerActive = false;
+    let pointerTimer = null;
+    const clearPointer = () => {
+      if (pointerTimer) clearTimeout(pointerTimer);
+      pointerTimer = setTimeout(() => {
+        pointerActive = false;
+        pointerTimer = null;
+      }, 0);
+    };
     b.addEventListener("pointerdown", (e) => {
+      if (pointerTimer) {
+        clearTimeout(pointerTimer);
+        pointerTimer = null;
+      }
+      pointerActive = true;
       e.preventDefault();
       b.setPointerCapture?.(e.pointerId);
       press(key);
     });
-    ["pointerup", "pointercancel", "lostpointercapture"].forEach((t) => b.addEventListener(t, () => release(key)));
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach((t) =>
+      b.addEventListener(t, () => {
+        release(key);
+        clearPointer();
+      }),
+    );
+    b.addEventListener("keydown", (e) => {
+      if (!isActivateKey(e.key) || e.ctrlKey || e.metaKey || e.altKey || !live) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) press(key);
+    });
+    b.addEventListener("keyup", (e) => {
+      if (!isActivateKey(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      release(key);
+    });
+    b.addEventListener("blur", () => release(key));
+    b.addEventListener("click", () => {
+      if (pointerActive) {
+        if (pointerTimer) {
+          clearTimeout(pointerTimer);
+          pointerTimer = null;
+        }
+        pointerActive = false;
+        return;
+      }
+      if (!live) return;
+      press(key);
+      release(key);
+    });
   });
 
   doc.addEventListener("keydown", (e) => {

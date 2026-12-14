@@ -12,6 +12,7 @@ import {
   installApp,
 } from "./flipper/apps.js";
 import { transferFocus } from "./flipper/focus.js";
+import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -56,6 +57,10 @@ function onQueueChange() {
 
 const queue = new PackQueue({
   onChange: onQueueChange,
+});
+
+const progressScheduler = createProgressScheduler((appId) => {
+  updateAppProgress(appId);
 });
 
 function log(level, msg) {
@@ -203,6 +208,7 @@ async function disconnect(message = "") {
   state.session = null;
   state.device = null;
   state.installed = new Map();
+  progressScheduler.cancelAll();
   state.progress.clear();
   if (s) {
     try {
@@ -265,6 +271,7 @@ async function connect() {
     state.session = null;
     state.device = null;
     state.installed = new Map();
+    progressScheduler.cancelAll();
     state.progress.clear();
     setStatus("connect-status", "The Flipper was disconnected.", "warn");
     renderDeviceBar();
@@ -313,23 +320,27 @@ function enqueueInstall(app) {
   queue
     .enqueue(app.id, "install", async () => {
       renderDeviceBar();
-      const result = await installApp(state.session, app, {
-        fetchBinary: async (item) => {
-          const res = await fetch(downloadUrlFor(item));
-          if (!res.ok) {
-            const why = (await res.json().catch(() => ({}))).error;
-            throw new Error(why || `Download failed (HTTP ${res.status})`);
-          }
-          return new Uint8Array(await res.arrayBuffer());
-        },
-        onProgress: (p) => {
-          state.progress.set(app.id, p);
-          patchAppRow(app.id);
-        },
-        log,
-      });
-      state.installed.set(app.id, { path: result.path, md5: result.md5 });
-      track("apps_install", { app: app.id, category: app.category, result: "ok" });
+      try {
+        const result = await installApp(state.session, app, {
+          fetchBinary: async (item) => {
+            const res = await fetch(downloadUrlFor(item));
+            if (!res.ok) {
+              const why = (await res.json().catch(() => ({}))).error;
+              throw new Error(why || `Download failed (HTTP ${res.status})`);
+            }
+            return new Uint8Array(await res.arrayBuffer());
+          },
+          onProgress: (p) => {
+            state.progress.set(app.id, p);
+            progressScheduler.schedule(app.id, p);
+          },
+          log,
+        });
+        state.installed.set(app.id, { path: result.path, md5: result.md5 });
+        track("apps_install", { app: app.id, category: app.category, result: "ok" });
+      } finally {
+        progressScheduler.cancel(app.id);
+      }
     })
     .catch((e) => {
       log("error", `Install ${app.file}: ${e.message}`);
@@ -337,6 +348,7 @@ function enqueueInstall(app) {
       track("apps_install", { app: app.id, category: app.category, result: "error" });
     })
     .finally(() => {
+      progressScheduler.cancel(app.id);
       state.progress.delete(app.id);
       renderDeviceBar();
       patchAppRow(app.id);
@@ -392,6 +404,30 @@ function buildInstallButton(app) {
     btn.addEventListener("click", () => enqueueInstall(app));
   }
   return btn;
+}
+
+function findAppRow(appId) {
+  const list = $("app-list");
+  if (!list) return null;
+  for (const el of list.children) {
+    if (el.dataset?.appId === appId) return el;
+  }
+  return null;
+}
+
+function updateAppProgress(appId) {
+  const prog = state.progress.get(appId);
+  if (!queue.isActive(appId) || !prog) return;
+  const row = findAppRow(appId);
+  if (!row) return;
+  const btn = row.querySelector(".app-install-btn");
+  if (!btn) return;
+  const dl = row.querySelector(".app-download");
+  transferFocus(btn, dl);
+  btn.disabled = true;
+  btn.className = "btn btn-sm app-install-btn";
+  if (btn.dataset.action) delete btn.dataset.action;
+  btn.textContent = prog.stage;
 }
 
 function renderAppRow(app) {

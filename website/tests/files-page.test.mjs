@@ -230,8 +230,8 @@ test("backs up and restores /int using storageBackupCreate and storageBackupRest
   $("backup-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
   await until(() => downloads.length === 1, "int backup download");
   assert.match(downloads[0].filename, /Testy-int-backup-.*\.tgz$/);
-  // Temp file cleaned up
-  assert.equal(flipper.files.has("/ext/.flipware-int-backup.tar"), false);
+  // Temp file cleaned up (the page deletes it after starting the download)
+  await until(() => !flipper.files.has("/ext/.flipware-int-backup.tar"), "int backup temp file removed");
 
   // Wipe /int/.bt.settings and restore from the downloaded backup
   flipper.files.delete("/int/.bt.settings");
@@ -247,7 +247,7 @@ test("backs up and restores /int using storageBackupCreate and storageBackupRest
   $("confirm-ok").click();
   await until(() => flipper.files.has("/int/.bt.settings"), "int restore finished");
   assert.equal(new TextDecoder().decode(flipper.files.get("/int/.bt.settings")), "bt-int-data");
-  assert.equal(flipper.files.has("/ext/.flipware-int-restore.tar"), false);
+  await until(() => !flipper.files.has("/ext/.flipware-int-restore.tar"), "int restore temp file removed");
 });
 
 test("PIN-locked Flipper shows actionable NoCliError message", async () => {

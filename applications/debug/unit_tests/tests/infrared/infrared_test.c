@@ -1,13 +1,17 @@
 #include <furi.h>
 #include <flipper_format.h>
 #include <infrared.h>
+#include <infrared_worker.h>
 #include <common/infrared_common_i.h>
 #include <lib/infrared/signal/infrared_brute_force.h>
+#include <lib/infrared/signal/infrared_signal.h>
 #include "../test.h" // IWYU pragma: keep
 
-#define IR_TEST_FILES_DIR   EXT_PATH("unit_tests/infrared/")
-#define IR_TEST_FILE_PREFIX "test_"
-#define IR_TEST_FILE_SUFFIX ".irtest"
+#define IR_TEST_FILES_DIR       EXT_PATH("unit_tests/infrared/")
+#define IR_TEST_FILE_PREFIX     "test_"
+#define IR_TEST_FILE_SUFFIX     ".irtest"
+#define IR_BF_TEST_TMP_DIR      EXT_PATH(".tmp/unit_tests/infrared")
+#define IR_BF_TEST_TMP_FILEPATH IR_BF_TEST_TMP_DIR "/bf_validate.ir"
 
 typedef struct {
     InfraredDecoderHandler* decoder_handler;
@@ -595,6 +599,280 @@ MU_TEST(infrared_test_tv_database) {
     infrared_brute_force_reset(test->brutedb);
 }
 
+static bool infrared_test_write_tmp_file(const char* content, size_t len) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    storage_simply_mkdir(storage, EXT_PATH(".tmp"));
+    storage_simply_mkdir(storage, EXT_PATH(".tmp/unit_tests"));
+    storage_simply_mkdir(storage, IR_BF_TEST_TMP_DIR);
+
+    File* file = storage_file_alloc(storage);
+    bool ok = false;
+    if(storage_file_open(file, IR_BF_TEST_TMP_FILEPATH, FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
+        ok = (storage_file_write(file, content, len) == len);
+        storage_file_close(file);
+    }
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+    return ok;
+}
+
+static void infrared_test_remove_tmp_file(void) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    storage_simply_remove(storage, IR_BF_TEST_TMP_FILEPATH);
+    furi_record_close(RECORD_STORAGE);
+}
+
+static InfraredErrorCode infrared_test_validate_tmp_library(const char* content) {
+    if(!infrared_test_write_tmp_file(content, strlen(content))) {
+        return InfraredErrorCodeFileOperationFailed;
+    }
+
+    infrared_brute_force_set_db_filename(test->brutedb, IR_BF_TEST_TMP_FILEPATH);
+    infrared_brute_force_add_record(test->brutedb, 0, "Power");
+    infrared_brute_force_add_record(test->brutedb, 1, "Mute");
+
+    InfraredErrorCode error = infrared_brute_force_calculate_messages(test->brutedb);
+    infrared_brute_force_reset(test->brutedb);
+    infrared_test_remove_tmp_file();
+    return error;
+}
+
+MU_TEST(infrared_test_brute_force_valid_mixed_library) {
+    static const char mixed_lib[] = "Filetype: IR library file\n"
+                                    "Version: 1\n"
+                                    "#\n"
+                                    "name: Power\n"
+                                    "type: parsed\n"
+                                    "protocol: NEC\n"
+                                    "address: 04 00 00 00\n"
+                                    "command: 08 00 00 00\n"
+                                    "#\n"
+                                    "name: Power\n"
+                                    "type: raw\n"
+                                    "frequency: 38000\n"
+                                    "duty_cycle: 0.330000\n"
+                                    "data:   9000\t4500 560 560  \n"
+                                    "#\n"
+                                    "name: Mute\n"
+                                    "type: raw\n"
+                                    "frequency: 38000\n"
+                                    "duty_cycle: 0.330000\n"
+                                    "data: 0 560 1690\n";
+
+    mu_assert(
+        infrared_test_write_tmp_file(mixed_lib, sizeof(mixed_lib) - 1),
+        "failed to write mixed library");
+
+    infrared_brute_force_set_db_filename(test->brutedb, IR_BF_TEST_TMP_FILEPATH);
+    infrared_brute_force_add_record(test->brutedb, 0, "Power");
+    infrared_brute_force_add_record(test->brutedb, 1, "Mute");
+
+    mu_assert(
+        infrared_brute_force_calculate_messages(test->brutedb) == InfraredErrorCodeNone,
+        "valid mixed library should pass");
+
+    uint32_t count = 0;
+    mu_assert(infrared_brute_force_start(test->brutedb, 0, &count), "start Power failed");
+    mu_assert_int_eq(2, count);
+
+    InfraredSignal* signal = infrared_signal_alloc();
+    mu_assert(infrared_brute_force_load_signal(test->brutedb, 0, signal), "load parsed failed");
+    mu_assert(!infrared_signal_is_raw(signal), "first Power signal should be parsed");
+    mu_assert(infrared_brute_force_load_signal(test->brutedb, 1, signal), "load raw failed");
+    mu_assert(infrared_signal_is_raw(signal), "second Power signal should be raw");
+    mu_assert_int_eq(4, infrared_signal_get_raw_signal(signal)->timings_size);
+    infrared_signal_free(signal);
+
+    infrared_brute_force_stop(test->brutedb);
+    infrared_brute_force_reset(test->brutedb);
+    infrared_test_remove_tmp_file();
+}
+
+MU_TEST(infrared_test_brute_force_empty_library) {
+    static const char empty_lib[] = "Filetype: IR library file\nVersion: 1\n";
+    mu_assert(
+        infrared_test_validate_tmp_library(empty_lib) == InfraredErrorCodeNone,
+        "empty library should return InfraredErrorCodeNone");
+}
+
+MU_TEST(infrared_test_brute_force_raw_missing_or_empty_data) {
+    static const char missing_data[] = "Filetype: IR library file\n"
+                                       "Version: 1\n"
+                                       "name: Power\n"
+                                       "type: raw\n"
+                                       "frequency: 38000\n"
+                                       "duty_cycle: 0.330000\n";
+    mu_assert(
+        infrared_test_validate_tmp_library(missing_data) ==
+            InfraredErrorCodeSignalRawUnableToReadTimingsSize,
+        "missing data key should fail with UnableToReadTimingsSize");
+
+    static const char empty_data[] = "Filetype: IR library file\n"
+                                     "Version: 1\n"
+                                     "name: Power\n"
+                                     "type: raw\n"
+                                     "frequency: 38000\n"
+                                     "duty_cycle: 0.330000\n"
+                                     "data: \n";
+    mu_assert(
+        infrared_test_validate_tmp_library(empty_data) ==
+            InfraredErrorCodeSignalRawUnableToReadTimingsSize,
+        "empty data line should fail with UnableToReadTimingsSize");
+
+    static const char whitespace_data[] = "Filetype: IR library file\n"
+                                          "Version: 1\n"
+                                          "name: Power\n"
+                                          "type: raw\n"
+                                          "frequency: 38000\n"
+                                          "duty_cycle: 0.330000\n"
+                                          "data:    \t  \n";
+    mu_assert(
+        infrared_test_validate_tmp_library(whitespace_data) ==
+            InfraredErrorCodeSignalRawUnableToReadTimingsSize,
+        "whitespace-only data line should fail with UnableToReadTimingsSize");
+}
+
+MU_TEST(infrared_test_brute_force_raw_invalid_tokens) {
+    static const char alpha_token[] = "Filetype: IR library file\n"
+                                      "Version: 1\n"
+                                      "name: Power\n"
+                                      "type: raw\n"
+                                      "frequency: 38000\n"
+                                      "duty_cycle: 0.330000\n"
+                                      "data: 9000 abc 560\n";
+    mu_assert(
+        infrared_test_validate_tmp_library(alpha_token) ==
+            InfraredErrorCodeSignalRawUnableToReadData,
+        "non-numeric token should fail with UnableToReadData");
+
+    static const char negative_token[] = "Filetype: IR library file\n"
+                                         "Version: 1\n"
+                                         "name: Power\n"
+                                         "type: raw\n"
+                                         "frequency: 38000\n"
+                                         "duty_cycle: 0.330000\n"
+                                         "data: 9000 -5 560\n";
+    mu_assert(
+        infrared_test_validate_tmp_library(negative_token) ==
+            InfraredErrorCodeSignalRawUnableToReadData,
+        "negative token should fail with UnableToReadData");
+
+    static const char overflow_token[] = "Filetype: IR library file\n"
+                                         "Version: 1\n"
+                                         "name: Power\n"
+                                         "type: raw\n"
+                                         "frequency: 38000\n"
+                                         "duty_cycle: 0.330000\n"
+                                         "data: 9000 4294967296 560\n";
+    mu_assert(
+        infrared_test_validate_tmp_library(overflow_token) ==
+            InfraredErrorCodeSignalRawUnableToReadData,
+        "overflow uint32 token should fail with UnableToReadData");
+
+    static const char trailing_junk[] = "Filetype: IR library file\n"
+                                        "Version: 1\n"
+                                        "name: Power\n"
+                                        "type: raw\n"
+                                        "frequency: 38000\n"
+                                        "duty_cycle: 0.330000\n"
+                                        "data: 9000 560xyz 560\n";
+    mu_assert(
+        infrared_test_validate_tmp_library(trailing_junk) ==
+            InfraredErrorCodeSignalRawUnableToReadData,
+        "token with trailing non-digits should fail with UnableToReadData");
+}
+
+MU_TEST(infrared_test_brute_force_raw_oversized_data) {
+    FuriString* content = furi_string_alloc_set("Filetype: IR library file\n"
+                                                "Version: 1\n"
+                                                "name: Power\n"
+                                                "type: raw\n"
+                                                "frequency: 38000\n"
+                                                "duty_cycle: 0.330000\n"
+                                                "data:");
+
+    for(size_t i = 0; i < MAX_TIMINGS_AMOUNT; i++) {
+        furi_string_cat(content, " 500");
+    }
+    furi_string_cat(content, "\n");
+    mu_assert(
+        infrared_test_validate_tmp_library(furi_string_get_cstr(content)) == InfraredErrorCodeNone,
+        "exactly MAX_TIMINGS_AMOUNT tokens should pass");
+
+    // Append one more token to exceed MAX_TIMINGS_AMOUNT
+    furi_string_trim(content, "\n");
+    furi_string_cat(content, " 500\n");
+    mu_assert(
+        infrared_test_validate_tmp_library(furi_string_get_cstr(content)) ==
+            InfraredErrorCodeSignalRawUnableToReadTooLongData,
+        "MAX_TIMINGS_AMOUNT + 1 tokens should fail with UnableToReadTooLongData");
+
+    // Invalid token plus > MAX_TIMINGS_AMOUNT total tokens must still return TooLongData
+    furi_string_set(
+        content,
+        "Filetype: IR library file\n"
+        "Version: 1\n"
+        "name: Power\n"
+        "type: raw\n"
+        "frequency: 38000\n"
+        "duty_cycle: 0.330000\n"
+        "data: badtoken");
+    for(size_t i = 0; i < MAX_TIMINGS_AMOUNT; i++) {
+        furi_string_cat(content, " 500");
+    }
+    furi_string_cat(content, "\n");
+    mu_assert(
+        infrared_test_validate_tmp_library(furi_string_get_cstr(content)) ==
+            InfraredErrorCodeSignalRawUnableToReadTooLongData,
+        "invalid token with > MAX_TIMINGS_AMOUNT tokens should preserve TooLongData precedence");
+
+    furi_string_free(content);
+}
+
+MU_TEST(infrared_test_brute_force_invalid_parsed_signals) {
+    static const char unknown_protocol[] = "Filetype: IR library file\n"
+                                           "Version: 1\n"
+                                           "name: Power\n"
+                                           "type: parsed\n"
+                                           "protocol: UnknownProto\n"
+                                           "address: 04 00 00 00\n"
+                                           "command: 08 00 00 00\n";
+    mu_assert(
+        infrared_test_validate_tmp_library(unknown_protocol) ==
+            InfraredErrorCodeSignalMessageIsInvalid,
+        "unknown protocol should fail with MessageIsInvalid");
+
+    static const char bad_address[] = "Filetype: IR library file\n"
+                                      "Version: 1\n"
+                                      "name: Power\n"
+                                      "type: parsed\n"
+                                      "protocol: NEC\n"
+                                      "address: FF FF FF FF\n"
+                                      "command: 08 00 00 00\n";
+    mu_assert(
+        infrared_test_validate_tmp_library(bad_address) == InfraredErrorCodeSignalMessageIsInvalid,
+        "out-of-range address should fail with MessageIsInvalid");
+
+    static const char bad_command[] = "Filetype: IR library file\n"
+                                      "Version: 1\n"
+                                      "name: Power\n"
+                                      "type: parsed\n"
+                                      "protocol: NEC\n"
+                                      "address: 04 00 00 00\n"
+                                      "command: FF FF FF FF\n";
+    mu_assert(
+        infrared_test_validate_tmp_library(bad_command) == InfraredErrorCodeSignalMessageIsInvalid,
+        "out-of-range command should fail with MessageIsInvalid");
+
+    static const char unknown_type[] = "Filetype: IR library file\n"
+                                       "Version: 1\n"
+                                       "name: Power\n"
+                                       "type: bogus\n";
+    mu_assert(
+        infrared_test_validate_tmp_library(unknown_type) == InfraredErrorCodeSignalTypeUnknown,
+        "unknown signal type should fail with SignalTypeUnknown");
+}
+
 MU_TEST_SUITE(infrared_test) {
     MU_SUITE_CONFIGURE(&infrared_test_alloc, &infrared_test_free);
 
@@ -619,6 +897,12 @@ MU_TEST_SUITE(infrared_test) {
     MU_RUN_TEST(infrared_test_audio_database);
     MU_RUN_TEST(infrared_test_projector_database);
     MU_RUN_TEST(infrared_test_tv_database);
+    MU_RUN_TEST(infrared_test_brute_force_valid_mixed_library);
+    MU_RUN_TEST(infrared_test_brute_force_empty_library);
+    MU_RUN_TEST(infrared_test_brute_force_raw_missing_or_empty_data);
+    MU_RUN_TEST(infrared_test_brute_force_raw_invalid_tokens);
+    MU_RUN_TEST(infrared_test_brute_force_raw_oversized_data);
+    MU_RUN_TEST(infrared_test_brute_force_invalid_parsed_signals);
 }
 
 int run_minunit_test_infrared(void) {
