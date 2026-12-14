@@ -246,6 +246,11 @@ function refresh() {
   if ($("recheck-sd")) $("recheck-sd").disabled = state.busy || !state.session;
   const remoteDisabled = !connected || state.busy || state.updating;
   for (const btn of remoteButtons()) btn.disabled = remoteDisabled;
+  const screenWrap = $("screen-wrap");
+  if (screenWrap) {
+    if (remoteDisabled) screenWrap.setAttribute("aria-disabled", "true");
+    else screenWrap.removeAttribute("aria-disabled");
+  }
   const saveBtn = $("save-png");
   if (saveBtn) saveBtn.disabled = !connected || !state.hasFrame || state.updating;
 }
@@ -1268,7 +1273,8 @@ function init() {
   }
   const saveBtn = $("save-png");
   if (saveBtn) saveBtn.addEventListener("click", saveScreenPng);
-  window.addEventListener("keydown", handleKeydown);
+  const screenWrap = $("screen-wrap");
+  if (screenWrap) screenWrap.addEventListener("keydown", handleKeydown);
   if ($("recheck-sd")) $("recheck-sd").addEventListener("click", recheckSd);
   if ($("copy-log")) $("copy-log").addEventListener("click", copyLog);
   if ($("download-log")) $("download-log").addEventListener("click", downloadLog);

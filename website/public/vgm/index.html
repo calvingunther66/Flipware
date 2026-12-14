@@ -45,12 +45,13 @@
         <div class="vgm-controls">
           <button type="button" class="btn btn-sm primary" id="btn-connect">Connect</button>
           <button type="button" class="btn btn-sm" id="btn-refresh" disabled>Refresh</button>
+          <button type="button" class="btn btn-sm" id="btn-capture-keys" aria-pressed="false" disabled>Capture keys</button>
           <div class="vgm-scale-group" role="group" aria-label="Display scale">
             <button type="button" class="scale-btn" data-scale="1" aria-pressed="false">1x</button>
             <button type="button" class="scale-btn is-active" data-scale="2" aria-pressed="true">2x</button>
             <button type="button" class="scale-btn" data-scale="3" aria-pressed="false">3x</button>
           </div>
-          <button type="button" class="btn btn-sm" id="btn-fullscreen">Fullscreen</button>
+          <button type="button" class="btn btn-sm" id="btn-fullscreen" aria-pressed="false">Fullscreen</button>
           <button type="button" class="btn btn-sm" id="btn-disconnect" hidden>Disconnect</button>
         </div>
       </div>
@@ -58,7 +59,7 @@
       <div class="vgm-stage">
         <div id="vgm-bezel" class="vgm-bezel">
           <div class="vgm-screen-wrap">
-            <canvas id="vgm-canvas" width="320" height="240" tabindex="0" role="application" aria-label="Flipware VGM Desktop Screen"></canvas>
+            <canvas id="vgm-canvas" width="320" height="240" tabindex="0" role="application" aria-label="Flipware VGM Desktop Screen" aria-describedby="input-hint"></canvas>
             <div id="vgm-overlay" class="vgm-overlay">
               <p id="vgm-overlay-text">Connect your Video Game Module over USB-C and pick the VGM Display port.</p>
             </div>
@@ -67,7 +68,7 @@
       </div>
 
       <div class="vgm-footer-bar">
-        <p id="input-hint" class="vgm-hint">Click the screen to send mouse clicks, scroll wheel, and keyboard input to the VGM.</p>
+        <p id="input-hint" class="vgm-hint">Connect a Flipware VGM, then click the screen or press Enter or Space to capture keyboard input (Alt+Shift+E to release).</p>
       </div>
     </section>
 
