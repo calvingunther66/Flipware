@@ -301,6 +301,45 @@ test("/apps/ keeps sibling row identity and focus during PackQueue/onProgress up
   assert.equal(document.activeElement, connectBtn, "focus transfers from #disconnect back to #connect");
 });
 
+test("/apps/ omits aria-live on #app-list, debounces catalog count, and routes warnings to assertive announcer", async (t) => {
+  const { window, document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Momentum",
+      firmwareVersion: "mntm-012",
+      firmwareApiMajor: "87",
+      firmwareApiMinor: "1",
+    },
+  });
+
+  const appList = document.getElementById("app-list");
+  assert.equal(appList.getAttribute("aria-live"), null, "#app-list must not have aria-live");
+  assert.equal(document.getElementById("api-warning").getAttribute("role"), null, "#api-warning relies on shared assertive announcer");
+
+  // Rapid search input should coalesce into a single debounced polite announcement.
+  const search = document.getElementById("app-search");
+  search.value = "n";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  search.value = "nf";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  search.value = "nfc";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+
+  const polite = document.getElementById("a11y-announce-polite");
+  assert.ok(polite, "shared polite region mounted");
+  assert.equal(polite.textContent, "", "debounced announcement has not fired yet");
+
+  await new Promise((r) => setTimeout(r, 360));
+  assert.match(polite.textContent, /Showing 1 app.*nfc/i);
+
+  // Connecting an incompatible Flipper announces #api-warning assertively.
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+  const assertive = document.getElementById("a11y-announce-assertive");
+  assert.ok(assertive, "shared assertive region mounted");
+  assert.equal(assertive.getAttribute("role"), "alert");
+  assert.match(assertive.textContent, /87\.1/);
+});
+
 test("/apps/ rejects unsafe sdk_url values and falls back to the GitHub release URL", async (t) => {
   const expectedTagged =
     "https://github.com/calvingunther66/Flipware/releases/download/flpw-003/flipper-z-f7-sdk-flpw-003.zip";

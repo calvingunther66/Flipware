@@ -263,9 +263,29 @@ test("/vgm/ connects via Web Serial, renders frames, and forwards CLICK, WHEEL, 
   assert.equal($("vgm-overlay").hidden, true);
   assert.match($("connection-status").textContent, /Connected: Flipware VGM \(320×240/);
 
+  // Subsequent frames after >=500ms update non-live #vgm-fps without mutating #connection-status
+  const statusBeforeFrames = $("connection-status").textContent;
+  assert.equal($("vgm-fps").getAttribute("aria-live"), null, "#vgm-fps must not be a live region");
+  assert.equal($("vgm-fps").getAttribute("role"), null, "#vgm-fps must not have a live role");
+  let statusMutated = false;
+  const statusObserver = new window.MutationObserver(() => {
+    statusMutated = true;
+  });
+  statusObserver.observe($("connection-status"), { childList: true, characterData: true, subtree: true });
+
+  await new Promise((r) => setTimeout(r, 520));
+  pushChunk(makeFrameMarker(2));
+  await new Promise((r) => setTimeout(r, 20));
+  statusObserver.disconnect();
+  assert.equal(statusMutated, false, "onFrame must not mutate #connection-status");
+  assert.equal($("connection-status").textContent, statusBeforeFrames);
+  assert.match($("vgm-fps").textContent, /\d+ FPS/);
+
   // Send CLICK, WHEEL, KEY, and REFRESH
   const canvas = $("vgm-canvas");
   canvas.dispatchEvent(new window.MouseEvent("click", { clientX: 320, clientY: 240, button: 0 }));
+  assert.equal($("input-hint").getAttribute("aria-live"), null);
+  assert.equal($("a11y-announce-polite")?.textContent, $("input-hint").textContent);
   canvas.dispatchEvent(new window.WheelEvent("wheel", { deltaY: 120 }));
   canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown" }));
   $("btn-refresh").click();
