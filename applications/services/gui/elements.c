@@ -699,6 +699,7 @@ void elements_scrollable_text_line_centered(
 
     bool marquee = momentum_settings.scroll_marquee;
     if(!canvas_string_fit_width(canvas, furi_string_get_cstr(line), width, 0, NULL)) {
+        canvas->scroll_overflow = true;
         if(centered && !marquee) {
             centered = false;
             x -= width / 2;

@@ -327,6 +327,34 @@ async function firmwareDirectory(request, env, ctx) {
   });
 }
 
+/** Validate that a candidate value is an absolute http: or https: URL. */
+export function safeHttpUrl(value) {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeAssetPack(pack) {
+  if (!pack || typeof pack !== "object") return pack;
+  const out = { ...pack };
+  if ("source_url" in out) {
+    out.source_url = safeHttpUrl(out.source_url);
+  }
+  if (Array.isArray(out.preview_urls)) {
+    out.preview_urls = out.preview_urls.map(safeHttpUrl).filter(Boolean);
+  }
+  if (Array.isArray(out.files)) {
+    out.files = out.files.map((file) =>
+      file && typeof file === "object" ? { ...file, url: safeHttpUrl(file.url) } : file,
+    );
+  }
+  return out;
+}
+
 async function assetPacksCatalog(request, ctx) {
   const catalogReq = new Request(new URL("/api/asset-packs", request.url), { method: "GET" });
   return cached(catalogReq, ctx, LIST_TTL, async () => {
@@ -346,7 +374,7 @@ async function assetPacksCatalog(request, ctx) {
     if (!data || !Array.isArray(data.packs)) {
       return json({ error: "Asset packs catalog had an unexpected format" }, 502);
     }
-    return json(data);
+    return json({ ...data, packs: data.packs.map(sanitizeAssetPack) });
   });
 }
 
@@ -455,7 +483,7 @@ async function appsCatalog(request, env, ctx) {
           tag: latest ? latest.tag : null,
           api_version: "88.3",
           sdk_asset: sdk ? sdk.name : null,
-          sdk_url: sdk ? sdk.url : null,
+          sdk_url: safeHttpUrl(sdk?.url),
           apps: [],
         },
         200,
@@ -488,7 +516,7 @@ async function appsCatalog(request, env, ctx) {
         ...catalog,
         tag: catalog.tag || rel.tag,
         sdk_asset: catalog.sdk_asset || (sdk ? sdk.name : null),
-        sdk_url: sdk ? sdk.url : catalog.sdk_url || null,
+        sdk_url: safeHttpUrl(sdk?.url) || safeHttpUrl(catalog.sdk_url),
       },
       200,
       CORS_HEADERS,

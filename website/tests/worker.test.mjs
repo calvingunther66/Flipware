@@ -618,6 +618,151 @@ test("/api/apps/download serves only signed .fap assets in SHA256SUMS with CORS 
   );
 });
 
+test("/api/asset-packs strips or nulls unsafe URLs while preserving valid http/https links", async () => {
+  const mixedCatalog = {
+    packs: [
+      {
+        id: "unsafe-pack",
+        name: "Unsafe Pack",
+        source_url: "javascript:void(0)",
+        preview_urls: [
+          "javascript:void(0)",
+          "  JaVaScRiPt:void(0)",
+          "data:text/html,<b>x</b>",
+          "/relative/preview.png",
+          123,
+          "https://up.momentum-fw.dev/p/ok.png",
+        ],
+        files: [
+          { url: "javascript:void(0)", type: "pack_zip", sha256: "1".repeat(64) },
+          { url: "  JaVaScRiPt:void(0)", type: "pack_targz", sha256: "2".repeat(64) },
+        ],
+      },
+      {
+        id: "data-pack",
+        name: "Data Pack",
+        source_url: "data:text/html,hi",
+        preview_urls: ["data:image/svg+xml,<svg/>"],
+        files: [
+          { url: "data:application/zip;base64,UEs=", type: "pack_zip", sha256: "3".repeat(64) },
+        ],
+      },
+      {
+        id: "valid-pack",
+        name: "Valid Pack",
+        source_url: "https://github.com/example/valid-pack",
+        preview_urls: ["http://example.com/preview.png"],
+        files: [
+          {
+            url: "https://up.momentum-fw.dev/builds/asset-packs/valid-pack/download/valid-pack.zip",
+            type: "pack_zip",
+            sha256: "4".repeat(64),
+          },
+        ],
+      },
+    ],
+  };
+
+  await withFetch(
+    (url) => {
+      if (url === ASSET_PACKS_URL) return Response.json(mixedCatalog);
+      return new Response("nope", { status: 404 });
+    },
+    async () => {
+      const res = await call("/api/asset-packs");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+
+      const unsafe = body.packs.find((p) => p.id === "unsafe-pack");
+      assert.equal(unsafe.source_url, null);
+      assert.deepEqual(unsafe.preview_urls, ["https://up.momentum-fw.dev/p/ok.png"]);
+      assert.equal(unsafe.files[0].url, null);
+      assert.equal(unsafe.files[1].url, null);
+
+      const dataPack = body.packs.find((p) => p.id === "data-pack");
+      assert.equal(dataPack.source_url, null);
+      assert.deepEqual(dataPack.preview_urls, []);
+      assert.equal(dataPack.files[0].url, null);
+
+      const valid = body.packs.find((p) => p.id === "valid-pack");
+      assert.equal(valid.source_url, "https://github.com/example/valid-pack");
+      assert.deepEqual(valid.preview_urls, ["http://example.com/preview.png"]);
+      assert.equal(
+        valid.files[0].url,
+        "https://up.momentum-fw.dev/builds/asset-packs/valid-pack/download/valid-pack.zip",
+      );
+    },
+  );
+});
+
+test("/api/apps nulls invalid catalog.sdk_url values and preserves valid https URLs", async () => {
+  const releaseWithoutSdkAsset = [
+    {
+      tag_name: "flpw-003",
+      name: "flpw-003",
+      prerelease: false,
+      draft: false,
+      published_at: "2026-12-10T00:00:00Z",
+      html_url: `https://github.com/${REPO}/releases/tag/flpw-003`,
+      body: "Notes",
+      assets: [
+        {
+          name: "catalog.json",
+          size: 512,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/catalog.json`,
+        },
+      ],
+    },
+  ];
+
+  for (const badSdkUrl of ["javascript:void(0)", "  JaVaScRiPt:void(0)", "data:text/html,hi", "/relative/sdk.zip", 42]) {
+    await withFetch(
+      (url) => {
+        if (url.startsWith("https://api.github.com/")) return Response.json(releaseWithoutSdkAsset);
+        if (url === `https://github.com/${REPO}/releases/download/flpw-003/catalog.json`) {
+          return Response.json({
+            schema_version: 1,
+            tag: "flpw-003",
+            api_version: "88.3",
+            sdk_url: badSdkUrl,
+            apps: [],
+          });
+        }
+        return new Response("unexpected", { status: 500 });
+      },
+      async () => {
+        const res = await call("/api/apps");
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.sdk_url, null, `expected null for ${String(badSdkUrl)}`);
+      },
+    );
+  }
+
+  const validUrl = `https://github.com/${REPO}/releases/download/flpw-003/flipper-z-f7-sdk-flpw-003.zip`;
+  await withFetch(
+    (url) => {
+      if (url.startsWith("https://api.github.com/")) return Response.json(releaseWithoutSdkAsset);
+      if (url === `https://github.com/${REPO}/releases/download/flpw-003/catalog.json`) {
+        return Response.json({
+          schema_version: 1,
+          tag: "flpw-003",
+          api_version: "88.3",
+          sdk_url: validUrl,
+          apps: [],
+        });
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.sdk_url, validUrl);
+    },
+  );
+});
+
 test("/firmware/directory.json and /directory.json serve release and development channels with SHA-256, CORS, and 300s cache", async () => {
   const shaTgz = "1".repeat(64);
   const shaZip = "2".repeat(64);
