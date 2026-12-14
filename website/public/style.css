@@ -192,6 +192,8 @@ pre {
   font-size: 14px;
 }
 
+.hostauth-cmd code:focus-visible,
+.file-table-wrap:focus-visible,
 pre:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

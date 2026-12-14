@@ -101,7 +101,7 @@ function buildHostAuthPanel(release) {
   const cmdBox = el(
     "div",
     { class: "hostauth-cmd" },
-    el("code", {}, HOSTAUTH_CMD),
+    el("code", { tabindex: "0", role: "region", "aria-label": "Host sign-in CLI command" }, HOSTAUTH_CMD),
     copyBtn,
   );
 
