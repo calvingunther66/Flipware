@@ -200,6 +200,83 @@ test("outdated protobuf (< 0.23) shows Update firmware link to /update/", async 
   assert.equal(window.document.querySelector('[data-action="install"]'), null, "should not offer Install on protobuf < 0.23");
 });
 
+test("streamed fetchArchive chunks patch pack card in place, preserve .pack-preview and .carousel-next focus, and transfer device bar focus", async () => {
+  const cat = sampleCatalog();
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/asset-packs/" });
+  const { window } = dom;
+  const flipper = new MockFlipper(await loadProto());
+
+  let pushChunk;
+  let closeStream;
+  const fetchMock = async (url) => {
+    const s = String(url);
+    if (s === "/api/asset-packs") return Response.json({ packs: cat.packs });
+    if (s.startsWith("/api/asset-packs/download?")) {
+      const target = new URL(s, "https://flipware-fw.dev").searchParams.get("url");
+      const bytes = cat.bytes.get(target);
+      if (bytes) {
+        const stream = new ReadableStream({
+          start(controller) {
+            pushChunk = (slice) => controller.enqueue(slice);
+            closeStream = () => controller.close();
+          },
+        });
+        return new Response(stream, { headers: { "content-length": String(bytes.length) } });
+      }
+      return Response.json({ error: "not allowlisted" }, { status: 400 });
+    }
+    return new Response("{}", { status: 404 });
+  };
+
+  Object.defineProperty(window, "isSecureContext", { value: true });
+  const nav = { serial: { requestPort: async () => fakePort(flipper) } };
+  Object.assign(globalThis, { window, document: window.document, fetch: fetchMock, HTMLElement: window.HTMLElement });
+  Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
+  window.gtag = () => {};
+
+  await import(`../public/js/packs-page.js?${Math.random()}`);
+  const $ = (id) => window.document.getElementById(id);
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+  // Connect transfers focus from #connect to #disconnect
+  $("connect").focus();
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal(window.document.activeElement, $("disconnect"), "focus moves to #disconnect on connect");
+
+  const alphaCard = window.document.querySelector('[data-pack-id="alpha"]');
+  const betaCard = window.document.querySelector('[data-pack-id="beta"]');
+  const alphaPreview = alphaCard.querySelector(".pack-preview");
+  const betaPreview = betaCard.querySelector(".pack-preview");
+  const carouselNext = alphaCard.querySelector(".carousel-next");
+
+  // Start installing alpha while focused on its .carousel-next button
+  carouselNext.focus();
+  alphaCard.querySelector('[data-action="install"]').click();
+  await until(() => typeof pushChunk === "function", "stream started");
+
+  const bytesA = cat.bytes.get(cat.packs[0].files[1].url);
+  const mid = Math.floor(bytesA.length / 2);
+  pushChunk(bytesA.subarray(0, mid));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(window.document.activeElement, carouselNext, "focus stays on .carousel-next after chunk 1");
+  assert.equal(alphaCard.querySelector(".pack-preview"), alphaPreview, ".pack-preview node is not recreated");
+  assert.equal(window.document.querySelector('[data-pack-id="beta"]'), betaCard, "sibling card node is not recreated");
+  assert.equal(betaCard.querySelector(".pack-preview"), betaPreview, "sibling .pack-preview node is not recreated");
+
+  pushChunk(bytesA.subarray(mid));
+  closeStream();
+  await until(() => alphaCard.querySelector('[data-action="reflash"]'), "alpha installed");
+  assert.equal(window.document.activeElement, carouselNext, "focus stays on .carousel-next after install finishes");
+  assert.equal(alphaCard.querySelector(".pack-preview"), alphaPreview, ".pack-preview identity preserved");
+
+  // Disconnect transfers focus from #disconnect back to #connect
+  $("disconnect").focus();
+  $("disconnect").click();
+  await until(() => !$("connect").hidden, "disconnected");
+  assert.equal(window.document.activeElement, $("connect"), "focus returns to #connect on disconnect");
+});
+
 test("Live screen modal on /asset-packs/ streams only while open, rotates, exports PNG, and restores focus on close", async () => {
   const { window, $, flipper } = await openPage();
   const canvasOps = { putImageData: [], drawImage: [], fillRect: [] };

@@ -12,6 +12,7 @@ import {
   mapPointerToFramebuffer,
 } from "./vgm-protocol.js";
 import { loadReleases } from "./releases-api.js";
+import { transferFocus } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
 
 const $ = (id) => document.getElementById(id);
@@ -109,14 +110,22 @@ function syncFullscreenButton() {
 }
 
 function updateControls(connected) {
-  if (btnConnect) btnConnect.hidden = connected;
-  if (btnDisconnect) btnDisconnect.hidden = !connected;
-  if (btnRefresh) btnRefresh.disabled = !connected;
-  if (btnCaptureKeys) btnCaptureKeys.disabled = !connected;
-  if (!connected) {
-    setKeyboardCaptured(false);
-  } else {
+  if (connected) {
+    if (btnDisconnect) btnDisconnect.hidden = false;
+    transferFocus(btnConnect, btnDisconnect);
+    if (btnConnect) btnConnect.hidden = true;
+    if (btnRefresh) btnRefresh.disabled = false;
+    if (btnCaptureKeys) btnCaptureKeys.disabled = false;
     updateInputHint();
+  } else {
+    if (btnConnect) btnConnect.hidden = false;
+    transferFocus(btnDisconnect, btnConnect) ||
+      transferFocus(btnRefresh, btnConnect) ||
+      transferFocus(btnCaptureKeys, btnConnect);
+    if (btnDisconnect) btnDisconnect.hidden = true;
+    if (btnRefresh) btnRefresh.disabled = true;
+    if (btnCaptureKeys) btnCaptureKeys.disabled = true;
+    setKeyboardCaptured(false);
   }
   if (overlayEl) overlayEl.hidden = connected && hasFrame;
   if (metaLink) {
