@@ -70,6 +70,10 @@ void furi_record_close(const char* name) {
     g_storage->record_open_count--;
 }
 
+size_t memmgr_heap_get_max_free_block(void) {
+    return 65536;
+}
+
 static Storage* mock_storage_alloc(void) {
     return calloc(1, sizeof(Storage));
 }
