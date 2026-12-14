@@ -16,13 +16,8 @@
 static void coproc_cli_print_usage(void) {
     printf("Usage:\r\n"
            "vgm info\r\n"
-           "vgm gpio <pin> <cmd> [arg]\r\n"
-           "  pin: RP2040 GPIO on the VGM breakout (16, 17, 21-29; ADC on 26-29)\r\n"
-           "  cmd:\r\n"
-           "    mode <in|out|up|down>  set direction / pull\r\n"
-           "    write <0|1>            drive an output pin\r\n"
-           "    read                   read the pin level\r\n"
-           "    adc                    raw 12-bit ADC sample and mV\r\n");
+           "vgm gpio <pin> <mode <in|out|up|down>|write <0|1>|read|adc>\r\n"
+           "  pin: 16, 17, 21-29 (ADC: 26-29)\r\n");
 }
 
 static void coproc_cli_info(void) {
