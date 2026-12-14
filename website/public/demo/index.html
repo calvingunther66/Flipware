@@ -43,7 +43,7 @@
     </div>
 
     <div id="demo" class="demo">
-      <div class="flipper" aria-label="Emulated Flipper Zero">
+      <div class="flipper" role="region" aria-label="Emulated Flipper Zero">
         <div class="flipper-screen" id="screen-box">
           <canvas id="screen" width="128" height="64" role="img" aria-label="The Flipper's screen"></canvas>
           <div id="overlay" class="overlay">
@@ -65,9 +65,14 @@
         <p id="timer" class="timer" hidden></p>
         <h2>Controls</h2>
         <table class="keys">
-          <tr><td>Arrow keys</td><td>Up, Down, Left, Right</td></tr>
-          <tr><td>Enter</td><td>OK</td></tr>
-          <tr><td>Backspace or Esc</td><td>Back</td></tr>
+          <thead>
+            <tr><th scope="col">Key</th><th scope="col">Flipper button</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Arrow keys</td><td>Up, Down, Left, Right</td></tr>
+            <tr><td>Enter</td><td>OK</td></tr>
+            <tr><td>Backspace or Esc</td><td>Back</td></tr>
+          </tbody>
         </table>
         <p class="note">Hold Back at the desktop for a moment to see the Flipper's power-off prompt. Press OK on the
           desktop to open the main menu.</p>

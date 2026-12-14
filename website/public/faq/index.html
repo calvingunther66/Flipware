@@ -53,15 +53,21 @@
       </details>
       <details id="install">
         <summary>What's the easiest way to install it?</summary>
-        <p>The <a href="/update/">web installer</a>: plug the Flipper in, press Connect, then Install, in Chrome,
-          Edge or another Chromium browser on a computer. qFlipper (<strong>Install from file</strong> with the
-          <code>.tgz</code>) and the SD card work too; see the
+        <p>On a computer, open the <a href="/update/">web installer</a> in Chrome, Edge or another Chromium
+          browser, plug the Flipper in over USB, press Connect, then Install. On an iOS or Android phone, open
+          the same <a href="/update/">install page</a>, pick a release and tap
+          <strong>Install via Flipper Mobile App</strong> to flash over Bluetooth. You can also subscribe to the
+          update channel (<code>https://flipware-fw.dev/firmware/directory.json</code>), use qFlipper
+          (<strong>Install from file</strong> with the <code>.tgz</code>), or install from the SD card; see the
           <a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/Install.md">install guide</a>.</p>
       </details>
       <details id="browser">
         <summary>Why doesn't the web installer work in my browser?</summary>
-        <p>It needs Web Serial to talk to the Flipper over USB. Chrome, Edge, Opera and other Chromium browsers
-          have it on desktop computers. Safari and most phone browsers don't. Use qFlipper or the SD card there.</p>
+        <p>USB flashing needs Web Serial, which Chrome, Edge, Opera and other Chromium browsers have on desktop
+          computers. Safari, Firefox and phone browsers don't support Web Serial, so the
+          <a href="/update/">install page</a> automatically switches to Bluetooth installation via the
+          <strong>Flipper Mobile App</strong>, a direct <code>.tgz</code> download, and the
+          <code>directory.json</code> update channel URL for qFlipper.</p>
       </details>
       <details id="no-answer">
         <summary>The installer says my Flipper didn't answer.</summary>
