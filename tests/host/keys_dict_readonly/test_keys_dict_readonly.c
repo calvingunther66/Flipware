@@ -50,12 +50,11 @@ struct File {
     FS_Error error;
 };
 
-static Storage* g_storage = NULL;
-
-/* stream.c sizes its copy buffer from the largest free heap block (#280). */
 size_t memmgr_heap_get_max_free_block(void) {
     return 65536;
 }
+
+static Storage* g_storage = NULL;
 
 void* furi_record_open(const char* name) {
     assert(strcmp(name, RECORD_STORAGE) == 0);
