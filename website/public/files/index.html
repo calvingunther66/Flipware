@@ -18,6 +18,7 @@
       <a href="/update/">Install</a>
       <a href="/apps/">Apps</a>
       <a href="/files/" aria-current="page">Files</a>
+      <a href="/cli/">CLI</a>
       <a href="/asset-packs/">Asset Packs</a>
       <a href="/#features">Features</a>
       <a href="/releases/">Releases</a>
@@ -74,7 +75,10 @@
           <div class="explorer-actions">
             <button type="button" class="btn btn-sm" id="upload-btn">Upload files</button>
             <input type="file" id="upload-input" multiple hidden>
+            <button type="button" class="btn btn-sm" id="upload-folder-btn">Upload folder</button>
+            <input type="file" id="upload-folder-input" webkitdirectory multiple hidden>
             <button type="button" class="btn btn-sm" id="mkdir-btn">New folder</button>
+            <button type="button" class="btn btn-sm btn-danger" id="delete-selected-btn" hidden>Delete selected (0)</button>
             <button type="button" class="btn btn-sm" id="backup-btn">Back up SD (.tgz)</button>
             <button type="button" class="btn btn-sm" id="restore-btn">Restore .tgz</button>
           </div>
@@ -91,7 +95,7 @@
         </div>
         <p id="files-status" class="status" role="status"></p>
 
-        <div class="file-table-wrap">
+        <div class="file-table-wrap" tabindex="0" role="region" aria-label="Device files table">
           <table id="file-explorer-table" class="file-table">
             <thead>
               <tr>
@@ -106,13 +110,13 @@
           </table>
         </div>
 
-        <div id="dropzone" class="dropzone">Drop files here to upload to /ext</div>
+        <div id="dropzone" class="dropzone">Drop files or folders here to upload to /ext</div>
       </section>
     </div>
 
     <details class="log">
       <summary>Details for bug reports</summary>
-      <pre id="log"></pre>
+      <pre id="log" tabindex="0" role="region" aria-label="Bug report log"></pre>
     </details>
 
     <section class="small-print">
@@ -194,6 +198,27 @@
         <button type="submit" class="btn primary btn-sm" id="restore-start" disabled>Restore</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="editor-dialog" class="modal modal-wide" aria-labelledby="editor-title">
+    <div class="editor-header">
+      <div class="editor-title-row">
+        <h2 id="editor-title" class="modal-title">Edit file</h2>
+        <span id="editor-dirty" class="editor-badge" hidden>Unsaved changes</span>
+      </div>
+      <p id="editor-path" class="editor-path"></p>
+    </div>
+    <div class="editor-body">
+      <textarea id="editor-textarea" class="editor-textarea" aria-label="File content editor" rows="14" spellcheck="false"></textarea>
+      <p id="editor-error" class="status bad" role="alert"></p>
+    </div>
+    <div class="editor-footer">
+      <span id="editor-meta" class="editor-meta">0 B · UTF-8</span>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-sm" id="editor-close">Close</button>
+        <button type="button" class="btn primary btn-sm" id="editor-save">Save</button>
+      </div>
+    </div>
   </dialog>
 
   <footer>

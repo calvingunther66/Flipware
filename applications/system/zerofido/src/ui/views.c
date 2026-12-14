@@ -83,7 +83,7 @@ static uint32_t zerofido_credential_detail_previous_callback(void *context);
 static uint32_t zerofido_pin_menu_previous_callback(void *context);
 static uint32_t zerofido_pin_input_previous_callback(void *context);
 static uint32_t zerofido_pin_confirm_previous_callback(void *context);
-static void zerofido_pin_confirm_result_callback(DialogExResult result, void *context);
+static void zerofido_pin_confirm_handle_result(ZerofidoApp *app, bool confirmed);
 static void zerofido_pin_input_result_callback(void *context);
 static bool zerofido_pin_input_validator_callback(const char *text, FuriString *error,
                                                   void *context);
@@ -129,6 +129,29 @@ typedef struct {
     char account[ZF_MAX_DISPLAY_NAME_LEN];
     char type[24];
 } ZfCredentialDetailModel;
+
+typedef struct {
+    char header[32];
+    char text[96];
+    char confirm_button[16];
+    bool active;
+} ZfPinConfirmViewModel;
+
+#define ZF_CREDENTIALS_MENU_VISIBLE_ITEMS 3U
+#define ZF_CREDENTIALS_MENU_ITEM_HEIGHT 16U
+
+typedef struct {
+    char label[64];
+    uint32_t menu_index;
+} ZfCredentialsMenuItem;
+
+typedef struct {
+    char header[64];
+    ZfCredentialsMenuItem *items;
+    size_t item_count;
+    size_t selected_pos;
+    size_t list_offset;
+} ZfCredentialsViewModel;
 
 _Static_assert(sizeof(ZfCredentialDisplayScratch) <= ZF_UI_SCRATCH_SIZE,
                "credential display scratch exceeds UI arena");
@@ -340,6 +363,65 @@ static void zerofido_open_pin_input(ZerofidoApp *app, ZfPinInputState state, con
     zerofido_ui_switch_to_view(app, ZfViewPinInput);
 }
 
+static void zerofido_pin_confirm_draw_callback(Canvas *canvas, void *_model) {
+    const ZfPinConfirmViewModel *model = _model;
+    furi_assert(model);
+
+    canvas_clear(canvas);
+    canvas_set_color(canvas, ColorBlack);
+    if (!model->active) {
+        return;
+    }
+
+    canvas_set_font(canvas, FontPrimary);
+    if (model->header[0] != '\0') {
+        elements_multiline_text_aligned(canvas, 64, 6, AlignCenter, AlignTop, model->header);
+    }
+
+    canvas_set_font(canvas, FontSecondary);
+    if (model->text[0] != '\0') {
+        elements_multiline_text_aligned(canvas, 64, 22, AlignCenter, AlignTop, model->text);
+    }
+
+    elements_button_left(canvas, "Cancel");
+    if (model->confirm_button[0] != '\0') {
+        elements_button_center(canvas, model->confirm_button);
+    }
+}
+
+static bool zerofido_pin_confirm_input_callback(InputEvent *event, void *context) {
+    ZerofidoApp *app = context;
+    bool active = false;
+    furi_assert(app);
+
+    /*
+     * Only physical buttons count: consume non-hardware events so they cannot
+     * confirm, cancel, or fall through to navigation callbacks.
+     */
+    if (event->sequence_source != INPUT_SEQUENCE_SOURCE_HARDWARE) {
+        return true;
+    }
+
+    if (app->pin_confirm_view) {
+        with_view_model(app->pin_confirm_view, ZfPinConfirmViewModel * model,
+                        { active = model->active; }, false);
+    }
+    if (!active || event->type != InputTypeShort) {
+        return false;
+    }
+
+    if (event->key == InputKeyLeft) {
+        zerofido_pin_confirm_handle_result(app, false);
+        return true;
+    }
+    if (event->key == InputKeyOk) {
+        zerofido_pin_confirm_handle_result(app, true);
+        return true;
+    }
+
+    return false;
+}
+
 static void zerofido_open_pin_confirm_dialog(ZerofidoApp *app, ZfPinConfirmAction action,
                                              ZfViewId return_view, const char *header,
                                              const char *text, const char *confirm_button) {
@@ -349,13 +431,22 @@ static void zerofido_open_pin_confirm_dialog(ZerofidoApp *app, ZfPinConfirmActio
 
     app->pin_confirm_action = action;
     app->pin_confirm_return_view = return_view;
-    dialog_ex_reset(app->pin_confirm_view);
-    dialog_ex_set_header(app->pin_confirm_view, header, 64, 6, AlignCenter, AlignTop);
-    dialog_ex_set_text(app->pin_confirm_view, text, 64, 22, AlignCenter, AlignTop);
-    dialog_ex_set_left_button_text(app->pin_confirm_view, "Cancel");
-    dialog_ex_set_center_button_text(app->pin_confirm_view, confirm_button);
-    dialog_ex_set_result_callback(app->pin_confirm_view, zerofido_pin_confirm_result_callback);
-    dialog_ex_set_context(app->pin_confirm_view, app);
+    with_view_model(
+        app->pin_confirm_view, ZfPinConfirmViewModel * model,
+        {
+            memset(model, 0, sizeof(*model));
+            if (header) {
+                strncpy(model->header, header, sizeof(model->header) - 1);
+            }
+            if (text) {
+                strncpy(model->text, text, sizeof(model->text) - 1);
+            }
+            if (confirm_button) {
+                strncpy(model->confirm_button, confirm_button, sizeof(model->confirm_button) - 1);
+            }
+            model->active = true;
+        },
+        true);
     zerofido_ui_switch_to_view(app, ZfViewPinConfirm);
 }
 
@@ -569,22 +660,162 @@ static bool zerofido_select_next_stored_credential_locked(ZerofidoApp *app, int8
     return true;
 }
 
+static void zerofido_credentials_menu_clear(View *view) {
+    if (!view) {
+        return;
+    }
+
+    with_view_model(
+        view, ZfCredentialsViewModel * model,
+        {
+            free(model->items);
+            memset(model, 0, sizeof(*model));
+        },
+        false);
+}
+
+static size_t zerofido_credentials_adjust_offset(size_t selected_pos, size_t list_offset,
+                                                 size_t item_count) {
+    if (item_count <= ZF_CREDENTIALS_MENU_VISIBLE_ITEMS) {
+        return 0U;
+    }
+    if (selected_pos < list_offset) {
+        return selected_pos;
+    }
+    if (selected_pos >= list_offset + ZF_CREDENTIALS_MENU_VISIBLE_ITEMS) {
+        return selected_pos - ZF_CREDENTIALS_MENU_VISIBLE_ITEMS + 1U;
+    }
+    if (list_offset + ZF_CREDENTIALS_MENU_VISIBLE_ITEMS > item_count) {
+        return item_count - ZF_CREDENTIALS_MENU_VISIBLE_ITEMS;
+    }
+    return list_offset;
+}
+
+static void zerofido_credentials_draw_callback(Canvas *canvas, void *_model) {
+    const ZfCredentialsViewModel *model = _model;
+    const size_t list_top = 15U;
+    const size_t width = model->item_count > ZF_CREDENTIALS_MENU_VISIBLE_ITEMS ? 123U : 128U;
+    furi_assert(model);
+
+    canvas_clear(canvas);
+    canvas_set_color(canvas, ColorBlack);
+    canvas_set_font(canvas, FontPrimary);
+    canvas_draw_str_aligned(canvas, 4, 2, AlignLeft, AlignTop,
+                            model->header[0] ? model->header : "Select account");
+    canvas_draw_line(canvas, 0, 13, 127, 13);
+
+    canvas_set_font(canvas, FontSecondary);
+    if (model->item_count == 0U || !model->items) {
+        canvas_draw_str_aligned(canvas, 64, 38, AlignCenter, AlignCenter, "No accounts");
+        return;
+    }
+
+    for (size_t row = 0; row < ZF_CREDENTIALS_MENU_VISIBLE_ITEMS; ++row) {
+        size_t idx = model->list_offset + row;
+        if (idx >= model->item_count) {
+            break;
+        }
+        int32_t item_y = (int32_t)(list_top + (row * ZF_CREDENTIALS_MENU_ITEM_HEIGHT));
+        bool selected = (idx == model->selected_pos);
+        if (selected) {
+            canvas_set_color(canvas, ColorBlack);
+            elements_slightly_rounded_box(canvas, 0, item_y, width,
+                                          ZF_CREDENTIALS_MENU_ITEM_HEIGHT - 1U);
+            canvas_set_color(canvas, ColorWhite);
+        } else {
+            canvas_set_color(canvas, ColorBlack);
+        }
+        canvas_draw_str(canvas, 4, item_y + 11, model->items[idx].label);
+    }
+
+    canvas_set_color(canvas, ColorBlack);
+    if (model->item_count > ZF_CREDENTIALS_MENU_VISIBLE_ITEMS) {
+        elements_scrollbar_pos(canvas, 128, (int32_t)list_top, 64 - (int32_t)list_top,
+                               model->selected_pos, model->item_count);
+    }
+}
+
+static bool zerofido_credentials_input_callback(InputEvent *event, void *context) {
+    ZerofidoApp *app = context;
+    furi_assert(app);
+
+    /*
+     * Only physical buttons count: consume non-hardware events so they cannot
+     * change selection, approve an assertion, or trigger back navigation.
+     */
+    if (event->sequence_source != INPUT_SEQUENCE_SOURCE_HARDWARE) {
+        return true;
+    }
+
+    if (event->type == InputTypeShort || event->type == InputTypeRepeat) {
+        if (event->key == InputKeyUp || event->key == InputKeyDown) {
+            bool move_up = (event->key == InputKeyUp);
+            with_view_model(
+                app->credentials_menu, ZfCredentialsViewModel * model,
+                {
+                    if (model->item_count > 0U) {
+                        if (move_up) {
+                            model->selected_pos = model->selected_pos == 0U
+                                                      ? model->item_count - 1U
+                                                      : model->selected_pos - 1U;
+                        } else {
+                            model->selected_pos = model->selected_pos + 1U >= model->item_count
+                                                      ? 0U
+                                                      : model->selected_pos + 1U;
+                        }
+                        model->list_offset = zerofido_credentials_adjust_offset(
+                            model->selected_pos, model->list_offset, model->item_count);
+                    }
+                },
+                true);
+            return true;
+        }
+    }
+
+    if (event->type == InputTypeShort && event->key == InputKeyOk) {
+        uint32_t selected_menu_index = UINT32_MAX;
+        bool has_item = false;
+
+        with_view_model(
+            app->credentials_menu, ZfCredentialsViewModel * model,
+            {
+                if (model->items && model->item_count > 0U &&
+                    model->selected_pos < model->item_count) {
+                    selected_menu_index = model->items[model->selected_pos].menu_index;
+                    has_item = true;
+                }
+            },
+            false);
+        if (has_item && selected_menu_index != UINT32_MAX) {
+            zerofido_credentials_menu_callback(app, selected_menu_index);
+        }
+        return true;
+    }
+
+    return false;
+}
+
 static void zerofido_refresh_credentials_menu(ZerofidoApp *app) {
+    char header[sizeof(((ZfCredentialsViewModel *)0)->header)];
     char label[120];
     bool selected_found = false;
     size_t item_count = 0;
     size_t credential_count = 0;
     uint16_t first_menu_index = UINT16_MAX;
     uint32_t selected_menu_index = UINT32_MAX;
+    ZfCredentialsMenuItem *items = NULL;
+    size_t populated_count = 0;
+    size_t selected_pos = 0;
 
     if (!zerofido_ui_ensure_view(app, ZfViewCredentials)) {
         return;
     }
 
+    header[0] = '\0';
     furi_mutex_acquire(app->ui_mutex, FuriWaitForever);
-    submenu_reset(app->credentials_menu);
-    submenu_set_header(app->credentials_menu,
-                       app->approval.target_id[0] ? app->approval.target_id : "Select account");
+    strncpy(header, app->approval.target_id[0] ? app->approval.target_id : "Select account",
+            sizeof(header) - 1);
+    header[sizeof(header) - 1] = '\0';
 
     if (app->store.records) {
         credential_count = app->approval.details.selection.credential_count;
@@ -614,32 +845,57 @@ static void zerofido_refresh_credentials_menu(ZerofidoApp *app) {
     if (app->store.records && item_count > 0U) {
         selected_menu_index = app->approval.details.selection.selected_menu_index;
         furi_mutex_release(app->ui_mutex);
-        for (size_t i = 0; i < credential_count; ++i) {
-            uint32_t record_index = UINT32_MAX;
-            ZfCredentialIndexEntry entry = {0};
-            bool entry_valid = false;
+        items = calloc(item_count, sizeof(*items));
+        if (items) {
+            for (size_t i = 0; i < credential_count && populated_count < item_count; ++i) {
+                uint32_t record_index = UINT32_MAX;
+                ZfCredentialIndexEntry entry = {0};
+                bool entry_valid = false;
 
-            furi_mutex_acquire(app->ui_mutex, FuriWaitForever);
-            record_index = app->approval.details.selection.credential_indices[i];
-            if (app->store.records && record_index < app->store.count &&
-                app->store.records[record_index].in_use) {
-                entry = app->store.records[record_index];
-                entry_valid = true;
-            }
-            furi_mutex_release(app->ui_mutex);
-            if (!entry_valid) {
-                continue;
-            }
+                furi_mutex_acquire(app->ui_mutex, FuriWaitForever);
+                record_index = app->approval.details.selection.credential_indices[i];
+                if (app->store.records && record_index < app->store.count &&
+                    app->store.records[record_index].in_use) {
+                    entry = app->store.records[record_index];
+                    entry_valid = true;
+                }
+                furi_mutex_release(app->ui_mutex);
+                if (!entry_valid) {
+                    continue;
+                }
 
-            zerofido_format_assertion_selection_label(app, &entry, label, sizeof(label));
-            submenu_add_item(app->credentials_menu, label, (uint32_t)i,
-                             zerofido_credentials_menu_callback, app);
+                zerofido_format_assertion_selection_label(app, &entry, label, sizeof(label));
+                strncpy(items[populated_count].label, label,
+                        sizeof(items[populated_count].label) - 1);
+                items[populated_count].label[sizeof(items[populated_count].label) - 1] = '\0';
+                items[populated_count].menu_index = (uint32_t)i;
+                if ((uint32_t)i == selected_menu_index) {
+                    selected_pos = populated_count;
+                }
+                ++populated_count;
+            }
+            if (populated_count == 0U) {
+                free(items);
+                items = NULL;
+            }
         }
     } else {
-        submenu_add_item(app->credentials_menu, "No accounts", UINT32_MAX, NULL, app);
         furi_mutex_release(app->ui_mutex);
     }
-    submenu_set_selected_item(app->credentials_menu, selected_menu_index);
+
+    with_view_model(
+        app->credentials_menu, ZfCredentialsViewModel * model,
+        {
+            free(model->items);
+            memset(model, 0, sizeof(*model));
+            strncpy(model->header, header, sizeof(model->header) - 1);
+            model->items = items;
+            model->item_count = populated_count;
+            model->selected_pos = selected_pos;
+            model->list_offset =
+                zerofido_credentials_adjust_offset(selected_pos, 0U, populated_count);
+        },
+        true);
 }
 
 static void zerofido_copy_label(char *out, size_t out_size, const char *text) {
@@ -985,12 +1241,16 @@ static void zerofido_pin_input_result_callback(void *context) {
     zerofido_ui_switch_to_view(app, ZfViewPinMenu);
 }
 
-static void zerofido_pin_confirm_result_callback(DialogExResult result, void *context) {
-    ZerofidoApp *app = context;
+static void zerofido_pin_confirm_handle_result(ZerofidoApp *app, bool confirmed) {
     ZfViewId return_view = app->pin_confirm_return_view;
     furi_assert(app);
 
-    if (result == DialogExResultCenter) {
+    if (app->pin_confirm_view) {
+        with_view_model(app->pin_confirm_view, ZfPinConfirmViewModel * model,
+                        { model->active = false; }, false);
+    }
+
+    if (confirmed) {
         bool action_ok = false;
         ZfPinConfirmAction action = app->pin_confirm_action;
         const char *failure_status = NULL;
@@ -1678,7 +1938,7 @@ static void zerofido_ui_free_rare_view(ZerofidoApp *app, ZfViewId view_id) {
     switch (view_id) {
     case ZfViewApproval:
         if (app->approval_view) {
-            dialog_ex_free(app->approval_view);
+            view_free(app->approval_view);
             app->approval_view = NULL;
         }
         break;
@@ -1708,13 +1968,14 @@ static void zerofido_ui_free_rare_view(ZerofidoApp *app, ZfViewId view_id) {
         break;
     case ZfViewPinConfirm:
         if (app->pin_confirm_view) {
-            dialog_ex_free(app->pin_confirm_view);
+            view_free(app->pin_confirm_view);
             app->pin_confirm_view = NULL;
         }
         break;
     case ZfViewCredentials:
         if (app->credentials_menu) {
-            submenu_free(app->credentials_menu);
+            zerofido_credentials_menu_clear(app->credentials_menu);
+            view_free(app->credentials_menu);
             app->credentials_menu = NULL;
         }
         break;
@@ -1776,25 +2037,31 @@ bool zerofido_ui_ensure_view(ZerofidoApp *app, ZfViewId view_id) {
 
     case ZfViewApproval:
         if (!app->approval_view) {
-            app->approval_view = dialog_ex_alloc();
+            app->approval_view = view_alloc();
             if (!app->approval_view) {
                 return false;
             }
+            zerofido_ui_approval_bind_view(app);
         }
-        return zerofido_ui_register_view(app, ZfViewApproval,
-                                         dialog_ex_get_view(app->approval_view));
+        return zerofido_ui_register_view(app, ZfViewApproval, app->approval_view);
 
     case ZfViewCredentials:
         if (!app->credentials_menu) {
-            app->credentials_menu = submenu_alloc();
+            app->credentials_menu = view_alloc();
             if (!app->credentials_menu) {
                 return false;
             }
-            view_set_previous_callback(submenu_get_view(app->credentials_menu),
+            view_allocate_model(app->credentials_menu, ViewModelTypeLocking,
+                                sizeof(ZfCredentialsViewModel));
+            view_set_context(app->credentials_menu, app);
+            view_set_draw_callback(app->credentials_menu, zerofido_credentials_draw_callback);
+            view_set_input_callback(app->credentials_menu, zerofido_credentials_input_callback);
+            view_set_previous_callback(app->credentials_menu,
                                        zerofido_credentials_previous_callback);
+            with_view_model(app->credentials_menu, ZfCredentialsViewModel * model,
+                            { memset(model, 0, sizeof(*model)); }, false);
         }
-        return zerofido_ui_register_view(app, ZfViewCredentials,
-                                         submenu_get_view(app->credentials_menu));
+        return zerofido_ui_register_view(app, ZfViewCredentials, app->credentials_menu);
 
     case ZfViewCredentialDetail:
         if (!app->credential_detail_view) {
@@ -1852,18 +2119,21 @@ bool zerofido_ui_ensure_view(ZerofidoApp *app, ZfViewId view_id) {
 
     case ZfViewPinConfirm:
         if (!app->pin_confirm_view) {
-            app->pin_confirm_view = dialog_ex_alloc();
+            app->pin_confirm_view = view_alloc();
             if (!app->pin_confirm_view) {
                 return false;
             }
-            dialog_ex_set_result_callback(app->pin_confirm_view,
-                                          zerofido_pin_confirm_result_callback);
-            dialog_ex_set_context(app->pin_confirm_view, app);
-            view_set_previous_callback(dialog_ex_get_view(app->pin_confirm_view),
+            view_allocate_model(app->pin_confirm_view, ViewModelTypeLocking,
+                                sizeof(ZfPinConfirmViewModel));
+            view_set_context(app->pin_confirm_view, app);
+            view_set_draw_callback(app->pin_confirm_view, zerofido_pin_confirm_draw_callback);
+            view_set_input_callback(app->pin_confirm_view, zerofido_pin_confirm_input_callback);
+            view_set_previous_callback(app->pin_confirm_view,
                                        zerofido_pin_confirm_previous_callback);
+            with_view_model(app->pin_confirm_view, ZfPinConfirmViewModel * model,
+                            { memset(model, 0, sizeof(*model)); }, false);
         }
-        return zerofido_ui_register_view(app, ZfViewPinConfirm,
-                                         dialog_ex_get_view(app->pin_confirm_view));
+        return zerofido_ui_register_view(app, ZfViewPinConfirm, app->pin_confirm_view);
 
     case ZfViewCount:
     default:
@@ -1937,11 +2207,11 @@ void zerofido_ui_deinit(ZerofidoApp *app) {
     }
 
     if (app->approval_view) {
-        dialog_ex_free(app->approval_view);
+        view_free(app->approval_view);
         app->approval_view = NULL;
     }
     if (app->pin_confirm_view) {
-        dialog_ex_free(app->pin_confirm_view);
+        view_free(app->pin_confirm_view);
         app->pin_confirm_view = NULL;
     }
     if (app->pin_input_view) {
@@ -1961,7 +2231,8 @@ void zerofido_ui_deinit(ZerofidoApp *app) {
         app->settings_menu = NULL;
     }
     if (app->credentials_menu) {
-        submenu_free(app->credentials_menu);
+        zerofido_credentials_menu_clear(app->credentials_menu);
+        view_free(app->credentials_menu);
         app->credentials_menu = NULL;
     }
     if (app->status_view) {

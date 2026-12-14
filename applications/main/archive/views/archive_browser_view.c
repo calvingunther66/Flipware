@@ -5,8 +5,7 @@
 #include "archive_browser_view.h"
 #include "../helpers/archive_browser.h"
 
-#define SCROLL_INTERVAL (333)
-#define SCROLL_DELAY    (2)
+#define SCROLL_DELAY (2)
 
 static const char* ArchiveTabNames[] = {
     [ArchiveTabFavorites] = "Favorites",
@@ -284,9 +283,10 @@ static void draw_list_item(
         furi_string_set(str_buf, "---");
     }
 
+    const bool selected = !model->list_loading && model->item_idx == idx;
     size_t scroll_counter = model->scroll_counter;
 
-    if(!model->list_loading && model->item_idx == idx) {
+    if(selected) {
         archive_draw_frame(canvas, i, scrollbar, model->move_fav);
         if(scroll_counter < SCROLL_DELAY) {
             scroll_counter = 0;
@@ -304,6 +304,8 @@ static void draw_list_item(
         canvas_draw_icon(canvas, 2 + x_offset, 16 + i * FRAME_HEIGHT, ArchiveItemIcons[file_type]);
     }
 
+    canvas_reset_scroll_overflow(canvas);
+
     elements_scrollable_text_line(
         canvas,
         15 + x_offset,
@@ -312,6 +314,10 @@ static void draw_list_item(
         str_buf,
         scroll_counter,
         (model->item_idx != idx));
+
+    if(selected && canvas_has_scroll_overflow(canvas)) {
+        model->scroll_needed = true;
+    }
 
     furi_string_free(str_buf);
 }
@@ -375,6 +381,7 @@ static void archive_render_status_bar(Canvas* canvas, ArchiveBrowserViewModel* m
     if(tab_name) {
         canvas_draw_str_aligned(canvas, 25, 9, AlignCenter, AlignBottom, tab_name);
     } else {
+        canvas_reset_scroll_overflow(canvas);
         elements_scrollable_text_line_centered(
             canvas,
             25,
@@ -384,6 +391,9 @@ static void archive_render_status_bar(Canvas* canvas, ArchiveBrowserViewModel* m
             model->menu ? 0 : model->scroll_counter,
             false,
             true);
+        if(!model->menu && canvas_has_scroll_overflow(canvas)) {
+            model->scroll_needed = true;
+        }
     }
 
     if(clip) {
@@ -416,8 +426,9 @@ static void archive_render_status_bar(Canvas* canvas, ArchiveBrowserViewModel* m
 
 static void archive_view_render(Canvas* canvas, void* mdl) {
     ArchiveBrowserViewModel* model = mdl;
+    model->scroll_needed = false;
 
-    archive_render_status_bar(canvas, mdl);
+    archive_render_status_bar(canvas, model);
 
     if(model->folder_loading) {
         archive_draw_loading(canvas, model);
@@ -598,6 +609,7 @@ static bool archive_view_input(InputEvent* event, void* context) {
                 },
                 false);
             archive_update_offset(browser);
+            view_scroll_timer_arm(&browser->scroll);
         } else if(event->type == InputTypeShort) {
             if(event->key == InputKeyLeft || event->key == InputKeyRight) {
                 if(move_fav_mode) {
@@ -650,25 +662,16 @@ static bool archive_view_input(InputEvent* event, void* context) {
     return true;
 }
 
-static void browser_scroll_timer(void* context) {
-    furi_assert(context);
-    ArchiveBrowserView* browser = context;
-    with_view_model(
-        browser->view, ArchiveBrowserViewModel * model, { model->scroll_counter++; }, true);
-}
-
 static void browser_view_enter(void* context) {
     furi_assert(context);
     ArchiveBrowserView* browser = context;
-    with_view_model(
-        browser->view, ArchiveBrowserViewModel * model, { model->scroll_counter = 0; }, true);
-    furi_timer_start(browser->scroll_timer, SCROLL_INTERVAL);
+    view_scroll_timer_enter(&browser->scroll);
 }
 
 static void browser_view_exit(void* context) {
     furi_assert(context);
     ArchiveBrowserView* browser = context;
-    furi_timer_stop(browser->scroll_timer);
+    view_scroll_timer_exit(&browser->scroll);
 }
 
 ArchiveBrowserView* browser_alloc(void) {
@@ -681,7 +684,11 @@ ArchiveBrowserView* browser_alloc(void) {
     view_set_enter_callback(browser->view, browser_view_enter);
     view_set_exit_callback(browser->view, browser_view_exit);
 
-    browser->scroll_timer = furi_timer_alloc(browser_scroll_timer, FuriTimerTypePeriodic, browser);
+    view_scroll_timer_init(
+        &browser->scroll,
+        browser->view,
+        offsetof(ArchiveBrowserViewModel, scroll_counter),
+        offsetof(ArchiveBrowserViewModel, scroll_needed));
 
     browser->path = furi_string_alloc_set(archive_get_default_path(TAB_DEFAULT));
     browser->formatted_path = furi_string_alloc();
@@ -704,7 +711,7 @@ ArchiveBrowserView* browser_alloc(void) {
 void browser_free(ArchiveBrowserView* browser) {
     furi_assert(browser);
 
-    furi_timer_free(browser->scroll_timer);
+    view_scroll_timer_deinit(&browser->scroll);
 
     if(browser->worker_running) {
         file_browser_worker_free(browser->worker);
