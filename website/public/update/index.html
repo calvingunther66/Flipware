@@ -111,7 +111,7 @@
 
       <aside id="device" class="panel device-sidebar" aria-label="Connected Flipper" hidden>
         <h2>Connected Flipper</h2>
-        <div id="screen-wrap" class="lcd-bezel">
+        <div id="screen-wrap" class="lcd-bezel" tabindex="0" role="group" aria-label="Flipper Zero live screen" aria-describedby="remote-hint">
           <div class="lcd-screen">
             <canvas id="screen" width="128" height="64" role="img" aria-label="Live Flipper Zero screen"></canvas>
             <div id="screen-overlay" class="lcd-overlay" hidden>
@@ -133,6 +133,7 @@
             <button type="button" id="save-png" class="save-png" disabled>Save PNG</button>
           </div>
         </div>
+        <p id="remote-hint" class="note small">Focus the screen to use Arrow keys, <code>Enter</code>, <code>Backspace</code>, or <code>Esc</code> as the remote. Press <code>Tab</code> to leave.</p>
         <dl class="device-meta">
           <div class="meta-row"><dt>Name:</dt><dd id="d-name"></dd></div>
           <div class="meta-row"><dt>Firmware:</dt><dd id="d-firmware"></dd></div>

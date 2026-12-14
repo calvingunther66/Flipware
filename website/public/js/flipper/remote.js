@@ -42,8 +42,9 @@ export function rotateOrientation(orientation = SCREEN_ORIENTATION.HORIZONTAL, s
   return ROTATION_ORDER[(idx + normalized) % 4];
 }
 
-export function mapKeyboardEventToKey(e) {
+export function mapKeyboardEventToKey(e, { allowEscape = false } = {}) {
   if (!e || typeof e.key !== "string") return null;
+  if (allowEscape && e.key === "Escape") return "BACK";
   return REMOTE_KEY_MAP[e.key] || null;
 }
 
@@ -333,6 +334,7 @@ export function createLiveScreenController({
   inlineOverlayText = null,
   inlineButtons = [],
   inlineSaveBtn = null,
+  inlineKeyboardTarget = null,
   triggerBtn = null,
   isBusy = () => false,
   isUpdating = () => false,
@@ -395,6 +397,10 @@ export function createLiveScreenController({
 
     for (const btn of inlineButtons) {
       if (btn) btn.disabled = locked;
+    }
+    if (inlineKeyboardTarget) {
+      if (locked) inlineKeyboardTarget.setAttribute("aria-disabled", "true");
+      else inlineKeyboardTarget.removeAttribute("aria-disabled");
     }
     if (inlineSaveBtn) {
       inlineSaveBtn.disabled = !connected || !hasFrame || isUpdating();
@@ -612,12 +618,22 @@ export function createLiveScreenController({
     const openDialog = document.querySelector("dialog[open]");
     if (openDialog && (!modalDom || openDialog !== modalDom.dialog)) return false;
     if (e.target && e.target.closest && e.target.closest("dialog")) return false;
+    if (inlineKeyboardTarget) {
+      if (
+        !e.target ||
+        (e.target !== inlineKeyboardTarget &&
+          !(typeof inlineKeyboardTarget.contains === "function" && inlineKeyboardTarget.contains(e.target)))
+      ) {
+        return false;
+      }
+    }
     return true;
   }
 
   const onKeydown = (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    const key = mapKeyboardEventToKey(e);
+    const allowEscape = !modalOpen && !!inlineKeyboardTarget;
+    const key = mapKeyboardEventToKey(e, { allowEscape });
     if (!key) return;
     if (!isKeyboardCaptureAllowed(e)) return;
     if (isFormControl(e.target)) return;
@@ -630,7 +646,7 @@ export function createLiveScreenController({
   };
 
   const onKeyup = (e) => {
-    const key = mapKeyboardEventToKey(e);
+    const key = mapKeyboardEventToKey(e, { allowEscape: true });
     if (!key) return;
     input.release(key, "keyboard");
   };
@@ -644,6 +660,10 @@ export function createLiveScreenController({
   window.addEventListener("keyup", onKeyup);
   window.addEventListener("blur", onBlur);
   document.addEventListener("visibilitychange", onVisibilityChange);
+  if (inlineKeyboardTarget) {
+    inlineKeyboardTarget.addEventListener("blur", onBlur);
+    cleanups.push(() => inlineKeyboardTarget.removeEventListener("blur", onBlur));
+  }
 
   function destroy() {
     input.cancel();

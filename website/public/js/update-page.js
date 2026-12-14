@@ -1194,6 +1194,7 @@ function init() {
     inlineOverlayText: $("screen-overlay-text"),
     inlineButtons: [...document.querySelectorAll(".remote-btn")],
     inlineSaveBtn: $("save-png"),
+    inlineKeyboardTarget: $("screen-wrap"),
     triggerBtn: $("expand-screen"),
     isBusy: () => state.busy,
     isUpdating: () => state.updating,
