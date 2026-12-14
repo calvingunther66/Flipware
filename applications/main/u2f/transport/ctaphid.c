@@ -372,6 +372,8 @@ static int32_t ctaphid_worker(void* context) {
                     hid->seq_id_last = 0;
                     hid->req_buf_ptr = len_cur;
                     if(len_cur > 0) memcpy(hid->packet.payload, &packet_buf[7], len_cur);
+                    memset(
+                        hid->packet.payload + len_cur, 0, sizeof(hid->packet.payload) - len_cur);
                 } else {
                     if(len_cur < 5) {
                         hid->req_len_left = 0;
@@ -404,6 +406,7 @@ static int32_t ctaphid_worker(void* context) {
                     if(!ctaphid_parse_request(hid)) {
                         ctaphid_send_error(hid->packet.cid, CTAPHID_ERR_INVALID_CMD);
                     }
+                    memset(hid->packet.payload, 0, sizeof(hid->packet.payload));
                 }
             } while(0);
         }

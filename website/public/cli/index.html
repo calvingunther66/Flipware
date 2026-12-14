@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Serial CLI in your browser · Flipware</title>
+  <meta name="description" content="Run Flipper Zero CLI commands and capture device logs over USB in your browser. Nothing leaves this page.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/vendor/xterm/xterm.css">
+  <script src="/analytics.js"></script>
+  <script type="module" src="/js/cli-page.js"></script>
+</head>
+<body class="cli-page">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/cli/" aria-current="page">CLI</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="page-head">
+      <h1>Serial CLI in your browser</h1>
+      <p class="lede left">Run Flipper Zero CLI commands and capture device logs over USB. Nothing leaves this page.</p>
+    </section>
+
+    <div id="unsupported" class="panel warn" role="alert" hidden>
+      <h2>This browser can't reach a Flipper over USB</h2>
+      <p>The serial CLI needs Web Serial, which Chrome, Edge, Opera and other Chromium browsers have on
+        Windows, macOS, Linux and ChromeOS. Phones and tablets can't do it. You can also connect with a
+        desktop serial monitor or <a href="https://flipperzero.one/update">qFlipper</a>.</p>
+    </div>
+
+    <div id="cli-workspace">
+      <section class="panel device-bar" aria-label="Device connection">
+        <div id="connect-bar" class="device-bar-row">
+          <p class="note small">Unlock your Flipper if it has a PIN, close qFlipper and any other tab using it,
+            then connect over USB.</p>
+          <button type="button" class="btn primary btn-sm" id="connect">Connect</button>
+        </div>
+        <div id="connected-bar" class="device-bar-row" hidden>
+          <div id="device-summary" class="device-summary cli-device-summary">
+            <span class="cli-status-dot" aria-hidden="true"></span>
+            <span>Connected: <strong>Flipper</strong> · USB Serial</span>
+          </div>
+          <button type="button" class="btn btn-sm" id="disconnect">Disconnect</button>
+        </div>
+        <p id="connect-status" class="status" role="status"></p>
+      </section>
+
+      <section class="panel cli-panel" aria-label="Serial terminal">
+        <div class="cli-toolbar">
+          <span class="cli-toolbar-title">Terminal (10,000-line scrollback)</span>
+          <div class="cli-toolbar-actions">
+            <button type="button" class="btn btn-sm cli-tool-btn" id="btn-font-dec" aria-label="Decrease terminal font size">Font -</button>
+            <button type="button" class="btn btn-sm cli-tool-btn" id="btn-font-inc" aria-label="Increase terminal font size">Font +</button>
+            <div class="cli-history-wrap">
+              <button type="button" class="btn btn-sm cli-tool-btn" id="btn-history" aria-expanded="false" aria-haspopup="menu" aria-controls="history-menu">History</button>
+              <div id="history-menu" class="cli-history-menu" role="menu" aria-label="Recent commands" hidden>
+                <div id="history-list" class="cli-history-list"></div>
+                <div class="cli-history-footer">
+                  <button type="button" class="link-btn small" id="btn-history-clear">Clear history</button>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-sm cli-tool-btn" id="btn-ctrl-c" disabled>Send Ctrl+C</button>
+            <button type="button" class="btn btn-sm cli-tool-btn" id="btn-clear">Clear</button>
+            <button type="button" class="btn btn-sm cli-tool-btn" id="btn-download">Download log</button>
+          </div>
+        </div>
+        <div class="cli-terminal-shell">
+          <div id="terminal-mount" class="cli-terminal-mount" aria-label="Flipper Zero Serial Terminal"></div>
+        </div>
+      </section>
+    </div>
+
+    <details class="log">
+      <summary>Details for bug reports</summary>
+      <pre id="log"></pre>
+    </details>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -122,11 +122,15 @@ async function openPage({
   const proto = await loadProto();
   let flipper = new MockFlipper(proto, flipperOpts);
   let currentPort = null;
-  const canvasOps = { putImageData: [], clearRect: 0, drawImage: [], fillRect: [] };
+  const canvasOps = { createImageData: [], putImageData: [], clearRect: 0, drawImage: [], fillRect: [] };
   window.HTMLCanvasElement.prototype.getContext = function (kind) {
     if (kind !== "2d") return null;
     return {
-      createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+      createImageData: (w, h) => {
+        const img = { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+        canvasOps.createImageData.push(img);
+        return img;
+      },
       putImageData: (img, x, y) => canvasOps.putImageData.push({ width: img.width, height: img.height, x, y, data: img.data }),
       clearRect: () => {
         canvasOps.clearRect++;
@@ -1067,6 +1071,65 @@ test("live LCD mirror: disconnect hides device and clears canvas, reconnect star
   await until(() => $("connect-status").textContent === "Connected.", "reconnect");
   await until(() => canvasOps.putImageData.length > framesBefore, "fresh stream frame after reconnect");
   assert.equal(getFlipper().streaming, true);
+});
+
+test("live LCD mirror: subsequent frames skip refresh and createImageData while #save-png enables on first frame", async () => {
+  const { window, $, flipper, canvasOps } = await openPage({ flipperOpts: { initialFrame: false } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal($("save-png").disabled, true, "#save-png stays disabled before first frame");
+  assert.equal(canvasOps.createImageData.length, 0);
+
+  let qsaCalls = 0;
+  const origQsa = window.document.querySelectorAll.bind(window.document);
+  window.document.querySelectorAll = (...args) => {
+    qsaCalls++;
+    return origQsa(...args);
+  };
+
+  // Short/invalid frame should not enable #save-png or allocate ImageData.
+  flipper.sendScreenFrame(new Uint8Array(10), 0);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal($("save-png").disabled, true);
+  assert.equal(canvasOps.createImageData.length, 0);
+  assert.equal(qsaCalls, 0);
+
+  // First valid frame allocates one ImageData, hides overlay, and runs refresh() to enable #save-png.
+  const frame1 = new Uint8Array(1024);
+  frame1[0] = 1;
+  flipper.sendScreenFrame(frame1, 0);
+  await until(() => canvasOps.putImageData.length === 1, "first rendered frame");
+  assert.equal($("save-png").disabled, false, "#save-png enables on first frame");
+  assert.equal($("screen-overlay").hidden, true);
+  assert.equal(canvasOps.createImageData.length, 1);
+  assert.ok(qsaCalls > 0, "refresh() runs on the first frame");
+
+  // Subsequent same-orientation frames reuse ImageData and skip refresh() entirely.
+  qsaCalls = 0;
+  const firstBuf = canvasOps.putImageData[0].data;
+  for (let i = 0; i < 10; i++) {
+    const f = new Uint8Array(1024);
+    f[i] = 0xff;
+    flipper.sendScreenFrame(f, 0);
+  }
+  await until(() => canvasOps.putImageData.length === 11, "10 subsequent frames rendered");
+  assert.equal(canvasOps.createImageData.length, 1, "no new ImageData allocated for subsequent frames");
+  assert.equal(qsaCalls, 0, "subsequent frames must not trigger refresh() DOM sweeps");
+  for (let i = 1; i < 11; i++) {
+    assert.equal(canvasOps.putImageData[i].data, firstBuf, `frame ${i} reuses cached ImageData buffer`);
+  }
+
+  // Orientation change reallocates ImageData once without triggering refresh().
+  const vert = new Uint8Array(1024);
+  vert[0] = 1;
+  flipper.sendScreenFrame(vert, 2);
+  await until(() => canvasOps.putImageData.length === 12, "vertical frame rendered");
+  assert.equal(canvasOps.createImageData.length, 2, "vertical frame reallocates ImageData once");
+  assert.equal(qsaCalls, 0, "orientation change does not trigger refresh()");
+  assert.equal($("screen").width, 64);
+  assert.equal($("screen").height, 128);
 });
 
 test("WebSerialTransport.findKnown() filters granted ports by USB_FILTER", async () => {

@@ -380,15 +380,20 @@ export function createLiveScreenController({
     }
   }
 
+  // Returns false when a target rejected the frame (short or unusable),
+  // true when it was drawn, and null when there is nowhere to draw it.
   function renderFrameToTargets(frame) {
-    if (!frame || !frame.data) return;
+    if (!frame || !frame.data) return false;
+    let result = null;
     if (inlineCanvas) {
-      renderScreenFrame(inlineCanvas, frame.data, frame.orientation);
+      result = renderScreenFrame(inlineCanvas, frame.data, frame.orientation) !== false;
     }
     if (modalDom && modalOpen) {
       const oriented = rotateOrientation(frame.orientation, rotationSteps);
-      renderScreenFrame(modalDom.canvas, frame.data, oriented);
+      const ok = renderScreenFrame(modalDom.canvas, frame.data, oriented) !== false;
+      result = result === null ? ok : result && ok;
     }
+    return result;
   }
 
   function syncDisabled() {
@@ -484,12 +489,17 @@ export function createLiveScreenController({
     streaming = true;
     unsubscribeScreen = targetSession.onScreenFrame((frame) => {
       if (session !== targetSession || !streaming || isUpdating()) return;
-      lastFrame = { data: frame.data, orientation: frame.orientation };
-      hasFrame = true;
-      renderFrameToTargets(lastFrame);
-      setOverlay("");
-      syncDisabled();
-      onStateChange();
+      const next = { data: frame.data, orientation: frame.orientation };
+      // Only a frame that actually rendered counts, and only the first one
+      // needs to clear the overlay and refresh the page (#255).
+      if (renderFrameToTargets(next) === false) return;
+      lastFrame = next;
+      if (!hasFrame) {
+        hasFrame = true;
+        setOverlay("");
+        syncDisabled();
+        onStateChange();
+      }
     });
     try {
       await targetSession.startScreenStream();

@@ -1957,13 +1957,16 @@ NfcCommand mf_classic_poller_handler_nested_controller(MfClassicPoller* instance
         bool is_last_iter_for_hard_key =
             ((!is_weak) && ((dict_attack_ctx->nested_target_key % 8) == 7));
         if(initial_dict_attack_iter) {
+            // Emit data update before opening dictionaries so the app releases its handle
+            command = mf_classic_poller_handle_data_update(instance);
+
             // Initialize dictionaries
             // Note: System dict should always exist
             dict_attack_ctx->mf_classic_system_dict =
                 keys_dict_check_presence(MF_CLASSIC_NESTED_SYSTEM_DICT_PATH) ?
                     keys_dict_alloc(
                         MF_CLASSIC_NESTED_SYSTEM_DICT_PATH,
-                        KeysDictModeOpenExisting,
+                        KeysDictModeOpenExistingReadOnly,
                         sizeof(MfClassicKey)) :
                     NULL;
 
@@ -1971,7 +1974,7 @@ NfcCommand mf_classic_poller_handler_nested_controller(MfClassicPoller* instance
                 keys_dict_check_presence(MF_CLASSIC_NESTED_USER_DICT_PATH) ?
                     keys_dict_alloc(
                         MF_CLASSIC_NESTED_USER_DICT_PATH,
-                        KeysDictModeOpenExisting,
+                        KeysDictModeOpenExistingReadOnly,
                         sizeof(MfClassicKey)) :
                     NULL;
         }

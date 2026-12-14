@@ -18,6 +18,7 @@
       <a href="/update/">Install</a>
       <a href="/apps/">Apps</a>
       <a href="/files/" aria-current="page">Files</a>
+      <a href="/cli/">CLI</a>
       <a href="/asset-packs/">Asset Packs</a>
       <a href="/#features">Features</a>
       <a href="/releases/">Releases</a>
@@ -97,7 +98,7 @@
         </div>
         <p id="files-status" class="status" role="status"></p>
 
-        <div class="file-table-wrap">
+        <div class="file-table-wrap" tabindex="0" role="region" aria-label="Device files table">
           <table id="file-explorer-table" class="file-table">
             <thead>
               <tr>
@@ -118,7 +119,7 @@
 
     <details class="log">
       <summary>Details for bug reports</summary>
-      <pre id="log"></pre>
+      <pre id="log" tabindex="0" role="region" aria-label="Bug report log"></pre>
     </details>
 
     <section class="small-print">
