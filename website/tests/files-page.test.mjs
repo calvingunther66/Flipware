@@ -258,6 +258,29 @@ test("PIN-locked Flipper shows actionable NoCliError message", async () => {
   assert.equal($("explorer").hidden, true);
 });
 
+test("connect() sends exactly 3 RPCs after session.start() with no redundant probes", async () => {
+  const { $, flipper } = await openFilesPage({ seed: seedSampleSd });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected listing");
+
+  const rpcs = flipper.received
+    .filter((m) => m.content !== "systemPingRequest")
+    .map((m) => {
+      if (m.content === "storageInfoRequest") return `storageInfoRequest(${m.storageInfoRequest.path})`;
+      if (m.content === "storageListRequest") return `storageListRequest(${m.storageListRequest.path})`;
+      return m.content;
+    });
+
+  assert.deepEqual(rpcs, [
+    "systemDeviceInfoRequest",
+    "storageInfoRequest(/ext)",
+    "storageListRequest(/ext)",
+  ]);
+  assert.equal($("d-name").textContent, "Testy");
+  assert.equal($("d-firmware").textContent, "Momentum mntm-012");
+  assert.match($("d-storage").textContent, /SD card: .* free/);
+});
+
 test("Live screen modal on /files/ streams only while open, rotates, exports PNG, scopes keyboard shortcuts, and restores focus", async () => {
   const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
   const canvasOps = { putImageData: [], drawImage: [], fillRect: [] };
