@@ -276,3 +276,309 @@ test("/apps/ omits aria-live on #app-list, debounces catalog count, and routes w
   assert.equal(assertive.getAttribute("role"), "alert");
   assert.match(assertive.textContent, /87\.1/);
 });
+
+test("/apps/ multi-chunk install patches active button in place without rebuilding sibling rows", async (t) => {
+  // 24 KiB .fap triggers multiple 8 KiB RPC writeFile progress batches.
+  const largeFap = new Uint8Array(24 * 1024);
+  for (let i = 0; i < largeFap.length; i++) largeFap[i] = (i * 5) & 0xff;
+
+  const sample = sampleCatalog();
+  sample.bytes.set("nfc_magic.fap", largeFap);
+  sample.catalog.apps[1].size = largeFap.length;
+  sample.catalog.apps[1].sha256 = sha256(largeFap);
+  sample.catalog.apps[1].md5 = md5(largeFap);
+
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/apps/" });
+  const { window } = dom;
+  t.after(() => window.close());
+
+  const flipper = new MockFlipper(await loadProto(), {
+    firmwareOrigin: "Flipware",
+    firmwareVersion: "flpw-003",
+    firmwareApiMajor: "88",
+    firmwareApiMinor: "3",
+  });
+
+  let releaseBinary;
+  const binaryGate = new Promise((r) => (releaseBinary = r));
+
+  const fetchMock = async (url) => {
+    const s = String(url);
+    if (s === "/api/apps") return Response.json(sample.catalog);
+    const m = /^\/api\/apps\/download\/flpw-003\/([^/]+)$/.exec(s);
+    if (m) {
+      const name = decodeURIComponent(m[1]);
+      if (name === "nfc_magic.fap") {
+        await binaryGate;
+        return new Response(largeFap, { headers: { "content-length": String(largeFap.length) } });
+      }
+      const b = sample.bytes.get(name);
+      if (b) return new Response(b, { headers: { "content-length": String(b.length) } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    navigator: globalThis.navigator,
+    fetch: globalThis.fetch,
+  };
+  Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+  Object.defineProperty(window.navigator, "serial", {
+    value: { requestPort: async () => fakePort(flipper), getPorts: async () => [] },
+    configurable: true,
+  });
+  globalThis.window = window;
+  globalThis.document = window.document;
+  Object.defineProperty(globalThis, "navigator", { value: window.navigator, configurable: true });
+  globalThis.fetch = fetchMock;
+  window.fetch = fetchMock;
+  t.after(() => {
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    Object.defineProperty(globalThis, "navigator", { value: prev.navigator, configurable: true });
+    globalThis.fetch = prev.fetch;
+  });
+
+  const pageUrl = new URL("../public/js/apps-page.js", import.meta.url);
+  pageUrl.searchParams.set("t", String(Date.now()) + Math.random());
+  await import(pageUrl.href);
+  const { document } = window;
+  await until(() => document.querySelectorAll(".app-row").length === 3, "apps rendered");
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Start installing NFC Magic
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(
+    () => document.querySelector('[data-app-id="nfc_magic"] .app-install-btn')?.textContent === "Downloading…",
+    "downloading stage shown",
+  );
+
+  // Capture DOM node identities once active progress has started
+  const subRow = document.querySelector('[data-app-id="subghz_remote"]');
+  const nfcRow = document.querySelector('[data-app-id="nfc_magic"]');
+  const nfcBtn = nfcRow.querySelector(".app-install-btn");
+  const gpioRow = document.querySelector('[data-app-id="uart_terminal"]');
+
+  const observedStages = [nfcBtn.textContent];
+  let siblingMutated = false;
+
+  const btnObserver = new window.MutationObserver(() => {
+    if (!observedStages.includes(nfcBtn.textContent)) observedStages.push(nfcBtn.textContent);
+    if (document.querySelector('[data-app-id="subghz_remote"]') !== subRow) siblingMutated = true;
+    if (document.querySelector('[data-app-id="uart_terminal"]') !== gpioRow) siblingMutated = true;
+    if (document.querySelector('[data-app-id="nfc_magic"]') !== nfcRow) siblingMutated = true;
+  });
+  btnObserver.observe(nfcBtn, { childList: true, characterData: true, subtree: true });
+
+  let listRebuildsDuringProgress = 0;
+  const listObserver = new window.MutationObserver(() => {
+    const curBtn = document.querySelector('[data-app-id="nfc_magic"] .app-install-btn');
+    if (curBtn && curBtn.disabled && curBtn.textContent !== "Installed ✓") {
+      listRebuildsDuringProgress++;
+    }
+  });
+  listObserver.observe(document.getElementById("app-list"), { childList: true });
+
+  releaseBinary();
+  await until(() => {
+    const r = document.querySelector('[data-app-id="nfc_magic"]');
+    return r && r.textContent.includes("Installed ✓");
+  }, "NFC Magic installed");
+
+  btnObserver.disconnect();
+  listObserver.disconnect();
+
+  assert.equal(siblingMutated, false, "sibling and active app rows must keep DOM identity during progress");
+  assert.equal(listRebuildsDuringProgress, 0, "app-list must not be rebuilt during progress ticks");
+  assert.ok(observedStages.includes("Downloading…"), `expected Downloading… stage, got ${JSON.stringify(observedStages)}`);
+  assert.ok(observedStages.includes("Verifying SHA-256…"), `expected Verifying SHA-256… stage, got ${JSON.stringify(observedStages)}`);
+  assert.ok(observedStages.some((s) => /^Writing \(\d+%\)\u2026$/.test(s)), `expected Writing (N%)… stage, got ${JSON.stringify(observedStages)}`);
+  assert.ok(observedStages.includes("Verifying MD5 on Flipper…"), `expected Verifying MD5 stage, got ${JSON.stringify(observedStages)}`);
+  assert.deepEqual(flipper.files.get(`${APPS_DIR}/NFC/nfc_magic.fap`), largeFap);
+});
+
+test("/apps/ filtering out active app mid-transfer skips DOM writes safely and restores live progress", async (t) => {
+  const sample = sampleCatalog();
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/apps/" });
+  const { window } = dom;
+  t.after(() => window.close());
+
+  const flipper = new MockFlipper(await loadProto(), {
+    firmwareOrigin: "Flipware",
+    firmwareVersion: "flpw-003",
+    firmwareApiMajor: "88",
+    firmwareApiMinor: "3",
+  });
+
+  let releaseBinary;
+  const binaryGate = new Promise((r) => (releaseBinary = r));
+
+  const fetchMock = async (url) => {
+    const s = String(url);
+    if (s === "/api/apps") return Response.json(sample.catalog);
+    const m = /^\/api\/apps\/download\/flpw-003\/([^/]+)$/.exec(s);
+    if (m) {
+      await binaryGate;
+      const b = sample.bytes.get(decodeURIComponent(m[1]));
+      if (b) return new Response(b, { headers: { "content-length": String(b.length) } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    navigator: globalThis.navigator,
+    fetch: globalThis.fetch,
+  };
+  Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+  Object.defineProperty(window.navigator, "serial", {
+    value: { requestPort: async () => fakePort(flipper), getPorts: async () => [] },
+    configurable: true,
+  });
+  globalThis.window = window;
+  globalThis.document = window.document;
+  Object.defineProperty(globalThis, "navigator", { value: window.navigator, configurable: true });
+  globalThis.fetch = fetchMock;
+  window.fetch = fetchMock;
+  t.after(() => {
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    Object.defineProperty(globalThis, "navigator", { value: prev.navigator, configurable: true });
+    globalThis.fetch = prev.fetch;
+  });
+
+  const pageUrl = new URL("../public/js/apps-page.js", import.meta.url);
+  pageUrl.searchParams.set("t", String(Date.now()) + Math.random());
+  await import(pageUrl.href);
+  const { document } = window;
+  await until(() => document.querySelectorAll(".app-row").length === 3, "apps rendered");
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(
+    () => document.querySelector('[data-app-id="nfc_magic"] .app-install-btn')?.textContent === "Downloading…",
+    "downloading stage shown",
+  );
+
+  // Filter to GPIO so NFC Magic is hidden
+  document.querySelector('.category-btn[data-category="GPIO"]').click();
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"]'), null, "nfc_magic should be hidden by filter");
+
+  // Clear filter back to All and verify live progress button is restored
+  document.querySelector('.category-btn[data-category="All"]').click();
+  const restoredBtn = document.querySelector('[data-app-id="nfc_magic"] .app-install-btn');
+  assert.ok(restoredBtn, "nfc_magic button should be restored");
+  assert.equal(restoredBtn.disabled, true);
+  assert.equal(restoredBtn.textContent, "Downloading…");
+
+  releaseBinary();
+  await until(() => {
+    const r = document.querySelector('[data-app-id="nfc_magic"]');
+    return r && r.textContent.includes("Installed ✓");
+  }, "NFC Magic installed");
+});
+
+test("/apps/ disconnecting mid-install cancels pending animation frame cleanly", async (t) => {
+  const sample = sampleCatalog();
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/apps/" });
+  const { window } = dom;
+  t.after(() => window.close());
+
+  const flipper = new MockFlipper(await loadProto(), {
+    firmwareOrigin: "Flipware",
+    firmwareVersion: "flpw-003",
+    firmwareApiMajor: "88",
+    firmwareApiMinor: "3",
+  });
+
+  const pendingFrames = new Map();
+  let nextFrame = 1;
+  const cancelledFrames = [];
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextFrame++;
+    pendingFrames.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    cancelledFrames.push(id);
+    pendingFrames.delete(id);
+  };
+  t.after(() => {
+    if (prevRaf !== undefined) globalThis.requestAnimationFrame = prevRaf;
+    else delete globalThis.requestAnimationFrame;
+    if (prevCaf !== undefined) globalThis.cancelAnimationFrame = prevCaf;
+    else delete globalThis.cancelAnimationFrame;
+  });
+
+  let releaseBinary;
+  const binaryGate = new Promise((r) => (releaseBinary = r));
+
+  const fetchMock = async (url) => {
+    const s = String(url);
+    if (s === "/api/apps") return Response.json(sample.catalog);
+    if (s.startsWith("/api/apps/download/")) {
+      await binaryGate;
+      return new Response("disconnected", { status: 500 });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    navigator: globalThis.navigator,
+    fetch: globalThis.fetch,
+  };
+  Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+  Object.defineProperty(window.navigator, "serial", {
+    value: { requestPort: async () => fakePort(flipper), getPorts: async () => [] },
+    configurable: true,
+  });
+  globalThis.window = window;
+  globalThis.document = window.document;
+  Object.defineProperty(globalThis, "navigator", { value: window.navigator, configurable: true });
+  globalThis.fetch = fetchMock;
+  window.fetch = fetchMock;
+  t.after(() => {
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    Object.defineProperty(globalThis, "navigator", { value: prev.navigator, configurable: true });
+    globalThis.fetch = prev.fetch;
+  });
+
+  const pageUrl = new URL("../public/js/apps-page.js", import.meta.url);
+  pageUrl.searchParams.set("t", String(Date.now()) + Math.random());
+  await import(pageUrl.href);
+  const { document } = window;
+  await until(() => document.querySelectorAll(".app-row").length === 3, "apps rendered");
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(() => pendingFrames.size > 0, "queued animation frame");
+
+  const disconnectBtn = document.getElementById("disconnect");
+  disconnectBtn.disabled = false;
+  disconnectBtn.click();
+  await until(() => document.getElementById("connect").hidden === false, "disconnected");
+
+  assert.equal(pendingFrames.size, 0, "pending animation frame should be cancelled on disconnect");
+  assert.ok(cancelledFrames.length >= 1, "cancelAnimationFrame should have been invoked");
+  const btn = document.querySelector('[data-app-id="nfc_magic"] .app-install-btn');
+  assert.equal(btn.textContent, "Install to SD");
+
+  // Release the in-flight fetch so the aborted job settles before globalThis.document is torn down
+  releaseBinary();
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] .app-error'), "aborted install settled");
+  assert.equal(pendingFrames.size, 0, "no stale progress frames scheduled after disconnect");
+});
