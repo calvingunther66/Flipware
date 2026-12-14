@@ -1,5 +1,4 @@
 #include <furi.h>
-#include <core/memmgr_heap.h>
 #include <storage/storage.h>
 #include <toolbox/keys_dict.h>
 
@@ -8,10 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-
-size_t memmgr_heap_get_max_free_block(void) {
-    return 65536;
-}
 
 #define MAX_FILES 16
 #define MAX_PATH  256
@@ -54,6 +49,10 @@ struct File {
     bool open;
     FS_Error error;
 };
+
+size_t memmgr_heap_get_max_free_block(void) {
+    return 65536;
+}
 
 static Storage* g_storage = NULL;
 
