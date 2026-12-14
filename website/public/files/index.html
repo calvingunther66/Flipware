@@ -136,7 +136,7 @@
     <form id="mkdir-form" method="dialog">
       <h2 id="mkdir-title" class="modal-title">New folder</h2>
       <label class="field-label" for="mkdir-name">Folder name (ASCII characters only)</label>
-      <input type="text" id="mkdir-name" class="text-input" autocomplete="off" required>
+      <input type="text" id="mkdir-name" class="text-input" autocomplete="off" aria-describedby="mkdir-error" required>
       <p id="mkdir-error" class="status bad" role="alert"></p>
       <div class="modal-actions">
         <button type="button" class="btn btn-sm" data-modal-cancel>Cancel</button>
@@ -149,7 +149,7 @@
     <form id="rename-form" method="dialog">
       <h2 id="rename-title" class="modal-title">Rename</h2>
       <label class="field-label" for="rename-name">New name (ASCII characters only)</label>
-      <input type="text" id="rename-name" class="text-input" autocomplete="off" required>
+      <input type="text" id="rename-name" class="text-input" autocomplete="off" aria-describedby="rename-error" required>
       <p id="rename-error" class="status bad" role="alert"></p>
       <div class="modal-actions">
         <button type="button" class="btn btn-sm" data-modal-cancel>Cancel</button>
@@ -158,7 +158,7 @@
     </form>
   </dialog>
 
-  <dialog id="confirm-dialog" class="modal" aria-labelledby="confirm-title">
+  <dialog id="confirm-dialog" class="modal" aria-labelledby="confirm-title" aria-describedby="confirm-message">
     <h2 id="confirm-title" class="modal-title">Confirm</h2>
     <p id="confirm-message" class="modal-body"></p>
     <div class="modal-actions">
@@ -194,7 +194,7 @@
     <form id="restore-form" method="dialog">
       <h2 id="restore-title" class="modal-title">Restore backup (.tgz)</h2>
       <label class="field-label" for="restore-input">Backup archive (<code>.tgz</code> or <code>.tar</code>)</label>
-      <input type="file" id="restore-input" accept=".tgz,.tar.gz,.tar,application/gzip,application/x-gzip,application/x-tar">
+      <input type="file" id="restore-input" aria-describedby="restore-error" accept=".tgz,.tar.gz,.tar,application/gzip,application/x-gzip,application/x-tar">
       <p id="restore-target" class="note small"></p>
       <p id="restore-summary" class="note small"></p>
       <p id="restore-error" class="status bad" role="alert"></p>

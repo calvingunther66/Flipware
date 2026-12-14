@@ -67,6 +67,7 @@ function sampleCatalog() {
         name: "Alpha Pack",
         author: "Kuro",
         description: "Cyberpunk animations",
+        source_url: "https://github.com/example/alpha-pack",
         files: [
           { url: "https://up.momentum-fw.dev/builds/asset-packs/alpha/download/alpha.zip", type: "pack_zip", sha256: "1".repeat(64) },
           { url: urlA, type: "pack_targz", sha256: shaA },
@@ -90,7 +91,7 @@ function sampleCatalog() {
   };
 }
 
-async function openPage({ flipperOpts = {}, serial = true, seedFlipper = null, getPorts = null, manualDisconnected = false, packs = null } = {}) {
+async function openPage({ flipperOpts = {}, serial = true, seedFlipper = null, fetchHook = null, getPorts = null, manualDisconnected = false, packs = null } = {}) {
   const cat = sampleCatalog();
   if (packs) cat.packs = packs;
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/asset-packs/" });
@@ -100,6 +101,10 @@ async function openPage({ flipperOpts = {}, serial = true, seedFlipper = null, g
   if (seedFlipper) seedFlipper(flipper, cat);
 
   const fetchMock = async (url) => {
+    if (fetchHook) {
+      const custom = await fetchHook(String(url), cat);
+      if (custom) return custom;
+    }
     const s = String(url);
     if (s === "/api/asset-packs") return Response.json({ packs: cat.packs });
     if (s.startsWith("/api/asset-packs/download?")) {
@@ -218,6 +223,87 @@ test("outdated protobuf (< 0.23) shows Update firmware link to /update/", async 
   const updateLinks = window.document.querySelectorAll('a[href="/update/"]');
   assert.ok(updateLinks.length >= 2, "should show Update firmware links");
   assert.equal(window.document.querySelector('[data-action="install"]'), null, "should not offer Install on protobuf < 0.23");
+});
+
+test("exposes visible form labels, dot aria-current, contextual link names, and progressbar semantics", async () => {
+  let releaseDownload;
+  const downloadGate = new Promise((resolve) => {
+    releaseDownload = resolve;
+  });
+
+  const { window, $ } = await openPage({
+    fetchHook: async (url, cat) => {
+      if (!url.startsWith("/api/asset-packs/download?")) return null;
+      const target = new URL(url, "https://flipware-fw.dev").searchParams.get("url");
+      const bytes = cat.bytes.get(target);
+      if (!bytes) return null;
+      const mid = Math.max(1, Math.floor(bytes.length / 2));
+      const stream = new ReadableStream({
+        async start(controller) {
+          controller.enqueue(bytes.subarray(0, mid));
+          await downloadGate;
+          controller.enqueue(bytes.subarray(mid));
+          controller.close();
+        },
+      });
+      return new Response(stream, { headers: { "content-length": String(bytes.length) } });
+    },
+  });
+
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+  // Visible form labels for #pack-search and #pack-sort
+  const searchLabel = window.document.querySelector('label[for="pack-search"]');
+  const sortLabel = window.document.querySelector('label[for="pack-sort"]');
+  assert.ok(searchLabel && searchLabel.textContent.trim().length > 0, "visible search label");
+  assert.ok(sortLabel && sortLabel.textContent.trim().length > 0, "visible sort label");
+  assert.equal(searchLabel.classList.contains("sr-only"), false);
+  assert.equal(sortLabel.classList.contains("sr-only"), false);
+  assert.equal(searchLabel.control, $("pack-search"));
+  assert.equal(sortLabel.control, $("pack-sort"));
+
+  // Contextual aria-label on Source and Download ZIP links while preserving compact link text
+  const alphaCard = window.document.querySelector('[data-pack-id="alpha"]');
+  const sourceLink = alphaCard.querySelector(".pack-source");
+  assert.ok(sourceLink, "Source link rendered");
+  assert.equal(sourceLink.textContent, "Source");
+  assert.equal(sourceLink.getAttribute("aria-label"), "Source for Alpha Pack");
+
+  const zipLink = alphaCard.querySelector(".pack-actions a.btn");
+  assert.equal(zipLink.textContent, "Download ZIP");
+  assert.equal(zipLink.getAttribute("aria-label"), "Download ZIP for Alpha Pack");
+
+  // Carousel .pack-dot aria-current state
+  const dots = [...alphaCard.querySelectorAll(".pack-dot")];
+  assert.equal(dots.length, 2);
+  assert.equal(dots[0].getAttribute("aria-current"), "true");
+  assert.equal(dots[1].getAttribute("aria-current"), null);
+
+  alphaCard.querySelector(".carousel-next").click();
+  assert.equal(dots[0].getAttribute("aria-current"), null);
+  assert.equal(dots[1].getAttribute("aria-current"), "true");
+
+  // Connect and start install to inspect active progressbar semantics
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+
+  window.document.querySelector('[data-pack-id="alpha"] [data-action="install"]').click();
+  await until(
+    () => window.document.querySelector('[data-pack-id="alpha"] .bar[role="progressbar"]'),
+    "active progressbar rendered",
+  );
+
+  const bar = window.document.querySelector('[data-pack-id="alpha"] .bar');
+  assert.equal(bar.getAttribute("role"), "progressbar");
+  assert.equal(bar.getAttribute("aria-label"), "Alpha Pack progress");
+  assert.equal(bar.getAttribute("aria-valuemin"), "0");
+  assert.equal(bar.getAttribute("aria-valuemax"), "100");
+  const now = Number(bar.getAttribute("aria-valuenow"));
+  assert.ok(Number.isInteger(now) && now >= 0 && now <= 100, `expected integer 0..100 aria-valuenow, got ${bar.getAttribute("aria-valuenow")}`);
+  assert.ok(bar.getAttribute("aria-valuetext").length > 0, "aria-valuetext populated");
+
+  releaseDownload();
+  await until(() => window.document.querySelector('[data-pack-id="alpha"] [data-action="reflash"]'), "alpha installed");
 });
 
 test("disconnected pack cards render Connect button when Web Serial is available and connect on click", async () => {

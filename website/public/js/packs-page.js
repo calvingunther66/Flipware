@@ -468,8 +468,10 @@ function renderPreviewCarousel(pack) {
       const dots = urls.map((_, i) => {
         const dot = document.createElement("button");
         dot.type = "button";
-        dot.className = "pack-dot" + (i === idx ? " active" : "");
+        const isCurrent = i === idx;
+        dot.className = "pack-dot" + (isCurrent ? " active" : "");
         dot.setAttribute("aria-label", `Preview ${i + 1}`);
+        if (isCurrent) dot.setAttribute("aria-current", "true");
         dot.addEventListener("click", () => setSlide(i));
         dotsWrap.append(dot);
         return dot;
@@ -480,7 +482,12 @@ function renderPreviewCarousel(pack) {
         state.slideIndex.set(pack.id, idx);
         img.src = urls[idx];
         img.alt = `${pack.name} preview ${idx + 1} of ${urls.length}`;
-        dots.forEach((d, i) => d.classList.toggle("active", i === idx));
+        dots.forEach((d, i) => {
+          const isCurrent = i === idx;
+          d.classList.toggle("active", isCurrent);
+          if (isCurrent) d.setAttribute("aria-current", "true");
+          else d.removeAttribute("aria-current");
+        });
       };
 
       prev.addEventListener("click", () => setSlide(idx - 1));
@@ -505,14 +512,27 @@ function clampProgressPercent(percent) {
   return Math.max(4, Math.min(100, percent || 0));
 }
 
-function createPackProgressEl(activeProgress) {
+function normalizeProgressPercent(percent) {
+  return Number.isFinite(percent)
+    ? Math.round(Math.max(0, Math.min(100, percent)))
+    : 0;
+}
+
+function createPackProgressEl(activeProgress, packName) {
   const prog = document.createElement("div");
   prog.className = "pack-progress";
   const label = document.createElement("p");
   label.className = "pack-progress-label";
   label.textContent = activeProgress.stage;
+  const pct = normalizeProgressPercent(activeProgress.percent);
   const bar = document.createElement("div");
   bar.className = "bar";
+  bar.setAttribute("role", "progressbar");
+  bar.setAttribute("aria-label", `${packName} progress`);
+  bar.setAttribute("aria-valuemin", "0");
+  bar.setAttribute("aria-valuemax", "100");
+  bar.setAttribute("aria-valuenow", String(pct));
+  bar.setAttribute("aria-valuetext", activeProgress.stage || `${pct}%`);
   const fill = document.createElement("span");
   fill.style.width = `${clampProgressPercent(activeProgress.percent)}%`;
   bar.append(fill);
@@ -537,10 +557,13 @@ function updatePackProgress(packId) {
   const footer = card.querySelector(".pack-footer");
   if (!footer) return;
 
+  const pack = state.packs.find((p) => p.id === packId);
+  const packName = pack?.name || packId;
+
   let prog = footer.querySelector(".pack-progress");
   if (!prog) {
     transferFocus(footer, cardFallbackControl(card, footer));
-    prog = createPackProgressEl(activeProgress);
+    prog = createPackProgressEl(activeProgress, packName);
     const actions = footer.querySelector(".pack-actions");
     if (actions) {
       actions.replaceWith(prog);
@@ -554,11 +577,18 @@ function updatePackProgress(packId) {
 
   const label = prog.querySelector(".pack-progress-label");
   if (label) label.textContent = activeProgress.stage;
+  const pct = normalizeProgressPercent(activeProgress.percent);
+  const bar = prog.querySelector(".bar");
+  if (bar) {
+    bar.setAttribute("aria-valuenow", String(pct));
+    bar.setAttribute("aria-valuetext", activeProgress.stage || `${pct}%`);
+  }
   const fill = prog.querySelector(".bar span");
   if (fill) fill.style.width = `${clampProgressPercent(activeProgress.percent)}%`;
 }
 
 function buildPackHeadStatus(pack, status) {
+  const packName = pack.name || pack.id;
   const sourceUrl = safeHttpUrl(pack.source_url);
   if (status === "update" || status === "installed") {
     const badge = document.createElement("span");
@@ -573,16 +603,18 @@ function buildPackHeadStatus(pack, status) {
     src.target = "_blank";
     src.rel = "noopener noreferrer";
     src.textContent = "Source";
+    src.setAttribute("aria-label", `Source for ${packName}`);
     return src;
   }
   return null;
 }
 
 function buildPackFooterContent(pack, status) {
+  const packName = pack.name || pack.id;
   const frag = document.createDocumentFragment();
   const activeProgress = state.progress.get(pack.id);
   if (queue.isActive(pack.id) && activeProgress) {
-    frag.append(createPackProgressEl(activeProgress));
+    frag.append(createPackProgressEl(activeProgress, packName));
   } else {
     const actions = document.createElement("div");
     actions.className = "pack-actions";
@@ -595,6 +627,7 @@ function buildPackFooterContent(pack, status) {
       a.href = zipUrl;
       a.rel = "noopener noreferrer";
       a.textContent = "Download ZIP";
+      a.setAttribute("aria-label", `Download ZIP for ${packName}`);
       actions.append(a);
     }
 

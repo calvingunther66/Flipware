@@ -482,6 +482,8 @@ function renderAppRow(app) {
   dl.href = downloadUrlFor(app);
   dl.download = app.file || "";
   dl.textContent = "Download .fap";
+  const appName = app.name || app.id || app.file;
+  if (appName) dl.setAttribute("aria-label", `Download .fap for ${appName}`);
   dl.addEventListener("click", () => track("apps_download", { app: app.id, category: app.category }));
   actions.append(dl);
 

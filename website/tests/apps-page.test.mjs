@@ -243,6 +243,14 @@ test("/apps/ shows Web Serial notice and direct .fap download links on unsupport
   const downloads = [...document.querySelectorAll(".app-download")];
   assert.equal(downloads.length, 3);
   assert.equal(downloads[0].getAttribute("href"), "/api/apps/download/flpw-003/subghz_remote.fap");
+  assert.deepEqual(
+    downloads.map((a) => [a.textContent, a.getAttribute("aria-label")]),
+    [
+      ["Download .fap", "Download .fap for Sub-GHz Remote"],
+      ["Download .fap", "Download .fap for NFC Magic"],
+      ["Download .fap", "Download .fap for UART Terminal"],
+    ],
+  );
 });
 
 test("/apps/ keeps sibling row identity and focus during PackQueue/onProgress updates and transfers connect/disconnect focus", async (t) => {
