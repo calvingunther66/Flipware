@@ -17,7 +17,7 @@ import { samplePackage, makeTar } from "./package-fixture.mjs";
 import zlib from "node:zlib";
 import { RpcSession, NoCliError, RpcError } from "../public/js/flipper/rpc.js";
 import { SCREEN_ORIENTATION, INPUT_KEY, INPUT_TYPE } from "../public/js/flipper/protobuf.js";
-import { decodeFrameToRgba } from "../public/js/flipper/screen.js";
+import { decodeFrameToRgba, renderScreenFrame, clearScreen } from "../public/js/flipper/screen.js";
 import { gunzip, untar, readPackage } from "../public/js/flipper/tar.js";
 import { md5, md5Async } from "../public/js/flipper/md5.js";
 import { inspectDevice, installPackage, checkFit, InstallError, removeUpdateFolder, describeUpdateResult, describeStatus } from "../public/js/flipper/installer.js";
@@ -714,6 +714,83 @@ test("screen renderer: decodes all four Flipper orientations to exact pixel coor
   assert.equal(vf.height, 128);
   assert.equal(pixelAlpha(vf, 1, 125), 255);
   assert.equal(pixelAlpha(vf, 2, 1), 0);
+});
+
+test("screen renderer: reuses cached ImageData per canvas and reallocates on orientation change or clearScreen", () => {
+  const created = [];
+  const drawn = [];
+  let cleared = 0;
+  // Return a fresh 2D context object on every getContext("2d") call (like jsdom mocks).
+  const canvas = {
+    width: 0,
+    height: 0,
+    dataset: {},
+    getContext(kind) {
+      if (kind !== "2d") return null;
+      return {
+        createImageData(w, h) {
+          const img = { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+          created.push(img);
+          return img;
+        },
+        putImageData(img, x, y) {
+          drawn.push({ img, x, y });
+        },
+        clearRect() {
+          cleared++;
+        },
+      };
+    },
+  };
+
+  // Invalid / short frame returns false without allocating.
+  assert.equal(renderScreenFrame(canvas, new Uint8Array(10), SCREEN_ORIENTATION.HORIZONTAL), false);
+  assert.equal(created.length, 0);
+
+  const frameA = new Uint8Array(1024);
+  frameA[0] = 1; // (x=0, y=0)
+  const frameB = new Uint8Array(1024);
+  frameB[1] = 1; // (x=1, y=0)
+
+  // First horizontal draw allocates once.
+  assert.equal(renderScreenFrame(canvas, frameA, SCREEN_ORIENTATION.HORIZONTAL), true);
+  assert.equal(created.length, 1);
+  assert.equal(drawn[0].img, created[0]);
+  assert.equal(created[0].data[3], 255);
+
+  // Subsequent horizontal draws (including HORIZONTAL_FLIP) reuse the same ImageData and clear prior pixels.
+  assert.equal(renderScreenFrame(canvas, frameB, SCREEN_ORIENTATION.HORIZONTAL), true);
+  assert.equal(created.length, 1);
+  assert.equal(drawn[1].img, created[0]);
+  assert.equal(created[0].data[3], 0, "stale pixel at (0,0) must be cleared");
+  assert.equal(created[0].data[7], 255, "new pixel at (1,0) must be lit");
+
+  assert.equal(renderScreenFrame(canvas, frameA, SCREEN_ORIENTATION.HORIZONTAL_FLIP), true);
+  assert.equal(created.length, 1);
+  assert.equal(drawn[2].img, created[0]);
+
+  // Switching to vertical (64x128) reallocates ImageData; VERTICAL_FLIP reuses it.
+  assert.equal(renderScreenFrame(canvas, frameA, SCREEN_ORIENTATION.VERTICAL), true);
+  assert.equal(created.length, 2);
+  assert.equal(created[1].width, 64);
+  assert.equal(created[1].height, 128);
+  assert.equal(drawn[3].img, created[1]);
+
+  assert.equal(renderScreenFrame(canvas, frameB, SCREEN_ORIENTATION.VERTICAL_FLIP), true);
+  assert.equal(created.length, 2);
+  assert.equal(drawn[4].img, created[1]);
+
+  // Switching back to horizontal (128x64) reallocates.
+  assert.equal(renderScreenFrame(canvas, frameA, SCREEN_ORIENTATION.HORIZONTAL), true);
+  assert.equal(created.length, 3);
+  assert.equal(drawn[5].img, created[2]);
+
+  // clearScreen evicts the cache so the next render allocates a fresh buffer.
+  clearScreen(canvas);
+  assert.equal(cleared, 1);
+  assert.equal(renderScreenFrame(canvas, frameA, SCREEN_ORIENTATION.HORIZONTAL), true);
+  assert.equal(created.length, 4);
+  assert.notEqual(created[3], created[2]);
 });
 
 test("RPC session: sendInputEvent encodes guiSendInputEventRequest against gui.proto", async () => {

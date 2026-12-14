@@ -619,10 +619,12 @@ async function startScreenStream(session) {
   state.streaming = true;
   state.unsubscribeScreen = session.onScreenFrame((frame) => {
     if (state.session !== session || !state.streaming || state.updating) return;
-    renderScreenFrame($("screen"), frame.data, frame.orientation);
-    state.hasFrame = true;
-    hideScreenOverlay();
-    refresh();
+    if (!renderScreenFrame($("screen"), frame.data, frame.orientation)) return;
+    if (!state.hasFrame) {
+      state.hasFrame = true;
+      hideScreenOverlay();
+      refresh();
+    }
   });
   try {
     await session.startScreenStream();
