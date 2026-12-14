@@ -134,65 +134,70 @@ static bool buffered_file_stream_seek(
 
     if(!stream->sync_pending) {
         const size_t cache_size = stream_cache_size(stream->cache);
-        if(cache_size > 0) {
+        /* A relative seek that stays inside the cache needs no Storage IPC,
+         * not even a tell (line readers do one of these per line). */
+        if(cache_size > 0 && offset_type == StreamOffsetFromCurrent) {
+            const int64_t in_cache = (int64_t)stream_cache_pos(stream->cache) + offset;
+            if(in_cache >= 0 && in_cache <= (int64_t)cache_size) {
+                stream_cache_seek(stream->cache, offset);
+                return true;
+            }
+        }
+        if(cache_size > 0 &&
+           (offset_type == StreamOffsetFromStart || offset_type == StreamOffsetFromCurrent)) {
             const size_t cache_pos = stream_cache_pos(stream->cache);
+            bool has_backward_target = false;
+            size_t target = 0;
+
             if(offset_type == StreamOffsetFromCurrent) {
                 if(offset >= 0) {
                     if((size_t)offset <= cache_size - cache_pos) {
                         stream_cache_seek(stream->cache, offset);
                         return true;
                     }
-                } else if((size_t)(-(uint32_t)offset) <= cache_pos) {
-                    stream_cache_seek(stream->cache, offset);
-                    return true;
+                } else {
+                    const size_t back = (size_t)(-(uint32_t)offset);
+                    if(back <= cache_pos) {
+                        stream_cache_seek(stream->cache, offset);
+                        return true;
+                    }
+                    const size_t cache_end = stream_tell(stream->file_stream);
+                    furi_assert(cache_end >= cache_size);
+                    const size_t current_pos = (cache_end - cache_size) + cache_pos;
+                    if(back <= current_pos) {
+                        target = current_pos - back;
+                        has_backward_target = true;
+                    }
                 }
-            }
-
-            if((offset_type == StreamOffsetFromStart && offset >= 0) ||
-               (offset_type == StreamOffsetFromCurrent && offset < 0)) {
+            } else if(offset >= 0) {
                 const size_t cache_end = stream_tell(stream->file_stream);
                 furi_assert(cache_end >= cache_size);
                 const size_t cache_start = cache_end - cache_size;
-                const size_t current_pos = cache_start + cache_pos;
+                target = (size_t)offset;
 
-                bool has_target = false;
-                size_t target = 0;
-
-                if(offset_type == StreamOffsetFromStart) {
-                    target = (size_t)offset;
-                    has_target = true;
-                } else {
-                    const size_t back = (size_t)(-(uint32_t)offset);
-                    if(back <= current_pos) {
-                        target = current_pos - back;
-                        has_target = true;
-                    }
+                if(target >= cache_start && target <= cache_end) {
+                    const int32_t delta = (int32_t)(target - cache_start) - (int32_t)cache_pos;
+                    stream_cache_seek(stream->cache, delta);
+                    return true;
+                } else if(target < cache_start) {
+                    has_backward_target = true;
                 }
+            }
 
-                if(has_target) {
-                    if(target >= cache_start && target <= cache_end) {
-                        const int32_t delta = (int32_t)(target - cache_start) - (int32_t)cache_pos;
-                        stream_cache_seek(stream->cache, delta);
-                        return true;
-                    } else if(target < cache_start) {
-                        const size_t block_start = target - (target % STREAM_CACHE_MAX_SIZE);
-                        if(!stream_seek(
-                               stream->file_stream, (int32_t)block_start, StreamOffsetFromStart)) {
-                            stream_cache_drop(stream->cache);
-                            return false;
-                        }
-                        const size_t filled =
-                            stream_cache_fill(stream->cache, stream->file_stream);
-                        const size_t cache_offset = target - block_start;
-                        if(filled >= cache_offset) {
-                            stream_cache_seek(stream->cache, (int32_t)cache_offset);
-                            return true;
-                        }
-                        stream_cache_drop(stream->cache);
-                        return stream_seek(
-                            stream->file_stream, (int32_t)target, StreamOffsetFromStart);
-                    }
+            if(has_backward_target) {
+                const size_t block_start = target - (target % STREAM_CACHE_MAX_SIZE);
+                if(!stream_seek(stream->file_stream, (int32_t)block_start, StreamOffsetFromStart)) {
+                    stream_cache_drop(stream->cache);
+                    return false;
                 }
+                const size_t filled = stream_cache_fill(stream->cache, stream->file_stream);
+                const size_t cache_offset = target - block_start;
+                if(filled >= cache_offset) {
+                    stream_cache_seek(stream->cache, (int32_t)cache_offset);
+                    return true;
+                }
+                stream_cache_drop(stream->cache);
+                return stream_seek(stream->file_stream, (int32_t)target, StreamOffsetFromStart);
             }
         }
     }

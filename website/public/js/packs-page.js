@@ -20,6 +20,7 @@ import {
   sortPacks,
   filterPacks,
 } from "./flipper/packs.js";
+import { transferFocus, isFocusable } from "./flipper/focus.js";
 import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 
@@ -49,12 +50,25 @@ const state = {
 
 let remote = null;
 
+const prevQueueState = new Map();
+function onQueueChange() {
+  const next = new Map();
+  if (queue.active?.packId) next.set(queue.active.packId, "active");
+  for (const job of queue.pending) next.set(job.packId, "queued");
+  const affected = new Set([...prevQueueState.keys(), ...next.keys()]);
+  for (const id of affected) {
+    if (prevQueueState.get(id) !== next.get(id)) {
+      patchPackCard(id);
+    }
+  }
+  prevQueueState.clear();
+  for (const [k, v] of next) prevQueueState.set(k, v);
+  renderDeviceBar();
+  if (!queue.busy && remote) remote.resumeAfterBusy();
+}
+
 const queue = new PackQueue({
-  onChange: () => {
-    renderDeviceBar();
-    renderCards();
-    if (!queue.busy && remote) remote.resumeAfterBusy();
-  },
+  onChange: onQueueChange,
 });
 
 const progressScheduler = createProgressScheduler((packId) => {
@@ -135,13 +149,14 @@ function renderDeviceBar() {
       sep(),
       `${count} pack${count === 1 ? "" : "s"} installed`,
     );
-    connectBtn.hidden = true;
     if (liveScreenBtn) {
       liveScreenBtn.hidden = false;
       liveScreenBtn.disabled = queue.busy || state.connecting;
     }
     disconnectBtn.hidden = false;
     disconnectBtn.disabled = queue.busy;
+    transferFocus(connectBtn, disconnectBtn);
+    connectBtn.hidden = true;
     if (remote) remote.syncDisabled();
 
     if (!state.supportsTar && state.protoVersion) {
@@ -161,12 +176,6 @@ function renderDeviceBar() {
   }
 
   protoWarning.hidden = true;
-  if (liveScreenBtn) {
-    liveScreenBtn.hidden = true;
-    liveScreenBtn.disabled = true;
-  }
-  disconnectBtn.hidden = true;
-  if (remote) remote.syncDisabled();
 
   if (!isWebSerialAvailable()) {
     summary.append("Web Serial requires a Chromium desktop browser", sep(), "Browse previews and download ZIPs below");
@@ -174,14 +183,25 @@ function renderDeviceBar() {
   } else if (state.reconnecting) {
     summary.append("Reconnecting to Flipper…");
     connectBtn.hidden = false;
-    connectBtn.disabled = true;
+    connectBtn.disabled = false;
+    connectBtn.setAttribute("aria-disabled", "true");
     connectBtn.textContent = "Reconnecting…";
+    transferFocus(disconnectBtn, connectBtn) || (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
   } else {
     summary.append("No Flipper connected", sep(), "Plug in over USB to install, update, or remove packs");
     connectBtn.hidden = false;
-    connectBtn.disabled = state.connecting;
+    connectBtn.disabled = false;
+    if (state.connecting) connectBtn.setAttribute("aria-disabled", "true");
+    else connectBtn.removeAttribute("aria-disabled");
     connectBtn.textContent = state.connecting ? "Connecting…" : "Connect";
+    transferFocus(disconnectBtn, connectBtn) || (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
   }
+  if (liveScreenBtn) {
+    liveScreenBtn.hidden = true;
+    liveScreenBtn.disabled = true;
+  }
+  disconnectBtn.hidden = true;
+  if (remote) remote.syncDisabled();
 }
 
 function clearSessionState() {
@@ -273,6 +293,7 @@ async function tryAutoConnect() {
 }
 
 async function connect() {
+  if (state.connecting) return;
   setStatus("connect-status", "");
   const res = await connection.connect();
   if (res.ok || res.cancelled) {
@@ -399,7 +420,8 @@ function enqueuePackAction(pack, action) {
         progressScheduler.cancel(pack.id);
         state.progress.delete(pack.id);
         renderDeviceBar();
-        renderCards();
+        if (state.filter === "all") patchPackCard(pack.id);
+        else renderCards();
       }
     })
     .catch(() => {
@@ -517,6 +539,7 @@ function updatePackProgress(packId) {
 
   let prog = footer.querySelector(".pack-progress");
   if (!prog) {
+    transferFocus(footer, cardFallbackControl(card, footer));
     prog = createPackProgressEl(activeProgress);
     const actions = footer.querySelector(".pack-actions");
     if (actions) {
@@ -535,78 +558,31 @@ function updatePackProgress(packId) {
   if (fill) fill.style.width = `${clampProgressPercent(activeProgress.percent)}%`;
 }
 
-function renderCard(pack) {
-  const card = document.createElement("article");
-  card.className = "pack-card";
-  card.dataset.packId = pack.id;
-
-  const top = document.createElement("div");
-
-  // Header
-  const head = document.createElement("div");
-  head.className = "pack-head";
-  const titleWrap = document.createElement("div");
-  const h2 = document.createElement("h2");
-  h2.className = "pack-title";
-  h2.textContent = pack.name || pack.id;
-  const author = document.createElement("p");
-  author.className = "pack-author";
-  author.textContent = pack.author ? `by ${pack.author}` : "";
-  titleWrap.append(h2, author);
-  head.append(titleWrap);
-
-  const status = state.session ? getPackStatus(pack, state.installed) : "available";
+function buildPackHeadStatus(pack, status) {
   const sourceUrl = safeHttpUrl(pack.source_url);
   if (status === "update" || status === "installed") {
     const badge = document.createElement("span");
     badge.className = "pack-badge" + (status === "update" ? " pack-badge-update" : "");
     badge.textContent = status === "update" ? "Update available" : "Installed";
-    head.append(badge);
-  } else if (sourceUrl) {
+    return badge;
+  }
+  if (sourceUrl) {
     const src = document.createElement("a");
     src.className = "pack-source";
     src.href = sourceUrl;
     src.target = "_blank";
     src.rel = "noopener noreferrer";
     src.textContent = "Source";
-    head.append(src);
+    return src;
   }
+  return null;
+}
 
-  top.append(head, renderPreviewCarousel(pack));
-
-  // Metadata
-  const meta = document.createElement("div");
-  meta.className = "pack-meta";
-  if (pack.description) {
-    const desc = document.createElement("p");
-    desc.className = "pack-desc";
-    desc.textContent = pack.description;
-    meta.append(desc);
-  }
-  const counts = formatCounts(pack.stats);
-  if (counts) {
-    const countsEl = document.createElement("p");
-    countsEl.className = "pack-counts";
-    countsEl.textContent = counts;
-    meta.append(countsEl);
-  }
-  const updated = formatDate(pack.stats?.updated);
-  if (updated) {
-    const dateEl = document.createElement("p");
-    dateEl.className = "pack-updated";
-    dateEl.textContent = `Updated ${updated}`;
-    meta.append(dateEl);
-  }
-  top.append(meta);
-  card.append(top);
-
-  // Footer: progress bar OR action buttons
-  const footer = document.createElement("div");
-  footer.className = "pack-footer";
-
+function buildPackFooterContent(pack, status) {
+  const frag = document.createDocumentFragment();
   const activeProgress = state.progress.get(pack.id);
   if (queue.isActive(pack.id) && activeProgress) {
-    footer.append(createPackProgressEl(activeProgress));
+    frag.append(createPackProgressEl(activeProgress));
   } else {
     const actions = document.createElement("div");
     actions.className = "pack-actions";
@@ -689,7 +665,7 @@ function renderCard(pack) {
       actions.append(btn);
     }
 
-    footer.append(actions);
+    frag.append(actions);
   }
 
   const errMsg = state.errors.get(pack.id);
@@ -697,11 +673,176 @@ function renderCard(pack) {
     const errEl = document.createElement("p");
     errEl.className = "status bad pack-error";
     errEl.textContent = errMsg;
-    footer.append(errEl);
+    frag.append(errEl);
   }
+  return frag;
+}
+
+function cardFallbackControl(card, excludeEl) {
+  const selectors = [".carousel-next", ".carousel-prev", ".pack-dot", ".pack-source", "a[href], button"];
+  for (const sel of selectors) {
+    for (const el of card.querySelectorAll(sel)) {
+      if (excludeEl && (el === excludeEl || excludeEl.contains(el))) continue;
+      if (isFocusable(el)) return el;
+    }
+  }
+  return null;
+}
+
+function renderCard(pack) {
+  const card = document.createElement("article");
+  card.className = "pack-card";
+  card.dataset.packId = pack.id;
+
+  const top = document.createElement("div");
+
+  // Header
+  const head = document.createElement("div");
+  head.className = "pack-head";
+  const titleWrap = document.createElement("div");
+  const h2 = document.createElement("h2");
+  h2.className = "pack-title";
+  h2.textContent = pack.name || pack.id;
+  const author = document.createElement("p");
+  author.className = "pack-author";
+  author.textContent = pack.author ? `by ${pack.author}` : "";
+  titleWrap.append(h2, author);
+  head.append(titleWrap);
+
+  const status = state.session ? getPackStatus(pack, state.installed) : "available";
+  const headStatus = buildPackHeadStatus(pack, status);
+  if (headStatus) head.append(headStatus);
+
+  top.append(head, renderPreviewCarousel(pack));
+
+  // Metadata
+  const meta = document.createElement("div");
+  meta.className = "pack-meta";
+  if (pack.description) {
+    const desc = document.createElement("p");
+    desc.className = "pack-desc";
+    desc.textContent = pack.description;
+    meta.append(desc);
+  }
+  const counts = formatCounts(pack.stats);
+  if (counts) {
+    const countsEl = document.createElement("p");
+    countsEl.className = "pack-counts";
+    countsEl.textContent = counts;
+    meta.append(countsEl);
+  }
+  const updated = formatDate(pack.stats?.updated);
+  if (updated) {
+    const dateEl = document.createElement("p");
+    dateEl.className = "pack-updated";
+    dateEl.textContent = `Updated ${updated}`;
+    meta.append(dateEl);
+  }
+  top.append(meta);
+  card.append(top);
+
+  // Footer: progress bar OR action buttons
+  const footer = document.createElement("div");
+  footer.className = "pack-footer";
+  footer.append(buildPackFooterContent(pack, status));
 
   card.append(footer);
   return card;
+}
+
+function patchPackCard(packId) {
+  const grid = $("packs-grid");
+  if (!grid) return;
+  const card = [...grid.querySelectorAll("article[data-pack-id]")].find((el) => el.dataset.packId === packId);
+  const pack = state.packs.find((p) => p.id === packId);
+  if (!card || !pack) return;
+
+  const status = state.session ? getPackStatus(pack, state.installed) : "available";
+
+  // Patch header badge / source link only if changed
+  const head = card.querySelector(".pack-head");
+  if (head) {
+    const oldStatus = head.querySelector(".pack-badge, .pack-source");
+    const newStatus = buildPackHeadStatus(pack, status);
+    const unchanged =
+      oldStatus &&
+      newStatus &&
+      oldStatus.tagName === newStatus.tagName &&
+      oldStatus.className === newStatus.className &&
+      oldStatus.textContent === newStatus.textContent &&
+      oldStatus.getAttribute("href") === newStatus.getAttribute("href");
+    if (!unchanged) {
+      if (oldStatus) {
+        if (!newStatus || !isFocusable(newStatus)) {
+          transferFocus(oldStatus, cardFallbackControl(card, oldStatus));
+        }
+        oldStatus.remove();
+      }
+      if (newStatus) head.append(newStatus);
+    }
+  }
+
+  // Patch footer in place (never touch .pack-preview)
+  const footer = card.querySelector(".pack-footer");
+  if (!footer) return;
+
+  const activeProgress = state.progress.get(pack.id);
+  const showingProgress = Boolean(queue.isActive(pack.id) && activeProgress);
+  const existingProg = footer.querySelector(".pack-progress");
+
+  if (showingProgress && existingProg) {
+    const label = existingProg.querySelector(".pack-progress-label");
+    if (label) label.textContent = activeProgress.stage;
+    const fill = existingProg.querySelector(".bar > span");
+    if (fill) fill.style.width = `${Math.max(4, Math.min(100, activeProgress.percent || 0))}%`;
+    const errMsg = state.errors.get(pack.id);
+    let errEl = footer.querySelector(".pack-error");
+    if (errMsg) {
+      if (!errEl) {
+        errEl = document.createElement("p");
+        errEl.className = "status bad pack-error";
+        footer.append(errEl);
+      }
+      errEl.textContent = errMsg;
+    } else if (errEl) {
+      errEl.remove();
+    }
+    return;
+  }
+
+  const active = document.activeElement;
+  const hadFooterFocus = Boolean(active && (active === footer || footer.contains(active)));
+  const activeAction = hadFooterFocus ? active.dataset?.action || null : null;
+
+  if (showingProgress) {
+    transferFocus(footer, cardFallbackControl(card, footer));
+    footer.textContent = "";
+    footer.append(buildPackFooterContent(pack, status));
+    return;
+  }
+
+  footer.textContent = "";
+  footer.append(buildPackFooterContent(pack, status));
+
+  if (hadFooterFocus) {
+    const candidates = [];
+    if (activeAction) {
+      const same = footer.querySelector(`[data-action="${activeAction}"]`);
+      if (same) candidates.push(same);
+    }
+    const primaryAction = footer.querySelector("button[data-action]");
+    if (primaryAction) candidates.push(primaryAction);
+    const zipLink = footer.querySelector("a.btn");
+    if (zipLink) candidates.push(zipLink);
+    const fallback = cardFallbackControl(card, footer);
+    if (fallback) candidates.push(fallback);
+    for (const c of candidates) {
+      if (isFocusable(c)) {
+        c.focus();
+        break;
+      }
+    }
+  }
 }
 
 function renderCards() {
