@@ -101,8 +101,11 @@ function sampleCatalog() {
   };
 }
 
-async function openPage(t, { flipperOpts = {}, serial = true, seedFlipper = null } = {}) {
+async function openPage(t, { flipperOpts = {}, serial = true, seedFlipper = null, catalogOverride = null } = {}) {
   const sample = sampleCatalog();
+  if (catalogOverride) {
+    sample.catalog = { ...sample.catalog, ...catalogOverride };
+  }
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/apps/" });
   const { window } = dom;
   t.after(() => window.close());
@@ -161,7 +164,11 @@ async function openPage(t, { flipperOpts = {}, serial = true, seedFlipper = null
   pageUrl.searchParams.set("t", String(Date.now()) + Math.random());
   await import(pageUrl.href);
 
-  await until(() => window.document.querySelectorAll(".app-row").length === 3, "apps rendered");
+  await until(
+    () => window.document.querySelectorAll(".app-row").length === sample.catalog.apps.length &&
+      window.document.getElementById("catalog-status").textContent !== "Loading apps…",
+    "apps rendered",
+  );
   return { window, document: window.document, flipper, sample };
 }
 
@@ -236,6 +243,68 @@ test("/apps/ shows Web Serial notice and direct .fap download links on unsupport
   const downloads = [...document.querySelectorAll(".app-download")];
   assert.equal(downloads.length, 3);
   assert.equal(downloads[0].getAttribute("href"), "/api/apps/download/flpw-003/subghz_remote.fap");
+});
+
+test("/apps/ omits aria-live on #app-list, debounces catalog count, and routes warnings to assertive announcer", async (t) => {
+  const { window, document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Momentum",
+      firmwareVersion: "mntm-012",
+      firmwareApiMajor: "87",
+      firmwareApiMinor: "1",
+    },
+  });
+
+  const appList = document.getElementById("app-list");
+  assert.equal(appList.getAttribute("aria-live"), null, "#app-list must not have aria-live");
+  assert.equal(document.getElementById("api-warning").getAttribute("role"), null, "#api-warning relies on shared assertive announcer");
+
+  // Rapid search input should coalesce into a single debounced polite announcement.
+  const search = document.getElementById("app-search");
+  search.value = "n";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  search.value = "nf";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  search.value = "nfc";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+
+  const polite = document.getElementById("a11y-announce-polite");
+  assert.ok(polite, "shared polite region mounted");
+  assert.equal(polite.textContent, "", "debounced announcement has not fired yet");
+
+  await new Promise((r) => setTimeout(r, 360));
+  assert.match(polite.textContent, /Showing 1 app.*nfc/i);
+
+  // Connecting an incompatible Flipper announces #api-warning assertively.
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+  const assertive = document.getElementById("a11y-announce-assertive");
+  assert.ok(assertive, "shared assertive region mounted");
+  assert.equal(assertive.getAttribute("role"), "alert");
+  assert.match(assertive.textContent, /87\.1/);
+});
+
+test("/apps/ rejects unsafe sdk_url values and falls back to the GitHub release URL", async (t) => {
+  const expectedTagged =
+    "https://github.com/calvingunther66/Flipware/releases/download/flpw-003/flipper-z-f7-sdk-flpw-003.zip";
+
+  for (const badSdkUrl of ["javascript:void(0)", "  JaVaScRiPt:void(0)", "data:text/html,hi", "/relative/sdk.zip"]) {
+    const { document } = await openPage(t, {
+      serial: false,
+      catalogOverride: { sdk_url: badSdkUrl },
+    });
+    const sdkHref = document.getElementById("sdk-download-link")?.getAttribute("href") ?? null;
+    assert.equal(sdkHref, expectedTagged, `expected GitHub fallback for ${badSdkUrl}`);
+  }
+
+  const { document: untaggedDoc } = await openPage(t, {
+    serial: false,
+    catalogOverride: { tag: null, sdk_asset: null, sdk_url: "javascript:void(0)", apps: [] },
+  });
+  assert.equal(
+    untaggedDoc.getElementById("sdk-download-link")?.getAttribute("href"),
+    "https://github.com/calvingunther66/Flipware/releases/latest",
+  );
 });
 
 test("/apps/ multi-chunk install patches active button in place without rebuilding sibling rows", async (t) => {

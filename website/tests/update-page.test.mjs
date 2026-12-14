@@ -1596,3 +1596,29 @@ test("install failure and cleanup failure show LEFT + BACK DFU hint and /faq/#st
   const cleanupLink = $("install-status").querySelector("a");
   assert.equal(cleanupLink?.getAttribute("href"), "/faq/#stuck");
 });
+
+test("/update/ announces #version-status and #screen-overlay via shared polite announcer without double-speaking", async () => {
+  const { window, $ } = await openPage({
+    query: "?tag=flpw-002",
+    releases: makeReleases(),
+    flipperOpts: { firmware_origin_fork: "Flipware", firmware_version: "flpw-001" },
+  });
+  await until(() => $("release").value === "flpw-002", "release loaded");
+
+  assert.equal($("version-status").getAttribute("aria-live"), null);
+  assert.equal($("version-status").getAttribute("role"), null);
+  assert.equal($("screen-overlay").getAttribute("aria-live"), null);
+  assert.equal($("screen-overlay").getAttribute("role"), null);
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  const polite = $("a11y-announce-polite");
+  assert.ok(polite, "shared polite announcer mounted");
+  assert.match(polite.textContent, /Update available: flpw-001 → flpw-002/);
+
+  // Changing selected release updates #version-status and announces the new status
+  $("release").value = "flpw-001";
+  $("release").dispatchEvent(new window.Event("change"));
+  assert.match(polite.textContent, /Up to date \(flpw-001\)/);
+});
