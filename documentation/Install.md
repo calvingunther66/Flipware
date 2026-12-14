@@ -37,6 +37,26 @@ the `.zip` and the SDK zip, but **no `.dfu` and no `SHA256SUMS`**. Releases from
 - Flipware is built for the Flipper Zero (hardware target `f7`). There is no
   package for other devices.
 
+## Install on mobile (iOS & Android, Bluetooth)
+
+You can install Flipware directly from your phone or tablet over Bluetooth using
+the **Flipper Mobile App** — no computer or USB cable needed.
+
+1. Install the **Flipper Mobile App** (iOS App Store or Android Google Play) and
+   pair your Flipper Zero over Bluetooth.
+2. Open [flipware-fw.dev/update](https://flipware-fw.dev/update/) (or
+   [flipware-fw.dev/releases](https://flipware-fw.dev/releases/) or a GitHub
+   release page) on your phone.
+3. Choose the release you want and tap **Install via Flipper Mobile App** (or
+   **Install on Mobile (Bluetooth)**). Your phone opens the Flipper Mobile App
+   with the `.tgz` package pre-loaded.
+4. Confirm the update in the Flipper Mobile App and keep the Flipper close to
+   your phone until it finishes restarting.
+
+If your browser does not hand off the link automatically, tap **Download .tgz
+package**, open the **Flipper Mobile App**, go to **Options > Install from
+file**, and pick the downloaded `.tgz`.
+
 ## Install with qFlipper
 
 1. Download the `.tgz` from the release. Do not unpack it.
@@ -45,6 +65,17 @@ the `.zip` and the SDK zip, but **no `.dfu` and no `SHA256SUMS`**. Releases from
 4. The Flipper restarts several times and shows the updater screen while it
    works. Leave it connected until it is back at the main screen. The first
    start shows a short welcome slideshow.
+
+### Subscribe to the update channel (`directory.json`)
+
+qFlipper and custom updaters that support the Flipper update directory format
+can subscribe directly to Flipware's `release` and `development` channels using:
+
+```text
+https://flipware-fw.dev/firmware/directory.json
+```
+
+(Also available at `https://flipware-fw.dev/directory.json`.)
 
 ## Install from the SD card
 

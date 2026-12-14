@@ -5,13 +5,13 @@
   "name": "flipware-site",
   "main": "src/worker.js",
   "compatibility_date": "2026-11-01",
-  // Static files from ./public; the Worker script only answers /api/*
-  // (release list and a download proxy for the web installer).
+  // Static files from ./public; the Worker script answers /api/* and the
+  // firmware update directory feeds (/firmware/directory.json, /directory.json).
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/firmware/directory.json", "/directory.json"]
   },
   "routes": [
     { "pattern": "flipware-fw.dev", "custom_domain": true },
