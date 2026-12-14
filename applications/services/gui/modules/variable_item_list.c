@@ -1,6 +1,8 @@
 #include "variable_item_list.h"
 #include <gui/elements.h>
 #include <gui/canvas.h>
+#include <gui/canvas_i.h>
+#include <gui/view_i.h>
 #include <furi.h>
 #include <assets_icons.h>
 #include <m-array.h>
@@ -26,7 +28,7 @@ struct VariableItemList {
     VariableItemListEnterCallback callback;
     void* context;
 
-    FuriTimer* scroll_timer;
+    ViewScrollTimer scroll;
     FuriTimer* locked_timer;
 };
 
@@ -37,6 +39,7 @@ typedef struct {
 
     FuriString* header;
     size_t scroll_counter;
+    bool scroll_needed;
     bool locked_message_visible;
 } VariableItemListModel;
 
@@ -65,6 +68,7 @@ static void variable_item_list_draw_callback(Canvas* canvas, void* _model) {
     }
 
     uint8_t position = 0;
+    bool scroll_needed = false;
     VariableItemArray_it_t it;
 
     canvas_set_font(canvas, FontSecondary);
@@ -79,8 +83,9 @@ static void variable_item_list_draw_callback(Canvas* canvas, void* _model) {
             uint8_t item_y = y_offset + (item_position * item_height);
             uint8_t item_text_y = item_y + item_height - 4;
             size_t scroll_counter = 0;
+            const bool selected = (position == model->position);
 
-            if(position == model->position) {
+            if(selected) {
                 canvas_set_color(canvas, ColorBlack);
                 elements_slightly_rounded_box(canvas, 0, item_y + 1, item_width, item_height - 2);
                 canvas_set_color(canvas, ColorWhite);
@@ -109,14 +114,10 @@ static void variable_item_list_draw_callback(Canvas* canvas, void* _model) {
                 label_width = 71;
             }
 
+            canvas_reset_scroll_overflow(canvas);
+
             elements_scrollable_text_line(
-                canvas,
-                6,
-                item_text_y,
-                label_width,
-                item->label,
-                scroll_counter,
-                (position != model->position));
+                canvas, 6, item_text_y, label_width, item->label, scroll_counter, !selected);
 
             if(item->locked) {
                 canvas_draw_icon(canvas, value_pos_x, item_text_y - 8, &I_Lock_7x8);
@@ -139,10 +140,16 @@ static void variable_item_list_draw_callback(Canvas* canvas, void* _model) {
                     canvas_draw_str(canvas, 115, item_text_y, ">");
                 }
             }
+
+            if(selected) {
+                scroll_needed = canvas_has_scroll_overflow(canvas);
+            }
         }
 
         position++;
     }
+
+    model->scroll_needed = scroll_needed;
 
     elements_scrollbar(canvas, model->position, VariableItemArray_size(model->items));
 
@@ -196,8 +203,10 @@ void variable_item_list_set_selected_item(VariableItemList* variable_item_list, 
                     model->window_position = pos;
                 }
             }
+            model->scroll_counter = 0;
         },
         true);
+    view_scroll_timer_arm(&variable_item_list->scroll);
 }
 
 uint8_t variable_item_list_get_selected_item_index(VariableItemList* variable_item_list) {
@@ -289,6 +298,10 @@ static bool variable_item_list_input_callback(InputEvent* event, void* context) 
         default:
             break;
         }
+    }
+
+    if(consumed) {
+        view_scroll_timer_arm(&variable_item_list->scroll);
     }
 
     return consumed;
@@ -417,14 +430,16 @@ void variable_item_list_process_ok(VariableItemList* variable_item_list) {
         true);
 }
 
-static void variable_item_list_scroll_timer_callback(void* context) {
+static void variable_item_list_enter_callback(void* context) {
     furi_assert(context);
     VariableItemList* variable_item_list = context;
-    with_view_model(
-        variable_item_list->view,
-        VariableItemListModel * model,
-        { model->scroll_counter++; },
-        true);
+    view_scroll_timer_enter(&variable_item_list->scroll);
+}
+
+static void variable_item_list_exit_callback(void* context) {
+    furi_assert(context);
+    VariableItemList* variable_item_list = context;
+    view_scroll_timer_exit(&variable_item_list->scroll);
 }
 
 void variable_item_list_locked_timer_callback(void* context) {
@@ -446,6 +461,8 @@ VariableItemList* variable_item_list_alloc(void) {
         variable_item_list->view, ViewModelTypeLocking, sizeof(VariableItemListModel));
     view_set_draw_callback(variable_item_list->view, variable_item_list_draw_callback);
     view_set_input_callback(variable_item_list->view, variable_item_list_input_callback);
+    view_set_enter_callback(variable_item_list->view, variable_item_list_enter_callback);
+    view_set_exit_callback(variable_item_list->view, variable_item_list_exit_callback);
 
     variable_item_list->locked_timer = furi_timer_alloc(
         variable_item_list_locked_timer_callback, FuriTimerTypeOnce, variable_item_list);
@@ -459,11 +476,14 @@ VariableItemList* variable_item_list_alloc(void) {
             model->window_position = 0;
             model->header = furi_string_alloc();
             model->scroll_counter = 0;
+            model->scroll_needed = false;
         },
         true);
-    variable_item_list->scroll_timer = furi_timer_alloc(
-        variable_item_list_scroll_timer_callback, FuriTimerTypePeriodic, variable_item_list);
-    furi_timer_start(variable_item_list->scroll_timer, 333);
+    view_scroll_timer_init(
+        &variable_item_list->scroll,
+        variable_item_list->view,
+        offsetof(VariableItemListModel, scroll_counter),
+        offsetof(VariableItemListModel, scroll_needed));
 
     return variable_item_list;
 }
@@ -486,8 +506,7 @@ void variable_item_list_free(VariableItemList* variable_item_list) {
             VariableItemArray_clear(model->items);
         },
         false);
-    furi_timer_stop(variable_item_list->scroll_timer);
-    furi_timer_free(variable_item_list->scroll_timer);
+    view_scroll_timer_deinit(&variable_item_list->scroll);
     furi_timer_stop(variable_item_list->locked_timer);
     furi_timer_free(variable_item_list->locked_timer);
     view_free(variable_item_list->view);
