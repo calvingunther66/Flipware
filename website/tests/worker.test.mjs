@@ -1,7 +1,7 @@
 // Tests for the site Worker (src/worker.js) with GitHub mocked out.
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { parseSums, trimRelease, REPO, ASSET_PACKS_URL } from "../src/worker.js";
+import worker, { parseSums, trimRelease, classifyChannel, REPO, ASSET_PACKS_URL } from "../src/worker.js";
 
 const SHA = "a".repeat(64);
 const RELEASES = [
@@ -71,10 +71,16 @@ test("parseSums reads sha256sum output", () => {
   assert.equal(s["other.bin"], "b".repeat(64));
 });
 
-test("trimRelease finds the update package", () => {
+test("trimRelease finds the update package and classifies channels", () => {
   const r = trimRelease(RELEASES[0]);
   assert.equal(r.package.name, "flipper-z-f7-update-flpw-002.tgz");
   assert.equal(r.tag, "flpw-002");
+  assert.equal(r.channel, "release");
+
+  assert.equal(classifyChannel({ tag_name: "flpw-dev", prerelease: true }), "dev");
+  assert.equal(classifyChannel({ tag_name: "flpw-003-rc1", prerelease: true }), "rc");
+  assert.equal(classifyChannel({ tag_name: "flpw-003-rc2", prerelease: false }), "rc");
+  assert.equal(classifyChannel({ tag_name: "flpw-003", prerelease: false }), "release");
 });
 
 test("/api/releases lists releases without fetching SHA256SUMS, drafts left out", async () => {
@@ -164,6 +170,34 @@ test("/api/download proxies only this repo's update packages and SHA256SUMS with
   );
 });
 
+test("/api/download caches flpw-dev/SHA256SUMS for 60s while keeping 1h TTL for dev .tgz and tagged releases", async () => {
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        if (url.endsWith("/SHA256SUMS")) return new Response(`${SHA}  flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz\n`);
+        return new Response(new Uint8Array([9, 8, 7]), { headers: { "content-length": "3" } });
+      },
+      async () => {
+        const devSums = await callCached("/api/download/flpw-dev/SHA256SUMS");
+        assert.equal(devSums.status, 200);
+        assert.equal(devSums.headers.get("cache-control"), "public, max-age=60");
+        assert.equal(
+          store.get("https://flipware-fw.dev/api/download/flpw-dev/SHA256SUMS").headers.get("cache-control"),
+          "public, max-age=60",
+        );
+
+        const devPkg = await callCached("/api/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz");
+        assert.equal(devPkg.status, 200);
+        assert.equal(devPkg.headers.get("cache-control"), "public, max-age=3600");
+
+        const taggedSums = await callCached("/api/download/flpw-002/SHA256SUMS");
+        assert.equal(taggedSums.status, 200);
+        assert.equal(taggedSums.headers.get("cache-control"), "public, max-age=3600");
+      },
+    );
+  });
+});
+
 test("other paths go to the static files", async () => {
   const res = await call("/update/");
   assert.equal(await res.text(), "static");
@@ -186,6 +220,7 @@ test("/api/releases?view=installer returns only installer fields without fetchin
           tag: "flpw-002",
           name: "flpw-002",
           prerelease: false,
+          channel: "release",
           date: "2026-12-07T00:00:00Z",
           package: { name: "flipper-z-f7-update-flpw-002.tgz", size: 13000000 },
           hasSums: true,
@@ -194,13 +229,14 @@ test("/api/releases?view=installer returns only installer fields without fetchin
           tag: "v1.0.0",
           name: "First",
           prerelease: true,
+          channel: "rc",
           date: "2026-11-01T00:00:00Z",
           package: null,
           hasSums: false,
         },
       ]);
       for (const r of body.releases) {
-        assert.deepEqual(Object.keys(r).sort(), ["date", "hasSums", "name", "package", "prerelease", "tag"]);
+        assert.deepEqual(Object.keys(r).sort(), ["channel", "date", "hasSums", "name", "package", "prerelease", "tag"]);
       }
       assert.equal(seen.length, 1);
       assert.ok(!seen.some((u) => u.includes("SHA256SUMS")));

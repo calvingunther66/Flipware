@@ -31,6 +31,7 @@ const TAG_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const LIST_TTL = 300; // seconds
 const FILE_TTL = 3600;
 const CORS_HEADERS = { "access-control-allow-origin": "*" };
+const DEV_SUMS_TTL = 60;
 
 function json(data, status = 200, extra = {}) {
   return new Response(JSON.stringify(data), {
@@ -53,6 +54,14 @@ export function parseSums(text) {
   return out;
 }
 
+/** Classify a release into "dev", "rc", or "release". */
+export function classifyChannel(r) {
+  const tag = r?.tag_name ?? r?.tag ?? "";
+  if (tag === "flpw-dev") return "dev";
+  if (r?.prerelease || /-rc\d+$/.test(tag)) return "rc";
+  return "release";
+}
+
 /** Keep what the site needs from one GitHub release. */
 export function trimRelease(r) {
   const assets = r.assets || [];
@@ -61,6 +70,7 @@ export function trimRelease(r) {
     tag: r.tag_name,
     name: r.name || r.tag_name,
     prerelease: !!r.prerelease,
+    channel: classifyChannel(r),
     date: r.published_at || r.created_at,
     url: r.html_url,
     notes: (r.body || "").slice(0, 20000),
@@ -75,6 +85,7 @@ export function toInstallerRelease(r) {
     tag: r.tag,
     name: r.name,
     prerelease: r.prerelease,
+    channel: r.channel || classifyChannel(r),
     date: r.date,
     package: r.package,
     hasSums: Array.isArray(r.assets) ? r.assets.some((a) => a.name === "SHA256SUMS") : !!r.hasSums,
@@ -157,13 +168,14 @@ async function download(request, env, ctx, tag, file) {
   if (!TAG_RE.test(tag) || !(PACKAGE_RE.test(file) || file === "SHA256SUMS")) {
     return json({ error: "Only update packages and SHA256SUMS of flipware releases can be downloaded here." }, 400);
   }
-  return cached(request, ctx, FILE_TTL, async () => {
+  const ttl = tag === "flpw-dev" && file === "SHA256SUMS" ? DEV_SUMS_TTL : FILE_TTL;
+  return cached(request, ctx, ttl, async () => {
     const url = `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(file)}`;
     const res = await fetch(url, { headers: { "user-agent": UA }, redirect: "follow" });
     if (!res.ok) return json({ error: `GitHub answered ${res.status} for ${file}` }, res.status === 404 ? 404 : 502);
     const headers = new Headers({
       "content-type": file.endsWith(".tgz") ? "application/gzip" : "text/plain; charset=utf-8",
-      "cache-control": `public, max-age=${FILE_TTL}`,
+      "cache-control": `public, max-age=${ttl}`,
       "content-disposition": `attachment; filename="${file}"`,
     });
     const len = res.headers.get("content-length");

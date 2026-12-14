@@ -22,6 +22,14 @@ export function parseSums(text) {
   return out;
 }
 
+/** Classify a release into "dev", "rc", or "release". */
+export function classifyChannel(r) {
+  const tag = r?.tag_name ?? r?.tag ?? "";
+  if (tag === "flpw-dev") return "dev";
+  if (r?.prerelease || /-rc\d+$/.test(tag)) return "rc";
+  return "release";
+}
+
 /** The same shape /api/releases returns, made from GitHub's own JSON. */
 export function trimRelease(r) {
   const assets = r.assets || [];
@@ -30,6 +38,7 @@ export function trimRelease(r) {
     tag: r.tag_name,
     name: r.name || r.tag_name,
     prerelease: !!r.prerelease,
+    channel: classifyChannel(r),
     date: r.published_at || r.created_at,
     url: r.html_url,
     notes: (r.body || "").slice(0, 20000),
@@ -44,6 +53,7 @@ export function toInstallerRelease(r) {
     tag: r.tag,
     name: r.name,
     prerelease: r.prerelease,
+    channel: r.channel || classifyChannel(r),
     date: r.date,
     package: r.package,
     hasSums: Array.isArray(r.assets) ? r.assets.some((a) => a.name === "SHA256SUMS") : !!r.hasSums,
