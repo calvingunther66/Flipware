@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
+import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
 import { inspectDevice, checkFit, installPackage, InstallError, MIN_BATTERY_LEVEL, describeStatus, removeUpdateFolder } from "./flipper/installer.js";
 import { createLiveScreenController } from "./flipper/remote.js";
@@ -224,10 +225,11 @@ function refresh() {
     }
   }
   const connected = !!state.session;
+  const busy = state.busy || connection.connecting;
   $("install").textContent = cmp ? cmp.cta : "Install";
-  $("install").disabled = state.busy || state.polling || !ready || !connected || problems.length > 0;
+  $("install").disabled = busy || state.polling || !ready || !connected || problems.length > 0;
   $("connect").textContent = connected ? "Disconnect" : "Connect";
-  $("connect").disabled = state.busy;
+  $("connect").disabled = busy;
   const stopWait = $("stop-wait");
   if (stopWait) stopWait.hidden = !state.polling;
   $("release").disabled = state.busy;
@@ -640,121 +642,47 @@ function stopPolling() {
   }
 }
 
-async function disconnect() {
-  const s = state.session;
-  const t = state.transport;
-  state.transport = state.session = state.device = null;
-  state.updating = false;
-  if (remote) await remote.detachSession();
-  $("device").hidden = true;
-  const ws = $("workspace");
-  if (ws) ws.classList.remove("connected");
-  if (s) {
-    try {
-      await s.stop();
-    } catch (e) {}
-  }
-  if (t) await t.close();
-}
-
-function describePortOpenError(e) {
-  switch (e && e.name) {
-    case "NetworkError":
-      return "Couldn't open the Flipper's USB port (it may be busy or disconnected). Close qFlipper, lab.flipper.net and any other tab or app using it, then try again.";
-    case "InvalidStateError":
-      return "The Flipper's USB port is already open in this browser. Close any other tab using it, or unplug and replug the Flipper.";
-    case "SecurityError":
-    case "NotAllowedError":
-      return "The browser blocked access to the Flipper's USB port. Check your OS USB permissions (on Linux, check the dialout/uucp group) and try again.";
-    default:
-      return `Couldn't open the Flipper's USB port (${(e && e.name) || "error"}: ${(e && e.message) || "unknown error"}). Unplug and replug the Flipper, then try again.`;
-  }
-}
-
-function bindTransportClose(transport) {
-  transport.onClose(() => {
-    if (state.transport !== transport) return;
-    state.transport = state.session = state.device = null;
-    hideDevice();
-    if (!state.busy && !state.polling) setStatus("connect-status", "The Flipper was disconnected.", "warn");
+const connection = new FlipperConnection({
+  log,
+  canAutoReconnect: () => !state.userDisconnected && !state.busy && !state.polling,
+  onStateChange: (status) => {
+    if (status === "connecting") setStatus("connect-status", "Connecting…");
     refresh();
-  });
-}
-
-async function openTransport(transport, { silent = false, connectMessage = "Connected." } = {}) {
-  await disconnect();
-  state.busy = true;
-  refresh();
-  try {
-    if (!silent) setStatus("connect-status", "Connecting…");
-    await transport.open();
-  } catch (e) {
-    state.busy = false;
-    refresh();
-    log(silent ? "debug" : "error", `${e.name}: ${e.message}`);
-    if (!silent) {
-      setStatus("connect-status", describePortOpenError(e), "bad", {
-        actions: [{ label: "Retry", onClick: connect }],
-        link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
-      });
-    }
-    return false;
-  }
-  state.transport = transport;
-  bindTransportClose(transport);
-  const session = new RpcSession(transport, { log });
-  try {
-    await session.start();
+  },
+  onConnected: async ({ session, transport, auto }) => {
     const device = await inspectDevice(session);
+    state.transport = transport;
     state.session = session;
     state.device = device;
     showDevice(device);
     if (remote) await remote.attachSession(session);
-    setStatus("connect-status", connectMessage, "ok");
+    setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
     track("installer_connect", { result: "ok" });
-    state.busy = false;
-    refresh();
-    return true;
-  } catch (e) {
-    log(silent ? "debug" : "error", e.stack || e.message);
-    await disconnect();
-    if (!silent) {
-      if (e instanceof NoCliError) {
-        setStatus(
-          "connect-status",
-          "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.",
-          "bad",
-          {
-            actions: [{ label: "Retry", onClick: connect }],
-            link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
-          },
-        );
-        track("installer_connect", { result: "no_answer" });
-      } else {
-        setStatus("connect-status", "Connecting failed: " + e.message, "bad", {
-          actions: [{ label: "Retry", onClick: connect }],
-          link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
-        });
-        track("installer_connect", { result: "error" });
-      }
+  },
+  onBeforeDisconnect: async () => {
+    state.transport = state.session = state.device = null;
+    if (remote) await remote.detachSession();
+    hideDevice();
+  },
+  onDisconnected: ({ reason }) => {
+    state.transport = state.session = state.device = null;
+    hideDevice();
+    if (reason === "unexpected" && !state.busy && !state.polling) {
+      setStatus("connect-status", "The Flipper was disconnected.", "warn");
     }
-    state.busy = false;
     refresh();
-    return false;
-  }
+  },
+});
+
+async function disconnect() {
+  await connection.disconnect({ manual: false, reason: "internal" });
 }
 
 async function tryAutoConnect() {
   if (state.userDisconnected || state.busy || state.session) return false;
-  let known;
-  try {
-    known = await WebSerialTransport.findKnown();
-  } catch (e) {
-    log("debug", "Checking granted ports failed: " + e.message);
-    return false;
-  }
-  if (!known.length || state.userDisconnected || state.busy || state.session) return false;
-  return openTransport(known[0], { silent: true, connectMessage: "Auto-connected via USB." });
+  const res = await connection.tryAutoReconnect();
+  refresh();
+  return res.ok;
 }
 
 async function manualDisconnect() {
@@ -762,7 +690,7 @@ async function manualDisconnect() {
   stopPolling();
   state.busy = true;
   refresh();
-  await disconnect();
+  await connection.disconnect({ manual: true, reason: "manual" });
   $("device").hidden = true;
   setStatus("connect-status", "Disconnected.");
   state.busy = false;
@@ -774,19 +702,41 @@ async function connect() {
   state.userDisconnected = false;
   setStatus("connect-status", "");
   $("install-status").dataset.sticky = "";
-  let transport;
-  try {
-    transport = await WebSerialTransport.request();
-  } catch (e) {
-    if (e.name === "NotFoundError") return; // closed the picker without choosing
-    log("error", e.message);
+  const res = await connection.connect();
+  if (res.ok || res.cancelled) {
+    refresh();
+    return;
+  }
+  const e = res.error;
+  if (res.stage === "request") {
     setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad", {
       actions: [{ label: "Retry", onClick: connect }],
       link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
     });
-    return;
+  } else if (res.stage === "open") {
+    setStatus("connect-status", describePortOpenError(e), "bad", {
+      actions: [{ label: "Retry", onClick: connect }],
+      link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
+    });
+  } else if (e instanceof NoCliError) {
+    setStatus(
+      "connect-status",
+      "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.",
+      "bad",
+      {
+        actions: [{ label: "Retry", onClick: connect }],
+        link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
+      },
+    );
+    track("installer_connect", { result: "no_answer" });
+  } else {
+    setStatus("connect-status", "Connecting failed: " + e.message, "bad", {
+      actions: [{ label: "Retry", onClick: connect }],
+      link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
+    });
+    track("installer_connect", { result: "error" });
   }
-  await openTransport(transport, { silent: false, connectMessage: "Connected." });
+  refresh();
 }
 
 function onConnectClick() {
@@ -954,7 +904,7 @@ function startPostRebootPolling() {
         state.transport = transport;
         state.session = session;
         state.device = device;
-        bindTransportClose(transport);
+        connection.adopt(transport, session);
         showDevice(device);
         if (remote) await remote.attachSession(session);
         setStatus("connect-status", "Auto-connected via USB.", "ok");
@@ -1317,6 +1267,7 @@ function init() {
   window.addEventListener("beforeunload", (e) => {
     if (state.busy) e.preventDefault();
   });
+  connection.bindLifecycle();
   refresh();
   loadReleases().then((ok) => ok && preparePackage());
   if (state.usbSupported) tryAutoConnect();

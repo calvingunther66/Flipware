@@ -10,20 +10,28 @@ import { JSDOM } from "jsdom";
 
 import { MockFlipper, loadProto } from "./mock-flipper.mjs";
 import { gunzip, untar, createTgz } from "../public/js/flipper/tar.js";
+import { USB_FILTER } from "../public/js/flipper/rpc.js";
+import { MANUAL_DISCONNECT_KEY } from "../public/js/flipper/connection.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, "../public/files/index.html"), "utf8");
 
-function fakePort(flipper) {
+function fakePort(flipper, info = USB_FILTER) {
   let controller;
   return {
+    closed: false,
+    getInfo() {
+      return info;
+    },
     async open() {
+      this.closed = false;
       this.readable = new ReadableStream({ start: (c) => (controller = c) });
       this.writable = new WritableStream({ write: (chunk) => flipper.write(chunk) });
       flipper.onData((d) => controller.enqueue(d));
     },
     async setSignals() {},
     async close() {
+      this.closed = true;
       this.readable = null;
     },
   };
@@ -37,9 +45,10 @@ const until = async (check, what, ms = 10000) => {
   }
 };
 
-async function openFilesPage({ flipperOpts = {}, serial = true, seed = null } = {}) {
+async function openFilesPage({ flipperOpts = {}, serial = true, seed = null, getPorts = null, manualDisconnected = false } = {}) {
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/files/" });
   const { window } = dom;
+  if (manualDisconnected) window.sessionStorage.setItem(MANUAL_DISCONNECT_KEY, "1");
   const flipper = new MockFlipper(await loadProto(), { extFiles: null, ...flipperOpts });
   if (seed) seed(flipper);
 
@@ -63,7 +72,18 @@ async function openFilesPage({ flipperOpts = {}, serial = true, seed = null } = 
   };
 
   Object.defineProperty(window, "isSecureContext", { value: true });
-  const nav = serial ? { serial: { requestPort: async () => fakePort(flipper) } } : {};
+  let requestCount = 0;
+  const nav = serial
+    ? {
+        serial: {
+          requestPort: async () => {
+            requestCount++;
+            return fakePort(flipper);
+          },
+          getPorts: async () => (getPorts ? getPorts(flipper) : []),
+        },
+      }
+    : {};
   Object.assign(globalThis, {
     window,
     document: window.document,
@@ -75,7 +95,7 @@ async function openFilesPage({ flipperOpts = {}, serial = true, seed = null } = 
 
   await import(`../public/js/files-page.js?${Math.random()}`);
   const $ = (id) => window.document.getElementById(id);
-  return { window, $, flipper, downloads };
+  return { window, $, flipper, downloads, getRequestCount: () => requestCount };
 }
 
 function seedSampleSd(flipper) {
@@ -398,6 +418,48 @@ test("exposes accessible labels, hidden separators, select-all indeterminate sta
   assert.equal($("restore-input").getAttribute("aria-invalid"), "true");
   $("restore-btn").click();
   assert.equal($("restore-input").getAttribute("aria-invalid"), null);
+});
+
+test("auto-reconnects to granted Flipper on load, tears down on pagehide, and honors manual disconnect opt-out", async () => {
+  let port;
+  const { window, $, flipper, getRequestCount } = await openFilesPage({
+    seed: seedSampleSd,
+    getPorts: (f) => {
+      port = fakePort(f);
+      return [port];
+    },
+  });
+
+  await until(() => !$("explorer").hidden && $("connect-status").textContent === "Auto-connected via USB.", "files auto-reconnect");
+  assert.equal(getRequestCount(), 0, "requestPort must not be called for auto-reconnect");
+  assert.equal($("d-name").textContent, "Testy");
+  assert.match($("file-list").textContent, /subghz\//);
+
+  // Leaving page triggers pagehide teardown without setting manual disconnect opt-out
+  window.dispatchEvent(new window.Event("pagehide"));
+  await until(() => port.closed === true, "pagehide port close");
+  assert.ok(flipper.received.some((m) => m.content === "stopSession"), "pagehide should stop RPC session");
+  assert.equal(window.sessionStorage.getItem(MANUAL_DISCONNECT_KEY), null);
+
+  // Manual Disconnect sets sessionStorage opt-out flag
+  const { window: w2, $: $2 } = await openFilesPage({
+    seed: seedSampleSd,
+    getPorts: (f) => [fakePort(f)],
+  });
+  await until(() => !$2("explorer").hidden, "second page auto-reconnect");
+  $2("disconnect").click();
+  await until(() => $2("connect-status").textContent === "Disconnected.", "manual disconnect");
+  assert.equal(w2.sessionStorage.getItem(MANUAL_DISCONNECT_KEY), "1");
+
+  // Subsequent page load with opt-out flag stays disconnected
+  const { $: $3, getRequestCount: req3 } = await openFilesPage({
+    seed: seedSampleSd,
+    getPorts: (f) => [fakePort(f)],
+    manualDisconnected: true,
+  });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal($3("explorer").hidden, true);
+  assert.equal(req3(), 0);
 });
 
 test("maintains keyboard focus across connect, navigateTo, switchRoot, sorting, runBusy actions, and disconnect", async () => {
