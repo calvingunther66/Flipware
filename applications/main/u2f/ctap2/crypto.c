@@ -410,6 +410,15 @@ static const uint8_t host_test_enclave_key[32] = {
     0x46, 0x6C, 0x69, 0x70, 0x77, 0x61, 0x72, 0x65, 0x54, 0x65, 0x73, 0x74, 0x45, 0x6E, 0x63, 0x6C,
     0x61, 0x76, 0x65, 0x4B, 0x65, 0x79, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39,
 };
+static uint32_t host_test_enclave_seal_count = 0;
+
+void fido2_crypto_test_reset_enclave_seal_count(void) {
+    host_test_enclave_seal_count = 0;
+}
+
+uint32_t fido2_crypto_test_get_enclave_seal_count(void) {
+    return host_test_enclave_seal_count;
+}
 #endif
 
 bool fido2_crypto_enclave_ensure(void) {
@@ -434,6 +443,7 @@ bool fido2_crypto_enclave_seal(
     furi_hal_crypto_enclave_unload_key(FURI_HAL_CRYPTO_ENCLAVE_UNIQUE_KEY_SLOT);
     return ok;
 #else
+    host_test_enclave_seal_count++;
     return fido2_crypto_aes256_cbc_encrypt(host_test_enclave_key, iv, plain, sealed, len);
 #endif
 }

@@ -145,6 +145,13 @@ static bool passkey_derive_mac_key(uint8_t out_key[32]) {
     return fido2_crypto_enclave_seal(domain_iv, domain_const, out_key, 32);
 }
 
+static bool passkey_ensure_mac_key(uint8_t mac_key[32], bool* mac_key_ready) {
+    if(*mac_key_ready) return true;
+    if(!passkey_derive_mac_key(mac_key)) return false;
+    *mac_key_ready = true;
+    return true;
+}
+
 static void passkey_random_filename(char out[40]) {
     static const char hex[] = "0123456789abcdef";
     uint8_t rnd[PASSKEY_FILENAME_RAND_BYTES];
@@ -230,19 +237,18 @@ bool passkey_store_atomic_write(
 #endif
 }
 
-bool passkey_store_read_file(
+#ifndef U2F_HOST_TEST
+static bool passkey_store_read_file_with_handle(
+    File* file,
     const char* dir,
     const char* filename,
     uint8_t* buf,
     size_t capacity,
     size_t* out_len) {
-    if(!dir || !filename || !buf || !out_len) return false;
+    if(!file || !dir || !filename || !buf || !out_len) return false;
     char path[192];
     snprintf(path, sizeof(path), "%s/%s", dir, filename);
 
-#ifndef U2F_HOST_TEST
-    Storage* storage = furi_record_open(RECORD_STORAGE);
-    File* file = storage_file_alloc(storage);
     bool ok = false;
     if(storage_file_open(file, path, FSAM_READ, FSOM_OPEN_EXISTING)) {
         uint64_t fsize = storage_file_size(file);
@@ -253,12 +259,39 @@ bool passkey_store_read_file(
                 ok = true;
             }
         }
-        storage_file_close(file);
     }
+    storage_file_close(file);
+    return ok;
+}
+
+static bool passkey_store_remove_file_with_storage(
+    Storage* storage,
+    const char* dir,
+    const char* filename) {
+    if(!storage || !dir || !filename) return false;
+    char path[192];
+    snprintf(path, sizeof(path), "%s/%s", dir, filename);
+    return storage_simply_remove(storage, path);
+}
+#endif
+
+bool passkey_store_read_file(
+    const char* dir,
+    const char* filename,
+    uint8_t* buf,
+    size_t capacity,
+    size_t* out_len) {
+    if(!dir || !filename || !buf || !out_len) return false;
+#ifndef U2F_HOST_TEST
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+    bool ok = passkey_store_read_file_with_handle(file, dir, filename, buf, capacity, out_len);
     storage_file_free(file);
     furi_record_close(RECORD_STORAGE);
     return ok;
 #else
+    char path[192];
+    snprintf(path, sizeof(path), "%s/%s", dir, filename);
     FILE* f = fopen(path, "rb");
     if(!f) return false;
     size_t got = fread(buf, 1, capacity, f);
@@ -273,14 +306,14 @@ bool passkey_store_read_file(
 
 bool passkey_store_remove_file(const char* dir, const char* filename) {
     if(!dir || !filename) return false;
-    char path[192];
-    snprintf(path, sizeof(path), "%s/%s", dir, filename);
 #ifndef U2F_HOST_TEST
     Storage* storage = furi_record_open(RECORD_STORAGE);
-    bool ok = storage_simply_remove(storage, path);
+    bool ok = passkey_store_remove_file_with_storage(storage, dir, filename);
     furi_record_close(RECORD_STORAGE);
     return ok;
 #else
+    char path[192];
+    snprintf(path, sizeof(path), "%s/%s", dir, filename);
     return unlink(path) == 0;
 #endif
 }
@@ -553,9 +586,10 @@ static bool passkey_seal_record_file(
 static bool passkey_unseal_record_file(
     const uint8_t* file_data,
     size_t file_len,
+    const uint8_t mac_key[32],
     Fido2CredentialRecord* rec) {
     size_t min_len = PASSKEY_SEALED_HDR_LEN + FIDO2_WRAP_IV_LEN + 16U + PASSKEY_HMAC_LEN;
-    if(!file_data || !rec || file_len < min_len) return false;
+    if(!file_data || !mac_key || !rec || file_len < min_len) return false;
 
     if(passkey_read_le32(file_data) != PASSKEY_SEALED_MAGIC ||
        passkey_read_le32(file_data + 4) != PASSKEY_SEALED_VERSION) {
@@ -570,13 +604,9 @@ static bool passkey_unseal_record_file(
     const uint8_t* ct = iv + FIDO2_WRAP_IV_LEN;
     const uint8_t* tag = file_data + authed_len;
 
-    uint8_t mac_key[32];
     uint8_t expected_tag[32];
-    bool mac_ok =
-        passkey_derive_mac_key(mac_key) &&
-        fido2_crypto_hmac_sha256(mac_key, sizeof(mac_key), file_data, authed_len, expected_tag) &&
-        fido2_crypto_constant_time_equal(tag, expected_tag, PASSKEY_HMAC_LEN);
-    fido2_crypto_secure_zero(mac_key, sizeof(mac_key));
+    bool mac_ok = fido2_crypto_hmac_sha256(mac_key, 32, file_data, authed_len, expected_tag) &&
+                  fido2_crypto_constant_time_equal(tag, expected_tag, PASSKEY_HMAC_LEN);
     fido2_crypto_secure_zero(expected_tag, sizeof(expected_tag));
     if(!mac_ok) return false;
 
@@ -633,9 +663,13 @@ bool passkey_store_init(Fido2CredentialStore* store, const char* dir) {
         return false;
     }
 
+    uint8_t mac_key[32] = {0};
+    bool mac_key_ready = false;
+
 #ifndef U2F_HOST_TEST
     Storage* storage = furi_record_open(RECORD_STORAGE);
     File* dir_file = storage_file_alloc(storage);
+    File* entry_file = storage_file_alloc(storage);
     FileInfo fileinfo;
     char name[128];
     if(storage_dir_open(dir_file, dir)) {
@@ -643,13 +677,16 @@ bool passkey_store_init(Fido2CredentialStore* store, const char* dir) {
               storage_dir_read(dir_file, &fileinfo, name, sizeof(name))) {
             if(file_info_is_dir(&fileinfo) || !passkey_ends_with_pk(name)) continue;
             size_t flen = 0;
-            if(passkey_store_read_file(dir, name, io, PASSKEY_RECORD_MAX_IO, &flen) &&
-               passkey_unseal_record_file(io, flen, rec)) {
+            if(passkey_store_read_file_with_handle(
+                   entry_file, dir, name, io, PASSKEY_RECORD_MAX_IO, &flen) &&
+               passkey_ensure_mac_key(mac_key, &mac_key_ready) &&
+               passkey_unseal_record_file(io, flen, mac_key, rec)) {
                 passkey_index_from_record(rec, name, &store->entries[store->count++]);
             }
         }
         storage_dir_close(dir_file);
     }
+    storage_file_free(entry_file);
     storage_file_free(dir_file);
     furi_record_close(RECORD_STORAGE);
 #else
@@ -660,7 +697,8 @@ bool passkey_store_init(Fido2CredentialStore* store, const char* dir) {
             if(!passkey_ends_with_pk(ent->d_name)) continue;
             size_t flen = 0;
             if(passkey_store_read_file(dir, ent->d_name, io, PASSKEY_RECORD_MAX_IO, &flen) &&
-               passkey_unseal_record_file(io, flen, rec)) {
+               passkey_ensure_mac_key(mac_key, &mac_key_ready) &&
+               passkey_unseal_record_file(io, flen, mac_key, rec)) {
                 passkey_index_from_record(rec, ent->d_name, &store->entries[store->count++]);
             }
         }
@@ -668,6 +706,7 @@ bool passkey_store_init(Fido2CredentialStore* store, const char* dir) {
     }
 #endif
 
+    fido2_crypto_secure_zero(mac_key, sizeof(mac_key));
     fido2_crypto_secure_zero(io, PASSKEY_RECORD_MAX_IO);
     fido2_crypto_secure_zero(rec, sizeof(*rec));
     free(io);
@@ -795,8 +834,11 @@ bool passkey_store_load_by_index(
     uint8_t* io = malloc(PASSKEY_RECORD_MAX_IO);
     if(!io) return false;
     size_t io_len = 0;
+    uint8_t mac_key[32] = {0};
     bool ok = passkey_store_read_file(dir, entry->filename, io, PASSKEY_RECORD_MAX_IO, &io_len) &&
-              passkey_unseal_record_file(io, io_len, out_record);
+              passkey_derive_mac_key(mac_key) &&
+              passkey_unseal_record_file(io, io_len, mac_key, out_record);
+    fido2_crypto_secure_zero(mac_key, sizeof(mac_key));
     fido2_crypto_secure_zero(io, PASSKEY_RECORD_MAX_IO);
     free(io);
     return ok;
@@ -952,22 +994,27 @@ bool passkey_store_delete_resident_for_user(
 
 bool passkey_store_wipe_all(Fido2CredentialStore* store, const char* dir) {
     if(!store || !dir) return false;
-    while(store->count > 0) {
-        passkey_store_delete_by_index(store, dir, store->count - 1);
-    }
-    passkey_store_remove_file(dir, "pin.dat");
-    passkey_store_remove_file(dir, "uv_pin.dat");
-
-    /* Also remove any remaining .pk files (e.g. from a rejected/corrupt store) */
 #ifndef U2F_HOST_TEST
     Storage* storage = furi_record_open(RECORD_STORAGE);
+    while(store->count > 0) {
+        size_t idx = store->count - 1;
+        if(store->entries[idx].filename[0]) {
+            passkey_store_remove_file_with_storage(storage, dir, store->entries[idx].filename);
+        }
+        memset(&store->entries[idx], 0, sizeof(store->entries[0]));
+        store->count--;
+    }
+    passkey_store_remove_file_with_storage(storage, dir, "pin.dat");
+    passkey_store_remove_file_with_storage(storage, dir, "uv_pin.dat");
+
+    /* Also remove any remaining .pk files (e.g. from a rejected/corrupt store) */
     File* dir_file = storage_file_alloc(storage);
     FileInfo fileinfo;
     char name[128];
     if(storage_dir_open(dir_file, dir)) {
         while(storage_dir_read(dir_file, &fileinfo, name, sizeof(name))) {
             if(!file_info_is_dir(&fileinfo) && passkey_ends_with_pk(name)) {
-                passkey_store_remove_file(dir, name);
+                passkey_store_remove_file_with_storage(storage, dir, name);
             }
         }
         storage_dir_close(dir_file);
@@ -975,6 +1022,13 @@ bool passkey_store_wipe_all(Fido2CredentialStore* store, const char* dir) {
     storage_file_free(dir_file);
     furi_record_close(RECORD_STORAGE);
 #else
+    while(store->count > 0) {
+        passkey_store_delete_by_index(store, dir, store->count - 1);
+    }
+    passkey_store_remove_file(dir, "pin.dat");
+    passkey_store_remove_file(dir, "uv_pin.dat");
+
+    /* Also remove any remaining .pk files (e.g. from a rejected/corrupt store) */
     DIR* d = opendir(dir);
     if(d) {
         struct dirent* ent;
@@ -1022,8 +1076,12 @@ static uint32_t passkey_rtc_pack_epoch(const PasskeyStoreState* state) {
            0x1UL;
 }
 
-static bool
-    passkey_rtc_compute_tag_ex(const PasskeyStoreState* state, bool legacy_v2, uint32_t* out_tag) {
+static bool passkey_rtc_compute_tag_ex(
+    const PasskeyStoreState* state,
+    bool legacy_v2,
+    const uint8_t mac_key[32],
+    uint32_t* out_tag) {
+    if(!state || !mac_key || !out_tag) return false;
     uint8_t msg[13 + 15];
     memcpy(msg, "RTC_ANCHOR_V", 12);
     msg[12] = legacy_v2 ? '2' : '3';
@@ -1041,20 +1099,20 @@ static bool
         msg_len = 28;
     }
 
-    uint8_t mac_key[32];
     uint8_t digest[32];
-    bool ok = passkey_derive_mac_key(mac_key) &&
-              fido2_crypto_hmac_sha256(mac_key, sizeof(mac_key), msg, msg_len, digest);
+    bool ok = fido2_crypto_hmac_sha256(mac_key, 32, msg, msg_len, digest);
     if(ok) {
         *out_tag = passkey_read_le32(digest);
     }
-    fido2_crypto_secure_zero(mac_key, sizeof(mac_key));
     fido2_crypto_secure_zero(digest, sizeof(digest));
     return ok;
 }
 
-static bool passkey_rtc_compute_tag(const PasskeyStoreState* state, uint32_t* out_tag) {
-    return passkey_rtc_compute_tag_ex(state, false, out_tag);
+static bool passkey_rtc_compute_tag(
+    const PasskeyStoreState* state,
+    const uint8_t mac_key[32],
+    uint32_t* out_tag) {
+    return passkey_rtc_compute_tag_ex(state, false, mac_key, out_tag);
 }
 
 static bool passkey_int_read_file(PasskeyIntStateFile* out_file) {
@@ -1122,30 +1180,24 @@ static bool passkey_int_write_file(const PasskeyIntStateFile* in_file) {
 #endif
 }
 
-static bool passkey_int_unseal(PasskeyIntStatePlain* out_plain) {
-    PasskeyIntStateFile file;
-    if(!passkey_int_read_file(&file)) return false;
+static bool passkey_int_unseal(
+    const PasskeyIntStateFile* file,
+    const uint8_t mac_key[32],
+    PasskeyIntStatePlain* out_plain) {
+    if(!file || !mac_key || !out_plain) return false;
 
-    uint8_t mac_key[32];
     uint8_t digest[32];
-    bool mac_ok = passkey_derive_mac_key(mac_key) &&
-                  fido2_crypto_hmac_sha256(
-                      mac_key,
-                      sizeof(mac_key),
-                      (const uint8_t*)&file,
-                      sizeof(file.iv) + sizeof(file.sealed),
-                      digest) &&
-                  fido2_crypto_constant_time_equal(file.tag, digest, sizeof(file.tag));
-    fido2_crypto_secure_zero(mac_key, sizeof(mac_key));
+    bool mac_ok =
+        fido2_crypto_hmac_sha256(
+            mac_key, 32, (const uint8_t*)file, sizeof(file->iv) + sizeof(file->sealed), digest) &&
+        fido2_crypto_constant_time_equal(file->tag, digest, sizeof(file->tag));
     fido2_crypto_secure_zero(digest, sizeof(digest));
     if(!mac_ok) {
-        fido2_crypto_secure_zero(&file, sizeof(file));
         return false;
     }
 
-    bool ok =
-        fido2_crypto_enclave_unseal(file.iv, file.sealed, (uint8_t*)out_plain, sizeof(*out_plain));
-    fido2_crypto_secure_zero(&file, sizeof(file));
+    bool ok = fido2_crypto_enclave_unseal(
+        file->iv, file->sealed, (uint8_t*)out_plain, sizeof(*out_plain));
     if(!ok || out_plain->magic != PASSKEY_STATE_MAGIC ||
        out_plain->pin_retries > FIDO2_PIN_RETRIES_MAX ||
        (out_plain->state_v2_init != 0 && out_plain->uv_pin_retries > FIDO2_UV_PIN_RETRIES_MAX)) {
@@ -1155,7 +1207,8 @@ static bool passkey_int_unseal(PasskeyIntStatePlain* out_plain) {
     return true;
 }
 
-static bool passkey_state_persist_raw(const PasskeyStoreState* state) {
+static bool
+    passkey_state_persist_raw_with_key(const PasskeyStoreState* state, const uint8_t mac_key[32]) {
     PasskeyIntStatePlain plain = {
         .magic = PASSKEY_STATE_MAGIC,
         .generation = state->generation,
@@ -1176,19 +1229,13 @@ static bool passkey_state_persist_raw(const PasskeyStoreState* state) {
     memset(&file, 0, sizeof(file));
     fido2_crypto_random(file.iv, sizeof(file.iv));
 
-    uint8_t mac_key[32];
     uint8_t digest[32];
     uint32_t rtc_tag = 0;
     bool ok =
-        passkey_derive_mac_key(mac_key) &&
         fido2_crypto_enclave_seal(file.iv, (const uint8_t*)&plain, file.sealed, sizeof(plain)) &&
         fido2_crypto_hmac_sha256(
-            mac_key,
-            sizeof(mac_key),
-            (const uint8_t*)&file,
-            sizeof(file.iv) + sizeof(file.sealed),
-            digest) &&
-        passkey_rtc_compute_tag(state, &rtc_tag);
+            mac_key, 32, (const uint8_t*)&file, sizeof(file.iv) + sizeof(file.sealed), digest) &&
+        passkey_rtc_compute_tag(state, mac_key, &rtc_tag);
     if(ok) {
         memcpy(file.tag, digest, sizeof(file.tag));
         ok = passkey_int_write_file(&file);
@@ -1200,8 +1247,15 @@ static bool passkey_state_persist_raw(const PasskeyStoreState* state) {
 
     fido2_crypto_secure_zero(&plain, sizeof(plain));
     fido2_crypto_secure_zero(&file, sizeof(file));
-    fido2_crypto_secure_zero(mac_key, sizeof(mac_key));
     fido2_crypto_secure_zero(digest, sizeof(digest));
+    return ok;
+}
+
+static bool passkey_state_persist_raw(const PasskeyStoreState* state) {
+    uint8_t mac_key[32] = {0};
+    bool ok = passkey_derive_mac_key(mac_key) &&
+              passkey_state_persist_raw_with_key(state, mac_key);
+    fido2_crypto_secure_zero(mac_key, sizeof(mac_key));
     return ok;
 }
 
@@ -1213,8 +1267,19 @@ bool passkey_state_load(PasskeyStoreState* state) {
     uint32_t rtc_epoch = passkey_rtc_read(0);
     uint32_t rtc_tag = passkey_rtc_read(1);
 
+    uint8_t mac_key[32] = {0};
+    bool mac_key_ready = false;
+    bool ok = false;
+
+    PasskeyIntStateFile int_file;
     PasskeyIntStatePlain plain;
-    bool have_int = passkey_int_unseal(&plain);
+    bool have_int = false;
+    if(passkey_int_read_file(&int_file)) {
+        if(passkey_ensure_mac_key(mac_key, &mac_key_ready)) {
+            have_int = passkey_int_unseal(&int_file, mac_key, &plain);
+        }
+        fido2_crypto_secure_zero(&int_file, sizeof(int_file));
+    }
 
     if(!have_int) {
         if(rtc_epoch == 0 && rtc_tag == 0) {
@@ -1232,7 +1297,9 @@ bool passkey_state_load(PasskeyStoreState* state) {
             state->warning_seen = false;
             state->rollback_detected = false;
             state->initialized = true;
-            return passkey_state_persist_raw(state);
+            ok = passkey_ensure_mac_key(mac_key, &mac_key_ready) &&
+                 passkey_state_persist_raw_with_key(state, mac_key);
+            goto cleanup;
         }
         /* RTC indicates prior store, but /int state is missing or tampered */
         state->generation = (rtc_epoch >> 12) & PASSKEY_GEN_MAX;
@@ -1246,7 +1313,8 @@ bool passkey_state_load(PasskeyStoreState* state) {
         state->min_pin_length = FIDO2_MIN_PIN_LENGTH;
         state->rollback_detected = true;
         state->initialized = true;
-        return true;
+        ok = true;
+        goto cleanup;
     }
 
     bool legacy_state = (plain.state_v2_init < PASSKEY_STATE_VER_V3);
@@ -1277,16 +1345,17 @@ bool passkey_state_load(PasskeyStoreState* state) {
     if(rtc_epoch == 0 && rtc_tag == 0) {
         /* Cold battery-pull / RTC reset: gracefully re-anchor RTC from enclave-sealed /int */
         if(legacy_state) {
-            if(!passkey_state_persist_raw(state)) return false;
+            if(!passkey_state_persist_raw_with_key(state, mac_key)) goto cleanup;
         } else {
             uint32_t new_tag = 0;
-            if(!passkey_rtc_compute_tag(state, &new_tag)) return false;
+            if(!passkey_rtc_compute_tag(state, mac_key, &new_tag)) goto cleanup;
             passkey_rtc_write(0, passkey_rtc_pack_epoch(state));
             passkey_rtc_write(1, new_tag);
         }
         state->rollback_detected = false;
         state->initialized = true;
-        return true;
+        ok = true;
+        goto cleanup;
     }
 
     uint32_t rtc_gen = (rtc_epoch >> 12) & PASSKEY_GEN_MAX;
@@ -1304,12 +1373,13 @@ bool passkey_state_load(PasskeyStoreState* state) {
         state->uv_pin_locked_out = rtc_uv_locked;
         state->rollback_detected = true;
         state->initialized = true;
-        return true;
+        ok = true;
+        goto cleanup;
     }
 
     if(state->generation == rtc_gen) {
         uint32_t expected_tag = 0;
-        if(!passkey_rtc_compute_tag_ex(state, legacy_state, &expected_tag) ||
+        if(!passkey_rtc_compute_tag_ex(state, legacy_state, mac_key, &expected_tag) ||
            expected_tag != rtc_tag || state->pin_retries != rtc_retries ||
            state->pin_locked_out != rtc_locked || state->uv_pin_retries != rtc_uv_retries ||
            state->uv_pin_locked_out != rtc_uv_locked) {
@@ -1319,19 +1389,20 @@ bool passkey_state_load(PasskeyStoreState* state) {
             state->uv_pin_locked_out = rtc_uv_locked;
             state->rollback_detected = true;
             state->initialized = true;
-            return true;
+            ok = true;
+            goto cleanup;
         }
         if(legacy_state) {
             /* Migrate verified V1/V2 state to V3 and re-anchor RTC tag */
-            if(!passkey_state_persist_raw(state)) return false;
+            if(!passkey_state_persist_raw_with_key(state, mac_key)) goto cleanup;
         }
     } else {
         /* Enclave-sealed /int state is newer than RTC: sync RTC forward */
         if(legacy_state) {
-            if(!passkey_state_persist_raw(state)) return false;
+            if(!passkey_state_persist_raw_with_key(state, mac_key)) goto cleanup;
         } else {
             uint32_t new_tag = 0;
-            if(!passkey_rtc_compute_tag(state, &new_tag)) return false;
+            if(!passkey_rtc_compute_tag(state, mac_key, &new_tag)) goto cleanup;
             passkey_rtc_write(0, passkey_rtc_pack_epoch(state));
             passkey_rtc_write(1, new_tag);
         }
@@ -1339,7 +1410,11 @@ bool passkey_state_load(PasskeyStoreState* state) {
 
     state->rollback_detected = false;
     state->initialized = true;
-    return true;
+    ok = true;
+
+cleanup:
+    fido2_crypto_secure_zero(mac_key, sizeof(mac_key));
+    return ok;
 }
 
 bool passkey_state_save(PasskeyStoreState* state) {
