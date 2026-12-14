@@ -41,6 +41,8 @@ static void u2f_app_event_callback(U2fNotifyEvent evt, void* context) {
         view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventDisconnect);
     else if(evt == U2fNotifyError)
         view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventDataError);
+    else if(evt == U2fNotifyLocked)
+        view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventFido2Locked);
 }
 
 static Fido2ApprovalResult fido2_app_approval_cb(

@@ -6,6 +6,11 @@
 #define FURI_HAL_CRYPTO_ENCLAVE_UNIQUE_KEY_SLOT 1
 #define __REV(x)                                __builtin_bswap32(x)
 
+typedef enum {
+    FuriHalRtcFlagLock = (1 << 2),
+} FuriHalRtcFlag;
+
+bool furi_hal_rtc_is_flag_set(FuriHalRtcFlag flag);
 bool furi_hal_crypto_enclave_ensure_key(uint8_t slot);
 bool furi_hal_crypto_enclave_load_key(uint8_t slot, const uint8_t* iv);
 void furi_hal_crypto_enclave_unload_key(uint8_t slot);

@@ -261,7 +261,13 @@ async function connect() {
   const session = new RpcSession(transport, { log });
   try {
     await session.start();
-    const device = await inspectDevice(session);
+    const device = await inspectDevice(session, {
+      protobuf: false,
+      extStorage: true,
+      intStorage: false,
+      power: false,
+      extFiles: false,
+    });
     const installed = device.sdPresent && state.apps.length ? await scanInstalledApps(session, state.apps) : new Map();
 
     state.session = session;

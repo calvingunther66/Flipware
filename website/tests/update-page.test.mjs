@@ -1594,6 +1594,30 @@ test("reloading /update/ restores Dev channel from localStorage without breaking
   await until(() => /local-dev\.tgz is ready/.test($("package-status").textContent), "local tgz unpacked");
 });
 
+test("/update/ connect() continues to run all 6 diagnostic RPCs via inspectDevice(session)", async () => {
+  const { $, flipper } = await openPage();
+  await until(() => !$("connect").disabled, "ready to connect");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  const rpcs = flipper.received
+    .filter((m) => m.content !== "systemPingRequest")
+    .map((m) => {
+      if (m.content === "storageInfoRequest") return `storageInfoRequest(${m.storageInfoRequest.path})`;
+      if (m.content === "storageListRequest") return `storageListRequest(${m.storageListRequest.path})`;
+      return m.content;
+    });
+
+  assert.deepEqual(rpcs.slice(0, 6), [
+    "systemDeviceInfoRequest",
+    "systemProtobufVersionRequest",
+    "storageInfoRequest(/ext)",
+    "storageInfoRequest(/int)",
+    "systemPowerInfoRequest",
+    "storageListRequest(/ext)",
+  ]);
+});
+
 test("post-reboot polling timeout shows /faq/#stuck recovery link", async () => {
   const proto = await loadProto();
   const initialFlipper = new MockFlipper(proto);

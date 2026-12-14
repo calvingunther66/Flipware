@@ -253,6 +253,37 @@ test("/apps/ shows Web Serial notice and direct .fap download links on unsupport
   );
 });
 
+test("/apps/ connect() sends exactly 2 RPCs before scanInstalledApps", async (t) => {
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const rpcs = flipper.received
+    .filter((m) => m.content !== "systemPingRequest")
+    .map((m) => {
+      if (m.content === "storageInfoRequest") return `storageInfoRequest(${m.storageInfoRequest.path})`;
+      if (m.content === "storageListRequest") return `storageListRequest(${m.storageListRequest.path})`;
+      return m.content;
+    });
+
+  const firstScanIdx = rpcs.findIndex((r) => r.startsWith(`storageListRequest(${APPS_DIR}/`));
+  assert.ok(firstScanIdx >= 0, "expected scanInstalledApps to list app category folders");
+  assert.deepEqual(rpcs.slice(0, firstScanIdx), [
+    "systemDeviceInfoRequest",
+    "storageInfoRequest(/ext)",
+  ]);
+  assert.match(document.getElementById("device-summary").textContent, /Testy.*API 88\.3.*SD card .* free/);
+  assert.equal(document.getElementById("api-warning").hidden, true);
+});
+
 test("/apps/ omits aria-live on #app-list, debounces catalog count, and routes warnings to assertive announcer", async (t) => {
   const { window, document } = await openPage(t, {
     flipperOpts: {
