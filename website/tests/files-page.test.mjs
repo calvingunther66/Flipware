@@ -400,6 +400,37 @@ test("exposes accessible labels, hidden separators, select-all indeterminate sta
   assert.equal($("restore-input").getAttribute("aria-invalid"), null);
 });
 
+test("/files/ keeps #stage outside #progress[hidden] without aria-live and announces transfer stages and #restore-summary via shared announcer", async () => {
+  const { window, $ } = await openFilesPage({ seed: seedSampleSd });
+
+  const progress = $("progress");
+  const stage = $("stage");
+  assert.equal(progress.hidden, true);
+  assert.equal(progress.contains(stage), false, "#stage must be outside #progress[hidden]");
+  assert.equal(stage.getAttribute("aria-live"), null, "#stage must not duplicate aria-live");
+  assert.equal($("restore-summary").getAttribute("aria-live"), null);
+  assert.equal($("restore-summary").getAttribute("role"), null);
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Selecting a restore archive announces #restore-summary via the shared polite region.
+  const restoreArchive = await createTgz([
+    { name: "demo", type: "dir" },
+    { name: "demo/test.sub", type: "file", data: new TextEncoder().encode("sub-data") },
+  ]);
+  const fakeTgz = { name: "demo.tgz", size: restoreArchive.length, arrayBuffer: async () => restoreArchive.buffer };
+  $("restore-btn").click();
+  Object.defineProperty($("restore-input"), "files", { value: [fakeTgz], configurable: true });
+  $("restore-input").dispatchEvent(new window.Event("change"));
+  await until(() => !$("restore-start").disabled, "restore parsed");
+
+  const polite = $("a11y-announce-polite");
+  assert.ok(polite, "shared polite announcer mounted");
+  assert.equal(polite.textContent, $("restore-summary").textContent);
+  assert.match(polite.textContent, /Ready: 1 file, 1 folder/);
+});
+
 function makeFakeFile(name, content, webkitRelativePath = "") {
   const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
   return {
