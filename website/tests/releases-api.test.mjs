@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { loadReleases, loadPackageSha256, REPO } from "../public/js/releases-api.js";
+import { loadReleases, loadPackageSha256, classifyChannel, REPO } from "../public/js/releases-api.js";
 
 const SUM = "a".repeat(64);
 const PKG = "flipper-z-f7-update-flpw-test.tgz";
@@ -169,6 +169,7 @@ test("view=installer falls back to GitHub and trims to installer fields without 
       tag: "flpw-test",
       name: "flpw-test",
       prerelease: false,
+      channel: "release",
       date: "2026-12-07T00:00:00Z",
       package: { name: PKG, size: 123 },
       hasSums: true,
@@ -177,6 +178,7 @@ test("view=installer falls back to GitHub and trims to installer fields without 
       tag: "flpw-empty",
       name: "flpw-empty",
       prerelease: false,
+      channel: "release",
       date: "2026-12-07T00:00:00Z",
       package: null,
       hasSums: false,
@@ -198,4 +200,47 @@ test("loadPackageSha256 respects hasSums on installer-view releases without asse
   assert.equal(await loadPackageSha256(withSums, fn), SUM);
   assert.equal(withSums.package.sha256, SUM);
   assert.deepEqual(calls, ["/api/download/flpw-test/SHA256SUMS"]);
+});
+
+test("GitHub fallback classifies dev, rc, and release channels and resolves flpw-dev checksum", async () => {
+  const devPkg = "flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz";
+  const devSum = "d".repeat(64);
+  const devGh = {
+    tag_name: "flpw-dev",
+    name: "flpw-dev-a1b2c3d4",
+    draft: false,
+    prerelease: true,
+    published_at: "2026-12-12T00:00:00Z",
+    html_url: `https://github.com/${REPO}/releases/tag/flpw-dev`,
+    body: "Unreleased notes",
+    assets: [
+      { name: devPkg, size: 456, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/${devPkg}` },
+      { name: "SHA256SUMS", size: 99, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/SHA256SUMS` },
+    ],
+  };
+  const rcGh = {
+    ...ghRelease,
+    tag_name: "flpw-003-rc1",
+    name: "flpw-003-rc1",
+    prerelease: true,
+  };
+  const { fn } = mock({
+    "/api/releases?view=installer": () => Response.json({ error: "rate limited" }, { status: 502 }),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json([devGh, rcGh, ghRelease]),
+    "/api/download/flpw-dev/SHA256SUMS": () => new Response(`${devSum}  ${devPkg}\n`),
+  });
+  const got = await loadReleases(fn, { view: "installer" });
+  assert.equal(got.source, "github");
+  assert.deepEqual(
+    got.releases.map((r) => [r.tag, r.channel]),
+    [
+      ["flpw-dev", "dev"],
+      ["flpw-003-rc1", "rc"],
+      ["flpw-test", "release"],
+    ],
+  );
+  assert.equal(classifyChannel({ tag_name: "flpw-dev" }), "dev");
+  const devEntry = got.releases[0];
+  assert.equal(await loadPackageSha256(devEntry, fn), devSum);
+  assert.equal(devEntry.package.sha256, devSum);
 });

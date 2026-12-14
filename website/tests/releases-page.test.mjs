@@ -71,7 +71,14 @@ test("renders multiple releases and announces plural count", async () => {
   await until(() => $("releases").getAttribute("aria-busy") === null, "releases load");
   assert.equal($("releases-status").textContent, "Loaded 2 releases.");
   assert.equal($("releases-status").classList.contains("bad"), false);
-  assert.equal($("releases").querySelectorAll("article.release").length, 2);
+  const cards = $("releases").querySelectorAll("article.release");
+  assert.equal(cards.length, 2);
+  assert.equal(cards[0].id, "flpw-002");
+  const install0 = cards[0].querySelector('a[data-cta="release_install"]');
+  assert.equal(install0?.getAttribute("href"), "/update/?tag=flpw-002");
+  assert.equal(cards[1].id, "flpw-001");
+  const install1 = cards[1].querySelector('a[data-cta="release_install"]');
+  assert.equal(install1?.getAttribute("href"), "/update/?tag=flpw-001");
 });
 
 test("announces singular count when one release is loaded", async () => {
@@ -200,4 +207,32 @@ test("surfaces VGM .uf2 download and links to /vgm/ when a release includes a .u
     uf2Link.getAttribute("href"),
     "https://github.com/calvingunther66/flipware/releases/download/flpw-003/flipware-vgm-flpw-003.uf2",
   );
+});
+
+test("filters channel === 'dev' rolling builds out of the tagged release list", async () => {
+  const devRel = {
+    ...sampleRelease("flpw-dev"),
+    name: "flpw-dev-a1b2c3d4",
+    prerelease: true,
+    channel: "dev",
+  };
+  const rcRel = {
+    ...sampleRelease("flpw-003-rc1"),
+    prerelease: true,
+    channel: "rc",
+  };
+  const stableRel = {
+    ...sampleRelease("flpw-002"),
+    channel: "release",
+  };
+  const { $ } = await openPage(async (url) => {
+    if (url === "/api/releases") {
+      return Response.json({ releases: [devRel, rcRel, stableRel] });
+    }
+    return new Response("{}", { status: 404 });
+  });
+  await until(() => $("releases").getAttribute("aria-busy") === null, "filtered releases load");
+  const ids = [...$("releases").querySelectorAll("article.release")].map((a) => a.id);
+  assert.deepEqual(ids, ["flpw-003-rc1", "flpw-002"]);
+  assert.equal($("releases-status").textContent, "Loaded 2 releases.");
 });

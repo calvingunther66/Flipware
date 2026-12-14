@@ -7,7 +7,8 @@
   release.py is-prerelease TAG    (prints "true" or "false")
 
 Release tags look like `flpw-001`; release candidates add `-rcN`, for example
-`flpw-001-rc1`, and are published as pre-releases.
+`flpw-001-rc1`, and are published as pre-releases. The rolling `flpw-dev` tag
+is also published as a pre-release from `dev` pushes using `## Unreleased`.
 """
 
 import argparse
@@ -16,11 +17,14 @@ import os
 import re
 import sys
 
+DEV_TAG = "flpw-dev"
 TAG_RE = re.compile(r"flpw-(?P<number>[0-9]+)(?P<rc>-rc[0-9]+)?")
 
 
 def parse_tag(tag):
-    """Return (base_tag, is_rc) for a release tag, or None if it isn't one."""
+    """Return (base_tag, is_prerelease) for a release tag, or None if it isn't one."""
+    if tag == DEV_TAG:
+        return DEV_TAG, True
     match = TAG_RE.fullmatch(tag)
     if match is None:
         return None
@@ -58,8 +62,14 @@ def release_notes_body(changelog, tag):
     A final release (`flpw-001`) needs its own section: the maintainer renames
     `## Unreleased` before tagging. A release candidate is cut earlier, so it
     uses its own section if there is one, then the final tag's section, then
-    `## Unreleased`.
+    `## Unreleased`. The rolling `flpw-dev` pre-release always uses
+    `## Unreleased` (falling back to a short notice if empty).
     """
+    if tag == DEV_TAG:
+        return (
+            extract_section(changelog, "Unreleased")
+            or "No unreleased changelog entries yet."
+        )
     parsed = parse_tag(tag)
     candidates = [tag]
     if parsed is not None and parsed[1]:
@@ -71,7 +81,36 @@ def release_notes_body(changelog, tag):
     return None
 
 
-def render_notes(template, tag, changelog_body):
+def render_dev_notes(changelog_body, commit=None):
+    short_sha = commit[:8] if commit else None
+    base_url = f"https://github.com/calvingunther66/Flipware/releases/download/{DEV_TAG}"
+    commit_line = (
+        f"Built from `dev` commit [`{short_sha}`](https://github.com/calvingunther66/Flipware/commit/{commit}). "
+        if commit
+        else "Built from the latest `dev` commit. "
+    )
+    pkg_name = (
+        f"flipper-z-f7-update-{DEV_TAG}-{short_sha}.tgz"
+        if short_sha
+        else f"flipper-z-f7-update-{DEV_TAG}.tgz"
+    )
+    return (
+        f"> **Development build.** {commit_line}"
+        "Expect bugs, and back up your SD card first.\n\n"
+        "## ⬇️ Download\n"
+        f">### [🐬 qFlipper / web installer package (.tgz)]({base_url}/{pkg_name})\n\n"
+        f"- [`SHA256SUMS`]({base_url}/SHA256SUMS): checksum for the package above. "
+        "Check a download with `sha256sum --check --ignore-missing SHA256SUMS`\n\n"
+        "See all unreleased changes in [`CHANGELOG.md`](https://github.com/calvingunther66/Flipware/blob/dev/CHANGELOG.md#unreleased). "
+        "Questions or problems: [open an issue](https://github.com/calvingunther66/Flipware/issues/new/choose).\n\n"
+        "## 🚀 Changelog\n"
+        f"{changelog_body}\n"
+    )
+
+
+def render_notes(template, tag, changelog_body, commit=None):
+    if tag == DEV_TAG:
+        return render_dev_notes(changelog_body, commit=commit)
     prerelease_note = ""
     if is_prerelease(tag):
         prerelease_note = (
@@ -98,7 +137,7 @@ def sha256sums(paths):
 def cmd_notes(args):
     if parse_tag(args.tag) is None:
         sys.exit(
-            f"'{args.tag}' is not a release tag (expected flpw-001 or flpw-001-rc1)."
+            f"'{args.tag}' is not a release tag (expected flpw-001, flpw-001-rc1, or flpw-dev)."
         )
     with open(args.changelog, "r") as f:
         body = release_notes_body(f.read(), args.tag)
@@ -111,7 +150,7 @@ def cmd_notes(args):
     with open(args.template, "r") as f:
         template = f.read()
     with open(args.out, "w") as f:
-        f.write(render_notes(template, args.tag, body))
+        f.write(render_notes(template, args.tag, body, commit=args.commit))
 
 
 def cmd_sums(args):
@@ -122,7 +161,7 @@ def cmd_sums(args):
 def cmd_check_tag(args):
     if parse_tag(args.tag) is None:
         sys.exit(
-            f"'{args.tag}' is not a release tag (expected flpw-001 or flpw-001-rc1)."
+            f"'{args.tag}' is not a release tag (expected flpw-001, flpw-001-rc1, or flpw-dev)."
         )
 
 
@@ -139,6 +178,7 @@ def main():
     p.add_argument("--changelog", required=True)
     p.add_argument("--template", required=True)
     p.add_argument("--out", required=True)
+    p.add_argument("--commit", default=None)
     p.set_defaults(func=cmd_notes)
 
     p = sub.add_parser("sums")

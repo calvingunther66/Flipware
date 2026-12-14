@@ -54,9 +54,24 @@
           </div>
         </fieldset>
         <div id="release-pick">
-          <select id="release" aria-label="Release"><option>Loading releases…</option></select>
-          <label class="small"><input type="checkbox" id="show-pre"> Show pre-releases</label>
+          <div class="channel-toggle" role="group" aria-label="Firmware channel">
+            <button type="button" class="channel-btn" id="channel-release" data-channel="release" aria-pressed="true">Release</button>
+            <button type="button" class="channel-btn" id="channel-dev" data-channel="dev" aria-pressed="false">Dev</button>
+          </div>
+          <div id="release-controls">
+            <select id="release" aria-label="Release"><option>Loading releases…</option></select>
+            <label class="small"><input type="checkbox" id="show-pre"> Show pre-releases</label>
+          </div>
+          <div id="dev-summary" class="dev-summary" hidden>
+            <p id="dev-build-title" class="dev-build-title"></p>
+            <p id="dev-build-meta" class="note small"></p>
+          </div>
           <p id="release-info" class="note small"></p>
+          <details id="release-notes" class="release-notes" hidden>
+            <summary>Release notes</summary>
+            <div id="release-notes-body" class="notes"></div>
+          </details>
+          <p id="dev-warning" class="dev-warning" hidden>! Built from the latest dev commit. Expect bugs and back up your SD card first.</p>
         </div>
         <div id="file-pick" hidden>
           <label class="field-label" for="file">Firmware update package (.tgz)</label>
@@ -124,6 +139,7 @@
           <div class="meta-row"><dt>Internal:</dt><dd id="d-int"></dd></div>
           <div class="meta-row"><dt>Databases:</dt><dd id="d-db"></dd></div>
         </dl>
+        <p id="version-status" class="version-status" hidden></p>
         <p id="sd-hint" class="device-hint" hidden>Having trouble detecting your SD card? See the <a href="/faq/#no-answer">Troubleshooting FAQ</a>.</p>
       </aside>
     </div>
