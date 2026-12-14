@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light dark;
   --bg: #f4f4ef;
   --surface: #ffffff;
   --ink: #111111;
@@ -358,7 +359,6 @@ input[type="file"]:focus-visible {
   display: inline-flex;
   border: 1.5px solid var(--ink);
   border-radius: 6px;
-  overflow: hidden;
   margin-bottom: 14px;
 }
 
@@ -369,6 +369,16 @@ input[type="file"]:focus-visible {
   color: var(--ink);
   font: 500 14px var(--mono);
   cursor: pointer;
+}
+
+.channel-btn:first-child {
+  border-top-left-radius: 4.5px;
+  border-bottom-left-radius: 4.5px;
+}
+
+.channel-btn:last-child {
+  border-top-right-radius: 4.5px;
+  border-bottom-right-radius: 4.5px;
 }
 
 .channel-btn + .channel-btn {
@@ -392,7 +402,9 @@ input[type="file"]:focus-visible {
 
 .channel-btn:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline-offset: 2px;
+  position: relative;
+  z-index: 1;
 }
 
 .dev-summary {
@@ -857,7 +869,7 @@ th { background: var(--surface); font-family: var(--mono); }
   flex-wrap: wrap;
 }
 
-.root-btn { border-color: var(--line); }
+.root-btn { border-color: var(--control-border); }
 .root-btn:hover:not(:disabled) { border-color: var(--ink); }
 .root-btn[aria-pressed="true"] {
   background: var(--ink);
@@ -865,7 +877,7 @@ th { background: var(--surface); font-family: var(--mono); }
   border-color: var(--ink);
 }
 
-.explorer-actions .btn-sm { border-color: var(--line); }
+.explorer-actions .btn-sm { border-color: var(--control-border); }
 .explorer-actions .btn-sm:hover:not(:disabled) { border-color: var(--ink); }
 
 .breadcrumb-bar {
@@ -890,7 +902,10 @@ th { background: var(--surface); font-family: var(--mono); }
 }
 
 .crumb-btn {
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 4px;
   border: 0;
   background: none;
   color: var(--ink);
@@ -1001,7 +1016,7 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
   font: 14px var(--mono);
   color: var(--ink);
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 6px;
   padding: 8px 10px;
 }
@@ -1063,7 +1078,7 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
   font: 14px var(--sans);
   color: var(--ink);
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   padding: 9px 12px 9px 34px;
 }
@@ -1084,7 +1099,7 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
   display: inline-flex;
   align-items: center;
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   padding: 3px;
   gap: 2px;
@@ -1152,6 +1167,7 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
   text-decoration: none;
   flex-shrink: 0;
 }
+.pack-source { border-color: var(--control-border); }
 .pack-source:hover { color: var(--ink); border-color: var(--ink); }
 .pack-badge-update {
   color: var(--bg);
@@ -1212,20 +1228,34 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
 .pack-dots {
   display: flex;
   justify-content: center;
-  gap: 6px;
+  gap: 0;
   margin-top: 8px;
 }
 .pack-dot {
-  width: 7px;
-  height: 7px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: rgba(17, 17, 17, 0.25);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
 }
-.pack-dot.active {
+.pack-dot::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(17, 17, 17, 0.55);
+}
+.pack-dot.active::after {
   background: #111111;
+}
+.pack-dot:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .pack-meta { display: grid; gap: 4px; }
@@ -1753,7 +1783,7 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
 .app-download:hover { text-decoration: underline; }
 
 .app-installed-btn {
-  border-color: var(--line);
+  border-color: var(--control-border);
   background: var(--bg);
   color: var(--muted);
 }

@@ -77,6 +77,17 @@ test("interactive controls use 1px solid var(--control-border) and define :focus
   assert.match(focusRule[1], /outline-offset:\s*2px;/);
 });
 
+function compositeOver(fgRgb, alpha, bgRgb) {
+  return fgRgb.map((c, i) => alpha * c + (1 - alpha) * bgRgb[i]);
+}
+
+function contrastRatioRgb(rgb1, rgb2) {
+  const l1 = relativeLuminance(rgb1);
+  const l2 = relativeLuminance(rgb2);
+  const [bright, dark] = l1 >= l2 ? [l1, l2] : [l2, l1];
+  return (bright + 0.05) / (dark + 0.05);
+}
+
 test("decorative structural borders keep var(--line)", () => {
   const decorativeSelectors = [
     /section\s*\{[^}]*border-top:\s*1px solid var\(--line\);/,
@@ -84,6 +95,8 @@ test("decorative structural borders keep var(--line)", () => {
     /\bpre\s*\{[^}]*border:\s*1px solid var\(--line\);/,
     /footer\s*\{[^}]*border-top:\s*1px solid var\(--line\);/,
     /\.panel\s*\{[^}]*border:\s*1px solid var\(--line\);/,
+    /\.pack-card\s*\{[^}]*border:\s*1px solid var\(--line\);/,
+    /\.file-table-wrap\s*\{[^}]*border:\s*1px solid var\(--line\);/,
     /\.release\s*\{[^}]*border(?:-top)?:\s*1px solid var\(--line\);/,
     /th,\s*td\s*\{[^}]*border:\s*1px solid var\(--line\);/,
     /\.faq details\s*\{[^}]*border:\s*1px solid var\(--line\);/,
@@ -91,4 +104,106 @@ test("decorative structural borders keep var(--line)", () => {
   for (const pattern of decorativeSelectors) {
     assert.match(css, pattern, `Expected decorative border rule to keep var(--line): ${pattern}`);
   }
+});
+
+test(":root declares color-scheme: light dark for native form controls", () => {
+  const rootMatch = css.match(/^:root\s*\{([^}]*)\}/m);
+  assert.ok(rootMatch, "Light :root block should exist");
+  assert.match(rootMatch[1], /color-scheme:\s*light dark;/);
+});
+
+test("shared interactive control borders reuse var(--control-border)", () => {
+  const controlSelectors = [
+    /\.root-btn\s*\{[^}]*border-color:\s*var\(--control-border\);/,
+    /\.explorer-actions\s+\.btn-sm\s*\{[^}]*border-color:\s*var\(--control-border\);/,
+    /\.text-input\s*\{[^}]*border:\s*1px solid var\(--control-border\);/,
+    /\.search-box\s+input\s*\{[^}]*border:\s*1px solid var\(--control-border\);/,
+    /\.filter-group\s*\{[^}]*border:\s*1px solid var\(--control-border\);/,
+    /\.pack-source\s*\{[^}]*border-color:\s*var\(--control-border\);/,
+    /\.app-installed-btn\s*\{[^}]*border-color:\s*var\(--control-border\);/,
+  ];
+  for (const pattern of controlSelectors) {
+    assert.match(css, pattern, `Expected interactive control border to use var(--control-border): ${pattern}`);
+  }
+});
+
+test(".channel-toggle allows unclipped outer focus outline on .channel-btn with >= 3:1 contrast", () => {
+  const toggleRule = css.match(/\.channel-toggle\s*\{([^}]*)\}/);
+  assert.ok(toggleRule, ".channel-toggle rule should exist");
+  assert.doesNotMatch(toggleRule[1], /overflow:\s*hidden/);
+
+  const firstBtn = css.match(/\.channel-btn:first-child\s*\{([^}]*)\}/);
+  const lastBtn = css.match(/\.channel-btn:last-child\s*\{([^}]*)\}/);
+  assert.ok(firstBtn, ".channel-btn:first-child rule should exist");
+  assert.ok(lastBtn, ".channel-btn:last-child rule should exist");
+  assert.match(firstBtn[1], /border-(?:top-left-|bottom-left-)?radius:/);
+  assert.match(lastBtn[1], /border-(?:top-right-|bottom-right-)?radius:/);
+
+  const focusRule = css.match(/\.channel-btn:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(focusRule, ".channel-btn:focus-visible rule should exist");
+  assert.match(focusRule[1], /outline:\s*2px solid var\(--accent\);/);
+  assert.match(focusRule[1], /outline-offset:\s*2px;/);
+  assert.match(focusRule[1], /position:\s*relative;/);
+  assert.match(focusRule[1], /z-index:\s*1;/);
+
+  const light = extractVars(css.match(/^:root\s*\{([^}]*)\}/m)[1]);
+  const dark = extractVars(css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/)[1]);
+  assert.ok(contrastRatio(light["--accent"], light["--surface"]) >= 3);
+  assert.ok(contrastRatio(dark["--accent"], dark["--surface"]) >= 3);
+});
+
+test(".pack-dot provides a 24x24px target with high-contrast ::after indicator and focus outline", () => {
+  const dotsRule = css.match(/\.pack-dots\s*\{([^}]*)\}/);
+  assert.ok(dotsRule, ".pack-dots rule should exist");
+  assert.match(dotsRule[1], /gap:\s*0;/);
+
+  const dotRule = css.match(/\.pack-dot\s*\{([^}]*)\}/);
+  assert.ok(dotRule, ".pack-dot rule should exist");
+  assert.match(dotRule[1], /width:\s*24px;/);
+  assert.match(dotRule[1], /height:\s*24px;/);
+  assert.match(dotRule[1], /background:\s*transparent;/);
+  assert.match(dotRule[1], /display:\s*inline-flex;/);
+  assert.match(dotRule[1], /align-items:\s*center;/);
+  assert.match(dotRule[1], /justify-content:\s*center;/);
+
+  const afterRule = css.match(/\.pack-dot::after\s*\{([^}]*)\}/);
+  assert.ok(afterRule, ".pack-dot::after rule should exist");
+  assert.match(afterRule[1], /width:\s*8px;/);
+  assert.match(afterRule[1], /height:\s*8px;/);
+  assert.match(afterRule[1], /border-radius:\s*50%;/);
+  const rgbaMatch = afterRule[1].match(/background:\s*rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\);/);
+  assert.ok(rgbaMatch, ".pack-dot::after should define rgba() inactive fill");
+  const fgRgb = [Number(rgbaMatch[1]), Number(rgbaMatch[2]), Number(rgbaMatch[3])];
+  const alpha = Number(rgbaMatch[4]);
+
+  const light = extractVars(css.match(/^:root\s*\{([^}]*)\}/m)[1]);
+  const dark = extractVars(css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/)[1]);
+  const lightLcd = parseHex(light["--lcd"]);
+  const darkLcd = parseHex(dark["--lcd"]);
+  assert.ok(
+    contrastRatioRgb(compositeOver(fgRgb, alpha, lightLcd), lightLcd) >= 3,
+    "Inactive .pack-dot::after should achieve >= 3:1 contrast on light --lcd",
+  );
+  assert.ok(
+    contrastRatioRgb(compositeOver(fgRgb, alpha, darkLcd), darkLcd) >= 3,
+    "Inactive .pack-dot::after should achieve >= 3:1 contrast on dark --lcd",
+  );
+
+  const activeAfterRule = css.match(/\.pack-dot\.active::after\s*\{([^}]*)\}/);
+  assert.ok(activeAfterRule, ".pack-dot.active::after rule should exist");
+  assert.match(activeAfterRule[1], /background:\s*#111111;/);
+
+  const focusRule = css.match(/\.pack-dot:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(focusRule, ".pack-dot:focus-visible rule should exist");
+  assert.match(focusRule[1], /outline:\s*2px solid var\(--accent\);/);
+  assert.match(focusRule[1], /outline-offset:\s*2px;/);
+});
+
+test(".crumb-btn maintains at least 24px target height for wrapped breadcrumbs", () => {
+  const crumbRule = css.match(/\.crumb-btn\s*\{([^}]*)\}/);
+  assert.ok(crumbRule, ".crumb-btn rule should exist");
+  assert.match(crumbRule[1], /display:\s*inline-flex;/);
+  assert.match(crumbRule[1], /align-items:\s*center;/);
+  assert.match(crumbRule[1], /min-height:\s*24px;/);
+  assert.match(crumbRule[1], /padding:\s*2px 4px;/);
 });
