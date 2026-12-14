@@ -1594,6 +1594,59 @@ test("reloading /update/ restores Dev channel from localStorage without breaking
   await until(() => /local-dev\.tgz is ready/.test($("package-status").textContent), "local tgz unpacked");
 });
 
+test("post-reboot polling timeout shows /faq/#stuck recovery link", async () => {
+  const proto = await loadProto();
+  const initialFlipper = new MockFlipper(proto);
+
+  const { $ } = await openPage({
+    requestPort: () => fakePort(initialFlipper),
+    getPorts: () => [],
+    pollConfig: { intervalMs: 20, timeoutMs: 60 },
+  });
+
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  $("install").click();
+  await until(() => /Check the Flipper's screen and click Connect/.test($("install-status").textContent), "poll timeout", 5000);
+
+  const link = $("install-status").querySelector("a");
+  assert.ok(link, "timeout warning includes a recovery link");
+  assert.equal(link.getAttribute("href"), "/faq/#stuck");
+  assert.equal(link.textContent, "Recovery FAQ");
+});
+
+test("install failure and cleanup failure show LEFT + BACK DFU hint and /faq/#stuck link", async () => {
+  const { $, flipper } = await openPage({ flipperOpts: { updateResult: 2 } });
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  $("install").click();
+  await until(() => $("install-status").className.includes("bad"), "install error", 20000);
+
+  assert.match($("install-status").textContent, /LEFT \+ BACK/);
+  const installLink = $("install-status").querySelector("a");
+  assert.equal(installLink?.getAttribute("href"), "/faq/#stuck");
+
+  // Make storageDeleteRequest fail so cleanStaleUpdate hits its error handler.
+  const origHandle = flipper._handle.bind(flipper);
+  flipper._handle = (m) => {
+    if (m.content === "storageDeleteRequest") {
+      flipper._reply(m.commandId, undefined, { status: 6 /* ERROR_STORAGE_INTERNAL */ });
+      return;
+    }
+    return origHandle(m);
+  };
+
+  const cleanBtn = [...$("install-status").querySelectorAll("button")].find((b) => b.textContent === "Clean stale update");
+  assert.ok(cleanBtn);
+  cleanBtn.click();
+  await until(() => /Couldn't remove SD\/update\//.test($("install-status").textContent), "cleanup error", 10000);
+  assert.match($("install-status").textContent, /LEFT \+ BACK/);
+  const cleanupLink = $("install-status").querySelector("a");
+  assert.equal(cleanupLink?.getAttribute("href"), "/faq/#stuck");
+});
+
 test("/update/ announces #version-status and #screen-overlay via shared polite announcer without double-speaking", async () => {
   const { window, $ } = await openPage({
     query: "?tag=flpw-002",
