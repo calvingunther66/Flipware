@@ -1,4 +1,5 @@
 #include <core/log.h>
+#include <core/memmgr_heap.h>
 #include <core/record.h>
 #include "storage.h"
 #include "storage_i.h" // IWYU pragma: keep
@@ -7,8 +8,10 @@
 #include <toolbox/dir_walk.h>
 #include "toolbox/path.h"
 
-#define MAX_NAME_LENGTH  254
-#define FILE_BUFFER_SIZE 512
+#define MAX_NAME_LENGTH          254
+#define FILE_BUFFER_SIZE         512
+#define FILE_LARGE_BUFFER_SIZE   4096
+#define FILE_BUFFER_HEAP_RESERVE 1024
 
 #define TAG "StorageApi"
 
@@ -319,10 +322,16 @@ bool storage_file_copy_to_file(File* source, File* destination, size_t size) {
     furi_check(source);
     furi_check(destination);
 
-    uint8_t* buffer = malloc(FILE_BUFFER_SIZE);
+    size_t buffer_size = FILE_BUFFER_SIZE;
+    if(size > FILE_BUFFER_SIZE &&
+       memmgr_heap_get_max_free_block() >= FILE_LARGE_BUFFER_SIZE + FILE_BUFFER_HEAP_RESERVE) {
+        buffer_size = FILE_LARGE_BUFFER_SIZE;
+    }
+
+    uint8_t* buffer = malloc(buffer_size);
 
     while(size) {
-        uint32_t read_size = size > FILE_BUFFER_SIZE ? FILE_BUFFER_SIZE : size;
+        size_t read_size = size > buffer_size ? buffer_size : size;
         if(storage_file_read(source, buffer, read_size) != read_size) {
             break;
         }

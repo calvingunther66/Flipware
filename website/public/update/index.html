@@ -31,23 +31,16 @@
 
   <main id="main" tabindex="-1">
     <section class="page-head">
-      <h1>Install in your browser</h1>
-      <p class="lede left">Plug your Flipper Zero into this computer with a USB cable, pick a release and press
+      <h1 id="page-title">Install in your browser</h1>
+      <p id="page-lede" class="lede left">Plug your Flipper Zero into this computer with a USB cable, pick a release and press
         Install. Your settings and saved files are kept. No app needed.</p>
     </section>
-
-    <div id="unsupported" class="panel warn" role="alert" hidden>
-      <h2>This browser can't reach a Flipper over USB</h2>
-      <p>The installer needs Web Serial, which Chrome, Edge, Opera and other Chromium browsers have on
-        Windows, macOS, Linux and ChromeOS. Phones and tablets can't do it. You can also
-        <a href="/#install">install with qFlipper or from the SD card</a>.</p>
-    </div>
 
     <div id="workspace" class="update-workspace">
       <ol id="installer" class="flow">
       <li class="panel" id="step-firmware">
         <h2><span class="num">1</span> Choose the firmware</h2>
-        <fieldset class="choice">
+        <fieldset class="choice" id="source-choice">
           <legend>Firmware source</legend>
           <div class="choice-options">
             <label><input type="radio" name="source" value="release" checked> A release</label>
@@ -81,6 +74,24 @@
             built with <code>./fbt updater_package</code>.</p>
         </div>
         <p id="package-status" class="status" role="status"></p>
+      </li>
+
+      <li class="panel" id="step-bluetooth" hidden>
+        <h2><span class="num">2</span> Install over Bluetooth</h2>
+        <p class="note">Pair your Flipper Zero in the Flipper Mobile App first, then tap below to start the update.</p>
+        <div class="bluetooth-actions">
+          <a id="mobile-install-link" class="btn primary bluetooth-btn" aria-disabled="true" tabindex="-1" target="_blank" rel="noopener" data-cta="mobile_bluetooth_install">Install via Flipper Mobile App</a>
+          <a id="mobile-download-link" class="btn bluetooth-btn" aria-disabled="true" tabindex="-1" download data-cta="mobile_download_tgz">Download .tgz package</a>
+        </div>
+        <hr class="bluetooth-divider">
+        <div class="channel-url-section">
+          <label class="channel-url-label" for="channel-url">qFlipper update channel</label>
+          <div class="channel-url-row">
+            <input id="channel-url" class="channel-url-input" type="text" readonly value="https://flipware-fw.dev/firmware/directory.json">
+            <button type="button" id="copy-channel-url" class="btn-inline channel-url-copy">Copy</button>
+          </div>
+          <span id="channel-copy-status" class="sr-only" role="status" aria-live="polite"></span>
+        </div>
       </li>
 
       <li class="panel" id="step-connect">
@@ -153,7 +164,7 @@
         <button type="button" class="btn-inline" id="copy-log">Copy log</button>
         <button type="button" class="btn-inline" id="download-log">Download log</button>
       </div>
-      <pre id="log"></pre>
+      <pre id="log" tabindex="0" role="region" aria-label="Bug report log"></pre>
     </details>
 
     <section class="small-print">

@@ -106,6 +106,10 @@ static uint8_t zf_client_pin_request_permission_token_consent(
     uint8_t status = ZF_CTAP_SUCCESS;
     const char *target_id = request->has_rp_id ? request->rp_id : "PIN token";
 
+    if (furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock)) {
+        return ZF_CTAP_ERR_OPERATION_DENIED;
+    }
+
     furi_mutex_acquire(app->ui_mutex, FuriWaitForever);
     app->pin_state = *state;
     held_maintenance = app->maintenance_busy;
@@ -190,6 +194,10 @@ uint8_t zf_client_pin_handle_set_pin(Storage *storage, ZfClientPinState *state,
     size_t pin_len = 0;
     uint8_t status = ZF_CTAP_SUCCESS;
 
+    if (furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock)) {
+        status = ZF_CTAP_ERR_OPERATION_DENIED;
+        goto cleanup;
+    }
     if (state->pin_set) {
         status = ZF_CTAP_ERR_PIN_AUTH_INVALID;
         goto cleanup;
@@ -255,6 +263,10 @@ uint8_t zf_client_pin_handle_change_pin(Storage *storage, ZfClientPinState *stat
     size_t pin_len = 0;
     uint8_t status = ZF_CTAP_SUCCESS;
 
+    if (furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock)) {
+        status = ZF_CTAP_ERR_OPERATION_DENIED;
+        goto cleanup;
+    }
     status = zf_client_pin_require_existing_pin(state);
     if (status != ZF_CTAP_SUCCESS) {
         goto cleanup;
@@ -335,6 +347,9 @@ uint8_t zf_client_pin_handle_get_pin_token(
     size_t encrypted_token_len = 0;
     uint8_t status = ZF_CTAP_SUCCESS;
 
+    if (furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock)) {
+        return ZF_CTAP_ERR_OPERATION_DENIED;
+    }
     status = zf_client_pin_require_existing_pin(state);
     if (status != ZF_CTAP_SUCCESS) {
         return status;
