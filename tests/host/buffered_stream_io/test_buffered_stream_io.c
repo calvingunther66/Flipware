@@ -1,4 +1,5 @@
 #include <furi.h>
+#include <core/memmgr_heap.h>
 #include <storage/storage.h>
 #include <flipper_format/flipper_format.h>
 #include <flipper_format/flipper_format_i.h>
@@ -42,6 +43,10 @@ struct File {
     bool open;
     FS_Error error;
 };
+
+size_t memmgr_heap_get_max_free_block(void) {
+    return 65536;
+}
 
 static Storage* mock_storage_alloc(void) {
     return calloc(1, sizeof(Storage));

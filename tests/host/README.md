@@ -19,6 +19,7 @@ and runs one test; a non-zero exit means it failed.
 | `size_report` | `scripts/size_report.py`: ELF section and symbol sizes, radio address, comparison with the last build, and the free-flash and growth gates |
 | `canvas_bitmap` | Direct ST756x unrotated bitmap fast path in `canvas.c`: 1,024-byte framebuffer parity, fallback paths, and zero `u8g2_DrawHVLine` call regression check (ASan and UBSan) |
 | `rpc_storage_staging` | 4,096-byte multi-sector staging buffer in `rpc_storage.c`: boundary sizes, 8x Storage IPC & SD `CMD18`/`CMD25` reduction, low-heap fallback, interrupted writes, and error propagation (ASan and UBSan) |
+| `storage_copy_md5` | Adaptive 4,096-byte transfer buffers with 512-byte low-RAM fallback in `stream_copy`, `storage_file_copy_to_file`, and `md5_calc_file`: 64 KiB 8x IPC reduction benchmark, low-heap threshold, small-transfer 512B allocation, cursor preservation, and error propagation (ASan and UBSan) |
 
 Run them all with `./fbt test_host` (`ARGS="host_auth"` for one) or
 `tests/host/run.sh [name...]`. Needs `gcc`, Python 3 with `cryptography`
