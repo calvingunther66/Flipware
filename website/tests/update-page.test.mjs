@@ -926,6 +926,7 @@ test("remote controls: button clicks and keyboard shortcuts scoped to #screen-wr
     const ev = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
     screenWrap.dispatchEvent(ev);
     assert.equal(ev.defaultPrevented, true, `${key} on #screen-wrap must be prevented`);
+    screenWrap.dispatchEvent(new window.KeyboardEvent("keyup", { key, bubbles: true, cancelable: true }));
     expectedCount += 3;
     await until(() => flipper.inputEvents.length === expectedCount, `keyboard ${key} on #screen-wrap`);
     assert.deepEqual(flipper.inputEvents.slice(expectedCount - 3), [
@@ -984,6 +985,55 @@ test("Save PNG: disabled until first frame, then exports 4x scaled PNG with opaq
   assert.match(downloaded.href, /^data:image\/png;base64,/);
   assert.ok(canvasOps.fillRect.some((r) => r.w === 512 && r.h === 256), "fills 4x background before drawImage");
   assert.ok(canvasOps.drawImage.some((d) => d.w === 512 && d.h === 256), "scales 128x64 canvas by 4x");
+});
+
+test("Expand button opens 4x live screen modal with rotation, PNG export, and keeps inline stream on close", async () => {
+  const { window, $, flipper, canvasOps } = await openPage();
+  await until(() => $("release").value === "flpw-test", "the release list");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  await until(() => canvasOps.putImageData.length >= 1, "initial frame");
+
+  const expandBtn = $("expand-screen");
+  assert.equal(expandBtn.disabled, false);
+  expandBtn.click();
+
+  const dialog = $("live-screen-dialog");
+  assert.ok(dialog, "live screen modal dialog should be created");
+  assert.equal(dialog.hasAttribute("open"), true);
+
+  const modalCanvas = dialog.querySelector(".live-modal-canvas");
+  assert.equal(modalCanvas.width, 128);
+  assert.equal(modalCanvas.height, 64);
+  assert.equal(modalCanvas.dataset.orientation, "horizontal");
+
+  // Rotate 90 degrees -> vertical (64x128)
+  dialog.querySelector(".live-modal-rotate").click();
+  assert.equal(modalCanvas.width, 64);
+  assert.equal(modalCanvas.height, 128);
+  assert.equal(modalCanvas.dataset.orientation, "vertical");
+
+  // Export rotated 4x PNG (256x512)
+  let downloaded = null;
+  const origClick = window.HTMLAnchorElement.prototype.click;
+  window.HTMLAnchorElement.prototype.click = function () {
+    downloaded = { href: this.href, download: this.download };
+  };
+  try {
+    dialog.querySelector(".live-modal-save").click();
+  } finally {
+    window.HTMLAnchorElement.prototype.click = origClick;
+  }
+  assert.ok(downloaded);
+  assert.equal(downloaded.download, "flipper-screen.png");
+  assert.ok(canvasOps.drawImage.some((d) => d.w === 256 && d.h === 512), "exports rotated 4x PNG");
+
+  // Closing the modal on /update/ keeps the inline stream active and restores focus.
+  dialog.querySelector(".live-modal-close").click();
+  assert.equal(dialog.hasAttribute("open"), false);
+  assert.equal(flipper.streaming, true, "inline stream should remain active on /update/");
+  assert.equal(window.document.activeElement, expandBtn, "focus returns to Expand button");
 });
 
 test("install failure while connected resumes live screen stream and unlocks remote controls", async () => {

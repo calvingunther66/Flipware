@@ -258,6 +258,77 @@ test("PIN-locked Flipper shows actionable NoCliError message", async () => {
   assert.equal($("explorer").hidden, true);
 });
 
+test("Live screen modal on /files/ streams only while open, rotates, exports PNG, scopes keyboard shortcuts, and restores focus", async () => {
+  const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
+  const canvasOps = { putImageData: [], drawImage: [], fillRect: [] };
+  window.HTMLCanvasElement.prototype.getContext = function (kind) {
+    if (kind !== "2d") return null;
+    return {
+      createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: (img) => canvasOps.putImageData.push({ width: img.width, height: img.height }),
+      clearRect: () => {},
+      fillRect: (x, y, w, h) => canvasOps.fillRect.push({ w, h }),
+      drawImage: (src, x, y, w, h) => canvasOps.drawImage.push({ w, h }),
+    };
+  };
+  window.HTMLCanvasElement.prototype.toDataURL = () => "data:image/png;base64,iVBORw0KGgo=";
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden, "connected");
+  assert.equal(flipper.streaming, false, "must not start screen stream on connect");
+
+  // Keyboard shortcuts must be ignored while the modal is closed.
+  window.document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+  window.document.body.dispatchEvent(new window.KeyboardEvent("keyup", { key: "ArrowUp", bubbles: true }));
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(flipper.inputEvents.length, 0, "shortcuts ignored when modal closed");
+
+  const liveBtn = $("live-screen-btn");
+  assert.equal(liveBtn.disabled, false);
+  liveBtn.click();
+
+  await until(() => flipper.streaming && canvasOps.putImageData.length >= 1, "stream started on modal open");
+  const dialog = $("live-screen-dialog");
+  assert.equal(dialog.hasAttribute("open"), true);
+
+  // Keyboard shortcut works while modal is open.
+  dialog.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
+  dialog.dispatchEvent(new window.KeyboardEvent("keyup", { key: "Backspace", bubbles: true }));
+  await until(() => flipper.inputEvents.length === 3, "modal Backspace input");
+  assert.deepEqual(flipper.inputEvents, [
+    { key: 5, type: 0 },
+    { key: 5, type: 2 },
+    { key: 5, type: 1 },
+  ]);
+
+  // Rotate 90 degrees and save 4x PNG.
+  const modalCanvas = dialog.querySelector(".live-modal-canvas");
+  dialog.querySelector(".live-modal-rotate").click();
+  assert.equal(modalCanvas.width, 64);
+  assert.equal(modalCanvas.height, 128);
+  assert.equal(modalCanvas.dataset.orientation, "vertical");
+
+  let downloaded = null;
+  const origClick = window.HTMLAnchorElement.prototype.click;
+  window.HTMLAnchorElement.prototype.click = function () {
+    downloaded = { href: this.href, download: this.download };
+  };
+  try {
+    dialog.querySelector(".live-modal-save").click();
+  } finally {
+    window.HTMLAnchorElement.prototype.click = origClick;
+  }
+  assert.equal(downloaded?.download, "flipper-screen.png");
+  assert.ok(canvasOps.drawImage.some((d) => d.w === 256 && d.h === 512));
+
+  // Closing the modal stops screen stream and restores focus to Live screen button.
+  dialog.querySelector(".live-modal-close").click();
+  await until(() => !flipper.streaming, "stream stopped on modal close");
+  assert.equal(dialog.hasAttribute("open"), false);
+  assert.equal(window.document.activeElement, liveBtn, "focus returns to Live screen button");
+  assert.ok(flipper.received.some((m) => m.content === "guiStopScreenStreamRequest"));
+});
+
 test("/files/ keeps #stage outside #progress[hidden] without aria-live and announces transfer stages and #restore-summary via shared announcer", async () => {
   const { window, $ } = await openFilesPage({ seed: seedSampleSd });
 
