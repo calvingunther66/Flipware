@@ -65,6 +65,8 @@ export function decodeFrameToRgba(data, orientation = SCREEN_ORIENTATION.HORIZON
   return { width, height, rgba };
 }
 
+const imageDataCache = new WeakMap();
+
 export function renderScreenFrame(canvas, data, orientation = SCREEN_ORIENTATION.HORIZONTAL) {
   if (!canvas || !data || data.length < FRAME_BYTES) return false;
   const vertical = isVerticalOrientation(orientation);
@@ -78,14 +80,19 @@ export function renderScreenFrame(canvas, data, orientation = SCREEN_ORIENTATION
   const ctx = canvas.getContext && canvas.getContext("2d");
   if (!ctx) return false;
 
-  const imageData = ctx.createImageData(width, height);
-  decodeFrameToRgba(data, orientation, imageData.data);
-  ctx.putImageData(imageData, 0, 0);
+  let cached = imageDataCache.get(canvas);
+  if (!cached || cached.width !== width || cached.height !== height) {
+    cached = { width, height, imageData: ctx.createImageData(width, height) };
+    imageDataCache.set(canvas, cached);
+  }
+  decodeFrameToRgba(data, orientation, cached.imageData.data);
+  ctx.putImageData(cached.imageData, 0, 0);
   return true;
 }
 
 export function clearScreen(canvas) {
   if (!canvas) return;
+  imageDataCache.delete(canvas);
   canvas.width = SCREEN_WIDTH;
   canvas.height = SCREEN_HEIGHT;
   canvas.dataset.orientation = "horizontal";
