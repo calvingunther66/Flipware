@@ -117,8 +117,12 @@ def render_notes(template, tag, changelog_body, commit=None):
             "> **Release candidate.** This is a test build for the next release. "
             "Expect rough edges, and back up your SD card first.\n\n"
         )
+    channel = "development" if is_prerelease(tag) else "release"
     return template.format(
-        VERSION_TAG=tag, CHANGELOG=changelog_body, PRERELEASE_NOTE=prerelease_note
+        VERSION_TAG=tag,
+        CHANNEL=channel,
+        CHANGELOG=changelog_body,
+        PRERELEASE_NOTE=prerelease_note,
     )
 
 
