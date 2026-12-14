@@ -18,6 +18,17 @@
 MomentumSettings momentum_settings = {.scroll_marquee = false};
 AssetPacks* asset_packs = NULL;
 
+void u8g2_ClearBuffer(u8g2_t* u8g2) {
+    (void)u8g2;
+}
+void u8g2_FillBuffer(u8g2_t* u8g2) {
+    (void)u8g2;
+}
+void u8g2_SetDrawColor(u8g2_t* u8g2, uint8_t color_index) {
+    (void)u8g2;
+    (void)color_index;
+}
+
 /* u8g2_GetGlyphWidth lookup counter hook */
 static uint64_t g_glyph_lookup_count = 0;
 
@@ -553,6 +564,49 @@ static void test_complexity_and_benchmark(Canvas* canvas) {
     printf("PASS test_complexity_and_benchmark\n");
 }
 
+static void test_scroll_overflow_flag(Canvas* canvas) {
+    canvas_set_font(canvas, FontSecondary);
+    FuriString* short_str = furi_string_alloc_set_str("Short");
+    FuriString* long_str =
+        furi_string_alloc_set_str("VeryLongStringThatDefinitelyOverflowsColumnWidth");
+
+    for(int m = 0; m < 2; m++) {
+        momentum_settings.scroll_marquee = (m != 0);
+
+        canvas_reset_scroll_overflow(canvas);
+        assert(!canvas_has_scroll_overflow(canvas));
+
+        /* Fitting string must leave scroll_overflow false */
+        elements_scrollable_text_line(canvas, 0, 10, 66, short_str, 0, false);
+        assert(!canvas_has_scroll_overflow(canvas));
+
+        /* Overflowing string must set scroll_overflow true */
+        elements_scrollable_text_line(canvas, 0, 10, 66, long_str, 0, false);
+        assert(canvas_has_scroll_overflow(canvas));
+
+        /* Subsequent fitting string must NOT clear scroll_overflow */
+        elements_scrollable_text_line_centered(canvas, 33, 10, 66, short_str, 0, false, true);
+        assert(canvas_has_scroll_overflow(canvas));
+
+        /* Explicit reset clears scroll_overflow */
+        canvas_reset_scroll_overflow(canvas);
+        assert(!canvas_has_scroll_overflow(canvas));
+
+        /* Centered overflowing string sets scroll_overflow true */
+        elements_scrollable_text_line_centered(canvas, 33, 10, 37, long_str, 2, false, true);
+        assert(canvas_has_scroll_overflow(canvas));
+
+        /* canvas_reset clears scroll_overflow */
+        canvas_reset(canvas);
+        assert(!canvas_has_scroll_overflow(canvas));
+    }
+
+    momentum_settings.scroll_marquee = false;
+    furi_string_free(short_str);
+    furi_string_free(long_str);
+    printf("PASS test_scroll_overflow_flag\n");
+}
+
 int main(void) {
     Canvas canvas;
     init_test_canvas(&canvas);
@@ -562,6 +616,7 @@ int main(void) {
     test_scrollable_equivalence_all_builtin_fonts(&canvas);
     test_utf8_codepoint_boundaries(&canvas);
     test_complexity_and_benchmark(&canvas);
+    test_scroll_overflow_flag(&canvas);
 
     printf("ALL elements_fit_width tests passed!\n");
     return 0;

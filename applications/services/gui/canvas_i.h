@@ -47,6 +47,7 @@ struct Canvas {
     CompressIcon* compress_icon;
     CanvasCallbackPairArray_t canvas_callback_pair;
     FuriMutex* mutex;
+    bool scroll_overflow;
 };
 
 /** Allocate memory and initialize canvas
@@ -154,6 +155,16 @@ bool canvas_string_fit_width(
     size_t max_width,
     size_t ellipsis_width,
     size_t* fit_len);
+
+static inline void canvas_reset_scroll_overflow(Canvas* canvas) {
+    furi_assert(canvas);
+    canvas->scroll_overflow = false;
+}
+
+static inline bool canvas_has_scroll_overflow(const Canvas* canvas) {
+    furi_assert(canvas);
+    return canvas->scroll_overflow;
+}
 
 #ifdef __cplusplus
 }
