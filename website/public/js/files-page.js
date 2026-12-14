@@ -5,6 +5,7 @@
 import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
 import { gunzip, untar, gzip, createTgz } from "./flipper/tar.js";
 import { inspectDevice } from "./flipper/installer.js";
+import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable } from "./flipper/focus.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -124,7 +125,13 @@ function setProgress(percent, stageText = "") {
   if (stageText !== undefined) $("stage").textContent = stageText;
 }
 
+const dialogTriggers = new WeakMap();
+
 function openDialog(dialog) {
+  const active = document.activeElement;
+  if (active && active !== document.body && !dialog.contains(active)) {
+    dialogTriggers.set(dialog, active);
+  }
   if (typeof dialog.showModal === "function") {
     if (!dialog.open) dialog.showModal();
   } else {
@@ -134,11 +141,18 @@ function openDialog(dialog) {
 }
 
 function closeDialog(dialog) {
+  const active = document.activeElement;
+  const focusInDialog = !active || active === document.body || active === dialog || dialog.contains(active);
   if (typeof dialog.close === "function") {
     if (dialog.open) dialog.close();
   } else {
     dialog.removeAttribute("open");
     dialog.hidden = true;
+  }
+  const trigger = dialogTriggers.get(dialog);
+  dialogTriggers.delete(dialog);
+  if (focusInDialog && trigger && isFocusable(trigger)) {
+    trigger.focus();
   }
 }
 
@@ -181,21 +195,74 @@ function triggerDownload(bytes, filename, mime = "application/octet-stream") {
 
 // ---- UI Rendering --------------------------------------------------------
 
+function activeRootButton() {
+  return state.root === "/int" ? $("root-int") : $("root-ext");
+}
+
+function firstInteractiveRowControl() {
+  const tbody = $("file-list");
+  if (!tbody) return null;
+  for (const el of tbody.querySelectorAll("button, input, a[href]")) {
+    if (isFocusable(el)) return el;
+  }
+  return null;
+}
+
+function focusedRowIndex() {
+  const tbody = $("file-list");
+  const active = document.activeElement;
+  if (!tbody || !active || !tbody.contains(active)) return -1;
+  const tr = active.closest("tr");
+  if (!tr) return -1;
+  const rows = [...tbody.querySelectorAll("tr:not(.empty-row)")];
+  return rows.indexOf(tr);
+}
+
+function nearestRowControl(rowIndex) {
+  if (rowIndex < 0) return null;
+  const tbody = $("file-list");
+  if (!tbody) return null;
+  const rows = [...tbody.querySelectorAll("tr:not(.empty-row)")];
+  if (!rows.length) return null;
+  const targetRow = rows[Math.min(rowIndex, rows.length - 1)];
+  for (const el of targetRow.querySelectorAll("button, input, a[href]")) {
+    if (isFocusable(el)) return el;
+  }
+  return null;
+}
+
 function refreshControls() {
   const connected = !!state.session;
-  $("connect-bar").hidden = connected;
-  $("connected-bar").hidden = !connected;
-  $("empty-state").hidden = connected;
-  $("explorer").hidden = !connected;
+  const connectBar = $("connect-bar");
+  const connectedBar = $("connected-bar");
+  const explorer = $("explorer");
+  const connectBtn = $("connect");
+  const disconnectBtn = $("disconnect");
 
-  $("connect").disabled = state.busy;
-  $("disconnect").disabled = state.busy;
+  connectBtn.disabled = false;
+  if (state.busy) connectBtn.setAttribute("aria-disabled", "true");
+  else connectBtn.removeAttribute("aria-disabled");
+  disconnectBtn.disabled = state.busy;
   $("root-ext").disabled = state.busy || !connected;
   $("root-int").disabled = state.busy || !connected;
   $("upload-btn").disabled = state.busy || !connected;
   $("mkdir-btn").disabled = state.busy || !connected;
   $("backup-btn").disabled = state.busy || !connected;
   $("restore-btn").disabled = state.busy || !connected;
+
+  if (connected) {
+    connectedBar.hidden = false;
+    explorer.hidden = false;
+    transferFocus(connectBar, disconnectBtn);
+    connectBar.hidden = true;
+    $("empty-state").hidden = true;
+  } else {
+    connectBar.hidden = false;
+    $("empty-state").hidden = false;
+    transferFocus(connectedBar, connectBtn) || transferFocus(explorer, connectBtn);
+    connectedBar.hidden = true;
+    explorer.hidden = true;
+  }
 
   $("root-ext").setAttribute("aria-pressed", String(state.root === "/ext"));
   $("root-int").setAttribute("aria-pressed", String(state.root === "/int"));
@@ -233,6 +300,7 @@ function renderBreadcrumbs() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "crumb-btn";
+    btn.dataset.focusKey = `crumb:${target}`;
     btn.textContent = idx === 0 ? "/" + part : part;
     if (idx === parts.length - 1) {
       btn.setAttribute("aria-current", "location");
@@ -275,6 +343,8 @@ function updateSortHeaders() {
 
 function renderTable() {
   const tbody = $("file-list");
+  const prevKey = !state.busy ? captureFocusKey(tbody) : null;
+  const prevRowIdx = prevKey ? focusedRowIndex() : -1;
   tbody.innerHTML = "";
   updateSortHeaders();
 
@@ -284,6 +354,7 @@ function renderTable() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "entry-link";
+    btn.dataset.focusKey = "entry:..:open";
     btn.textContent = "..";
     btn.disabled = state.busy;
     btn.addEventListener("click", () => navigateTo(parentPath(state.path, state.root)));
@@ -312,6 +383,7 @@ function renderTable() {
     tdSel.className = "col-select";
     const cb = document.createElement("input");
     cb.type = "checkbox";
+    cb.dataset.focusKey = `entry:${fullPath}:select`;
     cb.checked = state.selected.has(fullPath);
     cb.disabled = state.busy;
     cb.setAttribute("aria-label", `Select ${entry.name}`);
@@ -329,6 +401,7 @@ function renderTable() {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "entry-link";
+      btn.dataset.focusKey = `entry:${fullPath}:open`;
       btn.textContent = entry.name + "/";
       btn.disabled = state.busy;
       btn.addEventListener("click", () => navigateTo(fullPath));
@@ -363,6 +436,7 @@ function renderTable() {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "action-link";
+      btn.dataset.focusKey = `entry:${fullPath}:${label.toLowerCase()}`;
       btn.textContent = label;
       btn.disabled = state.busy;
       btn.addEventListener("click", handler);
@@ -380,6 +454,9 @@ function renderTable() {
     tbody.append(tr);
   }
   syncSelectAll();
+  if (prevKey) {
+    restoreFocusKey(tbody, prevKey, [nearestRowControl(prevRowIdx), firstInteractiveRowControl(), $("mkdir-btn")]);
+  }
 }
 
 function syncSelectAll() {
@@ -425,6 +502,7 @@ async function disconnect({ quiet = false } = {}) {
 }
 
 async function connect() {
+  if (state.busy) return;
   setStatus("connect-status", "");
   setStatus("files-status", "");
   let transport;
@@ -504,6 +582,10 @@ async function loadDirectory(targetPath, { refreshStorage = false } = {}) {
 
 async function navigateTo(targetPath) {
   if (!state.session || state.busy) return;
+  const explorer = $("explorer");
+  const hadExplorerFocus = Boolean(
+    explorer && document.activeElement && (document.activeElement === explorer || explorer.contains(document.activeElement)),
+  );
   state.busy = true;
   setStatus("files-status", "");
   renderAll();
@@ -515,10 +597,17 @@ async function navigateTo(targetPath) {
   }
   state.busy = false;
   renderAll();
+  if (hadExplorerFocus) {
+    restoreFocusKey(null, null, [firstInteractiveRowControl(), activeRootButton()]);
+  }
 }
 
 async function switchRoot(root) {
   if (!state.session || state.busy || state.root === root) return;
+  const explorer = $("explorer");
+  const hadExplorerFocus = Boolean(
+    explorer && document.activeElement && (document.activeElement === explorer || explorer.contains(document.activeElement)),
+  );
   state.busy = true;
   setStatus("files-status", "");
   const prevRoot = state.root;
@@ -533,12 +622,18 @@ async function switchRoot(root) {
   }
   state.busy = false;
   renderAll();
+  if (hadExplorerFocus) {
+    restoreFocusKey(null, null, [firstInteractiveRowControl(), activeRootButton()]);
+  }
 }
 
 // ---- File Operations -----------------------------------------------------
 
 async function runBusy(fn) {
   if (!state.session || state.busy) return;
+  const explorer = $("explorer");
+  const focusKey = captureFocusKey(explorer);
+  const rowIndex = focusedRowIndex();
   state.busy = true;
   setStatus("files-status", "");
   renderAll();
@@ -551,6 +646,9 @@ async function runBusy(fn) {
     setProgress(null);
     state.busy = false;
     renderAll();
+    if (focusKey || rowIndex >= 0) {
+      restoreFocusKey(explorer, focusKey, [nearestRowControl(rowIndex), firstInteractiveRowControl(), $("mkdir-btn")]);
+    }
   }
 }
 
@@ -990,6 +1088,14 @@ function init() {
     $("file-manager").hidden = true;
     track("files_unsupported", {});
     return;
+  }
+
+  for (const id of ["root-ext", "root-int", "upload-btn", "mkdir-btn", "backup-btn", "restore-btn", "select-all"]) {
+    const el = $(id);
+    if (el) el.dataset.focusKey = `toolbar:${id}`;
+  }
+  for (const btn of document.querySelectorAll(".sort-btn")) {
+    if (btn.dataset.sort) btn.dataset.focusKey = `sort:${btn.dataset.sort}`;
   }
 
   $("connect").addEventListener("click", connect);

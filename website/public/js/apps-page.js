@@ -11,6 +11,7 @@ import {
   scanInstalledApps,
   installApp,
 } from "./flipper/apps.js";
+import { transferFocus } from "./flipper/focus.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -37,8 +38,24 @@ const state = {
   errors: new Map(), // app.id -> string
 };
 
+const prevQueueState = new Map();
+function onQueueChange() {
+  const next = new Map();
+  if (queue.active?.packId) next.set(queue.active.packId, "active");
+  for (const job of queue.pending) next.set(job.packId, "queued");
+  const affected = new Set([...prevQueueState.keys(), ...next.keys()]);
+  for (const id of affected) {
+    if (prevQueueState.get(id) !== next.get(id)) {
+      patchAppRow(id);
+    }
+  }
+  prevQueueState.clear();
+  for (const [k, v] of next) prevQueueState.set(k, v);
+  renderDeviceBar();
+}
+
 const queue = new PackQueue({
-  onChange: () => renderApps(),
+  onChange: onQueueChange,
 });
 
 function log(level, msg) {
@@ -130,11 +147,12 @@ function renderDeviceBar() {
     const sdText = d.sdPresent ? `SD card ${formatBytes(d.sdFree)} free` : "No SD card";
     summary.append(label, nameEl, sep(), fwText, sep(), sdText);
 
-    if (connectBtn) connectBtn.hidden = true;
     if (disconnectBtn) {
       disconnectBtn.hidden = false;
       disconnectBtn.disabled = queue.busy;
     }
+    transferFocus(connectBtn, disconnectBtn);
+    if (connectBtn) connectBtn.hidden = true;
 
     const compat = checkApiCompatibility(d.api, state.apiVersion);
     if (!d.sdPresent) {
@@ -155,7 +173,6 @@ function renderDeviceBar() {
 
   if (dot) dot.hidden = true;
   if (apiWarning) apiWarning.hidden = true;
-  if (disconnectBtn) disconnectBtn.hidden = true;
 
   if (!isWebSerialAvailable()) {
     summary.append(
@@ -168,10 +185,14 @@ function renderDeviceBar() {
     summary.append("No Flipper connected", sep(), "Plug in over USB to install apps straight to your SD card");
     if (connectBtn) {
       connectBtn.hidden = false;
-      connectBtn.disabled = state.connecting;
+      connectBtn.disabled = false;
+      if (state.connecting) connectBtn.setAttribute("aria-disabled", "true");
+      else connectBtn.removeAttribute("aria-disabled");
       connectBtn.textContent = state.connecting ? "Connecting…" : "Connect";
     }
+    transferFocus(disconnectBtn, connectBtn);
   }
+  if (disconnectBtn) disconnectBtn.hidden = true;
 }
 
 async function disconnect(message = "") {
@@ -208,6 +229,7 @@ async function refreshInstalled() {
 }
 
 async function connect() {
+  if (state.connecting) return;
   setStatus("connect-status", "");
   let transport;
   try {
@@ -302,7 +324,7 @@ function enqueueInstall(app) {
         },
         onProgress: (p) => {
           state.progress.set(app.id, p);
-          renderApps();
+          patchAppRow(app.id);
         },
         log,
       });
@@ -317,11 +339,60 @@ function enqueueInstall(app) {
     .finally(() => {
       state.progress.delete(app.id);
       renderDeviceBar();
-      renderApps();
+      patchAppRow(app.id);
     });
 }
 
 // ---- App List Rendering --------------------------------------------------
+
+function syncAppRowError(info, app) {
+  const errMsg = state.errors.get(app.id);
+  let errEl = info.querySelector(".app-error");
+  if (errMsg) {
+    if (!errEl) {
+      errEl = document.createElement("p");
+      errEl.className = "status bad app-error";
+      info.append(errEl);
+    }
+    errEl.textContent = errMsg;
+  } else if (errEl) {
+    errEl.remove();
+  }
+}
+
+function buildInstallButton(app) {
+  const prog = state.progress.get(app.id);
+  const isInstalled = state.installed.has(app.id);
+  const btn = document.createElement("button");
+  btn.type = "button";
+
+  if (queue.isActive(app.id) && prog) {
+    btn.className = "btn btn-sm app-install-btn";
+    btn.disabled = true;
+    btn.textContent = prog.stage;
+  } else if (queue.isQueued(app.id)) {
+    btn.className = "btn btn-sm app-install-btn";
+    btn.disabled = true;
+    btn.textContent = "Queued…";
+  } else if (state.session && state.device && isInstalled) {
+    btn.className = "btn btn-sm app-installed-btn";
+    btn.disabled = true;
+    btn.textContent = "Installed ✓";
+  } else {
+    btn.className = "btn primary btn-sm app-install-btn";
+    btn.dataset.action = "install";
+    btn.textContent = "Install to SD";
+    const ready = Boolean(state.session && state.device?.sdPresent);
+    btn.disabled = !ready;
+    if (!state.session) {
+      btn.title = "Connect your Flipper Zero over USB to install directly to SD";
+    } else if (!state.device?.sdPresent) {
+      btn.title = "Insert an SD card to install";
+    }
+    btn.addEventListener("click", () => enqueueInstall(app));
+  }
+  return btn;
+}
 
 function renderAppRow(app) {
   const row = document.createElement("article");
@@ -356,14 +427,7 @@ function renderAppRow(app) {
   desc.textContent = app.description || "";
 
   info.append(head, desc);
-
-  const errMsg = state.errors.get(app.id);
-  if (errMsg) {
-    const errEl = document.createElement("p");
-    errEl.className = "status bad app-error";
-    errEl.textContent = errMsg;
-    info.append(errEl);
-  }
+  syncAppRowError(info, app);
 
   const actions = document.createElement("div");
   actions.className = "app-actions";
@@ -377,41 +441,49 @@ function renderAppRow(app) {
   actions.append(dl);
 
   if (isWebSerialAvailable()) {
-    const prog = state.progress.get(app.id);
-    const isInstalled = state.installed.has(app.id);
-    const btn = document.createElement("button");
-    btn.type = "button";
-
-    if (queue.isActive(app.id) && prog) {
-      btn.className = "btn btn-sm app-install-btn";
-      btn.disabled = true;
-      btn.textContent = prog.stage;
-    } else if (queue.isQueued(app.id)) {
-      btn.className = "btn btn-sm app-install-btn";
-      btn.disabled = true;
-      btn.textContent = "Queued…";
-    } else if (state.session && state.device && isInstalled) {
-      btn.className = "btn btn-sm app-installed-btn";
-      btn.disabled = true;
-      btn.textContent = "Installed ✓";
-    } else {
-      btn.className = "btn primary btn-sm app-install-btn";
-      btn.dataset.action = "install";
-      btn.textContent = "Install to SD";
-      const ready = Boolean(state.session && state.device?.sdPresent);
-      btn.disabled = !ready;
-      if (!state.session) {
-        btn.title = "Connect your Flipper Zero over USB to install directly to SD";
-      } else if (!state.device?.sdPresent) {
-        btn.title = "Insert an SD card to install";
-      }
-      btn.addEventListener("click", () => enqueueInstall(app));
-    }
-    actions.append(btn);
+    actions.append(buildInstallButton(app));
   }
 
   row.append(info, actions);
   return row;
+}
+
+function patchAppRow(appId) {
+  const list = $("app-list");
+  if (!list) return;
+  const row = [...list.querySelectorAll("article[data-app-id]")].find((el) => el.dataset.appId === appId);
+  const app = state.apps.find((a) => a.id === appId);
+  if (!row || !app) return;
+
+  const info = row.querySelector(".app-info");
+  if (info) syncAppRowError(info, app);
+
+  const actions = row.querySelector(".app-actions");
+  if (!actions) return;
+  const dl = actions.querySelector(".app-download");
+  const oldBtn = actions.querySelector("button");
+
+  if (!isWebSerialAvailable()) {
+    if (oldBtn) {
+      transferFocus(oldBtn, dl);
+      oldBtn.remove();
+    }
+    return;
+  }
+
+  const newBtn = buildInstallButton(app);
+  if (oldBtn) {
+    if (newBtn.disabled) {
+      transferFocus(oldBtn, dl);
+      oldBtn.replaceWith(newBtn);
+    } else {
+      actions.append(newBtn);
+      transferFocus(oldBtn, newBtn);
+      oldBtn.remove();
+    }
+  } else {
+    actions.append(newBtn);
+  }
 }
 
 function renderApps() {

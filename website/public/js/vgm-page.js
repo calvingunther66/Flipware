@@ -12,6 +12,7 @@ import {
   mapPointerToFramebuffer,
 } from "./vgm-protocol.js";
 import { loadReleases } from "./releases-api.js";
+import { transferFocus } from "./flipper/focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -73,9 +74,17 @@ function updateCanvasScale(scale) {
 }
 
 function updateControls(connected) {
-  if (btnConnect) btnConnect.hidden = connected;
-  if (btnDisconnect) btnDisconnect.hidden = !connected;
-  if (btnRefresh) btnRefresh.disabled = !connected;
+  if (connected) {
+    if (btnDisconnect) btnDisconnect.hidden = false;
+    transferFocus(btnConnect, btnDisconnect);
+    if (btnConnect) btnConnect.hidden = true;
+    if (btnRefresh) btnRefresh.disabled = false;
+  } else {
+    if (btnConnect) btnConnect.hidden = false;
+    transferFocus(btnDisconnect, btnConnect) || transferFocus(btnRefresh, btnConnect);
+    if (btnDisconnect) btnDisconnect.hidden = true;
+    if (btnRefresh) btnRefresh.disabled = true;
+  }
   if (overlayEl) overlayEl.hidden = connected && hasFrame;
   if (metaLink) {
     metaLink.textContent = connected ? "Connected (USB-C CDC)" : "Not connected";

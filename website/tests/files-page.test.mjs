@@ -257,3 +257,71 @@ test("PIN-locked Flipper shows actionable NoCliError message", async () => {
   assert.match($("connect-status").textContent, /If it has a PIN, unlock it/);
   assert.equal($("explorer").hidden, true);
 });
+
+test("maintains keyboard focus across connect, navigateTo, switchRoot, sorting, runBusy actions, and disconnect", async () => {
+  const { window, $, downloads } = await openFilesPage({ seed: seedSampleSd });
+  const doc = window.document;
+
+  // 1. Connect transfers focus from #connect to #disconnect
+  $("connect").focus();
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+  assert.equal(doc.activeElement, $("disconnect"), "connect moves focus to #disconnect");
+
+  // 2. Navigate into subghz/ moves focus to first interactive row control ('..' button)
+  const subghzBtn = [...doc.querySelectorAll(".entry-link")].find((b) => b.textContent === "subghz/");
+  assert.equal(subghzBtn.dataset.focusKey, "entry:/ext/subghz:open");
+  subghzBtn.focus();
+  subghzBtn.click();
+  await until(() => $("dropzone").textContent.includes("/ext/subghz"), "navigated to /ext/subghz");
+  assert.notEqual(doc.activeElement, doc.body, "focus does not drop to body after navigateTo");
+  assert.equal(doc.activeElement.dataset.focusKey, "entry:..:open", "focus lands on first interactive row control");
+
+  // 3. Breadcrumb navigation back to /ext moves focus to first interactive row control
+  const rootCrumb = doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext"]');
+  assert.ok(rootCrumb, "breadcrumb has deterministic data-focus-key");
+  rootCrumb.focus();
+  rootCrumb.click();
+  await until(() => $("dropzone").textContent.endsWith("to /ext"), "breadcrumb back to /ext");
+  assert.notEqual(doc.activeElement, doc.body);
+  assert.ok($("file-list").contains(doc.activeElement), "focus lands inside #file-list after breadcrumb navigation");
+
+  // 4. Sorting keeps focus on the clicked .sort-btn
+  const sizeSortBtn = doc.querySelector('.sort-btn[data-sort="size"]');
+  sizeSortBtn.focus();
+  sizeSortBtn.click();
+  assert.equal(doc.activeElement, sizeSortBtn, "sorting keeps focus on .sort-btn");
+
+  // 5. runBusy download restores focus to the exact Download button
+  const readmeDl = doc.querySelector('[data-focus-key="entry:/ext/readme.txt:download"]');
+  assert.ok(readmeDl, "download button has deterministic data-focus-key");
+  readmeDl.focus();
+  readmeDl.click();
+  await until(() => downloads.length === 1 && $("files-status").textContent.includes("Downloaded readme.txt"), "download finished");
+  assert.equal(doc.activeElement.dataset.focusKey, "entry:/ext/readme.txt:download", "runBusy restores focus to triggering control");
+
+  // 6. runBusy delete falls back to nearest surviving row (never document.body)
+  const delReadme = doc.querySelector('[data-focus-key="entry:/ext/readme.txt:delete"]');
+  delReadme.focus();
+  delReadme.click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  $("confirm-ok").focus();
+  $("confirm-ok").click();
+  await until(() => $("files-status").textContent.includes("Deleted readme.txt"), "delete finished");
+  assert.notEqual(doc.activeElement, doc.body, "delete never drops focus to document.body");
+  assert.ok($("file-list").contains(doc.activeElement), "delete falls back to nearest surviving row");
+
+  // 7. switchRoot to /int moves focus to first interactive row control
+  $("root-int").focus();
+  $("root-int").click();
+  await until(() => $("root-int").getAttribute("aria-pressed") === "true" && $("file-list").textContent.includes(".bt.settings"), "switched to /int");
+  assert.notEqual(doc.activeElement, doc.body);
+  assert.ok($("file-list").contains(doc.activeElement), "switchRoot focuses first interactive row control");
+
+  // 8. Disconnect transfers focus from #disconnect back to #connect
+  $("disconnect").focus();
+  $("disconnect").click();
+  await until(() => !$("connect-bar").hidden, "disconnected");
+  assert.equal(doc.activeElement, $("connect"), "disconnect moves focus back to #connect");
+});
+

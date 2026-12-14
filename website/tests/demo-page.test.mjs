@@ -190,3 +190,46 @@ test("a browser with no WebSocket is told so", () => {
   assert.equal(setupDemo(document, dom.window.location, null), null);
   assert.equal(document.getElementById("unsupported").hidden, false);
 });
+
+test("focus stays on #start while connecting, moves to OK pad button when running, and returns to #start on finish", () => {
+  const { document, socket } = page();
+  const startBtn = document.getElementById("start");
+  const okBtn = document.querySelector('.pad .key[data-key="ok"]');
+  const upBtn = document.querySelector('.pad .key[data-key="up"]');
+
+  startBtn.focus();
+  startBtn.click();
+  assert.equal(startBtn.disabled, false, "#start is not disabled while connecting");
+  assert.equal(startBtn.getAttribute("aria-disabled"), "true", "#start has aria-disabled=true while connecting");
+  assert.equal(document.activeElement, startBtn, "focus stays on #start while connecting");
+
+  // Second click while connecting is ignored by early-return guard
+  startBtn.click();
+  assert.equal(FakeSocket.all.length, 1);
+
+  // Transition to running moves focus from #overlay to OK pad button
+  const s = socket();
+  s.open();
+  s.json({ t: "state", state: "running" });
+  assert.equal(document.getElementById("overlay").hidden, true);
+  assert.equal(document.activeElement, okBtn, "focus moves to OK button when session starts running");
+
+  // Finish while a pad key is focused returns focus to #start
+  upBtn.focus();
+  s.json({ t: "state", state: "ended" });
+  s.close(1000);
+  assert.equal(startBtn.getAttribute("aria-disabled"), null, "aria-disabled cleared on finish");
+  assert.equal(document.activeElement, startBtn, "focus returns to #start when session ends");
+
+  // Does not steal focus when focus is outside #overlay / .pad
+  const otherLink = document.querySelector("header nav a");
+  otherLink.focus();
+  startBtn.click();
+  const s2 = socket();
+  s2.open();
+  s2.json({ t: "state", state: "running" });
+  assert.equal(document.activeElement, otherLink, "does not steal focus on running when outside #overlay");
+  s2.close(1000);
+  assert.equal(document.activeElement, otherLink, "does not steal focus on finish when outside .pad");
+});
+
