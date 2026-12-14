@@ -11,6 +11,7 @@
 #include <gui/elements.h>
 #include <gui/icon_animation_i.h>
 #include <gui/icon_i.h>
+#include <gui/view_i.h>
 #include <loader/firmware_api/firmware_api.h>
 #include <m-array.h>
 #include <m-string.h>
@@ -30,7 +31,7 @@ typedef enum {
 struct Menu {
     View* view;
 
-    FuriTimer* scroll_timer;
+    ViewScrollTimer scroll;
     FuriThread* style_worker;
     PluginManager* style_plugin_manager;
 };
@@ -53,6 +54,7 @@ struct MenuModel {
 
     size_t scroll_counter;
     size_t vertical_offset;
+    bool scroll_needed;
 
     const MenuStylePlugin* style_plugin;
     MenuStyle loaded_style;
@@ -228,6 +230,9 @@ static void menu_request_style_plugin(Menu* menu, bool force_retry, bool update_
                     model->style_plugin = NULL;
                     model->loaded_style = MenuStyleList;
                     need_update = (had_active_plugin && update_on_clear);
+                    if(need_update) {
+                        model->scroll_counter = 0;
+                    }
                 }
                 model->style_load_failed = false;
                 if(had_style_state || model->requested_style != MenuStyleList || request_active) {
@@ -249,6 +254,10 @@ static void menu_request_style_plugin(Menu* menu, bool force_retry, bool update_
             }
         },
         need_update);
+
+    if(need_update) {
+        view_scroll_timer_arm(&menu->scroll);
+    }
 
     if(notify_worker) {
         furi_thread_flags_set(furi_thread_get_id(menu->style_worker), MenuStyleWorkerFlagRequest);
@@ -356,10 +365,17 @@ static int32_t menu_style_worker(void* context) {
                         model->loaded_style = desired;
                         model->style_load_failed = true;
                     }
+                    if(trigger_update) {
+                        model->scroll_counter = 0;
+                    }
                     model->style_handled_seq = seq;
                 }
             },
             trigger_update);
+
+        if(trigger_update) {
+            view_scroll_timer_arm(&menu->scroll);
+        }
 
         if(commit) {
             PluginManager* old_pm = menu->style_plugin_manager;
@@ -377,6 +393,7 @@ static int32_t menu_style_worker(void* context) {
 
 static void menu_draw_callback(Canvas* canvas, void* _model) {
     MenuModel* model = _model;
+    bool scroll_needed = false;
 
     canvas_clear(canvas);
 
@@ -385,7 +402,9 @@ static void menu_draw_callback(Canvas* canvas, void* _model) {
         if(momentum_settings.menu_style != MenuStyleList &&
            momentum_settings.menu_style == model->loaded_style && model->style_plugin &&
            model->style_plugin->draw) {
+            canvas_reset_scroll_overflow(canvas);
             model->style_plugin->draw(canvas, model, &menu_style_helpers);
+            scroll_needed = canvas_has_scroll_overflow(canvas);
         } else {
             size_t position = model->position;
             FuriString* name = furi_string_alloc();
@@ -396,8 +415,12 @@ static void menu_draw_callback(Canvas* canvas, void* _model) {
                 menu_centered_icon(canvas, item, 4, 3 + 22 * i, 14, 14);
                 menu_get_name(item, name, false);
                 size_t scroll_counter = menu_scroll_counter(model, i == 1);
+                canvas_reset_scroll_overflow(canvas);
                 elements_scrollable_text_line(
                     canvas, 22, 14 + 22 * i, 98, name, scroll_counter, false);
+                if(i == 1) {
+                    scroll_needed = canvas_has_scroll_overflow(canvas);
+                }
             }
             // Frame and scrollbar
             elements_frame(canvas, 0, 21, 128 - 5, 21);
@@ -408,6 +431,8 @@ static void menu_draw_callback(Canvas* canvas, void* _model) {
         canvas_draw_str(canvas, 2, 32, "Empty");
         elements_scrollbar(canvas, 0, 0);
     }
+
+    model->scroll_needed = scroll_needed;
 }
 
 static bool menu_input_callback(InputEvent* event, void* context) {
@@ -449,6 +474,7 @@ static bool menu_input_callback(InputEvent* event, void* context) {
                     break;
                 }
             }
+            view_scroll_timer_arm(&menu->scroll);
         } else {
             consumed = false;
         }
@@ -459,13 +485,9 @@ static bool menu_input_callback(InputEvent* event, void* context) {
     return consumed;
 }
 
-static void menu_scroll_timer_callback(void* context) {
-    Menu* menu = context;
-    with_view_model(menu->view, MenuModel * model, { model->scroll_counter++; }, true);
-}
-
 static void menu_enter(void* context) {
     Menu* menu = context;
+    menu->scroll.active = true;
     menu_request_style_plugin(menu, true, false);
     with_view_model(
         menu->view,
@@ -478,11 +500,12 @@ static void menu_enter(void* context) {
             model->scroll_counter = 0;
         },
         true);
-    furi_timer_start(menu->scroll_timer, 333);
+    view_scroll_timer_arm(&menu->scroll);
 }
 
 static void menu_exit(void* context) {
     Menu* menu = context;
+    view_scroll_timer_exit(&menu->scroll);
     with_view_model(
         menu->view,
         MenuModel * model,
@@ -493,7 +516,6 @@ static void menu_exit(void* context) {
             }
         },
         false);
-    furi_timer_stop(menu->scroll_timer);
 }
 
 Menu* menu_alloc(void) {
@@ -508,7 +530,11 @@ Menu* menu_alloc(void) {
     view_set_enter_callback(menu->view, menu_enter);
     view_set_exit_callback(menu->view, menu_exit);
 
-    menu->scroll_timer = furi_timer_alloc(menu_scroll_timer_callback, FuriTimerTypePeriodic, menu);
+    view_scroll_timer_init(
+        &menu->scroll,
+        menu->view,
+        offsetof(MenuModel, scroll_counter),
+        offsetof(MenuModel, scroll_needed));
 
     with_view_model(
         menu->view,
@@ -518,6 +544,7 @@ Menu* menu_alloc(void) {
             model->position = 0;
             model->scroll_counter = 0;
             model->vertical_offset = 0;
+            model->scroll_needed = false;
             model->style_plugin = NULL;
             model->loaded_style = MenuStyleList;
             model->requested_style = MenuStyleList;
@@ -558,7 +585,7 @@ void menu_free(Menu* menu) {
     }
     with_view_model(menu->view, MenuModel * model, { MenuItemArray_clear(model->items); }, false);
     view_free(menu->view);
-    furi_timer_free(menu->scroll_timer);
+    view_scroll_timer_deinit(&menu->scroll);
 
     free(menu);
 }
@@ -662,8 +689,11 @@ void menu_set_selected_item(Menu* menu, uint32_t index) {
             }
 
             model->position = position;
+            model->scroll_counter = 0;
         },
         true);
+
+    view_scroll_timer_arm(&menu->scroll);
 }
 
 static void menu_process_up(Menu* menu) {
