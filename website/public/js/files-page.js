@@ -6,6 +6,7 @@ import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/
 import { gunzip, untar, gzip, createTgz } from "./flipper/tar.js";
 import { inspectDevice } from "./flipper/installer.js";
 import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable } from "./flipper/focus.js";
+import { createLiveScreenController } from "./flipper/remote.js";
 import { announcePolite } from "./a11y-announce.js";
 
 const $ = (id) => document.getElementById(id);
@@ -36,6 +37,8 @@ const state = {
   pendingRestore: null, // { fileName, rawBytes, entries }
   editor: null, // { entry, fullPath, originalText, dirty }
 };
+
+let remote = null;
 
 // ---- Helpers -------------------------------------------------------------
 
@@ -386,6 +389,8 @@ function refreshControls() {
     connectedBar.hidden = true;
     explorer.hidden = true;
   }
+  if ($("live-screen-btn")) $("live-screen-btn").disabled = state.busy || !connected;
+  if (remote) remote.syncDisabled();
   const editorSave = $("editor-save");
   const editorClose = $("editor-close");
   if (editorSave) editorSave.disabled = state.busy || !connected;
@@ -638,6 +643,7 @@ async function disconnect({ quiet = false } = {}) {
   state.storageInfo = null;
   state.entries = [];
   state.selected.clear();
+  if (remote) await remote.detachSession();
   if (state.editor) {
     state.editor = null;
     const editorDialog = $("editor-dialog");
@@ -692,6 +698,7 @@ async function connect() {
     state.storageInfo = null;
     state.entries = [];
     state.selected.clear();
+    if (remote) remote.detachSession();
     if (state.editor) {
       state.editor = null;
       const editorDialog = $("editor-dialog");
@@ -707,6 +714,7 @@ async function connect() {
     const device = await inspectDevice(session);
     state.session = session;
     state.device = device;
+    if (remote) await remote.attachSession(session);
     state.root = "/ext";
     state.path = "/ext";
     setStatus("connect-status", "");
@@ -752,6 +760,9 @@ async function navigateTo(targetPath) {
   state.busy = true;
   setStatus("files-status", "");
   renderAll();
+  if (remote && (remote.streaming || remote.input.isHolding())) {
+    await remote.pauseForBusy("Paused during transfer…");
+  }
   try {
     await loadDirectory(targetPath);
   } catch (e) {
@@ -763,6 +774,7 @@ async function navigateTo(targetPath) {
   if (hadExplorerFocus) {
     restoreFocusKey(null, null, [firstInteractiveRowControl(), activeRootButton()]);
   }
+  if (remote && remote.modalOpen) await remote.resumeAfterBusy();
 }
 
 async function switchRoot(root) {
@@ -776,6 +788,9 @@ async function switchRoot(root) {
   const prevRoot = state.root;
   state.root = root;
   renderAll();
+  if (remote && (remote.streaming || remote.input.isHolding())) {
+    await remote.pauseForBusy("Paused during transfer…");
+  }
   try {
     await loadDirectory(root, { refreshStorage: true });
   } catch (e) {
@@ -788,6 +803,7 @@ async function switchRoot(root) {
   if (hadExplorerFocus) {
     restoreFocusKey(null, null, [firstInteractiveRowControl(), activeRootButton()]);
   }
+  if (remote && remote.modalOpen) await remote.resumeAfterBusy();
 }
 
 // ---- File Operations -----------------------------------------------------
@@ -800,6 +816,9 @@ async function runBusy(fn) {
   state.busy = true;
   setStatus("files-status", "");
   renderAll();
+  if (remote && (remote.streaming || remote.input.isHolding())) {
+    await remote.pauseForBusy("Paused during transfer…");
+  }
   try {
     await fn();
   } catch (e) {
@@ -812,6 +831,7 @@ async function runBusy(fn) {
     if (focusKey || rowIndex >= 0) {
       restoreFocusKey(explorer, focusKey, [nearestRowControl(rowIndex), firstInteractiveRowControl(), $("mkdir-btn")]);
     }
+    if (remote && remote.modalOpen) await remote.resumeAfterBusy();
   }
 }
 
@@ -1509,6 +1529,16 @@ function init() {
 
   $("connect").addEventListener("click", connect);
   $("disconnect").addEventListener("click", () => disconnect());
+  const liveScreenBtn = $("live-screen-btn");
+  remote = createLiveScreenController({
+    autoStream: false,
+    keyboardOnlyWhenModalOpen: true,
+    triggerBtn: liveScreenBtn,
+    isBusy: () => state.busy,
+    log,
+    onStateChange: refreshControls,
+  });
+  if (liveScreenBtn) liveScreenBtn.addEventListener("click", () => remote.openModal(liveScreenBtn));
   $("root-ext").addEventListener("click", () => switchRoot("/ext"));
   $("root-int").addEventListener("click", () => switchRoot("/int"));
 

@@ -4,6 +4,7 @@
 
 import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
 import { inspectDevice } from "./flipper/installer.js";
+import { createLiveScreenController } from "./flipper/remote.js";
 import { safeHttpUrl } from "./url.js";
 import {
   supportsTarExtract,
@@ -45,6 +46,8 @@ const state = {
   errors: new Map(), // packId -> string
 };
 
+let remote = null;
+
 const prevQueueState = new Map();
 function onQueueChange() {
   const next = new Map();
@@ -59,6 +62,7 @@ function onQueueChange() {
   prevQueueState.clear();
   for (const [k, v] of next) prevQueueState.set(k, v);
   renderDeviceBar();
+  if (!queue.busy && remote) remote.resumeAfterBusy();
 }
 
 const queue = new PackQueue({
@@ -118,6 +122,7 @@ function isWebSerialAvailable() {
 function renderDeviceBar() {
   const summary = $("device-summary");
   const connectBtn = $("connect");
+  const liveScreenBtn = $("live-screen-btn");
   const disconnectBtn = $("disconnect");
   const protoWarning = $("proto-warning");
   const protoWarningText = $("proto-warning-text");
@@ -142,10 +147,15 @@ function renderDeviceBar() {
       sep(),
       `${count} pack${count === 1 ? "" : "s"} installed`,
     );
+    if (liveScreenBtn) {
+      liveScreenBtn.hidden = false;
+      liveScreenBtn.disabled = queue.busy || state.connecting;
+    }
     disconnectBtn.hidden = false;
     disconnectBtn.disabled = queue.busy;
     transferFocus(connectBtn, disconnectBtn);
     connectBtn.hidden = true;
+    if (remote) remote.syncDisabled();
 
     if (!state.supportsTar && state.protoVersion) {
       const msg = `This Flipper reports RPC protobuf v${state.protoVersion.major}.${state.protoVersion.minor}. Installing packs over USB requires protobuf v0.23 or newer.`;
@@ -175,9 +185,14 @@ function renderDeviceBar() {
     if (state.connecting) connectBtn.setAttribute("aria-disabled", "true");
     else connectBtn.removeAttribute("aria-disabled");
     connectBtn.textContent = state.connecting ? "Connecting…" : "Connect";
-    transferFocus(disconnectBtn, connectBtn);
+    transferFocus(disconnectBtn, connectBtn) || (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
+  }
+  if (liveScreenBtn) {
+    liveScreenBtn.hidden = true;
+    liveScreenBtn.disabled = true;
   }
   disconnectBtn.hidden = true;
+  if (remote) remote.syncDisabled();
 }
 
 async function disconnect(message = "") {
@@ -192,6 +207,7 @@ async function disconnect(message = "") {
   state.installed = new Map();
   progressScheduler.cancelAll();
   state.progress.clear();
+  if (remote) await remote.detachSession();
   if (s) {
     try {
       await s.stop();
@@ -247,6 +263,7 @@ async function connect() {
     state.installed = new Map();
     progressScheduler.cancelAll();
     state.progress.clear();
+    if (remote) remote.detachSession();
     setStatus("connect-status", "The Flipper was disconnected.", "warn");
     renderDeviceBar();
     renderCards();
@@ -262,6 +279,7 @@ async function connect() {
 
     state.session = session;
     state.device = device;
+    if (remote) await remote.attachSession(session);
     state.protoVersion = protoVersion;
     state.supportsTar = canTar;
     state.installed = installed;
@@ -340,6 +358,8 @@ function enqueuePackAction(pack, action) {
   queue
     .enqueue(pack.id, action, async () => {
       if (!state.session) throw new PackError("The Flipper was disconnected.");
+      if (remote) await remote.pauseForBusy("Paused during transfer…");
+      renderDeviceBar();
       const installedManifest = state.installed.get(pack.id) || null;
       const updateProgress = (stage, percent) => {
         state.progress.set(pack.id, { stage, percent });
@@ -864,6 +884,16 @@ async function loadCatalog() {
 function init() {
   $("connect").addEventListener("click", connect);
   $("disconnect").addEventListener("click", () => disconnect());
+  const liveScreenBtn = $("live-screen-btn");
+  remote = createLiveScreenController({
+    autoStream: false,
+    keyboardOnlyWhenModalOpen: true,
+    triggerBtn: liveScreenBtn,
+    isBusy: () => queue.busy || state.connecting,
+    log,
+    onStateChange: renderDeviceBar,
+  });
+  if (liveScreenBtn) liveScreenBtn.addEventListener("click", () => remote.openModal(liveScreenBtn));
 
   $("pack-search").addEventListener("input", (e) => {
     state.query = e.target.value;
