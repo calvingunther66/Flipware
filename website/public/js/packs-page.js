@@ -18,6 +18,7 @@ import {
   sortPacks,
   filterPacks,
 } from "./flipper/packs.js";
+import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -44,6 +45,10 @@ const state = {
 
 const queue = new PackQueue({
   onChange: () => renderCards(),
+});
+
+const progressScheduler = createProgressScheduler((packId) => {
+  updatePackProgress(packId);
 });
 
 function log(level, msg) {
@@ -159,6 +164,7 @@ async function disconnect(message = "") {
   state.protoVersion = null;
   state.supportsTar = false;
   state.installed = new Map();
+  progressScheduler.cancelAll();
   state.progress.clear();
   if (s) {
     try {
@@ -212,6 +218,7 @@ async function connect() {
     state.protoVersion = null;
     state.supportsTar = false;
     state.installed = new Map();
+    progressScheduler.cancelAll();
     state.progress.clear();
     setStatus("connect-status", "The Flipper was disconnected.", "warn");
     renderDeviceBar();
@@ -309,7 +316,7 @@ function enqueuePackAction(pack, action) {
       const installedManifest = state.installed.get(pack.id) || null;
       const updateProgress = (stage, percent) => {
         state.progress.set(pack.id, { stage, percent });
-        renderCards();
+        progressScheduler.schedule(pack.id, { stage, percent });
       };
       try {
         if (action === "remove") {
@@ -345,6 +352,7 @@ function enqueuePackAction(pack, action) {
               : e.message;
         state.errors.set(pack.id, msg);
       } finally {
+        progressScheduler.cancel(pack.id);
         state.progress.delete(pack.id);
         renderDeviceBar();
         renderCards();
@@ -427,6 +435,62 @@ function renderPreviewCarousel(pack) {
   return wrap;
 }
 
+function clampProgressPercent(percent) {
+  return Math.max(4, Math.min(100, percent || 0));
+}
+
+function createPackProgressEl(activeProgress) {
+  const prog = document.createElement("div");
+  prog.className = "pack-progress";
+  const label = document.createElement("p");
+  label.className = "pack-progress-label";
+  label.textContent = activeProgress.stage;
+  const bar = document.createElement("div");
+  bar.className = "bar";
+  const fill = document.createElement("span");
+  fill.style.width = `${clampProgressPercent(activeProgress.percent)}%`;
+  bar.append(fill);
+  prog.append(label, bar);
+  return prog;
+}
+
+function findPackCard(packId) {
+  const grid = $("packs-grid");
+  if (!grid) return null;
+  for (const el of grid.children) {
+    if (el.dataset?.packId === packId) return el;
+  }
+  return null;
+}
+
+function updatePackProgress(packId) {
+  const activeProgress = state.progress.get(packId);
+  if (!queue.isActive(packId) || !activeProgress) return;
+  const card = findPackCard(packId);
+  if (!card) return;
+  const footer = card.querySelector(".pack-footer");
+  if (!footer) return;
+
+  let prog = footer.querySelector(".pack-progress");
+  if (!prog) {
+    prog = createPackProgressEl(activeProgress);
+    const actions = footer.querySelector(".pack-actions");
+    if (actions) {
+      actions.replaceWith(prog);
+    } else {
+      const errEl = footer.querySelector(".pack-error");
+      if (errEl) footer.insertBefore(prog, errEl);
+      else footer.append(prog);
+    }
+    return;
+  }
+
+  const label = prog.querySelector(".pack-progress-label");
+  if (label) label.textContent = activeProgress.stage;
+  const fill = prog.querySelector(".bar span");
+  if (fill) fill.style.width = `${clampProgressPercent(activeProgress.percent)}%`;
+}
+
 function renderCard(pack) {
   const card = document.createElement("article");
   card.className = "pack-card";
@@ -498,18 +562,7 @@ function renderCard(pack) {
 
   const activeProgress = state.progress.get(pack.id);
   if (queue.isActive(pack.id) && activeProgress) {
-    const prog = document.createElement("div");
-    prog.className = "pack-progress";
-    const label = document.createElement("p");
-    label.className = "pack-progress-label";
-    label.textContent = activeProgress.stage;
-    const bar = document.createElement("div");
-    bar.className = "bar";
-    const fill = document.createElement("span");
-    fill.style.width = `${Math.max(4, Math.min(100, activeProgress.percent || 0))}%`;
-    bar.append(fill);
-    prog.append(label, bar);
-    footer.append(prog);
+    footer.append(createPackProgressEl(activeProgress));
   } else {
     const actions = document.createElement("div");
     actions.className = "pack-actions";
