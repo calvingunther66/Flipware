@@ -5,6 +5,7 @@
 import { WebSerialTransport, RpcSession, NoCliError } from "./flipper/rpc.js";
 import { inspectDevice } from "./flipper/installer.js";
 import { PackQueue } from "./flipper/packs.js";
+import { safeHttpUrl } from "./url.js";
 import {
   checkApiCompatibility,
   filterApps,
@@ -88,11 +89,10 @@ function renderSdkPanel() {
 
   const tag = state.tag || "<tag>";
   const sdkAsset = state.sdkAsset || `flipper-z-f7-sdk-${tag}.zip`;
-  const sdkUrl =
-    state.sdkUrl ||
-    (state.tag
-      ? `${REPO_RELEASES_BASE}/download/${encodeURIComponent(state.tag)}/${encodeURIComponent(sdkAsset)}`
-      : `${REPO_RELEASES_BASE}/latest`);
+  const fallbackSdkUrl = state.tag
+    ? `${REPO_RELEASES_BASE}/download/${encodeURIComponent(state.tag)}/${encodeURIComponent(sdkAsset)}`
+    : `${REPO_RELEASES_BASE}/latest`;
+  const sdkUrl = safeHttpUrl(state.sdkUrl) || fallbackSdkUrl;
 
   if (link) {
     link.href = sdkUrl;

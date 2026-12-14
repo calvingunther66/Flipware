@@ -101,8 +101,11 @@ function sampleCatalog() {
   };
 }
 
-async function openPage(t, { flipperOpts = {}, serial = true, seedFlipper = null } = {}) {
+async function openPage(t, { flipperOpts = {}, serial = true, seedFlipper = null, catalogOverride = null } = {}) {
   const sample = sampleCatalog();
+  if (catalogOverride) {
+    sample.catalog = { ...sample.catalog, ...catalogOverride };
+  }
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/apps/" });
   const { window } = dom;
   t.after(() => window.close());
@@ -161,7 +164,11 @@ async function openPage(t, { flipperOpts = {}, serial = true, seedFlipper = null
   pageUrl.searchParams.set("t", String(Date.now()) + Math.random());
   await import(pageUrl.href);
 
-  await until(() => window.document.querySelectorAll(".app-row").length === 3, "apps rendered");
+  await until(
+    () => window.document.querySelectorAll(".app-row").length === sample.catalog.apps.length &&
+      window.document.getElementById("catalog-status").textContent !== "Loading apps…",
+    "apps rendered",
+  );
   return { window, document: window.document, flipper, sample };
 }
 
@@ -275,6 +282,29 @@ test("/apps/ omits aria-live on #app-list, debounces catalog count, and routes w
   assert.ok(assertive, "shared assertive region mounted");
   assert.equal(assertive.getAttribute("role"), "alert");
   assert.match(assertive.textContent, /87\.1/);
+});
+
+test("/apps/ rejects unsafe sdk_url values and falls back to the GitHub release URL", async (t) => {
+  const expectedTagged =
+    "https://github.com/calvingunther66/Flipware/releases/download/flpw-003/flipper-z-f7-sdk-flpw-003.zip";
+
+  for (const badSdkUrl of ["javascript:void(0)", "  JaVaScRiPt:void(0)", "data:text/html,hi", "/relative/sdk.zip"]) {
+    const { document } = await openPage(t, {
+      serial: false,
+      catalogOverride: { sdk_url: badSdkUrl },
+    });
+    const sdkHref = document.getElementById("sdk-download-link")?.getAttribute("href") ?? null;
+    assert.equal(sdkHref, expectedTagged, `expected GitHub fallback for ${badSdkUrl}`);
+  }
+
+  const { document: untaggedDoc } = await openPage(t, {
+    serial: false,
+    catalogOverride: { tag: null, sdk_asset: null, sdk_url: "javascript:void(0)", apps: [] },
+  });
+  assert.equal(
+    untaggedDoc.getElementById("sdk-download-link")?.getAttribute("href"),
+    "https://github.com/calvingunther66/Flipware/releases/latest",
+  );
 });
 
 test("/apps/ multi-chunk install patches active button in place without rebuilding sibling rows", async (t) => {
