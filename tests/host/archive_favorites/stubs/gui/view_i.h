@@ -1,7 +1,8 @@
 #pragma once
-#include <stdbool.h>
-#include <stdint.h>
+/* Host stub: archive_browser_view.h includes gui/view_i.h (since #284) for
+ * ViewScrollTimer. Only the type is needed here. */
 #include <gui/view.h>
+#include <furi.h>
 
 typedef struct {
     View* view;

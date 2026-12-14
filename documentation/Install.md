@@ -160,10 +160,25 @@ other custom firmware.
 - **Update from SD card finds nothing**: the folder has to be inside `SD/update`
   and the folder you open must contain the `update.fuf` file directly, not
   another folder around it.
-- **The Flipper does not boot.** Put it in DFU mode as Flipper Devices'
-  recovery guide describes and flash the `.dfu` with qFlipper. The `.dfu`
-  replaces the firmware only and does not touch the radio stack (the `.dfu` is
-  only on releases from `flpw-002` on; for `flpw-001`, ask in an issue); run a normal
-  update afterwards if the radio needs one.
-- **Anything else**: [open an issue](https://github.com/calvingunther66/Flipware/issues/new/choose)
-  with the firmware you came from and what the screen showed.
+- **The Flipper does not boot.** Put it in DFU mode using one of these methods:
+  - **Software DFU (standard):** hold `LEFT + BACK` for about 5 seconds, release
+    `BACK` until the blue LED and DFU screen appear, then release `LEFT`.
+  - **Hardware DFU (unresponsive screen):** unplug USB and any external power,
+    hold `OK + BACK` for 30 seconds, release both (the screen stays blank), then
+    plug USB back in.
+  - **From the menu (if it still boots):** open
+    **Settings > Power > Reboot > Firmware Upgrade**.
+
+  Then open [qFlipper](https://flipperzero.one/update) and either click
+  **Repair** to recover to official firmware, or click **Install from file** and
+  flash a `.dfu` file. Releases before `flpw-002` do not include a `.dfu`, so
+  use **Repair** to recover to official firmware or flash a `flpw-002` or newer
+  `.dfu`. The `.dfu` replaces the firmware only and does not touch the radio
+  stack, so run a normal `.tgz` update afterwards if the radio needs one. For
+  full step-by-step instructions and additional hardware reset combos, see the
+  [Official Firmware recovery guide](https://docs.flipper.net/zero/basics/firmware-update/firmware-recovery)
+  and [KeyCombo.md](KeyCombo.md).
+- **Anything else**: ask troubleshooting questions in
+  [GitHub Discussions](https://github.com/calvingunther66/Flipware/discussions),
+  or [open an issue](https://github.com/calvingunther66/Flipware/issues/new/choose)
+  for bug reports with the firmware you came from and what the screen showed.

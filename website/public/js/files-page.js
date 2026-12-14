@@ -5,6 +5,7 @@
 import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
 import { gunzip, untar, gzip, createTgz } from "./flipper/tar.js";
 import { inspectDevice } from "./flipper/installer.js";
+import { createLiveScreenController } from "./flipper/remote.js";
 import { announcePolite } from "./a11y-announce.js";
 
 const $ = (id) => document.getElementById(id);
@@ -35,6 +36,8 @@ const state = {
   pendingRestore: null, // { fileName, rawBytes, entries }
   editor: null, // { entry, fullPath, originalText, dirty }
 };
+
+let remote = null;
 
 // ---- Helpers -------------------------------------------------------------
 
@@ -312,6 +315,8 @@ function refreshControls() {
 
   $("connect").disabled = state.busy;
   $("disconnect").disabled = state.busy;
+  if ($("live-screen-btn")) $("live-screen-btn").disabled = state.busy || !connected;
+  if (remote) remote.syncDisabled();
   $("root-ext").disabled = state.busy || !connected;
   $("root-int").disabled = state.busy || !connected;
   $("upload-btn").disabled = state.busy || !connected;
@@ -569,6 +574,7 @@ async function disconnect({ quiet = false } = {}) {
   state.storageInfo = null;
   state.entries = [];
   state.selected.clear();
+  if (remote) await remote.detachSession();
   if (state.editor) {
     state.editor = null;
     const editorDialog = $("editor-dialog");
@@ -622,6 +628,7 @@ async function connect() {
     state.storageInfo = null;
     state.entries = [];
     state.selected.clear();
+    if (remote) remote.detachSession();
     if (state.editor) {
       state.editor = null;
       const editorDialog = $("editor-dialog");
@@ -637,6 +644,7 @@ async function connect() {
     const device = await inspectDevice(session);
     state.session = session;
     state.device = device;
+    if (remote) await remote.attachSession(session);
     state.root = "/ext";
     state.path = "/ext";
     setStatus("connect-status", "");
@@ -678,6 +686,9 @@ async function navigateTo(targetPath) {
   state.busy = true;
   setStatus("files-status", "");
   renderAll();
+  if (remote && (remote.streaming || remote.input.isHolding())) {
+    await remote.pauseForBusy("Paused during transfer…");
+  }
   try {
     await loadDirectory(targetPath);
   } catch (e) {
@@ -686,6 +697,7 @@ async function navigateTo(targetPath) {
   }
   state.busy = false;
   renderAll();
+  if (remote && remote.modalOpen) await remote.resumeAfterBusy();
 }
 
 async function switchRoot(root) {
@@ -695,6 +707,9 @@ async function switchRoot(root) {
   const prevRoot = state.root;
   state.root = root;
   renderAll();
+  if (remote && (remote.streaming || remote.input.isHolding())) {
+    await remote.pauseForBusy("Paused during transfer…");
+  }
   try {
     await loadDirectory(root, { refreshStorage: true });
   } catch (e) {
@@ -704,6 +719,7 @@ async function switchRoot(root) {
   }
   state.busy = false;
   renderAll();
+  if (remote && remote.modalOpen) await remote.resumeAfterBusy();
 }
 
 // ---- File Operations -----------------------------------------------------
@@ -713,6 +729,9 @@ async function runBusy(fn) {
   state.busy = true;
   setStatus("files-status", "");
   renderAll();
+  if (remote && (remote.streaming || remote.input.isHolding())) {
+    await remote.pauseForBusy("Paused during transfer…");
+  }
   try {
     await fn();
   } catch (e) {
@@ -722,6 +741,7 @@ async function runBusy(fn) {
     setProgress(null);
     state.busy = false;
     renderAll();
+    if (remote && remote.modalOpen) await remote.resumeAfterBusy();
   }
 }
 
@@ -1428,6 +1448,16 @@ function init() {
 
   $("connect").addEventListener("click", connect);
   $("disconnect").addEventListener("click", () => disconnect());
+  const liveScreenBtn = $("live-screen-btn");
+  remote = createLiveScreenController({
+    autoStream: false,
+    keyboardOnlyWhenModalOpen: true,
+    triggerBtn: liveScreenBtn,
+    isBusy: () => state.busy,
+    log,
+    onStateChange: refreshControls,
+  });
+  if (liveScreenBtn) liveScreenBtn.addEventListener("click", () => remote.openModal(liveScreenBtn));
   $("root-ext").addEventListener("click", () => switchRoot("/ext"));
   $("root-int").addEventListener("click", () => switchRoot("/int"));
 
