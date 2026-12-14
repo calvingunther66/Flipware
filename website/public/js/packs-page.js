@@ -393,8 +393,10 @@ function renderPreviewCarousel(pack) {
       const dots = urls.map((_, i) => {
         const dot = document.createElement("button");
         dot.type = "button";
-        dot.className = "pack-dot" + (i === idx ? " active" : "");
+        const isCurrent = i === idx;
+        dot.className = "pack-dot" + (isCurrent ? " active" : "");
         dot.setAttribute("aria-label", `Preview ${i + 1}`);
+        if (isCurrent) dot.setAttribute("aria-current", "true");
         dot.addEventListener("click", () => setSlide(i));
         dotsWrap.append(dot);
         return dot;
@@ -405,7 +407,12 @@ function renderPreviewCarousel(pack) {
         state.slideIndex.set(pack.id, idx);
         img.src = urls[idx];
         img.alt = `${pack.name} preview ${idx + 1} of ${urls.length}`;
-        dots.forEach((d, i) => d.classList.toggle("active", i === idx));
+        dots.forEach((d, i) => {
+          const isCurrent = i === idx;
+          d.classList.toggle("active", isCurrent);
+          if (isCurrent) d.setAttribute("aria-current", "true");
+          else d.removeAttribute("aria-current");
+        });
       };
 
       prev.addEventListener("click", () => setSlide(idx - 1));
@@ -446,6 +453,7 @@ function renderCard(pack) {
   titleWrap.append(h2, author);
   head.append(titleWrap);
 
+  const packName = pack.name || pack.id;
   const status = state.session ? getPackStatus(pack, state.installed) : "available";
   if (status === "update" || status === "installed") {
     const badge = document.createElement("span");
@@ -459,6 +467,7 @@ function renderCard(pack) {
     src.target = "_blank";
     src.rel = "noopener noreferrer";
     src.textContent = "Source";
+    src.setAttribute("aria-label", `Source for ${packName}`);
     head.append(src);
   }
 
@@ -501,8 +510,17 @@ function renderCard(pack) {
     const label = document.createElement("p");
     label.className = "pack-progress-label";
     label.textContent = activeProgress.stage;
+    const pct = Number.isFinite(activeProgress.percent)
+      ? Math.round(Math.max(0, Math.min(100, activeProgress.percent)))
+      : 0;
     const bar = document.createElement("div");
     bar.className = "bar";
+    bar.setAttribute("role", "progressbar");
+    bar.setAttribute("aria-label", `${packName} progress`);
+    bar.setAttribute("aria-valuemin", "0");
+    bar.setAttribute("aria-valuemax", "100");
+    bar.setAttribute("aria-valuenow", String(pct));
+    bar.setAttribute("aria-valuetext", activeProgress.stage || `${pct}%`);
     const fill = document.createElement("span");
     fill.style.width = `${Math.max(4, Math.min(100, activeProgress.percent || 0))}%`;
     bar.append(fill);
@@ -519,6 +537,7 @@ function renderCard(pack) {
       a.href = zip.url;
       a.rel = "noopener noreferrer";
       a.textContent = "Download ZIP";
+      a.setAttribute("aria-label", `Download ZIP for ${packName}`);
       actions.append(a);
     }
 

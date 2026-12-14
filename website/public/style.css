@@ -1033,21 +1033,37 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
   border-top: 0;
   padding: 0 0 20px;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
 }
 .packs-controls {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 10px;
   flex: 1 1 360px;
   min-width: 0;
+  flex-wrap: wrap;
+}
+.packs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.packs-field-search {
+  flex: 1 1 200px;
+}
+.packs-field-sort {
+  flex: 0 0 auto;
+}
+.packs-label {
+  font: 500 12px/1.2 var(--mono);
+  color: var(--muted);
 }
 .search-box {
   position: relative;
-  flex: 1 1 200px;
   min-width: 0;
 }
 .search-box .search-icon {
@@ -1078,6 +1094,18 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
   font: 500 13px var(--mono);
   padding: 9px 12px;
   flex-shrink: 0;
+}
+@media (max-width: 560px) {
+  .packs-controls {
+    flex-basis: 100%;
+  }
+  .packs-field-search,
+  .packs-field-sort {
+    flex: 1 1 100%;
+  }
+  .packs-controls select {
+    width: 100%;
+  }
 }
 
 .filter-group {

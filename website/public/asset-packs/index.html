@@ -53,20 +53,26 @@
 
     <section class="packs-toolbar" aria-label="Search, sort, and filter asset packs">
       <div class="packs-controls">
-        <div class="search-box">
-          <svg class="search-icon" aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="9" cy="9" r="6"></circle>
-            <line x1="13.5" y1="13.5" x2="18" y2="18"></line>
-          </svg>
-          <input type="search" id="pack-search" placeholder="Search packs, authors, or descriptions" aria-label="Search asset packs">
+        <div class="packs-field packs-field-search">
+          <label class="packs-label" for="pack-search">Search packs</label>
+          <div class="search-box">
+            <svg class="search-icon" aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="9" cy="9" r="6"></circle>
+              <line x1="13.5" y1="13.5" x2="18" y2="18"></line>
+            </svg>
+            <input type="search" id="pack-search" placeholder="Search packs, authors, or descriptions">
+          </div>
         </div>
-        <select id="pack-sort" aria-label="Sort asset packs">
-          <option value="new-updates">New Updates</option>
-          <option value="alphabetic">Alphabetic</option>
-          <option value="new-packs">New Packs</option>
-          <option value="old-updates">Old Updates</option>
-          <option value="old-packs">Old Packs</option>
-        </select>
+        <div class="packs-field packs-field-sort">
+          <label class="packs-label" for="pack-sort">Sort by</label>
+          <select id="pack-sort">
+            <option value="new-updates">New Updates</option>
+            <option value="alphabetic">Alphabetic</option>
+            <option value="new-packs">New Packs</option>
+            <option value="old-updates">Old Updates</option>
+            <option value="old-packs">Old Packs</option>
+          </select>
+        </div>
       </div>
       <div class="filter-group" role="group" aria-label="Filter packs">
         <button type="button" class="filter-btn active" data-filter="all" aria-pressed="true">All packs</button>

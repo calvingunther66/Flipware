@@ -257,3 +257,143 @@ test("PIN-locked Flipper shows actionable NoCliError message", async () => {
   assert.match($("connect-status").textContent, /If it has a PIN, unlock it/);
   assert.equal($("explorer").hidden, true);
 });
+
+test("exposes accessible labels, hidden separators, select-all indeterminate state, and modal error semantics", async () => {
+  const { window, $ } = await openFilesPage({ seed: seedSampleSd });
+
+  // Static modal aria-describedby bindings
+  assert.equal($("confirm-dialog").getAttribute("aria-describedby"), "confirm-message");
+  assert.equal($("mkdir-name").getAttribute("aria-describedby"), "mkdir-error");
+  assert.equal($("rename-name").getAttribute("aria-describedby"), "rename-error");
+  assert.equal($("restore-input").getAttribute("aria-describedby"), "restore-error");
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected listing");
+
+  // Navigate into subghz/ to inspect parent button, breadcrumb separators, and row actions
+  const subghzBtn = [...window.document.querySelectorAll(".entry-link")].find((b) => b.textContent === "subghz/");
+  subghzBtn.click();
+  await until(() => $("dropzone").textContent.includes("/ext/subghz"), "navigate into /ext/subghz");
+
+  // Breadcrumb separators hidden from assistive tech
+  const crumbSeps = [...window.document.querySelectorAll("#breadcrumbs .crumb-sep")];
+  assert.ok(crumbSeps.length >= 1, "breadcrumb separator rendered");
+  for (const sep of crumbSeps) {
+    assert.equal(sep.getAttribute("aria-hidden"), "true");
+  }
+
+  // Parent folder ".." button has contextual aria-label
+  const parentBtn = [...window.document.querySelectorAll("#file-list .entry-link")].find((b) => b.textContent === "..");
+  assert.ok(parentBtn, "parent folder button rendered");
+  assert.equal(parentBtn.getAttribute("aria-label"), "Go to parent folder");
+
+  // Row actions preserve compact textContent while exposing item-scoped aria-label and hidden separators
+  const garageRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("garage_door.sub"));
+  const garageActions = [...garageRow.querySelectorAll(".action-link")];
+  assert.deepEqual(
+    garageActions.map((b) => [b.textContent, b.getAttribute("aria-label")]),
+    [
+      ["Download", "Download garage_door.sub"],
+      ["Rename", "Rename garage_door.sub"],
+      ["Delete", "Delete garage_door.sub"],
+    ],
+  );
+  const actionSeps = [...garageRow.querySelectorAll(".action-sep")];
+  assert.equal(actionSeps.length, 2);
+  for (const sep of actionSeps) {
+    assert.equal(sep.getAttribute("aria-hidden"), "true");
+  }
+
+  const capturedRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("captured/"));
+  const capturedActions = [...capturedRow.querySelectorAll(".action-link")];
+  assert.deepEqual(
+    capturedActions.map((b) => [b.textContent, b.getAttribute("aria-label")]),
+    [
+      ["Rename", "Rename captured"],
+      ["Delete", "Delete captured"],
+    ],
+  );
+
+  // #select-all indeterminate state on partial selection
+  const selectAll = $("select-all");
+  const rowChecks = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
+  assert.equal(rowChecks.length, 3);
+  assert.equal(selectAll.checked, false);
+  assert.equal(selectAll.indeterminate, false);
+
+  rowChecks[0].checked = true;
+  rowChecks[0].dispatchEvent(new window.Event("change"));
+  assert.equal(selectAll.checked, false);
+  assert.equal(selectAll.indeterminate, true);
+
+  rowChecks[1].checked = true;
+  rowChecks[1].dispatchEvent(new window.Event("change"));
+  rowChecks[2].checked = true;
+  rowChecks[2].dispatchEvent(new window.Event("change"));
+  assert.equal(selectAll.checked, true);
+  assert.equal(selectAll.indeterminate, false);
+
+  rowChecks[0].checked = false;
+  rowChecks[0].dispatchEvent(new window.Event("change"));
+  assert.equal(selectAll.checked, false);
+  assert.equal(selectAll.indeterminate, true);
+
+  // #mkdir-name aria-invalid toggling on error, valid input, and dialog reopen
+  $("mkdir-btn").click();
+  assert.equal($("mkdir-name").getAttribute("aria-invalid"), null);
+  $("mkdir-name").value = "caf\u00e9";
+  $("mkdir-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+  assert.equal($("mkdir-name").getAttribute("aria-invalid"), "true");
+
+  $("mkdir-name").value = "valid_dir";
+  $("mkdir-name").dispatchEvent(new window.Event("input"));
+  assert.equal($("mkdir-name").getAttribute("aria-invalid"), null);
+
+  $("mkdir-name").value = "bad/name";
+  $("mkdir-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+  assert.equal($("mkdir-name").getAttribute("aria-invalid"), "true");
+  $("mkdir-btn").click();
+  assert.equal($("mkdir-name").getAttribute("aria-invalid"), null);
+
+  // #rename-name aria-invalid toggling on error, valid input, and dialog reopen
+  const renameBtn = garageActions.find((b) => b.textContent === "Rename");
+  renameBtn.click();
+  assert.equal($("rename-name").getAttribute("aria-invalid"), null);
+  $("rename-name").value = "bad/name";
+  $("rename-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+  assert.equal($("rename-name").getAttribute("aria-invalid"), "true");
+
+  $("rename-name").value = "garage_door_2.sub";
+  $("rename-name").dispatchEvent(new window.Event("input"));
+  assert.equal($("rename-name").getAttribute("aria-invalid"), null);
+
+  $("rename-name").value = "..";
+  $("rename-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+  assert.equal($("rename-name").getAttribute("aria-invalid"), "true");
+  renameBtn.click();
+  assert.equal($("rename-name").getAttribute("aria-invalid"), null);
+
+  // #restore-input aria-invalid toggling on corrupt archive, valid archive, and dialog reopen
+  $("restore-btn").click();
+  assert.equal($("restore-input").getAttribute("aria-invalid"), null);
+  const badBytes = new Uint8Array([0x1f, 0x8b, 0x00, 0x01, 0x02]);
+  const badFile = { name: "corrupt.tgz", size: badBytes.length, arrayBuffer: async () => badBytes.buffer };
+  Object.defineProperty($("restore-input"), "files", { value: [badFile], configurable: true });
+  $("restore-input").dispatchEvent(new window.Event("change"));
+  await until(() => $("restore-error").textContent.includes("Couldn't read archive"), "restore error");
+  assert.equal($("restore-input").getAttribute("aria-invalid"), "true");
+
+  const validArchive = await createTgz([{ name: "ok.txt", type: "file", data: new TextEncoder().encode("ok") }]);
+  const goodFile = { name: "good.tgz", size: validArchive.length, arrayBuffer: async () => validArchive.buffer };
+  Object.defineProperty($("restore-input"), "files", { value: [goodFile], configurable: true });
+  $("restore-input").dispatchEvent(new window.Event("change"));
+  await until(() => !$("restore-start").disabled, "valid restore archive parsed");
+  assert.equal($("restore-input").getAttribute("aria-invalid"), null);
+
+  Object.defineProperty($("restore-input"), "files", { value: [badFile], configurable: true });
+  $("restore-input").dispatchEvent(new window.Event("change"));
+  await until(() => $("restore-error").textContent.includes("Couldn't read archive"), "restore error again");
+  assert.equal($("restore-input").getAttribute("aria-invalid"), "true");
+  $("restore-btn").click();
+  assert.equal($("restore-input").getAttribute("aria-invalid"), null);
+});

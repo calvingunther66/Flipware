@@ -225,6 +225,7 @@ function renderBreadcrumbs() {
     if (idx > 0) {
       const sep = document.createElement("span");
       sep.className = "crumb-sep";
+      sep.setAttribute("aria-hidden", "true");
       sep.textContent = "/";
       nav.append(sep);
     }
@@ -285,6 +286,7 @@ function renderTable() {
     btn.type = "button";
     btn.className = "entry-link";
     btn.textContent = "..";
+    btn.setAttribute("aria-label", "Go to parent folder");
     btn.disabled = state.busy;
     btn.addEventListener("click", () => navigateTo(parentPath(state.path, state.root)));
     tr.children[1].append(btn);
@@ -357,6 +359,7 @@ function renderTable() {
       if (sepBefore) {
         const sep = document.createElement("span");
         sep.className = "action-sep";
+        sep.setAttribute("aria-hidden", "true");
         sep.textContent = "·";
         tdAct.append(sep);
       }
@@ -364,6 +367,7 @@ function renderTable() {
       btn.type = "button";
       btn.className = "action-link";
       btn.textContent = label;
+      btn.setAttribute("aria-label", `${label} ${entry.name}`);
       btn.disabled = state.busy;
       btn.addEventListener("click", handler);
       tdAct.append(btn);
@@ -385,8 +389,11 @@ function renderTable() {
 function syncSelectAll() {
   const all = $("select-all");
   if (!all) return;
-  all.disabled = state.busy || state.entries.length === 0;
-  all.checked = state.entries.length > 0 && state.selected.size === state.entries.length;
+  const totalCount = state.entries.length;
+  const selectedCount = state.selected.size;
+  all.disabled = state.busy || totalCount === 0;
+  all.checked = totalCount > 0 && selectedCount === totalCount;
+  all.indeterminate = selectedCount > 0 && selectedCount < totalCount;
 }
 
 function renderAll() {
@@ -624,20 +631,26 @@ async function uploadFiles(fileList) {
 
 function openMkdirDialog() {
   if (!state.session || state.busy) return;
-  $("mkdir-name").value = "";
+  const input = $("mkdir-name");
+  input.value = "";
+  input.removeAttribute("aria-invalid");
   setStatus("mkdir-error", "");
   openDialog($("mkdir-dialog"));
-  $("mkdir-name").focus();
+  input.focus();
 }
 
 async function submitMkdir(e) {
   e.preventDefault();
-  const name = $("mkdir-name").value.trim();
+  const input = $("mkdir-name");
+  const name = input.value.trim();
   const err = validateEntryName(name);
   if (err) {
+    input.setAttribute("aria-invalid", "true");
     setStatus("mkdir-error", err, "bad");
     return;
   }
+  input.removeAttribute("aria-invalid");
+  setStatus("mkdir-error", "");
   closeDialog($("mkdir-dialog"));
 
   const target = joinPath(state.path, name);
@@ -662,22 +675,28 @@ let renameTarget = null;
 function openRenameDialog(entry) {
   if (!state.session || state.busy) return;
   renameTarget = entry;
+  const input = $("rename-name");
   $("rename-title").textContent = `Rename ${entry.type === "DIR" ? "folder" : "file"}`;
-  $("rename-name").value = entry.name;
+  input.value = entry.name;
+  input.removeAttribute("aria-invalid");
   setStatus("rename-error", "");
   openDialog($("rename-dialog"));
-  $("rename-name").focus();
+  input.focus();
 }
 
 async function submitRename(e) {
   e.preventDefault();
   if (!renameTarget) return;
-  const newName = $("rename-name").value.trim();
+  const input = $("rename-name");
+  const newName = input.value.trim();
   const err = validateEntryName(newName);
   if (err) {
+    input.setAttribute("aria-invalid", "true");
     setStatus("rename-error", err, "bad");
     return;
   }
+  input.removeAttribute("aria-invalid");
+  setStatus("rename-error", "");
   const entry = renameTarget;
   renameTarget = null;
   closeDialog($("rename-dialog"));
@@ -875,7 +894,9 @@ function parseRestoreEntries(entries) {
 function openRestoreDialog() {
   if (!state.session || state.busy) return;
   state.pendingRestore = null;
-  $("restore-input").value = "";
+  const input = $("restore-input");
+  input.value = "";
+  input.removeAttribute("aria-invalid");
   $("restore-start").disabled = true;
   setStatus("restore-error", "");
   $("restore-summary").textContent = "";
@@ -888,10 +909,12 @@ function openRestoreDialog() {
 
 async function onRestoreFileChange() {
   state.pendingRestore = null;
+  const input = $("restore-input");
+  input.removeAttribute("aria-invalid");
   $("restore-start").disabled = true;
   setStatus("restore-error", "");
   $("restore-summary").textContent = "";
-  const file = $("restore-input").files && $("restore-input").files[0];
+  const file = input.files && input.files[0];
   if (!file) return;
   try {
     const rawBytes = new Uint8Array(await file.arrayBuffer());
@@ -902,6 +925,7 @@ async function onRestoreFileChange() {
     $("restore-summary").textContent = `Ready: ${parsed.files.length} file${parsed.files.length === 1 ? "" : "s"}, ${parsed.dirs.length} folder${parsed.dirs.length === 1 ? "" : "s"} (${formatBytes(total)}).`;
     $("restore-start").disabled = false;
   } catch (e) {
+    input.setAttribute("aria-invalid", "true");
     setStatus("restore-error", "Couldn't read archive: " + e.message, "bad");
   }
 }
@@ -1005,7 +1029,19 @@ function init() {
 
   $("mkdir-btn").addEventListener("click", openMkdirDialog);
   $("mkdir-form").addEventListener("submit", submitMkdir);
+  $("mkdir-name").addEventListener("input", () => {
+    if (!validateEntryName($("mkdir-name").value.trim())) {
+      $("mkdir-name").removeAttribute("aria-invalid");
+      setStatus("mkdir-error", "");
+    }
+  });
   $("rename-form").addEventListener("submit", submitRename);
+  $("rename-name").addEventListener("input", () => {
+    if (!validateEntryName($("rename-name").value.trim())) {
+      $("rename-name").removeAttribute("aria-invalid");
+      setStatus("rename-error", "");
+    }
+  });
 
   $("backup-btn").addEventListener("click", openBackupDialog);
   $("backup-form").addEventListener("submit", submitBackup);
