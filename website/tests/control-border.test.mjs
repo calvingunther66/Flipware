@@ -207,3 +207,64 @@ test(".crumb-btn maintains at least 24px target height for wrapped breadcrumbs",
   assert.match(crumbRule[1], /min-height:\s*24px;/);
   assert.match(crumbRule[1], /padding:\s*2px 4px;/);
 });
+
+test("VGM scale group and screen wrap do not clip focus outlines", () => {
+  const scaleGroupRule = css.match(/\.vgm-scale-group\s*\{([^}]*)\}/);
+  assert.ok(scaleGroupRule, ".vgm-scale-group rule should exist");
+  assert.doesNotMatch(scaleGroupRule[1], /overflow:\s*hidden/, ".vgm-scale-group must not clip focus rings");
+
+  const firstScaleBtn = css.match(/\.scale-btn:first-child\s*\{([^}]*)\}/);
+  const lastScaleBtn = css.match(/\.scale-btn:last-child\s*\{([^}]*)\}/);
+  assert.ok(firstScaleBtn, ".scale-btn:first-child rule should exist");
+  assert.ok(lastScaleBtn, ".scale-btn:last-child rule should exist");
+  assert.match(firstScaleBtn[1], /border-radius:/);
+  assert.match(lastScaleBtn[1], /border-radius:/);
+
+  const scaleFocusRule = css.match(/\.scale-btn:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(scaleFocusRule, ".scale-btn:focus-visible positioning rule should exist");
+  assert.match(scaleFocusRule[1], /position:\s*relative;/);
+  assert.match(scaleFocusRule[1], /z-index:\s*1;/);
+
+  const screenWrapRule = css.match(/\.vgm-screen-wrap\s*\{([^}]*)\}/);
+  assert.ok(screenWrapRule, ".vgm-screen-wrap rule should exist");
+  assert.match(screenWrapRule[1], /overflow:\s*visible;/);
+  assert.doesNotMatch(screenWrapRule[1], /overflow:\s*hidden/);
+});
+
+test("#vgm-canvas:focus-visible meets WCAG 2.2 SC 1.4.11 (>= 3:1) in light, dark, and fullscreen modes", () => {
+  const lightMatch = css.match(/^:root\s*\{([^}]*)\}/m);
+  const darkMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  assert.ok(lightMatch && darkMatch, "Light and dark :root blocks should exist");
+
+  const light = extractVars(lightMatch[1]);
+  const dark = extractVars(darkMatch[1]);
+
+  const canvasFocusRule = css.match(/(?:^|\n)#vgm-canvas:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(canvasFocusRule, "#vgm-canvas:focus-visible rule should exist");
+  const outlineColorMatch = canvasFocusRule[1].match(/outline:\s*2px solid (#[0-9a-f]{6});/i);
+  assert.ok(outlineColorMatch, "#vgm-canvas:focus-visible should define an explicit hex outline color");
+
+  const outlineColor = outlineColorMatch[1];
+  assert.ok(
+    contrastRatio(outlineColor, light["--lcd"]) >= 3,
+    `Expected ${outlineColor} on light --lcd (${light["--lcd"]}) >= 3:1`,
+  );
+  assert.ok(
+    contrastRatio(outlineColor, dark["--lcd"]) >= 3,
+    `Expected ${outlineColor} on dark --lcd (${dark["--lcd"]}) >= 3:1`,
+  );
+
+  const fsBezelRule = css.match(/\.vgm-bezel:fullscreen\s*\{([^}]*)\}/);
+  const fsCanvasFocusRule = css.match(/\.vgm-bezel:fullscreen\s+#vgm-canvas:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(fsBezelRule, ".vgm-bezel:fullscreen rule should exist");
+  assert.ok(fsCanvasFocusRule, ".vgm-bezel:fullscreen #vgm-canvas:focus-visible rule should exist");
+
+  const fsBgMatch = fsBezelRule[1].match(/background:\s*(#[0-9a-f]{6});/i);
+  const fsOutlineMatch = fsCanvasFocusRule[1].match(/outline:\s*2px solid (#[0-9a-f]{6});/i);
+  assert.ok(fsBgMatch && fsOutlineMatch, "Fullscreen bezel background and focus outline colors should be explicit hex");
+  assert.match(fsCanvasFocusRule[1], /outline-offset:\s*-\d+px;/, "Fullscreen canvas focus ring should be inset");
+  assert.ok(
+    contrastRatio(fsOutlineMatch[1], fsBgMatch[1]) >= 3,
+    `Expected ${fsOutlineMatch[1]} on fullscreen background (${fsBgMatch[1]}) >= 3:1`,
+  );
+});
