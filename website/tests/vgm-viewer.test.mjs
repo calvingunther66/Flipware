@@ -472,3 +472,88 @@ test("/vgm/ keeps Tab unblocked before capture, toggles capture via Enter/Space/
   assert.equal(btnCapture.disabled, true);
   assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
 });
+
+test("/vgm/ transfers focus between #btn-connect, #btn-disconnect, and #btn-refresh without stealing unrelated focus", async () => {
+  let closeStream;
+  const mockPort = {
+    async open() {},
+    async setSignals() {},
+    async close() {},
+    readable: {
+      getReader() {
+        return {
+          read() {
+            return new Promise((resolve) => {
+              closeStream = () => resolve({ value: undefined, done: true });
+            });
+          },
+          async cancel() {
+            closeStream?.();
+          },
+          releaseLock() {},
+        };
+      },
+    },
+    writable: {
+      getWriter() {
+        return {
+          async write() {},
+          releaseLock() {},
+        };
+      },
+    },
+  };
+
+  let onSerialDisconnect;
+  const mockSerial = {
+    async requestPort() {
+      return mockPort;
+    },
+    addEventListener(type, fn) {
+      if (type === "disconnect") onSerialDisconnect = fn;
+    },
+  };
+
+  const { window, $ } = await openVgmPage({ serial: mockSerial });
+  const doc = window.document;
+
+  // Connect transfers focus from #btn-connect to #btn-disconnect
+  $("btn-connect").focus();
+  $("btn-connect").click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(doc.activeElement, $("btn-disconnect"), "focus transfers from #btn-connect to #btn-disconnect");
+
+  // Disconnect transfers focus from #btn-disconnect back to #btn-connect
+  $("btn-disconnect").focus();
+  $("btn-disconnect").click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(doc.activeElement, $("btn-connect"), "focus transfers from #btn-disconnect to #btn-connect");
+
+  // Reconnect and focus #btn-refresh, then disconnect over USB -> focus moves to #btn-connect
+  $("btn-connect").focus();
+  $("btn-connect").click();
+  await new Promise((r) => setTimeout(r, 20));
+  $("btn-refresh").focus();
+  onSerialDisconnect({ target: mockPort });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(doc.activeElement, $("btn-connect"), "focus transfers from #btn-refresh to #btn-connect on disconnect");
+
+  // Reconnect and focus #btn-capture-keys, then disconnect over USB -> focus moves to #btn-connect
+  $("btn-connect").focus();
+  $("btn-connect").click();
+  await new Promise((r) => setTimeout(r, 20));
+  $("btn-capture-keys").focus();
+  onSerialDisconnect({ target: mockPort });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(doc.activeElement, $("btn-connect"), "focus transfers from #btn-capture-keys to #btn-connect on disconnect");
+
+  // Does not steal focus when another control is focused
+  $("btn-fullscreen").focus();
+  $("btn-connect").click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(doc.activeElement, $("btn-fullscreen"), "focus is not stolen from unrelated control");
+  onSerialDisconnect({ target: mockPort });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(doc.activeElement, $("btn-fullscreen"), "focus is not stolen on disconnect either");
+});
+

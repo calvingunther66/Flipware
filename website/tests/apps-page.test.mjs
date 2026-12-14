@@ -253,6 +253,62 @@ test("/apps/ shows Web Serial notice and direct .fap download links on unsupport
   );
 });
 
+test("/apps/ keeps sibling row identity and focus during PackQueue/onProgress updates and transfers connect/disconnect focus", async (t) => {
+  const { document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+  });
+
+  // Connect transfers focus from #connect to #disconnect
+  const connectBtn = document.getElementById("connect");
+  const disconnectBtn = document.getElementById("disconnect");
+  connectBtn.focus();
+  connectBtn.click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+  assert.equal(document.activeElement, disconnectBtn, "focus transfers from #connect to #disconnect");
+
+  // Capture DOM node identity of sibling rows before installing
+  const subRow = document.querySelector('[data-app-id="subghz_remote"]');
+  const nfcRow = document.querySelector('[data-app-id="nfc_magic"]');
+  const uartRow = document.querySelector('[data-app-id="uart_terminal"]');
+  const subInstallBtn = subRow.querySelector('[data-action="install"]');
+  const subDownloadLink = subRow.querySelector(".app-download");
+
+  // Clicking focused Install button moves focus to .app-download instead of document.body
+  subInstallBtn.focus();
+  assert.equal(document.activeElement, subInstallBtn);
+  subInstallBtn.click();
+  assert.equal(document.activeElement, subDownloadLink, "focus moves to row .app-download when install button disables");
+
+  // Move focus to sibling row button while install is running; sibling row keeps identity & focus
+  const nfcInstallBtn = nfcRow.querySelector('[data-action="install"]');
+  nfcInstallBtn.focus();
+  assert.equal(document.activeElement, nfcInstallBtn);
+
+  await until(() => subRow.textContent.includes("Installed ✓"), "subghz_remote installed");
+  assert.equal(document.querySelector('[data-app-id="subghz_remote"]'), subRow, "patched row keeps DOM node identity");
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"]'), nfcRow, "sibling row keeps DOM node identity");
+  assert.equal(document.querySelector('[data-app-id="uart_terminal"]'), uartRow, "other sibling row keeps DOM node identity");
+  assert.equal(document.activeElement, nfcInstallBtn, "focus remains on sibling row button during progress and completion");
+
+  // Search input focus is never stolen during install
+  const searchInput = document.getElementById("app-search");
+  searchInput.focus();
+  nfcInstallBtn.click();
+  await until(() => nfcRow.textContent.includes("Installed ✓"), "nfc_magic installed");
+  assert.equal(document.activeElement, searchInput, "focus stays in #app-search");
+
+  // Disconnect transfers focus from #disconnect back to #connect
+  disconnectBtn.focus();
+  disconnectBtn.click();
+  await until(() => !connectBtn.hidden, "disconnected");
+  assert.equal(document.activeElement, connectBtn, "focus transfers from #disconnect back to #connect");
+});
+
 test("/apps/ connect() sends exactly 2 RPCs before scanInstalledApps", async (t) => {
   const { document, flipper } = await openPage(t, {
     flipperOpts: {

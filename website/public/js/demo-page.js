@@ -5,6 +5,8 @@
 // dark pixel) and small JSON messages (state, backlight, time left). The page
 // sends "press ok" / "release ok" for the six buttons. See demo/bridge.py.
 
+import { transferFocus } from "./flipper/focus.js";
+
 export const W = 128;
 export const H = 64;
 export const FRAME = 0x01;
@@ -77,7 +79,9 @@ export function setupDemo(doc = document, loc = location, WS = globalThis.WebSoc
   const timer = $("timer");
   const overlay = $("overlay");
   const startBtn = $("start");
+  const pad = doc.querySelector(".pad");
   const keyButtons = [...doc.querySelectorAll(".pad .key")];
+  const okBtn = doc.querySelector('.pad .key[data-key="ok"]');
   const url = endpoint(doc, loc);
 
   if (!WS || !ctx || !url) {
@@ -125,13 +129,15 @@ export function setupDemo(doc = document, loc = location, WS = globalThis.WebSoc
   }
 
   function finish(kind, message) {
-    setLive(false);
     held.clear();
     timer.hidden = true;
     say(MESSAGES[message] || message, kind);
     overlay.hidden = false;
     startBtn.textContent = "Start again";
     startBtn.disabled = false;
+    startBtn.removeAttribute("aria-disabled");
+    transferFocus(pad, startBtn);
+    setLive(false);
     ws = null;
   }
 
@@ -140,6 +146,7 @@ export function setupDemo(doc = document, loc = location, WS = globalThis.WebSoc
       if (m.state === "running") {
         setLive(true);
         say(MESSAGES.running, "ok");
+        transferFocus(overlay, okBtn);
         overlay.hidden = true;
       } else if (m.state === "starting") {
         say(MESSAGES.starting);
@@ -158,12 +165,12 @@ export function setupDemo(doc = document, loc = location, WS = globalThis.WebSoc
   }
 
   function start() {
-    if (ws) return;
+    if (ws || startBtn.getAttribute("aria-disabled") === "true") return;
     ending = null;
     last = null;
     backlight = 255;
     ctx.clearRect(0, 0, W, H);
-    startBtn.disabled = true;
+    startBtn.setAttribute("aria-disabled", "true");
     say(MESSAGES.connecting);
     let opened = false;
     let socket;
