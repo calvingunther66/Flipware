@@ -13,6 +13,7 @@ import { MockFlipper, loadProto } from "./mock-flipper.mjs";
 import { samplePackage } from "./package-fixture.mjs";
 import { REGION_API_URL, REGION_FILE_PATH } from "../public/js/flipper/region.js";
 import { WebSerialTransport, USB_FILTER } from "../public/js/flipper/rpc.js";
+import { MANUAL_DISCONNECT_KEY } from "../public/js/flipper/connection.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, "../public/update/index.html"), "utf8");
@@ -1375,4 +1376,35 @@ test("reloading /update/ restores Dev channel from localStorage without breaking
   Object.defineProperty($("file"), "files", { value: [file], configurable: true });
   $("file").dispatchEvent(new window.Event("change", { bubbles: true }));
   await until(() => /local-dev\.tgz is ready/.test($("package-status").textContent), "local tgz unpacked");
+});
+
+test("pagehide stops screen stream, sends stopSession, and closes port without setting manual disconnect opt-out", async () => {
+  const proto = await loadProto();
+  const knownFlipper = new MockFlipper(proto);
+  const port = fakePort(knownFlipper);
+  const { window, $ } = await openPage({
+    getPorts: () => [port],
+  });
+  await until(() => $("connect").textContent === "Disconnect", "auto-connect");
+  assert.equal(knownFlipper.streaming, true, "screen stream should be running");
+
+  window.dispatchEvent(new window.Event("pagehide"));
+  await until(() => port.closed === true, "pagehide port close");
+  assert.equal(knownFlipper.streaming, false, "screen stream should stop before session stop");
+  assert.ok(knownFlipper.received.some((m) => m.content === "stopSession"), "pagehide should send stopSession");
+  assert.equal(window.sessionStorage.getItem(MANUAL_DISCONNECT_KEY), null);
+});
+
+test("manual Disconnect stores sessionStorage opt-out flag that pauses auto-reconnect on next load", async () => {
+  const proto = await loadProto();
+  const knownFlipper = new MockFlipper(proto);
+  const port = fakePort(knownFlipper);
+  const { window, $ } = await openPage({
+    getPorts: () => [port],
+  });
+  await until(() => $("connect").textContent === "Disconnect", "auto-connect");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Disconnected.", "manual disconnect");
+  assert.equal(window.sessionStorage.getItem(MANUAL_DISCONNECT_KEY), "1");
 });

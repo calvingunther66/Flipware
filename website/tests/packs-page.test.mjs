@@ -10,22 +10,30 @@ import { JSDOM } from "jsdom";
 
 import { MockFlipper, loadProto } from "./mock-flipper.mjs";
 import { PACKS_DIR, MANIFESTS_DIR, TMP_DIR } from "../public/js/flipper/packs.js";
+import { USB_FILTER } from "../public/js/flipper/rpc.js";
+import { MANUAL_DISCONNECT_KEY } from "../public/js/flipper/connection.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, "../public/asset-packs/index.html"), "utf8");
 const enc = new TextEncoder();
 const sha = (buf) => createHash("sha256").update(buf).digest("hex");
 
-function fakePort(flipper) {
+function fakePort(flipper, info = USB_FILTER) {
   let controller;
   return {
+    closed: false,
+    getInfo() {
+      return info;
+    },
     async open() {
+      this.closed = false;
       this.readable = new ReadableStream({ start: (c) => (controller = c) });
       this.writable = new WritableStream({ write: (chunk) => flipper.write(chunk) });
       flipper.onData((d) => controller.enqueue(d));
     },
     async setSignals() {},
     async close() {
+      this.closed = true;
       this.readable = null;
     },
   };
@@ -82,10 +90,11 @@ function sampleCatalog() {
   };
 }
 
-async function openPage({ flipperOpts = {}, serial = true, seedFlipper = null } = {}) {
+async function openPage({ flipperOpts = {}, serial = true, seedFlipper = null, getPorts = null, manualDisconnected = false } = {}) {
   const cat = sampleCatalog();
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/asset-packs/" });
   const { window } = dom;
+  if (manualDisconnected) window.sessionStorage.setItem(MANUAL_DISCONNECT_KEY, "1");
   const flipper = new MockFlipper(await loadProto(), flipperOpts);
   if (seedFlipper) seedFlipper(flipper, cat);
 
@@ -102,14 +111,25 @@ async function openPage({ flipperOpts = {}, serial = true, seedFlipper = null } 
   };
 
   Object.defineProperty(window, "isSecureContext", { value: true });
-  const nav = serial ? { serial: { requestPort: async () => fakePort(flipper) } } : {};
+  let requestCount = 0;
+  const nav = serial
+    ? {
+        serial: {
+          requestPort: async () => {
+            requestCount++;
+            return fakePort(flipper);
+          },
+          getPorts: async () => (getPorts ? getPorts(flipper) : []),
+        },
+      }
+    : {};
   Object.assign(globalThis, { window, document: window.document, fetch: fetchMock, HTMLElement: window.HTMLElement });
   Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
   window.gtag = () => {};
 
   await import(`../public/js/packs-page.js?${Math.random()}`);
   const $ = (id) => window.document.getElementById(id);
-  return { window, $, flipper, cat };
+  return { window, $, flipper, cat, getRequestCount: () => requestCount };
 }
 
 test("without Web Serial: catalog loads, previews cycle, search/sort work, ZIP downloads stay available", async () => {
@@ -197,4 +217,55 @@ test("outdated protobuf (< 0.23) shows Update firmware link to /update/", async 
   const updateLinks = window.document.querySelectorAll('a[href="/update/"]');
   assert.ok(updateLinks.length >= 2, "should show Update firmware links");
   assert.equal(window.document.querySelector('[data-action="install"]'), null, "should not offer Install on protobuf < 0.23");
+});
+
+test("disconnected pack cards render Connect button when Web Serial is available and connect on click", async () => {
+  const { window, $, getRequestCount } = await openPage({ serial: true });
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+  const cardConnectBtns = window.document.querySelectorAll('.pack-card [data-action="connect"]');
+  assert.equal(cardConnectBtns.length, 2, "each disconnected pack card should render a Connect button");
+  assert.equal(cardConnectBtns[0].textContent, "Connect");
+
+  cardConnectBtns[0].click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect from pack card");
+  assert.equal(getRequestCount(), 1);
+  assert.equal(window.document.querySelectorAll('.pack-card [data-action="connect"]').length, 0);
+  assert.ok(window.document.querySelector('[data-pack-id="alpha"] [data-action="install"]'));
+});
+
+test("auto-reconnects on load, releases port on pagehide, and respects manual disconnect opt-out", async () => {
+  let port;
+  const { window, $, flipper, getRequestCount } = await openPage({
+    getPorts: (f) => {
+      port = fakePort(f);
+      return [port];
+    },
+  });
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+  await until(() => $("connect-status").textContent === "Auto-connected via USB.", "packs auto-reconnect");
+  assert.equal(getRequestCount(), 0, "requestPort must not be called for auto-reconnect");
+  assert.ok(window.document.querySelector('[data-pack-id="alpha"] [data-action="install"]'));
+
+  window.dispatchEvent(new window.Event("pagehide"));
+  await until(() => port.closed === true, "pagehide closes port");
+  assert.ok(flipper.received.some((m) => m.content === "stopSession"), "pagehide should stop RPC session");
+  assert.equal(window.sessionStorage.getItem(MANUAL_DISCONNECT_KEY), null);
+
+  // Manual disconnect persists opt-out flag
+  const { window: w2, $: $2 } = await openPage({ getPorts: (f) => [fakePort(f)] });
+  await until(() => $2("connect-status").textContent === "Auto-connected via USB.", "second load auto-reconnect");
+  $2("disconnect").click();
+  await until(() => $2("connect-status").textContent === "Disconnected.", "manual disconnect");
+  assert.equal(w2.sessionStorage.getItem(MANUAL_DISCONNECT_KEY), "1");
+
+  // Next load with opt-out flag stays disconnected
+  const { window: w3, $: $3 } = await openPage({
+    getPorts: (f) => [fakePort(f)],
+    manualDisconnected: true,
+  });
+  await until(() => $3("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal($3("disconnect").hidden, true);
+  assert.equal(w3.document.querySelectorAll('.pack-card [data-action="connect"]').length, 2);
 });

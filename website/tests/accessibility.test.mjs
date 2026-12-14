@@ -14,6 +14,8 @@ const publicDir = path.join(here, "../public");
 const pages = [
   { file: "index.html", url: "https://flipware-fw.dev/" },
   { file: "update/index.html", url: "https://flipware-fw.dev/update/" },
+  { file: "files/index.html", url: "https://flipware-fw.dev/files/" },
+  { file: "asset-packs/index.html", url: "https://flipware-fw.dev/asset-packs/" },
   { file: "vgm/index.html", url: "https://flipware-fw.dev/vgm/" },
   { file: "apps/index.html", url: "https://flipware-fw.dev/apps/" },
   { file: "releases/index.html", url: "https://flipware-fw.dev/releases/" },
@@ -87,4 +89,29 @@ test("style.css defines focus-visible skip-link rules and hero h1 reset", () => 
   assert.match(css, /color:\s*var\(--bg\)/);
   assert.match(css, /main:focus\s*\{\s*outline:\s*none;\s*\}/);
   assert.match(css, /\.hero\s+h1/);
+});
+
+test("update, files, and asset-packs pages share consistent primary navigation links", () => {
+  const expectedLinks = [
+    ["Install", "/update/"],
+    ["Apps", "/apps/"],
+    ["Files", "/files/"],
+    ["Asset Packs", "/asset-packs/"],
+    ["Demo", "/demo/"],
+    ["VGM Viewer", "/vgm/"],
+    ["Features", "/#features"],
+    ["Releases", "/releases/"],
+    ["Docs", "/docs/"],
+    ["FAQ", "/faq/"],
+    ["GitHub", "https://github.com/calvingunther66/flipware"],
+  ];
+
+  for (const file of ["update/index.html", "files/index.html", "asset-packs/index.html"]) {
+    const doc = loadPage({ file, url: `https://flipware-fw.dev/${file}` });
+    const links = [...doc.querySelectorAll('header.top nav[aria-label="Primary"] a')].map((a) => [
+      a.textContent.trim(),
+      a.getAttribute("href"),
+    ]);
+    assert.deepEqual(links, expectedLinks, `${file}: primary nav links should match`);
+  }
 });

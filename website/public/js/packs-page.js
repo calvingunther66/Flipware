@@ -2,7 +2,8 @@
 // asset pack installer/updater/remover.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
+import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
+import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
 import { inspectDevice } from "./flipper/installer.js";
 import {
   supportsTarExtract,
@@ -36,6 +37,7 @@ const state = {
   supportsTar: false,
   installed: new Map(), // packId -> { sha256, folders }
   connecting: false,
+  reconnecting: false,
   slideIndex: new Map(), // packId -> number
   progress: new Map(), // packId -> { stage, percent }
   errors: new Map(), // packId -> string
@@ -140,6 +142,11 @@ function renderDeviceBar() {
   if (!isWebSerialAvailable()) {
     summary.append("Web Serial requires a Chromium desktop browser", sep(), "Browse previews and download ZIPs below");
     connectBtn.hidden = true;
+  } else if (state.reconnecting) {
+    summary.append("Reconnecting to Flipper…");
+    connectBtn.hidden = false;
+    connectBtn.disabled = true;
+    connectBtn.textContent = "Reconnecting…";
   } else {
     summary.append("No Flipper connected", sep(), "Plug in over USB to install, update, or remove packs");
     connectBtn.hidden = false;
@@ -148,10 +155,7 @@ function renderDeviceBar() {
   }
 }
 
-async function disconnect(message = "") {
-  queue.clearPending(new Error("The Flipper was disconnected."));
-  const t = state.transport;
-  const s = state.session;
+function clearSessionState() {
   state.transport = null;
   state.session = null;
   state.device = null;
@@ -159,72 +163,29 @@ async function disconnect(message = "") {
   state.supportsTar = false;
   state.installed = new Map();
   state.progress.clear();
-  if (s) {
-    try {
-      await s.stop();
-    } catch {
-      /* ignore */
-    }
-  }
-  if (t) await t.close();
-  if (message) setStatus("connect-status", message, "warn");
-  else setStatus("connect-status", "");
-  renderDeviceBar();
-  renderCards();
 }
 
-async function connect() {
-  setStatus("connect-status", "");
-  let transport;
-  try {
-    transport = await WebSerialTransport.request();
-  } catch (e) {
-    if (e.name === "NotFoundError") return;
-    log("error", e.message);
-    setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad");
-    return;
-  }
-  await disconnect();
-  state.connecting = true;
-  renderDeviceBar();
-  try {
-    setStatus("connect-status", "Connecting…");
-    await transport.open();
-  } catch (e) {
-    state.connecting = false;
-    renderDeviceBar();
-    log("error", `${e.name}: ${e.message}`);
-    setStatus(
-      "connect-status",
-      "The Flipper's USB port is busy. Close qFlipper, lab.flipper.net and any other tab or app using it, then try again.",
-      "bad",
-    );
-    return;
-  }
-  state.transport = transport;
-  transport.onClose(() => {
-    if (state.transport !== transport) return;
-    queue.clearPending(new Error("The Flipper was disconnected."));
-    state.transport = null;
-    state.session = null;
-    state.device = null;
-    state.protoVersion = null;
-    state.supportsTar = false;
-    state.installed = new Map();
-    state.progress.clear();
-    setStatus("connect-status", "The Flipper was disconnected.", "warn");
+const connection = new FlipperConnection({
+  log,
+  canAutoReconnect: () => !queue.busy,
+  onStateChange: (status) => {
+    state.connecting = status === "connecting" || status === "reconnecting";
+    state.reconnecting = status === "reconnecting";
+    if (status === "reconnecting") {
+      setStatus("connect-status", "Reconnecting to Flipper…");
+    } else if (status === "connecting") {
+      setStatus("connect-status", "Connecting…");
+    }
     renderDeviceBar();
     renderCards();
-  });
-
-  const session = new RpcSession(transport, { log });
-  try {
-    await session.start();
+  },
+  onConnected: async ({ session, transport, auto }) => {
     const device = await inspectDevice(session);
     const protoVersion = await session.protobufVersion();
     const canTar = supportsTarExtract(protoVersion);
     const installed = device.sdPresent ? await readInstalledManifests(session) : new Map();
 
+    state.transport = transport;
     state.session = session;
     state.device = device;
     state.protoVersion = protoVersion;
@@ -232,11 +193,57 @@ async function connect() {
     state.installed = installed;
     state.errors.clear();
     log("info", `Connected to ${device.name} (${device.firmware}, protobuf ${protoVersion.major}.${protoVersion.minor}, ${installed.size} installed packs)`);
-    setStatus("connect-status", "Connected.", "ok");
+    setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
     track("packs_connect", { result: "ok", installed: installed.size });
-  } catch (e) {
-    log("error", e.stack || e.message);
-    await disconnect();
+    renderDeviceBar();
+    renderCards();
+  },
+  onBeforeDisconnect: async () => {
+    queue.clearPending(new Error("The Flipper was disconnected."));
+  },
+  onDisconnected: ({ reason }) => {
+    clearSessionState();
+    if (reason === "manual") {
+      setStatus("connect-status", "Disconnected.");
+    } else if (reason === "unexpected") {
+      setStatus("connect-status", "The Flipper was disconnected.", "warn");
+    } else {
+      setStatus("connect-status", "");
+    }
+    renderDeviceBar();
+    renderCards();
+  },
+});
+
+async function disconnect({ manual = true } = {}) {
+  await connection.disconnect({ manual, reason: manual ? "manual" : "teardown" });
+}
+
+async function tryAutoConnect() {
+  const res = await connection.tryAutoReconnect();
+  if (!res.ok && !connection.connected && $("connect-status").textContent === "Reconnecting to Flipper…") {
+    setStatus("connect-status", "");
+  }
+  renderDeviceBar();
+  renderCards();
+  return res.ok;
+}
+
+async function connect() {
+  setStatus("connect-status", "");
+  const res = await connection.connect();
+  if (res.ok || res.cancelled) {
+    renderDeviceBar();
+    renderCards();
+    return;
+  }
+  const e = res.error;
+  if (res.stage === "request") {
+    setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad");
+  } else if (res.stage === "open") {
+    setStatus("connect-status", describePortOpenError(e), "bad");
+  } else {
+    clearSessionState();
     if (e instanceof NoCliError) {
       setStatus(
         "connect-status",
@@ -249,7 +256,6 @@ async function connect() {
       track("packs_connect", { result: "error" });
     }
   }
-  state.connecting = false;
   renderDeviceBar();
   renderCards();
 }
@@ -578,6 +584,15 @@ function renderCard(pack) {
           actions.append(reBtn, rmBtn);
         }
       }
+    } else if (isWebSerialAvailable() && tar) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-sm primary";
+      btn.dataset.action = "connect";
+      btn.disabled = state.connecting;
+      btn.textContent = state.reconnecting ? "Reconnecting…" : state.connecting ? "Connecting…" : "Connect";
+      btn.addEventListener("click", connect);
+      actions.append(btn);
     }
 
     footer.append(actions);
@@ -679,8 +694,10 @@ function init() {
     if (queue.busy) e.preventDefault();
   });
 
+  connection.bindLifecycle();
   renderDeviceBar();
   loadCatalog();
+  tryAutoConnect();
 }
 
 init();
