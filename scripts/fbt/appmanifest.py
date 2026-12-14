@@ -81,6 +81,7 @@ class FlipperApplication:
     fap_extbuild: List[ExternallyBuiltFile] = field(default_factory=list)
     fap_private_libs: List[Library] = field(default_factory=list)
     fap_file_assets: Optional[str] = None
+    fap_default_deploy: bool = True
     fal_embedded: bool = False
     # Internally used by fbt
     _appmanager: Optional["AppManager"] = None
@@ -100,7 +101,11 @@ class FlipperApplication:
 
     @property
     def is_default_deployable(self):
-        return self.apptype != FlipperAppType.DEBUG and self.fap_category != "Examples"
+        return (
+            self.fap_default_deploy
+            and self.apptype != FlipperAppType.DEBUG
+            and self.fap_category != "Examples"
+        )
 
     @property
     def do_strict_import_checks(self):
