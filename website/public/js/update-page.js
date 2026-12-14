@@ -1,11 +1,11 @@
 // The /update/ page: wires the installer (js/flipper/*) to the page.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { WebSerialTransport, RpcSession, NoCliError, RpcError, INPUT_TYPE } from "./flipper/rpc.js";
+import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
 import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
 import { inspectDevice, checkFit, installPackage, InstallError, MIN_BATTERY_LEVEL, describeStatus, removeUpdateFolder } from "./flipper/installer.js";
-import { renderScreenFrame, clearScreen, exportScaledPngDataUrl } from "./flipper/screen.js";
+import { createLiveScreenController } from "./flipper/remote.js";
 import {
   loadReleases as fetchReleases,
   loadPackageSha256,
@@ -61,11 +61,7 @@ const state = {
   transport: null,
   session: null,
   device: null,
-  streaming: false,
-  hasFrame: false,
   updating: false,
-  unsubscribeScreen: null,
-  inputQueue: Promise.resolve(),
   busy: false,
   requestedTag: "",
   missingTag: "",
@@ -206,24 +202,7 @@ function setStatus(id, text, kind = "", options = {}) {
   }
 }
 
-function remoteButtons() {
-  return document.querySelectorAll(".remote-btn");
-}
-
-function showScreenOverlay(text) {
-  const overlay = $("screen-overlay");
-  const label = $("screen-overlay-text");
-  if (label) label.textContent = text;
-  if (overlay) overlay.hidden = false;
-  if (text) announcePolite(text);
-}
-
-function hideScreenOverlay() {
-  const overlay = $("screen-overlay");
-  const label = $("screen-overlay-text");
-  if (overlay) overlay.hidden = true;
-  if (label) label.textContent = "";
-}
+let remote = null;
 
 function refresh() {
   const problems = state.device ? checkFit(state.device, state.pkg) : [];
@@ -257,15 +236,7 @@ function refresh() {
   $("file").disabled = state.busy;
   for (const btn of document.querySelectorAll(".channel-btn")) btn.disabled = state.busy;
   if ($("recheck-sd")) $("recheck-sd").disabled = state.busy || !state.session;
-  const remoteDisabled = !connected || state.busy || state.updating;
-  for (const btn of remoteButtons()) btn.disabled = remoteDisabled;
-  const screenWrap = $("screen-wrap");
-  if (screenWrap) {
-    if (remoteDisabled) screenWrap.setAttribute("aria-disabled", "true");
-    else screenWrap.removeAttribute("aria-disabled");
-  }
-  const saveBtn = $("save-png");
-  if (saveBtn) saveBtn.disabled = !connected || !state.hasFrame || state.updating;
+  if (remote) remote.syncDisabled();
   updateBluetoothLinks();
 }
 
@@ -654,120 +625,12 @@ async function preparePackage() {
 
 // ---- Step 2: the Flipper -------------------------------------------------
 
-function resetScreen() {
-  if (state.unsubscribeScreen) {
-    state.unsubscribeScreen();
-    state.unsubscribeScreen = null;
-  }
-  state.streaming = false;
-  state.hasFrame = false;
-  state.updating = false;
-  hideScreenOverlay();
-  clearScreen($("screen"));
-}
-
 function hideDevice() {
-  resetScreen();
+  state.updating = false;
+  if (remote) remote.detachSession();
   $("device").hidden = true;
   const ws = $("workspace");
   if (ws) ws.classList.remove("connected");
-}
-
-async function startScreenStream(session) {
-  resetScreen();
-  state.streaming = true;
-  state.unsubscribeScreen = session.onScreenFrame((frame) => {
-    if (state.session !== session || !state.streaming || state.updating) return;
-    if (!renderScreenFrame($("screen"), frame.data, frame.orientation)) return;
-    if (!state.hasFrame) {
-      state.hasFrame = true;
-      hideScreenOverlay();
-      refresh();
-    }
-  });
-  try {
-    await session.startScreenStream();
-  } catch (e) {
-    resetScreen();
-    if (state.session === session) showScreenOverlay("Live screen unavailable");
-    log("warn", "Live screen preview unavailable: " + e.message);
-  }
-}
-
-function enqueueInput(key) {
-  if (!state.session || state.busy || state.updating) return;
-  const session = state.session;
-  state.inputQueue = state.inputQueue
-    .catch(() => {})
-    .then(async () => {
-      if (state.session !== session || state.busy || state.updating || session.closed) return;
-      try {
-        await session.sendInputEvent(key, INPUT_TYPE.PRESS);
-        await session.sendInputEvent(key, INPUT_TYPE.SHORT);
-        await session.sendInputEvent(key, INPUT_TYPE.RELEASE);
-      } catch (e) {
-        log("warn", `Remote input ${key} failed: ${e.message}`);
-      }
-    });
-}
-
-function saveScreenPng() {
-  if (!state.hasFrame || state.updating) return;
-  const canvas = $("screen");
-  if (!canvas) return;
-  const url = exportScaledPngDataUrl(canvas, 4);
-  if (!url) return;
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "flipper-screen.png";
-  document.body.append(a);
-  a.click();
-  a.remove();
-}
-
-function isFormControl(el) {
-  if (!el || !el.tagName) return false;
-  const tag = el.tagName.toUpperCase();
-  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return true;
-  if (el.isContentEditable) return true;
-  return false;
-}
-
-const KEY_MAP = {
-  ArrowUp: "UP",
-  ArrowDown: "DOWN",
-  ArrowLeft: "LEFT",
-  ArrowRight: "RIGHT",
-  Enter: "OK",
-  Backspace: "BACK",
-  Escape: "BACK",
-};
-
-function handleKeydown(e) {
-  if (!state.session || state.busy || state.updating) return;
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
-  const key = KEY_MAP[e.key];
-  if (!key) return;
-  if (isFormControl(e.target)) return;
-  if ((e.target && e.target.closest && e.target.closest("dialog")) || document.querySelector("dialog[open]")) return;
-  if (e.key === "Enter" && e.target && e.target.closest && e.target.closest("button, a, summary")) return;
-  e.preventDefault();
-  enqueueInput(key);
-}
-
-async function stopScreenStreamSafely(session) {
-  const wasStreaming = state.streaming;
-  if (state.unsubscribeScreen) {
-    state.unsubscribeScreen();
-    state.unsubscribeScreen = null;
-  }
-  state.streaming = false;
-  if (!wasStreaming || !session || session.closed) return;
-  try {
-    await session.stopScreenStream();
-  } catch (e) {
-    log("warn", "Could not stop screen stream cleanly: " + e.message);
-  }
 }
 
 function stopPolling() {
@@ -792,13 +655,13 @@ const connection = new FlipperConnection({
     state.session = session;
     state.device = device;
     showDevice(device);
-    await startScreenStream(session);
+    if (remote) await remote.attachSession(session);
     setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
     track("installer_connect", { result: "ok" });
   },
-  onBeforeDisconnect: async ({ session }) => {
+  onBeforeDisconnect: async () => {
     state.transport = state.session = state.device = null;
-    await stopScreenStreamSafely(session);
+    if (remote) await remote.detachSession();
     hideDevice();
   },
   onDisconnected: ({ reason }) => {
@@ -1010,6 +873,7 @@ function startPostRebootPolling() {
         "install-status",
         "The Flipper didn't reconnect within 3 minutes. Check the Flipper's screen and click Connect when it's back on the desktop.",
         "warn",
+        { link: { href: "/faq/#stuck", text: "Recovery FAQ" } },
       );
       refresh();
       return;
@@ -1042,7 +906,7 @@ function startPostRebootPolling() {
         state.device = device;
         connection.adopt(transport, session);
         showDevice(device);
-        await startScreenStream(session);
+        if (remote) await remote.attachSession(session);
         setStatus("connect-status", "Auto-connected via USB.", "ok");
         $("install-status").dataset.sticky = "1";
         $("stage").textContent = "Reconnected after reboot";
@@ -1068,6 +932,7 @@ function startPostRebootPolling() {
         "install-status",
         "The Flipper didn't reconnect within 3 minutes. Check the Flipper's screen and click Connect when it's back on the desktop.",
         "warn",
+        { link: { href: "/faq/#stuck", text: "Recovery FAQ" } },
       );
       refresh();
       return;
@@ -1108,10 +973,11 @@ async function install() {
     $("progress").hidden = false;
     setProgress(0);
     state.updating = true;
-    showScreenOverlay("Updating firmware…");
     refresh();
-    await state.inputQueue.catch(() => {});
-    await stopScreenStreamSafely(state.session);
+    if (remote) {
+      remote.closeModal({ restoreFocus: false });
+      await remote.pauseForBusy("Updating firmware…");
+    }
     setStatus("install-status", "Installing. Keep the Flipper plugged in and this tab open.");
     track("installer_start", { source: fromRelease() ? "release" : "file" });
     await installPackage(state.session, state.pkg, {
@@ -1143,13 +1009,15 @@ async function install() {
   } catch (e) {
     log("error", e.stack || e.message);
     state.updating = false;
-    if (state.session && !state.session.closed && !state.streaming) {
-      await startScreenStream(state.session);
+    state.busy = false;
+    if (remote && state.session && !state.session.closed) {
+      await remote.resumeAfterBusy();
     }
     let msg;
     if (e instanceof InstallError) msg = e.message;
     else if (e instanceof RpcError) msg = `The Flipper stopped the copy (${describeStatus(e.status)}). Nothing was flashed. Check the SD card has room and works, then try again.`;
     else msg = `The install stopped: ${e.message} Nothing was flashed; the Flipper still runs what it had.`;
+    msg += " If the Flipper stops responding, hold LEFT + BACK for 5 seconds to enter DFU mode.";
     const actions = [{ label: "Retry", onClick: install }];
     if (e instanceof InstallError && e.staleFolder) {
       const folder = e.staleFolder;
@@ -1199,7 +1067,7 @@ async function cleanStaleUpdate(folder, btn) {
     $("install-status").dataset.sticky = "1";
     setStatus(
       "install-status",
-      `Couldn't remove SD/update/${folder}: ${e instanceof RpcError ? describeStatus(e.status) : e.message}`,
+      `Couldn't remove SD/update/${folder}: ${e instanceof RpcError ? describeStatus(e.status) : e.message}. If the Flipper stops responding, hold LEFT + BACK for 5 seconds to enter DFU mode.`,
       "bad",
       {
         actions: [{ label: "Clean stale update", onClick: (ev) => cleanStaleUpdate(folder, ev.currentTarget) }],
@@ -1371,13 +1239,26 @@ function init() {
   $("file").addEventListener("change", preparePackage);
   $("connect").addEventListener("click", onConnectClick);
   $("install").addEventListener("click", install);
-  for (const btn of remoteButtons()) {
-    btn.addEventListener("click", () => enqueueInput(btn.dataset.key));
-  }
-  const saveBtn = $("save-png");
-  if (saveBtn) saveBtn.addEventListener("click", saveScreenPng);
-  const screenWrap = $("screen-wrap");
-  if (screenWrap) screenWrap.addEventListener("keydown", handleKeydown);
+  remote = createLiveScreenController({
+    autoStream: true,
+    keyboardOnlyWhenModalOpen: false,
+    inlineCanvas: $("screen"),
+    inlineOverlay: $("screen-overlay"),
+    inlineOverlayText: $("screen-overlay-text"),
+    inlineButtons: [...document.querySelectorAll(".remote-btn")],
+    inlineSaveBtn: $("save-png"),
+    inlineKeyboardTarget: $("screen-wrap"),
+    triggerBtn: $("expand-screen"),
+    isBusy: () => state.busy,
+    isUpdating: () => state.updating,
+    log,
+    onOverlay: (text) => {
+      if (text) announcePolite(text);
+    },
+    onStateChange: refresh,
+  });
+  const expandBtn = $("expand-screen");
+  if (expandBtn) expandBtn.addEventListener("click", () => remote.openModal(expandBtn));
   if ($("recheck-sd")) $("recheck-sd").addEventListener("click", recheckSd);
   if ($("copy-log")) $("copy-log").addEventListener("click", copyLog);
   if ($("download-log")) $("download-log").addEventListener("click", downloadLog);
