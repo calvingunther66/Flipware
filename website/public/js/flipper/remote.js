@@ -1,0 +1,689 @@
+// Shared Flipper Zero live screen stream, hold-capable remote input state
+// machine, and 4x expanded <dialog> modal for /update/, /files/, and
+// /asset-packs/.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { INPUT_TYPE, SCREEN_ORIENTATION } from "./protobuf.js";
+import { renderScreenFrame, clearScreen, exportScaledPngDataUrl } from "./screen.js";
+
+export const LONG_PRESS_MS = 300;
+export const REPEAT_INTERVAL_MS = 150;
+
+export const REMOTE_KEY_MAP = Object.freeze({
+  ArrowUp: "UP",
+  ArrowDown: "DOWN",
+  ArrowLeft: "LEFT",
+  ArrowRight: "RIGHT",
+  w: "UP",
+  W: "UP",
+  s: "DOWN",
+  S: "DOWN",
+  a: "LEFT",
+  A: "LEFT",
+  d: "RIGHT",
+  D: "RIGHT",
+  Enter: "OK",
+  " ": "OK",
+  Backspace: "BACK",
+});
+
+// 90-degree clockwise orientation cycle matching decodeFrameToRgba in screen.js.
+const ROTATION_ORDER = [
+  SCREEN_ORIENTATION.HORIZONTAL,
+  SCREEN_ORIENTATION.VERTICAL,
+  SCREEN_ORIENTATION.HORIZONTAL_FLIP,
+  SCREEN_ORIENTATION.VERTICAL_FLIP,
+];
+
+export function rotateOrientation(orientation = SCREEN_ORIENTATION.HORIZONTAL, steps = 0) {
+  const baseIdx = ROTATION_ORDER.indexOf(orientation);
+  const idx = baseIdx >= 0 ? baseIdx : 0;
+  const normalized = ((steps % 4) + 4) % 4;
+  return ROTATION_ORDER[(idx + normalized) % 4];
+}
+
+export function mapKeyboardEventToKey(e) {
+  if (!e || typeof e.key !== "string") return null;
+  return REMOTE_KEY_MAP[e.key] || null;
+}
+
+export function isFormControl(el) {
+  if (!el || !el.tagName) return false;
+  const tag = el.tagName.toUpperCase();
+  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return true;
+  if (el.isContentEditable) return true;
+  return false;
+}
+
+// Serialized pointer/keyboard hold-input state machine:
+// - press(): sends PRESS immediately; at 300ms sends LONG; every 150ms after sends REPEAT.
+// - release(): if < 300ms sends SHORT then RELEASE; if >= 300ms sends RELEASE.
+// - cancel(): clears timers and sends RELEASE so keys never stick.
+// - tap(): sends PRESS, SHORT, RELEASE (for programmatic .click() / keyboard button activation).
+export function createInputController({
+  send,
+  isEnabled = () => true,
+  onError = () => {},
+  longPressMs = LONG_PRESS_MS,
+  repeatIntervalMs = REPEAT_INTERVAL_MS,
+  setTimer = (fn, ms) => setTimeout(fn, ms),
+  clearTimer = (id) => clearTimeout(id),
+  setIntervalFn = (fn, ms) => setInterval(fn, ms),
+  clearIntervalFn = (id) => clearInterval(id),
+} = {}) {
+  let queue = Promise.resolve();
+  let active = null; // { key, source, longFired, longTimer, repeatTimer }
+
+  function enqueue(key, type, { allowWhenDisabled = false } = {}) {
+    queue = queue
+      .catch(() => {})
+      .then(async () => {
+        if (!allowWhenDisabled && !isEnabled()) return;
+        try {
+          await send(key, type);
+        } catch (e) {
+          onError(key, e);
+        }
+      });
+  }
+
+  function clearHoldTimers(hold) {
+    if (!hold) return;
+    if (hold.longTimer !== null) {
+      clearTimer(hold.longTimer);
+      hold.longTimer = null;
+    }
+    if (hold.repeatTimer !== null) {
+      clearIntervalFn(hold.repeatTimer);
+      hold.repeatTimer = null;
+    }
+  }
+
+  function cancel() {
+    if (!active) return false;
+    const held = active;
+    active = null;
+    clearHoldTimers(held);
+    enqueue(held.key, INPUT_TYPE.RELEASE, { allowWhenDisabled: true });
+    return true;
+  }
+
+  function press(key, source = "pointer") {
+    if (!key || !isEnabled()) return false;
+    if (active) {
+      if (active.key === key && active.source === source) return false;
+      cancel();
+    }
+    const hold = {
+      key,
+      source,
+      longFired: false,
+      longTimer: null,
+      repeatTimer: null,
+    };
+    active = hold;
+    enqueue(key, INPUT_TYPE.PRESS);
+    hold.longTimer = setTimer(() => {
+      if (active !== hold) return;
+      hold.longTimer = null;
+      if (!isEnabled()) {
+        cancel();
+        return;
+      }
+      hold.longFired = true;
+      enqueue(key, INPUT_TYPE.LONG);
+      hold.repeatTimer = setIntervalFn(() => {
+        if (active !== hold) return;
+        if (!isEnabled()) {
+          cancel();
+          return;
+        }
+        enqueue(key, INPUT_TYPE.REPEAT);
+      }, repeatIntervalMs);
+      if (hold.repeatTimer && typeof hold.repeatTimer.unref === "function") {
+        hold.repeatTimer.unref();
+      }
+    }, longPressMs);
+    if (hold.longTimer && typeof hold.longTimer.unref === "function") {
+      hold.longTimer.unref();
+    }
+    return true;
+  }
+
+  function release(key, source) {
+    if (!active) return false;
+    if (key !== undefined && active.key !== key) return false;
+    if (source !== undefined && active.source !== source) return false;
+    const held = active;
+    active = null;
+    clearHoldTimers(held);
+    if (!held.longFired) {
+      enqueue(held.key, INPUT_TYPE.SHORT, { allowWhenDisabled: true });
+    }
+    enqueue(held.key, INPUT_TYPE.RELEASE, { allowWhenDisabled: true });
+    return true;
+  }
+
+  function tap(key) {
+    if (!key || !isEnabled()) return false;
+    if (active) cancel();
+    enqueue(key, INPUT_TYPE.PRESS);
+    enqueue(key, INPUT_TYPE.SHORT);
+    enqueue(key, INPUT_TYPE.RELEASE);
+    return true;
+  }
+
+  function flush() {
+    return queue.catch(() => {});
+  }
+
+  function isHolding() {
+    return active !== null;
+  }
+
+  return { press, release, cancel, tap, flush, isHolding };
+}
+
+export function bindRemoteButton(btn, key, inputController) {
+  let suppressNextClick = false;
+  let pointerId = null;
+
+  const onPointerDown = (e) => {
+    if (btn.disabled) return;
+    if (typeof e.button === "number" && e.button !== 0) return;
+    if (typeof e.preventDefault === "function") e.preventDefault();
+    pointerId = typeof e.pointerId === "number" ? e.pointerId : null;
+    if (pointerId !== null && typeof btn.setPointerCapture === "function") {
+      try {
+        btn.setPointerCapture(pointerId);
+      } catch {
+        /* ignore synthetic pointer events */
+      }
+    }
+    if (inputController.press(key, "pointer")) {
+      suppressNextClick = true;
+    }
+  };
+
+  const onPointerUp = (e) => {
+    if (pointerId !== null && typeof btn.releasePointerCapture === "function") {
+      try {
+        if (!btn.hasPointerCapture || btn.hasPointerCapture(pointerId)) {
+          btn.releasePointerCapture(pointerId);
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    pointerId = null;
+    inputController.release(key, "pointer");
+  };
+
+  const onPointerCancel = () => {
+    pointerId = null;
+    inputController.cancel();
+  };
+
+  const onLostPointerCapture = () => {
+    if (pointerId !== null) {
+      pointerId = null;
+      inputController.cancel();
+    }
+  };
+
+  const onClick = () => {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      return;
+    }
+    if (btn.disabled) return;
+    inputController.tap(key);
+  };
+
+  btn.addEventListener("pointerdown", onPointerDown);
+  btn.addEventListener("pointerup", onPointerUp);
+  btn.addEventListener("pointercancel", onPointerCancel);
+  btn.addEventListener("lostpointercapture", onLostPointerCapture);
+  btn.addEventListener("click", onClick);
+
+  return () => {
+    btn.removeEventListener("pointerdown", onPointerDown);
+    btn.removeEventListener("pointerup", onPointerUp);
+    btn.removeEventListener("pointercancel", onPointerCancel);
+    btn.removeEventListener("lostpointercapture", onLostPointerCapture);
+    btn.removeEventListener("click", onClick);
+  };
+}
+
+function openNativeDialog(dialog) {
+  if (typeof dialog.showModal === "function") {
+    if (!dialog.open) dialog.showModal();
+  } else {
+    dialog.setAttribute("open", "");
+    dialog.hidden = false;
+  }
+}
+
+function closeNativeDialog(dialog) {
+  if (typeof dialog.close === "function") {
+    if (dialog.open) dialog.close();
+  } else {
+    dialog.removeAttribute("open");
+    dialog.hidden = true;
+  }
+}
+
+function createModalDom() {
+  const dialog = document.createElement("dialog");
+  dialog.id = "live-screen-dialog";
+  dialog.className = "modal live-screen-modal";
+  dialog.setAttribute("aria-labelledby", "live-screen-title");
+
+  dialog.innerHTML = `
+    <div class="live-modal-header">
+      <h2 id="live-screen-title" class="modal-title">Live Flipper screen</h2>
+      <button type="button" class="btn btn-sm live-modal-close">Close</button>
+    </div>
+    <div class="lcd-bezel live-modal-bezel">
+      <div class="lcd-screen live-modal-screen">
+        <canvas class="live-modal-canvas" width="128" height="64" role="img" aria-label="Live Flipper Zero screen"></canvas>
+        <div class="lcd-overlay live-modal-overlay" hidden>
+          <span class="live-modal-overlay-text"></span>
+        </div>
+      </div>
+    </div>
+    <div class="live-modal-controls">
+      <div class="live-modal-pad">
+        <div class="live-modal-keys" role="group" aria-label="Flipper remote controls">
+          <button type="button" class="live-modal-btn" data-key="UP" aria-label="Up" title="Up (Arrow Up / W)">↑</button>
+          <button type="button" class="live-modal-btn" data-key="DOWN" aria-label="Down" title="Down (Arrow Down / S)">↓</button>
+          <button type="button" class="live-modal-btn" data-key="LEFT" aria-label="Left" title="Left (Arrow Left / A)">←</button>
+          <button type="button" class="live-modal-btn" data-key="RIGHT" aria-label="Right" title="Right (Arrow Right / D)">→</button>
+          <button type="button" class="live-modal-btn live-modal-ok" data-key="OK" title="OK (Enter / Space)">OK</button>
+          <button type="button" class="live-modal-btn live-modal-back" data-key="BACK" title="Back (Backspace)">Back</button>
+        </div>
+        <p class="live-modal-hint">Click for short press · Hold for long press &amp; repeat (Arrow keys, WASD, Enter, Backspace)</p>
+      </div>
+      <div class="live-modal-actions">
+        <button type="button" class="btn btn-sm live-modal-rotate" title="Rotate 90°">Rotate</button>
+        <button type="button" class="btn btn-sm live-modal-save" disabled>Save PNG</button>
+      </div>
+    </div>
+  `;
+
+  document.body.append(dialog);
+  return {
+    dialog,
+    closeBtn: dialog.querySelector(".live-modal-close"),
+    canvas: dialog.querySelector(".live-modal-canvas"),
+    overlay: dialog.querySelector(".live-modal-overlay"),
+    overlayText: dialog.querySelector(".live-modal-overlay-text"),
+    keyButtons: [...dialog.querySelectorAll(".live-modal-btn[data-key]")],
+    rotateBtn: dialog.querySelector(".live-modal-rotate"),
+    saveBtn: dialog.querySelector(".live-modal-save"),
+  };
+}
+
+// Shared live screen + remote controller for /update/, /files/, and /asset-packs/.
+export function createLiveScreenController({
+  autoStream = false,
+  keyboardOnlyWhenModalOpen = true,
+  inlineCanvas = null,
+  inlineOverlay = null,
+  inlineOverlayText = null,
+  inlineButtons = [],
+  inlineSaveBtn = null,
+  triggerBtn = null,
+  isBusy = () => false,
+  isUpdating = () => false,
+  log = () => {},
+  onStateChange = () => {},
+} = {}) {
+  let session = null;
+  let streaming = false;
+  let unsubscribeScreen = null;
+  let hasFrame = false;
+  let lastFrame = null; // { data, orientation }
+  let rotationSteps = 0;
+  let modalOpen = false;
+  let modalDom = null;
+  let returnFocusEl = null;
+  const cleanups = [];
+
+  const canSendInput = () => !!session && !session.closed && !isBusy() && !isUpdating();
+
+  const input = createInputController({
+    send: async (key, type) => {
+      if (!session || session.closed) return;
+      await session.sendInputEvent(key, type);
+    },
+    isEnabled: canSendInput,
+    onError: (key, e) => log("warn", `Remote input ${key} failed: ${e.message}`),
+  });
+
+  for (const btn of inlineButtons) {
+    if (btn && btn.dataset && btn.dataset.key) {
+      cleanups.push(bindRemoteButton(btn, btn.dataset.key, input));
+    }
+  }
+
+  function setOverlay(text) {
+    if (inlineOverlay && inlineOverlayText) {
+      inlineOverlayText.textContent = text || "";
+      inlineOverlay.hidden = !text;
+    }
+    if (modalDom) {
+      modalDom.overlayText.textContent = text || "";
+      modalDom.overlay.hidden = !text;
+    }
+  }
+
+  function renderFrameToTargets(frame) {
+    if (!frame || !frame.data) return;
+    if (inlineCanvas) {
+      renderScreenFrame(inlineCanvas, frame.data, frame.orientation);
+    }
+    if (modalDom && modalOpen) {
+      const oriented = rotateOrientation(frame.orientation, rotationSteps);
+      renderScreenFrame(modalDom.canvas, frame.data, oriented);
+    }
+  }
+
+  function syncDisabled() {
+    const connected = !!session && !session.closed;
+    const locked = !connected || isBusy() || isUpdating();
+
+    for (const btn of inlineButtons) {
+      if (btn) btn.disabled = locked;
+    }
+    if (inlineSaveBtn) {
+      inlineSaveBtn.disabled = !connected || !hasFrame || isUpdating();
+    }
+    if (triggerBtn) {
+      triggerBtn.disabled = locked;
+    }
+    if (modalDom) {
+      for (const btn of modalDom.keyButtons) btn.disabled = locked;
+      modalDom.rotateBtn.disabled = !connected || !hasFrame || isUpdating();
+      modalDom.saveBtn.disabled = !connected || !hasFrame || isUpdating();
+    }
+  }
+
+  function savePng(canvasOverride = null) {
+    if (!hasFrame || isUpdating()) return;
+    const canvas = canvasOverride || (modalOpen && modalDom ? modalDom.canvas : inlineCanvas);
+    if (!canvas) return;
+    const url = exportScaledPngDataUrl(canvas, 4);
+    if (!url) return;
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "flipper-screen.png";
+    document.body.append(a);
+    a.click();
+    a.remove();
+  }
+
+  if (inlineSaveBtn) {
+    const onInlineSave = () => savePng(inlineCanvas);
+    inlineSaveBtn.addEventListener("click", onInlineSave);
+    cleanups.push(() => inlineSaveBtn.removeEventListener("click", onInlineSave));
+  }
+
+  function ensureModal() {
+    if (modalDom) return modalDom;
+    modalDom = createModalDom();
+    for (const btn of modalDom.keyButtons) {
+      cleanups.push(bindRemoteButton(btn, btn.dataset.key, input));
+    }
+    modalDom.closeBtn.addEventListener("click", () => closeModal());
+    modalDom.rotateBtn.addEventListener("click", () => {
+      rotationSteps = (rotationSteps + 1) % 4;
+      modalDom.rotateBtn.setAttribute("aria-label", `Rotate (${rotationSteps * 90}°)`);
+      if (lastFrame) renderFrameToTargets(lastFrame);
+    });
+    modalDom.saveBtn.addEventListener("click", () => savePng(modalDom.canvas));
+    modalDom.dialog.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      closeModal();
+    });
+    modalDom.dialog.addEventListener("close", () => {
+      if (modalOpen) finishModalClose();
+    });
+    modalDom.dialog.addEventListener("click", (e) => {
+      if (e.target === modalDom.dialog) closeModal();
+    });
+    syncDisabled();
+    return modalDom;
+  }
+
+  function resetStreamState({ clearCanvases = true } = {}) {
+    if (unsubscribeScreen) {
+      unsubscribeScreen();
+      unsubscribeScreen = null;
+    }
+    streaming = false;
+    hasFrame = false;
+    lastFrame = null;
+    setOverlay("");
+    if (clearCanvases) {
+      if (inlineCanvas) clearScreen(inlineCanvas);
+      if (modalDom) clearScreen(modalDom.canvas);
+    }
+  }
+
+  async function startStream(targetSession = session) {
+    if (!targetSession || targetSession.closed) return false;
+    if (streaming && session === targetSession) return true;
+    resetStreamState({ clearCanvases: false });
+    streaming = true;
+    unsubscribeScreen = targetSession.onScreenFrame((frame) => {
+      if (session !== targetSession || !streaming || isUpdating()) return;
+      lastFrame = { data: frame.data, orientation: frame.orientation };
+      hasFrame = true;
+      renderFrameToTargets(lastFrame);
+      setOverlay("");
+      syncDisabled();
+      onStateChange();
+    });
+    try {
+      await targetSession.startScreenStream();
+      return true;
+    } catch (e) {
+      resetStreamState({ clearCanvases: false });
+      if (session === targetSession) setOverlay("Live screen unavailable");
+      log("warn", "Live screen preview unavailable: " + e.message);
+      syncDisabled();
+      onStateChange();
+      return false;
+    }
+  }
+
+  async function stopStream(targetSession = session) {
+    const wasStreaming = streaming;
+    if (unsubscribeScreen) {
+      unsubscribeScreen();
+      unsubscribeScreen = null;
+    }
+    streaming = false;
+    if (!wasStreaming || !targetSession || targetSession.closed) return;
+    try {
+      await targetSession.stopScreenStream();
+    } catch (e) {
+      log("warn", "Could not stop screen stream cleanly: " + e.message);
+    }
+  }
+
+  async function openModal(opener = triggerBtn) {
+    if (!session || session.closed || isBusy() || isUpdating()) return false;
+    const dom = ensureModal();
+    returnFocusEl = opener || triggerBtn || document.activeElement;
+    modalOpen = true;
+    openNativeDialog(dom.dialog);
+    if (lastFrame) {
+      renderFrameToTargets(lastFrame);
+      setOverlay("");
+    } else if (!streaming) {
+      setOverlay("Connecting live screen…");
+    }
+    syncDisabled();
+    if (dom.closeBtn && typeof dom.closeBtn.focus === "function") {
+      dom.closeBtn.focus();
+    }
+    if (!autoStream && !streaming) {
+      await startStream(session);
+    }
+    return true;
+  }
+
+  function finishModalClose({ restoreFocus = true } = {}) {
+    if (!modalOpen) return;
+    modalOpen = false;
+    input.cancel();
+    const target = returnFocusEl || triggerBtn;
+    returnFocusEl = null;
+    if (!autoStream) {
+      stopStream(session);
+      hasFrame = false;
+      lastFrame = null;
+      if (modalDom) clearScreen(modalDom.canvas);
+    }
+    syncDisabled();
+    onStateChange();
+    if (restoreFocus && target && typeof target.focus === "function" && !target.hidden && !target.disabled) {
+      target.focus();
+    }
+  }
+
+  function closeModal({ restoreFocus = true } = {}) {
+    if (!modalOpen) return;
+    const dom = modalDom;
+    finishModalClose({ restoreFocus });
+    if (dom) closeNativeDialog(dom.dialog);
+  }
+
+  async function attachSession(nextSession) {
+    session = nextSession;
+    rotationSteps = 0;
+    if (modalDom) {
+      modalDom.rotateBtn.removeAttribute("aria-label");
+    }
+    syncDisabled();
+    if (autoStream && nextSession) {
+      await startStream(nextSession);
+    }
+  }
+
+  async function detachSession() {
+    const prev = session;
+    input.cancel();
+    if (modalOpen) {
+      modalOpen = false;
+      returnFocusEl = null;
+      if (modalDom) closeNativeDialog(modalDom.dialog);
+    }
+    session = null;
+    rotationSteps = 0;
+    await stopStream(prev);
+    resetStreamState({ clearCanvases: true });
+    syncDisabled();
+    onStateChange();
+  }
+
+  async function pauseForBusy(overlayText = "") {
+    input.cancel();
+    syncDisabled();
+    if (overlayText) setOverlay(overlayText);
+    await input.flush();
+    await stopStream(session);
+  }
+
+  async function resumeAfterBusy() {
+    syncDisabled();
+    if (!session || session.closed || isBusy() || isUpdating()) return;
+    if (autoStream || modalOpen) {
+      if (!streaming) await startStream(session);
+    }
+  }
+
+  function isKeyboardCaptureAllowed(e) {
+    if (!canSendInput()) return false;
+    if (modalOpen) return true;
+    if (keyboardOnlyWhenModalOpen) return false;
+    const openDialog = document.querySelector("dialog[open]");
+    if (openDialog && (!modalDom || openDialog !== modalDom.dialog)) return false;
+    if (e.target && e.target.closest && e.target.closest("dialog")) return false;
+    return true;
+  }
+
+  const onKeydown = (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const key = mapKeyboardEventToKey(e);
+    if (!key) return;
+    if (!isKeyboardCaptureAllowed(e)) return;
+    if (isFormControl(e.target)) return;
+    if ((e.key === "Enter" || e.key === " ") && e.target && e.target.closest && e.target.closest("button, a, summary")) {
+      return;
+    }
+    e.preventDefault();
+    if (e.repeat) return;
+    input.press(key, "keyboard");
+  };
+
+  const onKeyup = (e) => {
+    const key = mapKeyboardEventToKey(e);
+    if (!key) return;
+    input.release(key, "keyboard");
+  };
+
+  const onBlur = () => input.cancel();
+  const onVisibilityChange = () => {
+    if (document.hidden) input.cancel();
+  };
+
+  window.addEventListener("keydown", onKeydown);
+  window.addEventListener("keyup", onKeyup);
+  window.addEventListener("blur", onBlur);
+  document.addEventListener("visibilitychange", onVisibilityChange);
+
+  function destroy() {
+    input.cancel();
+    window.removeEventListener("keydown", onKeydown);
+    window.removeEventListener("keyup", onKeyup);
+    window.removeEventListener("blur", onBlur);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    for (const fn of cleanups) fn();
+    if (modalDom && modalDom.dialog) modalDom.dialog.remove();
+    modalDom = null;
+  }
+
+  return {
+    input,
+    attachSession,
+    detachSession,
+    startStream,
+    stopStream,
+    openModal,
+    closeModal,
+    pauseForBusy,
+    resumeAfterBusy,
+    syncDisabled,
+    savePng,
+    setOverlay,
+    destroy,
+    get streaming() {
+      return streaming;
+    },
+    get hasFrame() {
+      return hasFrame;
+    },
+    get modalOpen() {
+      return modalOpen;
+    },
+    get rotationSteps() {
+      return rotationSteps;
+    },
+    get modal() {
+      return modalDom ? modalDom.dialog : null;
+    },
+  };
+}

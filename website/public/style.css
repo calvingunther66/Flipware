@@ -583,6 +583,13 @@ input[type="file"]:focus-visible {
 
 .remote-btn.remote-back { padding: 0 8px; }
 
+.remote-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.remote-action,
 .save-png {
   background: none;
   border: 0;
@@ -594,8 +601,170 @@ input[type="file"]:focus-visible {
   cursor: pointer;
 }
 
+.remote-action:hover:not(:disabled),
 .save-png:hover:not(:disabled) { color: var(--ink); }
+.remote-action:disabled,
 .save-png:disabled { opacity: 0.4; cursor: not-allowed; text-decoration: none; }
+
+dialog.modal.live-screen-modal {
+  width: min(600px, calc(100% - 32px));
+  max-width: 600px;
+  padding: 22px 24px;
+  border-radius: 12px;
+}
+
+.live-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.live-modal-header .modal-title {
+  margin: 0;
+}
+
+.live-modal-bezel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  margin-bottom: 16px;
+  background: #232426;
+  border: 1px solid #141516;
+  border-radius: 12px;
+}
+
+.live-modal-screen {
+  padding: 6px;
+  background: #a8c69f;
+  border: 1px solid rgba(26, 36, 22, 0.3);
+  border-radius: 4px;
+  max-width: 100%;
+}
+
+.live-modal-screen .live-modal-canvas {
+  display: block;
+  width: 512px;
+  height: 256px;
+  max-width: 100%;
+  aspect-ratio: 2 / 1;
+  image-rendering: -moz-crisp-edges;
+  image-rendering: -webkit-crisp-edges;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.live-modal-screen .live-modal-canvas[data-orientation="vertical"] {
+  width: 256px;
+  height: 512px;
+  max-width: 100%;
+  max-height: 60vh;
+  aspect-ratio: 1 / 2;
+  margin: 0 auto;
+}
+
+.live-modal-controls {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.live-modal-pad {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.live-modal-keys {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.live-modal-btn {
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  background: var(--surface);
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  color: var(--ink);
+  font: 600 13px/1 var(--mono);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.live-modal-btn:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: var(--bg);
+}
+
+.live-modal-btn:active:not(:disabled) {
+  background: var(--line);
+}
+
+.live-modal-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.live-modal-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.live-modal-btn.live-modal-ok {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+  font-weight: 700;
+  padding: 0 14px;
+  margin-left: 2px;
+}
+
+.live-modal-btn.live-modal-ok:hover:not(:disabled) {
+  opacity: 0.88;
+  background: var(--ink);
+}
+
+.live-modal-btn.live-modal-back {
+  padding: 0 12px;
+}
+
+.live-modal-hint {
+  margin: 0;
+  font: 11px/1.4 var(--mono);
+  color: var(--muted);
+}
+
+.live-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 600px) {
+  .live-modal-canvas {
+    width: 100%;
+    height: auto;
+  }
+  .live-modal-canvas[data-orientation="vertical"] {
+    width: auto;
+    height: min(384px, 55vh);
+  }
+}
 
 .device-meta {
   border-top: 1px solid var(--line);

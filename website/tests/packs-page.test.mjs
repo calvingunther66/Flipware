@@ -198,3 +198,62 @@ test("outdated protobuf (< 0.23) shows Update firmware link to /update/", async 
   assert.ok(updateLinks.length >= 2, "should show Update firmware links");
   assert.equal(window.document.querySelector('[data-action="install"]'), null, "should not offer Install on protobuf < 0.23");
 });
+
+test("Live screen modal on /asset-packs/ streams only while open, rotates, exports PNG, and restores focus on close", async () => {
+  const { window, $, flipper } = await openPage();
+  const canvasOps = { putImageData: [], drawImage: [], fillRect: [] };
+  window.HTMLCanvasElement.prototype.getContext = function (kind) {
+    if (kind !== "2d") return null;
+    return {
+      createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: (img) => canvasOps.putImageData.push({ width: img.width, height: img.height }),
+      clearRect: () => {},
+      fillRect: (x, y, w, h) => canvasOps.fillRect.push({ w, h }),
+      drawImage: (src, x, y, w, h) => canvasOps.drawImage.push({ w, h }),
+    };
+  };
+  window.HTMLCanvasElement.prototype.toDataURL = () => "data:image/png;base64,iVBORw0KGgo=";
+
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+  assert.equal($("live-screen-btn").hidden, true, "Live screen hidden while disconnected");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal(flipper.streaming, false, "must not start screen stream on connect");
+
+  const liveBtn = $("live-screen-btn");
+  assert.equal(liveBtn.hidden, false);
+  assert.equal(liveBtn.disabled, false);
+
+  liveBtn.click();
+  await until(() => flipper.streaming && canvasOps.putImageData.length >= 1, "stream started on modal open");
+  const dialog = $("live-screen-dialog");
+  assert.equal(dialog.hasAttribute("open"), true);
+
+  const modalCanvas = dialog.querySelector(".live-modal-canvas");
+  assert.equal(modalCanvas.width, 128);
+  assert.equal(modalCanvas.height, 64);
+
+  dialog.querySelector(".live-modal-rotate").click();
+  assert.equal(modalCanvas.width, 64);
+  assert.equal(modalCanvas.height, 128);
+
+  let downloaded = null;
+  const origClick = window.HTMLAnchorElement.prototype.click;
+  window.HTMLAnchorElement.prototype.click = function () {
+    downloaded = { href: this.href, download: this.download };
+  };
+  try {
+    dialog.querySelector(".live-modal-save").click();
+  } finally {
+    window.HTMLAnchorElement.prototype.click = origClick;
+  }
+  assert.equal(downloaded?.download, "flipper-screen.png");
+  assert.ok(canvasOps.drawImage.some((d) => d.w === 256 && d.h === 512));
+
+  dialog.querySelector(".live-modal-close").click();
+  await until(() => !flipper.streaming, "stream stopped on modal close");
+  assert.equal(dialog.hasAttribute("open"), false);
+  assert.equal(window.document.activeElement, liveBtn, "focus returns to Live screen button");
+  assert.ok(flipper.received.some((m) => m.content === "guiStopScreenStreamRequest"));
+});

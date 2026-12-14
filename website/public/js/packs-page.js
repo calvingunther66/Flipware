@@ -4,6 +4,7 @@
 
 import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
 import { inspectDevice } from "./flipper/installer.js";
+import { createLiveScreenController } from "./flipper/remote.js";
 import {
   supportsTarExtract,
   readInstalledManifests,
@@ -41,8 +42,14 @@ const state = {
   errors: new Map(), // packId -> string
 };
 
+let remote = null;
+
 const queue = new PackQueue({
-  onChange: () => renderCards(),
+  onChange: () => {
+    renderDeviceBar();
+    renderCards();
+    if (!queue.busy && remote) remote.resumeAfterBusy();
+  },
 });
 
 function log(level, msg) {
@@ -94,6 +101,7 @@ function isWebSerialAvailable() {
 function renderDeviceBar() {
   const summary = $("device-summary");
   const connectBtn = $("connect");
+  const liveScreenBtn = $("live-screen-btn");
   const disconnectBtn = $("disconnect");
   const protoWarning = $("proto-warning");
   const protoWarningText = $("proto-warning-text");
@@ -119,8 +127,13 @@ function renderDeviceBar() {
       `${count} pack${count === 1 ? "" : "s"} installed`,
     );
     connectBtn.hidden = true;
+    if (liveScreenBtn) {
+      liveScreenBtn.hidden = false;
+      liveScreenBtn.disabled = queue.busy || state.connecting;
+    }
     disconnectBtn.hidden = false;
     disconnectBtn.disabled = queue.busy;
+    if (remote) remote.syncDisabled();
 
     if (!state.supportsTar && state.protoVersion) {
       protoWarningText.textContent = `This Flipper reports RPC protobuf v${state.protoVersion.major}.${state.protoVersion.minor}. Installing packs over USB requires protobuf v0.23 or newer.`;
@@ -135,7 +148,12 @@ function renderDeviceBar() {
   }
 
   protoWarning.hidden = true;
+  if (liveScreenBtn) {
+    liveScreenBtn.hidden = true;
+    liveScreenBtn.disabled = true;
+  }
   disconnectBtn.hidden = true;
+  if (remote) remote.syncDisabled();
 
   if (!isWebSerialAvailable()) {
     summary.append("Web Serial requires a Chromium desktop browser", sep(), "Browse previews and download ZIPs below");
@@ -159,6 +177,7 @@ async function disconnect(message = "") {
   state.supportsTar = false;
   state.installed = new Map();
   state.progress.clear();
+  if (remote) await remote.detachSession();
   if (s) {
     try {
       await s.stop();
@@ -212,6 +231,7 @@ async function connect() {
     state.supportsTar = false;
     state.installed = new Map();
     state.progress.clear();
+    if (remote) remote.detachSession();
     setStatus("connect-status", "The Flipper was disconnected.", "warn");
     renderDeviceBar();
     renderCards();
@@ -227,6 +247,7 @@ async function connect() {
 
     state.session = session;
     state.device = device;
+    if (remote) await remote.attachSession(session);
     state.protoVersion = protoVersion;
     state.supportsTar = canTar;
     state.installed = installed;
@@ -305,6 +326,8 @@ function enqueuePackAction(pack, action) {
   queue
     .enqueue(pack.id, action, async () => {
       if (!state.session) throw new PackError("The Flipper was disconnected.");
+      if (remote) await remote.pauseForBusy("Paused during transfer…");
+      renderDeviceBar();
       const installedManifest = state.installed.get(pack.id) || null;
       const updateProgress = (stage, percent) => {
         state.progress.set(pack.id, { stage, percent });
@@ -651,6 +674,16 @@ async function loadCatalog() {
 function init() {
   $("connect").addEventListener("click", connect);
   $("disconnect").addEventListener("click", () => disconnect());
+  const liveScreenBtn = $("live-screen-btn");
+  remote = createLiveScreenController({
+    autoStream: false,
+    keyboardOnlyWhenModalOpen: true,
+    triggerBtn: liveScreenBtn,
+    isBusy: () => queue.busy || state.connecting,
+    log,
+    onStateChange: renderDeviceBar,
+  });
+  if (liveScreenBtn) liveScreenBtn.addEventListener("click", () => remote.openModal(liveScreenBtn));
 
   $("pack-search").addEventListener("input", (e) => {
     state.query = e.target.value;
