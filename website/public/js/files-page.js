@@ -2,7 +2,8 @@
 // over Web Serial using the Flipper RPC storage protocol.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
+import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
+import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
 import { gunzip, untar, gzip, createTgz } from "./flipper/tar.js";
 import { inspectDevice } from "./flipper/installer.js";
 import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable } from "./flipper/focus.js";
@@ -364,10 +365,12 @@ function refreshControls() {
   const connectBtn = $("connect");
   const disconnectBtn = $("disconnect");
 
+  const connectBlocked = state.busy || connection.connecting;
   connectBtn.disabled = false;
-  if (state.busy) connectBtn.setAttribute("aria-disabled", "true");
+  if (connectBlocked) connectBtn.setAttribute("aria-disabled", "true");
   else connectBtn.removeAttribute("aria-disabled");
-  disconnectBtn.disabled = state.busy;
+  connectBtn.textContent = connection.reconnecting ? "Reconnecting…" : connection.connecting ? "Connecting…" : "Connect";
+  disconnectBtn.disabled = state.busy || connection.connecting;
   $("root-ext").disabled = state.busy || !connected;
   $("root-int").disabled = state.busy || !connected;
   $("upload-btn").disabled = state.busy || !connected;
@@ -634,83 +637,34 @@ function renderAll() {
 
 // ---- Connection Lifecycle ------------------------------------------------
 
-async function disconnect({ quiet = false } = {}) {
-  const s = state.session;
-  const t = state.transport;
+function clearSessionState() {
   state.session = null;
   state.transport = null;
   state.device = null;
   state.storageInfo = null;
   state.entries = [];
   state.selected.clear();
-  if (remote) await remote.detachSession();
+  if (remote) remote.detachSession();
   if (state.editor) {
     state.editor = null;
     const editorDialog = $("editor-dialog");
     if (editorDialog) closeDialog(editorDialog);
   }
-  if (s) {
-    try {
-      await s.stop();
-    } catch (e) {}
-  }
-  if (t) {
-    try {
-      await t.close();
-    } catch (e) {}
-  }
   setProgress(null);
-  if (!quiet) setStatus("connect-status", "Disconnected.");
-  setStatus("files-status", "");
-  renderAll();
 }
 
-async function connect() {
-  if (state.busy) return;
-  setStatus("connect-status", "");
-  setStatus("files-status", "");
-  let transport;
-  try {
-    transport = await WebSerialTransport.request();
-  } catch (e) {
-    if (e.name === "NotFoundError") return;
-    log("error", e.message);
-    setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad");
-    return;
-  }
-  await disconnect({ quiet: true });
-  state.busy = true;
-  renderAll();
-  try {
-    setStatus("connect-status", "Connecting…");
-    await transport.open();
-  } catch (e) {
-    state.busy = false;
-    renderAll();
-    log("error", `${e.name}: ${e.message}`);
-    setStatus("connect-status", "The Flipper's USB port is busy. Close qFlipper, lab.flipper.net and any other tab or app using it, then try again.", "bad");
-    return;
-  }
-  state.transport = transport;
-  transport.onClose(() => {
-    if (state.transport !== transport) return;
-    state.transport = state.session = state.device = null;
-    state.storageInfo = null;
-    state.entries = [];
-    state.selected.clear();
-    if (remote) remote.detachSession();
-    if (state.editor) {
-      state.editor = null;
-      const editorDialog = $("editor-dialog");
-      if (editorDialog) closeDialog(editorDialog);
+const connection = new FlipperConnection({
+  log,
+  canAutoReconnect: () => !state.busy,
+  onStateChange: (status) => {
+    if (status === "reconnecting") {
+      setStatus("connect-status", "Reconnecting to Flipper…");
+    } else if (status === "connecting") {
+      setStatus("connect-status", "Connecting…");
     }
-    setProgress(null);
-    if (!state.busy) setStatus("connect-status", "The Flipper was disconnected.", "warn");
     renderAll();
-  });
-  const session = new RpcSession(transport, { log });
-  try {
-    await session.start();
+  },
+  onConnected: async ({ session, transport, auto }) => {
     const device = await inspectDevice(session, {
       protobuf: false,
       extStorage: false,
@@ -718,21 +672,64 @@ async function connect() {
       power: false,
       extFiles: false,
     });
+    state.transport = transport;
     state.session = session;
     state.device = device;
     if (remote) await remote.attachSession(session);
     state.root = "/ext";
     state.path = "/ext";
-    setStatus("connect-status", "");
     track("files_connect", { result: "ok" });
     await loadDirectory("/ext", { refreshStorage: true });
-  } catch (e) {
-    log("error", e.stack || e.message);
-    await disconnect({ quiet: true });
+    setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
+    renderAll();
+  },
+  onBeforeDisconnect: async () => {
+    if (remote) await remote.detachSession();
+  },
+  onDisconnected: ({ reason }) => {
+    clearSessionState();
+    setStatus("files-status", "");
+    if (reason === "manual") {
+      setStatus("connect-status", "Disconnected.");
+    } else if (reason === "unexpected" && !state.busy) {
+      setStatus("connect-status", "The Flipper was disconnected.", "warn");
+    }
+    renderAll();
+  },
+});
+
+async function disconnect({ quiet = false, manual = true } = {}) {
+  await connection.disconnect({ manual, reason: quiet ? "quiet" : manual ? "manual" : "teardown" });
+}
+
+async function tryAutoConnect() {
+  const res = await connection.tryAutoReconnect();
+  if (!res.ok && !connection.connected && $("connect-status").textContent === "Reconnecting to Flipper…") {
+    setStatus("connect-status", "");
+  }
+  renderAll();
+  return res.ok;
+}
+
+async function connect() {
+  if (state.busy || connection.connecting) return;
+  setStatus("connect-status", "");
+  setStatus("files-status", "");
+  const res = await connection.connect();
+  if (res.ok || res.cancelled) {
+    renderAll();
+    return;
+  }
+  const e = res.error;
+  if (res.stage === "request") {
+    setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad");
+  } else if (res.stage === "open") {
+    setStatus("connect-status", describePortOpenError(e), "bad");
+  } else {
+    clearSessionState();
     setStatus("connect-status", formatRpcError(e), "bad");
     track("files_connect", { result: e instanceof NoCliError ? "no_answer" : "error" });
   }
-  state.busy = false;
   renderAll();
 }
 
@@ -1646,7 +1643,9 @@ function init() {
     if (state.busy || (state.editor && state.editor.dirty)) e.preventDefault();
   });
 
+  connection.bindLifecycle();
   renderAll();
+  tryAutoConnect();
 }
 
 init();
