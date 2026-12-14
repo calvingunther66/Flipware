@@ -14,6 +14,7 @@ const publicDir = path.join(here, "../public");
 const pages = [
   { file: "index.html", url: "https://flipware-fw.dev/" },
   { file: "update/index.html", url: "https://flipware-fw.dev/update/" },
+  { file: "apps/index.html", url: "https://flipware-fw.dev/apps/" },
   { file: "releases/index.html", url: "https://flipware-fw.dev/releases/" },
   { file: "docs/index.html", url: "https://flipware-fw.dev/docs/" },
   { file: "faq/index.html", url: "https://flipware-fw.dev/faq/" },
@@ -68,7 +69,7 @@ test("all 6 pages have exactly one h1 heading with expected accessible name", ()
     "index.html: h1 precedes h2 'What Flipware adds'",
   );
 
-  const notFoundDoc = loadPage(pages[5]);
+  const notFoundDoc = loadPage(pages.find((p) => p.file === "404.html"));
   const notFoundH1 = notFoundDoc.querySelector("h1");
   assert.equal(notFoundH1.textContent.trim(), "404: nothing here.");
   assert.ok(notFoundH1.classList.contains("tagline"), "404.html: h1 preserves tagline class");

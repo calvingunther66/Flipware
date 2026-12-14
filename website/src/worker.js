@@ -9,6 +9,9 @@
 //                                  release, fetched from GitHub
 //   GET /api/asset-packs           cached Momentum asset-packs catalog
 //   GET /api/asset-packs/download  allowlisted .tar.gz pack archive proxy
+//   GET /api/apps[?tag=<tag>]      cached signed Flipware .fap catalog.json
+//   GET /api/apps/download/<tag>/<file>
+//                                  signed .fap binary from a Flipware release
 //
 // The proxy exists because github.com release downloads send no CORS
 // headers, so the web installer can't fetch them from the browser directly.
@@ -22,9 +25,12 @@ const GITHUB_API = "https://api.github.com";
 const UA = "flipware-site (+https://flipware-fw.dev)";
 
 const PACKAGE_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.tgz$/;
+const SDK_RE = /^flipper-z-f7-sdk-[A-Za-z0-9._-]+\.zip$/;
+const FAP_RE = /^[A-Za-z0-9._-]+\.fap$/;
 const TAG_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const LIST_TTL = 300; // seconds
 const FILE_TTL = 3600;
+const CORS_HEADERS = { "access-control-allow-origin": "*" };
 const DEV_SUMS_TTL = 60;
 
 function json(data, status = 200, extra = {}) {
@@ -91,6 +97,8 @@ function canonicalCacheUrl(requestOrUrl) {
   const clean = new URL(u.pathname, u.origin);
   if (u.pathname === "/api/releases" && u.searchParams.get("view") === "installer") {
     clean.searchParams.set("view", "installer");
+  } else if (u.pathname === "/api/apps" && u.searchParams.has("tag")) {
+    clean.searchParams.set("tag", u.searchParams.get("tag"));
   } else if (u.pathname === "/api/asset-packs/download" && u.searchParams.has("url")) {
     clean.searchParams.set("url", u.searchParams.get("url"));
   }
@@ -271,12 +279,129 @@ async function downloadAssetPack(request, ctx) {
   });
 }
 
+async function appsCatalog(request, env, ctx) {
+  const url = new URL(request.url);
+  const requestedTag = url.searchParams.get("tag");
+  if (requestedTag !== null && !TAG_RE.test(requestedTag)) {
+    return json({ error: "Invalid release tag." }, 400, CORS_HEADERS);
+  }
+  return cached(request, ctx, LIST_TTL, async () => {
+    const full = await fullReleases(url.origin, env, ctx);
+    if (full.status !== 200) {
+      const err = await full.json().catch(() => ({ error: "Couldn't load releases." }));
+      return json(err, full.status, CORS_HEADERS);
+    }
+    const { releases: list } = await full.json();
+    let rel;
+    if (requestedTag !== null) {
+      rel = list.find((r) => r.tag === requestedTag);
+      if (!rel) return json({ error: `Release '${requestedTag}' not found.` }, 404, CORS_HEADERS);
+    } else {
+      rel = list.find((r) => Array.isArray(r.assets) && r.assets.some((a) => a.name === "catalog.json"));
+    }
+
+    if (!rel || !rel.assets?.some((a) => a.name === "catalog.json")) {
+      if (requestedTag !== null) {
+        return json({ error: `Release '${requestedTag}' does not include catalog.json.` }, 404, CORS_HEADERS);
+      }
+      const latest = list[0] || null;
+      const sdk = latest?.assets?.find((a) => SDK_RE.test(a.name)) || null;
+      return json(
+        {
+          schema_version: 1,
+          tag: latest ? latest.tag : null,
+          api_version: "88.3",
+          sdk_asset: sdk ? sdk.name : null,
+          sdk_url: sdk ? sdk.url : null,
+          apps: [],
+        },
+        200,
+        CORS_HEADERS,
+      );
+    }
+
+    const catalogUrl = `https://github.com/${REPO}/releases/download/${encodeURIComponent(rel.tag)}/catalog.json`;
+    let res;
+    try {
+      res = await fetch(catalogUrl, { headers: { "user-agent": UA, accept: "application/json" }, redirect: "follow" });
+    } catch (e) {
+      return json({ error: `Couldn't reach GitHub for catalog.json: ${e.message}` }, 502, CORS_HEADERS);
+    }
+    if (!res.ok) {
+      return json({ error: `GitHub answered ${res.status} for catalog.json` }, res.status === 404 ? 404 : 502, CORS_HEADERS);
+    }
+    let catalog;
+    try {
+      catalog = await res.json();
+    } catch {
+      return json({ error: "Release catalog.json contained invalid JSON." }, 502, CORS_HEADERS);
+    }
+    if (!catalog || !Array.isArray(catalog.apps)) {
+      return json({ error: "Release catalog.json had an unexpected format." }, 502, CORS_HEADERS);
+    }
+    const sdk = rel.assets?.find((a) => SDK_RE.test(a.name)) || null;
+    return json(
+      {
+        ...catalog,
+        tag: catalog.tag || rel.tag,
+        sdk_asset: catalog.sdk_asset || (sdk ? sdk.name : null),
+        sdk_url: sdk ? sdk.url : catalog.sdk_url || null,
+      },
+      200,
+      CORS_HEADERS,
+    );
+  });
+}
+
+async function downloadApp(request, env, ctx, tag, file) {
+  if (!TAG_RE.test(tag) || !FAP_RE.test(file)) {
+    return json({ error: "Only signed .fap assets of Flipware releases can be downloaded here." }, 400, CORS_HEADERS);
+  }
+  const url = new URL(request.url);
+  const sumsReq = new Request(`${url.origin}/api/download/${encodeURIComponent(tag)}/SHA256SUMS`, { method: "GET" });
+  const sumsRes = await download(sumsReq, env, ctx, tag, "SHA256SUMS");
+  if (sumsRes.status !== 200) {
+    return json(
+      { error: `Release '${tag}' has no signed SHA256SUMS file.` },
+      sumsRes.status === 404 ? 404 : 502,
+      CORS_HEADERS,
+    );
+  }
+  const sums = parseSums(await sumsRes.text());
+  if (!Object.prototype.hasOwnProperty.call(sums, file)) {
+    return json(
+      { error: "Only signed .fap assets listed in SHA256SUMS for this Flipware release can be downloaded here." },
+      400,
+      CORS_HEADERS,
+    );
+  }
+  return cached(request, ctx, FILE_TTL, async () => {
+    const assetUrl = `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(file)}`;
+    const res = await fetch(assetUrl, { headers: { "user-agent": UA }, redirect: "follow" });
+    if (!res.ok) {
+      return json({ error: `GitHub answered ${res.status} for ${file}` }, res.status === 404 ? 404 : 502, CORS_HEADERS);
+    }
+    const headers = new Headers({
+      "content-type": "application/octet-stream",
+      "cache-control": `public, max-age=${FILE_TTL}`,
+      "content-disposition": `attachment; filename="${file}"`,
+      ...CORS_HEADERS,
+    });
+    const len = res.headers.get("content-length");
+    if (len) headers.set("content-length", len);
+    return new Response(res.body, { status: 200, headers });
+  });
+}
+
 export async function handleApi(request, env, ctx) {
   const url = new URL(request.url);
   if (request.method !== "GET" && request.method !== "HEAD") {
     return json({ error: "Method not allowed" }, 405, { allow: "GET, HEAD" });
   }
   if (url.pathname === "/api/releases") return releases(request, env, ctx);
+  if (url.pathname === "/api/apps") return appsCatalog(request, env, ctx);
+  const appDl = /^\/api\/apps\/download\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+  if (appDl) return downloadApp(request, env, ctx, decodeURIComponent(appDl[1]), decodeURIComponent(appDl[2]));
   if (url.pathname === "/api/asset-packs") return assetPacksCatalog(request, ctx);
   if (url.pathname === "/api/asset-packs/download") return downloadAssetPack(request, ctx);
   const m = /^\/api\/download\/([^/]+)\/([^/]+)$/.exec(url.pathname);

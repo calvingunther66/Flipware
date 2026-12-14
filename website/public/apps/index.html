@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Apps · Flipware</title>
+  <meta name="description" content="Install ABI-matched API 88.3 .fap apps straight to your Flipper Zero SD card over USB, or download .fap files directly.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+  <script type="module" src="/js/apps-page.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/" aria-current="page">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/">Demo</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="page-head">
+      <h1>Apps for Flipware</h1>
+      <p class="lede left">Install ABI-matched API 88.3 apps straight to your Flipper Zero SD card over USB, or
+        download <code>.fap</code> files directly.</p>
+    </section>
+
+    <section class="panel device-bar" aria-label="Flipper Zero connection">
+      <div class="device-bar-row">
+        <div class="device-summary-wrap">
+          <span id="device-dot" class="device-dot" aria-hidden="true" hidden></span>
+          <div id="device-summary" class="device-summary">
+            No Flipper connected <span class="sep">·</span> Plug in over USB to install apps straight to your SD card
+          </div>
+        </div>
+        <div class="device-bar-actions">
+          <button type="button" class="btn primary btn-sm" id="connect">Connect</button>
+          <button type="button" class="btn btn-sm" id="disconnect" hidden>Disconnect</button>
+        </div>
+      </div>
+      <div id="api-warning" class="proto-warning" hidden>
+        <p id="api-warning-text"></p>
+        <a id="api-warning-link" class="btn primary btn-sm" href="/update/">Update firmware</a>
+      </div>
+      <p id="connect-status" class="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="panel apps-panel" aria-label="App catalog">
+      <div class="apps-toolbar">
+        <div class="apps-search-wrap">
+          <label class="sr-only" for="app-search">Search apps</label>
+          <input type="search" id="app-search" class="apps-search" placeholder="Search apps...">
+        </div>
+        <div class="category-filters" role="group" aria-label="Filter by category">
+          <button type="button" class="category-btn active" data-category="All" aria-pressed="true">All</button>
+          <button type="button" class="category-btn" data-category="Sub-GHz" aria-pressed="false">Sub-GHz</button>
+          <button type="button" class="category-btn" data-category="NFC" aria-pressed="false">NFC</button>
+          <button type="button" class="category-btn" data-category="Infrared" aria-pressed="false">Infrared</button>
+          <button type="button" class="category-btn" data-category="GPIO" aria-pressed="false">GPIO</button>
+          <button type="button" class="category-btn" data-category="Tools" aria-pressed="false">Tools</button>
+        </div>
+      </div>
+
+      <p id="catalog-status" class="status" role="status" aria-live="polite">Loading apps…</p>
+      <div id="app-list" class="app-list" aria-live="polite"></div>
+    </section>
+
+    <section id="rebuild-sdk" class="panel sdk-panel" aria-label="Rebuild unlisted apps with Flipware SDK">
+      <h2 id="sdk-heading">Missing a Momentum app? Rebuild it with SDK 88.3</h2>
+      <p class="sdk-desc">Point uFBT at the <a id="sdk-download-link" href="https://github.com/calvingunther66/flipware/releases/latest">Flipware SDK archive</a>
+        and compile any compatible app locally. See the <a href="/docs/#rebuild-fap">rebuild guide</a> for details.</p>
+      <div class="hostauth-cmd">
+        <code id="sdk-command">ufbt update --url=https://github.com/calvingunther66/Flipware/releases/download/&lt;tag&gt;/flipper-z-f7-sdk-&lt;tag&gt;.zip &amp;&amp; ufbt</code>
+        <button type="button" class="copy-inline" id="copy-sdk-btn">Copy</button>
+      </div>
+      <span id="copy-sdk-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
+    </section>
+
+    <details class="log">
+      <summary>Details for bug reports</summary>
+      <pre id="log"></pre>
+    </details>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+</body>
+</html>
