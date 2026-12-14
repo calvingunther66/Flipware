@@ -12,11 +12,13 @@ import {
   mapPointerToFramebuffer,
 } from "./vgm-protocol.js";
 import { loadReleases } from "./releases-api.js";
+import { announcePolite } from "./a11y-announce.js";
 
 const $ = (id) => document.getElementById(id);
 
 const unsupportedEl = $("unsupported");
 const statusEl = $("connection-status");
+const fpsEl = $("vgm-fps");
 const btnConnect = $("btn-connect");
 const btnDisconnect = $("btn-disconnect");
 const btnRefresh = $("btn-refresh");
@@ -74,26 +76,29 @@ function updateCanvasScale(scale) {
   }
 }
 
-function updateInputHint() {
+function updateInputHint({ announce = false } = {}) {
   if (!inputHint) return;
+  let hintText;
   if (!writer) {
-    inputHint.textContent = "Connect a Flipware VGM to stream mouse clicks, scroll wheel, and keyboard input.";
+    hintText = "Connect a Flipware VGM to stream mouse clicks, scroll wheel, and keyboard input.";
   } else if (keyboardCaptured) {
-    inputHint.textContent =
+    hintText =
       "Keyboard captured: arrow, Enter, Esc, Tab, and Backspace keys stream to the VGM. Press Alt+Shift+E to release keyboard capture.";
   } else {
-    inputHint.textContent =
+    hintText =
       "Keyboard not captured (Tab navigates the page). Click the screen, press Enter or Space, or use Capture keys to send keyboard input (Alt+Shift+E to release).";
   }
+  inputHint.textContent = hintText;
+  if (announce) announcePolite(hintText);
 }
 
-function setKeyboardCaptured(captured) {
+function setKeyboardCaptured(captured, { announce = false } = {}) {
   keyboardCaptured = Boolean(captured && writer);
   if (btnCaptureKeys) {
     btnCaptureKeys.setAttribute("aria-pressed", keyboardCaptured ? "true" : "false");
     btnCaptureKeys.classList.toggle("is-active", keyboardCaptured);
   }
-  updateInputHint();
+  updateInputHint({ announce });
 }
 
 function syncFullscreenButton() {
@@ -152,6 +157,7 @@ const parser = new VgmStreamParser({
     if (metaResolution) {
       metaResolution.textContent = `${width}×${height} (${count} colors)`;
     }
+    if (fpsEl) fpsEl.textContent = "";
     setStatus(`Connected: Flipware VGM (${width}×${height})`);
   },
   onFrame({ seq, width, height, rgba }) {
@@ -167,9 +173,8 @@ const parser = new VgmStreamParser({
       fps = Math.round((frameCount * 1000) / elapsed);
       frameCount = 0;
       fpsWindowStart = now;
+      if (fpsEl) fpsEl.textContent = fps > 0 ? `· ${fps} FPS` : "";
     }
-    const fpsPart = fps > 0 ? ` · ${fps} FPS` : "";
-    setStatus(`Connected: Flipware VGM (${width}×${height}${fpsPart})`);
     if (metaStream) {
       metaStream.textContent = `Row-diffed RLE (frame #${seq})`;
     }
@@ -242,6 +247,7 @@ async function disconnect(reasonText = "Not connected — plug in your VGM over 
     if (overlayText) {
       overlayText.textContent = "Connect your Video Game Module over USB-C and pick the VGM Display port.";
     }
+    if (fpsEl) fpsEl.textContent = "";
     if (metaStream) metaStream.textContent = "Row-diffed RLE (idle)";
     setStatus(reasonText, false);
   }
@@ -324,6 +330,7 @@ async function connect() {
   if (overlayText) {
     overlayText.textContent = "Waiting for HELLO from VGM Display…";
   }
+  if (fpsEl) fpsEl.textContent = "";
   setStatus("Connected — waiting for first frame…");
 
   readLoopPromise = runReadLoop(port);
@@ -355,7 +362,7 @@ function wireEvents() {
   btnCaptureKeys?.addEventListener("click", () => {
     if (!writer) return;
     const next = !keyboardCaptured;
-    setKeyboardCaptured(next);
+    setKeyboardCaptured(next, { announce: true });
     if (next) canvas?.focus?.();
   });
 
@@ -374,10 +381,10 @@ function wireEvents() {
   canvas?.addEventListener("click", (event) => {
     canvas.focus?.();
     if (!writer) {
-      setKeyboardCaptured(false);
+      setKeyboardCaptured(false, { announce: true });
       return;
     }
-    setKeyboardCaptured(true);
+    setKeyboardCaptured(true, { announce: true });
     const rect = canvas.getBoundingClientRect();
     const pt = mapPointerToFramebuffer(event.clientX, event.clientY, rect, fbWidth, fbHeight);
     if (pt) {
@@ -387,7 +394,7 @@ function wireEvents() {
 
   canvas?.addEventListener("blur", (event) => {
     if (event.relatedTarget === btnCaptureKeys) return;
-    if (keyboardCaptured) setKeyboardCaptured(false);
+    if (keyboardCaptured) setKeyboardCaptured(false, { announce: true });
   });
 
   canvas?.addEventListener(
@@ -411,7 +418,7 @@ function wireEvents() {
       (event.code === "KeyE" || event.key?.toLowerCase() === "e");
     if (keyboardCaptured && isReleaseChord) {
       event.preventDefault();
-      setKeyboardCaptured(false);
+      setKeyboardCaptured(false, { announce: true });
       return;
     }
     if (!keyboardCaptured) {
@@ -423,7 +430,7 @@ function wireEvents() {
         (event.key === "Enter" || event.key === " " || event.key === "Spacebar" || event.code === "Space");
       if (isCaptureTrigger) {
         event.preventDefault();
-        setKeyboardCaptured(true);
+        setKeyboardCaptured(true, { announce: true });
       }
       return;
     }

@@ -50,6 +50,10 @@ struct File {
     FS_Error error;
 };
 
+size_t memmgr_heap_get_max_free_block(void) {
+    return 65536;
+}
+
 static Storage* g_storage = NULL;
 
 void* furi_record_open(const char* name) {

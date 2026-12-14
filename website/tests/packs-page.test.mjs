@@ -259,6 +259,33 @@ test("Live screen modal on /asset-packs/ streams only while open, rotates, expor
   assert.ok(flipper.received.some((m) => m.content === "guiStopScreenStreamRequest"));
 });
 
+test("/asset-packs/ omits aria-live on #packs-grid, debounces counts, and routes #proto-warning to assertive announcer", async () => {
+  const { window, $ } = await openPage({ flipperOpts: { protoMajor: 0, protoMinor: 22 } });
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+  assert.equal($("packs-grid").getAttribute("aria-live"), null, "#packs-grid must not have aria-live");
+  assert.equal($("proto-warning").getAttribute("role"), null, "#proto-warning relies on shared assertive announcer");
+
+  const search = $("pack-search");
+  search.value = "al";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  search.value = "alpha";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+
+  const polite = $("a11y-announce-polite");
+  assert.ok(polite, "shared polite region mounted");
+  assert.equal(polite.textContent, "", "count announcement debounced while typing");
+
+  await new Promise((r) => setTimeout(r, 360));
+  assert.match(polite.textContent, /Showing 1 asset pack.*alpha/i);
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  const assertive = $("a11y-announce-assertive");
+  assert.ok(assertive, "shared assertive region mounted");
+  assert.match(assertive.textContent, /v0\.22/);
+});
+
 test("omits unsafe source_url, pack_zip, and preview_urls while keeping valid https links", async () => {
   const { window, $ } = await openPage({
     serial: false,

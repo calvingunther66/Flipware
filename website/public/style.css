@@ -1691,9 +1691,21 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
   background: var(--surface);
 }
 
-.vgm-status {
+.vgm-status-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.vgm-status,
+.vgm-fps {
   font: 500 13px/1.4 var(--mono);
   color: var(--muted);
+}
+
+.vgm-fps:empty {
+  display: none;
 }
 
 .vgm-status.bad {

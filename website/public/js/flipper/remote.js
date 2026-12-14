@@ -339,6 +339,7 @@ export function createLiveScreenController({
   isBusy = () => false,
   isUpdating = () => false,
   log = () => {},
+  onOverlay = () => {},
   onStateChange = () => {},
 } = {}) {
   let session = null;
@@ -378,6 +379,7 @@ export function createLiveScreenController({
       modalDom.overlayText.textContent = text || "";
       modalDom.overlay.hidden = !text;
     }
+    if (text) onOverlay(text);
   }
 
   // Returns false when a target rejected the frame (short or unusable),

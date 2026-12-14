@@ -15,6 +15,7 @@ import {
   REPO,
 } from "./releases-api.js";
 import { render } from "./markdown.js";
+import { announcePolite } from "./a11y-announce.js";
 
 const STORAGE_KEY = "flipware_selected_release";
 
@@ -211,9 +212,11 @@ function refresh() {
   const vs = $("version-status");
   if (vs) {
     if (cmp) {
+      const changed = vs.hidden || vs.textContent !== cmp.text;
       vs.textContent = cmp.text;
       vs.className = "version-status" + (cmp.kind ? " " + cmp.kind : "");
       vs.hidden = false;
+      if (changed) announcePolite(cmp.text);
     } else {
       vs.textContent = "";
       vs.className = "version-status";
@@ -1296,6 +1299,9 @@ function init() {
     isBusy: () => state.busy,
     isUpdating: () => state.updating,
     log,
+    onOverlay: (text) => {
+      if (text) announcePolite(text);
+    },
     onStateChange: refresh,
   });
   const expandBtn = $("expand-screen");
