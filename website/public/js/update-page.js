@@ -998,6 +998,7 @@ function startPostRebootPolling() {
         "install-status",
         "The Flipper didn't reconnect within 3 minutes. Check the Flipper's screen and click Connect when it's back on the desktop.",
         "warn",
+        { link: { href: "/faq/#stuck", text: "Recovery FAQ" } },
       );
       refresh();
       return;
@@ -1056,6 +1057,7 @@ function startPostRebootPolling() {
         "install-status",
         "The Flipper didn't reconnect within 3 minutes. Check the Flipper's screen and click Connect when it's back on the desktop.",
         "warn",
+        { link: { href: "/faq/#stuck", text: "Recovery FAQ" } },
       );
       refresh();
       return;
@@ -1138,6 +1140,7 @@ async function install() {
     if (e instanceof InstallError) msg = e.message;
     else if (e instanceof RpcError) msg = `The Flipper stopped the copy (${describeStatus(e.status)}). Nothing was flashed. Check the SD card has room and works, then try again.`;
     else msg = `The install stopped: ${e.message} Nothing was flashed; the Flipper still runs what it had.`;
+    msg += " If the Flipper stops responding, hold LEFT + BACK for 5 seconds to enter DFU mode.";
     const actions = [{ label: "Retry", onClick: install }];
     if (e instanceof InstallError && e.staleFolder) {
       const folder = e.staleFolder;
@@ -1187,7 +1190,7 @@ async function cleanStaleUpdate(folder, btn) {
     $("install-status").dataset.sticky = "1";
     setStatus(
       "install-status",
-      `Couldn't remove SD/update/${folder}: ${e instanceof RpcError ? describeStatus(e.status) : e.message}`,
+      `Couldn't remove SD/update/${folder}: ${e instanceof RpcError ? describeStatus(e.status) : e.message}. If the Flipper stops responding, hold LEFT + BACK for 5 seconds to enter DFU mode.`,
       "bad",
       {
         actions: [{ label: "Clean stale update", onClick: (ev) => cleanStaleUpdate(folder, ev.currentTarget) }],

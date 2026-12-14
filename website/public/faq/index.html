@@ -107,10 +107,26 @@
       <details id="stuck">
         <summary>The update stopped and the Flipper won't start.</summary>
         <p>If the installer fails before the Flipper restarts, nothing was flashed and the Flipper runs what it
-          had. If the Flipper itself fails during the update, put it in DFU mode and flash the release's
-          <code>.dfu</code> with qFlipper, as the
-          <a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/Install.md#if-it-goes-wrong">install guide</a>
-          describes, then run a normal update.</p>
+          had. If the Flipper itself fails during the update or won't boot, put it in DFU mode:</p>
+        <ul>
+          <li><strong>Software DFU (standard):</strong> hold <code>LEFT + BACK</code> for about 5 seconds,
+            release <code>BACK</code> until the blue LED and DFU screen appear, then release <code>LEFT</code>.</li>
+          <li><strong>Hardware DFU (unresponsive screen):</strong> unplug USB and any external power, hold
+            <code>OK + BACK</code> for 30 seconds, release both (the screen stays blank), then plug USB back in.</li>
+          <li><strong>From the menu (if it still boots):</strong> open
+            <strong>Settings &gt; Power &gt; Reboot &gt; Firmware Upgrade</strong>.</li>
+        </ul>
+        <p>Once in DFU mode, open <a href="https://flipperzero.one/update">qFlipper</a> and either click
+          <strong>Repair</strong> to recover to official firmware, or click <strong>Install from file</strong>
+          and choose a release's <code>.dfu</code> file (releases before <code>flpw-002</code> do not include a
+          <code>.dfu</code>, so use <strong>Repair</strong> to recover to official firmware or flash a
+          <code>flpw-002</code> or newer <code>.dfu</code>). Run a normal <code>.tgz</code> update afterwards
+          because <code>.dfu</code> flashing does not update the radio stack.</p>
+        <p>See the
+          <a href="https://docs.flipper.net/zero/basics/firmware-update/firmware-recovery">Official Firmware recovery guide</a>,
+          <a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/KeyCombo.md">KeyCombo.md</a>
+          for all hardware reset and DFU button sequences, and the
+          <a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/Install.md#if-it-goes-wrong">install guide</a>.</p>
       </details>
       <details id="vgm">
         <summary>Do I need a Video Game Module?</summary>
@@ -132,7 +148,8 @@
         <summary>I found a bug. Where do I report it?</summary>
         <p>Open an <a href="https://github.com/calvingunther66/flipware/issues/new/choose">issue on GitHub</a>
           with the firmware version (Settings &gt; About) and what you did. Reports from real Flipper tests are
-          especially welcome for features marked untested.</p>
+          especially welcome for features marked untested. For troubleshooting questions or general help, ask in
+          <a href="https://github.com/calvingunther66/Flipware/discussions">GitHub Discussions</a>.</p>
       </details>
     </div>
   </main>

@@ -70,11 +70,15 @@ against `flipper-z-f7-sdk-<tag>.zip` from the latest release.
 What is planned for the next year, stage by stage, is in
 [ROADMAP.md](ROADMAP.md). Each stage has a tracking issue labelled `roadmap`.
 
-## Wiki
+## Wiki and support
 
 How to use each Flipware feature, which ones have been tested on a device,
 how to install and build, and how to contribute are in the
 [wiki](https://github.com/calvingunther66/flipware/wiki).
+For troubleshooting questions and community Q&A, use
+[GitHub Discussions](https://github.com/calvingunther66/Flipware/discussions);
+for bug reports and feature requests, open an
+[issue](https://github.com/calvingunther66/Flipware/issues/new/choose).
 
 ## Install
 

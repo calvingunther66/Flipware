@@ -88,3 +88,45 @@ test("style.css defines focus-visible skip-link rules and hero h1 reset", () => 
   assert.match(css, /main:focus\s*\{\s*outline:\s*none;\s*\}/);
   assert.match(css, /\.hero\s+h1/);
 });
+
+test("faq #stuck lists inline DFU recovery steps, qFlipper Repair, and recovery links", () => {
+  const doc = loadPage(pages.find((p) => p.file === "faq/index.html"));
+  const stuck = doc.getElementById("stuck");
+  assert.ok(stuck, "faq/index.html has #stuck entry");
+  const text = stuck.textContent;
+  assert.match(text, /LEFT \+ BACK/);
+  assert.match(text, /OK \+ BACK/);
+  assert.match(text, /Settings\s*>\s*Power\s*>\s*Reboot\s*>\s*Firmware Upgrade/);
+  assert.match(text, /Repair/);
+  assert.match(text, /flpw-002/);
+
+  const hrefs = [...stuck.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+  assert.ok(
+    hrefs.includes("https://docs.flipper.net/zero/basics/firmware-update/firmware-recovery"),
+    "#stuck links to Official Firmware recovery guide",
+  );
+  assert.ok(
+    hrefs.some((h) => /documentation\/KeyCombo\.md$/.test(h || "")),
+    "#stuck links to documentation/KeyCombo.md",
+  );
+});
+
+test("faq #bug and /docs/ include GitHub Discussions links", () => {
+  const discussionsUrl = "https://github.com/calvingunther66/Flipware/discussions";
+
+  const faqDoc = loadPage(pages.find((p) => p.file === "faq/index.html"));
+  const bug = faqDoc.getElementById("bug");
+  assert.ok(bug, "faq/index.html has #bug entry");
+  assert.ok(
+    [...bug.querySelectorAll("a")].some((a) => a.getAttribute("href") === discussionsUrl),
+    "#bug links to GitHub Discussions",
+  );
+
+  const docsDoc = loadPage(pages.find((p) => p.file === "docs/index.html"));
+  const project = docsDoc.getElementById("project");
+  assert.ok(project, "docs/index.html has #project section");
+  assert.ok(
+    [...project.querySelectorAll("a")].some((a) => a.getAttribute("href") === discussionsUrl),
+    "/docs/ #project links to GitHub Discussions",
+  );
+});
