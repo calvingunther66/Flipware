@@ -314,4 +314,161 @@ test("/vgm/ connects via Web Serial, renders frames, and forwards CLICK, WHEEL, 
   await new Promise((r) => setTimeout(r, 20));
   assert.equal($("btn-connect").hidden, false);
   assert.equal($("btn-disconnect").hidden, true);
+  assert.equal($("btn-capture-keys").disabled, true);
+  assert.equal($("btn-capture-keys").getAttribute("aria-pressed"), "false");
+});
+
+test("/vgm/ keeps Tab unblocked before capture, toggles capture via Enter/Space/click/button, releases on Alt+Shift+E/blur/disconnect, and syncs fullscreen aria-pressed", async () => {
+  const written = [];
+  let closeStream;
+
+  const mockPort = {
+    async open() {},
+    async setSignals() {},
+    async close() {},
+    readable: {
+      getReader() {
+        return {
+          read() {
+            return new Promise((resolve) => {
+              closeStream = () => resolve({ value: undefined, done: true });
+            });
+          },
+          async cancel() {
+            closeStream?.();
+          },
+          releaseLock() {},
+        };
+      },
+    },
+    writable: {
+      getWriter() {
+        return {
+          async write(bytes) {
+            written.push([...bytes]);
+          },
+          releaseLock() {},
+        };
+      },
+    },
+  };
+
+  const mockSerial = {
+    async requestPort() {
+      return mockPort;
+    },
+    addEventListener() {},
+  };
+
+  const { window, $ } = await openVgmPage({ serial: mockSerial });
+  const canvas = $("vgm-canvas");
+  const btnCapture = $("btn-capture-keys");
+  const btnFullscreen = $("btn-fullscreen");
+  const inputHint = $("input-hint");
+
+  // Initial ARIA attributes
+  assert.equal(canvas.getAttribute("aria-describedby"), "input-hint");
+  assert.equal(btnCapture.disabled, true);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
+  assert.equal(btnFullscreen.getAttribute("aria-pressed"), "false");
+  assert.equal(btnFullscreen.textContent.trim(), "Fullscreen");
+
+  // Connect
+  $("btn-connect").click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(written.length, 1); // initial REFRESH
+  assert.equal(btnCapture.disabled, false);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
+  assert.match(inputHint.textContent, /Alt\+Shift\+E/);
+
+  // Before capture: Tab, Shift+Tab, and Escape are not prevented and not forwarded
+  const tabBefore = new window.KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+  canvas.dispatchEvent(tabBefore);
+  assert.equal(tabBefore.defaultPrevented, false);
+
+  const shiftTabBefore = new window.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, cancelable: true });
+  canvas.dispatchEvent(shiftTabBefore);
+  assert.equal(shiftTabBefore.defaultPrevented, false);
+
+  const escBefore = new window.KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+  canvas.dispatchEvent(escBefore);
+  assert.equal(escBefore.defaultPrevented, false);
+  assert.equal(written.length, 1);
+
+  // Enter enables capture without forwarding Enter itself
+  const enterEnable = new window.KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+  canvas.dispatchEvent(enterEnable);
+  assert.equal(enterEnable.defaultPrevented, true);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "true");
+  assert.equal(btnCapture.classList.contains("is-active"), true);
+  assert.match(inputHint.textContent, /Alt\+Shift\+E/);
+  assert.equal(written.length, 1);
+
+  // While captured: Tab is prevented and forwarded as USB_DISPLAY_KEY.TAB
+  const tabCaptured = new window.KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+  canvas.dispatchEvent(tabCaptured);
+  assert.equal(tabCaptured.defaultPrevented, true);
+  assert.deepEqual(written[1], [...encodeKey(USB_DISPLAY_KEY.TAB, false)]);
+
+  // Alt+Shift+E releases capture
+  const releaseEvt = new window.KeyboardEvent("keydown", {
+    key: "E",
+    code: "KeyE",
+    altKey: true,
+    shiftKey: true,
+    cancelable: true,
+  });
+  canvas.dispatchEvent(releaseEvt);
+  assert.equal(releaseEvt.defaultPrevented, true);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
+  assert.equal(btnCapture.classList.contains("is-active"), false);
+  assert.match(inputHint.textContent, /Alt\+Shift\+E/);
+
+  // Tab is free again after release
+  const tabAfterRelease = new window.KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+  canvas.dispatchEvent(tabAfterRelease);
+  assert.equal(tabAfterRelease.defaultPrevented, false);
+  assert.equal(written.length, 2);
+
+  // Space enables capture, and canvas blur releases capture
+  const spaceEnable = new window.KeyboardEvent("keydown", { key: " ", code: "Space", cancelable: true });
+  canvas.dispatchEvent(spaceEnable);
+  assert.equal(spaceEnable.defaultPrevented, true);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "true");
+
+  canvas.dispatchEvent(new window.FocusEvent("blur"));
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
+
+  // Capture button toggles capture on and off
+  btnCapture.click();
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "true");
+  // Blurring directly to #btn-capture-keys should not prevent clicking it to turn off
+  canvas.dispatchEvent(new window.FocusEvent("blur", { relatedTarget: btnCapture }));
+  btnCapture.click();
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
+
+  // Fullscreenchange syncs #btn-fullscreen aria-pressed and .is-active while keeping label stable
+  let fakeFsEl = $("vgm-bezel");
+  Object.defineProperty(window.document, "fullscreenElement", {
+    get: () => fakeFsEl,
+    configurable: true,
+  });
+  window.document.dispatchEvent(new window.Event("fullscreenchange"));
+  assert.equal(btnFullscreen.getAttribute("aria-pressed"), "true");
+  assert.equal(btnFullscreen.classList.contains("is-active"), true);
+  assert.equal(btnFullscreen.textContent.trim(), "Fullscreen");
+
+  fakeFsEl = null;
+  window.document.dispatchEvent(new window.Event("fullscreenchange"));
+  assert.equal(btnFullscreen.getAttribute("aria-pressed"), "false");
+  assert.equal(btnFullscreen.classList.contains("is-active"), false);
+  assert.equal(btnFullscreen.textContent.trim(), "Fullscreen");
+
+  // Re-enable capture then disconnect: resets capture and disables toggle
+  btnCapture.click();
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "true");
+  $("btn-disconnect").click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(btnCapture.disabled, true);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
 });
