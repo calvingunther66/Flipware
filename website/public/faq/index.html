@@ -93,11 +93,10 @@
           <code>Apps &gt; USB</code>). It supports FIDO2 CTAP2.1 resident passkeys, PIN / on-device UV, and
           legacy U2F over USB, storing its data in <code>/ext/u2f/</code>. Saved shortcuts or CLI commands
           pointing to <code>U2F</code> continue to launch it.</p>
-        <p><strong>ZeroFIDO</strong> is no longer bundled in default Flipware releases. If you already have
-          credentials in <code>/ext/apps_data/zerofido/</code>, firmware updates leave your SD card files
-          untouched (including any existing <code>/ext/apps/USB/zerofido.fap</code>), and you can still build
-          ZeroFIDO on demand with <code>./fbt SKIP_EXTERNAL=1 --extra-ext-apps=zerofido fap_zerofido</code>.
-          See the <a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/Passkeys.md">Passkeys
+        <p>Flipware also bundles <strong>ZeroFIDO</strong> as a separate app under <code>Apps &gt; USB</code>
+          with its own isolated credentials in <code>/ext/apps_data/zerofido/</code>. Only one USB app can be
+          active at a time. See the
+          <a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/Passkeys.md">Passkeys
           guide</a> for details.</p>
       </details>
       <details id="apps">

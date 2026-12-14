@@ -28,5 +28,4 @@ App(
     fap_description="FIDO2 passkey security key over USB",
     fap_author="Alex Stoyanov",
     fap_version=(0, 8),
-    fap_default_deploy=False,
 )

@@ -33,15 +33,12 @@ Passkey private keys and metadata are encrypted with the Flipper Zero's hardware
 
 The CTAP2.0 engine, CBOR codec, and store design are adapted from [ZeroFIDO](https://github.com/MinorGlitch/zerofido) (commit `358ef94`, GPL-3.0-or-later, Copyright (C) 2026 Alex Stoyanov).
 
-## ZeroFIDO (optional on-demand build)
+## ZeroFIDO (separate bundled app)
 
-[ZeroFIDO](https://github.com/MinorGlitch/zerofido) v0.8 (GPL-3.0-or-later) is no longer bundled in
-default Flipware firmware releases so **U2F / Passkeys** is the single default USB passkey app. It
-remains in the tree and buildable on demand for users who already hold credentials in
-`/ext/apps_data/zerofido/`. ZeroFIDO keeps its own separate keys and data (`/ext/apps_data/zerofido/`
-and `/int/.zerofido_pin.state`) and does not share or touch **U2F / Passkeys** data (`/ext/u2f/`).
-Existing SD card files from earlier Flipware releases are not deleted on update. Only one USB mode
-can be active at a time; close one app before opening the other.
+Flipware also bundles [ZeroFIDO](https://github.com/MinorGlitch/zerofido) v0.8 (GPL-3.0-or-later) as a
+separate SD app (category USB). It has its own keys and data (`/ext/apps_data/zerofido/`) and does not
+share or touch the **U2F / Passkeys** app's data (`/ext/u2f/`). Only one USB mode can be active at a
+time; close one app before opening the other.
 Build: `./fbt SKIP_EXTERNAL=1 --extra-ext-apps=zerofido fap_zerofido`.
 Source and local changes: `applications/system/zerofido/VENDORED.md`.
 
