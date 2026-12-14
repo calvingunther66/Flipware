@@ -454,7 +454,10 @@ static void rpc_system_storage_read_process(const PB_Main* request, void* contex
         response->content.storage_read_response.has_file = true;
 
         size_t chunk_cap = MIN(size_left, MAX_DATA_SIZE);
-        pb_bytes_array_t* chunk_data = malloc(PB_BYTES_ARRAY_T_ALLOCSIZE(chunk_cap));
+        /* An empty file gives PB_BYTES_ARRAY_T_ALLOCSIZE(0), which is smaller
+         * than pb_bytes_array_t itself, so never allocate less than the struct. */
+        pb_bytes_array_t* chunk_data =
+            malloc(MAX(PB_BYTES_ARRAY_T_ALLOCSIZE(chunk_cap), sizeof(pb_bytes_array_t)));
         response->content.storage_read_response.file.data = chunk_data;
 
         if(size_left == 0) {
