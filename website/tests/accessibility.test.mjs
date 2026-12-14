@@ -1,6 +1,6 @@
-// Static accessibility checks across all 6 website pages:
-// skip links, named primary navigation landmark, main focus target,
-// single h1 heading hierarchy, and shared shell on 404.html.
+// Static accessibility checks across all website HTML pages:
+// skip links, named primary navigation landmark, cross-page nav parity,
+// main focus target, single h1 heading hierarchy, and shared shell on 404.html.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -11,25 +11,58 @@ import { JSDOM } from "jsdom";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(here, "../public");
 
-const pages = [
-  { file: "index.html", url: "https://flipware-fw.dev/" },
-  { file: "update/index.html", url: "https://flipware-fw.dev/update/" },
-  { file: "files/index.html", url: "https://flipware-fw.dev/files/" },
-  { file: "asset-packs/index.html", url: "https://flipware-fw.dev/asset-packs/" },
-  { file: "vgm/index.html", url: "https://flipware-fw.dev/vgm/" },
-  { file: "apps/index.html", url: "https://flipware-fw.dev/apps/" },
-  { file: "releases/index.html", url: "https://flipware-fw.dev/releases/" },
-  { file: "docs/index.html", url: "https://flipware-fw.dev/docs/" },
-  { file: "faq/index.html", url: "https://flipware-fw.dev/faq/" },
-  { file: "404.html", url: "https://flipware-fw.dev/404.html" },
-];
+function discoverPages(dir, relDir = "") {
+  const discovered = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      discovered.push(...discoverPages(fullPath, relPath));
+    } else if (entry.isFile() && entry.name.endsWith(".html")) {
+      const route =
+        relPath === "index.html"
+          ? "/"
+          : relPath.endsWith("/index.html")
+            ? `/${relPath.slice(0, -"index.html".length)}`
+            : `/${relPath}`;
+      discovered.push({
+        file: relPath,
+        route,
+        url: `https://flipware-fw.dev${route}`,
+      });
+    }
+  }
+  return discovered.sort((a, b) => a.file.localeCompare(b.file));
+}
+
+const pages = discoverPages(publicDir);
 
 function loadPage(page) {
   const html = fs.readFileSync(path.join(publicDir, page.file), "utf8");
   return new JSDOM(html, { url: page.url }).window.document;
 }
 
-test("all 6 pages have a skip link before header.top, named primary nav, and focusable main", () => {
+function getPrimaryNavLinks(doc) {
+  return Array.from(doc.querySelectorAll('header.top nav[aria-label="Primary"] a')).map((a) => ({
+    label: a.textContent.trim(),
+    href: a.getAttribute("href"),
+    ariaCurrent: a.getAttribute("aria-current"),
+  }));
+}
+
+test("all pages have a skip link before header.top, named primary nav, consistent nav links, and focusable main", () => {
+  assert.ok(pages.length >= 11, `expected at least 11 discovered HTML pages, found ${pages.length}`);
+
+  const homePage = pages.find((p) => p.file === "index.html");
+  assert.ok(homePage, "discovered website/public/index.html");
+  const canonicalNav = getPrimaryNavLinks(loadPage(homePage));
+  assert.ok(canonicalNav.length > 0, "index.html: primary nav has links");
+  assert.equal(
+    canonicalNav.find((link) => link.label === "Features")?.href,
+    "#features",
+    "index.html: Features link targets #features",
+  );
+
   for (const page of pages) {
     const doc = loadPage(page);
     const firstEl = doc.body.firstElementChild;
@@ -47,6 +80,34 @@ test("all 6 pages have a skip link before header.top, named primary nav, and foc
     assert.ok(nav, `${page.file}: header.top contains <nav>`);
     assert.equal(nav.getAttribute("aria-label"), "Primary", `${page.file}: nav has aria-label="Primary"`);
 
+    const navLinks = getPrimaryNavLinks(doc);
+    const expectedNav = canonicalNav.map((link) => ({
+      label: link.label,
+      href: page.file !== "index.html" && link.href === "#features" ? "/#features" : link.href,
+    }));
+    assert.deepEqual(
+      navLinks.map(({ label, href }) => ({ label, href })),
+      expectedNav,
+      `${page.file}: primary nav links, labels, hrefs, and order match index.html`,
+    );
+
+    const currentLinks = navLinks.filter((link) => link.ariaCurrent !== null);
+    if (page.file === "index.html" || page.file === "404.html") {
+      assert.equal(currentLinks.length, 0, `${page.file}: omits aria-current on primary nav links`);
+    } else {
+      assert.equal(currentLinks.length, 1, `${page.file}: marks exactly one active primary nav link`);
+      assert.equal(
+        currentLinks[0].ariaCurrent,
+        "page",
+        `${page.file}: active primary nav link uses aria-current="page"`,
+      );
+      assert.equal(
+        currentLinks[0].href,
+        page.route,
+        `${page.file}: active primary nav link href matches route ${page.route}`,
+      );
+    }
+
     const main = doc.querySelector("main");
     assert.ok(main, `${page.file}: has <main>`);
     assert.equal(main.getAttribute("id"), "main", `${page.file}: main has id="main"`);
@@ -54,14 +115,14 @@ test("all 6 pages have a skip link before header.top, named primary nav, and foc
   }
 });
 
-test("all 6 pages have exactly one h1 heading with expected accessible name", () => {
+test("all pages have exactly one h1 heading with expected accessible name", () => {
   for (const page of pages) {
     const doc = loadPage(page);
     const h1s = doc.querySelectorAll("h1");
     assert.equal(h1s.length, 1, `${page.file}: has exactly one <h1>`);
   }
 
-  const homeDoc = loadPage(pages[0]);
+  const homeDoc = loadPage(pages.find((p) => p.file === "index.html"));
   const homeH1 = homeDoc.querySelector("h1");
   const wordmark = homeH1.querySelector('img.wordmark[alt="Flipware"]');
   assert.ok(wordmark, "index.html: h1 wraps the Flipware wordmark image with alt='Flipware'");
