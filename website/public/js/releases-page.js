@@ -119,15 +119,20 @@ function buildHostAuthPanel(release) {
   );
 }
 
+function isDevRelease(r) {
+  return r?.channel === "dev" || r?.tag === "flpw-dev";
+}
+
 function show(releases) {
   box.removeAttribute("aria-busy");
   box.textContent = "";
   status?.classList.remove("bad");
-  if (!releases.length) {
+  const tagged = releases.filter((r) => !isDevRelease(r));
+  if (!tagged.length) {
     if (status) status.textContent = "No releases yet.";
     return;
   }
-  for (const r of releases) {
+  for (const r of tagged) {
     const date = r.date ? new Date(r.date).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) : "";
     const head = el(
       "header",
@@ -160,7 +165,7 @@ function show(releases) {
       box.append(el("div", { class: "release-entry" }, article));
     }
   }
-  if (status) status.textContent = `Loaded ${releases.length} ${releases.length === 1 ? "release" : "releases"}.`;
+  if (status) status.textContent = `Loaded ${tagged.length} ${tagged.length === 1 ? "release" : "releases"}.`;
   if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
 }
 
