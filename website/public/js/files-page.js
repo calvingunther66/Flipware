@@ -6,6 +6,7 @@ import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
 import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
 import { gunzip, untar, gzip, createTgz } from "./flipper/tar.js";
 import { inspectDevice } from "./flipper/installer.js";
+import { announcePolite } from "./a11y-announce.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -229,6 +230,8 @@ function setProgress(percent, stageText = "") {
   const wrap = $("progress");
   if (percent === null) {
     wrap.hidden = true;
+    const stage = $("stage");
+    if (stage) stage.textContent = "";
     return;
   }
   wrap.hidden = false;
@@ -238,7 +241,10 @@ function setProgress(percent, stageText = "") {
   const bar = $("progress-bar");
   bar.setAttribute("aria-valuenow", String(rounded));
   bar.setAttribute("aria-valuetext", `${rounded}%`);
-  if (stageText !== undefined) $("stage").textContent = stageText;
+  if (stageText !== undefined) {
+    $("stage").textContent = stageText;
+    if (stageText) announcePolite(stageText, { throttleMs: 1000 });
+  }
 }
 
 function openDialog(dialog) {
@@ -1306,7 +1312,9 @@ async function onRestoreFileChange() {
     const parsed = parseRestoreEntries(untar(tarBytes));
     const total = parsed.files.reduce((s, f) => s + f.data.length, 0);
     state.pendingRestore = { fileName: file.name, tarBytes, ...parsed };
-    $("restore-summary").textContent = `Ready: ${parsed.files.length} file${parsed.files.length === 1 ? "" : "s"}, ${parsed.dirs.length} folder${parsed.dirs.length === 1 ? "" : "s"} (${formatBytes(total)}).`;
+    const summary = `Ready: ${parsed.files.length} file${parsed.files.length === 1 ? "" : "s"}, ${parsed.dirs.length} folder${parsed.dirs.length === 1 ? "" : "s"} (${formatBytes(total)}).`;
+    $("restore-summary").textContent = summary;
+    announcePolite(summary);
     $("restore-start").disabled = false;
   } catch (e) {
     setStatus("restore-error", "Couldn't read archive: " + e.message, "bad");

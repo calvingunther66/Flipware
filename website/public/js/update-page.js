@@ -16,6 +16,7 @@ import {
   REPO,
 } from "./releases-api.js";
 import { render } from "./markdown.js";
+import { announcePolite } from "./a11y-announce.js";
 
 const STORAGE_KEY = "flipware_selected_release";
 
@@ -214,6 +215,7 @@ function showScreenOverlay(text) {
   const label = $("screen-overlay-text");
   if (label) label.textContent = text;
   if (overlay) overlay.hidden = false;
+  if (text) announcePolite(text);
 }
 
 function hideScreenOverlay() {
@@ -232,9 +234,11 @@ function refresh() {
   const vs = $("version-status");
   if (vs) {
     if (cmp) {
+      const changed = vs.hidden || vs.textContent !== cmp.text;
       vs.textContent = cmp.text;
       vs.className = "version-status" + (cmp.kind ? " " + cmp.kind : "");
       vs.hidden = false;
+      if (changed) announcePolite(cmp.text);
     } else {
       vs.textContent = "";
       vs.className = "version-status";
