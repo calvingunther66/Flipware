@@ -14,11 +14,13 @@ and runs one test; a non-zero exit means it failed.
 | `infrared_decoder` | Every infrared protocol round-trips, and random and damaged timings never break a decoder (ASan and UBSan) |
 | `text_input` | On-screen keyboard drawing with texts up to 600 characters and every cursor position (ASan and UBSan) |
 | `u2f_view` | U2F/FIDO2 prompt and Device UV PIN hardware-only input enforcement (ASan and UBSan) |
+| `zerofido_security` | ZeroFIDO hardware-only input enforcement on approval, assertion-selection, and PIN-confirm views plus `FuriHalRtcFlagLock` gating across CTAP2, ClientPIN, and U2F (ASan and UBSan) |
 | `elements_fit_width` | Single-pass u8g2 UTF-8 prefix fitting in `canvas.c` / `elements.c`: equivalence across all built-in fonts, UTF-8 boundaries, narrow widths, O(K) lookup regression, and microbenchmark (ASan and UBSan) |
 | `release_notes` | Release notes are read from the tag's `CHANGELOG.md` section only |
 | `size_report` | `scripts/size_report.py`: ELF section and symbol sizes, radio address, comparison with the last build, and the free-flash and growth gates |
 | `canvas_bitmap` | Direct ST756x unrotated bitmap fast path in `canvas.c`: 1,024-byte framebuffer parity, fallback paths, and zero `u8g2_DrawHVLine` call regression check (ASan and UBSan) |
 | `rpc_storage_staging` | 4,096-byte multi-sector staging buffer in `rpc_storage.c`: boundary sizes, 8x Storage IPC & SD `CMD18`/`CMD25` reduction, low-heap fallback, interrupted writes, and error propagation (ASan and UBSan) |
+| `storage_copy_md5` | Adaptive 4,096-byte transfer buffers with 512-byte low-RAM fallback in `stream_copy`, `storage_file_copy_to_file`, and `md5_calc_file`: 64 KiB 8x IPC reduction benchmark, low-heap threshold, small-transfer 512B allocation, cursor preservation, and error propagation (ASan and UBSan) |
 | `archive_favorites` | Buffered stream I/O and single-stat read path in `archive_favorites.c`: count, read, rescan, delete, rename, save, failure safety, and Storage IPC reduction (ASan and UBSan) |
 
 Run them all with `./fbt test_host` (`ARGS="host_auth"` for one) or

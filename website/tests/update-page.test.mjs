@@ -234,11 +234,73 @@ async function openPage({
   };
 }
 
-test("no Web Serial: the page says so and hides the installer", async () => {
-  const { $ } = await openPage({ serial: false });
-  assert.equal($("unsupported").hidden, false);
-  assert.equal($("unsupported").getAttribute("role"), "alert");
-  assert.equal($("installer").hidden, true);
+test("no Web Serial: loads releases, shows Bluetooth install panel, updates links on selection, and copies channel URL", async () => {
+  const copied = [];
+  const releases = [
+    {
+      tag: "flpw-002",
+      name: "flpw-002",
+      prerelease: false,
+      channel: "release",
+      date: "2026-12-07T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-002.tgz", size: 12800000 },
+      hasSums: true,
+    },
+    {
+      tag: "flpw-003-rc1",
+      name: "flpw-003-rc1",
+      prerelease: true,
+      channel: "rc",
+      date: "2026-12-10T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-003-rc1.tgz", size: 12900000 },
+      hasSums: true,
+    },
+  ];
+  const { $, window } = await openPage({
+    serial: false,
+    releases,
+    clipboard: {
+      writeText: async (text) => {
+        copied.push(text);
+      },
+    },
+  });
+
+  await until(() => $("release").value === "flpw-002", "releases loaded without Web Serial");
+
+  assert.equal($("page-title").textContent, "Install on your phone");
+  assert.equal($("installer").hidden, false);
+  assert.equal($("step-firmware").hidden, false);
+  assert.equal($("source-choice").hidden, true);
+  assert.equal($("step-bluetooth").hidden, false);
+  assert.equal($("step-connect").hidden, true);
+  assert.equal($("step-install").hidden, true);
+
+  const expectedDl002 = "https://flipware-fw.dev/api/download/flpw-002/flipper-z-f7-update-flpw-002.tgz";
+  assert.equal(
+    $("mobile-install-link").getAttribute("href"),
+    `https://lab.flipper.net/?url=${encodeURIComponent(expectedDl002)}&channel=release&version=flpw-002`,
+  );
+  assert.equal($("mobile-download-link").getAttribute("href"), expectedDl002);
+  assert.equal($("channel-url").value, "https://flipware-fw.dev/firmware/directory.json");
+
+  // Selecting a pre-release updates the Flipper Mobile App and .tgz links.
+  $("show-pre").checked = true;
+  $("show-pre").dispatchEvent(new window.Event("change"));
+  $("release").value = "flpw-003-rc1";
+  $("release").dispatchEvent(new window.Event("change"));
+
+  const expectedDlRc = "https://flipware-fw.dev/api/download/flpw-003-rc1/flipper-z-f7-update-flpw-003-rc1.tgz";
+  assert.equal(
+    $("mobile-install-link").getAttribute("href"),
+    `https://lab.flipper.net/?url=${encodeURIComponent(expectedDlRc)}&channel=development&version=flpw-003-rc1`,
+  );
+  assert.equal($("mobile-download-link").getAttribute("href"), expectedDlRc);
+
+  // Copy button copies directory.json URL and shows feedback.
+  $("copy-channel-url").click();
+  await until(() => $("copy-channel-url").textContent === "Copied", "channel url copied");
+  assert.deepEqual(copied, ["https://flipware-fw.dev/firmware/directory.json"]);
 });
 
 test("semantic form labels, fieldset grouping, and ARIA progress/status attributes are wired", async () => {
@@ -792,13 +854,26 @@ test("live LCD mirror: RPC error on startScreenStream logs warning, keeps fields
   assert.equal(flipper.rebooted, 2);
 });
 
-test("remote controls: button clicks and keyboard shortcuts send serialized PRESS/SHORT/RELEASE and respect form focus", async () => {
+test("remote controls: button clicks and keyboard shortcuts scoped to #screen-wrap send serialized PRESS/SHORT/RELEASE", async () => {
   const { window, $, flipper, canvasOps } = await openPage({ flipperOpts: { frameOnInput: true } });
   await until(() => $("release").value === "flpw-test", "the release list");
+
+  const screenWrap = $("screen-wrap");
+  assert.equal(screenWrap.getAttribute("tabindex"), "0");
+  assert.equal(screenWrap.getAttribute("role"), "group");
+  assert.equal(screenWrap.getAttribute("aria-label"), "Flipper Zero live screen");
+  assert.equal(screenWrap.getAttribute("aria-describedby"), "remote-hint");
+  assert.equal(screenWrap.getAttribute("aria-disabled"), "true", "screen-wrap marked aria-disabled before connect");
+
+  const remoteHint = $("remote-hint");
+  assert.ok(remoteHint && !remoteHint.hidden, "#remote-hint must be visible");
+  assert.match(remoteHint.textContent, /Arrow keys/i);
+  assert.match(remoteHint.textContent, /Tab/i);
 
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   await until(() => canvasOps.putImageData.length >= 1, "initial frame");
+  assert.equal(screenWrap.getAttribute("aria-disabled"), null, "screen-wrap aria-disabled cleared when connected");
 
   const okBtn = window.document.querySelector('.remote-btn[data-key="OK"]');
   const backBtn = window.document.querySelector('.remote-btn[data-key="BACK"]');
@@ -816,28 +891,57 @@ test("remote controls: button clicks and keyboard shortcuts send serialized PRES
   ]);
   await until(() => canvasOps.putImageData.length >= 3, "frames updated after input");
 
-  // Keyboard shortcut when focus is on body sends UP (key 0).
-  window.document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
-  await until(() => flipper.inputEvents.length === 9, "keyboard ArrowUp");
-  assert.deepEqual(flipper.inputEvents.slice(6), [
-    { key: 0, type: 0 },
-    { key: 0, type: 2 },
-    { key: 0, type: 1 },
-  ]);
-
-  // Shortcuts inside form controls (#release, #show-pre) or Enter on a button must be ignored.
-  $("release").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-  $("show-pre").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
-  $("connect").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  // Keyboard shortcuts outside #screen-wrap (document.body and <pre id="log">) must not be prevented or send input.
+  for (const key of ["ArrowUp", "ArrowDown", "Backspace", "Escape", "Enter"]) {
+    const bodyEv = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    window.document.body.dispatchEvent(bodyEv);
+    assert.equal(bodyEv.defaultPrevented, false, `${key} on body must not be prevented`);
+    const logEv = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    $("log").dispatchEvent(logEv);
+    assert.equal(logEv.defaultPrevented, false, `${key} on #log must not be prevented`);
+  }
   await new Promise((r) => setTimeout(r, 30));
-  assert.equal(flipper.inputEvents.length, 9, "form-focused shortcuts must not send input events");
+  assert.equal(flipper.inputEvents.length, 6, "keydown on body or #log must not send input events");
+
+  // Shortcuts inside form controls (#release, #show-pre) or Enter on a button must also be ignored.
+  $("release").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  $("show-pre").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+  $("connect").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(flipper.inputEvents.length, 6, "form-focused shortcuts must not send input events");
+
+  // Keyboard shortcuts on #screen-wrap send UP (0), OK (4), BACK (5), BACK (5) and preventDefault.
+  const screenKeys = [
+    ["ArrowUp", 0],
+    ["Enter", 4],
+    ["Backspace", 5],
+    ["Escape", 5],
+  ];
+  let expectedCount = 6;
+  for (const [key, code] of screenKeys) {
+    const ev = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    screenWrap.dispatchEvent(ev);
+    assert.equal(ev.defaultPrevented, true, `${key} on #screen-wrap must be prevented`);
+    expectedCount += 3;
+    await until(() => flipper.inputEvents.length === expectedCount, `keyboard ${key} on #screen-wrap`);
+    assert.deepEqual(flipper.inputEvents.slice(expectedCount - 3), [
+      { key: code, type: 0 },
+      { key: code, type: 2 },
+      { key: code, type: 1 },
+    ]);
+  }
+
+  // Tab on #screen-wrap must remain unprevented so keyboard users can leave freely (no keyboard trap).
+  const tabEv = new window.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+  screenWrap.dispatchEvent(tabEv);
+  assert.equal(tabEv.defaultPrevented, false, "Tab on #screen-wrap must not be prevented");
 
   // Shortcuts must be ignored (and not preventDefault'd) when a <dialog> is open or targeted.
   const dialog = $("consent");
   dialog.setAttribute("open", "");
-  const escOnBody = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-  window.document.body.dispatchEvent(escOnBody);
-  assert.equal(escOnBody.defaultPrevented, false, "Escape must not be prevented while a dialog is open");
+  const escOnScreen = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  screenWrap.dispatchEvent(escOnScreen);
+  assert.equal(escOnScreen.defaultPrevented, false, "Escape on #screen-wrap must not be prevented while a dialog is open");
   const escInDialog = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   dialog.querySelector("[data-consent-close]").dispatchEvent(escInDialog);
   assert.equal(escInDialog.defaultPrevented, false, "Escape inside dialog must not be prevented");
@@ -846,7 +950,7 @@ test("remote controls: button clicks and keyboard shortcuts send serialized PRES
   assert.equal(bsInDialog.defaultPrevented, false, "Backspace inside dialog must not be prevented");
   dialog.removeAttribute("open");
   await new Promise((r) => setTimeout(r, 30));
-  assert.equal(flipper.inputEvents.length, 9, "dialog-open shortcuts must not send input events");
+  assert.equal(flipper.inputEvents.length, expectedCount, "dialog-open and Tab events must not send input events");
 });
 
 test("Save PNG: disabled until first frame, then exports 4x scaled PNG with opaque background", async () => {

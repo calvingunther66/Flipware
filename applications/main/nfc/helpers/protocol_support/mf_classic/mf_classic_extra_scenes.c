@@ -144,6 +144,11 @@ static NfcCommand nfc_dict_attack_worker_callback(NfcGenericEvent event, void* c
         instance->nfc_dict_context.backdoor = data_update->backdoor;
         instance->nfc_dict_context.nested_target_key = data_update->nested_target_key;
         instance->nfc_dict_context.msb_count = data_update->msb_count;
+        if(data_update->nested_phase != MfClassicNestedPhaseNone &&
+           instance->nfc_dict_context.dict) {
+            keys_dict_free(instance->nfc_dict_context.dict);
+            instance->nfc_dict_context.dict = NULL;
+        }
         view_dispatcher_send_custom_event(
             instance->view_dispatcher, NfcCustomEventDictAttackDataUpdate);
     } else if(mfc_event->type == MfClassicPollerEventTypeNextSector) {
@@ -151,7 +156,9 @@ static NfcCommand nfc_dict_attack_worker_callback(NfcGenericEvent event, void* c
             scene_manager_get_scene_state(instance->scene_manager, NfcSceneMfClassicDictAttack);
         bool is_cuid_dict = (state == DictAttackStateCUIDDictInProgress);
 
-        keys_dict_rewind(instance->nfc_dict_context.dict);
+        if(instance->nfc_dict_context.dict) {
+            keys_dict_rewind(instance->nfc_dict_context.dict);
+        }
         instance->nfc_dict_context.dict_keys_current = 0;
 
         // In CUID mode, increment the key index and calculate sector from it
@@ -183,7 +190,9 @@ static NfcCommand nfc_dict_attack_worker_callback(NfcGenericEvent event, void* c
         view_dispatcher_send_custom_event(
             instance->view_dispatcher, NfcCustomEventDictAttackDataUpdate);
     } else if(mfc_event->type == MfClassicPollerEventTypeKeyAttackStop) {
-        keys_dict_rewind(instance->nfc_dict_context.dict);
+        if(instance->nfc_dict_context.dict) {
+            keys_dict_rewind(instance->nfc_dict_context.dict);
+        }
         instance->nfc_dict_context.is_key_attack = false;
         instance->nfc_dict_context.dict_keys_current = 0;
         view_dispatcher_send_custom_event(
@@ -298,34 +307,16 @@ static void mf_classic_scene_dict_attack_prepare_view(NfcApp* instance) {
         do {
             instance->nfc_dict_context.enhanced_dict = true;
 
-            if(keys_dict_check_presence(NFC_APP_MF_CLASSIC_DICT_SYSTEM_NESTED_PATH)) {
-                storage_common_remove(
-                    instance->storage, NFC_APP_MF_CLASSIC_DICT_SYSTEM_NESTED_PATH);
-            }
-            if(keys_dict_check_presence(NFC_APP_MF_CLASSIC_DICT_SYSTEM_PATH)) {
-                storage_common_copy(
-                    instance->storage,
-                    NFC_APP_MF_CLASSIC_DICT_SYSTEM_PATH,
-                    NFC_APP_MF_CLASSIC_DICT_SYSTEM_NESTED_PATH);
-            }
-
             if(!keys_dict_check_presence(NFC_APP_MF_CLASSIC_DICT_USER_PATH)) {
                 state = DictAttackStateSystemDictInProgress;
                 break;
             }
 
-            if(keys_dict_check_presence(NFC_APP_MF_CLASSIC_DICT_USER_NESTED_PATH)) {
-                storage_common_remove(instance->storage, NFC_APP_MF_CLASSIC_DICT_USER_NESTED_PATH);
-            }
-            storage_common_copy(
-                instance->storage,
-                NFC_APP_MF_CLASSIC_DICT_USER_PATH,
-                NFC_APP_MF_CLASSIC_DICT_USER_NESTED_PATH);
-
             instance->nfc_dict_context.dict = keys_dict_alloc(
                 NFC_APP_MF_CLASSIC_DICT_USER_PATH, KeysDictModeOpenAlways, sizeof(MfClassicKey));
             if(keys_dict_get_total_keys(instance->nfc_dict_context.dict) == 0) {
                 keys_dict_free(instance->nfc_dict_context.dict);
+                instance->nfc_dict_context.dict = NULL;
                 state = DictAttackStateSystemDictInProgress;
                 break;
             }
@@ -387,7 +378,10 @@ static bool mf_classic_scene_dict_attack_on_event(NfcApp* instance, SceneManager
                 nfc_poller_stop(instance->poller);
                 nfc_poller_free(instance->poller);
                 instance->poller = NULL;
-                keys_dict_free(instance->nfc_dict_context.dict);
+                if(instance->nfc_dict_context.dict) {
+                    keys_dict_free(instance->nfc_dict_context.dict);
+                    instance->nfc_dict_context.dict = NULL;
+                }
                 if(instance->nfc_dict_context.cuid_key_indices_bitmap) {
                     free(instance->nfc_dict_context.cuid_key_indices_bitmap);
                     instance->nfc_dict_context.cuid_key_indices_bitmap = NULL;
@@ -404,7 +398,10 @@ static bool mf_classic_scene_dict_attack_on_event(NfcApp* instance, SceneManager
                 nfc_poller_stop(instance->poller);
                 nfc_poller_free(instance->poller);
                 instance->poller = NULL;
-                keys_dict_free(instance->nfc_dict_context.dict);
+                if(instance->nfc_dict_context.dict) {
+                    keys_dict_free(instance->nfc_dict_context.dict);
+                    instance->nfc_dict_context.dict = NULL;
+                }
                 scene_manager_set_scene_state(
                     instance->scene_manager,
                     NfcSceneMfClassicDictAttack,
@@ -437,7 +434,10 @@ static bool mf_classic_scene_dict_attack_on_event(NfcApp* instance, SceneManager
                     nfc_poller_stop(instance->poller);
                     nfc_poller_free(instance->poller);
                     instance->poller = NULL;
-                    keys_dict_free(instance->nfc_dict_context.dict);
+                    if(instance->nfc_dict_context.dict) {
+                        keys_dict_free(instance->nfc_dict_context.dict);
+                        instance->nfc_dict_context.dict = NULL;
+                    }
                     if(instance->nfc_dict_context.cuid_key_indices_bitmap) {
                         free(instance->nfc_dict_context.cuid_key_indices_bitmap);
                         instance->nfc_dict_context.cuid_key_indices_bitmap = NULL;
@@ -460,7 +460,10 @@ static bool mf_classic_scene_dict_attack_on_event(NfcApp* instance, SceneManager
                     nfc_poller_stop(instance->poller);
                     nfc_poller_free(instance->poller);
                     instance->poller = NULL;
-                    keys_dict_free(instance->nfc_dict_context.dict);
+                    if(instance->nfc_dict_context.dict) {
+                        keys_dict_free(instance->nfc_dict_context.dict);
+                        instance->nfc_dict_context.dict = NULL;
+                    }
                     scene_manager_set_scene_state(
                         instance->scene_manager,
                         NfcSceneMfClassicDictAttack,
@@ -497,7 +500,10 @@ static void mf_classic_scene_dict_attack_on_exit(NfcApp* instance) {
     scene_manager_set_scene_state(
         instance->scene_manager, NfcSceneMfClassicDictAttack, DictAttackStateCUIDDictInProgress);
 
-    keys_dict_free(instance->nfc_dict_context.dict);
+    if(instance->nfc_dict_context.dict) {
+        keys_dict_free(instance->nfc_dict_context.dict);
+        instance->nfc_dict_context.dict = NULL;
+    }
 
     // Free CUID bitmap if allocated
     if(instance->nfc_dict_context.cuid_key_indices_bitmap) {
@@ -521,14 +527,6 @@ static void mf_classic_scene_dict_attack_on_exit(NfcApp* instance) {
     instance->nfc_dict_context.msb_count = 0;
     instance->nfc_dict_context.enhanced_dict = false;
     instance->nfc_dict_context.current_key_idx = 0;
-
-    // Clean up temporary files used for nested dictionary attack
-    if(keys_dict_check_presence(NFC_APP_MF_CLASSIC_DICT_USER_NESTED_PATH)) {
-        storage_common_remove(instance->storage, NFC_APP_MF_CLASSIC_DICT_USER_NESTED_PATH);
-    }
-    if(keys_dict_check_presence(NFC_APP_MF_CLASSIC_DICT_SYSTEM_NESTED_PATH)) {
-        storage_common_remove(instance->storage, NFC_APP_MF_CLASSIC_DICT_SYSTEM_NESTED_PATH);
-    }
 
     nfc_blink_stop(instance);
 }

@@ -31,23 +31,16 @@
 
   <main id="main" tabindex="-1">
     <section class="page-head">
-      <h1>Install in your browser</h1>
-      <p class="lede left">Plug your Flipper Zero into this computer with a USB cable, pick a release and press
+      <h1 id="page-title">Install in your browser</h1>
+      <p id="page-lede" class="lede left">Plug your Flipper Zero into this computer with a USB cable, pick a release and press
         Install. Your settings and saved files are kept. No app needed.</p>
     </section>
-
-    <div id="unsupported" class="panel warn" role="alert" hidden>
-      <h2>This browser can't reach a Flipper over USB</h2>
-      <p>The installer needs Web Serial, which Chrome, Edge, Opera and other Chromium browsers have on
-        Windows, macOS, Linux and ChromeOS. Phones and tablets can't do it. You can also
-        <a href="/#install">install with qFlipper or from the SD card</a>.</p>
-    </div>
 
     <div id="workspace" class="update-workspace">
       <ol id="installer" class="flow">
       <li class="panel" id="step-firmware">
         <h2><span class="num">1</span> Choose the firmware</h2>
-        <fieldset class="choice">
+        <fieldset class="choice" id="source-choice">
           <legend>Firmware source</legend>
           <div class="choice-options">
             <label><input type="radio" name="source" value="release" checked> A release</label>
@@ -83,6 +76,24 @@
         <p id="package-status" class="status" role="status"></p>
       </li>
 
+      <li class="panel" id="step-bluetooth" hidden>
+        <h2><span class="num">2</span> Install over Bluetooth</h2>
+        <p class="note">Pair your Flipper Zero in the Flipper Mobile App first, then tap below to start the update.</p>
+        <div class="bluetooth-actions">
+          <a id="mobile-install-link" class="btn primary bluetooth-btn" aria-disabled="true" tabindex="-1" target="_blank" rel="noopener" data-cta="mobile_bluetooth_install">Install via Flipper Mobile App</a>
+          <a id="mobile-download-link" class="btn bluetooth-btn" aria-disabled="true" tabindex="-1" download data-cta="mobile_download_tgz">Download .tgz package</a>
+        </div>
+        <hr class="bluetooth-divider">
+        <div class="channel-url-section">
+          <label class="channel-url-label" for="channel-url">qFlipper update channel</label>
+          <div class="channel-url-row">
+            <input id="channel-url" class="channel-url-input" type="text" readonly value="https://flipware-fw.dev/firmware/directory.json">
+            <button type="button" id="copy-channel-url" class="btn-inline channel-url-copy">Copy</button>
+          </div>
+          <span id="channel-copy-status" class="sr-only" role="status" aria-live="polite"></span>
+        </div>
+      </li>
+
       <li class="panel" id="step-connect">
         <h2><span class="num">2</span> Connect your Flipper</h2>
         <p class="note">Unlock it if it has a PIN, close qFlipper and any other tab that uses it, then press
@@ -111,7 +122,7 @@
 
       <aside id="device" class="panel device-sidebar" aria-label="Connected Flipper" hidden>
         <h2>Connected Flipper</h2>
-        <div id="screen-wrap" class="lcd-bezel">
+        <div id="screen-wrap" class="lcd-bezel" tabindex="0" role="group" aria-label="Flipper Zero live screen" aria-describedby="remote-hint">
           <div class="lcd-screen">
             <canvas id="screen" width="128" height="64" role="img" aria-label="Live Flipper Zero screen"></canvas>
             <div id="screen-overlay" class="lcd-overlay" hidden>
@@ -130,6 +141,7 @@
           </div>
           <button type="button" id="save-png" class="save-png" disabled>Save PNG</button>
         </div>
+        <p id="remote-hint" class="note small">Focus the screen to use Arrow keys, <code>Enter</code>, <code>Backspace</code>, or <code>Esc</code> as the remote. Press <code>Tab</code> to leave.</p>
         <dl class="device-meta">
           <div class="meta-row"><dt>Name:</dt><dd id="d-name"></dd></div>
           <div class="meta-row"><dt>Firmware:</dt><dd id="d-firmware"></dd></div>

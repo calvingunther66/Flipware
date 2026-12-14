@@ -20,6 +20,7 @@ struct JsThread {
     JsThreadCallback app_callback;
     void* context;
     JsModules* modules;
+    volatile bool stop_requested;
 };
 
 static void js_str_print(FuriString* msg_str, struct mjs* mjs) {
@@ -92,11 +93,9 @@ static void js_console_debug(struct mjs* mjs) {
 }
 
 static void js_exit_flag_poll(struct mjs* mjs) {
-    uint32_t flags = furi_thread_flags_wait(ThreadEventStop, FuriFlagWaitAny | FuriFlagNoClear, 0);
-    if(flags & FuriFlagError) {
-        return;
-    }
-    if(flags & ThreadEventStop) {
+    JsThread* worker = mjs_get_context(mjs);
+    furi_assert(worker);
+    if(worker->stop_requested) {
         mjs_exit(mjs);
     }
 }
@@ -117,6 +116,9 @@ bool js_delay_with_flags(struct mjs* mjs, uint32_t time) {
 void js_flags_set(struct mjs* mjs, uint32_t flags) {
     JsThread* worker = mjs_get_context(mjs);
     furi_assert(worker);
+    if(flags & ThreadEventStop) {
+        worker->stop_requested = true;
+    }
     furi_thread_flags_set(furi_thread_get_id(worker->thread), flags);
 }
 
@@ -344,11 +346,13 @@ JsThread* js_thread_run(const char* script_path, JsThreadCallback callback, void
     worker->thread = furi_thread_alloc_ex("JsThread", 8 * 1024, js_thread, worker);
     worker->app_callback = callback;
     worker->context = context;
+    worker->stop_requested = false;
     furi_thread_start(worker->thread);
     return worker;
 }
 
 void js_thread_stop(JsThread* worker) {
+    worker->stop_requested = true;
     furi_thread_flags_set(furi_thread_get_id(worker->thread), ThreadEventStop);
     furi_thread_join(worker->thread);
     furi_thread_free(worker->thread);

@@ -1,8 +1,13 @@
 #include "md5_calc.h"
 
+#include <core/memmgr_heap.h>
 #include <storage/filesystem_api_defines.h>
 #include <storage/storage.h>
 #include <mbedtls/md5.h>
+
+#define MD5_READ_BUFFER_SIZE       512u
+#define MD5_LARGE_READ_BUFFER_SIZE 4096u
+#define MD5_READ_HEAP_RESERVE      1024u
 
 bool md5_calc_file(File* file, const char* path, unsigned char output[16], FS_Error* file_error) {
     if(!storage_file_open(file, path, FSAM_READ, FSOM_OPEN_EXISTING)) {
@@ -12,7 +17,10 @@ bool md5_calc_file(File* file, const char* path, unsigned char output[16], FS_Er
         return false;
     }
 
-    const size_t size_to_read = 512;
+    size_t size_to_read = MD5_READ_BUFFER_SIZE;
+    if(memmgr_heap_get_max_free_block() >= MD5_LARGE_READ_BUFFER_SIZE + MD5_READ_HEAP_RESERVE) {
+        size_to_read = MD5_LARGE_READ_BUFFER_SIZE;
+    }
     uint8_t* data = malloc(size_to_read);
     bool result = true;
 
