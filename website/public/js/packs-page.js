@@ -5,6 +5,7 @@
 import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
 import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
 import { inspectDevice } from "./flipper/installer.js";
+import { safeHttpUrl } from "./url.js";
 import {
   supportsTarExtract,
   readInstalledManifests,
@@ -376,7 +377,7 @@ function renderPreviewCarousel(pack) {
   const stage = document.createElement("div");
   stage.className = "pack-stage";
 
-  const urls = Array.isArray(pack.preview_urls) ? pack.preview_urls.filter(Boolean) : [];
+  const urls = Array.isArray(pack.preview_urls) ? pack.preview_urls.map(safeHttpUrl).filter(Boolean) : [];
   let idx = state.slideIndex.get(pack.id) || 0;
   if (idx >= urls.length) idx = 0;
 
@@ -516,15 +517,16 @@ function renderCard(pack) {
   head.append(titleWrap);
 
   const status = state.session ? getPackStatus(pack, state.installed) : "available";
+  const sourceUrl = safeHttpUrl(pack.source_url);
   if (status === "update" || status === "installed") {
     const badge = document.createElement("span");
     badge.className = "pack-badge" + (status === "update" ? " pack-badge-update" : "");
     badge.textContent = status === "update" ? "Update available" : "Installed";
     head.append(badge);
-  } else if (pack.source_url) {
+  } else if (sourceUrl) {
     const src = document.createElement("a");
     src.className = "pack-source";
-    src.href = pack.source_url;
+    src.href = sourceUrl;
     src.target = "_blank";
     src.rel = "noopener noreferrer";
     src.textContent = "Source";
@@ -571,10 +573,11 @@ function renderCard(pack) {
     actions.className = "pack-actions";
 
     const zip = getPackZipFile(pack);
-    if (zip) {
+    const zipUrl = safeHttpUrl(zip?.url);
+    if (zipUrl) {
       const a = document.createElement("a");
       a.className = "btn btn-sm";
-      a.href = zip.url;
+      a.href = zipUrl;
       a.rel = "noopener noreferrer";
       a.textContent = "Download ZIP";
       actions.append(a);

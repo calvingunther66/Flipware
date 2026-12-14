@@ -5,6 +5,7 @@
 
 #include "archive/archive.h"
 #include <gui/gui_i.h>
+#include <gui/view_i.h>
 #include <gui/view.h>
 #include <gui/canvas.h>
 #include <gui/elements.h>
@@ -93,7 +94,7 @@ struct ArchiveBrowserView {
     bool path_changed;
     InputKey last_tab_switch_dir;
     bool is_root;
-    FuriTimer* scroll_timer;
+    ViewScrollTimer scroll;
     File* disk_image;
     const char* override_home_path;
     // Name of the selected item while the list is freed for a launched app
@@ -123,6 +124,7 @@ typedef struct {
     int32_t array_offset;
     int32_t list_offset;
     size_t scroll_counter;
+    bool scroll_needed;
 
     int32_t button_held_for_ticks;
 } ArchiveBrowserViewModel;

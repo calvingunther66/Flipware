@@ -90,8 +90,9 @@ function sampleCatalog() {
   };
 }
 
-async function openPage({ flipperOpts = {}, serial = true, seedFlipper = null, getPorts = null, manualDisconnected = false } = {}) {
+async function openPage({ flipperOpts = {}, serial = true, seedFlipper = null, getPorts = null, manualDisconnected = false, packs = null } = {}) {
   const cat = sampleCatalog();
+  if (packs) cat.packs = packs;
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/asset-packs/" });
   const { window } = dom;
   if (manualDisconnected) window.sessionStorage.setItem(MANUAL_DISCONNECT_KEY, "1");
@@ -268,6 +269,57 @@ test("auto-reconnects on load, releases port on pagehide, and respects manual di
   await new Promise((r) => setTimeout(r, 40));
   assert.equal($3("disconnect").hidden, true);
   assert.equal(w3.document.querySelectorAll('.pack-card [data-action="connect"]').length, 2);
+});
+
+test("omits unsafe source_url, pack_zip, and preview_urls while keeping valid https links", async () => {
+  const { window, $ } = await openPage({
+    serial: false,
+    packs: [
+      {
+        id: "unsafe-js",
+        name: "Unsafe JS",
+        author: "Mallory",
+        source_url: "javascript:void(0)",
+        files: [{ url: "javascript:void(0)", type: "pack_zip", sha256: "1".repeat(64) }],
+        preview_urls: ["javascript:void(0)", "data:image/svg+xml,<svg/>"],
+        stats: { updated: 1730000000, added: 1710000000 },
+      },
+      {
+        id: "unsafe-mixed",
+        name: "Unsafe Mixed",
+        author: "Mallory",
+        source_url: "  JaVaScRiPt:void(0)",
+        files: [{ url: "data:text/html,hi", type: "pack_zip", sha256: "2".repeat(64) }],
+        preview_urls: ["/relative/img.png"],
+        stats: { updated: 1720000000, added: 1710000000 },
+      },
+      {
+        id: "safe-pack",
+        name: "Safe Pack",
+        author: "Alice",
+        source_url: "https://github.com/example/safe-pack",
+        files: [{ url: "https://up.momentum-fw.dev/builds/asset-packs/safe/download/safe.zip", type: "pack_zip", sha256: "3".repeat(64) }],
+        preview_urls: ["https://up.momentum-fw.dev/p/safe.png"],
+        stats: { updated: 1710000000, added: 1710000000 },
+      },
+    ],
+  });
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 3, "catalog cards");
+
+  for (const id of ["unsafe-js", "unsafe-mixed"]) {
+    const card = window.document.querySelector(`[data-pack-id="${id}"]`);
+    assert.equal(card.querySelector("a.pack-source"), null, `${id} must omit unsafe source link`);
+    assert.equal(card.querySelector("a.btn"), null, `${id} must omit unsafe ZIP link`);
+    assert.equal(card.querySelector("img.pack-img"), null, `${id} must omit unsafe preview image`);
+  }
+
+  const safeCard = window.document.querySelector('[data-pack-id="safe-pack"]');
+  assert.equal(safeCard.querySelector("a.pack-source")?.getAttribute("href"), "https://github.com/example/safe-pack");
+  assert.equal(
+    safeCard.querySelector("a.btn")?.getAttribute("href"),
+    "https://up.momentum-fw.dev/builds/asset-packs/safe/download/safe.zip",
+  );
+  assert.equal(safeCard.querySelector("img.pack-img")?.getAttribute("src"), "https://up.momentum-fw.dev/p/safe.png");
 });
 
 test("multi-chunk pack install patches progress in place without rebuilding sibling cards or carousels", async () => {
