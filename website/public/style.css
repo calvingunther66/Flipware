@@ -1422,11 +1422,17 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
   border-color: var(--ink);
 }
 
+.vgm-controls .btn-sm.is-active,
+.vgm-controls .btn-sm[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
+}
+
 .vgm-scale-group {
   display: inline-flex;
   border: 1px solid var(--control-border);
   border-radius: 6px;
-  overflow: hidden;
 }
 
 .scale-btn {
@@ -1439,8 +1445,13 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
   cursor: pointer;
 }
 
+.scale-btn:first-child {
+  border-radius: 5px 0 0 5px;
+}
+
 .scale-btn:last-child {
   border-right: 0;
+  border-radius: 0 5px 5px 0;
 }
 
 .scale-btn:hover {
@@ -1454,9 +1465,18 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
 }
 
 .scale-btn:focus-visible,
-.vgm-controls .btn-sm:focus-visible,
-#vgm-canvas:focus-visible {
+.vgm-controls .btn-sm:focus-visible {
   outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.scale-btn:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
+#vgm-canvas:focus-visible {
+  outline: 2px solid #1d4ed8;
   outline-offset: 2px;
 }
 
@@ -1494,12 +1514,17 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
   height: min(100vh, calc(100vw * 3 / 4)) !important;
 }
 
+.vgm-bezel:fullscreen #vgm-canvas:focus-visible {
+  outline: 2px solid #6f9bff;
+  outline-offset: -4px;
+}
+
 .vgm-screen-wrap {
   position: relative;
   border: 1px solid var(--ink);
   background: #d8dcc8;
   max-width: 100%;
-  overflow: hidden;
+  overflow: visible;
 }
 
 #vgm-canvas {
