@@ -228,7 +228,7 @@ test("backs up and restores /int using storageBackupCreate and storageBackupRest
   // Back up /int
   $("backup-btn").click();
   $("backup-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
-  await until(() => downloads.length === 1, "int backup download");
+  await until(() => downloads.length === 1 && !$("backup-btn").disabled, "int backup download");
   assert.match(downloads[0].filename, /Testy-int-backup-.*\.tgz$/);
   // Temp file cleaned up (the page deletes it after starting the download)
   await until(() => !flipper.files.has("/ext/.flipware-int-backup.tar"), "int backup temp file removed");
@@ -245,7 +245,7 @@ test("backs up and restores /int using storageBackupCreate and storageBackupRest
   $("restore-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
   await until(() => $("confirm-dialog").hasAttribute("open"), "int restore confirm");
   $("confirm-ok").click();
-  await until(() => flipper.files.has("/int/.bt.settings"), "int restore finished");
+  await until(() => flipper.files.has("/int/.bt.settings") && !$("restore-btn").disabled, "int restore finished");
   assert.equal(new TextDecoder().decode(flipper.files.get("/int/.bt.settings")), "bt-int-data");
   await until(() => !flipper.files.has("/ext/.flipware-int-restore.tar"), "int restore temp file removed");
 });
