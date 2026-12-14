@@ -199,6 +199,289 @@ test("outdated protobuf (< 0.23) shows Update firmware link to /update/", async 
   assert.equal(window.document.querySelector('[data-action="install"]'), null, "should not offer Install on protobuf < 0.23");
 });
 
+test("multi-chunk pack install patches progress in place without rebuilding sibling cards or carousels", async () => {
+  // 24 KiB archive triggers multiple HTTP chunks and multiple 8 KiB RPC writeFile batches.
+  const largeBytes = new Uint8Array(24 * 1024);
+  for (let i = 0; i < largeBytes.length; i++) largeBytes[i] = i & 0xff;
+  const largeSha = sha(largeBytes);
+  const urlA = "https://up.momentum-fw.dev/builds/asset-packs/alpha/download/alpha.tar.gz";
+
+  const cat = sampleCatalog();
+  cat.packs[0].files[1].sha256 = largeSha;
+
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/asset-packs/" });
+  const { window } = dom;
+  const flipper = new MockFlipper(await loadProto(), {});
+
+  let releaseDownload;
+  const downloadGate = new Promise((r) => (releaseDownload = r));
+  let sentChunks = 0;
+
+  const fetchMock = async (url) => {
+    const s = String(url);
+    if (s === "/api/asset-packs") return Response.json({ packs: cat.packs });
+    if (s.startsWith("/api/asset-packs/download?")) {
+      const target = new URL(s, "https://flipware-fw.dev").searchParams.get("url");
+      if (target === urlA) {
+        let offset = 0;
+        const stream = new ReadableStream({
+          async pull(controller) {
+            if (offset >= largeBytes.length) {
+              controller.close();
+              return;
+            }
+            if (sentChunks === 1) await downloadGate;
+            const end = Math.min(largeBytes.length, offset + 4096);
+            controller.enqueue(largeBytes.subarray(offset, end));
+            offset = end;
+            sentChunks++;
+          },
+        });
+        return new Response(stream, { headers: { "content-length": String(largeBytes.length) } });
+      }
+      return Response.json({ error: "not allowlisted" }, { status: 400 });
+    }
+    return new Response("{}", { status: 404 });
+  };
+
+  Object.defineProperty(window, "isSecureContext", { value: true });
+  const nav = { serial: { requestPort: async () => fakePort(flipper) } };
+  Object.assign(globalThis, { window, document: window.document, fetch: fetchMock, HTMLElement: window.HTMLElement });
+  Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
+  window.gtag = () => {};
+
+  await import(`../public/js/packs-page.js?${Math.random()}`);
+  const $ = (id) => window.document.getElementById(id);
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+
+  // Start installing alpha
+  window.document.querySelector('[data-pack-id="alpha"] [data-action="install"]').click();
+  await until(() => window.document.querySelector('[data-pack-id="alpha"] .pack-progress-label'), "progress shown");
+
+  // Capture DOM node identities once active progress has started
+  const alphaCard = window.document.querySelector('[data-pack-id="alpha"]');
+  const alphaImg = alphaCard.querySelector(".pack-img");
+  const betaCard = window.document.querySelector('[data-pack-id="beta"]');
+  const betaImg = betaCard.querySelector(".pack-img");
+
+  const observedStages = [];
+  const observedWidths = [];
+  let siblingMutated = false;
+
+  const progressObserver = new window.MutationObserver(() => {
+    const label = alphaCard.querySelector(".pack-progress-label");
+    const fill = alphaCard.querySelector(".bar span");
+    if (label && !observedStages.includes(label.textContent)) observedStages.push(label.textContent);
+    if (fill) observedWidths.push(fill.style.width);
+    if (window.document.querySelector('[data-pack-id="beta"]') !== betaCard) siblingMutated = true;
+    if (window.document.querySelector('[data-pack-id="alpha"]') !== alphaCard) siblingMutated = true;
+  });
+  progressObserver.observe(alphaCard.querySelector(".pack-footer"), {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+  });
+
+  // Also ensure #packs-grid itself is not rebuilt during progress ticks
+  let gridRebuildsDuringProgress = 0;
+  const gridObserver = new window.MutationObserver(() => {
+    // Ignore the final completion render after progress finishes
+    if (window.document.querySelector('[data-pack-id="alpha"] .pack-progress')) {
+      gridRebuildsDuringProgress++;
+    }
+  });
+  gridObserver.observe($("packs-grid"), { childList: true });
+
+  // Release remaining download chunks and let full upload + extract + manifest complete
+  releaseDownload();
+  await until(() => window.document.querySelector('[data-pack-id="alpha"] [data-action="reflash"]'), "alpha installed");
+
+  progressObserver.disconnect();
+  gridObserver.disconnect();
+
+  assert.equal(siblingMutated, false, "sibling and active cards must keep DOM identity during progress");
+  assert.equal(gridRebuildsDuringProgress, 0, "packs-grid must not be rebuilt during progress ticks");
+  assert.ok(alphaImg, "active card preview image should have been captured");
+  assert.ok(betaImg, "sibling card preview image should have been captured");
+  assert.ok(observedStages.some((s) => s.startsWith("Downloading…")), `expected download progress stage, got ${JSON.stringify(observedStages)}`);
+  assert.ok(observedStages.some((s) => s.startsWith("Uploading to Flipper…")), `expected upload progress stage, got ${JSON.stringify(observedStages)}`);
+  assert.ok(observedStages.includes("Extracting on Flipper…"), `expected extract stage, got ${JSON.stringify(observedStages)}`);
+  assert.ok(observedStages.includes("Writing manifest…"), `expected manifest stage, got ${JSON.stringify(observedStages)}`);
+  assert.ok(observedWidths.some((w) => w === "100%"), `expected 100% bar width, got ${JSON.stringify(observedWidths)}`);
+  assert.ok(window.document.querySelector('[data-pack-id="alpha"] [data-action="remove"]'), "completed card should show Remove button");
+});
+
+test("filtering out active pack mid-transfer skips DOM writes safely and restores live progress on clear", async () => {
+  const largeBytes = new Uint8Array(16 * 1024);
+  for (let i = 0; i < largeBytes.length; i++) largeBytes[i] = (i * 3) & 0xff;
+  const largeSha = sha(largeBytes);
+  const urlA = "https://up.momentum-fw.dev/builds/asset-packs/alpha/download/alpha.tar.gz";
+
+  const cat = sampleCatalog();
+  cat.packs[0].files[1].sha256 = largeSha;
+
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/asset-packs/" });
+  const { window } = dom;
+  const flipper = new MockFlipper(await loadProto(), {});
+
+  let releaseSecondChunk;
+  const secondChunkGate = new Promise((r) => (releaseSecondChunk = r));
+  let releaseThirdChunk;
+  const thirdChunkGate = new Promise((r) => (releaseThirdChunk = r));
+  let chunkIndex = 0;
+
+  const fetchMock = async (url) => {
+    const s = String(url);
+    if (s === "/api/asset-packs") return Response.json({ packs: cat.packs });
+    if (s.startsWith("/api/asset-packs/download?")) {
+      const target = new URL(s, "https://flipware-fw.dev").searchParams.get("url");
+      if (target === urlA) {
+        let offset = 0;
+        const stream = new ReadableStream({
+          async pull(controller) {
+            if (offset >= largeBytes.length) {
+              controller.close();
+              return;
+            }
+            if (chunkIndex === 1) await secondChunkGate;
+            if (chunkIndex === 2) await thirdChunkGate;
+            const end = Math.min(largeBytes.length, offset + 4096);
+            controller.enqueue(largeBytes.subarray(offset, end));
+            offset = end;
+            chunkIndex++;
+          },
+        });
+        return new Response(stream, { headers: { "content-length": String(largeBytes.length) } });
+      }
+      return Response.json({ error: "not allowlisted" }, { status: 400 });
+    }
+    return new Response("{}", { status: 404 });
+  };
+
+  Object.defineProperty(window, "isSecureContext", { value: true });
+  const nav = { serial: { requestPort: async () => fakePort(flipper) } };
+  Object.assign(globalThis, { window, document: window.document, fetch: fetchMock, HTMLElement: window.HTMLElement });
+  Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
+  window.gtag = () => {};
+
+  await import(`../public/js/packs-page.js?${Math.random()}`);
+  const $ = (id) => window.document.getElementById(id);
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+
+  window.document.querySelector('[data-pack-id="alpha"] [data-action="install"]').click();
+  await until(() => window.document.querySelector('[data-pack-id="alpha"] .pack-progress-label')?.textContent.includes("25%"), "25% progress");
+
+  // Filter out alpha while transfer is active
+  $("pack-search").value = "minimal";
+  $("pack-search").dispatchEvent(new window.Event("input"));
+  assert.equal(window.document.querySelector('[data-pack-id="alpha"]'), null, "alpha should be filtered out");
+
+  // Advance transfer while alpha is hidden (must not throw)
+  releaseSecondChunk();
+  await until(() => chunkIndex >= 2, "second chunk streamed while hidden");
+  await new Promise((r) => setTimeout(r, 20));
+
+  // Clear filter and verify alpha restores with live 50% progress
+  $("pack-search").value = "";
+  $("pack-search").dispatchEvent(new window.Event("input"));
+  const restoredLabel = window.document.querySelector('[data-pack-id="alpha"] .pack-progress-label');
+  assert.ok(restoredLabel, "alpha progress should be restored when filter is cleared");
+  assert.match(restoredLabel.textContent, /50%/);
+
+  // Finish install cleanly
+  releaseThirdChunk();
+  await until(() => window.document.querySelector('[data-pack-id="alpha"] [data-action="reflash"]'), "alpha installed");
+});
+
+test("disconnecting mid-install cancels pending animation frame so stale progress never overwrites UI", async () => {
+  const largeBytes = new Uint8Array(16 * 1024);
+  const largeSha = sha(largeBytes);
+  const urlA = "https://up.momentum-fw.dev/builds/asset-packs/alpha/download/alpha.tar.gz";
+
+  const cat = sampleCatalog();
+  cat.packs[0].files[1].sha256 = largeSha;
+
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/asset-packs/" });
+  const { window } = dom;
+  const flipper = new MockFlipper(await loadProto(), {});
+
+  const pendingFrames = new Map();
+  let nextFrame = 1;
+  const cancelledFrames = [];
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextFrame++;
+    pendingFrames.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    cancelledFrames.push(id);
+    pendingFrames.delete(id);
+  };
+
+  let releaseDownload;
+  const downloadGate = new Promise((r) => (releaseDownload = r));
+
+  try {
+    const fetchMock = async (url) => {
+      const s = String(url);
+      if (s === "/api/asset-packs") return Response.json({ packs: cat.packs });
+      if (s.startsWith("/api/asset-packs/download?")) {
+        const target = new URL(s, "https://flipware-fw.dev").searchParams.get("url");
+        if (target === urlA) {
+          const stream = new ReadableStream({
+            async pull(controller) {
+              await downloadGate;
+              controller.close();
+            },
+          });
+          return new Response(stream, { headers: { "content-length": String(largeBytes.length) } });
+        }
+      }
+      return new Response("{}", { status: 404 });
+    };
+
+    Object.defineProperty(window, "isSecureContext", { value: true });
+    const nav = { serial: { requestPort: async () => fakePort(flipper) } };
+    Object.assign(globalThis, { window, document: window.document, fetch: fetchMock, HTMLElement: window.HTMLElement });
+    Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
+    window.gtag = () => {};
+
+    await import(`../public/js/packs-page.js?${Math.random()}`);
+    const $ = (id) => window.document.getElementById(id);
+    await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connect");
+
+    window.document.querySelector('[data-pack-id="alpha"] [data-action="install"]').click();
+    await until(() => pendingFrames.size > 0, "queued animation frame");
+
+    // Disconnect while rAF is still queued (enable button to simulate user/transport disconnect)
+    $("disconnect").disabled = false;
+    $("disconnect").click();
+    await until(() => $("connect").hidden === false, "disconnected");
+
+    assert.equal(pendingFrames.size, 0, "pending animation frame should be cancelled on disconnect");
+    assert.ok(cancelledFrames.length >= 1, "cancelAnimationFrame should have been invoked");
+    assert.equal(window.document.querySelector('[data-pack-id="alpha"] .pack-progress'), null, "stale progress must not render after disconnect");
+  } finally {
+    releaseDownload?.();
+    if (prevRaf !== undefined) globalThis.requestAnimationFrame = prevRaf;
+    else delete globalThis.requestAnimationFrame;
+    if (prevCaf !== undefined) globalThis.cancelAnimationFrame = prevCaf;
+    else delete globalThis.cancelAnimationFrame;
+  }
+});
+
 test("connect() sends exactly 3 RPCs before readInstalledManifests and handles old/busy protobuf responses", async () => {
   const summarize = (msgs) =>
     msgs
@@ -248,4 +531,3 @@ test("connect() sends exactly 3 RPCs before readInstalledManifests and handles o
     assert.match($("connect-status").textContent, /Connecting failed:/);
   }
 });
-
