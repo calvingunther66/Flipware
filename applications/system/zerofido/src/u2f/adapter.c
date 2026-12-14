@@ -91,6 +91,10 @@ static bool zf_u2f_request_approval(ZerofidoApp *app, ZfTransportSessionId sessi
     if (!zf_u2f_adapter_is_available(app)) {
         return false;
     }
+    if (request && request_len >= 2 && request[1] != U2F_CMD_VERSION &&
+        furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock)) {
+        return false;
+    }
     if (!u2f_request_needs_user_presence(request, request_len, &operation)) {
         return true;
     }
@@ -228,6 +232,9 @@ size_t zf_u2f_adapter_handle_msg(ZerofidoApp *app, ZfTransportSessionId session_
     }
     if (request[1] == U2F_CMD_VERSION && !zf_u2f_adapter_is_available(app)) {
         return zf_u2f_adapter_reply_version(response, response_capacity);
+    }
+    if (request[1] != U2F_CMD_VERSION && furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock)) {
+        return zf_u2f_write_status(response, ZF_U2F_SW_CONDITIONS_NOT_SATISFIED);
     }
 
     if (response != request) {
