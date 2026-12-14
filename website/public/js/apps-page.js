@@ -12,6 +12,7 @@ import {
   scanInstalledApps,
   installApp,
 } from "./flipper/apps.js";
+import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 
 const $ = (id) => document.getElementById(id);
@@ -143,15 +144,16 @@ function renderDeviceBar() {
 
     const compat = checkApiCompatibility(d.api, state.apiVersion);
     if (!d.sdPresent) {
-      if (apiWarningText) {
-        apiWarningText.textContent = "No SD card detected. Insert a formatted SD card to install .fap apps.";
-      }
+      const msg = "No SD card detected. Insert a formatted SD card to install .fap apps.";
+      if (apiWarningText) apiWarningText.textContent = msg;
       if (apiWarningLink) apiWarningLink.hidden = true;
       if (apiWarning) apiWarning.hidden = false;
+      announceAssertive(msg);
     } else if (compat.level !== "ok") {
       if (apiWarningText) apiWarningText.textContent = compat.message;
       if (apiWarningLink) apiWarningLink.hidden = false;
       if (apiWarning) apiWarning.hidden = false;
+      announceAssertive(compat.message);
     } else if (apiWarning) {
       apiWarning.hidden = true;
     }
@@ -323,6 +325,7 @@ function enqueueInstall(app) {
     .catch((e) => {
       log("error", `Install ${app.file}: ${e.message}`);
       state.errors.set(app.id, e.message);
+      announceAssertive(app.name ? `${app.name}: ${e.message}` : e.message);
       track("apps_install", { app: app.id, category: app.category, result: "error" });
     })
     .finally(() => {
@@ -455,6 +458,7 @@ function renderApps() {
   if (!state.catalogLoaded) return;
 
   if (!state.apps.length) {
+    announcePolite("");
     setStatus(
       "catalog-status",
       "No release app catalog is published yet. Use the SDK rebuild panel below to compile any .fap for Flipware.",
@@ -464,6 +468,7 @@ function renderApps() {
 
   const visible = filterApps(state.apps, { query: state.query, category: state.category });
   if (!visible.length) {
+    announcePolite("");
     setStatus("catalog-status", "No apps match your search or selected category.");
     return;
   }
@@ -472,6 +477,13 @@ function renderApps() {
   const frag = document.createDocumentFragment();
   for (const app of visible) frag.append(renderAppRow(app));
   list.append(frag);
+
+  const noun = visible.length === 1 ? "app" : "apps";
+  const parts = [`Showing ${visible.length} ${noun}`];
+  if (state.category && state.category !== "All") parts.push(`in ${state.category}`);
+  const q = state.query.trim();
+  if (q) parts.push(`matching "${q}"`);
+  announcePolite(parts.join(" "), { debounceMs: 300 });
 }
 
 // ---- Catalog Loading -----------------------------------------------------
