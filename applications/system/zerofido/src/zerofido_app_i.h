@@ -23,7 +23,6 @@
 #endif
 #include <furi_hal.h>
 #include <gui/gui.h>
-#include <gui/modules/dialog_ex.h>
 #include <gui/modules/submenu.h>
 #include <gui/modules/text_input.h>
 #include <gui/view_dispatcher.h>
@@ -145,13 +144,13 @@ typedef struct ZerofidoApp {
     Gui *gui;
     ViewDispatcher *view_dispatcher;
     View *status_view;
-    Submenu *credentials_menu;
+    View *credentials_menu;
     Submenu *settings_menu;
     Submenu *pin_menu;
     TextInput *pin_input_view;
-    DialogEx *pin_confirm_view;
+    View *pin_confirm_view;
     View *credential_detail_view;
-    DialogEx *approval_view;
+    View *approval_view;
     Storage *storage;
     NotificationApp *notifications;
     FuriTimer *notify_timer;
