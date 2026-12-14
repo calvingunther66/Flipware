@@ -100,9 +100,10 @@ test("faq #stuck lists inline DFU recovery steps, qFlipper Repair, and recovery 
   assert.match(text, /Repair/);
   assert.match(text, /flpw-002/);
 
+  const recoveryGuideUrl = "https://docs.flipper.net/zero/basics/firmware-update/firmware-recovery";
   const hrefs = [...stuck.querySelectorAll("a")].map((a) => a.getAttribute("href"));
   assert.ok(
-    hrefs.includes("https://docs.flipper.net/zero/basics/firmware-update/firmware-recovery"),
+    hrefs.some((h) => h === recoveryGuideUrl),
     "#stuck links to Official Firmware recovery guide",
   );
   assert.ok(
