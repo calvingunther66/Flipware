@@ -17,6 +17,7 @@ import {
   sortPacks,
   filterPacks,
 } from "./flipper/packs.js";
+import { announcePolite, announceAssertive } from "./a11y-announce.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -123,11 +124,15 @@ function renderDeviceBar() {
     disconnectBtn.disabled = queue.busy;
 
     if (!state.supportsTar && state.protoVersion) {
-      protoWarningText.textContent = `This Flipper reports RPC protobuf v${state.protoVersion.major}.${state.protoVersion.minor}. Installing packs over USB requires protobuf v0.23 or newer.`;
+      const msg = `This Flipper reports RPC protobuf v${state.protoVersion.major}.${state.protoVersion.minor}. Installing packs over USB requires protobuf v0.23 or newer.`;
+      protoWarningText.textContent = msg;
       protoWarning.hidden = false;
+      announceAssertive(msg);
     } else if (!d.sdPresent) {
-      protoWarningText.textContent = "No SD card detected. Insert a formatted SD card to install or remove asset packs.";
+      const msg = "No SD card detected. Insert a formatted SD card to install or remove asset packs.";
+      protoWarningText.textContent = msg;
       protoWarning.hidden = false;
+      announceAssertive(msg);
     } else {
       protoWarning.hidden = true;
     }
@@ -343,6 +348,7 @@ function enqueuePackAction(pack, action) {
               ? `Flipper storage error (${e.status}). Check your SD card and try again.`
               : e.message;
         state.errors.set(pack.id, msg);
+        announceAssertive(pack.name ? `${pack.name}: ${msg}` : msg);
       } finally {
         state.progress.delete(pack.id);
         renderDeviceBar();
@@ -609,6 +615,7 @@ function renderCards() {
   const sorted = sortPacks(filtered, state.sort);
 
   if (!sorted.length) {
+    announcePolite("");
     const msg =
       (state.filter === "installed" || state.filter === "updates") && !state.session
         ? "Connect your Flipper Zero over USB to view installed packs and available updates."
@@ -625,6 +632,14 @@ function renderCards() {
   const frag = document.createDocumentFragment();
   for (const pack of sorted) frag.append(renderCard(pack));
   grid.append(frag);
+
+  const noun = sorted.length === 1 ? "asset pack" : "asset packs";
+  const parts = [`Showing ${sorted.length} ${noun}`];
+  if (state.filter === "installed") parts.push("(installed)");
+  else if (state.filter === "updates") parts.push("(updates available)");
+  const q = state.query.trim();
+  if (q) parts.push(`matching "${q}"`);
+  announcePolite(parts.join(" "), { debounceMs: 300 });
 }
 
 async function loadCatalog() {

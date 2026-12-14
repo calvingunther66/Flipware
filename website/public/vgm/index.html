@@ -41,7 +41,10 @@
 
     <section class="panel vgm-panel" aria-label="VGM Display Stream">
       <div class="vgm-toolbar">
-        <span id="connection-status" class="vgm-status" role="status" aria-live="polite">Not connected — plug in your VGM over USB-C</span>
+        <div class="vgm-status-group">
+          <span id="connection-status" class="vgm-status" role="status" aria-live="polite">Not connected — plug in your VGM over USB-C</span>
+          <span id="vgm-fps" class="vgm-fps"></span>
+        </div>
         <div class="vgm-controls">
           <button type="button" class="btn btn-sm primary" id="btn-connect">Connect</button>
           <button type="button" class="btn btn-sm" id="btn-refresh" disabled>Refresh</button>

@@ -12,11 +12,13 @@ import {
   mapPointerToFramebuffer,
 } from "./vgm-protocol.js";
 import { loadReleases } from "./releases-api.js";
+import { announcePolite } from "./a11y-announce.js";
 
 const $ = (id) => document.getElementById(id);
 
 const unsupportedEl = $("unsupported");
 const statusEl = $("connection-status");
+const fpsEl = $("vgm-fps");
 const btnConnect = $("btn-connect");
 const btnDisconnect = $("btn-disconnect");
 const btnRefresh = $("btn-refresh");
@@ -115,6 +117,7 @@ const parser = new VgmStreamParser({
     if (metaResolution) {
       metaResolution.textContent = `${width}×${height} (${count} colors)`;
     }
+    if (fpsEl) fpsEl.textContent = "";
     setStatus(`Connected: Flipware VGM (${width}×${height})`);
   },
   onFrame({ seq, width, height, rgba }) {
@@ -130,9 +133,8 @@ const parser = new VgmStreamParser({
       fps = Math.round((frameCount * 1000) / elapsed);
       frameCount = 0;
       fpsWindowStart = now;
+      if (fpsEl) fpsEl.textContent = fps > 0 ? `· ${fps} FPS` : "";
     }
-    const fpsPart = fps > 0 ? ` · ${fps} FPS` : "";
-    setStatus(`Connected: Flipware VGM (${width}×${height}${fpsPart})`);
     if (metaStream) {
       metaStream.textContent = `Row-diffed RLE (frame #${seq})`;
     }
@@ -204,6 +206,7 @@ async function disconnect(reasonText = "Not connected — plug in your VGM over 
     if (overlayText) {
       overlayText.textContent = "Connect your Video Game Module over USB-C and pick the VGM Display port.";
     }
+    if (fpsEl) fpsEl.textContent = "";
     if (metaStream) metaStream.textContent = "Row-diffed RLE (idle)";
     setStatus(reasonText, false);
   }
@@ -285,6 +288,7 @@ async function connect() {
   if (overlayText) {
     overlayText.textContent = "Waiting for HELLO from VGM Display…";
   }
+  if (fpsEl) fpsEl.textContent = "";
   setStatus("Connected — waiting for first frame…");
 
   readLoopPromise = runReadLoop(port);
@@ -326,9 +330,11 @@ function wireEvents() {
   canvas?.addEventListener("click", (event) => {
     canvas.focus?.();
     if (inputHint) {
-      inputHint.textContent = writer
+      const hintText = writer
         ? "Input captured: mouse clicks, scroll wheel, and arrow/Enter/Esc/Tab/Backspace keys stream to the VGM."
         : "Connect a Flipware VGM to stream mouse clicks, scroll wheel, and keyboard input.";
+      inputHint.textContent = hintText;
+      announcePolite(hintText);
     }
     if (!writer) return;
     const rect = canvas.getBoundingClientRect();
