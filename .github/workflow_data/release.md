@@ -1,4 +1,6 @@
 {PRERELEASE_NOTE}## ⬇️ Download
+>### [📱 Install on Mobile (Bluetooth) / Flipper Lab](https://lab.flipper.net/?url=https%3A%2F%2Fflipware-fw.dev%2Fapi%2Fdownload%2F{VERSION_TAG}%2Fflipper-z-f7-update-{VERSION_TAG}.tgz&channel={CHANNEL}&version={VERSION_TAG})
+
 >### [🐬 qFlipper package (.tgz)](https://github.com/calvingunther66/Flipware/releases/download/{VERSION_TAG}/flipper-z-f7-update-{VERSION_TAG}.tgz)
 
 >### [📦 Zipped archive (.zip)](https://github.com/calvingunther66/Flipware/releases/download/{VERSION_TAG}/flipper-z-f7-update-{VERSION_TAG}.zip)

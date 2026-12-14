@@ -3,8 +3,11 @@
 #include "file_stream.h"
 #include <core/check.h>
 #include <core/common_defines.h>
+#include <core/memmgr_heap.h>
 
-#define STREAM_BUFFER_SIZE (32U)
+#define STREAM_BUFFER_SIZE       (32U)
+#define STREAM_COPY_BUFFER_SIZE  (4096u)
+#define STREAM_COPY_HEAP_RESERVE (1024u)
 
 void stream_free(Stream* stream) {
     furi_check(stream);
@@ -315,19 +318,25 @@ size_t stream_copy(Stream* stream_from, Stream* stream_to, size_t size) {
     furi_check(stream_from);
     furi_check(stream_to);
 
-    uint8_t* buffer = malloc(STREAM_CACHE_SIZE);
+    size_t buffer_size = STREAM_CACHE_SIZE;
+    if(size > STREAM_CACHE_SIZE &&
+       memmgr_heap_get_max_free_block() >= STREAM_COPY_BUFFER_SIZE + STREAM_COPY_HEAP_RESERVE) {
+        buffer_size = STREAM_COPY_BUFFER_SIZE;
+    }
+
+    uint8_t* buffer = malloc(buffer_size);
     size_t copied = 0;
 
     do {
-        size_t bytes_count = MIN(STREAM_CACHE_SIZE, size - copied);
+        size_t bytes_count = MIN(buffer_size, size - copied);
         if(bytes_count <= 0) {
             break;
         }
 
-        uint16_t bytes_were_read = stream_read(stream_from, buffer, bytes_count);
+        size_t bytes_were_read = stream_read(stream_from, buffer, bytes_count);
         if(bytes_were_read != bytes_count) break;
 
-        uint16_t bytes_were_written = stream_write(stream_to, buffer, bytes_count);
+        size_t bytes_were_written = stream_write(stream_to, buffer, bytes_count);
         if(bytes_were_written != bytes_count) break;
 
         copied += bytes_count;

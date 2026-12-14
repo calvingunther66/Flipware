@@ -1,12 +1,15 @@
 // Flipware website Worker.
 //
-// Everything is served from ./public as static files, except /api/*:
+// Everything is served from ./public as static files, except /api/* and the
+// firmware update directory feeds:
+//   GET /firmware/directory.json   qFlipper / Flipper Lab update channel feed
+//   GET /directory.json            alias for /firmware/directory.json
 //   GET /api/releases[?view=installer]
 //                                  trimmed list of GitHub releases (full view
 //                                  includes assets; installer view includes
 //                                  only what /update/ needs, plus hasSums)
-//   GET /api/download/<tag>/<file> the update package (or SHA256SUMS) of a
-//                                  release, fetched from GitHub
+//   GET /api/download/<tag>/<file> the update package (.tgz/.zip/.dfu) or
+//                                  SHA256SUMS of a release, fetched from GitHub
 //   GET /api/asset-packs           cached Momentum asset-packs catalog
 //   GET /api/asset-packs/download  allowlisted .tar.gz pack archive proxy
 //   GET /api/apps[?tag=<tag>]      cached signed Flipware .fap catalog.json
@@ -25,13 +28,105 @@ const GITHUB_API = "https://api.github.com";
 const UA = "flipware-site (+https://flipware-fw.dev)";
 
 const PACKAGE_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.tgz$/;
+const UPDATE_ZIP_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.zip$/;
+const FULL_DFU_RE = /^flipper-z-f7-full-[A-Za-z0-9._-]+\.dfu$/;
 const SDK_RE = /^flipper-z-f7-sdk-[A-Za-z0-9._-]+\.zip$/;
 const FAP_RE = /^[A-Za-z0-9._-]+\.fap$/;
 const TAG_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const LIST_TTL = 300; // seconds
 const FILE_TTL = 3600;
 const CORS_HEADERS = { "access-control-allow-origin": "*" };
+const PREFLIGHT_HEADERS = {
+  ...CORS_HEADERS,
+  "access-control-allow-methods": "GET, HEAD, OPTIONS",
+  "access-control-allow-headers": "Content-Type, Range",
+  "access-control-max-age": "86400",
+};
 const DEV_SUMS_TTL = 60;
+
+const DIRECTORY_FILE_TYPES = [
+  { re: PACKAGE_RE, type: "update_tgz" },
+  { re: UPDATE_ZIP_RE, type: "update_zip" },
+  { re: FULL_DFU_RE, type: "full_dfu" },
+];
+
+function downloadContentType(file) {
+  if (PACKAGE_RE.test(file)) return "application/gzip";
+  if (UPDATE_ZIP_RE.test(file)) return "application/zip";
+  if (FULL_DFU_RE.test(file)) return "application/octet-stream";
+  if (file === "SHA256SUMS") return "text/plain; charset=utf-8";
+  return null;
+}
+
+function isDirectoryPath(pathname) {
+  return pathname === "/firmware/directory.json" || pathname === "/directory.json";
+}
+
+function isCorsPath(pathname) {
+  return (
+    isDirectoryPath(pathname) ||
+    pathname.startsWith("/api/download/") ||
+    pathname === "/api/apps" ||
+    pathname.startsWith("/api/apps/download/")
+  );
+}
+
+/** Build a Momentum / Official Firmware compatible directory.json object. */
+export function buildDirectory(releases, origin, sumsByTag = {}) {
+  const stableVersions = [];
+  const devVersions = [];
+
+  for (const r of releases || []) {
+    const assets = Array.isArray(r.assets) ? r.assets : [];
+    const sums = sumsByTag[r.tag] || {};
+    const files = [];
+
+    for (const { re, type } of DIRECTORY_FILE_TYPES) {
+      const asset = assets.find((a) => a && typeof a.name === "string" && re.test(a.name));
+      if (!asset) continue;
+      files.push({
+        url: `${origin}/api/download/${encodeURIComponent(r.tag)}/${encodeURIComponent(asset.name)}`,
+        target: "f7",
+        type,
+        sha256: sums[asset.name] || "",
+      });
+    }
+
+    if (!files.length) continue;
+
+    const parsedDate = r.date ? Math.floor(Date.parse(r.date) / 1000) : 0;
+    const entry = {
+      version: r.tag,
+      changelog: r.notes || "",
+      timestamp: Number.isFinite(parsedDate) ? parsedDate : 0,
+      files,
+    };
+
+    const channel = r.channel || classifyChannel(r);
+    if (!r.prerelease && channel === "release") {
+      stableVersions.push(entry);
+    } else {
+      devVersions.push(entry);
+    }
+  }
+
+  return {
+    channels: [
+      {
+        id: "release",
+        title: "Release",
+        description: "Stable Flipware releases",
+        versions: stableVersions,
+      },
+      {
+        id: "development",
+        title: "Development",
+        description: "Pre-releases and development builds",
+        versions: devVersions,
+      },
+    ],
+  };
+}
 
 function json(data, status = 200, extra = {}) {
   return new Response(JSON.stringify(data), {
@@ -165,22 +260,70 @@ async function releases(request, env, ctx) {
 }
 
 async function download(request, env, ctx, tag, file) {
-  if (!TAG_RE.test(tag) || !(PACKAGE_RE.test(file) || file === "SHA256SUMS")) {
-    return json({ error: "Only update packages and SHA256SUMS of flipware releases can be downloaded here." }, 400);
+  const contentType = downloadContentType(file);
+  if (!TAG_RE.test(tag) || !contentType) {
+    return json(
+      { error: "Only update packages (.tgz, .zip), full .dfu images, and SHA256SUMS of flipware releases can be downloaded here." },
+      400,
+      CORS_HEADERS,
+    );
   }
   const ttl = tag === "flpw-dev" && file === "SHA256SUMS" ? DEV_SUMS_TTL : FILE_TTL;
   return cached(request, ctx, ttl, async () => {
     const url = `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(file)}`;
     const res = await fetch(url, { headers: { "user-agent": UA }, redirect: "follow" });
-    if (!res.ok) return json({ error: `GitHub answered ${res.status} for ${file}` }, res.status === 404 ? 404 : 502);
+    if (!res.ok) {
+      return json({ error: `GitHub answered ${res.status} for ${file}` }, res.status === 404 ? 404 : 502, CORS_HEADERS);
+    }
     const headers = new Headers({
-      "content-type": file.endsWith(".tgz") ? "application/gzip" : "text/plain; charset=utf-8",
+      "content-type": contentType,
       "cache-control": `public, max-age=${ttl}`,
       "content-disposition": `attachment; filename="${file}"`,
+      ...CORS_HEADERS,
     });
     const len = res.headers.get("content-length");
     if (len) headers.set("content-length", len);
     return new Response(res.body, { status: 200, headers });
+  });
+}
+
+async function firmwareDirectory(request, env, ctx) {
+  const url = new URL(request.url);
+  return cached(`${url.origin}/firmware/directory.json`, ctx, LIST_TTL, async () => {
+    const full = await fullReleases(url.origin, env, ctx);
+    if (full.status !== 200) {
+      const err = await full.json().catch(() => ({ error: "Couldn't load releases." }));
+      return json(err, full.status, CORS_HEADERS);
+    }
+    const { releases: list } = await full.json();
+    const sumsByTag = {};
+    const withSums = list.filter(
+      (r) =>
+        Array.isArray(r.assets) &&
+        r.assets.some((a) => a.name === "SHA256SUMS") &&
+        r.assets.some((a) => DIRECTORY_FILE_TYPES.some(({ re }) => re.test(a.name))),
+    );
+    await Promise.all(
+      withSums.map(async (r) => {
+        try {
+          const sumsReq = new Request(
+            `${url.origin}/api/download/${encodeURIComponent(r.tag)}/SHA256SUMS`,
+            { method: "GET" },
+          );
+          const sumsRes = await download(sumsReq, env, ctx, r.tag, "SHA256SUMS");
+          if (sumsRes.status === 200) {
+            sumsByTag[r.tag] = parseSums(await sumsRes.text());
+          }
+        } catch {
+          // Leave checksums empty for this release if SHA256SUMS cannot be fetched.
+        }
+      }),
+    );
+    const directory = buildDirectory(list, url.origin, sumsByTag);
+    return json(directory, 200, {
+      "cache-control": `public, max-age=${LIST_TTL}`,
+      ...CORS_HEADERS,
+    });
   });
 }
 
@@ -395,9 +538,14 @@ async function downloadApp(request, env, ctx, tag, file) {
 
 export async function handleApi(request, env, ctx) {
   const url = new URL(request.url);
-  if (request.method !== "GET" && request.method !== "HEAD") {
-    return json({ error: "Method not allowed" }, 405, { allow: "GET, HEAD" });
+  if (request.method === "OPTIONS" && isCorsPath(url.pathname)) {
+    return new Response(null, { status: 204, headers: PREFLIGHT_HEADERS });
   }
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    const allow = isCorsPath(url.pathname) ? "GET, HEAD, OPTIONS" : "GET, HEAD";
+    return json({ error: "Method not allowed" }, 405, { allow, ...(isCorsPath(url.pathname) ? CORS_HEADERS : {}) });
+  }
+  if (isDirectoryPath(url.pathname)) return firmwareDirectory(request, env, ctx);
   if (url.pathname === "/api/releases") return releases(request, env, ctx);
   if (url.pathname === "/api/apps") return appsCatalog(request, env, ctx);
   const appDl = /^\/api\/apps\/download\/([^/]+)\/([^/]+)$/.exec(url.pathname);
@@ -412,7 +560,7 @@ export async function handleApi(request, env, ctx) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/api/")) return handleApi(request, env, ctx);
+    if (url.pathname.startsWith("/api/") || isDirectoryPath(url.pathname)) return handleApi(request, env, ctx);
     return env.ASSETS.fetch(request);
   },
 };

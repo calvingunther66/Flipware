@@ -18,6 +18,7 @@
       <a href="/update/">Install</a>
       <a href="/apps/" aria-current="page">Apps</a>
       <a href="/files/">Files</a>
+      <a href="/cli/">CLI</a>
       <a href="/asset-packs/">Asset Packs</a>
       <a href="/demo/">Demo</a>
       <a href="/vgm/">VGM Viewer</a>
@@ -81,7 +82,7 @@
       <p class="sdk-desc">Point uFBT at the <a id="sdk-download-link" href="https://github.com/calvingunther66/flipware/releases/latest">Flipware SDK archive</a>
         and compile any compatible app locally. See the <a href="/docs/#rebuild-fap">rebuild guide</a> for details.</p>
       <div class="hostauth-cmd">
-        <code id="sdk-command">ufbt update --url=https://github.com/calvingunther66/Flipware/releases/download/&lt;tag&gt;/flipper-z-f7-sdk-&lt;tag&gt;.zip &amp;&amp; ufbt</code>
+        <code id="sdk-command" tabindex="0" role="region" aria-label="SDK rebuild command">ufbt update --url=https://github.com/calvingunther66/Flipware/releases/download/&lt;tag&gt;/flipper-z-f7-sdk-&lt;tag&gt;.zip &amp;&amp; ufbt</code>
         <button type="button" class="copy-inline" id="copy-sdk-btn">Copy</button>
       </div>
       <span id="copy-sdk-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
@@ -89,7 +90,7 @@
 
     <details class="log">
       <summary>Details for bug reports</summary>
-      <pre id="log"></pre>
+      <pre id="log" tabindex="0" role="region" aria-label="Bug report log"></pre>
     </details>
   </main>
 

@@ -97,6 +97,7 @@ static void
                     load_again = true;
                 } else {
                     model->list_loading = false;
+                    model->scroll_counter = 0;
                 }
             },
             true);
@@ -104,6 +105,7 @@ static void
             archive_file_array_load(browser, 0);
         } else {
             archive_update_offset(browser);
+            view_scroll_timer_arm(&browser->scroll);
         }
     }
 }
@@ -205,7 +207,7 @@ void archive_update_focus(ArchiveBrowserView* browser, const char* target) {
             browser->view,
             ArchiveBrowserViewModel * model,
             {
-                uint16_t idx = 0;
+                size_t idx = 0;
                 while(idx < files_array_size(model->files)) {
                     ArchiveFile_t* current = files_array_get(model->files, idx);
                     if(!furi_string_search(current->path, target)) {
@@ -505,9 +507,13 @@ void archive_show_file_menu(ArchiveBrowserView* browser, bool show, bool manage)
                 model->menu = false;
                 model->menu_idx = 0;
                 menu_array_reset(model->context_menu);
+                model->scroll_counter = 0;
             }
         },
         true);
+    if(!show) {
+        view_scroll_timer_arm(&browser->scroll);
+    }
 }
 
 void archive_favorites_move_mode(ArchiveBrowserView* browser, bool active) {
@@ -614,10 +620,12 @@ void archive_switch_tab(ArchiveBrowserView* browser, InputKey key) {
                 model->item_idx = 0;
                 model->array_offset = 0;
                 model->is_app_tab = is_app_tab;
+                model->scroll_counter = 0;
             },
             false);
         archive_get_items(browser, furi_string_get_cstr(browser->path));
         archive_update_offset(browser);
+        view_scroll_timer_arm(&browser->scroll);
     }
 }
 

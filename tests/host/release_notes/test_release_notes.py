@@ -174,6 +174,10 @@ class NotesBody(unittest.TestCase):
             template = f.read()
         final = release.render_notes(template, "flpw-001", "- changes {with braces}")
         self.assertIn(
+            "https://lab.flipper.net/?url=https%3A%2F%2Fflipware-fw.dev%2Fapi%2Fdownload%2Fflpw-001%2Fflipper-z-f7-update-flpw-001.tgz&channel=release&version=flpw-001",
+            final,
+        )
+        self.assertIn(
             "releases/download/flpw-001/flipper-z-f7-update-flpw-001.tgz", final
         )
         self.assertIn(
@@ -189,11 +193,18 @@ class NotesBody(unittest.TestCase):
         self.assertNotIn("{", final.replace("{with braces}", ""))
         rc = release.render_notes(template, "flpw-001-rc1", "- x")
         self.assertTrue(rc.startswith("> **Release candidate.**"))
+        self.assertIn(
+            "https://lab.flipper.net/?url=https%3A%2F%2Fflipware-fw.dev%2Fapi%2Fdownload%2Fflpw-001-rc1%2Fflipper-z-f7-update-flpw-001-rc1.tgz&channel=development&version=flpw-001-rc1",
+            rc,
+        )
         for text in (final, rc):
             for urlpart in text.split("https://")[1:]:
                 self.assertTrue(
-                    urlpart.startswith("github.com/calvingunther66/Flipware"),
-                    urlpart[:60],
+                    urlpart.startswith("github.com/calvingunther66/Flipware")
+                    or urlpart.startswith(
+                        "lab.flipper.net/?url=https%3A%2F%2Fflipware-fw.dev%2Fapi%2Fdownload%2F"
+                    ),
+                    urlpart[:80],
                 )
             for banned in (
                 "Next-Flip",

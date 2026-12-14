@@ -5,7 +5,15 @@ import { WebSerialTransport, RpcSession, NoCliError, RpcError, INPUT_TYPE } from
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
 import { inspectDevice, checkFit, installPackage, InstallError, MIN_BATTERY_LEVEL, describeStatus, removeUpdateFolder } from "./flipper/installer.js";
 import { renderScreenFrame, clearScreen, exportScaledPngDataUrl } from "./flipper/screen.js";
-import { loadReleases as fetchReleases, loadPackageSha256, releaseHasSums, REPO } from "./releases-api.js";
+import {
+  loadReleases as fetchReleases,
+  loadPackageSha256,
+  releaseHasSums,
+  buildDownloadUrl,
+  buildMobileInstallUrl,
+  DIRECTORY_URL,
+  REPO,
+} from "./releases-api.js";
 import { render } from "./markdown.js";
 
 const STORAGE_KEY = "flipware_selected_release";
@@ -44,6 +52,7 @@ const state = {
   releases: [],
   releasesLoaded: false,
   releasesError: false,
+  usbSupported: true,
   channel: "release",
   pkg: null, // { folder, files, manifest, label }
   downloaded: new Map(), // `${tag}:${pkgName}` -> unpacked package
@@ -244,8 +253,14 @@ function refresh() {
   if ($("recheck-sd")) $("recheck-sd").disabled = state.busy || !state.session;
   const remoteDisabled = !connected || state.busy || state.updating;
   for (const btn of remoteButtons()) btn.disabled = remoteDisabled;
+  const screenWrap = $("screen-wrap");
+  if (screenWrap) {
+    if (remoteDisabled) screenWrap.setAttribute("aria-disabled", "true");
+    else screenWrap.removeAttribute("aria-disabled");
+  }
   const saveBtn = $("save-png");
   if (saveBtn) saveBtn.disabled = !connected || !state.hasFrame || state.updating;
+  updateBluetoothLinks();
 }
 
 // ---- Step 1: the package -------------------------------------------------
@@ -342,6 +357,38 @@ function selectedRelease() {
   return state.releases.find((r) => !isDevRelease(r) && r.tag === $("release").value) || null;
 }
 
+function updateBluetoothLinks() {
+  const installLink = $("mobile-install-link");
+  const downloadLink = $("mobile-download-link");
+  if (!installLink && !downloadLink) return;
+  const r = selectedRelease();
+  const origin = window.location?.origin;
+  if (r && r.package) {
+    if (installLink) {
+      installLink.href = buildMobileInstallUrl(r, origin);
+      installLink.removeAttribute("aria-disabled");
+      installLink.removeAttribute("tabindex");
+    }
+    if (downloadLink) {
+      downloadLink.href = buildDownloadUrl(r.tag, r.package.name, origin);
+      downloadLink.setAttribute("download", r.package.name);
+      downloadLink.removeAttribute("aria-disabled");
+      downloadLink.removeAttribute("tabindex");
+    }
+  } else {
+    if (installLink) {
+      installLink.removeAttribute("href");
+      installLink.setAttribute("aria-disabled", "true");
+      installLink.setAttribute("tabindex", "-1");
+    }
+    if (downloadLink) {
+      downloadLink.removeAttribute("href");
+      downloadLink.setAttribute("aria-disabled", "true");
+      downloadLink.setAttribute("tabindex", "-1");
+    }
+  }
+}
+
 function showDevSummary() {
   const title = $("dev-build-title");
   const meta = $("dev-build-meta");
@@ -350,6 +397,7 @@ function showDevSummary() {
   meta.textContent = "";
   if (!state.releasesLoaded) {
     title.textContent = state.releasesError ? "Couldn't load the dev build" : "Loading dev build…";
+    updateBluetoothLinks();
     return;
   }
   const r = devRelease();
@@ -360,6 +408,7 @@ function showDevSummary() {
     a.href = UNRELEASED_CHANGELOG_URL;
     a.textContent = "Unreleased changelog";
     meta.append(a);
+    updateBluetoothLinks();
     return;
   }
   const date = formatDate(r.date);
@@ -369,6 +418,7 @@ function showDevSummary() {
   a.href = UNRELEASED_CHANGELOG_URL;
   a.textContent = "Unreleased changelog";
   meta.append(a);
+  updateBluetoothLinks();
 }
 
 function renderChannel() {
@@ -429,6 +479,7 @@ function showReleaseInfo() {
   if (!r) {
     if (notesBox) notesBox.hidden = true;
     if (notesBody) notesBody.textContent = "";
+    updateBluetoothLinks();
     return;
   }
   info.append(`${r.package.name}, ${mb(r.package.size)}`);
@@ -453,6 +504,7 @@ function showReleaseInfo() {
       notesBody.textContent = "";
     }
   }
+  updateBluetoothLinks();
 }
 
 async function loadReleases() {
@@ -577,8 +629,9 @@ async function preparePackage() {
       pkg = r ? state.downloaded.get(packageCacheKey(r)) || null : null;
       if (r && !pkg) {
         if (state.missingTag && state.channel !== "dev") {
-          setStatus("package-status", `Release "${state.missingTag}" wasn't found; showing ${r.name} instead. It's downloaded and checked when you press Install.`, "warn");
-        } else {
+          const suffix = state.usbSupported ? " It's downloaded and checked when you press Install." : "";
+          setStatus("package-status", `Release "${state.missingTag}" wasn't found; showing ${r.name} instead.${suffix}`, "warn");
+        } else if (state.usbSupported) {
           setStatus("package-status", "It's downloaded and checked when you press Install.");
         }
       }
@@ -619,10 +672,12 @@ async function startScreenStream(session) {
   state.streaming = true;
   state.unsubscribeScreen = session.onScreenFrame((frame) => {
     if (state.session !== session || !state.streaming || state.updating) return;
-    renderScreenFrame($("screen"), frame.data, frame.orientation);
-    state.hasFrame = true;
-    hideScreenOverlay();
-    refresh();
+    if (!renderScreenFrame($("screen"), frame.data, frame.orientation)) return;
+    if (!state.hasFrame) {
+      state.hasFrame = true;
+      hideScreenOverlay();
+      refresh();
+    }
   });
   try {
     await session.startScreenStream();
@@ -1247,14 +1302,62 @@ function downloadLog() {
   if ($("log-status")) $("log-status").textContent = "Downloaded.";
 }
 
+let copyChannelTimer = null;
+async function copyChannelUrl() {
+  const input = $("channel-url");
+  const btn = $("copy-channel-url");
+  const status = $("channel-copy-status");
+  const text = input?.value || DIRECTORY_URL;
+  let copied = false;
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+  }
+  if (!copied && input) {
+    input.focus();
+    input.select();
+    if (typeof document.execCommand === "function") {
+      try {
+        copied = document.execCommand("copy");
+      } catch {
+        copied = false;
+      }
+    }
+  }
+  if (copied && btn) {
+    btn.textContent = "Copied";
+    if (copyChannelTimer) clearTimeout(copyChannelTimer);
+    copyChannelTimer = setTimeout(() => {
+      btn.textContent = "Copy";
+      copyChannelTimer = null;
+    }, 1500);
+    if (copyChannelTimer && typeof copyChannelTimer.unref === "function") copyChannelTimer.unref();
+  }
+  if (status) status.textContent = copied ? "Update channel URL copied." : "Select the update channel URL to copy.";
+}
+
 // ---- Page setup ----------------------------------------------------------
 
 function init() {
-  if (!WebSerialTransport.supported() || !window.isSecureContext) {
-    $("unsupported").hidden = false;
-    $("installer").hidden = true;
+  state.usbSupported = WebSerialTransport.supported() && window.isSecureContext;
+  if (!state.usbSupported) {
+    const title = $("page-title");
+    const lede = $("page-lede");
+    if (title) title.textContent = "Install on your phone";
+    if (lede) {
+      lede.textContent =
+        "Your phone browser cannot use USB, so install Flipware over Bluetooth with the Flipper Mobile App or subscribe to the update channel.";
+    }
+    if ($("source-choice")) $("source-choice").hidden = true;
+    if ($("file-pick")) $("file-pick").hidden = true;
+    if ($("step-connect")) $("step-connect").hidden = true;
+    if ($("step-install")) $("step-install").hidden = true;
+    if ($("step-bluetooth")) $("step-bluetooth").hidden = false;
     track("installer_unsupported", {});
-    return;
   }
   state.requestedTag = new URLSearchParams(window.location.search).get("tag") || "";
   for (const r of document.querySelectorAll('input[name="source"]')) {
@@ -1307,6 +1410,7 @@ function init() {
       }
     });
   }
+  if ($("copy-channel-url")) $("copy-channel-url").addEventListener("click", copyChannelUrl);
   $("file").addEventListener("change", preparePackage);
   $("connect").addEventListener("click", onConnectClick);
   $("install").addEventListener("click", install);
@@ -1315,7 +1419,8 @@ function init() {
   }
   const saveBtn = $("save-png");
   if (saveBtn) saveBtn.addEventListener("click", saveScreenPng);
-  window.addEventListener("keydown", handleKeydown);
+  const screenWrap = $("screen-wrap");
+  if (screenWrap) screenWrap.addEventListener("keydown", handleKeydown);
   if ($("recheck-sd")) $("recheck-sd").addEventListener("click", recheckSd);
   if ($("copy-log")) $("copy-log").addEventListener("click", copyLog);
   if ($("download-log")) $("download-log").addEventListener("click", downloadLog);
@@ -1326,7 +1431,7 @@ function init() {
   });
   refresh();
   loadReleases().then((ok) => ok && preparePackage());
-  tryAutoConnect();
+  if (state.usbSupported) tryAutoConnect();
 }
 
 init();

@@ -1,0 +1,502 @@
+// The /cli/ page: interactive Flipper Zero serial terminal in the browser
+// using vendored @xterm/xterm, FitAddon, SerializeAddon, and WebSerialTransport.
+// All serial traffic and exported cli-dump.txt files stay local to the tab.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { WebSerialTransport, NoCliError } from "./flipper/rpc.js";
+import { CliSession } from "./flipper/cli.js";
+import { Terminal } from "../vendor/xterm/xterm.mjs";
+import { FitAddon } from "../vendor/xterm/addon-fit.mjs";
+import { SerializeAddon } from "../vendor/xterm/addon-serialize.mjs";
+
+export const HISTORY_STORAGE_KEY = "flipware-cli-history";
+export const MAX_HISTORY = 100;
+export const SCROLLBACK_LINES = 10000;
+export const DEFAULT_FONT_SIZE = 13;
+export const MIN_FONT_SIZE = 10;
+export const MAX_FONT_SIZE = 24;
+
+const MONO_FONT = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+
+// ANSI escape sequence stripper for plain-text cli-dump.txt export.
+// Matches CSI, OSC, and 2-byte ESC sequences.
+const ANSI_RE =
+  // eslint-disable-next-line no-control-regex
+  /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g;
+
+export function stripAnsi(text) {
+  if (!text) return "";
+  return String(text).replace(ANSI_RE, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+}
+
+// WCAG AA (>= 4.5:1) terminal color themes derived from Flipware tokens.
+export function getTerminalTheme(isDark = false) {
+  const background = isDark ? "#0e0f10" : "#1c1d1b";
+  return {
+    background,
+    foreground: "#f2f1ed",
+    cursor: "#f2f1ed",
+    cursorAccent: background,
+    selectionBackground: isDark ? "#35518a" : "#3a568e",
+    selectionForeground: "#ffffff",
+    black: "#8f918b",
+    red: "#ff8a80",
+    green: "#7ad696",
+    yellow: "#ffd180",
+    blue: "#7db3ff",
+    magenta: "#e0a3ff",
+    cyan: "#7ce0e0",
+    white: "#f2f1ed",
+    brightBlack: "#a3a39b",
+    brightRed: "#ffaba3",
+    brightGreen: "#9ee6b4",
+    brightYellow: "#ffe0a3",
+    brightBlue: "#a3c9ff",
+    brightMagenta: "#ecc2ff",
+    brightCyan: "#a3eded",
+    brightWhite: "#ffffff",
+  };
+}
+
+export function loadHistory(storage = globalThis.localStorage) {
+  try {
+    if (!storage) return [];
+    const raw = storage.getItem(HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item) => typeof item === "string" && item.trim().length > 0).slice(0, MAX_HISTORY);
+  } catch (e) {
+    return [];
+  }
+}
+
+export function saveHistory(list, storage = globalThis.localStorage) {
+  try {
+    if (!storage) return;
+    storage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(list.slice(0, MAX_HISTORY)));
+  } catch (e) {
+    // Ignore quota or private-browsing storage errors.
+  }
+}
+
+export function pushHistory(list, command) {
+  const trimmed = typeof command === "string" ? command.trim() : "";
+  if (!trimmed) return list;
+  const next = [trimmed, ...list.filter((item) => item !== trimmed)];
+  return next.slice(0, MAX_HISTORY);
+}
+
+const $ = (id) => document.getElementById(id);
+const track = (name, params) => {
+  if (window.gtag) window.gtag("event", name, params || {});
+};
+
+function prefersDarkMode() {
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+function triggerTextDownload(text, filename) {
+  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function initCliPage(overrides = {}) {
+  const deps = {
+    Terminal,
+    FitAddon,
+    SerializeAddon,
+    WebSerialTransport,
+    CliSession,
+    ...(window.__FLIPWARE_CLI_DEPS__ || {}),
+    ...overrides,
+  };
+
+  const state = {
+    transport: null,
+    session: null,
+    term: null,
+    fitAddon: null,
+    serializeAddon: null,
+    fontSize: DEFAULT_FONT_SIZE,
+    busy: false,
+    userDisconnected: false,
+    history: loadHistory(),
+    lineBuffer: "",
+    historyOpen: false,
+    logLines: [],
+  };
+
+  function renderDiagnosticLog() {
+    const el = $("log");
+    if (!el) return;
+    const supported = deps.WebSerialTransport.supported() && Boolean(window.isSecureContext);
+    const portState = state.session ? "open (VID:0x0483 PID:0x5740)" : "closed";
+    const header = [
+      `webserial_supported: ${supported}`,
+      `port_state: ${portState}`,
+      `baud_rate: 230400`,
+      `scrollback_limit: ${SCROLLBACK_LINES} lines`,
+    ];
+    el.textContent = header.join("\n") + (state.logLines.length ? "\n\n" + state.logLines.join("\n") + "\n" : "\n");
+  }
+
+  function log(level, msg) {
+    state.logLines.push(`[${new Date().toISOString().slice(11, 19)}] ${level}: ${msg}`);
+    if (state.logLines.length > 200) state.logLines.shift();
+    renderDiagnosticLog();
+  }
+
+  function setStatus(text, kind = "") {
+    const el = $("connect-status");
+    if (!el) return;
+    el.textContent = text;
+    el.className = "status" + (kind ? " " + kind : "");
+  }
+
+  function fitTerminal() {
+    if (!state.fitAddon) return;
+    try {
+      state.fitAddon.fit();
+    } catch (e) {
+      // Container may not be laid out yet.
+    }
+  }
+
+  function refreshControls() {
+    const connected = Boolean(state.session);
+    $("connect-bar").hidden = connected;
+    $("connected-bar").hidden = !connected;
+    $("connect").disabled = state.busy;
+    $("disconnect").disabled = state.busy;
+    $("btn-ctrl-c").disabled = !connected || state.busy;
+    $("btn-font-dec").disabled = state.fontSize <= MIN_FONT_SIZE;
+    $("btn-font-inc").disabled = state.fontSize >= MAX_FONT_SIZE;
+    renderHistoryMenu();
+    renderDiagnosticLog();
+  }
+
+  function setHistoryOpen(open) {
+    state.historyOpen = Boolean(open);
+    const menu = $("history-menu");
+    const btn = $("btn-history");
+    if (menu) menu.hidden = !state.historyOpen;
+    if (btn) btn.setAttribute("aria-expanded", String(state.historyOpen));
+  }
+
+  function renderHistoryMenu() {
+    const listEl = $("history-list");
+    const clearBtn = $("btn-history-clear");
+    if (!listEl) return;
+    listEl.innerHTML = "";
+    if (!state.history.length) {
+      const empty = document.createElement("p");
+      empty.className = "cli-history-empty";
+      empty.textContent = "No commands yet.";
+      listEl.append(empty);
+      if (clearBtn) clearBtn.disabled = true;
+      return;
+    }
+    if (clearBtn) clearBtn.disabled = false;
+    const connected = Boolean(state.session);
+    for (const cmd of state.history) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "cli-history-item";
+      item.setAttribute("role", "menuitem");
+      item.textContent = cmd;
+      item.disabled = !connected;
+      if (!connected) item.title = "Connect a Flipper to run saved commands";
+      item.addEventListener("click", () => {
+        if (!state.session) return;
+        setHistoryOpen(false);
+        state.lineBuffer = "";
+        recordCommand(cmd);
+        state.session.write(cmd + "\r").catch((e) => log("error", e.message));
+        if (state.term) state.term.focus();
+      });
+      listEl.append(item);
+    }
+  }
+
+  function recordCommand(cmd) {
+    const next = pushHistory(state.history, cmd);
+    if (next !== state.history) {
+      state.history = next;
+      saveHistory(state.history);
+      renderHistoryMenu();
+    }
+  }
+
+  function trackLineInput(data) {
+    if (!data) return;
+    // Ignore escape sequences (arrows, home/end, function keys) so they don't
+    // pollute locally tracked command history.
+    if (data.startsWith("\x1b")) {
+      state.lineBuffer = "";
+      return;
+    }
+    for (let i = 0; i < data.length; i++) {
+      const ch = data[i];
+      if (ch === "\r" || ch === "\n") {
+        recordCommand(state.lineBuffer);
+        state.lineBuffer = "";
+      } else if (ch === "\x7f" || ch === "\b") {
+        state.lineBuffer = state.lineBuffer.slice(0, -1);
+      } else if (ch === "\x03" || ch === "\x15") {
+        state.lineBuffer = "";
+      } else if (ch >= " ") {
+        state.lineBuffer += ch;
+      }
+    }
+  }
+
+  if (!deps.WebSerialTransport.supported() || !window.isSecureContext) {
+    $("unsupported").hidden = false;
+    $("cli-workspace").hidden = true;
+    renderDiagnosticLog();
+    track("cli_unsupported", {});
+    return { state };
+  }
+
+  // Initialize xterm.js terminal with 10,000-line scrollback, FitAddon, and SerializeAddon.
+  const term = new deps.Terminal({
+    scrollback: SCROLLBACK_LINES,
+    cursorBlink: true,
+    convertEol: false,
+    fontFamily: MONO_FONT,
+    fontSize: state.fontSize,
+    theme: getTerminalTheme(prefersDarkMode()),
+  });
+  const fitAddon = new deps.FitAddon();
+  const serializeAddon = new deps.SerializeAddon();
+  term.loadAddon(fitAddon);
+  term.loadAddon(serializeAddon);
+  term.open($("terminal-mount"));
+  state.term = term;
+  state.fitAddon = fitAddon;
+  state.serializeAddon = serializeAddon;
+  fitTerminal();
+
+  term.onData((data) => {
+    if (!state.session) return;
+    trackLineInput(data);
+    state.session.write(data).catch((e) => log("error", "Write failed: " + e.message));
+  });
+
+  // Keep terminal theme synced with OS color scheme changes.
+  if (typeof window.matchMedia === "function") {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onThemeChange = (e) => {
+      term.options.theme = getTerminalTheme(e.matches);
+    };
+    if (typeof mq.addEventListener === "function") mq.addEventListener("change", onThemeChange);
+  }
+
+  // Refit terminal automatically on container or viewport resize.
+  if (typeof window.ResizeObserver === "function") {
+    const ro = new window.ResizeObserver(() => fitTerminal());
+    ro.observe($("terminal-mount"));
+  }
+  window.addEventListener("resize", fitTerminal);
+
+  async function disconnect({ quiet = false, userInitiated = false } = {}) {
+    if (userInitiated) state.userDisconnected = true;
+    const s = state.session;
+    const t = state.transport;
+    state.session = null;
+    state.transport = null;
+    state.lineBuffer = "";
+    if (s) {
+      try {
+        await s.stop();
+      } catch (e) {}
+    }
+    if (t) {
+      try {
+        await t.close();
+      } catch (e) {}
+    }
+    if (!quiet) setStatus("Disconnected.");
+    refreshControls();
+  }
+
+  async function openTransport(transport, { silent = false, connectMessage = "" } = {}) {
+    await disconnect({ quiet: true });
+    state.busy = true;
+    refreshControls();
+    try {
+      if (!silent) setStatus("Connecting…");
+      await transport.open();
+    } catch (e) {
+      state.busy = false;
+      refreshControls();
+      log("error", `${e.name || "Error"}: ${e.message}`);
+      if (!silent) {
+        setStatus(
+          "The Flipper's USB port is busy. Close qFlipper, lab.flipper.net and any other tab or app using it, then try again.",
+          "bad",
+        );
+      }
+      return false;
+    }
+
+    state.transport = transport;
+    const session = new deps.CliSession(transport, { log });
+    session.onData((text) => {
+      term.write(text);
+    });
+    session.onClose(() => {
+      if (state.transport !== transport) return;
+      state.transport = null;
+      state.session = null;
+      state.lineBuffer = "";
+      if (!state.busy) setStatus("The Flipper was disconnected.", "warn");
+      refreshControls();
+    });
+
+    try {
+      term.reset();
+      await session.start();
+      state.session = session;
+      setStatus(connectMessage, connectMessage ? "ok" : "");
+      track("cli_connect", { result: "ok" });
+      state.busy = false;
+      refreshControls();
+      fitTerminal();
+      term.focus();
+      return true;
+    } catch (e) {
+      log("error", e.stack || e.message);
+      await disconnect({ quiet: true });
+      if (!silent) {
+        if (e instanceof NoCliError) {
+          setStatus(
+            "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.",
+            "bad",
+          );
+        } else {
+          setStatus(e.message || String(e), "bad");
+        }
+      }
+      track("cli_connect", { result: e instanceof NoCliError ? "no_answer" : "error" });
+      state.busy = false;
+      refreshControls();
+      return false;
+    }
+  }
+
+  async function connect() {
+    state.userDisconnected = false;
+    setStatus("");
+    let transport;
+    try {
+      transport = await deps.WebSerialTransport.request();
+    } catch (e) {
+      if (e && e.name === "NotFoundError") return;
+      log("error", e.message || String(e));
+      setStatus("Couldn't open the list of USB devices: " + (e.message || String(e)), "bad");
+      return;
+    }
+    await openTransport(transport);
+  }
+
+  async function tryAutoConnect() {
+    if (state.userDisconnected || state.busy || state.session) return false;
+    let known;
+    try {
+      known = await deps.WebSerialTransport.findKnown();
+    } catch (e) {
+      log("debug", "Checking granted ports failed: " + e.message);
+      return false;
+    }
+    if (!known.length || state.userDisconnected || state.busy || state.session) return false;
+    return openTransport(known[0], { silent: true, connectMessage: "Auto-connected via USB." });
+  }
+
+  function changeFontSize(delta) {
+    const next = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, state.fontSize + delta));
+    if (next === state.fontSize) return;
+    state.fontSize = next;
+    term.options.fontSize = next;
+    fitTerminal();
+    refreshControls();
+  }
+
+  $("connect").addEventListener("click", connect);
+  $("disconnect").addEventListener("click", () => disconnect({ userInitiated: true }));
+  $("btn-font-dec").addEventListener("click", () => changeFontSize(-1));
+  $("btn-font-inc").addEventListener("click", () => changeFontSize(1));
+
+  $("btn-history").addEventListener("click", (e) => {
+    e.stopPropagation();
+    setHistoryOpen(!state.historyOpen);
+  });
+  $("btn-history-clear").addEventListener("click", () => {
+    state.history = [];
+    saveHistory(state.history);
+    renderHistoryMenu();
+  });
+  document.addEventListener("click", (e) => {
+    if (!state.historyOpen) return;
+    const wrap = $("btn-history").closest(".cli-history-wrap");
+    if (wrap && !wrap.contains(e.target)) setHistoryOpen(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.historyOpen) {
+      setHistoryOpen(false);
+      $("btn-history").focus();
+    }
+  });
+
+  $("btn-ctrl-c").addEventListener("click", () => {
+    if (!state.session) return;
+    state.lineBuffer = "";
+    state.session.sendCtrlC().catch((e) => log("error", "Send Ctrl+C failed: " + e.message));
+    term.focus();
+  });
+
+  $("btn-clear").addEventListener("click", () => {
+    term.clear();
+    term.focus();
+  });
+
+  $("btn-download").addEventListener("click", () => {
+    const serialized = serializeAddon.serialize({ excludeModes: true, excludeAltBuffer: true });
+    const plain = stripAnsi(serialized);
+    triggerTextDownload(plain, "cli-dump.txt");
+    track("cli_download_log", { bytes: plain.length });
+  });
+
+  if (navigator.serial && typeof navigator.serial.addEventListener === "function") {
+    navigator.serial.addEventListener("connect", () => {
+      tryAutoConnect();
+    });
+  }
+
+  window.addEventListener("beforeunload", () => {
+    if (state.session) state.session.stop().catch(() => {});
+    if (state.transport) state.transport.close().catch(() => {});
+  });
+
+  refreshControls();
+  tryAutoConnect().then((connected) => {
+    if (!connected && !state.session && !state.busy) {
+      term.writeln("Flipware Serial CLI — click Connect to open a USB serial session.");
+    }
+  });
+
+  return { state, connect, disconnect, tryAutoConnect, changeFontSize, fitTerminal };
+}
+
+if (!window.__FLIPWARE_CLI_NO_AUTO_INIT__) {
+  initCliPage();
+}
