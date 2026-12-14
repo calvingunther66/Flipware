@@ -19,7 +19,6 @@
 // Written only by the control thread, read from anywhere.
 static volatile bool expansion_module_present = false;
 static volatile bool expansion_connection_established = false;
-static volatile uint32_t expansion_connection_generation = 0;
 
 bool expansion_is_module_present(void) {
     return expansion_module_present;
@@ -27,10 +26,6 @@ bool expansion_is_module_present(void) {
 
 bool expansion_is_connection_established(void) {
     return expansion_connection_established;
-}
-
-uint32_t expansion_get_connection_generation(void) {
-    return expansion_connection_generation;
 }
 
 // Asked by the SD HAL before an I/O error retry cuts ext3.3V (header pin 9).
@@ -268,9 +263,6 @@ static void expansion_control_handler_connection_established(
     }
 
     instance->state = ExpansionStateConnectionEstablished;
-    uint32_t next_gen = expansion_connection_generation + 1;
-    if(next_gen == 0) next_gen = 1;
-    expansion_connection_generation = next_gen;
 }
 
 static void

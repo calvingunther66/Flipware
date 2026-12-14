@@ -15,9 +15,18 @@
 #define TAG "ExpansionSrv"
 
 static volatile uint32_t expansion_connection_baud_rate = 0;
+// Bumped here on the worker thread at the handshake, before the module can
+// send its capability hello on the same thread. Bumping it later on the
+// control thread let a fast hello be stamped with the old generation, and
+// coproc then never saw matching capabilities (offload stayed off).
+static volatile uint32_t expansion_connection_generation = 0;
 
 uint32_t expansion_get_connection_baud_rate(void) {
     return expansion_connection_baud_rate;
+}
+
+uint32_t expansion_get_connection_generation(void) {
+    return expansion_connection_generation;
 }
 
 // Was 768 bytes, sized for the original shallow call depth (frame
@@ -514,6 +523,9 @@ static bool expansion_worker_handle_state_handshake(
             instance->state = ExpansionWorkerStateConnected;
             instance->tx_semaphore = furi_semaphore_alloc(1, 1);
             expansion_connection_baud_rate = baud_rate;
+            uint32_t next_gen = expansion_connection_generation + 1;
+            if(next_gen == 0) next_gen = 1;
+            expansion_connection_generation = next_gen;
             instance->callback(instance->cb_context, ExpansionWorkerCallbackReasonConnected);
             // Send response at previous baud rate
             if(!expansion_worker_send_status_response(instance, ExpansionFrameErrorNone)) break;
