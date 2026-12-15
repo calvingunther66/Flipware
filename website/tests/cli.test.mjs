@@ -341,7 +341,17 @@ function createFakeSerialPort(onWrite) {
   return port;
 }
 
-async function openCliPage({ serial = true, knownPorts = [], requestPortFn = null, initialHistory = null } = {}) {
+async function openCliPage({
+  serial = true,
+  knownPorts = [],
+  requestPortFn = null,
+  initialHistory = null,
+  initialFontSize = null,
+  initialDump = null,
+  cachedDeviceName = null,
+  manualDisconnect = false,
+  retryDelaysMs = undefined,
+} = {}) {
   const dom = new JSDOM(cliHtml, { url: "https://flipware-fw.dev/cli/" });
   const { window } = dom;
   const fakeDeps = createFakeTerminalDeps();
@@ -367,14 +377,36 @@ async function openCliPage({ serial = true, knownPorts = [], requestPortFn = nul
   if (initialHistory) {
     window.localStorage.setItem("flipware-cli-history", JSON.stringify(initialHistory));
   }
+  if (initialFontSize !== null) {
+    window.localStorage.setItem("cli-fontSize", String(initialFontSize));
+  }
+  if (initialDump !== null) {
+    window.localStorage.setItem("cli-dump", initialDump);
+  }
+  if (cachedDeviceName !== null) {
+    window.sessionStorage.setItem("flipware_device_name", cachedDeviceName);
+  }
+  if (manualDisconnect) {
+    window.sessionStorage.setItem("flipware_manual_disconnect", "1");
+  }
 
   Object.defineProperty(window, "isSecureContext", { value: true });
+  const serialListeners = new Map();
   const nav = serial
     ? {
         serial: {
           requestPort: requestPortFn || (async () => createFakeSerialPort()),
-          getPorts: async () => knownPorts,
-          addEventListener() {},
+          getPorts: async () => (typeof knownPorts === "function" ? knownPorts() : knownPorts),
+          addEventListener(type, fn) {
+            if (!serialListeners.has(type)) serialListeners.set(type, new Set());
+            serialListeners.get(type).add(fn);
+          },
+          removeEventListener(type, fn) {
+            serialListeners.get(type)?.delete(fn);
+          },
+          dispatch(type, evt = {}) {
+            for (const fn of serialListeners.get(type) || []) fn(evt);
+          },
         },
       }
     : {};
@@ -388,6 +420,7 @@ async function openCliPage({ serial = true, knownPorts = [], requestPortFn = nul
     HTMLElement: window.HTMLElement,
     URL: window.URL,
     localStorage: window.localStorage,
+    sessionStorage: window.sessionStorage,
   });
   Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
 
@@ -396,10 +429,11 @@ async function openCliPage({ serial = true, knownPorts = [], requestPortFn = nul
     Terminal: fakeDeps.FakeTerminal,
     FitAddon: fakeDeps.FakeFitAddon,
     SerializeAddon: fakeDeps.FakeSerializeAddon,
+    ...(retryDelaysMs !== undefined ? { retryDelaysMs } : {}),
   });
 
   const $ = (id) => window.document.getElementById(id);
-  return { window, $, ctrl, fakeDeps, downloads };
+  return { window, nav, $, ctrl, fakeDeps, downloads, mod };
 }
 
 test("/cli/ shows unsupported browser warning when Web Serial is unavailable", async () => {
@@ -785,4 +819,200 @@ test("vendored xterm browser ESM assets exist and export expected symbols", asyn
   assert.equal(typeof xtermMod.Terminal, "function");
   assert.equal(typeof fitMod.FitAddon, "function");
   assert.equal(typeof serMod.SerializeAddon, "function");
+});
+
+// ---- FlipperConnection migration & session persistence tests -------------
+
+test("/cli/ retries port-busy errors during auto-reconnect and connects when port frees up", async () => {
+  let openAttempts = 0;
+  const flakyPort = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit("Welcome to Flipper Zero\r\n>: "), 5);
+    }
+  });
+  const origOpen = flakyPort.open.bind(flakyPort);
+  flakyPort.open = async () => {
+    openAttempts++;
+    if (openAttempts === 1) throw Object.assign(new Error("Port busy"), { name: "NetworkError" });
+    if (openAttempts === 2) throw Object.assign(new Error("Port open"), { name: "InvalidStateError" });
+    return origOpen();
+  };
+
+  const { $, fakeDeps } = await openCliPage({
+    knownPorts: [flakyPort],
+    retryDelaysMs: [10, 15],
+  });
+
+  await until(() => !$("connected-bar").hidden, "auto-connected after port-busy retries");
+  assert.equal(openAttempts, 3);
+  assert.match($("connect-status").textContent, /Auto-connected via USB/);
+  assert.match(fakeDeps.instances[0].buffer.join(""), /Welcome to Flipper Zero/);
+});
+
+test("/cli/ honors flipware_manual_disconnect in sessionStorage and clears it on serial connect event", async () => {
+  const knownPort = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit(">: "), 5);
+    }
+  });
+
+  // 1. Auto-connects when flag is unset; clicking Disconnect sets sessionStorage opt-out.
+  const first = await openCliPage({ knownPorts: [knownPort] });
+  await until(() => !first.$("connected-bar").hidden, "initial auto-connect");
+  first.$("disconnect").click();
+  await until(() => first.$("connected-bar").hidden, "manual disconnect");
+  assert.equal(first.window.sessionStorage.getItem("flipware_manual_disconnect"), "1");
+
+  // 2. Reload with flipware_manual_disconnect=1 skips auto-reconnect.
+  let getPortsCalls = 0;
+  const secondPort = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit(">: "), 5);
+    }
+  });
+  const second = await openCliPage({
+    knownPorts: () => {
+      getPortsCalls++;
+      return [secondPort];
+    },
+    manualDisconnect: true,
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(second.$("connected-bar").hidden, true);
+  assert.equal(getPortsCalls, 0);
+
+  // 3. Web Serial connect event clears opt-out and reconnects.
+  second.nav.serial.dispatch("connect");
+  await until(() => !second.$("connected-bar").hidden, "reconnected after serial connect event");
+  assert.equal(second.window.sessionStorage.getItem("flipware_manual_disconnect"), null);
+});
+
+test("/cli/ tears down on pagehide without setting manual disconnect and saves cli-dump", async () => {
+  const port = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit("Welcome to Flipper Zero\r\n>: "), 5);
+    }
+  });
+
+  const { window, $, ctrl } = await openCliPage({ knownPorts: [port] });
+  await until(() => !$("connected-bar").hidden, "connected before pagehide");
+
+  window.dispatchEvent(new window.Event("pagehide"));
+  await until(() => port.closed && !ctrl.state.session, "port closed on pagehide");
+
+  assert.equal(window.sessionStorage.getItem("flipware_manual_disconnect"), null);
+  assert.match(window.localStorage.getItem("cli-dump") || "", /Welcome to Flipper Zero/);
+});
+
+test("/cli/ uses describePortOpenError() on manual connect open failures", async () => {
+  const deniedPort = createFakeSerialPort();
+  deniedPort.open = async () => {
+    throw Object.assign(new Error("Permission denied"), { name: "SecurityError" });
+  };
+
+  const { $ } = await openCliPage({ requestPortFn: async () => deniedPort });
+  $("connect").click();
+  await until(() => $("connect-status").classList.contains("bad"), "bad status shown");
+  assert.match($("connect-status").textContent, /blocked access|USB permissions/i);
+});
+
+test("/cli/ displays cached device name and updates #cli-device-name from hardware_name output", async () => {
+  const port = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit(">: "), 5);
+      return;
+    }
+    const str = new TextDecoder().decode(bytes);
+    if (str.includes("\r")) {
+      // Split hardware_name line across two chunks with ANSI coloring
+      setTimeout(() => p.emit("\r\n\x1b[32mhardware_name\x1b[0m        : "), 5);
+      setTimeout(() => p.emit("Mochi\r\n>: "), 12);
+    }
+  });
+
+  const { window, $, fakeDeps } = await openCliPage({
+    knownPorts: [port],
+    cachedDeviceName: "Flippy",
+  });
+  await until(() => !$("connected-bar").hidden, "connected with cached name");
+  assert.equal($("cli-device-name").textContent, "Flippy");
+
+  fakeDeps.instances[0].simulateInput("device_info\r");
+  await until(() => $("cli-device-name").textContent === "Mochi", "device name updated from output");
+  assert.equal(window.sessionStorage.getItem("flipware_device_name"), "Mochi");
+});
+
+test("/cli/ persists cli-fontSize in localStorage and clamps out-of-range values", async () => {
+  const { window, $, fakeDeps } = await openCliPage({ initialFontSize: 99 });
+  const term = fakeDeps.instances[0];
+  assert.equal(term.options.fontSize, 24, "clamped to MAX_FONT_SIZE");
+  assert.equal($("btn-font-inc").disabled, true);
+
+  $("btn-font-dec").click();
+  assert.equal(term.options.fontSize, 23);
+  assert.equal(window.localStorage.getItem("cli-fontSize"), "23");
+
+  const low = await openCliPage({ initialFontSize: 2 });
+  assert.equal(low.fakeDeps.instances[0].options.fontSize, 10, "clamped to MIN_FONT_SIZE");
+  assert.equal(low.$("btn-font-dec").disabled, true);
+});
+
+test("/cli/ restores previous session from cli-dump, announces politely, preserves it across auto-connect, and caps tail at 256 KB", async () => {
+  // Delay auto-connect so user clicks Restore previous session before connection finishes.
+  let openAttempts = 0;
+  const delayedPort = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit("Welcome back\r\n>: "), 5);
+    }
+  });
+  const origOpen = delayedPort.open.bind(delayedPort);
+  delayedPort.open = async () => {
+    openAttempts++;
+    if (openAttempts === 1) throw Object.assign(new Error("Port busy"), { name: "NetworkError" });
+    return origOpen();
+  };
+
+  const { window, $, fakeDeps, mod } = await openCliPage({
+    knownPorts: [delayedPort],
+    initialDump: "previous-line-1\r\n>: uptime\r\n",
+    retryDelaysMs: [40],
+  });
+
+  const term = fakeDeps.instances[0];
+  const restoreBtn = $("btn-restore-session");
+  assert.equal(restoreBtn.hidden, false, "Restore previous session button visible when cli-dump is non-empty");
+
+  restoreBtn.focus();
+  restoreBtn.click();
+  assert.equal(restoreBtn.hidden, true, "Restore button hides after click");
+  assert.match(term.buffer.join(""), /previous-line-1/);
+  assert.match($("a11y-announce-polite").textContent, /restored/i);
+
+  // Wait for auto-connect to complete — restored scrollback must still be present!
+  await until(() => !$("connected-bar").hidden, "auto-connected after restore");
+  const fullBuffer = term.buffer.join("");
+  assert.match(fullBuffer, /previous-line-1/, "restored scrollback preserved across auto-connect");
+  assert.match(fullBuffer, /Welcome back/, "new session output appended after restored scrollback");
+
+  // Tail-capping helper keeps trailing 256 KB and storage quota errors do not throw
+  const huge = "A".repeat(300 * 1024) + "TAIL_MARKER";
+  const capped = mod.capDumpTail(huge);
+  assert.ok(new TextEncoder().encode(capped).byteLength <= mod.MAX_DUMP_BYTES);
+  assert.ok(capped.endsWith("TAIL_MARKER"));
+
+  const quotaStorage = {
+    getItem() {
+      throw new Error("SecurityError");
+    },
+    setItem() {
+      throw Object.assign(new Error("Quota exceeded"), { name: "QuotaExceededError" });
+    },
+    removeItem() {
+      throw new Error("SecurityError");
+    },
+  };
+  assert.doesNotThrow(() => mod.saveSessionDump("hello", quotaStorage));
+  assert.equal(mod.loadSessionDump(quotaStorage), "");
+  assert.doesNotThrow(() => mod.saveFontSize(16, quotaStorage));
+  assert.equal(mod.loadFontSize(quotaStorage), mod.DEFAULT_FONT_SIZE);
 });
