@@ -17,6 +17,7 @@ import {
   createImageRewriter,
   copyReferencedImages,
   extractPlainTextExcerpt,
+  parseFaqItems,
 } from "../scripts/build-docs.mjs";
 import { searchDocs, buildSnippet, initDocsPage } from "../public/js/docs-page.js";
 
@@ -241,4 +242,13 @@ test("extractPlainTextExcerpt strips fenced code blocks", () => {
   assert.match(excerpt, /Intro paragraph/);
   assert.match(excerpt, /Outro/);
   assert.doesNotMatch(excerpt, /secret_code_block/);
+});
+
+test("parseFaqItems decodes HTML entities in a single pass without double-unescaping", () => {
+  const items = parseFaqItems(
+    `<details id="entities"><summary>A &amp;lt;b&amp;gt; &amp; &mdash; B</summary><p>&amp;quot;hi&amp;quot; &lt;code&gt;x&lt;/code&gt; &#39;ok&#39;</p></details>`,
+  );
+  assert.equal(items.length, 1);
+  assert.equal(items[0].title, "A &lt;b&gt; & — B");
+  assert.equal(items[0].excerpt, "&quot;hi&quot; <code>x</code> 'ok'");
 });

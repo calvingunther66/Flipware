@@ -281,15 +281,19 @@ export function extractPlainTextExcerpt(md, maxChars = 900) {
   return (lastSpace > maxChars * 0.7 ? cut.slice(0, lastSpace) : cut).trim() + "…";
 }
 
+const HTML_ENTITIES = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+  "&mdash;": "—",
+};
+
 function stripHtmlTags(html) {
   return String(html ?? "")
     .replace(/<[^>]+>/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&mdash;/g, "—")
+    .replace(/&(?:amp|lt|gt|quot|#39|mdash);/g, (entity) => HTML_ENTITIES[entity])
     .replace(/\s+/g, " ")
     .trim();
 }
