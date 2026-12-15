@@ -16,7 +16,7 @@ extern "C" {
 #define SCRIPT_STATE_STRING_START (-5)
 #define SCRIPT_STATE_WAIT_FOR_BTN (-6)
 
-#define FILE_BUFFER_LEN 16
+#define FILE_BUFFER_LEN 512
 
 #define HID_MOUSE_INVALID 0
 #define HID_MOUSE_NONE    0
@@ -32,8 +32,8 @@ struct BadUsbScript {
 
     FuriString* file_path;
     uint8_t file_buf[FILE_BUFFER_LEN + 1];
-    uint8_t buf_start;
-    uint8_t buf_len;
+    uint16_t buf_start;
+    uint16_t buf_len;
     bool file_end;
 
     uint32_t defdelay;
