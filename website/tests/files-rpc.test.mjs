@@ -156,3 +156,24 @@ test("RPC backupCreate and backupRestore: round-trip /int files via archive on /
   assert.equal(new TextDecoder().decode(flipper.files.get("/int/.bt.settings")), "bt-config-v1");
   assert.equal(new TextDecoder().decode(flipper.files.get("/int/custom/key.txt")), "secret-key");
 });
+
+test("RPC appStart: encodes PB_App.StartRequest against flipper.proto and surfaces app errors", async () => {
+  const { flipper, session } = await connect();
+  await session.appStart("/ext/apps/Sub-GHz/subghz_remote.fap", "arg1");
+  assert.deepEqual(flipper.startedApps, [
+    { name: "/ext/apps/Sub-GHz/subghz_remote.fap", args: "arg1" },
+  ]);
+
+  const locked = await connect({ appStartError: "ERROR_APP_SYSTEM_LOCKED" });
+  await assert.rejects(
+    locked.session.appStart("/ext/apps/Sub-GHz/subghz_remote.fap"),
+    (e) => e instanceof RpcError && e.status === "ERROR_APP_SYSTEM_LOCKED",
+  );
+
+  const cantStart = await connect({ appStartError: "ERROR_APP_CANT_START" });
+  await assert.rejects(
+    cantStart.session.appStart("/ext/apps/Tools/broken.fap"),
+    (e) => e instanceof RpcError && e.status === "ERROR_APP_CANT_START",
+  );
+});
+

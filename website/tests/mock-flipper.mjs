@@ -29,6 +29,8 @@ const STATUS = {
   DENIED: 9,
   INVALID_NAME: 10,
   INVALID_PARAMETERS: 15,
+  APP_CANT_START: 16,
+  APP_SYSTEM_LOCKED: 17,
   DIR_NOT_EMPTY: 18,
 };
 
@@ -71,6 +73,7 @@ export class MockFlipper {
       failWritePath: null,
       screenStreamError: null,
       stopScreenStreamError: null,
+      appStartError: null,
       initialFrame: undefined,
       frameOnInput: false,
       chunkOut: 7,
@@ -89,6 +92,7 @@ export class MockFlipper {
     this.writing = null; // { id, path, parts }
     this.streaming = false;
     this.inputEvents = [];
+    this.startedApps = [];
     this.rebooted = null;
     this.updateRequested = null;
     this.listeners = [];
@@ -508,6 +512,19 @@ export class MockFlipper {
       case "systemRebootRequest":
         this.rebooted = m.systemRebootRequest.mode || 0;
         return;
+      case "appStartRequest": {
+        const req = m.appStartRequest || {};
+        this.startedApps.push({ name: req.name || "", args: req.args || "" });
+        if (!req.name) return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
+        if (this.opts.appStartError) {
+          const errStatus =
+            typeof this.opts.appStartError === "string"
+              ? this.Main.root.lookupEnum("PB.CommandStatus").values[this.opts.appStartError] ?? STATUS.ERROR
+              : this.opts.appStartError;
+          return this._reply(id, undefined, { status: errStatus });
+        }
+        return this._reply(id);
+      }
       case "guiStartScreenStreamRequest":
         if (this.opts.screenStreamError) {
           return this._reply(id, undefined, { status: this.opts.screenStreamError });

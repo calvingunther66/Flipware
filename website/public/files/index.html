@@ -214,7 +214,37 @@
       <p id="editor-path" class="editor-path"></p>
     </div>
     <div class="editor-body">
-      <textarea id="editor-textarea" class="editor-textarea" aria-label="File content editor" rows="14" spellcheck="false"></textarea>
+      <section id="editor-waveform-section" class="waveform-panel" aria-label="Signal waveform preview" hidden>
+        <div class="waveform-header">
+          <div class="waveform-title-group">
+            <span class="waveform-title">Signal Waveform</span>
+            <span class="waveform-sep" aria-hidden="true">|</span>
+            <span id="waveform-meta" class="waveform-meta"></span>
+          </div>
+          <div class="waveform-controls">
+            <select id="waveform-signal-select" class="waveform-select" aria-label="Select IR signal" hidden></select>
+            <button type="button" class="btn btn-xs waveform-btn" id="waveform-zoom-out" aria-label="Zoom out waveform">Zoom -</button>
+            <button type="button" class="btn btn-xs waveform-btn" id="waveform-zoom-in" aria-label="Zoom in waveform">Zoom +</button>
+            <button type="button" class="btn btn-xs waveform-btn waveform-btn-muted" id="waveform-reset" aria-label="Reset waveform zoom and pan">Reset</button>
+          </div>
+        </div>
+        <div id="waveform-stage" class="waveform-stage">
+          <canvas id="waveform-canvas" class="waveform-canvas" tabindex="0" role="img" aria-label="Signal waveform preview"></canvas>
+          <div id="waveform-tooltip" class="waveform-tooltip" role="status" aria-live="polite" hidden>
+            <span id="waveform-tooltip-dot" class="waveform-tooltip-dot is-high" aria-hidden="true"></span>
+            <span id="waveform-tooltip-text"></span>
+          </div>
+        </div>
+        <p id="waveform-empty" class="waveform-empty" hidden></p>
+      </section>
+
+      <div id="editor-code-wrap" class="editor-code-wrap" data-highlighted="false">
+        <div id="editor-gutter" class="editor-gutter" aria-hidden="true" hidden></div>
+        <div class="editor-stack">
+          <pre id="editor-highlight" class="editor-highlight" aria-hidden="true" hidden><code id="editor-highlight-code"></code></pre>
+          <textarea id="editor-textarea" class="editor-textarea" aria-label="File content editor" rows="14" spellcheck="false"></textarea>
+        </div>
+      </div>
       <p id="editor-error" class="status bad" role="alert"></p>
     </div>
     <div class="editor-footer">
