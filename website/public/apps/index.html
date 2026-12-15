@@ -63,23 +63,37 @@
           <label class="sr-only" for="app-search">Search apps</label>
           <input type="search" id="app-search" class="apps-search" placeholder="Search apps...">
         </div>
-        <div class="category-filters" role="group" aria-label="Filter by category">
-          <button type="button" class="category-btn active" data-category="All" aria-pressed="true">All</button>
-          <button type="button" class="category-btn" data-category="Sub-GHz" aria-pressed="false">Sub-GHz</button>
-          <button type="button" class="category-btn" data-category="NFC" aria-pressed="false">NFC</button>
-          <button type="button" class="category-btn" data-category="Infrared" aria-pressed="false">Infrared</button>
-          <button type="button" class="category-btn" data-category="GPIO" aria-pressed="false">GPIO</button>
-          <button type="button" class="category-btn" data-category="Tools" aria-pressed="false">Tools</button>
+        <div class="apps-toolbar-controls">
+          <label class="sr-only" for="app-sort">Sort apps</label>
+          <select id="app-sort" class="apps-sort" aria-label="Sort apps">
+            <option value="popular" selected>Sort: Most popular</option>
+            <option value="updated">Sort: Recently updated</option>
+            <option value="name">Sort: Name (A-Z)</option>
+          </select>
+          <div id="apps-status-bar" class="apps-status-bar" hidden>
+            <div class="status-filters" role="group" aria-label="Filter by install status">
+              <button type="button" class="status-filter-btn active" data-status="all" aria-pressed="true">All</button>
+              <button type="button" class="status-filter-btn" data-status="installed" aria-pressed="false">Installed</button>
+              <button type="button" class="status-filter-btn" data-status="updates" aria-pressed="false">Updates</button>
+            </div>
+            <button type="button" class="btn primary btn-sm" id="update-all-btn" hidden>Update all</button>
+          </div>
         </div>
       </div>
 
-      <div id="apps-status-bar" class="apps-status-bar" hidden>
-        <div class="status-filters" role="group" aria-label="Filter by install status">
-          <button type="button" class="status-filter-btn active" data-status="all" aria-pressed="true">All</button>
-          <button type="button" class="status-filter-btn" data-status="installed" aria-pressed="false">Installed</button>
-          <button type="button" class="status-filter-btn" data-status="updates" aria-pressed="false">Updates</button>
-        </div>
-        <button type="button" class="btn primary btn-sm" id="update-all-btn" hidden>Update all</button>
+      <div id="category-filters" class="category-filters" role="group" aria-label="Filter by category">
+        <button type="button" class="category-btn active" data-category="All" aria-pressed="true">All <span class="category-count"></span></button>
+        <button type="button" class="category-btn" data-category="Sub-GHz" aria-pressed="false">Sub-GHz <span class="category-count"></span></button>
+        <button type="button" class="category-btn" data-category="RFID" aria-pressed="false">RFID <span class="category-count"></span></button>
+        <button type="button" class="category-btn" data-category="NFC" aria-pressed="false">NFC <span class="category-count"></span></button>
+        <button type="button" class="category-btn" data-category="Infrared" aria-pressed="false">Infrared <span class="category-count"></span></button>
+        <button type="button" class="category-btn" data-category="GPIO" aria-pressed="false">GPIO <span class="category-count"></span></button>
+        <button type="button" class="category-btn" data-category="iButton" aria-pressed="false">iButton <span class="category-count"></span></button>
+        <button type="button" class="category-btn" data-category="USB" aria-pressed="false">USB <span class="category-count"></span></button>
+        <button type="button" class="category-btn" data-category="Games" aria-pressed="false">Games <span class="category-count"></span></button>
+        <button type="button" class="category-btn" data-category="Media" aria-pressed="false">Media <span class="category-count"></span></button>
+        <button type="button" class="category-btn" data-category="Tools" aria-pressed="false">Tools <span class="category-count"></span></button>
+        <button type="button" class="category-btn" data-category="Bluetooth" aria-pressed="false">Bluetooth <span class="category-count"></span></button>
       </div>
 
       <p id="catalog-status" class="status" role="status" aria-live="polite">Loading apps…</p>
@@ -109,6 +123,27 @@
     <p>This site uses Google Analytics to count visits and see which parts people read, so we know
       what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
   </footer>
+
+  <dialog id="app-detail-dialog" class="modal app-detail-modal" aria-labelledby="app-detail-title">
+    <div class="app-detail-shell">
+      <button type="button" id="app-detail-close" class="app-detail-close" aria-label="Close app details">×</button>
+      <div class="app-detail-header">
+        <div id="app-detail-icon" class="app-icon-wrap app-detail-icon-wrap" aria-hidden="true"></div>
+        <div class="app-detail-heading">
+          <div class="app-detail-title-row">
+            <h2 id="app-detail-title" class="app-detail-title"></h2>
+            <span id="app-detail-curated" class="app-badge app-badge-curated" hidden>Flipware curated</span>
+          </div>
+          <p id="app-detail-meta" class="app-detail-meta"></p>
+        </div>
+      </div>
+      <div id="app-detail-screenshots" class="app-detail-screenshots" hidden></div>
+      <div id="app-detail-desc" class="app-detail-desc"></div>
+      <p id="app-detail-error" class="status bad app-error" hidden></p>
+      <div id="app-detail-links" class="app-detail-links" hidden></div>
+      <div id="app-detail-actions" class="app-detail-actions"></div>
+    </div>
+  </dialog>
 
   <dialog id="consent" class="consent" aria-label="Analytics consent">
     <h2 class="consent-title">Analytics consent</h2>

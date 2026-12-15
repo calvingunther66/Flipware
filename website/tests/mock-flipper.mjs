@@ -89,6 +89,7 @@ export class MockFlipper {
     this.writing = null; // { id, path, parts }
     this.streaming = false;
     this.inputEvents = [];
+    this.startedApps = [];
     this.rebooted = null;
     this.updateRequested = null;
     this.listeners = [];
@@ -534,6 +535,18 @@ export class MockFlipper {
           this.sendScreenFrame(updated, 0);
         }
         return;
+      }
+      case "appStartRequest": {
+        if (this.opts.appStartError) {
+          const errStatus =
+            typeof this.opts.appStartError === "string"
+              ? this.Main.root.lookupEnum("PB.CommandStatus").values[this.opts.appStartError] ?? STATUS.ERROR
+              : this.opts.appStartError;
+          return this._reply(id, undefined, { status: errStatus });
+        }
+        const req = m.appStartRequest || {};
+        this.startedApps.push({ name: req.name || "", args: req.args || "" });
+        return this._reply(id);
       }
       case "stopSession":
         this.mode = "text";

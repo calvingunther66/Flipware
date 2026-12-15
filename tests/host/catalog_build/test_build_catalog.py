@@ -63,6 +63,24 @@ class TestBuildCatalog(unittest.TestCase):
                 self.assertEqual(item["sha256"], hashlib.sha256(fap_bytes).hexdigest())
                 self.assertEqual(item["md5"], hashlib.md5(fap_bytes).hexdigest())
                 self.assertEqual(item["api_version"], api_version)
+                self.assertEqual(item["alias"], item["id"])
+                self.assertEqual(item["source"], "flipware")
+
+    def test_all_eleven_categories_are_allowed(self):
+        expected = {
+            "Sub-GHz",
+            "RFID",
+            "NFC",
+            "Infrared",
+            "GPIO",
+            "iButton",
+            "USB",
+            "Games",
+            "Media",
+            "Tools",
+            "Bluetooth",
+        }
+        self.assertEqual(build_catalog.ALLOWED_CATEGORIES, expected)
 
 
 if __name__ == "__main__":

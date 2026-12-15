@@ -4,12 +4,15 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
 import { MockFlipper, loadProto } from "./mock-flipper.mjs";
-import { RpcSession } from "../public/js/flipper/rpc.js";
+import { RpcSession, RpcError } from "../public/js/flipper/rpc.js";
+import { encodeMain, MAIN } from "../public/js/flipper/protobuf.js";
 import {
   APPS_DIR,
+  CATEGORIES,
   AppInstallError,
   checkApiCompatibility,
   filterApps,
+  sortApps,
   getAppStatus,
   scanInstalledApps,
   installApp,
@@ -247,4 +250,58 @@ test("uninstallApp deletes only the single .fap file and preserves /ext/apps_dat
     (err) => err instanceof AppInstallError,
   );
   await session.stop();
+});
+
+test("CATEGORIES covers all 11 Flipper categories and sortApps sorts by popular, updated, and name", () => {
+  assert.deepEqual(CATEGORIES, [
+    "All",
+    "Sub-GHz",
+    "RFID",
+    "NFC",
+    "Infrared",
+    "GPIO",
+    "iButton",
+    "USB",
+    "Games",
+    "Media",
+    "Tools",
+    "Bluetooth",
+  ]);
+
+  const apps = [
+    { id: "z", name: "Zebra Tool", downloads: 50, updated_at: 200 },
+    { id: "a", name: "Alpha Game", downloads: 500, updated_at: 100 },
+    { id: "m", name: "Mid App", downloads: 150, updated_at: 300 },
+  ];
+  assert.deepEqual(sortApps(apps, "popular").map((a) => a.id), ["a", "m", "z"]);
+  assert.deepEqual(sortApps(apps, "updated").map((a) => a.id), ["m", "z", "a"]);
+  assert.deepEqual(sortApps(apps, "name").map((a) => a.id), ["a", "m", "z"]);
+});
+
+test("encodeMain encodes appStartRequest matching flipper.proto and RpcSession.startApp launches apps", async () => {
+  assert.equal(MAIN.appStartRequest, 16);
+  const encoded = encodeMain({
+    commandId: 7,
+    type: "appStartRequest",
+    args: { name: "/ext/apps/Sub-GHz/subghz_remote.fap", args: "" },
+  });
+  const root = await loadProto();
+  const Main = root.lookupType("PB.Main");
+  const decoded = Main.decodeDelimited(encoded);
+  assert.equal(decoded.commandId, 7);
+  assert.equal(decoded.content, "appStartRequest");
+  assert.equal(decoded.appStartRequest.name, "/ext/apps/Sub-GHz/subghz_remote.fap");
+  assert.equal(decoded.appStartRequest.args, "");
+
+  const { flipper, session } = await connectMock();
+  await session.startApp("/ext/apps/Sub-GHz/subghz_remote.fap", "--test");
+  assert.deepEqual(flipper.startedApps, [{ name: "/ext/apps/Sub-GHz/subghz_remote.fap", args: "--test" }]);
+  await session.stop();
+
+  const locked = await connectMock({ appStartError: "ERROR_APP_SYSTEM_LOCKED" });
+  await assert.rejects(
+    () => locked.session.startApp("/ext/apps/Sub-GHz/subghz_remote.fap"),
+    (err) => err instanceof RpcError && err.status === "ERROR_APP_SYSTEM_LOCKED",
+  );
+  await locked.session.stop();
 });

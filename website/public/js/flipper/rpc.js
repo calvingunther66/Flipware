@@ -401,6 +401,13 @@ export class RpcSession {
     await this.request("guiSendInputEventRequest", { key: k, type: t });
   }
 
+  async startApp(name, args = "") {
+    if (!name || typeof name !== "string") {
+      throw new Error("App name or path is required");
+    }
+    await this.request("appStartRequest", { name, args });
+  }
+
   // Write a whole file. The Flipper answers once, after the last chunk, or
   // early with an error; an early error stops the write.
   async writeFile(path, data, onProgress = () => {}) {

@@ -2,15 +2,18 @@
 // one-click SD card installer, updater, and uninstaller.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { WebSerialTransport, NoCliError } from "./flipper/rpc.js";
+import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
 import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
 import { inspectDevice } from "./flipper/installer.js";
 import { PackQueue } from "./flipper/packs.js";
 import { safeHttpUrl } from "./url.js";
 import { REPO } from "./releases-api.js";
 import {
+  CATEGORIES,
+  appSdPath,
   checkApiCompatibility,
   filterApps,
+  sortApps,
   getAppStatus,
   isValidFapFile,
   scanInstalledApps,
@@ -38,8 +41,11 @@ const state = {
   catalogLoaded: false,
   catalogFallback: false,
   catalogNotice: "",
+  upstreamDegraded: false,
+  upstreamNotice: "",
   query: "",
   category: "All",
+  sortBy: "popular", // "popular" | "updated" | "name"
   statusFilter: "all", // "all" | "installed" | "updates"
   transport: null,
   session: null,
@@ -50,6 +56,10 @@ const state = {
   installed: new Map(), // app.id -> { path, md5, status }
   progress: new Map(), // app.id -> { stage, percent }
   errors: new Map(), // app.id -> string
+  launching: new Set(), // app.id currently launching
+  detailAppId: null,
+  detailTriggerEl: null,
+  detailCache: new Map(), // uid -> detail payload
 };
 
 const prevQueueState = new Map();
@@ -106,8 +116,156 @@ function downloadUrlFor(app) {
   if (state.catalogFallback && app?.download_url) {
     return safeHttpUrl(app.download_url) || "#";
   }
+  if (typeof app?.download_path === "string" && app.download_path.startsWith("/api/apps/")) {
+    return app.download_path;
+  }
   if (!state.tag || !app?.file) return "#";
   return `/api/apps/download/${encodeURIComponent(state.tag)}/${encodeURIComponent(app.file)}`;
+}
+
+function formatDownloads(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num) || num <= 0) return "";
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M downloads`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}k downloads`;
+  return `${num} downloads`;
+}
+
+function createFallbackIconSvg(category) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("class", "pixel-art");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+
+  const rect = (x, y, w, h, stroke = false) => {
+    const r = document.createElementNS(ns, "rect");
+    r.setAttribute("x", String(x));
+    r.setAttribute("y", String(y));
+    r.setAttribute("width", String(w));
+    r.setAttribute("height", String(h));
+    if (stroke) {
+      r.setAttribute("stroke", "currentColor");
+      r.setAttribute("stroke-width", "1.5");
+    } else {
+      r.setAttribute("fill", "currentColor");
+    }
+    svg.append(r);
+  };
+
+  switch (category) {
+    case "Sub-GHz":
+      rect(7, 7, 2, 6);
+      rect(5, 4, 2, 2);
+      rect(9, 4, 2, 2);
+      rect(3, 2, 2, 2);
+      rect(11, 2, 2, 2);
+      rect(6, 13, 4, 1);
+      break;
+    case "NFC":
+    case "RFID":
+      rect(3, 3, 10, 10, true);
+      rect(6, 6, 4, 4);
+      break;
+    case "Infrared":
+      rect(7, 2, 2, 12);
+      rect(2, 7, 12, 2);
+      break;
+    case "GPIO":
+      rect(2, 3, 12, 10, true);
+      rect(4, 6, 2, 1);
+      rect(5, 7, 2, 1);
+      rect(4, 8, 2, 1);
+      rect(8, 9, 4, 1);
+      break;
+    case "Games":
+      rect(2, 4, 12, 8, true);
+      rect(4, 7, 3, 1);
+      rect(5, 6, 1, 3);
+      rect(10, 7, 1, 1);
+      rect(12, 6, 1, 1);
+      break;
+    case "Bluetooth":
+      rect(7, 2, 2, 12);
+      rect(9, 4, 2, 2);
+      rect(9, 10, 2, 2);
+      rect(5, 5, 2, 2);
+      rect(5, 9, 2, 2);
+      break;
+    case "USB":
+      rect(4, 2, 8, 4, true);
+      rect(3, 6, 10, 6);
+      rect(7, 12, 2, 2);
+      break;
+    case "Media":
+      rect(3, 3, 10, 10, true);
+      rect(6, 5, 2, 6);
+      rect(8, 6, 2, 4);
+      rect(10, 7, 1, 2);
+      break;
+    case "iButton":
+      rect(4, 4, 8, 8, true);
+      rect(6, 6, 4, 4, true);
+      break;
+    default:
+      rect(5, 3, 6, 4, true);
+      rect(3, 7, 10, 6);
+      break;
+  }
+  return svg;
+}
+
+function buildAppIcon(app) {
+  const wrap = document.createElement("div");
+  wrap.className = "app-icon-wrap";
+  wrap.setAttribute("aria-hidden", "true");
+  const iconUrl = safeHttpUrl(app?.icon_uri);
+  if (iconUrl) {
+    const img = document.createElement("img");
+    img.className = "app-icon";
+    img.src = iconUrl;
+    img.alt = "";
+    img.width = 24;
+    img.height = 24;
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.addEventListener("error", () => {
+      wrap.textContent = "";
+      wrap.append(createFallbackIconSvg(app?.category));
+    });
+    wrap.append(img);
+  } else {
+    wrap.append(createFallbackIconSvg(app?.category));
+  }
+  return wrap;
+}
+
+function renderCategoryFilters() {
+  const counts = new Map(CATEGORIES.map((c) => [c, 0]));
+  const baseApps = filterApps(state.apps, {
+    query: "",
+    category: "All",
+    status: state.statusFilter,
+    installedMap: state.installed,
+  });
+  counts.set("All", baseApps.length);
+  for (const app of baseApps) {
+    if (counts.has(app.category)) {
+      counts.set(app.category, counts.get(app.category) + 1);
+    }
+  }
+  const buttons = [...document.querySelectorAll(".category-btn")];
+  for (const btn of buttons) {
+    const cat = btn.dataset.category || "All";
+    const active = cat === state.category;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+    const countEl = btn.querySelector(".category-count");
+    if (countEl && state.catalogLoaded) {
+      countEl.textContent = String(counts.get(cat) ?? 0);
+    }
+  }
 }
 
 function inferFallbackCategory(fileName) {
@@ -324,6 +482,7 @@ function clearSessionState() {
   state.installed = new Map();
   state.statusFilter = "all";
   state.updatingAll = false;
+  state.launching.clear();
   progressScheduler.cancelAll();
   state.progress.clear();
 }
@@ -626,6 +785,39 @@ async function enqueueUpdateAll() {
   }
 }
 
+async function launchApp(app) {
+  if (!state.session || !state.device?.sdPresent || state.catalogFallback) return;
+  if (state.launching.has(app.id)) return;
+  state.errors.delete(app.id);
+  state.launching.add(app.id);
+  patchAppRow(app.id);
+  renderDetailModalIfOpen(app.id);
+
+  const label = app.name || app.file || app.id;
+  try {
+    const path = appSdPath(app);
+    await state.session.startApp(path, "");
+    log("info", `${app.file}: launched on Flipper (${path})`);
+    announcePolite(`Opened ${label} on Flipper.`, { force: true });
+    track("apps_launch", { app: app.id, category: app.category, result: "ok" });
+  } catch (e) {
+    let msg = e.message;
+    if (e instanceof RpcError && e.status === "ERROR_APP_SYSTEM_LOCKED") {
+      msg = "Another app is already running on your Flipper. Close it and try again.";
+    } else if (e instanceof RpcError && e.status === "ERROR_APP_CANT_START") {
+      msg = "Flipper couldn't start this app. Check that it is installed on the SD card.";
+    }
+    log("error", `Open ${app.file}: ${msg}`);
+    state.errors.set(app.id, msg);
+    announceAssertive(app.name ? `${app.name}: ${msg}` : msg);
+    track("apps_launch", { app: app.id, category: app.category, result: "error" });
+  } finally {
+    state.launching.delete(app.id);
+    patchAppRow(app.id);
+    renderDetailModalIfOpen(app.id);
+  }
+}
+
 // ---- App List Rendering --------------------------------------------------
 
 function syncAppRowError(info, app) {
@@ -645,7 +837,7 @@ function syncAppRowError(info, app) {
 
 function syncAppRowBadge(titleRow, app) {
   if (!titleRow) return;
-  let badge = titleRow.querySelector(".app-badge");
+  let badge = titleRow.querySelector(".app-badge-status");
   const connected = Boolean(state.session && state.device && !state.catalogFallback);
   const status = connected ? getAppStatus(app, state.installed) : "available";
 
@@ -654,14 +846,14 @@ function syncAppRowBadge(titleRow, app) {
       badge = document.createElement("span");
       titleRow.append(badge);
     }
-    badge.className = "app-badge app-badge-update";
+    badge.className = "app-badge app-badge-status app-badge-update";
     badge.textContent = "Update available";
   } else if (status === "installed") {
     if (!badge) {
       badge = document.createElement("span");
       titleRow.append(badge);
     }
-    badge.className = "app-badge app-badge-installed";
+    badge.className = "app-badge app-badge-status app-badge-installed";
     badge.textContent = "Installed";
   } else if (badge) {
     badge.remove();
@@ -720,9 +912,19 @@ function buildInstallButton(app) {
     uninstallBtn.dataset.action = "uninstall";
     uninstallBtn.textContent = "Uninstall";
     if (appName) uninstallBtn.setAttribute("aria-label", `Uninstall ${appName}`);
-    uninstallBtn.disabled = !state.device?.sdPresent;
+    uninstallBtn.disabled = !state.device?.sdPresent || state.launching.has(app.id);
     uninstallBtn.addEventListener("click", () => enqueueUninstall(app));
-    return [uninstallBtn];
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "btn primary btn-sm app-open-btn";
+    openBtn.dataset.action = "open";
+    openBtn.textContent = state.launching.has(app.id) ? "Opening…" : "Open on Flipper";
+    if (appName) openBtn.setAttribute("aria-label", `Open ${appName} on Flipper`);
+    openBtn.disabled = !state.device?.sdPresent || state.launching.has(app.id);
+    openBtn.addEventListener("click", () => launchApp(app));
+
+    return [uninstallBtn, openBtn];
   }
 
   const btn = document.createElement("button");
@@ -773,6 +975,11 @@ function renderAppRow(app) {
   row.dataset.category = app.category || "";
   row.dataset.appId = app.id || "";
 
+  const cardMain = document.createElement("div");
+  cardMain.className = "app-card-main";
+
+  const iconWrap = buildAppIcon(app);
+
   const info = document.createElement("div");
   info.className = "app-info";
 
@@ -784,10 +991,31 @@ function renderAppRow(app) {
 
   const title = document.createElement("h2");
   title.className = "app-title";
-  title.textContent = app.name;
+
+  const detailBtn = document.createElement("button");
+  detailBtn.type = "button";
+  detailBtn.className = "app-detail-trigger";
+  detailBtn.textContent = app.name;
+  detailBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openAppDetail(app, detailBtn);
+  });
+  title.append(detailBtn);
 
   titleRow.append(title);
+  if (app.curated || app.source === "flipware") {
+    const curatedBadge = document.createElement("span");
+    curatedBadge.className = "app-badge app-badge-curated";
+    curatedBadge.textContent = "Flipware curated";
+    titleRow.append(curatedBadge);
+  }
   syncAppRowBadge(titleRow, app);
+
+  head.append(titleRow);
+
+  const desc = document.createElement("p");
+  desc.className = "app-desc";
+  desc.textContent = app.description || "";
 
   const meta = document.createElement("span");
   meta.className = "app-meta";
@@ -795,18 +1023,18 @@ function renderAppRow(app) {
     app.category,
     app.version ? `v${app.version}` : "",
     `API ${app.api_version || state.apiVersion || "88.3"}`,
-    app.size ? formatBytes(app.size) : "",
+    formatDownloads(app.downloads) || (app.size ? formatBytes(app.size) : ""),
   ].filter(Boolean);
   meta.textContent = parts.join(" · ");
 
-  head.append(titleRow, meta);
-
-  const desc = document.createElement("p");
-  desc.className = "app-desc";
-  desc.textContent = app.description || "";
-
-  info.append(head, desc);
+  info.append(head, desc, meta);
   syncAppRowError(info, app);
+
+  cardMain.append(iconWrap, info);
+  cardMain.addEventListener("click", (e) => {
+    if (e.target.closest("button, a")) return;
+    openAppDetail(app, detailBtn);
+  });
 
   const actions = document.createElement("div");
   actions.className = "app-actions";
@@ -821,18 +1049,24 @@ function renderAppRow(app) {
   dl.addEventListener("click", () => track("apps_download", { app: app.id, category: app.category }));
   actions.append(dl);
 
+  const actionBtns = document.createElement("div");
+  actionBtns.className = "app-action-btns";
   if (isWebSerialAvailable()) {
-    actions.append(...buildInstallButton(app));
+    actionBtns.append(...buildInstallButton(app));
   }
+  actions.append(actionBtns);
 
-  row.append(info, actions);
+  row.append(cardMain, actions);
   return row;
 }
 
 function patchAppRow(appId) {
   const row = findAppRow(appId);
   const app = state.apps.find((a) => a.id === appId);
-  if (!row || !app) return;
+  if (!row || !app) {
+    renderDetailModalIfOpen(appId);
+    return;
+  }
 
   const info = row.querySelector(".app-info");
   if (info) {
@@ -842,13 +1076,15 @@ function patchAppRow(appId) {
 
   const actions = row.querySelector(".app-actions");
   if (!actions) return;
+  const btnContainer = actions.querySelector(".app-action-btns") || actions;
   const dl = actions.querySelector(".app-download");
-  const oldBtns = [...actions.querySelectorAll("button")];
+  const oldBtns = [...btnContainer.querySelectorAll("button")];
   const focusedBtn = oldBtns.find((b) => b === document.activeElement) || null;
 
   if (!isWebSerialAvailable()) {
     if (focusedBtn) transferFocus(focusedBtn, dl);
     for (const b of oldBtns) b.remove();
+    renderDetailModalIfOpen(appId);
     return;
   }
 
@@ -858,15 +1094,242 @@ function patchAppRow(appId) {
   if (focusedBtn && !firstEnabled) {
     transferFocus(focusedBtn, dl);
     for (const b of oldBtns) b.remove();
-    actions.append(...newBtns);
+    btnContainer.append(...newBtns);
+    renderDetailModalIfOpen(appId);
     return;
   }
 
-  actions.append(...newBtns);
+  btnContainer.append(...newBtns);
   if (focusedBtn && firstEnabled) {
     transferFocus(focusedBtn, firstEnabled);
   }
   for (const b of oldBtns) b.remove();
+  renderDetailModalIfOpen(appId);
+}
+
+// ---- App Detail Modal ----------------------------------------------------
+
+function isDialogOpen(dialog) {
+  return Boolean(dialog && (dialog.open || dialog.hasAttribute("open")));
+}
+
+function renderDetailModalActions(app) {
+  const actionsEl = $("app-detail-actions");
+  const errEl = $("app-detail-error");
+  if (errEl) {
+    const errMsg = state.errors.get(app.id);
+    if (errMsg) {
+      errEl.textContent = errMsg;
+      errEl.hidden = false;
+    } else {
+      errEl.textContent = "";
+      errEl.hidden = true;
+    }
+  }
+  if (!actionsEl) return;
+  actionsEl.textContent = "";
+
+  const dl = document.createElement("a");
+  dl.className = "btn btn-sm app-detail-download";
+  dl.href = downloadUrlFor(app);
+  dl.download = app.file || "";
+  dl.textContent = "Download .fap";
+  const appName = app.name || app.id || app.file;
+  if (appName) dl.setAttribute("aria-label", `Download .fap for ${appName}`);
+  dl.addEventListener("click", () => track("apps_download", { app: app.id, category: app.category }));
+  actionsEl.append(dl);
+
+  const right = document.createElement("div");
+  right.className = "app-detail-actions-right";
+  if (isWebSerialAvailable()) {
+    right.append(...buildInstallButton(app));
+  }
+  actionsEl.append(right);
+}
+
+function renderDetailModalIfOpen(appId) {
+  if (!state.detailAppId || state.detailAppId !== appId) return;
+  const dialog = $("app-detail-dialog");
+  if (!isDialogOpen(dialog)) return;
+  const app = state.apps.find((a) => a.id === appId);
+  if (app) renderDetailModalActions(app);
+}
+
+function applyDetailEnrichment(app, detail) {
+  if (!detail || state.detailAppId !== app.id) return;
+  const descEl = $("app-detail-desc");
+  if (descEl && detail.description) {
+    descEl.textContent = detail.description;
+  }
+  const linksEl = $("app-detail-links");
+  const sourceUrl = safeHttpUrl(detail.source_url) || safeHttpUrl(app.source_url);
+  if (linksEl && sourceUrl) {
+    linksEl.textContent = "";
+    const a = document.createElement("a");
+    a.href = sourceUrl;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = "View source repository ↗";
+    linksEl.append(a);
+    linksEl.hidden = false;
+  }
+}
+
+async function openAppDetail(app, triggerEl = null) {
+  const dialog = $("app-detail-dialog");
+  if (!dialog || !app) return;
+
+  state.detailAppId = app.id;
+  state.detailTriggerEl = triggerEl || document.activeElement;
+
+  const iconBox = $("app-detail-icon");
+  if (iconBox) {
+    iconBox.textContent = "";
+    const built = buildAppIcon(app);
+    iconBox.append(...built.childNodes);
+  }
+
+  const titleEl = $("app-detail-title");
+  if (titleEl) titleEl.textContent = app.name || app.id;
+
+  const curatedEl = $("app-detail-curated");
+  if (curatedEl) curatedEl.hidden = !(app.curated || app.source === "flipware");
+
+  const metaEl = $("app-detail-meta");
+  if (metaEl) {
+    const metaParts = [
+      app.author ? `by ${app.author}` : "",
+      app.version ? `v${app.version}` : "",
+      `API ${app.api_version || state.apiVersion || "88.3"}`,
+      app.category || "",
+      app.license || "",
+      formatDownloads(app.downloads),
+    ].filter(Boolean);
+    metaEl.textContent = metaParts.join(" · ");
+  }
+
+  const shotsEl = $("app-detail-screenshots");
+  if (shotsEl) {
+    shotsEl.textContent = "";
+    const shots = Array.isArray(app.screenshots) ? app.screenshots.map(safeHttpUrl).filter(Boolean).slice(0, 6) : [];
+    if (shots.length) {
+      shots.forEach((url, idx) => {
+        const frame = document.createElement("div");
+        frame.className = "lcd-screen";
+        const img = document.createElement("img");
+        img.className = "app-screenshot";
+        img.src = url;
+        img.alt = `${app.name || app.id} screenshot ${idx + 1}`;
+        img.loading = "lazy";
+        img.decoding = "async";
+        frame.append(img);
+        shotsEl.append(frame);
+      });
+      shotsEl.hidden = false;
+    } else {
+      shotsEl.hidden = true;
+    }
+  }
+
+  const descEl = $("app-detail-desc");
+  if (descEl) {
+    descEl.textContent = app.full_description || app.description || "No description provided.";
+  }
+
+  const linksEl = $("app-detail-links");
+  if (linksEl) {
+    const sourceUrl = safeHttpUrl(app.source_url);
+    linksEl.textContent = "";
+    if (sourceUrl) {
+      const a = document.createElement("a");
+      a.href = sourceUrl;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = "View source repository ↗";
+      linksEl.append(a);
+      linksEl.hidden = false;
+    } else {
+      linksEl.hidden = true;
+    }
+  }
+
+  renderDetailModalActions(app);
+
+  if (!isDialogOpen(dialog)) {
+    if (typeof dialog.showModal === "function") {
+      try {
+        dialog.showModal();
+      } catch {
+        dialog.setAttribute("open", "");
+      }
+    } else {
+      dialog.setAttribute("open", "");
+    }
+  }
+
+  const closeBtn = $("app-detail-close");
+  if (closeBtn) closeBtn.focus();
+
+  if (app.uid && !state.catalogFallback) {
+    const cached = state.detailCache.get(app.uid);
+    if (cached) {
+      applyDetailEnrichment(app, cached);
+    } else {
+      try {
+        const res = await fetch(`/api/apps/detail/${encodeURIComponent(app.uid)}`);
+        if (res.ok) {
+          const detail = await res.json();
+          state.detailCache.set(app.uid, detail);
+          applyDetailEnrichment(app, detail);
+        }
+      } catch {
+        // Keep short description on detail fetch error.
+      }
+    }
+  }
+}
+
+function closeAppDetail() {
+  const dialog = $("app-detail-dialog");
+  if (!dialog || !isDialogOpen(dialog)) return;
+  if (typeof dialog.close === "function") {
+    try {
+      dialog.close();
+    } catch {
+      dialog.removeAttribute("open");
+    }
+  } else {
+    dialog.removeAttribute("open");
+  }
+  const trigger = state.detailTriggerEl;
+  state.detailAppId = null;
+  state.detailTriggerEl = null;
+  if (trigger && typeof trigger.focus === "function" && trigger.isConnected) {
+    trigger.focus();
+  }
+}
+
+function setupDetailDialog() {
+  const dialog = $("app-detail-dialog");
+  const closeBtn = $("app-detail-close");
+  if (!dialog) return;
+
+  if (closeBtn) {
+    closeBtn.addEventListener("click", () => closeAppDetail());
+  }
+  dialog.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    closeAppDetail();
+  });
+  dialog.addEventListener("click", (e) => {
+    if (e.target === dialog) closeAppDetail();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && isDialogOpen(dialog)) {
+      e.preventDefault();
+      closeAppDetail();
+    }
+  });
 }
 
 function renderEmptyStatus() {
@@ -886,11 +1349,14 @@ function renderApps() {
   if (!state.catalogLoaded) return;
 
   renderStatusBar();
+  renderCategoryFilters();
 
   if (!state.apps.length) {
     announcePolite("");
     if (state.catalogFallback && state.catalogNotice) {
       setStatus("catalog-status", state.catalogNotice, "warn");
+    } else if (state.upstreamDegraded && state.upstreamNotice) {
+      setStatus("catalog-status", state.upstreamNotice, "warn");
     } else {
       setStatus(
         "catalog-status",
@@ -900,12 +1366,13 @@ function renderApps() {
     return;
   }
 
-  const visible = filterApps(state.apps, {
+  const filtered = filterApps(state.apps, {
     query: state.query,
     category: state.category,
     status: state.statusFilter,
     installedMap: state.installed,
   });
+  const visible = sortApps(filtered, state.sortBy);
   if (!visible.length) {
     announcePolite("");
     renderEmptyStatus();
@@ -914,6 +1381,8 @@ function renderApps() {
 
   if (state.catalogFallback && state.catalogNotice) {
     setStatus("catalog-status", state.catalogNotice, "warn");
+  } else if (state.upstreamDegraded && state.upstreamNotice) {
+    setStatus("catalog-status", state.upstreamNotice, "warn");
   } else {
     setStatus("catalog-status", "");
   }
@@ -992,6 +1461,8 @@ async function loadCatalog() {
     state.apps = Array.isArray(data.apps) ? data.apps : [];
     state.catalogFallback = false;
     state.catalogNotice = "";
+    state.upstreamDegraded = Boolean(data.upstream_degraded);
+    state.upstreamNotice = typeof data.upstream_notice === "string" ? data.upstream_notice : "";
     state.catalogLoaded = true;
     log("info", `Loaded ${state.apps.length} catalog app(s) for ${state.tag || "untagged"} (API ${state.apiVersion})`);
     renderSdkPanel();
@@ -1077,15 +1548,19 @@ function init() {
     });
   }
 
+  const sortSelect = $("app-sort");
+  if (sortSelect) {
+    sortSelect.addEventListener("change", (e) => {
+      state.sortBy = e.target.value || "popular";
+      renderApps();
+    });
+  }
+
   const filterButtons = [...document.querySelectorAll(".category-btn")];
   for (const btn of filterButtons) {
     btn.addEventListener("click", () => {
       state.category = btn.dataset.category || "All";
-      for (const b of filterButtons) {
-        const active = b === btn;
-        b.classList.toggle("active", active);
-        b.setAttribute("aria-pressed", String(active));
-      }
+      renderCategoryFilters();
       renderApps();
     });
   }
@@ -1104,6 +1579,7 @@ function init() {
     updateAllBtn.addEventListener("click", enqueueUpdateAll);
   }
 
+  setupDetailDialog();
   setupSdkCopy();
   renderSdkPanel();
   renderDeviceBar();
