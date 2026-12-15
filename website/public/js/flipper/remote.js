@@ -5,6 +5,7 @@
 
 import { INPUT_TYPE, SCREEN_ORIENTATION } from "./protobuf.js";
 import { renderScreenFrame, clearScreen, exportScaledPngDataUrl } from "./screen.js";
+import { announcePolite } from "../a11y-announce.js";
 
 export const LONG_PRESS_MS = 300;
 export const REPEAT_INTERVAL_MS = 150;
@@ -310,6 +311,7 @@ function createModalDom() {
         <button type="button" class="btn btn-sm live-modal-save" disabled>Save PNG</button>
       </div>
     </div>
+    <div class="sr-only live-modal-status" role="status" aria-live="polite" aria-atomic="true"></div>
   `;
 
   document.body.append(dialog);
@@ -319,6 +321,7 @@ function createModalDom() {
     canvas: dialog.querySelector(".live-modal-canvas"),
     overlay: dialog.querySelector(".live-modal-overlay"),
     overlayText: dialog.querySelector(".live-modal-overlay-text"),
+    statusEl: dialog.querySelector(".live-modal-status"),
     keyButtons: [...dialog.querySelectorAll(".live-modal-btn[data-key]")],
     rotateBtn: dialog.querySelector(".live-modal-rotate"),
     saveBtn: dialog.querySelector(".live-modal-save"),
@@ -371,6 +374,7 @@ export function createLiveScreenController({
   }
 
   function setOverlay(text) {
+    const normalized = String(text ?? "").trim();
     if (inlineOverlay && inlineOverlayText) {
       inlineOverlayText.textContent = text || "";
       inlineOverlay.hidden = !text;
@@ -378,8 +382,14 @@ export function createLiveScreenController({
     if (modalDom) {
       modalDom.overlayText.textContent = text || "";
       modalDom.overlay.hidden = !text;
+      if (modalOpen && modalDom.statusEl) {
+        modalDom.statusEl.textContent = normalized;
+      }
     }
-    if (text) onOverlay(text);
+    if (normalized) {
+      if (!modalOpen) announcePolite(normalized);
+      onOverlay(text);
+    }
   }
 
   // Returns false when a target rejected the frame (short or unusable),
@@ -469,7 +479,7 @@ export function createLiveScreenController({
     return modalDom;
   }
 
-  function resetStreamState({ clearCanvases = true } = {}) {
+  function resetStreamState({ clearCanvases = true, clearOverlay = true } = {}) {
     if (unsubscribeScreen) {
       unsubscribeScreen();
       unsubscribeScreen = null;
@@ -477,17 +487,17 @@ export function createLiveScreenController({
     streaming = false;
     hasFrame = false;
     lastFrame = null;
-    setOverlay("");
+    if (clearOverlay) setOverlay("");
     if (clearCanvases) {
       if (inlineCanvas) clearScreen(inlineCanvas);
       if (modalDom) clearScreen(modalDom.canvas);
     }
   }
 
-  async function startStream(targetSession = session) {
+  async function startStream(targetSession = session, { keepOverlay = false } = {}) {
     if (!targetSession || targetSession.closed) return false;
     if (streaming && session === targetSession) return true;
-    resetStreamState({ clearCanvases: false });
+    resetStreamState({ clearCanvases: false, clearOverlay: !keepOverlay });
     streaming = true;
     unsubscribeScreen = targetSession.onScreenFrame((frame) => {
       if (session !== targetSession || !streaming || isUpdating()) return;
@@ -548,7 +558,7 @@ export function createLiveScreenController({
       dom.closeBtn.focus();
     }
     if (!autoStream && !streaming) {
-      await startStream(session);
+      await startStream(session, { keepOverlay: true });
     }
     return true;
   }
@@ -556,6 +566,7 @@ export function createLiveScreenController({
   function finishModalClose({ restoreFocus = true } = {}) {
     if (!modalOpen) return;
     modalOpen = false;
+    if (modalDom?.statusEl) modalDom.statusEl.textContent = "";
     input.cancel();
     const target = returnFocusEl || triggerBtn;
     returnFocusEl = null;
@@ -597,6 +608,7 @@ export function createLiveScreenController({
     if (modalOpen) {
       modalOpen = false;
       returnFocusEl = null;
+      if (modalDom?.statusEl) modalDom.statusEl.textContent = "";
       if (modalDom) closeNativeDialog(modalDom.dialog);
     }
     session = null;

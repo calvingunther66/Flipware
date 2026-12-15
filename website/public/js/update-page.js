@@ -336,8 +336,8 @@ function selectedRelease() {
 
 function updateBluetoothLinks() {
   const installLink = $("mobile-install-link");
-  const downloadLink = $("mobile-download-link");
-  if (!installLink && !downloadLink) return;
+  const downloadLinks = [$("mobile-download-link"), $("desktop-download-link")].filter(Boolean);
+  if (!installLink && !downloadLinks.length) return;
   const r = selectedRelease();
   const origin = window.location?.origin;
   if (r && r.package) {
@@ -346,8 +346,9 @@ function updateBluetoothLinks() {
       installLink.removeAttribute("aria-disabled");
       installLink.removeAttribute("tabindex");
     }
-    if (downloadLink) {
-      downloadLink.href = buildDownloadUrl(r.tag, r.package.name, origin);
+    const dlUrl = buildDownloadUrl(r.tag, r.package.name, origin);
+    for (const downloadLink of downloadLinks) {
+      downloadLink.href = dlUrl;
       downloadLink.setAttribute("download", r.package.name);
       downloadLink.removeAttribute("aria-disabled");
       downloadLink.removeAttribute("tabindex");
@@ -358,7 +359,7 @@ function updateBluetoothLinks() {
       installLink.setAttribute("aria-disabled", "true");
       installLink.setAttribute("tabindex", "-1");
     }
-    if (downloadLink) {
+    for (const downloadLink of downloadLinks) {
       downloadLink.removeAttribute("href");
       downloadLink.setAttribute("aria-disabled", "true");
       downloadLink.setAttribute("tabindex", "-1");
@@ -1127,11 +1128,30 @@ function downloadLog() {
   if ($("log-status")) $("log-status").textContent = "Downloaded.";
 }
 
-let copyChannelTimer = null;
-async function copyChannelUrl() {
-  const input = $("channel-url");
-  const btn = $("copy-channel-url");
-  const status = $("channel-copy-status");
+export function isMobileClient(nav = navigator) {
+  if (!nav) return false;
+  if (typeof nav.userAgentData?.mobile === "boolean") {
+    return nav.userAgentData.mobile;
+  }
+  const ua = String(nav.userAgent || "");
+  if (/Android|iPhone|iPad|iPod/i.test(ua)) return true;
+  const platform = String(nav.platform || "");
+  const maxTouchPoints = Number(nav.maxTouchPoints || 0);
+  if (maxTouchPoints > 1 && (/MacIntel/i.test(platform) || /Macintosh/i.test(ua))) {
+    return true;
+  }
+  return false;
+}
+
+const copyChannelTimers = new Map();
+async function copyChannelUrl({
+  inputId = "channel-url",
+  buttonId = "copy-channel-url",
+  statusId = "channel-copy-status",
+} = {}) {
+  const input = $(inputId);
+  const btn = $(buttonId);
+  const status = $(statusId);
   const text = input?.value || DIRECTORY_URL;
   let copied = false;
   if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
@@ -1155,12 +1175,14 @@ async function copyChannelUrl() {
   }
   if (copied && btn) {
     btn.textContent = "Copied";
-    if (copyChannelTimer) clearTimeout(copyChannelTimer);
-    copyChannelTimer = setTimeout(() => {
+    const prevTimer = copyChannelTimers.get(buttonId);
+    if (prevTimer) clearTimeout(prevTimer);
+    const timer = setTimeout(() => {
       btn.textContent = "Copy";
-      copyChannelTimer = null;
+      copyChannelTimers.delete(buttonId);
     }, 1500);
-    if (copyChannelTimer && typeof copyChannelTimer.unref === "function") copyChannelTimer.unref();
+    if (timer && typeof timer.unref === "function") timer.unref();
+    copyChannelTimers.set(buttonId, timer);
   }
   if (status) status.textContent = copied ? "Update channel URL copied." : "Select the update channel URL to copy.";
 }
@@ -1170,19 +1192,28 @@ async function copyChannelUrl() {
 function init() {
   state.usbSupported = WebSerialTransport.supported() && window.isSecureContext;
   if (!state.usbSupported) {
-    const title = $("page-title");
-    const lede = $("page-lede");
-    if (title) title.textContent = "Install on your phone";
-    if (lede) {
-      lede.textContent =
-        "Your phone browser cannot use USB, so install Flipware over Bluetooth with the Flipper Mobile App or subscribe to the update channel.";
+    const mobile = isMobileClient(navigator);
+    if (mobile) {
+      const title = $("page-title");
+      const lede = $("page-lede");
+      if (title) title.textContent = "Install on your phone";
+      if (lede) {
+        lede.textContent =
+          "Your phone browser cannot use USB, so install Flipware over Bluetooth with the Flipper Mobile App or subscribe to the update channel.";
+      }
+      if ($("unsupported-desktop")) $("unsupported-desktop").hidden = true;
+      if ($("step-bluetooth")) $("step-bluetooth").hidden = false;
+      if ($("step-desktop-fallback")) $("step-desktop-fallback").hidden = true;
+    } else {
+      if ($("unsupported-desktop")) $("unsupported-desktop").hidden = false;
+      if ($("step-bluetooth")) $("step-bluetooth").hidden = true;
+      if ($("step-desktop-fallback")) $("step-desktop-fallback").hidden = false;
     }
     if ($("source-choice")) $("source-choice").hidden = true;
     if ($("file-pick")) $("file-pick").hidden = true;
     if ($("step-connect")) $("step-connect").hidden = true;
     if ($("step-install")) $("step-install").hidden = true;
-    if ($("step-bluetooth")) $("step-bluetooth").hidden = false;
-    track("installer_unsupported", {});
+    track("installer_unsupported", { client: mobile ? "mobile" : "desktop" });
   }
   state.requestedTag = new URLSearchParams(window.location.search).get("tag") || "";
   for (const r of document.querySelectorAll('input[name="source"]')) {
@@ -1235,7 +1266,16 @@ function init() {
       }
     });
   }
-  if ($("copy-channel-url")) $("copy-channel-url").addEventListener("click", copyChannelUrl);
+  if ($("copy-channel-url")) $("copy-channel-url").addEventListener("click", () => copyChannelUrl());
+  if ($("copy-desktop-channel-url")) {
+    $("copy-desktop-channel-url").addEventListener("click", () =>
+      copyChannelUrl({
+        inputId: "desktop-channel-url",
+        buttonId: "copy-desktop-channel-url",
+        statusId: "desktop-channel-copy-status",
+      }),
+    );
+  }
   $("file").addEventListener("change", preparePackage);
   $("connect").addEventListener("click", onConnectClick);
   $("install").addEventListener("click", install);
@@ -1252,9 +1292,6 @@ function init() {
     isBusy: () => state.busy,
     isUpdating: () => state.updating,
     log,
-    onOverlay: (text) => {
-      if (text) announcePolite(text);
-    },
     onStateChange: refresh,
   });
   const expandBtn = $("expand-screen");

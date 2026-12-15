@@ -324,7 +324,12 @@ async function connect() {
 
 function enqueueInstall(app) {
   if (!state.session || !state.device?.sdPresent) return;
+  if (queue.has(app.id)) return;
   state.errors.delete(app.id);
+  const label = app.name || app.id;
+  if (queue.busy) {
+    announcePolite(`${label} queued for install`);
+  }
   queue
     .enqueue(app.id, "install", async () => {
       renderDeviceBar();
@@ -341,10 +346,14 @@ function enqueueInstall(app) {
           onProgress: (p) => {
             state.progress.set(app.id, p);
             progressScheduler.schedule(app.id, p);
+            if (p?.stage) {
+              announcePolite(app.name ? `${app.name}: ${p.stage}` : p.stage, { throttleMs: 1000 });
+            }
           },
           log,
         });
         state.installed.set(app.id, { path: result.path, md5: result.md5 });
+        announcePolite(`${label} installed`, { force: true });
         track("apps_install", { app: app.id, category: app.category, result: "ok" });
       } finally {
         progressScheduler.cancel(app.id);

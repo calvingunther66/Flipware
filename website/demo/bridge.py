@@ -253,12 +253,15 @@ class Session:
         emu = self.emulator
         sent_state = sent_backlight = sent_frame = None
         last_second = None
+        last_frame_sent = None
         try:
             while True:
+                emu.changed.clear()
+                now = time.monotonic()
                 if emu.state == "starting":
                     # the boot is not the visitor's time
-                    deadline = time.monotonic() + self.seconds
-                left = deadline - time.monotonic()
+                    deadline = now + self.seconds
+                left = deadline - now
                 if left <= 0:
                     await ws.send(json.dumps({"t": "state", "state": "ended",
                                               "reason": "time"}))
@@ -270,20 +273,32 @@ class Session:
                 if emu.backlight != sent_backlight:
                     sent_backlight = emu.backlight
                     await ws.send(json.dumps({"t": "backlight", "v": sent_backlight}))
+                terminal = sent_state in ("failed", "off")
+                frame_pending = False
                 if emu.frame is not None and emu.frame != sent_frame:
-                    sent_frame = emu.frame
-                    await ws.send(bytes([FRAME]) + sent_frame)
-                if emu.state in ("failed", "off"):
+                    now = time.monotonic()
+                    elapsed = None if last_frame_sent is None else now - last_frame_sent
+                    if terminal or elapsed is None or elapsed >= SEND_EVERY:
+                        sent_frame = emu.frame
+                        last_frame_sent = now
+                        await ws.send(bytes([FRAME]) + sent_frame)
+                    else:
+                        frame_pending = True
+                if terminal:
                     # the last picture went out; the emulator has nothing more
-                    await ws.close(1000, emu.state)
+                    await ws.close(1000, sent_state)
                     return
                 if int(left) != last_second:
                     last_second = int(left)
                     await ws.send(json.dumps({"t": "time", "left": last_second}))
-                emu.changed.clear()
-                with contextlib.suppress(asyncio.TimeoutError):
-                    await asyncio.wait_for(emu.changed.wait(), 0.25)
-                await asyncio.sleep(SEND_EVERY)
+                now = time.monotonic()
+                wait = min(0.25, max(0.0, deadline - now))
+                if frame_pending:
+                    remaining = max(0.0, SEND_EVERY - (now - last_frame_sent))
+                    wait = min(wait, remaining)
+                if wait > 0:
+                    with contextlib.suppress(asyncio.TimeoutError):
+                        await asyncio.wait_for(emu.changed.wait(), wait)
         except ConnectionClosed:
             return
 

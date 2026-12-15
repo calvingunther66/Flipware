@@ -69,7 +69,7 @@ export function render(md, { base = "https://github.com/calvingunther66/flipware
       closeList();
       const code = [];
       while (++i < lines.length && !/^```/.test(lines[i])) code.push(lines[i]);
-      out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+      out.push(`<pre tabindex="0" role="region" aria-label="Code block"><code>${esc(code.join("\n"))}</code></pre>`);
       continue;
     }
     const h = /^(#{1,6})\s+(.*)$/.exec(line);
@@ -89,7 +89,7 @@ export function render(md, { base = "https://github.com/calvingunther66/flipware
       const rows = [];
       while (i + 1 < lines.length && /^\s*\|.*\|\s*$/.test(lines[i + 1])) rows.push(cells(lines[++i]));
       out.push(
-        `<div class="table"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>` +
+        `<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>` +
           rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("") +
           "</tbody></table></div>",
       );
