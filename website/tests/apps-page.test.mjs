@@ -20,6 +20,9 @@ const md5 = (buf) => createHash("md5").update(buf).digest("hex");
 function fakePort(flipper) {
   let controller;
   return {
+    getInfo() {
+      return { usbVendorId: 0x0483, usbProductId: 0x5740 };
+    },
     async open() {
       this.readable = new ReadableStream({ start: (c) => (controller = c) });
       this.writable = new WritableStream({ write: (chunk) => flipper.write(chunk) });
@@ -101,7 +104,19 @@ function sampleCatalog() {
   };
 }
 
-async function openPage(t, { flipperOpts = {}, serial = true, seedFlipper = null, catalogOverride = null } = {}) {
+async function openPage(
+  t,
+  {
+    flipperOpts = {},
+    serial = true,
+    seedFlipper = null,
+    catalogOverride = null,
+    knownPorts = null,
+    requestPortImpl = null,
+    fetchOverride = null,
+    waitForApps = true,
+  } = {},
+) {
   const sample = sampleCatalog();
   if (catalogOverride) {
     sample.catalog = { ...sample.catalog, ...catalogOverride };
@@ -113,7 +128,7 @@ async function openPage(t, { flipperOpts = {}, serial = true, seedFlipper = null
   const flipper = new MockFlipper(await loadProto(), flipperOpts);
   if (seedFlipper) seedFlipper(flipper, sample);
 
-  const fetchMock = async (url) => {
+  const defaultFetch = async (url) => {
     const s = String(url);
     if (s === "/api/apps") return Response.json(sample.catalog);
     const m = /^\/api\/apps\/download\/flpw-003\/([^/]+)$/.exec(s);
@@ -124,6 +139,7 @@ async function openPage(t, { flipperOpts = {}, serial = true, seedFlipper = null
     }
     return new Response("not found", { status: 404 });
   };
+  const fetchMock = fetchOverride ? (url, init) => fetchOverride(url, init, { defaultFetch, sample }) : defaultFetch;
 
   const prev = {
     window: globalThis.window,
@@ -137,8 +153,8 @@ async function openPage(t, { flipperOpts = {}, serial = true, seedFlipper = null
   if (serial) {
     Object.defineProperty(window.navigator, "serial", {
       value: {
-        requestPort: async () => fakePort(flipper),
-        getPorts: async () => [],
+        requestPort: requestPortImpl || (async () => fakePort(flipper)),
+        getPorts: async () => (typeof knownPorts === "function" ? knownPorts(flipper) : knownPorts || []),
       },
       configurable: true,
     });
@@ -164,11 +180,14 @@ async function openPage(t, { flipperOpts = {}, serial = true, seedFlipper = null
   pageUrl.searchParams.set("t", String(Date.now()) + Math.random());
   await import(pageUrl.href);
 
-  await until(
-    () => window.document.querySelectorAll(".app-row").length === sample.catalog.apps.length &&
-      window.document.getElementById("catalog-status").textContent !== "Loading apps…",
-    "apps rendered",
-  );
+  if (waitForApps) {
+    await until(
+      () =>
+        window.document.querySelectorAll(".app-row").length === sample.catalog.apps.length &&
+        window.document.getElementById("catalog-status").textContent !== "Loading apps…",
+      "apps rendered",
+    );
+  }
   return { window, document: window.document, flipper, sample };
 }
 
@@ -193,9 +212,10 @@ test("/apps/ connects over Web Serial, filters by category, installs .fap to SD,
   assert.match(document.getElementById("device-summary").textContent, /API 88\.3/);
   assert.equal(document.getElementById("api-warning").hidden, true);
 
-  // Sub-GHz Remote should already show Installed ✓
+  // Sub-GHz Remote should already show Installed badge and Uninstall action
   const subRow = document.querySelector('[data-app-id="subghz_remote"]');
-  assert.match(subRow.textContent, /Installed ✓/);
+  assert.equal(subRow.querySelector(".app-badge-installed")?.textContent, "Installed");
+  assert.ok(subRow.querySelector('[data-action="uninstall"]'));
 
   // Filter by NFC category
   document.querySelector('.category-btn[data-category="NFC"]').click();
@@ -207,7 +227,7 @@ test("/apps/ connects over Web Serial, filters by category, installs .fap to SD,
   nfcRow.querySelector('[data-action="install"]').click();
   await until(() => {
     const r = document.querySelector('[data-app-id="nfc_magic"]');
-    return r && r.textContent.includes("Installed ✓");
+    return r && r.querySelector(".app-badge-installed")?.textContent === "Installed" && r.querySelector('[data-action="uninstall"]');
   }, "NFC Magic installed");
 
   assert.deepEqual(flipper.files.get(`${APPS_DIR}/NFC/nfc_magic.fap`), sample.bytes.get("nfc_magic.fap"));
@@ -289,7 +309,10 @@ test("/apps/ keeps sibling row identity and focus during PackQueue/onProgress up
   nfcInstallBtn.focus();
   assert.equal(document.activeElement, nfcInstallBtn);
 
-  await until(() => subRow.textContent.includes("Installed ✓"), "subghz_remote installed");
+  await until(
+    () => subRow.querySelector(".app-badge-installed")?.textContent === "Installed" && subRow.querySelector('[data-action="uninstall"]'),
+    "subghz_remote installed",
+  );
   assert.equal(document.querySelector('[data-app-id="subghz_remote"]'), subRow, "patched row keeps DOM node identity");
   assert.equal(document.querySelector('[data-app-id="nfc_magic"]'), nfcRow, "sibling row keeps DOM node identity");
   assert.equal(document.querySelector('[data-app-id="uart_terminal"]'), uartRow, "other sibling row keeps DOM node identity");
@@ -299,7 +322,10 @@ test("/apps/ keeps sibling row identity and focus during PackQueue/onProgress up
   const searchInput = document.getElementById("app-search");
   searchInput.focus();
   nfcInstallBtn.click();
-  await until(() => nfcRow.textContent.includes("Installed ✓"), "nfc_magic installed");
+  await until(
+    () => nfcRow.querySelector(".app-badge-installed")?.textContent === "Installed" && nfcRow.querySelector('[data-action="uninstall"]'),
+    "nfc_magic installed",
+  );
   assert.equal(document.activeElement, searchInput, "focus stays in #app-search");
 
   // Disconnect transfers focus from #disconnect back to #connect
@@ -502,7 +528,7 @@ test("/apps/ multi-chunk install patches active button in place without rebuildi
   let listRebuildsDuringProgress = 0;
   const listObserver = new window.MutationObserver(() => {
     const curBtn = document.querySelector('[data-app-id="nfc_magic"] .app-install-btn');
-    if (curBtn && curBtn.disabled && curBtn.textContent !== "Installed ✓") {
+    if (curBtn && curBtn.disabled) {
       listRebuildsDuringProgress++;
     }
   });
@@ -511,7 +537,7 @@ test("/apps/ multi-chunk install patches active button in place without rebuildi
   releaseBinary();
   await until(() => {
     const r = document.querySelector('[data-app-id="nfc_magic"]');
-    return r && r.textContent.includes("Installed ✓");
+    return r && r.querySelector(".app-badge-installed")?.textContent === "Installed" && r.querySelector('[data-action="uninstall"]');
   }, "NFC Magic installed");
 
   btnObserver.disconnect();
@@ -606,7 +632,7 @@ test("/apps/ filtering out active app mid-transfer skips DOM writes safely and r
   releaseBinary();
   await until(() => {
     const r = document.querySelector('[data-app-id="nfc_magic"]');
-    return r && r.textContent.includes("Installed ✓");
+    return r && r.querySelector(".app-badge-installed")?.textContent === "Installed" && r.querySelector('[data-action="uninstall"]');
   }, "NFC Magic installed");
 });
 
@@ -706,4 +732,239 @@ test("/apps/ disconnecting mid-install cancels pending animation frame cleanly",
   releaseBinary();
   await until(() => document.querySelector('[data-app-id="nfc_magic"] .app-error'), "aborted install settled");
   assert.equal(pendingFrames.size, 0, "no stale progress frames scheduled after disconnect");
+});
+
+test("/apps/ detects outdated .fap binaries, filters by Installed/Updates, and updates or uninstalls inline", async (t) => {
+  const staleSubBytes = enc.encode("\x7fELF-old-subghz-remote");
+  const { document, flipper, sample } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.dirs.add(`${APPS_DIR}/NFC`);
+      f.dirs.add("/ext/apps_data");
+      f.dirs.add("/ext/apps_data/nfc_magic");
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, staleSubBytes);
+      f.files.set(`${APPS_DIR}/NFC/nfc_magic.fap`, s.bytes.get("nfc_magic.fap"));
+      f.files.set("/ext/apps_data/nfc_magic/settings.txt", enc.encode("keep"));
+    },
+  });
+
+  // Status bar is hidden before connect
+  assert.equal(document.getElementById("apps-status-bar").hidden, true);
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Status bar shows accurate counts: All (3), Installed (2), Updates (1), Update all (1)
+  assert.equal(document.getElementById("apps-status-bar").hidden, false);
+  assert.equal(document.querySelector('.status-filter-btn[data-status="all"]').textContent, "All (3)");
+  assert.equal(document.querySelector('.status-filter-btn[data-status="installed"]').textContent, "Installed (2)");
+  assert.equal(document.querySelector('.status-filter-btn[data-status="updates"]').textContent, "Updates (1)");
+  const updateAllBtn = document.getElementById("update-all-btn");
+  assert.equal(updateAllBtn.hidden, false);
+  assert.equal(updateAllBtn.textContent, "Update all (1)");
+
+  // Outdated app has Update available badge, Update, and Uninstall buttons
+  const subRow = document.querySelector('[data-app-id="subghz_remote"]');
+  assert.equal(subRow.querySelector(".app-badge-update")?.textContent, "Update available");
+  assert.ok(subRow.querySelector('[data-action="update"]'));
+  assert.ok(subRow.querySelector('[data-action="uninstall"]'));
+
+  // Filter by Updates -> only subghz_remote
+  document.querySelector('.status-filter-btn[data-status="updates"]').click();
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["subghz_remote"],
+  );
+
+  // Filter by Installed -> subghz_remote and nfc_magic
+  document.querySelector('.status-filter-btn[data-status="installed"]').click();
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["subghz_remote", "nfc_magic"],
+  );
+
+  // Uninstall NFC Magic from Installed filter -> removes .fap, keeps apps_data, decrements Installed count
+  const nfcUninstall = document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]');
+  nfcUninstall.focus();
+  nfcUninstall.click();
+  await until(() => !document.querySelector('[data-app-id="nfc_magic"]'), "nfc_magic removed from Installed filter");
+
+  assert.equal(flipper.files.has(`${APPS_DIR}/NFC/nfc_magic.fap`), false);
+  assert.equal(flipper.files.has("/ext/apps_data/nfc_magic/settings.txt"), true);
+  assert.equal(document.querySelector('.status-filter-btn[data-status="installed"]').textContent, "Installed (1)");
+  assert.notEqual(document.activeElement, document.body, "focus must not fall to document.body after row removal");
+  assert.match(document.getElementById("a11y-announce-polite").textContent, /NFC Magic uninstalled/i);
+
+  // Switch back to All -> NFC Magic shows Install to SD
+  document.querySelector('.status-filter-btn[data-status="all"]').click();
+  const nfcRow = document.querySelector('[data-app-id="nfc_magic"]');
+  assert.ok(nfcRow.querySelector('[data-action="install"]'));
+  assert.equal(nfcRow.querySelector(".app-badge"), null);
+
+  // Click Update on Sub-GHz Remote -> verifies and clears Updates count to 0
+  document.querySelector('[data-app-id="subghz_remote"] [data-action="update"]').click();
+  await until(
+    () => document.querySelector('[data-app-id="subghz_remote"] .app-badge-installed')?.textContent === "Installed",
+    "subghz_remote updated",
+  );
+  assert.deepEqual(flipper.files.get(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`), sample.bytes.get("subghz_remote.fap"));
+  assert.equal(document.querySelector('.status-filter-btn[data-status="updates"]').textContent, "Updates (0)");
+  assert.equal(document.getElementById("update-all-btn").hidden, true);
+});
+
+test("/apps/ Update all updates multiple outdated apps sequentially and prevents duplicate queueing", async (t) => {
+  const staleSub = enc.encode("\x7fELF-stale-sub");
+  const staleNfc = enc.encode("\x7fELF-stale-nfc");
+  const downloadOrder = [];
+
+  const { document, flipper, sample } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.dirs.add(`${APPS_DIR}/NFC`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, staleSub);
+      f.files.set(`${APPS_DIR}/NFC/nfc_magic.fap`, staleNfc);
+    },
+    fetchOverride: async (url, init, { defaultFetch }) => {
+      const s = String(url);
+      const m = /^\/api\/apps\/download\/flpw-003\/([^/]+)$/.exec(s);
+      if (m) downloadOrder.push(decodeURIComponent(m[1]));
+      return defaultFetch(url, init);
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const updateAllBtn = document.getElementById("update-all-btn");
+  assert.equal(updateAllBtn.hidden, false);
+  assert.equal(updateAllBtn.textContent, "Update all (2)");
+
+  // Click Update all twice quickly — second click must be ignored while active
+  updateAllBtn.focus();
+  updateAllBtn.click();
+  assert.equal(updateAllBtn.disabled, true);
+  assert.equal(updateAllBtn.textContent, "Updating…");
+  updateAllBtn.click();
+
+  await until(() => updateAllBtn.hidden === true, "all updates completed");
+
+  assert.deepEqual(downloadOrder, ["subghz_remote.fap", "nfc_magic.fap"]);
+  assert.deepEqual(flipper.files.get(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`), sample.bytes.get("subghz_remote.fap"));
+  assert.deepEqual(flipper.files.get(`${APPS_DIR}/NFC/nfc_magic.fap`), sample.bytes.get("nfc_magic.fap"));
+  assert.equal(document.querySelector('.status-filter-btn[data-status="updates"]').textContent, "Updates (0)");
+  assert.equal(document.querySelector('.status-filter-btn[data-status="installed"]').textContent, "Installed (2)");
+  assert.match(document.getElementById("a11y-announce-polite").textContent, /Updated 2 apps/i);
+});
+
+test("/apps/ auto-reconnects via FlipperConnection.tryAutoReconnect without opening port picker", async (t) => {
+  let requestPortCalls = 0;
+  const { document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    knownPorts: (flipper) => [fakePort(flipper)],
+    requestPortImpl: async () => {
+      requestPortCalls++;
+      throw new Error("requestPort must not be called during auto-reconnect");
+    },
+  });
+
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "auto-reconnected");
+  assert.equal(requestPortCalls, 0);
+  assert.equal(document.getElementById("connect-status").textContent, "Auto-connected via USB.");
+});
+
+test("/apps/ surfaces actionable describePortOpenError messages on USB open failures", async (t) => {
+  const securityErr = Object.assign(new Error("Access denied"), { name: "SecurityError" });
+  const { document } = await openPage(t, {
+    requestPortImpl: async () => ({
+      async open() {
+        throw securityErr;
+      },
+      async close() {},
+    }),
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("connect-status").textContent.length > 0, "error shown");
+  assert.match(document.getElementById("connect-status").textContent, /blocked access to the Flipper's USB port/i);
+});
+
+test("/apps/ falls back to GitHub Releases API when /api/apps fails and shows direct downloads with notice", async (t) => {
+  const { document } = await openPage(t, {
+    waitForApps: false,
+    fetchOverride: async (url) => {
+      const s = String(url);
+      if (s === "/api/apps") {
+        return Response.json({ error: "Worker rate limited" }, { status: 502 });
+      }
+      if (s.startsWith("https://api.github.com/repos/calvingunther66/flipware/releases")) {
+        return Response.json([
+          {
+            tag_name: "flpw-004",
+            draft: false,
+            prerelease: false,
+            assets: [
+              {
+                name: "flipper-z-f7-sdk-flpw-004.zip",
+                size: 1024000,
+                browser_download_url: "https://github.com/calvingunther66/flipware/releases/download/flpw-004/flipper-z-f7-sdk-flpw-004.zip",
+              },
+              {
+                name: "subghz_remote.fap",
+                size: 42000,
+                browser_download_url: "https://github.com/calvingunther66/flipware/releases/download/flpw-004/subghz_remote.fap",
+              },
+              {
+                name: "nfc_magic.fap",
+                size: 68000,
+                browser_download_url: "https://github.com/calvingunther66/flipware/releases/download/flpw-004/nfc_magic.fap",
+              },
+            ],
+          },
+        ]);
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  await until(() => document.querySelectorAll(".app-row").length === 2, "fallback apps rendered");
+
+  const status = document.getElementById("catalog-status");
+  assert.match(status.textContent, /flpw-004/);
+  assert.match(status.textContent, /Worker proxy/i);
+  assert.ok(status.classList.contains("warn"));
+
+  const downloads = [...document.querySelectorAll(".app-download")];
+  assert.equal(
+    downloads[0].getAttribute("href"),
+    "https://github.com/calvingunther66/flipware/releases/download/flpw-004/subghz_remote.fap",
+  );
+  assert.equal(
+    downloads[1].getAttribute("href"),
+    "https://github.com/calvingunther66/flipware/releases/download/flpw-004/nfc_magic.fap",
+  );
+  assert.match(document.getElementById("sdk-download-link").getAttribute("href"), /flipper-z-f7-sdk-flpw-004\.zip/);
+
+  // Install buttons are disabled in fallback mode with explanatory title
+  const installBtn = document.querySelector('[data-action="install"]');
+  assert.equal(installBtn.disabled, true);
+  assert.match(installBtn.title, /Worker proxy/i);
 });
