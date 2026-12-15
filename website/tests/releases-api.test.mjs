@@ -2,7 +2,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { loadReleases, loadPackageSha256, classifyChannel, REPO } from "../public/js/releases-api.js";
+import {
+  loadReleases,
+  loadPackageSha256,
+  classifyChannel,
+  directoryChannel,
+  buildMobileInstallUrl,
+  trimRelease,
+  REPO,
+} from "../public/js/releases-api.js";
 
 const SUM = "a".repeat(64);
 const PKG = "flipper-z-f7-update-flpw-test.tgz";
@@ -243,4 +251,74 @@ test("GitHub fallback classifies dev, rc, and release channels and resolves flpw
   const devEntry = got.releases[0];
   assert.equal(await loadPackageSha256(devEntry, fn), devSum);
   assert.equal(devEntry.package.sha256, devSum);
+});
+
+test("directoryChannel maps release, rc, and dev to release, release-candidate, and development", () => {
+  assert.equal(directoryChannel({ tag: "flpw-002", prerelease: false }), "release");
+  assert.equal(directoryChannel({ tag: "flpw-003-rc1", prerelease: true }), "release-candidate");
+  assert.equal(directoryChannel({ tag: "flpw-003-rc2", prerelease: false }), "release-candidate");
+  assert.equal(directoryChannel({ tag: "flpw-dev", prerelease: true }), "development");
+
+  const rcUrl = buildMobileInstallUrl({
+    tag: "flpw-003-rc1",
+    prerelease: true,
+    package: { name: "flipper-z-f7-update-flpw-003-rc1.tgz" },
+  });
+  assert.equal(new URL(rcUrl).searchParams.get("channel"), "release-candidate");
+
+  const devUrl = buildMobileInstallUrl({
+    tag: "flpw-dev",
+    prerelease: true,
+    package: { name: "flipper-z-f7-update-flpw-dev-1fb7d83f.tgz" },
+  });
+  assert.equal(new URL(devUrl).searchParams.get("channel"), "development");
+});
+
+test("trimRelease picks newest multi-asset flpw-dev archive by timestamp and loadPackageSha256 resolves its digest", async () => {
+  const oldPkg = "flipper-z-f7-update-flpw-dev-0d74f7dd.tgz";
+  const newPkg = "flipper-z-f7-update-flpw-dev-1fb7d83f.tgz";
+  const newSum = "e".repeat(64);
+  const multiDev = {
+    tag_name: "flpw-dev",
+    name: "flpw-dev-1fb7d83f",
+    draft: false,
+    prerelease: true,
+    published_at: "2026-12-12T00:00:00Z",
+    html_url: `https://github.com/${REPO}/releases/tag/flpw-dev`,
+    body: "Dev notes",
+    assets: [
+      {
+        name: oldPkg,
+        size: 100,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/${oldPkg}`,
+      },
+      {
+        name: newPkg,
+        size: 200,
+        created_at: "2026-12-12T00:00:00Z",
+        updated_at: "2026-12-12T00:00:00Z",
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/${newPkg}`,
+      },
+      {
+        name: "SHA256SUMS",
+        size: 99,
+        created_at: "2026-12-12T00:00:00Z",
+        updated_at: "2026-12-12T00:00:00Z",
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/SHA256SUMS`,
+      },
+    ],
+  };
+
+  const trimmed = trimRelease(multiDev);
+  assert.deepEqual(trimmed.package, { name: newPkg, size: 200 });
+  assert.equal(trimmed.assets[0].updated_at, "2026-12-01T00:00:00Z");
+  assert.equal(trimmed.assets[1].created_at, "2026-12-12T00:00:00Z");
+
+  const { fn } = mock({
+    "/api/download/flpw-dev/SHA256SUMS": () => new Response(`${newSum}  ${newPkg}\n`),
+  });
+  assert.equal(await loadPackageSha256(trimmed, fn), newSum);
+  assert.equal(trimmed.package.sha256, newSum);
 });

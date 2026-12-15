@@ -160,6 +160,18 @@ class NotesBody(unittest.TestCase):
             "releases/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz",
             notes,
         )
+        self.assertIn(
+            "releases/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.zip",
+            notes,
+        )
+        self.assertIn(
+            "releases/download/flpw-dev/flipper-z-f7-full-flpw-dev-a1b2c3d4.dfu",
+            notes,
+        )
+        self.assertIn(
+            "releases/download/flpw-dev/flipper-z-f7-sdk-flpw-dev-a1b2c3d4.zip",
+            notes,
+        )
         self.assertIn("releases/download/flpw-dev/SHA256SUMS", notes)
         self.assertIn("blob/dev/CHANGELOG.md#unreleased", notes)
         self.assertIn("- Dev change", notes)
@@ -194,7 +206,7 @@ class NotesBody(unittest.TestCase):
         rc = release.render_notes(template, "flpw-001-rc1", "- x")
         self.assertTrue(rc.startswith("> **Release candidate.**"))
         self.assertIn(
-            "https://lab.flipper.net/?url=https%3A%2F%2Fflipware-fw.dev%2Fapi%2Fdownload%2Fflpw-001-rc1%2Fflipper-z-f7-update-flpw-001-rc1.tgz&channel=development&version=flpw-001-rc1",
+            "https://lab.flipper.net/?url=https%3A%2F%2Fflipware-fw.dev%2Fapi%2Fdownload%2Fflpw-001-rc1%2Fflipper-z-f7-update-flpw-001-rc1.tgz&channel=release-candidate&version=flpw-001-rc1",
             rc,
         )
         for text in (final, rc):
