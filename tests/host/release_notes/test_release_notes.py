@@ -344,6 +344,12 @@ class BuildWorkflow(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", sign_step)
         self.assertIn("github.ref == 'refs/heads/dev'", sign_step)
         self.assertIn("startsWith(github.ref, 'refs/tags/flpw-')", sign_step)
+        self.assertIn('if [[ "$GITHUB_REF" == refs/tags/flpw-* ]] ; then', sign_step)
+        self.assertIn(
+            "::error::Missing required macOS signing/notarization secret(s):",
+            sign_step,
+        )
+        self.assertIn("::notice::Missing macOS signing secret(s)", sign_step)
         self.assertIn("codesign --force --options runtime --timestamp", sign_step)
         self.assertIn("xcrun notarytool submit", sign_step)
         self.assertIn("--wait", sign_step)
@@ -373,6 +379,9 @@ class BuildWorkflow(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", sign_step)
         self.assertIn("github.ref == 'refs/heads/dev'", sign_step)
         self.assertIn("startsWith(github.ref, 'refs/tags/flpw-')", sign_step)
+        self.assertIn('if ($env:GITHUB_REF -like "refs/tags/flpw-*") {', sign_step)
+        self.assertIn("::error::Missing required Windows signing secret(s):", sign_step)
+        self.assertIn("::notice::Missing Windows signing secret(s)", sign_step)
         self.assertIn("$signtool sign /fd SHA256 /tr $timestampUrl /td SHA256", sign_step)
         self.assertIn("$signtool verify /pa /v dist\\hostauth\\bin\\flipware-auth.exe", sign_step)
 
