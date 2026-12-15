@@ -454,23 +454,23 @@ async function downloadAssetPack(request, ctx) {
   if (!isAllowedPackOrigin(target)) {
     return json({ error: `Only asset packs hosted on ${ASSET_PACKS_ORIGIN} can be downloaded here.` }, 400);
   }
-  const catalogRes = await assetPacksCatalog(request, ctx);
-  if (catalogRes.status !== 200) {
-    return catalogRes;
-  }
-  const catalog = await catalogRes.json();
-  const allowed = new Set();
-  for (const pack of catalog.packs || []) {
-    for (const file of pack.files || []) {
-      if (file && file.type === "pack_targz" && typeof file.url === "string" && isAllowedPackOrigin(file.url)) {
-        allowed.add(file.url);
+  return cached(request, ctx, FILE_TTL, async () => {
+    const catalogRes = await assetPacksCatalog(request, ctx);
+    if (catalogRes.status !== 200) {
+      return catalogRes;
+    }
+    const catalog = await catalogRes.json();
+    const allowed = new Set();
+    for (const pack of catalog.packs || []) {
+      for (const file of pack.files || []) {
+        if (file && file.type === "pack_targz" && typeof file.url === "string" && isAllowedPackOrigin(file.url)) {
+          allowed.add(file.url);
+        }
       }
     }
-  }
-  if (!allowed.has(target)) {
-    return json({ error: "Only allowlisted .tar.gz asset packs from the catalog can be downloaded here." }, 400);
-  }
-  return cached(request, ctx, FILE_TTL, async () => {
+    if (!allowed.has(target)) {
+      return json({ error: "Only allowlisted .tar.gz asset packs from the catalog can be downloaded here." }, 400);
+    }
     let res;
     try {
       res = await fetchPackArchive(target);
@@ -572,25 +572,25 @@ async function downloadApp(request, env, ctx, tag, file) {
   if (!TAG_RE.test(tag) || !FAP_RE.test(file)) {
     return json({ error: "Only signed .fap assets of Flipware releases can be downloaded here." }, 400, CORS_HEADERS);
   }
-  const url = new URL(request.url);
-  const sumsReq = new Request(`${url.origin}/api/download/${encodeURIComponent(tag)}/SHA256SUMS`, { method: "GET" });
-  const sumsRes = await download(sumsReq, env, ctx, tag, "SHA256SUMS");
-  if (sumsRes.status !== 200) {
-    return json(
-      { error: `Release '${tag}' has no signed SHA256SUMS file.` },
-      sumsRes.status === 404 ? 404 : 502,
-      CORS_HEADERS,
-    );
-  }
-  const sums = parseSums(await sumsRes.text());
-  if (!Object.prototype.hasOwnProperty.call(sums, file)) {
-    return json(
-      { error: "Only signed .fap assets listed in SHA256SUMS for this Flipware release can be downloaded here." },
-      400,
-      CORS_HEADERS,
-    );
-  }
   return cached(request, ctx, FILE_TTL, async () => {
+    const url = new URL(request.url);
+    const sumsReq = new Request(`${url.origin}/api/download/${encodeURIComponent(tag)}/SHA256SUMS`, { method: "GET" });
+    const sumsRes = await download(sumsReq, env, ctx, tag, "SHA256SUMS");
+    if (sumsRes.status !== 200) {
+      return json(
+        { error: `Release '${tag}' has no signed SHA256SUMS file.` },
+        sumsRes.status === 404 ? 404 : 502,
+        CORS_HEADERS,
+      );
+    }
+    const sums = parseSums(await sumsRes.text());
+    if (!Object.prototype.hasOwnProperty.call(sums, file)) {
+      return json(
+        { error: "Only signed .fap assets listed in SHA256SUMS for this Flipware release can be downloaded here." },
+        400,
+        CORS_HEADERS,
+      );
+    }
     const assetUrl = `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(file)}`;
     const res = await fetch(assetUrl, { headers: { "user-agent": UA }, redirect: "follow" });
     if (!res.ok) {
