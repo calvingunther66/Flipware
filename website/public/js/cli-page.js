@@ -6,6 +6,7 @@
 
 import { WebSerialTransport, NoCliError } from "./flipper/rpc.js";
 import { CliSession } from "./flipper/cli.js";
+import { announcePolite } from "./a11y-announce.js";
 import { Terminal } from "../vendor/xterm/xterm.mjs";
 import { FitAddon } from "../vendor/xterm/addon-fit.mjs";
 import { SerializeAddon } from "../vendor/xterm/addon-serialize.mjs";
@@ -132,6 +133,7 @@ export function initCliPage(overrides = {}) {
     history: loadHistory(),
     lineBuffer: "",
     historyOpen: false,
+    keyboardCaptured: false,
     logLines: [],
   };
 
@@ -160,6 +162,32 @@ export function initCliPage(overrides = {}) {
     if (!el) return;
     el.textContent = text;
     el.className = "status" + (kind ? " " + kind : "");
+  }
+
+  function updateInputHint({ announce = false } = {}) {
+    const hintEl = $("cli-input-hint");
+    if (!hintEl) return;
+    const hintText = state.keyboardCaptured
+      ? "Keyboard captured: keys including Tab and Esc go to the Flipper CLI. Press Alt+Shift+E to release keyboard capture."
+      : "Keyboard not captured (Tab navigates the page). Click the terminal, press Enter or Space, or use Capture keys to type (Alt+Shift+E to release).";
+    hintEl.textContent = hintText;
+    if (announce) announcePolite(hintText);
+  }
+
+  function setKeyboardCaptured(captured, { announce = false } = {}) {
+    const next = Boolean(captured);
+    const changed = next !== state.keyboardCaptured;
+    state.keyboardCaptured = next;
+    const btnCapture = $("btn-capture-keys");
+    if (btnCapture) {
+      btnCapture.setAttribute("aria-pressed", state.keyboardCaptured ? "true" : "false");
+      btnCapture.classList.toggle("is-active", state.keyboardCaptured);
+    }
+    const mount = $("terminal-mount");
+    if (mount) {
+      mount.classList.toggle("is-captured", state.keyboardCaptured);
+    }
+    updateInputHint({ announce: announce && changed });
   }
 
   function fitTerminal() {
@@ -280,7 +308,54 @@ export function initCliPage(overrides = {}) {
   const serializeAddon = new deps.SerializeAddon();
   term.loadAddon(fitAddon);
   term.loadAddon(serializeAddon);
-  term.open($("terminal-mount"));
+  const terminalMount = $("terminal-mount");
+  term.open(terminalMount);
+  if (term.textarea) {
+    term.textarea.setAttribute("aria-describedby", "cli-input-hint");
+  }
+  if (typeof term.attachCustomKeyEventHandler === "function") {
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.type !== "keydown") {
+        return state.keyboardCaptured;
+      }
+      const isReleaseChord =
+        event.altKey &&
+        event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        (event.code === "KeyE" || event.key?.toLowerCase() === "e");
+      if (state.keyboardCaptured && isReleaseChord) {
+        event.preventDefault?.();
+        setKeyboardCaptured(false, { announce: true });
+        return false;
+      }
+      if (!state.keyboardCaptured) {
+        const isCaptureTrigger =
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          (event.key === "Enter" || event.key === " " || event.key === "Spacebar" || event.code === "Space");
+        if (isCaptureTrigger) {
+          event.preventDefault?.();
+          setKeyboardCaptured(true, { announce: true });
+          return false;
+        }
+        return false;
+      }
+      return true;
+    });
+  }
+  terminalMount?.addEventListener("click", () => {
+    setKeyboardCaptured(true, { announce: true });
+    term.focus();
+  });
+  term.textarea?.addEventListener("blur", (event) => {
+    if (event.relatedTarget === $("btn-capture-keys")) return;
+    if (state.keyboardCaptured) {
+      setKeyboardCaptured(false, { announce: true });
+    }
+  });
   state.term = term;
   state.fitAddon = fitAddon;
   state.serializeAddon = serializeAddon;
@@ -315,6 +390,7 @@ export function initCliPage(overrides = {}) {
     state.session = null;
     state.transport = null;
     state.lineBuffer = "";
+    setKeyboardCaptured(false);
     if (s) {
       try {
         await s.stop();
@@ -359,6 +435,7 @@ export function initCliPage(overrides = {}) {
       state.transport = null;
       state.session = null;
       state.lineBuffer = "";
+      setKeyboardCaptured(false);
       if (!state.busy) setStatus("The Flipper was disconnected.", "warn");
       refreshControls();
     });
@@ -433,6 +510,11 @@ export function initCliPage(overrides = {}) {
 
   $("connect").addEventListener("click", connect);
   $("disconnect").addEventListener("click", () => disconnect({ userInitiated: true }));
+  $("btn-capture-keys")?.addEventListener("click", () => {
+    const next = !state.keyboardCaptured;
+    setKeyboardCaptured(next, { announce: true });
+    if (next) term.focus();
+  });
   $("btn-font-dec").addEventListener("click", () => changeFontSize(-1));
   $("btn-font-inc").addEventListener("click", () => changeFontSize(1));
 
@@ -487,6 +569,7 @@ export function initCliPage(overrides = {}) {
     if (state.transport) state.transport.close().catch(() => {});
   });
 
+  updateInputHint();
   refreshControls();
   tryAutoConnect().then((connected) => {
     if (!connected && !state.session && !state.busy) {
@@ -494,7 +577,7 @@ export function initCliPage(overrides = {}) {
     }
   });
 
-  return { state, connect, disconnect, tryAutoConnect, changeFontSize, fitTerminal };
+  return { state, connect, disconnect, tryAutoConnect, changeFontSize, fitTerminal, setKeyboardCaptured };
 }
 
 if (!window.__FLIPWARE_CLI_NO_AUTO_INIT__) {
