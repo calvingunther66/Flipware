@@ -1252,9 +1252,6 @@ function init() {
     isBusy: () => state.busy,
     isUpdating: () => state.updating,
     log,
-    onOverlay: (text) => {
-      if (text) announcePolite(text);
-    },
     onStateChange: refresh,
   });
   const expandBtn = $("expand-screen");
