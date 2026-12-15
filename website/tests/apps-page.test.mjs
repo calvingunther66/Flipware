@@ -707,3 +707,131 @@ test("/apps/ disconnecting mid-install cancels pending animation frame cleanly",
   await until(() => document.querySelector('[data-app-id="nfc_magic"] .app-error'), "aborted install settled");
   assert.equal(pendingFrames.size, 0, "no stale progress frames scheduled after disconnect");
 });
+
+test("/apps/ announces queued, throttled progress, and completion via polite live region without stealing focus", async (t) => {
+  const sample = sampleCatalog();
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/apps/" });
+  const { window } = dom;
+  t.after(() => window.close());
+
+  const flipper = new MockFlipper(await loadProto(), {
+    firmwareOrigin: "Flipware",
+    firmwareVersion: "flpw-003",
+    firmwareApiMajor: "88",
+    firmwareApiMinor: "3",
+  });
+
+  let releaseNfc;
+  const nfcGate = new Promise((r) => (releaseNfc = r));
+  let failSub = true;
+
+  const fetchMock = async (url) => {
+    const s = String(url);
+    if (s === "/api/apps") return Response.json(sample.catalog);
+    const m = /^\/api\/apps\/download\/flpw-003\/([^/]+)$/.exec(s);
+    if (m) {
+      const file = decodeURIComponent(m[1]);
+      if (file === "nfc_magic.fap") {
+        await nfcGate;
+      }
+      if (file === "subghz_remote.fap" && failSub) {
+        return Response.json({ error: "download failed" }, { status: 500 });
+      }
+      const b = sample.bytes.get(file);
+      if (b) return new Response(b, { headers: { "content-length": String(b.length) } });
+      return Response.json({ error: "not found" }, { status: 404 });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    navigator: globalThis.navigator,
+    fetch: globalThis.fetch,
+  };
+  Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+  Object.defineProperty(window.navigator, "serial", {
+    value: { requestPort: async () => fakePort(flipper), getPorts: async () => [] },
+    configurable: true,
+  });
+  globalThis.window = window;
+  globalThis.document = window.document;
+  Object.defineProperty(globalThis, "navigator", { value: window.navigator, configurable: true });
+  globalThis.fetch = fetchMock;
+  window.fetch = fetchMock;
+  t.after(() => {
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    Object.defineProperty(globalThis, "navigator", { value: prev.navigator, configurable: true });
+    globalThis.fetch = prev.fetch;
+  });
+
+  const pageUrl = new URL("../public/js/apps-page.js", import.meta.url);
+  pageUrl.searchParams.set("t", String(Date.now()) + Math.random());
+  await import(pageUrl.href);
+  const { document } = window;
+  await until(() => document.querySelectorAll(".app-row").length === 3, "apps rendered");
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const searchInput = document.getElementById("app-search");
+  searchInput.focus();
+  assert.equal(document.activeElement, searchInput);
+
+  // Start first install (gated on download)
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(() => {
+    const polite = document.getElementById("a11y-announce-polite");
+    return polite && polite.textContent.includes("NFC Magic: Downloading…");
+  }, "initial polite progress");
+
+  const polite = document.getElementById("a11y-announce-polite");
+  assert.equal(polite.getAttribute("role"), "status");
+  assert.equal(polite.getAttribute("aria-live"), "polite");
+  assert.equal(polite.getAttribute("aria-atomic"), "true");
+
+  const announcements = [polite.textContent];
+  const observer = new window.MutationObserver(() => {
+    if (polite.textContent) announcements.push(polite.textContent);
+  });
+  observer.observe(polite, { childList: true, characterData: true, subtree: true });
+  t.after(() => observer.disconnect());
+
+  // Queue second app while first is active
+  document.querySelector('[data-app-id="uart_terminal"] [data-action="install"]').click();
+  assert.equal(polite.textContent, "UART Terminal queued for install");
+
+  // Focus must remain on the search input rather than moving to the live region
+  assert.equal(document.activeElement, searchInput);
+
+  // Release first install and wait for both to complete
+  releaseNfc();
+  await until(
+    () =>
+      document.querySelector('[data-app-id="nfc_magic"]')?.textContent.includes("Installed ✓") &&
+      document.querySelector('[data-app-id="uart_terminal"]')?.textContent.includes("Installed ✓"),
+    "both apps installed",
+  );
+
+  assert.ok(
+    announcements.includes("NFC Magic installed"),
+    `expected NFC Magic completion in ${JSON.stringify(announcements)}`,
+  );
+  assert.ok(
+    announcements.includes("UART Terminal installed"),
+    `expected UART Terminal completion in ${JSON.stringify(announcements)}`,
+  );
+  assert.equal(document.activeElement, searchInput);
+
+  // Trigger an install failure to verify assertive announcements are preserved
+  document.querySelector('[data-app-id="subghz_remote"] [data-action="install"]').click();
+  await until(() => document.querySelector('[data-app-id="subghz_remote"] .app-error'), "install error rendered");
+  const assertive = document.getElementById("a11y-announce-assertive");
+  assert.ok(assertive, "assertive announcer mounted");
+  assert.equal(assertive.getAttribute("role"), "alert");
+  assert.equal(assertive.getAttribute("aria-live"), "assertive");
+  assert.match(assertive.textContent, /Sub-GHz Remote: download failed/);
+});
+

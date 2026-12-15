@@ -1,6 +1,7 @@
 // The /releases/ page: lists GitHub releases (see releases-api.js).
 import { render } from "./markdown.js";
 import { loadReleases, buildMobileInstallUrl } from "./releases-api.js";
+import { announcePolite } from "./a11y-announce.js";
 
 const box = document.getElementById("releases");
 const status = document.getElementById("releases-status");
@@ -89,12 +90,20 @@ function buildHostAuthPanel(release) {
   copyBtn.addEventListener("click", () => {
     const clip = globalThis.navigator?.clipboard;
     if (clip && typeof clip.writeText === "function") {
-      clip.writeText(HOSTAUTH_CMD).then(() => {
-        copyBtn.textContent = "Copied";
-        setTimeout(() => {
-          copyBtn.textContent = "Copy";
-        }, 1500);
-      }).catch(() => {});
+      clip
+        .writeText(HOSTAUTH_CMD)
+        .then(() => {
+          copyBtn.textContent = "Copied";
+          announcePolite("Host sign-in command copied to clipboard", { force: true });
+          setTimeout(() => {
+            copyBtn.textContent = "Copy";
+          }, 1500);
+        })
+        .catch(() => {
+          announcePolite("Copy failed. Select and copy the command manually.", { force: true });
+        });
+    } else {
+      announcePolite("Copy failed. Select and copy the command manually.", { force: true });
     }
   });
 
