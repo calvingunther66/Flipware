@@ -151,6 +151,38 @@ static bool file_stream_delete_and_insert(
     bool result = false;
     Stream* stream = (Stream*)_stream;
 
+    size_t current_position = stream_tell(stream);
+    size_t file_size = stream_size(stream);
+
+    size_t remaining = (current_position < file_size) ? (file_size - current_position) : 0;
+    size_t size_to_delete = MIN(delete_size, remaining);
+
+    size_t size_to_copy_before = current_position;
+    size_t size_to_copy_after = remaining - size_to_delete;
+
+    if(size_to_copy_after == 0) {
+        size_t new_position = current_position;
+        if(write_callback) {
+            if(!write_callback(stream, ctx)) {
+                if(size_to_delete == 0) {
+                    if(storage_file_seek(_stream->file, current_position, true)) {
+                        storage_file_truncate(_stream->file);
+                    }
+                }
+                return false;
+            }
+            new_position = stream_tell(stream);
+        }
+
+        if(new_position < file_size) {
+            if(!storage_file_truncate(_stream->file)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // open scratchpad
     Stream* scratch_stream = file_stream_alloc(_stream->storage);
 
@@ -170,15 +202,6 @@ static bool file_stream_delete_and_insert(
                FSAM_READ_WRITE,
                FSOM_CREATE_NEW))
             break;
-
-        size_t current_position = stream_tell(stream);
-        size_t file_size = stream_size(stream);
-
-        size_t size_to_delete = file_size - current_position;
-        size_to_delete = MIN(delete_size, size_to_delete);
-
-        size_t size_to_copy_before = current_position;
-        size_t size_to_copy_after = file_size - current_position - size_to_delete;
 
         // copy file from 0 to insert position to scratchpad
         if(!stream_rewind(stream)) break;
