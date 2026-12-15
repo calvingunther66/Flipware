@@ -173,8 +173,8 @@ test("tokenizeFlipperText preserves exact character-for-character text across al
 
   // Verify HTML escaping prevents XSS
   const html = renderHighlightedHtml("# <script>alert(1)</script>\nKey: 0A 0B", "test.sub");
-  assert.doesNotMatch(html, /<script>/);
-  assert.match(html, /&lt;script&gt;/);
+  assert.equal(html.toLowerCase().includes("<script"), false);
+  assert.equal(html.includes("&lt;script&gt;"), true);
   assert.match(html, /<span class="syn-comment">/);
   assert.match(html, /<span class="syn-key">Key:<\/span>/);
   assert.match(html, /<span class="syn-hex">0A 0B<\/span>/);
