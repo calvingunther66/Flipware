@@ -6,6 +6,7 @@ import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
 import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
 import { gunzip, untar, gzip, createTgz } from "./flipper/tar.js";
 import { inspectDevice } from "./flipper/installer.js";
+import { supportsTarExtract } from "./flipper/packs.js";
 import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable } from "./flipper/focus.js";
 import { createLiveScreenController } from "./flipper/remote.js";
 import { announcePolite } from "./a11y-announce.js";
@@ -17,6 +18,8 @@ const track = (name, params) => {
 
 const INT_BACKUP_TEMP = "/ext/.flipware-int-backup.tar";
 const INT_RESTORE_TEMP = "/ext/.flipware-int-restore.tar";
+const EXT_RESTORE_TEMP_TGZ = "/ext/.flipware-ext-restore.tgz";
+const EXT_RESTORE_TEMP_TAR = "/ext/.flipware-ext-restore.tar";
 export const MAX_EDITOR_BYTES = 512 * 1024;
 export const EDITABLE_EXTENSIONS = new Set([
   ".sub", ".ir", ".nfc", ".rfid", ".ibtn",
@@ -1457,10 +1460,11 @@ async function onRestoreFileChange() {
   if (!file) return;
   try {
     const rawBytes = new Uint8Array(await file.arrayBuffer());
-    const tarBytes = isGzip(rawBytes) ? await gunzip(rawBytes) : rawBytes;
+    const compressed = isGzip(rawBytes);
+    const tarBytes = compressed ? await gunzip(rawBytes) : rawBytes;
     const parsed = parseRestoreEntries(untar(tarBytes));
     const total = parsed.files.reduce((s, f) => s + f.data.length, 0);
-    state.pendingRestore = { fileName: file.name, tarBytes, ...parsed };
+    state.pendingRestore = { fileName: file.name, rawBytes, compressed, tarBytes, ...parsed };
     const summary = `Ready: ${parsed.files.length} file${parsed.files.length === 1 ? "" : "s"}, ${parsed.dirs.length} folder${parsed.dirs.length === 1 ? "" : "s"} (${formatBytes(total)}).`;
     $("restore-summary").textContent = summary;
     announcePolite(summary);
@@ -1468,6 +1472,51 @@ async function onRestoreFileChange() {
   } catch (e) {
     input.setAttribute("aria-invalid", "true");
     setStatus("restore-error", "Couldn't read archive: " + e.message, "bad");
+  }
+}
+
+async function canUseTarExtract() {
+  if (!state.device) return false;
+  if (state.device.protobufMajor === null) {
+    try {
+      const proto = await state.session.protobufVersion();
+      if (proto && typeof proto.major === "number" && typeof proto.minor === "number") {
+        state.device.protobufMajor = proto.major;
+        state.device.protobufMinor = proto.minor;
+      } else {
+        state.device.protobufMajor = 0;
+        state.device.protobufMinor = 0;
+      }
+    } catch (e) {
+      if (e instanceof RpcError && e.status === "ERROR_NOT_IMPLEMENTED") {
+        state.device.protobufMajor = 0;
+        state.device.protobufMinor = 0;
+        return false;
+      }
+      throw e;
+    }
+  }
+  return supportsTarExtract({ major: state.device.protobufMajor, minor: state.device.protobufMinor });
+}
+
+async function restoreSequential(pending) {
+  const ensureDir = createEnsureDir(state.session, state.path);
+
+  for (const d of pending.dirs) await ensureDir(d);
+
+  const totalBytes = pending.files.reduce((s, f) => s + f.data.length, 0);
+  let sentBefore = 0;
+  for (let i = 0; i < pending.files.length; i++) {
+    const f = pending.files[i];
+    const slash = f.name.lastIndexOf("/");
+    if (slash > 0) await ensureDir(f.name.slice(0, slash));
+    const target = joinPath(state.path, f.name);
+    setProgress(totalBytes > 0 ? (sentBefore / totalBytes) * 100 : 0, `Restoring ${f.name} (${i + 1}/${pending.files.length})…`);
+    await state.session.writeFile(target, f.data, (sent) => {
+      const pct = totalBytes > 0 ? ((sentBefore + sent) / totalBytes) * 100 : 100;
+      setProgress(pct, `Restoring ${f.name} (${i + 1}/${pending.files.length})`);
+    });
+    sentBefore += f.data.length;
   }
 }
 
@@ -1510,23 +1559,48 @@ async function submitRestore(e) {
       return;
     }
 
-    const ensureDir = createEnsureDir(state.session, state.path);
+    let usedTarExtract = false;
+    if (await canUseTarExtract()) {
+      const tempPath = pending.compressed ? EXT_RESTORE_TEMP_TGZ : EXT_RESTORE_TEMP_TAR;
+      const dirSet = new Set(pending.dirs);
+      let ensureDir = null;
+      for (const f of pending.files) {
+        const parts = f.name.split("/");
+        let cur = "";
+        for (let i = 0; i < parts.length - 1; i++) {
+          cur = cur ? `${cur}/${parts[i]}` : parts[i];
+          if (!dirSet.has(cur)) {
+            if (!ensureDir) ensureDir = createEnsureDir(state.session, state.path);
+            await ensureDir(cur);
+            dirSet.add(cur);
+          }
+        }
+      }
+      setProgress(0, "Uploading backup archive to Flipper…");
+      try {
+        await state.session.writeFile(tempPath, pending.rawBytes, (sent, total) => {
+          setProgress(total > 0 ? (sent / total) * 80 : 50, `Uploading archive (${formatBytes(sent)} / ${formatBytes(total)})`);
+        });
+        setProgress(85, "Extracting archive on Flipper…");
+        await state.session.tarExtract(tempPath, state.path);
+        usedTarExtract = true;
+      } catch (err) {
+        if (err instanceof RpcError && err.status === "ERROR_NOT_IMPLEMENTED") {
+          log("warn", "storageTarExtract not supported; falling back to per-file restore");
+        } else {
+          throw err;
+        }
+      } finally {
+        try {
+          await state.session.deletePath(tempPath);
+        } catch (err) {
+          log("warn", `cleanup ${tempPath}: ${err.message}`);
+        }
+      }
+    }
 
-    for (const d of pending.dirs) await ensureDir(d);
-
-    const totalBytes = pending.files.reduce((s, f) => s + f.data.length, 0);
-    let sentBefore = 0;
-    for (let i = 0; i < pending.files.length; i++) {
-      const f = pending.files[i];
-      const slash = f.name.lastIndexOf("/");
-      if (slash > 0) await ensureDir(f.name.slice(0, slash));
-      const target = joinPath(state.path, f.name);
-      setProgress(totalBytes > 0 ? (sentBefore / totalBytes) * 100 : 0, `Restoring ${f.name} (${i + 1}/${pending.files.length})…`);
-      await state.session.writeFile(target, f.data, (sent) => {
-        const pct = totalBytes > 0 ? ((sentBefore + sent) / totalBytes) * 100 : 100;
-        setProgress(pct, `Restoring ${f.name} (${i + 1}/${pending.files.length})`);
-      });
-      sentBefore += f.data.length;
+    if (!usedTarExtract) {
+      await restoreSequential(pending);
     }
 
     await loadDirectory(state.path, { refreshStorage: true });

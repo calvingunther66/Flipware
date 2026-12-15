@@ -415,6 +415,7 @@ test("/cli/ connects, streams commands, persists history, sends Ctrl+C, refits o
   const term = fakeDeps.instances[0];
   const fitAddon = term.addons[0];
   assert.equal(term.options.scrollback, 10000);
+  assert.equal(term.options.screenReaderMode, true);
   assert.equal($("btn-ctrl-c").disabled, true);
 
   // Connect
@@ -512,8 +513,99 @@ test("/cli/index.html satisfies Flipware accessibility and consent dialog struct
   assert.equal(doc.querySelector("main").getAttribute("id"), "main");
   assert.equal(doc.querySelector("main").getAttribute("tabindex"), "-1");
   assert.equal(doc.querySelectorAll("h1").length, 1);
+  const terminalMount = doc.querySelector("#terminal-mount");
+  assert.ok(terminalMount);
+  assert.equal(terminalMount.getAttribute("role"), "region");
+  assert.equal(terminalMount.getAttribute("aria-label"), "Flipper Zero Serial Terminal");
   assert.ok(doc.querySelector("footer"));
   assert.ok(doc.querySelector("dialog#consent.consent"));
+});
+
+test("/cli/ history disclosure uses region role without menu/menuitem and defines high-contrast focus-visible outline", async () => {
+  const { $ } = await openCliPage({ initialHistory: ["device_info", "uptime"] });
+
+  const historyBtn = $("btn-history");
+  const historyMenu = $("history-menu");
+  assert.equal(historyBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(historyBtn.getAttribute("aria-controls"), "history-menu");
+  assert.equal(historyBtn.getAttribute("aria-haspopup"), null);
+  assert.equal(historyMenu.getAttribute("role"), "region");
+  assert.equal(historyMenu.getAttribute("aria-label"), "Recent commands");
+
+  historyBtn.click();
+  assert.equal(historyBtn.getAttribute("aria-expanded"), "true");
+  assert.equal(historyMenu.hidden, false);
+
+  const items = [...$("history-list").querySelectorAll(".cli-history-item")];
+  assert.equal(items.length, 2);
+  for (const item of items) {
+    assert.equal(item.tagName, "BUTTON");
+    assert.equal(item.getAttribute("role"), null);
+  }
+  assert.equal(historyMenu.querySelector('[role="menu"], [role="menuitem"]'), null);
+
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+  const focusRule = css.match(/\.cli-history-item:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(focusRule, "expected .cli-history-item:focus-visible rule in style.css");
+  assert.match(focusRule[1], /outline:\s*2px\s+solid\s+var\(--accent\)/);
+  assert.match(focusRule[1], /outline-offset:\s*-2px/);
+  assert.doesNotMatch(focusRule[1], /outline:\s*none/);
+});
+
+test("/cli/ transfers focus on history clear, history close, disconnect, and Ctrl+C disable without stealing unrelated focus", async () => {
+  const port = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit(">: "), 5);
+    }
+  });
+
+  const { window, $, ctrl } = await openCliPage({
+    requestPortFn: async () => port,
+    initialHistory: ["device_info", "uptime"],
+  });
+
+  // 1. Closing history disclosure while a control inside it is focused restores focus to #btn-history.
+  $("btn-history").click();
+  assert.equal($("history-menu").hidden, false);
+  $("btn-history-clear").focus();
+  assert.equal(window.document.activeElement, $("btn-history-clear"));
+  window.document.body.click();
+  assert.equal($("history-menu").hidden, true);
+  assert.equal(window.document.activeElement, $("btn-history"));
+
+  // 2. Clearing history while #btn-history-clear is focused transfers focus to #btn-history before disabling.
+  $("btn-history").click();
+  $("btn-history-clear").focus();
+  assert.equal(window.document.activeElement, $("btn-history-clear"));
+  $("btn-history-clear").click();
+  assert.equal($("btn-history-clear").disabled, true);
+  assert.equal(window.document.activeElement, $("btn-history"));
+
+  // 3. Clicking #disconnect while focused transfers focus to #connect.
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden, "connected for disconnect focus test");
+  $("disconnect").focus();
+  assert.equal(window.document.activeElement, $("disconnect"));
+  $("disconnect").click();
+  await until(() => $("connected-bar").hidden && !$("connect-bar").hidden, "disconnected via button");
+  assert.equal(window.document.activeElement, $("connect"));
+
+  // 4. Disconnecting while #btn-ctrl-c is focused transfers focus to #connect.
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden, "reconnected for ctrl-c focus test");
+  $("btn-ctrl-c").focus();
+  assert.equal(window.document.activeElement, $("btn-ctrl-c"));
+  await ctrl.disconnect();
+  assert.equal($("btn-ctrl-c").disabled, true);
+  assert.equal(window.document.activeElement, $("connect"));
+
+  // 5. Disconnecting while an unrelated control is focused does not steal focus.
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden, "reconnected for unrelated focus test");
+  $("btn-download").focus();
+  assert.equal(window.document.activeElement, $("btn-download"));
+  await ctrl.disconnect();
+  assert.equal(window.document.activeElement, $("btn-download"));
 });
 
 test("vendored xterm browser ESM assets exist and export expected symbols", async () => {

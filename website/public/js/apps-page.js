@@ -490,7 +490,14 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
   if (!state.session || !state.device?.sdPresent || state.catalogFallback) {
     return Promise.resolve({ ok: false, skipped: true });
   }
+  if (queue.has(app.id)) {
+    return Promise.resolve({ ok: false, skipped: true });
+  }
   state.errors.delete(app.id);
+  const label = app.name || app.file || app.id;
+  if (queue.busy && announce) {
+    announcePolite(`${label} queued for ${action === "update" ? "update" : "install"}`);
+  }
   let ok = false;
   return queue
     .enqueue(app.id, action, async () => {
@@ -508,6 +515,9 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
           onProgress: (p) => {
             state.progress.set(app.id, p);
             progressScheduler.schedule(app.id, p);
+            if (p?.stage) {
+              announcePolite(app.name ? `${app.name}: ${p.stage}` : p.stage, { throttleMs: 1000 });
+            }
           },
           log,
         });
@@ -515,7 +525,7 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
         ok = true;
         if (announce) {
           const verb = action === "update" ? "updated" : "installed";
-          announcePolite(`${app.name || app.file} ${verb}.`);
+          announcePolite(`${label} ${verb}`, { force: true });
         }
         track(action === "update" ? "apps_update" : "apps_install", {
           app: app.id,
@@ -566,7 +576,7 @@ function enqueueUninstall(app) {
         });
         state.installed.delete(app.id);
         ok = true;
-        announcePolite(`${app.name || app.file} uninstalled.`);
+        announcePolite(`${app.name || app.file} uninstalled.`, { force: true });
         track("apps_uninstall", { app: app.id, category: app.category, result: "ok" });
       } finally {
         progressScheduler.cancel(app.id);
@@ -610,7 +620,7 @@ async function enqueueUpdateAll() {
   const failCount = targets.length - okCount;
   if (failCount === 0) {
     const noun = okCount === 1 ? "app" : "apps";
-    announcePolite(`Updated ${okCount} ${noun}.`);
+    announcePolite(`Updated ${okCount} ${noun}.`, { force: true });
   } else {
     announceAssertive(`Updated ${okCount} of ${targets.length} apps; ${failCount} failed.`);
   }

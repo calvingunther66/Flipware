@@ -77,6 +77,11 @@ let cleanupPrevPage = null;
 async function openPage({
   flipperOpts = {},
   serial = true,
+  isSecureContext = true,
+  userAgent = undefined,
+  platform = undefined,
+  maxTouchPoints = undefined,
+  userAgentData = undefined,
   sha = null,
   openError = null,
   failReleases = false,
@@ -187,7 +192,7 @@ async function openPage({
     if (reqUrl === REGION_API_URL && regionResponse) return regionResponse();
     return new Response("{}", { status: 404 });
   };
-  Object.defineProperty(window, "isSecureContext", { value: true });
+  Object.defineProperty(window, "isSecureContext", { value: isSecureContext });
   let openErrToThrow = openError;
   let requestCount = 0;
   const serialApi = {
@@ -215,10 +220,17 @@ async function openPage({
   };
   const nav = serial ? { serial: serialApi } : {};
   if (clipboard !== undefined) nav.clipboard = clipboard;
+  if (userAgent !== undefined) nav.userAgent = userAgent;
+  if (platform !== undefined) nav.platform = platform;
+  if (maxTouchPoints !== undefined) nav.maxTouchPoints = maxTouchPoints;
+  if (userAgentData !== undefined) nav.userAgentData = userAgentData;
   // The page module reads these as globals.
   Object.assign(globalThis, { window, document: window.document, fetch: fetchMock, HTMLElement: window.HTMLElement });
   Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
-  window.gtag = () => {};
+  const events = [];
+  window.gtag = (kind, name, params) => {
+    events.push({ kind, name, params });
+  };
   const mod = await import(`../public/js/update-page.js?${Math.random()}`);
   if (pollConfig) Object.assign(mod.pollConfig, pollConfig);
   const $ = (id) => window.document.getElementById(id);
@@ -234,12 +246,13 @@ async function openPage({
     flipper,
     proto,
     fetches,
+    events,
     canvasOps,
     getRequestCount: () => requestCount,
   };
 }
 
-test("no Web Serial: loads releases, shows Bluetooth install panel, updates links on selection, and copies channel URL", async () => {
+test("no Web Serial on mobile: loads releases, shows Bluetooth install panel, updates links on selection, and copies channel URL", async () => {
   const copied = [];
   const releases = [
     {
@@ -261,8 +274,9 @@ test("no Web Serial: loads releases, shows Bluetooth install panel, updates link
       hasSums: true,
     },
   ];
-  const { $, window } = await openPage({
+  const { $, window, events } = await openPage({
     serial: false,
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
     releases,
     clipboard: {
       writeText: async (text) => {
@@ -274,12 +288,18 @@ test("no Web Serial: loads releases, shows Bluetooth install panel, updates link
   await until(() => $("release").value === "flpw-002", "releases loaded without Web Serial");
 
   assert.equal($("page-title").textContent, "Install on your phone");
+  assert.equal($("unsupported-desktop").hidden, true);
   assert.equal($("installer").hidden, false);
   assert.equal($("step-firmware").hidden, false);
   assert.equal($("source-choice").hidden, true);
   assert.equal($("step-bluetooth").hidden, false);
+  assert.equal($("step-desktop-fallback").hidden, true);
   assert.equal($("step-connect").hidden, true);
   assert.equal($("step-install").hidden, true);
+  assert.deepEqual(
+    events.find((e) => e.name === "installer_unsupported")?.params,
+    { client: "mobile" },
+  );
 
   const expectedDl002 = "https://flipware-fw.dev/api/download/flpw-002/flipper-z-f7-update-flpw-002.tgz";
   assert.equal(
@@ -298,7 +318,7 @@ test("no Web Serial: loads releases, shows Bluetooth install panel, updates link
   const expectedDlRc = "https://flipware-fw.dev/api/download/flpw-003-rc1/flipper-z-f7-update-flpw-003-rc1.tgz";
   assert.equal(
     $("mobile-install-link").getAttribute("href"),
-    `https://lab.flipper.net/?url=${encodeURIComponent(expectedDlRc)}&channel=development&version=flpw-003-rc1`,
+    `https://lab.flipper.net/?url=${encodeURIComponent(expectedDlRc)}&channel=release-candidate&version=flpw-003-rc1`,
   );
   assert.equal($("mobile-download-link").getAttribute("href"), expectedDlRc);
 
@@ -306,6 +326,135 @@ test("no Web Serial: loads releases, shows Bluetooth install panel, updates link
   $("copy-channel-url").click();
   await until(() => $("copy-channel-url").textContent === "Copied", "channel url copied");
   assert.deepEqual(copied, ["https://flipware-fw.dev/firmware/directory.json"]);
+});
+
+test("no Web Serial on desktop: shows Chromium banner and desktop fallback panel, syncs .tgz link, and copies channel URL", async () => {
+  const copied = [];
+  const releases = [
+    {
+      tag: "flpw-002",
+      name: "flpw-002",
+      prerelease: false,
+      channel: "release",
+      date: "2026-12-07T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-002.tgz", size: 12800000 },
+      hasSums: true,
+    },
+    {
+      tag: "flpw-003-rc1",
+      name: "flpw-003-rc1",
+      prerelease: true,
+      channel: "rc",
+      date: "2026-12-10T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-003-rc1.tgz", size: 12900000 },
+      hasSums: true,
+    },
+    {
+      tag: "flpw-dev",
+      name: "flpw-dev",
+      prerelease: true,
+      channel: "dev",
+      date: "2026-12-12T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-dev-abc1234.tgz", size: 13000000 },
+      hasSums: true,
+    },
+  ];
+  const { $, window, events } = await openPage({
+    serial: false,
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:134.0) Gecko/20100101 Firefox/134.0",
+    platform: "MacIntel",
+    maxTouchPoints: 0,
+    releases,
+    clipboard: {
+      writeText: async (text) => {
+        copied.push(text);
+      },
+    },
+  });
+
+  await until(() => $("release").value === "flpw-002", "releases loaded on unsupported desktop");
+
+  assert.equal($("page-title").textContent, "Install in your browser");
+  assert.notEqual($("page-title").textContent, "Install on your phone");
+  assert.equal($("unsupported-desktop").hidden, false);
+  assert.equal($("unsupported-desktop").getAttribute("role"), "alert");
+  assert.match($("unsupported-desktop").textContent, /Chrome, Edge, Opera/);
+  assert.equal($("step-firmware").hidden, false);
+  assert.equal($("source-choice").hidden, true);
+  assert.equal($("file-pick").hidden, true);
+  assert.equal($("step-bluetooth").hidden, true);
+  assert.equal($("step-desktop-fallback").hidden, false);
+  assert.equal($("step-connect").hidden, true);
+  assert.equal($("step-install").hidden, true);
+  assert.deepEqual(
+    events.find((e) => e.name === "installer_unsupported")?.params,
+    { client: "desktop" },
+  );
+
+  const fallbackLinks = [...$("step-desktop-fallback").querySelectorAll("a")];
+  assert.ok(fallbackLinks.some((a) => a.getAttribute("href") === "https://flipperzero.one/update"));
+  assert.ok(fallbackLinks.some((a) => a.getAttribute("href") === "/#install"));
+
+  const expectedDl002 = "https://flipware-fw.dev/api/download/flpw-002/flipper-z-f7-update-flpw-002.tgz";
+  assert.equal($("desktop-download-link").getAttribute("href"), expectedDl002);
+  assert.equal($("desktop-download-link").getAttribute("download"), "flipper-z-f7-update-flpw-002.tgz");
+  assert.equal($("desktop-channel-url").value, "https://flipware-fw.dev/firmware/directory.json");
+
+  // Switching release updates #desktop-download-link.
+  $("show-pre").checked = true;
+  $("show-pre").dispatchEvent(new window.Event("change"));
+  $("release").value = "flpw-003-rc1";
+  $("release").dispatchEvent(new window.Event("change"));
+  const expectedDlRc = "https://flipware-fw.dev/api/download/flpw-003-rc1/flipper-z-f7-update-flpw-003-rc1.tgz";
+  assert.equal($("desktop-download-link").getAttribute("href"), expectedDlRc);
+
+  // Switching to Dev channel updates #desktop-download-link.
+  $("channel-dev").click();
+  const expectedDlDev = "https://flipware-fw.dev/api/download/flpw-dev/flipper-z-f7-update-flpw-dev-abc1234.tgz";
+  assert.equal($("desktop-download-link").getAttribute("href"), expectedDlDev);
+
+  // Desktop Copy button copies directory.json URL and shows feedback.
+  $("copy-desktop-channel-url").click();
+  await until(() => $("copy-desktop-channel-url").textContent === "Copied", "desktop channel url copied");
+  assert.deepEqual(copied, ["https://flipware-fw.dev/firmware/directory.json"]);
+});
+
+test("insecure desktop context takes desktop fallback without mislabeling as a phone", async () => {
+  const { $, events } = await openPage({
+    serial: true,
+    isSecureContext: false,
+    userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    maxTouchPoints: 0,
+  });
+
+  await until(() => $("release").value === "flpw-test", "releases loaded over insecure context");
+  assert.equal($("page-title").textContent, "Install in your browser");
+  assert.equal($("unsupported-desktop").hidden, false);
+  assert.equal($("step-desktop-fallback").hidden, false);
+  assert.equal($("step-bluetooth").hidden, true);
+  assert.deepEqual(
+    events.find((e) => e.name === "installer_unsupported")?.params,
+    { client: "desktop" },
+  );
+});
+
+test("iPadOS desktop-mode user agent routes to mobile Bluetooth flow via maxTouchPoints", async () => {
+  const { $, events } = await openPage({
+    serial: false,
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+    platform: "MacIntel",
+    maxTouchPoints: 5,
+  });
+
+  await until(() => $("release").value === "flpw-test", "releases loaded on iPadOS desktop mode");
+  assert.equal($("page-title").textContent, "Install on your phone");
+  assert.equal($("unsupported-desktop").hidden, true);
+  assert.equal($("step-bluetooth").hidden, false);
+  assert.equal($("step-desktop-fallback").hidden, true);
+  assert.deepEqual(
+    events.find((e) => e.name === "installer_unsupported")?.params,
+    { client: "mobile" },
+  );
 });
 
 test("semantic form labels, fieldset grouping, and ARIA progress/status attributes are wired", async () => {
