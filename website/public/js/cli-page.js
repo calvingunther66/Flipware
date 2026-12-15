@@ -272,6 +272,7 @@ export function initCliPage(overrides = {}) {
     scrollback: SCROLLBACK_LINES,
     cursorBlink: true,
     convertEol: false,
+    screenReaderMode: true,
     fontFamily: MONO_FONT,
     fontSize: state.fontSize,
     theme: getTerminalTheme(prefersDarkMode()),

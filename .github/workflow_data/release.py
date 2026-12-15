@@ -83,23 +83,28 @@ def release_notes_body(changelog, tag):
 
 def render_dev_notes(changelog_body, commit=None):
     short_sha = commit[:8] if commit else None
+    suffix = f"{DEV_TAG}-{short_sha}" if short_sha else DEV_TAG
     base_url = f"https://github.com/calvingunther66/Flipware/releases/download/{DEV_TAG}"
     commit_line = (
         f"Built from `dev` commit [`{short_sha}`](https://github.com/calvingunther66/Flipware/commit/{commit}). "
         if commit
         else "Built from the latest `dev` commit. "
     )
-    pkg_name = (
-        f"flipper-z-f7-update-{DEV_TAG}-{short_sha}.tgz"
-        if short_sha
-        else f"flipper-z-f7-update-{DEV_TAG}.tgz"
-    )
+    tgz_name = f"flipper-z-f7-update-{suffix}.tgz"
+    zip_name = f"flipper-z-f7-update-{suffix}.zip"
+    dfu_name = f"flipper-z-f7-full-{suffix}.dfu"
+    sdk_name = f"flipper-z-f7-sdk-{suffix}.zip"
     return (
         f"> **Development build.** {commit_line}"
         "Expect bugs, and back up your SD card first.\n\n"
         "## ⬇️ Download\n"
-        f">### [🐬 qFlipper / web installer package (.tgz)]({base_url}/{pkg_name})\n\n"
-        f"- [`SHA256SUMS`]({base_url}/SHA256SUMS): checksum for the package above. "
+        f">### [🐬 qFlipper / web installer package (.tgz)]({base_url}/{tgz_name})\n\n"
+        f">### [📦 Zipped archive (.zip)]({base_url}/{zip_name})\n\n"
+        "Other files in this build:\n"
+        f"- [`{dfu_name}`]({base_url}/{dfu_name}): the whole firmware as one DFU image, "
+        "for flashing in DFU mode (recovery)\n"
+        f"- [`{sdk_name}`]({base_url}/{sdk_name}): the SDK for building apps against this build\n"
+        f"- [`SHA256SUMS`]({base_url}/SHA256SUMS): checksums of all the files above. "
         "Check a download with `sha256sum --check --ignore-missing SHA256SUMS`\n\n"
         "See all unreleased changes in [`CHANGELOG.md`](https://github.com/calvingunther66/Flipware/blob/dev/CHANGELOG.md#unreleased). "
         "Questions or problems: [open an issue](https://github.com/calvingunther66/Flipware/issues/new/choose).\n\n"
@@ -117,7 +122,7 @@ def render_notes(template, tag, changelog_body, commit=None):
             "> **Release candidate.** This is a test build for the next release. "
             "Expect rough edges, and back up your SD card first.\n\n"
         )
-    channel = "development" if is_prerelease(tag) else "release"
+    channel = "release-candidate" if is_prerelease(tag) else "release"
     return template.format(
         VERSION_TAG=tag,
         CHANNEL=channel,
