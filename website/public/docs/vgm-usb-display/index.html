@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Video Game Module USB Display Stream Protocol · Docs · Flipware</title>
+  <meta name="description" content="Video Game Module USB display stream protocol and desktop framing.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+</head>
+<body class="docs-page">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/cli/">CLI</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/" aria-current="page">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="docs-search" aria-label="Documentation search">
+      <div class="docs-search-row">
+        <div class="docs-search-field">
+          <svg class="docs-search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
+            aria-label="Search docs, tools, and guides"
+            placeholder="Search docs, tools, and guides... (Press /)">
+          <kbd class="docs-search-kbd" aria-hidden="true">/</kbd>
+        </div>
+        <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
+          aria-expanded="false" aria-controls="docs-sidebar">Menu</button>
+      </div>
+      <div class="docs-filter-row" role="group" aria-label="Filter search by category">
+        <button type="button" class="docs-filter-btn" data-docs-category="All" aria-pressed="true">All</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
+      </div>
+      <div id="docs-search-results" class="docs-search-results" hidden></div>
+    </section>
+
+    <div class="docs-layout">
+      <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+        <div class="docs-nav-overview">
+          <a href="/docs/">Docs overview</a>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="web-tools" aria-expanded="true" aria-controls="group-web-tools">
+            <span>Web tools</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-web-tools" class="docs-nav-list">
+            <li><a href="/update/">Install</a></li>
+            <li><a href="/apps/">Apps catalog</a></li>
+            <li><a href="/files/">File manager</a></li>
+            <li><a href="/cli/">Serial CLI</a></li>
+            <li><a href="/asset-packs/">Asset packs</a></li>
+            <li><a href="/demo/">Browser demo</a></li>
+            <li><a href="/vgm/">VGM USB Viewer</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="guides" aria-expanded="true" aria-controls="group-guides">
+            <span>Guides</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-guides" class="docs-nav-list">
+            <li><a href="/docs/install/">Installing and updating</a></li>
+            <li><a href="/docs/passkeys/">Passkeys</a></li>
+            <li><a href="/docs/key-combo/">Key Combos</a></li>
+            <li><a href="/docs/vgm-usb-display/" aria-current="page" class="active">Video Game Module</a></li>
+            <li><a href="/docs/host-auth/">Host sign-in</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
+            <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
+            <li><a href="/docs/passkey-security/">PasskeySecurity.md</a></li>
+            <li><a href="/docs/ota/">OTA.md</a></li>
+            <li><a href="/docs/expansion-modules/">ExpansionModules.md</a></li>
+            <li><a href="/docs/app-manifests/">AppManifests.md</a></li>
+            <li><a href="/docs/apps-on-sd-card/">AppsOnSDCard.md</a></li>
+            <li><a href="/docs/fbt/">fbt.md</a></li>
+            <li><a href="/docs/subghz-supported-systems/">SubGHzSupportedSystems.md</a></li>
+            <li><a href="/docs/module-slots/">ModuleSlots.md</a></li>
+            <li><a href="/docs/firmware-bug-triage/">FirmwareBugTriage.md</a></li>
+            <li><a href="/docs/upstream-sync/">UpstreamSync.md</a></li>
+          </ul>
+        </div>
+      </aside>
+
+      <article class="docs-article">
+        <header class="docs-article-header">
+          <h1 id="overview">Video Game Module USB Display Stream Protocol</h1>
+          <a class="docs-edit-link" href="https://github.com/calvingunther66/flipware/edit/dev/documentation/VgmUsbDisplay.md">
+            <span>Edit on GitHub</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" x2="21" y1="14" y2="3"></line>
+            </svg>
+          </a>
+        </header>
+        <div class="docs-content">
+<p>Flipware&#39;s Video Game Module (VGM) firmware streams its 320×240 desktop framebuffer over a dedicated USB-C CDC interface (<code>VGM Display</code>) and accepts keyboard and pointer input back over the same port. This lets any computer act as the VGM&#39;s display, keyboard, and mouse — including zero-install viewing in Chromium browsers at <code>/vgm/</code> via Web Serial.</p>
+<h2 id="usb-interface">USB Interface<a class="heading-anchor" href="#usb-interface" aria-hidden="true">#</a></h2>
+<p>Flipware VGM firmware enumerates as a composite USB device (<code>VID 0x2E8A</code>, <code>PID 0x000B</code>, product <code>&quot;VGM&quot;</code>) with three functions:</p>
+<div class="table"><table><thead><tr><th>Interface</th><th>Function</th><th>String Descriptor</th><th>Purpose</th></tr></thead><tbody><tr><td>0 / 1</td><td>CDC ACM #0</td><td><code>VGM CLI</code></td><td>Debug / CLI serial console</td></tr><tr><td>2</td><td>HID</td><td><code>VGM HID</code></td><td>Keyboard and mouse HID injection</td></tr><tr><td>3 / 4</td><td>CDC ACM #1</td><td><code>VGM Display</code></td><td>Desktop framebuffer &amp; input stream</td></tr></tbody></table></div>
+<h3 id="connection-lifecycle">Connection Lifecycle<a class="heading-anchor" href="#connection-lifecycle" aria-hidden="true">#</a></h3>
+<ol>
+<li>The host opens the second CDC port (<code>VGM Display</code>) and asserts <strong>DTR</strong> (<code>dataTerminalReady: true</code>). TinyUSB&#39;s <code>tud_cdc_n_connected()</code> remains <code>false</code> until DTR is asserted.</li>
+<li>When DTR transitions high, the VGM resets its row-diff cache and sends a <code>HELLO</code> packet followed by every changed row (<code>ROW</code>) and a <code>FRAME</code> marker (~30 FPS, 33 ms scan interval).</li>
+<li>The host may send <code>REFRESH</code> at any time (for example immediately after opening the port) to request a fresh <code>HELLO</code> and full-frame repaint.</li>
+</ol>
+<h2 id="frame-format">Frame Format<a class="heading-anchor" href="#frame-format" aria-hidden="true">#</a></h2>
+<p>All messages in both directions share the same 5-byte binary header:</p>
+<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">code</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-1">Copy</button></div><pre tabindex="0" role="region" aria-label="Code block"><code id="doc-code-1">+--------+--------+---------+------------+--------------------+
+| 0xA5   | 0x5A   | type:u8 | len:u16 LE | payload[len]       |
++--------+--------+---------+------------+--------------------+</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>
+<ul>
+<li><code>0xA5 0x5A</code>: 2-byte sync magic. Receivers resynchronize by scanning for <code>0xA5 0x5A</code> on stream start or framing errors.</li>
+<li><code>type</code>: 1-byte message type (<code>0x01..0x03</code> device → host, <code>0x10..0x13</code> host → device).</li>
+<li><code>len</code>: 2-byte unsigned little-endian payload length in bytes.</li>
+<li><code>payload</code>: <code>len</code> bytes of message-specific data.</li>
+</ul>
+<h2 id="device-host-messages">Device → Host Messages<a class="heading-anchor" href="#device-host-messages" aria-hidden="true">#</a></h2>
+<h3 id="0x01-hello"><code>0x01</code> <code>HELLO</code><a class="heading-anchor" href="#0x01-hello" aria-hidden="true">#</a></h3>
+<p>Announces framebuffer dimensions and the RGB888 color palette.</p>
+<div class="table"><table><thead><tr><th>Offset</th><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td>0..1</td><td><code>w</code></td><td><code>uint16_t</code> (LE)</td><td>Framebuffer width in pixels (default <code>320</code>).</td></tr><tr><td>2..3</td><td><code>h</code></td><td><code>uint16_t</code> (LE)</td><td>Framebuffer height in pixels (default <code>240</code>).</td></tr><tr><td>4..5</td><td><code>n</code></td><td><code>uint16_t</code> (LE)</td><td>Number of palette entries.</td></tr><tr><td>6..6+3n-1</td><td><code>palette[n]</code></td><td><code>uint8_t[3 * n]</code></td><td><code>n</code> RGB888 triples (<code>R</code>, <code>G</code>, <code>B</code>) expanded from RGB565.</td></tr></tbody></table></div>
+<h3 id="0x02-row"><code>0x02</code> <code>ROW</code><a class="heading-anchor" href="#0x02-row" aria-hidden="true">#</a></h3>
+<p>Sends one modified horizontal scanline compressed with run-length encoding (RLE). Only rows whose FNV-1a hash changed since the previous scan are transmitted.</p>
+<div class="table"><table><thead><tr><th>Offset</th><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td>0..1</td><td><code>y</code></td><td><code>uint16_t</code> (LE)</td><td>Zero-based scanline index (<code>0 .. h - 1</code>).</td></tr><tr><td>2..</td><td><code>rle_pairs</code></td><td><code>(u8, u8)[]</code></td><td>Repeated <code>(count, palette_index)</code> pairs (<code>count</code> in <code>1..255</code>) totaling <code>w</code> pixels.</td></tr></tbody></table></div>
+<h3 id="0x03-frame"><code>0x03</code> <code>FRAME</code><a class="heading-anchor" href="#0x03-frame" aria-hidden="true">#</a></h3>
+<p>Marks the end of one framebuffer scan; the host should present the updated canvas.</p>
+<div class="table"><table><thead><tr><th>Offset</th><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td>0..1</td><td><code>seq</code></td><td><code>uint16_t</code> (LE)</td><td>Wrapping frame sequence counter.</td></tr></tbody></table></div>
+<h2 id="host-device-messages">Host → Device Messages<a class="heading-anchor" href="#host-device-messages" aria-hidden="true">#</a></h2>
+<h3 id="0x10-refresh"><code>0x10</code> <code>REFRESH</code><a class="heading-anchor" href="#0x10-refresh" aria-hidden="true">#</a></h3>
+<p>Empty payload (<code>len = 0</code>). Forces the VGM to resend <code>HELLO</code> and invalidate all row hashes so the next scan transmits the entire framebuffer.</p>
+<h3 id="0x11-key"><code>0x11</code> <code>KEY</code><a class="heading-anchor" href="#0x11-key" aria-hidden="true">#</a></h3>
+<p>Sends a navigation key press to the VGM desktop.</p>
+<div class="table"><table><thead><tr><th>Offset</th><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td>0</td><td><code>key</code></td><td><code>uint8_t</code></td><td>Key code (<code>USB_DISPLAY_KEY_*</code>, see table below).</td></tr><tr><td>1</td><td><code>flags</code></td><td><code>uint8_t</code></td><td>Bit 0 (<code>0x01</code>): long press; bits 1..7 reserved (<code>0</code>).</td></tr></tbody></table></div>
+<div class="table"><table><thead><tr><th>Code</th><th>Constant</th><th>Browser Key</th></tr></thead><tbody><tr><td><code>1</code></td><td><code>USB_DISPLAY_KEY_UP</code></td><td><code>ArrowUp</code></td></tr><tr><td><code>2</code></td><td><code>USB_DISPLAY_KEY_DOWN</code></td><td><code>ArrowDown</code></td></tr><tr><td><code>3</code></td><td><code>USB_DISPLAY_KEY_LEFT</code></td><td><code>ArrowLeft</code></td></tr><tr><td><code>4</code></td><td><code>USB_DISPLAY_KEY_RIGHT</code></td><td><code>ArrowRight</code></td></tr><tr><td><code>5</code></td><td><code>USB_DISPLAY_KEY_ENTER</code></td><td><code>Enter</code></td></tr><tr><td><code>6</code></td><td><code>USB_DISPLAY_KEY_ESC</code></td><td><code>Escape</code></td></tr><tr><td><code>7</code></td><td><code>USB_DISPLAY_KEY_TAB</code></td><td><code>Tab</code></td></tr><tr><td><code>8</code></td><td><code>USB_DISPLAY_KEY_BACKSPACE</code></td><td><code>Backspace</code></td></tr><tr><td><code>9</code></td><td><code>USB_DISPLAY_KEY_SHIFT_TAB</code></td><td><code>Shift+Tab</code></td></tr></tbody></table></div>
+<h3 id="0x12-click"><code>0x12</code> <code>CLICK</code><a class="heading-anchor" href="#0x12-click" aria-hidden="true">#</a></h3>
+<p>Sends a pointer click in framebuffer pixel coordinates.</p>
+<div class="table"><table><thead><tr><th>Offset</th><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td>0..1</td><td><code>x</code></td><td><code>uint16_t</code> (LE)</td><td>X coordinate (<code>0 .. w - 1</code>).</td></tr><tr><td>2..3</td><td><code>y</code></td><td><code>uint16_t</code> (LE)</td><td>Y coordinate (<code>0 .. h - 1</code>).</td></tr><tr><td>4</td><td><code>button</code></td><td><code>uint8_t</code></td><td>Mouse button (<code>0</code> = primary/left).</td></tr></tbody></table></div>
+<h3 id="0x13-wheel"><code>0x13</code> <code>WHEEL</code><a class="heading-anchor" href="#0x13-wheel" aria-hidden="true">#</a></h3>
+<p>Sends a vertical scroll step.</p>
+<div class="table"><table><thead><tr><th>Offset</th><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td>0</td><td><code>delta</code></td><td><code>int8_t</code></td><td>Signed scroll step (<code>+1</code> = down one row, <code>-1</code> = up).</td></tr></tbody></table></div>
+<h2 id="browser-viewer-privacy-model">Browser Viewer Privacy Model<a class="heading-anchor" href="#browser-viewer-privacy-model" aria-hidden="true">#</a></h2>
+<p>The official browser viewer at <code>/vgm/</code> decodes all frames and encodes all input locally in the browser using the Web Serial API. No framebuffer pixels, keystrokes, or device identifiers are sent to any external server.</p>
+        </div>
+      </article>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <h2 class="docs-toc-heading">On this page</h2>
+        <nav aria-label="Table of contents">
+          <a href="#overview" class="active">Overview</a>
+          <a href="#usb-interface">USB Interface</a>
+          <a href="#connection-lifecycle" class="toc-sub">Connection Lifecycle</a>
+          <a href="#frame-format">Frame Format</a>
+          <a href="#device-host-messages">Device → Host Messages</a>
+          <a href="#0x01-hello" class="toc-sub">0x01 HELLO</a>
+          <a href="#0x02-row" class="toc-sub">0x02 ROW</a>
+          <a href="#0x03-frame" class="toc-sub">0x03 FRAME</a>
+          <a href="#host-device-messages">Host → Device Messages</a>
+          <a href="#0x10-refresh" class="toc-sub">0x10 REFRESH</a>
+          <a href="#0x11-key" class="toc-sub">0x11 KEY</a>
+          <a href="#0x12-click" class="toc-sub">0x12 CLICK</a>
+          <a href="#0x13-wheel" class="toc-sub">0x13 WHEEL</a>
+          <a href="#browser-viewer-privacy-model">Browser Viewer Privacy Model</a>
+        </nav>
+      </aside>
+    </div>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+  <script type="module" src="/js/docs-page.js"></script>
+</body>
+</html>

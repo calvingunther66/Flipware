@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Passkey Store Security &amp; Threat Model · Docs · Flipware</title>
+  <meta name="description" content="Passkey store encryption, anti-rollback design, threat model, and backup recommendations.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+</head>
+<body class="docs-page">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/cli/">CLI</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/" aria-current="page">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="docs-search" aria-label="Documentation search">
+      <div class="docs-search-row">
+        <div class="docs-search-field">
+          <svg class="docs-search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
+            aria-label="Search docs, tools, and guides"
+            placeholder="Search docs, tools, and guides... (Press /)">
+          <kbd class="docs-search-kbd" aria-hidden="true">/</kbd>
+        </div>
+        <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
+          aria-expanded="false" aria-controls="docs-sidebar">Menu</button>
+      </div>
+      <div class="docs-filter-row" role="group" aria-label="Filter search by category">
+        <button type="button" class="docs-filter-btn" data-docs-category="All" aria-pressed="true">All</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
+      </div>
+      <div id="docs-search-results" class="docs-search-results" hidden></div>
+    </section>
+
+    <div class="docs-layout">
+      <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+        <div class="docs-nav-overview">
+          <a href="/docs/">Docs overview</a>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="web-tools" aria-expanded="true" aria-controls="group-web-tools">
+            <span>Web tools</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-web-tools" class="docs-nav-list">
+            <li><a href="/update/">Install</a></li>
+            <li><a href="/apps/">Apps catalog</a></li>
+            <li><a href="/files/">File manager</a></li>
+            <li><a href="/cli/">Serial CLI</a></li>
+            <li><a href="/asset-packs/">Asset packs</a></li>
+            <li><a href="/demo/">Browser demo</a></li>
+            <li><a href="/vgm/">VGM USB Viewer</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="guides" aria-expanded="true" aria-controls="group-guides">
+            <span>Guides</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-guides" class="docs-nav-list">
+            <li><a href="/docs/install/">Installing and updating</a></li>
+            <li><a href="/docs/passkeys/">Passkeys</a></li>
+            <li><a href="/docs/key-combo/">Key Combos</a></li>
+            <li><a href="/docs/vgm-usb-display/">Video Game Module</a></li>
+            <li><a href="/docs/host-auth/">Host sign-in</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
+            <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
+            <li><a href="/docs/passkey-security/" aria-current="page" class="active">PasskeySecurity.md</a></li>
+            <li><a href="/docs/ota/">OTA.md</a></li>
+            <li><a href="/docs/expansion-modules/">ExpansionModules.md</a></li>
+            <li><a href="/docs/app-manifests/">AppManifests.md</a></li>
+            <li><a href="/docs/apps-on-sd-card/">AppsOnSDCard.md</a></li>
+            <li><a href="/docs/fbt/">fbt.md</a></li>
+            <li><a href="/docs/subghz-supported-systems/">SubGHzSupportedSystems.md</a></li>
+            <li><a href="/docs/module-slots/">ModuleSlots.md</a></li>
+            <li><a href="/docs/firmware-bug-triage/">FirmwareBugTriage.md</a></li>
+            <li><a href="/docs/upstream-sync/">UpstreamSync.md</a></li>
+          </ul>
+        </div>
+      </aside>
+
+      <article class="docs-article">
+        <header class="docs-article-header">
+          <h1 id="overview">Passkey Store Security &amp; Threat Model</h1>
+          <a class="docs-edit-link" href="https://github.com/calvingunther66/flipware/edit/dev/documentation/PasskeySecurity.md">
+            <span>Edit on GitHub</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" x2="21" y1="14" y2="3"></line>
+            </svg>
+          </a>
+        </header>
+        <div class="docs-content">
+<p>Flipware&#39;s FIDO2/CTAP2 passkey store (<code>applications/main/u2f/</code>) is designed to protect passkey secrets and metadata against casual SD-card inspection and rollback, while being transparent about the hardware limits of the Flipper Zero.</p>
+<h2 id="store-architecture">Store Architecture<a class="heading-anchor" href="#store-architecture" aria-hidden="true">#</a></h2>
+<ul>
+<li><strong>Whole-record enclave sealing:</strong> Every passkey in <code>/ext/u2f/passkeys/*.pk</code> is serialized as CBOR, encrypted end-to-end (RP ID, user ID, user name, display name, public key, wrapped private key, and <code>hmac-secret</code> material) with AES-256-CBC using the Flipper Zero hardware-unique enclave key (<code>FURI_HAL_CRYPTO_ENCLAVE_UNIQUE_KEY_SLOT</code>), and authenticated with HMAC-SHA256 using an enclave-derived MAC key.</li>
+<li><strong>Opaque filenames:</strong> Passkey files use random 16-byte hex filenames (<code>&lt;32-hex&gt;.pk</code>). The SD card directory listing reveals only how many passkeys exist, not which sites or accounts they belong to.</li>
+<li><strong>Anti-rollback state (<code>/int</code> + on-MCU RTC backup registers):</strong> A 60-byte enclave-sealed and authenticated state record (<code>/int/.u2f_passkey.state</code>) stores the monotonic store generation, signature counter floor, remaining <code>clientPIN</code> and on-device UV PIN retries, permanent lockout flags, <code>minPINLength</code>, and <code>always_uv</code> / first-run warning flags. This state is anchored in two on-MCU STM32WB55 RTC backup registers (<code>FuriHalRtcRegisterPasskeyEpoch</code> and <code>FuriHalRtcRegisterPasskeyTag</code>).</li>
+<li><strong>Desktop PIN lock link:</strong> When the Flipper&#39;s Desktop PIN lock (<code>FuriHalRtcFlagLock</code>) is active, CTAP2 credential creation, assertion, PIN, credential management, config, selection, and reset commands are refused (<code>CTAP2_ERR_OPERATION_DENIED</code>, <code>&quot;Unlock Flipper first&quot;</code>).</li>
+<li><strong>Separate 8-wrong-PIN lockouts:</strong> <code>clientPIN</code> and the on-device D-pad UV PIN each maintain an independent 8-attempt lockout counter in <code>/int</code> + the MCU RTC anchor. If the on-device UV PIN locks out (<code>CTAP2_ERR_UV_BLOCKED</code>), <code>clientPIN</code> remains available as a fallback. After 8 wrong <code>clientPIN</code> attempts, the store locks (<code>CTAP2_ERR_PIN_BLOCKED</code>) until an explicit CTAP2 <code>reset</code> (within 10s of USB connect with <strong>OK</strong> press) or on-device <strong>Menu → Delete all passkeys</strong>.</li>
+<li><strong>Optional <code>Always UV</code>:</strong> Can be toggled in <strong>Menu → Always UV</strong> to require FIDO2 PIN verification on every credential creation and sign-in.</li>
+</ul>
+<h2 id="threat-model">Threat Model<a class="heading-anchor" href="#threat-model" aria-hidden="true">#</a></h2>
+<div class="table"><table><thead><tr><th>Attacker / Scenario</th><th>Outcome</th></tr></thead><tbody><tr><td><strong>SD card only</strong> (lost/stolen SD card or card reader dump)</td><td><strong>Protected.</strong> Passkey records, RP IDs, user names, and private keys are AES-256-CBC encrypted + HMAC-SHA256 authenticated under the hardware enclave key; filenames are random 16-byte hex IDs. The attacker learns only the approximate number of stored passkeys.</td></tr><tr><td><strong>Old SD backup restored</strong> (attacker copies back an older <code>/ext</code> / <code>/int</code> snapshot while MCU battery is intact)</td><td><strong>Detected &amp; blocked.</strong> On start, <code>generation</code> and <code>PasskeyTag</code> are checked against <code>FuriHalRtcRegisterPasskeyEpoch</code> and <code>FuriHalRtcRegisterPasskeyTag</code>. Older <code>/int</code> state or deleted <code>/int</code> state is rejected (<code>&quot;Passkey rollback detected!&quot;</code>), PIN retries cannot be restored, and the signature counter floor is preserved.</td></tr><tr><td><strong>Unlocked Flipper briefly</strong> (physical access for a few seconds without reflash)</td><td><strong>Protected by Desktop lock &amp; UP/UV.</strong> If Desktop PIN lock is enabled and locked, CTAP2 operations are refused (<code>&quot;Unlock Flipper first&quot;</code>). When unlocked, every <code>makeCredential</code>, <code>getAssertion</code>, and <code>reset</code> requires an explicit <strong>OK</strong> press on the device, and (if a FIDO2 PIN is set or <code>Always UV</code> is on) the FIDO2 PIN, locking out permanently after 8 wrong guesses.</td></tr><tr><td><strong>Flipper + time + reflash</strong> (physical possession with DFU/SWD access)</td><td><strong>NOT protected.</strong> The Flipper Zero has no discrete secure element, and DFU/SWD debug paths remain open for normal firmware updates. An attacker with physical possession and time can flash custom firmware that asks the STM32WB55 radio core&#39;s enclave to unwrap keys or resets the MCU backup registers.</td></tr><tr><td><strong>Cold battery-pull + old SD backup</strong> (complete power loss clears MCU RTC backup registers to <code>0</code>)</td><td><strong>Degraded (documented limit).</strong> When RTC backup registers read <code>0</code> on cold boot and <code>/int/.u2f_passkey.state</code> is intact and enclave-valid, Flipper re-anchors RTC from <code>/int</code> so normal users don&#39;t lose passkeys on battery drain. Consequently, an attacker who both pulls the battery <em>and</em> restores an older enclave-sealed SD snapshot from the same Flipper bypasses generation rollback detection.</td></tr><tr><td><strong>Compromised host computer</strong></td><td><strong>Limited protection.</strong> A compromised host cannot extract private keys from the Flipper, but can request assertions for sites while you approve prompts or supply a valid PIN. Always verify the RP ID and account shown on the Flipper screen before pressing <strong>OK</strong>.</td></tr></tbody></table></div>
+<h2 id="practical-advice">Practical Advice<a class="heading-anchor" href="#practical-advice" aria-hidden="true">#</a></h2>
+<ul>
+<li><strong>Register a second security key</strong> (or keep another recovery/2FA method) on important accounts. Because keys are bound to your Flipper&#39;s hardware enclave and are <strong>never exported</strong>, losing or damaging the Flipper means losing access to those passkeys.</li>
+<li><strong>Enable Flipper&#39;s Desktop PIN lock</strong> and set a <strong>FIDO2 PIN</strong> (and optionally <strong>Always UV: ON</strong> in the U2F menu) to protect against brief physical access.</li>
+</ul>
+        </div>
+      </article>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <h2 class="docs-toc-heading">On this page</h2>
+        <nav aria-label="Table of contents">
+          <a href="#overview" class="active">Overview</a>
+          <a href="#store-architecture">Store Architecture</a>
+          <a href="#threat-model">Threat Model</a>
+          <a href="#practical-advice">Practical Advice</a>
+        </nav>
+      </aside>
+    </div>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+  <script type="module" src="/js/docs-page.js"></script>
+</body>
+</html>

@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Expansion Module Protocol · Docs · Flipware</title>
+  <meta name="description" content="Expansion module framing, RPC, and RP2040 coprocessor offload protocol.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+</head>
+<body class="docs-page">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/cli/">CLI</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/" aria-current="page">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="docs-search" aria-label="Documentation search">
+      <div class="docs-search-row">
+        <div class="docs-search-field">
+          <svg class="docs-search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
+            aria-label="Search docs, tools, and guides"
+            placeholder="Search docs, tools, and guides... (Press /)">
+          <kbd class="docs-search-kbd" aria-hidden="true">/</kbd>
+        </div>
+        <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
+          aria-expanded="false" aria-controls="docs-sidebar">Menu</button>
+      </div>
+      <div class="docs-filter-row" role="group" aria-label="Filter search by category">
+        <button type="button" class="docs-filter-btn" data-docs-category="All" aria-pressed="true">All</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
+      </div>
+      <div id="docs-search-results" class="docs-search-results" hidden></div>
+    </section>
+
+    <div class="docs-layout">
+      <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+        <div class="docs-nav-overview">
+          <a href="/docs/">Docs overview</a>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="web-tools" aria-expanded="true" aria-controls="group-web-tools">
+            <span>Web tools</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-web-tools" class="docs-nav-list">
+            <li><a href="/update/">Install</a></li>
+            <li><a href="/apps/">Apps catalog</a></li>
+            <li><a href="/files/">File manager</a></li>
+            <li><a href="/cli/">Serial CLI</a></li>
+            <li><a href="/asset-packs/">Asset packs</a></li>
+            <li><a href="/demo/">Browser demo</a></li>
+            <li><a href="/vgm/">VGM USB Viewer</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="guides" aria-expanded="true" aria-controls="group-guides">
+            <span>Guides</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-guides" class="docs-nav-list">
+            <li><a href="/docs/install/">Installing and updating</a></li>
+            <li><a href="/docs/passkeys/">Passkeys</a></li>
+            <li><a href="/docs/key-combo/">Key Combos</a></li>
+            <li><a href="/docs/vgm-usb-display/">Video Game Module</a></li>
+            <li><a href="/docs/host-auth/">Host sign-in</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
+            <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
+            <li><a href="/docs/passkey-security/">PasskeySecurity.md</a></li>
+            <li><a href="/docs/ota/">OTA.md</a></li>
+            <li><a href="/docs/expansion-modules/" aria-current="page" class="active">ExpansionModules.md</a></li>
+            <li><a href="/docs/app-manifests/">AppManifests.md</a></li>
+            <li><a href="/docs/apps-on-sd-card/">AppsOnSDCard.md</a></li>
+            <li><a href="/docs/fbt/">fbt.md</a></li>
+            <li><a href="/docs/subghz-supported-systems/">SubGHzSupportedSystems.md</a></li>
+            <li><a href="/docs/module-slots/">ModuleSlots.md</a></li>
+            <li><a href="/docs/firmware-bug-triage/">FirmwareBugTriage.md</a></li>
+            <li><a href="/docs/upstream-sync/">UpstreamSync.md</a></li>
+          </ul>
+        </div>
+      </aside>
+
+      <article class="docs-article">
+        <header class="docs-article-header">
+          <h1 id="overview">Expansion Module Protocol</h1>
+          <a class="docs-edit-link" href="https://github.com/calvingunther66/flipware/edit/dev/documentation/ExpansionModules.md">
+            <span>Edit on GitHub</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" x2="21" y1="14" y2="3"></line>
+            </svg>
+          </a>
+        </header>
+        <div class="docs-content">
+<h2 id="terms-and-definitions">Terms and definitions<a class="heading-anchor" href="#terms-and-definitions" aria-hidden="true">#</a></h2>
+<ul>
+<li>Expansion Module: A third-party hardware unit meant for use with Flipper Zero by connecting it to its GPIO header.</li>
+<li>Expansion Module Protocol: A serial-based, byte-oriented, synchronous communication protocol described in this document.</li>
+<li>Host: Hardware unit tasked with serving requests. Used interchangeably with Flipper, Server, Host etc. throughout this document.</li>
+<li>Device: Used interchangeably with Expansion Module, Module, Client, etc.</li>
+<li>RPC: Remote Procedure Call, a protobuf-based communication protocol widely used by Flipper Zero companion applications.</li>
+<li>Timeout Interval: Period of inactivity to be treated as a loss of connection, also denoted as Tto. Equals to 250 ms.</li>
+<li>Baud Rate Switch Dead Time: Period of time after baud rate change during which no communication is allowed, also denoted Tdt. Equals to 25 ms.</li>
+</ul>
+<h2 id="features">Features<a class="heading-anchor" href="#features" aria-hidden="true">#</a></h2>
+<ul>
+<li>Automatic expansion module detection</li>
+<li>Baud rate negotiation</li>
+<li>Basic error detection</li>
+<li>Request-response communication flow</li>
+<li>Integration with Flipper RPC protocol</li>
+</ul>
+<h2 id="hardware">Hardware<a class="heading-anchor" href="#hardware" aria-hidden="true">#</a></h2>
+<p>Depending on the UART selected for communication, the following pins area available for the expansion modules to connect to:</p>
+<div class="table"><table><thead><tr><th>UART</th><th>Tx pin</th><th>Rx pin</th></tr></thead><tbody><tr><td>USART</td><td>13</td><td>14</td></tr><tr><td>LPUART</td><td>15</td><td>16</td></tr></tbody></table></div>
+<h2 id="frame-structure">Frame structure<a class="heading-anchor" href="#frame-structure" aria-hidden="true">#</a></h2>
+<p>Each frame consists of a header (1 byte), contents (size depends on frame type) and checksum (1 byte) fields:</p>
+<div class="table"><table><thead><tr><th>Header (1 byte)</th><th>Contents (0 or more bytes)</th><th>Checksum (1 byte)</th></tr></thead><tbody><tr><td>Frame type</td><td>Frame payload</td><td>XOR checksum</td></tr></tbody></table></div>
+<h3 id="heartbeat-frame">Heartbeat frame<a class="heading-anchor" href="#heartbeat-frame" aria-hidden="true">#</a></h3>
+<p>HEARTBEAT frames are used to maintain an idle connection. In the event of not receiving any frames within Tto, either side must cease all communications and be ready to initiate the connection again.</p>
+<div class="table"><table><thead><tr><th>Header (1 byte)</th><th>Checksum (1 byte)</th></tr></thead><tbody><tr><td>0x01</td><td>XOR checksum</td></tr></tbody></table></div>
+<p>Note that the contents field is not present (0 bytes length).</p>
+<h3 id="status-frame">Status frame<a class="heading-anchor" href="#status-frame" aria-hidden="true">#</a></h3>
+<p>STATUS frames are used to report the status of a transaction. Every received frame MUST be confirmed by a matching STATUS response.</p>
+<div class="table"><table><thead><tr><th>Header (1 byte)</th><th>Contents (1 byte)</th><th>Checksum (1 byte)</th></tr></thead><tbody><tr><td>0x02</td><td>Error code</td><td>XOR checksum</td></tr></tbody></table></div>
+<p>The <code>Error code</code> field SHALL have one of the following values:</p>
+<div class="table"><table><thead><tr><th>Error code</th><th>Meaning</th></tr></thead><tbody><tr><td>0x00</td><td>OK (No error)</td></tr><tr><td>0x01</td><td>Unknown error</td></tr><tr><td>0x02</td><td>Baud rate not supported</td></tr></tbody></table></div>
+<h3 id="baud-rate-frame">Baud rate frame<a class="heading-anchor" href="#baud-rate-frame" aria-hidden="true">#</a></h3>
+<p>BAUD RATE frames are used to negotiate communication speed. The initial connection SHALL always happen at 9600 baud. The first message sent by the module MUST be a BAUD RATE frame, even if a different speed is not required.</p>
+<div class="table"><table><thead><tr><th>Header (1 byte)</th><th>Contents (4 bytes)</th><th>Checksum (1 byte)</th></tr></thead><tbody><tr><td>0x03</td><td>Baud rate</td><td>XOR checksum</td></tr></tbody></table></div>
+<p>If the requested baud rate is supported by the host, it SHALL respond with a STATUS frame with an OK error code, otherwise the error code SHALL be 0x02 (Baud rate not supported). Until the negotiation succeeds, the speed SHALL remain at 9600 baud. The module MAY send additional BAUD RATE frames with alternative speeds in case the initial request was refused. No other frames are allowed until the speed negotiation succeeds.</p>
+<h3 id="control-frame">Control frame<a class="heading-anchor" href="#control-frame" aria-hidden="true">#</a></h3>
+<p>CONTROL frames are used to control various aspects of the communication and enable/disable various device features.</p>
+<div class="table"><table><thead><tr><th>Header (1 byte)</th><th>Contents (1 byte)</th><th>Checksum (1 byte)</th></tr></thead><tbody><tr><td>0x04</td><td>Command</td><td>XOR checksum</td></tr></tbody></table></div>
+<p>The <code>Command</code> field SHALL have one of the following values:</p>
+<div class="table"><table><thead><tr><th>Command</th><th>Meaning</th><th>Note</th></tr></thead><tbody><tr><td>0x00</td><td>Start RPC session</td><td>1</td></tr><tr><td>0x01</td><td>Stop RPC session</td><td>2</td></tr><tr><td>0x02</td><td>Enable OTG (5V) on GPIO</td><td>3</td></tr><tr><td>0x03</td><td>Disable OTG (5V) on GPIO</td><td>3</td></tr></tbody></table></div>
+<p>Notes:</p>
+<ol>
+<li>Must only be used while the RPC session NOT active.</li>
+<li>Must only be used while the RPC session IS active.</li>
+<li>See 1, otherwise OTG is to be controlled via RPC messages.</li>
+</ol>
+<h3 id="data-frame">Data frame<a class="heading-anchor" href="#data-frame" aria-hidden="true">#</a></h3>
+<p>DATA frames are used to transmit arbitrary data in either direction. Each DATA frame can hold up to 64 bytes. If an RPC session is currently open, all received bytes are forwarded to it.</p>
+<div class="table"><table><thead><tr><th>Header (1 byte)</th><th>Contents (1 to 65 byte(s))</th><th>Checksum (1 byte)</th></tr></thead><tbody><tr><td>0x05</td><td>Data</td><td>XOR checksum</td></tr></tbody></table></div>
+<p>The <code>Data</code> field SHALL have the following structure:</p>
+<div class="table"><table><thead><tr><th>Data size (1 byte)</th><th>Data (0 to 64 bytes)</th></tr></thead><tbody><tr><td>0x00 ... 0x40</td><td>Arbitrary data</td></tr></tbody></table></div>
+<h3 id="coprocessor-frame">Coprocessor frame<a class="heading-anchor" href="#coprocessor-frame" aria-hidden="true">#</a></h3>
+<p>COPROCESSOR frames carry chunked compute-offload and hardware-expander job messages (requests and results) as well as capability negotiation between the Flipper and a Flipware-compatible expansion module (such as the Video Game Module). The coprocessor channel is independent of an active RPC session and may be freely interleaved with <code>DATA</code>, <code>STATUS</code>, and <code>HEARTBEAT</code> frames at any time after baud-rate negotiation completes.</p>
+<p>Every COPROCESSOR frame MUST be confirmed with a <code>STATUS</code> frame (<code>0x00</code> OK on success, <code>0x01</code> Unknown error if malformed or out of sequence).</p>
+<div class="table"><table><thead><tr><th>Header (1 byte)</th><th>Contents (9 to 65 bytes)</th><th>Checksum (1 byte)</th></tr></thead><tbody><tr><td>0x06</td><td>Coprocessor chunk</td><td>XOR checksum</td></tr></tbody></table></div>
+<p>The <code>Coprocessor chunk</code> contents SHALL have the following packed little-endian structure:</p>
+<div class="table"><table><thead><tr><th>Offset</th><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td>0..1</td><td><code>job_id</code></td><td><code>uint16_t</code> (LE)</td><td>Sender-assigned job ID (<code>1..65535</code>). <code>0</code> is reserved for module <code>HELLO</code>.</td></tr><tr><td>2</td><td><code>task_type</code></td><td><code>uint8_t</code></td><td>Task identifier (see table below).</td></tr><tr><td>3</td><td><code>flags</code></td><td><code>uint8_t</code></td><td>Bitmask of <code>ExpansionFrameCoprocFlag</code> bits.</td></tr><tr><td>4..5</td><td><code>chunk_seq</code></td><td><code>uint16_t</code> (LE)</td><td>Zero-based index of this chunk within the message.</td></tr><tr><td>6..7</td><td><code>chunk_total</code></td><td><code>uint16_t</code> (LE)</td><td>Total number of chunks in this message (<code>&gt;= 1</code>).</td></tr><tr><td>8</td><td><code>payload_len</code></td><td><code>uint8_t</code></td><td>Payload byte length in this chunk (<code>0x00 ... 0x38</code>, max 56 bytes).</td></tr><tr><td>9..</td><td><code>payload</code></td><td><code>uint8_t[0..56]</code></td><td>Chunk payload bytes (valid up to <code>payload_len</code>).</td></tr></tbody></table></div>
+<h4 id="coprocessor-flags">Coprocessor flags<a class="heading-anchor" href="#coprocessor-flags" aria-hidden="true">#</a></h4>
+<div class="table"><table><thead><tr><th>Bit</th><th>Mask</th><th>Name</th><th>Meaning</th></tr></thead><tbody><tr><td>0</td><td><code>0x01</code></td><td><code>ExpansionFrameCoprocFlagRequest</code></td><td>Set on Flipper → module requests; clear on module → Flipper results.</td></tr><tr><td>1</td><td><code>0x02</code></td><td><code>ExpansionFrameCoprocFlagFirst</code></td><td>Set on the first chunk (<code>chunk_seq == 0</code>) of a message.</td></tr><tr><td>2</td><td><code>0x04</code></td><td><code>ExpansionFrameCoprocFlagLast</code></td><td>Set on the final chunk (<code>chunk_seq == chunk_total - 1</code>) of a message.</td></tr><tr><td>3</td><td><code>0x08</code></td><td><code>ExpansionFrameCoprocFlagError</code></td><td>Set on a result chunk to indicate the job failed; payload is undefined.</td></tr></tbody></table></div>
+<h4 id="coprocessor-task-types">Coprocessor task types<a class="heading-anchor" href="#coprocessor-task-types" aria-hidden="true">#</a></h4>
+<div class="table"><table><thead><tr><th><code>task_type</code></th><th>Constant</th><th>Description</th></tr></thead><tbody><tr><td><code>0x00</code></td><td><code>CoprocTaskCrc32</code></td><td>IEEE 802.3 CRC-32 (pipeline smoke test; has local fallback).</td></tr><tr><td><code>0x01</code></td><td><code>CoprocTaskCompressHeatshrink</code></td><td>Heatshrink LZSS compression (has local fallback).</td></tr><tr><td><code>0x02</code></td><td><code>CoprocTaskDecompressHeatshrink</code></td><td>Heatshrink LZSS decompression (has local fallback).</td></tr><tr><td><code>0x03</code></td><td><code>CoprocTaskHidInject</code></td><td>Reserved for module USB HID actuation (no local fallback).</td></tr><tr><td><code>0x04</code></td><td><code>CoprocTaskGpio</code></td><td>Remote VGM breakout GPIO expander (3-byte records; no fallback).</td></tr><tr><td><code>0xFF</code></td><td><code>COPROC_TASK_HELLO</code></td><td>Module capability hello announcement (protocol v2).</td></tr></tbody></table></div>
+<h4 id="capability-negotiation-protocol-v2">Capability negotiation (protocol v2)<a class="heading-anchor" href="#capability-negotiation-protocol-v2" aria-hidden="true">#</a></h4>
+<p>To stay 100% backward compatible with stock Video Game Module firmware <code>0.1.0</code> (which only understands frame types <code>0x01..0x05</code> and drops the link on unknown frame types), the Flipper never sends unsolicited <code>0x06</code> frames when a module connects.</p>
+<p>Instead, a Flipware-compatible module announces its capabilities immediately after baud-rate negotiation by sending a single-chunk <code>ExpansionFrameTypeCoproc</code> result frame with <code>job_id = 0</code>, <code>task_type = 0xFF</code> (<code>COPROC_TASK_HELLO</code>), and <code>flags = First | Last</code> (<code>0x06</code>). Its payload is a little-endian <code>CoprocCapabilities</code> structure (12 bytes minimum, 16 bytes full):</p>
+<div class="table"><table><thead><tr><th>Offset</th><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td>0</td><td><code>protocol_version</code></td><td><code>uint8_t</code></td><td>Coprocessor protocol version (<code>2</code> for capability hello).</td></tr><tr><td>1</td><td><code>fw_major</code></td><td><code>uint8_t</code></td><td>Module firmware major version.</td></tr><tr><td>2</td><td><code>fw_minor</code></td><td><code>uint8_t</code></td><td>Module firmware minor version.</td></tr><tr><td>3</td><td><code>fw_patch</code></td><td><code>uint8_t</code></td><td>Module firmware patch version.</td></tr><tr><td>4..7</td><td><code>task_mask</code></td><td><code>uint32_t</code> (LE)</td><td>Bitmask of supported <code>CoprocTaskType</code> values (bit <code>N</code> = task <code>N</code>).</td></tr><tr><td>8..9</td><td><code>max_payload</code></td><td><code>uint16_t</code> (LE)</td><td>Maximum reassembled message size supported by the module (bytes).</td></tr><tr><td>10..11</td><td><code>reserved</code></td><td><code>uint16_t</code> (LE)</td><td>Reserved (<code>0</code>).</td></tr><tr><td>12..15</td><td><code>baud_rate</code></td><td><code>uint32_t</code> (LE)</td><td>Optional; negotiated UART baud rate (e.g. <code>2000000</code>).</td></tr></tbody></table></div>
+<p>When a stock VGM <code>0.1.0</code> connects (at <code>1,843,200</code> baud), it sends no <code>COPROC_TASK_HELLO</code> frame, so <code>coproc_supports()</code> returns <code>false</code> for all tasks, <code>coproc_run()</code> skips UART offload and uses local fallbacks (or fails fast), and HDMI screen mirroring over RPC continues uninterrupted. For backward compatibility with Flipware VGM protocol v1 firmware (and FlipperEmu), a module that negotiates <code>2,000,000</code> baud without sending <code>COPROC_TASK_HELLO</code> is treated as protocol v1 (supporting tasks <code>0..4</code>); if a v2 <code>COPROC_TASK_HELLO</code> arrives on the same connection, its explicit <code>task_mask</code> takes precedence. Capabilities are automatically invalidated whenever the expansion module disconnects or reconnects.</p>
+<h2 id="communication-flow">Communication flow<a class="heading-anchor" href="#communication-flow" aria-hidden="true">#</a></h2>
+<p>In order for the host to be able to detect the module, the respective feature must be enabled first. This can be done via the GUI by going to <code>Settings → Expansion Modules</code> and selecting the required <code>Listen UART</code> or programmatically by calling <code>expansion_enable()</code>. Likewise, disabling this feature via the same GUI or by calling <code>expansion_disable()</code> will result in ceasing all communications and not being able to detect any connected modules.</p>
+<p>The communication is always initiated by the module by the means of shortly pulling the RX pin down. The host SHALL respond with a HEARTBEAT frame indicating that it is ready to receive requests. The module then MUST issue a BAUDRATE request within Tto. Failure to do so will result in the host dropping the connection and returning to its initial state.</p>
+<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">code</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-1">Copy</button></div><pre tabindex="0" role="region" aria-label="Code block"><code id="doc-code-1">        MODULE               |            FLIPPER
+-----------------------------+---------------------------
+                             |        (Start)
+Pull down RX                --&gt;
+                            &lt;--       Heartbeat
+Baud Rate                   --&gt;
+                            &lt;--       Status [OK | Error]
+                             |
+(Module changes baud rate    |        (Flipper changes 
+ and waits for Tdt)          |         baud rate)
+                             |
+Control [Start RPC]         --&gt;
+                            &lt;--       Status [OK | Error]
+-----------------------------+--------------------------- (1)
+Data [RPC Request]          --&gt;
+                            &lt;--       Status [OK | Error]
+                            &lt;--       Data [RPC Response]
+Status [OK | Error]         --&gt;
+-----------------------------+--------------------------- (2)
+Data [RPC Request pt.1]     --&gt;
+                            &lt;--       Status [OK | Error]
+Data [RPC Request pt.2]     --&gt;
+                            &lt;--       Status [OK | Error]
+Data [RPC Request pt.3]     --&gt;
+                            &lt;--       Status [OK | Error]
+                            &lt;--       Data [RPC Response]
+Status [OK | Error]         --&gt;
+-----------------------------+--------------------------- (3)
+Heartbeat                   --&gt;
+                            &lt;--       Heartbeat
+Heartbeat                   --&gt;
+                            &lt;--       Heartbeat
+-----------------------------+---------------------------
+Control [Stop RPC]          --&gt;
+                            &lt;--       Status [OK | Error]
+(Module disconnected)        |
+                             |        (No activity within Tto
+                             |            return to start)
+
+(1) The module MUST confirm all implicitly requested frames (e.g. DATA frames containing RPC responses) with a STATUS frame.
+(2) RPC requests larger than 64 bytes are split into multiple frames. Every DATA frame MUST be confirmed with a STATUS frame.
+(3) When the module has no data to send, it MUST send HEARTBEAT frames with a period &lt; Tto in order to maintain the connection.
+    The host SHALL respond with a HEARTBEAT frame each time.</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>
+<h2 id="error-detection">Error detection<a class="heading-anchor" href="#error-detection" aria-hidden="true">#</a></h2>
+<p>Error detection is implemented via adding an extra checksum byte to every frame (see above).</p>
+<p>The checksum is calculated by bitwise XOR-ing every byte in the frame (excluding the checksum byte itself), with an initial value of 0.</p>
+<h3 id="error-recovery-behaviour">Error recovery behaviour<a class="heading-anchor" href="#error-recovery-behaviour" aria-hidden="true">#</a></h3>
+<p>In the event of a detected error, the concerned side MUST cease all communications and reset to initial state. The other side will then experience a communication timeout and the connection will be re-established automatically.</p>
+        </div>
+      </article>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <h2 class="docs-toc-heading">On this page</h2>
+        <nav aria-label="Table of contents">
+          <a href="#overview" class="active">Overview</a>
+          <a href="#terms-and-definitions">Terms and definitions</a>
+          <a href="#features">Features</a>
+          <a href="#hardware">Hardware</a>
+          <a href="#frame-structure">Frame structure</a>
+          <a href="#heartbeat-frame" class="toc-sub">Heartbeat frame</a>
+          <a href="#status-frame" class="toc-sub">Status frame</a>
+          <a href="#baud-rate-frame" class="toc-sub">Baud rate frame</a>
+          <a href="#control-frame" class="toc-sub">Control frame</a>
+          <a href="#data-frame" class="toc-sub">Data frame</a>
+          <a href="#coprocessor-frame" class="toc-sub">Coprocessor frame</a>
+          <a href="#communication-flow">Communication flow</a>
+          <a href="#error-detection">Error detection</a>
+          <a href="#error-recovery-behaviour" class="toc-sub">Error recovery behaviour</a>
+        </nav>
+      </aside>
+    </div>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+  <script type="module" src="/js/docs-page.js"></script>
+</body>
+</html>

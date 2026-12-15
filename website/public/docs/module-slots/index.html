@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Flash Module Slots (Phase 1–2 Spike &amp; Bundled-App Audit) · Docs · Flipware</title>
+  <meta name="description" content="On-demand XIP flash module slots architecture and bundled-app import audit.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+</head>
+<body class="docs-page">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/cli/">CLI</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/" aria-current="page">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="docs-search" aria-label="Documentation search">
+      <div class="docs-search-row">
+        <div class="docs-search-field">
+          <svg class="docs-search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
+            aria-label="Search docs, tools, and guides"
+            placeholder="Search docs, tools, and guides... (Press /)">
+          <kbd class="docs-search-kbd" aria-hidden="true">/</kbd>
+        </div>
+        <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
+          aria-expanded="false" aria-controls="docs-sidebar">Menu</button>
+      </div>
+      <div class="docs-filter-row" role="group" aria-label="Filter search by category">
+        <button type="button" class="docs-filter-btn" data-docs-category="All" aria-pressed="true">All</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
+      </div>
+      <div id="docs-search-results" class="docs-search-results" hidden></div>
+    </section>
+
+    <div class="docs-layout">
+      <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+        <div class="docs-nav-overview">
+          <a href="/docs/">Docs overview</a>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="web-tools" aria-expanded="true" aria-controls="group-web-tools">
+            <span>Web tools</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-web-tools" class="docs-nav-list">
+            <li><a href="/update/">Install</a></li>
+            <li><a href="/apps/">Apps catalog</a></li>
+            <li><a href="/files/">File manager</a></li>
+            <li><a href="/cli/">Serial CLI</a></li>
+            <li><a href="/asset-packs/">Asset packs</a></li>
+            <li><a href="/demo/">Browser demo</a></li>
+            <li><a href="/vgm/">VGM USB Viewer</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="guides" aria-expanded="true" aria-controls="group-guides">
+            <span>Guides</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-guides" class="docs-nav-list">
+            <li><a href="/docs/install/">Installing and updating</a></li>
+            <li><a href="/docs/passkeys/">Passkeys</a></li>
+            <li><a href="/docs/key-combo/">Key Combos</a></li>
+            <li><a href="/docs/vgm-usb-display/">Video Game Module</a></li>
+            <li><a href="/docs/host-auth/">Host sign-in</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
+            <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
+            <li><a href="/docs/passkey-security/">PasskeySecurity.md</a></li>
+            <li><a href="/docs/ota/">OTA.md</a></li>
+            <li><a href="/docs/expansion-modules/">ExpansionModules.md</a></li>
+            <li><a href="/docs/app-manifests/">AppManifests.md</a></li>
+            <li><a href="/docs/apps-on-sd-card/">AppsOnSDCard.md</a></li>
+            <li><a href="/docs/fbt/">fbt.md</a></li>
+            <li><a href="/docs/subghz-supported-systems/">SubGHzSupportedSystems.md</a></li>
+            <li><a href="/docs/module-slots/" aria-current="page" class="active">ModuleSlots.md</a></li>
+            <li><a href="/docs/firmware-bug-triage/">FirmwareBugTriage.md</a></li>
+            <li><a href="/docs/upstream-sync/">UpstreamSync.md</a></li>
+          </ul>
+        </div>
+      </aside>
+
+      <article class="docs-article">
+        <header class="docs-article-header">
+          <h1 id="overview">Flash Module Slots (Phase 1–2 Spike &amp; Bundled-App Audit)</h1>
+          <a class="docs-edit-link" href="https://github.com/calvingunther66/flipware/edit/dev/documentation/ModuleSlots.md">
+            <span>Edit on GitHub</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" x2="21" y1="14" y2="3"></line>
+            </svg>
+          </a>
+        </header>
+        <div class="docs-content">
+<p>This document summarizes the Phase 1–2 architecture, bundled-app multi-library audit, measured sizes, FlipperEmu test results, and Go/No-Go recommendation for <strong>Issue #106</strong> (<code>[2.6] Flash: module slots that swap the big libraries in place</code>).</p>
+<h2 id="1-architecture-overview">1. Architecture Overview<a class="heading-anchor" href="#1-architecture-overview" aria-hidden="true">#</a></h2>
+<p>Large protocol libraries (<code>lfrfid</code>, and in future phases <code>subghz</code>, <code>nfc</code>) can be excluded from resident firmware flash and compiled as position-fixed Execute-In-Place (XIP) <code>.slot</code> images stored on the SD card (<code>/ext/apps_data/slots/lfrfid.slot</code>). On first symbol resolution for a slotted library, the firmware dynamically validates and programs the slot image into a dedicated internal flash window, then resolves API calls directly to the flash slot addresses without copying code or <code>.rodata</code> to RAM.</p>
+<h3 id="flash-layout-int-safety">Flash Layout &amp; <code>/int</code> Safety<a class="heading-anchor" href="#flash-layout-int-safety" aria-hidden="true">#</a></h3>
+<ul>
+<li>Flipware already virtualizes <code>/int</code> to <code>/ext/.int</code> on the SD card (<code>applications/services/storage/storage_processing.c</code>), so there is no internal LittleFS partition competing for internal flash pages.</li>
+<li><code>targets/f7/stm32wb55xx_flash.ld</code> reserves <strong>9 × 4 KiB pages (<code>36,864 B</code> / <code>36.00 KiB</code>)</strong> directly below the CPU2 coprocessor firewall (<code>SFSA * 4096 = 0x080D7000</code>):</li>
+<li>Slot window: <code>0x080CE000 .. 0x080D7000</code> (<code>__module_slot_start__ .. __module_slot_end__</code>)</li>
+<li>Firmware flash cap enforced at link time: <code>ASSERT(__free_flash_start__ &lt;= __module_slot_start__, ...)</code></li>
+<li><code>targets/f7/furi_hal/furi_hal_flash.c</code> clamps <code>furi_hal_flash_get_free_end_address()</code> to <code>0x080CE000</code> in normal firmware builds (<code>#ifndef FURI_RAM_EXEC</code>), preventing any runtime flash boundary check from overlapping the slot while preserving updater radio-stack flashing (<code>FURI_RAM_EXEC</code>).</li>
+<li><code>scripts/size_report.py</code> reads <code>__module_slot_start__</code> / <code>__module_slot_end__</code> and <code>slots/*.slot</code> to report <code>Free flash below module slot</code>, <code>Module slot reserved</code>, and per-slot utilization vs capacity.</li>
+</ul>
+<h3 id="zero-mutable-globals-0-b-ram">Zero Mutable Globals (0 B RAM)<a class="heading-anchor" href="#zero-mutable-globals-0-b-ram" aria-hidden="true">#</a></h3>
+<ul>
+<li>Static mutable state in <code>lib/lfrfid</code> was audited: <code>lib/lfrfid/protocols/protocol_nexwatch.c</code> held the only mutable static table (<code>magic_items[]</code> with scratch field <code>.chk</code>), which was removed so <code>magic_items[]</code> is <code>static const</code>.</li>
+<li><code>targets/f7/module_slot.ld</code> enforces zero <code>.data</code>, zero <code>.bss</code>, and zero <code>.init_array</code> at link time:</li>
+<li><code>ASSERT(SIZEOF(.data) == 0, ...)</code></li>
+<li><code>ASSERT(SIZEOF(.bss) == 0, ...)</code></li>
+<li><code>ASSERT(SIZEOF(.init_array) == 0, ...)</code></li>
+<li>Result: XIP execution from flash consumes <strong>0 bytes of RAM</strong> for library <code>.data</code>/<code>.bss</code>.</li>
+</ul>
+<h3 id="slot-binary-abi-moduleslotheader">Slot Binary ABI (<code>ModuleSlotHeader</code>)<a class="heading-anchor" href="#slot-binary-abi-moduleslotheader" aria-hidden="true">#</a></h3>
+<p>Defined in <code>lib/flipper_application/module_slots/module_slot_i.h</code>:</p>
+<div class="table"><table><thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td><code>magic</code></td><td><code>uint32_t</code></td><td><code>0x4C534C46</code> (<code>&quot;FLSL&quot;</code>, little-endian)</td></tr><tr><td><code>abi_version</code></td><td><code>uint16_t</code></td><td><code>1</code></td></tr><tr><td><code>slot_id</code></td><td><code>uint16_t</code></td><td><code>ModuleSlotIdLfRfid = 1</code></td></tr><tr><td><code>image_size</code></td><td><code>uint32_t</code></td><td>Total <code>.slot</code> image bytes (<code>header + entries + .text/.rodata</code>)</td></tr><tr><td><code>payload_crc32</code></td><td><code>uint32_t</code></td><td>CRC-32 of bytes <code>[24 .. image_size)</code> (symbol table + code + <code>.rodata</code>)</td></tr><tr><td><code>fw_build_id</code></td><td><code>uint32_t</code></td><td>CRC-32 of resident <code>firmware_api_table</code> <code>[cbegin .. cend)</code></td></tr><tr><td><code>symbol_count</code></td><td><code>uint32_t</code></td><td>Number of sorted <code>struct sym_entry { hash, address }</code> records</td></tr></tbody></table></div>
+<p>Immediately following the 24-byte header is <code>struct sym_entry entries[symbol_count]</code> sorted by <code>hash</code> for <code>O(log N)</code> binary search, followed by <code>.text</code> and <code>.rodata</code> linked at VMA <code>0x080CE000</code> against <code>firmware.elf</code> (<code>-Wl,--just-symbols=...</code>). All firmware functions called by <code>lib/lfrfid</code> are preserved across LTO via generated <code>EXTERN(...)</code> directives in <code>lfrfid_externs.ld</code>.</p>
+<h3 id="api-table-preservation-resolver">API Table Preservation &amp; Resolver<a class="heading-anchor" href="#api-table-preservation-resolver" aria-hidden="true">#</a></h3>
+<ul>
+<li><code>targets/f7/api_symbols.csv</code> and <code>targets/f18/api_symbols.csv</code> remain <strong>unchanged</strong> (<code>API version 88.1</code>, all <code>+</code> LF RFID symbols intact).</li>
+<li><code>scripts/fbt_tools/fbt_sdk.py</code> emits <code>API_SLOT_SYMBOL(sym, slot_id)</code> sentinels (<code>MODULE_SLOT_MARKER(slot_id)</code>) in <code>firmware_api_table.h</code> for symbols backed by <code>SLOT_MODULES = {&quot;lfrfid&quot;: 1}</code>.</li>
+<li><code>applications/services/loader/firmware_api/firmware_api.cpp</code> intercepts marker hits (<code>MODULE_SLOT_IS_MARKER</code>) and delegates to <code>module_slot_resolve()</code>.</li>
+</ul>
+<h3 id="power-loss-safe-slot-programming-loader-ux">Power-Loss-Safe Slot Programming &amp; Loader UX<a class="heading-anchor" href="#power-loss-safe-slot-programming-loader-ux" aria-hidden="true">#</a></h3>
+<p><code>lib/flipper_application/module_slots/module_slot.c</code>:</p>
+<ol>
+<li><strong>Fast path (<code>0 ms</code>)</strong>: If the in-flash <code>ModuleSlotHeader</code> matches <code>magic</code>, <code>abi_version</code>, <code>slot_id</code>, <code>fw_build_id</code>, <code>image_size</code>, and <code>payload_crc32</code>, symbol resolution executes immediately via binary search without touching SD or flash.</li>
+<li><strong>Cold / mismatched swap</strong>:</li>
+</ol>
+<ul>
+<li>Acquires a mutex (<code>module_slot_mutex</code>).</li>
+<li>Shows <code>&quot;Loading 125 kHz RFID library...&quot;</code> on a dedicated high-priority <code>GuiLayerFullscreen</code> viewport when GUI is active.</li>
+<li>Reads <code>/ext/apps_data/slots/lfrfid.slot</code>, validating header, <code>fw_build_id</code>, and <code>payload_crc32</code> in RAM <em>before</em> erasing any internal flash page.</li>
+<li>Erases only the flash pages required by <code>image_size</code>.</li>
+<li>Programs payload pages <code>1..N-1</code> <strong>first</strong>, then header page <code>0</code> excluding the first 8-byte doubleword, and finally commits word <code>0..7</code> (<code>magic</code> + <code>abi_version</code> + <code>slot_id</code> + <code>image_size</code>) <strong>last</strong>. Power loss at any prior step leaves an invalid header, causing a clean re-flash on next access.</li>
+<li>Calls <code>furi_hal_flash_flush_cache()</code> (<code>__DSB(); __ISB();</code>) and re-verifies <code>payload_crc32</code> in flash before releasing the slot.</li>
+</ul>
+<h2 id="2-bundled-app-multi-library-audit">2. Bundled-App Multi-Library Audit<a class="heading-anchor" href="#2-bundled-app-multi-library-audit" aria-hidden="true">#</a></h2>
+<p><code>scripts/audit_slot_imports.py</code> scans all application manifests and sources across <code>applications/main</code>, <code>applications/system</code>, and <code>applications/external</code> against <code>targets/f7/api_symbols.csv</code> symbol groups (<code>nfc</code>, <code>subghz</code>, <code>lfrfid</code>) and library headers:</p>
+<ul>
+<li><strong>Scanned</strong>: <strong>259</strong> app directories</li>
+<li><strong>Mapped API symbols</strong>: <code>nfc</code> (488), <code>subghz</code> (205), <code>lfrfid</code> (36)</li>
+<li><strong>Single-or-more library usage</strong>:</li>
+<li><code>subghz</code>: <strong>29</strong> apps</li>
+<li><code>nfc</code>: <strong>27</strong> apps</li>
+<li><code>lfrfid</code>: <strong>9</strong> apps</li>
+<li><strong>Apps importing ≥ 2 slot candidate libraries</strong>: <strong>6</strong> (all in <code>applications/external/</code>):</li>
+</ul>
+<div class="table"><table><thead><tr><th>App</th><th>Libraries Imported</th><th>Evidence</th></tr></thead><tbody><tr><td><code>applications/external/quac</code></td><td><code>lfrfid</code>, <code>nfc</code>, <code>subghz</code></td><td><code>lfrfid_raw_file.h</code>, <code>nfc.h</code>, <code>cc1101_int_interconnect.h</code>, ...</td></tr><tr><td><code>applications/external/esubghz_chat</code></td><td><code>nfc</code>, <code>subghz</code></td><td><code>crypto1_bit</code>/<code>crypto1_byte</code>, <code>devices.h</code>, ...</td></tr><tr><td><code>applications/external/ulc_relay</code></td><td><code>nfc</code>, <code>subghz</code></td><td><code>iso14443_3a.h</code>, <code>subghz_tx_rx_worker.h</code></td></tr><tr><td><code>applications/external/flipper_wedge</code></td><td><code>lfrfid</code>, <code>nfc</code></td><td><code>lfrfid_worker.h</code>, <code>nfc.h</code>, ...</td></tr><tr><td><code>applications/external/picopass</code></td><td><code>lfrfid</code>, <code>nfc</code></td><td><code>lfrfid_dict_file.h</code>, <code>iso13239_crc.h</code>, ...</td></tr><tr><td><code>applications/external/seader</code></td><td><code>lfrfid</code>, <code>nfc</code></td><td><code>lfrfid_dict_file.h</code>, <code>lib/nfc/nfc.h</code>, ...</td></tr></tbody></table></div>
+<p><strong>Implication</strong>: In Phases 1–2 (<code>lfrfid</code> only in slot, <code>nfc</code> and <code>subghz</code> resident), all 6 multi-library external apps work with zero conflict. In Phase 3+, if <code>nfc</code> and <code>lfrfid</code> or <code>subghz</code> are placed in slots, they cannot share a single mutually-exclusive slot if <code>quac</code>, <code>flipper_wedge</code>, <code>picopass</code>, <code>seader</code>, <code>esubghz_chat</code>, or <code>ulc_relay</code> need both libraries loaded concurrently without decoupling.</p>
+<h2 id="3-measured-metrics-f7-release-compact-build">3. Measured Metrics (<code>f7</code> Release Compact Build)<a class="heading-anchor" href="#3-measured-metrics-f7-release-compact-build" aria-hidden="true">#</a></h2>
+<div class="table"><table><thead><tr><th>Metric</th><th>Measured Value</th></tr></thead><tbody><tr><td><code>firmware.elf</code> image size</td><td><code>783,012 B</code> (<code>.text</code> <code>611,604 B</code>, <code>.rodata</code> <code>170,252 B</code>, <code>.data</code> <code>816 B</code>, <code>.bss</code> <code>5,016 B</code>)</td></tr><tr><td><code>firmware.dfu</code> size</td><td><code>783,321 B</code></td></tr><tr><td>Free heap (<code>__heap_end__ - __heap_start__</code>)</td><td><code>189,744 B</code></td></tr><tr><td>Module slot reservation (<code>0x080CE000..0x080D7000</code>)</td><td><code>36,864 B</code> (<code>36.00 KiB</code>, <code>9 × 4 KiB</code> pages)</td></tr><tr><td>Free flash below module slot (<code>__free_flash_start__..0x080CE000</code>)</td><td><code>60,764 B</code> (<code>59.34 KiB</code>, <code>14</code> free <code>4 KiB</code> pages)</td></tr><tr><td>Total flash free below CPU2 radio stack (<code>0x080D7000</code>)</td><td><code>97,628 B</code> (<code>60,764 B</code> free + <code>36,864 B</code> reserved slot)</td></tr><tr><td><code>lfrfid.slot</code> total size</td><td><strong><code>35,288 B</code></strong> (<code>34.46 KiB</code>, <strong><code>95.7%</code></strong> of <code>36,864 B</code>)</td></tr><tr><td><code>lfrfid.slot</code> section breakdown</td><td><code>.slot_header</code> <code>312 B</code> (<code>24 B</code> header + <code>36 × 8 B</code> entries), <code>.text</code>+<code>.rodata</code> <code>34,976 B</code></td></tr><tr><td><code>lfrfid.slot</code> RAM usage (<code>.data</code> + <code>.bss</code>)</td><td><strong><code>0 B</code></strong> (<code>0 B</code> <code>.data</code>, <code>0 B</code> <code>.bss</code>)</td></tr><tr><td>Cold slot load time (FlipperEmu QEMU)</td><td><strong><code>50 ms</code></strong> (<code>[I][ModuleSlot] Loaded 125 kHz RFID slot (35288 B, 36 syms) in 50ms</code>; <code>48 ms</code> observed in initial smoke boot)</td></tr><tr><td>Warm hit / post-reboot hit (FlipperEmu QEMU)</td><td><strong><code>0 ms</code></strong> (validated in flash; zero flash writes across subsequent CLI/app opens and warm reboot)</td></tr></tbody></table></div>
+<h2 id="4-verification-summary">4. Verification Summary<a class="heading-anchor" href="#4-verification-summary" aria-hidden="true">#</a></h2>
+<ul>
+<li><code>./fbt test_host</code>: <strong>All 10 host test suites passed</strong> (including <code>tests/host/module_slots/run.sh</code> with Python audit tests and C ABI tests under <code>-fsanitize=address,undefined</code>, and <code>tests/host/size_report/run.sh</code> with 27 tests).</li>
+<li><code>./fbt -j4 COMPACT=1 DEBUG=0 SKIP_EXTERNAL=1 copro_dist updater_package</code>: <strong>Passed</strong> (<code>lfrfid.slot</code> bundled into <code>dist/</code> and <code>/ext/apps_data/slots/lfrfid.slot</code>).</li>
+<li><code>./fbt -j4 COMPACT=1 DEBUG=0 SKIP_EXTERNAL=1 FIRMWARE_APP_SET=unit_tests firmware_all</code>: <strong>Passed</strong>.</li>
+<li>FlipperEmu <code>rfid_check.py</code> + slot loader verification: <strong>Passed</strong> (<code>EM4100</code>, <code>H10301</code>, <code>Indala26</code>, <code>Nexwatch</code>, <code>AWID</code>, <code>Pyramid</code> <code>emulate</code>/<code>read</code>/<code>write</code>; <code>Radio Key</code> <code>emulate</code> via <code>125 kHz RFID</code> GUI app + <code>read</code>; explicit <code>loader open &quot;125 kHz RFID&quot;</code>, <code>/int</code> integrity, and warm-reboot <code>0 ms</code> cache hit).</li>
+<li>FlipperEmu <code>smoke</code>: <strong>28/28 checks passed</strong> (<code>64 s</code>, zero crashes).</li>
+<li>FlipperEmu <code>update</code>: <strong>36/36 checks passed</strong> (<code>144 s</code>, OTA + <code>run --update</code>, CPU2 FUS stack operations, zero crashes).</li>
+<li><code>targets/f7/api_symbols.csv</code> &amp; <code>targets/f18/api_symbols.csv</code>: <strong>0 diff</strong> (API <code>88.1</code> preserved).</li>
+</ul>
+<h2 id="5-go-no-go-recommendation">5. Go / No-Go Recommendation<a class="heading-anchor" href="#5-go-no-go-recommendation" aria-hidden="true">#</a></h2>
+<p><strong>Recommendation: GO</strong> for landing Phases 1–2 as the validated module-slot foundation, with targeted hardware sign-off before expanding to Phase 3 multi-library swapping:</p>
+<ol>
+<li><strong>Why GO</strong>:</li>
+</ol>
+<ul>
+<li>The fixed-address XIP slot architecture works end-to-end with <strong>0 B RAM overhead</strong>, <strong>no firmware ABI break</strong> (<code>api_symbols.csv</code> untouched), <strong>power-loss-safe atomic header commit</strong>, and transparent resolution across both GUI apps (<code>lfrfid.fap</code>) and CLI plugins (<code>cli_rfid.fal</code>).</li>
+<li>Host ASan/UBSan tests and full FlipperEmu regression (<code>rfid</code>, <code>smoke</code>, <code>update</code>) are completely green.</li>
+</ul>
+<ol>
+<li><strong>Important Findings &amp; Caveats for Phase 3</strong>:</li>
+</ol>
+<ul>
+<li><strong>Single-slot net flash break-even</strong>: Removing <code>liblfrfid</code> from resident flash freed ~<code>35 KiB</code>, while reserving <code>36 KiB</code> (<code>9</code> pages) for <code>lfrfid</code>&#39;s exclusive slot plus ~<code>1 KiB</code> of resident slot infrastructure leaves <code>60,764 B</code> free below <code>0x080CE000</code>. Meaningful net flash savings (80–150+ KiB) require <strong>Phase 3+</strong> where multiple large libraries (<code>subghz</code>, <code>nfc</code>, <code>lfrfid</code>) multiplex over shared slot pages (<code>max(slot_sizes)</code> instead of <code>sum(resident_sizes)</code>).</li>
+<li><strong>Headroom inside 36 KiB</strong>: <code>lfrfid.slot</code> uses <code>35,288 / 36,864 B</code> (<code>95.7%</code>), leaving <code>1,576 B</code> headroom; adding new LF RFID protocols later will require expanding the slot to 10 pages (<code>40 KiB</code>) unless shared code is trimmed.</li>
+<li><strong>Hardware verification pending</strong>: Real STM32WB55 flash erase/program latency (expected ~250–350 ms on real silicon vs <code>50 ms</code> in QEMU) and CPU2 BLE coexistence during flash writes (<code>furi_hal_flash_erase</code> / <code>write_dword</code>) require verification on physical hardware.</li>
+</ul>
+        </div>
+      </article>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <h2 class="docs-toc-heading">On this page</h2>
+        <nav aria-label="Table of contents">
+          <a href="#overview" class="active">Overview</a>
+          <a href="#1-architecture-overview">1. Architecture Overview</a>
+          <a href="#flash-layout-int-safety" class="toc-sub">Flash Layout &amp; /int Safety</a>
+          <a href="#zero-mutable-globals-0-b-ram" class="toc-sub">Zero Mutable Globals (0 B RAM)</a>
+          <a href="#slot-binary-abi-moduleslotheader" class="toc-sub">Slot Binary ABI (ModuleSlotHeader)</a>
+          <a href="#api-table-preservation-resolver" class="toc-sub">API Table Preservation &amp; Resolver</a>
+          <a href="#power-loss-safe-slot-programming-loader-ux" class="toc-sub">Power-Loss-Safe Slot Programming &amp; Loader UX</a>
+          <a href="#2-bundled-app-multi-library-audit">2. Bundled-App Multi-Library Audit</a>
+          <a href="#3-measured-metrics-f7-release-compact-build">3. Measured Metrics (f7 Release Compact Build)</a>
+          <a href="#4-verification-summary">4. Verification Summary</a>
+          <a href="#5-go-no-go-recommendation">5. Go / No-Go Recommendation</a>
+        </nav>
+      </aside>
+    </div>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+  <script type="module" src="/js/docs-page.js"></script>
+</body>
+</html>

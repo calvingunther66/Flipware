@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Flipper Zero OTA update process · Docs · Flipware</title>
+  <meta name="description" content="How update packages, first-boot flags, and the on-device updater work.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+</head>
+<body class="docs-page">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/cli/">CLI</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/" aria-current="page">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="docs-search" aria-label="Documentation search">
+      <div class="docs-search-row">
+        <div class="docs-search-field">
+          <svg class="docs-search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
+            aria-label="Search docs, tools, and guides"
+            placeholder="Search docs, tools, and guides... (Press /)">
+          <kbd class="docs-search-kbd" aria-hidden="true">/</kbd>
+        </div>
+        <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
+          aria-expanded="false" aria-controls="docs-sidebar">Menu</button>
+      </div>
+      <div class="docs-filter-row" role="group" aria-label="Filter search by category">
+        <button type="button" class="docs-filter-btn" data-docs-category="All" aria-pressed="true">All</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
+      </div>
+      <div id="docs-search-results" class="docs-search-results" hidden></div>
+    </section>
+
+    <div class="docs-layout">
+      <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+        <div class="docs-nav-overview">
+          <a href="/docs/">Docs overview</a>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="web-tools" aria-expanded="true" aria-controls="group-web-tools">
+            <span>Web tools</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-web-tools" class="docs-nav-list">
+            <li><a href="/update/">Install</a></li>
+            <li><a href="/apps/">Apps catalog</a></li>
+            <li><a href="/files/">File manager</a></li>
+            <li><a href="/cli/">Serial CLI</a></li>
+            <li><a href="/asset-packs/">Asset packs</a></li>
+            <li><a href="/demo/">Browser demo</a></li>
+            <li><a href="/vgm/">VGM USB Viewer</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="guides" aria-expanded="true" aria-controls="group-guides">
+            <span>Guides</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-guides" class="docs-nav-list">
+            <li><a href="/docs/install/">Installing and updating</a></li>
+            <li><a href="/docs/passkeys/">Passkeys</a></li>
+            <li><a href="/docs/key-combo/">Key Combos</a></li>
+            <li><a href="/docs/vgm-usb-display/">Video Game Module</a></li>
+            <li><a href="/docs/host-auth/">Host sign-in</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
+            <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
+            <li><a href="/docs/passkey-security/">PasskeySecurity.md</a></li>
+            <li><a href="/docs/ota/" aria-current="page" class="active">OTA.md</a></li>
+            <li><a href="/docs/expansion-modules/">ExpansionModules.md</a></li>
+            <li><a href="/docs/app-manifests/">AppManifests.md</a></li>
+            <li><a href="/docs/apps-on-sd-card/">AppsOnSDCard.md</a></li>
+            <li><a href="/docs/fbt/">fbt.md</a></li>
+            <li><a href="/docs/subghz-supported-systems/">SubGHzSupportedSystems.md</a></li>
+            <li><a href="/docs/module-slots/">ModuleSlots.md</a></li>
+            <li><a href="/docs/firmware-bug-triage/">FirmwareBugTriage.md</a></li>
+            <li><a href="/docs/upstream-sync/">UpstreamSync.md</a></li>
+          </ul>
+        </div>
+      </aside>
+
+      <article class="docs-article">
+        <header class="docs-article-header">
+          <h1 id="overview">Flipper Zero OTA update process</h1>
+          <a class="docs-edit-link" href="https://github.com/calvingunther66/flipware/edit/dev/documentation/OTA.md">
+            <span>Edit on GitHub</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" x2="21" y1="14" y2="3"></line>
+            </svg>
+          </a>
+        </header>
+        <div class="docs-content">
+<h2 id="executing-code-from-ram">Executing code from RAM<a class="heading-anchor" href="#executing-code-from-ram" aria-hidden="true">#</a></h2>
+<p>In Flipper firmware, we have a special boot mode that loads a specially crafted system image into RAM and transfers control to it. The system image executing in RAM has full write access to Flipper&#39;s entire flash memory — something that&#39;s not possible when running main code from the same flash.</p>
+<p>We leverage that boot mode to perform OTA firmware updates, including operations on a radio stack running on the second MCU core.</p>
+<h2 id="how-does-flipper-ota-work">How does Flipper OTA work?<a class="heading-anchor" href="#how-does-flipper-ota-work" aria-hidden="true">#</a></h2>
+<p>Installation of OTA updates goes through 3 stages:</p>
+<h3 id="1-backing-up-internal-storage-int">1. Backing up internal storage (/int)<a class="heading-anchor" href="#1-backing-up-internal-storage-int" aria-hidden="true">#</a></h3>
+<p>It is a special partition of Flipper&#39;s flash memory, taking up all available space not used by the firmware code. Newer versions of firmware may be of different size, and simply installing them would cause flash repartitioning and data loss.</p>
+<p>So, before taking any action on the firmware, we back up the current configuration from <code>/int</code> into a plain tar archive on the SD card.</p>
+<h3 id="2-performing-device-update">2. Performing device update<a class="heading-anchor" href="#2-performing-device-update" aria-hidden="true">#</a></h3>
+<p>The main firmware loads an updater image — a customized build of the main Flipper firmware — into RAM and runs it. Updater performs operations on system flash as described by an Update manifest file.</p>
+<p>First, if there&#39;s a Radio stack image bundled with the update, updater compares its version with the currently installed one. If they don&#39;t match, updater performs stack deinstallation followed by writing and installing a new one. The installation itself is performed by proprietary software FUS running on Core2, and leads to a series of system restarts.</p>
+<p>Then, updater validates and corrects Option Bytes — a special memory region containing low-level configuration for Flipper&#39;s MCU.</p>
+<p>After that, updater loads a <code>.dfu</code> file with firmware to be flashed, checks its integrity using CRC32, writes it to system flash and validates written data.</p>
+<h3 id="3-restoring-internal-storage-and-updating-resources">3. Restoring internal storage and updating resources<a class="heading-anchor" href="#3-restoring-internal-storage-and-updating-resources" aria-hidden="true">#</a></h3>
+<p>After performing operations on flash memory, the system restarts into newly flashed firmware. Then it performs restoration of previously backed up <code>/int</code> contents.</p>
+<p>If the update package contains an additional resources archive, it is extracted onto the SD card.</p>
+<h2 id="first-boot-flag">First boot flag<a class="heading-anchor" href="#first-boot-flag" aria-hidden="true">#</a></h2>
+<p>When an update installs a new splash screen, the updater looks for the file <code>/int/.momentum_firstboot.flag</code>. If it is missing, this is the first boot of a Momentum-family firmware: the updater creates the flag and shows the one-time <code>firstboot.bin</code> slideshow instead of the normal one. Older firmware kept the flag as <code>/ext/.config/firstboot.flag</code> or <code>/ext/.config/momentum_firstboot.flag</code>; the updater moves those to <code>/int</code> once.</p>
+<p>Flipware keeps the name <code>.momentum_firstboot.flag</code> on purpose. Someone who updates from Momentum to Flipware already has the file, so renaming it would only make them see the first-boot slideshow a second time, and the name does not appear anywhere users look. It is a compatibility path, not a claim that the firmware is Momentum.</p>
+<h2 id="flipware-release-packages">Flipware release packages<a class="heading-anchor" href="#flipware-release-packages" aria-hidden="true">#</a></h2>
+<p>Pushing a tag <code>flpw-NNN</code> publishes a GitHub release with these files (tags <code>flpw-NNN-rcN</code> are published as pre-releases):</p>
+<div class="table"><table><thead><tr><th>File</th><th>What it is</th></tr></thead><tbody><tr><td><code>flipper-z-f7-update-&lt;tag&gt;.tgz</code></td><td>The update package for qFlipper.</td></tr><tr><td><code>flipper-z-f7-update-&lt;tag&gt;.zip</code></td><td>The same update folder, zipped, to unpack onto the SD card by hand and start from the Flipper&#39;s Archive or Updater app.</td></tr><tr><td><code>flipper-z-f7-full-&lt;tag&gt;.dfu</code></td><td>The whole firmware as one DFU image, for flashing in DFU mode (recovery). It does not update the radio stack.</td></tr><tr><td><code>flipper-z-f7-sdk-&lt;tag&gt;.zip</code></td><td>The SDK for building apps against that release.</td></tr><tr><td><code>SHA256SUMS</code></td><td>Checksums of the four files above.</td></tr></tbody></table></div>
+<p>Check a download with <code>sha256sum --check --ignore-missing SHA256SUMS</code>. The release notes are the tag&#39;s section of <code>CHANGELOG.md</code>. How the pipeline works: <code>.github/workflows/build.yml</code> builds the tag, <code>.github/workflows/release.yml</code> creates the release, and <code>.github/workflow_data/release.py</code> writes the notes and the checksums.</p>
+<h2 id="update-manifest">Update manifest<a class="heading-anchor" href="#update-manifest" aria-hidden="true">#</a></h2>
+<p>An update package comes with a manifest that contains a description of its contents. The manifest is in Flipper File Format — a simple text file, comprised of key-value pairs.</p>
+<h3 id="mandatory-fields">Mandatory fields<a class="heading-anchor" href="#mandatory-fields" aria-hidden="true">#</a></h3>
+<p>An update manifest must contain the following keys in the given order:</p>
+<ul>
+<li><strong>Filetype</strong>: a constant string, &quot;Flipper firmware upgrade configuration&quot;.</li>
+</ul>
+<ul>
+<li><strong>Version</strong>: manifest version. The current value is 2.</li>
+</ul>
+<ul>
+<li><strong>Info</strong>: arbitrary string, describing package contents.</li>
+</ul>
+<ul>
+<li><strong>Target</strong>: hardware revision for which the package is built.</li>
+</ul>
+<ul>
+<li><strong>Loader</strong>: file name of stage 2 loader that is executed from RAM.</li>
+</ul>
+<ul>
+<li><strong>Loader CRC</strong>: CRC32 of loader file. Note that it is represented in little-endian hex.</li>
+</ul>
+<h3 id="optional-fields">Optional fields<a class="heading-anchor" href="#optional-fields" aria-hidden="true">#</a></h3>
+<p>Other fields may have empty values. In this case, updater skips all operations related to these values.</p>
+<ul>
+<li><strong>Radio</strong>: file name of radio stack image, provided by STM.</li>
+</ul>
+<ul>
+<li><strong>Radio address</strong>: address to install the radio stack at. It is specified in Release Notes by STM.</li>
+</ul>
+<ul>
+<li><strong>Radio version</strong>: radio major, minor and sub versions followed by branch, release and stack type packed into 6 hex-encoded bytes.</li>
+</ul>
+<ul>
+<li><strong>Radio CRC</strong>: CRC32 of radio image.</li>
+</ul>
+<ul>
+<li><strong>Resources</strong>: file name of TAR archive with resources to be extracted onto the SD card.</li>
+</ul>
+<ul>
+<li><strong>OB reference</strong>, <strong>OB mask</strong>, <strong>OB write mask</strong>: reference values for validating and correcting option bytes.</li>
+</ul>
+<h2 id="ota-update-error-codes">OTA update error codes<a class="heading-anchor" href="#ota-update-error-codes" aria-hidden="true">#</a></h2>
+<p>We designed the OTA update process to be as fail-safe as possible. We don&#39;t start any risky operations before validating all related pieces of data to ensure we don&#39;t leave the device in a partially updated, or bricked, state.</p>
+<p>Even if something goes wrong, updater allows you to retry failed operations and reports its state with an error code. These error codes have an <code>[XX-YY]</code> format, where <code>XX</code> encodes the failed operation, and <code>YY</code> contains extra details on its progress where the error occurred.</p>
+<div class="table"><table><thead><tr><th>Stage description</th><th>Code</th><th>Progress</th><th>Description</th></tr></thead><tbody><tr><td>Loading update manifest</td><td><strong>1</strong></td><td><strong>13</strong></td><td>Updater reported hardware version mismatch</td></tr><tr><td></td><td></td><td><strong>20</strong></td><td>Failed to get saved manifest path</td></tr><tr><td></td><td></td><td><strong>30</strong></td><td>Failed to load manifest</td></tr><tr><td></td><td></td><td><strong>40</strong></td><td>Unsupported update package version</td></tr><tr><td></td><td></td><td><strong>50</strong></td><td>Package has mismatching HW target</td></tr><tr><td></td><td></td><td><strong>60</strong></td><td>Missing DFU file</td></tr><tr><td></td><td></td><td><strong>80</strong></td><td>Missing radio firmware file</td></tr><tr><td>Backing up configuration</td><td><strong>2</strong></td><td><strong>0-100</strong></td><td>FS read/write error</td></tr><tr><td>Checking radio FW</td><td><strong>3</strong></td><td><strong>0-99</strong></td><td>Error reading radio firmware file</td></tr><tr><td></td><td></td><td><strong>100</strong></td><td>CRC mismatch</td></tr><tr><td>Uninstalling radio FW</td><td><strong>4</strong></td><td><strong>0</strong></td><td>SHCI Delete command error</td></tr><tr><td></td><td></td><td><strong>80</strong></td><td>Error awaiting command status</td></tr><tr><td>Writing radio FW</td><td><strong>5</strong></td><td><strong>0-100</strong></td><td>Block read/write error</td></tr><tr><td>Installing radio FW</td><td><strong>6</strong></td><td><strong>10</strong></td><td>SHCI Install command error</td></tr><tr><td></td><td></td><td><strong>80</strong></td><td>Error awaiting command status</td></tr><tr><td>Core2 is busy</td><td><strong>7</strong></td><td><strong>10</strong></td><td>Couldn&#39;t start C2</td></tr><tr><td></td><td></td><td><strong>20</strong></td><td>Failed to switch C2 to FUS mode</td></tr><tr><td></td><td></td><td><strong>30</strong></td><td>Error in FUS operation</td></tr><tr><td></td><td></td><td><strong>50</strong></td><td>Failed to switch C2 to stack mode</td></tr><tr><td>Validating opt. bytes</td><td><strong>8</strong></td><td><strong>yy</strong></td><td>Option byte code</td></tr><tr><td>Checking DFU file</td><td><strong>9</strong></td><td><strong>0</strong></td><td>Error opening DFU file</td></tr><tr><td></td><td></td><td><strong>1-98</strong></td><td>Error reading DFU file</td></tr><tr><td></td><td></td><td><strong>99-100</strong></td><td>Corrupted DFU file</td></tr><tr><td>Writing flash</td><td><strong>10</strong></td><td><strong>0-100</strong></td><td>Block read/write error</td></tr><tr><td>Validating flash</td><td><strong>11</strong></td><td><strong>0-100</strong></td><td>Block read/write error</td></tr><tr><td>Restoring configuration</td><td><strong>12</strong></td><td><strong>0-100</strong></td><td>FS read/write error</td></tr><tr><td>Updating resources</td><td><strong>13-15</strong></td><td><strong>0-100</strong></td><td>SD card read/write error</td></tr></tbody></table></div>
+<h2 id="building-update-packages">Building update packages<a class="heading-anchor" href="#building-update-packages" aria-hidden="true">#</a></h2>
+<h3 id="full-package">Full package<a class="heading-anchor" href="#full-package" aria-hidden="true">#</a></h3>
+<p>To build a full update package, including firmware, radio stack and resources for the SD card, run:</p>
+<p><code>./fbt COMPACT=1 DEBUG=0 updater_package</code></p>
+<h3 id="minimal-package">Minimal package<a class="heading-anchor" href="#minimal-package" aria-hidden="true">#</a></h3>
+<p>To build a minimal update package, including only firmware, run:</p>
+<p><code>./fbt COMPACT=1 DEBUG=0 updater_minpackage</code></p>
+<h3 id="customizing-update-bundles">Customizing update bundles<a class="heading-anchor" href="#customizing-update-bundles" aria-hidden="true">#</a></h3>
+<p>Default update packages are built with Bluetooth Light stack. You can pick a different stack if your firmware version supports it, and build a bundle with it by passing the stack type and binary name to <code>fbt</code>:</p>
+<p><code>./fbt updater_package COMPACT=1 DEBUG=0 COPRO_OB_DATA=scripts/ob_custradio.data COPRO_STACK_BIN=stm32wb5x_BLE_Stack_full_fw.bin COPRO_STACK_TYPE=ble_full</code></p>
+<p>Note that <code>COPRO_OB_DATA</code> must point to a valid file in the <code>scripts</code> folder containing reference Option Byte data matching your radio stack type.</p>
+<p>In certain cases, you might have to confirm your intentions by adding <code>COPRO_DISCLAIMER=...</code> to the build command line.</p>
+<h3 id="building-partial-update-packages">Building partial update packages<a class="heading-anchor" href="#building-partial-update-packages" aria-hidden="true">#</a></h3>
+<p>You can customize package contents by calling <code>scripts/update.py</code> directly. For example, to build a package only for installing BLE FULL stack:</p>
+<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">shell</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-1">Copy</button></div><pre tabindex="0" role="region" aria-label="shell code block"><code id="doc-code-1">scripts/update.py generate \
+  -t f7 -d r13.3_full -v &quot;BLE FULL 13.3&quot; \
+  --stage dist/f7/flipper-z-f7-updater-*.bin \
+  --radio lib/stm32wb_copro/firmware/stm32wb5x_BLE_Stack_full_fw.bin \
+  --radiotype ble_full</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>
+<p>For the full list of options, check <code>scripts/update.py generate</code> help.</p>
+        </div>
+      </article>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <h2 class="docs-toc-heading">On this page</h2>
+        <nav aria-label="Table of contents">
+          <a href="#overview" class="active">Overview</a>
+          <a href="#executing-code-from-ram">Executing code from RAM</a>
+          <a href="#how-does-flipper-ota-work">How does Flipper OTA work?</a>
+          <a href="#1-backing-up-internal-storage-int" class="toc-sub">1. Backing up internal storage (/int)</a>
+          <a href="#2-performing-device-update" class="toc-sub">2. Performing device update</a>
+          <a href="#3-restoring-internal-storage-and-updating-resources" class="toc-sub">3. Restoring internal storage and updating resources</a>
+          <a href="#first-boot-flag">First boot flag</a>
+          <a href="#flipware-release-packages">Flipware release packages</a>
+          <a href="#update-manifest">Update manifest</a>
+          <a href="#mandatory-fields" class="toc-sub">Mandatory fields</a>
+          <a href="#optional-fields" class="toc-sub">Optional fields</a>
+          <a href="#ota-update-error-codes">OTA update error codes</a>
+          <a href="#building-update-packages">Building update packages</a>
+          <a href="#full-package" class="toc-sub">Full package</a>
+          <a href="#minimal-package" class="toc-sub">Minimal package</a>
+          <a href="#customizing-update-bundles" class="toc-sub">Customizing update bundles</a>
+          <a href="#building-partial-update-packages" class="toc-sub">Building partial update packages</a>
+        </nav>
+      </aside>
+    </div>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+  <script type="module" src="/js/docs-page.js"></script>
+</body>
+</html>

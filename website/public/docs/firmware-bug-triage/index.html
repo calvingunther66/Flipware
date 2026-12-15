@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Firmware bug triage (roadmap 1.5) · Docs · Flipware</title>
+  <meta name="description" content="Firmware bug burndown status, fixes, and deferred triage notes.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+</head>
+<body class="docs-page">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/cli/">CLI</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/" aria-current="page">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="docs-search" aria-label="Documentation search">
+      <div class="docs-search-row">
+        <div class="docs-search-field">
+          <svg class="docs-search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
+            aria-label="Search docs, tools, and guides"
+            placeholder="Search docs, tools, and guides... (Press /)">
+          <kbd class="docs-search-kbd" aria-hidden="true">/</kbd>
+        </div>
+        <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
+          aria-expanded="false" aria-controls="docs-sidebar">Menu</button>
+      </div>
+      <div class="docs-filter-row" role="group" aria-label="Filter search by category">
+        <button type="button" class="docs-filter-btn" data-docs-category="All" aria-pressed="true">All</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
+      </div>
+      <div id="docs-search-results" class="docs-search-results" hidden></div>
+    </section>
+
+    <div class="docs-layout">
+      <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+        <div class="docs-nav-overview">
+          <a href="/docs/">Docs overview</a>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="web-tools" aria-expanded="true" aria-controls="group-web-tools">
+            <span>Web tools</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-web-tools" class="docs-nav-list">
+            <li><a href="/update/">Install</a></li>
+            <li><a href="/apps/">Apps catalog</a></li>
+            <li><a href="/files/">File manager</a></li>
+            <li><a href="/cli/">Serial CLI</a></li>
+            <li><a href="/asset-packs/">Asset packs</a></li>
+            <li><a href="/demo/">Browser demo</a></li>
+            <li><a href="/vgm/">VGM USB Viewer</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="guides" aria-expanded="true" aria-controls="group-guides">
+            <span>Guides</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-guides" class="docs-nav-list">
+            <li><a href="/docs/install/">Installing and updating</a></li>
+            <li><a href="/docs/passkeys/">Passkeys</a></li>
+            <li><a href="/docs/key-combo/">Key Combos</a></li>
+            <li><a href="/docs/vgm-usb-display/">Video Game Module</a></li>
+            <li><a href="/docs/host-auth/">Host sign-in</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
+            <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
+            <li><a href="/docs/passkey-security/">PasskeySecurity.md</a></li>
+            <li><a href="/docs/ota/">OTA.md</a></li>
+            <li><a href="/docs/expansion-modules/">ExpansionModules.md</a></li>
+            <li><a href="/docs/app-manifests/">AppManifests.md</a></li>
+            <li><a href="/docs/apps-on-sd-card/">AppsOnSDCard.md</a></li>
+            <li><a href="/docs/fbt/">fbt.md</a></li>
+            <li><a href="/docs/subghz-supported-systems/">SubGHzSupportedSystems.md</a></li>
+            <li><a href="/docs/module-slots/">ModuleSlots.md</a></li>
+            <li><a href="/docs/firmware-bug-triage/" aria-current="page" class="active">FirmwareBugTriage.md</a></li>
+            <li><a href="/docs/upstream-sync/">UpstreamSync.md</a></li>
+          </ul>
+        </div>
+      </aside>
+
+      <article class="docs-article">
+        <header class="docs-article-header">
+          <h1 id="overview">Firmware bug triage (roadmap 1.5)</h1>
+          <a class="docs-edit-link" href="https://github.com/calvingunther66/flipware/edit/dev/documentation/FirmwareBugTriage.md">
+            <span>Edit on GitHub</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" x2="21" y1="14" y2="3"></line>
+            </svg>
+          </a>
+        </header>
+        <div class="docs-content">
+<p>The list of firmware bugs that <a href="https://github.com/calvingunther66/FlipperEmu">FlipperEmu</a> found is <code>docs/FIRMWARE_BUGS.md</code> there (FW-01 to FW-24). This is where each of them stands in Flipware, plus the four bugs the roadmap found in the code. Each one is <strong>fixed</strong>, <strong>not applicable</strong> or <strong>deferred, with a reason</strong>.</p>
+<p>How the statuses were reached: from Flipware&#39;s source at <code>dev</code> (<code>9d116b9</code>), by reading it. <strong>Nothing here has been tried on a real Flipper, and the cloud session that wrote the fixes could not build the firmware</strong>, so the Build run of the pull request is the compile check. The column &quot;Check&quot; says what in FlipperEmu&#39;s <code>scripts/fwbugs_check.py</code> (or another FlipperEmu script) covers the fix. A fix with no emulator check says why.</p>
+<p>Later, on this branch&#39;s build: FW-01 was checked on a Flipper, and FW-01, FW-02 and FW-06 in the emulator. The same emulator run reproduced FW-05.</p>
+<div class="table"><table><thead><tr><th>No.</th><th>Status</th><th>What was done</th><th>Check</th></tr></thead><tbody><tr><td>FW-01</td><td>Fixed</td><td>A storage RPC request with no path is answered <code>ERROR_INVALID_PARAMETERS</code> (list, info, stat, timestamp, read, rename, backup, tar extract), instead of reaching <code>strcmp(NULL)</code></td><td><code>fwbugs_check.py</code>: the 11-byte message</td></tr><tr><td>FW-02</td><td>Fixed</td><td>The ISO14443-3B <code>dump</code> callback returns the command it chose (<code>NfcCommandStop</code>), not <code>NfcCommandContinue</code></td><td><code>fwbugs_check.py</code>: <code>fuzz nfc --replay</code> of a 3B card</td></tr><tr><td>FW-03</td><td>Fixed</td><td><code>st25tb_get_type_from_uid()</code> returns <code>St25tbTypeNum</code> for a UID that names no known chip; the poller and <code>st25tb_poller_sync_detect_type()</code> report <code>St25tbErrorNotPresent</code></td><td>none: needs an ST25TB card file the emulator has no helper for</td></tr><tr><td>FW-04</td><td>Fixed already</td><td>The NFC shell&#39;s protocol names come from the protocol layer (<code>nfc_cli_get_protocol_name()</code>), so a protocol without a hand-made entry (Type 4 Tag, NTAG4xx, EMV&#39;s ISO14443-4A) no longer reaches <code>printf(&quot;%s&quot;, NULL)</code>. Came with the Texkom change (<code>7673bcd</code>)</td><td><code>fwbugs_check.py --fuzz</code>: <code>fuzz nfc</code> (not run by CI until FW-05 is fixed)</td></tr><tr><td>FW-05</td><td>Fixed (December 2026, PR for #42)</td><td>EMV has no <code>dump</code> handler, so <code>nfc_cli_dump_card()</code> skipped the read, still reported success, and <code>nfc_device_save()</code> hit <code>furi_check(protocol &lt; NfcProtocolNum)</code> on an empty device. <code>dump</code> now uses the nearest parent protocol that has a handler (an EMV card is dumped as ISO14443-4A, and says so) and refuses a protocol with none (Texkom). Not yet re-run in the emulator</td><td><code>fwbugs_check.py --fuzz</code>: <code>fuzz nfc</code> (should now pass; CI can run it once it does)</td></tr><tr><td>FW-06</td><td>Fixed</td><td><code>nfc_app_free()</code> stops the current scene (<code>scene_manager_stop()</code>: the scanner and the listener) and the poller before <code>nfc_free()</code> checks that the NFC worker is idle</td><td><code>fwbugs_check.py</code>: <code>app NFC</code>, Read, <code>app --close</code></td></tr><tr><td>FW-07</td><td>Fixed already</td><td><code>26bdd91</code></td><td></td></tr><tr><td>FW-08</td><td>Fixed</td><td>The slideshow view&#39;s draw, input and timer callbacks do nothing while the view has no slideshow, and the exit callback sets the pointer back to NULL after freeing it</td><td>none: needs a loaded host, 6 in 50 updates</td></tr><tr><td>FW-09</td><td>Deferred</td><td><code>36ef5e9</code> (finite waits on queue sends from the input callback) may already break the chain, but that was not checked. The Send scene&#39;s 100 ms blink still fills the notification queue (eight entries) while charging. Needs a hold of 12 s with the cable in</td><td><code>./flipperemu press ok --hold 12</code> on a Send screen, by hand</td></tr><tr><td>FW-10</td><td>Fixed</td><td>The <code>dump -k</code> callback fills the member of the event&#39;s union that the poller reads (<code>key_request_data</code> for a 3DES key, <code>auth_context.password</code> for a password) and clears the rest</td><td>none: needs an Ultralight C card file with a key</td></tr><tr><td>FW-11</td><td>Fixed</td><td>DESFire record files are read by record count (<code>record.cur</code> records, as many as fit a frame at a time), not by a byte count taken for one</td><td>none: needs a DESFire card with a record file</td></tr><tr><td>FW-12</td><td>Fixed</td><td>The 32-bit Securakey encoder copies the second half of the facility code from data bit 9, as the decoder and the 26-bit encoder do</td><td>none: a unit test needs the RFID test fixtures</td></tr><tr><td>FW-13</td><td>Fixed</td><td><code>furi_hal_subghz_start_async_tx()</code> clears the DMA channel&#39;s flags before it enables the interrupts. The emulator sets the half-transfer flag whether or not its interrupt is on (as RM0434 says); if a real chip does otherwise this was never a bug, and the clear is harmless</td><td>none</td></tr><tr><td>FW-14</td><td>Fixed, unconfirmed</td><td><code>cli_vcp</code> keeps the two-port USB configuration when it is already set, as the old code did. Flipware&#39;s enable path returns early when the CLI is already enabled, so the bug as reported could not be reproduced from the source alone</td><td>FlipperEmu&#39;s <code>usb_dual_check.py</code> switches to its second-port checks when the firmware has two ports; not run here</td></tr><tr><td>FW-15</td><td>Fixed already</td><td><code>8e7b990</code></td><td></td></tr><tr><td>FW-16</td><td>Fixed</td><td><code>crypto encrypt</code> copies the text into a zeroed buffer of whole blocks</td><td>none</td></tr><tr><td>FW-17</td><td>Fixed</td><td>The BLE serial service&#39;s RPC status is passed as a four-byte value</td><td>none</td></tr><tr><td>FW-18</td><td>Deferred</td><td><code>furi_thread_join()</code> polls every 2 ticks and the idle task sleeps only for 4 or more. Waiting longer in the join, or changing it to a semaphore, changes the latency of every join in the firmware, and what it costs a battery was never measured</td><td></td></tr><tr><td>FW-19</td><td>Fixed already</td><td>Same cause as FW-04: the shell printed the name of a protocol that had none. Type 4 Tag is not in <code>emulate</code>&#39;s list of protocols, so it now says &quot;not supported&quot;</td><td><code>fwbugs_check.py --fuzz</code>: <code>fuzz nfc</code> (not run by CI until FW-05 is fixed)</td></tr><tr><td>FW-20</td><td>Fixed (JS)</td><td><code>js_serial_deinit()</code> waits for the transmission to be complete before it switches the UART off. <code>furi_hal_serial_deinit()</code> itself still does not; the other callers (USB-UART bridge, GPS, uart_echo) were left alone</td><td><code>uart_check.py</code> has the byte count</td></tr><tr><td>FW-21</td><td>Fixed</td><td><code>furi_hal_gpio_init_ex()</code> sets both edge triggers of an interrupt or event mode to what the mode asks for, so the falling trigger a signal reader left on is cleared</td><td>none: needs a SLIX emulation first; the trigger bit is <code>FTSR1</code> bit 2</td></tr><tr><td>FW-22</td><td>Not applicable</td><td>Unleashed&#39;s and RogueMaster&#39;s MIFARE Plus listener. Flipware&#39;s <code>mf_plus</code> has a poller and no listener</td><td></td></tr><tr><td>FW-23</td><td>Fixed</td><td><code>furi_thread_flags_clear()</code> is <code>ulTaskNotifyValueClearIndexed()</code>, one critical section, instead of a read and a write back</td><td><code>scripts/fw23_lost_flag.py</code> (its demonstration is the bug: on this fix the dump returns; <code>--control</code> is the comparison)</td></tr><tr><td>FW-24</td><td>Deferred</td><td>Covered by roadmap epic 5.4 (mass storage)</td><td></td></tr></tbody></table></div>
+<h2 id="seen-on-the-official-firmware-to-verify">Seen on the official firmware, to verify<a class="heading-anchor" href="#seen-on-the-official-firmware-to-verify" aria-hidden="true">#</a></h2>
+<p>FW-03, FW-09, FW-10, FW-11, FW-12, FW-13, FW-16, FW-17, FW-18 and FW-20 are in the table above. Each was read in Flipware&#39;s source, and all of them are there. FW-12 and FW-17 are the only two whose bytes can be compared by hand: <code>01 00 00 00</code> for the RPC status, data bit 9 for the 32-bit Securakey facility code.</p>
+<h2 id="found-in-the-code">Found in the code<a class="heading-anchor" href="#found-in-the-code" aria-hidden="true">#</a></h2>
+<div class="table"><table><thead><tr><th>Where</th><th>Status</th><th>Reason</th></tr></thead><tbody><tr><td>The loader&#39;s double start (<code>loader.c</code>, the <code>LoaderStatusErrorAppStarted</code> comment, FL-3522)</td><td>Deferred</td><td>A race between two requests to start an app (desktop, menu). Which of them should win, and whether the second should show a message, is a decision about the UI. Needs a repro on a device</td></tr><tr><td>Files left open on SD unmount (<code>storage_ext.c</code>, <code>sd_unmount_card()</code>)</td><td>Deferred</td><td>A user&#39;s unmount is already refused while a file is open (<code>storage_process_sd_unmount()</code>). The forced one, when the card is pulled out or fails, drops the volume with files still in the open-file list. Closing them is a change to the storage service&#39;s bookkeeping that needs a card pulled out under load to check</td></tr><tr><td>The ignored SPI timeout (<code>furi_hal_spi.c</code>, <code>furi_hal_spi_bus_end_txrx()</code>)</td><td>Deferred</td><td>Every busy loop of the blocking SPI calls ignores the timeout, not just this one. Bounding them changes a hot path that every radio and the SD card use, and cannot be tested without hardware</td></tr><tr><td>JS Runner crash on Back from its file browser (#138, found on a Flipper on 2026-11-28)</td><td>Fixed (December 2026, PR for #42)</td><td><code>js_app_free()</code> freed the console view before removing it from the view dispatcher, and removing the current view calls its exit callback and writes its update callback, both in freed memory. The views are now removed first. The same path also left the dialogs record open. Needs the device check: open JS Runner, press Back in the file browser</td></tr><tr><td>A failed battery-gauge read shown as &quot;0 cycles&quot;</td><td>Deferred</td><td><code>BQ27220_ERROR</code> is 0, so a failed read is a valid-looking value everywhere. The way out is a read that says whether it worked, which is a change to the driver&#39;s API. The Power app would then show &quot;?&quot;</td></tr></tbody></table></div>
+        </div>
+      </article>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <h2 class="docs-toc-heading">On this page</h2>
+        <nav aria-label="Table of contents">
+          <a href="#overview" class="active">Overview</a>
+          <a href="#seen-on-the-official-firmware-to-verify">Seen on the official firmware, to verify</a>
+          <a href="#found-in-the-code">Found in the code</a>
+        </nav>
+      </aside>
+    </div>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+  <script type="module" src="/js/docs-page.js"></script>
+</body>
+</html>
