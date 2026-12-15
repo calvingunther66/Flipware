@@ -244,7 +244,62 @@ test("scrollable tool regions are keyboard-focusable with named region landmarks
   const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
   assert.match(
     css,
-    /\.hostauth-cmd code:focus-visible,\s*\.file-table-wrap:focus-visible,\s*pre:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*2px;/,
-    "style.css applies shared accent focus-visible outline to pre, .hostauth-cmd code, and .file-table-wrap",
+    /\.hostauth-cmd code:focus-visible,\s*\.file-table-wrap:focus-visible,\s*\.table:focus-visible,\s*pre:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*2px;/,
+    "style.css applies shared accent focus-visible outline to pre, .hostauth-cmd code, .file-table-wrap, and .table",
   );
+});
+
+test("modal file editor uses a viewport-bounded flex column so short viewports do not clip controls", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  const modalWideMatch = css.match(/dialog\.modal\.modal-wide\s*\{([^}]*)\}/);
+  assert.ok(modalWideMatch, "style.css defines dialog.modal.modal-wide");
+  assert.doesNotMatch(
+    modalWideMatch[1],
+    /\boverflow\s*:\s*hidden\b/,
+    "dialog.modal.modal-wide must not clip overflow with overflow: hidden",
+  );
+  assert.match(
+    modalWideMatch[1],
+    /\boverflow-y\s*:\s*auto\b/,
+    "dialog.modal.modal-wide allows vertical scrolling as a fallback",
+  );
+
+  const modalWideOpenMatch = css.match(/dialog\.modal\.modal-wide\[open\]\s*\{([^}]*)\}/);
+  assert.ok(modalWideOpenMatch, "style.css defines dialog.modal.modal-wide[open]");
+  assert.match(modalWideOpenMatch[1], /\bdisplay\s*:\s*flex\b/);
+  assert.match(modalWideOpenMatch[1], /\bflex-direction\s*:\s*column\b/);
+  assert.match(modalWideOpenMatch[1], /\bmax-height\s*:\s*calc\(100vh\s*-\s*32px\)/);
+  assert.match(modalWideOpenMatch[1], /\bmax-height\s*:\s*calc\(100dvh\s*-\s*32px\)/);
+
+  assert.match(
+    css,
+    /dialog\.modal:not\(\[open\]\)\s*\{\s*display:\s*none;\s*\}/,
+    "closed modal dialogs remain hidden",
+  );
+
+  const editorHeaderMatch = css.match(/\.editor-header\s*\{([^}]*)\}/);
+  assert.ok(editorHeaderMatch, "style.css defines .editor-header");
+  assert.match(editorHeaderMatch[1], /\bflex-shrink\s*:\s*0\b/);
+
+  const editorBodyMatch = css.match(/\.editor-body\s*\{([^}]*)\}/);
+  assert.ok(editorBodyMatch, "style.css defines .editor-body");
+  assert.match(editorBodyMatch[1], /\bflex\s*:\s*1\s+1\s+auto\b/);
+  assert.match(editorBodyMatch[1], /\bmin-height\s*:\s*0\b/);
+  assert.match(editorBodyMatch[1], /\boverflow-y\s*:\s*auto\b/);
+
+  const editorFooterMatch = css.match(/\.editor-footer\s*\{([^}]*)\}/);
+  assert.ok(editorFooterMatch, "style.css defines .editor-footer");
+  assert.match(editorFooterMatch[1], /\bflex-shrink\s*:\s*0\b/);
+
+  const editorTextareaMatch = css.match(/\.editor-textarea\s*\{([^}]*)\}/);
+  assert.ok(editorTextareaMatch, "style.css defines .editor-textarea");
+  assert.match(editorTextareaMatch[1], /\bmin-height\s*:\s*min\(240px,\s*32vh\)/);
+
+  const shortViewportMatch = css.match(/@media\s*\(max-height:\s*500px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(shortViewportMatch, "style.css defines @media (max-height: 500px) rules for short viewports");
+  assert.match(shortViewportMatch[1], /\.editor-header\s*\{[^}]*padding:/);
+  assert.match(shortViewportMatch[1], /\.editor-body\s*\{[^}]*padding:/);
+  assert.match(shortViewportMatch[1], /\.editor-textarea\s*\{[^}]*min-height:\s*72px;/);
+  assert.match(shortViewportMatch[1], /\.editor-footer\s*\{[^}]*padding:/);
 });

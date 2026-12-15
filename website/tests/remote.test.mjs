@@ -529,3 +529,81 @@ test("closeModal closes native dialog before restoring focus, guards re-entrant 
   remote.destroy();
   window.close();
 });
+
+test("setOverlay updates persistent modal role=status when modal is open and announcePolite when closed", async () => {
+  const dom = new JSDOM(
+    `<!doctype html><body><div id="overlay" hidden><span id="overlay-text"></span></div><button id="open" type="button">Open</button></body>`,
+    { url: "https://flipware-fw.dev/files/" },
+  );
+  const { window } = dom;
+  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+
+  const fakeSession = {
+    closed: false,
+    onScreenFrame: () => () => {},
+    startScreenStream: async () => {},
+    stopScreenStream: async () => {},
+    sendInputEvent: async () => {},
+  };
+
+  const remote = createLiveScreenController({
+    autoStream: false,
+    keyboardOnlyWhenModalOpen: true,
+    inlineOverlay: window.document.getElementById("overlay"),
+    inlineOverlayText: window.document.getElementById("overlay-text"),
+    triggerBtn: window.document.getElementById("open"),
+  });
+
+  try {
+    await remote.attachSession(fakeSession);
+
+    // Modal closed: setOverlay routes to shared polite announcer
+    remote.setOverlay("Paused during transfer…");
+    const polite = window.document.getElementById("a11y-announce-polite");
+    assert.ok(polite, "shared polite announcer should be mounted");
+    assert.equal(polite.getAttribute("role"), "status");
+    assert.equal(polite.getAttribute("aria-live"), "polite");
+    assert.equal(polite.getAttribute("aria-atomic"), "true");
+    assert.equal(polite.textContent, "Paused during transfer…");
+
+    // Open modal: persistent status element exists inside <dialog> and is never hidden
+    await remote.openModal(window.document.getElementById("open"));
+    const dialog = window.document.getElementById("live-screen-dialog");
+    assert.ok(dialog, "live screen dialog should be created");
+    const modalStatus = dialog.querySelector('[role="status"]');
+    assert.ok(modalStatus, "persistent role=status element should exist inside dialog");
+    assert.equal(modalStatus.getAttribute("aria-live"), "polite");
+    assert.equal(modalStatus.getAttribute("aria-atomic"), "true");
+    assert.equal(modalStatus.hidden, false);
+    assert.equal(modalStatus.textContent, "Connecting live screen…");
+    // Shared body announcer must not be overwritten while modal is open
+    assert.equal(polite.textContent, "Paused during transfer…");
+
+    // Subsequent overlay updates while modal is open update modalStatus, not body announcer
+    remote.setOverlay("Live screen unavailable");
+    assert.equal(modalStatus.textContent, "Live screen unavailable");
+    assert.equal(modalStatus.hidden, false);
+    assert.equal(polite.textContent, "Paused during transfer…");
+
+    // Clearing overlay clears modalStatus text while keeping it non-hidden
+    remote.setOverlay("");
+    assert.equal(modalStatus.textContent, "");
+    assert.equal(modalStatus.hidden, false);
+
+    // Closing modal clears modalStatus and routes future overlays back to announcePolite
+    remote.setOverlay("Paused during transfer…");
+    assert.equal(modalStatus.textContent, "Paused during transfer…");
+    remote.closeModal();
+    assert.equal(modalStatus.textContent, "");
+
+    remote.setOverlay("Live screen unavailable");
+    assert.equal(polite.textContent, "Live screen unavailable");
+  } finally {
+    remote.destroy();
+    window.close();
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.HTMLElement = prev.HTMLElement;
+  }
+});

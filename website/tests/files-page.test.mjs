@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 
 import { MockFlipper, loadProto } from "./mock-flipper.mjs";
-import { gunzip, untar, createTgz } from "../public/js/flipper/tar.js";
+import { gunzip, untar, tar, createTgz } from "../public/js/flipper/tar.js";
 import { USB_FILTER } from "../public/js/flipper/rpc.js";
 import { MANUAL_DISCONNECT_KEY } from "../public/js/flipper/connection.js";
 
@@ -977,4 +977,240 @@ test("/files/ live modal closes native dialog before focus() and moves focus to 
   getPort().disconnect();
   await until(() => !dialog.hasAttribute("open") && !$("connect-bar").hidden, "modal closed on disconnect");
   assert.equal(window.document.activeElement, $("connect"), "disconnect while modal open moves focus to #connect");
+});
+
+async function runRestoreFlow(window, $, fileName, bytes) {
+  const fakeArchive = {
+    name: fileName,
+    size: bytes.length,
+    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  };
+  $("restore-btn").click();
+  Object.defineProperty($("restore-input"), "files", { value: [fakeArchive], configurable: true });
+  $("restore-input").dispatchEvent(new window.Event("change"));
+  await until(() => !$("restore-start").disabled, `restore archive ${fileName} parsed`);
+  $("restore-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+  await until(() => $("confirm-dialog").hasAttribute("open"), `restore confirm dialog for ${fileName}`);
+  $("confirm-ok").click();
+}
+
+function summarizeRestoreRpcs(messages) {
+  const writeIds = new Set();
+  let protobufVersionCalls = 0;
+  let mkdirCalls = 0;
+  let tarExtractCalls = 0;
+  let deleteCalls = 0;
+  let writePayloadBytes = 0;
+  for (const m of messages) {
+    if (m.content === "systemProtobufVersionRequest") protobufVersionCalls++;
+    else if (m.content === "storageMkdirRequest") mkdirCalls++;
+    else if (m.content === "storageTarExtractRequest") tarExtractCalls++;
+    else if (m.content === "storageDeleteRequest") deleteCalls++;
+    else if (m.content === "storageWriteRequest") {
+      writeIds.add(m.commandId);
+      const data = m.storageWriteRequest?.file?.data;
+      if (data) writePayloadBytes += data.length;
+    }
+  }
+  const writeCalls = writeIds.size;
+  return {
+    protobufVersionCalls,
+    writeCalls,
+    mkdirCalls,
+    tarExtractCalls,
+    deleteCalls,
+    total: protobufVersionCalls + writeCalls + mkdirCalls + tarExtractCalls + deleteCalls,
+    writePayloadBytes,
+  };
+}
+
+test("benchmark: /ext .tgz restore uses tarExtract with O(1) RPCs and compressed payload instead of per-file loop", async () => {
+  const enc = new TextEncoder();
+  const entries = [];
+  const expectedFiles = new Map();
+  let uncompressedTotal = 0;
+  for (let d = 0; d < 5; d++) {
+    const parent = `pack_${d}`;
+    const nested = `${parent}/sub_${d}`;
+    entries.push({ name: parent, type: "dir" });
+    entries.push({ name: nested, type: "dir" });
+    for (let f = 0; f < 10; f++) {
+      const rel = `${nested}/signal_${f}.sub`;
+      const text = `Filetype: Flipper SubGhz RAW File\nVersion: 1\nFrequency: 433920000\n# dir=${d} file=${f}\n` + "RAW_Data: 500 -500 1000 -1000 500 -500\n".repeat(100);
+      const data = enc.encode(text);
+      entries.push({ name: rel, type: "file", data });
+      expectedFiles.set(`/ext/${rel}`, text);
+      uncompressedTotal += data.length;
+    }
+  }
+  assert.equal(entries.filter((e) => e.type === "dir").length, 10);
+  assert.equal(entries.filter((e) => e.type === "file").length, 50);
+  assert.ok(uncompressedTotal >= 190 * 1024, `expected ~200 KB uncompressed, got ${uncompressedTotal}`);
+
+  const archiveBytes = await createTgz(entries);
+  assert.ok(archiveBytes.length < uncompressedTotal / 10, "fixture archive should be highly compressible");
+
+  // Modern firmware (protobuf 0.25): O(1) RPCs via tarExtract
+  const { window, $, flipper } = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 25 },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const startIdx1 = flipper.received.length;
+  await runRestoreFlow(window, $, "big-backup.tgz", archiveBytes);
+  await until(() => $("files-status").textContent.includes("Restored 50 files to /ext"), "first tarExtract restore complete");
+
+  const firstStats = summarizeRestoreRpcs(flipper.received.slice(startIdx1));
+  assert.equal(firstStats.protobufVersionCalls, 1, "probes protobufVersion once on first restore");
+  assert.equal(firstStats.writeCalls, 1, "uploads archive in 1 storageWriteRequest");
+  assert.equal(firstStats.mkdirCalls, 0, "no mkdir needed when archive includes dir entries");
+  assert.equal(firstStats.tarExtractCalls, 1, "extracts archive in 1 storageTarExtractRequest");
+  assert.equal(firstStats.deleteCalls, 1, "deletes temp archive in 1 storageDeleteRequest");
+  assert.ok(firstStats.total <= 4, `expected <= 4 restore RPCs on first restore, got ${firstStats.total}`);
+  assert.equal(firstStats.writePayloadBytes, archiveBytes.length, "transfers compressed .tgz bytes");
+  assert.equal(flipper.files.has("/ext/.flipware-ext-restore.tgz"), false, "temp .tgz removed");
+  assert.deepEqual(flipper.extracted, [{ tarPath: "/ext/.flipware-ext-restore.tgz", outPath: "/ext" }]);
+  for (const [fullPath, expectedText] of expectedFiles) {
+    assert.equal(new TextDecoder().decode(flipper.files.get(fullPath)), expectedText);
+  }
+
+  // Second restore in same session reuses cached protobuf version (3 RPCs)
+  const startIdx2 = flipper.received.length;
+  await runRestoreFlow(window, $, "big-backup-2.tgz", archiveBytes);
+  await until(() => !$("restore-btn").disabled && flipper.extracted.length === 2, "second tarExtract restore complete");
+  const secondStats = summarizeRestoreRpcs(flipper.received.slice(startIdx2));
+  assert.equal(secondStats.protobufVersionCalls, 0, "protobufVersion cached across restores");
+  assert.equal(secondStats.total, 3, "subsequent restore uses 3 RPCs (write + tarExtract + delete)");
+
+  // Baseline comparison on older firmware (protobuf 0.22): sequential O(D + F) loop
+  const legacy = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 22 },
+  });
+  legacy.$("connect").click();
+  await until(() => !legacy.$("explorer").hidden && legacy.$("file-list").children.length > 0, "legacy connected");
+  const legacyStart = legacy.flipper.received.length;
+  await runRestoreFlow(legacy.window, legacy.$, "big-backup.tgz", archiveBytes);
+  await until(() => legacy.$("files-status").textContent.includes("Restored 50 files to /ext"), "legacy sequential restore complete", 20000);
+  const legacyStats = summarizeRestoreRpcs(legacy.flipper.received.slice(legacyStart));
+  assert.equal(legacyStats.mkdirCalls, 10, "legacy restore sends 10 mkdir RPCs");
+  assert.equal(legacyStats.writeCalls, 50, "legacy restore sends 50 writeFile RPCs");
+  assert.equal(legacyStats.tarExtractCalls, 0, "legacy restore does not call tarExtract");
+  assert.equal(legacyStats.writePayloadBytes, uncompressedTotal, "legacy restore transfers uncompressed bytes");
+});
+
+test("restores uncompressed .tar archive to /ext via /ext/.flipware-ext-restore.tar and creates missing parent dirs", async () => {
+  const tarBytes = tar([
+    { name: "implicit/nested/note.txt", type: "file", data: new TextEncoder().encode("plain-tar-body") },
+  ]);
+  const { window, $, flipper } = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 25 },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const startIdx = flipper.received.length;
+  await runRestoreFlow(window, $, "plain-backup.tar", tarBytes);
+  await until(() => $("files-status").textContent.includes("Restored 1 file to /ext"), "uncompressed tar restore complete");
+
+  const slice = flipper.received.slice(startIdx);
+  const mkdirPaths = slice.filter((m) => m.content === "storageMkdirRequest").map((m) => m.storageMkdirRequest.path);
+  assert.deepEqual(mkdirPaths, ["/ext/implicit", "/ext/implicit/nested"]);
+  assert.deepEqual(flipper.extracted, [{ tarPath: "/ext/.flipware-ext-restore.tar", outPath: "/ext" }]);
+  assert.equal(flipper.files.has("/ext/.flipware-ext-restore.tar"), false, "temp .tar removed");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/implicit/nested/note.txt")), "plain-tar-body");
+});
+
+test("falls back to sequential mkdir and writeFile on protobuf < 0.23, unimplemented protobufVersion, or ERROR_NOT_IMPLEMENTED", async () => {
+  const archive = await createTgz([
+    { name: "fallback_dir", type: "dir" },
+    { name: "fallback_dir/a.txt", type: "file", data: new TextEncoder().encode("alpha") },
+    { name: "fallback_dir/b.txt", type: "file", data: new TextEncoder().encode("beta") },
+  ]);
+
+  // 1. protobufVersion returns ERROR_NOT_IMPLEMENTED (protobufVersion: null)
+  const noProto = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protobufVersion: null },
+  });
+  noProto.$("connect").click();
+  await until(() => !noProto.$("explorer").hidden && noProto.$("file-list").children.length > 0, "noProto connected");
+  await runRestoreFlow(noProto.window, noProto.$, "fallback.tgz", archive);
+  await until(() => noProto.$("files-status").textContent.includes("Restored 2 files to /ext"), "noProto fallback complete");
+  assert.equal(noProto.flipper.extracted.length, 0);
+  assert.equal(new TextDecoder().decode(noProto.flipper.files.get("/ext/fallback_dir/a.txt")), "alpha");
+  assert.equal(new TextDecoder().decode(noProto.flipper.files.get("/ext/fallback_dir/b.txt")), "beta");
+
+  // 2. protobuf >= 0.23, but storageTarExtractRequest returns ERROR_NOT_IMPLEMENTED
+  const notImpl = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 25, tarExtractError: "ERROR_NOT_IMPLEMENTED" },
+  });
+  notImpl.$("connect").click();
+  await until(() => !notImpl.$("explorer").hidden && notImpl.$("file-list").children.length > 0, "notImpl connected");
+  const startIdx = notImpl.flipper.received.length;
+  await runRestoreFlow(notImpl.window, notImpl.$, "fallback.tgz", archive);
+  await until(() => notImpl.$("files-status").textContent.includes("Restored 2 files to /ext"), "notImpl fallback complete");
+
+  const stats = summarizeRestoreRpcs(notImpl.flipper.received.slice(startIdx));
+  assert.equal(stats.tarExtractCalls, 1, "attempted tarExtract once");
+  assert.equal(stats.deleteCalls, 1, "cleaned up temp archive before sequential fallback");
+  assert.equal(stats.writeCalls, 3, "1 temp archive write + 2 sequential file writes");
+  assert.equal(notImpl.flipper.files.has("/ext/.flipware-ext-restore.tgz"), false, "temp archive deleted");
+  assert.equal(new TextDecoder().decode(notImpl.flipper.files.get("/ext/fallback_dir/a.txt")), "alpha");
+  assert.equal(new TextDecoder().decode(notImpl.flipper.files.get("/ext/fallback_dir/b.txt")), "beta");
+});
+
+test("cleans up temp archive on tarExtract ERROR_STORAGE_INTERNAL and blocks unsafe paths before upload", async () => {
+  const { window, $, flipper } = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 25, tarExtractError: "ERROR_STORAGE_INTERNAL" },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // 1. Unsafe path (..) rejected before any upload RPCs
+  const startUnsafe = flipper.received.length;
+  const traversalArchive = await createTgz([
+    { name: "../escape.txt", type: "file", data: new TextEncoder().encode("bad") },
+  ]);
+  $("restore-btn").click();
+  Object.defineProperty($("restore-input"), "files", {
+    value: [{ name: "traversal.tgz", size: traversalArchive.length, arrayBuffer: async () => traversalArchive.buffer }],
+    configurable: true,
+  });
+  $("restore-input").dispatchEvent(new window.Event("change"));
+  await until(() => $("restore-error").textContent.includes("unsafe path"), "unsafe path rejected");
+  assert.equal($("restore-start").disabled, true);
+  assert.equal(flipper.received.length, startUnsafe, "no RPCs sent for unsafe path");
+
+  // 2. Non-ASCII path rejected before any upload RPCs
+  const nonAsciiArchive = await createTgz([
+    { name: "caf\u00e9/file.txt", type: "file", data: new TextEncoder().encode("bad") },
+  ]);
+  Object.defineProperty($("restore-input"), "files", {
+    value: [{ name: "nonascii.tgz", size: nonAsciiArchive.length, arrayBuffer: async () => nonAsciiArchive.buffer }],
+    configurable: true,
+  });
+  $("restore-input").dispatchEvent(new window.Event("change"));
+  await until(() => $("restore-error").textContent.includes("non-ASCII"), "non-ASCII path rejected");
+  assert.equal($("restore-start").disabled, true);
+  assert.equal(flipper.received.length, startUnsafe, "no RPCs sent for non-ASCII path");
+
+  // 3. Extraction failure (ERROR_STORAGE_INTERNAL) cleans up temp archive and reports error
+  const validArchive = await createTgz([
+    { name: "ok", type: "dir" },
+    { name: "ok/data.txt", type: "file", data: new TextEncoder().encode("hello") },
+  ]);
+  const startErr = flipper.received.length;
+  await runRestoreFlow(window, $, "fail-extract.tgz", validArchive);
+  await until(() => $("files-status").className.includes("bad") && !$("restore-btn").disabled, "extract failure reported");
+
+  const stats = summarizeRestoreRpcs(flipper.received.slice(startErr));
+  assert.equal(stats.tarExtractCalls, 1);
+  assert.equal(stats.deleteCalls, 1, "temp archive deleted in finally block on error");
+  assert.equal(flipper.files.has("/ext/.flipware-ext-restore.tgz"), false, "temp archive must not remain on /ext");
 });
