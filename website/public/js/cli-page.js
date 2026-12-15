@@ -6,6 +6,7 @@
 
 import { WebSerialTransport, NoCliError } from "./flipper/rpc.js";
 import { CliSession } from "./flipper/cli.js";
+import { transferFocus } from "./flipper/focus.js";
 import { Terminal } from "../vendor/xterm/xterm.mjs";
 import { FitAddon } from "../vendor/xterm/addon-fit.mjs";
 import { SerializeAddon } from "../vendor/xterm/addon-serialize.mjs";
@@ -173,11 +174,27 @@ export function initCliPage(overrides = {}) {
 
   function refreshControls() {
     const connected = Boolean(state.session);
-    $("connect-bar").hidden = connected;
-    $("connected-bar").hidden = !connected;
-    $("connect").disabled = state.busy;
-    $("disconnect").disabled = state.busy;
-    $("btn-ctrl-c").disabled = !connected || state.busy;
+    const connectBar = $("connect-bar");
+    const connectedBar = $("connected-bar");
+    const connectBtn = $("connect");
+    const disconnectBtn = $("disconnect");
+    const ctrlCBtn = $("btn-ctrl-c");
+
+    connectBtn.disabled = state.busy;
+    disconnectBtn.disabled = state.busy;
+
+    if (connected) {
+      connectedBar.hidden = false;
+      transferFocus(connectBar, disconnectBtn);
+      connectBar.hidden = true;
+    } else {
+      connectBar.hidden = false;
+      transferFocus(connectedBar, connectBtn);
+      transferFocus(ctrlCBtn, connectBtn);
+      connectedBar.hidden = true;
+    }
+
+    ctrlCBtn.disabled = !connected || state.busy;
     $("btn-font-dec").disabled = state.fontSize <= MIN_FONT_SIZE;
     $("btn-font-inc").disabled = state.fontSize >= MAX_FONT_SIZE;
     renderHistoryMenu();
@@ -188,6 +205,7 @@ export function initCliPage(overrides = {}) {
     state.historyOpen = Boolean(open);
     const menu = $("history-menu");
     const btn = $("btn-history");
+    if (!state.historyOpen && menu) transferFocus(menu, btn);
     if (menu) menu.hidden = !state.historyOpen;
     if (btn) btn.setAttribute("aria-expanded", String(state.historyOpen));
   }
@@ -195,9 +213,12 @@ export function initCliPage(overrides = {}) {
   function renderHistoryMenu() {
     const listEl = $("history-list");
     const clearBtn = $("btn-history-clear");
+    const historyBtn = $("btn-history");
     if (!listEl) return;
-    listEl.innerHTML = "";
     if (!state.history.length) {
+      transferFocus(clearBtn, historyBtn);
+      transferFocus(listEl, historyBtn);
+      listEl.innerHTML = "";
       const empty = document.createElement("p");
       empty.className = "cli-history-empty";
       empty.textContent = "No commands yet.";
@@ -205,13 +226,14 @@ export function initCliPage(overrides = {}) {
       if (clearBtn) clearBtn.disabled = true;
       return;
     }
+    transferFocus(listEl, historyBtn);
+    listEl.innerHTML = "";
     if (clearBtn) clearBtn.disabled = false;
     const connected = Boolean(state.session);
     for (const cmd of state.history) {
       const item = document.createElement("button");
       item.type = "button";
       item.className = "cli-history-item";
-      item.setAttribute("role", "menuitem");
       item.textContent = cmd;
       item.disabled = !connected;
       if (!connected) item.title = "Connect a Flipper to run saved commands";
