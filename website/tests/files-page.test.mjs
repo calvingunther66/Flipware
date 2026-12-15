@@ -911,3 +911,82 @@ test("modal editor opens editable files, guards unsaved changes, saves edits, an
   await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved config.cfg"), "/int file saved");
   assert.equal(new TextDecoder().decode(flipper.files.get("/int/config.cfg")), "mode=2\n");
 });
+
+test("editor save, folder upload, and batch delete restore focus without dropping to document.body", async () => {
+  const { window, $ } = await openFilesPage({ seed: seedSampleSd });
+  const doc = window.document;
+
+  $("connect").focus();
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // 1. Verify deterministic data-focus-key attributes on toolbar and file link controls
+  assert.equal($("upload-folder-btn").dataset.focusKey, "toolbar:upload-folder-btn");
+  assert.equal($("delete-selected-btn").dataset.focusKey, "toolbar:delete-selected-btn");
+  const fileLink = doc.querySelector('.entry-file-link[data-focus-key="entry:/ext/readme.txt:open"]');
+  assert.ok(fileLink, ".entry-file-link has distinct deterministic data-focus-key");
+
+  // 2. Saving in #editor-dialog opened from .entry-file-link restores focus to matching .entry-file-link in rebuilt tbody
+  fileLink.focus();
+  fileLink.click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "editor opened from file link");
+  assert.equal(doc.activeElement, $("editor-textarea"));
+  $("editor-textarea").value = "updated via file link";
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  $("editor-save").focus();
+  $("editor-save").click();
+  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved readme.txt"), "saved from file link");
+  assert.notEqual(doc.activeElement, doc.body, "editor save does not drop focus to body");
+  assert.equal(doc.activeElement.dataset.focusKey, "entry:/ext/readme.txt:open", "focus returns to rebuilt .entry-file-link");
+  assert.notEqual(doc.activeElement, fileLink, "restored element is the rebuilt DOM node");
+
+  // 3. Saving in #editor-dialog opened from Edit button restores focus to matching Edit button in rebuilt tbody
+  const editBtn = doc.querySelector('[data-focus-key="entry:/ext/readme.txt:edit"]');
+  assert.ok(editBtn);
+  editBtn.focus();
+  editBtn.click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "editor opened from Edit button");
+  $("editor-textarea").value = "updated via edit btn";
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  $("editor-save").focus();
+  $("editor-save").click();
+  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved readme.txt"), "saved from Edit button");
+  assert.notEqual(doc.activeElement, doc.body);
+  assert.equal(doc.activeElement.dataset.focusKey, "entry:/ext/readme.txt:edit", "focus returns to rebuilt Edit button");
+  assert.notEqual(doc.activeElement, editBtn, "restored Edit button is the rebuilt DOM node");
+
+  // 4. Folder upload keeps focus on #upload-folder-btn
+  $("upload-folder-btn").focus();
+  const folderFile = makeFakeFile("hello.txt", "note", "docs/hello.txt");
+  Object.defineProperty($("upload-folder-input"), "files", { value: [folderFile], configurable: true });
+  $("upload-folder-input").dispatchEvent(new window.Event("change"));
+  await until(() => $("files-status").textContent.includes("Uploaded 1 file"), "folder upload finished");
+  assert.equal(doc.activeElement, $("upload-folder-btn"), "focus returns to #upload-folder-btn after folder upload");
+
+  // 5. Batch delete moves focus to nearest row control when rows remain
+  const readmeCb = doc.querySelector('[data-focus-key="entry:/ext/readme.txt:select"]');
+  readmeCb.checked = true;
+  readmeCb.dispatchEvent(new window.Event("change"));
+  assert.equal($("delete-selected-btn").hidden, false);
+  $("delete-selected-btn").focus();
+  $("delete-selected-btn").click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  $("confirm-ok").focus();
+  $("confirm-ok").click();
+  await until(() => $("files-status").textContent.includes("Deleted 1 item"), "partial batch delete finished");
+  assert.equal($("delete-selected-btn").hidden, true);
+  assert.notEqual(doc.activeElement, doc.body, "partial batch delete never drops focus to body");
+  assert.ok($("file-list").contains(doc.activeElement), "partial batch delete moves focus to surviving row control");
+
+  // 6. Batch delete moves focus to #mkdir-btn when all rows are deleted
+  $("select-all").checked = true;
+  $("select-all").dispatchEvent(new window.Event("change"));
+  assert.equal($("delete-selected-btn").hidden, false);
+  $("delete-selected-btn").focus();
+  $("delete-selected-btn").click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  $("confirm-ok").focus();
+  $("confirm-ok").click();
+  await until(() => $("file-list").textContent.includes("This folder is empty."), "all items deleted");
+  assert.equal(doc.activeElement, $("mkdir-btn"), "emptying folder via batch delete moves focus to #mkdir-btn");
+});

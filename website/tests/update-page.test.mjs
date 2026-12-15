@@ -1728,3 +1728,211 @@ test("/update/ announces #version-status and #screen-overlay via shared polite a
   $("release").dispatchEvent(new window.Event("change"));
   assert.match(polite.textContent, /Up to date \(flpw-001\)/);
 });
+
+test("/update/ preserves keyboard focus across Retry, Connect/Disconnect, Re-check SD, Stop waiting, and Clean stale update", async () => {
+  // 1. Package release fetch failure -> Retry stays on recreated Retry on error, then moves to #release on success
+  {
+    const { window, $ } = await openPage({ failReleases: false });
+    const doc0 = window.document;
+    assert.equal($("connect").dataset.focusKey, "update:connect");
+    assert.equal($("install").dataset.focusKey, "update:install");
+    assert.equal($("stop-wait").dataset.focusKey, "update:stop-wait");
+    assert.equal($("recheck-sd").dataset.focusKey, "update:recheck-sd");
+    assert.equal(doc0.activeElement, doc0.body, "initial loadReleases does not steal focus from body");
+  }
+
+  {
+    const { window, $ } = await openPage({ failReleases: true });
+    const doc = window.document;
+    await until(() => $("package-status").className.includes("bad"), "initial release fetch failed");
+    assert.equal(doc.activeElement, doc.body, "initial failure does not steal focus");
+
+    const retry1 = $("package-status").querySelector("button");
+    assert.ok(retry1);
+    assert.equal(retry1.dataset.focusKey, "status:package-status:retry");
+
+    // Repeated failure keeps focus on the recreated Retry button
+    retry1.focus();
+    retry1.click();
+    await until(() => {
+      const btn = $("package-status").querySelector("button");
+      return btn && btn !== retry1;
+    }, "retry recreated on second failure");
+    const retry2 = $("package-status").querySelector("button");
+    assert.equal(doc.activeElement, retry2, "focus returns to recreated Retry button on repeated failure");
+
+    // Subsequent success moves focus to #release
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      if (String(url).includes("/api/releases")) {
+        return new Response(
+          JSON.stringify({
+            releases: [
+              {
+                tag: "flpw-test",
+                name: "flpw-test",
+                channel: "release",
+                prerelease: false,
+                date: "2026-01-01T00:00:00Z",
+                package: { name: "flipper-z-f7-update-flpw-test.tgz", size: 1234 },
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return origFetch(url, init);
+    };
+    retry2.focus();
+    retry2.click();
+    await until(() => $("release").value === "flpw-test", "releases loaded after retry");
+    assert.equal(doc.activeElement, $("release"), "focus moves to #release after Retry succeeds");
+  }
+
+  // 2. Connect failure Retry, Connect success, Re-check SD, Disconnect, and unrelated focus preservation
+  {
+    const proto = await loadProto();
+    let failCount = 2;
+    const { window, $ } = await openPage({
+      requestPort: () => {
+        if (failCount > 0) {
+          failCount--;
+          return {
+            getInfo: () => USB_FILTER,
+            open: async () => {
+              throw new Error("port busy");
+            },
+            close: async () => {},
+          };
+        }
+        return fakePort(new MockFlipper(proto));
+      },
+    });
+    const doc = window.document;
+    await until(() => $("release").value === "flpw-test", "releases loaded");
+
+    // Connect fails while focused on #connect -> stays on #connect
+    $("connect").focus();
+    $("connect").click();
+    await until(() => $("connect-status").className.includes("bad"), "connect failed");
+    assert.equal(doc.activeElement, $("connect"), "focus returns to #connect after connect error");
+
+    // Retry fails again while focused on Retry -> returns to recreated Retry button
+    const retry1 = $("connect-status").querySelector("button");
+    assert.ok(retry1);
+    assert.equal(retry1.dataset.focusKey, "status:connect-status:retry");
+    retry1.focus();
+    retry1.click();
+    await until(() => {
+      const btn = $("connect-status").querySelector("button");
+      return btn && btn !== retry1;
+    }, "connect Retry recreated");
+    const retry2 = $("connect-status").querySelector("button");
+    assert.equal(doc.activeElement, retry2, "focus returns to recreated connect Retry on error");
+
+    // Retry succeeds -> moves focus to #connect (now "Disconnect")
+    retry2.focus();
+    retry2.click();
+    await until(() => $("connect-status").textContent === "Connected.", "connected via Retry");
+    assert.equal(doc.activeElement, $("connect"), "focus moves to #connect after connect Retry succeeds");
+
+    // Re-check SD restores focus to #recheck-sd
+    $("recheck-sd").focus();
+    $("recheck-sd").click();
+    await until(() => !$("recheck-sd").disabled, "recheck-sd finished");
+    assert.equal(doc.activeElement, $("recheck-sd"), "focus returns to #recheck-sd after SD check");
+
+    // Manual disconnect restores focus to #connect
+    $("connect").focus();
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Disconnected.", "disconnected");
+    assert.equal(doc.activeElement, $("connect"), "focus returns to #connect after disconnect");
+
+    // Clicking connect while focus is outside #step-connect does not steal focus
+    $("release").focus();
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "reconnected with external focus");
+    assert.equal(doc.activeElement, $("release"), "does not steal focus when focus started outside #step-connect");
+  }
+
+  // 3. Install failure -> Retry and Clean stale update focus restoration
+  {
+    const { window, $, flipper } = await openPage({ flipperOpts: { updateResult: 2 } });
+    const doc = window.document;
+    await until(() => $("release").value === "flpw-test", "releases loaded");
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+    $("install").focus();
+    $("install").click();
+    await until(() => $("install-status").className.includes("bad"), "install failed");
+    assert.equal(doc.activeElement, $("install"), "focus returns to #install after install error");
+
+    const retry1 = $("install-status").querySelector('[data-focus-key="status:install-status:retry"]');
+    const clean1 = $("install-status").querySelector('[data-focus-key="status:install-status:clean-stale-update"]');
+    assert.ok(retry1, "install status Retry has deterministic data-focus-key");
+    assert.ok(clean1, "install status Clean stale update has deterministic data-focus-key");
+
+    // Retry failure returns focus to recreated Retry button
+    retry1.focus();
+    retry1.click();
+    await until(() => {
+      const btn = $("install-status").querySelector('[data-focus-key="status:install-status:retry"]');
+      return btn && btn !== retry1;
+    }, "install Retry recreated");
+    assert.equal(
+      doc.activeElement,
+      $("install-status").querySelector('[data-focus-key="status:install-status:retry"]'),
+      "focus returns to recreated install Retry button",
+    );
+
+    // Clean stale update failure returns focus to recreated Clean stale update button
+    const origHandle = flipper._handle.bind(flipper);
+    let failDelete = true;
+    flipper._handle = (m) => {
+      if (failDelete && m.content === "storageDeleteRequest") {
+        flipper._reply(m.commandId, undefined, { status: 6 });
+        return;
+      }
+      return origHandle(m);
+    };
+    const clean2 = $("install-status").querySelector('[data-focus-key="status:install-status:clean-stale-update"]');
+    clean2.focus();
+    clean2.click();
+    await until(() => {
+      const btn = $("install-status").querySelector('[data-focus-key="status:install-status:clean-stale-update"]');
+      return btn && btn !== clean2;
+    }, "Clean stale update recreated on error");
+    const clean3 = $("install-status").querySelector('[data-focus-key="status:install-status:clean-stale-update"]');
+    assert.equal(doc.activeElement, clean3, "focus returns to recreated Clean stale update button on error");
+
+    // Clean stale update success moves focus to #install
+    failDelete = false;
+    clean3.focus();
+    clean3.click();
+    await until(() => /Removed stale update folder/.test($("install-status").textContent), "stale folder removed");
+    assert.equal(doc.activeElement, $("install"), "focus moves to #install after Clean stale update succeeds");
+  }
+
+  // 4. Stop waiting transfers focus from #stop-wait to #connect before hiding #stop-wait
+  {
+    const { window, $ } = await openPage({
+      getPorts: async () => [],
+      pollConfig: { intervalMs: 20, timeoutMs: 5000 },
+    });
+    const doc = window.document;
+    await until(() => $("release").value === "flpw-test", "releases loaded");
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+    $("install").focus();
+    $("install").click();
+    await until(() => !$("stop-wait").hidden, "post-reboot polling started");
+    assert.equal(doc.activeElement, $("stop-wait"), "focus moves to #stop-wait during post-reboot polling");
+
+    $("stop-wait").focus();
+    $("stop-wait").click();
+    assert.equal($("stop-wait").hidden, true);
+    assert.equal(doc.activeElement, $("connect"), "cancelPolling transfers focus from #stop-wait to #connect");
+  }
+});
