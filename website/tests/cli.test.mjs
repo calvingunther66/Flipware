@@ -428,6 +428,7 @@ test("/cli/ connects, streams commands, persists history, sends Ctrl+C, refits o
   const term = fakeDeps.instances[0];
   const fitAddon = term.addons[0];
   assert.equal(term.options.scrollback, 10000);
+  assert.equal(term.options.screenReaderMode, true);
   assert.equal($("btn-ctrl-c").disabled, true);
 
   // Connect
@@ -678,6 +679,10 @@ test("/cli/index.html satisfies Flipware accessibility and consent dialog struct
   assert.equal(doc.querySelector("main").getAttribute("id"), "main");
   assert.equal(doc.querySelector("main").getAttribute("tabindex"), "-1");
   assert.equal(doc.querySelectorAll("h1").length, 1);
+  const terminalMount = doc.querySelector("#terminal-mount");
+  assert.ok(terminalMount);
+  assert.equal(terminalMount.getAttribute("role"), "region");
+  assert.equal(terminalMount.getAttribute("aria-label"), "Flipper Zero Serial Terminal");
   assert.ok(doc.querySelector("footer"));
   assert.ok(doc.querySelector("dialog#consent.consent"));
 });
