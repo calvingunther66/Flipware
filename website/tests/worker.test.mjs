@@ -955,3 +955,96 @@ test("CORS headers and OPTIONS preflight work on /api/download (.tgz, .zip, .dfu
   );
 });
 
+test("/api/asset-packs/download serves cached archives without re-fetching catalog after eviction", async () => {
+  const tarUrl = SAMPLE_CATALOG.packs[0].files[1].url;
+  const unlistedTarUrl = "https://up.momentum-fw.dev/builds/asset-packs/unlisted/download/unlisted.tar.gz";
+  const offOriginUrl = "https://evil.example/payload.tar.gz";
+  const payload = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 1, 2]);
+
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        if (url === ASSET_PACKS_URL) return Response.json(SAMPLE_CATALOG);
+        if (url === tarUrl) return new Response(payload, { headers: { "content-length": String(payload.length) } });
+        return new Response("unexpected", { status: 500 });
+      },
+      async (seen) => {
+        const first = await callCached(`/api/asset-packs/download?url=${encodeURIComponent(tarUrl)}`);
+        assert.equal(first.status, 200);
+        assert.deepEqual(new Uint8Array(await first.arrayBuffer()), payload);
+        assert.equal(seen.length, 2);
+
+        // Simulate LIST_TTL expiration while the binary stays cached under FILE_TTL.
+        assert.equal(store.delete("https://flipware-fw.dev/api/asset-packs"), true);
+        const fetchesBeforeHit = seen.length;
+
+        const second = await callCached(`/api/asset-packs/download?url=${encodeURIComponent(tarUrl)}`);
+        assert.equal(second.status, 200);
+        assert.deepEqual(new Uint8Array(await second.arrayBuffer()), payload);
+        assert.equal(seen.length, fetchesBeforeHit, "cache hit must make zero outbound fetches");
+        assert.equal(
+          seen.filter((u) => u === ASSET_PACKS_URL).length,
+          1,
+          "cache hit must not re-fetch ASSET_PACKS_URL",
+        );
+
+        // Off-origin URLs are rejected before cache lookup or catalog fetch and never cached.
+        const offOriginPath = `/api/asset-packs/download?url=${encodeURIComponent(offOriginUrl)}`;
+        const offOriginRes = await callCached(offOriginPath);
+        assert.equal(offOriginRes.status, 400);
+        assert.equal(seen.length, fetchesBeforeHit);
+        assert.equal(store.has(`https://flipware-fw.dev${offOriginPath}`), false);
+
+        // Unallowlisted same-origin pack URLs return 400 without caching or fetching the binary.
+        const unlistedPath = `/api/asset-packs/download?url=${encodeURIComponent(unlistedTarUrl)}`;
+        const unlistedRes = await callCached(unlistedPath);
+        assert.equal(unlistedRes.status, 400);
+        assert.ok(!seen.includes(unlistedTarUrl), "unallowlisted pack binary must not be fetched");
+        assert.equal(store.has(`https://flipware-fw.dev${unlistedPath}`), false);
+      },
+    );
+  });
+});
+
+test("/api/apps/download serves cached .fap binaries without re-fetching SHA256SUMS after eviction", async () => {
+  const fapBytes = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 9, 8, 7]);
+  const sumsUrl = `https://github.com/${REPO}/releases/download/flpw-dev/SHA256SUMS`;
+  const signedFapUrl = `https://github.com/${REPO}/releases/download/flpw-dev/nfc_magic.fap`;
+  const unsignedFapUrl = `https://github.com/${REPO}/releases/download/flpw-dev/unsigned.fap`;
+
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        if (url === sumsUrl) return new Response(`${SHA}  nfc_magic.fap\n`);
+        if (url === signedFapUrl) return new Response(fapBytes, { headers: { "content-length": String(fapBytes.length) } });
+        return new Response("not found", { status: 404 });
+      },
+      async (seen) => {
+        const first = await callCached("/api/apps/download/flpw-dev/nfc_magic.fap");
+        assert.equal(first.status, 200);
+        assert.equal(first.headers.get("access-control-allow-origin"), "*");
+        assert.deepEqual(new Uint8Array(await first.arrayBuffer()), fapBytes);
+        assert.equal(seen.length, 2);
+
+        // Simulate DEV_SUMS_TTL (60s) expiration while the .fap stays cached under FILE_TTL (3600s).
+        assert.equal(store.delete("https://flipware-fw.dev/api/download/flpw-dev/SHA256SUMS"), true);
+        const fetchesBeforeHit = seen.length;
+
+        const second = await callCached("/api/apps/download/flpw-dev/nfc_magic.fap");
+        assert.equal(second.status, 200);
+        assert.equal(second.headers.get("access-control-allow-origin"), "*");
+        assert.deepEqual(new Uint8Array(await second.arrayBuffer()), fapBytes);
+        assert.equal(seen.length, fetchesBeforeHit, "cache hit must make zero outbound fetches to GitHub");
+
+        // Unsigned .fap files return 400 with CORS headers without caching or fetching the binary.
+        const unsignedRes = await callCached("/api/apps/download/flpw-dev/unsigned.fap");
+        assert.equal(unsignedRes.status, 400);
+        assert.equal(unsignedRes.headers.get("access-control-allow-origin"), "*");
+        assert.ok(!seen.includes(unsignedFapUrl), "unsigned .fap binary must not be fetched");
+        assert.equal(store.has("https://flipware-fw.dev/api/apps/download/flpw-dev/unsigned.fap"), false);
+      },
+    );
+  });
+});
+
+
