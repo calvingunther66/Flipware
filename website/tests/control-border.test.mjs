@@ -195,7 +195,7 @@ test(".pack-dot provides a 24x24px target with high-contrast ::after indicator a
 
   const focusRule = css.match(/\.pack-dot:focus-visible\s*\{([^}]*)\}/);
   assert.ok(focusRule, ".pack-dot:focus-visible rule should exist");
-  assert.match(focusRule[1], /outline:\s*2px solid var\(--accent\);/);
+  assert.match(focusRule[1], /outline:\s*2px solid var\(--lcd-focus\);/);
   assert.match(focusRule[1], /outline-offset:\s*2px;/);
 });
 
@@ -241,17 +241,18 @@ test("#vgm-canvas:focus-visible meets WCAG 2.2 SC 1.4.11 (>= 3:1) in light, dark
 
   const canvasFocusRule = css.match(/(?:^|\n)#vgm-canvas:focus-visible\s*\{([^}]*)\}/);
   assert.ok(canvasFocusRule, "#vgm-canvas:focus-visible rule should exist");
-  const outlineColorMatch = canvasFocusRule[1].match(/outline:\s*2px solid (#[0-9a-f]{6});/i);
-  assert.ok(outlineColorMatch, "#vgm-canvas:focus-visible should define an explicit hex outline color");
+  assert.match(canvasFocusRule[1], /outline:\s*2px solid var\(--lcd-focus\);/);
+  assert.match(canvasFocusRule[1], /outline-offset:\s*2px;/);
 
-  const outlineColor = outlineColorMatch[1];
+  const outlineColor = light["--lcd-focus"];
+  assert.ok(outlineColor, "--lcd-focus token should be defined in :root");
   assert.ok(
     contrastRatio(outlineColor, light["--lcd"]) >= 3,
-    `Expected ${outlineColor} on light --lcd (${light["--lcd"]}) >= 3:1`,
+    `Expected --lcd-focus (${outlineColor}) on light --lcd (${light["--lcd"]}) >= 3:1`,
   );
   assert.ok(
     contrastRatio(outlineColor, dark["--lcd"]) >= 3,
-    `Expected ${outlineColor} on dark --lcd (${dark["--lcd"]}) >= 3:1`,
+    `Expected --lcd-focus (${outlineColor}) on dark --lcd (${dark["--lcd"]}) >= 3:1`,
   );
 
   const fsBezelRule = css.match(/\.vgm-bezel:fullscreen\s*\{([^}]*)\}/);
@@ -266,5 +267,92 @@ test("#vgm-canvas:focus-visible meets WCAG 2.2 SC 1.4.11 (>= 3:1) in light, dark
   assert.ok(
     contrastRatio(fsOutlineMatch[1], fsBgMatch[1]) >= 3,
     `Expected ${fsOutlineMatch[1]} on fullscreen background (${fsBgMatch[1]}) >= 3:1`,
+  );
+});
+
+test("semantic --danger-border and --danger tokens meet WCAG contrast in both themes", () => {
+  const lightMatch = css.match(/^:root\s*\{([^}]*)\}/m);
+  const darkMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  assert.ok(lightMatch, "Light :root block should exist");
+  assert.ok(darkMatch, "Dark :root block should exist");
+
+  const light = extractVars(lightMatch[1]);
+  const dark = extractVars(darkMatch[1]);
+
+  assert.equal(light["--danger"], "#b3261e");
+  assert.equal(light["--danger-border"], "#c94c45");
+  assert.equal(light["--danger-hover-bg"], "rgba(179, 38, 30, 0.06)");
+
+  assert.equal(dark["--danger"], "#ff8a80");
+  assert.equal(dark["--danger-border"], "#cc5e56");
+  assert.equal(dark["--danger-hover-bg"], "rgba(255, 138, 128, 0.1)");
+
+  assert.ok(
+    contrastRatio(light["--danger-border"], light["--surface"]) >= 3,
+    `Expected light --danger-border (${light["--danger-border"]}) on --surface (${light["--surface"]}) >= 3:1`,
+  );
+  assert.ok(
+    contrastRatio(light["--danger-border"], light["--bg"]) >= 3,
+    `Expected light --danger-border (${light["--danger-border"]}) on --bg (${light["--bg"]}) >= 3:1`,
+  );
+  assert.ok(
+    contrastRatio(dark["--danger-border"], dark["--surface"]) >= 3,
+    `Expected dark --danger-border (${dark["--danger-border"]}) on --surface (${dark["--surface"]}) >= 3:1`,
+  );
+  assert.ok(
+    contrastRatio(dark["--danger-border"], dark["--bg"]) >= 3,
+    `Expected dark --danger-border (${dark["--danger-border"]}) on --bg (${dark["--bg"]}) >= 3:1`,
+  );
+
+  assert.ok(
+    contrastRatio(light["--danger"], light["--surface"]) >= 4.5,
+    `Expected light --danger (${light["--danger"]}) on --surface (${light["--surface"]}) >= 4.5:1`,
+  );
+  assert.ok(
+    contrastRatio(light["--danger"], light["--bg"]) >= 4.5,
+    `Expected light --danger (${light["--danger"]}) on --bg (${light["--bg"]}) >= 4.5:1`,
+  );
+  assert.ok(
+    contrastRatio(dark["--danger"], dark["--surface"]) >= 4.5,
+    `Expected dark --danger (${dark["--danger"]}) on --surface (${dark["--surface"]}) >= 4.5:1`,
+  );
+  assert.ok(
+    contrastRatio(dark["--danger"], dark["--bg"]) >= 4.5,
+    `Expected dark --danger (${dark["--danger"]}) on --bg (${dark["--bg"]}) >= 4.5:1`,
+  );
+
+  const dangerBtnRule = css.match(/\.explorer-actions\s+\.btn-sm\.btn-danger\s*\{([^}]*)\}/);
+  const dangerBtnHoverRule = css.match(/\.explorer-actions\s+\.btn-sm\.btn-danger:hover:not\(:disabled\)\s*\{([^}]*)\}/);
+  const statusBadRule = css.match(/\.status\.bad\s*\{([^}]*)\}/);
+  assert.ok(dangerBtnRule, ".explorer-actions .btn-sm.btn-danger rule should exist");
+  assert.ok(dangerBtnHoverRule, ".explorer-actions .btn-sm.btn-danger:hover:not(:disabled) rule should exist");
+  assert.ok(statusBadRule, ".status.bad rule should exist");
+
+  assert.match(dangerBtnRule[1], /color:\s*var\(--danger\);/);
+  assert.match(dangerBtnRule[1], /border-color:\s*var\(--danger-border\);/);
+  assert.match(dangerBtnHoverRule[1], /border-color:\s*var\(--danger\);/);
+  assert.match(dangerBtnHoverRule[1], /background:\s*var\(--danger-hover-bg\);/);
+  assert.match(statusBadRule[1], /color:\s*var\(--danger\);/);
+});
+
+test("shared --lcd-focus token meets WCAG 2.2 SC 1.4.11 (>= 3:1) against --lcd in both themes", () => {
+  const lightMatch = css.match(/^:root\s*\{([^}]*)\}/m);
+  const darkMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  assert.ok(lightMatch, "Light :root block should exist");
+  assert.ok(darkMatch, "Dark :root block should exist");
+
+  const light = extractVars(lightMatch[1]);
+  const dark = extractVars(darkMatch[1]);
+
+  assert.equal(light["--lcd-focus"], "#1d4ed8");
+  assert.equal(dark["--lcd-focus"], undefined, "--lcd-focus should stay constant across themes on always-light --lcd");
+
+  assert.ok(
+    contrastRatio(light["--lcd-focus"], light["--lcd"]) >= 3,
+    `Expected --lcd-focus (${light["--lcd-focus"]}) on light --lcd (${light["--lcd"]}) >= 3:1`,
+  );
+  assert.ok(
+    contrastRatio(light["--lcd-focus"], dark["--lcd"]) >= 3,
+    `Expected --lcd-focus (${light["--lcd-focus"]}) on dark --lcd (${dark["--lcd"]}) >= 3:1`,
   );
 });
