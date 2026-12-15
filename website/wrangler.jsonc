@@ -1,6 +1,7 @@
 {
   // Flipware website: a static-assets Worker on flipware-fw.dev.
-  // Deploy with: npx wrangler deploy (from this folder).
+  // Deployed automatically from dev by .github/workflows/website.yml after
+  // tests pass. Manual fallback: npm run deploy (from this folder).
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "flipware-site",
   "main": "src/worker.js",
