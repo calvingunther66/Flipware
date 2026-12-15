@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
@@ -116,7 +117,7 @@ class TestVerifyDiscussionsEndpoint(unittest.TestCase):
 
         def fake_opener(req, timeout=None):
             calls.append((req.get_method(), req.full_url))
-            if "api.github.com" in req.full_url:
+            if urllib.parse.urlparse(req.full_url).hostname == "api.github.com":
                 raise make_http_error(req.full_url, 403, "Forbidden")
             return FakeResponse(200)
 
@@ -141,7 +142,7 @@ class TestVerifyDiscussionsEndpoint(unittest.TestCase):
 
     def test_http_head_404_fails(self):
         def fake_opener(req, timeout=None):
-            if "api.github.com" in req.full_url:
+            if urllib.parse.urlparse(req.full_url).hostname == "api.github.com":
                 raise make_http_error(req.full_url, 403, "Forbidden")
             raise make_http_error(req.full_url, 404, "Not Found")
 
