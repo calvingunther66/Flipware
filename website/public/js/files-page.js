@@ -7,7 +7,7 @@ import { FlipperConnection, describePortOpenError } from "./flipper/connection.j
 import { gunzip, untar, gzip, createTgz } from "./flipper/tar.js";
 import { inspectDevice } from "./flipper/installer.js";
 import { supportsTarExtract } from "./flipper/packs.js";
-import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable } from "./flipper/focus.js";
+import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable, createDialogFocus, preserveFocus } from "./flipper/focus.js";
 import { createLiveScreenController } from "./flipper/remote.js";
 import { announcePolite } from "./a11y-announce.js";
 
@@ -254,35 +254,17 @@ function setProgress(percent, stageText = "") {
   }
 }
 
-const dialogTriggers = new WeakMap();
+const dialogFocus = createDialogFocus({
+  container: () => $("explorer"),
+  fallback: () => [firstInteractiveRowControl(), $("mkdir-btn")],
+});
 
-function openDialog(dialog) {
-  const active = document.activeElement;
-  if (active && active !== document.body && !dialog.contains(active)) {
-    dialogTriggers.set(dialog, active);
-  }
-  if (typeof dialog.showModal === "function") {
-    if (!dialog.open) dialog.showModal();
-  } else {
-    dialog.setAttribute("open", "");
-    dialog.hidden = false;
-  }
+function openDialog(dialog, options) {
+  dialogFocus.open(dialog, options);
 }
 
-function closeDialog(dialog) {
-  const active = document.activeElement;
-  const focusInDialog = !active || active === document.body || active === dialog || dialog.contains(active);
-  if (typeof dialog.close === "function") {
-    if (dialog.open) dialog.close();
-  } else {
-    dialog.removeAttribute("open");
-    dialog.hidden = true;
-  }
-  const trigger = dialogTriggers.get(dialog);
-  dialogTriggers.delete(dialog);
-  if (focusInDialog && trigger && isFocusable(trigger)) {
-    trigger.focus();
-  }
+function closeDialog(dialog, options) {
+  dialogFocus.close(dialog, options);
 }
 
 function confirmAction({ title, message, confirmText = "Confirm" }) {
@@ -554,6 +536,7 @@ function renderTable() {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "entry-link entry-file-link";
+      btn.dataset.focusKey = `entry:${fullPath}:open`;
       btn.textContent = entry.name;
       btn.disabled = state.busy;
       btn.addEventListener("click", () => openEditor(entry));
@@ -824,28 +807,30 @@ async function switchRoot(root) {
 async function runBusy(fn) {
   if (!state.session || state.busy) return;
   const explorer = $("explorer");
-  const focusKey = captureFocusKey(explorer);
   const rowIndex = focusedRowIndex();
-  state.busy = true;
-  setStatus("files-status", "");
-  renderAll();
-  if (remote && (remote.streaming || remote.input.isHolding())) {
-    await remote.pauseForBusy("Paused during transfer…");
-  }
-  try {
-    await fn();
-  } catch (e) {
-    log("error", e.stack || e.message);
-    setStatus("files-status", formatRpcError(e), "bad");
-  } finally {
-    setProgress(null);
-    state.busy = false;
-    renderAll();
-    if (focusKey || rowIndex >= 0) {
-      restoreFocusKey(explorer, focusKey, [nearestRowControl(rowIndex), firstInteractiveRowControl(), $("mkdir-btn")]);
-    }
-    if (remote && remote.modalOpen) await remote.resumeAfterBusy();
-  }
+  await preserveFocus(
+    explorer,
+    async () => {
+      state.busy = true;
+      setStatus("files-status", "");
+      renderAll();
+      if (remote && (remote.streaming || remote.input.isHolding())) {
+        await remote.pauseForBusy("Paused during transfer…");
+      }
+      try {
+        await fn();
+      } catch (e) {
+        log("error", e.stack || e.message);
+        setStatus("files-status", formatRpcError(e), "bad");
+      } finally {
+        setProgress(null);
+        state.busy = false;
+        renderAll();
+      }
+    },
+    { fallback: () => [nearestRowControl(rowIndex), firstInteractiveRowControl(), $("mkdir-btn")] },
+  );
+  if (remote && remote.modalOpen) await remote.resumeAfterBusy();
 }
 
 async function downloadEntry(entry) {
@@ -1281,6 +1266,9 @@ async function saveEditor() {
     closeDialog($("editor-dialog"));
     setStatus("files-status", `Saved ${entry.name} (${formatBytes(bytes.length)}).`, "ok");
     track("files_editor_save", { bytes: bytes.length });
+  } else if (!document.activeElement || document.activeElement === document.body) {
+    const target = isFocusable($("editor-save")) ? $("editor-save") : $("editor-textarea");
+    if (isFocusable(target)) target.focus();
   }
 }
 
@@ -1620,7 +1608,17 @@ function init() {
     return;
   }
 
-  for (const id of ["root-ext", "root-int", "upload-btn", "mkdir-btn", "backup-btn", "restore-btn", "select-all"]) {
+  for (const id of [
+    "root-ext",
+    "root-int",
+    "upload-btn",
+    "upload-folder-btn",
+    "mkdir-btn",
+    "delete-selected-btn",
+    "backup-btn",
+    "restore-btn",
+    "select-all",
+  ]) {
     const el = $(id);
     if (el) el.dataset.focusKey = `toolbar:${id}`;
   }
