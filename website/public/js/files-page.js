@@ -1561,6 +1561,7 @@ function init() {
     autoStream: false,
     keyboardOnlyWhenModalOpen: true,
     triggerBtn: liveScreenBtn,
+    fallbackFocusEl: $("connect"),
     isBusy: () => state.busy,
     log,
     onStateChange: refreshControls,

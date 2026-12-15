@@ -1249,6 +1249,7 @@ function init() {
     inlineSaveBtn: $("save-png"),
     inlineKeyboardTarget: $("screen-wrap"),
     triggerBtn: $("expand-screen"),
+    fallbackFocusEl: $("connect"),
     isBusy: () => state.busy,
     isUpdating: () => state.updating,
     log,
