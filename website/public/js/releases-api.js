@@ -17,7 +17,36 @@ const PACKAGE_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.tgz$/;
 /** Map a release to the directory.json / Flipper Lab channel name. */
 export function directoryChannel(release) {
   const channel = release?.channel || classifyChannel(release);
-  return release?.prerelease || channel !== "release" ? "development" : "release";
+  if (channel === "dev") return "development";
+  if (channel === "rc" || release?.prerelease) return "release-candidate";
+  return "release";
+}
+
+function assetTimestamp(asset) {
+  const raw = asset?.updated_at || asset?.created_at || "";
+  const ts = raw ? Date.parse(raw) : NaN;
+  return Number.isFinite(ts) ? ts : -Infinity;
+}
+
+/** Deterministically pick a matching asset: prefer one listed in sums, else newest by timestamp. */
+export function selectAsset(assets, re, sums = null) {
+  if (!Array.isArray(assets)) return null;
+  const matches = assets.filter((a) => a && typeof a.name === "string" && re.test(a.name));
+  if (!matches.length) return null;
+  const checksummed = sums
+    ? matches.filter((a) => Object.prototype.hasOwnProperty.call(sums, a.name) && Boolean(sums[a.name]))
+    : [];
+  const candidates = checksummed.length ? checksummed : matches;
+  let best = candidates[0];
+  let bestTs = assetTimestamp(best);
+  for (let i = 1; i < candidates.length; i++) {
+    const ts = assetTimestamp(candidates[i]);
+    if (ts > bestTs) {
+      best = candidates[i];
+      bestTs = ts;
+    }
+  }
+  return best;
 }
 
 /** Build the Worker CORS-enabled download URL for a release asset. */
@@ -55,7 +84,7 @@ export function classifyChannel(r) {
 /** The same shape /api/releases returns, made from GitHub's own JSON. */
 export function trimRelease(r) {
   const assets = r.assets || [];
-  const pkg = assets.find((a) => PACKAGE_RE.test(a.name));
+  const pkg = selectAsset(assets, PACKAGE_RE);
   return {
     tag: r.tag_name,
     name: r.name || r.tag_name,
@@ -65,7 +94,13 @@ export function trimRelease(r) {
     url: r.html_url,
     notes: (r.body || "").slice(0, 20000),
     package: pkg ? { name: pkg.name, size: pkg.size } : null,
-    assets: assets.map((a) => ({ name: a.name, size: a.size, url: a.browser_download_url })),
+    assets: assets.map((a) => ({
+      name: a.name,
+      size: a.size,
+      url: a.browser_download_url,
+      ...(a.updated_at ? { updated_at: a.updated_at } : {}),
+      ...(a.created_at ? { created_at: a.created_at } : {}),
+    })),
   };
 }
 
