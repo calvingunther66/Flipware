@@ -40,7 +40,9 @@ def parse_version(version_str: str) -> tuple[int, int]:
     return int(match.group(1)), int(match.group(2))
 
 
-def load_api_symbols(csv_path: Path) -> tuple[tuple[int, int], dict[tuple[str, str], ApiSymbol]]:
+def load_api_symbols(
+    csv_path: Path,
+) -> tuple[tuple[int, int], dict[tuple[str, str], ApiSymbol]]:
     """Return ((major, minor), {(entry, name): ApiSymbol}) for active symbols."""
     version: tuple[int, int] | None = None
     symbols: dict[tuple[str, str], ApiSymbol] = {}
@@ -49,7 +51,9 @@ def load_api_symbols(csv_path: Path) -> tuple[tuple[int, int], dict[tuple[str, s
         reader = csv.DictReader(handle)
         required = {"entry", "status", "name", "type", "params"}
         if not reader.fieldnames or not required.issubset(reader.fieldnames):
-            raise ValueError(f"{csv_path}: missing required CSV columns {sorted(required)}")
+            raise ValueError(
+                f"{csv_path}: missing required CSV columns {sorted(required)}"
+            )
 
         for row in reader:
             entry = (row["entry"] or "").strip()
@@ -168,18 +172,14 @@ def check_abi_superset(
 
 def parse_widening_arg(raw: str) -> tuple[str, tuple[str, str]]:
     if ":" not in raw or "->" not in raw:
-        raise argparse.ArgumentTypeError(
-            f"Expected NAME:OLD_RET->NEW_RET, got {raw!r}"
-        )
+        raise argparse.ArgumentTypeError(f"Expected NAME:OLD_RET->NEW_RET, got {raw!r}")
     name, mapping = raw.split(":", 1)
     old_ret, new_ret = mapping.split("->", 1)
     name = name.strip()
     old_ret = old_ret.strip()
     new_ret = new_ret.strip()
     if not name or not old_ret or not new_ret:
-        raise argparse.ArgumentTypeError(
-            f"Expected NAME:OLD_RET->NEW_RET, got {raw!r}"
-        )
+        raise argparse.ArgumentTypeError(f"Expected NAME:OLD_RET->NEW_RET, got {raw!r}")
     return name, (old_ret, new_ret)
 
 

@@ -122,12 +122,16 @@ class TestCheckAbiSuperset(unittest.TestCase):
             base = write_csv(
                 tmp_path / "base.csv",
                 "88.2",
-                ['Function,+,view_dispatcher_check_id,_Bool,"ViewDispatcher*, uint32_t"'],
+                [
+                    'Function,+,view_dispatcher_check_id,_Bool,"ViewDispatcher*, uint32_t"'
+                ],
             )
             cand = write_csv(
                 tmp_path / "cand.csv",
                 "88.3",
-                ['Function,+,view_dispatcher_check_id,_Bool,"ViewDispatcher*, int32_t"'],
+                [
+                    'Function,+,view_dispatcher_check_id,_Bool,"ViewDispatcher*, int32_t"'
+                ],
             )
 
             skipped, errors, _ = check_abi_superset.check_abi_superset(base, cand)
