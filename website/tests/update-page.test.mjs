@@ -1091,12 +1091,15 @@ test("remote controls: button clicks and keyboard shortcuts scoped to #screen-wr
   screenWrap.dispatchEvent(tabEv);
   assert.equal(tabEv.defaultPrevented, false, "Tab on #screen-wrap must not be prevented");
 
-  // Shortcuts must be ignored (and not preventDefault'd) when a <dialog> is open or targeted.
+  // Shortcuts must be ignored (and not preventDefault'd) when a modal <dialog> is open or a dialog is targeted.
   const dialog = $("consent");
   dialog.setAttribute("open", "");
+  const origQuerySelector = window.document.querySelector.bind(window.document);
+  window.document.querySelector = (sel) => (sel === "dialog:modal" ? dialog : origQuerySelector(sel));
   const escOnScreen = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   screenWrap.dispatchEvent(escOnScreen);
-  assert.equal(escOnScreen.defaultPrevented, false, "Escape on #screen-wrap must not be prevented while a dialog is open");
+  assert.equal(escOnScreen.defaultPrevented, false, "Escape on #screen-wrap must not be prevented while a modal dialog is open");
+  window.document.querySelector = origQuerySelector;
   const escInDialog = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   dialog.querySelector("[data-consent-close]").dispatchEvent(escInDialog);
   assert.equal(escInDialog.defaultPrevented, false, "Escape inside dialog must not be prevented");
@@ -1876,4 +1879,59 @@ test("/update/ announces #version-status and #screen-overlay via shared polite a
   $("release").value = "flpw-001";
   $("release").dispatchEvent(new window.Event("change"));
   assert.match(polite.textContent, /Up to date \(flpw-001\)/);
+});
+
+test("/update/ live modal closes native dialog before focus(), falls back to #connect on disconnect, and allows inline keys with non-modal #consent", async () => {
+  const { window, $, flipper, getPort, canvasOps } = await openPage();
+  await until(() => $("release").value === "flpw-test", "the release list");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  await until(() => canvasOps.putImageData.length >= 1, "initial frame");
+
+  // Non-modal #consent (opened via show()) must not block inline keyboard capture on #screen-wrap.
+  const consent = $("consent");
+  if (consent) {
+    consent.setAttribute("open", "");
+    consent.hidden = false;
+  }
+  const screenWrap = $("screen-wrap");
+  screenWrap.focus();
+  screenWrap.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  screenWrap.dispatchEvent(new window.KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }));
+  await until(() => flipper.inputEvents.length >= 3, "inline keyboard input while non-modal #consent is open");
+
+  // Open modal and verify closeNativeDialog() runs before opener.focus().
+  const expandBtn = $("expand-screen");
+  expandBtn.click();
+  const dialog = $("live-screen-dialog");
+  assert.equal(dialog.hasAttribute("open"), true);
+
+  const order = [];
+  dialog.open = true;
+  dialog.close = () => {
+    order.push("close");
+    dialog.open = false;
+    dialog.removeAttribute("open");
+    dialog.dispatchEvent(new window.Event("close"));
+  };
+  const origFocus = expandBtn.focus.bind(expandBtn);
+  expandBtn.focus = () => {
+    order.push("focus");
+    origFocus();
+  };
+  dialog.querySelector(".live-modal-close").click();
+  assert.deepEqual(order, ["close", "focus"], "dialog.close() must run before opener.focus()");
+  assert.equal(window.document.activeElement, expandBtn);
+
+  // Reopen modal, then unplug Flipper -> dialog closes and focus moves to #connect fallback.
+  dialog.showModal = () => {
+    dialog.open = true;
+    dialog.setAttribute("open", "");
+  };
+  expandBtn.click();
+  assert.equal(dialog.hasAttribute("open"), true);
+  getPort().disconnect();
+  await until(() => !dialog.hasAttribute("open") && $("device").hidden === true, "modal closed on disconnect");
+  assert.equal(window.document.activeElement, $("connect"), "disconnect while modal open moves focus to #connect");
 });
