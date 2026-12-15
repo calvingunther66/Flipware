@@ -118,7 +118,7 @@
           </a>
         </header>
         <div class="docs-content">
-<p>Flipware&#39;s <strong>U2F</strong> app (<code>applications/main/u2f/</code>, SD <code>.fap</code>) supports <strong>FIDO2 / CTAP2.1</strong> passkeys and legacy <strong>U2F (CTAP1 / <code>U2F_V2</code>)</strong> over USB HID.</p>
+<p>Flipware&#39;s <strong>U2F / Passkeys</strong> app (<code>applications/main/u2f/</code>, SD <code>.fap</code>, <code>appid=&quot;u2f&quot;</code>) supports <strong>FIDO2 / CTAP2.1</strong> passkeys and legacy <strong>U2F (CTAP1 / <code>U2F_V2</code>)</strong> over USB HID.</p>
 <h2 id="capabilities">Capabilities<a class="heading-anchor" href="#capabilities" aria-hidden="true">#</a></h2>
 <ul>
 <li><strong>Protocols:</strong> <code>FIDO_2_1</code>, <code>FIDO_2_0</code>, and <code>U2F_V2</code> (<code>CTAPHID_INIT</code> capabilities: <code>WINK | CBOR</code>, with <code>MSG</code> enabled).</li>
@@ -147,7 +147,7 @@
 <h2 id="attribution">Attribution<a class="heading-anchor" href="#attribution" aria-hidden="true">#</a></h2>
 <p>The CTAP2.0 engine, CBOR codec, and store design are adapted from <a href="https://github.com/MinorGlitch/zerofido">ZeroFIDO</a> (commit <code>358ef94</code>, GPL-3.0-or-later, Copyright (C) 2026 Alex Stoyanov).</p>
 <h2 id="zerofido-separate-bundled-app">ZeroFIDO (separate bundled app)<a class="heading-anchor" href="#zerofido-separate-bundled-app" aria-hidden="true">#</a></h2>
-<p>Flipware also bundles <a href="https://github.com/MinorGlitch/zerofido">ZeroFIDO</a> v0.8 (GPL-3.0-or-later) as a separate SD app (category USB). It has its own keys and data (<code>/ext/apps_data/zerofido/</code>) and does not share or touch the U2F app&#39;s data (<code>/ext/u2f/</code>). Only one USB mode can be active at a time; close one app before opening the other. Build: <code>./fbt SKIP_EXTERNAL=1 --extra-ext-apps=zerofido fap_zerofido</code>. Source and local changes: <code>applications/system/zerofido/VENDORED.md</code>.</p>
+<p>Flipware also bundles <a href="https://github.com/MinorGlitch/zerofido">ZeroFIDO</a> v0.8 (GPL-3.0-or-later) as a separate SD app (category USB). It has its own keys and data (<code>/ext/apps_data/zerofido/</code>) and does not share or touch the <strong>U2F / Passkeys</strong> app&#39;s data (<code>/ext/u2f/</code>). Only one USB mode can be active at a time; close one app before opening the other. Build: <code>./fbt SKIP_EXTERNAL=1 --extra-ext-apps=zerofido fap_zerofido</code>. Source and local changes: <code>applications/system/zerofido/VENDORED.md</code>.</p>
 <blockquote class="doc-callout doc-callout-warning"><p class="doc-callout-title">Warning</p><p><strong>Keep a backup sign-in method</strong> for every account you register. Reflashing, wiping the SD card or losing the device loses the keys. The Flipper has no secure element; treat this as a convenience key.</p></blockquote>
         </div>
       </article>

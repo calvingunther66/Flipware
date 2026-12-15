@@ -187,7 +187,7 @@ export function render(
           `<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">${esc(labelText)}</span><button class="copy doc-copy-btn" type="button" data-copy="${codeId}">Copy</button></div><pre tabindex="0" role="region" aria-label="${esc(ariaLabel)}"><code id="${codeId}">${esc(code.join("\n"))}</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>`,
         );
       } else {
-        out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+        out.push(`<pre tabindex="0" role="region" aria-label="Code block"><code>${esc(code.join("\n"))}</code></pre>`);
       }
       continue;
     }
@@ -240,7 +240,7 @@ export function render(
       const rows = [];
       while (i + 1 < lines.length && /^\s*\|.*\|\s*$/.test(lines[i + 1])) rows.push(cells(lines[++i]));
       out.push(
-        `<div class="table"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>` +
+        `<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>` +
           rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("") +
           "</tbody></table></div>",
       );

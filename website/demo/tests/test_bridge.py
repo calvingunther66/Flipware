@@ -5,6 +5,7 @@ FlipperEmu's docs/PANEL_LINK.md.  No QEMU needed.
     python3 -m unittest discover -s website/demo/tests -v
 """
 import asyncio
+import contextlib
 import json
 import os
 import pathlib
@@ -13,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from websockets.asyncio.client import connect
@@ -218,6 +220,158 @@ class Stream(BridgeCase):
             await self.panel.writer.drain()
             got = await self.messages(ws, lambda m: m == json.dumps({"t": "state", "state": "off"}))
             self.assertTrue(got)
+
+    async def test_idle_frame_latency(self):
+        async with connect(self.url()) as ws:
+            await self.messages(ws, lambda m: isinstance(m, bytes))
+            await asyncio.sleep(bridge.SEND_EVERY * 2)
+            t0 = time.monotonic()
+            await self.panel.lcd(42)
+            await self.messages(ws, lambda m: m == bytes([bridge.FRAME]) + picture(42))
+            elapsed = time.monotonic() - t0
+            self.assertLess(elapsed, bridge.SEND_EVERY * 0.7)
+
+
+class _FakeWS:
+    def __init__(self, on_send=None):
+        self.sent = []
+        self.closed = None
+        self.on_send = on_send
+        self.event = asyncio.Event()
+
+    async def send(self, msg):
+        t = time.monotonic()
+        if self.on_send:
+            await self.on_send(msg)
+        self.sent.append((t, msg))
+        self.event.set()
+
+    async def close(self, code=1000, reason=""):
+        self.closed = (code, reason)
+
+
+class SendPacing(unittest.IsolatedAsyncioTestCase):
+    async def _wait_for(self, ws, pred, timeout=2.0):
+        end = time.monotonic() + timeout
+        while True:
+            for t, msg in ws.sent:
+                if pred(msg):
+                    return t, msg
+            ws.event.clear()
+            left = end - time.monotonic()
+            if left <= 0:
+                self.fail("timed out waiting for expected WebSocket message")
+            await asyncio.wait_for(ws.event.wait(), left)
+
+    async def test_no_lost_wakeup_during_ws_send(self):
+        emu = bridge.Emulator()
+        emu.state = "running"
+        emu.frame = picture(1)
+        injected = False
+        t_inject = None
+
+        async def on_send(msg):
+            nonlocal injected, t_inject
+            if isinstance(msg, bytes) and not injected:
+                injected = True
+                t_inject = time.monotonic()
+                emu.frame = picture(2)
+                emu.changed.set()
+                await asyncio.sleep(0.01)
+
+        ws = _FakeWS(on_send=on_send)
+        session = bridge.Session(emu, seconds=30)
+        task = asyncio.create_task(session._send(ws, time.monotonic() + 30))
+        try:
+            t_second, _ = await self._wait_for(
+                ws, lambda m: m == bytes([bridge.FRAME]) + picture(2)
+            )
+            self.assertLess(t_second - t_inject, 0.15)
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    async def test_burst_frames_capped_at_send_every(self):
+        emu = bridge.Emulator()
+        emu.state = "running"
+        ws = _FakeWS()
+        session = bridge.Session(emu, seconds=30)
+        task = asyncio.create_task(session._send(ws, time.monotonic() + 30))
+        try:
+            await self._wait_for(ws, lambda m: m == json.dumps({"t": "state", "state": "running"}))
+            for i in range(1, 21):
+                emu.frame = picture(i)
+                emu.changed.set()
+                await asyncio.sleep(0.005)
+            await self._wait_for(
+                ws, lambda m: m == bytes([bridge.FRAME]) + picture(20)
+            )
+            frames = [(t, m) for t, m in ws.sent if isinstance(m, bytes)]
+            self.assertEqual(frames[-1][1], bytes([bridge.FRAME]) + picture(20))
+            self.assertLess(len(frames), 10)
+            for (t1, _), (t2, _) in zip(frames, frames[1:]):
+                self.assertGreaterEqual(t2 - t1, bridge.SEND_EVERY * 0.9)
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    async def test_off_state_flushes_deferred_frame(self):
+        emu = bridge.Emulator()
+        emu.state = "running"
+        emu.frame = picture(1)
+        ws = _FakeWS()
+        session = bridge.Session(emu, seconds=30)
+        task = asyncio.create_task(session._send(ws, time.monotonic() + 30))
+        try:
+            await self._wait_for(ws, lambda m: m == bytes([bridge.FRAME]) + picture(1))
+            emu.frame = picture(2)
+            emu.changed.set()
+            await asyncio.sleep(0.005)
+            frames_before = [m for _, m in ws.sent if isinstance(m, bytes)]
+            self.assertEqual(len(frames_before), 1)
+            t0 = time.monotonic()
+            emu._set_state("off")
+            await asyncio.wait_for(task, 1.0)
+            elapsed = time.monotonic() - t0
+            self.assertLess(elapsed, bridge.SEND_EVERY * 0.7)
+            self.assertEqual(ws.closed, (1000, "off"))
+            messages = [m for _, m in ws.sent]
+            self.assertIn(json.dumps({"t": "state", "state": "off"}), messages)
+            self.assertIn(bytes([bridge.FRAME]) + picture(2), messages)
+        finally:
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+
+    async def test_backlight_not_delayed_during_frame_cooldown(self):
+        emu = bridge.Emulator()
+        emu.state = "running"
+        emu.backlight = 200
+        emu.frame = picture(1)
+        ws = _FakeWS()
+        session = bridge.Session(emu, seconds=30)
+        task = asyncio.create_task(session._send(ws, time.monotonic() + 30))
+        try:
+            await self._wait_for(ws, lambda m: m == bytes([bridge.FRAME]) + picture(1))
+            t0 = time.monotonic()
+            emu.frame = picture(2)
+            emu.backlight = 100
+            emu.changed.set()
+            t_bl, _ = await self._wait_for(
+                ws, lambda m: m == json.dumps({"t": "backlight", "v": 100})
+            )
+            self.assertLess(t_bl - t0, bridge.SEND_EVERY * 0.5)
+            t_frame2, _ = await self._wait_for(
+                ws, lambda m: m == bytes([bridge.FRAME]) + picture(2)
+            )
+            self.assertGreaterEqual(t_frame2 - t0, bridge.SEND_EVERY * 0.85)
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
 
 class TimeIsUp(BridgeCase):

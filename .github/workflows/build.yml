@@ -449,23 +449,32 @@ jobs:
           fetch-depth: 1
           ref: ${{ github.sha }}
 
-      - name: "Download dev update package and generate SHA256SUMS"
+      - name: "Download dev assets and generate SHA256SUMS"
         run: |
           set -e
           python3 .github/workflow_data/release.py check-tag "$TAG"
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
             --name "flipper-z-f7-$SUFFIX" --dir packages
           mkdir -p release-files
-          pkg="flipper-z-f7-update-$SUFFIX.tgz"
-          found=$(find packages -type f -name "$pkg" | head -n1)
-          if [ -z "$found" ] ; then
-            echo "::error::The Build artifact for $SUFFIX is missing $pkg"
-            find packages -type f
-            exit 1
-          fi
-          cp "$found" "release-files/$pkg"
+          files=(
+            "flipper-z-f7-update-$SUFFIX.tgz"
+            "flipper-z-f7-update-$SUFFIX.zip"
+            "flipper-z-f7-full-$SUFFIX.dfu"
+            "flipper-z-f7-sdk-$SUFFIX.zip"
+          )
+          sum_inputs=()
+          for file in "${files[@]}" ; do
+            found=$(find packages -type f -name "$file" | head -n1)
+            if [ -z "$found" ] ; then
+              echo "::error::The Build artifact for $SUFFIX is missing $file"
+              find packages -type f
+              exit 1
+            fi
+            cp "$found" "release-files/$file"
+            sum_inputs+=("release-files/$file")
+          done
           python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
-            "release-files/$pkg"
+            "${sum_inputs[@]}"
           cat release-files/SHA256SUMS
 
       - name: "Write dev release notes"
@@ -481,15 +490,20 @@ jobs:
           set -e
           git tag -f "$TAG" "$GITHUB_SHA"
           git push -f origin "refs/tags/$TAG"
-          pkg="flipper-z-f7-update-$SUFFIX.tgz"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ; then
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release-files/*
+            keep_json=$(printf '%s\n' \
+              "flipper-z-f7-update-$SUFFIX.tgz" \
+              "flipper-z-f7-update-$SUFFIX.zip" \
+              "flipper-z-f7-full-$SUFFIX.dfu" \
+              "flipper-z-f7-sdk-$SUFFIX.zip" | jq -R . | jq -s .)
             old_assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
-              --jq --arg keep "$pkg" \
-              '.assets[].name | select(startswith("flipper-z-f7-update-") and endswith(".tgz") and . != $keep)')
-            for asset in $old_assets ; do
+              | jq -r --argjson keep "$keep_json" \
+                '.assets[].name | select(startswith("flipper-z-f7-") and (. as $name | $keep | index($name) | not))')
+            while IFS= read -r asset ; do
+              [ -n "$asset" ] || continue
               gh release delete-asset "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --yes
-            done
+            done <<< "$old_assets"
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
               --title "$SUFFIX" \
               --target "$GITHUB_SHA" \
