@@ -71,13 +71,34 @@ export function checkApiCompatibility(deviceApi, catalogApi) {
 }
 
 /**
- * Filter catalog apps by category and search query.
+ * Determine catalog app status against the installed map:
+ *   "available" | "installed" | "outdated"
  */
-export function filterApps(apps, { query = "", category = "All" } = {}) {
+export function getAppStatus(app, installedMap) {
+  const entry = installedMap?.get(app?.id);
+  if (!entry) return "available";
+  if (entry.status === "outdated") return "outdated";
+  if (entry.status === "installed") return "installed";
+  if (app?.md5 && entry.md5 && entry.md5.toLowerCase() !== app.md5.toLowerCase()) {
+    return "outdated";
+  }
+  return "installed";
+}
+
+/**
+ * Filter catalog apps by category, install status, and search query.
+ */
+export function filterApps(apps, { query = "", category = "All", status = "all", installedMap = null } = {}) {
   const q = String(query || "").trim().toLowerCase();
   const cat = category || "All";
+  const st = status || "all";
   return (apps || []).filter((app) => {
     if (cat !== "All" && app.category !== cat) return false;
+    if (st === "installed" || st === "updates") {
+      const appStatus = getAppStatus(app, installedMap);
+      if (st === "installed" && appStatus === "available") return false;
+      if (st === "updates" && appStatus !== "outdated") return false;
+    }
     if (!q) return true;
     const hay = `${app.name || ""} ${app.description || ""} ${app.category || ""} ${app.file || ""}`.toLowerCase();
     return hay.includes(q);
@@ -86,8 +107,8 @@ export function filterApps(apps, { query = "", category = "All" } = {}) {
 
 /**
  * Scan /ext/apps/<category> on the connected Flipper to see which catalog apps
- * are already installed (and their MD5 hashes when available).
- * Returns Map<app.id, { path, md5 }>.
+ * are already installed (and whether their on-device MD5 matches the catalog).
+ * Returns Map<app.id, { path, md5, status: "installed" | "outdated" }>.
  */
 export async function scanInstalledApps(session, apps) {
   const installed = new Map();
@@ -128,12 +149,25 @@ export async function scanInstalledApps(session, apps) {
           deviceMd5 = "";
         }
       }
-      if (!app.md5 || !deviceMd5 || deviceMd5 === app.md5.toLowerCase()) {
-        installed.set(app.id, { path, md5: deviceMd5 });
-      }
+      const status =
+        app.md5 && deviceMd5 && deviceMd5 !== app.md5.toLowerCase() ? "outdated" : "installed";
+      installed.set(app.id, { path, md5: deviceMd5, status });
     }
   }
   return installed;
+}
+
+/**
+ * Remove a single catalog .fap file at /ext/apps/<sd_category>/<file> over RPC.
+ * Never touches user data directories under /ext/apps_data/.
+ */
+export async function uninstallApp(session, app, { onProgress = () => {}, log = () => {} } = {}) {
+  const path = appSdPath(app);
+  onProgress({ stage: "Uninstalling…", percent: 50 });
+  await session.deletePath(path);
+  log("info", `${app.file}: uninstalled from ${path}`);
+  onProgress({ stage: "Uninstalled", percent: 100 });
+  return { path };
 }
 
 /**
