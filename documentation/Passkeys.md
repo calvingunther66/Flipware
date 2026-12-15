@@ -1,6 +1,6 @@
 # Passkeys (FIDO2 / CTAP2) and U2F
 
-Flipware's **U2F** app (`applications/main/u2f/`, SD `.fap`) supports **FIDO2 / CTAP2.1** passkeys and legacy **U2F (CTAP1 / `U2F_V2`)** over USB HID.
+Flipware's **U2F / Passkeys** app (`applications/main/u2f/`, SD `.fap`, `appid="u2f"`) supports **FIDO2 / CTAP2.1** passkeys and legacy **U2F (CTAP1 / `U2F_V2`)** over USB HID.
 
 ## Capabilities
 
@@ -37,8 +37,9 @@ The CTAP2.0 engine, CBOR codec, and store design are adapted from [ZeroFIDO](htt
 
 Flipware also bundles [ZeroFIDO](https://github.com/MinorGlitch/zerofido) v0.8 (GPL-3.0-or-later) as a
 separate SD app (category USB). It has its own keys and data (`/ext/apps_data/zerofido/`) and does not
-share or touch the U2F app's data (`/ext/u2f/`). Only one USB mode can be active at a time; close one
-app before opening the other. Build: `./fbt SKIP_EXTERNAL=1 --extra-ext-apps=zerofido fap_zerofido`.
+share or touch the **U2F / Passkeys** app's data (`/ext/u2f/`). Only one USB mode can be active at a
+time; close one app before opening the other.
+Build: `./fbt SKIP_EXTERNAL=1 --extra-ext-apps=zerofido fap_zerofido`.
 Source and local changes: `applications/system/zerofido/VENDORED.md`.
 
 > [!WARNING]
