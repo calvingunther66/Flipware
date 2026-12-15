@@ -72,24 +72,28 @@ jobs:
             exit 1
           fi
 
-      # Informational only: flipware's API version is allowed to differ from
-      # official firmware. A mismatch is reported as a warning and never fails
-      # the build. Consistency between our own targets (above) and an
-      # api_symbols.csv that is out of date with the headers ("Check for
-      # uncommitted changes", below) still fail the job.
-      - name: "Compare API version with OFW release channel (informational)"
-        continue-on-error: true
+      # Flipware's API minor version may be ahead of official firmware (e.g. 88.3
+      # vs 88.2), so a version mismatch is only a warning. When both share the
+      # same major API version, however, Flipware must export every active symbol
+      # from official firmware with compatible signatures so catalog apps load.
+      - name: "Compare API version and ABI superset with OFW release channel"
         run: |
+          set -euo pipefail
           symbols="targets/$TARGET/api_symbols.csv"
-          ofw_api="$(curl -sf "https://raw.githubusercontent.com/flipperdevices/flipperzero-firmware/release/${symbols}" | head -n2)" || true
+          ofw_csv="$(mktemp)"
+          trap 'rm -f "$ofw_csv"' EXIT
+          if ! curl -sf "https://raw.githubusercontent.com/flipperdevices/flipperzero-firmware/release/${symbols}" -o "$ofw_csv" ; then
+            echo "::warning title=OFW API check skipped::Could not fetch the official firmware API symbols."
+            exit 0
+          fi
+          ofw_api="$(head -n2 "$ofw_csv")"
           our_api="$(head -n2 "${symbols}")"
-          if [ -z "$ofw_api" ] ; then
-            echo "::warning title=OFW API check skipped::Could not fetch the official firmware API version."
-          elif [ "$our_api" != "$ofw_api" ] ; then
-            echo "::warning title=API version differs from official firmware::Official $(tail -n1 <<< "$ofw_api"), flipware $(tail -n1 <<< "$our_api"). Apps built for one may not load on the other."
+          if [ "$our_api" != "$ofw_api" ] ; then
+            echo "::warning title=API version differs from official firmware::Official $(tail -n1 <<< "$ofw_api"), flipware $(tail -n1 <<< "$our_api"). Checking ABI superset compatibility."
           else
             echo "API version matches official firmware: $(tail -n1 <<< "$our_api")"
           fi
+          python3 scripts/check_abi_superset.py --baseline "$ofw_csv" --candidate "$symbols"
 
       - name: "Restore toolchain"
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
