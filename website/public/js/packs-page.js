@@ -965,6 +965,7 @@ function init() {
     autoStream: false,
     keyboardOnlyWhenModalOpen: true,
     triggerBtn: liveScreenBtn,
+    fallbackFocusEl: $("connect"),
     isBusy: () => queue.busy || state.connecting,
     log,
     onStateChange: renderDeviceBar,

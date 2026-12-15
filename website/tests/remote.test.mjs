@@ -229,6 +229,307 @@ test("rotateOrientation cycles 90 degrees clockwise across all four orientations
   assert.equal(rotateOrientation(SCREEN_ORIENTATION.VERTICAL, 1), SCREEN_ORIENTATION.HORIZONTAL_FLIP);
 });
 
+test("bindRemoteButton: holding Enter or Space for 650ms sends PRESS, LONG, REPEAT, REPEAT, RELEASE without duplicate click tap", async () => {
+  const dom = new JSDOM(`<!doctype html><button id="btn">OK</button>`);
+  const { window } = dom;
+  const btn = window.document.getElementById("btn");
+
+  const clock = createFakeClock();
+  const sent = [];
+  const ctrl = createInputController({
+    send: async (key, type) => sent.push({ key, type }),
+    ...clock,
+  });
+  const unbind = bindRemoteButton(btn, "OK", ctrl);
+
+  for (const keyName of ["Enter", " "]) {
+    sent.length = 0;
+    const kd = new window.KeyboardEvent("keydown", { key: keyName, bubbles: true, cancelable: true });
+    btn.dispatchEvent(kd);
+    assert.equal(kd.defaultPrevented, true, `${JSON.stringify(keyName)} keydown should preventDefault`);
+    // Repeated keydowns while held must be ignored and still preventDefault.
+    const repeatKd = new window.KeyboardEvent("keydown", {
+      key: keyName,
+      repeat: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    btn.dispatchEvent(repeatKd);
+    assert.equal(repeatKd.defaultPrevented, true);
+
+    clock.advance(650);
+    btn.dispatchEvent(new window.KeyboardEvent("keyup", { key: keyName, bubbles: true }));
+    // Synthetic follow-up click must be suppressed so no duplicate SHORT tap fires.
+    btn.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+    clock.advance(500);
+    await ctrl.flush();
+
+    assert.deepEqual(sent, [
+      { key: "OK", type: INPUT_TYPE.PRESS },
+      { key: "OK", type: INPUT_TYPE.LONG },
+      { key: "OK", type: INPUT_TYPE.REPEAT },
+      { key: "OK", type: INPUT_TYPE.REPEAT },
+      { key: "OK", type: INPUT_TYPE.RELEASE },
+    ]);
+    assert.equal(clock.activeCount(), 0);
+  }
+
+  // Blur during a keyboard hold cancels timers and sends RELEASE.
+  sent.length = 0;
+  btn.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  clock.advance(150);
+  assert.equal(ctrl.isHolding(), true);
+  btn.dispatchEvent(new window.Event("blur"));
+  clock.advance(1000);
+  await ctrl.flush();
+  assert.equal(ctrl.isHolding(), false);
+  assert.equal(clock.activeCount(), 0);
+  assert.deepEqual(sent, [
+    { key: "OK", type: INPUT_TYPE.PRESS },
+    { key: "OK", type: INPUT_TYPE.RELEASE },
+  ]);
+
+  // Modifier combos (Ctrl+Enter) are ignored.
+  sent.length = 0;
+  const modKd = new window.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true });
+  btn.dispatchEvent(modKd);
+  assert.equal(modKd.defaultPrevented, false);
+  assert.equal(ctrl.isHolding(), false);
+
+  unbind();
+  window.close();
+});
+
+test("live modal: holding Enter or Space on .live-modal-btn[data-key='OK'] and .live-modal-bezel sends hold+repeat; Close/Rotate/Save stay native", async () => {
+  const dom = new JSDOM(`<!doctype html><body><button id="open">Open</button><button id="connect">Connect</button></body>`, {
+    url: "https://flipware-fw.dev/update/",
+  });
+  const { window } = dom;
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+
+  const sent = [];
+  const fakeSession = {
+    closed: false,
+    onScreenFrame: () => () => {},
+    startScreenStream: async () => {},
+    stopScreenStream: async () => {},
+    sendInputEvent: async (key, type) => sent.push({ key, type }),
+  };
+
+  const openBtn = window.document.getElementById("open");
+  const connectBtn = window.document.getElementById("connect");
+  const remote = createLiveScreenController({
+    autoStream: false,
+    keyboardOnlyWhenModalOpen: true,
+    triggerBtn: openBtn,
+    fallbackFocusEl: connectBtn,
+  });
+  await remote.attachSession(fakeSession);
+  await remote.openModal(openBtn);
+
+  const dialog = remote.modal;
+  const bezel = dialog.querySelector(".live-modal-bezel");
+  assert.equal(bezel.getAttribute("tabindex"), "0");
+  assert.equal(bezel.getAttribute("role"), "group");
+  assert.equal(bezel.getAttribute("aria-label"), "Flipper Zero live screen");
+  assert.equal(window.document.activeElement, dialog.querySelector(".live-modal-close"), "initial modal focus stays on Close");
+
+  const okBtn = dialog.querySelector('.live-modal-btn[data-key="OK"]');
+  for (const target of [okBtn, bezel]) {
+    for (const keyName of ["Enter", " "]) {
+      sent.length = 0;
+      target.focus();
+      target.dispatchEvent(new window.KeyboardEvent("keydown", { key: keyName, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 650));
+      target.dispatchEvent(new window.KeyboardEvent("keyup", { key: keyName, bubbles: true }));
+      if (target === okBtn) {
+        target.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+      }
+      await remote.input.flush();
+
+      assert.deepEqual(
+        sent,
+        [
+          { key: "OK", type: INPUT_TYPE.PRESS },
+          { key: "OK", type: INPUT_TYPE.LONG },
+          { key: "OK", type: INPUT_TYPE.REPEAT },
+          { key: "OK", type: INPUT_TYPE.REPEAT },
+          { key: "OK", type: INPUT_TYPE.RELEASE },
+        ],
+        `650ms hold with ${JSON.stringify(keyName)} on ${target.className}`,
+      );
+    }
+  }
+
+  // Pressing Enter or Space on Close, Rotate, or Save PNG must not preventDefault or send Flipper input.
+  sent.length = 0;
+  for (const selector of [".live-modal-close", ".live-modal-rotate", ".live-modal-save"]) {
+    const control = dialog.querySelector(selector);
+    control.disabled = false;
+    control.focus();
+    for (const keyName of ["Enter", " "]) {
+      const kd = new window.KeyboardEvent("keydown", { key: keyName, bubbles: true, cancelable: true });
+      control.dispatchEvent(kd);
+      assert.equal(kd.defaultPrevented, false, `${selector} should keep native ${JSON.stringify(keyName)}`);
+      control.dispatchEvent(new window.KeyboardEvent("keyup", { key: keyName, bubbles: true }));
+    }
+  }
+  await remote.input.flush();
+  assert.deepEqual(sent, [], "Close/Rotate/Save PNG must send no Flipper input");
+
+  remote.destroy();
+  window.close();
+});
+
+test("inline keyboard capture allows open non-modal #consent and blocks true modal dialogs", async () => {
+  const dom = new JSDOM(
+    `<!doctype html><body>
+      <div id="screen-wrap" tabindex="0"></div>
+      <dialog id="consent" open><button id="c-ok">Allow</button></dialog>
+    </body>`,
+    { url: "https://flipware-fw.dev/update/" },
+  );
+  const { window } = dom;
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+
+  const sent = [];
+  const fakeSession = {
+    closed: false,
+    onScreenFrame: () => () => {},
+    startScreenStream: async () => {},
+    stopScreenStream: async () => {},
+    sendInputEvent: async (key, type) => sent.push({ key, type }),
+  };
+
+  const screenWrap = window.document.getElementById("screen-wrap");
+  const consent = window.document.getElementById("consent");
+  const remote = createLiveScreenController({
+    autoStream: false,
+    keyboardOnlyWhenModalOpen: false,
+    inlineKeyboardTarget: screenWrap,
+  });
+  await remote.attachSession(fakeSession);
+
+  // 1. Default JSDOM (dialog:modal throws SyntaxError): must not throw and must allow inline capture.
+  screenWrap.focus();
+  screenWrap.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+  screenWrap.dispatchEvent(new window.KeyboardEvent("keyup", { key: "ArrowUp", bubbles: true }));
+  await remote.input.flush();
+  assert.deepEqual(sent, [
+    { key: "UP", type: INPUT_TYPE.PRESS },
+    { key: "UP", type: INPUT_TYPE.SHORT },
+    { key: "UP", type: INPUT_TYPE.RELEASE },
+  ]);
+
+  // 2. Simulate browser :modal support: non-modal (show) -> allowed; modal (showModal) -> blocked.
+  let modalDialog = null;
+  const origQuerySelector = window.document.querySelector.bind(window.document);
+  window.document.querySelector = (sel) => {
+    if (sel === "dialog:modal") return modalDialog;
+    return origQuerySelector(sel);
+  };
+
+  // Non-modal open: allowed.
+  sent.length = 0;
+  screenWrap.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  screenWrap.dispatchEvent(new window.KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+  await remote.input.flush();
+  assert.equal(sent.length, 3, "non-modal #consent must not block inline keyboard capture");
+
+  // Modal open (showModal): blocked.
+  sent.length = 0;
+  modalDialog = consent;
+  screenWrap.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  screenWrap.dispatchEvent(new window.KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+  await remote.input.flush();
+  assert.equal(sent.length, 0, "true modal dialog must block inline keyboard capture");
+
+  remote.destroy();
+  window.close();
+});
+
+test("closeModal closes native dialog before restoring focus, guards re-entrant close, and detachSession falls back to #connect", async () => {
+  const dom = new JSDOM(
+    `<!doctype html><body>
+      <button id="connect">Connect</button>
+      <button id="open">Open</button>
+      <button id="other">Other</button>
+    </body>`,
+    { url: "https://flipware-fw.dev/files/" },
+  );
+  const { window } = dom;
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+
+  const openBtn = window.document.getElementById("open");
+  const connectBtn = window.document.getElementById("connect");
+  const otherBtn = window.document.getElementById("other");
+
+  let stateChanges = 0;
+  const fakeSession = {
+    closed: false,
+    onScreenFrame: () => () => {},
+    startScreenStream: async () => {},
+    stopScreenStream: async () => {},
+    sendInputEvent: async () => {},
+  };
+
+  const remote = createLiveScreenController({
+    autoStream: false,
+    keyboardOnlyWhenModalOpen: true,
+    triggerBtn: openBtn,
+    fallbackFocusEl: connectBtn,
+    onStateChange: () => {
+      stateChanges++;
+    },
+  });
+  await remote.attachSession(fakeSession);
+  await remote.openModal(openBtn);
+
+  const dialog = remote.modal;
+  const order = [];
+  dialog.open = true;
+  dialog.close = () => {
+    order.push("dialog.close");
+    dialog.open = false;
+    dialog.removeAttribute("open");
+    // Fire native close event synchronously to verify re-entrancy guard.
+    dialog.dispatchEvent(new window.Event("close"));
+  };
+  const origFocus = openBtn.focus.bind(openBtn);
+  openBtn.focus = () => {
+    order.push("opener.focus");
+    assert.equal(dialog.open, false, "dialog must already be closed before focus()");
+    origFocus();
+  };
+
+  stateChanges = 0;
+  remote.closeModal();
+  assert.deepEqual(order, ["dialog.close", "opener.focus"]);
+  assert.equal(stateChanges, 1, "re-entrant close event must not run finishModalClose twice");
+  assert.equal(window.document.activeElement, openBtn);
+
+  // Reopen modal, then detachSession -> triggerBtn becomes disabled, focus moves to fallbackFocusEl (#connect).
+  dialog.showModal = () => {
+    dialog.open = true;
+    dialog.setAttribute("open", "");
+  };
+  await remote.openModal(openBtn);
+  assert.equal(remote.modalOpen, true);
+  await remote.detachSession();
+  assert.equal(remote.modalOpen, false);
+  assert.equal(openBtn.disabled, true);
+  assert.equal(window.document.activeElement, connectBtn, "detachSession moves focus to #connect fallback");
+
+  // Re-attach and detach while modal is closed and focus is on #other -> must not steal focus.
+  await remote.attachSession(fakeSession);
+  otherBtn.focus();
+  await remote.detachSession();
+  assert.equal(window.document.activeElement, otherBtn, "detachSession must not steal unrelated focus");
+
+  remote.destroy();
+  window.close();
+});
+
 test("setOverlay updates persistent modal role=status when modal is open and announcePolite when closed", async () => {
   const dom = new JSDOM(
     `<!doctype html><body><div id="overlay" hidden><span id="overlay-text"></span></div><button id="open" type="button">Open</button></body>`,
@@ -306,4 +607,3 @@ test("setOverlay updates persistent modal role=status when modal is open and ann
     globalThis.HTMLElement = prev.HTMLElement;
   }
 });
-

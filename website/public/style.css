@@ -2053,8 +2053,11 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
 
 .apps-search:focus-visible,
 .category-btn:focus-visible,
+.status-filter-btn:focus-visible,
 .app-download:focus-visible,
-.app-install-btn:focus-visible {
+.app-install-btn:focus-visible,
+.app-uninstall-btn:focus-visible,
+#update-all-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -2066,7 +2069,8 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
   gap: 6px;
 }
 
-.category-btn {
+.category-btn,
+.status-filter-btn {
   border: 1px solid var(--control-border);
   background: var(--surface);
   color: var(--muted);
@@ -2076,16 +2080,35 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
   cursor: pointer;
 }
 
-.category-btn:hover {
+.category-btn:hover,
+.status-filter-btn:hover {
   border-color: var(--ink);
   color: var(--ink);
 }
 
-.category-btn.active {
+.category-btn.active,
+.status-filter-btn.active {
   background: var(--ink);
   border-color: var(--ink);
   color: var(--bg);
   font-weight: 700;
+}
+
+.apps-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  margin: -6px 0 16px;
+}
+.apps-status-bar[hidden] { display: none; }
+
+.status-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .app-list {
@@ -2111,15 +2134,42 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
 
 .app-head {
   display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.app-title-row {
+  display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
+  align-items: center;
+  gap: 6px 8px;
 }
 
 .app-title {
   font: 700 15px var(--mono);
   margin: 0;
   color: var(--ink);
+}
+
+.app-badge {
+  display: inline-flex;
+  align-items: center;
+  font: 500 11px var(--mono);
+  padding: 1px 7px;
+  border-radius: 4px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.app-badge-update {
+  border: 1px solid var(--control-border);
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.app-badge-installed {
+  background: var(--bg);
+  color: var(--muted);
 }
 
 .app-meta {
@@ -2140,8 +2190,9 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
 
 .app-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 10px;
   flex-shrink: 0;
 }
 
@@ -2150,6 +2201,7 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
   color: var(--accent);
   text-decoration: none;
   white-space: nowrap;
+  margin-right: 4px;
 }
 .app-download:hover { text-decoration: underline; }
 
@@ -2329,6 +2381,21 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
   outline-offset: 2px;
 }
 
+.cli-tool-btn.is-active,
+.cli-tool-btn[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+}
+
+.cli-tool-btn.is-active:hover:not(:disabled),
+.cli-tool-btn[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+  opacity: 0.9;
+}
+
 .cli-history-wrap {
   position: relative;
 }
@@ -2416,7 +2483,6 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
 .cli-terminal-shell {
   padding: 12px;
   background: var(--surface);
-  border-radius: 0 0 10px 10px;
 }
 
 .cli-terminal-mount {
@@ -2426,6 +2492,22 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
   background: #1c1d1b;
   border-radius: 8px;
   overflow: hidden;
+}
+
+.cli-terminal-mount:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cli-terminal-mount.is-captured {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+@media (forced-colors: active) {
+  .cli-terminal-mount:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -2441,6 +2523,19 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
 
 .cli-terminal-mount .xterm-viewport {
   border-radius: 4px;
+}
+
+.cli-footer-bar {
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 0 0 10px 10px;
+}
+
+.cli-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 /* ---- On-site Documentation (/docs/ & /docs/<slug>/) ---- */
@@ -3025,5 +3120,3 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
     overflow-y: auto;
   }
 }
-
-
