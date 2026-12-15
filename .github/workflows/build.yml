@@ -311,7 +311,8 @@ jobs:
 
   # Builds standalone flipware-auth desktop binaries for macOS, Windows, and Linux.
   # On pushes to dev and flpw-* tags, macOS and Windows binaries are signed (and
-  # notarized on macOS) using repository secrets and fail if credentials are missing:
+  # notarized on macOS) using repository secrets. Missing credentials fail tagged
+  # releases and only produce a notice (unsigned binary) on dev pushes:
   #   macOS:   MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD, MACOS_SIGN_IDENTITY,
   #            APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
   #   Windows: WINDOWS_CERT_P12_BASE64, WINDOWS_CERT_PASSWORD,
@@ -376,8 +377,12 @@ jobs:
             fi
           done
           if [ "${#missing[@]}" -gt 0 ] ; then
-            echo "::error::Missing required macOS signing/notarization secret(s): ${missing[*]}"
-            exit 1
+            if [[ "$GITHUB_REF" == refs/tags/flpw-* ]] ; then
+              echo "::error::Missing required macOS signing/notarization secret(s): ${missing[*]}"
+              exit 1
+            fi
+            echo "::notice::Missing macOS signing secret(s) (${missing[*]}); publishing the dev binary unsigned. Tagged releases still require them."
+            exit 0
           fi
 
           CERT_PATH="$RUNNER_TEMP/flipware-sign.p12"
@@ -517,8 +522,12 @@ jobs:
           if (-not $env:WINDOWS_CERT_P12_BASE64) { $missing += "WINDOWS_CERT_P12_BASE64" }
           if (-not $env:WINDOWS_CERT_PASSWORD) { $missing += "WINDOWS_CERT_PASSWORD" }
           if ($missing.Count -gt 0) {
-            Write-Host "::error::Missing required Windows signing secret(s): $($missing -join ' ')"
-            exit 1
+            if ($env:GITHUB_REF -like "refs/tags/flpw-*") {
+              Write-Host "::error::Missing required Windows signing secret(s): $($missing -join ' ')"
+              exit 1
+            }
+            Write-Host "::notice::Missing Windows signing secret(s) ($($missing -join ' ')); publishing the dev binary unsigned. Tagged releases still require them."
+            exit 0
           }
 
           $signtool = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
