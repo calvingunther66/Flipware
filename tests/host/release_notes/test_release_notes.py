@@ -160,6 +160,18 @@ class NotesBody(unittest.TestCase):
             "releases/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz",
             notes,
         )
+        self.assertIn(
+            "releases/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.zip",
+            notes,
+        )
+        self.assertIn(
+            "releases/download/flpw-dev/flipper-z-f7-full-flpw-dev-a1b2c3d4.dfu",
+            notes,
+        )
+        self.assertIn(
+            "releases/download/flpw-dev/flipper-z-f7-sdk-flpw-dev-a1b2c3d4.zip",
+            notes,
+        )
         for archive in (
             "flipware-auth-macos.tar.gz",
             "flipware-auth-windows.zip",
@@ -200,7 +212,7 @@ class NotesBody(unittest.TestCase):
         rc = release.render_notes(template, "flpw-001-rc1", "- x")
         self.assertTrue(rc.startswith("> **Release candidate.**"))
         self.assertIn(
-            "https://lab.flipper.net/?url=https%3A%2F%2Fflipware-fw.dev%2Fapi%2Fdownload%2Fflpw-001-rc1%2Fflipper-z-f7-update-flpw-001-rc1.tgz&channel=development&version=flpw-001-rc1",
+            "https://lab.flipper.net/?url=https%3A%2F%2Fflipware-fw.dev%2Fapi%2Fdownload%2Fflpw-001-rc1%2Fflipper-z-f7-update-flpw-001-rc1.tgz&channel=release-candidate&version=flpw-001-rc1",
             rc,
         )
         for text in (final, rc):
@@ -327,7 +339,10 @@ class BuildWorkflow(unittest.TestCase):
             "flipware-auth-linux.tar.gz",
         ):
             self.assertIn(f'"{archive}"', dev_job)
-            self.assertIn(f"release-files/{archive}", dev_job)
+        self.assertIn('sum_inputs+=("release-files/$file")', dev_job)
+        self.assertIn("release.py sums --out release-files/SHA256SUMS", dev_job)
+        self.assertIn('"${sum_inputs[@]}"', dev_job)
+        self.assertIn("(cd release-files && sha256sum --check SHA256SUMS)", dev_job)
 
     def test_hostauth_macos_signing_notarization_and_cleanup(self):
         hostauth_idx = self.build_yml.index("\n  hostauth:\n")
