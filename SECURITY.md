@@ -48,5 +48,6 @@ The parts of Flipware where a flaw matters most:
 
 ## Supported versions
 
-There is no Flipware release yet, so only the tip of `dev` is supported. After
-`flpw-001`, the latest release and `dev`.
+The latest release (`flpw-002`) and the tip of `dev` are supported. Older
+releases do not receive backports; update to the latest release or `dev` to get
+security fixes.

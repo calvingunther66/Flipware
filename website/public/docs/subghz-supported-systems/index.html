@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sub-GHz Supported Protocols · Docs · Flipware</title>
+  <meta name="description" content="Supported Sub-GHz protocols, rolling codes, and systems.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+</head>
+<body class="docs-page">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/cli/">CLI</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/" aria-current="page">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="docs-search" aria-label="Documentation search">
+      <div class="docs-search-row">
+        <div class="docs-search-field">
+          <svg class="docs-search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
+            aria-label="Search docs, tools, and guides"
+            placeholder="Search docs, tools, and guides... (Press /)">
+          <kbd class="docs-search-kbd" aria-hidden="true">/</kbd>
+        </div>
+        <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
+          aria-expanded="false" aria-controls="docs-sidebar">Menu</button>
+      </div>
+      <div class="docs-filter-row" role="group" aria-label="Filter search by category">
+        <button type="button" class="docs-filter-btn" data-docs-category="All" aria-pressed="true">All</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
+      </div>
+      <div id="docs-search-results" class="docs-search-results" hidden></div>
+    </section>
+
+    <div class="docs-layout">
+      <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+        <div class="docs-nav-overview">
+          <a href="/docs/">Docs overview</a>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="web-tools" aria-expanded="true" aria-controls="group-web-tools">
+            <span>Web tools</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-web-tools" class="docs-nav-list">
+            <li><a href="/update/">Install</a></li>
+            <li><a href="/apps/">Apps catalog</a></li>
+            <li><a href="/files/">File manager</a></li>
+            <li><a href="/cli/">Serial CLI</a></li>
+            <li><a href="/asset-packs/">Asset packs</a></li>
+            <li><a href="/demo/">Browser demo</a></li>
+            <li><a href="/vgm/">VGM USB Viewer</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="guides" aria-expanded="true" aria-controls="group-guides">
+            <span>Guides</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-guides" class="docs-nav-list">
+            <li><a href="/docs/install/">Installing and updating</a></li>
+            <li><a href="/docs/passkeys/">Passkeys</a></li>
+            <li><a href="/docs/key-combo/">Key Combos</a></li>
+            <li><a href="/docs/vgm-usb-display/">Video Game Module</a></li>
+            <li><a href="/docs/host-auth/">Host sign-in</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
+            <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
+            <li><a href="/docs/passkey-security/">PasskeySecurity.md</a></li>
+            <li><a href="/docs/ota/">OTA.md</a></li>
+            <li><a href="/docs/expansion-modules/">ExpansionModules.md</a></li>
+            <li><a href="/docs/app-manifests/">AppManifests.md</a></li>
+            <li><a href="/docs/apps-on-sd-card/">AppsOnSDCard.md</a></li>
+            <li><a href="/docs/fbt/">fbt.md</a></li>
+            <li><a href="/docs/subghz-supported-systems/" aria-current="page" class="active">SubGHzSupportedSystems.md</a></li>
+            <li><a href="/docs/module-slots/">ModuleSlots.md</a></li>
+            <li><a href="/docs/firmware-bug-triage/">FirmwareBugTriage.md</a></li>
+            <li><a href="/docs/upstream-sync/">UpstreamSync.md</a></li>
+          </ul>
+        </div>
+      </aside>
+
+      <article class="docs-article">
+        <header class="docs-article-header">
+          <h1 id="overview">Sub-GHz Supported Protocols</h1>
+          <a class="docs-edit-link" href="https://github.com/calvingunther66/flipware/edit/dev/documentation/SubGHzSupportedSystems.md">
+            <span>Edit on GitHub</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" x2="21" y1="14" y2="3"></line>
+            </svg>
+          </a>
+        </header>
+        <div class="docs-content">
+<p>This file lists all supported Sub-GHz protocols available in Flipware, both tested and untested.</p>
+<p>Many protocols support, and this documentation page, comes from <a href="https://github.com/DarkFlippers/unleashed-firmware">Unleashed Firmware</a>. The list follows Unleashed as of the last merge (<code>unlshd-094</code>). Some decoders are disabled in Flipware to save flash; see <code>lib/subghz/protocols/protocol_items.c</code>.</p>
+<p>That list is only for default SubGHz app, apps like <em>Weather Station</em> have their own protocols list</p>
+<h2 id="static-dynamic-protocols-list">Static &amp; Dynamic protocols list<a class="heading-anchor" href="#static-dynamic-protocols-list" aria-hidden="true">#</a></h2>
+<p><em>433 MHz usually means <code>433.92MHz</code> and 868 MHz = <code>868.35MHz</code></em></p>
+<p><em>If you see no frequency after protocol name, that means we don&#39;t know it, let us know in issues tab!</em></p>
+<p><em><code>AM650</code>, <code>FM</code>, <code>FSK476</code> - means modulation to use when reading the remote</em></p>
+<p><em><code>FM</code> means you should try any existing FM modulations, <code>FSK???</code> means <code>FM???</code> in SubGHz - Read - Config</em></p>
+<h3 id="garage-door-openers-gate-openers-boom-barriers-roller-shutters-etc">Garage Door Openers &amp; Gate Openers (Boom barriers, roller shutters, etc.)<a class="heading-anchor" href="#garage-door-openers-gate-openers-boom-barriers-roller-shutters-etc" aria-hidden="true">#</a></h3>
+<ul>
+<li>Alutech AT-4N <code>433.92MHz</code> <code>AM650</code> (72 bits, Dynamic)</li>
+<li>AN-Motors (Alutech) AT4 <code>433.92MHz</code> <code>AM650</code> (64 bits, Pseudo-Dynamic, KeeLoq based)</li>
+<li>Ansonic <code>433MHz</code> <code>FM</code> (12 bits, Static)</li>
+<li>BETT <code>433.92MHz</code> <code>AM650</code> (18 bits, Static)</li>
+<li>Beninca ARC (TOGO2VA) <code>433.92MHz</code> <code>AM650</code> (128 bits, Dynamic AES128) (button code <code>0</code> emulates <code>hidden button</code> option on the remote)</li>
+<li>BFT Mitto <code>433.92MHz</code> <code>AM650</code> (64 bits, Dynamic, KeeLoq based with Seed taken from serial)</li>
+<li>Erreka - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (8bit serial part in Hop - secure learning with Seed)</li>
+<li>CAME Atomo <code>433.92MHz, 868MHz</code> <code>AM650</code> (62 bits, Dynamic) (TOPD4REN, TOP44RBN, TOP42R, TOP44R)</li>
+<li>CAME TWEE <code>433.92MHz</code> <code>AM650</code> (54 bits, Pseudo-Dynamic) (+ TOP44FGN) (aka New Fixed Code)</li>
+<li>CAME <code>433.92MHz, 868MHz</code> <code>AM650</code> (12, 24 bits, Static)</li>
+<li>Ditec GOL4 <code>433.92MHz</code> <code>AM650</code> (54 bits, Dynamic) (should be compatible with BIXLG4, BIXLS2, BIXLP2) - (right arrow emulates button <code>0</code> (hidden button))</li>
+<li>Prastel <code>433.92MHz, 868MHz</code> <code>AM650</code> (25, 42 bits, Static)</li>
+<li>Airforce <code>433.92MHz, 868MHz</code> <code>AM650</code> (18 bits, Static)</li>
+<li>Chamberlain Code <code>AM650</code> (10 bits, Static)</li>
+<li>Clemsa <code>AM650</code> (18 bits, Static)</li>
+<li>Dickert MAHS <code>AM650</code> (36 bits, Static)</li>
+<li>Doitrand <code>AM650</code> (37 bits, Dynamic)</li>
+<li>Elplast/P-11B/3BK/E.C.A <code>433MHz</code> <code>AM650</code> (18 bits, Static)</li>
+<li>FAAC SLH <code>433.92MHz, 868.35MHz</code> <code>AM650</code> (64 bits, Dynamic) (+ Genius KILO TX2/4 JLC, other Genius models)</li>
+<li>Gate TX <code>433.92MHz</code> <code>AM650</code> (64 bits, Static)</li>
+<li>Hormann <code>868MHz</code> <code>AM650</code> (44 bits, Static)</li>
+<li>HCS101 <code>AM650</code> (64 bits, Simple Dynamic, KeeLoq-like)</li>
+<li>iDO <code>433MHz</code> <code>AM650</code> (48 bits, Dynamic) (Decode only)</li>
+<li>KingGates Stylo 4k <code>433.92MHz</code> <code>AM650</code> (89 bits, Dynamic, KeeLoq based)</li>
+<li>Mastercode <code>AM650</code> (36 bits, Static)</li>
+<li>Megacode <code>AM650</code> (24 bits, Static)</li>
+<li>Nord ICE <code>433.92MHz</code> <code>AM650</code> (33 bits, Static)</li>
+<li>Nero Sketch <code>AM650</code> (40 bits, Static)</li>
+<li>Nice Flo <code>433.92MHz</code> <code>AM650</code> (12, 24 bits, Static)</li>
+<li>Nice FloR-S <code>433.92MHz</code> <code>AM650</code> (52 bits, Dynamic)</li>
+<li>Nice One <code>433.92MHz</code> <code>AM650</code> (72 bits, Dynamic)</li>
+<li>Revers RB2 (Реверс РБ-2 (М)) <code>433.92MHz</code> <code>AM650</code> (64 bits, Static)</li>
+<li>Roger <code>433.92MHz</code> <code>AM650</code> (28 bits, Static)</li>
+<li>V2 Phoenix (Phox) <code>433.92MHz</code> <code>AM650</code> (52 bits, Dynamic) (receivers have option to enable Static mode, making them ignore rolling part of the key)</li>
+<li>Marantec <code>433.92MHz, 868MHz</code> <code>AM650</code> (49 bits, Static)</li>
+<li>Marantec24 <code>868MHz</code> <code>AM650</code> (24 bits, Static)</li>
+<li>Somfy Keytis <code>433.42MHz, 868MHz</code> <code>AM650</code> (80 bits, Dynamic) (KeyGo 4 RTS 4 / Keytis NS 2RTS)</li>
+<li>ZKTeco <code>430.5MHz</code> <code>AM650</code> (24 bits, Static - Princeton based) - (Button codes (already mapped to arrow keys): <code>0x30 (UP)</code>, <code>0x03 (STOP)</code>, <code>0x0C (DOWN)</code>) </li>
+<li>Linear <code>300MHz</code> <code>AM650</code> (10 bits, Static)</li>
+<li>Linear Delta3 <code>AM650</code> (8 bits, Static)</li>
+<li>Nero Radio <code>434.42MHz</code> <code>AM650</code> (56 bits, Static mode only, Dynamic is unsupported)</li>
+<li>Security+1.0 <code>315MHz, 433.92MHz, 390MHz</code> <code>AM650</code> (42 bits, Dynamic)</li>
+<li>Security+2.0 <code>310MHz, 390MHz, 868MHz</code> <code>AM650</code> (62 bits, Dynamic)</li>
+<li>Allstar Firefly 318ALD31K <code>318MHz</code> <code>AM650</code> (18 bits, Static)</li>
+</ul>
+<h3 id="sensors-smart-home">Sensors &amp; Smart home<a class="heading-anchor" href="#sensors-smart-home" aria-hidden="true">#</a></h3>
+<ul>
+<li>Intertechno V3 <code>AM650</code> (32 bits, Static) - Lights, sockets, other.</li>
+<li>Dooya <code>AM650</code> (40 bits, Static) - Electric blinds</li>
+<li>Power Smart <code>AM650</code> (64 bits, Static) - Blinds, shutters</li>
+<li>Legrand <code>AM650</code> (18 bits, Static) - Doorbells</li>
+<li>Somfy Telis <code>433.92MHz</code> <code>AM650</code> (56 bits, Dynamic)</li>
+<li>Feron <code>433.92MHz</code> <code>AM650</code> (32 bits, Static) - RGB LED remotes, other.</li>
+<li>Honeywell <code>AM650</code> (64 bits, Static) - Alarm, Sensor</li>
+<li>Honeywell WDB <code>AM650</code> (48 bits, Static) - Doorbell</li>
+<li>Magellan <code>433.92MHz</code> <code>AM650</code> (32 bits, Static) - Sensor, alarm</li>
+<li>Jarolift <code>433.92MHz</code> <code>AM650</code> (72 bits, Dynamic, KeeLoq based) - Automatic roller shutters</li>
+</ul>
+<h3 id="alarms">Alarms<a class="heading-anchor" href="#alarms" aria-hidden="true">#</a></h3>
+<ul>
+<li>Hollarm <code>433.92MHz</code> <code>AM650</code> (42 bits, Static) - Bike alarms</li>
+<li>GangQi <code>433.92MHz</code> <code>AM650</code> (34 bits, Static) - Bike alarms</li>
+</ul>
+<h3 id="generic-any-branded-remotes">Generic any branded remotes<a class="heading-anchor" href="#generic-any-branded-remotes" aria-hidden="true">#</a></h3>
+<ul>
+<li>Holtek <code>AM650</code> (40 bits, Static)</li>
+<li>Holtek HT12X <code>AM650</code> (12 bits, Static)</li>
+<li>Princeton (PT2262, PT****) <code>315MHz, 433.92MHz, Any other frequency</code> <code>AM650</code> (24 bits, Static)</li>
+<li>SMC5326 <code>315MHz, 433.92MHz, Any other frequency</code> <code>AM650</code> (25 bits, Static)</li>
+<li>Hay21 <code>433.92MHz</code> <code>AM650</code> (21 bits, Dynamic)</li>
+<li>Treadmill37 (QH-433) <code>433.92MHz</code> <code>AM650</code> (37 bits, Static)</li>
+<li>KeyFinder <code>433.92MHz</code> <code>AM650</code> (24 bits, Static)</li>
+</ul>
+<hr>
+<h2 id="keeloq-rolling-code-supported-manufacturers-list">KeeLoq Rolling Code Supported Manufacturers list<a class="heading-anchor" href="#keeloq-rolling-code-supported-manufacturers-list" aria-hidden="true">#</a></h2>
+<p>KeeLoq is a rolling code encryption system used by many garage door openers and gate systems. The following manufacturers have KeeLoq support in Unleashed firmware:</p>
+<p><em>Default value for encryption type &quot;learning&quot; is <code>simple</code> and <code>10bits</code> for serial part in Hop</em></p>
+<p><em>In case if remote uses other serial bits or different encryption type and it was verified - it will be stated in the end</em></p>
+<h3 id="garage-door-openers-gate-openers-boom-barriers-roller-shutters-etc-2">Garage Door Openers &amp; Gate Openers (Boom barriers, roller shutters, etc.)<a class="heading-anchor" href="#garage-door-openers-gate-openers-boom-barriers-roller-shutters-etc-2" aria-hidden="true">#</a></h3>
+<ul>
+<li>Allmatic - <code>868MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (no serial part in Hop - magic XOR)</li>
+<li>Aprimatic - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (12bit serial number art in Hop + 2bit &quot;parity&quot; in front of it replacing first 2 bits of serial)</li>
+<li>Beninca - <code>433.92MHz, 868MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (no serial part in Hop - magic XOR)</li>
+<li>CAME Space - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (12bit serial part in Hop - simple learning)</li>
+<li>Cardin S449 - <code>433.92MHz</code> <code>FSK12K</code> (KeeLoq, 64 bits) (12bit (original remotes) or 10bit (chinese remotes) serial part in Hop - normal learning) (receiver checks for 10bit only (unverified))</li>
+<li>Centurion - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (no serial in Hop, uses fixed value 0x1CE - normal learning)</li>
+<li>Comunello - <code>433.92MHz, 868MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (normal learning)</li>
+<li>DEA Mio - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (modified serial in Hop, uses last 3 digits modifying first one (example - 419 -&gt; C19) - simple learning)</li>
+<li>DoorHan - 315MHz, <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits)</li>
+<li>DTM Neo - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (12bit serial part in Hop - simple learning)</li>
+<li>Elmes Poland - <code>303, 433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (normal learning)</li>
+<li>FAAC RC,XT - <code>433.92MHz, 868MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (12bit serial part in Hop - normal learning)</li>
+<li>Genius Bravo - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (12bit serial part in Hop - normal learning) (Genius ECHO, Genius Bravo (Button code 0xB for prog. mode))</li>
+<li>Gibidi - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits)</li>
+<li>GSN - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (12bit serial part in Hop - normal learning)</li>
+<li>Hormann EcoStar - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (normal learning)</li>
+<li>IronLogic IL-100 - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits)</li>
+<li>IronLogic IL-100 Smart PPult - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits)</li>
+<li>JCM Tech - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>Jolly Motors - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits)</li>
+<li>KEY (KeeLoq, 64 bits)</li>
+<li>Monarch - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (no serial in Hop, uses fixed value 0x100 - normal learning)</li>
+<li>Motorline - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (normal learning)</li>
+<li>Clemsa Mutancode (KeeLoq, 64 bits) (12bit serial part in Hop - normal learning)</li>
+<li>Mhouse - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>Nice Smilo - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>Normstahl - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits)</li>
+<li>Novoferm - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits)</li>
+<li>Sommer <code>434.42MHz, 868.80MHz</code> <code>FSK12K (or FSK476)</code> (KeeLoq, 64 bits) (normal learning) (TX03-868-4, Pearl, and maybe other models are supported (SOMloq))</li>
+<li>Steelmate - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (12bit serial part in Hop - normal learning)</li>
+<li>Stilmatic (R-Tech) - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (12bit serial part in Hop - normal learning) (receiver checks for 10bit only (unverified))</li>
+<li>Pujol - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (8bit serial part in Hop - special learning) (Pujol Vario 4, other models)</li>
+<li>Pujol Vario - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning) (older models)</li>
+<li>Wisniowski (KeeLoq, 64 bits) (12bit serial part in Hop - normal learning)</li>
+<li>Doormatic (KeeLoq, 64 bits) (normal learning)</li>
+<li>Elvox (KeeLoq, 64 bits) (normal learning)</li>
+<li>ET Blue (KeeLoq, 64 bits) (10bit serial part in Hop - normal learning)</li>
+<li>ET Blue Mix (KeeLoq, 64 bits) (10bit serial part in Hop - normal learning)</li>
+<li>ATA PTX4 (KeeLoq, 64 bits) (12bit serial part in Hop - normal learning)</li>
+<li>Verex (KeeLoq, 64 bits) (normal learning)</li>
+<li>Mc Garcia (KeeLoq, 64 bits) (10bit serial part in Hop - simple learning)</li>
+<li>Fadini (KeeLoq, 64 bits) (12bit serial part in Hop - simple learning)</li>
+<li>Seav (KeeLoq, 64 bits) (12bit serial part in Hop - normal learning)</li>
+<li>AERF Otros (KeeLoq, 64 bits) (10bit serial part in Hop - special learning)</li>
+<li>AERF Collbaix (KeeLoq, 64 bits) (10bit serial part in Hop - special learning)</li>
+<li>AERF Hy dom (KeeLoq, 64 bits) (10bit serial part in Hop - special learning)</li>
+<li>AERF Medva (KeeLoq, 64 bits) (10bit serial part in Hop - special learning)</li>
+<li>AERF VDS (KeeLoq, 64 bits) (10bit serial part in Hop - special learning)</li>
+<li>AERF Temp (KeeLoq, 64 bits) (10bit serial part in Hop - special learning)</li>
+<li>AERF Sabutom (KeeLoq, 64 bits) (10bit serial part in Hop - special learning)</li>
+<li>AERF Motorgate (KeeLoq, 64 bits) (10bit serial part in Hop - special learning)</li>
+<li>JCM1G EMFA (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G DMIL (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Antonio Meca (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Hy dom (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Baleato (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Cas (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Cubells (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Cyacsa (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Forsa (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Gandara (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Pujol (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Gibidi (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Gibidi2 (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Hybrid (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Tech (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Norton (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Nueva Castilla (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Puertas Lorenzo (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Serviparking (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+<li>JCM1G Zibor (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
+</ul>
+<h3 id="alarms-unknown-origin-etc">Alarms, unknown origin, etc.<a class="heading-anchor" href="#alarms-unknown-origin-etc" aria-hidden="true">#</a></h3>
+<ul>
+<li>APS-1100/APS-2550 (KeeLoq, 64 bits)</li>
+<li>Alligator (KeeLoq, 64 bits)</li>
+<li>Alligator S-275 (KeeLoq, 64 bits)</li>
+<li>Cenmax (KeeLoq, 64 bits)</li>
+<li>Cenmax St-5 (KeeLoq, 64 bits)</li>
+<li>Cenmax St-7 (KeeLoq, 64 bits)</li>
+<li>Faraon (KeeLoq, 64 bits)</li>
+<li>Guard RF-311A (KeeLoq, 64 bits) (normal learning)</li>
+<li>Harpoon (KeeLoq, 64 bits)</li>
+<li>KGB/Subaru (KeeLoq, 64 bits) (magic serial type 1)</li>
+<li>Leopard (KeeLoq, 64 bits)</li>
+<li>Magic 1 (KeeLoq, 64 bits) (magic serial type 2)</li>
+<li>Magic 2 (KeeLoq, 64 bits) (magic serial type 2)</li>
+<li>Magic 3 (KeeLoq, 64 bits) (magic serial type 3)</li>
+<li>Magic 4 (KeeLoq, 64 bits) (magic serial type 3)</li>
+<li>Merlin (KeeLoq, 64 bits) (no serial part in Hop - simple XOR)</li>
+<li>Mongoose (KeeLoq, 64 bits) (normal learning)</li>
+<li>Pantera (KeeLoq, 64 bits)</li>
+<li>Pantera CLK (KeeLoq, 64 bits)</li>
+<li>Pantera XS/Jaguar (KeeLoq, 64 bits)</li>
+<li>Partisan RX (KeeLoq, 64 bits)</li>
+<li>Pecinin (KeeLoq, 64 bits) (12bit serial part in Hop - simple learning)</li>
+<li>Reff (KeeLoq, 64 bits)</li>
+<li>Rossi (KeeLoq, 64 bits) (12bit serial part in Hop - simple learning)</li>
+<li>Rosh (KeeLoq, 64 bits) (12bit serial part in Hop - simple learning)</li>
+<li>Sheriff (KeeLoq, 64 bits)</li>
+<li>SL A2-A4 (KeeLoq, 64 bits)</li>
+<li>SL A6-A9/Tomahawk 9010 (KeeLoq, 64 bits)</li>
+<li>SL B6,B9 dop (KeeLoq, 64 bits)</li>
+<li>Teco (KeeLoq, 64 bits)</li>
+<li>Tomahawk TZ-9030 (KeeLoq, 64 bits)</li>
+<li>Tomahawk Z,X 3-5 (KeeLoq, 64 bits)</li>
+<li>ZX-730-750-1055 (KeeLoq, 64 bits)</li>
+<li>Zero Simple (KeeLoq, 64 bits)</li>
+<li>Zero Normal (KeeLoq, 64 bits)</li>
+<li>FFFF Simple (KeeLoq, 64 bits)</li>
+<li>FFFF Normal (KeeLoq, 64 bits)</li>
+<li>Miserere (KeeLoq, 64 bits) (normal learning)</li>
+</ul>
+<p><em>Note: Most KeeLoq manufacturers operate in the 433 MHz and 868 MHz frequency bands with AM650 modulation. Some operate at other frequencies or modulations. Not all KeeLoq systems are supported for full decoding or emulation.</em></p>
+<hr>
+<h2 id="protocol-type-reference">Protocol Type Reference<a class="heading-anchor" href="#protocol-type-reference" aria-hidden="true">#</a></h2>
+<p>Unleashed firmware supports various protocol types:</p>
+<ul>
+<li><strong>Static Code</strong>: Fixed transmission codes (e.g., Roger, Princeton, Marantec, Revers RB2)</li>
+<li><strong>Rolling Code (Dynamic) (KeeLoq)</strong>: Dynamic codes with rolling counter using KeeLoq encryption (60+ manufacturer systems supported)</li>
+<li><strong>Rolling Code (Dynamic)</strong>: Other dynamic systems with custom encoding (e.g., CAME Atomo, Nice Flor S, Somfy Telis, FAAC SLH, Alutech AT-4N, Security+)</li>
+</ul>
+<p>For more information on how to use some of these protocols, see also <a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/SubGHzRemoteProg.md">SubGHzRemoteProg.md</a> and the main <a href="https://github.com/calvingunther66/flipware/blob/dev/ReadMe.md">ReadMe.md</a>.</p>
+<hr>
+<p><em>Docs made for Unleashed FW, please mention source when copying</em></p>
+        </div>
+      </article>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <h2 class="docs-toc-heading">On this page</h2>
+        <nav aria-label="Table of contents">
+          <a href="#overview" class="active">Overview</a>
+          <a href="#static-dynamic-protocols-list">Static &amp; Dynamic protocols list</a>
+          <a href="#garage-door-openers-gate-openers-boom-barriers-roller-shutters-etc" class="toc-sub">Garage Door Openers &amp; Gate Openers (Boom barriers, roller shutters, etc.)</a>
+          <a href="#sensors-smart-home" class="toc-sub">Sensors &amp; Smart home</a>
+          <a href="#alarms" class="toc-sub">Alarms</a>
+          <a href="#generic-any-branded-remotes" class="toc-sub">Generic any branded remotes</a>
+          <a href="#keeloq-rolling-code-supported-manufacturers-list">KeeLoq Rolling Code Supported Manufacturers list</a>
+          <a href="#garage-door-openers-gate-openers-boom-barriers-roller-shutters-etc-2" class="toc-sub">Garage Door Openers &amp; Gate Openers (Boom barriers, roller shutters, etc.)</a>
+          <a href="#alarms-unknown-origin-etc" class="toc-sub">Alarms, unknown origin, etc.</a>
+          <a href="#protocol-type-reference">Protocol Type Reference</a>
+        </nav>
+      </aside>
+    </div>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+  <script type="module" src="/js/docs-page.js"></script>
+</body>
+</html>
