@@ -298,7 +298,7 @@ test("no Web Serial: loads releases, shows Bluetooth install panel, updates link
   const expectedDlRc = "https://flipware-fw.dev/api/download/flpw-003-rc1/flipper-z-f7-update-flpw-003-rc1.tgz";
   assert.equal(
     $("mobile-install-link").getAttribute("href"),
-    `https://lab.flipper.net/?url=${encodeURIComponent(expectedDlRc)}&channel=development&version=flpw-003-rc1`,
+    `https://lab.flipper.net/?url=${encodeURIComponent(expectedDlRc)}&channel=release-candidate&version=flpw-003-rc1`,
   );
   assert.equal($("mobile-download-link").getAttribute("href"), expectedDlRc);
 
