@@ -160,6 +160,12 @@ class NotesBody(unittest.TestCase):
             "releases/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz",
             notes,
         )
+        for archive in (
+            "flipware-auth-macos.tar.gz",
+            "flipware-auth-windows.zip",
+            "flipware-auth-linux.tar.gz",
+        ):
+            self.assertIn(f"releases/download/flpw-dev/{archive}", notes)
         self.assertIn("releases/download/flpw-dev/SHA256SUMS", notes)
         self.assertIn("blob/dev/CHANGELOG.md#unreleased", notes)
         self.assertIn("- Dev change", notes)
@@ -302,6 +308,82 @@ class Sums(unittest.TestCase):
             )
             with open(out) as f:
                 self.assertIn("- x", f.read())
+
+
+class BuildWorkflow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(ROOT, ".github", "workflows", "build.yml")) as f:
+            cls.build_yml = f.read()
+
+    def test_dev_release_includes_hostauth(self):
+        dev_idx = self.build_yml.index("\n  dev-release:\n")
+        dev_job = self.build_yml[dev_idx:]
+        self.assertIn("needs: [build, hostauth, emulator]", dev_job)
+        self.assertIn('--name "flipware-auth-$os_name"', dev_job)
+        for archive in (
+            "flipware-auth-macos.tar.gz",
+            "flipware-auth-windows.zip",
+            "flipware-auth-linux.tar.gz",
+        ):
+            self.assertIn(f'"{archive}"', dev_job)
+            self.assertIn(f"release-files/{archive}", dev_job)
+
+    def test_hostauth_macos_signing_notarization_and_cleanup(self):
+        hostauth_idx = self.build_yml.index("\n  hostauth:\n")
+        release_idx = self.build_yml.index("\n  release:\n")
+        job = self.build_yml[hostauth_idx:release_idx]
+
+        sign_idx = job.index('name: "Sign and notarize macOS flipware-auth"')
+        cleanup_idx = job.index('name: "Clean up macOS signing keychain and certificate"')
+        smoke_idx = job.index('name: "Smoke test and package macOS flipware-auth"')
+        self.assertLess(sign_idx, cleanup_idx)
+        self.assertLess(cleanup_idx, smoke_idx)
+
+        sign_step = job[sign_idx:cleanup_idx]
+        self.assertIn("github.event_name == 'push'", sign_step)
+        self.assertIn("github.ref == 'refs/heads/dev'", sign_step)
+        self.assertIn("startsWith(github.ref, 'refs/tags/flpw-')", sign_step)
+        self.assertIn("codesign --force --options runtime --timestamp", sign_step)
+        self.assertIn("xcrun notarytool submit", sign_step)
+        self.assertIn("--wait", sign_step)
+        self.assertIn("codesign --verify --strict --verbose=2", sign_step)
+
+        cleanup_step = job[cleanup_idx:smoke_idx]
+        self.assertIn("if: always() && matrix.os_name == 'macos'", cleanup_step)
+        self.assertIn("security delete-keychain", cleanup_step)
+
+        smoke_step = job[smoke_idx : job.index('name: "Build standalone Linux flipware-auth"')]
+        self.assertIn("dist/hostauth/bin/flipware-auth --help", smoke_step)
+        self.assertIn("dist/hostauth/bin/flipware-auth selftest", smoke_step)
+        self.assertIn("flipware-auth-macos.tar.gz", smoke_step)
+
+    def test_hostauth_windows_signing_and_cleanup(self):
+        hostauth_idx = self.build_yml.index("\n  hostauth:\n")
+        release_idx = self.build_yml.index("\n  release:\n")
+        job = self.build_yml[hostauth_idx:release_idx]
+
+        sign_idx = job.index('name: "Sign Windows flipware-auth"')
+        cleanup_idx = job.index('name: "Clean up Windows signing certificate"')
+        smoke_idx = job.index('name: "Smoke test and package Windows flipware-auth"')
+        self.assertLess(sign_idx, cleanup_idx)
+        self.assertLess(cleanup_idx, smoke_idx)
+
+        sign_step = job[sign_idx:cleanup_idx]
+        self.assertIn("github.event_name == 'push'", sign_step)
+        self.assertIn("github.ref == 'refs/heads/dev'", sign_step)
+        self.assertIn("startsWith(github.ref, 'refs/tags/flpw-')", sign_step)
+        self.assertIn("$signtool sign /fd SHA256 /tr $timestampUrl /td SHA256", sign_step)
+        self.assertIn("$signtool verify /pa /v dist\\hostauth\\bin\\flipware-auth.exe", sign_step)
+
+        cleanup_step = job[cleanup_idx:smoke_idx]
+        self.assertIn("if: always() && matrix.os_name == 'windows'", cleanup_step)
+        self.assertIn("flipware-sign.pfx", cleanup_step)
+
+        smoke_step = job[smoke_idx : job.index('name: "Upload hostauth archive"')]
+        self.assertIn("dist\\hostauth\\bin\\flipware-auth.exe --help", smoke_step)
+        self.assertIn("dist\\hostauth\\bin\\flipware-auth.exe selftest", smoke_step)
+        self.assertIn("flipware-auth-windows.zip", smoke_step)
 
 
 if __name__ == "__main__":
