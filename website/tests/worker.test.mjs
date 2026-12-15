@@ -1162,6 +1162,171 @@ test("/api/asset-packs/download serves cached archives without re-fetching catal
   });
 });
 
+function makeMockReleases(count, { withDigest = false, withSums = true } = {}) {
+  return Array.from({ length: count }, (_, i) => {
+    const num = String(i + 1).padStart(3, "0");
+    const tag = `flpw-${num}`;
+    const pkg = `flipper-z-f7-update-${tag}.tgz`;
+    const sha = num.repeat(22).slice(0, 64);
+    const pkgAsset = {
+      name: pkg,
+      size: 13000000,
+      browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/${pkg}`,
+      ...(withDigest ? { digest: `sha256:${sha}` } : {}),
+    };
+    const assets = [pkgAsset];
+    if (withSums) {
+      assets.push({
+        name: "SHA256SUMS",
+        size: 200,
+        browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/SHA256SUMS`,
+      });
+    }
+    return {
+      tag_name: tag,
+      name: tag,
+      prerelease: false,
+      draft: false,
+      published_at: "2026-12-07T00:00:00Z",
+      html_url: `https://github.com/${REPO}/releases/tag/${tag}`,
+      body: `Notes for ${tag}`,
+      assets,
+    };
+  });
+}
+
+test("trimRelease extracts lowercase sha256 from asset digest and buildDirectory prefers sumsByTag over asset.sha256", () => {
+  const upper = "ABCDEF01".repeat(8);
+  const lower = upper.toLowerCase();
+  const sumSha = "9".repeat(64);
+  const trimmed = trimRelease({
+    tag_name: "flpw-010",
+    name: "flpw-010",
+    prerelease: false,
+    draft: false,
+    published_at: "2026-12-10T00:00:00Z",
+    html_url: `https://github.com/${REPO}/releases/tag/flpw-010`,
+    body: "Digest notes",
+    assets: [
+      {
+        name: "flipper-z-f7-update-flpw-010.tgz",
+        size: 13000000,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-010/flipper-z-f7-update-flpw-010.tgz`,
+        digest: `sha256:${upper}`,
+      },
+      {
+        name: "flipper-z-f7-update-flpw-010.zip",
+        size: 13500000,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-010/flipper-z-f7-update-flpw-010.zip`,
+        digest: "sha512:not-sha256",
+      },
+      {
+        name: "flipper-z-f7-full-flpw-010.dfu",
+        size: 900000,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-010/flipper-z-f7-full-flpw-010.dfu`,
+        digest: "sha256:short",
+      },
+    ],
+  });
+
+  assert.equal(trimmed.assets[0].sha256, lower);
+  assert.equal("sha256" in trimmed.assets[1], false);
+  assert.equal("sha256" in trimmed.assets[2], false);
+
+  // Without sumsByTag, falls back to asset.sha256 then ""
+  const fromDigest = buildDirectory([trimmed], "https://flipware-fw.dev");
+  assert.equal(fromDigest.channels[0].versions[0].files[0].sha256, lower);
+  assert.equal(fromDigest.channels[0].versions[0].files[1].sha256, "");
+  assert.equal(fromDigest.channels[0].versions[0].files[2].sha256, "");
+
+  // With sumsByTag, sumsByTag takes precedence over asset.sha256
+  const fromSums = buildDirectory([trimmed], "https://flipware-fw.dev", {
+    "flpw-010": { "flipper-z-f7-update-flpw-010.tgz": sumSha },
+  });
+  assert.equal(fromSums.channels[0].versions[0].files[0].sha256, sumSha);
+});
+
+test("/firmware/directory.json uses GitHub asset digests in 1 outbound fetch across 30 releases (regression)", async () => {
+  const thirty = makeMockReleases(30, { withDigest: true, withSums: true });
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        if (url.startsWith("https://api.github.com/")) return Response.json(thirty);
+        throw new Error(`Unexpected SHA256SUMS fetch: ${url}`);
+      },
+      async (seen) => {
+        const res = await callCached("/firmware/directory.json");
+        assert.equal(res.status, 200);
+        assert.equal(res.headers.get("cache-control"), "public, max-age=300");
+        assert.equal(seen.length, 1);
+        const body = await res.json();
+        const versions = body.channels.find((c) => c.id === "release").versions;
+        assert.equal(versions.length, 30);
+        for (let i = 0; i < 30; i++) {
+          const num = String(i + 1).padStart(3, "0");
+          const expectedSha = num.repeat(22).slice(0, 64);
+          assert.equal(versions[i].files[0].sha256, expectedSha);
+        }
+        assert.ok(store.has("https://flipware-fw.dev/firmware/directory.json"));
+      },
+    );
+  });
+});
+
+test("/firmware/directory.json bounds SHA256SUMS fallback to <=6 concurrent fetches and <50 subrequests across 30 releases (regression)", async () => {
+  const thirty = makeMockReleases(30, { withDigest: false, withSums: true });
+  let inFlight = 0;
+  let maxConcurrent = 0;
+  let totalSubrequests = 0;
+
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      async (url) => {
+        inFlight++;
+        maxConcurrent = Math.max(maxConcurrent, inFlight);
+        try {
+          await new Promise((r) => setTimeout(r, 5));
+          if (url.startsWith("https://api.github.com/")) {
+            totalSubrequests += 1;
+            return Response.json(thirty);
+          }
+          totalSubrequests += 2; // GitHub 302 redirect + asset response
+          const m = /\/(flpw-(\d{3}))\/SHA256SUMS$/.exec(url);
+          assert.ok(m, `unexpected url: ${url}`);
+          const sha = m[2].repeat(22).slice(0, 64);
+          return new Response(`${sha}  flipper-z-f7-update-${m[1]}.tgz\n`);
+        } finally {
+          inFlight--;
+        }
+      },
+      async (seen) => {
+        const res1 = await callCached("/firmware/directory.json");
+        assert.equal(res1.status, 200);
+        assert.equal(res1.headers.get("cache-control"), "no-store");
+        assert.ok(maxConcurrent <= 6, `expected <=6 concurrent fetches, saw ${maxConcurrent}`);
+        assert.ok(totalSubrequests < 50, `expected <50 subrequests, saw ${totalSubrequests}`);
+        assert.equal(totalSubrequests, 1 + 2 * 20);
+        assert.equal(seen.length, 21);
+        assert.equal(store.has("https://flipware-fw.dev/firmware/directory.json"), false);
+
+        // Second request reuses the 20 cached SHA256SUMS and finishes the remaining 10, then caches for 300s.
+        totalSubrequests = 0;
+        maxConcurrent = 0;
+        const res2 = await callCached("/firmware/directory.json");
+        assert.equal(res2.status, 200);
+        assert.equal(res2.headers.get("cache-control"), "public, max-age=300");
+        assert.ok(maxConcurrent <= 6, `expected <=6 concurrent fetches on pass 2, saw ${maxConcurrent}`);
+        assert.equal(totalSubrequests, 2 * 10);
+        const body2 = await res2.json();
+        const versions = body2.channels.find((c) => c.id === "release").versions;
+        assert.equal(versions.length, 30);
+        assert.ok(versions.every((v) => /^[0-9a-f]{64}$/.test(v.files[0].sha256)));
+        assert.ok(store.has("https://flipware-fw.dev/firmware/directory.json"));
+      },
+    );
+  });
+});
+
 test("/api/apps/download serves cached .fap binaries without re-fetching SHA256SUMS after eviction", async () => {
   const fapBytes = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 9, 8, 7]);
   const sumsUrl = `https://github.com/${REPO}/releases/download/flpw-dev/SHA256SUMS`;
@@ -1198,6 +1363,215 @@ test("/api/apps/download serves cached .fap binaries without re-fetching SHA256S
         assert.equal(unsignedRes.headers.get("access-control-allow-origin"), "*");
         assert.ok(!seen.includes(unsignedFapUrl), "unsigned .fap binary must not be fetched");
         assert.equal(store.has("https://flipware-fw.dev/api/apps/download/flpw-dev/unsigned.fap"), false);
+      },
+    );
+  });
+});
+
+test("/firmware/directory.json coalesces 5 concurrent cold misses into 1 GitHub API fetch (regression)", async () => {
+  const releases = makeMockReleases(5, { withDigest: true, withSums: true });
+  await withCache(async (callCached) => {
+    await withFetch(
+      async (url) => {
+        await new Promise((r) => setTimeout(r, 15));
+        if (url.startsWith("https://api.github.com/")) return Response.json(releases);
+        throw new Error(`Unexpected fetch: ${url}`);
+      },
+      async (seen) => {
+        const responses = await Promise.all(
+          Array.from({ length: 5 }, () => callCached("/firmware/directory.json")),
+        );
+        assert.equal(seen.length, 1, `expected 1 upstream fetch, got ${seen.length}`);
+        const payloads = await Promise.all(
+          responses.map(async (res) => {
+            assert.equal(res.status, 200);
+            return res.json();
+          }),
+        );
+        for (let i = 1; i < payloads.length; i++) {
+          assert.deepEqual(payloads[i], payloads[0]);
+        }
+      },
+    );
+  });
+});
+
+test("/firmware/directory.json does not cache incomplete responses when SHA256SUMS throws or returns 502 (regression)", async () => {
+  const releases = makeMockReleases(2, { withDigest: false, withSums: true });
+
+  // Case 1: SHA256SUMS returns HTTP 502
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        if (url.startsWith("https://api.github.com/")) return Response.json(releases);
+        if (url.endsWith("/flpw-001/SHA256SUMS")) {
+          return new Response(`${"1".repeat(64)}  flipper-z-f7-update-flpw-001.tgz\n`);
+        }
+        return new Response("bad gateway", { status: 502 });
+      },
+      async () => {
+        const res = await callCached("/firmware/directory.json");
+        assert.equal(res.status, 200);
+        assert.equal(res.headers.get("cache-control"), "no-store");
+        assert.equal(store.has("https://flipware-fw.dev/firmware/directory.json"), false);
+      },
+    );
+  });
+
+  // Case 2: SHA256SUMS fetch throws a network error
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        if (url.startsWith("https://api.github.com/")) return Response.json(releases);
+        throw new Error("network reset");
+      },
+      async () => {
+        const res = await callCached("/firmware/directory.json");
+        assert.equal(res.status, 200);
+        assert.equal(res.headers.get("cache-control"), "no-store");
+        assert.equal(store.has("https://flipware-fw.dev/firmware/directory.json"), false);
+      },
+    );
+  });
+});
+
+test("/firmware/directory.json benchmark: digest path drops from 31 fetches (61 subrequests) to 1 fetch and cuts cold-build wall time >80%", async () => {
+  const digestReleases = makeMockReleases(30, { withDigest: true, withSums: true });
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Simulate baseline (1 + 30 fetches with 20ms latency under Cloudflare's 6-connection limit)
+  const measureBaseline = async () => {
+    let inFlight = 0;
+    const queue = [];
+    const acquire = () =>
+      new Promise((resolve) => {
+        if (inFlight < 6) {
+          inFlight++;
+          resolve();
+        } else {
+          queue.push(resolve);
+        }
+      });
+    const release = () => {
+      inFlight--;
+      if (queue.length) {
+        inFlight++;
+        queue.shift()();
+      }
+    };
+    let fetches = 0;
+    let subrequests = 0;
+    const runFetch = async (isApi) => {
+      await acquire();
+      try {
+        fetches++;
+        subrequests += isApi ? 1 : 2;
+        await delay(isApi ? 20 : 40);
+      } finally {
+        release();
+      }
+    };
+    const t0 = performance.now();
+    await runFetch(true);
+    await Promise.all(Array.from({ length: 30 }, () => runFetch(false)));
+    return { fetches, subrequests, wallMs: performance.now() - t0 };
+  };
+
+  const baseline = await measureBaseline();
+  assert.equal(baseline.fetches, 31);
+  assert.equal(baseline.subrequests, 61);
+
+  let postFetches = 0;
+  let postSubrequests = 0;
+  let postWallMs = 0;
+  await withFetch(
+    async (url) => {
+      postFetches++;
+      postSubrequests += url.startsWith("https://api.github.com/") ? 1 : 2;
+      await delay(20);
+      if (url.startsWith("https://api.github.com/")) return Response.json(digestReleases);
+      throw new Error(`Unexpected fetch on digest fast path: ${url}`);
+    },
+    async () => {
+      const t0 = performance.now();
+      const res = await call("/firmware/directory.json");
+      assert.equal(res.status, 200);
+      await res.json();
+      postWallMs = performance.now() - t0;
+    },
+  );
+
+  assert.equal(postFetches, 1);
+  assert.equal(postSubrequests, 1);
+  const reduction = 1 - postWallMs / baseline.wallMs;
+  assert.ok(
+    reduction > 0.8,
+    `expected >80% cold-build wall time reduction (baseline=${baseline.wallMs.toFixed(1)}ms, post=${postWallMs.toFixed(1)}ms, reduction=${(reduction * 100).toFixed(1)}%)`,
+  );
+});
+
+test("/firmware/directory.json checks newest asset digest via selectAsset on multi-asset flpw-dev", async () => {
+  const shaOld = "a".repeat(64);
+  const shaNew = "b".repeat(64);
+  const devRelease = {
+    tag_name: "flpw-dev",
+    name: "flpw-dev",
+    prerelease: true,
+    draft: false,
+    published_at: "2026-12-12T00:00:00Z",
+    html_url: `https://github.com/${REPO}/releases/tag/flpw-dev`,
+    body: "Dev notes",
+    assets: [
+      {
+        name: "flipper-z-f7-update-flpw-dev-11111111.tgz",
+        size: 13000000,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+        digest: `sha256:${shaOld}`,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-update-flpw-dev-11111111.tgz`,
+      },
+      {
+        name: "flipper-z-f7-update-flpw-dev-22222222.tgz",
+        size: 13200000,
+        created_at: "2026-12-12T00:00:00Z",
+        updated_at: "2026-12-12T00:00:00Z",
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-update-flpw-dev-22222222.tgz`,
+      },
+      {
+        name: "SHA256SUMS",
+        size: 200,
+        created_at: "2026-12-12T00:00:00Z",
+        updated_at: "2026-12-12T00:00:00Z",
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/SHA256SUMS`,
+      },
+    ],
+  };
+
+  const trimmed = trimRelease(devRelease);
+  assert.equal(trimmed.assets[0].sha256, shaOld);
+  assert.equal(trimmed.assets[0].updated_at, "2026-12-01T00:00:00Z");
+  assert.equal(trimmed.assets[1].sha256, undefined);
+  assert.equal(trimmed.assets[1].updated_at, "2026-12-12T00:00:00Z");
+
+  let sumsFetched = 0;
+  await withCache(async () => {
+    await withFetch(
+      (url) => {
+        if (url.startsWith("https://api.github.com/")) return Response.json([devRelease]);
+        if (url.endsWith("/flpw-dev/SHA256SUMS")) {
+          sumsFetched++;
+          return new Response(`${shaNew}  flipper-z-f7-update-flpw-dev-22222222.tgz\n`);
+        }
+        return new Response("not found", { status: 404 });
+      },
+      async () => {
+        const res = await call("/firmware/directory.json");
+        assert.equal(res.status, 200);
+        assert.equal(sumsFetched, 1);
+        const body = await res.json();
+        const devCh = body.channels.find((c) => c.id === "development");
+        assert.equal(devCh.versions[0].files[0].sha256, shaNew);
+        assert.match(devCh.versions[0].files[0].url, /22222222\.tgz$/);
       },
     );
   });
