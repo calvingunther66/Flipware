@@ -2387,10 +2387,14 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
   border-bottom: 0;
 }
 
-.cli-history-item:hover:not(:disabled),
+.cli-history-item:hover:not(:disabled) {
+  background: var(--bg);
+}
+
 .cli-history-item:focus-visible {
   background: var(--bg);
-  outline: none;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .cli-history-item:disabled {
