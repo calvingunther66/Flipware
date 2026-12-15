@@ -32,6 +32,9 @@ const PACKAGE_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.tgz$/;
 const UPDATE_ZIP_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.zip$/;
 const FULL_DFU_RE = /^flipper-z-f7-full-[A-Za-z0-9._-]+\.dfu$/;
 const SDK_RE = /^flipper-z-f7-sdk-[A-Za-z0-9._-]+\.zip$/;
+const CORE2_FIRMWARE_RE = /^flipper-z-any-core2_firmware-[A-Za-z0-9._-]+\.tgz$/;
+const SCRIPTS_RE = /^flipper-z-any-scripts-[A-Za-z0-9._-]+\.tgz$/;
+const RESOURCES_RE = /^flipper-z-f7-resources-[A-Za-z0-9._-]+\.tgz$/;
 const FAP_RE = /^[A-Za-z0-9._-]+\.fap$/;
 const TAG_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const LIST_TTL = 300; // seconds
@@ -72,14 +75,24 @@ function matchedDirectoryAssets(release) {
 }
 
 const DIRECTORY_FILE_TYPES = [
-  { re: PACKAGE_RE, type: "update_tgz" },
-  { re: UPDATE_ZIP_RE, type: "update_zip" },
-  { re: FULL_DFU_RE, type: "full_dfu" },
-  { re: SDK_RE, type: "sdk_zip" },
+  { re: PACKAGE_RE, type: "update_tgz", target: "f7" },
+  { re: UPDATE_ZIP_RE, type: "update_zip", target: "f7" },
+  { re: FULL_DFU_RE, type: "full_dfu", target: "f7" },
+  { re: SDK_RE, type: "sdk_zip", target: "f7" },
+  { re: CORE2_FIRMWARE_RE, type: "core2_firmware_tgz", target: "any" },
+  { re: SCRIPTS_RE, type: "scripts_tgz", target: "any" },
+  { re: RESOURCES_RE, type: "resources_tgz", target: "f7" },
 ];
 
 function downloadContentType(file) {
-  if (PACKAGE_RE.test(file)) return "application/gzip";
+  if (
+    PACKAGE_RE.test(file) ||
+    CORE2_FIRMWARE_RE.test(file) ||
+    SCRIPTS_RE.test(file) ||
+    RESOURCES_RE.test(file)
+  ) {
+    return "application/gzip";
+  }
   if (UPDATE_ZIP_RE.test(file) || SDK_RE.test(file)) return "application/zip";
   if (FULL_DFU_RE.test(file)) return "application/octet-stream";
   if (file === "SHA256SUMS") return "text/plain; charset=utf-8";
@@ -126,24 +139,29 @@ function isCorsPath(pathname) {
   );
 }
 
+function pickNewestVersion(current, candidate) {
+  if (!current) return candidate;
+  return candidate.timestamp > current.timestamp ? candidate : current;
+}
+
 /** Build a Momentum / Official Firmware compatible directory.json object. */
 export function buildDirectory(releases, origin, sumsByTag = {}) {
-  const stableVersions = [];
-  const rcVersions = [];
-  const devVersions = [];
+  let latestStable = null;
+  let latestRc = null;
+  let latestDev = null;
 
   for (const r of releases || []) {
     const assets = Array.isArray(r.assets) ? r.assets : [];
     const sums = sumsByTag[r.tag] || {};
     const files = [];
 
-    for (const { re, type } of DIRECTORY_FILE_TYPES) {
+    for (const { re, type, target } of DIRECTORY_FILE_TYPES) {
       const asset = selectAsset(assets, re, sums);
       if (!asset) continue;
       const assetSha = isValidSha256(asset.sha256) ? asset.sha256.toLowerCase() : "";
       files.push({
         url: `${origin}/api/download/${encodeURIComponent(r.tag)}/${encodeURIComponent(asset.name)}`,
-        target: "f7",
+        target,
         type,
         sha256: sums[asset.name] || assetSha || "",
       });
@@ -161,36 +179,36 @@ export function buildDirectory(releases, origin, sumsByTag = {}) {
 
     const channel = r.channel || classifyChannel(r);
     if (channel === "release" && !r.prerelease) {
-      stableVersions.push(entry);
+      latestStable = pickNewestVersion(latestStable, entry);
     } else if (channel === "rc" || (channel === "release" && r.prerelease)) {
-      rcVersions.push(entry);
+      latestRc = pickNewestVersion(latestRc, entry);
     } else {
-      devVersions.push(entry);
+      latestDev = pickNewestVersion(latestDev, entry);
     }
   }
 
-  return {
-    channels: [
-      {
-        id: "release",
-        title: "Release",
-        description: "Stable Flipware releases",
-        versions: stableVersions,
-      },
-      {
-        id: "release-candidate",
-        title: "Release-Candidate",
-        description: "Pre-release candidates for the next Flipware release",
-        versions: rcVersions,
-      },
-      {
-        id: "development",
-        title: "Development",
-        description: "Rolling development builds from dev",
-        versions: devVersions,
-      },
-    ],
-  };
+  const channels = [
+    {
+      id: "release",
+      title: "Release",
+      description: "Stable Flipware releases",
+      versions: latestStable ? [latestStable] : [],
+    },
+    {
+      id: "release-candidate",
+      title: "Release-Candidate",
+      description: "Pre-release candidates for the next Flipware release",
+      versions: latestRc ? [latestRc] : [],
+    },
+    {
+      id: "development",
+      title: "Development",
+      description: "Rolling development builds from dev",
+      versions: latestDev ? [latestDev] : [],
+    },
+  ].filter((ch) => ch.versions.length > 0);
+
+  return { channels };
 }
 
 function json(data, status = 200, extra = {}) {
@@ -359,7 +377,7 @@ async function download(request, env, ctx, tag, file) {
   const contentType = downloadContentType(file);
   if (!TAG_RE.test(tag) || !contentType) {
     return json(
-      { error: "Only update packages (.tgz, .zip), full .dfu images, SDK archives (.zip), and SHA256SUMS of flipware releases can be downloaded here." },
+      { error: "Only update packages (.tgz, .zip), repair archives (.tgz), full .dfu images, SDK archives (.zip), and SHA256SUMS of flipware releases can be downloaded here." },
       400,
       CORS_HEADERS,
     );

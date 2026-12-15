@@ -97,6 +97,9 @@ jobs:
           mkdir release-files
           for f in "flipper-z-f7-update-$TAG.tgz" "flipper-z-f7-update-$TAG.zip" \
                    "flipper-z-f7-full-$TAG.dfu" "flipper-z-f7-sdk-$TAG.zip" \
+                   "flipper-z-any-core2_firmware-$TAG.tgz" \
+                   "flipper-z-any-scripts-$TAG.tgz" \
+                   "flipper-z-f7-resources-$TAG.tgz" \
                    "flipware-auth-macos.tar.gz" "flipware-auth-windows.zip" \
                    "flipware-auth-linux.tar.gz" ; do
             found=$(find packages -type f -name "$f" | head -n1)
@@ -128,7 +131,8 @@ jobs:
           set -e
           shopt -s nullglob
           python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
-            release-files/flipper-z-f7-* release-files/flipware-auth-* \
+            release-files/flipper-z-f7-* release-files/flipper-z-any-* \
+            release-files/flipware-auth-* \
             release-files/flipware-vgm-*.uf2 \
             release-files/catalog.json release-files/*.fap
           (cd release-files && sha256sum --check SHA256SUMS)
