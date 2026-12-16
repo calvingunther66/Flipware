@@ -120,7 +120,7 @@
         <div class="docs-content">
 <p>Flipware installs like any Flipper firmware update: you give the Flipper an update package and its updater does the rest. There are two ways to hand it the package, and the same steps work whether the Flipper runs the official firmware, Momentum, Unleashed or an older Flipware.</p>
 <p>Get the files from the <a href="https://github.com/calvingunther66/Flipware/releases/latest">latest release</a>.</p>
-<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th>File</th><th>Use it for</th></tr></thead><tbody><tr><td><code>flipper-z-f7-update-&lt;tag&gt;.tgz</code></td><td>Installing with qFlipper (the easy way)</td></tr><tr><td><code>flipper-z-f7-update-&lt;tag&gt;.zip</code></td><td>Installing from the SD card, without a computer app</td></tr><tr><td><code>flipper-z-f7-full-&lt;tag&gt;.dfu</code></td><td>Recovery only, when the Flipper does not boot (see <a href="#if-it-goes-wrong">If it goes wrong</a>)</td></tr><tr><td><code>flipper-z-f7-sdk-&lt;tag&gt;.zip</code></td><td>Building apps against this release (API 88.3)</td></tr><tr><td><code>catalog.json</code> and <code>*.fap</code></td><td>Signed ABI-matched app catalog served at <a href="https://flipware-fw.dev/apps/">flipware-fw.dev/apps</a></td></tr><tr><td><code>SHA256SUMS</code></td><td>Checking that a download is intact</td></tr></tbody></table></div>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th>File</th><th>Use it for</th></tr></thead><tbody><tr><td><code>flipper-z-f7-update-&lt;tag&gt;.tgz</code></td><td>Installing with qFlipper (the easy way)</td></tr><tr><td><code>flipper-z-f7-update-&lt;tag&gt;.zip</code></td><td>Installing from the SD card, without a computer app</td></tr><tr><td><code>flipware-vgm-&lt;tag&gt;.uf2</code></td><td>Video Game Module firmware for HDMI/USB desktop streaming and coprocessor offload (see <a href="#install-video-game-module-firmware">Install Video Game Module firmware</a>)</td></tr><tr><td><code>flipper-z-f7-full-&lt;tag&gt;.dfu</code></td><td>Recovery only, when the Flipper does not boot (see <a href="#if-it-goes-wrong">If it goes wrong</a>)</td></tr><tr><td><code>flipper-z-f7-sdk-&lt;tag&gt;.zip</code></td><td>Building apps against this release (API 88.3)</td></tr><tr><td><code>catalog.json</code> and <code>*.fap</code></td><td>Signed ABI-matched app catalog served at <a href="https://flipware-fw.dev/apps/">flipware-fw.dev/apps</a></td></tr><tr><td><code>SHA256SUMS</code></td><td>Checking that a download is intact</td></tr></tbody></table></div>
 <p><code>&lt;tag&gt;</code> is the release name, for example <code>flpw-001</code>. Releases whose name ends in <code>-rcN</code> are release candidates, marked as pre-release on the releases page; use them only if you want to help test.</p>
 <p><code>flpw-001</code> was published by hand, under the git tag <code>v1.0.0</code>. It has the <code>.tgz</code>, the <code>.zip</code> and the SDK zip, but <strong>no <code>.dfu</code> and no <code>SHA256SUMS</code></strong>. Releases from <code>flpw-002</code> on are published by the release pipeline and have all five files.</p>
 <h2 id="before-you-start">Before you start<a class="heading-anchor" href="#before-you-start" aria-hidden="true">#</a></h2>
@@ -158,6 +158,23 @@
 <li>On the Flipper, open the file browser (press <strong>Down</strong> on the main screen), open <code>update</code>, then your folder, and run <strong>Update</strong> (the <code>update.fuf</code> file).</li>
 <li>Wait for the updater to finish; the Flipper restarts on its own.</li>
 </ol>
+<h2 id="install-video-game-module-firmware">Install Video Game Module firmware<a class="heading-anchor" href="#install-video-game-module-firmware" aria-hidden="true">#</a></h2>
+<p>If you have a Flipper Video Game Module (VGM), flash <code>flipware-vgm-&lt;tag&gt;.uf2</code> onto its RP2040 to enable the 320×240 HDMI/USB desktop shell (including the browser viewer at <a href="https://flipware-fw.dev/vgm/">flipware-fw.dev/vgm</a>) and RP2040 coprocessor offload over UART.</p>
+<blockquote><p><strong>Stock VGM compatibility:</strong> You do not need to flash the VGM just to mirror your Flipper screen over HDMI. Stock VGM firmware (<code>0.1.0</code>) continues to work with Flipware for standard HDMI mirroring over RPC, while USB display streaming and coprocessor offload require Flipware VGM firmware.</p></blockquote>
+<ol>
+<li>Download <code>flipware-vgm-&lt;tag&gt;.uf2</code> (and optionally <code>SHA256SUMS</code>) from the <a href="https://github.com/calvingunther66/Flipware/releases/latest">latest Flipware release</a> or directly from <a href="https://flipware-fw.dev/vgm/">flipware-fw.dev/vgm</a>.</li>
+<li><strong>Optional: check the download.</strong> Put <code>SHA256SUMS</code> in the same folder as the <code>.uf2</code> file and run <code>sha256sum --check --ignore-missing SHA256SUMS</code> (on a Mac: <code>shasum -a 256 -c SHA256SUMS --ignore-missing</code>).</li>
+<li>Disconnect the Video Game Module from your Flipper Zero (or turn the Flipper off).</li>
+<li>Put the Video Game Module into <strong>BOOTSEL</strong> mode: hold down the <strong>BOOT</strong> button on the module, plug it into your computer with a USB-C data cable, and release the button once a removable USB drive named <strong><code>RPI-RP2</code></strong> appears.</li>
+<li>Copy <code>flipware-vgm-&lt;tag&gt;.uf2</code> onto the <strong><code>RPI-RP2</code></strong> drive. The module flashes the firmware and reboots automatically (the <code>RPI-RP2</code> drive disconnects when flashing finishes).</li>
+<li>Attach the Video Game Module to your Flipper Zero for HDMI output and coprocessor offload, or keep it connected over USB-C and open <a href="https://flipware-fw.dev/vgm/">flipware-fw.dev/vgm</a> to view and control the desktop in your browser.</li>
+</ol>
+<h3 id="revert-to-stock-vgm-firmware">Revert to Stock VGM firmware<a class="heading-anchor" href="#revert-to-stock-vgm-firmware" aria-hidden="true">#</a></h3>
+<p>To switch back to <a href="https://github.com/flipperdevices/video-game-module/releases/tag/0.1.0">Stock VGM 0.1.0</a>:</p>
+<ul>
+<li>Download the stock <code>.uf2</code> from the <a href="https://github.com/flipperdevices/video-game-module/releases/tag/0.1.0">Stock VGM 0.1.0 release</a> and copy it onto the <code>RPI-RP2</code> drive in BOOTSEL mode (steps 3–5 above), or</li>
+<li>Follow the <a href="https://docs.flipper.net/zero/video-game-module/firmware-update">official VGM update docs</a> to reinstall stock firmware using the Video Game Module Tool.</li>
+</ul>
 <h2 id="moving-over-from-momentum">Moving over from Momentum<a class="heading-anchor" href="#moving-over-from-momentum" aria-hidden="true">#</a></h2>
 <p>Flipware is built on Momentum, so this is the smoothest switch.</p>
 <ul>
@@ -182,6 +199,7 @@
 <li>The firmware and the radio stack, if the package carries a newer one. The radio update takes the longest and restarts the Flipper a few times.</li>
 <li>Files on the SD card that came with the previous firmware (its bundled apps, asset packs and databases) are removed and replaced by the ones in the new package. <strong>Files you added yourself are never removed.</strong> A bundled file you edited by hand is replaced, so keep a copy of anything like that.</li>
 <li>Everything else on the SD card stays as it is.</li>
+<li>**A package you build yourself with <code>SKIP_EXTERNAL=1</code> carries none of the bundled apps.** Installing it removes the ones the previous package brought, including their folders (for example <code>apps/GPIO/ESP</code>, <code>apps/GPIO/FlipperHTTP</code>). Install a release or CI package to get them back; <code>./fbt updater_package</code> prints a warning when <code>SKIP_EXTERNAL</code> is set.</li>
 </ul>
 <h2 id="if-it-goes-wrong">If it goes wrong<a class="heading-anchor" href="#if-it-goes-wrong" aria-hidden="true">#</a></h2>
 <ul>
@@ -208,6 +226,8 @@
           <a href="#install-with-qflipper">Install with qFlipper</a>
           <a href="#subscribe-to-the-update-channel-directoryjson" class="toc-sub">Subscribe to the update channel (directory.json)</a>
           <a href="#install-from-the-sd-card">Install from the SD card</a>
+          <a href="#install-video-game-module-firmware">Install Video Game Module firmware</a>
+          <a href="#revert-to-stock-vgm-firmware" class="toc-sub">Revert to Stock VGM firmware</a>
           <a href="#moving-over-from-momentum">Moving over from Momentum</a>
           <a href="#moving-over-from-the-official-firmware">Moving over from the official firmware</a>
           <a href="#what-the-update-changes">What the update changes</a>
