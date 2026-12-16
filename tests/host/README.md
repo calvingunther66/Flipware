@@ -29,6 +29,7 @@ and runs one test; a non-zero exit means it failed.
 | `text_scroll` | Read-only cursor wrapping in `widget_element_text_scroll.c`: baseline parity across control codes, wraps, unknown escapes, and trailing `\e`, zero `furi_string_right`/`memmove` regression check, and 4 KB benchmark (ASan and UBSan) |
 | `view_dispatcher` | `view_dispatcher_check_id` registration, lookup, removal, and re-registration lifecycle in `view_dispatcher.c` (ASan and UBSan) |
 | `abi_superset` | `targets/f7/api_symbols.csv` and `targets/f18/api_symbols.csv` Official 88.2 symbol exports and `scripts/check_abi_superset.py` validator |
+| `compress_icon` | Direct in-memory heatshrink icon decompression in `lib/toolbox/compress.c`: byte-identical parity, exact-fit/overflow/truncation checks, zero `malloc`/`calloc`/`free` calls via linker wrapping, and before/after throughput benchmark (ASan and UBSan) |
 
 Run them all with `./fbt test_host` (`ARGS="host_auth"` for one) or
 `tests/host/run.sh [name...]`. Needs `gcc`, Python 3 with `cryptography`

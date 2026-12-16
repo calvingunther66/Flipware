@@ -149,6 +149,53 @@ static void compress_test_random_comp_decomp() {
     compress_free(comp);
 }
 
+static void compress_test_icon_decode() {
+    static const size_t icon_size = 128;
+    uint8_t* raw_icon = malloc(icon_size);
+    uint8_t* compressed_icon = malloc(icon_size + 16);
+    uint8_t* uncompressed_icon = malloc(icon_size + 1);
+
+    /* Compressible pattern typical of 1-bpp UI icons */
+    for(size_t i = 0; i < icon_size; i++) {
+        raw_icon[i] = (uint8_t)((i % 8 < 4) ? 0xAA : 0x00);
+    }
+
+    Compress* comp = compress_alloc(CompressTypeHeatshrink, &compress_config_heatshrink_default);
+    size_t encoded_size = 0;
+    mu_assert(
+        compress_encode(comp, raw_icon, icon_size, compressed_icon, icon_size + 16, &encoded_size),
+        "Icon encode failed");
+    mu_assert(compressed_icon[0] == 0x01, "Expected compressed icon payload");
+    compress_free(comp);
+
+    /* Uncompressed payload prefixed with 0x00 */
+    uncompressed_icon[0] = 0x00;
+    memcpy(&uncompressed_icon[1], raw_icon, icon_size);
+
+    CompressIcon* icon_decoder = compress_icon_alloc(icon_size);
+    uint8_t* decoded_ptr = NULL;
+
+    compress_icon_decode(icon_decoder, compressed_icon, &decoded_ptr);
+    mu_assert(decoded_ptr != NULL, "Decoded compressed icon pointer is NULL");
+    mu_assert(
+        memcmp(decoded_ptr, raw_icon, icon_size) == 0,
+        "Decoded compressed icon does not match source");
+
+    decoded_ptr = NULL;
+    compress_icon_decode(icon_decoder, uncompressed_icon, &decoded_ptr);
+    mu_assert(
+        decoded_ptr == &uncompressed_icon[1],
+        "Uncompressed icon decode should return pointer into input buffer");
+    mu_assert(
+        memcmp(decoded_ptr, raw_icon, icon_size) == 0,
+        "Decoded uncompressed icon does not match source");
+
+    compress_icon_free(icon_decoder);
+    free(uncompressed_icon);
+    free(compressed_icon);
+    free(raw_icon);
+}
+
 static int32_t hs_unpacker_file_read(void* context, uint8_t* buffer, size_t size) {
     File* file = (File*)context;
     return storage_file_read(file, buffer, size);
@@ -341,6 +388,7 @@ static void compress_test_heatshrink_tar() {
 MU_TEST_SUITE(test_compress) {
     MU_RUN_TEST(compress_test_random_comp_decomp);
     MU_RUN_TEST(compress_test_reference_comp_decomp);
+    MU_RUN_TEST(compress_test_icon_decode);
     MU_RUN_TEST(compress_test_heatshrink_stream);
     MU_RUN_TEST(compress_test_heatshrink_tar);
 }
