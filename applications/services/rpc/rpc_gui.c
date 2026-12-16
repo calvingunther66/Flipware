@@ -339,6 +339,16 @@ static void rpc_system_gui_virtual_display_input_callback(InputEvent* event, voi
     rpc_send_and_release(session, &rpc_message);
 }
 
+static bool
+    rpc_system_gui_validate_frame_data(const pb_bytes_array_t* data, size_t expected_size) {
+    if(!data || data->size != expected_size) {
+        FURI_LOG_W(
+            TAG, "Invalid frame size: %zu != %zu", data ? (size_t)data->size : 0U, expected_size);
+        return false;
+    }
+    return true;
+}
+
 static void rpc_system_gui_start_virtual_display_process(const PB_Main* request, void* context) {
     furi_assert(request);
     furi_assert(context);
@@ -365,12 +375,7 @@ static void rpc_system_gui_start_virtual_display_process(const PB_Main* request,
     const pb_bytes_array_t* first_frame_data =
         request->content.gui_start_virtual_display_request.first_frame.data;
 
-    if(has_first_frame && (!first_frame_data || first_frame_data->size != buffer_size)) {
-        FURI_LOG_W(
-            TAG,
-            "Invalid first frame size: %zu (expected %zu)",
-            first_frame_data ? (size_t)first_frame_data->size : 0U,
-            buffer_size);
+    if(has_first_frame && !rpc_system_gui_validate_frame_data(first_frame_data, buffer_size)) {
         rpc_send_and_release_empty(
             session, request->command_id, PB_CommandStatus_ERROR_INVALID_PARAMETERS);
         return;
@@ -445,12 +450,7 @@ static void rpc_system_gui_virtual_display_frame_process(const PB_Main* request,
 
     size_t buffer_size = canvas_get_buffer_size(rpc_gui->gui->canvas);
     const pb_bytes_array_t* frame_data = request->content.gui_screen_frame.data;
-    if(!frame_data || frame_data->size != buffer_size) {
-        FURI_LOG_W(
-            TAG,
-            "Invalid virtual display frame size: %zu (expected %zu), ignoring packet",
-            frame_data ? (size_t)frame_data->size : 0U,
-            buffer_size);
+    if(!rpc_system_gui_validate_frame_data(frame_data, buffer_size)) {
         return;
     }
 
