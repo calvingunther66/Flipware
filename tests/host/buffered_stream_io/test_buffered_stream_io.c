@@ -1218,7 +1218,7 @@ static void run_tail_fast_path_regressions_for_stream(bool buffered) {
     assert(storage->counters.scratch_open_calls == 0);
     assert(storage->counters.scratch_remove_calls == 0);
     assert(storage->counters.truncate_calls == 1);
-    assert(storage->counters.bytes_read == 0);
+    assert(storage->counters.bytes_read == 6); /* replaced tail kept for undo */
     assert(storage->counters.bytes_written == 2);
     assert(stream_size(stream) == 6);
     assert(stream_tell(stream) == 6);
@@ -1234,7 +1234,7 @@ static void run_tail_fast_path_regressions_for_stream(bool buffered) {
     assert(storage->counters.scratch_open_calls == 0);
     assert(storage->counters.scratch_remove_calls == 0);
     assert(storage->counters.truncate_calls == 0);
-    assert(storage->counters.bytes_read == 0);
+    assert(storage->counters.bytes_read == 2);
     assert(storage->counters.bytes_written == 8);
     assert(stream_size(stream) == 12);
     assert(stream_tell(stream) == 12);
@@ -1247,7 +1247,7 @@ static void run_tail_fast_path_regressions_for_stream(bool buffered) {
     assert(storage->counters.scratch_open_calls == 0);
     assert(storage->counters.scratch_remove_calls == 0);
     assert(storage->counters.truncate_calls == 0);
-    assert(storage->counters.bytes_read == 0);
+    assert(storage->counters.bytes_read == 4);
     assert(storage->counters.bytes_written == 4);
     assert(stream_size(stream) == 12);
     assert(stream_tell(stream) == 12);
@@ -1268,6 +1268,39 @@ static void run_tail_fast_path_regressions_for_stream(bool buffered) {
     assert(stream_eof(stream));
     close_and_free_test_stream(stream, buffered);
     assert_file_equals(storage, "/tail_ops.txt", "0123ABCDWXYZ");
+
+    /* 7b. Failed write_callback while replacing the tail puts the old tail back */
+    stream = open_test_stream(storage, "/tail_ops.txt", buffered);
+    assert(stream_seek(stream, 4, StreamOffsetFromStart));
+    mock_storage_reset_counters(storage);
+    /* Partial write longer than the replaced tail */
+    assert(!stream_delete_and_insert(stream, 8, failing_partial_write_cb, "PARTIAL_GARBAGE"));
+    assert(storage->counters.scratch_open_calls == 0);
+    assert(stream_size(stream) == 12);
+    assert(stream_tell(stream) == 4);
+    close_and_free_test_stream(stream, buffered);
+    assert_file_equals(storage, "/tail_ops.txt", "0123ABCDWXYZ");
+    /* Partial write shorter than the replaced tail */
+    stream = open_test_stream(storage, "/tail_ops.txt", buffered);
+    assert(stream_seek(stream, 2, StreamOffsetFromStart));
+    assert(!stream_delete_and_insert(stream, 10, failing_partial_write_cb, "zz"));
+    assert(stream_size(stream) == 12);
+    close_and_free_test_stream(stream, buffered);
+    assert_file_equals(storage, "/tail_ops.txt", "0123ABCDWXYZ");
+
+    /* 7c. A tail too big to keep in RAM takes the scratch path, and a failed write keeps it */
+    {
+        char big[700];
+        memset(big, 'q', sizeof(big) - 1);
+        big[sizeof(big) - 1] = '\0';
+        mock_storage_seed(storage, "/big_tail.txt", big);
+        stream = open_test_stream(storage, "/big_tail.txt", buffered);
+        mock_storage_reset_counters(storage);
+        assert(!stream_delete_and_insert(stream, 699, failing_partial_write_cb, "PARTIAL"));
+        assert(storage->counters.scratch_open_calls == 1);
+        close_and_free_test_stream(stream, buffered);
+        assert_file_equals(storage, "/big_tail.txt", big);
+    }
 
     /* 8. Mid-file insert, mid-file delete, and mid-file replace use scratchpad and preserve tail */
     stream = open_test_stream(storage, "/tail_ops.txt", buffered);
