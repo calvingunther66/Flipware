@@ -77,9 +77,9 @@ What is planned for the next year, stage by stage, is in
 How to use each Flipware feature, which ones have been tested on a device,
 how to install and build, and how to contribute are in the
 [wiki](https://github.com/calvingunther66/flipware/wiki).
-For troubleshooting questions and community Q&A, use
-[GitHub Discussions](https://github.com/calvingunther66/Flipware/discussions);
-for bug reports and feature requests, open an
+For troubleshooting, start with the
+[install guide](https://github.com/calvingunther66/Flipware/blob/dev/documentation/Install.md);
+for questions, bug reports and feature requests, open an
 [issue](https://github.com/calvingunther66/Flipware/issues/new/choose).
 
 ## Install

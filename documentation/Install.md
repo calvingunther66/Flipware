@@ -226,7 +226,5 @@ other custom firmware.
   full step-by-step instructions and additional hardware reset combos, see the
   [Official Firmware recovery guide](https://docs.flipper.net/zero/basics/firmware-update/firmware-recovery)
   and [KeyCombo.md](KeyCombo.md).
-- **Anything else**: ask troubleshooting questions in
-  [GitHub Discussions](https://github.com/calvingunther66/Flipware/discussions),
-  or [open an issue](https://github.com/calvingunther66/Flipware/issues/new/choose)
-  for bug reports with the firmware you came from and what the screen showed.
+- **Anything else**: [open an issue](https://github.com/calvingunther66/Flipware/issues/new/choose)
+  with the firmware you came from and what the screen showed.

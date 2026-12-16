@@ -634,8 +634,7 @@ ${refLinks}
           <ul class="links">
             <li><a href="https://github.com/calvingunther66/flipware/blob/dev/ROADMAP.md">Roadmap</a> <span>what's planned, stage by stage</span></li>
             <li><a href="https://github.com/calvingunther66/flipware/blob/dev/CHANGELOG.md">Changelog</a> <span>every change, by release</span></li>
-            <li><a href="https://github.com/calvingunther66/Flipware/discussions">Discussions</a> <span>troubleshooting questions and community Q&amp;A</span></li>
-            <li><a href="https://github.com/calvingunther66/flipware/issues">Issues</a> <span>report a bug or ask for a feature</span></li>
+            <li><a href="https://github.com/calvingunther66/flipware/issues">Issues</a> <span>ask a question, report a bug or ask for a feature</span></li>
           </ul>
         </section>
       </div>
