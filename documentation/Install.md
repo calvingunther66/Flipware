@@ -11,6 +11,7 @@ Get the files from the [latest release](https://github.com/calvingunther66/Flipw
 | ---- | ---------- |
 | `flipper-z-f7-update-<tag>.tgz` | Installing with qFlipper (the easy way) |
 | `flipper-z-f7-update-<tag>.zip` | Installing from the SD card, without a computer app |
+| `flipware-vgm-<tag>.uf2` | Video Game Module firmware for HDMI/USB desktop streaming and coprocessor offload (see [Install Video Game Module firmware](#install-video-game-module-firmware)) |
 | `flipper-z-f7-full-<tag>.dfu` | Recovery only, when the Flipper does not boot (see [If it goes wrong](#if-it-goes-wrong)) |
 | `flipper-z-f7-sdk-<tag>.zip` | Building apps against this release (API 88.3) |
 | `catalog.json` and `*.fap` | Signed ABI-matched app catalog served at [flipware-fw.dev/apps](https://flipware-fw.dev/apps/) |
@@ -91,6 +92,48 @@ For when you have no computer handy, or qFlipper will not talk to the Flipper.
    open `update`, then your folder, and run **Update** (the `update.fuf` file).
 4. Wait for the updater to finish; the Flipper restarts on its own.
 
+## Install Video Game Module firmware
+
+If you have a Flipper Video Game Module (VGM), flash `flipware-vgm-<tag>.uf2`
+onto its RP2040 to enable the 320×240 HDMI/USB desktop shell (including the
+browser viewer at [flipware-fw.dev/vgm](https://flipware-fw.dev/vgm/)) and
+RP2040 coprocessor offload over UART.
+
+> **Stock VGM compatibility:** You do not need to flash the VGM just to mirror
+> your Flipper screen over HDMI. Stock VGM firmware (`0.1.0`) continues to work
+> with Flipware for standard HDMI mirroring over RPC, while USB display
+> streaming and coprocessor offload require Flipware VGM firmware.
+
+1. Download `flipware-vgm-<tag>.uf2` (and optionally `SHA256SUMS`) from the
+   [latest Flipware release](https://github.com/calvingunther66/Flipware/releases/latest)
+   or directly from [flipware-fw.dev/vgm](https://flipware-fw.dev/vgm/).
+2. **Optional: check the download.** Put `SHA256SUMS` in the same folder as the
+   `.uf2` file and run `sha256sum --check --ignore-missing SHA256SUMS` (on a
+   Mac: `shasum -a 256 -c SHA256SUMS --ignore-missing`).
+3. Disconnect the Video Game Module from your Flipper Zero (or turn the Flipper
+   off).
+4. Put the Video Game Module into **BOOTSEL** mode: hold down the **BOOT**
+   button on the module, plug it into your computer with a USB-C data cable,
+   and release the button once a removable USB drive named **`RPI-RP2`**
+   appears.
+5. Copy `flipware-vgm-<tag>.uf2` onto the **`RPI-RP2`** drive. The module
+   flashes the firmware and reboots automatically (the `RPI-RP2` drive
+   disconnects when flashing finishes).
+6. Attach the Video Game Module to your Flipper Zero for HDMI output and
+   coprocessor offload, or keep it connected over USB-C and open
+   [flipware-fw.dev/vgm](https://flipware-fw.dev/vgm/) to view and control the
+   desktop in your browser.
+
+### Revert to Stock VGM firmware
+
+To switch back to [Stock VGM 0.1.0](https://github.com/flipperdevices/video-game-module/releases/tag/0.1.0):
+
+- Download the stock `.uf2` from the
+  [Stock VGM 0.1.0 release](https://github.com/flipperdevices/video-game-module/releases/tag/0.1.0)
+  and copy it onto the `RPI-RP2` drive in BOOTSEL mode (steps 3–5 above), or
+- Follow the [official VGM update docs](https://docs.flipper.net/zero/video-game-module/firmware-update)
+  to reinstall stock firmware using the Video Game Module Tool.
+
 ## Moving over from Momentum
 
 Flipware is built on Momentum, so this is the smoothest switch.
@@ -151,6 +194,11 @@ other custom firmware.
   package. **Files you added yourself are never removed.** A bundled file you
   edited by hand is replaced, so keep a copy of anything like that.
 - Everything else on the SD card stays as it is.
+- **A package you build yourself with `SKIP_EXTERNAL=1` carries none of the
+  bundled apps.** Installing it removes the ones the previous package brought,
+  including their folders (for example `apps/GPIO/ESP`, `apps/GPIO/FlipperHTTP`).
+  Install a release or CI package to get them back; `./fbt updater_package` prints a
+  warning when `SKIP_EXTERNAL` is set.
 
 ## If it goes wrong
 
@@ -178,7 +226,5 @@ other custom firmware.
   full step-by-step instructions and additional hardware reset combos, see the
   [Official Firmware recovery guide](https://docs.flipper.net/zero/basics/firmware-update/firmware-recovery)
   and [KeyCombo.md](KeyCombo.md).
-- **Anything else**: ask troubleshooting questions in
-  [GitHub Discussions](https://github.com/calvingunther66/Flipware/discussions),
-  or [open an issue](https://github.com/calvingunther66/Flipware/issues/new/choose)
-  for bug reports with the firmware you came from and what the screen showed.
+- **Anything else**: [open an issue](https://github.com/calvingunther66/Flipware/issues/new/choose)
+  with the firmware you came from and what the screen showed.

@@ -339,6 +339,16 @@ static void rpc_system_gui_virtual_display_input_callback(InputEvent* event, voi
     rpc_send_and_release(session, &rpc_message);
 }
 
+static bool
+    rpc_system_gui_validate_frame_data(const pb_bytes_array_t* data, size_t expected_size) {
+    if(!data || data->size != expected_size) {
+        FURI_LOG_W(
+            TAG, "Invalid frame size: %zu != %zu", data ? (size_t)data->size : 0U, expected_size);
+        return false;
+    }
+    return true;
+}
+
 static void rpc_system_gui_start_virtual_display_process(const PB_Main* request, void* context) {
     furi_assert(request);
     furi_assert(context);
@@ -359,14 +369,22 @@ static void rpc_system_gui_start_virtual_display_process(const PB_Main* request,
     // Using display framebuffer size as an XBM buffer size is like comparing apples and oranges
     // Glad they both are 1024 for now
     size_t buffer_size = canvas_get_buffer_size(rpc_gui->gui->canvas);
+
+    const bool has_first_frame =
+        request->content.gui_start_virtual_display_request.has_first_frame;
+    const pb_bytes_array_t* first_frame_data =
+        request->content.gui_start_virtual_display_request.first_frame.data;
+
+    if(has_first_frame && !rpc_system_gui_validate_frame_data(first_frame_data, buffer_size)) {
+        rpc_send_and_release_empty(
+            session, request->command_id, PB_CommandStatus_ERROR_INVALID_PARAMETERS);
+        return;
+    }
+
     rpc_gui->virtual_display_buffer = malloc(buffer_size);
 
-    if(request->content.gui_start_virtual_display_request.has_first_frame) {
-        size_t buffer_size = canvas_get_buffer_size(rpc_gui->gui->canvas);
-        memcpy(
-            rpc_gui->virtual_display_buffer,
-            request->content.gui_start_virtual_display_request.first_frame.data->bytes,
-            buffer_size);
+    if(has_first_frame) {
+        memcpy(rpc_gui->virtual_display_buffer, first_frame_data->bytes, buffer_size);
         rpc_gui->virtual_display_not_empty = true;
     }
 
@@ -431,10 +449,12 @@ static void rpc_system_gui_virtual_display_frame_process(const PB_Main* request,
     }
 
     size_t buffer_size = canvas_get_buffer_size(rpc_gui->gui->canvas);
-    memcpy(
-        rpc_gui->virtual_display_buffer,
-        request->content.gui_screen_frame.data->bytes,
-        buffer_size);
+    const pb_bytes_array_t* frame_data = request->content.gui_screen_frame.data;
+    if(!rpc_system_gui_validate_frame_data(frame_data, buffer_size)) {
+        return;
+    }
+
+    memcpy(rpc_gui->virtual_display_buffer, frame_data->bytes, buffer_size);
     rpc_gui->virtual_display_not_empty = true;
     view_port_update(rpc_gui->virtual_display_view_port);
 

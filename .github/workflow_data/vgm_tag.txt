@@ -1,0 +1,6 @@
+# Pinned calvingunther66/video-game-module release tag bundled into tagged
+# Flipware releases (.github/workflows/release.yml).
+#
+# Blank lines and `#` comments are ignored. Update this tag before cutting a
+# Flipware release whenever a newer Video Game Module firmware release ships.
+v1.0.0

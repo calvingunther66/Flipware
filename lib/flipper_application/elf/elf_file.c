@@ -501,7 +501,7 @@ typedef enum {
     SectionTypeFastRelData = 1 << 6,
 } SectionType;
 
-static bool elf_load_debug_link(ELFFile* elf, Elf32_Shdr* section_header) {
+static bool elf_load_debug_link(ELFFile* elf, const Elf32_Shdr* section_header) {
     elf->debug_link_info.debug_link_size = section_header->sh_size;
     elf->debug_link_info.debug_link = elf_try_malloc(section_header->sh_size);
     if(!elf->debug_link_info.debug_link) {
@@ -531,7 +531,7 @@ typedef struct {
 } SectionTypeInfo;
 
 static ELFLoadSectionResult
-    elf_load_section_data(ELFFile* elf, ELFSection* section, Elf32_Shdr* section_header) {
+    elf_load_section_data(ELFFile* elf, ELFSection* section, const Elf32_Shdr* section_header) {
     if(section_header->sh_size == 0) {
         FURI_LOG_D(TAG, "No data for section");
         return ELFLoadSectionResultSuccess;
@@ -571,9 +571,8 @@ static ELFLoadSectionResult
 static SectionTypeInfo elf_preload_section(
     ELFFile* elf,
     size_t section_idx,
-    Elf32_Shdr* section_header,
-    FuriString* name_string) {
-    const char* name = furi_string_get_cstr(name_string);
+    const Elf32_Shdr* section_header,
+    const char* name) {
     SectionTypeInfo info;
 
 #ifdef ELF_DEBUG_LOG
@@ -927,6 +926,9 @@ ELFFile* elf_file_alloc(Storage* storage, const ElfApiInterface* api_interface) 
     AddressCache_init(elf->trampoline_cache);
     elf->trampoline_cache_freed = false;
     elf->trampoline_slabs = NULL;
+    elf->fapmeta_span = (ELFSectionSpan){0};
+    elf->fapassets_span = (ELFSectionSpan){0};
+    elf->section_table_scanned = false;
     elf->init_array_called = false;
     return elf;
 }
@@ -986,134 +988,219 @@ bool elf_file_open(ELFFile* elf, const char* path) {
     elf->section_table = h.e_shoff;
     elf->section_table_strings = sH.sh_offset;
     elf->section_table_strings_size = sH.sh_size;
+    elf->fapmeta_span = (ELFSectionSpan){0};
+    elf->fapassets_span = (ELFSectionSpan){0};
+    elf->section_table_scanned = false;
     return true;
-}
-
-ElfLoadSectionTableResult elf_file_load_section_table(ELFFile* elf) {
-    SectionType loaded_sections = 0;
-    FuriString* name = furi_string_alloc();
-    ElfLoadSectionTableResult result = ElfLoadSectionTableResultSuccess;
-
-    FURI_LOG_D(TAG, "Scan ELF indexs...");
-
-    for(size_t section_idx = 1; section_idx < elf->sections_count; section_idx++) {
-        Elf32_Shdr section_header;
-
-        furi_string_reset(name);
-        if(!elf_read_section(elf, section_idx, &section_header, name)) {
-            loaded_sections = 0;
-            break;
-        }
-
-        FURI_LOG_D(
-            TAG, "Preloading data for section #%d %s", section_idx, furi_string_get_cstr(name));
-        SectionTypeInfo section_type_info =
-            elf_preload_section(elf, section_idx, &section_header, name);
-        loaded_sections |= section_type_info.type;
-
-        if(section_type_info.result != ELFLoadSectionResultSuccess) {
-            if(section_type_info.result == ELFLoadSectionResultNoMemory) {
-                FURI_LOG_E(TAG, "Not enough memory");
-                result = ElfLoadSectionTableResultNoMemory;
-            } else if(section_type_info.result == ELFLoadSectionResultError) {
-                FURI_LOG_E(TAG, "Error loading section");
-                result = ElfLoadSectionTableResultError;
-            }
-
-            loaded_sections = 0;
-            break;
-        }
-    }
-
-    furi_string_free(name);
-
-    if(result != ElfLoadSectionTableResultSuccess) {
-        return result;
-    } else {
-        bool sections_valid =
-            IS_FLAGS_SET(loaded_sections, SectionTypeSymTab | SectionTypeStrTab) |
-            IS_FLAGS_SET(loaded_sections, SectionTypeFastRelData);
-        if(sections_valid) {
-            return ElfLoadSectionTableResultSuccess;
-        } else {
-            FURI_LOG_E(TAG, "No valid sections found");
-            return ElfLoadSectionTableResultError;
-        }
-    }
 }
 
 #define ELF_SECTION_BATCH      8
 #define ELF_SHSTRTAB_CACHE_MAX 1024
 
-static bool elf_find_section_fast(ELFFile* elf, const char* name, Elf32_Shdr* found) {
-    // Used for the manifest lookup done for every .fap in a folder listing.
-    // Reading one 40-byte header and one name per section costs about six
-    // storage round trips per section; instead read the headers in batches
-    // and the section-name table in one go. Everything here is temporary.
-    Elf32_Shdr* headers = elf_try_malloc(sizeof(Elf32_Shdr) * ELF_SECTION_BATCH);
-    if(!headers) return false;
+typedef enum {
+    ELFSectionWalkContinue,
+    ELFSectionWalkStop,
+} ELFSectionWalkAction;
+
+typedef ELFSectionWalkAction (*ELFSectionWalkCallback)(
+    ELFFile* elf,
+    size_t section_idx,
+    const Elf32_Shdr* section_header,
+    const char* name,
+    void* context);
+
+static bool elf_for_each_section(ELFFile* elf, ELFSectionWalkCallback callback, void* context) {
+    if(elf->sections_count <= 1) return true;
+
+    // Read section headers in batches and cache .shstrtab once to avoid
+    // issuing per-section Storage IPCs. Fall back to stack single-header reads
+    // and on-demand name reads if scratch allocations fail or .shstrtab is large.
+    Elf32_Shdr header_fallback;
+    Elf32_Shdr* headers_heap = elf_try_malloc(sizeof(Elf32_Shdr) * ELF_SECTION_BATCH);
+    Elf32_Shdr* headers = headers_heap ? headers_heap : &header_fallback;
+    size_t batch_cap = headers_heap ? ELF_SECTION_BATCH : 1;
+
     char* names = NULL;
     size_t names_size = 0;
-    bool result = false;
-
-    do {
-        const size_t strtab_size = elf->section_table_strings_size;
-        if(strtab_size > 0 && strtab_size <= ELF_SHSTRTAB_CACHE_MAX) {
-            names = elf_try_malloc(strtab_size + 1);
-            if(names) {
-                if(storage_file_seek(elf->fd, elf->section_table_strings, true) &&
-                   storage_file_read(elf->fd, names, strtab_size) == strtab_size) {
-                    names[strtab_size] = 0;
-                    names_size = strtab_size;
-                } else {
-                    free(names);
-                    names = NULL;
-                }
+    const size_t strtab_size = elf->section_table_strings_size;
+    if(strtab_size > 0 && strtab_size <= ELF_SHSTRTAB_CACHE_MAX) {
+        names = elf_try_malloc(strtab_size + 1);
+        if(names) {
+            if(storage_file_seek(elf->fd, elf->section_table_strings, true) &&
+               storage_file_read(elf->fd, names, strtab_size) == strtab_size) {
+                names[strtab_size] = '\0';
+                names_size = strtab_size;
+            } else {
+                free(names);
+                names = NULL;
             }
         }
+    }
 
-        FuriString* section_name = names ? NULL : furi_string_alloc();
-        bool io_error = false;
+    FuriString* section_name = names ? NULL : furi_string_alloc();
+    bool io_error = false;
+    bool stopped = false;
 
-        for(size_t batch_start = 1; batch_start < elf->sections_count && !result && !io_error;
-            batch_start += ELF_SECTION_BATCH) {
-            size_t count = elf->sections_count - batch_start;
-            if(count > ELF_SECTION_BATCH) count = ELF_SECTION_BATCH;
-            size_t bytes = count * sizeof(Elf32_Shdr);
-            if(!storage_file_seek(elf->fd, SECTION_OFFSET(elf, batch_start), true) ||
-               storage_file_read(elf->fd, headers, bytes) != bytes) {
-                io_error = true;
-                break;
-            }
+    for(size_t batch_start = 1; batch_start < elf->sections_count && !stopped && !io_error;
+        batch_start += batch_cap) {
+        size_t count = elf->sections_count - batch_start;
+        if(count > batch_cap) count = batch_cap;
+        size_t bytes = count * sizeof(Elf32_Shdr);
+        // Seek explicitly before every batch read because callbacks (such as
+        // elf_load_section_data and elf_load_debug_link) reposition elf->fd.
+        if(!storage_file_seek(elf->fd, SECTION_OFFSET(elf, batch_start), true) ||
+           storage_file_read(elf->fd, headers, bytes) != bytes) {
+            io_error = true;
+            break;
+        }
 
-            for(size_t i = 0; i < count; i++) {
-                bool match;
-                if(names) {
-                    match = headers[i].sh_name < names_size &&
-                            strcmp(names + headers[i].sh_name, name) == 0;
-                } else {
-                    furi_string_reset(section_name);
-                    if(headers[i].sh_name &&
-                       !elf_read_section_name(elf, headers[i].sh_name, section_name)) {
-                        io_error = true;
-                        break;
-                    }
-                    match = furi_string_cmp_str(section_name, name) == 0;
-                }
-                if(match) {
-                    *found = headers[i];
-                    result = true;
+        for(size_t i = 0; i < count; i++) {
+            const Elf32_Shdr* shdr = &headers[i];
+            const char* name;
+            if(shdr->sh_name == 0) {
+                name = "";
+            } else if(names) {
+                if(shdr->sh_name >= names_size) {
+                    io_error = true;
                     break;
                 }
+                name = names + shdr->sh_name;
+            } else {
+                furi_string_reset(section_name);
+                if(!elf_read_section_name(elf, shdr->sh_name, section_name)) {
+                    io_error = true;
+                    break;
+                }
+                name = furi_string_get_cstr(section_name);
+            }
+
+            if(callback(elf, batch_start + i, shdr, name, context) == ELFSectionWalkStop) {
+                stopped = true;
+                break;
             }
         }
+    }
 
-        if(section_name) furi_string_free(section_name);
-    } while(false);
-
+    if(section_name) furi_string_free(section_name);
     free(names);
-    free(headers);
-    return result;
+    free(headers_heap);
+
+    return !io_error;
+}
+
+typedef struct {
+    SectionType loaded_sections;
+    ElfLoadSectionTableResult result;
+} ELFLoadSectionTableContext;
+
+static ELFSectionWalkAction elf_load_section_table_cb(
+    ELFFile* elf,
+    size_t section_idx,
+    const Elf32_Shdr* section_header,
+    const char* name,
+    void* context) {
+    ELFLoadSectionTableContext* ctx = context;
+
+    if(strcmp(name, ".fapmeta") == 0) {
+        elf->fapmeta_span = (ELFSectionSpan){
+            .offset = section_header->sh_offset,
+            .size = section_header->sh_size,
+            .present = true,
+        };
+    } else if(strcmp(name, ".fapassets") == 0) {
+        elf->fapassets_span = (ELFSectionSpan){
+            .offset = section_header->sh_offset,
+            .size = section_header->sh_size,
+            .present = true,
+        };
+    }
+
+    FURI_LOG_D(TAG, "Preloading data for section #%zu %s", section_idx, name);
+    SectionTypeInfo section_type_info =
+        elf_preload_section(elf, section_idx, section_header, name);
+    ctx->loaded_sections |= section_type_info.type;
+
+    if(section_type_info.result != ELFLoadSectionResultSuccess) {
+        if(section_type_info.result == ELFLoadSectionResultNoMemory) {
+            FURI_LOG_E(TAG, "Not enough memory");
+            ctx->result = ElfLoadSectionTableResultNoMemory;
+        } else if(section_type_info.result == ELFLoadSectionResultError) {
+            FURI_LOG_E(TAG, "Error loading section");
+            ctx->result = ElfLoadSectionTableResultError;
+        }
+
+        ctx->loaded_sections = 0;
+        return ELFSectionWalkStop;
+    }
+
+    return ELFSectionWalkContinue;
+}
+
+ElfLoadSectionTableResult elf_file_load_section_table(ELFFile* elf) {
+    ELFLoadSectionTableContext ctx = {
+        .loaded_sections = 0,
+        .result = ElfLoadSectionTableResultSuccess,
+    };
+
+    elf->fapmeta_span = (ELFSectionSpan){0};
+    elf->fapassets_span = (ELFSectionSpan){0};
+    elf->section_table_scanned = false;
+
+    FURI_LOG_D(TAG, "Scan ELF indexs...");
+
+    if(!elf_for_each_section(elf, elf_load_section_table_cb, &ctx)) {
+        ctx.loaded_sections = 0;
+    }
+
+    if(ctx.result != ElfLoadSectionTableResultSuccess) {
+        return ctx.result;
+    }
+
+    bool sections_valid =
+        IS_FLAGS_SET(ctx.loaded_sections, SectionTypeSymTab | SectionTypeStrTab) |
+        IS_FLAGS_SET(ctx.loaded_sections, SectionTypeFastRelData);
+    if(sections_valid) {
+        elf->section_table_scanned = true;
+        return ElfLoadSectionTableResultSuccess;
+    } else {
+        FURI_LOG_E(TAG, "No valid sections found");
+        return ElfLoadSectionTableResultError;
+    }
+}
+
+typedef struct {
+    const char* name;
+    Elf32_Shdr* found;
+    bool matched;
+} ELFFindSectionContext;
+
+static ELFSectionWalkAction elf_find_section_cb(
+    ELFFile* elf,
+    size_t section_idx,
+    const Elf32_Shdr* section_header,
+    const char* name,
+    void* context) {
+    UNUSED(elf);
+    UNUSED(section_idx);
+    ELFFindSectionContext* ctx = context;
+
+    if(strcmp(name, ctx->name) == 0) {
+        *ctx->found = *section_header;
+        ctx->matched = true;
+        return ELFSectionWalkStop;
+    }
+
+    return ELFSectionWalkContinue;
+}
+
+static bool elf_find_section_fast(ELFFile* elf, const char* name, Elf32_Shdr* found) {
+    ELFFindSectionContext ctx = {
+        .name = name,
+        .found = found,
+        .matched = false,
+    };
+
+    return elf_for_each_section(elf, elf_find_section_cb, &ctx) && ctx.matched;
 }
 
 ElfProcessSectionResult elf_process_section(
@@ -1122,10 +1209,39 @@ ElfProcessSectionResult elf_process_section(
     ElfProcessSection* process_section,
     void* context) {
     ElfProcessSectionResult result = ElfProcessSectionResultNotFound;
-    Elf32_Shdr section_header = {0};
+    size_t offset = 0;
+    size_t size = 0;
+    bool found = false;
 
-    if(elf_find_section_fast(elf, name, &section_header)) {
-        if(process_section(elf->fd, section_header.sh_offset, section_header.sh_size, context)) {
+    if(elf->section_table_scanned) {
+        const ELFSectionSpan* span = NULL;
+        if(strcmp(name, ".fapmeta") == 0) {
+            span = &elf->fapmeta_span;
+        } else if(strcmp(name, ".fapassets") == 0) {
+            span = &elf->fapassets_span;
+        }
+
+        if(span) {
+            if(!span->present) {
+                return ElfProcessSectionResultNotFound;
+            }
+            offset = span->offset;
+            size = span->size;
+            found = true;
+        }
+    }
+
+    if(!found) {
+        Elf32_Shdr section_header = {0};
+        if(elf_find_section_fast(elf, name, &section_header)) {
+            offset = section_header.sh_offset;
+            size = section_header.sh_size;
+            found = true;
+        }
+    }
+
+    if(found) {
+        if(process_section(elf->fd, offset, size, context)) {
             result = ElfProcessSectionResultSuccess;
         } else {
             result = ElfProcessSectionResultCannotProcess;

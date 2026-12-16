@@ -254,3 +254,12 @@ App(
     entry_point="get_api",
     requires=["unit_tests"],
 )
+
+App(
+    appid="test_bad_usb",
+    sources=["tests/common/*.c", "tests/bad_usb/*.c"],
+    apptype=FlipperAppType.PLUGIN,
+    entry_point="get_api",
+    requires=["unit_tests"],
+    fap_libs=["ble_profile"],
+)
