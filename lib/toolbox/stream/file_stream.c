@@ -2,6 +2,9 @@
 #include "stream_i.h"
 #include "file_stream.h"
 
+/* Largest replaced tail kept in RAM so the in-place fast path can undo a failed write */
+#define FILE_STREAM_TAIL_BACKUP_MAX 512
+
 typedef struct {
     Stream stream_base;
     Storage* storage;
@@ -151,6 +154,58 @@ static bool file_stream_delete_and_insert(
     bool result = false;
     Stream* stream = (Stream*)_stream;
 
+    size_t current_position = stream_tell(stream);
+    size_t file_size = stream_size(stream);
+
+    size_t remaining = (current_position < file_size) ? (file_size - current_position) : 0;
+    size_t size_to_delete = MIN(delete_size, remaining);
+
+    size_t size_to_copy_before = current_position;
+    size_t size_to_copy_after = remaining - size_to_delete;
+
+    /* Tail fast path: nothing follows the replaced region, so write in place
+     * instead of going through a scratch file. A failed write must leave the
+     * file as it was, like the scratch path does: an append is undone with a
+     * truncate, and a replaced tail is kept in RAM and written back. Tails too
+     * big to keep in RAM take the scratch path. */
+    if(size_to_copy_after == 0 &&
+       (!write_callback || size_to_delete <= FILE_STREAM_TAIL_BACKUP_MAX)) {
+        size_t new_position = current_position;
+        if(write_callback) {
+            uint8_t* backup = NULL;
+            if(size_to_delete > 0) {
+                backup = malloc(size_to_delete);
+                if(storage_file_read(_stream->file, backup, size_to_delete) != size_to_delete ||
+                   !storage_file_seek(_stream->file, current_position, true)) {
+                    free(backup);
+                    return false;
+                }
+            }
+            if(!write_callback(stream, ctx)) {
+                /* Put back the original tail, then cut anything written past it */
+                if(storage_file_seek(_stream->file, current_position, true)) {
+                    if(size_to_delete > 0) {
+                        storage_file_write(_stream->file, backup, size_to_delete);
+                    }
+                    storage_file_truncate(_stream->file);
+                    storage_file_seek(_stream->file, current_position, true);
+                }
+                free(backup);
+                return false;
+            }
+            free(backup);
+            new_position = stream_tell(stream);
+        }
+
+        if(new_position < file_size) {
+            if(!storage_file_truncate(_stream->file)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // open scratchpad
     Stream* scratch_stream = file_stream_alloc(_stream->storage);
 
@@ -170,15 +225,6 @@ static bool file_stream_delete_and_insert(
                FSAM_READ_WRITE,
                FSOM_CREATE_NEW))
             break;
-
-        size_t current_position = stream_tell(stream);
-        size_t file_size = stream_size(stream);
-
-        size_t size_to_delete = file_size - current_position;
-        size_to_delete = MIN(delete_size, size_to_delete);
-
-        size_t size_to_copy_before = current_position;
-        size_t size_to_copy_after = file_size - current_position - size_to_delete;
 
         // copy file from 0 to insert position to scratchpad
         if(!stream_rewind(stream)) break;
