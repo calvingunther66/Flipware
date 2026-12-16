@@ -151,6 +151,11 @@ other custom firmware.
   package. **Files you added yourself are never removed.** A bundled file you
   edited by hand is replaced, so keep a copy of anything like that.
 - Everything else on the SD card stays as it is.
+- **A package you build yourself with `SKIP_EXTERNAL=1` carries none of the
+  bundled apps.** Installing it removes the ones the previous package brought,
+  including their folders (for example `apps/GPIO/ESP`, `apps/GPIO/FlipperHTTP`).
+  Install a release or CI package to get them back; `./fbt updater_package` prints a
+  warning when `SKIP_EXTERNAL` is set.
 
 ## If it goes wrong
 
