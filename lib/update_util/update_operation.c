@@ -137,6 +137,10 @@ static bool update_operation_persist_manifest_path(Storage* storage, const char*
 }
 
 UpdatePrepareResult update_operation_prepare(const char* manifest_file_path) {
+    if(!manifest_file_path) {
+        return UpdatePrepareResultManifestPathInvalid;
+    }
+
     UpdatePrepareResult result = UpdatePrepareResultIntFull;
     Storage* storage = furi_record_open(RECORD_STORAGE);
     UpdateManifest* manifest = update_manifest_alloc();

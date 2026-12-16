@@ -10,6 +10,7 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { setCachedDeviceName } from "./connection.js";
 import { md5Async } from "./md5.js";
 import { encodeRegion } from "./protobuf.js";
 import { fetchRegions, resolveRegion, REGION_FILE_PATH } from "./region.js";
@@ -155,10 +156,13 @@ export async function inspectDevice(
       ? RADIO_STACK_TYPES[radioTypeNum] || ""
       : "";
 
+  const name = info.hardware_name || "Flipper";
+  setCachedDeviceName(info.hardware_name || "");
+
   return {
     info,
     power,
-    name: info.hardware_name || "Flipper",
+    name,
     target: info.hardware_target || "",
     region: info.hardware_region || "",
     firmware: [info.firmware_origin_fork, info.firmware_version].filter(Boolean).join(" ") || "unknown firmware",

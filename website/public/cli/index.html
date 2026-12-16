@@ -54,7 +54,7 @@
         <div id="connected-bar" class="device-bar-row" hidden>
           <div id="device-summary" class="device-summary cli-device-summary">
             <span class="cli-status-dot" aria-hidden="true"></span>
-            <span>Connected: <strong>Flipper</strong> · USB Serial</span>
+            <span>Connected: <strong id="cli-device-name">Flipper</strong> · USB Serial</span>
           </div>
           <button type="button" class="btn btn-sm" id="disconnect">Disconnect</button>
         </div>
@@ -65,6 +65,7 @@
         <div class="cli-toolbar">
           <span class="cli-toolbar-title">Terminal (10,000-line scrollback)</span>
           <div class="cli-toolbar-actions">
+            <button type="button" class="btn btn-sm cli-tool-btn" id="btn-restore-session" hidden>Restore previous session</button>
             <button type="button" class="btn btn-sm cli-tool-btn" id="btn-capture-keys" aria-pressed="false">Capture keys</button>
             <button type="button" class="btn btn-sm cli-tool-btn" id="btn-font-dec" aria-label="Decrease terminal font size">Font -</button>
             <button type="button" class="btn btn-sm cli-tool-btn" id="btn-font-inc" aria-label="Increase terminal font size">Font +</button>

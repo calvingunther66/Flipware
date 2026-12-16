@@ -187,7 +187,7 @@ class Flipper:
 
     def _read_until_prompt(self, timeout):
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        while True:
             idx = self.buf.find(">: ")
             if idx >= 0:
                 text, self.buf = self.buf[:idx], self.buf[idx + 3 :]
@@ -207,7 +207,19 @@ class Flipper:
                     if clean:
                         lines.append(clean)
                 return lines
-            self.buf += self.ser.read(512).decode("utf-8", "replace")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            waiting = self.ser.in_waiting
+            if waiting > 0:
+                chunk = self.ser.read(waiting)
+            else:
+                read_timeout = min(remaining, 0.5)
+                if self.ser.timeout != read_timeout:
+                    self.ser.timeout = read_timeout
+                chunk = self.ser.read(1)
+            if chunk:
+                self.buf += chunk.decode("utf-8", "replace")
         raise Fail("Timed out waiting for the Flipper prompt.")
 
     def sync(self):
