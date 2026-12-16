@@ -763,17 +763,23 @@ test("/api/apps nulls invalid catalog.sdk_url values and preserves valid https U
   );
 });
 
-test("/firmware/directory.json and /directory.json serve release, release-candidate, and development channels with sdk_zip, SHA-256, CORS, and 300s cache", async () => {
+test("/firmware/directory.json and /directory.json serve release, release-candidate, and development channels with all 7 file types, per-file target, SHA-256, CORS, and 300s cache", async () => {
   const shaTgz = "1".repeat(64);
   const shaZip = "2".repeat(64);
   const shaDfu = "3".repeat(64);
   const shaSdk = "6".repeat(64);
+  const shaCore2 = "b".repeat(64);
+  const shaScripts = "c".repeat(64);
+  const shaResources = "d".repeat(64);
   const shaRcTgz = "4".repeat(64);
   const shaRcSdk = "7".repeat(64);
   const shaDevTgz = "5".repeat(64);
   const shaDevZip = "8".repeat(64);
   const shaDevDfu = "9".repeat(64);
   const shaDevSdk = "a".repeat(64);
+  const shaDevCore2 = "e".repeat(64);
+  const shaDevScripts = "f".repeat(64);
+  const shaDevResources = "0".repeat(64);
 
   const dirReleases = [
     {
@@ -789,7 +795,22 @@ test("/firmware/directory.json and /directory.json serve release, release-candid
         { name: "flipper-z-f7-update-flpw-002.zip", size: 13500000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-update-flpw-002.zip` },
         { name: "flipper-z-f7-full-flpw-002.dfu", size: 900000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-full-flpw-002.dfu` },
         { name: "flipper-z-f7-sdk-flpw-002.zip", size: 2000000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-sdk-flpw-002.zip` },
-        { name: "SHA256SUMS", size: 256, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/SHA256SUMS` },
+        { name: "flipper-z-any-core2_firmware-flpw-002.tgz", size: 350000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-any-core2_firmware-flpw-002.tgz` },
+        { name: "flipper-z-any-scripts-flpw-002.tgz", size: 180000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-any-scripts-flpw-002.tgz` },
+        { name: "flipper-z-f7-resources-flpw-002.tgz", size: 8000000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-resources-flpw-002.tgz` },
+        { name: "SHA256SUMS", size: 512, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/SHA256SUMS` },
+      ],
+    },
+    {
+      tag_name: "flpw-001",
+      name: "flpw-001",
+      prerelease: false,
+      draft: false,
+      published_at: "2026-11-01T00:00:00Z",
+      html_url: `https://github.com/${REPO}/releases/tag/flpw-001`,
+      body: "Older stable notes",
+      assets: [
+        { name: "flipper-z-f7-update-flpw-001.tgz", size: 12900000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-001/flipper-z-f7-update-flpw-001.tgz` },
       ],
     },
     {
@@ -819,7 +840,10 @@ test("/firmware/directory.json and /directory.json serve release, release-candid
         { name: "flipper-z-f7-update-flpw-dev-a1b2c3d4.zip", size: 13600000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.zip` },
         { name: "flipper-z-f7-full-flpw-dev-a1b2c3d4.dfu", size: 910000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-full-flpw-dev-a1b2c3d4.dfu` },
         { name: "flipper-z-f7-sdk-flpw-dev-a1b2c3d4.zip", size: 2020000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-sdk-flpw-dev-a1b2c3d4.zip` },
-        { name: "SHA256SUMS", size: 256, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/SHA256SUMS` },
+        { name: "flipper-z-any-core2_firmware-flpw-dev-a1b2c3d4.tgz", size: 350000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-any-core2_firmware-flpw-dev-a1b2c3d4.tgz` },
+        { name: "flipper-z-any-scripts-flpw-dev-a1b2c3d4.tgz", size: 180000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-any-scripts-flpw-dev-a1b2c3d4.tgz` },
+        { name: "flipper-z-f7-resources-flpw-dev-a1b2c3d4.tgz", size: 8100000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-resources-flpw-dev-a1b2c3d4.tgz` },
+        { name: "SHA256SUMS", size: 512, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/SHA256SUMS` },
       ],
     },
     {
@@ -841,7 +865,15 @@ test("/firmware/directory.json and /directory.json serve release, release-candid
         if (parsed.hostname === "api.github.com") return Response.json(dirReleases);
         if (parsed.pathname.endsWith("/flpw-002/SHA256SUMS")) {
           return new Response(
-            `${shaTgz}  flipper-z-f7-update-flpw-002.tgz\n${shaZip}  flipper-z-f7-update-flpw-002.zip\n${shaDfu}  flipper-z-f7-full-flpw-002.dfu\n${shaSdk}  flipper-z-f7-sdk-flpw-002.zip\n`,
+            [
+              `${shaTgz}  flipper-z-f7-update-flpw-002.tgz`,
+              `${shaZip}  flipper-z-f7-update-flpw-002.zip`,
+              `${shaDfu}  flipper-z-f7-full-flpw-002.dfu`,
+              `${shaSdk}  flipper-z-f7-sdk-flpw-002.zip`,
+              `${shaCore2}  flipper-z-any-core2_firmware-flpw-002.tgz`,
+              `${shaScripts}  flipper-z-any-scripts-flpw-002.tgz`,
+              `${shaResources}  flipper-z-f7-resources-flpw-002.tgz`,
+            ].join("\n") + "\n",
           );
         }
         if (parsed.pathname.endsWith("/flpw-003-rc1/SHA256SUMS")) {
@@ -851,7 +883,15 @@ test("/firmware/directory.json and /directory.json serve release, release-candid
         }
         if (parsed.pathname.endsWith("/flpw-dev/SHA256SUMS")) {
           return new Response(
-            `${shaDevTgz}  flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz\n${shaDevZip}  flipper-z-f7-update-flpw-dev-a1b2c3d4.zip\n${shaDevDfu}  flipper-z-f7-full-flpw-dev-a1b2c3d4.dfu\n${shaDevSdk}  flipper-z-f7-sdk-flpw-dev-a1b2c3d4.zip\n`,
+            [
+              `${shaDevTgz}  flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz`,
+              `${shaDevZip}  flipper-z-f7-update-flpw-dev-a1b2c3d4.zip`,
+              `${shaDevDfu}  flipper-z-f7-full-flpw-dev-a1b2c3d4.dfu`,
+              `${shaDevSdk}  flipper-z-f7-sdk-flpw-dev-a1b2c3d4.zip`,
+              `${shaDevCore2}  flipper-z-any-core2_firmware-flpw-dev-a1b2c3d4.tgz`,
+              `${shaDevScripts}  flipper-z-any-scripts-flpw-dev-a1b2c3d4.tgz`,
+              `${shaDevResources}  flipper-z-f7-resources-flpw-dev-a1b2c3d4.tgz`,
+            ].join("\n") + "\n",
           );
         }
         return new Response("not found", { status: 404 });
@@ -870,6 +910,7 @@ test("/firmware/directory.json and /directory.json serve release, release-candid
         assert.ok(relCh && rcCh && devCh);
         assert.equal(relCh.title, "Release");
         assert.equal(typeof relCh.description, "string");
+        // Emits only the single newest stable release (flpw-002, not flpw-001)
         assert.equal(relCh.versions.length, 1);
         assert.equal(relCh.versions[0].version, "flpw-002");
         assert.equal(relCh.versions[0].changelog, "Stable notes");
@@ -899,25 +940,46 @@ test("/firmware/directory.json and /directory.json serve release, release-candid
             type: "sdk_zip",
             sha256: shaSdk,
           },
+          {
+            url: "https://flipware-fw.dev/api/download/flpw-002/flipper-z-any-core2_firmware-flpw-002.tgz",
+            target: "any",
+            type: "core2_firmware_tgz",
+            sha256: shaCore2,
+          },
+          {
+            url: "https://flipware-fw.dev/api/download/flpw-002/flipper-z-any-scripts-flpw-002.tgz",
+            target: "any",
+            type: "scripts_tgz",
+            sha256: shaScripts,
+          },
+          {
+            url: "https://flipware-fw.dev/api/download/flpw-002/flipper-z-f7-resources-flpw-002.tgz",
+            target: "f7",
+            type: "resources_tgz",
+            sha256: shaResources,
+          },
         ]);
 
         assert.deepEqual(rcCh.versions.map((v) => v.version), ["flpw-003-rc1"]);
         assert.deepEqual(
-          rcCh.versions[0].files.map((f) => [f.type, f.sha256]),
+          rcCh.versions[0].files.map((f) => [f.type, f.target, f.sha256]),
           [
-            ["update_tgz", shaRcTgz],
-            ["sdk_zip", shaRcSdk],
+            ["update_tgz", "f7", shaRcTgz],
+            ["sdk_zip", "f7", shaRcSdk],
           ],
         );
 
         assert.deepEqual(devCh.versions.map((v) => v.version), ["flpw-dev"]);
         assert.deepEqual(
-          devCh.versions[0].files.map((f) => [f.type, f.sha256]),
+          devCh.versions[0].files.map((f) => [f.type, f.target, f.sha256]),
           [
-            ["update_tgz", shaDevTgz],
-            ["update_zip", shaDevZip],
-            ["full_dfu", shaDevDfu],
-            ["sdk_zip", shaDevSdk],
+            ["update_tgz", "f7", shaDevTgz],
+            ["update_zip", "f7", shaDevZip],
+            ["full_dfu", "f7", shaDevDfu],
+            ["sdk_zip", "f7", shaDevSdk],
+            ["core2_firmware_tgz", "any", shaDevCore2],
+            ["scripts_tgz", "any", shaDevScripts],
+            ["resources_tgz", "f7", shaDevResources],
           ],
         );
 
@@ -932,6 +994,52 @@ test("/firmware/directory.json and /directory.json serve release, release-candid
       },
     );
   });
+});
+
+test("buildDirectory emits only the single newest version per channel and omits empty channels", () => {
+  const dir = buildDirectory(
+    [
+      {
+        tag: "v1.0.0",
+        prerelease: false,
+        channel: "release",
+        date: "2026-10-01T00:00:00Z",
+        notes: "Old tag",
+        assets: [{ name: "flipper-z-f7-update-v1.0.0.tgz" }],
+      },
+      {
+        tag: "flpw-002",
+        prerelease: false,
+        channel: "release",
+        date: "2026-12-07T00:00:00Z",
+        notes: "Newest stable",
+        assets: [{ name: "flipper-z-f7-update-flpw-002.tgz" }],
+      },
+      {
+        tag: "flpw-001",
+        prerelease: false,
+        channel: "release",
+        date: "2026-11-15T00:00:00Z",
+        notes: "Middle stable",
+        assets: [{ name: "flipper-z-f7-update-flpw-001.tgz" }],
+      },
+      {
+        tag: "flpw-dev",
+        prerelease: true,
+        channel: "dev",
+        date: "2026-12-12T00:00:00Z",
+        notes: "Dev",
+        assets: [{ name: "flipper-z-f7-update-flpw-dev-12345678.tgz" }],
+      },
+    ],
+    "https://flipware-fw.dev",
+  );
+
+  // release-candidate has no releases, so it must be omitted entirely.
+  assert.deepEqual(dir.channels.map((c) => c.id), ["release", "development"]);
+  assert.deepEqual(dir.channels[0].versions.map((v) => v.version), ["flpw-002"]);
+  assert.deepEqual(dir.channels[1].versions.map((v) => v.version), ["flpw-dev"]);
+  assert.deepEqual(buildDirectory([], "https://flipware-fw.dev"), { channels: [] });
 });
 
 test("buildDirectory prefers SHA256SUMS-listed assets and trimRelease/appsCatalog select newest by timestamp on multi-asset flpw-dev", async () => {
@@ -1065,7 +1173,7 @@ test("buildDirectory handles releases without SHA256SUMS gracefully", () => {
   assert.equal(dir.channels[0].versions[0].files[0].sha256, "");
 });
 
-test("CORS headers and OPTIONS preflight work on /api/download (.tgz, .zip, .dfu, sdk.zip) and directory.json routes", async () => {
+test("CORS headers and OPTIONS preflight work on /api/download (.tgz, .zip, .dfu, sdk.zip, repair .tgz) and directory.json routes", async () => {
   const bytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
   await withFetch(
     () => new Response(bytes, { headers: { "content-length": String(bytes.length) } }),
@@ -1075,6 +1183,9 @@ test("CORS headers and OPTIONS preflight work on /api/download (.tgz, .zip, .dfu
         "/directory.json",
         "/api/download/flpw-002/flipper-z-f7-update-flpw-002.tgz",
         "/api/download/flpw-002/flipper-z-f7-sdk-flpw-002.zip",
+        "/api/download/flpw-002/flipper-z-any-core2_firmware-flpw-002.tgz",
+        "/api/download/flpw-002/flipper-z-any-scripts-flpw-002.tgz",
+        "/api/download/flpw-002/flipper-z-f7-resources-flpw-002.tgz",
       ]) {
         const pre = await call(path, { method: "OPTIONS" });
         assert.equal(pre.status, 204, path);
@@ -1083,10 +1194,17 @@ test("CORS headers and OPTIONS preflight work on /api/download (.tgz, .zip, .dfu
         assert.match(pre.headers.get("access-control-allow-methods") || "", /OPTIONS/);
       }
 
-      const tgz = await call("/api/download/flpw-002/flipper-z-f7-update-flpw-002.tgz");
-      assert.equal(tgz.status, 200);
-      assert.equal(tgz.headers.get("access-control-allow-origin"), "*");
-      assert.equal(tgz.headers.get("content-type"), "application/gzip");
+      for (const tgzFile of [
+        "flipper-z-f7-update-flpw-002.tgz",
+        "flipper-z-any-core2_firmware-flpw-002.tgz",
+        "flipper-z-any-scripts-flpw-002.tgz",
+        "flipper-z-f7-resources-flpw-002.tgz",
+      ]) {
+        const res = await call(`/api/download/flpw-002/${tgzFile}`);
+        assert.equal(res.status, 200, tgzFile);
+        assert.equal(res.headers.get("access-control-allow-origin"), "*", tgzFile);
+        assert.equal(res.headers.get("content-type"), "application/gzip", tgzFile);
+      }
 
       const zip = await call("/api/download/flpw-002/flipper-z-f7-update-flpw-002.zip");
       assert.equal(zip.status, 200);
@@ -1261,12 +1379,9 @@ test("/firmware/directory.json uses GitHub asset digests in 1 outbound fetch acr
         assert.equal(seen.length, 1);
         const body = await res.json();
         const versions = body.channels.find((c) => c.id === "release").versions;
-        assert.equal(versions.length, 30);
-        for (let i = 0; i < 30; i++) {
-          const num = String(i + 1).padStart(3, "0");
-          const expectedSha = num.repeat(22).slice(0, 64);
-          assert.equal(versions[i].files[0].sha256, expectedSha);
-        }
+        assert.equal(versions.length, 1);
+        assert.equal(versions[0].version, "flpw-001");
+        assert.equal(versions[0].files[0].sha256, "001".repeat(22).slice(0, 64));
         assert.ok(store.has("https://flipware-fw.dev/firmware/directory.json"));
       },
     );
@@ -1319,7 +1434,7 @@ test("/firmware/directory.json bounds SHA256SUMS fallback to <=6 concurrent fetc
         assert.equal(totalSubrequests, 2 * 10);
         const body2 = await res2.json();
         const versions = body2.channels.find((c) => c.id === "release").versions;
-        assert.equal(versions.length, 30);
+        assert.equal(versions.length, 1);
         assert.ok(versions.every((v) => /^[0-9a-f]{64}$/.test(v.files[0].sha256)));
         assert.ok(store.has("https://flipware-fw.dev/firmware/directory.json"));
       },
