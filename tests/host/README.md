@@ -27,6 +27,8 @@ and runs one test; a non-zero exit means it failed.
 | `archive_favorites` | Buffered stream I/O and single-stat read path in `archive_favorites.c`: count, read, rescan, delete, rename, save, failure safety, and Storage IPC reduction (ASan and UBSan) |
 | `elf_section_batch` | Batched ELF section-table reads, `.shstrtab` caching, and cached `.fapmeta`/`.fapassets` spans in `elf_file.c`: 20-section IPC budget (92 -> 8), large `.shstrtab` and low-heap fallbacks, missing `.fapassets` zero-IPC lookup, `preload_manifest` + `preload`, and truncated file cleanup (ASan and UBSan) |
 | `text_scroll` | Read-only cursor wrapping in `widget_element_text_scroll.c`: baseline parity across control codes, wraps, unknown escapes, and trailing `\e`, zero `furi_string_right`/`memmove` regression check, and 4 KB benchmark (ASan and UBSan) |
+| `view_dispatcher` | `view_dispatcher_check_id` registration, lookup, removal, and re-registration lifecycle in `view_dispatcher.c` (ASan and UBSan) |
+| `abi_superset` | `targets/f7/api_symbols.csv` and `targets/f18/api_symbols.csv` Official 88.2 symbol exports and `scripts/check_abi_superset.py` validator |
 
 Run them all with `./fbt test_host` (`ARGS="host_auth"` for one) or
 `tests/host/run.sh [name...]`. Needs `gcc`, Python 3 with `cryptography`
