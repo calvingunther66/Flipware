@@ -29,12 +29,27 @@ function fakePort(flipper, info = USB_FILTER) {
       this.closed = false;
       this.readable = new ReadableStream({ start: (c) => (controller = c) });
       this.writable = new WritableStream({ write: (chunk) => flipper.write(chunk) });
-      flipper.onData((d) => controller.enqueue(d));
+      flipper.onData((d) => {
+        if (this.closed) return;
+        try {
+          controller.enqueue(d);
+        } catch {
+          /* port already errored/closed */
+        }
+      });
     },
     async setSignals() {},
     async close() {
       this.closed = true;
       this.readable = null;
+    },
+    disconnect() {
+      this.closed = true;
+      try {
+        controller?.error(new Error("The device has been lost."));
+      } catch {
+        /* ignore */
+      }
     },
   };
 }
@@ -118,12 +133,14 @@ async function openPage({ flipperOpts = {}, serial = true, seedFlipper = null, f
 
   Object.defineProperty(window, "isSecureContext", { value: true });
   let requestCount = 0;
+  let lastPort = null;
   const nav = serial
     ? {
         serial: {
           requestPort: async () => {
             requestCount++;
-            return fakePort(flipper);
+            lastPort = fakePort(flipper);
+            return lastPort;
           },
           getPorts: async () => (getPorts ? getPorts(flipper) : []),
         },
@@ -135,7 +152,7 @@ async function openPage({ flipperOpts = {}, serial = true, seedFlipper = null, f
 
   await import(`../public/js/packs-page.js?${Math.random()}`);
   const $ = (id) => window.document.getElementById(id);
-  return { window, $, flipper, cat, getRequestCount: () => requestCount };
+  return { window, $, flipper, cat, getRequestCount: () => requestCount, getPort: () => lastPort };
 }
 
 test("without Web Serial: catalog loads, previews cycle, search/sort work, ZIP downloads stay available", async () => {
@@ -901,5 +918,163 @@ test("connect() sends exactly 3 RPCs before readInstalledManifests and handles o
     $("connect").click();
     await until(() => $("connect-status").className.includes("bad"), "busy error status");
     assert.match($("connect-status").textContent, /Connecting failed:/);
+  }
+});
+
+test("/asset-packs/ live modal closes native dialog before focus() and moves focus to #connect on disconnect", async () => {
+  const { window, $, flipper, getPort } = await openPage();
+  window.HTMLCanvasElement.prototype.getContext = () => ({
+    createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData: () => {},
+    clearRect: () => {},
+    fillRect: () => {},
+    drawImage: () => {},
+  });
+
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+
+  const liveBtn = $("live-screen-btn");
+  liveBtn.click();
+  await until(() => flipper.streaming, "stream started on modal open");
+  const dialog = $("live-screen-dialog");
+  assert.equal(dialog.hasAttribute("open"), true);
+
+  const order = [];
+  dialog.open = true;
+  dialog.close = () => {
+    order.push("close");
+    dialog.open = false;
+    dialog.removeAttribute("open");
+    dialog.dispatchEvent(new window.Event("close"));
+  };
+  const origFocus = liveBtn.focus.bind(liveBtn);
+  liveBtn.focus = () => {
+    order.push("focus");
+    origFocus();
+  };
+  dialog.querySelector(".live-modal-close").click();
+  await until(() => !flipper.streaming, "stream stopped on modal close");
+  assert.deepEqual(order, ["close", "focus"], "dialog.close() must run before opener.focus()");
+  assert.equal(window.document.activeElement, liveBtn);
+
+  // Reopen modal, then unplug Flipper -> dialog closes and focus moves to #connect fallback.
+  dialog.showModal = () => {
+    dialog.open = true;
+    dialog.setAttribute("open", "");
+  };
+  liveBtn.click();
+  await until(() => flipper.streaming, "stream restarted");
+  assert.equal(dialog.hasAttribute("open"), true);
+  getPort().disconnect();
+  await until(() => !dialog.hasAttribute("open") && !$("connect").hidden, "modal closed on disconnect");
+  assert.equal(window.document.activeElement, $("connect"), "disconnect while modal open moves focus to #connect");
+});
+
+test("/asset-packs/ announces queued state, throttled progress, and completion for update, install, reflash, and remove", async () => {
+  let releaseAlpha;
+  const alphaGate = new Promise((r) => (releaseAlpha = r));
+  let gateFirstDownload = true;
+
+  const { window, $ } = await openPage({
+    seedFlipper: (f) => {
+      f.dirs.add(PACKS_DIR);
+      f.dirs.add(MANIFESTS_DIR);
+      f.dirs.add(`${PACKS_DIR}/AlphaOld`);
+      f.files.set(
+        `${MANIFESTS_DIR}/alpha.pack`,
+        enc.encode(JSON.stringify({ sha256: "0".repeat(64), folders: ["AlphaOld"] })),
+      );
+    },
+    fetchHook: async (url, cat) => {
+      if (!url.startsWith("/api/asset-packs/download?")) return null;
+      const target = new URL(url, "https://flipware-fw.dev").searchParams.get("url");
+      const bytes = cat.bytes.get(target);
+      if (!bytes || !gateFirstDownload || !target.includes("alpha.tar.gz")) return null;
+      gateFirstDownload = false;
+      const mid = Math.max(1, Math.floor(bytes.length / 2));
+      const stream = new ReadableStream({
+        async start(controller) {
+          controller.enqueue(bytes.subarray(0, mid));
+          await alphaGate;
+          controller.enqueue(bytes.subarray(mid));
+          controller.close();
+        },
+      });
+      return new Response(stream, { headers: { "content-length": String(bytes.length) } });
+    },
+  });
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+
+  const searchInput = $("pack-search");
+  searchInput.focus();
+  assert.equal(window.document.activeElement, searchInput);
+
+  // Start Update on alpha (gated mid-download)
+  window.document.querySelector('[data-pack-id="alpha"] [data-action="update"]').click();
+  await until(() => $("a11y-announce-polite") !== null, "polite region mounted");
+
+  const polite = $("a11y-announce-polite");
+  assert.equal(polite.getAttribute("role"), "status");
+  assert.equal(polite.getAttribute("aria-live"), "polite");
+  assert.equal(polite.getAttribute("aria-atomic"), "true");
+
+  const announcements = [polite.textContent];
+  const observer = new window.MutationObserver(() => {
+    if (polite.textContent) announcements.push(polite.textContent);
+  });
+  observer.observe(polite, { childList: true, characterData: true, subtree: true });
+
+  try {
+    // Queue Beta Pack while Alpha Pack is active
+    window.document.querySelector('[data-pack-id="beta"] [data-action="install"]').click();
+    assert.equal(polite.textContent, "Beta Pack queued");
+
+    // Wait for throttled progress update (throttleMs: 1000) to flush for Alpha Pack
+    await until(
+      () => announcements.some((msg) => msg.startsWith("Alpha Pack: Downloading")),
+      "throttled Alpha Pack progress",
+      3000,
+    );
+
+    // Release Alpha Pack download and wait for Alpha update + Beta install to finish
+    releaseAlpha();
+    await until(
+      () =>
+        window.document.querySelector('[data-pack-id="alpha"] [data-action="reflash"]') &&
+        window.document.querySelector('[data-pack-id="beta"] [data-action="reflash"]'),
+      "alpha updated and beta installed",
+    );
+
+    assert.ok(
+      announcements.includes("Alpha Pack updated"),
+      `expected Alpha Pack updated in ${JSON.stringify(announcements)}`,
+    );
+    assert.ok(
+      announcements.includes("Beta Pack installed"),
+      `expected Beta Pack installed in ${JSON.stringify(announcements)}`,
+    );
+
+    // Reflash Beta Pack
+    window.document.querySelector('[data-pack-id="beta"] [data-action="reflash"]').click();
+    await until(() => announcements.includes("Beta Pack reflashed"), "beta reflashed announcement");
+
+    // Remove Beta Pack
+    window.document.querySelector('[data-pack-id="beta"] [data-action="remove"]').click();
+    await until(() => window.document.querySelector('[data-pack-id="beta"] [data-action="install"]'), "beta removed");
+    assert.ok(
+      announcements.includes("Beta Pack removed"),
+      `expected Beta Pack removed in ${JSON.stringify(announcements)}`,
+    );
+
+    // Focus must not be stolen by live-region updates
+    assert.equal(window.document.activeElement, searchInput);
+  } finally {
+    releaseAlpha?.();
+    observer.disconnect();
   }
 });

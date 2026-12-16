@@ -44,6 +44,32 @@ const PREFLIGHT_HEADERS = {
   "access-control-max-age": "86400",
 };
 const DEV_SUMS_TTL = 60;
+const SHA256_DIGEST_RE = /^sha256:([0-9a-fA-F]{64})$/;
+const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
+const MAX_SUMS_CONCURRENCY = 6;
+const MAX_UNCACHED_SUMS_FETCHES = 20;
+
+const inFlight = new Map();
+
+function isValidSha256(value) {
+  return typeof value === "string" && SHA256_HEX_RE.test(value);
+}
+
+function parseAssetDigest(digest) {
+  if (typeof digest !== "string") return null;
+  const m = SHA256_DIGEST_RE.exec(digest);
+  return m ? m[1].toLowerCase() : null;
+}
+
+function matchedDirectoryAssets(release) {
+  const assets = Array.isArray(release?.assets) ? release.assets : [];
+  const matched = [];
+  for (const { re } of DIRECTORY_FILE_TYPES) {
+    const asset = selectAsset(assets, re);
+    if (asset) matched.push(asset);
+  }
+  return matched;
+}
 
 const DIRECTORY_FILE_TYPES = [
   { re: PACKAGE_RE, type: "update_tgz" },
@@ -114,11 +140,12 @@ export function buildDirectory(releases, origin, sumsByTag = {}) {
     for (const { re, type } of DIRECTORY_FILE_TYPES) {
       const asset = selectAsset(assets, re, sums);
       if (!asset) continue;
+      const assetSha = isValidSha256(asset.sha256) ? asset.sha256.toLowerCase() : "";
       files.push({
         url: `${origin}/api/download/${encodeURIComponent(r.tag)}/${encodeURIComponent(asset.name)}`,
         target: "f7",
         type,
-        sha256: sums[asset.name] || "",
+        sha256: sums[asset.name] || assetSha || "",
       });
     }
 
@@ -208,13 +235,17 @@ export function trimRelease(r) {
     url: r.html_url,
     notes: (r.body || "").slice(0, 20000),
     package: pkg ? { name: pkg.name, size: pkg.size } : null,
-    assets: assets.map((a) => ({
-      name: a.name,
-      size: a.size,
-      url: a.browser_download_url,
-      ...(a.updated_at ? { updated_at: a.updated_at } : {}),
-      ...(a.created_at ? { created_at: a.created_at } : {}),
-    })),
+    assets: assets.map((a) => {
+      const sha256 = parseAssetDigest(a.digest);
+      return {
+        name: a.name,
+        size: a.size,
+        url: a.browser_download_url,
+        ...(sha256 ? { sha256 } : {}),
+        ...(a.updated_at ? { updated_at: a.updated_at } : {}),
+        ...(a.created_at ? { created_at: a.created_at } : {}),
+      };
+    }),
   };
 }
 
@@ -246,18 +277,39 @@ function canonicalCacheUrl(requestOrUrl) {
 
 async function cached(request, ctx, ttl, make) {
   const cache = typeof caches !== "undefined" ? caches.default : null;
-  const key = new Request(canonicalCacheUrl(request), { method: "GET" });
+  const cacheUrl = canonicalCacheUrl(request);
+  const key = new Request(cacheUrl, { method: "GET" });
   if (cache) {
     const hit = await cache.match(key);
     if (hit) return hit;
   }
-  const res = await make();
-  if (cache && res.status === 200) {
-    const copy = new Response(res.clone().body, res);
-    copy.headers.set("cache-control", `public, max-age=${ttl}`);
-    ctx?.waitUntil?.(cache.put(key, copy));
+  let entry = inFlight.get(cacheUrl);
+  if (!entry) {
+    entry = { promise: null, waiters: 0 };
+    entry.promise = (async () => {
+      try {
+        const res = await make();
+        if (cache && res.status === 200 && !/\bno-store\b/i.test(res.headers.get("cache-control") || "")) {
+          const copy = new Response(res.clone().body, res);
+          copy.headers.set("cache-control", `public, max-age=${ttl}`);
+          ctx?.waitUntil?.(cache.put(key, copy));
+        }
+        return res;
+      } finally {
+        if (inFlight.get(cacheUrl) === entry) inFlight.delete(cacheUrl);
+      }
+    })();
+    inFlight.set(cacheUrl, entry);
   }
-  return res;
+  entry.waiters++;
+  try {
+    const res = await entry.promise;
+    entry.waiters--;
+    return entry.waiters > 0 ? res.clone() : res;
+  } catch (err) {
+    entry.waiters--;
+    throw err;
+  }
 }
 
 async function ghJson(path, env) {
@@ -341,31 +393,54 @@ async function firmwareDirectory(request, env, ctx) {
     }
     const { releases: list } = await full.json();
     const sumsByTag = {};
-    const withSums = list.filter(
-      (r) =>
-        Array.isArray(r.assets) &&
-        r.assets.some((a) => a.name === "SHA256SUMS") &&
-        r.assets.some((a) => DIRECTORY_FILE_TYPES.some(({ re }) => re.test(a.name))),
-    );
+    const needsSums = list.filter((r) => {
+      if (!Array.isArray(r.assets)) return false;
+      if (!r.assets.some((a) => a && a.name === "SHA256SUMS")) return false;
+      const matched = matchedDirectoryAssets(r);
+      return matched.length > 0 && matched.some((a) => !isValidSha256(a.sha256));
+    });
+    const cache = typeof caches !== "undefined" ? caches.default : null;
+    let nextIndex = 0;
+    let uncachedFetches = 0;
+    let incomplete = false;
+    const workerCount = Math.min(MAX_SUMS_CONCURRENCY, needsSums.length);
     await Promise.all(
-      withSums.map(async (r) => {
-        try {
+      Array.from({ length: workerCount }, async () => {
+        while (nextIndex < needsSums.length) {
+          const r = needsSums[nextIndex++];
           const sumsReq = new Request(
             `${url.origin}/api/download/${encodeURIComponent(r.tag)}/SHA256SUMS`,
             { method: "GET" },
           );
-          const sumsRes = await download(sumsReq, env, ctx, r.tag, "SHA256SUMS");
-          if (sumsRes.status === 200) {
-            sumsByTag[r.tag] = parseSums(await sumsRes.text());
+          try {
+            let sumsRes = null;
+            if (cache && TAG_RE.test(r.tag)) {
+              const key = new Request(canonicalCacheUrl(sumsReq), { method: "GET" });
+              sumsRes = (await cache.match(key)) || null;
+            }
+            if (!sumsRes) {
+              if (uncachedFetches >= MAX_UNCACHED_SUMS_FETCHES) {
+                incomplete = true;
+                continue;
+              }
+              uncachedFetches++;
+              sumsRes = await download(sumsReq, env, ctx, r.tag, "SHA256SUMS");
+            }
+            if (sumsRes.status === 200) {
+              sumsByTag[r.tag] = parseSums(await sumsRes.text());
+            } else {
+              incomplete = true;
+            }
+          } catch {
+            // Leave checksums empty for this release and avoid caching an incomplete directory.
+            incomplete = true;
           }
-        } catch {
-          // Leave checksums empty for this release if SHA256SUMS cannot be fetched.
         }
       }),
     );
     const directory = buildDirectory(list, url.origin, sumsByTag);
     return json(directory, 200, {
-      "cache-control": `public, max-age=${LIST_TTL}`,
+      "cache-control": incomplete ? "no-store" : `public, max-age=${LIST_TTL}`,
       ...CORS_HEADERS,
     });
   });
@@ -454,23 +529,23 @@ async function downloadAssetPack(request, ctx) {
   if (!isAllowedPackOrigin(target)) {
     return json({ error: `Only asset packs hosted on ${ASSET_PACKS_ORIGIN} can be downloaded here.` }, 400);
   }
-  const catalogRes = await assetPacksCatalog(request, ctx);
-  if (catalogRes.status !== 200) {
-    return catalogRes;
-  }
-  const catalog = await catalogRes.json();
-  const allowed = new Set();
-  for (const pack of catalog.packs || []) {
-    for (const file of pack.files || []) {
-      if (file && file.type === "pack_targz" && typeof file.url === "string" && isAllowedPackOrigin(file.url)) {
-        allowed.add(file.url);
+  return cached(request, ctx, FILE_TTL, async () => {
+    const catalogRes = await assetPacksCatalog(request, ctx);
+    if (catalogRes.status !== 200) {
+      return catalogRes;
+    }
+    const catalog = await catalogRes.json();
+    const allowed = new Set();
+    for (const pack of catalog.packs || []) {
+      for (const file of pack.files || []) {
+        if (file && file.type === "pack_targz" && typeof file.url === "string" && isAllowedPackOrigin(file.url)) {
+          allowed.add(file.url);
+        }
       }
     }
-  }
-  if (!allowed.has(target)) {
-    return json({ error: "Only allowlisted .tar.gz asset packs from the catalog can be downloaded here." }, 400);
-  }
-  return cached(request, ctx, FILE_TTL, async () => {
+    if (!allowed.has(target)) {
+      return json({ error: "Only allowlisted .tar.gz asset packs from the catalog can be downloaded here." }, 400);
+    }
     let res;
     try {
       res = await fetchPackArchive(target);
@@ -572,25 +647,25 @@ async function downloadApp(request, env, ctx, tag, file) {
   if (!TAG_RE.test(tag) || !FAP_RE.test(file)) {
     return json({ error: "Only signed .fap assets of Flipware releases can be downloaded here." }, 400, CORS_HEADERS);
   }
-  const url = new URL(request.url);
-  const sumsReq = new Request(`${url.origin}/api/download/${encodeURIComponent(tag)}/SHA256SUMS`, { method: "GET" });
-  const sumsRes = await download(sumsReq, env, ctx, tag, "SHA256SUMS");
-  if (sumsRes.status !== 200) {
-    return json(
-      { error: `Release '${tag}' has no signed SHA256SUMS file.` },
-      sumsRes.status === 404 ? 404 : 502,
-      CORS_HEADERS,
-    );
-  }
-  const sums = parseSums(await sumsRes.text());
-  if (!Object.prototype.hasOwnProperty.call(sums, file)) {
-    return json(
-      { error: "Only signed .fap assets listed in SHA256SUMS for this Flipware release can be downloaded here." },
-      400,
-      CORS_HEADERS,
-    );
-  }
   return cached(request, ctx, FILE_TTL, async () => {
+    const url = new URL(request.url);
+    const sumsReq = new Request(`${url.origin}/api/download/${encodeURIComponent(tag)}/SHA256SUMS`, { method: "GET" });
+    const sumsRes = await download(sumsReq, env, ctx, tag, "SHA256SUMS");
+    if (sumsRes.status !== 200) {
+      return json(
+        { error: `Release '${tag}' has no signed SHA256SUMS file.` },
+        sumsRes.status === 404 ? 404 : 502,
+        CORS_HEADERS,
+      );
+    }
+    const sums = parseSums(await sumsRes.text());
+    if (!Object.prototype.hasOwnProperty.call(sums, file)) {
+      return json(
+        { error: "Only signed .fap assets listed in SHA256SUMS for this Flipware release can be downloaded here." },
+        400,
+        CORS_HEADERS,
+      );
+    }
     const assetUrl = `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(file)}`;
     const res = await fetch(assetUrl, { headers: { "user-agent": UA }, redirect: "follow" });
     if (!res.ok) {

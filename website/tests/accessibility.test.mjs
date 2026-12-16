@@ -101,10 +101,11 @@ test("all pages have a skip link before header.top, named primary nav, consisten
         "page",
         `${page.file}: active primary nav link uses aria-current="page"`,
       );
+      const expectedNavHref = page.route.startsWith("/docs/") ? "/docs/" : page.route;
       assert.equal(
         currentLinks[0].href,
-        page.route,
-        `${page.file}: active primary nav link href matches route ${page.route}`,
+        expectedNavHref,
+        `${page.file}: active primary nav link href matches route ${expectedNavHref}`,
       );
     }
 
@@ -244,8 +245,8 @@ test("scrollable tool regions are keyboard-focusable with named region landmarks
   const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
   assert.match(
     css,
-    /\.hostauth-cmd code:focus-visible,\s*\.file-table-wrap:focus-visible,\s*pre:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*2px;/,
-    "style.css applies shared accent focus-visible outline to pre, .hostauth-cmd code, and .file-table-wrap",
+    /\.hostauth-cmd code:focus-visible,\s*\.file-table-wrap:focus-visible,\s*\.table:focus-visible,\s*pre:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*2px;/,
+    "style.css applies shared accent focus-visible outline to pre, .hostauth-cmd code, .file-table-wrap, and .table",
   );
 });
 

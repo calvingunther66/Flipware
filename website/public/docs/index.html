@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Docs · Flipware</title>
-  <meta name="description" content="Guides and reference for Flipware: installing, features, the Video Game Module, building and contributing.">
+  <meta name="description" content="Searchable Flipware documentation: web tools, firmware guides, passkeys, key combos, Video Game Module, and technical reference.">
   <link rel="icon" href="/img/favicon.png">
   <link rel="stylesheet" href="/style.css">
   <script src="/analytics.js"></script>
 </head>
-<body>
+<body class="docs-page">
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top">
     <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
@@ -30,72 +30,166 @@
   </header>
 
   <main id="main" tabindex="-1">
-    <section class="page-head">
-      <h1>Docs</h1>
-      <p class="lede left">Guides live in the <a href="https://github.com/calvingunther66/flipware/wiki">wiki</a>;
-        reference pages live next to the code in
-        <a href="https://github.com/calvingunther66/flipware/tree/dev/documentation">documentation/</a>.</p>
+    <section class="docs-search" aria-label="Documentation search">
+      <div class="docs-search-row">
+        <div class="docs-search-field">
+          <svg class="docs-search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
+            aria-label="Search docs, tools, and guides"
+            placeholder="Search docs, tools, and guides... (Press /)">
+          <kbd class="docs-search-kbd" aria-hidden="true">/</kbd>
+        </div>
+        <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
+          aria-expanded="false" aria-controls="docs-sidebar">Menu</button>
+      </div>
+      <div class="docs-filter-row" role="group" aria-label="Filter search by category">
+        <button type="button" class="docs-filter-btn" data-docs-category="All" aria-pressed="true">All</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
+      </div>
+      <div id="docs-search-results" class="docs-search-results" hidden></div>
     </section>
 
-    <section id="guides">
-      <h2>Guides</h2>
-      <ul class="links">
-        <li><a href="https://github.com/calvingunther66/flipware/wiki/Installing-and-Updating">Installing and updating</a> <span>web installer, qFlipper, SD card, going back</span></li>
-        <li><a href="/apps/">Apps catalog</a> <span>install ABI-matched API 88.3 <code>.fap</code> apps over USB or download them directly</span></li>
-        <li><a href="/asset-packs/">Asset packs</a> <span>browse community animations, icons and fonts and install, update or remove them over USB or ZIP</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/wiki/Features">Features</a> <span>everything Flipware adds to Momentum, and what's been tested on a real Flipper</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/wiki/Video-Game-Module">Video Game Module</a> <span>coprocessor offload, GPIO expander, desktop over HDMI and USB</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/wiki/Host-Sign-In">Host sign-in</a> <span>unlock the PIN lock from your computer with a passkey</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/wiki/Sub-GHz-Capture-Compare">Sub-GHz capture compare</a> <span>compare two saved signals bit by bit</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/wiki/Seed-Capturer">Seed Capturer</a> <span>FAAC SLH, Genius and Erreka seeds</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/wiki/Building-from-Source">Building from source</a> <span>toolchain, <code>./fbt</code>, flashing your own build</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/wiki/Contributing">Contributing</a> <span>issues, pull requests and the changelog</span></li>
-      </ul>
-    </section>
+    <div class="docs-layout docs-layout-hub">
+      <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+        <div class="docs-nav-overview">
+          <a href="/docs/" aria-current="page" class="active">Docs overview</a>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="web-tools" aria-expanded="true" aria-controls="group-web-tools">
+            <span>Web tools</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-web-tools" class="docs-nav-list">
+            <li><a href="/update/">Install</a></li>
+            <li><a href="/apps/">Apps catalog</a></li>
+            <li><a href="/files/">File manager</a></li>
+            <li><a href="/cli/">Serial CLI</a></li>
+            <li><a href="/asset-packs/">Asset packs</a></li>
+            <li><a href="/demo/">Browser demo</a></li>
+            <li><a href="/vgm/">VGM USB Viewer</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="guides" aria-expanded="true" aria-controls="group-guides">
+            <span>Guides</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-guides" class="docs-nav-list">
+            <li><a href="/docs/install/">Installing and updating</a></li>
+            <li><a href="/docs/passkeys/">Passkeys</a></li>
+            <li><a href="/docs/key-combo/">Key Combos</a></li>
+            <li><a href="/docs/vgm-usb-display/">Video Game Module</a></li>
+            <li><a href="/docs/host-auth/">Host sign-in</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
+            <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
+            <li><a href="/docs/passkey-security/">PasskeySecurity.md</a></li>
+            <li><a href="/docs/ota/">OTA.md</a></li>
+            <li><a href="/docs/expansion-modules/">ExpansionModules.md</a></li>
+            <li><a href="/docs/app-manifests/">AppManifests.md</a></li>
+            <li><a href="/docs/apps-on-sd-card/">AppsOnSDCard.md</a></li>
+            <li><a href="/docs/fbt/">fbt.md</a></li>
+            <li><a href="/docs/subghz-supported-systems/">SubGHzSupportedSystems.md</a></li>
+            <li><a href="/docs/module-slots/">ModuleSlots.md</a></li>
+            <li><a href="/docs/firmware-bug-triage/">FirmwareBugTriage.md</a></li>
+            <li><a href="/docs/upstream-sync/">UpstreamSync.md</a></li>
+          </ul>
+        </div>
+      </aside>
 
-    <section id="rebuild-fap">
-      <h2>Rebuilding third-party <code>.fap</code> apps (API 88.3)</h2>
-      <p class="note">Need a Momentum 87.x or unlisted app that is not in the <a href="/apps/">Apps catalog</a>?
-        Point <a href="https://pypi.org/project/ufbt/">uFBT</a> at the release SDK archive
-        (<code>flipper-z-f7-sdk-&lt;tag&gt;.zip</code>) from the
-        <a href="https://github.com/calvingunther66/flipware/releases/latest">latest Flipware release</a>
-        (or browse <a href="/releases/">Releases</a>) and compile the app locally. If the app used the
-        94 Infrared button icons removed from firmware flash in API 88.0, add <code>fap_libs=["assets"]</code>
-        to its <code>application.fam</code>.</p>
-      <div class="code">
-        <button class="copy" type="button" data-copy="rebuild-fap-cmd">Copy</button>
+      <div class="docs-hub">
+        <section class="page-head">
+          <h1>Docs</h1>
+          <p class="lede left">Search and read Flipware guides, browser tools, and technical reference right on this site.
+            Source Markdown lives in <a href="https://github.com/calvingunther66/flipware/tree/dev/documentation">documentation/</a>;
+            additional wiki articles live in the <a href="https://github.com/calvingunther66/flipware/wiki">GitHub wiki</a>.</p>
+        </section>
+
+        <section id="web-tools">
+          <h2>Web tools</h2>
+          <ul class="links">
+            <li><a href="/update/">Install</a> <span>Flash Flipware over USB (Web Serial) or Bluetooth via the Flipper Mobile App.</span></li>
+            <li><a href="/apps/">Apps catalog</a> <span>Install ABI-matched API 88.3 .fap apps over USB or download them directly.</span></li>
+            <li><a href="/files/">File manager</a> <span>Browse, upload, download, and back up Flipper Zero SD card files in your browser.</span></li>
+            <li><a href="/cli/">Serial CLI</a> <span>Run interactive Flipper Zero USB serial CLI commands directly from your browser.</span></li>
+            <li><a href="/asset-packs/">Asset packs</a> <span>Browse community animations, icons, and fonts and install, update, or remove them over USB or ZIP.</span></li>
+            <li><a href="/demo/">Browser demo</a> <span>Try Flipware in an emulated Flipper Zero streamed to your browser with no hardware required.</span></li>
+            <li><a href="/vgm/">VGM USB Viewer</a> <span>View and interact with the Video Game Module USB display stream in Chromium browsers.</span></li>
+          </ul>
+        </section>
+
+        <section id="guides">
+          <h2>Guides</h2>
+          <ul class="links">
+            <li><a href="/docs/install/">Installing Flipware</a> <span>Web installer, qFlipper, SD card, checking downloads, and recovery.</span></li>
+            <li><a href="/docs/passkeys/">Passkeys (FIDO2 / CTAP2) and U2F</a> <span>FIDO2 / CTAP2.1 passkeys, on-device UV PIN, and legacy U2F over USB.</span></li>
+            <li><a href="/docs/key-combo/">Key Combos</a> <span>Hardware reset, power reset, software DFU, and hardware DFU button sequences.</span></li>
+            <li><a href="/docs/vgm-usb-display/">Video Game Module USB Display Stream Protocol</a> <span>Video Game Module USB display stream protocol and desktop framing.</span></li>
+            <li><a href="/docs/host-auth/">Host sign-in: unlock the Flipper with a device-bound passkey</a> <span>Unlock the Flipper PIN lock from your computer with Touch ID, Windows Hello, or a security key.</span></li>
+            <li><a href="https://github.com/calvingunther66/flipware/wiki/Features">Features (wiki)</a> <span>everything Flipware adds to Momentum, and what's been tested on a real Flipper</span></li>
+            <li><a href="https://github.com/calvingunther66/flipware/wiki/Sub-GHz-Capture-Compare">Sub-GHz capture compare (wiki)</a> <span>compare two saved signals bit by bit</span></li>
+            <li><a href="https://github.com/calvingunther66/flipware/wiki/Seed-Capturer">Seed Capturer (wiki)</a> <span>FAAC SLH, Genius and Erreka seeds</span></li>
+            <li><a href="https://github.com/calvingunther66/flipware/wiki/Building-from-Source">Building from source (wiki)</a> <span>toolchain, <code>./fbt</code>, flashing your own build</span></li>
+            <li><a href="https://github.com/calvingunther66/flipware/wiki/Contributing">Contributing (wiki)</a> <span>issues, pull requests and the changelog</span></li>
+          </ul>
+        </section>
+
+        <section id="rebuild-fap">
+          <h2>Rebuilding third-party <code>.fap</code> apps (API 88.3)</h2>
+          <p class="note">Need a Momentum 87.x or unlisted app that is not in the <a href="/apps/">Apps catalog</a>?
+            Point <a href="https://pypi.org/project/ufbt/">uFBT</a> at the release SDK archive
+            (<code>flipper-z-f7-sdk-&lt;tag&gt;.zip</code>) from the
+            <a href="https://github.com/calvingunther66/flipware/releases/latest">latest Flipware release</a>
+            (or browse <a href="/releases/">Releases</a>) and compile the app locally. If the app used the
+            94 Infrared button icons removed from firmware flash in API 88.0, add <code>fap_libs=["assets"]</code>
+            to its <code>application.fam</code>.</p>
+          <div class="code">
+            <button class="copy" type="button" data-copy="rebuild-fap-cmd">Copy</button>
 <pre tabindex="0" role="region" aria-label="Rebuild .fap commands"><code id="rebuild-fap-cmd">pip install --upgrade ufbt
 ufbt update --url=https://github.com/calvingunther66/Flipware/releases/download/&lt;tag&gt;/flipper-z-f7-sdk-&lt;tag&gt;.zip
 cd /path/to/your-app
 ufbt</code></pre>
-        <span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span>
+            <span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span>
+          </div>
+        </section>
+
+        <section id="reference">
+          <h2>Reference</h2>
+          <ul class="links">
+            <li><a href="/docs/passkey-security/">PasskeySecurity.md</a> <span>Passkey store encryption, anti-rollback design, threat model, and backup recommendations.</span></li>
+            <li><a href="/docs/ota/">OTA.md</a> <span>How update packages, first-boot flags, and the on-device updater work.</span></li>
+            <li><a href="/docs/expansion-modules/">ExpansionModules.md</a> <span>Expansion module framing, RPC, and RP2040 coprocessor offload protocol.</span></li>
+            <li><a href="/docs/app-manifests/">AppManifests.md</a> <span>FAM application.fam manifest format for writing Flipper apps.</span></li>
+            <li><a href="/docs/apps-on-sd-card/">AppsOnSDCard.md</a> <span>FAP external app packages, API versioning, and symbol tables.</span></li>
+            <li><a href="/docs/fbt/">fbt.md</a> <span>Flipper Build Tool targets, command-line options, and flashing from source.</span></li>
+            <li><a href="/docs/subghz-supported-systems/">SubGHzSupportedSystems.md</a> <span>Supported Sub-GHz protocols, rolling codes, and systems.</span></li>
+            <li><a href="/docs/module-slots/">ModuleSlots.md</a> <span>On-demand XIP flash module slots architecture and bundled-app import audit.</span></li>
+            <li><a href="/docs/firmware-bug-triage/">FirmwareBugTriage.md</a> <span>Firmware bug burndown status, fixes, and deferred triage notes.</span></li>
+            <li><a href="/docs/upstream-sync/">UpstreamSync.md</a> <span>Flipware upstream independence note and manual fix porting workflow.</span></li>
+            <li><a href="https://github.com/calvingunther66/flipware/tree/dev/documentation/js">JavaScript (GitHub)</a> <span>the JS engine and its modules</span></li>
+            <li><a href="https://github.com/calvingunther66/flipware/tree/dev/documentation/file_formats">File formats (GitHub)</a> <span>.sub, .ir, .nfc, .rfid and friends</span></li>
+          </ul>
+        </section>
+
+        <section id="project">
+          <h2>Project</h2>
+          <ul class="links">
+            <li><a href="https://github.com/calvingunther66/flipware/blob/dev/ROADMAP.md">Roadmap</a> <span>what's planned, stage by stage</span></li>
+            <li><a href="https://github.com/calvingunther66/flipware/blob/dev/CHANGELOG.md">Changelog</a> <span>every change, by release</span></li>
+            <li><a href="https://github.com/calvingunther66/Flipware/discussions">Discussions</a> <span>troubleshooting questions and community Q&amp;A</span></li>
+            <li><a href="https://github.com/calvingunther66/flipware/issues">Issues</a> <span>report a bug or ask for a feature</span></li>
+          </ul>
+        </section>
       </div>
-    </section>
-
-    <section id="reference">
-      <h2>Reference</h2>
-      <ul class="links">
-        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/Install.md">Install.md</a> <span>every way to install, checking downloads, recovery</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/OTA.md">OTA.md</a> <span>how update packages and the updater work</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/HostAuth.md">HostAuth.md</a> <span>the host sign-in protocol</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/ExpansionModules.md">ExpansionModules.md</a> <span>the expansion module and coprocessor protocol</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/VgmUsbDisplay.md">VgmUsbDisplay.md</a> <span>the Video Game Module USB display stream protocol</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/AppManifests.md">AppManifests.md</a> and <a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/AppsOnSDCard.md">AppsOnSDCard.md</a> <span>writing apps</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/tree/dev/documentation/js">JavaScript</a> <span>the JS engine and its modules</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/tree/dev/documentation/file_formats">File formats</a> <span>.sub, .ir, .nfc, .rfid and friends</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/fbt.md">fbt.md</a> <span>the build tool</span></li>
-      </ul>
-    </section>
-
-    <section id="project">
-      <h2>Project</h2>
-      <ul class="links">
-        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/ROADMAP.md">Roadmap</a> <span>what's planned, stage by stage</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/blob/dev/CHANGELOG.md">Changelog</a> <span>every change, by release</span></li>
-        <li><a href="https://github.com/calvingunther66/Flipware/discussions">Discussions</a> <span>troubleshooting questions and community Q&amp;A</span></li>
-        <li><a href="https://github.com/calvingunther66/flipware/issues">Issues</a> <span>report a bug or ask for a feature</span></li>
-      </ul>
-    </section>
+    </div>
   </main>
 
   <footer>
@@ -115,5 +209,6 @@ ufbt</code></pre>
       <button type="button" class="btn" data-consent-close>Close</button>
     </div>
   </dialog>
+  <script type="module" src="/js/docs-page.js"></script>
 </body>
 </html>

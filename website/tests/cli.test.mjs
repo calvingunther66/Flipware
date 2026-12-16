@@ -236,6 +236,8 @@ function createFakeTerminalDeps() {
       this.focused = false;
       this.dataHandlers = [];
       this.addons = [];
+      this.customKeyEventHandler = null;
+      this.textarea = null;
       instances.push(this);
     }
     loadAddon(addon) {
@@ -244,6 +246,16 @@ function createFakeTerminalDeps() {
     }
     open(el) {
       this.element = el;
+      const doc = el?.ownerDocument || globalThis.document;
+      if (doc) {
+        const ta = doc.createElement("textarea");
+        ta.className = "xterm-helper-textarea";
+        el?.appendChild(ta);
+        this.textarea = ta;
+      }
+    }
+    attachCustomKeyEventHandler(fn) {
+      this.customKeyEventHandler = fn;
     }
     write(text) {
       this.buffer.push(String(text));
@@ -259,6 +271,7 @@ function createFakeTerminalDeps() {
     }
     focus() {
       this.focused = true;
+      this.textarea?.focus?.();
     }
     onData(cb) {
       this.dataHandlers.push(cb);
@@ -478,9 +491,162 @@ test("/cli/ auto-connects to previously granted Flipper port via WebSerialTransp
     }
   });
 
-  const { $ } = await openCliPage({ knownPorts: [knownPort] });
+  const { $, ctrl } = await openCliPage({ knownPorts: [knownPort] });
   await until(() => !$("connected-bar").hidden, "auto-connected via findKnown");
   assert.match($("connect-status").textContent, /Auto-connected/);
+  assert.equal(ctrl.state.keyboardCaptured, false, "auto-connect must not trap keyboard focus");
+  assert.equal($("btn-capture-keys").getAttribute("aria-pressed"), "false");
+});
+
+test("/cli/ keeps Tab/Shift+Tab/Escape unblocked before capture, toggles capture via Enter/Space/click/button, releases on Alt+Shift+E/blur/disconnect, and announces changes", async () => {
+  const port = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit(">: "), 5);
+    }
+  });
+
+  const { window, $, ctrl, fakeDeps } = await openCliPage({
+    requestPortFn: async () => port,
+  });
+
+  const term = fakeDeps.instances[0];
+  const mount = $("terminal-mount");
+  const btnCapture = $("btn-capture-keys");
+  const hint = $("cli-input-hint");
+
+  // Initial ARIA attributes and hint copy
+  assert.equal(typeof term.customKeyEventHandler, "function");
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
+  assert.equal(btnCapture.classList.contains("is-active"), false);
+  assert.equal(mount.getAttribute("aria-describedby"), "cli-input-hint");
+  assert.equal(term.textarea.getAttribute("aria-describedby"), "cli-input-hint");
+  assert.equal(mount.classList.contains("is-captured"), false);
+  assert.match(hint.textContent, /Alt\+Shift\+E/);
+  assert.equal(ctrl.state.keyboardCaptured, false);
+
+  // Before capture: Tab, Shift+Tab, Escape return false so browser focus moves freely
+  const tabEvt = new window.KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+  assert.equal(term.customKeyEventHandler(tabEvt), false);
+  assert.equal(tabEvt.defaultPrevented, false);
+
+  const shiftTabEvt = new window.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, cancelable: true });
+  assert.equal(term.customKeyEventHandler(shiftTabEvt), false);
+  assert.equal(shiftTabEvt.defaultPrevented, false);
+
+  const escEvt = new window.KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+  assert.equal(term.customKeyEventHandler(escEvt), false);
+  assert.equal(escEvt.defaultPrevented, false);
+
+  // Non-keydown events (keyup) never toggle capture
+  const enterKeyup = new window.KeyboardEvent("keyup", { key: "Enter", cancelable: true });
+  assert.equal(term.customKeyEventHandler(enterKeyup), false);
+  assert.equal(ctrl.state.keyboardCaptured, false);
+
+  // Unmodified Enter activates capture and announces politely
+  const enterEnable = new window.KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+  assert.equal(term.customKeyEventHandler(enterEnable), false);
+  assert.equal(enterEnable.defaultPrevented, true);
+  assert.equal(ctrl.state.keyboardCaptured, true);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "true");
+  assert.equal(btnCapture.classList.contains("is-active"), true);
+  assert.equal(mount.classList.contains("is-captured"), true);
+  assert.match(hint.textContent, /Keyboard captured/i);
+  assert.match($("a11y-announce-polite").textContent, /Keyboard captured/i);
+
+  // While captured: Tab and typing keys return true so xterm handles them (e.g. CLI Tab completion)
+  const tabCaptured = new window.KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+  assert.equal(term.customKeyEventHandler(tabCaptured), true);
+  const keyA = new window.KeyboardEvent("keydown", { key: "a", cancelable: true });
+  assert.equal(term.customKeyEventHandler(keyA), true);
+
+  // Alt+Shift+E releases capture (checking code === "KeyE" for macOS/dead-key compatibility)
+  const releaseMac = new window.KeyboardEvent("keydown", {
+    key: "´",
+    code: "KeyE",
+    altKey: true,
+    shiftKey: true,
+    cancelable: true,
+  });
+  assert.equal(term.customKeyEventHandler(releaseMac), false);
+  assert.equal(releaseMac.defaultPrevented, true);
+  assert.equal(ctrl.state.keyboardCaptured, false);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
+  assert.equal(btnCapture.classList.contains("is-active"), false);
+  assert.equal(mount.classList.contains("is-captured"), false);
+  assert.match($("a11y-announce-polite").textContent, /Keyboard not captured/i);
+
+  // Subsequent keyup of Alt+Shift+E does not re-toggle
+  const releaseKeyup = new window.KeyboardEvent("keyup", {
+    key: "E",
+    code: "KeyE",
+    altKey: true,
+    shiftKey: true,
+  });
+  assert.equal(term.customKeyEventHandler(releaseKeyup), false);
+  assert.equal(ctrl.state.keyboardCaptured, false);
+
+  // Unmodified Space enables capture, and Alt+Shift+E with key === "e" releases it
+  const spaceEnable = new window.KeyboardEvent("keydown", { key: " ", code: "Space", cancelable: true });
+  assert.equal(term.customKeyEventHandler(spaceEnable), false);
+  assert.equal(spaceEnable.defaultPrevented, true);
+  assert.equal(ctrl.state.keyboardCaptured, true);
+
+  const releaseKeyE = new window.KeyboardEvent("keydown", {
+    key: "e",
+    altKey: true,
+    shiftKey: true,
+    cancelable: true,
+  });
+  assert.equal(term.customKeyEventHandler(releaseKeyE), false);
+  assert.equal(ctrl.state.keyboardCaptured, false);
+
+  // Clicking #terminal-mount enables capture and focuses terminal
+  term.focused = false;
+  mount.click();
+  assert.equal(ctrl.state.keyboardCaptured, true);
+  assert.equal(term.focused, true);
+
+  // Blur on term.textarea to an unrelated element releases capture
+  term.textarea.dispatchEvent(new window.FocusEvent("blur"));
+  assert.equal(ctrl.state.keyboardCaptured, false);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
+
+  // Clicking #btn-capture-keys toggles capture on, and blurring directly to #btn-capture-keys does not prevent toggling off
+  term.focused = false;
+  btnCapture.click();
+  assert.equal(ctrl.state.keyboardCaptured, true);
+  assert.equal(term.focused, true);
+  term.textarea.dispatchEvent(new window.FocusEvent("blur", { relatedTarget: btnCapture }));
+  assert.equal(ctrl.state.keyboardCaptured, true);
+  btnCapture.click();
+  assert.equal(ctrl.state.keyboardCaptured, false);
+
+  // Connect, enable capture, then disconnect: capture resets to false
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden, "connected");
+  btnCapture.click();
+  assert.equal(ctrl.state.keyboardCaptured, true);
+  $("disconnect").click();
+  await until(() => $("connected-bar").hidden, "disconnected");
+  assert.equal(ctrl.state.keyboardCaptured, false);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
+  assert.equal(mount.classList.contains("is-captured"), false);
+});
+
+test("/cli/ CSS defines :focus-within ring, forced-colors fallback, active button, and footer hint styles", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+  assert.match(
+    css,
+    /\.cli-terminal-mount:focus-within\s*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*2px;/s,
+  );
+  assert.match(
+    css,
+    /@media\s*\(forced-colors:\s*active\)\s*\{[^}]*\.cli-terminal-mount:focus-within\s*\{[^}]*outline:\s*2px solid Highlight;/s,
+  );
+  assert.match(css, /\.cli-terminal-mount\.is-captured\s*\{/);
+  assert.match(css, /\.cli-tool-btn\.is-active/);
+  assert.match(css, /\.cli-footer-bar\s*\{[^}]*border-top:\s*1px solid var\(--line\);/s);
+  assert.match(css, /\.cli-hint\s*\{/);
 });
 
 // ---- Static site & vendored xterm checks ---------------------------------
@@ -519,6 +685,93 @@ test("/cli/index.html satisfies Flipware accessibility and consent dialog struct
   assert.equal(terminalMount.getAttribute("aria-label"), "Flipper Zero Serial Terminal");
   assert.ok(doc.querySelector("footer"));
   assert.ok(doc.querySelector("dialog#consent.consent"));
+});
+
+test("/cli/ history disclosure uses region role without menu/menuitem and defines high-contrast focus-visible outline", async () => {
+  const { $ } = await openCliPage({ initialHistory: ["device_info", "uptime"] });
+
+  const historyBtn = $("btn-history");
+  const historyMenu = $("history-menu");
+  assert.equal(historyBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(historyBtn.getAttribute("aria-controls"), "history-menu");
+  assert.equal(historyBtn.getAttribute("aria-haspopup"), null);
+  assert.equal(historyMenu.getAttribute("role"), "region");
+  assert.equal(historyMenu.getAttribute("aria-label"), "Recent commands");
+
+  historyBtn.click();
+  assert.equal(historyBtn.getAttribute("aria-expanded"), "true");
+  assert.equal(historyMenu.hidden, false);
+
+  const items = [...$("history-list").querySelectorAll(".cli-history-item")];
+  assert.equal(items.length, 2);
+  for (const item of items) {
+    assert.equal(item.tagName, "BUTTON");
+    assert.equal(item.getAttribute("role"), null);
+  }
+  assert.equal(historyMenu.querySelector('[role="menu"], [role="menuitem"]'), null);
+
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+  const focusRule = css.match(/\.cli-history-item:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(focusRule, "expected .cli-history-item:focus-visible rule in style.css");
+  assert.match(focusRule[1], /outline:\s*2px\s+solid\s+var\(--accent\)/);
+  assert.match(focusRule[1], /outline-offset:\s*-2px/);
+  assert.doesNotMatch(focusRule[1], /outline:\s*none/);
+});
+
+test("/cli/ transfers focus on history clear, history close, disconnect, and Ctrl+C disable without stealing unrelated focus", async () => {
+  const port = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit(">: "), 5);
+    }
+  });
+
+  const { window, $, ctrl } = await openCliPage({
+    requestPortFn: async () => port,
+    initialHistory: ["device_info", "uptime"],
+  });
+
+  // 1. Closing history disclosure while a control inside it is focused restores focus to #btn-history.
+  $("btn-history").click();
+  assert.equal($("history-menu").hidden, false);
+  $("btn-history-clear").focus();
+  assert.equal(window.document.activeElement, $("btn-history-clear"));
+  window.document.body.click();
+  assert.equal($("history-menu").hidden, true);
+  assert.equal(window.document.activeElement, $("btn-history"));
+
+  // 2. Clearing history while #btn-history-clear is focused transfers focus to #btn-history before disabling.
+  $("btn-history").click();
+  $("btn-history-clear").focus();
+  assert.equal(window.document.activeElement, $("btn-history-clear"));
+  $("btn-history-clear").click();
+  assert.equal($("btn-history-clear").disabled, true);
+  assert.equal(window.document.activeElement, $("btn-history"));
+
+  // 3. Clicking #disconnect while focused transfers focus to #connect.
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden, "connected for disconnect focus test");
+  $("disconnect").focus();
+  assert.equal(window.document.activeElement, $("disconnect"));
+  $("disconnect").click();
+  await until(() => $("connected-bar").hidden && !$("connect-bar").hidden, "disconnected via button");
+  assert.equal(window.document.activeElement, $("connect"));
+
+  // 4. Disconnecting while #btn-ctrl-c is focused transfers focus to #connect.
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden, "reconnected for ctrl-c focus test");
+  $("btn-ctrl-c").focus();
+  assert.equal(window.document.activeElement, $("btn-ctrl-c"));
+  await ctrl.disconnect();
+  assert.equal($("btn-ctrl-c").disabled, true);
+  assert.equal(window.document.activeElement, $("connect"));
+
+  // 5. Disconnecting while an unrelated control is focused does not steal focus.
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden, "reconnected for unrelated focus test");
+  $("btn-download").focus();
+  assert.equal(window.document.activeElement, $("btn-download"));
+  await ctrl.disconnect();
+  assert.equal(window.document.activeElement, $("btn-download"));
 });
 
 test("vendored xterm browser ESM assets exist and export expected symbols", async () => {

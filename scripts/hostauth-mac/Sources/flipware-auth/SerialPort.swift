@@ -21,6 +21,7 @@ final class SerialPort {
     private let fd: Int32
     private var buffer = ""
     let path: String
+    private(set) var pollCallCount = 0
 
     static func flipperPorts() -> [String] {
         let dev = (try? FileManager.default.contentsOfDirectory(atPath: "/dev")) ?? []
@@ -51,6 +52,11 @@ final class SerialPort {
         _ = ioctl(fd, TIOCMBIS, &bits)
     }
 
+    init(fd: Int32, path: String) {
+        self.fd = fd
+        self.path = path
+    }
+
     deinit { Darwin.close(fd) }
 
     func write(_ line: String) throws {
@@ -70,7 +76,7 @@ final class SerialPort {
     func readUntilPrompt(timeout: TimeInterval) throws -> [String] {
         let deadline = Date().addingTimeInterval(timeout)
         var chunk = [UInt8](repeating: 0, count: 512)
-        while Date() < deadline {
+        while true {
             if let range = buffer.range(of: ">: ") {
                 let text = String(buffer[..<range.lowerBound])
                 buffer = String(buffer[range.upperBound...])
@@ -79,13 +85,33 @@ final class SerialPort {
                     .map { $0.trimmingCharacters(in: .whitespaces) }
                     .filter { !$0.isEmpty }
             }
-            let n = Darwin.read(fd, &chunk, chunk.count)
-            if n > 0 {
-                buffer += String(decoding: chunk[0..<n], as: UTF8.self)
-            } else if n < 0 && errno != EAGAIN {
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 { break }
+            let remainingMs = (remaining * 1000.0).rounded(.up)
+            let timeoutMs: Int32 =
+                remainingMs >= Double(Int32.max) ? Int32.max : max(1, Int32(remainingMs))
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            pollCallCount += 1
+            let rc = Darwin.poll(&pfd, 1, timeoutMs)
+            if rc < 0 {
+                if errno == EINTR { continue }
                 throw SerialError.io(errno)
-            } else {
-                usleep(10_000)
+            }
+            if rc == 0 {
+                if timeoutMs == Int32.max { continue }
+                break
+            }
+            if (pfd.revents & Int16(POLLIN)) != 0 {
+                let n = Darwin.read(fd, &chunk, chunk.count)
+                if n > 0 {
+                    buffer += String(decoding: chunk[0..<n], as: UTF8.self)
+                } else if n == 0 {
+                    throw SerialError.io(EIO)
+                } else if errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK {
+                    throw SerialError.io(errno)
+                }
+            } else if (pfd.revents & Int16(POLLERR | POLLHUP | POLLNVAL)) != 0 {
+                throw SerialError.io(EIO)
             }
         }
         throw SerialError.timeout("the Flipper prompt")

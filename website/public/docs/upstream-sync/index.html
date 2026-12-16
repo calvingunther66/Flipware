@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Independence note · Docs · Flipware</title>
+  <meta name="description" content="Flipware upstream independence note and manual fix porting workflow.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+</head>
+<body class="docs-page">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/cli/">CLI</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/" aria-current="page">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="docs-search" aria-label="Documentation search">
+      <div class="docs-search-row">
+        <div class="docs-search-field">
+          <svg class="docs-search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
+            aria-label="Search docs, tools, and guides"
+            placeholder="Search docs, tools, and guides... (Press /)">
+          <kbd class="docs-search-kbd" aria-hidden="true">/</kbd>
+        </div>
+        <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
+          aria-expanded="false" aria-controls="docs-sidebar">Menu</button>
+      </div>
+      <div class="docs-filter-row" role="group" aria-label="Filter search by category">
+        <button type="button" class="docs-filter-btn" data-docs-category="All" aria-pressed="true">All</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
+      </div>
+      <div id="docs-search-results" class="docs-search-results" hidden></div>
+    </section>
+
+    <div class="docs-layout">
+      <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+        <div class="docs-nav-overview">
+          <a href="/docs/">Docs overview</a>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="web-tools" aria-expanded="true" aria-controls="group-web-tools">
+            <span>Web tools</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-web-tools" class="docs-nav-list">
+            <li><a href="/update/">Install</a></li>
+            <li><a href="/apps/">Apps catalog</a></li>
+            <li><a href="/files/">File manager</a></li>
+            <li><a href="/cli/">Serial CLI</a></li>
+            <li><a href="/asset-packs/">Asset packs</a></li>
+            <li><a href="/demo/">Browser demo</a></li>
+            <li><a href="/vgm/">VGM USB Viewer</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="guides" aria-expanded="true" aria-controls="group-guides">
+            <span>Guides</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-guides" class="docs-nav-list">
+            <li><a href="/docs/install/">Installing and updating</a></li>
+            <li><a href="/docs/passkeys/">Passkeys</a></li>
+            <li><a href="/docs/key-combo/">Key Combos</a></li>
+            <li><a href="/docs/vgm-usb-display/">Video Game Module</a></li>
+            <li><a href="/docs/host-auth/">Host sign-in</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
+            <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
+            <li><a href="/docs/passkey-security/">PasskeySecurity.md</a></li>
+            <li><a href="/docs/ota/">OTA.md</a></li>
+            <li><a href="/docs/expansion-modules/">ExpansionModules.md</a></li>
+            <li><a href="/docs/app-manifests/">AppManifests.md</a></li>
+            <li><a href="/docs/apps-on-sd-card/">AppsOnSDCard.md</a></li>
+            <li><a href="/docs/fbt/">fbt.md</a></li>
+            <li><a href="/docs/subghz-supported-systems/">SubGHzSupportedSystems.md</a></li>
+            <li><a href="/docs/module-slots/">ModuleSlots.md</a></li>
+            <li><a href="/docs/firmware-bug-triage/">FirmwareBugTriage.md</a></li>
+            <li><a href="/docs/upstream-sync/" aria-current="page" class="active">UpstreamSync.md</a></li>
+          </ul>
+        </div>
+      </aside>
+
+      <article class="docs-article">
+        <header class="docs-article-header">
+          <h1 id="overview">Independence note</h1>
+          <a class="docs-edit-link" href="https://github.com/calvingunther66/flipware/edit/dev/documentation/UpstreamSync.md">
+            <span>Edit on GitHub</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" x2="21" y1="14" y2="3"></line>
+            </svg>
+          </a>
+        </header>
+        <div class="docs-content">
+<p>Flipware started as a fork of Momentum. On 2026-11-27 it was split from that project: the repository left the fork network, there is no upstream remote, and nothing in Flipware tracks, merges from or sends anything to another firmware project. This page says where Flipware stood at the split and how to bring in a fix from a public source by hand, if that is ever wanted.</p>
+<h2 id="where-flipware-stood-at-the-split">Where Flipware stood at the split<a class="heading-anchor" href="#where-flipware-stood-at-the-split" aria-hidden="true">#</a></h2>
+<ul>
+<li>Last merge from the projects it was built on: 2026-06-01. Momentum <code>dev</code> at <code>33671b9</code>, plus Unleashed <code>unlshd-093</code> and <code>unlshd-094</code> ports. On 2026-11-27 the maintainer judged Flipware up to date with Momentum; that was not checked against Momentum&#39;s repository when this note was written.</li>
+<li>Everything newer in those projects is not in Flipware, and no one is watching for it.</li>
+<li>Momentum&#39;s changelog up to that point is kept for reference in <a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/upstream/MomentumChangelog.md">upstream/MomentumChangelog.md</a>. It is not part of Flipware&#39;s release notes.</li>
+</ul>
+<h2 id="what-this-means">What this means<a class="heading-anchor" href="#what-this-means" aria-hidden="true">#</a></h2>
+<ul>
+<li><strong>No sync and no cadence.</strong> There is no monthly merge and no sync branch.</li>
+<li><strong>No upstream remotes.</strong> The repository has only <code>origin</code>. Don&#39;t add others to the project&#39;s checkouts; use a throwaway clone for reading (below).</li>
+<li><strong>No outbound contributions.</strong> Flipware doesn&#39;t open pull requests, issues or comments on other projects&#39; repositories.</li>
+<li><strong>Two submodules still live elsewhere.</strong> <code>applications/external</code> (bundled apps) and <code>assets/protobuf</code> are pinned to commits in other projects&#39; repositories. A pin only moves in a pull request that says so; see <a href="#bundled-apps">Bundled apps</a>.</li>
+<li><strong>Compatibility stays.</strong> Flipware keeps the app API version in <code>targets/*/api_symbols.csv</code> and still defines <code>FW_ORIGIN_Momentum</code>, so apps that exist today keep running. Exported symbols are removed only at a deliberate API major bump decided in a Flipware issue (see <a href="https://github.com/calvingunther66/flipware/blob/dev/CONTRIBUTING.md">CONTRIBUTING.md</a>).</li>
+</ul>
+<h2 id="taking-a-fix-from-a-public-source-by-hand">Taking a fix from a public source by hand<a class="heading-anchor" href="#taking-a-fix-from-a-public-source-by-hand" aria-hidden="true">#</a></h2>
+<p>Do this only for a change that is worth its cost: a security fix, a crash, or a feature someone here asked for. Port the change, not the history.</p>
+<ol>
+<li><strong>Read it in a throwaway clone</strong>, outside the Flipware checkout, so no remote is left behind. Find the commit or pull request that holds the change.</li>
+<li><strong>Check the license.</strong> Flipware is GPL-3.0. Don&#39;t copy anything that isn&#39;t compatible, and keep the original copyright header.</li>
+<li><strong>Apply it on a normal Flipware branch.</strong> <code>git format-patch -1 &lt;commit&gt;</code> in the throwaway clone, then <code>git am -3</code> or <code>git apply --3way</code> in Flipware. Patches often miss because Flipware has changed the same files; fix up by hand and keep the intent.</li>
+<li><strong>Credit the author.</strong> Name the project, release or commit and the author&#39;s handle in the commit message and the changelog line, for example <code>UL: Add Doorbell32 protocol (by @author)</code>. Keep authorship in the git history where you can (see &quot;Crediting upstream authors&quot; in <a href="https://github.com/calvingunther66/flipware/blob/dev/CONTRIBUTING.md">CONTRIBUTING.md</a>).</li>
+<li><strong>Mind the files that conflict most:</strong></li>
+</ol>
+<ul>
+<li><code>targets/*/api_symbols.csv</code>: keep Flipware&#39;s table, add only the symbols the change needs as <code>+</code> or <code>-</code>, commit both targets, and let <code>fbt</code> bump the version.</li>
+<li><code>assets/packs</code>, <code>applications/main/nfc</code>, the lfrfid, subghz and ibutton libraries and apps;</li>
+<li><code>furi_hal_nfc*</code>, <code>furi_hal_sd.c</code> and <code>furi_hal_power.c</code>;</li>
+<li><code>loader.c</code>, <code>gui.c</code>, <code>view_dispatcher.c</code> and <code>cli_vcp.c</code>;</li>
+<li><code>elf_file.c</code> and the updater flasher.</li>
+</ul>
+<ol>
+<li><strong>Pass the same gates as any change:</strong> the flash and RAM report (free flash must stay above the 512-byte floor), the host tests and the emulator checks. Flash is tight, so a ported feature may need space freed first or may belong on the SD card as an app or plugin.</li>
+<li><strong>Put it in the changelog</strong> under Unreleased, like any other change.</li>
+</ol>
+<h2 id="bundled-apps">Bundled apps<a class="heading-anchor" href="#bundled-apps" aria-hidden="true">#</a></h2>
+<p><code>applications/external</code> is a submodule of an app collection hosted by another project. The bundled apps are built into every Flipware update package, so a bump changes what ships.</p>
+<ul>
+<li>The pin stays where it is until someone bumps it on purpose, in its own pull request. Check that the apps still build (<code>./fbt fap_dist</code>) and that the ones you changed boot in the emulator.</li>
+<li>Bumping is not part of any regular routine. Do it for a fix, a missing app or an API break, and say why in the pull request.</li>
+<li>If Flipware ever needs to patch an app, host a plain copy of that app collection under the project&#39;s account and point <code>.gitmodules</code> at it. Don&#39;t use GitHub&#39;s Fork button, which would put the copy back in the fork network.</li>
+<li><code>assets/protobuf</code> is handled the same way. Its pin moves only when the RPC definitions Flipware ships change.</li>
+</ul>
+<h2 id="hand-port-history">Hand-port history<a class="heading-anchor" href="#hand-port-history" aria-hidden="true">#</a></h2>
+<p>Ports made so far came from Unleashed (<code>unlshd-093</code>, <code>unlshd-094</code>: Doorbell32, KeyFinder2, Texkom keys, RFID facility-code formats, Seed Capturer, infrared universal remote save). They are credited in <a href="https://github.com/calvingunther66/flipware/blob/dev/CHANGELOG.md">CHANGELOG.md</a>.</p>
+        </div>
+      </article>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <h2 class="docs-toc-heading">On this page</h2>
+        <nav aria-label="Table of contents">
+          <a href="#overview" class="active">Overview</a>
+          <a href="#where-flipware-stood-at-the-split">Where Flipware stood at the split</a>
+          <a href="#what-this-means">What this means</a>
+          <a href="#taking-a-fix-from-a-public-source-by-hand">Taking a fix from a public source by hand</a>
+          <a href="#bundled-apps">Bundled apps</a>
+          <a href="#hand-port-history">Hand-port history</a>
+        </nav>
+      </aside>
+    </div>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+  <script type="module" src="/js/docs-page.js"></script>
+</body>
+</html>

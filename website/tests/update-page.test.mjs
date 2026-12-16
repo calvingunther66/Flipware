@@ -77,6 +77,11 @@ let cleanupPrevPage = null;
 async function openPage({
   flipperOpts = {},
   serial = true,
+  isSecureContext = true,
+  userAgent = undefined,
+  platform = undefined,
+  maxTouchPoints = undefined,
+  userAgentData = undefined,
   sha = null,
   openError = null,
   failReleases = false,
@@ -187,7 +192,7 @@ async function openPage({
     if (reqUrl === REGION_API_URL && regionResponse) return regionResponse();
     return new Response("{}", { status: 404 });
   };
-  Object.defineProperty(window, "isSecureContext", { value: true });
+  Object.defineProperty(window, "isSecureContext", { value: isSecureContext });
   let openErrToThrow = openError;
   let requestCount = 0;
   const serialApi = {
@@ -215,10 +220,17 @@ async function openPage({
   };
   const nav = serial ? { serial: serialApi } : {};
   if (clipboard !== undefined) nav.clipboard = clipboard;
+  if (userAgent !== undefined) nav.userAgent = userAgent;
+  if (platform !== undefined) nav.platform = platform;
+  if (maxTouchPoints !== undefined) nav.maxTouchPoints = maxTouchPoints;
+  if (userAgentData !== undefined) nav.userAgentData = userAgentData;
   // The page module reads these as globals.
   Object.assign(globalThis, { window, document: window.document, fetch: fetchMock, HTMLElement: window.HTMLElement });
   Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
-  window.gtag = () => {};
+  const events = [];
+  window.gtag = (kind, name, params) => {
+    events.push({ kind, name, params });
+  };
   const mod = await import(`../public/js/update-page.js?${Math.random()}`);
   if (pollConfig) Object.assign(mod.pollConfig, pollConfig);
   const $ = (id) => window.document.getElementById(id);
@@ -234,12 +246,13 @@ async function openPage({
     flipper,
     proto,
     fetches,
+    events,
     canvasOps,
     getRequestCount: () => requestCount,
   };
 }
 
-test("no Web Serial: loads releases, shows Bluetooth install panel, updates links on selection, and copies channel URL", async () => {
+test("no Web Serial on mobile: loads releases, shows Bluetooth install panel, updates links on selection, and copies channel URL", async () => {
   const copied = [];
   const releases = [
     {
@@ -261,8 +274,9 @@ test("no Web Serial: loads releases, shows Bluetooth install panel, updates link
       hasSums: true,
     },
   ];
-  const { $, window } = await openPage({
+  const { $, window, events } = await openPage({
     serial: false,
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
     releases,
     clipboard: {
       writeText: async (text) => {
@@ -274,12 +288,18 @@ test("no Web Serial: loads releases, shows Bluetooth install panel, updates link
   await until(() => $("release").value === "flpw-002", "releases loaded without Web Serial");
 
   assert.equal($("page-title").textContent, "Install on your phone");
+  assert.equal($("unsupported-desktop").hidden, true);
   assert.equal($("installer").hidden, false);
   assert.equal($("step-firmware").hidden, false);
   assert.equal($("source-choice").hidden, true);
   assert.equal($("step-bluetooth").hidden, false);
+  assert.equal($("step-desktop-fallback").hidden, true);
   assert.equal($("step-connect").hidden, true);
   assert.equal($("step-install").hidden, true);
+  assert.deepEqual(
+    events.find((e) => e.name === "installer_unsupported")?.params,
+    { client: "mobile" },
+  );
 
   const expectedDl002 = "https://flipware-fw.dev/api/download/flpw-002/flipper-z-f7-update-flpw-002.tgz";
   assert.equal(
@@ -306,6 +326,135 @@ test("no Web Serial: loads releases, shows Bluetooth install panel, updates link
   $("copy-channel-url").click();
   await until(() => $("copy-channel-url").textContent === "Copied", "channel url copied");
   assert.deepEqual(copied, ["https://flipware-fw.dev/firmware/directory.json"]);
+});
+
+test("no Web Serial on desktop: shows Chromium banner and desktop fallback panel, syncs .tgz link, and copies channel URL", async () => {
+  const copied = [];
+  const releases = [
+    {
+      tag: "flpw-002",
+      name: "flpw-002",
+      prerelease: false,
+      channel: "release",
+      date: "2026-12-07T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-002.tgz", size: 12800000 },
+      hasSums: true,
+    },
+    {
+      tag: "flpw-003-rc1",
+      name: "flpw-003-rc1",
+      prerelease: true,
+      channel: "rc",
+      date: "2026-12-10T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-003-rc1.tgz", size: 12900000 },
+      hasSums: true,
+    },
+    {
+      tag: "flpw-dev",
+      name: "flpw-dev",
+      prerelease: true,
+      channel: "dev",
+      date: "2026-12-12T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-dev-abc1234.tgz", size: 13000000 },
+      hasSums: true,
+    },
+  ];
+  const { $, window, events } = await openPage({
+    serial: false,
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:134.0) Gecko/20100101 Firefox/134.0",
+    platform: "MacIntel",
+    maxTouchPoints: 0,
+    releases,
+    clipboard: {
+      writeText: async (text) => {
+        copied.push(text);
+      },
+    },
+  });
+
+  await until(() => $("release").value === "flpw-002", "releases loaded on unsupported desktop");
+
+  assert.equal($("page-title").textContent, "Install in your browser");
+  assert.notEqual($("page-title").textContent, "Install on your phone");
+  assert.equal($("unsupported-desktop").hidden, false);
+  assert.equal($("unsupported-desktop").getAttribute("role"), "alert");
+  assert.match($("unsupported-desktop").textContent, /Chrome, Edge, Opera/);
+  assert.equal($("step-firmware").hidden, false);
+  assert.equal($("source-choice").hidden, true);
+  assert.equal($("file-pick").hidden, true);
+  assert.equal($("step-bluetooth").hidden, true);
+  assert.equal($("step-desktop-fallback").hidden, false);
+  assert.equal($("step-connect").hidden, true);
+  assert.equal($("step-install").hidden, true);
+  assert.deepEqual(
+    events.find((e) => e.name === "installer_unsupported")?.params,
+    { client: "desktop" },
+  );
+
+  const fallbackLinks = [...$("step-desktop-fallback").querySelectorAll("a")];
+  assert.ok(fallbackLinks.some((a) => a.getAttribute("href") === "https://flipperzero.one/update"));
+  assert.ok(fallbackLinks.some((a) => a.getAttribute("href") === "/#install"));
+
+  const expectedDl002 = "https://flipware-fw.dev/api/download/flpw-002/flipper-z-f7-update-flpw-002.tgz";
+  assert.equal($("desktop-download-link").getAttribute("href"), expectedDl002);
+  assert.equal($("desktop-download-link").getAttribute("download"), "flipper-z-f7-update-flpw-002.tgz");
+  assert.equal($("desktop-channel-url").value, "https://flipware-fw.dev/firmware/directory.json");
+
+  // Switching release updates #desktop-download-link.
+  $("show-pre").checked = true;
+  $("show-pre").dispatchEvent(new window.Event("change"));
+  $("release").value = "flpw-003-rc1";
+  $("release").dispatchEvent(new window.Event("change"));
+  const expectedDlRc = "https://flipware-fw.dev/api/download/flpw-003-rc1/flipper-z-f7-update-flpw-003-rc1.tgz";
+  assert.equal($("desktop-download-link").getAttribute("href"), expectedDlRc);
+
+  // Switching to Dev channel updates #desktop-download-link.
+  $("channel-dev").click();
+  const expectedDlDev = "https://flipware-fw.dev/api/download/flpw-dev/flipper-z-f7-update-flpw-dev-abc1234.tgz";
+  assert.equal($("desktop-download-link").getAttribute("href"), expectedDlDev);
+
+  // Desktop Copy button copies directory.json URL and shows feedback.
+  $("copy-desktop-channel-url").click();
+  await until(() => $("copy-desktop-channel-url").textContent === "Copied", "desktop channel url copied");
+  assert.deepEqual(copied, ["https://flipware-fw.dev/firmware/directory.json"]);
+});
+
+test("insecure desktop context takes desktop fallback without mislabeling as a phone", async () => {
+  const { $, events } = await openPage({
+    serial: true,
+    isSecureContext: false,
+    userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    maxTouchPoints: 0,
+  });
+
+  await until(() => $("release").value === "flpw-test", "releases loaded over insecure context");
+  assert.equal($("page-title").textContent, "Install in your browser");
+  assert.equal($("unsupported-desktop").hidden, false);
+  assert.equal($("step-desktop-fallback").hidden, false);
+  assert.equal($("step-bluetooth").hidden, true);
+  assert.deepEqual(
+    events.find((e) => e.name === "installer_unsupported")?.params,
+    { client: "desktop" },
+  );
+});
+
+test("iPadOS desktop-mode user agent routes to mobile Bluetooth flow via maxTouchPoints", async () => {
+  const { $, events } = await openPage({
+    serial: false,
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+    platform: "MacIntel",
+    maxTouchPoints: 5,
+  });
+
+  await until(() => $("release").value === "flpw-test", "releases loaded on iPadOS desktop mode");
+  assert.equal($("page-title").textContent, "Install on your phone");
+  assert.equal($("unsupported-desktop").hidden, true);
+  assert.equal($("step-bluetooth").hidden, false);
+  assert.equal($("step-desktop-fallback").hidden, true);
+  assert.deepEqual(
+    events.find((e) => e.name === "installer_unsupported")?.params,
+    { client: "mobile" },
+  );
 });
 
 test("semantic form labels, fieldset grouping, and ARIA progress/status attributes are wired", async () => {
@@ -942,12 +1091,15 @@ test("remote controls: button clicks and keyboard shortcuts scoped to #screen-wr
   screenWrap.dispatchEvent(tabEv);
   assert.equal(tabEv.defaultPrevented, false, "Tab on #screen-wrap must not be prevented");
 
-  // Shortcuts must be ignored (and not preventDefault'd) when a <dialog> is open or targeted.
+  // Shortcuts must be ignored (and not preventDefault'd) when a modal <dialog> is open or a dialog is targeted.
   const dialog = $("consent");
   dialog.setAttribute("open", "");
+  const origQuerySelector = window.document.querySelector.bind(window.document);
+  window.document.querySelector = (sel) => (sel === "dialog:modal" ? dialog : origQuerySelector(sel));
   const escOnScreen = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   screenWrap.dispatchEvent(escOnScreen);
-  assert.equal(escOnScreen.defaultPrevented, false, "Escape on #screen-wrap must not be prevented while a dialog is open");
+  assert.equal(escOnScreen.defaultPrevented, false, "Escape on #screen-wrap must not be prevented while a modal dialog is open");
+  window.document.querySelector = origQuerySelector;
   const escInDialog = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   dialog.querySelector("[data-consent-close]").dispatchEvent(escInDialog);
   assert.equal(escInDialog.defaultPrevented, false, "Escape inside dialog must not be prevented");
@@ -1727,4 +1879,267 @@ test("/update/ announces #version-status and #screen-overlay via shared polite a
   $("release").value = "flpw-001";
   $("release").dispatchEvent(new window.Event("change"));
   assert.match(polite.textContent, /Up to date \(flpw-001\)/);
+});
+
+test("/update/ live modal closes native dialog before focus(), falls back to #connect on disconnect, and allows inline keys with non-modal #consent", async () => {
+  const { window, $, flipper, getPort, canvasOps } = await openPage();
+  await until(() => $("release").value === "flpw-test", "the release list");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  await until(() => canvasOps.putImageData.length >= 1, "initial frame");
+
+  // Non-modal #consent (opened via show()) must not block inline keyboard capture on #screen-wrap.
+  const consent = $("consent");
+  if (consent) {
+    consent.setAttribute("open", "");
+    consent.hidden = false;
+  }
+  const screenWrap = $("screen-wrap");
+  screenWrap.focus();
+  screenWrap.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  screenWrap.dispatchEvent(new window.KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }));
+  await until(() => flipper.inputEvents.length >= 3, "inline keyboard input while non-modal #consent is open");
+
+  // Open modal and verify closeNativeDialog() runs before opener.focus().
+  const expandBtn = $("expand-screen");
+  expandBtn.click();
+  const dialog = $("live-screen-dialog");
+  assert.equal(dialog.hasAttribute("open"), true);
+
+  const order = [];
+  dialog.open = true;
+  dialog.close = () => {
+    order.push("close");
+    dialog.open = false;
+    dialog.removeAttribute("open");
+    dialog.dispatchEvent(new window.Event("close"));
+  };
+  const origFocus = expandBtn.focus.bind(expandBtn);
+  expandBtn.focus = () => {
+    order.push("focus");
+    origFocus();
+  };
+  dialog.querySelector(".live-modal-close").click();
+  assert.deepEqual(order, ["close", "focus"], "dialog.close() must run before opener.focus()");
+  assert.equal(window.document.activeElement, expandBtn);
+
+  // Reopen modal, then unplug Flipper -> dialog closes and focus moves to #connect fallback.
+  dialog.showModal = () => {
+    dialog.open = true;
+    dialog.setAttribute("open", "");
+  };
+  expandBtn.click();
+  assert.equal(dialog.hasAttribute("open"), true);
+  getPort().disconnect();
+  await until(() => !dialog.hasAttribute("open") && $("device").hidden === true, "modal closed on disconnect");
+  assert.equal(window.document.activeElement, $("connect"), "disconnect while modal open moves focus to #connect");
+});
+
+test("/update/ preserves keyboard focus across Retry, Connect/Disconnect, Re-check SD, Stop waiting, and Clean stale update", async () => {
+  // 1. Package release fetch failure -> Retry stays on recreated Retry on error, then moves to #release on success
+  {
+    const { window, $ } = await openPage({ failReleases: false });
+    const doc0 = window.document;
+    assert.equal($("connect").dataset.focusKey, "update:connect");
+    assert.equal($("install").dataset.focusKey, "update:install");
+    assert.equal($("stop-wait").dataset.focusKey, "update:stop-wait");
+    assert.equal($("recheck-sd").dataset.focusKey, "update:recheck-sd");
+    assert.equal(doc0.activeElement, doc0.body, "initial loadReleases does not steal focus from body");
+  }
+
+  {
+    const { window, $ } = await openPage({ failReleases: true });
+    const doc = window.document;
+    await until(() => $("package-status").className.includes("bad"), "initial release fetch failed");
+    assert.equal(doc.activeElement, doc.body, "initial failure does not steal focus");
+
+    const retry1 = $("package-status").querySelector("button");
+    assert.ok(retry1);
+    assert.equal(retry1.dataset.focusKey, "status:package-status:retry");
+
+    // Repeated failure keeps focus on the recreated Retry button
+    retry1.focus();
+    retry1.click();
+    await until(() => {
+      const btn = $("package-status").querySelector("button");
+      return btn && btn !== retry1;
+    }, "retry recreated on second failure");
+    const retry2 = $("package-status").querySelector("button");
+    assert.equal(doc.activeElement, retry2, "focus returns to recreated Retry button on repeated failure");
+
+    // Subsequent success moves focus to #release
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      if (String(url).includes("/api/releases")) {
+        return new Response(
+          JSON.stringify({
+            releases: [
+              {
+                tag: "flpw-test",
+                name: "flpw-test",
+                channel: "release",
+                prerelease: false,
+                date: "2026-01-01T00:00:00Z",
+                package: { name: "flipper-z-f7-update-flpw-test.tgz", size: 1234 },
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return origFetch(url, init);
+    };
+    retry2.focus();
+    retry2.click();
+    await until(() => $("release").value === "flpw-test", "releases loaded after retry");
+    assert.equal(doc.activeElement, $("release"), "focus moves to #release after Retry succeeds");
+  }
+
+  // 2. Connect failure Retry, Connect success, Re-check SD, Disconnect, and unrelated focus preservation
+  {
+    const proto = await loadProto();
+    let failCount = 2;
+    const { window, $ } = await openPage({
+      requestPort: () => {
+        if (failCount > 0) {
+          failCount--;
+          return {
+            getInfo: () => USB_FILTER,
+            open: async () => {
+              throw new Error("port busy");
+            },
+            close: async () => {},
+          };
+        }
+        return fakePort(new MockFlipper(proto));
+      },
+    });
+    const doc = window.document;
+    await until(() => $("release").value === "flpw-test", "releases loaded");
+
+    // Connect fails while focused on #connect -> stays on #connect
+    $("connect").focus();
+    $("connect").click();
+    await until(() => $("connect-status").className.includes("bad"), "connect failed");
+    assert.equal(doc.activeElement, $("connect"), "focus returns to #connect after connect error");
+
+    // Retry fails again while focused on Retry -> returns to recreated Retry button
+    const retry1 = $("connect-status").querySelector("button");
+    assert.ok(retry1);
+    assert.equal(retry1.dataset.focusKey, "status:connect-status:retry");
+    retry1.focus();
+    retry1.click();
+    await until(() => {
+      const btn = $("connect-status").querySelector("button");
+      return btn && btn !== retry1;
+    }, "connect Retry recreated");
+    const retry2 = $("connect-status").querySelector("button");
+    assert.equal(doc.activeElement, retry2, "focus returns to recreated connect Retry on error");
+
+    // Retry succeeds -> moves focus to #connect (now "Disconnect")
+    retry2.focus();
+    retry2.click();
+    await until(() => $("connect-status").textContent === "Connected.", "connected via Retry");
+    assert.equal(doc.activeElement, $("connect"), "focus moves to #connect after connect Retry succeeds");
+
+    // Re-check SD restores focus to #recheck-sd
+    $("recheck-sd").focus();
+    $("recheck-sd").click();
+    await until(() => !$("recheck-sd").disabled, "recheck-sd finished");
+    assert.equal(doc.activeElement, $("recheck-sd"), "focus returns to #recheck-sd after SD check");
+
+    // Manual disconnect restores focus to #connect
+    $("connect").focus();
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Disconnected.", "disconnected");
+    assert.equal(doc.activeElement, $("connect"), "focus returns to #connect after disconnect");
+
+    // Clicking connect while focus is outside #step-connect does not steal focus
+    $("release").focus();
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "reconnected with external focus");
+    assert.equal(doc.activeElement, $("release"), "does not steal focus when focus started outside #step-connect");
+  }
+
+  // 3. Install failure -> Retry and Clean stale update focus restoration
+  {
+    const { window, $, flipper } = await openPage({ flipperOpts: { updateResult: 2 } });
+    const doc = window.document;
+    await until(() => $("release").value === "flpw-test", "releases loaded");
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+    $("install").focus();
+    $("install").click();
+    await until(() => $("install-status").className.includes("bad"), "install failed");
+    assert.equal(doc.activeElement, $("install"), "focus returns to #install after install error");
+
+    const retry1 = $("install-status").querySelector('[data-focus-key="status:install-status:retry"]');
+    const clean1 = $("install-status").querySelector('[data-focus-key="status:install-status:clean-stale-update"]');
+    assert.ok(retry1, "install status Retry has deterministic data-focus-key");
+    assert.ok(clean1, "install status Clean stale update has deterministic data-focus-key");
+
+    // Retry failure returns focus to recreated Retry button
+    retry1.focus();
+    retry1.click();
+    await until(() => {
+      const btn = $("install-status").querySelector('[data-focus-key="status:install-status:retry"]');
+      return btn && btn !== retry1;
+    }, "install Retry recreated");
+    assert.equal(
+      doc.activeElement,
+      $("install-status").querySelector('[data-focus-key="status:install-status:retry"]'),
+      "focus returns to recreated install Retry button",
+    );
+
+    // Clean stale update failure returns focus to recreated Clean stale update button
+    const origHandle = flipper._handle.bind(flipper);
+    let failDelete = true;
+    flipper._handle = (m) => {
+      if (failDelete && m.content === "storageDeleteRequest") {
+        flipper._reply(m.commandId, undefined, { status: 6 });
+        return;
+      }
+      return origHandle(m);
+    };
+    const clean2 = $("install-status").querySelector('[data-focus-key="status:install-status:clean-stale-update"]');
+    clean2.focus();
+    clean2.click();
+    await until(() => {
+      const btn = $("install-status").querySelector('[data-focus-key="status:install-status:clean-stale-update"]');
+      return btn && btn !== clean2;
+    }, "Clean stale update recreated on error");
+    const clean3 = $("install-status").querySelector('[data-focus-key="status:install-status:clean-stale-update"]');
+    assert.equal(doc.activeElement, clean3, "focus returns to recreated Clean stale update button on error");
+
+    // Clean stale update success moves focus to #install
+    failDelete = false;
+    clean3.focus();
+    clean3.click();
+    await until(() => /Removed stale update folder/.test($("install-status").textContent), "stale folder removed");
+    assert.equal(doc.activeElement, $("install"), "focus moves to #install after Clean stale update succeeds");
+  }
+
+  // 4. Stop waiting transfers focus from #stop-wait to #connect before hiding #stop-wait
+  {
+    const { window, $ } = await openPage({
+      getPorts: async () => [],
+      pollConfig: { intervalMs: 20, timeoutMs: 5000 },
+    });
+    const doc = window.document;
+    await until(() => $("release").value === "flpw-test", "releases loaded");
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+    $("install").focus();
+    $("install").click();
+    await until(() => !$("stop-wait").hidden, "post-reboot polling started");
+    assert.equal(doc.activeElement, $("stop-wait"), "focus moves to #stop-wait during post-reboot polling");
+
+    $("stop-wait").focus();
+    $("stop-wait").click();
+    assert.equal($("stop-wait").hidden, true);
+    assert.equal(doc.activeElement, $("connect"), "cancelPolling transfers focus from #stop-wait to #connect");
+  }
 });
