@@ -1016,3 +1016,56 @@ test("/cli/ restores previous session from cli-dump, announces politely, preserv
   assert.doesNotThrow(() => mod.saveFontSize(16, quotaStorage));
   assert.equal(mod.loadFontSize(quotaStorage), mod.DEFAULT_FONT_SIZE);
 });
+
+test("/cli/ transfers focus between #btn-font-dec and #btn-font-inc at font limits and announces politely", async () => {
+  // Start one step above MIN_FONT_SIZE (11 -> 10)
+  const { window, $ } = await openCliPage({ initialFontSize: 11 });
+  const decBtn = $("btn-font-dec");
+  const incBtn = $("btn-font-inc");
+  const clearBtn = $("btn-clear");
+
+  decBtn.focus();
+  assert.equal(window.document.activeElement, decBtn);
+
+  decBtn.click();
+  assert.equal(decBtn.disabled, true, "#btn-font-dec disabled at MIN_FONT_SIZE");
+  assert.equal(incBtn.disabled, false, "#btn-font-inc remains enabled");
+  assert.equal(
+    window.document.activeElement,
+    incBtn,
+    "hitting MIN_FONT_SIZE while focused on #btn-font-dec transfers focus to #btn-font-inc",
+  );
+  assert.match($("a11y-announce-polite").textContent, /10 pixels.*minimum/i);
+
+  // Start one step below MAX_FONT_SIZE (23 -> 24)
+  const high = await openCliPage({ initialFontSize: 23 });
+  const highDec = high.$("btn-font-dec");
+  const highInc = high.$("btn-font-inc");
+
+  highInc.focus();
+  assert.equal(high.window.document.activeElement, highInc);
+
+  highInc.click();
+  assert.equal(highInc.disabled, true, "#btn-font-inc disabled at MAX_FONT_SIZE");
+  assert.equal(highDec.disabled, false, "#btn-font-dec remains enabled");
+  assert.equal(
+    high.window.document.activeElement,
+    highDec,
+    "hitting MAX_FONT_SIZE while focused on #btn-font-inc transfers focus to #btn-font-dec",
+  );
+  assert.match(high.$("a11y-announce-polite").textContent, /24 pixels.*maximum/i);
+
+  // External focus is not stolen when font button hits a boundary
+  const other = await openCliPage({ initialFontSize: 11 });
+  const otherClear = other.$("btn-clear");
+  otherClear.focus();
+  other.$("btn-font-dec").click();
+  assert.equal(other.$("btn-font-dec").disabled, true);
+  assert.equal(
+    other.window.document.activeElement,
+    otherClear,
+    "disabling #btn-font-dec must not steal focus from unrelated toolbar controls",
+  );
+  assert.notEqual(clearBtn, null);
+});
+

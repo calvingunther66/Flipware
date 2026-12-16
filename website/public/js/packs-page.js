@@ -20,7 +20,7 @@ import {
   sortPacks,
   filterPacks,
 } from "./flipper/packs.js";
-import { transferFocus, isFocusable } from "./flipper/focus.js";
+import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable } from "./flipper/focus.js";
 import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 
@@ -471,12 +471,14 @@ function renderPreviewCarousel(pack) {
       const prev = document.createElement("button");
       prev.type = "button";
       prev.className = "carousel-btn carousel-prev";
+      prev.dataset.focusKey = `pack:${pack.id}:preview-prev`;
       prev.setAttribute("aria-label", "Previous preview");
       prev.textContent = "‹";
 
       const next = document.createElement("button");
       next.type = "button";
       next.className = "carousel-btn carousel-next";
+      next.dataset.focusKey = `pack:${pack.id}:preview-next`;
       next.setAttribute("aria-label", "Next preview");
       next.textContent = "›";
 
@@ -487,6 +489,7 @@ function renderPreviewCarousel(pack) {
         dot.type = "button";
         const isCurrent = i === idx;
         dot.className = "pack-dot" + (isCurrent ? " active" : "");
+        dot.dataset.focusKey = `pack:${pack.id}:preview-dot:${i}`;
         dot.setAttribute("aria-label", `Preview ${i + 1}`);
         if (isCurrent) dot.setAttribute("aria-current", "true");
         dot.addEventListener("click", () => setSlide(i));
@@ -616,6 +619,7 @@ function buildPackHeadStatus(pack, status) {
   if (sourceUrl) {
     const src = document.createElement("a");
     src.className = "pack-source";
+    src.dataset.focusKey = `pack:${pack.id}:source`;
     src.href = sourceUrl;
     src.target = "_blank";
     src.rel = "noopener noreferrer";
@@ -641,6 +645,7 @@ function buildPackFooterContent(pack, status) {
     if (zipUrl) {
       const a = document.createElement("a");
       a.className = "btn btn-sm";
+      a.dataset.focusKey = `pack:${pack.id}:download`;
       a.href = zipUrl;
       a.rel = "noopener noreferrer";
       a.textContent = "Download ZIP";
@@ -653,6 +658,7 @@ function buildPackFooterContent(pack, status) {
       if (!state.supportsTar) {
         const up = document.createElement("a");
         up.className = "btn btn-sm primary";
+        up.dataset.focusKey = `pack:${pack.id}:update-firmware`;
         up.href = "/update/";
         up.textContent = "Update firmware";
         actions.append(up);
@@ -669,6 +675,7 @@ function buildPackFooterContent(pack, status) {
           btn.type = "button";
           btn.className = "btn btn-sm primary";
           btn.dataset.action = "install";
+          btn.dataset.focusKey = `pack:${pack.id}:install`;
           btn.textContent = "Install";
           btn.addEventListener("click", () => enqueuePackAction(pack, "install"));
           actions.append(btn);
@@ -677,6 +684,7 @@ function buildPackFooterContent(pack, status) {
           upBtn.type = "button";
           upBtn.className = "btn btn-sm primary";
           upBtn.dataset.action = "update";
+          upBtn.dataset.focusKey = `pack:${pack.id}:update`;
           upBtn.textContent = "Update";
           upBtn.addEventListener("click", () => enqueuePackAction(pack, "update"));
 
@@ -684,6 +692,7 @@ function buildPackFooterContent(pack, status) {
           rmBtn.type = "button";
           rmBtn.className = "btn btn-sm pack-remove";
           rmBtn.dataset.action = "remove";
+          rmBtn.dataset.focusKey = `pack:${pack.id}:remove`;
           rmBtn.textContent = "Remove";
           rmBtn.addEventListener("click", () => enqueuePackAction(pack, "remove"));
           actions.append(upBtn, rmBtn);
@@ -692,6 +701,7 @@ function buildPackFooterContent(pack, status) {
           reBtn.type = "button";
           reBtn.className = "btn btn-sm";
           reBtn.dataset.action = "reflash";
+          reBtn.dataset.focusKey = `pack:${pack.id}:reflash`;
           reBtn.textContent = "Reflash";
           reBtn.addEventListener("click", () => enqueuePackAction(pack, "reflash"));
 
@@ -699,6 +709,7 @@ function buildPackFooterContent(pack, status) {
           rmBtn.type = "button";
           rmBtn.className = "btn btn-sm pack-remove";
           rmBtn.dataset.action = "remove";
+          rmBtn.dataset.focusKey = `pack:${pack.id}:remove`;
           rmBtn.textContent = "Remove";
           rmBtn.addEventListener("click", () => enqueuePackAction(pack, "remove"));
           actions.append(reBtn, rmBtn);
@@ -709,6 +720,7 @@ function buildPackFooterContent(pack, status) {
       btn.type = "button";
       btn.className = "btn btn-sm primary";
       btn.dataset.action = "connect";
+      btn.dataset.focusKey = `pack:${pack.id}:connect`;
       btn.disabled = state.connecting;
       btn.textContent = state.reconnecting ? "Reconnecting…" : state.connecting ? "Connecting…" : "Connect";
       btn.addEventListener("click", connect);
@@ -728,6 +740,35 @@ function buildPackFooterContent(pack, status) {
   return frag;
 }
 
+function firstFocusableControl(container) {
+  if (!container) return null;
+  for (const el of container.querySelectorAll("button, a[href], input, select")) {
+    if (isFocusable(el)) return el;
+  }
+  return null;
+}
+
+function packToolbarFallbacks() {
+  return [document.querySelector(".filter-btn.active"), $("pack-search")];
+}
+
+function nearestPackCardControl(grid, cardIndex, excludeCard = null) {
+  if (!grid) return null;
+  const cards = [...grid.querySelectorAll(".pack-card")];
+  if (!cards.length) return null;
+  const startIdx = cardIndex >= 0 ? Math.min(cardIndex, cards.length - 1) : 0;
+  for (let offset = 0; offset < cards.length; offset++) {
+    const indices = offset === 0 ? [startIdx] : [startIdx + offset, startIdx - offset];
+    for (const idx of indices) {
+      if (idx < 0 || idx >= cards.length) continue;
+      if (excludeCard && cards[idx] === excludeCard) continue;
+      const ctrl = firstFocusableControl(cards[idx]);
+      if (ctrl) return ctrl;
+    }
+  }
+  return null;
+}
+
 function cardFallbackControl(card, excludeEl) {
   const selectors = [".carousel-next", ".carousel-prev", ".pack-dot", ".pack-source", "a[href], button"];
   for (const sel of selectors) {
@@ -735,6 +776,16 @@ function cardFallbackControl(card, excludeEl) {
       if (excludeEl && (el === excludeEl || excludeEl.contains(el))) continue;
       if (isFocusable(el)) return el;
     }
+  }
+  const grid = card.parentElement || $("packs-grid");
+  if (grid) {
+    const cards = [...grid.querySelectorAll(".pack-card")];
+    const cardIdx = cards.indexOf(card);
+    const neighborCtrl = nearestPackCardControl(grid, cardIdx, card);
+    if (neighborCtrl) return neighborCtrl;
+  }
+  for (const fallback of packToolbarFallbacks()) {
+    if (isFocusable(fallback)) return fallback;
   }
   return null;
 }
@@ -898,8 +949,18 @@ function patchPackCard(packId) {
 function renderCards() {
   const grid = $("packs-grid");
   if (!grid) return;
+  const active = document.activeElement;
+  const hadGridFocus = Boolean(active && grid.contains(active));
+  const prevKey = hadGridFocus ? captureFocusKey(grid) : null;
+  const prevCard = hadGridFocus ? active.closest(".pack-card") : null;
+  const prevPackId = prevCard?.dataset?.packId || null;
+  const prevCardIdx = prevCard ? [...grid.querySelectorAll(".pack-card")].indexOf(prevCard) : -1;
+
   grid.innerHTML = "";
-  if (!state.catalogLoaded) return;
+  if (!state.catalogLoaded) {
+    if (hadGridFocus) restoreFocusKey(null, null, packToolbarFallbacks());
+    return;
+  }
 
   const filtered = filterPacks(state.packs, {
     query: state.query,
@@ -919,6 +980,7 @@ function renderCards() {
             ? "No asset packs from this catalog are installed on your Flipper yet."
             : "No asset packs match your search.";
     setStatus("catalog-status", msg);
+    if (hadGridFocus) restoreFocusKey(null, null, packToolbarFallbacks());
     return;
   }
 
@@ -926,6 +988,15 @@ function renderCards() {
   const frag = document.createDocumentFragment();
   for (const pack of sorted) frag.append(renderCard(pack));
   grid.append(frag);
+
+  if (hadGridFocus) {
+    const sameCard = prevPackId ? findPackCard(prevPackId) : null;
+    restoreFocusKey(grid, prevKey, [
+      firstFocusableControl(sameCard),
+      nearestPackCardControl(grid, prevCardIdx),
+      ...packToolbarFallbacks(),
+    ]);
+  }
 
   const noun = sorted.length === 1 ? "asset pack" : "asset packs";
   const parts = [`Showing ${sorted.length} ${noun}`];
