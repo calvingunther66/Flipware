@@ -6,6 +6,12 @@
 
 import { WebSerialTransport, NoCliError } from "./flipper/rpc.js";
 import { CliSession } from "./flipper/cli.js";
+import {
+  FlipperConnection,
+  describePortOpenError,
+  getCachedDeviceName,
+  setCachedDeviceName,
+} from "./flipper/connection.js";
 import { transferFocus } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
 import { Terminal } from "../vendor/xterm/xterm.mjs";
@@ -13,6 +19,9 @@ import { FitAddon } from "../vendor/xterm/addon-fit.mjs";
 import { SerializeAddon } from "../vendor/xterm/addon-serialize.mjs";
 
 export const HISTORY_STORAGE_KEY = "flipware-cli-history";
+export const FONT_SIZE_STORAGE_KEY = "cli-fontSize";
+export const DUMP_STORAGE_KEY = "cli-dump";
+export const MAX_DUMP_BYTES = 256 * 1024;
 export const MAX_HISTORY = 100;
 export const SCROLLBACK_LINES = 10000;
 export const DEFAULT_FONT_SIZE = 13;
@@ -90,6 +99,83 @@ export function pushHistory(list, command) {
   return next.slice(0, MAX_HISTORY);
 }
 
+export function clampFontSize(size) {
+  const n = Number(size);
+  if (!Number.isFinite(n)) return DEFAULT_FONT_SIZE;
+  return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(n)));
+}
+
+export function loadFontSize(storage = globalThis.localStorage) {
+  try {
+    if (!storage) return DEFAULT_FONT_SIZE;
+    const raw = storage.getItem(FONT_SIZE_STORAGE_KEY);
+    if (raw === null || raw === "") return DEFAULT_FONT_SIZE;
+    return clampFontSize(raw);
+  } catch {
+    return DEFAULT_FONT_SIZE;
+  }
+}
+
+export function saveFontSize(size, storage = globalThis.localStorage) {
+  try {
+    if (!storage) return;
+    storage.setItem(FONT_SIZE_STORAGE_KEY, String(clampFontSize(size)));
+  } catch {
+    // Ignore quota or private-browsing storage errors.
+  }
+}
+
+export function capDumpTail(text, maxBytes = MAX_DUMP_BYTES) {
+  if (!text) return "";
+  const str = String(text);
+  let tail = str.length > maxBytes ? str.slice(str.length - maxBytes) : str;
+  if (tail.length > 0 && tail.charCodeAt(0) >= 0xdc00 && tail.charCodeAt(0) <= 0xdfff) {
+    tail = tail.slice(1);
+  }
+  const encoder = new TextEncoder();
+  if (encoder.encode(tail).byteLength <= maxBytes) return tail;
+  let lo = 0;
+  let hi = tail.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (encoder.encode(tail.slice(mid)).byteLength > maxBytes) lo = mid + 1;
+    else hi = mid;
+  }
+  tail = tail.slice(lo);
+  if (tail.length > 0 && tail.charCodeAt(0) >= 0xdc00 && tail.charCodeAt(0) <= 0xdfff) {
+    tail = tail.slice(1);
+  }
+  return tail;
+}
+
+export function loadSessionDump(storage = globalThis.localStorage) {
+  try {
+    if (!storage) return "";
+    const raw = storage.getItem(DUMP_STORAGE_KEY);
+    return typeof raw === "string" ? raw : "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveSessionDump(dump, storage = globalThis.localStorage) {
+  try {
+    if (!storage) return;
+    const capped = capDumpTail(dump);
+    if (capped) storage.setItem(DUMP_STORAGE_KEY, capped);
+    else storage.removeItem(DUMP_STORAGE_KEY);
+  } catch {
+    // Ignore quota or private-browsing storage errors.
+  }
+}
+
+export function extractHardwareName(line) {
+  if (!line) return null;
+  const clean = stripAnsi(line);
+  const match = /^\s*hardware_name\s*:\s*([^\r\n]+?)\s*$/.exec(clean);
+  return match ? match[1].trim() || null : null;
+}
+
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
   if (window.gtag) window.gtag("event", name, params || {});
@@ -118,6 +204,7 @@ export function initCliPage(overrides = {}) {
     SerializeAddon,
     WebSerialTransport,
     CliSession,
+    FlipperConnection,
     ...(window.__FLIPWARE_CLI_DEPS__ || {}),
     ...overrides,
   };
@@ -128,11 +215,15 @@ export function initCliPage(overrides = {}) {
     term: null,
     fitAddon: null,
     serializeAddon: null,
-    fontSize: DEFAULT_FONT_SIZE,
+    fontSize: loadFontSize(),
+    deviceName: getCachedDeviceName() || "Flipper",
     busy: false,
-    userDisconnected: false,
     history: loadHistory(),
     lineBuffer: "",
+    outputLineBuf: "",
+    pendingRestoreDump: loadSessionDump(),
+    restoredSession: false,
+    hasSessionOutput: false,
     historyOpen: false,
     keyboardCaptured: false,
     logLines: [],
@@ -163,6 +254,41 @@ export function initCliPage(overrides = {}) {
     if (!el) return;
     el.textContent = text;
     el.className = "status" + (kind ? " " + kind : "");
+  }
+
+  function setDeviceName(name, { cache = true } = {}) {
+    const trimmed = typeof name === "string" ? name.trim() : "";
+    const resolved = trimmed || "Flipper";
+    state.deviceName = resolved;
+    const el = $("cli-device-name");
+    if (el) el.textContent = resolved;
+    if (cache && trimmed) {
+      setCachedDeviceName(trimmed);
+    }
+  }
+
+  function scanOutputForDeviceName(text) {
+    if (!text) return;
+    const combined = state.outputLineBuf + text;
+    const parts = combined.split(/\r\n|\n|\r/);
+    const trailing = parts.pop() || "";
+    state.outputLineBuf = trailing.length > 512 ? trailing.slice(-512) : trailing;
+    for (const line of parts) {
+      const detected = extractHardwareName(line);
+      if (detected) setDeviceName(detected, { cache: true });
+    }
+  }
+
+  function persistScrollback() {
+    if (!state.hasSessionOutput || !state.serializeAddon) return;
+    try {
+      const serialized = state.serializeAddon.serialize({ excludeModes: true, excludeAltBuffer: true });
+      if (serialized && serialized.trim().length > 0) {
+        saveSessionDump(serialized);
+      }
+    } catch (e) {
+      log("warn", "Saving session scrollback failed: " + (e?.message || String(e)));
+    }
   }
 
   function updateInputHint({ announce = false } = {}) {
@@ -406,133 +532,143 @@ export function initCliPage(overrides = {}) {
   }
   window.addEventListener("resize", fitTerminal);
 
-  async function disconnect({ quiet = false, userInitiated = false } = {}) {
-    if (userInitiated) state.userDisconnected = true;
-    const s = state.session;
-    const t = state.transport;
-    state.session = null;
-    state.transport = null;
-    state.lineBuffer = "";
-    setKeyboardCaptured(false);
-    if (s) {
-      try {
-        await s.stop();
-      } catch (e) {}
-    }
-    if (t) {
-      try {
-        await t.close();
-      } catch (e) {}
-    }
-    if (!quiet) setStatus("Disconnected.");
-    refreshControls();
-  }
-
-  async function openTransport(transport, { silent = false, connectMessage = "" } = {}) {
-    await disconnect({ quiet: true });
-    state.busy = true;
-    refreshControls();
-    try {
-      if (!silent) setStatus("Connecting…");
-      await transport.open();
-    } catch (e) {
-      state.busy = false;
-      refreshControls();
-      log("error", `${e.name || "Error"}: ${e.message}`);
-      if (!silent) {
-        setStatus(
-          "The Flipper's USB port is busy. Close qFlipper, lab.flipper.net and any other tab or app using it, then try again.",
-          "bad",
-        );
+  const connection = new deps.FlipperConnection({
+    log,
+    transportClass: deps.WebSerialTransport,
+    sessionClass: deps.CliSession,
+    ...(overrides.retryDelaysMs !== undefined ? { retryDelaysMs: overrides.retryDelaysMs } : {}),
+    ...(overrides.maxRetryMs !== undefined ? { maxRetryMs: overrides.maxRetryMs } : {}),
+    onStateChange: (status) => {
+      state.busy = status === "connecting" || status === "reconnecting";
+      if (status === "connecting") {
+        setStatus("Connecting…");
+      } else if (status === "reconnecting") {
+        setStatus("Reconnecting to Flipper…");
       }
-      return false;
-    }
-
-    state.transport = transport;
-    const session = new deps.CliSession(transport, { log });
-    session.onData((text) => {
-      term.write(text);
-    });
-    session.onClose(() => {
-      if (state.transport !== transport) return;
-      state.transport = null;
-      state.session = null;
-      state.lineBuffer = "";
-      setKeyboardCaptured(false);
-      if (!state.busy) setStatus("The Flipper was disconnected.", "warn");
       refreshControls();
-    });
-
-    try {
-      term.reset();
-      await session.start();
+    },
+    onSessionCreated: ({ session, transport }) => {
+      state.transport = transport;
+      state.outputLineBuf = "";
+      if (!state.restoredSession) {
+        term.reset();
+      }
+      session.onData((text) => {
+        state.hasSessionOutput = true;
+        scanOutputForDeviceName(text);
+        term.write(text);
+      });
+    },
+    onConnected: ({ session, transport, auto }) => {
+      state.transport = transport;
       state.session = session;
+      state.restoredSession = false;
+      setDeviceName(getCachedDeviceName() || "Flipper", { cache: false });
+      const connectMessage = auto ? "Auto-connected via USB." : "";
       setStatus(connectMessage, connectMessage ? "ok" : "");
       track("cli_connect", { result: "ok" });
       state.busy = false;
       refreshControls();
       fitTerminal();
       term.focus();
-      return true;
-    } catch (e) {
-      log("error", e.stack || e.message);
-      await disconnect({ quiet: true });
-      if (!silent) {
-        if (e instanceof NoCliError) {
-          setStatus(
-            "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.",
-            "bad",
-          );
-        } else {
-          setStatus(e.message || String(e), "bad");
-        }
+    },
+    onBeforeDisconnect: () => {
+      persistScrollback();
+    },
+    onDisconnected: ({ reason }) => {
+      if (reason === "unexpected") {
+        persistScrollback();
       }
-      track("cli_connect", { result: e instanceof NoCliError ? "no_answer" : "error" });
+      state.transport = null;
+      state.session = null;
+      state.lineBuffer = "";
+      state.outputLineBuf = "";
       state.busy = false;
+      setKeyboardCaptured(false);
+      if (reason === "manual") {
+        setStatus("Disconnected.");
+      } else if (reason === "unexpected") {
+        setStatus("The Flipper was disconnected.", "warn");
+      } else if (reason !== "replace") {
+        setStatus("");
+      }
       refreshControls();
-      return false;
-    }
+    },
+  });
+
+  async function disconnect({ quiet = false, userInitiated = false, manual = userInitiated } = {}) {
+    await connection.disconnect({
+      manual,
+      reason: manual ? "manual" : quiet ? "teardown" : "teardown",
+    });
+    if (!quiet && !manual) setStatus("Disconnected.");
   }
 
   async function connect() {
-    state.userDisconnected = false;
     setStatus("");
-    let transport;
-    try {
-      transport = await deps.WebSerialTransport.request();
-    } catch (e) {
-      if (e && e.name === "NotFoundError") return;
-      log("error", e.message || String(e));
-      setStatus("Couldn't open the list of USB devices: " + (e.message || String(e)), "bad");
-      return;
+    const res = await connection.connect();
+    if (res.ok || res.cancelled) return res.ok;
+    const e = res.error;
+    if (res.stage === "request") {
+      setStatus("Couldn't open the list of USB devices: " + (e?.message || String(e)), "bad");
+    } else if (res.stage === "open") {
+      setStatus(describePortOpenError(e), "bad");
+    } else {
+      if (e instanceof NoCliError) {
+        setStatus(
+          "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.",
+          "bad",
+        );
+      } else {
+        setStatus(e?.message || String(e), "bad");
+      }
+      track("cli_connect", { result: e instanceof NoCliError ? "no_answer" : "error" });
     }
-    await openTransport(transport);
+    refreshControls();
+    return false;
   }
 
   async function tryAutoConnect() {
-    if (state.userDisconnected || state.busy || state.session) return false;
-    let known;
-    try {
-      known = await deps.WebSerialTransport.findKnown();
-    } catch (e) {
-      log("debug", "Checking granted ports failed: " + e.message);
-      return false;
+    const res = await connection.tryAutoReconnect();
+    if (!res.ok && !connection.connected && $("connect-status")?.textContent === "Reconnecting to Flipper…") {
+      setStatus("");
     }
-    if (!known.length || state.userDisconnected || state.busy || state.session) return false;
-    return openTransport(known[0], { silent: true, connectMessage: "Auto-connected via USB." });
+    return res.ok;
   }
 
   function changeFontSize(delta) {
-    const next = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, state.fontSize + delta));
+    const next = clampFontSize(state.fontSize + delta);
     if (next === state.fontSize) return;
     state.fontSize = next;
+    saveFontSize(next);
     term.options.fontSize = next;
     fitTerminal();
     refreshControls();
   }
 
+  function restorePreviousSession() {
+    const dump = state.pendingRestoreDump;
+    if (!dump) return;
+    const btn = $("btn-restore-session");
+    term.write(dump);
+    state.pendingRestoreDump = "";
+    state.restoredSession = true;
+    state.hasSessionOutput = true;
+    if (btn) {
+      transferFocus(btn, $("btn-capture-keys") || $("terminal-mount"));
+      btn.hidden = true;
+    }
+    announcePolite("Previous terminal session restored.");
+  }
+
+  const restoreBtn = $("btn-restore-session");
+  if (restoreBtn) {
+    restoreBtn.hidden = !(state.pendingRestoreDump && state.pendingRestoreDump.trim().length > 0);
+    restoreBtn.addEventListener("click", restorePreviousSession);
+  }
+
   $("connect").addEventListener("click", connect);
-  $("disconnect").addEventListener("click", () => disconnect({ userInitiated: true }));
+  $("disconnect").addEventListener("click", () => disconnect({ manual: true }));
   $("btn-capture-keys")?.addEventListener("click", () => {
     const next = !state.keyboardCaptured;
     setKeyboardCaptured(next, { announce: true });
@@ -581,26 +717,40 @@ export function initCliPage(overrides = {}) {
     track("cli_download_log", { bytes: plain.length });
   });
 
-  if (navigator.serial && typeof navigator.serial.addEventListener === "function") {
-    navigator.serial.addEventListener("connect", () => {
-      tryAutoConnect();
-    });
-  }
+  const unbindLifecycle = connection.bindLifecycle(window, navigator);
+  const onPageHide = () => {
+    persistScrollback();
+  };
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "hidden") {
+      persistScrollback();
+    }
+  };
+  window.addEventListener("pagehide", onPageHide);
+  document.addEventListener("visibilitychange", onVisibilityChange);
 
-  window.addEventListener("beforeunload", () => {
-    if (state.session) state.session.stop().catch(() => {});
-    if (state.transport) state.transport.close().catch(() => {});
-  });
-
+  setDeviceName(state.deviceName, { cache: false });
   updateInputHint();
   refreshControls();
   tryAutoConnect().then((connected) => {
-    if (!connected && !state.session && !state.busy) {
+    if (!connected && !state.session && !state.busy && !state.hasSessionOutput) {
       term.writeln("Flipware Serial CLI — click Connect to open a USB serial session.");
     }
   });
 
-  return { state, connect, disconnect, tryAutoConnect, changeFontSize, fitTerminal, setKeyboardCaptured };
+  return {
+    state,
+    connection,
+    connect,
+    disconnect,
+    tryAutoConnect,
+    changeFontSize,
+    fitTerminal,
+    setKeyboardCaptured,
+    restorePreviousSession,
+    persistScrollback,
+    unbindLifecycle,
+  };
 }
 
 if (!window.__FLIPWARE_CLI_NO_AUTO_INIT__) {

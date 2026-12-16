@@ -65,6 +65,19 @@ if GetOption("fullenv") or any(
         fw_env_key="UPD_ENV",
     )
 
+    # The updater removes every file the previous package listed and installs
+    # only what this one lists. A package built without the external apps would
+    # delete the bundled apps (and their folders, like apps/GPIO/ESP) from the SD
+    # card, so say so before it is made.
+    if distenv.get("SKIP_EXTERNAL") and "updater_package" in BUILD_TARGETS:
+        print(
+            "fbt: WARNING: SKIP_EXTERNAL is set, so this update package carries no "
+            "bundled apps. Installing it removes the apps (and folders such as "
+            "apps/GPIO/ESP) that the previous package put on the SD card. Use a "
+            "release or CI package, or build without SKIP_EXTERNAL, for a Flipper "
+            "you want to keep the apps on."
+        )
+
     # Target for self-update package
     dist_basic_arguments = [
         "${ARGS}",

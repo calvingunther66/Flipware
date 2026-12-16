@@ -5,6 +5,7 @@
   release.py sums  --out SHA256SUMS FILE [FILE ...]
   release.py check-tag TAG        (exit 1 if TAG is not a release tag)
   release.py is-prerelease TAG    (prints "true" or "false")
+  release.py vgm-tag --file FILE  (prints the pinned VGM release tag)
 
 Release tags look like `flpw-001`; release candidates add `-rcN`, for example
 `flpw-001-rc1`, and are published as pre-releases. The rolling `flpw-dev` tag
@@ -104,6 +105,14 @@ def render_dev_notes(changelog_body, commit=None):
         f"- [`{dfu_name}`]({base_url}/{dfu_name}): the whole firmware as one DFU image, "
         "for flashing in DFU mode (recovery)\n"
         f"- [`{sdk_name}`]({base_url}/{sdk_name}): the SDK for building apps against this build\n"
+        "- Host sign-in desktop CLI (`flipware-auth`):\n"
+        f"  - [`flipware-auth-macos.tar.gz`]({base_url}/flipware-auth-macos.tar.gz): "
+        "macOS universal binary (Touch ID, `watch`, timed `grant`)\n"
+        f"  - [`flipware-auth-windows.zip`]({base_url}/flipware-auth-windows.zip): "
+        "Windows 64-bit standalone executable (Windows Hello, `watch`, timed `grant`)\n"
+        f"  - [`flipware-auth-linux.tar.gz`]({base_url}/flipware-auth-linux.tar.gz): "
+        "Linux x86_64 standalone executable + `70-flipware-hostauth.rules` udev rules "
+        "(FIDO2 USB key, `watch`, timed `grant`)\n"
         f"- [`SHA256SUMS`]({base_url}/SHA256SUMS): checksums of all the files above. "
         "Check a download with `sha256sum --check --ignore-missing SHA256SUMS`\n\n"
         "See all unreleased changes in [`CHANGELOG.md`](https://github.com/calvingunther66/Flipware/blob/dev/CHANGELOG.md#unreleased). "
@@ -174,8 +183,38 @@ def cmd_check_tag(args):
         )
 
 
+def read_vgm_tag(path):
+    """Return the pinned VGM release tag from `path`, ignoring comments and blank lines."""
+    try:
+        with open(path, "r") as f:
+            raw = f.read()
+    except OSError as exc:
+        raise ValueError(f"Could not read VGM tag file '{path}': {exc}") from exc
+
+    tags = []
+    for line in raw.splitlines():
+        cleaned = line.split("#", 1)[0].strip()
+        if cleaned:
+            tags.append(cleaned)
+
+    if not tags:
+        raise ValueError(f"VGM tag file '{path}' does not specify a release tag.")
+    if len(tags) > 1 or any(ch.isspace() for ch in tags[0]):
+        raise ValueError(
+            f"VGM tag file '{path}' must contain a single tag without whitespace."
+        )
+    return tags[0]
+
+
 def cmd_is_prerelease(args):
     print("true" if is_prerelease(args.tag) else "false")
+
+
+def cmd_vgm_tag(args):
+    try:
+        print(read_vgm_tag(args.file))
+    except ValueError as exc:
+        sys.exit(str(exc))
 
 
 def main():
@@ -202,6 +241,10 @@ def main():
     p = sub.add_parser("is-prerelease")
     p.add_argument("tag")
     p.set_defaults(func=cmd_is_prerelease)
+
+    p = sub.add_parser("vgm-tag")
+    p.add_argument("--file", required=True)
+    p.set_defaults(func=cmd_vgm_tag)
 
     args = parser.parse_args()
     args.func(args)

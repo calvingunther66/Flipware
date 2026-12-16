@@ -290,14 +290,14 @@ static void bad_usb_hid_state_callback(bool state, void* context) {
 }
 
 static bool ducky_script_preload(BadUsbScript* bad_usb, File* script_file) {
-    uint8_t ret = 0;
+    size_t ret = 0;
     uint32_t line_len = 0;
 
     furi_string_reset(bad_usb->line);
 
     do {
         ret = storage_file_read(script_file, bad_usb->file_buf, FILE_BUFFER_LEN);
-        for(uint16_t i = 0; i < ret; i++) {
+        for(size_t i = 0; i < ret; i++) {
             if(bad_usb->file_buf[i] == '\n' && line_len > 0) {
                 bad_usb->st.line_nb++;
                 line_len = 0;
@@ -308,13 +308,11 @@ static bool ducky_script_preload(BadUsbScript* bad_usb, File* script_file) {
                 line_len++;
             }
         }
-        if(storage_file_eof(script_file)) {
-            if(line_len > 0) {
-                bad_usb->st.line_nb++;
-                break;
-            }
-        }
-    } while(ret > 0);
+    } while(ret == FILE_BUFFER_LEN);
+
+    if(line_len > 0) {
+        bad_usb->st.line_nb++;
+    }
 
     if(bad_usb->load_id_cfg) {
         const char* line_tmp = furi_string_get_cstr(bad_usb->line);
@@ -374,9 +372,11 @@ static int32_t ducky_script_execute_next(BadUsbScript* bad_usb, File* script_fil
 
     while(1) {
         if(bad_usb->buf_len == 0) {
+            if(bad_usb->file_end) return SCRIPT_STATE_END;
+
             bad_usb->buf_len = storage_file_read(script_file, bad_usb->file_buf, FILE_BUFFER_LEN);
-            if(storage_file_eof(script_file)) {
-                if((bad_usb->buf_len < FILE_BUFFER_LEN) && (bad_usb->file_end == false)) {
+            if((bad_usb->buf_len < FILE_BUFFER_LEN) && (bad_usb->file_end == false)) {
+                if(storage_file_eof(script_file)) {
                     bad_usb->file_buf[bad_usb->buf_len] = '\n';
                     bad_usb->buf_len++;
                     bad_usb->file_end = true;
@@ -386,7 +386,8 @@ static int32_t ducky_script_execute_next(BadUsbScript* bad_usb, File* script_fil
             bad_usb->buf_start = 0;
             if(bad_usb->buf_len == 0) return SCRIPT_STATE_END;
         }
-        for(uint8_t i = bad_usb->buf_start; i < (bad_usb->buf_start + bad_usb->buf_len); i++) {
+        const size_t buf_end = (size_t)bad_usb->buf_start + bad_usb->buf_len;
+        for(size_t i = bad_usb->buf_start; i < buf_end; i++) {
             if(bad_usb->file_buf[i] == '\n' && furi_string_size(bad_usb->line) > 0) {
                 bad_usb->st.line_cur++;
                 bad_usb->buf_len = bad_usb->buf_len + bad_usb->buf_start - (i + 1);

@@ -7,8 +7,11 @@ import assert from "node:assert/strict";
 import {
   FlipperConnection,
   MANUAL_DISCONNECT_KEY,
+  DEVICE_NAME_KEY,
   isManualDisconnect,
   setManualDisconnect,
+  getCachedDeviceName,
+  setCachedDeviceName,
   isPortBusyError,
 } from "../public/js/flipper/connection.js";
 
@@ -286,4 +289,87 @@ test("manual disconnect persists sessionStorage opt-out until manual connect() o
 
   setManualDisconnect(false, storage);
   unbind();
+});
+
+test("onSessionCreated runs before session.start() and onConnected, and cleans up if it throws", async () => {
+  const storage = memoryStorage();
+  const events = [];
+  const transport = makeFakeTransport();
+  const FakeTransportClass = {
+    supported: () => true,
+    findKnown: async () => [transport],
+    request: async () => transport,
+  };
+
+  let createdSession = null;
+  const conn = new FlipperConnection({
+    storage,
+    transportClass: FakeTransportClass,
+    sessionClass: makeFakeSessionClass(events),
+    onSessionCreated: ({ session, transport: t, auto }) => {
+      createdSession = session;
+      assert.equal(t, transport);
+      assert.equal(auto, true);
+      events.push("session:created");
+    },
+    onConnected: ({ session, auto }) => {
+      assert.equal(session, createdSession);
+      events.push(`connected:${auto}`);
+    },
+  });
+
+  const res = await conn.tryAutoReconnect();
+  assert.equal(res.ok, true);
+  assert.deepEqual(events, ["session:created", "session:start", "connected:true"]);
+
+  // If onSessionCreated throws, session.stop() and transport.close() still run.
+  const failEvents = [];
+  const failTransport = makeFakeTransport();
+  const failingConn = new FlipperConnection({
+    storage,
+    transportClass: {
+      supported: () => true,
+      findKnown: async () => [failTransport],
+      request: async () => failTransport,
+    },
+    sessionClass: makeFakeSessionClass(failEvents),
+    onSessionCreated: () => {
+      failEvents.push("session:created:throw");
+      throw new Error("init failed");
+    },
+  });
+
+  const failRes = await failingConn.connect();
+  assert.equal(failRes.ok, false);
+  assert.equal(failRes.stage, "session");
+  assert.equal(failTransport.closeCalls(), 1);
+  assert.deepEqual(failEvents, ["session:created:throw", "session:stop"]);
+});
+
+test("getCachedDeviceName and setCachedDeviceName persist trimmed name and handle storage errors safely", () => {
+  const storage = memoryStorage();
+  assert.equal(getCachedDeviceName(storage), "");
+
+  setCachedDeviceName("  Mochi  ", storage);
+  assert.equal(storage.getItem(DEVICE_NAME_KEY), "Mochi");
+  assert.equal(getCachedDeviceName(storage), "Mochi");
+
+  setCachedDeviceName("   ", storage);
+  assert.equal(storage.getItem(DEVICE_NAME_KEY), null);
+  assert.equal(getCachedDeviceName(storage), "");
+
+  const brokenStorage = {
+    getItem() {
+      throw new Error("SecurityError");
+    },
+    setItem() {
+      throw new Error("QuotaExceededError");
+    },
+    removeItem() {
+      throw new Error("SecurityError");
+    },
+  };
+  assert.equal(getCachedDeviceName(brokenStorage), "");
+  assert.doesNotThrow(() => setCachedDeviceName("Mochi", brokenStorage));
+  assert.doesNotThrow(() => setCachedDeviceName("", brokenStorage));
 });
