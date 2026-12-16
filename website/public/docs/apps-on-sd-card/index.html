@@ -121,7 +121,7 @@
 <p><a href="/docs/fbt/">fbt</a> supports building apps as FAP files. FAPs are essentially <code>.elf</code> executables with extra metadata and resources bundled in.</p>
 <p>FAPs are built with the <code>faps</code> target. They can also be deployed to the <code>dist</code> folder with the <code>fap_dist</code> target.</p>
 <p>FAPs do not depend on being run on a specific firmware version. Compatibility is determined by the FAP&#39;s metadata, which includes the required <a href="#api-versioning">API version</a>.</p>
-<h2 id="fap-howto">How to set up an app to be built as a FAP<a class="heading-anchor" href="#fap-howto" aria-hidden="true">#</a></h2>
+<h2 id="fap-howto">How to set up an app to be built as a FAP<a class="heading-anchor" href="#fap-howto" aria-label="Link to section: How to set up an app to be built as a FAP"><span aria-hidden="true">#</span></a></h2>
 <p>FAPs are created and developed the same way as internal apps that are part of the firmware.</p>
 <p>To build your app as a FAP, create a folder with your app&#39;s source code in <code>applications_user</code>, then write its code the way you&#39;d do when creating a regular built-in app. Then configure its <code>application.fam</code> manifest, and set its <code>apptype</code> to <code>FlipperAppType.EXTERNAL</code>. See <a href="/docs/app-manifests/">Flipper App Manifests</a> for more details.</p>
 <ul>
@@ -130,16 +130,16 @@
 <li>To build an app without uploading it to Flipper, use <code>./fbt build APPSRC=applications_user/path/to/app</code>. This command is also available in VSCode configuration as &quot;Build App&quot;.</li>
 <li>To build all FAPs, run <code>./fbt faps</code> or <code>./fbt fap_dist</code>.</li>
 </ul>
-<h2 id="fap-assets">FAP assets<a class="heading-anchor" href="#fap-assets" aria-hidden="true">#</a></h2>
+<h2 id="fap-assets">FAP assets<a class="heading-anchor" href="#fap-assets" aria-label="Link to section: FAP assets"><span aria-hidden="true">#</span></a></h2>
 <p>FAPs can include static and animated images as private assets. They will be automatically compiled alongside app sources and can be referenced the same way as assets from the main firmware.</p>
 <p>To use that feature, put your images in a subfolder inside your app&#39;s folder, then reference that folder in your app&#39;s manifest in the <code>fap_icon_assets</code> field. See <a href="/docs/app-manifests/">Flipper App Manifests</a> for more details.</p>
 <p>To use these assets in your app, put <code>#include &quot;{APPID}_icons.h&quot;</code> in your app&#39;s source code, where <code>{APPID}</code> is the <code>appid</code> value field from your app&#39;s manifest. Then you can use all icons from your app&#39;s assets the same way as if they were a part of <code>assets_icons.h</code> of the main firmware.</p>
 <p>Images and animated icons should follow the same <a href="https://github.com/calvingunther66/flipware/blob/dev/assets/ReadMe.md">naming convention</a> as those from the main firmware.</p>
-<h2 id="debugging-faps">Debugging FAPs<a class="heading-anchor" href="#debugging-faps" aria-hidden="true">#</a></h2>
+<h2 id="debugging-faps">Debugging FAPs<a class="heading-anchor" href="#debugging-faps" aria-label="Link to section: Debugging FAPs"><span aria-hidden="true">#</span></a></h2>
 <p><code>fbt</code> includes a script for gdb-py to provide debugging support for FAPs, <code>debug/flipperapps.py</code>. It is loaded in default debugging configurations by <code>fbt</code> and stock VS Code configurations.</p>
 <p>With it, you can debug FAPs as if they were a part of the main firmware — inspect variables, set breakpoints, step through the code, etc.</p>
 <p>If debugging session is active, firmware will trigger a breakpoint after loading a FAP into memory, but before running any code from it. This allows you to set breakpoints in the FAP&#39;s code. Note that any breakpoints set before the FAP is loaded may need re-setting after the FAP is actually loaded, since the debugger cannot know the exact address of the FAP&#39;s code before loading the FAP.</p>
-<h3 id="setting-up-debugging-environment">Setting up debugging environment<a class="heading-anchor" href="#setting-up-debugging-environment" aria-hidden="true">#</a></h3>
+<h3 id="setting-up-debugging-environment">Setting up debugging environment<a class="heading-anchor" href="#setting-up-debugging-environment" aria-label="Link to section: Setting up debugging environment"><span aria-hidden="true">#</span></a></h3>
 <p>The debugging support script looks up debugging information in the latest firmware build directory (<code>build/latest</code>). That directory is symlinked by <code>fbt</code> to the latest firmware configuration (Debug or Release) build directory when you run <code>./fbt</code> for the chosen configuration. See <a href="/docs/fbt/">fbt docs</a> for details.</p>
 <p>To debug FAPs, do the following:</p>
 <ol>
@@ -149,12 +149,12 @@
 </ol>
 <p>After that, you can attach the debugger to the target MCU with <code>./fbt debug</code> or VS Code and use all debug features.</p>
 <p>It is <strong>important</strong> that firmware and app build type (debug/release) match and that the matching firmware folder is linked as <code>build/latest</code>. Otherwise, debugging will not work.</p>
-<h2 id="how-flipper-runs-an-app-from-an-sd-card">How Flipper runs an app from an SD card<a class="heading-anchor" href="#how-flipper-runs-an-app-from-an-sd-card" aria-hidden="true">#</a></h2>
+<h2 id="how-flipper-runs-an-app-from-an-sd-card">How Flipper runs an app from an SD card<a class="heading-anchor" href="#how-flipper-runs-an-app-from-an-sd-card" aria-label="Link to section: How Flipper runs an app from an SD card"><span aria-hidden="true">#</span></a></h2>
 <p>Flipper&#39;s MCU cannot run code directly from external storage, so it needs to be copied to RAM first. That is done by the App Loader responsible for loading the FAP from the SD card, verifying its integrity and compatibility, copying it to RAM, and adjusting it for its new location.</p>
 <p>Since the FAP has to be loaded to RAM to be executed, the amount of RAM available for allocations from heap is reduced compared to running the same app from flash, as a part of the firmware. Note that the amount of occupied RAM is less than the total FAP file size since only code and data sections are allocated, while the FAP file includes extra information only used at app load time.</p>
 <p>Apps are built for a specific API version. It is a part of the hardware target&#39;s definition and contains a major and minor version number. The App Loader checks if the app&#39;s major API version matches the firmware&#39;s major API version.</p>
 <p>The App Loader allocates memory for the app and copies it to RAM, processing relocations and providing concrete addresses for imported symbols using the <a href="#symbol-table">symbol table</a>. Then it starts the app.</p>
-<h2 id="api-versioning">API versioning<a class="heading-anchor" href="#api-versioning" aria-hidden="true">#</a></h2>
+<h2 id="api-versioning">API versioning<a class="heading-anchor" href="#api-versioning" aria-label="Link to section: API versioning"><span aria-hidden="true">#</span></a></h2>
 <p>Not all parts of firmware are available for external apps. A subset of available functions and variables is defined in the &quot;api_symbols.csv&quot; file, which is a part of the firmware target definition in the <code>targets/</code> directory.</p>
 <p><code>fbt</code> uses semantic versioning for the API. The major version is incremented when there are breaking changes in the API. The minor version is incremented when new features are added.</p>
 <p>Breaking changes include:</p>
@@ -165,7 +165,7 @@
 <p>API versioning is mostly automated by <code>fbt</code>. When rebuilding the firmware, <code>fbt</code> checks if there are any changes in the API exposed by headers gathered from <code>SDK_HEADERS</code>. If so, it stops the build, adjusts the API version, and asks the user to go through the changes in the <code>.csv</code> file. New entries are marked with a &quot;<code>?</code>&quot; mark, and the user is supposed to change the mark to &quot;<code>+</code>&quot; for the entry to be exposed for FAPs, or to &quot;<code>-</code>&quot; for it to be unavailable.</p>
 <p><code>fbt</code> will not allow building a firmware until all &quot;<code>?</code>&quot; entries are changed to &quot;<code>+</code>&quot; or &quot;<code>-</code>&quot;.</p>
 <p><strong>NB:</strong> <code>fbt</code> automatically manages the API version. The only case where manually incrementing the major API version is allowed (and required) is when existing &quot;<code>+</code>&quot; entries are to be changed to &quot;<code>-</code>&quot;.</p>
-<h3 id="symbol-table">Symbol table<a class="heading-anchor" href="#symbol-table" aria-hidden="true">#</a></h3>
+<h3 id="symbol-table">Symbol table<a class="heading-anchor" href="#symbol-table" aria-label="Link to section: Symbol table"><span aria-hidden="true">#</span></a></h3>
 <p>The symbol table is a list of symbols exported by firmware and available for external apps. It is generated by <code>fbt</code> from the API symbols file and is used by the App Loader to resolve addresses of imported symbols. It is build as a part of the <code>fap_loader</code> app.</p>
 <p><code>fbt</code> also checks if all imported symbols are present in the symbol table. If there are any missing symbols, it will issue a warning listing them. The app won&#39;t be able to run on the device until all required symbols are provided in the symbol table.</p>
         </div>

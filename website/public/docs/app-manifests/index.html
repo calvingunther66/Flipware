@@ -120,10 +120,10 @@
         <div class="docs-content">
 <p>All components of Flipper Zero firmware — services, user applications, and system settings — are developed independently. Each component has a build system manifest file named <code>application.fam</code>, which defines the basic properties of that component and its relations to other parts of the system.</p>
 <p>When building firmware, <code>fbt</code> collects all app manifests and processes their dependencies. Then it builds only those components referenced in the current build configuration. See <a href="/docs/fbt/">FBT docs</a> for details on build configurations.</p>
-<h2 id="app-definition">App definition<a class="heading-anchor" href="#app-definition" aria-hidden="true">#</a></h2>
+<h2 id="app-definition">App definition<a class="heading-anchor" href="#app-definition" aria-label="Link to section: App definition"><span aria-hidden="true">#</span></a></h2>
 <p>A firmware component&#39;s properties are declared in a Python code snippet, forming a call to the <code>App()</code> function with various parameters.</p>
 <p>Only two parameters are mandatory: <strong>appid</strong> and <strong>apptype</strong>. Others are optional and may only be meaningful for certain app types.</p>
-<h3 id="parameters">Parameters<a class="heading-anchor" href="#parameters" aria-hidden="true">#</a></h3>
+<h3 id="parameters">Parameters<a class="heading-anchor" href="#parameters" aria-label="Link to section: Parameters"><span aria-hidden="true">#</span></a></h3>
 <ul>
 <li><strong>appid</strong>: string, app ID within the build system. It is used to specify which app to include in the build configuration and resolve dependencies and conflicts.</li>
 </ul>
@@ -146,7 +146,7 @@
 <li><strong>targets</strong>: list of strings and target names with which this app is compatible. If not specified, the app is built for all targets. The default value is <code>[&quot;all&quot;]</code>.</li>
 <li><strong>resources</strong>: name of a folder within the app&#39;s source folder to be used for packacking SD card resources for this app. They will only be used if app is included in build configuration. The default value is <code>&quot;&quot;</code>, meaning no resources are packaged.</li>
 </ul>
-<h4 id="parameters-for-external-apps">Parameters for external apps<a class="heading-anchor" href="#parameters-for-external-apps" aria-hidden="true">#</a></h4>
+<h4 id="parameters-for-external-apps">Parameters for external apps<a class="heading-anchor" href="#parameters-for-external-apps" aria-label="Link to section: Parameters for external apps"><span aria-hidden="true">#</span></a></h4>
 <p>The following parameters are used only for <a href="/docs/apps-on-sd-card/">FAPs</a>:</p>
 <ul>
 <li><strong>sources</strong>: list of strings, file name masks used for gathering sources within the app folder. The default value of <code>[&quot;*.c*&quot;]</code> includes C and C++ source files. Apps cannot use the <code>&quot;lib&quot;</code> folder for their own source code, as it is reserved for <strong>fap_private_libs</strong>. Paths starting with <code>&quot;!&quot;</code> are excluded from the list of sources. They can also include wildcard characters and directory names. For example, a value of <code>[&quot;*.c*&quot;, &quot;!plugins&quot;]</code> will include all C and C++ source files in the app folder except those in the <code>plugins</code> (and <code>lib</code>) folders. Paths with no wildcards (<code>*, ?</code>) are treated as full literal paths for both inclusion and exclusion.</li>
@@ -200,7 +200,7 @@
         ],</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>
 <p>For that snippet, <code>fbt</code> will build 2 libraries: one from sources in <code>lib/mbedtls</code> folder and another from sources in the <code>lib/loclass</code> folder. For the <code>mbedtls</code> library, <code>fbt</code> will add <code>lib/mbedtls/include</code> to the list of include paths for the app and compile only the files specified in the <code>sources</code> list. Additionally, <code>fbt</code> will enable <code>MBEDTLS_ERROR_C</code> preprocessor definition for <code>mbedtls</code> sources. For the <code>loclass</code> library, <code>fbt</code> will add <code>lib/loclass</code> to the list of the included paths for the app and build all sources in that folder. Also, <code>fbt</code> will disable treating compiler warnings as errors for the <code>loclass</code> library, which can be useful when compiling large 3rd-party codebases.</p>
 <p>Both libraries will be linked with the app.</p>
-<h2 id="fam-file-contents">.fam file contents<a class="heading-anchor" href="#fam-file-contents" aria-hidden="true">#</a></h2>
+<h2 id="fam-file-contents">.fam file contents<a class="heading-anchor" href="#fam-file-contents" aria-label="Link to section: .fam file contents"><span aria-hidden="true">#</span></a></h2>
 <p>The <code>.fam</code> file contains one or more app definitions. For example, here&#39;s a part of <code>applications/service/bt/application.fam</code>:</p>
 <div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">python</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-3">Copy</button></div><pre tabindex="0" role="region" aria-label="python code block"><code id="doc-code-3">App(
     appid=&quot;bt_start&quot;,

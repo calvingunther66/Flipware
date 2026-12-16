@@ -125,7 +125,7 @@
 <li>The Windows/Linux tool has enrolled and unlocked a real Flipper with a real authenticator (see issue #43 for which one).</li>
 <li>What is still untested is listed in <a href="#still-untested-on-hardware">Still untested on hardware</a>; <a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/HostAuthHardwareTest.md">HostAuthHardwareTest.md</a> is the runbook, with the expected output of each step.</li>
 </ul>
-<h2 id="what-sign-in-means">What &quot;sign in&quot; means<a class="heading-anchor" href="#what-sign-in-means" aria-hidden="true">#</a></h2>
+<h2 id="what-sign-in-means">What &quot;sign in&quot; means<a class="heading-anchor" href="#what-sign-in-means" aria-label="Link to section: What &quot;sign in&quot; means"><span aria-hidden="true">#</span></a></h2>
 <p>The Flipper has no accounts. What locks you out is the <strong>PIN lock</strong>.</p>
 <ul>
 <li>After a firmware update, or a reboot with &quot;lock on boot&quot;, the device comes up PIN-locked.</li>
@@ -139,7 +139,7 @@
 <li>Signing in to anything other than the PIN lock.</li>
 <li>Per-command authorization of an already unlocked CLI.</li>
 </ul>
-<h2 id="design-the-flipper-is-a-tiny-webauthn-relying-party">Design: the Flipper is a tiny WebAuthn relying party<a class="heading-anchor" href="#design-the-flipper-is-a-tiny-webauthn-relying-party" aria-hidden="true">#</a></h2>
+<h2 id="design-the-flipper-is-a-tiny-webauthn-relying-party">Design: the Flipper is a tiny WebAuthn relying party<a class="heading-anchor" href="#design-the-flipper-is-a-tiny-webauthn-relying-party" aria-label="Link to section: Design: the Flipper is a tiny WebAuthn relying party"><span aria-hidden="true">#</span></a></h2>
 <p>The computer proves possession of a key with a standard <strong>WebAuthn assertion</strong>, the same kind a website gets from a passkey.</p>
 <ul>
 <li><strong>Relying party:</strong> RP ID <code>hostauth.flipware.local</code>, origin <code>https://hostauth.flipware.local</code>. The name is shaped like a domain only so that platform WebAuthn APIs accept it; nothing is ever looked up.</li>
@@ -152,7 +152,7 @@
 <li>So a synced passkey (iCloud Keychain, Google Password Manager, a password-manager passkey) can never unlock a Flipper.</li>
 <li>That is what &quot;hardware linked&quot; means here: the private key exists in one secure element, and nowhere else.</li>
 </ul>
-<h3 id="why-not-apples-passkey-api-on-the-mac">Why not Apple&#39;s passkey API on the Mac?<a class="heading-anchor" href="#why-not-apples-passkey-api-on-the-mac" aria-hidden="true">#</a></h3>
+<h3 id="why-not-apples-passkey-api-on-the-mac">Why not Apple&#39;s passkey API on the Mac?<a class="heading-anchor" href="#why-not-apples-passkey-api-on-the-mac" aria-label="Link to section: Why not Apple&#39;s passkey API on the Mac?"><span aria-hidden="true">#</span></a></h3>
 <p>AuthenticationServices (<code>ASAuthorizationPlatformPublicKeyCredentialProvider</code>) can&#39;t be used here, for two reasons:</p>
 <ul>
 <li><strong>Associated domains:</strong> it only lets an app make assertions for an RP ID whose website lists the app in <code>apple-app-site-association</code>, served over HTTPS (or a browser holding a special entitlement). A local relying party like this one can&#39;t satisfy that.</li>
@@ -165,7 +165,7 @@
 <li>What makes them true is the key&#39;s Secure Enclave access control: the enclave will not sign without Touch ID (or the login password with <code>--allow-password</code>).</li>
 <li>A Windows Hello or security-key assertion carries flags set by the authenticator itself.</li>
 </ul>
-<h2 id="protocol">Protocol<a class="heading-anchor" href="#protocol" aria-hidden="true">#</a></h2>
+<h2 id="protocol">Protocol<a class="heading-anchor" href="#protocol" aria-label="Link to section: Protocol"><span aria-hidden="true">#</span></a></h2>
 <div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">code</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-1">Copy</button></div><pre tabindex="0" role="region" aria-label="Code block"><code id="doc-code-1">Computer                                  Flipper (stores only public keys)
 --------                                  ---------------------------------
                                           PIN-locked; USB shell up in &quot;locked mode&quot;:
@@ -183,10 +183,10 @@ hostauth response &lt;authData hex&gt; &lt;DER sig hex&gt;
                                           against each enrolled key, check signCount
                            &lt;------------  hostauth-ok unlocked fp=…
                                           desktop unlocks; shell restarts as the full CLI</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>
-<h3 id="binding-the-webauthn-challenge-70-bytes">Binding (the WebAuthn challenge, 70 bytes)<a class="heading-anchor" href="#binding-the-webauthn-challenge-70-bytes" aria-hidden="true">#</a></h3>
+<h3 id="binding-the-webauthn-challenge-70-bytes">Binding (the WebAuthn challenge, 70 bytes)<a class="heading-anchor" href="#binding-the-webauthn-challenge-70-bytes" aria-label="Link to section: Binding (the WebAuthn challenge, 70 bytes)"><span aria-hidden="true">#</span></a></h3>
 <div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th>Field</th><th>Bytes</th><th>Value</th></tr></thead><tbody><tr><td>tag</td><td>20</td><td><code>flipware-hostauth-v2</code> (domain separation)</td></tr><tr><td>action</td><td>1</td><td>1 = unlock</td></tr><tr><td>uid_len</td><td>1</td><td>8</td></tr><tr><td>uid</td><td>8</td><td><code>furi_hal_version_uid()</code></td></tr><tr><td>epoch</td><td>4, BE</td><td>current key-file epoch (see Storage)</td></tr><tr><td>counter</td><td>4, BE</td><td>monotonic challenge counter, an RTC backup register, incremented before every challenge</td></tr><tr><td>nonce</td><td>32</td><td>hardware RNG (<code>furi_hal_random_fill_buf</code>)</td></tr></tbody></table></div>
 <p>The challenge string is the unpadded base64url of those 70 bytes (94 characters).</p>
-<h3 id="what-gets-signed">What gets signed<a class="heading-anchor" href="#what-gets-signed" aria-hidden="true">#</a></h3>
+<h3 id="what-gets-signed">What gets signed<a class="heading-anchor" href="#what-gets-signed" aria-label="Link to section: What gets signed"><span aria-hidden="true">#</span></a></h3>
 <p>The Flipper builds the client data JSON itself, byte for byte:</p>
 <div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">code</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-2">Copy</button></div><pre tabindex="0" role="region" aria-label="Code block"><code id="doc-code-2">{&quot;type&quot;:&quot;webauthn.get&quot;,&quot;challenge&quot;:&quot;&lt;94 chars&gt;&quot;,&quot;origin&quot;:&quot;https://hostauth.flipware.local&quot;,&quot;crossOrigin&quot;:false}</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>
 <p>This is exactly what python-fido2&#39;s <code>CollectedClientData.create</code> produces; the host test checks it. The Flipper never parses JSON or CBOR from the host.</p>
@@ -211,7 +211,7 @@ hostauth response &lt;authData hex&gt; &lt;DER sig hex&gt;
 <li>Verification is <code>mbedtls_ecdsa_verify</code> against a public key that was checked to be on the curve, both at enrollment and at every load.</li>
 <li><strong>signCount:</strong> either 0 → 0 (an authenticator without a counter, such as the Secure Enclave), or strictly greater than the stored value. The new value is saved before the device unlocks, so a cloned security key is caught.</li>
 </ul>
-<h3 id="cli-hostauth">CLI (<code>hostauth</code>)<a class="heading-anchor" href="#cli-hostauth" aria-hidden="true">#</a></h3>
+<h3 id="cli-hostauth">CLI (<code>hostauth</code>)<a class="heading-anchor" href="#cli-hostauth" aria-label="Link to section: CLI (hostauth)"><span aria-hidden="true">#</span></a></h3>
 <p>The grammar is strict:</p>
 <ul>
 <li>Printable ASCII only.</li>
@@ -235,7 +235,7 @@ hostauth response &lt;authData hex&gt; &lt;DER sig hex&gt;
 <li>A 5 KB command thread plus the ECDSA working memory would crash the device out of memory.</li>
 <li>The device can only be PIN-locked from the desktop, so this never gets in the way of an unlock.</li>
 </ul>
-<h3 id="rules-on-the-flipper">Rules on the Flipper<a class="heading-anchor" href="#rules-on-the-flipper" aria-hidden="true">#</a></h3>
+<h3 id="rules-on-the-flipper">Rules on the Flipper<a class="heading-anchor" href="#rules-on-the-flipper" aria-label="Link to section: Rules on the Flipper"><span aria-hidden="true">#</span></a></h3>
 <p><strong>Challenges:</strong></p>
 <ul>
 <li>There is at most one outstanding challenge.</li>
@@ -263,7 +263,7 @@ hostauth response &lt;authData hex&gt; &lt;DER sig hex&gt;
 <li><strong>Same fingerprint:</strong> the tool on the computer prints the same fingerprint.</li>
 <li><strong>Failed responses</strong> flash the red LED.</li>
 </ul>
-<h2 id="storage">Storage<a class="heading-anchor" href="#storage" aria-hidden="true">#</a></h2>
+<h2 id="storage">Storage<a class="heading-anchor" href="#storage" aria-label="Link to section: Storage"><span aria-hidden="true">#</span></a></h2>
 <p><strong>On the Flipper: <code>/int/.hostauth.keys</code>, 448 bytes</strong></p>
 <ul>
 <li><strong>Record (432 bytes):</strong></li>
@@ -318,8 +318,8 @@ hostauth response &lt;authData hex&gt; &lt;DER sig hex&gt;
 <li>Location: <code>%APPDATA%\Flipware\hostauth-fido2\</code> or <code>~/.config/Flipware/hostauth-fido2/</code>.</li>
 <li>Contents: the credential ID, the fingerprint and the UV policy. The private key stays in Windows Hello or on the security key.</li>
 </ul>
-<h2 id="clients">Clients<a class="heading-anchor" href="#clients" aria-hidden="true">#</a></h2>
-<h3 id="mac-flipware-auth">Mac (<code>flipware-auth</code>)<a class="heading-anchor" href="#mac-flipware-auth" aria-hidden="true">#</a></h3>
+<h2 id="clients">Clients<a class="heading-anchor" href="#clients" aria-label="Link to section: Clients"><span aria-hidden="true">#</span></a></h2>
+<h3 id="mac-flipware-auth">Mac (<code>flipware-auth</code>)<a class="heading-anchor" href="#mac-flipware-auth" aria-label="Link to section: Mac (flipware-auth)"><span aria-hidden="true">#</span></a></h3>
 <ul>
 <li><strong>Key:</strong> <code>SecureEnclave.P256.Signing.PrivateKey</code>. It can&#39;t be exported; only the enclave-wrapped blob leaves the enclave. It is created with <code>kSecAttrAccessibleWhenUnlockedThisDeviceOnly</code> and <code>.privateKeyUsage</code> plus:</li>
 <li><strong>Default, <code>.biometryCurrentSet</code>:</strong> Touch ID with the fingers enrolled today. The Flipper key is enrolled with <code>uv=1</code>.</li>
@@ -340,7 +340,7 @@ hostauth response &lt;authData hex&gt; &lt;DER sig hex&gt;
 <ul>
 <li><strong>Commands:</strong> <code>enroll [--label] [--allow-password]</code>, <code>unlock [--no-grant]</code>, <code>watch</code>, <code>status</code>, <code>forget [--local-only]</code>, <code>revoke-all</code>, <code>enroll-grant [--label]</code>, <code>forget-grant [--local-only]</code>, <code>grant [--hours N] [--uid] [--max-unlocks]</code>, <code>revoke-grant</code>, <code>grant-selftest</code>.</li>
 </ul>
-<h4 id="timed-grant">Timed grant<a class="heading-anchor" href="#timed-grant" aria-hidden="true">#</a></h4>
+<h4 id="timed-grant">Timed grant<a class="heading-anchor" href="#timed-grant" aria-label="Link to section: Timed grant"><span aria-hidden="true">#</span></a></h4>
 <p><code>grant</code> lets one Touch ID cover every unlock for up to 2 hours, so agents (or <code>watch</code>) can unlock without a fingerprint each time.</p>
 <p><strong>Why a second key.</strong> macOS stops honouring a Touch ID approval about 10 minutes after it is given. Measured on Apple silicon with the Mac awake and unlocked: a grant that kept the main key&#39;s approval still signed at 9.5 minutes and failed at 10.5 with <code>LAError -1004</code>. So a grant can&#39;t be built on that approval. It uses a second enrolled key that needs no Touch ID, sealed so that only Touch ID can open it.</p>
 <ul>
@@ -353,7 +353,7 @@ hostauth response &lt;authData hex&gt; &lt;DER sig hex&gt;
 <li><strong>If Touch ID fingers change,</strong> the seal can&#39;t be opened any more (default policy): <code>forget-grant</code>, then <code>enroll-grant</code>.</li>
 <li><strong>Status:</strong> grants of the earlier design were run against a real Flipper in December 2026 (issue #43). This design has been run against a simulated Flipper; the runbook&#39;s A16-A24 are still to be run on hardware.</li>
 </ul>
-<h3 id="windows-linux-scriptshostauth-fido2">Windows / Linux (<code>scripts/hostauth-fido2</code>)<a class="heading-anchor" href="#windows-linux-scriptshostauth-fido2" aria-hidden="true">#</a></h3>
+<h3 id="windows-linux-scriptshostauth-fido2">Windows / Linux (<code>scripts/hostauth-fido2</code>)<a class="heading-anchor" href="#windows-linux-scriptshostauth-fido2" aria-label="Link to section: Windows / Linux (scripts/hostauth-fido2)"><span aria-hidden="true">#</span></a></h3>
 <ul>
 <li><strong>Prebuilt binaries:</strong> every release publishes standalone <code>flipware-auth-windows.zip</code> and <code>flipware-auth-linux.tar.gz</code> (with <code>70-flipware-hostauth.rules</code>) alongside <code>flipware-auth-macos.tar.gz</code> and <code>SHA256SUMS</code>.</li>
 <li><strong>Windows:</strong> uses the system WebAuthn API through python-fido2&#39;s <code>WindowsClient</code>, so Windows Hello and security keys work with Windows&#39; own prompts.</li>
@@ -366,9 +366,9 @@ hostauth response &lt;authData hex&gt; &lt;DER sig hex&gt;
 <li><strong>Assertions:</strong> use the same client data bytes as the Flipper (a custom <code>ClientDataCollector</code>), and a 25 s timeout so they land inside the 30 s challenge.</li>
 <li><strong>Self-test:</strong> <code>selftest</code> checks the formatting against OpenSSL and <code>CollectedClientData</code> without hardware.</li>
 </ul>
-<h2 id="failure-modes-and-recovery">Failure modes and recovery<a class="heading-anchor" href="#failure-modes-and-recovery" aria-hidden="true">#</a></h2>
+<h2 id="failure-modes-and-recovery">Failure modes and recovery<a class="heading-anchor" href="#failure-modes-and-recovery" aria-label="Link to section: Failure modes and recovery"><span aria-hidden="true">#</span></a></h2>
 <div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th>Situation</th><th>What to do</th></tr></thead><tbody><tr><td>Lost or wiped computer, new Mac</td><td>Unlock with the <strong>PIN</strong>. Then <strong>Settings &gt; Desktop &gt; PIN Code &gt; Forget Computers</strong>, or <code>hostauth revoke &lt;fp&gt;</code> / <code>revoke all</code> from any unlocked CLI. Enroll the new computer. No lockout is possible: the PIN always works.</td></tr><tr><td>Revoke from the computer</td><td><code>flipware-auth forget</code> (or <code>revoke-all</code>) with the Flipper unlocked. <code>forget --local-only</code> deletes only the local key, when the Flipper is lost or its list is already reset.</td></tr><tr><td>Revoke on the device</td><td><strong>Forget Computers</strong> (needs no PIN, since it only removes access). It also kills copies in updater backups.</td></tr><tr><td>Touch ID fingers changed (default Mac policy)</td><td>PIN, <code>forget</code>, <code>enroll</code>. Or enroll with <code>--allow-password</code> to avoid this.</td></tr><tr><td><code>integrity</code> (edited file, other device&#39;s file, radio-core key store reset)</td><td>PIN, then <code>revoke all</code> (works even when the file doesn&#39;t verify), then enroll.</td></tr><tr><td><code>rollback</code> (older backup restored, RTC registers cleared)</td><td>Same as above.</td></tr><tr><td><code>backoff</code></td><td>Wait (at most 1 h), or unlock with the PIN, which clears it.</td></tr><tr><td><code>counter</code> (signCount went backwards)</td><td>Possibly a cloned security key. Revoke that key.</td></tr><tr><td><code>counter-exhausted</code></td><td>Only after 2³² challenges. A factory reset clears it; so does a full battery drain, which also drops enrollments.</td></tr><tr><td>App open on the Flipper</td><td>Go back to the desktop; <code>hostauth</code> doesn&#39;t run alongside apps.</td></tr></tbody></table></div>
-<h2 id="threat-model">Threat model<a class="heading-anchor" href="#threat-model" aria-hidden="true">#</a></h2>
+<h2 id="threat-model">Threat model<a class="heading-anchor" href="#threat-model" aria-label="Link to section: Threat model"><span aria-hidden="true">#</span></a></h2>
 <div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th>Threat</th><th>Outcome</th></tr></thead><tbody><tr><td>Stolen Flipper, no enrolled computer</td><td>It can&#39;t be unlocked over USB: that needs an assertion from an enrolled key. The PIN is still the only other way in.</td></tr><tr><td>Replay of a captured response</td><td>Fails. Each challenge has a fresh nonce and counter, is single use, and lasts 30 s.</td></tr><tr><td>Signature reused for another purpose or another Flipper</td><td>Fails. The domain tag, action, device UID, epoch and counter are all in the signed challenge, and the RP ID hash is checked.</td></tr><tr><td>Synced passkey</td><td>Rejected (BE/BS) at enrollment by the tools and at every sign-in by the Flipper.</td></tr><tr><td>Cloned security key</td><td>Caught by signCount once the original and the clone have both been used. Not for Secure Enclave keys, which have no counter, but those can&#39;t be cloned.</td></tr><tr><td>Malicious USB host while locked</td><td><strong>What it can reach:</strong> only <code>hostauth info/challenge/response</code> (plus <code>help</code>/<code>exit</code>). Nothing is loaded from the SD card in locked mode, and <code>enroll</code>/<code>revoke</code> say <code>locked</code>. The parser takes fixed-format input only, and it is fuzzed together with the DER decoder in the host test. <strong>What it can do:</strong> trigger the backoff, delaying host sign-in by up to 1 h, which is cleared by a PIN unlock. Or burn the challenge counter, which takes billions of challenges. <strong>What it can&#39;t do:</strong> forge an unlock, or touch the PIN.</td></tr><tr><td><strong>Malicious USB host while unlocked</strong></td><td><strong>It can enroll its own key. This is a real limitation; read this row.</strong> An unlocked Flipper gives USB the full CLI and RPC. A hostile computer doesn&#39;t need <code>hostauth</code> at all: it can copy a FAP to the SD card, start it, and that FAP can use the slot-11 key, set the epoch register and write a valid, current key file. The hold-OK prompt (physical buttons only) and the <code>crypto</code> CLI guard close the <em>protocol</em> paths, so a careless script or a confused tool can&#39;t enroll without your thumb. They don&#39;t stop a determined attacker with code execution. <strong>Rule: never leave the Flipper unlocked on a computer you don&#39;t trust.</strong> That was already true, because the unlocked CLI can also flash firmware.</td></tr><tr><td>Tampering with the key file in the SD backup during an update</td><td>Detected: the MAC needs the device&#39;s unique key, and the epoch must be current. Sign-in refuses (<code>integrity</code> / <code>rollback</code>); the PIN still works.</td></tr><tr><td>Relay (an attacker forwards your Flipper&#39;s challenge to your computer)</td><td>Needs code running on your computer, plus your approval. Touch ID / Windows Hello on every unlock is the defense, and the tool only signs challenges carrying the enrolled Flipper&#39;s UID.</td></tr><tr><td>Stolen Mac</td><td>Unlocking still needs Touch ID (or your password with <code>--allow-password</code>), also to open the grant key, unless a grant is running. Revoke on the Flipper.</td></tr><tr><td>Code running as you on the Mac during a grant</td><td>It can have unlocks signed, and could try to copy the opened grant key out of the grant process. A copied key works on that Mac until it is revoked (see Timed grant).</td></tr><tr><td><strong>Physical attacker with DFU</strong></td><td><strong>Not covered by this feature, and not covered by the PIN either.</strong> A button combination at reset (Left + Back, then let go of Back) puts the STM32 into its ROM DFU bootloader, which will flash any firmware: firmware that ignores the PIN, reads <code>/int</code>, or just unlocks. Host sign-in is no weaker than the PIN against this, and no stronger. Closing it would need read-out protection and a locked bootloader, a separate project that also changes how updates work.</td></tr><tr><td>Module on the expansion port (GPIO pins 13/14) while locked</td><td>A module talks RPC over UART, which upstream never checked against the PIN lock: one could open a session and send <code>DesktopUnlockRequest</code>. <strong>What it can reach now:</strong> with &quot;Allow Module RPC While Locked&quot; off (the default), its session only gets ping, <code>IsLocked</code>, the desktop status subscription and the screen stream, so a Video Game Module keeps showing the lock screen. Every other command, input, storage, apps and <code>DesktopUnlockRequest</code> included, gets <code>ERROR</code>. <strong>What it can&#39;t do:</strong> unlock, press buttons, read or write files, or start apps. The coprocessor channel on the same link only carries jobs the Flipper sends and their results, so a module can&#39;t start anything there.</td></tr><tr><td>Any RPC session whose owner isn&#39;t allowed while locked</td><td><code>DesktopUnlockRequest</code> is refused from it whatever its owner (USB, BLE, module, unknown), even if it was opened before the lock. USB and BLE sessions are also closed when the PIN lock comes on.</td></tr><tr><td>Momentum&#39;s &quot;Allow RPC while locked (USB)&quot;</td><td>If it is on, the USB CLI stays fully open while locked and RPC can unlock without the PIN, so nothing here holds while locked. Keep it off.</td></tr><tr><td>&quot;Allow BLE RPC While Locked&quot; / &quot;Allow Module RPC While Locked&quot;</td><td>The same for BLE and for expansion modules: a session from that owner gets the full RPC while locked, <code>DesktopUnlockRequest</code> included. Keep them off.</td></tr></tbody></table></div>
 <p><strong>New attack surface:</strong> with a key enrolled, the USB shell now runs while the device is locked; before, USB serial was off. It exposes only:</p>
 <ul>
@@ -376,7 +376,7 @@ hostauth response &lt;authData hex&gt; &lt;DER sig hex&gt;
 <li><code>help</code> and <code>exit</code></li>
 <li><code>hostauth</code></li>
 </ul>
-<h2 id="do-the-stm32wbs-key-slots-help-and-why-the-key-isnt-split-into-them">Do the STM32WB&#39;s key slots help? (and why the key isn&#39;t split into them)<a class="heading-anchor" href="#do-the-stm32wbs-key-slots-help-and-why-the-key-isnt-split-into-them" aria-hidden="true">#</a></h2>
+<h2 id="do-the-stm32wbs-key-slots-help-and-why-the-key-isnt-split-into-them">Do the STM32WB&#39;s key slots help? (and why the key isn&#39;t split into them)<a class="heading-anchor" href="#do-the-stm32wbs-key-slots-help-and-why-the-key-isnt-split-into-them" aria-label="Link to section: Do the STM32WB&#39;s key slots help? (and why the key isn&#39;t split into them)"><span aria-hidden="true">#</span></a></h2>
 <p>The radio core (CPU2) keeps AES keys that the main core can load into the AES engine but never read:</p>
 <ul>
 <li>slots 1 to 10: factory keys</li>
@@ -394,7 +394,7 @@ hostauth response &lt;authData hex&gt; &lt;DER sig hex&gt;
 <li>The only real gap was the <code>crypto</code> CLI, which let anyone with USB access use slot 11 with a chosen IV. That gap is now closed; slot 11 is refused there.</li>
 <li><strong>Splitting a symmetric secret</strong> between the computer and a key slot (an HMAC scheme instead of passkeys) was rejected. The Mac&#39;s Secure Enclave only does P-256, so the computer&#39;s half of that secret would have to live outside its secure hardware. That is the opposite of what a hardware-bound passkey gives you.</li>
 </ul>
-<h2 id="files">Files<a class="heading-anchor" href="#files" aria-hidden="true">#</a></h2>
+<h2 id="files">Files<a class="heading-anchor" href="#files" aria-label="Link to section: Files"><span aria-hidden="true">#</span></a></h2>
 <ul>
 <li><code>applications/services/desktop/helpers/host_auth_core.{c,h}</code>: binding, client data, strict DER, assertion checks, record, parser, backoff and load decision. No Furi; host-tested.</li>
 <li><code>applications/services/desktop/helpers/host_auth.{c,h}</code>: storage, MAC, epoch, RTC state, the enrollment prompt and the <code>hostauth</code> CLI.</li>
@@ -408,7 +408,7 @@ hostauth response &lt;authData hex&gt; &lt;DER sig hex&gt;
 <li><code>scripts/hostauth-mac/</code>: Swift CLI <code>flipware-auth</code>.</li>
 <li><code>scripts/hostauth-fido2/</code>: Windows/Linux tool.</li>
 </ul>
-<h2 id="still-untested-on-hardware">Still untested on hardware<a class="heading-anchor" href="#still-untested-on-hardware" aria-hidden="true">#</a></h2>
+<h2 id="still-untested-on-hardware">Still untested on hardware<a class="heading-anchor" href="#still-untested-on-hardware" aria-label="Link to section: Still untested on hardware"><span aria-hidden="true">#</span></a></h2>
 <p><a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/HostAuthHardwareTest.md">HostAuthHardwareTest.md</a> has every check as a step with its expected result; the results of the December 2026 run are in issue #43. Still open:</p>
 <ul>
 <li><strong>Crash recovery</strong> (runbook C12): pull power between the epoch move and the rename. Hard to time; it needs a debug build with a delay inserted.</li>

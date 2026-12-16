@@ -222,9 +222,14 @@ export function render(
         rawLevel = 2;
       }
       const level = Math.min(6, rawLevel + headingOffset);
-      if (onHeading) onHeading({ level, id, text: stripMarkdownInline(text) });
+      const plainText = stripMarkdownInline(text);
+      if (onHeading) onHeading({ level, id, text: plainText });
       if (headingIds && id) {
-        const anchor = level >= 2 ? `<a class="heading-anchor" href="#${esc(id)}" aria-hidden="true">#</a>` : "";
+        const anchorLabel = plainText ? `Link to section: ${plainText}` : "Link to section";
+        const anchor =
+          level >= 2
+            ? `<a class="heading-anchor" href="#${esc(id)}" aria-label="${esc(anchorLabel)}"><span aria-hidden="true">#</span></a>`
+            : "";
         out.push(`<h${level} id="${esc(id)}">${inline(text, base, inlineOpts)}${anchor}</h${level}>`);
       } else {
         out.push(`<h${level}>${inline(text, base, inlineOpts)}</h${level}>`);
