@@ -313,6 +313,15 @@ jobs:
             gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$file"
           fi
 
+  # Builds standalone flipware-auth desktop binaries for macOS, Windows, and Linux.
+  # On pushes to dev and flpw-* tags, macOS and Windows binaries are signed (and
+  # notarized on macOS) using repository secrets. Missing credentials fail tagged
+  # releases and only produce a notice (unsigned binary) on dev pushes:
+  #   macOS:   MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD, MACOS_SIGN_IDENTITY,
+  #            APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
+  #   Windows: WINDOWS_CERT_P12_BASE64, WINDOWS_CERT_PASSWORD,
+  #            WINDOWS_TIMESTAMP_URL (optional, defaults to http://timestamp.digicert.com)
+  # Pull requests build and run selftest unsigned without accessing signing secrets.
   hostauth:
     runs-on: ${{ matrix.runner }}
     permissions:
@@ -346,12 +355,112 @@ jobs:
           bin=".build/apple/Products/Release/flipware-auth"
           file "$bin"
           lipo -info "$bin"
-          "$bin" --help
-          "$bin" selftest
-          mkdir -p ../../dist/hostauth/stage
-          cp "$bin" README.md ../../dist/hostauth/stage/
-          chmod +x ../../dist/hostauth/stage/flipware-auth
-          tar -C ../../dist/hostauth/stage -czf ../../dist/hostauth/flipware-auth-macos.tar.gz \
+          mkdir -p ../../dist/hostauth/bin
+          cp "$bin" ../../dist/hostauth/bin/flipware-auth
+          chmod +x ../../dist/hostauth/bin/flipware-auth
+
+      - name: "Sign and notarize macOS flipware-auth"
+        if: >-
+          matrix.os_name == 'macos' &&
+          github.event_name == 'push' &&
+          (github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/flpw-'))
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for var in MACOS_CERT_P12_BASE64 MACOS_CERT_PASSWORD MACOS_SIGN_IDENTITY \
+                     APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID ; do
+            if [ -z "${!var:-}" ] ; then
+              missing+=("$var")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ] ; then
+            if [[ "$GITHUB_REF" == refs/tags/flpw-* ]] ; then
+              echo "::error::Missing required macOS signing/notarization secret(s): ${missing[*]}"
+              exit 1
+            fi
+            echo "::notice::Missing macOS signing secret(s) (${missing[*]}); publishing the dev binary unsigned. Tagged releases still require them."
+            exit 0
+          fi
+
+          CERT_PATH="$RUNNER_TEMP/flipware-sign.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/flipware-signing.keychain-db"
+          NOTARY_ZIP="$RUNNER_TEMP/flipware-auth-notarize.zip"
+          NOTARY_JSON="$RUNNER_TEMP/notary-result.json"
+          KEYCHAIN_PASS="$(openssl rand -base64 32)"
+
+          printf '%s' "$MACOS_CERT_P12_BASE64" | tr -d '\r\n' | base64 --decode > "$CERT_PATH"
+          chmod 600 "$CERT_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" \
+            -P "$MACOS_CERT_PASSWORD" \
+            -A -t cert -f pkcs12 \
+            -k "$KEYCHAIN_PATH"
+          existing_keychains=()
+          while IFS= read -r kc ; do
+            kc="${kc#"${kc%%[![:space:]]*}"}"
+            kc="${kc%\"}"
+            kc="${kc#\"}"
+            [ -n "$kc" ] && existing_keychains+=("$kc")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$KEYCHAIN_PATH" "${existing_keychains[@]}"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+          codesign --force --options runtime --timestamp \
+            --keychain "$KEYCHAIN_PATH" \
+            --sign "$MACOS_SIGN_IDENTITY" \
+            dist/hostauth/bin/flipware-auth
+          codesign --verify --strict --verbose=2 dist/hostauth/bin/flipware-auth
+
+          ditto -c -k --keepParent dist/hostauth/bin/flipware-auth "$NOTARY_ZIP"
+          xcrun notarytool submit "$NOTARY_ZIP" \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --wait \
+            --output-format json > "$NOTARY_JSON"
+          status=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("status", ""))' "$NOTARY_JSON")
+          submission_id=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("id", ""))' "$NOTARY_JSON")
+          echo "Notarization submission ${submission_id:-unknown} status: ${status:-unknown}"
+          if [ "$status" != "Accepted" ] ; then
+            echo "::error::Apple notarization failed with status '${status:-unknown}' (submission ${submission_id:-unknown})"
+            if [ -n "$submission_id" ] ; then
+              xcrun notarytool log "$submission_id" \
+                --apple-id "$APPLE_ID" \
+                --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+                --team-id "$APPLE_TEAM_ID" || true
+            fi
+            exit 1
+          fi
+          codesign --verify --strict --verbose=2 dist/hostauth/bin/flipware-auth
+
+      - name: "Clean up macOS signing keychain and certificate"
+        if: always() && matrix.os_name == 'macos'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/flipware-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/flipware-sign.p12" \
+                "$RUNNER_TEMP/flipware-auth-notarize.zip" \
+                "$RUNNER_TEMP/notary-result.json"
+
+      - name: "Smoke test and package macOS flipware-auth"
+        if: matrix.os_name == 'macos'
+        run: |
+          set -e
+          dist/hostauth/bin/flipware-auth --help
+          dist/hostauth/bin/flipware-auth selftest
+          mkdir -p dist/hostauth/stage
+          cp dist/hostauth/bin/flipware-auth scripts/hostauth-mac/README.md dist/hostauth/stage/
+          chmod +x dist/hostauth/stage/flipware-auth
+          tar -C dist/hostauth/stage -czf dist/hostauth/flipware-auth-macos.tar.gz \
             flipware-auth README.md
 
       - name: "Build standalone Linux flipware-auth"
@@ -387,8 +496,10 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           python -m venv "$env:RUNNER_TEMP\hostauth-venv"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP\hostauth-venv\Scripts\pip.exe" install --quiet `
             "fido2>=2.2,<3" pyserial "cryptography>=42,<51" pyinstaller
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP\hostauth-venv\Scripts\pyinstaller.exe" `
             --onefile --clean --name flipware-auth `
             --collect-submodules fido2 `
@@ -397,8 +508,79 @@ jobs:
             --workpath "$env:RUNNER_TEMP\pyinstaller-work" `
             --specpath "$env:RUNNER_TEMP\pyinstaller-spec" `
             scripts\hostauth-fido2\flipware_auth_fido2.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: "Sign Windows flipware-auth"
+        if: >-
+          matrix.os_name == 'windows' &&
+          github.event_name == 'push' &&
+          (github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/flpw-'))
+        shell: pwsh
+        env:
+          WINDOWS_CERT_P12_BASE64: ${{ secrets.WINDOWS_CERT_P12_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $missing = @()
+          if (-not $env:WINDOWS_CERT_P12_BASE64) { $missing += "WINDOWS_CERT_P12_BASE64" }
+          if (-not $env:WINDOWS_CERT_PASSWORD) { $missing += "WINDOWS_CERT_PASSWORD" }
+          if ($missing.Count -gt 0) {
+            if ($env:GITHUB_REF -like "refs/tags/flpw-*") {
+              Write-Host "::error::Missing required Windows signing secret(s): $($missing -join ' ')"
+              exit 1
+            }
+            Write-Host "::notice::Missing Windows signing secret(s) ($($missing -join ' ')); publishing the dev binary unsigned. Tagged releases still require them."
+            exit 0
+          }
+
+          $signtool = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) {
+            $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
+            if ($cmd) { $signtool = $cmd.Source }
+          }
+          if (-not $signtool) {
+            Write-Host "::error::signtool.exe not found in Windows SDK or PATH"
+            exit 1
+          }
+
+          $certPath = Join-Path $env:RUNNER_TEMP "flipware-sign.pfx"
+          $certBytes = [System.Convert]::FromBase64String(($env:WINDOWS_CERT_P12_BASE64 -replace '\s', ''))
+          [System.IO.File]::WriteAllBytes($certPath, $certBytes)
+
+          $timestampUrl = if ($env:WINDOWS_TIMESTAMP_URL) { $env:WINDOWS_TIMESTAMP_URL } else { "http://timestamp.digicert.com" }
+          & $signtool sign /fd SHA256 /tr $timestampUrl /td SHA256 `
+            /f $certPath /p $env:WINDOWS_CERT_PASSWORD `
+            /d "Flipware HostAuth" `
+            dist\hostauth\bin\flipware-auth.exe
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::signtool sign failed with exit code $LASTEXITCODE"
+            exit $LASTEXITCODE
+          }
+
+          & $signtool verify /pa /v dist\hostauth\bin\flipware-auth.exe
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::signtool verify failed with exit code $LASTEXITCODE"
+            exit $LASTEXITCODE
+          }
+
+      - name: "Clean up Windows signing certificate"
+        if: always() && matrix.os_name == 'windows'
+        shell: pwsh
+        run: |
+          Remove-Item -Force -ErrorAction SilentlyContinue "$env:RUNNER_TEMP\flipware-sign.pfx"
+
+      - name: "Smoke test and package Windows flipware-auth"
+        if: matrix.os_name == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
           & dist\hostauth\bin\flipware-auth.exe --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & dist\hostauth\bin\flipware-auth.exe selftest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force -Path dist\hostauth\stage | Out-Null
           Copy-Item dist\hostauth\bin\flipware-auth.exe, scripts\hostauth-fido2\README.md dist\hostauth\stage\
           Compress-Archive -Path dist\hostauth\stage\* -DestinationPath dist\hostauth\flipware-auth-windows.zip -Force
@@ -433,10 +615,10 @@ jobs:
       packages: write
     uses: ./.github/workflows/emulator.yml
 
-  # Maintains the rolling flpw-dev pre-release on GitHub after both build and
-  # emulator checks pass on a push to dev.
+  # Maintains the rolling flpw-dev pre-release on GitHub after build, hostauth,
+  # and emulator checks pass on a push to dev.
   dev-release:
-    needs: [build, emulator]
+    needs: [build, hostauth, emulator]
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     permissions:
@@ -459,12 +641,19 @@ jobs:
           python3 .github/workflow_data/release.py check-tag "$TAG"
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
             --name "flipper-z-f7-$SUFFIX" --dir packages
+          for os_name in macos windows linux ; do
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+              --name "flipware-auth-$os_name" --dir "packages/hostauth-$os_name"
+          done
           mkdir -p release-files
           files=(
             "flipper-z-f7-update-$SUFFIX.tgz"
             "flipper-z-f7-update-$SUFFIX.zip"
             "flipper-z-f7-full-$SUFFIX.dfu"
             "flipper-z-f7-sdk-$SUFFIX.zip"
+            "flipware-auth-macos.tar.gz"
+            "flipware-auth-windows.zip"
+            "flipware-auth-linux.tar.gz"
           )
           sum_inputs=()
           for file in "${files[@]}" ; do
@@ -479,6 +668,7 @@ jobs:
           done
           python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
             "${sum_inputs[@]}"
+          (cd release-files && sha256sum --check SHA256SUMS)
           cat release-files/SHA256SUMS
 
       - name: "Write dev release notes"
