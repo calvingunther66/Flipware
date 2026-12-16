@@ -5,13 +5,16 @@
 #include <common/infrared_common_i.h>
 #include <lib/infrared/signal/infrared_brute_force.h>
 #include <lib/infrared/signal/infrared_signal.h>
+#include <applications/main/infrared/infrared_remote.c>
 #include "../test.h" // IWYU pragma: keep
 
-#define IR_TEST_FILES_DIR       EXT_PATH("unit_tests/infrared/")
-#define IR_TEST_FILE_PREFIX     "test_"
-#define IR_TEST_FILE_SUFFIX     ".irtest"
-#define IR_BF_TEST_TMP_DIR      EXT_PATH(".tmp/unit_tests/infrared")
-#define IR_BF_TEST_TMP_FILEPATH IR_BF_TEST_TMP_DIR "/bf_validate.ir"
+#define IR_TEST_FILES_DIR           EXT_PATH("unit_tests/infrared/")
+#define IR_TEST_FILE_PREFIX         "test_"
+#define IR_TEST_FILE_SUFFIX         ".irtest"
+#define IR_BF_TEST_TMP_DIR          EXT_PATH(".tmp/unit_tests/infrared")
+#define IR_BF_TEST_TMP_FILEPATH     IR_BF_TEST_TMP_DIR "/bf_validate.ir"
+#define IR_REMOTE_TEST_TMP_PATH     IR_BF_TEST_TMP_DIR "/remote_test.ir"
+#define IR_REMOTE_TEST_CORRUPT_PATH IR_BF_TEST_TMP_DIR "/remote_corrupt.ir"
 
 typedef struct {
     InfraredDecoderHandler* decoder_handler;
@@ -873,6 +876,200 @@ MU_TEST(infrared_test_brute_force_invalid_parsed_signals) {
         "unknown signal type should fail with SignalTypeUnknown");
 }
 
+static void infrared_test_remote_make_parsed(InfraredSignal* sig, uint32_t addr, uint32_t cmd) {
+    const InfraredMessage msg = {
+        .protocol = InfraredProtocolNEC,
+        .address = addr & 0xFF,
+        .command = cmd & 0xFF,
+        .repeat = false,
+    };
+    infrared_signal_set_message(sig, &msg);
+}
+
+static void infrared_test_remote_make_raw(InfraredSignal* sig, uint32_t base) {
+    const uint32_t timings[4] = {base, base + 100, base + 200, base + 300};
+    infrared_signal_set_raw_signal(sig, timings, 4, 38000, 0.33f);
+}
+
+static void infrared_test_remote_check_parsed(
+    const InfraredRemote* remote,
+    size_t index,
+    const char* expected_name,
+    uint32_t expected_addr,
+    uint32_t expected_cmd) {
+    mu_assert_string_eq(expected_name, infrared_remote_get_signal_name(remote, index));
+    InfraredSignal* sig = infrared_signal_alloc();
+    mu_assert(
+        infrared_remote_load_signal(remote, sig, index) == InfraredErrorCodeNone,
+        "load parsed signal failed");
+    mu_assert(!infrared_signal_is_raw(sig), "expected parsed signal");
+    const InfraredMessage* msg = infrared_signal_get_message(sig);
+    mu_assert_int_eq(InfraredProtocolNEC, msg->protocol);
+    mu_assert_int_eq(expected_addr, msg->address);
+    mu_assert_int_eq(expected_cmd, msg->command);
+    infrared_signal_free(sig);
+}
+
+static void infrared_test_remote_check_raw(
+    const InfraredRemote* remote,
+    size_t index,
+    const char* expected_name,
+    uint32_t expected_base) {
+    mu_assert_string_eq(expected_name, infrared_remote_get_signal_name(remote, index));
+    InfraredSignal* sig = infrared_signal_alloc();
+    mu_assert(
+        infrared_remote_load_signal(remote, sig, index) == InfraredErrorCodeNone,
+        "load raw signal failed");
+    mu_assert(infrared_signal_is_raw(sig), "expected raw signal");
+    const InfraredRawSignal* raw = infrared_signal_get_raw_signal(sig);
+    mu_assert_int_eq(4, raw->timings_size);
+    mu_assert_int_eq(expected_base, raw->timings[0]);
+    infrared_signal_free(sig);
+}
+
+MU_TEST(infrared_test_remote_load_and_mutations) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    storage_simply_mkdir(storage, IR_BF_TEST_TMP_DIR);
+    furi_record_close(RECORD_STORAGE);
+
+    InfraredRemote* remote = infrared_remote_alloc();
+    InfraredSignal* sig = infrared_signal_alloc();
+
+    mu_assert(
+        infrared_remote_create(remote, IR_REMOTE_TEST_TMP_PATH) == InfraredErrorCodeNone,
+        "create remote failed");
+
+    infrared_test_remote_make_parsed(sig, 0x01, 0x11);
+    mu_assert(
+        infrared_remote_append_signal(remote, sig, "P0") == InfraredErrorCodeNone,
+        "append P0 failed");
+    infrared_test_remote_make_raw(sig, 1000);
+    mu_assert(
+        infrared_remote_append_signal(remote, sig, "R1") == InfraredErrorCodeNone,
+        "append R1 failed");
+    infrared_test_remote_make_parsed(sig, 0x02, 0x22);
+    mu_assert(
+        infrared_remote_append_signal(remote, sig, "P2") == InfraredErrorCodeNone,
+        "append P2 failed");
+
+    /* Insert at front: [Front, P0, R1, P2] */
+    infrared_test_remote_make_raw(sig, 2000);
+    mu_assert(
+        infrared_remote_insert_signal(remote, sig, "Front", 0) == InfraredErrorCodeNone,
+        "insert Front failed");
+    mu_assert_int_eq(4, infrared_remote_get_signal_count(remote));
+    infrared_test_remote_check_raw(remote, 0, "Front", 2000);
+    infrared_test_remote_check_parsed(remote, 1, "P0", 0x01, 0x11);
+    infrared_test_remote_check_raw(remote, 2, "R1", 1000);
+    infrared_test_remote_check_parsed(remote, 3, "P2", 0x02, 0x22);
+
+    /* Rename index 1 to a longer name */
+    mu_assert(
+        infrared_remote_rename_signal(remote, 1, "P0_Renamed_Long") == InfraredErrorCodeNone,
+        "rename P0 failed");
+    infrared_test_remote_check_parsed(remote, 1, "P0_Renamed_Long", 0x01, 0x11);
+    infrared_test_remote_check_raw(remote, 2, "R1", 1000);
+    infrared_test_remote_check_parsed(remote, 3, "P2", 0x02, 0x22);
+
+    /* Move backward (3 -> 0): [P2, Front, P0_Renamed_Long, R1] */
+    mu_assert(
+        infrared_remote_move_signal(remote, 3, 0) == InfraredErrorCodeNone, "move 3->0 failed");
+    infrared_test_remote_check_parsed(remote, 0, "P2", 0x02, 0x22);
+    infrared_test_remote_check_raw(remote, 1, "Front", 2000);
+    infrared_test_remote_check_parsed(remote, 2, "P0_Renamed_Long", 0x01, 0x11);
+    infrared_test_remote_check_raw(remote, 3, "R1", 1000);
+
+    /* Move forward to last index (0 -> 3): [Front, P0_Renamed_Long, R1, P2] */
+    mu_assert(
+        infrared_remote_move_signal(remote, 0, 3) == InfraredErrorCodeNone, "move 0->3 failed");
+    infrared_test_remote_check_raw(remote, 0, "Front", 2000);
+    infrared_test_remote_check_parsed(remote, 1, "P0_Renamed_Long", 0x01, 0x11);
+    infrared_test_remote_check_raw(remote, 2, "R1", 1000);
+    infrared_test_remote_check_parsed(remote, 3, "P2", 0x02, 0x22);
+
+    /* Delete index 1: [Front, R1, P2] */
+    mu_assert(
+        infrared_remote_delete_signal(remote, 1) == InfraredErrorCodeNone,
+        "delete index 1 failed");
+    mu_assert_int_eq(3, infrared_remote_get_signal_count(remote));
+    infrared_test_remote_check_raw(remote, 0, "Front", 2000);
+    infrared_test_remote_check_raw(remote, 1, "R1", 1000);
+    infrared_test_remote_check_parsed(remote, 2, "P2", 0x02, 0x22);
+
+    /* Reload from disk and verify offsets */
+    mu_assert(
+        infrared_remote_load(remote, IR_REMOTE_TEST_TMP_PATH) == InfraredErrorCodeNone,
+        "reload remote failed");
+    mu_assert_int_eq(3, infrared_remote_get_signal_count(remote));
+    infrared_test_remote_check_raw(remote, 0, "Front", 2000);
+    infrared_test_remote_check_raw(remote, 1, "R1", 1000);
+    infrared_test_remote_check_parsed(remote, 2, "P2", 0x02, 0x22);
+
+    mu_assert(infrared_remote_remove(remote) == InfraredErrorCodeNone, "remove remote failed");
+    mu_assert_int_eq(0, infrared_remote_get_signal_count(remote));
+
+    infrared_signal_free(sig);
+    infrared_remote_free(remote);
+}
+
+MU_TEST(infrared_test_remote_error_index_and_rollback) {
+    static const char corrupt_remote[] = "Filetype: IR signals file\n"
+                                         "Version: 1\n"
+                                         "# \n"
+                                         "name: Good0\n"
+                                         "type: parsed\n"
+                                         "protocol: NEC\n"
+                                         "address: 04 00 00 00\n"
+                                         "command: 08 00 00 00\n"
+                                         "# \n"
+                                         "name: Bad1\n"
+                                         "type: bogus\n"
+                                         "# \n"
+                                         "name: Good2\n"
+                                         "type: parsed\n"
+                                         "protocol: NEC\n"
+                                         "address: 05 00 00 00\n"
+                                         "command: 09 00 00 00\n";
+
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    storage_simply_mkdir(storage, IR_BF_TEST_TMP_DIR);
+    File* file = storage_file_alloc(storage);
+    bool wrote = false;
+    if(storage_file_open(file, IR_REMOTE_TEST_CORRUPT_PATH, FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
+        wrote =
+            (storage_file_write(file, corrupt_remote, sizeof(corrupt_remote) - 1) ==
+             sizeof(corrupt_remote) - 1);
+        storage_file_close(file);
+    }
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+    mu_assert(wrote, "failed to write corrupt remote");
+
+    InfraredRemote* remote = infrared_remote_alloc();
+    InfraredSignal* sig = infrared_signal_alloc();
+
+    mu_assert(
+        infrared_remote_load(remote, IR_REMOTE_TEST_CORRUPT_PATH) == InfraredErrorCodeNone,
+        "load corrupt remote failed");
+    mu_assert_int_eq(3, infrared_remote_get_signal_count(remote));
+
+    /* Corrupt signal at index 1 must report index 1 */
+    InfraredErrorCode err = infrared_remote_load_signal(remote, sig, 1);
+    mu_assert_int_eq(InfraredErrorCodeSignalTypeUnknown, INFRARED_ERROR_GET_CODE(err));
+    mu_assert_int_eq(1, INFRARED_ERROR_GET_INDEX(err));
+
+    /* Batch rewrite fails when reading Bad1 and must roll back names and offsets */
+    err = infrared_remote_move_signal(remote, 2, 0);
+    mu_assert(INFRARED_ERROR_PRESENT(err), "move on corrupt remote should fail");
+    mu_assert_int_eq(3, infrared_remote_get_signal_count(remote));
+    infrared_test_remote_check_parsed(remote, 0, "Good0", 0x04, 0x08);
+    infrared_test_remote_check_parsed(remote, 2, "Good2", 0x05, 0x09);
+
+    mu_assert(infrared_remote_remove(remote) == InfraredErrorCodeNone, "remove corrupt failed");
+    infrared_signal_free(sig);
+    infrared_remote_free(remote);
+}
+
 MU_TEST_SUITE(infrared_test) {
     MU_SUITE_CONFIGURE(&infrared_test_alloc, &infrared_test_free);
 
@@ -903,6 +1100,8 @@ MU_TEST_SUITE(infrared_test) {
     MU_RUN_TEST(infrared_test_brute_force_raw_invalid_tokens);
     MU_RUN_TEST(infrared_test_brute_force_raw_oversized_data);
     MU_RUN_TEST(infrared_test_brute_force_invalid_parsed_signals);
+    MU_RUN_TEST(infrared_test_remote_load_and_mutations);
+    MU_RUN_TEST(infrared_test_remote_error_index_and_rollback);
 }
 
 int run_minunit_test_infrared(void) {
