@@ -73,6 +73,15 @@
         </div>
       </div>
 
+      <div id="apps-status-bar" class="apps-status-bar" hidden>
+        <div class="status-filters" role="group" aria-label="Filter by install status">
+          <button type="button" class="status-filter-btn active" data-status="all" aria-pressed="true">All</button>
+          <button type="button" class="status-filter-btn" data-status="installed" aria-pressed="false">Installed</button>
+          <button type="button" class="status-filter-btn" data-status="updates" aria-pressed="false">Updates</button>
+        </div>
+        <button type="button" class="btn primary btn-sm" id="update-all-btn" hidden>Update all</button>
+      </div>
+
       <p id="catalog-status" class="status" role="status" aria-live="polite">Loading apps…</p>
       <div id="app-list" class="app-list"></div>
     </section>

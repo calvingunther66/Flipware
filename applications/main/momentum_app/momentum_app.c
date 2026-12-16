@@ -232,6 +232,9 @@ void momentum_app_load_mainmenu_apps(MomentumApp* app) {
                     furi_string_set(line, "Flipware");
                 }
             }
+            if(furi_string_equal(line, "U2F")) {
+                furi_string_set(line, "U2F / Passkeys");
+            }
             momentum_app_push_mainmenu_app(app, line);
         }
     } else {

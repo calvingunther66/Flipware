@@ -8,8 +8,9 @@
 //                                  trimmed list of GitHub releases (full view
 //                                  includes assets; installer view includes
 //                                  only what /update/ needs, plus hasSums)
-//   GET /api/download/<tag>/<file> the update package (.tgz/.zip/.dfu) or
-//                                  SHA256SUMS of a release, fetched from GitHub
+//   GET /api/download/<tag>/<file> the update package (.tgz/.zip/.dfu), SDK
+//                                  archive (.zip), or SHA256SUMS of a release,
+//                                  fetched from GitHub
 //   GET /api/asset-packs           cached Momentum asset-packs catalog
 //   GET /api/asset-packs/download  allowlisted .tar.gz pack archive proxy
 //   GET /api/apps[?tag=<tag>]      cached signed Flipware .fap catalog.json
@@ -43,19 +44,73 @@ const PREFLIGHT_HEADERS = {
   "access-control-max-age": "86400",
 };
 const DEV_SUMS_TTL = 60;
+const SHA256_DIGEST_RE = /^sha256:([0-9a-fA-F]{64})$/;
+const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
+const MAX_SUMS_CONCURRENCY = 6;
+const MAX_UNCACHED_SUMS_FETCHES = 20;
+
+const inFlight = new Map();
+
+function isValidSha256(value) {
+  return typeof value === "string" && SHA256_HEX_RE.test(value);
+}
+
+function parseAssetDigest(digest) {
+  if (typeof digest !== "string") return null;
+  const m = SHA256_DIGEST_RE.exec(digest);
+  return m ? m[1].toLowerCase() : null;
+}
+
+function matchedDirectoryAssets(release) {
+  const assets = Array.isArray(release?.assets) ? release.assets : [];
+  const matched = [];
+  for (const { re } of DIRECTORY_FILE_TYPES) {
+    const asset = selectAsset(assets, re);
+    if (asset) matched.push(asset);
+  }
+  return matched;
+}
 
 const DIRECTORY_FILE_TYPES = [
   { re: PACKAGE_RE, type: "update_tgz" },
   { re: UPDATE_ZIP_RE, type: "update_zip" },
   { re: FULL_DFU_RE, type: "full_dfu" },
+  { re: SDK_RE, type: "sdk_zip" },
 ];
 
 function downloadContentType(file) {
   if (PACKAGE_RE.test(file)) return "application/gzip";
-  if (UPDATE_ZIP_RE.test(file)) return "application/zip";
+  if (UPDATE_ZIP_RE.test(file) || SDK_RE.test(file)) return "application/zip";
   if (FULL_DFU_RE.test(file)) return "application/octet-stream";
   if (file === "SHA256SUMS") return "text/plain; charset=utf-8";
   return null;
+}
+
+function assetTimestamp(asset) {
+  const raw = asset?.updated_at || asset?.created_at || "";
+  const ts = raw ? Date.parse(raw) : NaN;
+  return Number.isFinite(ts) ? ts : -Infinity;
+}
+
+/** Deterministically pick a matching asset: prefer one listed in sums, else newest by timestamp. */
+export function selectAsset(assets, re, sums = null) {
+  if (!Array.isArray(assets)) return null;
+  const matches = assets.filter((a) => a && typeof a.name === "string" && re.test(a.name));
+  if (!matches.length) return null;
+  const checksummed = sums
+    ? matches.filter((a) => Object.prototype.hasOwnProperty.call(sums, a.name) && Boolean(sums[a.name]))
+    : [];
+  const candidates = checksummed.length ? checksummed : matches;
+  let best = candidates[0];
+  let bestTs = assetTimestamp(best);
+  for (let i = 1; i < candidates.length; i++) {
+    const ts = assetTimestamp(candidates[i]);
+    if (ts > bestTs) {
+      best = candidates[i];
+      bestTs = ts;
+    }
+  }
+  return best;
 }
 
 function isDirectoryPath(pathname) {
@@ -74,6 +129,7 @@ function isCorsPath(pathname) {
 /** Build a Momentum / Official Firmware compatible directory.json object. */
 export function buildDirectory(releases, origin, sumsByTag = {}) {
   const stableVersions = [];
+  const rcVersions = [];
   const devVersions = [];
 
   for (const r of releases || []) {
@@ -82,13 +138,14 @@ export function buildDirectory(releases, origin, sumsByTag = {}) {
     const files = [];
 
     for (const { re, type } of DIRECTORY_FILE_TYPES) {
-      const asset = assets.find((a) => a && typeof a.name === "string" && re.test(a.name));
+      const asset = selectAsset(assets, re, sums);
       if (!asset) continue;
+      const assetSha = isValidSha256(asset.sha256) ? asset.sha256.toLowerCase() : "";
       files.push({
         url: `${origin}/api/download/${encodeURIComponent(r.tag)}/${encodeURIComponent(asset.name)}`,
         target: "f7",
         type,
-        sha256: sums[asset.name] || "",
+        sha256: sums[asset.name] || assetSha || "",
       });
     }
 
@@ -103,8 +160,10 @@ export function buildDirectory(releases, origin, sumsByTag = {}) {
     };
 
     const channel = r.channel || classifyChannel(r);
-    if (!r.prerelease && channel === "release") {
+    if (channel === "release" && !r.prerelease) {
       stableVersions.push(entry);
+    } else if (channel === "rc" || (channel === "release" && r.prerelease)) {
+      rcVersions.push(entry);
     } else {
       devVersions.push(entry);
     }
@@ -119,9 +178,15 @@ export function buildDirectory(releases, origin, sumsByTag = {}) {
         versions: stableVersions,
       },
       {
+        id: "release-candidate",
+        title: "Release-Candidate",
+        description: "Pre-release candidates for the next Flipware release",
+        versions: rcVersions,
+      },
+      {
         id: "development",
         title: "Development",
-        description: "Pre-releases and development builds",
+        description: "Rolling development builds from dev",
         versions: devVersions,
       },
     ],
@@ -160,7 +225,7 @@ export function classifyChannel(r) {
 /** Keep what the site needs from one GitHub release. */
 export function trimRelease(r) {
   const assets = r.assets || [];
-  const pkg = assets.find((a) => PACKAGE_RE.test(a.name));
+  const pkg = selectAsset(assets, PACKAGE_RE);
   return {
     tag: r.tag_name,
     name: r.name || r.tag_name,
@@ -170,7 +235,17 @@ export function trimRelease(r) {
     url: r.html_url,
     notes: (r.body || "").slice(0, 20000),
     package: pkg ? { name: pkg.name, size: pkg.size } : null,
-    assets: assets.map((a) => ({ name: a.name, size: a.size, url: a.browser_download_url })),
+    assets: assets.map((a) => {
+      const sha256 = parseAssetDigest(a.digest);
+      return {
+        name: a.name,
+        size: a.size,
+        url: a.browser_download_url,
+        ...(sha256 ? { sha256 } : {}),
+        ...(a.updated_at ? { updated_at: a.updated_at } : {}),
+        ...(a.created_at ? { created_at: a.created_at } : {}),
+      };
+    }),
   };
 }
 
@@ -202,18 +277,39 @@ function canonicalCacheUrl(requestOrUrl) {
 
 async function cached(request, ctx, ttl, make) {
   const cache = typeof caches !== "undefined" ? caches.default : null;
-  const key = new Request(canonicalCacheUrl(request), { method: "GET" });
+  const cacheUrl = canonicalCacheUrl(request);
+  const key = new Request(cacheUrl, { method: "GET" });
   if (cache) {
     const hit = await cache.match(key);
     if (hit) return hit;
   }
-  const res = await make();
-  if (cache && res.status === 200) {
-    const copy = new Response(res.clone().body, res);
-    copy.headers.set("cache-control", `public, max-age=${ttl}`);
-    ctx?.waitUntil?.(cache.put(key, copy));
+  let entry = inFlight.get(cacheUrl);
+  if (!entry) {
+    entry = { promise: null, waiters: 0 };
+    entry.promise = (async () => {
+      try {
+        const res = await make();
+        if (cache && res.status === 200 && !/\bno-store\b/i.test(res.headers.get("cache-control") || "")) {
+          const copy = new Response(res.clone().body, res);
+          copy.headers.set("cache-control", `public, max-age=${ttl}`);
+          ctx?.waitUntil?.(cache.put(key, copy));
+        }
+        return res;
+      } finally {
+        if (inFlight.get(cacheUrl) === entry) inFlight.delete(cacheUrl);
+      }
+    })();
+    inFlight.set(cacheUrl, entry);
   }
-  return res;
+  entry.waiters++;
+  try {
+    const res = await entry.promise;
+    entry.waiters--;
+    return entry.waiters > 0 ? res.clone() : res;
+  } catch (err) {
+    entry.waiters--;
+    throw err;
+  }
 }
 
 async function ghJson(path, env) {
@@ -263,7 +359,7 @@ async function download(request, env, ctx, tag, file) {
   const contentType = downloadContentType(file);
   if (!TAG_RE.test(tag) || !contentType) {
     return json(
-      { error: "Only update packages (.tgz, .zip), full .dfu images, and SHA256SUMS of flipware releases can be downloaded here." },
+      { error: "Only update packages (.tgz, .zip), full .dfu images, SDK archives (.zip), and SHA256SUMS of flipware releases can be downloaded here." },
       400,
       CORS_HEADERS,
     );
@@ -297,31 +393,54 @@ async function firmwareDirectory(request, env, ctx) {
     }
     const { releases: list } = await full.json();
     const sumsByTag = {};
-    const withSums = list.filter(
-      (r) =>
-        Array.isArray(r.assets) &&
-        r.assets.some((a) => a.name === "SHA256SUMS") &&
-        r.assets.some((a) => DIRECTORY_FILE_TYPES.some(({ re }) => re.test(a.name))),
-    );
+    const needsSums = list.filter((r) => {
+      if (!Array.isArray(r.assets)) return false;
+      if (!r.assets.some((a) => a && a.name === "SHA256SUMS")) return false;
+      const matched = matchedDirectoryAssets(r);
+      return matched.length > 0 && matched.some((a) => !isValidSha256(a.sha256));
+    });
+    const cache = typeof caches !== "undefined" ? caches.default : null;
+    let nextIndex = 0;
+    let uncachedFetches = 0;
+    let incomplete = false;
+    const workerCount = Math.min(MAX_SUMS_CONCURRENCY, needsSums.length);
     await Promise.all(
-      withSums.map(async (r) => {
-        try {
+      Array.from({ length: workerCount }, async () => {
+        while (nextIndex < needsSums.length) {
+          const r = needsSums[nextIndex++];
           const sumsReq = new Request(
             `${url.origin}/api/download/${encodeURIComponent(r.tag)}/SHA256SUMS`,
             { method: "GET" },
           );
-          const sumsRes = await download(sumsReq, env, ctx, r.tag, "SHA256SUMS");
-          if (sumsRes.status === 200) {
-            sumsByTag[r.tag] = parseSums(await sumsRes.text());
+          try {
+            let sumsRes = null;
+            if (cache && TAG_RE.test(r.tag)) {
+              const key = new Request(canonicalCacheUrl(sumsReq), { method: "GET" });
+              sumsRes = (await cache.match(key)) || null;
+            }
+            if (!sumsRes) {
+              if (uncachedFetches >= MAX_UNCACHED_SUMS_FETCHES) {
+                incomplete = true;
+                continue;
+              }
+              uncachedFetches++;
+              sumsRes = await download(sumsReq, env, ctx, r.tag, "SHA256SUMS");
+            }
+            if (sumsRes.status === 200) {
+              sumsByTag[r.tag] = parseSums(await sumsRes.text());
+            } else {
+              incomplete = true;
+            }
+          } catch {
+            // Leave checksums empty for this release and avoid caching an incomplete directory.
+            incomplete = true;
           }
-        } catch {
-          // Leave checksums empty for this release if SHA256SUMS cannot be fetched.
         }
       }),
     );
     const directory = buildDirectory(list, url.origin, sumsByTag);
     return json(directory, 200, {
-      "cache-control": `public, max-age=${LIST_TTL}`,
+      "cache-control": incomplete ? "no-store" : `public, max-age=${LIST_TTL}`,
       ...CORS_HEADERS,
     });
   });
@@ -410,23 +529,23 @@ async function downloadAssetPack(request, ctx) {
   if (!isAllowedPackOrigin(target)) {
     return json({ error: `Only asset packs hosted on ${ASSET_PACKS_ORIGIN} can be downloaded here.` }, 400);
   }
-  const catalogRes = await assetPacksCatalog(request, ctx);
-  if (catalogRes.status !== 200) {
-    return catalogRes;
-  }
-  const catalog = await catalogRes.json();
-  const allowed = new Set();
-  for (const pack of catalog.packs || []) {
-    for (const file of pack.files || []) {
-      if (file && file.type === "pack_targz" && typeof file.url === "string" && isAllowedPackOrigin(file.url)) {
-        allowed.add(file.url);
+  return cached(request, ctx, FILE_TTL, async () => {
+    const catalogRes = await assetPacksCatalog(request, ctx);
+    if (catalogRes.status !== 200) {
+      return catalogRes;
+    }
+    const catalog = await catalogRes.json();
+    const allowed = new Set();
+    for (const pack of catalog.packs || []) {
+      for (const file of pack.files || []) {
+        if (file && file.type === "pack_targz" && typeof file.url === "string" && isAllowedPackOrigin(file.url)) {
+          allowed.add(file.url);
+        }
       }
     }
-  }
-  if (!allowed.has(target)) {
-    return json({ error: "Only allowlisted .tar.gz asset packs from the catalog can be downloaded here." }, 400);
-  }
-  return cached(request, ctx, FILE_TTL, async () => {
+    if (!allowed.has(target)) {
+      return json({ error: "Only allowlisted .tar.gz asset packs from the catalog can be downloaded here." }, 400);
+    }
     let res;
     try {
       res = await fetchPackArchive(target);
@@ -476,7 +595,7 @@ async function appsCatalog(request, env, ctx) {
         return json({ error: `Release '${requestedTag}' does not include catalog.json.` }, 404, CORS_HEADERS);
       }
       const latest = list[0] || null;
-      const sdk = latest?.assets?.find((a) => SDK_RE.test(a.name)) || null;
+      const sdk = selectAsset(latest?.assets, SDK_RE);
       return json(
         {
           schema_version: 1,
@@ -510,7 +629,7 @@ async function appsCatalog(request, env, ctx) {
     if (!catalog || !Array.isArray(catalog.apps)) {
       return json({ error: "Release catalog.json had an unexpected format." }, 502, CORS_HEADERS);
     }
-    const sdk = rel.assets?.find((a) => SDK_RE.test(a.name)) || null;
+    const sdk = selectAsset(rel.assets, SDK_RE);
     return json(
       {
         ...catalog,
@@ -528,25 +647,25 @@ async function downloadApp(request, env, ctx, tag, file) {
   if (!TAG_RE.test(tag) || !FAP_RE.test(file)) {
     return json({ error: "Only signed .fap assets of Flipware releases can be downloaded here." }, 400, CORS_HEADERS);
   }
-  const url = new URL(request.url);
-  const sumsReq = new Request(`${url.origin}/api/download/${encodeURIComponent(tag)}/SHA256SUMS`, { method: "GET" });
-  const sumsRes = await download(sumsReq, env, ctx, tag, "SHA256SUMS");
-  if (sumsRes.status !== 200) {
-    return json(
-      { error: `Release '${tag}' has no signed SHA256SUMS file.` },
-      sumsRes.status === 404 ? 404 : 502,
-      CORS_HEADERS,
-    );
-  }
-  const sums = parseSums(await sumsRes.text());
-  if (!Object.prototype.hasOwnProperty.call(sums, file)) {
-    return json(
-      { error: "Only signed .fap assets listed in SHA256SUMS for this Flipware release can be downloaded here." },
-      400,
-      CORS_HEADERS,
-    );
-  }
   return cached(request, ctx, FILE_TTL, async () => {
+    const url = new URL(request.url);
+    const sumsReq = new Request(`${url.origin}/api/download/${encodeURIComponent(tag)}/SHA256SUMS`, { method: "GET" });
+    const sumsRes = await download(sumsReq, env, ctx, tag, "SHA256SUMS");
+    if (sumsRes.status !== 200) {
+      return json(
+        { error: `Release '${tag}' has no signed SHA256SUMS file.` },
+        sumsRes.status === 404 ? 404 : 502,
+        CORS_HEADERS,
+      );
+    }
+    const sums = parseSums(await sumsRes.text());
+    if (!Object.prototype.hasOwnProperty.call(sums, file)) {
+      return json(
+        { error: "Only signed .fap assets listed in SHA256SUMS for this Flipware release can be downloaded here." },
+        400,
+        CORS_HEADERS,
+      );
+    }
     const assetUrl = `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(file)}`;
     const res = await fetch(assetUrl, { headers: { "user-agent": UA }, redirect: "follow" });
     if (!res.ok) {

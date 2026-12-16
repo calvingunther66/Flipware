@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FAP (Flipper App Package) · Docs · Flipware</title>
+  <meta name="description" content="FAP external app packages, API versioning, and symbol tables.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+</head>
+<body class="docs-page">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/cli/">CLI</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/" aria-current="page">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="docs-search" aria-label="Documentation search">
+      <div class="docs-search-row">
+        <div class="docs-search-field">
+          <svg class="docs-search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
+            aria-label="Search docs, tools, and guides"
+            placeholder="Search docs, tools, and guides... (Press /)">
+          <kbd class="docs-search-kbd" aria-hidden="true">/</kbd>
+        </div>
+        <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
+          aria-expanded="false" aria-controls="docs-sidebar">Menu</button>
+      </div>
+      <div class="docs-filter-row" role="group" aria-label="Filter search by category">
+        <button type="button" class="docs-filter-btn" data-docs-category="All" aria-pressed="true">All</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
+      </div>
+      <div id="docs-search-results" class="docs-search-results" hidden></div>
+    </section>
+
+    <div class="docs-layout">
+      <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+        <div class="docs-nav-overview">
+          <a href="/docs/">Docs overview</a>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="web-tools" aria-expanded="true" aria-controls="group-web-tools">
+            <span>Web tools</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-web-tools" class="docs-nav-list">
+            <li><a href="/update/">Install</a></li>
+            <li><a href="/apps/">Apps catalog</a></li>
+            <li><a href="/files/">File manager</a></li>
+            <li><a href="/cli/">Serial CLI</a></li>
+            <li><a href="/asset-packs/">Asset packs</a></li>
+            <li><a href="/demo/">Browser demo</a></li>
+            <li><a href="/vgm/">VGM USB Viewer</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="guides" aria-expanded="true" aria-controls="group-guides">
+            <span>Guides</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-guides" class="docs-nav-list">
+            <li><a href="/docs/install/">Installing and updating</a></li>
+            <li><a href="/docs/passkeys/">Passkeys</a></li>
+            <li><a href="/docs/key-combo/">Key Combos</a></li>
+            <li><a href="/docs/vgm-usb-display/">Video Game Module</a></li>
+            <li><a href="/docs/host-auth/">Host sign-in</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
+            <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
+            <li><a href="/docs/passkey-security/">PasskeySecurity.md</a></li>
+            <li><a href="/docs/ota/">OTA.md</a></li>
+            <li><a href="/docs/expansion-modules/">ExpansionModules.md</a></li>
+            <li><a href="/docs/app-manifests/">AppManifests.md</a></li>
+            <li><a href="/docs/apps-on-sd-card/" aria-current="page" class="active">AppsOnSDCard.md</a></li>
+            <li><a href="/docs/fbt/">fbt.md</a></li>
+            <li><a href="/docs/subghz-supported-systems/">SubGHzSupportedSystems.md</a></li>
+            <li><a href="/docs/module-slots/">ModuleSlots.md</a></li>
+            <li><a href="/docs/firmware-bug-triage/">FirmwareBugTriage.md</a></li>
+            <li><a href="/docs/upstream-sync/">UpstreamSync.md</a></li>
+          </ul>
+        </div>
+      </aside>
+
+      <article class="docs-article">
+        <header class="docs-article-header">
+          <h1 id="overview">FAP (Flipper App Package)</h1>
+          <a class="docs-edit-link" href="https://github.com/calvingunther66/flipware/edit/dev/documentation/AppsOnSDCard.md">
+            <span>Edit on GitHub</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" x2="21" y1="14" y2="3"></line>
+            </svg>
+          </a>
+        </header>
+        <div class="docs-content">
+<p><a href="/docs/fbt/">fbt</a> supports building apps as FAP files. FAPs are essentially <code>.elf</code> executables with extra metadata and resources bundled in.</p>
+<p>FAPs are built with the <code>faps</code> target. They can also be deployed to the <code>dist</code> folder with the <code>fap_dist</code> target.</p>
+<p>FAPs do not depend on being run on a specific firmware version. Compatibility is determined by the FAP&#39;s metadata, which includes the required <a href="#api-versioning">API version</a>.</p>
+<h2 id="fap-howto">How to set up an app to be built as a FAP<a class="heading-anchor" href="#fap-howto" aria-hidden="true">#</a></h2>
+<p>FAPs are created and developed the same way as internal apps that are part of the firmware.</p>
+<p>To build your app as a FAP, create a folder with your app&#39;s source code in <code>applications_user</code>, then write its code the way you&#39;d do when creating a regular built-in app. Then configure its <code>application.fam</code> manifest, and set its <code>apptype</code> to <code>FlipperAppType.EXTERNAL</code>. See <a href="/docs/app-manifests/">Flipper App Manifests</a> for more details.</p>
+<ul>
+<li>To build your app, run <code>./fbt fap_{APPID}</code>, where APPID is your app&#39;s ID in its manifest.</li>
+<li>To build your app and upload it over USB to run on Flipper, use <code>./fbt launch APPSRC=applications_user/path/to/app</code>. This command is configured in the default <a href="https://github.com/calvingunther66/flipware/blob/dev/.vscode/ReadMe.md">VS Code profile</a> as a &quot;Launch App on Flipper&quot; build action (Ctrl+Shift+B menu).</li>
+<li>To build an app without uploading it to Flipper, use <code>./fbt build APPSRC=applications_user/path/to/app</code>. This command is also available in VSCode configuration as &quot;Build App&quot;.</li>
+<li>To build all FAPs, run <code>./fbt faps</code> or <code>./fbt fap_dist</code>.</li>
+</ul>
+<h2 id="fap-assets">FAP assets<a class="heading-anchor" href="#fap-assets" aria-hidden="true">#</a></h2>
+<p>FAPs can include static and animated images as private assets. They will be automatically compiled alongside app sources and can be referenced the same way as assets from the main firmware.</p>
+<p>To use that feature, put your images in a subfolder inside your app&#39;s folder, then reference that folder in your app&#39;s manifest in the <code>fap_icon_assets</code> field. See <a href="/docs/app-manifests/">Flipper App Manifests</a> for more details.</p>
+<p>To use these assets in your app, put <code>#include &quot;{APPID}_icons.h&quot;</code> in your app&#39;s source code, where <code>{APPID}</code> is the <code>appid</code> value field from your app&#39;s manifest. Then you can use all icons from your app&#39;s assets the same way as if they were a part of <code>assets_icons.h</code> of the main firmware.</p>
+<p>Images and animated icons should follow the same <a href="https://github.com/calvingunther66/flipware/blob/dev/assets/ReadMe.md">naming convention</a> as those from the main firmware.</p>
+<h2 id="debugging-faps">Debugging FAPs<a class="heading-anchor" href="#debugging-faps" aria-hidden="true">#</a></h2>
+<p><code>fbt</code> includes a script for gdb-py to provide debugging support for FAPs, <code>debug/flipperapps.py</code>. It is loaded in default debugging configurations by <code>fbt</code> and stock VS Code configurations.</p>
+<p>With it, you can debug FAPs as if they were a part of the main firmware — inspect variables, set breakpoints, step through the code, etc.</p>
+<p>If debugging session is active, firmware will trigger a breakpoint after loading a FAP into memory, but before running any code from it. This allows you to set breakpoints in the FAP&#39;s code. Note that any breakpoints set before the FAP is loaded may need re-setting after the FAP is actually loaded, since the debugger cannot know the exact address of the FAP&#39;s code before loading the FAP.</p>
+<h3 id="setting-up-debugging-environment">Setting up debugging environment<a class="heading-anchor" href="#setting-up-debugging-environment" aria-hidden="true">#</a></h3>
+<p>The debugging support script looks up debugging information in the latest firmware build directory (<code>build/latest</code>). That directory is symlinked by <code>fbt</code> to the latest firmware configuration (Debug or Release) build directory when you run <code>./fbt</code> for the chosen configuration. See <a href="/docs/fbt/">fbt docs</a> for details.</p>
+<p>To debug FAPs, do the following:</p>
+<ol>
+<li>Build firmware with <code>./fbt</code></li>
+<li>Flash it with <code>./fbt flash</code></li>
+<li><a href="#fap-howto">Build your FAP</a> and run it on Flipper</li>
+</ol>
+<p>After that, you can attach the debugger to the target MCU with <code>./fbt debug</code> or VS Code and use all debug features.</p>
+<p>It is <strong>important</strong> that firmware and app build type (debug/release) match and that the matching firmware folder is linked as <code>build/latest</code>. Otherwise, debugging will not work.</p>
+<h2 id="how-flipper-runs-an-app-from-an-sd-card">How Flipper runs an app from an SD card<a class="heading-anchor" href="#how-flipper-runs-an-app-from-an-sd-card" aria-hidden="true">#</a></h2>
+<p>Flipper&#39;s MCU cannot run code directly from external storage, so it needs to be copied to RAM first. That is done by the App Loader responsible for loading the FAP from the SD card, verifying its integrity and compatibility, copying it to RAM, and adjusting it for its new location.</p>
+<p>Since the FAP has to be loaded to RAM to be executed, the amount of RAM available for allocations from heap is reduced compared to running the same app from flash, as a part of the firmware. Note that the amount of occupied RAM is less than the total FAP file size since only code and data sections are allocated, while the FAP file includes extra information only used at app load time.</p>
+<p>Apps are built for a specific API version. It is a part of the hardware target&#39;s definition and contains a major and minor version number. The App Loader checks if the app&#39;s major API version matches the firmware&#39;s major API version.</p>
+<p>The App Loader allocates memory for the app and copies it to RAM, processing relocations and providing concrete addresses for imported symbols using the <a href="#symbol-table">symbol table</a>. Then it starts the app.</p>
+<h2 id="api-versioning">API versioning<a class="heading-anchor" href="#api-versioning" aria-hidden="true">#</a></h2>
+<p>Not all parts of firmware are available for external apps. A subset of available functions and variables is defined in the &quot;api_symbols.csv&quot; file, which is a part of the firmware target definition in the <code>targets/</code> directory.</p>
+<p><code>fbt</code> uses semantic versioning for the API. The major version is incremented when there are breaking changes in the API. The minor version is incremented when new features are added.</p>
+<p>Breaking changes include:</p>
+<ul>
+<li>Removing a function or a global variable</li>
+<li>Changing the signature of a function</li>
+</ul>
+<p>API versioning is mostly automated by <code>fbt</code>. When rebuilding the firmware, <code>fbt</code> checks if there are any changes in the API exposed by headers gathered from <code>SDK_HEADERS</code>. If so, it stops the build, adjusts the API version, and asks the user to go through the changes in the <code>.csv</code> file. New entries are marked with a &quot;<code>?</code>&quot; mark, and the user is supposed to change the mark to &quot;<code>+</code>&quot; for the entry to be exposed for FAPs, or to &quot;<code>-</code>&quot; for it to be unavailable.</p>
+<p><code>fbt</code> will not allow building a firmware until all &quot;<code>?</code>&quot; entries are changed to &quot;<code>+</code>&quot; or &quot;<code>-</code>&quot;.</p>
+<p><strong>NB:</strong> <code>fbt</code> automatically manages the API version. The only case where manually incrementing the major API version is allowed (and required) is when existing &quot;<code>+</code>&quot; entries are to be changed to &quot;<code>-</code>&quot;.</p>
+<h3 id="symbol-table">Symbol table<a class="heading-anchor" href="#symbol-table" aria-hidden="true">#</a></h3>
+<p>The symbol table is a list of symbols exported by firmware and available for external apps. It is generated by <code>fbt</code> from the API symbols file and is used by the App Loader to resolve addresses of imported symbols. It is build as a part of the <code>fap_loader</code> app.</p>
+<p><code>fbt</code> also checks if all imported symbols are present in the symbol table. If there are any missing symbols, it will issue a warning listing them. The app won&#39;t be able to run on the device until all required symbols are provided in the symbol table.</p>
+        </div>
+      </article>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <h2 class="docs-toc-heading">On this page</h2>
+        <nav aria-label="Table of contents">
+          <a href="#overview" class="active">Overview</a>
+          <a href="#fap-howto">How to set up an app to be built as a FAP</a>
+          <a href="#fap-assets">FAP assets</a>
+          <a href="#debugging-faps">Debugging FAPs</a>
+          <a href="#setting-up-debugging-environment" class="toc-sub">Setting up debugging environment</a>
+          <a href="#how-flipper-runs-an-app-from-an-sd-card">How Flipper runs an app from an SD card</a>
+          <a href="#api-versioning">API versioning</a>
+          <a href="#symbol-table" class="toc-sub">Symbol table</a>
+        </nav>
+      </aside>
+    </div>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+  <script type="module" src="/js/docs-page.js"></script>
+</body>
+</html>

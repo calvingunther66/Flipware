@@ -2,7 +2,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable } from "../public/js/flipper/focus.js";
+import {
+  transferFocus,
+  captureFocusKey,
+  restoreFocusKey,
+  isFocusable,
+  createDialogFocus,
+  preserveFocus,
+} from "../public/js/flipper/focus.js";
 
 function makeDom(bodyHtml) {
   const dom = new JSDOM(`<!doctype html><html><body>${bodyHtml}</body></html>`, {
@@ -108,4 +115,146 @@ test("captureFocusKey and restoreFocusKey restore matching keys (including speci
   assert.equal(doc.activeElement, fallbackOk);
   assert.equal(isFocusable(fallbackHidden), false);
   assert.equal(isFocusable(fallbackOk), true);
+});
+
+test("createDialogFocus restores connected trigger, detached trigger by key, and fallback chain without stealing external focus", () => {
+  const doc = makeDom(`
+    <section id="explorer">
+      <div id="list">
+        <button id="edit-1" data-focus-key="entry:/ext/a.txt:edit">Edit a.txt</button>
+      </div>
+      <button id="fallback-btn">New folder</button>
+    </section>
+    <input id="outside" type="text">
+    <dialog id="dlg">
+      <button id="dlg-save">Save</button>
+    </dialog>
+  `);
+  const explorer = doc.getElementById("explorer");
+  const list = doc.getElementById("list");
+  const fallbackBtn = doc.getElementById("fallback-btn");
+  const outside = doc.getElementById("outside");
+  const dlg = doc.getElementById("dlg");
+  const dlgSave = doc.getElementById("dlg-save");
+
+  const dialogFocus = createDialogFocus({
+    container: () => explorer,
+    fallback: () => [fallbackBtn],
+  });
+
+  // 1. Connected trigger restores directly
+  const edit1 = doc.getElementById("edit-1");
+  edit1.focus();
+  dialogFocus.open(dlg);
+  assert.equal(dlg.hasAttribute("open"), true);
+  dlgSave.focus();
+  assert.equal(dialogFocus.close(dlg), true);
+  assert.equal(dlg.hasAttribute("open"), false);
+  assert.equal(doc.activeElement, edit1);
+
+  // 2. Detached trigger (rebuilt list) restores by data-focus-key
+  edit1.focus();
+  dialogFocus.open(dlg);
+  dlgSave.focus();
+  list.innerHTML = `<button id="edit-1-rebuilt" data-focus-key="entry:/ext/a.txt:edit">Edit a.txt</button>`;
+  assert.equal(edit1.isConnected, false);
+  assert.equal(dialogFocus.close(dlg), true);
+  assert.equal(doc.activeElement, doc.getElementById("edit-1-rebuilt"));
+
+  // 3. Detached trigger with removed key falls back to fallback chain
+  const rebuilt = doc.getElementById("edit-1-rebuilt");
+  rebuilt.focus();
+  dialogFocus.open(dlg);
+  dlgSave.focus();
+  list.innerHTML = "";
+  assert.equal(dialogFocus.close(dlg), true);
+  assert.equal(doc.activeElement, fallbackBtn);
+
+  // 4. Does not steal focus if user moved focus outside the dialog before close
+  fallbackBtn.focus();
+  dialogFocus.open(dlg);
+  outside.focus();
+  assert.equal(dialogFocus.close(dlg), false);
+  assert.equal(doc.activeElement, outside);
+});
+
+test("preserveFocus restores focus by key or fallback across async rebuilds and respects external focus", async () => {
+  const doc = makeDom(`
+    <section id="panel">
+      <button id="primary" data-focus-key="panel:primary">Primary</button>
+      <div id="status"><button id="retry" data-focus-key="status:retry">Retry</button></div>
+    </section>
+    <input id="outside" type="text">
+  `);
+  const panel = doc.getElementById("panel");
+  const primary = doc.getElementById("primary");
+  const status = doc.getElementById("status");
+  const outside = doc.getElementById("outside");
+
+  // 1. Skips focus moves when focus started outside the container
+  outside.focus();
+  await preserveFocus(
+    panel,
+    async () => {
+      status.innerHTML = `<button id="retry-2" data-focus-key="status:retry">Retry</button>`;
+    },
+    { fallback: () => [primary] },
+  );
+  assert.equal(doc.activeElement, outside);
+
+  // 2. Restores focus to recreated keyed button after async rebuild
+  const retry2 = doc.getElementById("retry-2");
+  retry2.focus();
+  await preserveFocus(
+    panel,
+    async () => {
+      status.innerHTML = "";
+      await Promise.resolve();
+      status.innerHTML = `<button id="retry-3" data-focus-key="status:retry">Retry</button>`;
+    },
+    { fallback: () => [primary] },
+  );
+  assert.equal(doc.activeElement, doc.getElementById("retry-3"));
+
+  // 3. Falls back to primary control when keyed button is removed on success
+  doc.getElementById("retry-3").focus();
+  await preserveFocus(
+    panel,
+    async () => {
+      status.innerHTML = "Done";
+    },
+    { fallback: () => [primary] },
+  );
+  assert.equal(doc.activeElement, primary);
+
+  // 4. Skips focus restoration if the user moved focus outside the container while async work ran
+  primary.focus();
+  await preserveFocus(
+    panel,
+    async () => {
+      primary.disabled = true;
+      outside.focus();
+      await Promise.resolve();
+      primary.disabled = false;
+    },
+    { fallback: () => [primary] },
+  );
+  assert.equal(doc.activeElement, outside);
+
+  // 5. Still restores focus even if the async callback throws
+  primary.focus();
+  await assert.rejects(
+    preserveFocus(
+      panel,
+      async () => {
+        primary.disabled = true;
+        await Promise.resolve();
+        primary.disabled = false;
+        throw new Error("boom");
+      },
+      { fallback: () => [primary] },
+    ),
+    /boom/,
+  );
+  assert.equal(doc.activeElement, primary);
 });
