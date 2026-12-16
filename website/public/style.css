@@ -3557,12 +3557,16 @@ dialog.modal.app-detail-modal {
 .docs-toc nav {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
   border-left: 1px solid var(--line);
   padding-left: 12px;
 }
 
 .docs-toc nav a {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 3px 0;
   font: 13px/1.4 var(--sans);
   color: var(--muted);
   text-decoration: none;
