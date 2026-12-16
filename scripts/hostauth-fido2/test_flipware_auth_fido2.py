@@ -272,5 +272,142 @@ class TestGrantServerIPC(unittest.TestCase):
                 self.assertFalse(sock.exists())
 
 
+class FakeSerial:
+    """In-memory serial stub matching pyserial's read(size) timeout semantics."""
+
+    def __init__(self, timeout=0.05, on_write=None):
+        self._timeout = timeout
+        self._buf = bytearray()
+        self._cond = threading.Condition()
+        self.read_calls = 0
+        self.timeout_sets = 0
+        self.is_open = True
+        self.dtr = False
+        self._on_write = on_write
+
+    @property
+    def timeout(self):
+        return self._timeout
+
+    @timeout.setter
+    def timeout(self, value):
+        self.timeout_sets += 1
+        self._timeout = value
+
+    @property
+    def in_waiting(self):
+        with self._cond:
+            return len(self._buf)
+
+    def feed(self, data: bytes):
+        with self._cond:
+            self._buf.extend(data)
+            self._cond.notify_all()
+
+    def write(self, data: bytes):
+        if self._on_write is not None:
+            self._on_write(data)
+        return len(data)
+
+    def read(self, size=1):
+        self.read_calls += 1
+        deadline = None if self._timeout is None else time.monotonic() + self._timeout
+        with self._cond:
+            while len(self._buf) < size:
+                if deadline is not None:
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        break
+                    self._cond.wait(rem)
+                else:
+                    self._cond.wait()
+            out = bytes(self._buf[:size])
+            del self._buf[:size]
+            return out
+
+    def close(self):
+        self.is_open = False
+
+
+class TestSerialEventDrivenReads(unittest.TestCase):
+    def _make_flipper(self, ser: FakeSerial) -> fa.Flipper:
+        f = fa.Flipper.__new__(fa.Flipper)
+        f.ser = ser
+        f.buf = ""
+        return f
+
+    def test_short_reply_and_split_prompt_across_reads(self):
+        ser = FakeSerial(timeout=0.05)
+        f = self._make_flipper(ser)
+
+        def writer():
+            time.sleep(0.005)
+            ser.feed(b"\x1b[32mhostauth-ok fp=0123456789abcdef\x1b[0m\r\n>")
+            time.sleep(0.005)
+            ser.feed(b": ")
+
+        t = threading.Thread(target=writer, daemon=True)
+        t.start()
+        try:
+            t0 = time.monotonic()
+            lines = f._read_until_prompt(1.0)
+            elapsed_ms = (time.monotonic() - t0) * 1000.0
+        finally:
+            t.join(timeout=1.0)
+
+        self.assertEqual(lines, ["hostauth-ok fp=0123456789abcdef"])
+        self.assertLess(elapsed_ms, 50.0)
+
+    def test_delayed_prompt_returns_promptly_when_bytes_arrive(self):
+        ser = FakeSerial(timeout=0.05)
+        f = self._make_flipper(ser)
+
+        def writer():
+            time.sleep(0.03)
+            ser.feed(b"hostauth-info v=2\r\n>: ")
+
+        t = threading.Thread(target=writer, daemon=True)
+        t.start()
+        try:
+            t0 = time.monotonic()
+            lines = f._read_until_prompt(2.0)
+            elapsed_ms = (time.monotonic() - t0) * 1000.0
+        finally:
+            t.join(timeout=1.0)
+
+        self.assertEqual(lines, ["hostauth-info v=2"])
+        self.assertLess(elapsed_ms, 150.0)
+        self.assertLessEqual(ser.read_calls, 2)
+
+    def test_six_command_synthetic_unlock_completes_under_50ms(self):
+        ser = FakeSerial(timeout=0.05)
+
+        def responder(data: bytes):
+            cmd = data.decode().strip()
+            ser.feed(f"{cmd}\r\nhostauth-ok\r\n>: ".encode())
+
+        ser._on_write = responder
+        f = self._make_flipper(ser)
+
+        t0 = time.monotonic()
+        for i in range(6):
+            replies = f.command(f"hostauth step {i}", timeout=1.0)
+            self.assertEqual(replies, [("ok", [], {})])
+        elapsed_ms = (time.monotonic() - t0) * 1000.0
+
+        self.assertLess(elapsed_ms, 50.0)
+        self.assertEqual(ser.timeout_sets, 0)
+
+    def test_two_second_idle_wait_limits_reads_and_timeout_reconfigures(self):
+        ser = FakeSerial(timeout=0.05)
+        f = self._make_flipper(ser)
+
+        with self.assertRaises(fa.Fail):
+            f._read_until_prompt(2.0)
+
+        self.assertLessEqual(ser.read_calls, 4)
+        self.assertLessEqual(ser.timeout_sets, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

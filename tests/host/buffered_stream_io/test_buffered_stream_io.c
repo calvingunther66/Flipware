@@ -26,11 +26,18 @@ typedef struct {
 } MemFile;
 
 typedef struct {
+    size_t open_calls;
+    size_t remove_calls;
+    size_t truncate_calls;
+    size_t scratch_open_calls;
+    size_t scratch_remove_calls;
     size_t write_calls;
     size_t read_calls;
     size_t seek_calls;
     size_t tell_calls;
     size_t size_calls;
+    size_t bytes_read;
+    size_t bytes_written;
 } StorageCounters;
 
 struct Storage {
@@ -129,6 +136,10 @@ bool storage_file_open(
     FS_AccessMode access_mode,
     FS_OpenMode open_mode) {
     (void)access_mode;
+    file->storage->counters.open_calls++;
+    if(strstr(path, ".scratch") != NULL) {
+        file->storage->counters.scratch_open_calls++;
+    }
     if(strstr(path, "nonexistent_dir") != NULL) {
         file->error = FSE_NOT_EXIST;
         file->open = false;
@@ -206,6 +217,7 @@ uint64_t storage_file_size(File* file) {
 }
 
 bool storage_file_truncate(File* file) {
+    file->storage->counters.truncate_calls++;
     if(!file->open || !file->mem) return false;
     file->mem->size = file->pos;
     return true;
@@ -226,6 +238,7 @@ size_t storage_file_read(File* file, void* buff, size_t bytes_to_read) {
     if(n > 0) {
         memcpy(buff, file->mem->data + file->pos, n);
         file->pos += n;
+        file->storage->counters.bytes_read += n;
     }
     return n;
 }
@@ -250,11 +263,16 @@ size_t storage_file_write(File* file, const void* buff, size_t bytes_to_write) {
         memcpy(file->mem->data + file->pos, buff, bytes_to_write);
         file->pos += bytes_to_write;
         if(file->pos > file->mem->size) file->mem->size = file->pos;
+        file->storage->counters.bytes_written += bytes_to_write;
     }
     return bytes_to_write;
 }
 
 FS_Error storage_common_remove(Storage* storage, const char* path) {
+    storage->counters.remove_calls++;
+    if(strstr(path, ".scratch") != NULL) {
+        storage->counters.scratch_remove_calls++;
+    }
     MemFile* f = mock_storage_find(storage, path);
     if(!f) return FSE_NOT_EXIST;
     free(f->data);
@@ -989,6 +1007,358 @@ static void test_flipper_format_file_crud_and_cursor(void) {
     printf("PASS test_flipper_format_file_crud_and_cursor\n");
 }
 
+static void test_file_stream_tail_fast_path_benchmark(void) {
+    Storage* storage = mock_storage_alloc();
+
+    /* Workload 1: 100 sequential 13-byte EOF appends via stream_insert_string (keys_dict pattern) */
+    mock_storage_seed(storage, "/keys.dict", "");
+    Stream* dict = buffered_file_stream_alloc(storage);
+    assert(buffered_file_stream_open(dict, "/keys.dict", FSAM_READ_WRITE, FSOM_OPEN_EXISTING));
+    FuriString* key = furi_string_alloc();
+    FuriString* expected_dict = furi_string_alloc();
+    mock_storage_reset_counters(storage);
+    for(size_t i = 0; i < 100; i++) {
+        furi_string_printf(key, "%012zX\n", i);
+        assert(furi_string_size(key) == 13);
+        furi_string_cat(expected_dict, key);
+        assert(stream_seek(dict, 0, StreamOffsetFromEnd));
+        assert(stream_insert_string(dict, key));
+    }
+    StorageCounters w1 = storage->counters;
+    assert(buffered_file_stream_close(dict));
+    stream_free(dict);
+    assert_file_equals(storage, "/keys.dict", furi_string_get_cstr(expected_dict));
+    furi_string_free(key);
+    furi_string_free(expected_dict);
+
+    /* Workload 2: 4 KiB file tail update via flipper_format_stream_delete_key_and_write */
+    FuriString* ff_content = furi_string_alloc_set("Filetype: Tail Bench\nVersion: 1\n");
+    for(size_t i = 0; i < 160; i++) {
+        furi_string_cat_printf(ff_content, "Pad_%03zu: 0123456789abcdef\n", i);
+    }
+    assert(furi_string_size(ff_content) >= 4096);
+    FuriString* ff_expected = furi_string_alloc_set(ff_content);
+    furi_string_cat_str(ff_content, "LastKey: old_value_12345\n");
+    furi_string_cat_str(ff_expected, "LastKey: updated_tail_val\n");
+    mock_storage_seed(storage, "/tail_4k.fff", furi_string_get_cstr(ff_content));
+
+    Stream* ff_stream = buffered_file_stream_alloc(storage);
+    assert(buffered_file_stream_open(ff_stream, "/tail_4k.fff", FSAM_READ_WRITE, FSOM_OPEN_EXISTING));
+    const char* new_tail_val = "updated_tail_val";
+    FlipperStreamWriteData write_data = {
+        .key = "LastKey",
+        .type = FlipperStreamValueStr,
+        .data = new_tail_val,
+        .data_size = 1,
+    };
+    mock_storage_reset_counters(storage);
+    assert(flipper_format_stream_delete_key_and_write(ff_stream, &write_data, false));
+    StorageCounters w2 = storage->counters;
+    assert(buffered_file_stream_close(ff_stream));
+    stream_free(ff_stream);
+    assert_file_equals(storage, "/tail_4k.fff", furi_string_get_cstr(ff_expected));
+    furi_string_free(ff_content);
+    furi_string_free(ff_expected);
+
+    /* Workload 3: 4 KiB file tail delete via stream_delete */
+    char buf_4k[4097];
+    memset(buf_4k, 'A', 4096);
+    buf_4k[4096] = '\0';
+    mock_storage_seed(storage, "/del_4k.bin", buf_4k);
+    Stream* del_stream = file_stream_alloc(storage);
+    assert(file_stream_open(del_stream, "/del_4k.bin", FSAM_READ_WRITE, FSOM_OPEN_EXISTING));
+    assert(stream_seek(del_stream, 4096 - 64, StreamOffsetFromStart));
+    mock_storage_reset_counters(storage);
+    assert(stream_delete(del_stream, 64));
+    StorageCounters w3 = storage->counters;
+    assert(stream_size(del_stream) == 4096 - 64);
+    assert(stream_tell(del_stream) == 4096 - 64);
+    assert(stream_eof(del_stream));
+    assert(file_stream_close(del_stream));
+    stream_free(del_stream);
+    buf_4k[4096 - 64] = '\0';
+    assert_file_equals(storage, "/del_4k.bin", buf_4k);
+
+    printf(
+        "Benchmark W1 (100x13B EOF append): opens=%zu (scratch=%zu), removes=%zu (scratch=%zu), "
+        "truncates=%zu, reads=%zu (%zu B), writes=%zu (%zu B)\n",
+        w1.open_calls,
+        w1.scratch_open_calls,
+        w1.remove_calls,
+        w1.scratch_remove_calls,
+        w1.truncate_calls,
+        w1.read_calls,
+        w1.bytes_read,
+        w1.write_calls,
+        w1.bytes_written);
+    printf(
+        "Benchmark W2 (4KiB tail update): opens=%zu (scratch=%zu), removes=%zu (scratch=%zu), "
+        "truncates=%zu, reads=%zu (%zu B), writes=%zu (%zu B)\n",
+        w2.open_calls,
+        w2.scratch_open_calls,
+        w2.remove_calls,
+        w2.scratch_remove_calls,
+        w2.truncate_calls,
+        w2.read_calls,
+        w2.bytes_read,
+        w2.write_calls,
+        w2.bytes_written);
+    printf(
+        "Benchmark W3 (4KiB tail delete): opens=%zu (scratch=%zu), removes=%zu (scratch=%zu), "
+        "truncates=%zu, reads=%zu (%zu B), writes=%zu (%zu B)\n",
+        w3.open_calls,
+        w3.scratch_open_calls,
+        w3.remove_calls,
+        w3.scratch_remove_calls,
+        w3.truncate_calls,
+        w3.read_calls,
+        w3.bytes_read,
+        w3.write_calls,
+        w3.bytes_written);
+    fflush(stdout);
+
+    /* Confirm post-patch fast path invariants */
+    assert(w1.scratch_open_calls == 0);
+    assert(w1.scratch_remove_calls == 0);
+    assert(w1.truncate_calls == 0);
+    assert(w1.bytes_read == 0);
+    assert(w1.bytes_written == 100 * 13);
+
+    assert(w2.scratch_open_calls == 0);
+    assert(w2.scratch_remove_calls == 0);
+    assert(w2.truncate_calls == 0);
+    assert(w2.bytes_written == strlen("LastKey: updated_tail_val\n"));
+
+    assert(w3.scratch_open_calls == 0);
+    assert(w3.scratch_remove_calls == 0);
+    assert(w3.truncate_calls == 1);
+    assert(w3.bytes_read == 0);
+    assert(w3.bytes_written == 0);
+
+    mock_storage_free(storage);
+    printf("PASS test_file_stream_tail_fast_path_benchmark\n");
+}
+
+static bool failing_partial_write_cb(Stream* stream, const void* ctx) {
+    const char* partial = (const char*)ctx;
+    size_t len = strlen(partial);
+    assert(stream_write(stream, (const uint8_t*)partial, len) == len);
+    return false;
+}
+
+static Stream* open_test_stream(Storage* storage, const char* path, bool buffered) {
+    Stream* stream = buffered ? buffered_file_stream_alloc(storage) : file_stream_alloc(storage);
+    bool ok = buffered ?
+                  buffered_file_stream_open(stream, path, FSAM_READ_WRITE, FSOM_OPEN_EXISTING) :
+                  file_stream_open(stream, path, FSAM_READ_WRITE, FSOM_OPEN_EXISTING);
+    assert(ok);
+    return stream;
+}
+
+static void close_and_free_test_stream(Stream* stream, bool buffered) {
+    assert(buffered ? buffered_file_stream_close(stream) : file_stream_close(stream));
+    stream_free(stream);
+}
+
+static void run_tail_fast_path_regressions_for_stream(bool buffered) {
+    Storage* storage = mock_storage_alloc();
+
+    /* 1. Pure EOF append on empty file */
+    mock_storage_seed(storage, "/empty.txt", "");
+    Stream* stream = open_test_stream(storage, "/empty.txt", buffered);
+    FuriString* s = furi_string_alloc_set("first_entry\n");
+    mock_storage_reset_counters(storage);
+    assert(stream_insert_string(stream, s));
+    assert(storage->counters.scratch_open_calls == 0);
+    assert(storage->counters.scratch_remove_calls == 0);
+    assert(storage->counters.truncate_calls == 0);
+    assert(storage->counters.bytes_read == 0);
+    assert(storage->counters.bytes_written == furi_string_size(s));
+    assert(stream_size(stream) == 12);
+    assert(stream_tell(stream) == 12);
+    assert(stream_eof(stream));
+
+    /* 2. Pure EOF append on non-empty file */
+    furi_string_set_str(s, "second_entry\n");
+    mock_storage_reset_counters(storage);
+    assert(stream_insert_string(stream, s));
+    assert(storage->counters.scratch_open_calls == 0);
+    assert(storage->counters.scratch_remove_calls == 0);
+    assert(storage->counters.truncate_calls == 0);
+    assert(storage->counters.bytes_read == 0);
+    assert(storage->counters.bytes_written == furi_string_size(s));
+    assert(stream_size(stream) == 25);
+    assert(stream_tell(stream) == 25);
+    assert(stream_eof(stream));
+    close_and_free_test_stream(stream, buffered);
+    assert_file_equals(storage, "/empty.txt", "first_entry\nsecond_entry\n");
+
+    /* 3. Tail delete (write_callback == NULL) calls truncate and removes stale trailing bytes */
+    mock_storage_seed(storage, "/tail_ops.txt", "0123456789abcdefghij");
+    stream = open_test_stream(storage, "/tail_ops.txt", buffered);
+    assert(stream_seek(stream, 10, StreamOffsetFromStart));
+    mock_storage_reset_counters(storage);
+    assert(stream_delete(stream, 999));
+    assert(storage->counters.scratch_open_calls == 0);
+    assert(storage->counters.scratch_remove_calls == 0);
+    assert(storage->counters.truncate_calls == 1);
+    assert(storage->counters.bytes_read == 0);
+    assert(storage->counters.bytes_written == 0);
+    assert(stream_size(stream) == 10);
+    assert(stream_tell(stream) == 10);
+    assert(stream_eof(stream));
+    close_and_free_test_stream(stream, buffered);
+    assert_file_equals(storage, "/tail_ops.txt", "0123456789");
+
+    /* 4. Shrinking tail replacement calls truncate and removes stale trailing bytes */
+    stream = open_test_stream(storage, "/tail_ops.txt", buffered);
+    assert(stream_seek(stream, 4, StreamOffsetFromStart));
+    mock_storage_reset_counters(storage);
+    assert(stream_delete_and_insert_cstring(stream, 6, "XY"));
+    assert(storage->counters.scratch_open_calls == 0);
+    assert(storage->counters.scratch_remove_calls == 0);
+    assert(storage->counters.truncate_calls == 1);
+    assert(storage->counters.bytes_read == 6); /* replaced tail kept for undo */
+    assert(storage->counters.bytes_written == 2);
+    assert(stream_size(stream) == 6);
+    assert(stream_tell(stream) == 6);
+    assert(stream_eof(stream));
+    close_and_free_test_stream(stream, buffered);
+    assert_file_equals(storage, "/tail_ops.txt", "0123XY");
+
+    /* 5. Growing tail replacement overwrites tail without calling truncate */
+    stream = open_test_stream(storage, "/tail_ops.txt", buffered);
+    assert(stream_seek(stream, 4, StreamOffsetFromStart));
+    mock_storage_reset_counters(storage);
+    assert(stream_delete_and_insert_cstring(stream, 2, "ABCDEFGH"));
+    assert(storage->counters.scratch_open_calls == 0);
+    assert(storage->counters.scratch_remove_calls == 0);
+    assert(storage->counters.truncate_calls == 0);
+    assert(storage->counters.bytes_read == 2);
+    assert(storage->counters.bytes_written == 8);
+    assert(stream_size(stream) == 12);
+    assert(stream_tell(stream) == 12);
+    assert(stream_eof(stream));
+
+    /* 6. Same-size tail replacement overwrites tail without calling truncate */
+    assert(stream_seek(stream, 8, StreamOffsetFromStart));
+    mock_storage_reset_counters(storage);
+    assert(stream_delete_and_insert_cstring(stream, 4, "WXYZ"));
+    assert(storage->counters.scratch_open_calls == 0);
+    assert(storage->counters.scratch_remove_calls == 0);
+    assert(storage->counters.truncate_calls == 0);
+    assert(storage->counters.bytes_read == 4);
+    assert(storage->counters.bytes_written == 4);
+    assert(stream_size(stream) == 12);
+    assert(stream_tell(stream) == 12);
+    assert(stream_eof(stream));
+    close_and_free_test_stream(stream, buffered);
+    assert_file_equals(storage, "/tail_ops.txt", "0123ABCDWXYZ");
+
+    /* 7. Failed write_callback on pure EOF append restores original file size via truncate */
+    stream = open_test_stream(storage, "/tail_ops.txt", buffered);
+    assert(stream_seek(stream, 0, StreamOffsetFromEnd));
+    mock_storage_reset_counters(storage);
+    assert(!stream_delete_and_insert(stream, 0, failing_partial_write_cb, "PARTIAL_GARBAGE"));
+    assert(storage->counters.scratch_open_calls == 0);
+    assert(storage->counters.scratch_remove_calls == 0);
+    assert(storage->counters.truncate_calls == 1);
+    assert(stream_size(stream) == 12);
+    assert(stream_tell(stream) == 12);
+    assert(stream_eof(stream));
+    close_and_free_test_stream(stream, buffered);
+    assert_file_equals(storage, "/tail_ops.txt", "0123ABCDWXYZ");
+
+    /* 7b. Failed write_callback while replacing the tail puts the old tail back */
+    stream = open_test_stream(storage, "/tail_ops.txt", buffered);
+    assert(stream_seek(stream, 4, StreamOffsetFromStart));
+    mock_storage_reset_counters(storage);
+    /* Partial write longer than the replaced tail */
+    assert(!stream_delete_and_insert(stream, 8, failing_partial_write_cb, "PARTIAL_GARBAGE"));
+    assert(storage->counters.scratch_open_calls == 0);
+    assert(stream_size(stream) == 12);
+    assert(stream_tell(stream) == 4);
+    close_and_free_test_stream(stream, buffered);
+    assert_file_equals(storage, "/tail_ops.txt", "0123ABCDWXYZ");
+    /* Partial write shorter than the replaced tail */
+    stream = open_test_stream(storage, "/tail_ops.txt", buffered);
+    assert(stream_seek(stream, 2, StreamOffsetFromStart));
+    assert(!stream_delete_and_insert(stream, 10, failing_partial_write_cb, "zz"));
+    assert(stream_size(stream) == 12);
+    close_and_free_test_stream(stream, buffered);
+    assert_file_equals(storage, "/tail_ops.txt", "0123ABCDWXYZ");
+
+    /* 7c. A tail too big to keep in RAM takes the scratch path, and a failed write keeps it */
+    {
+        char big[700];
+        memset(big, 'q', sizeof(big) - 1);
+        big[sizeof(big) - 1] = '\0';
+        mock_storage_seed(storage, "/big_tail.txt", big);
+        stream = open_test_stream(storage, "/big_tail.txt", buffered);
+        mock_storage_reset_counters(storage);
+        assert(!stream_delete_and_insert(stream, 699, failing_partial_write_cb, "PARTIAL"));
+        assert(storage->counters.scratch_open_calls == 1);
+        close_and_free_test_stream(stream, buffered);
+        assert_file_equals(storage, "/big_tail.txt", big);
+    }
+
+    /* 8. Mid-file insert, mid-file delete, and mid-file replace use scratchpad and preserve tail */
+    stream = open_test_stream(storage, "/tail_ops.txt", buffered);
+    assert(stream_seek(stream, 4, StreamOffsetFromStart));
+    mock_storage_reset_counters(storage);
+    assert(stream_insert_cstring(stream, "__"));
+    assert(storage->counters.scratch_open_calls == 1);
+    assert(storage->counters.scratch_remove_calls == 1);
+    assert(stream_size(stream) == 14);
+    assert(stream_tell(stream) == 6);
+    assert(!stream_eof(stream));
+
+    mock_storage_reset_counters(storage);
+    assert(stream_delete(stream, 4));
+    assert(storage->counters.scratch_open_calls == 1);
+    assert(storage->counters.scratch_remove_calls == 1);
+    assert(stream_size(stream) == 10);
+    assert(stream_tell(stream) == 6);
+    assert(!stream_eof(stream));
+
+    mock_storage_reset_counters(storage);
+    assert(stream_delete_and_insert_cstring(stream, 2, "1234"));
+    assert(storage->counters.scratch_open_calls == 1);
+    assert(storage->counters.scratch_remove_calls == 1);
+    assert(stream_size(stream) == 12);
+    assert(stream_tell(stream) == 10);
+    assert(!stream_eof(stream));
+    close_and_free_test_stream(stream, buffered);
+    assert_file_equals(storage, "/tail_ops.txt", "0123__1234YZ");
+
+    /* 9. Buffered dirty-write flush before tail insert */
+    if(buffered) {
+        mock_storage_seed(storage, "/dirty_tail.txt", "HEAD");
+        stream = open_test_stream(storage, "/dirty_tail.txt", true);
+        assert(stream_seek(stream, 0, StreamOffsetFromEnd));
+        assert(stream_write_cstring(stream, "_BUF") == 4);
+        mock_storage_reset_counters(storage);
+        assert(stream_insert_cstring(stream, "_TAIL"));
+        assert(storage->counters.scratch_open_calls == 0);
+        assert(storage->counters.scratch_remove_calls == 0);
+        assert(storage->counters.truncate_calls == 0);
+        assert(stream_size(stream) == 13);
+        assert(stream_tell(stream) == 13);
+        assert(stream_eof(stream));
+        close_and_free_test_stream(stream, true);
+        assert_file_equals(storage, "/dirty_tail.txt", "HEAD_BUF_TAIL");
+    }
+
+    furi_string_free(s);
+    mock_storage_free(storage);
+}
+
+static void test_file_stream_tail_fast_path_regressions(void) {
+    run_tail_fast_path_regressions_for_stream(false);
+    run_tail_fast_path_regressions_for_stream(true);
+    printf("PASS test_file_stream_tail_fast_path_regressions\n");
+}
+
 int main(void) {
     test_buffered_append_cases();
     test_subghz_raw_write_and_playback_ipc();
@@ -998,5 +1368,7 @@ int main(void) {
     test_flipper_format_file_crud_and_cursor();
     test_buffered_backward_seek_cache();
     test_manifest_backward_traversal_ipc();
+    test_file_stream_tail_fast_path_benchmark();
+    test_file_stream_tail_fast_path_regressions();
     return 0;
 }

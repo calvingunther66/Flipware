@@ -131,7 +131,7 @@ test("vgm-protocol: maps keyboard events and pointer coordinates cleanly", () =>
   assert.deepEqual(mapPointerToFramebuffer(900, 900, rect, 320, 240), { x: 319, y: 239 });
 });
 
-async function openVgmPage({ serial, releases = [] } = {}) {
+async function openVgmPage({ serial, releases = [], fetchImpl } = {}) {
   const dom = new JSDOM(vgmHtml, { url: "https://flipware-fw.dev/vgm/" });
   const { window } = dom;
   const putImageCalls = [];
@@ -157,10 +157,12 @@ async function openVgmPage({ serial, releases = [] } = {}) {
     window,
     document: window.document,
     location: window.location,
-    fetch: async (url) => {
-      if (url === "/api/releases") return Response.json({ releases });
-      return new Response("{}", { status: 404 });
-    },
+    fetch:
+      fetchImpl ||
+      (async (url) => {
+        if (url === "/api/releases") return Response.json({ releases });
+        return new Response("{}", { status: 404 });
+      }),
   });
 
   await import(`../public/js/vgm-page.js?${Math.random()}`);
@@ -555,5 +557,45 @@ test("/vgm/ transfers focus between #btn-connect, #btn-disconnect, and #btn-refr
   onSerialDisconnect({ target: mockPort });
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(doc.activeElement, $("btn-fullscreen"), "focus is not stolen on disconnect either");
+});
+
+test("/vgm/ links to Flipware BOOTSEL flashing docs and shows explicit notice when no .uf2 asset is published or API fails", async () => {
+  // 1. Releases exist, but none contain a .uf2 asset
+  const noUf2 = await openVgmPage({
+    serial: undefined,
+    releases: [
+      {
+        tag: "flpw-002",
+        assets: [
+          {
+            name: "flipper-z-f7-update-flpw-002.tgz",
+            url: "https://github.com/calvingunther66/Flipware/releases/download/flpw-002/flipper-z-f7-update-flpw-002.tgz",
+          },
+        ],
+      },
+    ],
+  });
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(
+    noUf2.$("vgm-update-guide").getAttribute("href"),
+    "https://github.com/calvingunther66/flipware/blob/dev/documentation/Install.md#install-video-game-module-firmware",
+  );
+  assert.equal(noUf2.$("vgm-download-uf2").getAttribute("href"), "/releases/");
+  assert.equal(noUf2.$("vgm-download-uf2").textContent, "Browse releases (no .uf2 yet)");
+  assert.equal(noUf2.$("vgm-uf2-status").hidden, false);
+  assert.match(noUf2.$("vgm-uf2-status").textContent, /No prebuilt VGM \.uf2/i);
+
+  // 2. Release lookup fails completely (both /api/releases and GitHub API fallback fail)
+  const apiFail = await openVgmPage({
+    serial: undefined,
+    fetchImpl: async () => new Response("error", { status: 500 }),
+  });
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(apiFail.$("vgm-download-uf2").getAttribute("href"), "/releases/");
+  assert.equal(apiFail.$("vgm-download-uf2").textContent, "Check Releases for VGM .uf2");
+  assert.equal(apiFail.$("vgm-uf2-status").hidden, false);
+  assert.match(apiFail.$("vgm-uf2-status").textContent, /Could not load release metadata/i);
 });
 

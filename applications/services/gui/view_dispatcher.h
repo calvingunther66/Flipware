@@ -163,6 +163,15 @@ void view_dispatcher_stop(ViewDispatcher* view_dispatcher);
  */
 void view_dispatcher_add_view(ViewDispatcher* view_dispatcher, uint32_t view_id, View* view);
 
+/** Check if a view with the given ID is registered in ViewDispatcher
+ *
+ * @param      view_dispatcher  ViewDispatcher instance
+ * @param      view_id          View id to check
+ *
+ * @return     true if a view with view_id is registered, false otherwise
+ */
+bool view_dispatcher_check_id(ViewDispatcher* view_dispatcher, uint32_t view_id);
+
 /** Remove view from ViewDispatcher
  *
  * @param      view_dispatcher  ViewDispatcher instance
