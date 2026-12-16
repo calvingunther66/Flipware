@@ -37,9 +37,11 @@ say which device this firmware runs on.
 
 **About the preview label.** The desktop and the display stream run on
 Flipware's own VGM firmware, [video-game-module](https://github.com/calvingunther66/video-game-module)
-(branch `feature/idea-list`). That firmware is not merged into the project's
-default branch and has no release yet, and there is no computer-side viewer for
-the USB stream. Both features stay in preview until Stage 3 of the
+(branch `feature/idea-list`). You can view and interact with the USB display
+stream in Chromium browsers using the
+[Flipware VGM USB Viewer](https://flipware-fw.dev/vgm/). The VGM firmware is
+not merged into the project's default branch yet, so both features stay in
+preview until Stage 3 of the
 [roadmap](ROADMAP.md#stage-3-the-video-game-module-platform) ships them in a
 released build. The Flipper-side code for coprocessor offload is in this
 repository; the RP2040 side is part of the same VGM firmware work.

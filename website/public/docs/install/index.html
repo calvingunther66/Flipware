@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Installing Flipware · Docs · Flipware</title>
+  <meta name="description" content="Web installer, qFlipper, SD card, checking downloads, and recovery.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+</head>
+<body class="docs-page">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/cli/">CLI</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/" aria-current="page">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="docs-search" aria-label="Documentation search">
+      <div class="docs-search-row">
+        <div class="docs-search-field">
+          <svg class="docs-search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
+            aria-label="Search docs, tools, and guides"
+            placeholder="Search docs, tools, and guides... (Press /)">
+          <kbd class="docs-search-kbd" aria-hidden="true">/</kbd>
+        </div>
+        <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
+          aria-expanded="false" aria-controls="docs-sidebar">Menu</button>
+      </div>
+      <div class="docs-filter-row" role="group" aria-label="Filter search by category">
+        <button type="button" class="docs-filter-btn" data-docs-category="All" aria-pressed="true">All</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
+      </div>
+      <div id="docs-search-results" class="docs-search-results" hidden></div>
+    </section>
+
+    <div class="docs-layout">
+      <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+        <div class="docs-nav-overview">
+          <a href="/docs/">Docs overview</a>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="web-tools" aria-expanded="true" aria-controls="group-web-tools">
+            <span>Web tools</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-web-tools" class="docs-nav-list">
+            <li><a href="/update/">Install</a></li>
+            <li><a href="/apps/">Apps catalog</a></li>
+            <li><a href="/files/">File manager</a></li>
+            <li><a href="/cli/">Serial CLI</a></li>
+            <li><a href="/asset-packs/">Asset packs</a></li>
+            <li><a href="/demo/">Browser demo</a></li>
+            <li><a href="/vgm/">VGM USB Viewer</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="guides" aria-expanded="true" aria-controls="group-guides">
+            <span>Guides</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-guides" class="docs-nav-list">
+            <li><a href="/docs/install/" aria-current="page" class="active">Installing and updating</a></li>
+            <li><a href="/docs/passkeys/">Passkeys</a></li>
+            <li><a href="/docs/key-combo/">Key Combos</a></li>
+            <li><a href="/docs/vgm-usb-display/">Video Game Module</a></li>
+            <li><a href="/docs/host-auth/">Host sign-in</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
+            <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
+            <li><a href="/docs/passkey-security/">PasskeySecurity.md</a></li>
+            <li><a href="/docs/ota/">OTA.md</a></li>
+            <li><a href="/docs/expansion-modules/">ExpansionModules.md</a></li>
+            <li><a href="/docs/app-manifests/">AppManifests.md</a></li>
+            <li><a href="/docs/apps-on-sd-card/">AppsOnSDCard.md</a></li>
+            <li><a href="/docs/fbt/">fbt.md</a></li>
+            <li><a href="/docs/subghz-supported-systems/">SubGHzSupportedSystems.md</a></li>
+            <li><a href="/docs/module-slots/">ModuleSlots.md</a></li>
+            <li><a href="/docs/firmware-bug-triage/">FirmwareBugTriage.md</a></li>
+            <li><a href="/docs/upstream-sync/">UpstreamSync.md</a></li>
+          </ul>
+        </div>
+      </aside>
+
+      <article class="docs-article">
+        <header class="docs-article-header">
+          <h1 id="overview">Installing Flipware</h1>
+          <a class="docs-edit-link" href="https://github.com/calvingunther66/flipware/edit/dev/documentation/Install.md">
+            <span>Edit on GitHub</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" x2="21" y1="14" y2="3"></line>
+            </svg>
+          </a>
+        </header>
+        <div class="docs-content">
+<p>Flipware installs like any Flipper firmware update: you give the Flipper an update package and its updater does the rest. There are two ways to hand it the package, and the same steps work whether the Flipper runs the official firmware, Momentum, Unleashed or an older Flipware.</p>
+<p>Get the files from the <a href="https://github.com/calvingunther66/Flipware/releases/latest">latest release</a>.</p>
+<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th>File</th><th>Use it for</th></tr></thead><tbody><tr><td><code>flipper-z-f7-update-&lt;tag&gt;.tgz</code></td><td>Installing with qFlipper (the easy way)</td></tr><tr><td><code>flipper-z-f7-update-&lt;tag&gt;.zip</code></td><td>Installing from the SD card, without a computer app</td></tr><tr><td><code>flipper-z-f7-full-&lt;tag&gt;.dfu</code></td><td>Recovery only, when the Flipper does not boot (see <a href="#if-it-goes-wrong">If it goes wrong</a>)</td></tr><tr><td><code>flipper-z-f7-sdk-&lt;tag&gt;.zip</code></td><td>Building apps against this release (API 88.3)</td></tr><tr><td><code>catalog.json</code> and <code>*.fap</code></td><td>Signed ABI-matched app catalog served at <a href="https://flipware-fw.dev/apps/">flipware-fw.dev/apps</a></td></tr><tr><td><code>SHA256SUMS</code></td><td>Checking that a download is intact</td></tr></tbody></table></div>
+<p><code>&lt;tag&gt;</code> is the release name, for example <code>flpw-001</code>. Releases whose name ends in <code>-rcN</code> are release candidates, marked as pre-release on the releases page; use them only if you want to help test.</p>
+<p><code>flpw-001</code> was published by hand, under the git tag <code>v1.0.0</code>. It has the <code>.tgz</code>, the <code>.zip</code> and the SDK zip, but <strong>no <code>.dfu</code> and no <code>SHA256SUMS</code></strong>. Releases from <code>flpw-002</code> on are published by the release pipeline and have all five files.</p>
+<h2 id="before-you-start">Before you start<a class="heading-anchor" href="#before-you-start" aria-hidden="true">#</a></h2>
+<ul>
+<li><strong>Charge the Flipper</strong> to at least 50%. An update that loses power halfway can leave it needing recovery.</li>
+<li><strong>Copy your SD card to your computer</strong> if it holds anything you would miss. The update leaves your own files alone (see <a href="#what-the-update-changes">What the update changes</a>), but a backup costs two minutes.</li>
+<li><strong>Optional: check the download</strong> (releases from <code>flpw-002</code> on). Put <code>SHA256SUMS</code> next to the files and run <code>sha256sum --check --ignore-missing SHA256SUMS</code> (on a Mac: <code>shasum -a 256 -c SHA256SUMS --ignore-missing</code>).</li>
+<li>Flipware is built for the Flipper Zero (hardware target <code>f7</code>). There is no package for other devices.</li>
+</ul>
+<h2 id="install-on-mobile-ios-android-bluetooth">Install on mobile (iOS &amp; Android, Bluetooth)<a class="heading-anchor" href="#install-on-mobile-ios-android-bluetooth" aria-hidden="true">#</a></h2>
+<p>You can install Flipware directly from your phone or tablet over Bluetooth using the <strong>Flipper Mobile App</strong> — no computer or USB cable needed.</p>
+<ol>
+<li>Install the <strong>Flipper Mobile App</strong> (iOS App Store or Android Google Play) and pair your Flipper Zero over Bluetooth.</li>
+<li>Open <a href="https://flipware-fw.dev/update/">flipware-fw.dev/update</a> (or <a href="https://flipware-fw.dev/releases/">flipware-fw.dev/releases</a> or a GitHub release page) on your phone.</li>
+<li>Choose the release you want and tap <strong>Install via Flipper Mobile App</strong> (or <strong>Install on Mobile (Bluetooth)</strong>). Your phone opens the Flipper Mobile App with the <code>.tgz</code> package pre-loaded.</li>
+<li>Confirm the update in the Flipper Mobile App and keep the Flipper close to your phone until it finishes restarting.</li>
+</ol>
+<p>If your browser does not hand off the link automatically, tap <strong>Download .tgz package</strong>, open the <strong>Flipper Mobile App</strong>, go to <strong>Options &gt; Install from file</strong>, and pick the downloaded <code>.tgz</code>.</p>
+<h2 id="install-with-qflipper">Install with qFlipper<a class="heading-anchor" href="#install-with-qflipper" aria-hidden="true">#</a></h2>
+<ol>
+<li>Download the <code>.tgz</code> from the release. Do not unpack it.</li>
+<li>Open <a href="https://flipperzero.one/update">qFlipper</a> and connect the Flipper over USB.</li>
+<li>Click <strong>Install from file</strong>, choose the <code>.tgz</code> and wait.</li>
+<li>The Flipper restarts several times and shows the updater screen while it works. Leave it connected until it is back at the main screen. The first start shows a short welcome slideshow.</li>
+</ol>
+<h3 id="subscribe-to-the-update-channel-directoryjson">Subscribe to the update channel (<code>directory.json</code>)<a class="heading-anchor" href="#subscribe-to-the-update-channel-directoryjson" aria-hidden="true">#</a></h3>
+<p>qFlipper and custom updaters that support the Flipper update directory format can subscribe directly to Flipware&#39;s <code>release</code> and <code>development</code> channels using:</p>
+<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">text</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-1">Copy</button></div><pre tabindex="0" role="region" aria-label="text code block"><code id="doc-code-1">https://flipware-fw.dev/firmware/directory.json</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>
+<p>(Also available at <code>https://flipware-fw.dev/directory.json</code>.)</p>
+<h2 id="install-from-the-sd-card">Install from the SD card<a class="heading-anchor" href="#install-from-the-sd-card" aria-hidden="true">#</a></h2>
+<p>For when you have no computer handy, or qFlipper will not talk to the Flipper.</p>
+<ol>
+<li>Download the <code>.zip</code> from the release. Its files (<code>update.fuf</code>, <code>Manifest</code> and the rest) are at the top level of the zip, with no folder around them.</li>
+<li>On the SD card, make a folder for the update inside <code>update</code>, for example <code>SD/update/flipware</code>. Make <code>update</code> first if there is none. Extract the zip&#39;s contents into that folder, with an SD card reader or qFlipper&#39;s file manager. If your unzip tool already made a folder, copy that folder instead.</li>
+<li>On the Flipper, open the file browser (press <strong>Down</strong> on the main screen), open <code>update</code>, then your folder, and run <strong>Update</strong> (the <code>update.fuf</code> file).</li>
+<li>Wait for the updater to finish; the Flipper restarts on its own.</li>
+</ol>
+<h2 id="moving-over-from-momentum">Moving over from Momentum<a class="heading-anchor" href="#moving-over-from-momentum" aria-hidden="true">#</a></h2>
+<p>Flipware is built on Momentum, so this is the smoothest switch.</p>
+<ul>
+<li>Install the package the usual way (above). There is nothing to uninstall first.</li>
+<li><strong>Settings carry over.</strong> Momentum and Flipware keep their settings in the same place, so your lockscreen, menu, Sub-GHz and interface choices stay as they were. Settings that Flipware added start at their defaults.</li>
+<li><strong>Asset packs carry over.</strong> Packs in <code>SD/asset_packs</code> are read the same way.</li>
+<li><strong>App compatibility (API 88.3).</strong> Flipware uses <strong>API 88.3</strong>, whereas Momentum stays on API 87.1. Bundled apps are updated automatically, but third-party <code>.fap</code> apps built for Momentum 87.x will show an <strong>&quot;App Too Old&quot;</strong> warning on launch and fail to load if they use symbols removed in API 88.0 (such as the 94 Infrared remote button icons moved into the Infrared app; <code>mjs_*</code> exports were removed in 88.0 and restored in 88.3). Replace them in one click from the <a href="https://flipware-fw.dev/apps/">Flipware Apps catalog</a> or rebuild unlisted apps with <code>flipper-z-f7-sdk-&lt;tag&gt;.zip</code>.</li>
+<li><strong>Names change.</strong> The boot screen, updater and passport say Flipware, and the settings app is called Flipware settings. Menu paths in Momentum guides that say <code>Momentum</code> are <code>Flipware</code> here.</li>
+<li><strong>First boot.</strong> You will not see the one-time welcome slideshow again: the updater remembers that a Momentum-family firmware has already shown it (see <a href="/docs/ota/#first-boot-flag">OTA.md</a>).</li>
+</ul>
+<p>If you would rather go back, install the Momentum <code>.tgz</code> the same way.</p>
+<h2 id="moving-over-from-the-official-firmware">Moving over from the official firmware<a class="heading-anchor" href="#moving-over-from-the-official-firmware" aria-hidden="true">#</a></h2>
+<p>The same steps work from the official firmware (OFW), from Unleashed and from other custom firmware.</p>
+<ul>
+<li><strong>Your saved signals, cards and keys are kept</strong>: Sub-GHz, NFC, RFID, iButton, Infrared and Bad KB files live on the SD card and the update does not touch them. Internal settings and pairings (Bluetooth, desktop, name) are backed up before the update and put back afterwards.</li>
+<li><strong>A new menu.</strong> Flipware has the Momentum interface: more settings, the lock screen with extra tiles, asset packs. Settings for these start at defaults.</li>
+<li><strong>App compatibility (API 88.3).</strong> Each <code>.fap</code> app is built for one API version, and the major number has to match the firmware&#39;s. Flipware is on <strong>API 88.3</strong> (Momentum is on 87.1; the Official Firmware is on 88.5). Apps built for an older major (87.x) show <strong>&quot;App Too Old&quot;</strong> and fail if they call removed symbols (such as the 94 Infrared remote button icons moved in API 88.0; <code>mjs_*</code> exports were removed in 88.0 and restored in 88.3). Official Firmware apps built for API 88.5 may show <strong>&quot;App Too New&quot;</strong> or fail to map if they call symbols added after 88.3. Bundled apps in the update work out of the box; install ABI-matched third-party apps from the <a href="https://flipware-fw.dev/apps/">Flipware Apps catalog</a>, or rebuild unlisted apps with <code>flipper-z-f7-sdk-&lt;tag&gt;.zip</code>.</li>
+<li><strong>To go back</strong>, install the official <code>.tgz</code> (qFlipper&#39;s own <strong>Update</strong> button does it for you).</li>
+</ul>
+<h2 id="what-the-update-changes">What the update changes<a class="heading-anchor" href="#what-the-update-changes" aria-hidden="true">#</a></h2>
+<ul>
+<li>The firmware and the radio stack, if the package carries a newer one. The radio update takes the longest and restarts the Flipper a few times.</li>
+<li>Files on the SD card that came with the previous firmware (its bundled apps, asset packs and databases) are removed and replaced by the ones in the new package. <strong>Files you added yourself are never removed.</strong> A bundled file you edited by hand is replaced, so keep a copy of anything like that.</li>
+<li>Everything else on the SD card stays as it is.</li>
+</ul>
+<h2 id="if-it-goes-wrong">If it goes wrong<a class="heading-anchor" href="#if-it-goes-wrong" aria-hidden="true">#</a></h2>
+<ul>
+<li><strong>The updater shows an error code</strong> such as <code>[2-30]</code>: the codes are listed in <a href="/docs/ota/#ota-update-error-codes">OTA.md</a>. Most are fixed by trying again with the SD card reseated, or by installing with qFlipper instead of from the SD card.</li>
+<li><strong>Update from SD card finds nothing</strong>: the folder has to be inside <code>SD/update</code> and the folder you open must contain the <code>update.fuf</code> file directly, not another folder around it.</li>
+<li><strong>The Flipper does not boot.</strong> Put it in DFU mode using one of these methods:</li>
+<li><strong>Software DFU (standard):</strong> hold <code>LEFT + BACK</code> for about 5 seconds, release <code>BACK</code> until the blue LED and DFU screen appear, then release <code>LEFT</code>.</li>
+<li><strong>Hardware DFU (unresponsive screen):</strong> unplug USB and any external power, hold <code>OK + BACK</code> for 30 seconds, release both (the screen stays blank), then plug USB back in.</li>
+<li><strong>From the menu (if it still boots):</strong> open <strong>Settings &gt; Power &gt; Reboot &gt; Firmware Upgrade</strong>.</li>
+</ul>
+<p>Then open <a href="https://flipperzero.one/update">qFlipper</a> and either click <strong>Repair</strong> to recover to official firmware, or click <strong>Install from file</strong> and flash a <code>.dfu</code> file. Releases before <code>flpw-002</code> do not include a <code>.dfu</code>, so use <strong>Repair</strong> to recover to official firmware or flash a <code>flpw-002</code> or newer <code>.dfu</code>. The <code>.dfu</code> replaces the firmware only and does not touch the radio stack, so run a normal <code>.tgz</code> update afterwards if the radio needs one. For full step-by-step instructions and additional hardware reset combos, see the <a href="https://docs.flipper.net/zero/basics/firmware-update/firmware-recovery">Official Firmware recovery guide</a> and <a href="/docs/key-combo/">KeyCombo.md</a>.</p>
+<ul>
+<li><strong>Anything else</strong>: ask troubleshooting questions in <a href="https://github.com/calvingunther66/Flipware/discussions">GitHub Discussions</a>, or <a href="https://github.com/calvingunther66/Flipware/issues/new/choose">open an issue</a> for bug reports with the firmware you came from and what the screen showed.</li>
+</ul>
+        </div>
+      </article>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <h2 class="docs-toc-heading">On this page</h2>
+        <nav aria-label="Table of contents">
+          <a href="#overview" class="active">Overview</a>
+          <a href="#before-you-start">Before you start</a>
+          <a href="#install-on-mobile-ios-android-bluetooth">Install on mobile (iOS &amp; Android, Bluetooth)</a>
+          <a href="#install-with-qflipper">Install with qFlipper</a>
+          <a href="#subscribe-to-the-update-channel-directoryjson" class="toc-sub">Subscribe to the update channel (directory.json)</a>
+          <a href="#install-from-the-sd-card">Install from the SD card</a>
+          <a href="#moving-over-from-momentum">Moving over from Momentum</a>
+          <a href="#moving-over-from-the-official-firmware">Moving over from the official firmware</a>
+          <a href="#what-the-update-changes">What the update changes</a>
+          <a href="#if-it-goes-wrong">If it goes wrong</a>
+        </nav>
+      </aside>
+    </div>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+  <script type="module" src="/js/docs-page.js"></script>
+</body>
+</html>

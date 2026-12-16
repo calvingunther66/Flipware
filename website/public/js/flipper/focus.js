@@ -93,3 +93,144 @@ export function restoreFocusKey(container, key, fallbackEl = null) {
   }
   return false;
 }
+
+function resolveTarget(target) {
+  return typeof target === "function" ? target() : target;
+}
+
+function resolveFallbacks(fallback) {
+  const resolved = resolveTarget(fallback);
+  if (!resolved) return [];
+  return Array.isArray(resolved) ? resolved : [resolved];
+}
+
+function isWithin(container, el) {
+  if (!container || !el) return false;
+  return el === container || (typeof container.contains === "function" && container.contains(el));
+}
+
+function readElementFocusKey(el, container = null) {
+  if (!el) return null;
+  if (el.dataset?.focusKey) return el.dataset.focusKey;
+  if (typeof el.getAttribute === "function") {
+    const direct = el.getAttribute("data-focus-key");
+    if (direct) return direct;
+  }
+  if (typeof el.closest === "function") {
+    const keyed = el.closest("[data-focus-key]");
+    if (keyed && (!container || isWithin(container, keyed))) {
+      return keyed.getAttribute("data-focus-key") || null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Creates a dialog focus helper that tracks each dialog's trigger element,
+ * its deterministic `data-focus-key`, and its container. When a dialog closes
+ * after the trigger node was detached by a DOM rebuild, focus is restored by
+ * key within the container or via the fallback chain.
+ */
+export function createDialogFocus({ container = null, fallback = null } = {}) {
+  const records = new WeakMap();
+
+  function capture(dialog, { container: overrideContainer = null, trigger = null } = {}) {
+    if (!dialog) return null;
+    const doc = getDoc(dialog);
+    const active = trigger || doc?.activeElement || null;
+    if (!active || active === doc?.body || active === doc?.documentElement) return null;
+    if (isWithin(dialog, active)) return null;
+
+    const preferredContainer = resolveTarget(overrideContainer ?? container);
+    const resolvedContainer = isWithin(preferredContainer, active) ? preferredContainer : doc;
+    const focusKey =
+      trigger && trigger !== doc?.activeElement
+        ? readElementFocusKey(trigger, resolvedContainer)
+        : captureFocusKey(resolvedContainer) || readElementFocusKey(active, doc);
+
+    const record = { trigger: active, focusKey, container: resolvedContainer };
+    records.set(dialog, record);
+    return record;
+  }
+
+  function open(dialog, options) {
+    if (!dialog) return;
+    capture(dialog, options);
+    if (typeof dialog.showModal === "function") {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+      dialog.hidden = false;
+    }
+  }
+
+  function close(dialog, { fallback: overrideFallback = null } = {}) {
+    if (!dialog) return false;
+    const doc = getDoc(dialog);
+    const active = doc?.activeElement || null;
+    const focusInDialog =
+      !active || active === doc?.body || active === doc?.documentElement || isWithin(dialog, active);
+
+    if (typeof dialog.close === "function") {
+      if (dialog.open) dialog.close();
+    } else {
+      dialog.removeAttribute("open");
+      dialog.hidden = true;
+    }
+
+    const record = records.get(dialog);
+    records.delete(dialog);
+    if (!focusInDialog || !record) return false;
+
+    if (record.trigger && isFocusable(record.trigger)) {
+      record.trigger.focus();
+      return true;
+    }
+
+    const fallbacks = resolveFallbacks(overrideFallback ?? fallback);
+    return restoreFocusKey(record.container || doc, record.focusKey, fallbacks);
+  }
+
+  return { capture, open, close };
+}
+
+/**
+ * Preserves keyboard focus inside `container` across an async (or sync) DOM
+ * update. Captures the active `data-focus-key` before running `fn` and
+ * restores focus afterward by key or via `fallback`. Skips all focus moves
+ * when focus started outside `container`, or when the user moved focus to a
+ * connected element outside `container` before `fn` finished.
+ */
+export async function preserveFocus(container, fn, { fallback = null } = {}) {
+  const root = resolveTarget(container);
+  const doc = getDoc(root);
+  const active = doc?.activeElement || null;
+  const startedInContainer = isWithin(root, active);
+  const capturedKey = startedInContainer ? captureFocusKey(root) : null;
+  const capturedEl = startedInContainer ? active : null;
+
+  try {
+    return await fn();
+  } finally {
+    if (startedInContainer) {
+      const current = doc?.activeElement || null;
+      const movedOutside = Boolean(
+        current &&
+          current !== doc?.body &&
+          current !== doc?.documentElement &&
+          current.isConnected !== false &&
+          !isWithin(root, current),
+      );
+      if (!movedOutside) {
+        const fallbacks = resolveFallbacks(fallback);
+        if (capturedKey) {
+          restoreFocusKey(root, capturedKey, fallbacks);
+        } else if (capturedEl && isFocusable(capturedEl)) {
+          capturedEl.focus();
+        } else if (fallbacks.length) {
+          restoreFocusKey(null, null, fallbacks);
+        }
+      }
+    }
+  }
+}
