@@ -316,5 +316,81 @@ class Sums(unittest.TestCase):
                 self.assertIn("- x", f.read())
 
 
+class VgmTagPin(unittest.TestCase):
+    def test_reads_repo_vgm_tag_file(self):
+        tag_file = os.path.join(ROOT, ".github", "workflow_data", "vgm_tag.txt")
+        tag = release.read_vgm_tag(tag_file)
+        self.assertRegex(tag, r"^[A-Za-z0-9._-]+$")
+
+    def test_ignores_comments_and_blank_lines(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "vgm_tag.txt")
+            with open(p, "w") as f:
+                f.write("# comment\n\n  v1.2.3  # inline comment\n")
+            self.assertEqual(release.read_vgm_tag(p), "v1.2.3")
+
+    def test_rejects_missing_empty_or_multi_tag_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            missing = os.path.join(d, "missing.txt")
+            with self.assertRaises(ValueError):
+                release.read_vgm_tag(missing)
+
+            empty = os.path.join(d, "empty.txt")
+            with open(empty, "w") as f:
+                f.write("# only comments\n\n")
+            with self.assertRaises(ValueError):
+                release.read_vgm_tag(empty)
+
+            multi = os.path.join(d, "multi.txt")
+            with open(multi, "w") as f:
+                f.write("v1.0.0\nv1.0.1\n")
+            with self.assertRaises(ValueError):
+                release.read_vgm_tag(multi)
+
+            spaced = os.path.join(d, "spaced.txt")
+            with open(spaced, "w") as f:
+                f.write("v1.0.0 extra\n")
+            with self.assertRaises(ValueError):
+                release.read_vgm_tag(spaced)
+
+    def test_cli_vgm_tag_subcommand(self):
+        script = os.path.join(ROOT, ".github", "workflow_data", "release.py")
+        tag_file = os.path.join(ROOT, ".github", "workflow_data", "vgm_tag.txt")
+        res = subprocess.run(
+            [sys.executable, "-I", script, "vgm-tag", "--file", tag_file],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(res.stdout.strip(), release.read_vgm_tag(tag_file))
+
+        with tempfile.TemporaryDirectory() as d:
+            empty = os.path.join(d, "empty.txt")
+            with open(empty, "w") as f:
+                f.write("\n")
+            fail = subprocess.run(
+                [sys.executable, "-I", script, "vgm-tag", "--file", empty],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(fail.returncode, 0)
+            self.assertIn("does not specify a release tag", fail.stderr)
+
+    def test_release_workflow_requires_vgm_uf2(self):
+        workflow_path = os.path.join(ROOT, ".github", "workflows", "release.yml")
+        with open(workflow_path, "r") as f:
+            workflow = f.read()
+        self.assertIn(".github/workflow_data/vgm_tag.txt", workflow)
+        self.assertIn('cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"', workflow)
+        self.assertIn("release-files/flipware-vgm-*.uf2", workflow)
+        self.assertNotIn("|| true", workflow)
+        self.assertNotIn("sed -i '/flipware-vgm-/d'", workflow)
+
+        template_path = os.path.join(ROOT, ".github", "workflow_data", "release.md")
+        with open(template_path, "r") as f:
+            template = f.read()
+        self.assertIn("flipware-vgm-{VERSION_TAG}.uf2", template)
+
+
 if __name__ == "__main__":
     unittest.main()

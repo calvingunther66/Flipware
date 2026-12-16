@@ -36,6 +36,7 @@ const metaLink = $("vgm-meta-link");
 const metaStream = $("vgm-meta-stream");
 const metaInput = $("vgm-meta-input");
 const downloadUf2Link = $("vgm-download-uf2");
+const uf2StatusEl = $("vgm-uf2-status");
 
 const DEFAULT_W = 320;
 const DEFAULT_H = 240;
@@ -458,6 +459,12 @@ function wireEvents() {
   }
 }
 
+function setUf2Status(message) {
+  if (!uf2StatusEl) return;
+  uf2StatusEl.textContent = message;
+  uf2StatusEl.hidden = !message;
+}
+
 async function resolveLatestUf2Link() {
   if (!downloadUf2Link) return;
   try {
@@ -467,11 +474,21 @@ async function resolveLatestUf2Link() {
       if (uf2?.url) {
         downloadUf2Link.href = uf2.url;
         downloadUf2Link.textContent = `Download ${uf2.name}`;
+        setUf2Status("");
         return;
       }
     }
+    downloadUf2Link.href = "/releases/";
+    downloadUf2Link.textContent = "Browse releases (no .uf2 yet)";
+    setUf2Status(
+      "No prebuilt VGM .uf2 firmware asset is published in Flipware releases yet. Check Releases for updates.",
+    );
   } catch {
-    // Keep default /releases/ fallback link silently.
+    downloadUf2Link.href = "/releases/";
+    downloadUf2Link.textContent = "Check Releases for VGM .uf2";
+    setUf2Status(
+      "Could not load release metadata right now. Check Releases for the latest VGM .uf2 firmware.",
+    );
   }
 }
 
