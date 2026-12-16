@@ -330,6 +330,7 @@ test("exposes accessible labels, hidden separators, select-all indeterminate sta
   assert.deepEqual(
     garageActions.map((b) => [b.textContent, b.getAttribute("aria-label")]),
     [
+      ["Inspect", "Inspect garage_door.sub"],
       ["Edit", "Edit garage_door.sub"],
       ["Download", "Download garage_door.sub"],
       ["Rename", "Rename garage_door.sub"],
@@ -337,7 +338,7 @@ test("exposes accessible labels, hidden separators, select-all indeterminate sta
     ],
   );
   const actionSeps = [...garageRow.querySelectorAll(".action-sep")];
-  assert.equal(actionSeps.length, 3);
+  assert.equal(actionSeps.length, 4);
   for (const sep of actionSeps) {
     assert.equal(sep.getAttribute("aria-hidden"), "true");
   }
@@ -1293,3 +1294,146 @@ test("cleans up temp archive on tarExtract ERROR_STORAGE_INTERNAL and blocks uns
   assert.equal(stats.deleteCalls, 1, "temp archive deleted in finally block on error");
   assert.equal(flipper.files.has("/ext/.flipware-ext-restore.tgz"), false, "temp archive must not remain on /ext");
 });
+
+test("row actions expose Open for .fap on /ext, Inspect+Edit for .sub/.ir, and Inspect for .ask.raw/.psk.raw", async () => {
+  const { $, flipper } = await openFilesPage({
+    seed: (f) => {
+      f.files.set("/ext/demo_app.fap", new Uint8Array([0x7f, 0x45, 0x4c, 0x46]));
+      f.files.set("/ext/garage_door.sub", new TextEncoder().encode("Filetype: Flipper SubGhz RAW File\nRAW_Data: 512 -504\n"));
+      f.files.set("/ext/tv.ir", new TextEncoder().encode("Filetype: IR signals file\nname: Power\ntype: raw\nfrequency: 38000\ndata: 9000 4500\n"));
+      f.files.set("/ext/raw1.ask.raw", new TextEncoder().encode("500 -500 1000 -500"));
+      f.files.set("/ext/raw2.psk.raw", new TextEncoder().encode("400 800 400 800"));
+      f.files.set("/ext/readme.txt", new TextEncoder().encode("plain text"));
+    },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length === 6, "connected with seeded files");
+
+  const actionsFor = (name) => {
+    const row = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes(name));
+    assert.ok(row, `row rendered for ${name}`);
+    return [...row.querySelectorAll(".action-link")].map((b) => b.textContent);
+  };
+
+  assert.deepEqual(actionsFor("demo_app.fap"), ["Open", "Download", "Rename", "Delete"]);
+  assert.deepEqual(actionsFor("garage_door.sub"), ["Inspect", "Edit", "Download", "Rename", "Delete"]);
+  assert.deepEqual(actionsFor("tv.ir"), ["Inspect", "Edit", "Download", "Rename", "Delete"]);
+  assert.deepEqual(actionsFor("raw1.ask.raw"), ["Inspect", "Download", "Rename", "Delete"]);
+  assert.deepEqual(actionsFor("raw2.psk.raw"), ["Inspect", "Download", "Rename", "Delete"]);
+  assert.deepEqual(actionsFor("readme.txt"), ["Edit", "Download", "Rename", "Delete"]);
+  assert.equal(flipper.startedApps.length, 0);
+});
+
+test("clicking Open on a .fap file sends appStartRequest and opens the Live screen modal", async () => {
+  const { window, $, flipper } = await openFilesPage({
+    seed: (f) => {
+      f.files.set("/ext/subghz_remote.fap", new Uint8Array([0x7f, 0x45, 0x4c, 0x46]));
+    },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length === 1, "connected");
+
+  const openBtn = [...$("file-list").querySelectorAll(".action-link")].find((b) => b.textContent === "Open");
+  assert.ok(openBtn, "Open button rendered for .fap");
+  openBtn.click();
+
+  await until(
+    () => flipper.startedApps.length === 1 && window.document.querySelector(".live-screen-modal[open]"),
+    "app launched and live screen modal opened",
+  );
+  assert.deepEqual(flipper.startedApps[0], { name: "/ext/subghz_remote.fap", args: "" });
+  assert.match($("files-status").textContent, /Launched subghz_remote\.fap/);
+  assert.equal($("upload-btn").disabled, false, "UI is not stuck in busy state");
+});
+
+test("launching a .fap when another app is running shows ERROR_APP_SYSTEM_LOCKED message and clears busy state", async () => {
+  const { window, $, flipper } = await openFilesPage({
+    flipperOpts: { appStartError: "ERROR_APP_SYSTEM_LOCKED" },
+    seed: (f) => {
+      f.files.set("/ext/subghz_remote.fap", new Uint8Array([0x7f, 0x45, 0x4c, 0x46]));
+    },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length === 1, "connected");
+
+  const openBtn = [...$("file-list").querySelectorAll(".action-link")].find((b) => b.textContent === "Open");
+  openBtn.click();
+
+  await until(() => $("files-status").className.includes("bad") && !$("upload-btn").disabled, "error shown and busy cleared");
+  assert.match($("files-status").textContent, /Another app is already running/i);
+  assert.equal(window.document.querySelector(".live-screen-modal[open]"), null, "live screen modal does not open on error");
+  assert.equal(flipper.startedApps.length, 1);
+});
+
+test("Inspect and Edit on raw .sub and .ir files render waveform preview, syntax highlighting, and save exact UTF-8", async () => {
+  const rawSub = [
+    "# Flipper SubGhz RAW capture",
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    "RAW_Data: 512 -504 1024 -512",
+  ].join("\n");
+  const rawIr = [
+    "Filetype: IR signals file",
+    "Version: 1",
+    "name: Power",
+    "type: raw",
+    "frequency: 38000",
+    "duty_cycle: 0.330000",
+    "data: 9000 4500 560 560",
+  ].join("\n");
+
+  const { window, $, flipper } = await openFilesPage({
+    seed: (f) => {
+      f.files.set("/ext/garage_door.sub", new TextEncoder().encode(rawSub));
+      f.files.set("/ext/tv.ir", new TextEncoder().encode(rawIr));
+    },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length === 2, "connected");
+
+  // Click Inspect on garage_door.sub
+  const subRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("garage_door.sub"));
+  const inspectSubBtn = [...subRow.querySelectorAll(".action-link")].find((b) => b.textContent === "Inspect");
+  inspectSubBtn.click();
+
+  await until(() => $("editor-dialog").hasAttribute("open"), "sub editor opened");
+  assert.equal($("editor-waveform-section").hidden, false, "waveform section shown for raw .sub");
+  assert.equal($("waveform-meta").textContent, "RAW · 433.92 MHz · OOK 650 · 4 pulses");
+  assert.equal(window.document.activeElement, $("waveform-canvas"), "Inspect focuses waveform canvas");
+  assert.equal($("editor-code-wrap").dataset.highlighted, "true", "syntax highlighting enabled for .sub");
+  assert.match($("editor-highlight-code").innerHTML, /syn-key/);
+  assert.match($("editor-highlight-code").innerHTML, /syn-number/);
+
+  // Zoom in and reset controls work
+  assert.equal($("waveform-zoom-out").disabled, true);
+  assert.equal($("waveform-reset").disabled, true);
+  $("waveform-zoom-in").click();
+  assert.equal($("waveform-zoom-out").disabled, false);
+  assert.equal($("waveform-reset").disabled, false);
+  $("waveform-reset").click();
+  assert.equal($("waveform-zoom-out").disabled, true);
+
+  // Edit text and save exact UTF-8 bytes back to Flipper
+  const updatedSub = rawSub + "\nRAW_Data: 256 -256";
+  $("editor-textarea").value = updatedSub;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  assert.equal($("editor-dirty").hidden, false);
+  assert.equal($("waveform-meta").textContent, "RAW · 433.92 MHz · OOK 650 · 6 pulses", "waveform updates live on edit");
+
+  $("editor-save").click();
+  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved garage_door.sub"), "saved updated .sub");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/garage_door.sub")), updatedSub);
+
+  // Open tv.ir via Inspect
+  const irRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("tv.ir"));
+  const inspectIrBtn = [...irRow.querySelectorAll(".action-link")].find((b) => b.textContent === "Inspect");
+  inspectIrBtn.click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "ir editor opened");
+  assert.equal($("editor-waveform-section").hidden, false);
+  assert.match($("waveform-meta").textContent, /Power · IR RAW · 38 kHz · 33% duty · 4 pulses/);
+  assert.equal($("editor-code-wrap").dataset.highlighted, "true");
+});
+

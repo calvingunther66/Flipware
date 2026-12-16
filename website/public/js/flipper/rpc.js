@@ -385,6 +385,11 @@ export class RpcSession {
     return res.content.md5sum;
   }
 
+  // Launch an application (by built-in name or /ext/*.fap path) on the Flipper.
+  async appStart(name, args = "") {
+    await this.request("appStartRequest", { name, args });
+  }
+
   async startScreenStream() {
     await this.request("guiStartScreenStreamRequest");
   }

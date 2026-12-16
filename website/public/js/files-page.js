@@ -9,6 +9,8 @@ import { inspectDevice } from "./flipper/installer.js";
 import { supportsTarExtract } from "./flipper/packs.js";
 import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable, createDialogFocus, preserveFocus } from "./flipper/focus.js";
 import { createLiveScreenController } from "./flipper/remote.js";
+import { isInspectableSignalFile, parseSignalFile, createWaveformViewer } from "./flipper/signal-preview.js";
+import { isSyntaxHighlightedFile, renderHighlightedHtml } from "./flipper/syntax-highlight.js";
 import { announcePolite } from "./a11y-announce.js";
 
 const $ = (id) => document.getElementById(id);
@@ -43,8 +45,15 @@ const state = {
 };
 
 let remote = null;
+let waveformViewer = null;
 
 // ---- Helpers -------------------------------------------------------------
+
+export { isInspectableSignalFile, isSyntaxHighlightedFile };
+
+export function isFapFile(name) {
+  return typeof name === "string" && name.length > 4 && name.toLowerCase().endsWith(".fap");
+}
 
 export function isAsciiPath(p) {
   return typeof p === "string" && p.length > 0 && /^[\x20-\x7e]+$/.test(p);
@@ -213,6 +222,10 @@ export function formatRpcError(err) {
         return "The Flipper reported an internal storage error. Check that the SD card has free space and is seated properly.";
       case "ERROR_BUSY":
         return "The Flipper is busy with another operation. Close any running app on the Flipper and try again.";
+      case "ERROR_APP_SYSTEM_LOCKED":
+        return "Another app is already running on the Flipper. Exit the current app on the Flipper and try again.";
+      case "ERROR_APP_CANT_START":
+        return "Could not start that app on the Flipper. Check that the .fap file matches your firmware API version and try again.";
       default:
         return `The Flipper returned an error (${err.status}). Check the USB cable and storage, then try again.`;
     }
@@ -579,13 +592,23 @@ function renderTable() {
       btn.addEventListener("click", handler);
       tdAct.append(btn);
     };
+    const launchable = !isDir && isFapFile(entry.name) && fullPath.startsWith("/ext/");
+    const inspectable = !isDir && isInspectableSignalFile(entry.name);
     if (!isDir) {
-      if (editable) {
-        addAction("Edit", () => openEditor(entry), false);
-        addAction("Download", () => downloadEntry(entry), true);
-      } else {
-        addAction("Download", () => downloadEntry(entry), false);
+      let hasPrior = false;
+      if (launchable) {
+        addAction("Open", () => launchApp(entry), hasPrior);
+        hasPrior = true;
       }
+      if (inspectable) {
+        addAction("Inspect", () => openEditor(entry, { focusWaveform: true }), hasPrior);
+        hasPrior = true;
+      }
+      if (editable) {
+        addAction("Edit", () => openEditor(entry, { focusWaveform: false }), hasPrior);
+        hasPrior = true;
+      }
+      addAction("Download", () => downloadEntry(entry), hasPrior);
       addAction("Rename", () => openRenameDialog(entry), true);
       addAction("Delete", () => deleteEntry(entry), true);
     } else {
@@ -831,6 +854,26 @@ async function runBusy(fn) {
     { fallback: () => [nearestRowControl(rowIndex), firstInteractiveRowControl(), $("mkdir-btn")] },
   );
   if (remote && remote.modalOpen) await remote.resumeAfterBusy();
+}
+
+async function launchApp(entry) {
+  if (!state.session || state.busy) return;
+  const fullPath = joinPath(state.path, entry.name);
+  let launched = false;
+  await runBusy(async () => {
+    setProgress(0, `Launching ${entry.name}…`);
+    await state.session.appStart(fullPath);
+    setProgress(100, `Launched ${entry.name}`);
+    setStatus("files-status", `Launched ${entry.name}.`, "ok");
+    track("files_app_launch", {});
+    launched = true;
+  });
+  if (launched && remote && state.session) {
+    const opener = document.activeElement && document.activeElement !== document.body
+      ? document.activeElement
+      : $("live-screen-btn");
+    await remote.openModal(opener);
+  }
 }
 
 async function downloadEntry(entry) {
@@ -1136,25 +1179,92 @@ async function deleteSelected() {
   });
 }
 
-// ---- Modal Text Editor ---------------------------------------------------
+// ---- Modal Text Editor & Signal Preview ----------------------------------
+
+function syncEditorHighlightScroll() {
+  const ta = $("editor-textarea");
+  const pre = $("editor-highlight");
+  const gutter = $("editor-gutter");
+  if (!ta) return;
+  if (pre) {
+    pre.scrollTop = ta.scrollTop;
+    pre.scrollLeft = ta.scrollLeft;
+  }
+  if (gutter) {
+    gutter.scrollTop = ta.scrollTop;
+  }
+}
+
+function renderEditorHighlight(text, filename, highlighted) {
+  const wrap = $("editor-code-wrap");
+  const pre = $("editor-highlight");
+  const code = $("editor-highlight-code");
+  const gutter = $("editor-gutter");
+  if (!wrap || !pre || !code || !gutter) return;
+
+  wrap.dataset.highlighted = highlighted ? "true" : "false";
+  pre.hidden = !highlighted;
+  gutter.hidden = !highlighted;
+  if (!highlighted) {
+    code.textContent = "";
+    gutter.textContent = "";
+    return;
+  }
+
+  code.innerHTML = renderHighlightedHtml(text, filename);
+  const lineCount = text.split("\n").length;
+  let nums = "";
+  for (let i = 1; i <= lineCount; i++) {
+    nums += i === lineCount ? String(i) : `${i}\n`;
+  }
+  gutter.textContent = nums;
+  syncEditorHighlightScroll();
+}
+
+function updateEditorWaveform(text, filename, { forceShow = false, emptyMessage = "" } = {}) {
+  const section = $("editor-waveform-section");
+  if (!section || !waveformViewer) return;
+  const inspectable = isInspectableSignalFile(filename);
+  if (!inspectable) {
+    section.hidden = true;
+    return;
+  }
+  const parsed = parseSignalFile(text, filename);
+  if (parsed.hasWaveform || forceShow) {
+    section.hidden = false;
+    waveformViewer.setParsed(parsed, { emptyMessage });
+  } else {
+    section.hidden = true;
+  }
+}
 
 function updateEditorUi() {
   if (!state.editor) return;
   const text = $("editor-textarea").value;
-  const dirty = text !== state.editor.originalText;
+  const dirty = state.editor.editable && text !== state.editor.originalText;
   state.editor.dirty = dirty;
   $("editor-dirty").hidden = !dirty;
   const byteLen = new TextEncoder().encode(text).length;
   $("editor-meta").textContent = `${formatBytes(byteLen)} · UTF-8`;
+  if (state.editor.highlighted) {
+    renderEditorHighlight(text, state.editor.entry.name, true);
+  }
+  if (state.editor.inspectable) {
+    updateEditorWaveform(text, state.editor.entry.name, { forceShow: state.editor.inspectMode });
+  }
 }
 
-async function openEditor(entry) {
+async function openEditor(entry, { focusWaveform = false } = {}) {
   if (!state.session || state.busy) return;
   const fullPath = joinPath(state.path, entry.name);
+  const editable = isEditableFile(entry.name);
+  const inspectable = isInspectableSignalFile(entry.name);
+  const highlighted = editable && isSyntaxHighlightedFile(entry.name);
+
   if (entry.size > MAX_EDITOR_BYTES) {
     setStatus(
       "files-status",
-      `Cannot edit "${entry.name}": file is larger than 512 KB (${formatBytes(entry.size)}).`,
+      `Cannot ${editable ? "edit" : "inspect"} "${entry.name}": file is larger than 512 KB (${formatBytes(entry.size)}).`,
       "bad",
     );
     return;
@@ -1162,6 +1272,7 @@ async function openEditor(entry) {
 
   let loadedText = null;
   let loadedBytesLen = 0;
+  let isBinary = false;
   await runBusy(async () => {
     setProgress(0, `Opening ${entry.name}…`);
     const bytes = await state.session.readFile(fullPath, (received) => {
@@ -1171,17 +1282,23 @@ async function openEditor(entry) {
     if (bytes.length > MAX_EDITOR_BYTES) {
       setStatus(
         "files-status",
-        `Cannot edit "${entry.name}": file is larger than 512 KB (${formatBytes(bytes.length)}).`,
+        `Cannot ${editable ? "edit" : "inspect"} "${entry.name}": file is larger than 512 KB (${formatBytes(bytes.length)}).`,
         "bad",
       );
       return;
     }
     if (hasNulByte(bytes)) {
-      setStatus(
-        "files-status",
-        `Cannot edit "${entry.name}": binary file detected (contains NUL bytes).`,
-        "bad",
-      );
+      if (!inspectable || editable) {
+        setStatus(
+          "files-status",
+          `Cannot edit "${entry.name}": binary file detected (contains NUL bytes).`,
+          "bad",
+        );
+        return;
+      }
+      isBinary = true;
+      loadedText = "";
+      loadedBytesLen = bytes.length;
       return;
     }
     loadedText = new TextDecoder("utf-8").decode(bytes);
@@ -1190,21 +1307,49 @@ async function openEditor(entry) {
 
   if (loadedText === null) return;
 
+  const canEdit = editable && !isBinary;
   state.editor = {
     entry,
     fullPath,
     originalText: loadedText,
     dirty: false,
+    editable: canEdit,
+    inspectable,
+    inspectMode: focusWaveform,
+    highlighted,
   };
-  $("editor-title").textContent = `Edit ${entry.name}`;
+  $("editor-title").textContent = `${canEdit ? "Edit" : "Inspect"} ${entry.name}`;
   $("editor-path").textContent = fullPath;
   $("editor-textarea").value = loadedText;
   $("editor-dirty").hidden = true;
   setStatus("editor-error", "");
-  $("editor-meta").textContent = `${formatBytes(loadedBytesLen)} · UTF-8`;
+  $("editor-meta").textContent = isBinary
+    ? `${formatBytes(loadedBytesLen)} · Binary`
+    : `${formatBytes(loadedBytesLen)} · UTF-8`;
+
+  const codeWrap = $("editor-code-wrap");
+  if (codeWrap) codeWrap.hidden = !canEdit;
+  const saveBtn = $("editor-save");
+  if (saveBtn) saveBtn.hidden = !canEdit;
+
+  renderEditorHighlight(loadedText, entry.name, canEdit && highlighted);
+  const binaryMsg = isBinary
+    ? "Binary raw capture detected. Only text-encoded RAW_Data / IR raw pulse timings can be plotted inline."
+    : "";
+  updateEditorWaveform(loadedText, entry.name, { forceShow: focusWaveform, emptyMessage: binaryMsg });
+
   openDialog($("editor-dialog"));
-  $("editor-textarea").focus();
-  track("files_editor_open", {});
+  if (waveformViewer && !$("editor-waveform-section").hidden) {
+    waveformViewer.draw();
+  }
+  if (focusWaveform && !$("editor-waveform-section").hidden && !$("waveform-stage").hidden && $("waveform-canvas")) {
+    $("waveform-canvas").focus();
+  } else if (canEdit) {
+    $("editor-textarea").focus();
+  } else {
+    $("editor-close").focus();
+  }
+  track("files_editor_open", { mode: focusWaveform ? "inspect" : "edit" });
 }
 
 async function requestCloseEditor() {
@@ -1671,11 +1816,31 @@ function init() {
   });
   $("delete-selected-btn").addEventListener("click", deleteSelected);
 
+  waveformViewer = createWaveformViewer({
+    stage: $("waveform-stage"),
+    canvas: $("waveform-canvas"),
+    tooltip: $("waveform-tooltip"),
+    tooltipDot: $("waveform-tooltip-dot"),
+    tooltipText: $("waveform-tooltip-text"),
+    metaEl: $("waveform-meta"),
+    emptyEl: $("waveform-empty"),
+    signalSelect: $("waveform-signal-select"),
+    zoomInBtn: $("waveform-zoom-in"),
+    zoomOutBtn: $("waveform-zoom-out"),
+    resetBtn: $("waveform-reset"),
+  });
+  window.addEventListener("resize", () => {
+    if (state.editor && waveformViewer && !$("editor-waveform-section").hidden) {
+      waveformViewer.draw();
+    }
+  });
+
   $("editor-textarea").addEventListener("input", updateEditorUi);
+  $("editor-textarea").addEventListener("scroll", syncEditorHighlightScroll);
   $("editor-textarea").addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
-      saveEditor();
+      if (state.editor && state.editor.editable) saveEditor();
     }
   });
   $("editor-save").addEventListener("click", saveEditor);

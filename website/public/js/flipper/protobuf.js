@@ -39,6 +39,7 @@ export const MAIN = {
   storageBackupCreateRequest: 42,
   storageBackupRestoreRequest: 43,
   storageTarExtractRequest: 71,
+  appStartRequest: 16,
   guiStartScreenStreamRequest: 20,
   guiStopScreenStreamRequest: 21,
   guiScreenFrame: 22,
@@ -265,6 +266,12 @@ const BODY = {
   storageBackupRestoreRequest: (a) => {
     const w = new Writer();
     w.string(1, a.archivePath);
+    return w.finish();
+  },
+  appStartRequest: (a) => {
+    const w = new Writer();
+    w.string(1, a.name);
+    w.string(2, a.args);
     return w.finish();
   },
 };
