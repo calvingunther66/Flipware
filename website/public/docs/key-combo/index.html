@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Key Combos · Docs · Flipware</title>
+  <meta name="description" content="Hardware reset, power reset, software DFU, and hardware DFU button sequences.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+</head>
+<body class="docs-page">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/cli/">CLI</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/" aria-current="page">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="docs-search" aria-label="Documentation search">
+      <div class="docs-search-row">
+        <div class="docs-search-field">
+          <svg class="docs-search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
+            aria-label="Search docs, tools, and guides"
+            placeholder="Search docs, tools, and guides... (Press /)">
+          <kbd class="docs-search-kbd" aria-hidden="true">/</kbd>
+        </div>
+        <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
+          aria-expanded="false" aria-controls="docs-sidebar">Menu</button>
+      </div>
+      <div class="docs-filter-row" role="group" aria-label="Filter search by category">
+        <button type="button" class="docs-filter-btn" data-docs-category="All" aria-pressed="true">All</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
+      </div>
+      <div id="docs-search-results" class="docs-search-results" hidden></div>
+    </section>
+
+    <div class="docs-layout">
+      <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+        <div class="docs-nav-overview">
+          <a href="/docs/">Docs overview</a>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="web-tools" aria-expanded="true" aria-controls="group-web-tools">
+            <span>Web tools</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-web-tools" class="docs-nav-list">
+            <li><a href="/update/">Install</a></li>
+            <li><a href="/apps/">Apps catalog</a></li>
+            <li><a href="/files/">File manager</a></li>
+            <li><a href="/cli/">Serial CLI</a></li>
+            <li><a href="/asset-packs/">Asset packs</a></li>
+            <li><a href="/demo/">Browser demo</a></li>
+            <li><a href="/vgm/">VGM USB Viewer</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="guides" aria-expanded="true" aria-controls="group-guides">
+            <span>Guides</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-guides" class="docs-nav-list">
+            <li><a href="/docs/install/">Installing and updating</a></li>
+            <li><a href="/docs/passkeys/">Passkeys</a></li>
+            <li><a href="/docs/key-combo/" aria-current="page" class="active">Key Combos</a></li>
+            <li><a href="/docs/vgm-usb-display/">Video Game Module</a></li>
+            <li><a href="/docs/host-auth/">Host sign-in</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
+            <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
+            <li><a href="/docs/passkey-security/">PasskeySecurity.md</a></li>
+            <li><a href="/docs/ota/">OTA.md</a></li>
+            <li><a href="/docs/expansion-modules/">ExpansionModules.md</a></li>
+            <li><a href="/docs/app-manifests/">AppManifests.md</a></li>
+            <li><a href="/docs/apps-on-sd-card/">AppsOnSDCard.md</a></li>
+            <li><a href="/docs/fbt/">fbt.md</a></li>
+            <li><a href="/docs/subghz-supported-systems/">SubGHzSupportedSystems.md</a></li>
+            <li><a href="/docs/module-slots/">ModuleSlots.md</a></li>
+            <li><a href="/docs/firmware-bug-triage/">FirmwareBugTriage.md</a></li>
+            <li><a href="/docs/upstream-sync/">UpstreamSync.md</a></li>
+          </ul>
+        </div>
+      </aside>
+
+      <article class="docs-article">
+        <header class="docs-article-header">
+          <h1 id="overview">Key Combos</h1>
+          <a class="docs-edit-link" href="https://github.com/calvingunther66/flipware/edit/dev/documentation/KeyCombo.md">
+            <span>Edit on GitHub</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" x2="21" y1="14" y2="3"></line>
+            </svg>
+          </a>
+        </header>
+        <div class="docs-content">
+<p>There are times when your Flipper feels blue and doesn&#39;t respond to any of your commands due to a software issue. This guide will help you solve this problem.</p>
+<h2 id="basic-combos">Basic combos<a class="heading-anchor" href="#basic-combos" aria-hidden="true">#</a></h2>
+<h3 id="hardware-reset">Hardware reset<a class="heading-anchor" href="#hardware-reset" aria-hidden="true">#</a></h3>
+<ul>
+<li>Press <code>LEFT</code> and <code>BACK</code> and hold for a couple of seconds</li>
+<li>Release <code>LEFT</code> and <code>BACK</code></li>
+</ul>
+<p>This combo performs a hardware reset by pulling the MCU reset line down. Main components involved: Keys → DD8(NC7SZ32M5X, OR-gate) → DD1(STM32WB55, MCU).</p>
+<p>It won&#39;t work only in one case:</p>
+<ul>
+<li>The MCU debug block is active and holding the reset line from inside.</li>
+</ul>
+<h3 id="hardware-power-reset">Hardware Power Reset<a class="heading-anchor" href="#hardware-power-reset" aria-hidden="true">#</a></h3>
+<ul>
+<li>Disconnect the USB cable and any external power supplies</li>
+<li>Disconnect the USB once again</li>
+<li>Make sure you&#39;ve disconnected the USB and any external power supplies</li>
+<li>Press <code>BACK</code> and hold for 30 seconds (this will only work with the USB disconnected)</li>
+<li>If you haven&#39;t disconnected the USB, then disconnect it and repeat the previous step</li>
+<li>Release the <code>BACK</code> key</li>
+</ul>
+<p>This combo performs a reset by switching SYS power line off and then on. Main components involved: Keys → DD6(bq25896, charger).</p>
+<p>It won&#39;t work only in one case:</p>
+<ul>
+<li>Power supply is connected to USB or 5V_ext</li>
+</ul>
+<h3 id="software-dfu">Software DFU<a class="heading-anchor" href="#software-dfu" aria-hidden="true">#</a></h3>
+<ul>
+<li>Press <code>LEFT</code> on boot to enter DFU with Flipper boot-loader</li>
+</ul>
+<p>It won&#39;t work only in one case:</p>
+<ul>
+<li>Flipper boot-loader is damaged or absent</li>
+</ul>
+<h3 id="hardware-dfu">Hardware DFU<a class="heading-anchor" href="#hardware-dfu" aria-hidden="true">#</a></h3>
+<ul>
+<li>Press <code>OK</code> on boot to enter DFU with ST boot-loader</li>
+</ul>
+<p>It won&#39;t work only in one case:</p>
+<ul>
+<li>Option Bytes are damaged or set to ignore the <code>OK</code> key</li>
+</ul>
+<h2 id="dfu-combos">DFU combos<a class="heading-anchor" href="#dfu-combos" aria-hidden="true">#</a></h2>
+<h3 id="hardware-reset-software-dfu">Hardware Reset + Software DFU<a class="heading-anchor" href="#hardware-reset-software-dfu" aria-hidden="true">#</a></h3>
+<ul>
+<li>Press <code>LEFT</code> and <code>BACK</code> and hold for a couple of seconds</li>
+<li>Release <code>BACK</code></li>
+<li>Device will enter DFU with an indication (Blue LED + DFU Screen)</li>
+<li>Release <code>LEFT</code></li>
+</ul>
+<p>This combo performs a hardware reset by pulling the MCU reset line down. Then, the <code>LEFT</code> key indicates to the boot-loader that DFU mode is requested.</p>
+<p>It won&#39;t work in two cases:</p>
+<ul>
+<li>The MCU debug block is active and holding the reset line from inside</li>
+<li>Flipper boot-loader is damaged or absent</li>
+</ul>
+<h3 id="hardware-reset-hardware-dfu">Hardware Reset + Hardware DFU<a class="heading-anchor" href="#hardware-reset-hardware-dfu" aria-hidden="true">#</a></h3>
+<ul>
+<li>Press <code>LEFT</code>, <code>BACK</code> and <code>OK</code> and hold for a couple of seconds</li>
+<li>Release <code>BACK</code> and <code>LEFT</code></li>
+<li>The device will enter DFU without an indication</li>
+</ul>
+<p>This combo performs a hardware reset by pulling the MCU reset line down. Then, the <code>OK</code> key forces MCU to load the internal boot-loader.</p>
+<p>It won&#39;t work in two cases:</p>
+<ul>
+<li>The MCU debug block is active and holding the reset line from inside</li>
+<li>Option Bytes are damaged or set to ignore the <code>OK</code> key</li>
+</ul>
+<h3 id="hardware-power-reset-software-dfu">Hardware Power Reset + Software DFU<a class="heading-anchor" href="#hardware-power-reset-software-dfu" aria-hidden="true">#</a></h3>
+<ul>
+<li>Disconnect the USB and any external power supplies</li>
+<li>Press <code>BACK</code> and <code>LEFT</code> for 30 seconds</li>
+<li>Release <code>BACK</code></li>
+<li>The device will enter DFU with an indication (Blue LED + DFU Screen)</li>
+<li>Release <code>LEFT</code></li>
+<li>Plug in the USB</li>
+</ul>
+<p>This combo performs a reset by switching the SYS power line off and then on. Next, the <code>LEFT</code> key indicates to the boot-loader that DFU mode is requested.</p>
+<p>It won&#39;t work in two cases:</p>
+<ul>
+<li>Power supply is connected to USB or 5V_ext</li>
+<li>Flipper boot-loader is damaged or absent</li>
+</ul>
+<h3 id="hardware-power-reset-hardware-dfu">Hardware Power Reset + Hardware DFU<a class="heading-anchor" href="#hardware-power-reset-hardware-dfu" aria-hidden="true">#</a></h3>
+<ul>
+<li>Disconnect the USB and any external power supplies</li>
+<li>Press <code>BACK</code> and <code>OK</code> and hold for 30 seconds</li>
+<li>Release <code>BACK</code> and <code>OK</code></li>
+<li>The device will enter DFU without indication</li>
+<li>Plug in the USB</li>
+</ul>
+<p>This combo performs a reset by switching the SYS power line off and then on. Next, the <code>OK</code> key forces MCU to load the internal boot-loader.</p>
+<p>It won&#39;t work in two cases:</p>
+<ul>
+<li>Power supply is connected to USB or 5V_ext</li>
+<li>Option Bytes are damaged or set to ignore the <code>OK</code> key</li>
+</ul>
+<h2 id="alternative-ways-to-recover-your-device">Alternative ways to recover your device<a class="heading-anchor" href="#alternative-ways-to-recover-your-device" aria-hidden="true">#</a></h2>
+<p>If none of the described methods helped you:</p>
+<ul>
+<li>Make sure the battery charged</li>
+<li>Disconnect the battery and connect again (requires disassembly)</li>
+<li>Try to flash the device with ST-Link or another programmer that supports SWD</li>
+</ul>
+<p>If you&#39;re still here and your device is not working: it&#39;s not a software issue.</p>
+        </div>
+      </article>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <h2 class="docs-toc-heading">On this page</h2>
+        <nav aria-label="Table of contents">
+          <a href="#overview" class="active">Overview</a>
+          <a href="#basic-combos">Basic combos</a>
+          <a href="#hardware-reset" class="toc-sub">Hardware reset</a>
+          <a href="#hardware-power-reset" class="toc-sub">Hardware Power Reset</a>
+          <a href="#software-dfu" class="toc-sub">Software DFU</a>
+          <a href="#hardware-dfu" class="toc-sub">Hardware DFU</a>
+          <a href="#dfu-combos">DFU combos</a>
+          <a href="#hardware-reset-software-dfu" class="toc-sub">Hardware Reset + Software DFU</a>
+          <a href="#hardware-reset-hardware-dfu" class="toc-sub">Hardware Reset + Hardware DFU</a>
+          <a href="#hardware-power-reset-software-dfu" class="toc-sub">Hardware Power Reset + Software DFU</a>
+          <a href="#hardware-power-reset-hardware-dfu" class="toc-sub">Hardware Power Reset + Hardware DFU</a>
+          <a href="#alternative-ways-to-recover-your-device">Alternative ways to recover your device</a>
+        </nav>
+      </aside>
+    </div>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+  <script type="module" src="/js/docs-page.js"></script>
+</body>
+</html>

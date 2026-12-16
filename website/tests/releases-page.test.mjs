@@ -253,3 +253,98 @@ test("filters channel === 'dev' rolling builds out of the tagged release list", 
   assert.deepEqual(ids, ["flpw-003-rc1", "flpw-002"]);
   assert.equal($("releases-status").textContent, "Loaded 2 releases.");
 });
+
+test("HostAuth Copy button announces confirmation on repeated clicks and fallback on failure or missing clipboard", async (t) => {
+  const rel = sampleRelease("flpw-004");
+  rel.assets.push({
+    name: "flipware-auth-linux.tar.gz",
+    size: 1048576,
+    url: "https://github.com/calvingunther66/flipware/releases/download/flpw-004/flipware-auth-linux.tar.gz",
+  });
+
+  const { window, $ } = await openPage(async (url) => {
+    if (url === "/api/releases") {
+      return Response.json({ releases: [rel] });
+    }
+    return new Response("{}", { status: 404 });
+  });
+  await until(() => $("releases").getAttribute("aria-busy") === null, "hostauth release load");
+
+  const prevNav = globalThis.navigator;
+  t.after(() => {
+    Object.defineProperty(globalThis, "navigator", { value: prevNav, configurable: true });
+    window.close();
+  });
+
+  const copyBtn = $("releases").querySelector(".hostauth-cmd .copy-inline");
+  assert.ok(copyBtn, "Copy button rendered");
+
+  // 1. Successful copy + repeated click (force: true clears and re-populates via microtask)
+  const copied = [];
+  Object.defineProperty(globalThis, "navigator", {
+    value: {
+      clipboard: {
+        writeText: async (text) => {
+          copied.push(text);
+        },
+      },
+    },
+    configurable: true,
+  });
+
+  copyBtn.focus();
+  copyBtn.click();
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "Host sign-in command copied to clipboard",
+    "copy announcement",
+  );
+  const polite = $("a11y-announce-polite");
+  assert.equal(polite.getAttribute("role"), "status");
+  assert.equal(polite.getAttribute("aria-live"), "polite");
+  assert.equal(polite.getAttribute("aria-atomic"), "true");
+  assert.equal(copied.length, 1);
+  assert.equal(window.document.activeElement, copyBtn);
+
+  // Repeated click triggers force re-announcement (textContent resets then restores in microtask)
+  let sawClear = false;
+  const observer = new window.MutationObserver(() => {
+    if (polite.textContent === "") sawClear = true;
+  });
+  observer.observe(polite, { childList: true, characterData: true, subtree: true });
+  t.after(() => observer.disconnect());
+
+  copyBtn.click();
+  await until(() => copied.length === 2 && sawClear && polite.textContent === "Host sign-in command copied to clipboard", "repeated copy re-announcement");
+
+  // 2. Rejected writeText announces failure fallback
+  Object.defineProperty(globalThis, "navigator", {
+    value: {
+      clipboard: {
+        writeText: async () => {
+          throw new Error("permission denied");
+        },
+      },
+    },
+    configurable: true,
+  });
+
+  copyBtn.click();
+  await until(
+    () => polite.textContent === "Copy failed. Select and copy the command manually.",
+    "copy rejection announcement",
+  );
+
+  // 3. Missing clipboard.writeText announces failure fallback
+  polite.textContent = "";
+  Object.defineProperty(globalThis, "navigator", {
+    value: {},
+    configurable: true,
+  });
+
+  copyBtn.click();
+  await until(
+    () => polite.textContent === "Copy failed. Select and copy the command manually.",
+    "missing clipboard announcement",
+  );
+});
+

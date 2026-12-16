@@ -5,6 +5,7 @@
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import protobuf from "protobufjs";
 import { tar, untar } from "../public/js/flipper/tar.js";
 
@@ -413,10 +414,41 @@ export class MockFlipper {
           return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
         }
         if (this.opts.tarExtractError) {
-          return this._reply(id, undefined, { status: this.opts.tarExtractError });
+          const errStatus =
+            typeof this.opts.tarExtractError === "string"
+              ? this.Main.root.lookupEnum("PB.CommandStatus").values[this.opts.tarExtractError] ?? STATUS.ERROR
+              : this.opts.tarExtractError;
+          return this._reply(id, undefined, { status: errStatus });
         }
         this.extracted.push({ tarPath, outPath });
-        if (this.opts.onTarExtract) this.opts.onTarExtract({ tarPath, outPath, flipper: this });
+        if (this.opts.onTarExtract) {
+          this.opts.onTarExtract({ tarPath, outPath, flipper: this });
+        } else if (tarPath.endsWith(".tgz") || tarPath.endsWith(".tar.gz") || tarPath.endsWith(".tar")) {
+          try {
+            const raw = this.files.get(tarPath);
+            const isGz = raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b;
+            const tarBytes = isGz ? new Uint8Array(gunzipSync(raw)) : raw;
+            const entries = untar(tarBytes);
+            const base = outPath.replace(/\/+$/, "");
+            for (const e of entries) {
+              const clean = e.name.replace(/^\.\//, "").replace(/^\/+/, "").replace(/\/+$/, "");
+              if (!clean) continue;
+              const target = `${base}/${clean}`;
+              if (e.type === "dir") {
+                this.dirs.add(target);
+              } else if (e.type === "file") {
+                let dir = path.posix.dirname(target);
+                while (dir && dir !== "/" && !this.dirs.has(dir)) {
+                  this.dirs.add(dir);
+                  dir = path.posix.dirname(dir);
+                }
+                this.files.set(target, Uint8Array.from(e.data));
+              }
+            }
+          } catch {
+            // Synthetic non-tar test payloads (e.g. packs-page.test.mjs) leave extraction as a no-op.
+          }
+        }
         return this._reply(id);
       }
       case "storageMkdirRequest": {

@@ -13,9 +13,11 @@
 #define INFRARED_FILE_VERSION   (1)
 
 ARRAY_DEF(StringArray, const char*, M_CSTR_DUP_OPLIST); //-V575
+ARRAY_DEF(SignalOffsetArray, size_t, M_DEFAULT_OPLIST); //-V658
 
 struct InfraredRemote {
     StringArray_t signal_names;
+    SignalOffsetArray_t signal_offsets;
     FuriString* name;
     FuriString* path;
 };
@@ -31,6 +33,7 @@ typedef struct {
 
 typedef struct {
     size_t signal_index;
+    size_t new_signal_index;
     const char* signal_name;
     const InfraredSignal* signal;
 } InfraredBatchTarget;
@@ -41,6 +44,7 @@ typedef InfraredErrorCode (
 InfraredRemote* infrared_remote_alloc(void) {
     InfraredRemote* remote = malloc(sizeof(InfraredRemote));
     StringArray_init(remote->signal_names);
+    SignalOffsetArray_init(remote->signal_offsets);
     remote->name = furi_string_alloc();
     remote->path = furi_string_alloc();
     return remote;
@@ -48,6 +52,7 @@ InfraredRemote* infrared_remote_alloc(void) {
 
 void infrared_remote_free(InfraredRemote* remote) {
     StringArray_clear(remote->signal_names);
+    SignalOffsetArray_clear(remote->signal_offsets);
     furi_string_free(remote->path);
     furi_string_free(remote->name);
     free(remote);
@@ -55,6 +60,7 @@ void infrared_remote_free(InfraredRemote* remote) {
 
 void infrared_remote_reset(InfraredRemote* remote) {
     StringArray_reset(remote->signal_names);
+    SignalOffsetArray_reset(remote->signal_offsets);
     furi_string_reset(remote->name);
     furi_string_reset(remote->path);
 }
@@ -99,8 +105,14 @@ InfraredErrorCode infrared_remote_load_signal(
             break;
         }
 
-        error = infrared_signal_search_by_index_and_read(signal, ff, index);
+        const size_t offset = *SignalOffsetArray_cget(remote->signal_offsets, index);
+        if(!flipper_format_seek(ff, (int32_t)offset, FlipperFormatOffsetFromStart)) {
+            error = InfraredErrorCodeFileOperationFailed;
+        } else {
+            error = infrared_signal_read_body(signal, ff);
+        }
         if(INFRARED_ERROR_PRESENT(error)) {
+            INFRARED_ERROR_SET_INDEX(error, index);
             const char* signal_name = infrared_remote_get_signal_name(remote, index);
             FURI_LOG_E(TAG, "Failed to load signal '%s' from file '%s'", signal_name, path);
             break;
@@ -147,6 +159,7 @@ InfraredErrorCode infrared_remote_append_signal(
             break;
         }
 
+        const size_t offset = flipper_format_tell(ff);
         error = infrared_signal_save(signal, ff, name);
         if(!flipper_format_buffered_file_close(ff) && !INFRARED_ERROR_PRESENT(error)) {
             error = InfraredErrorCodeFileOperationFailed;
@@ -154,11 +167,25 @@ InfraredErrorCode infrared_remote_append_signal(
         if(INFRARED_ERROR_PRESENT(error)) break;
 
         StringArray_push_back(remote->signal_names, name);
+        SignalOffsetArray_push_back(remote->signal_offsets, offset);
     } while(false);
 
     flipper_format_free(ff);
     furi_record_close(RECORD_STORAGE);
 
+    return error;
+}
+
+static InfraredErrorCode infrared_remote_batch_save_signal(
+    const InfraredBatch* batch,
+    const InfraredSignal* signal,
+    const char* name) {
+    const size_t offset = flipper_format_tell(batch->ff_out);
+    const InfraredErrorCode error = infrared_signal_save(signal, batch->ff_out, name);
+    if(!INFRARED_ERROR_PRESENT(error)) {
+        StringArray_push_back(batch->remote->signal_names, name);
+        SignalOffsetArray_push_back(batch->remote->signal_offsets, offset);
+    }
     return error;
 }
 
@@ -192,7 +219,9 @@ static InfraredErrorCode infrared_remote_batch_start(
     InfraredErrorCode error = InfraredErrorCodeNone;
 
     StringArray_t buf_names;
+    SignalOffsetArray_t buf_offsets;
     StringArray_init_set(buf_names, remote->signal_names);
+    SignalOffsetArray_init_set(buf_offsets, remote->signal_offsets);
     do {
         if(!flipper_format_buffered_file_open_existing(batch_context.ff_in, path_in) ||
            !flipper_format_buffered_file_open_always(batch_context.ff_out, path_out) ||
@@ -202,6 +231,8 @@ static InfraredErrorCode infrared_remote_batch_start(
             break;
         }
         const size_t signal_count = infrared_remote_get_signal_count(remote);
+        StringArray_reset(remote->signal_names);
+        SignalOffsetArray_reset(remote->signal_offsets);
 
         for(; batch_context.signal_index < signal_count; ++batch_context.signal_index) {
             error = infrared_signal_read(
@@ -231,7 +262,7 @@ static InfraredErrorCode infrared_remote_batch_start(
     } while(false);
 
     if(INFRARED_ERROR_PRESENT(error)) {
-        //Remove all temp data and rollback signal names
+        // Remove all temp data and rollback signal names and offsets
         flipper_format_buffered_file_close(batch_context.ff_out);
         flipper_format_buffered_file_close(batch_context.ff_in);
         status = storage_common_stat(storage, path_out, NULL);
@@ -239,9 +270,12 @@ static InfraredErrorCode infrared_remote_batch_start(
 
         StringArray_reset(remote->signal_names);
         StringArray_set(remote->signal_names, buf_names);
+        SignalOffsetArray_reset(remote->signal_offsets);
+        SignalOffsetArray_set(remote->signal_offsets, buf_offsets);
     }
 
     StringArray_clear(buf_names);
+    SignalOffsetArray_clear(buf_offsets);
     infrared_signal_free(batch_context.signal);
     furi_string_free(batch_context.signal_name);
     flipper_format_free(batch_context.ff_out);
@@ -258,17 +292,14 @@ static InfraredErrorCode infrared_remote_insert_signal_callback(
     const InfraredBatchTarget* target) {
     // Insert a signal under the specified index
     if(batch->signal_index == target->signal_index) {
-        InfraredErrorCode error =
-            infrared_signal_save(target->signal, batch->ff_out, target->signal_name);
+        const InfraredErrorCode error =
+            infrared_remote_batch_save_signal(batch, target->signal, target->signal_name);
         if(INFRARED_ERROR_PRESENT(error)) return error;
-
-        StringArray_push_at(
-            batch->remote->signal_names, target->signal_index, target->signal_name);
     }
 
     // Write the rest normally
-    return infrared_signal_save(
-        batch->signal, batch->ff_out, furi_string_get_cstr(batch->signal_name));
+    return infrared_remote_batch_save_signal(
+        batch, batch->signal, furi_string_get_cstr(batch->signal_name));
 }
 
 InfraredErrorCode infrared_remote_insert_signal(
@@ -293,18 +324,11 @@ InfraredErrorCode infrared_remote_insert_signal(
 static InfraredErrorCode infrared_remote_rename_signal_callback(
     const InfraredBatch* batch,
     const InfraredBatchTarget* target) {
-    const char* signal_name;
+    const char* signal_name = (batch->signal_index == target->signal_index) ?
+                                  target->signal_name :
+                                  furi_string_get_cstr(batch->signal_name);
 
-    if(batch->signal_index == target->signal_index) {
-        // Rename the signal at requested index
-        signal_name = target->signal_name;
-        StringArray_set_at(batch->remote->signal_names, batch->signal_index, signal_name);
-    } else {
-        // Use the original name otherwise
-        signal_name = furi_string_get_cstr(batch->signal_name);
-    }
-
-    return infrared_signal_save(batch->signal, batch->ff_out, signal_name);
+    return infrared_remote_batch_save_signal(batch, batch->signal, signal_name);
 }
 
 InfraredErrorCode
@@ -325,16 +349,13 @@ static InfraredErrorCode infrared_remote_delete_signal_callback(
     const InfraredBatch* batch,
     const InfraredBatchTarget* target) {
     if(batch->signal_index == target->signal_index) {
-        // Do not save the signal to be deleted, remove it from the signal name list instead
-        StringArray_remove_v(
-            batch->remote->signal_names, batch->signal_index, batch->signal_index + 1);
-    } else {
-        // Pass other signals through
-        return infrared_signal_save(
-            batch->signal, batch->ff_out, furi_string_get_cstr(batch->signal_name));
+        // Do not save the signal to be deleted
+        return InfraredErrorCodeNone;
     }
 
-    return InfraredErrorCodeNone;
+    // Pass other signals through
+    return infrared_remote_batch_save_signal(
+        batch, batch->signal, furi_string_get_cstr(batch->signal_name));
 }
 
 InfraredErrorCode infrared_remote_delete_signal(InfraredRemote* remote, size_t index) {
@@ -348,6 +369,30 @@ InfraredErrorCode infrared_remote_delete_signal(InfraredRemote* remote, size_t i
 
     return infrared_remote_batch_start(
         remote, infrared_remote_delete_signal_callback, &delete_target);
+}
+
+static InfraredErrorCode infrared_remote_move_signal_callback(
+    const InfraredBatch* batch,
+    const InfraredBatchTarget* target) {
+    if(batch->signal_index == target->signal_index) {
+        return InfraredErrorCodeNone;
+    }
+
+    InfraredErrorCode error = InfraredErrorCodeNone;
+    if(SignalOffsetArray_size(batch->remote->signal_offsets) == target->new_signal_index) {
+        error = infrared_remote_batch_save_signal(batch, target->signal, target->signal_name);
+        if(INFRARED_ERROR_PRESENT(error)) return error;
+    }
+
+    error = infrared_remote_batch_save_signal(
+        batch, batch->signal, furi_string_get_cstr(batch->signal_name));
+    if(INFRARED_ERROR_PRESENT(error)) return error;
+
+    if(SignalOffsetArray_size(batch->remote->signal_offsets) == target->new_signal_index) {
+        error = infrared_remote_batch_save_signal(batch, target->signal, target->signal_name);
+    }
+
+    return error;
 }
 
 InfraredErrorCode
@@ -366,10 +411,15 @@ InfraredErrorCode
         error = infrared_remote_load_signal(remote, signal, index);
         if(INFRARED_ERROR_PRESENT(error)) break;
 
-        error = infrared_remote_delete_signal(remote, index);
-        if(INFRARED_ERROR_PRESENT(error)) break;
+        const InfraredBatchTarget move_target = {
+            .signal_index = index,
+            .new_signal_index = new_index,
+            .signal_name = signal_name,
+            .signal = signal,
+        };
 
-        error = infrared_remote_insert_signal(remote, signal, signal_name, new_index);
+        error = infrared_remote_batch_start(
+            remote, infrared_remote_move_signal_callback, &move_target);
     } while(false);
 
     free(signal_name);
@@ -444,9 +494,12 @@ InfraredErrorCode infrared_remote_load(InfraredRemote* remote, const char* path)
 
         infrared_remote_set_path(remote, path);
         StringArray_reset(remote->signal_names);
+        SignalOffsetArray_reset(remote->signal_offsets);
 
         while(infrared_signal_read_name(ff, tmp) == InfraredErrorCodeNone) {
+            const size_t signal_offset = flipper_format_tell(ff);
             StringArray_push_back(remote->signal_names, furi_string_get_cstr(tmp));
+            SignalOffsetArray_push_back(remote->signal_offsets, signal_offset);
         }
     } while(false);
 

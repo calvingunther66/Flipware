@@ -1,0 +1,254 @@
+// Unit and JSDOM tests for static docs generation, link/image rewriting,
+// search indexing, client-side search UI, and stale-claim regressions.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { JSDOM } from "jsdom";
+
+import { render, parseHeadingAnchor, slugifyHeading } from "../public/js/markdown.js";
+import {
+  DOCS,
+  WEB_TOOLS,
+  REPO_BLOB_BASE,
+  rewriteDocHref,
+  createImageRewriter,
+  copyReferencedImages,
+  extractPlainTextExcerpt,
+  parseFaqItems,
+} from "../scripts/build-docs.mjs";
+import { searchDocs, buildSnippet, initDocsPage } from "../public/js/docs-page.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(here, "../..");
+const publicDir = path.join(here, "../public");
+const docsDir = path.join(publicDir, "docs");
+
+test("markdown parser strips Doxygen {#anchor} attributes and generates heading IDs", () => {
+  assert.deepEqual(parseHeadingAnchor("Key Combos {#key_combos}"), {
+    text: "Key Combos",
+    explicitId: "key_combos",
+  });
+  assert.equal(slugifyHeading("Hardware Reset + Software DFU"), "hardware-reset-software-dfu");
+
+  const headings = [];
+  const html = render("# Key Combos {#key_combos}\n\n## Basic combos\n\n## Basic combos\n", {
+    headingIds: true,
+    stripFirstH1: true,
+    onHeading: (h) => headings.push(h),
+  });
+
+  assert.equal(headings.length, 3);
+  assert.deepEqual(headings[0], { level: 1, id: "key_combos", text: "Key Combos" });
+  assert.deepEqual(headings[1], { level: 2, id: "basic-combos", text: "Basic combos" });
+  assert.deepEqual(headings[2], { level: 2, id: "basic-combos-2", text: "Basic combos" });
+  assert.doesNotMatch(html, /\{#key_combos\}/);
+  assert.doesNotMatch(html, /<h1\b/);
+  assert.match(html, /<h2 id="basic-combos">Basic combos<a class="heading-anchor" href="#basic-combos"/);
+  assert.match(html, /<h2 id="basic-combos-2">Basic combos<a class="heading-anchor" href="#basic-combos-2"/);
+});
+
+test("rewriteDocHref rewrites curated .md links to /docs/<slug>/ and resolves others to GitHub", () => {
+  assert.equal(rewriteDocHref("PasskeySecurity.md"), "/docs/passkey-security/");
+  assert.equal(rewriteDocHref("./AppsOnSDCard.md"), "/docs/apps-on-sd-card/");
+  assert.equal(rewriteDocHref("OTA.md#first-boot-flag"), "/docs/ota/#first-boot-flag");
+  assert.equal(rewriteDocHref("KeyCombo.md"), "/docs/key-combo/");
+  assert.equal(rewriteDocHref("#local-anchor"), "#local-anchor");
+  assert.equal(rewriteDocHref("https://flipware-fw.dev/vgm/"), "https://flipware-fw.dev/vgm/");
+  assert.equal(rewriteDocHref("javascript:alert(1)"), null);
+
+  // Uncurated repo links fall back to GitHub blob URLs
+  assert.equal(rewriteDocHref("HostAuthHardwareTest.md"), `${REPO_BLOB_BASE}documentation/HostAuthHardwareTest.md`);
+  assert.equal(rewriteDocHref("../CONTRIBUTING.md"), `${REPO_BLOB_BASE}CONTRIBUTING.md`);
+  assert.equal(rewriteDocHref("/ReadMe.md"), `${REPO_BLOB_BASE}ReadMe.md`);
+  assert.equal(
+    rewriteDocHref("/documentation/SubGHzRemoteProg.md"),
+    `${REPO_BLOB_BASE}documentation/SubGHzRemoteProg.md`,
+  );
+});
+
+test("markdown image rewriter maps documentation/images/ references and copies files", () => {
+  const referenced = new Set();
+  const rewriter = createImageRewriter(referenced);
+
+  const html = render("Diagram:\n\n![Submenu](images/submenu.png)\n![Dialog](./images/dialog.png)", {
+    rewriteImageSrc: rewriter,
+  });
+
+  assert.match(html, /<img src="\/docs\/images\/submenu\.png" alt="Submenu" loading="lazy">/);
+  assert.match(html, /<img src="\/docs\/images\/dialog\.png" alt="Dialog" loading="lazy">/);
+  assert.deepEqual([...referenced].sort(), ["dialog.png", "submenu.png"]);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flipware-docs-img-"));
+  try {
+    const copied = copyReferencedImages(referenced, path.join(repoRoot, "documentation"), tmpDir);
+    assert.deepEqual(copied.sort(), ["dialog.png", "submenu.png"]);
+    assert.ok(fs.existsSync(path.join(tmpDir, "images/submenu.png")));
+    assert.ok(fs.existsSync(path.join(tmpDir, "images/dialog.png")));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("generated docs pages, hub, and search-index.json meet all requirements and size budget", () => {
+  // Check docs hub
+  const hubHtml = fs.readFileSync(path.join(docsDir, "index.html"), "utf8");
+  const hubDoc = new JSDOM(hubHtml, { url: "https://flipware-fw.dev/docs/" }).window.document;
+  assert.ok(hubDoc.getElementById("docs-search-input"), "/docs/ has search input");
+
+  const webToolsSection = hubDoc.getElementById("web-tools");
+  assert.ok(webToolsSection, "/docs/ has #web-tools section");
+  const toolHrefs = [...webToolsSection.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+  for (const tool of WEB_TOOLS) {
+    assert.ok(toolHrefs.includes(tool.url), `/docs/ #web-tools includes ${tool.url}`);
+  }
+
+  // Check all 15 generated doc pages
+  for (const doc of DOCS) {
+    const filePath = path.join(docsDir, doc.slug, "index.html");
+    assert.ok(fs.existsSync(filePath), `generated ${doc.slug}/index.html exists`);
+    const html = fs.readFileSync(filePath, "utf8");
+    const dom = new JSDOM(html, { url: `https://flipware-fw.dev/docs/${doc.slug}/` }).window.document;
+    assert.ok(dom.querySelector("aside.docs-sidebar"), `${doc.slug}: has sidebar`);
+    assert.ok(dom.querySelector("aside.docs-toc"), `${doc.slug}: has right-rail TOC`);
+    const editLink = dom.querySelector("a.docs-edit-link");
+    assert.ok(editLink, `${doc.slug}: has Edit on GitHub link`);
+    assert.match(editLink.getAttribute("href"), new RegExp(`documentation/${doc.file.replace(".", "\\.")}$`));
+    assert.doesNotMatch(dom.querySelector("h1").textContent, /\{#/, `${doc.slug}: h1 has no raw {#anchor}`);
+  }
+
+  // Spot check rewritten link inside /docs/passkeys/ -> /docs/passkey-security/
+  const passkeysHtml = fs.readFileSync(path.join(docsDir, "passkeys/index.html"), "utf8");
+  assert.match(passkeysHtml, /href="\/docs\/passkey-security\/"/);
+
+  // Check search-index.json size and coverage
+  const indexPath = path.join(docsDir, "search-index.json");
+  const rawIndex = fs.readFileSync(indexPath, "utf8");
+  const byteSize = Buffer.byteLength(rawIndex, "utf8");
+  assert.ok(byteSize < 150 * 1024, `search-index.json (${byteSize} bytes) must be < 150 KB`);
+
+  const parsed = JSON.parse(rawIndex);
+  assert.ok(Array.isArray(parsed.entries), "search-index.json has entries array");
+  const urls = new Set(parsed.entries.map((e) => e.url));
+  for (const tool of WEB_TOOLS) {
+    assert.ok(urls.has(tool.url), `search-index.json includes tool ${tool.url}`);
+  }
+  for (const doc of DOCS) {
+    assert.ok(urls.has(`/docs/${doc.slug}/`), `search-index.json includes doc /docs/${doc.slug}/`);
+  }
+  assert.ok(parsed.entries.some((e) => e.category === "FAQ"), "search-index.json includes FAQ entries");
+  assert.ok(urls.has("/docs/#rebuild-fap"), "search-index.json includes rebuild .fap guide");
+});
+
+test("searchDocs returns fast ranked matches for passkey, DFU, VGM, and rebuild", () => {
+  const { entries } = JSON.parse(fs.readFileSync(path.join(docsDir, "search-index.json"), "utf8"));
+
+  for (const [query, expectedUrl] of [
+    ["passkey", "/docs/passkeys/"],
+    ["DFU", "/docs/key-combo/"],
+    ["VGM", "/vgm/"],
+    ["rebuild", "/docs/#rebuild-fap"],
+  ]) {
+    const t0 = performance.now();
+    const results = searchDocs(entries, query);
+    const elapsed = performance.now() - t0;
+    assert.ok(elapsed < 100, `search for "${query}" completed in ${elapsed.toFixed(2)} ms (< 100 ms)`);
+    assert.ok(results.length > 0, `search for "${query}" returned results`);
+    assert.ok(
+      results.some((r) => r.entry.url === expectedUrl),
+      `search for "${query}" includes ${expectedUrl} (got: ${results.map((r) => r.entry.url).join(", ")})`,
+    );
+  }
+
+  // Category filtering
+  const toolOnly = searchDocs(entries, "VGM", { category: "Web tools" });
+  assert.ok(toolOnly.length > 0);
+  assert.ok(toolOnly.every((r) => r.entry.category === "Web tools"));
+
+  // Snippet extraction
+  const snippet = buildSnippet("Prefix ".repeat(30) + "passkey enclave vault" + " suffix".repeat(30), ["passkey"]);
+  assert.match(snippet, /passkey/);
+  assert.ok(snippet.length <= 185);
+});
+
+test("docs-page.js handles / shortcut, category filters, sidebar collapse, and screen-reader announcements", async () => {
+  const html = fs.readFileSync(path.join(docsDir, "passkeys/index.html"), "utf8");
+  const { entries } = JSON.parse(fs.readFileSync(path.join(docsDir, "search-index.json"), "utf8"));
+
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/docs/passkeys/" });
+  const prevDoc = globalThis.document;
+  globalThis.document = dom.window.document;
+
+  try {
+    const doc = dom.window.document;
+    const { runSearch } = initDocsPage(doc, { entries });
+    const input = doc.getElementById("docs-search-input");
+    const resultsEl = doc.getElementById("docs-search-results");
+
+    // "/" keyboard shortcut focuses search input
+    doc.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }));
+    assert.equal(doc.activeElement, input, 'Pressing "/" focuses #docs-search-input');
+
+    // Searching renders highlighted results and announces count
+    input.value = "passkey";
+    await runSearch();
+    assert.equal(resultsEl.hidden, false);
+    assert.ok(resultsEl.querySelectorAll(".docs-result-item").length > 0);
+    assert.ok(resultsEl.querySelector("mark"), "Search results highlight matching terms with <mark>");
+
+    await new Promise((r) => setTimeout(r, 150));
+    const liveRegion = doc.getElementById("a11y-announce-polite");
+    assert.ok(liveRegion, "a11y-announce polite live region mounted");
+    assert.match(liveRegion.textContent, /result.*for "passkey"/i);
+
+    // Category filter click updates aria-pressed and filters results
+    const faqBtn = doc.querySelector('[data-docs-category="FAQ"]');
+    faqBtn.click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(faqBtn.getAttribute("aria-pressed"), "true");
+
+    // Collapsible sidebar group toggles aria-expanded and hidden
+    const toolsToggle = doc.querySelector('[data-toggle-group="web-tools"]');
+    const toolsList = doc.getElementById("group-web-tools");
+    assert.equal(toolsToggle.getAttribute("aria-expanded"), "true");
+    assert.equal(toolsList.hidden, false);
+    toolsToggle.click();
+    assert.equal(toolsToggle.getAttribute("aria-expanded"), "false");
+    assert.equal(toolsList.hidden, true);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("SECURITY.md, ReadMe.md, and faq/index.html have no stale contradictions", () => {
+  const security = fs.readFileSync(path.join(repoRoot, "SECURITY.md"), "utf8");
+  assert.doesNotMatch(security, /no Flipware release yet/i);
+  assert.match(security, /flpw-002/);
+  assert.match(security, /`dev`/);
+
+  const readme = fs.readFileSync(path.join(repoRoot, "ReadMe.md"), "utf8");
+  assert.doesNotMatch(readme, /no computer-side viewer/i);
+  assert.match(readme, /https:\/\/flipware-fw\.dev\/vgm\//);
+
+  const faq = fs.readFileSync(path.join(publicDir, "faq/index.html"), "utf8");
+  assert.doesNotMatch(faq, /Momentum &gt; Interface &gt; Asset Pack/);
+  assert.match(faq, /Flipware &gt; Interface &gt; Graphics &gt; Asset Pack/);
+});
+
+test("extractPlainTextExcerpt strips fenced code blocks", () => {
+  const excerpt = extractPlainTextExcerpt("# Title\n\nIntro paragraph.\n\n```c\nint secret_code_block = 42;\n```\n\nOutro.");
+  assert.match(excerpt, /Intro paragraph/);
+  assert.match(excerpt, /Outro/);
+  assert.doesNotMatch(excerpt, /secret_code_block/);
+});
+
+test("parseFaqItems decodes HTML entities in a single pass without double-unescaping", () => {
+  const items = parseFaqItems(
+    `<details id="entities"><summary>A &amp;lt;b&amp;gt; &amp; &mdash; B</summary><p>&amp;quot;hi&amp;quot; &lt;code&gt;x&lt;/code&gt; &#39;ok&#39;</p></details>`,
+  );
+  assert.equal(items.length, 1);
+  assert.equal(items[0].title, "A &lt;b&gt; & — B");
+  assert.equal(items[0].excerpt, "&quot;hi&quot; <code>x</code> 'ok'");
+});

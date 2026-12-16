@@ -37,6 +37,14 @@
         Install. Your settings and saved files are kept. No app needed.</p>
     </section>
 
+    <div id="unsupported-desktop" class="panel warn" role="alert" hidden>
+      <h2>This browser can't reach a Flipper over USB</h2>
+      <p>The web installer needs Web Serial, which Chrome, Edge, Opera and other Chromium browsers have on
+        Windows, macOS, Linux and ChromeOS. You can switch to a Chromium browser, or install below with
+        <a href="https://flipperzero.one/update">qFlipper</a> or your
+        <a href="/#install">SD card</a>.</p>
+    </div>
+
     <div id="workspace" class="update-workspace">
       <ol id="installer" class="flow">
       <li class="panel" id="step-firmware">
@@ -92,6 +100,25 @@
             <button type="button" id="copy-channel-url" class="btn-inline channel-url-copy">Copy</button>
           </div>
           <span id="channel-copy-status" class="sr-only" role="status" aria-live="polite"></span>
+        </div>
+      </li>
+
+      <li class="panel" id="step-desktop-fallback" hidden>
+        <h2><span class="num">2</span> Install on desktop</h2>
+        <p class="note">Download the selected release package to install with
+          <a href="https://flipperzero.one/update">qFlipper</a> or copy to your
+          <a href="/#install">SD card directly</a>, or subscribe to the update channel.</p>
+        <div class="desktop-fallback-actions">
+          <a id="desktop-download-link" class="btn primary desktop-download-btn" aria-disabled="true" tabindex="-1" download data-cta="desktop_download_tgz">Download .tgz package</a>
+        </div>
+        <hr class="bluetooth-divider">
+        <div class="channel-url-section">
+          <label class="channel-url-label" for="desktop-channel-url">qFlipper update channel</label>
+          <div class="channel-url-row">
+            <input id="desktop-channel-url" class="channel-url-input" type="text" readonly value="https://flipware-fw.dev/firmware/directory.json">
+            <button type="button" id="copy-desktop-channel-url" class="btn-inline channel-url-copy">Copy</button>
+          </div>
+          <span id="desktop-channel-copy-status" class="sr-only" role="status" aria-live="polite"></span>
         </div>
       </li>
 

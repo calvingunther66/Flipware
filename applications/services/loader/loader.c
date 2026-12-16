@@ -32,6 +32,10 @@ static const char* loader_find_external_application_by_name(const char* app_name
         }
     }
 
+    if(strcmp(app_name, "U2F") == 0) {
+        return loader_find_external_application_by_name("U2F / Passkeys");
+    }
+
     return NULL;
 }
 

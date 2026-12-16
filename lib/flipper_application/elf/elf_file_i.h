@@ -31,6 +31,12 @@ struct ELFSection {
 
 DICT_DEF2(ELFSectionDict, const char*, M_CSTR_OPLIST, ELFSection, M_POD_OPLIST)
 
+typedef struct {
+    Elf32_Off offset;
+    Elf32_Word size;
+    bool present;
+} ELFSectionSpan;
+
 struct ELFFile {
     size_t sections_count;
     off_t section_table;
@@ -56,6 +62,10 @@ struct ELFFile {
     ELFSection* init_array;
     ELFSection* fini_array;
 
+    ELFSectionSpan fapmeta_span;
+    ELFSectionSpan fapassets_span;
+
+    bool section_table_scanned;
     bool init_array_called;
 };
 
