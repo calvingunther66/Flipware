@@ -7,6 +7,7 @@
 #include <toolbox/stream/file_stream.h>
 #include <toolbox/dir_walk.h>
 #include <toolbox/md5_calc.h>
+#include <toolbox/crc32_calc.h>
 #include <mbedtls/md5.h>
 
 #include <assert.h>
@@ -470,6 +471,21 @@ static void md5_to_hex(const unsigned char digest[16], char hex[33]) {
     hex[32] = '\0';
 }
 
+typedef struct {
+    size_t count;
+    uint8_t last_value;
+    bool strictly_increasing;
+} CrcProgressTracker;
+
+static void crc_progress_tracker_cb(const uint8_t progress, void* context) {
+    CrcProgressTracker* tracker = context;
+    if(tracker->count > 0 && progress <= tracker->last_value) {
+        tracker->strictly_increasing = false;
+    }
+    tracker->last_value = progress;
+    tracker->count++;
+}
+
 /* ---- Test 1: 64 KiB benchmark & 8x IPC reduction ---- */
 
 static void test_64k_benchmark_and_8x_reduction(void) {
@@ -623,6 +639,38 @@ static void test_64k_benchmark_and_8x_reduction(void) {
     furi_string_free(hex_out);
     storage_file_free(f_md5);
 
+    /* --- 1e. crc32_calc_file: 512B baseline vs 4096B adaptive --- */
+    uint32_t ref_crc = crc32_calc_buffer(0, payload, size_64k);
+    File* f_crc = storage_file_alloc(&g_storage);
+    assert(storage_file_open(f_crc, "/ext/src64k.bin", FSAM_READ, FSOM_OPEN_EXISTING));
+
+    g_mock_max_free_block = 5119;
+    fs_reset_metrics();
+    reset_alloc_stats();
+    CrcProgressTracker crc_prog_512 = {.strictly_increasing = true};
+    uint32_t crc_512 = crc32_calc_file(f_crc, crc_progress_tracker_cb, &crc_prog_512);
+    size_t crc_512_r = g_metrics.read_ipc_calls;
+    assert(crc_512 == ref_crc);
+    assert(crc_512_r == 128);
+    assert(g_metrics.max_read_chunk == 512);
+    assert(g_alloc_count_512 == 1 && g_alloc_count_4096 == 0);
+    assert(crc_prog_512.strictly_increasing);
+    assert(crc_prog_512.count <= 100 && crc_prog_512.last_value == 100);
+
+    g_mock_max_free_block = 65536;
+    fs_reset_metrics();
+    reset_alloc_stats();
+    CrcProgressTracker crc_prog_4k = {.strictly_increasing = true};
+    uint32_t crc_4k = crc32_calc_file(f_crc, crc_progress_tracker_cb, &crc_prog_4k);
+    size_t crc_4k_r = g_metrics.read_ipc_calls;
+    assert(crc_4k == ref_crc);
+    assert(crc_4k_r == 16);
+    assert(g_metrics.max_read_chunk == 4096);
+    assert(g_alloc_count_4096 == 1 && g_alloc_count_512 == 0);
+    assert(crc_prog_4k.strictly_increasing);
+    assert(crc_prog_4k.count == 16 && crc_prog_4k.last_value == 100);
+    storage_file_free(f_crc);
+
     printf(
         "64 KiB stream_copy:               512B=(%zu R, %zu W) -> 4096B=(%zu R, %zu W) [%.1fx fewer calls]\n",
         stream_512_r,
@@ -644,6 +692,13 @@ static void test_64k_benchmark_and_8x_reduction(void) {
         md5_4k_data_r,
         md5_4k_total_r,
         (double)md5_512_data_r / (double)md5_4k_data_r);
+    printf(
+        "64 KiB crc32_calc_file:           512B=(%zu R, %zu cb) -> 4096B=(%zu R, %zu cb) [%.1fx fewer reads]\n",
+        crc_512_r,
+        crc_prog_512.count,
+        crc_4k_r,
+        crc_prog_4k.count,
+        (double)crc_512_r / (double)crc_4k_r);
 
     free(payload);
     printf("PASS test_64k_benchmark_and_8x_reduction\n");
@@ -717,6 +772,18 @@ static void test_low_ram_fallback_thresholds(void) {
         assert(g_alloc_count_512 == (expect_4k ? 0u : 1u));
         assert(memcmp(digest, ref_digest, 16) == 0);
         storage_file_free(f_md5);
+
+        /* crc32_calc_file */
+        uint32_t ref_crc = crc32_calc_buffer(0, payload, size);
+        fs_reset_metrics();
+        File* f_crc = storage_file_alloc(&g_storage);
+        assert(storage_file_open(f_crc, "/ext/in.bin", FSAM_READ, FSOM_OPEN_EXISTING));
+        reset_alloc_stats();
+        assert(crc32_calc_file(f_crc, NULL, NULL) == ref_crc);
+        assert(g_metrics.read_ipc_calls == expect_chunks);
+        assert(g_alloc_count_4096 == (expect_4k ? 1u : 0u));
+        assert(g_alloc_count_512 == (expect_4k ? 0u : 1u));
+        storage_file_free(f_crc);
     }
 
     free(payload);
@@ -768,6 +835,28 @@ static void test_small_transfer_allocates_512b(void) {
         storage_file_free(f_dst);
         mf = fs_find("/ext/small_f.bin");
         assert(mf && mf->size == sz && (sz == 0 || memcmp(mf->data, payload, sz) == 0));
+
+        /* crc32_calc_file */
+        File* f_crc = storage_file_alloc(&g_storage);
+        assert(storage_file_open(f_crc, "/ext/small.bin", FSAM_READ, FSOM_OPEN_EXISTING));
+        fs_reset_metrics();
+        reset_alloc_stats();
+        CrcProgressTracker prog = {.strictly_increasing = true};
+        uint32_t crc = crc32_calc_file(f_crc, crc_progress_tracker_cb, &prog);
+        uint32_t expected_crc = (sz == 0) ? 0u : crc32_calc_buffer(0, payload, sz);
+        assert(crc == expected_crc);
+        assert(g_alloc_count_4096 == 0);
+        if(sz == 0) {
+            assert(g_alloc_count_512 == 0);
+            assert(g_metrics.read_ipc_calls == 0);
+            assert(prog.count == 0);
+        } else {
+            assert(g_alloc_count_512 == 1);
+            assert(g_alloc_max_size == 512);
+            assert(g_metrics.read_ipc_calls == 1);
+            assert(prog.count == 1 && prog.last_value == 100);
+        }
+        storage_file_free(f_crc);
     }
 
     /* size == 513 with plenty of heap must upgrade to 4096B and finish in 1 read + 1 write */
@@ -798,6 +887,15 @@ static void test_small_transfer_allocates_512b(void) {
     assert(g_metrics.read_ipc_calls == 1 && g_metrics.write_ipc_calls == 1);
     storage_file_free(f_src);
     storage_file_free(f_dst);
+
+    File* f_crc = storage_file_alloc(&g_storage);
+    assert(storage_file_open(f_crc, "/ext/513.bin", FSAM_READ, FSOM_OPEN_EXISTING));
+    fs_reset_metrics();
+    reset_alloc_stats();
+    assert(crc32_calc_file(f_crc, NULL, NULL) == crc32_calc_buffer(0, payload, sz_513));
+    assert(g_alloc_count_4096 == 1 && g_alloc_count_512 == 0);
+    assert(g_metrics.read_ipc_calls == 1);
+    storage_file_free(f_crc);
 
     printf("PASS test_small_transfer_allocates_512b\n");
 }
@@ -856,6 +954,22 @@ static void test_boundary_sizes_and_cursors(void) {
             assert(err == FSE_OK);
             assert(memcmp(digest, ref_digest, 16) == 0);
             storage_file_free(f_md5);
+
+            /* crc32_calc_file (both with and without progress_cb) */
+            uint32_t ref_crc = (sz == 0) ? 0u : crc32_calc_buffer(0, payload, sz);
+            File* f_crc = storage_file_alloc(&g_storage);
+            assert(storage_file_open(f_crc, "/ext/b.bin", FSAM_READ, FSOM_OPEN_EXISTING));
+            CrcProgressTracker prog = {.strictly_increasing = true};
+            assert(crc32_calc_file(f_crc, crc_progress_tracker_cb, &prog) == ref_crc);
+            assert(prog.strictly_increasing);
+            if(sz == 0) {
+                assert(prog.count == 0);
+            } else {
+                assert(prog.count >= 1 && prog.count <= 100);
+                assert(prog.last_value == 100);
+            }
+            assert(crc32_calc_file(f_crc, NULL, NULL) == ref_crc);
+            storage_file_free(f_crc);
         }
 
         /* Non-zero initial cursor position slice copy */
@@ -974,8 +1088,74 @@ static void test_error_and_partial_transfer_propagation(void) {
     assert(err == FSE_INTERNAL);
     storage_file_free(f_md5);
 
+    /* 5f. crc32_calc_file short read and read error */
+    fs_reset_all();
+    fs_put_file("/ext/crc_short.bin", payload, size);
+    File* f_crc = storage_file_alloc(&g_storage);
+    assert(storage_file_open(f_crc, "/ext/crc_short.bin", FSAM_READ, FSOM_OPEN_EXISTING));
+    fs_reset_metrics();
+    g_short_read_on_call = 2;
+    g_short_read_limit = 777;
+    CrcProgressTracker short_prog = {.strictly_increasing = true};
+    assert(
+        crc32_calc_file(f_crc, crc_progress_tracker_cb, &short_prog) ==
+        crc32_calc_buffer(0, payload, size));
+    assert(short_prog.strictly_increasing && short_prog.last_value == 100);
+
+    fs_reset_metrics();
+    g_fail_read_on_call = 2;
+    g_fail_read_error = FSE_INTERNAL;
+    /* Only first 4,096 bytes are hashed before read error returns 0 bytes and breaks */
+    assert(crc32_calc_file(f_crc, NULL, NULL) == crc32_calc_buffer(0, payload, 4096));
+    assert(storage_file_get_error(f_crc) == FSE_INTERNAL);
+    storage_file_free(f_crc);
+
     free(payload);
     printf("PASS test_error_and_partial_transfer_propagation\n");
+}
+
+/* ---- Test 6: Bounded progress_cb invocations on large file (512 KiB) ---- */
+
+static void test_crc32_progress_cb_bounded(void) {
+    const size_t size_512k = 512u * 1024u;
+    uint8_t* payload = calloc(1, size_512k);
+    assert(payload != NULL);
+    fill_pattern(payload, size_512k, 0x11223344u);
+    uint32_t ref_crc = crc32_calc_buffer(0, payload, size_512k);
+
+    fs_reset_all();
+    fs_put_file("/ext/big512k.bin", payload, size_512k);
+
+    File* f_crc = storage_file_alloc(&g_storage);
+    assert(storage_file_open(f_crc, "/ext/big512k.bin", FSAM_READ, FSOM_OPEN_EXISTING));
+
+    /* Low-heap 512B mode: 1,024 reads, but progress_cb must fire at most 100 times */
+    g_mock_max_free_block = 5119;
+    fs_reset_metrics();
+    CrcProgressTracker prog_512 = {.strictly_increasing = true};
+    assert(crc32_calc_file(f_crc, crc_progress_tracker_cb, &prog_512) == ref_crc);
+    assert(g_metrics.read_ipc_calls == 1024);
+    assert(prog_512.strictly_increasing);
+    assert(prog_512.count == 100 && prog_512.last_value == 100);
+
+    /* High-heap 4096B mode: 128 reads, progress_cb still bounded <= 100 */
+    g_mock_max_free_block = 65536;
+    fs_reset_metrics();
+    CrcProgressTracker prog_4k = {.strictly_increasing = true};
+    assert(crc32_calc_file(f_crc, crc_progress_tracker_cb, &prog_4k) == ref_crc);
+    assert(g_metrics.read_ipc_calls == 128);
+    assert(prog_4k.strictly_increasing);
+    assert(prog_4k.count == 100 && prog_4k.last_value == 100);
+
+    storage_file_free(f_crc);
+    free(payload);
+    printf(
+        "512 KiB crc32_calc_file progress_cb: 512B=(%zu reads -> %zu cb), 4096B=(%zu reads -> %zu cb)\n",
+        (size_t)1024,
+        prog_512.count,
+        (size_t)128,
+        prog_4k.count);
+    printf("PASS test_crc32_progress_cb_bounded\n");
 }
 
 int main(void) {
@@ -984,5 +1164,6 @@ int main(void) {
     test_small_transfer_allocates_512b();
     test_boundary_sizes_and_cursors();
     test_error_and_partial_transfer_propagation();
+    test_crc32_progress_cb_bounded();
     return 0;
 }
