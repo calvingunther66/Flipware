@@ -62,10 +62,40 @@ definitions and is GPL-3.0 like the rest of the repository.
 
 ```bash
 cd website
-npm ci                 # test dependencies only
+npm ci                 # test and deploy dependencies (including pinned wrangler)
 npm test
-npx wrangler dev       # local preview with the Worker, at http://localhost:8787
+npm run dev            # local preview with the Worker, at http://localhost:8787
 ```
 
-Deploying is manual: `npx wrangler deploy` from this folder, by the owner of
-the Cloudflare account.
+## Deployment
+
+Pushes to `dev` that change `website/**` (or `assets/protobuf` /
+`.github/workflows/website.yml`) automatically deploy the `flipware-site` Worker
+to [flipware-fw.dev](https://flipware-fw.dev) via
+`.github/workflows/website.yml` after both `website-tests` and `demo-tests`
+pass. Pull requests run the test jobs only and never access Cloudflare
+credentials. After `wrangler deploy` finishes, the workflow runs
+`npm run smoke-check` against `https://flipware-fw.dev` to verify HTTP 200 on
+`/`, `/apps/`, `/asset-packs/`, `/files/`, `/cli/`, `/vgm/`, `/demo/`, and
+`/firmware/directory.json`.
+
+Required GitHub Actions secrets (configured as repository secrets or on the
+`production` GitHub Environment):
+
+- `CLOUDFLARE_API_TOKEN`: Cloudflare API token scoped to deploy the
+  `flipware-site` Worker (Workers Scripts: Edit).
+- `CLOUDFLARE_ACCOUNT_ID`: Cloudflare account ID owning `flipware-site`.
+
+Worker runtime secrets (such as the optional `GITHUB_TOKEN` for `/api/releases`)
+remain managed in Cloudflare and are not overwritten by `wrangler deploy`. The
+separate `flipware-demo` container Worker in `website/demo/` is not deployed by
+this workflow (see [demo/README.md](demo/README.md)).
+
+### Manual re-deploy
+
+- **In GitHub Actions**: open the **Website** workflow, click **Run workflow**,
+  select branch `dev`, and run it (`workflow_dispatch`). This re-runs the test
+  jobs, deploys `website/wrangler.jsonc`, and verifies live route health.
+- **Local fallback**: from `website/`, run `npm ci && npm run deploy` (or
+  `npx wrangler deploy`) using Cloudflare credentials with access to the
+  account.
