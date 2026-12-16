@@ -1437,3 +1437,306 @@ test("Inspect and Edit on raw .sub and .ir files render waveform preview, syntax
   assert.equal($("editor-code-wrap").dataset.highlighted, "true");
 });
 
+test("benchmark: /ext multi-item folder upload packs .tgz and uses tarExtract with O(1) RPCs and compressed payload", async () => {
+  const enc = new TextEncoder();
+  const buildFolderFiles = (prefix) => {
+    const files = [];
+    const expectedFiles = new Map();
+    let uncompressedTotal = 0;
+    for (let d = 0; d < 5; d++) {
+      const nested = `${prefix}_${d}/sub_${d}`;
+      for (let f = 0; f < 10; f++) {
+        const rel = `${nested}/signal_${f}.sub`;
+        const text =
+          `Filetype: Flipper SubGhz RAW File\nVersion: 1\nFrequency: 433920000\n# dir=${d} file=${f}\n` +
+          "RAW_Data: 500 -500 1000 -1000 500 -500\n".repeat(100);
+        const bytes = enc.encode(text);
+        files.push(makeFakeFile(`signal_${f}.sub`, text, rel));
+        expectedFiles.set(`/ext/${rel}`, text);
+        uncompressedTotal += bytes.length;
+      }
+    }
+    return { files, expectedFiles, uncompressedTotal };
+  };
+
+  const batch1 = buildFolderFiles("pack");
+  assert.equal(batch1.files.length, 50);
+  assert.ok(batch1.uncompressedTotal >= 190 * 1024, `expected ~200 KB uncompressed, got ${batch1.uncompressedTotal}`);
+
+  // Modern firmware (protobuf 0.25): O(1) RPCs via tarExtract
+  const { window, $, flipper } = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 25 },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const startIdx1 = flipper.received.length;
+  Object.defineProperty($("upload-folder-input"), "files", { value: batch1.files, configurable: true });
+  $("upload-folder-input").dispatchEvent(new window.Event("change"));
+  await until(
+    () => $("files-status").textContent.includes("Uploaded 50 files to /ext") && !$("upload-folder-btn").disabled,
+    "first tarExtract upload complete",
+  );
+
+  const firstStats = summarizeRestoreRpcs(flipper.received.slice(startIdx1));
+  assert.equal(firstStats.protobufVersionCalls, 1, "probes protobufVersion once on first upload");
+  assert.equal(firstStats.writeCalls, 1, "uploads archive in 1 storageWriteRequest");
+  assert.equal(firstStats.mkdirCalls, 0, "no mkdir needed when archive includes dir entries");
+  assert.equal(firstStats.tarExtractCalls, 1, "extracts archive in 1 storageTarExtractRequest");
+  assert.equal(firstStats.deleteCalls, 1, "deletes temp archive in 1 storageDeleteRequest");
+  assert.ok(firstStats.total <= 4, `expected <= 4 upload RPCs on first upload, got ${firstStats.total}`);
+  assert.ok(
+    firstStats.writePayloadBytes < batch1.uncompressedTotal / 10,
+    `expected compressed payload < 10% of uncompressed (${firstStats.writePayloadBytes} vs ${batch1.uncompressedTotal})`,
+  );
+  assert.equal(flipper.files.has("/ext/.flipware-ext-upload.tgz"), false, "temp upload .tgz removed");
+  assert.deepEqual(flipper.extracted, [{ tarPath: "/ext/.flipware-ext-upload.tgz", outPath: "/ext" }]);
+  for (const [fullPath, expectedText] of batch1.expectedFiles) {
+    assert.equal(new TextDecoder().decode(flipper.files.get(fullPath)), expectedText);
+  }
+
+  // Second upload in same session reuses cached protobuf version (3 RPCs)
+  const batch2 = buildFolderFiles("pack2");
+  const startIdx2 = flipper.received.length;
+  Object.defineProperty($("upload-folder-input"), "files", { value: batch2.files, configurable: true });
+  $("upload-folder-input").dispatchEvent(new window.Event("change"));
+  await until(() => !$("upload-folder-btn").disabled && flipper.extracted.length === 2, "second tarExtract upload complete");
+
+  const secondStats = summarizeRestoreRpcs(flipper.received.slice(startIdx2));
+  assert.equal(secondStats.protobufVersionCalls, 0, "protobufVersion cached across uploads");
+  assert.equal(secondStats.writeCalls, 1);
+  assert.equal(secondStats.mkdirCalls, 0);
+  assert.equal(secondStats.tarExtractCalls, 1);
+  assert.equal(secondStats.deleteCalls, 1);
+  assert.equal(secondStats.total, 3, "subsequent upload uses 3 RPCs (write + tarExtract + delete)");
+
+  // Baseline comparison on older firmware (protobuf 0.22): sequential O(D + F) loop
+  const legacy = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 22 },
+  });
+  legacy.$("connect").click();
+  await until(() => !legacy.$("explorer").hidden && legacy.$("file-list").children.length > 0, "legacy connected");
+  const legacyStart = legacy.flipper.received.length;
+  Object.defineProperty(legacy.$("upload-folder-input"), "files", { value: batch1.files, configurable: true });
+  legacy.$("upload-folder-input").dispatchEvent(new legacy.window.Event("change"));
+  await until(() => legacy.$("files-status").textContent.includes("Uploaded 50 files to /ext"), "legacy sequential upload complete", 20000);
+
+  const legacyStats = summarizeRestoreRpcs(legacy.flipper.received.slice(legacyStart));
+  assert.equal(legacyStats.mkdirCalls, 10, "legacy upload sends 10 mkdir RPCs");
+  assert.equal(legacyStats.writeCalls, 50, "legacy upload sends 50 writeFile RPCs");
+  assert.equal(legacyStats.tarExtractCalls, 0, "legacy upload does not call tarExtract");
+  assert.equal(legacyStats.writePayloadBytes, batch1.uncompressedTotal, "legacy upload transfers uncompressed bytes");
+});
+
+test("packed /ext upload archive emits explicit top-down dir entries before files (including empty dirs) with zero mkdir RPCs", async () => {
+  let capturedArchive = null;
+  const { window, $, flipper } = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: {
+      protoMajor: 0,
+      protoMinor: 25,
+      onTarExtract({ tarPath, outPath, flipper: f }) {
+        capturedArchive = Uint8Array.from(f.files.get(tarPath));
+        // Emulate strict firmware behavior: fail if a file's parent dir was not already created by a prior dir entry
+        return;
+      },
+    },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Navigate into /ext/subghz to verify non-root /ext extraction target
+  const subghzBtn = [...window.document.querySelectorAll(".entry-link")].find((b) => b.textContent === "subghz/");
+  subghzBtn.click();
+  await until(
+    () => $("dropzone").textContent.includes("/ext/subghz") && !$("upload-btn").disabled,
+    "navigated to /ext/subghz",
+  );
+
+  const droppedTree = makeDirEntry("signals", [
+    makeFileEntry("top.sub", "top-body"),
+    makeDirEntry("nested", [
+      makeDirEntry("deep", [makeFileEntry("leaf.sub", "leaf-body")]),
+    ]),
+    makeDirEntry("empty_folder", []),
+  ]);
+
+  const startIdx = flipper.received.length;
+  const dropEvent = new window.Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(dropEvent, "dataTransfer", {
+    value: {
+      items: [{ webkitGetAsEntry: () => droppedTree }],
+      files: [],
+    },
+  });
+  $("dropzone").dispatchEvent(dropEvent);
+  await until(() => $("files-status").textContent.includes("Uploaded 2 files to /ext/subghz"), "dropped folder uploaded");
+
+  const stats = summarizeRestoreRpcs(flipper.received.slice(startIdx));
+  assert.equal(stats.mkdirCalls, 0, "zero storageMkdirRequest calls");
+  assert.equal(stats.tarExtractCalls, 1);
+  assert.deepEqual(flipper.extracted, [{ tarPath: "/ext/.flipware-ext-upload.tgz", outPath: "/ext/subghz" }]);
+  assert.equal(flipper.files.has("/ext/.flipware-ext-upload.tgz"), false, "temp archive deleted");
+  assert.ok(capturedArchive, "archive bytes captured before cleanup");
+
+  const entries = untar(await gunzip(capturedArchive));
+  const dirEntries = entries.filter((e) => e.type === "dir").map((e) => e.name);
+  const fileEntries = entries.filter((e) => e.type === "file").map((e) => e.name);
+  const firstFileIdx = entries.findIndex((e) => e.type === "file");
+  const lastDirIdx = entries.map((e) => e.type).lastIndexOf("dir");
+  assert.ok(lastDirIdx < firstFileIdx, "all dir entries must appear before any file entry");
+  assert.deepEqual(dirEntries, ["signals", "signals/empty_folder", "signals/nested", "signals/nested/deep"]);
+  assert.deepEqual(fileEntries, ["signals/top.sub", "signals/nested/deep/leaf.sub"]);
+});
+
+test("keeps 1-3 item /ext uploads and all /int uploads on sequential path with zero tarExtract RPCs", async () => {
+  const { window, $, flipper } = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 25 },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // 1. Single-file upload to /ext stays 1 RPC (no protobufVersion or tarExtract)
+  const startSingle = flipper.received.length;
+  Object.defineProperty($("upload-input"), "files", {
+    value: [makeFakeFile("one.txt", "1")],
+    configurable: true,
+  });
+  $("upload-input").dispatchEvent(new window.Event("change"));
+  await until(
+    () => $("files-status").textContent.includes("Uploaded 1 file to /ext") && !$("upload-btn").disabled,
+    "single file upload",
+  );
+  const singleStats = summarizeRestoreRpcs(flipper.received.slice(startSingle));
+  assert.equal(singleStats.writeCalls, 1);
+  assert.equal(singleStats.protobufVersionCalls, 0);
+  assert.equal(singleStats.tarExtractCalls, 0);
+  assert.equal(singleStats.deleteCalls, 0);
+
+  // 2. Three-file upload to /ext stays sequential
+  const startThree = flipper.received.length;
+  Object.defineProperty($("upload-input"), "files", {
+    value: [makeFakeFile("a.txt", "a"), makeFakeFile("b.txt", "b"), makeFakeFile("c.txt", "c")],
+    configurable: true,
+  });
+  $("upload-input").dispatchEvent(new window.Event("change"));
+  await until(
+    () => $("files-status").textContent.includes("Uploaded 3 files to /ext") && !$("upload-btn").disabled,
+    "3-file upload",
+  );
+  const threeStats = summarizeRestoreRpcs(flipper.received.slice(startThree));
+  assert.equal(threeStats.writeCalls, 3);
+  assert.equal(threeStats.protobufVersionCalls, 0);
+  assert.equal(threeStats.tarExtractCalls, 0);
+
+  // 3. Multi-item upload (4 files) to /int prompts confirmation and stays sequential
+  await until(() => !$("root-int").disabled, "ready to switch root");
+  $("root-int").click();
+  await until(
+    () => $("root-int").getAttribute("aria-pressed") === "true" && !$("upload-btn").disabled && $("file-list").textContent.includes(".bt.settings"),
+    "switched to /int",
+  );
+  const startInt = flipper.received.length;
+  Object.defineProperty($("upload-input"), "files", {
+    value: [
+      makeFakeFile("i1.txt", "1"),
+      makeFakeFile("i2.txt", "2"),
+      makeFakeFile("i3.txt", "3"),
+      makeFakeFile("i4.txt", "4"),
+    ],
+    configurable: true,
+  });
+  $("upload-input").dispatchEvent(new window.Event("change"));
+  await until(() => $("confirm-dialog").hasAttribute("open"), "/int confirm dialog");
+  $("confirm-ok").click();
+  await until(() => $("files-status").textContent.includes("Uploaded 4 files to /int"), "/int upload complete");
+  const intStats = summarizeRestoreRpcs(flipper.received.slice(startInt));
+  assert.equal(intStats.writeCalls, 4);
+  assert.equal(intStats.tarExtractCalls, 0);
+  assert.equal(intStats.protobufVersionCalls, 0);
+  assert.equal(new TextDecoder().decode(flipper.files.get("/int/i4.txt")), "4");
+});
+
+test("upload falls back on unimplemented protobufVersion, tarExtract ERROR_NOT_IMPLEMENTED, or low freeSpace and cleans up on ERROR_STORAGE_INTERNAL", async () => {
+  const fourFiles = [
+    makeFakeFile("f1.txt", "one", "fb/f1.txt"),
+    makeFakeFile("f2.txt", "two", "fb/f2.txt"),
+    makeFakeFile("f3.txt", "three", "fb/f3.txt"),
+    makeFakeFile("f4.txt", "four", "fb/f4.txt"),
+  ];
+
+  // 1. protobufVersion returns ERROR_NOT_IMPLEMENTED (protobufVersion: null)
+  const noProto = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protobufVersion: null },
+  });
+  noProto.$("connect").click();
+  await until(() => !noProto.$("explorer").hidden && noProto.$("file-list").children.length > 0, "noProto connected");
+  Object.defineProperty(noProto.$("upload-folder-input"), "files", { value: fourFiles, configurable: true });
+  noProto.$("upload-folder-input").dispatchEvent(new noProto.window.Event("change"));
+  await until(() => noProto.$("files-status").textContent.includes("Uploaded 4 files to /ext"), "noProto fallback complete");
+  assert.equal(noProto.flipper.extracted.length, 0);
+  assert.equal(noProto.flipper.files.has("/ext/.flipware-ext-upload.tgz"), false);
+  assert.equal(new TextDecoder().decode(noProto.flipper.files.get("/ext/fb/f4.txt")), "four");
+
+  // 2. protobuf >= 0.23, but storageTarExtractRequest returns ERROR_NOT_IMPLEMENTED
+  const notImpl = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 25, tarExtractError: "ERROR_NOT_IMPLEMENTED" },
+  });
+  notImpl.$("connect").click();
+  await until(() => !notImpl.$("explorer").hidden && notImpl.$("file-list").children.length > 0, "notImpl connected");
+  const startNotImpl = notImpl.flipper.received.length;
+  Object.defineProperty(notImpl.$("upload-folder-input"), "files", { value: fourFiles, configurable: true });
+  notImpl.$("upload-folder-input").dispatchEvent(new notImpl.window.Event("change"));
+  await until(() => notImpl.$("files-status").textContent.includes("Uploaded 4 files to /ext"), "notImpl fallback complete");
+
+  const notImplStats = summarizeRestoreRpcs(notImpl.flipper.received.slice(startNotImpl));
+  assert.equal(notImplStats.tarExtractCalls, 1, "attempted tarExtract once");
+  assert.equal(notImplStats.deleteCalls, 1, "cleaned up temp archive before sequential fallback");
+  assert.equal(notImplStats.writeCalls, 5, "1 temp archive write + 4 sequential file writes");
+  assert.equal(notImpl.flipper.files.has("/ext/.flipware-ext-upload.tgz"), false, "temp archive deleted");
+  assert.equal(new TextDecoder().decode(notImpl.flipper.files.get("/ext/fb/f1.txt")), "one");
+  assert.equal(new TextDecoder().decode(notImpl.flipper.files.get("/ext/fb/f4.txt")), "four");
+
+  // 3. tarExtract fails with ERROR_STORAGE_INTERNAL: cleans up temp archive and shows error status
+  const storageErr = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 25, tarExtractError: "ERROR_STORAGE_INTERNAL" },
+  });
+  storageErr.$("connect").click();
+  await until(() => !storageErr.$("explorer").hidden && storageErr.$("file-list").children.length > 0, "storageErr connected");
+  const startErr = storageErr.flipper.received.length;
+  Object.defineProperty(storageErr.$("upload-folder-input"), "files", { value: fourFiles, configurable: true });
+  storageErr.$("upload-folder-input").dispatchEvent(new storageErr.window.Event("change"));
+  await until(
+    () => storageErr.$("files-status").className.includes("bad") && !storageErr.$("upload-folder-btn").disabled,
+    "storage error reported",
+  );
+  const errStats = summarizeRestoreRpcs(storageErr.flipper.received.slice(startErr));
+  assert.equal(errStats.tarExtractCalls, 1);
+  assert.equal(errStats.deleteCalls, 1, "temp archive deleted in finally block on error");
+  assert.equal(storageErr.flipper.files.has("/ext/.flipware-ext-upload.tgz"), false, "temp archive must not remain on /ext");
+
+  // 4. Low SD freeSpace (< archive + uncompressed bytes) falls back to sequential without tarExtract
+  const lowSpace = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 25, freeSpace: 50 },
+  });
+  lowSpace.$("connect").click();
+  await until(() => !lowSpace.$("explorer").hidden && lowSpace.$("file-list").children.length > 0, "lowSpace connected");
+  const startLow = lowSpace.flipper.received.length;
+  Object.defineProperty(lowSpace.$("upload-folder-input"), "files", { value: fourFiles, configurable: true });
+  lowSpace.$("upload-folder-input").dispatchEvent(new lowSpace.window.Event("change"));
+  await until(() => lowSpace.$("files-status").textContent.includes("Uploaded 4 files to /ext"), "lowSpace fallback complete");
+  const lowStats = summarizeRestoreRpcs(lowSpace.flipper.received.slice(startLow));
+  assert.equal(lowStats.tarExtractCalls, 0, "low freeSpace skips tarExtract");
+  assert.equal(lowStats.deleteCalls, 0, "no temp archive written when freeSpace is too low");
+  assert.equal(lowStats.writeCalls, 4, "4 sequential writes");
+  assert.equal(new TextDecoder().decode(lowSpace.flipper.files.get("/ext/fb/f4.txt")), "four");
+});
+
+

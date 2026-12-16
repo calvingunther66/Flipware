@@ -22,6 +22,8 @@ const INT_BACKUP_TEMP = "/ext/.flipware-int-backup.tar";
 const INT_RESTORE_TEMP = "/ext/.flipware-int-restore.tar";
 const EXT_RESTORE_TEMP_TGZ = "/ext/.flipware-ext-restore.tgz";
 const EXT_RESTORE_TEMP_TAR = "/ext/.flipware-ext-restore.tar";
+const EXT_UPLOAD_TEMP_TGZ = "/ext/.flipware-ext-upload.tgz";
+const TAR_UPLOAD_MIN_ITEMS = 4;
 export const MAX_EDITOR_BYTES = 512 * 1024;
 export const EDITABLE_EXTENSIONS = new Set([
   ".sub", ".ir", ".nfc", ".rfid", ".ibtn",
@@ -910,6 +912,60 @@ async function downloadFolder(entry) {
   });
 }
 
+function collectUploadDirs(normalizedDirs, normalizedFiles) {
+  const dirSet = new Set();
+  const addPrefixes = (parts, count) => {
+    let cur = "";
+    for (let i = 0; i < count; i++) {
+      cur = cur ? `${cur}/${parts[i]}` : parts[i];
+      dirSet.add(cur);
+    }
+  };
+  for (const d of normalizedDirs) {
+    const parts = d.split("/").filter(Boolean);
+    addPrefixes(parts, parts.length);
+  }
+  for (const f of normalizedFiles) {
+    const parts = f.relPath.split("/").filter(Boolean);
+    addPrefixes(parts, parts.length - 1);
+  }
+  return [...dirSet].sort((a, b) => {
+    const depthDiff = a.split("/").length - b.split("/").length;
+    if (depthDiff !== 0) return depthDiff;
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+}
+
+async function uploadSequential(normalizedDirs, normalizedFiles, preloadedBytes = null) {
+  const ensureDir = createEnsureDir(state.session, state.path);
+  for (const d of normalizedDirs) {
+    setProgress(0, `Creating folder ${d}/…`);
+    await ensureDir(d);
+  }
+
+  const totalBytes = normalizedFiles.reduce(
+    (sum, item, idx) => sum + (preloadedBytes && preloadedBytes[idx] ? preloadedBytes[idx].length : item.file.size || 0),
+    0,
+  );
+  let sentBefore = 0;
+  for (let i = 0; i < normalizedFiles.length; i++) {
+    const { file, relPath } = normalizedFiles[i];
+    const slash = relPath.lastIndexOf("/");
+    if (slash > 0) await ensureDir(relPath.slice(0, slash));
+    const bytes = preloadedBytes && preloadedBytes[i] ? preloadedBytes[i] : new Uint8Array(await file.arrayBuffer());
+    const target = joinPath(state.path, relPath);
+    setProgress(
+      totalBytes > 0 ? (sentBefore / totalBytes) * 100 : 0,
+      `Uploading ${relPath} (${i + 1}/${normalizedFiles.length})…`,
+    );
+    await state.session.writeFile(target, bytes, (sent) => {
+      const pct = totalBytes > 0 ? ((sentBefore + sent) / totalBytes) * 100 : 100;
+      setProgress(pct, `Uploading ${relPath} (${i + 1}/${normalizedFiles.length})`);
+    });
+    sentBefore += bytes.length;
+  }
+}
+
 async function uploadEntries({ files = [], dirs = [] }) {
   if ((!files.length && !dirs.length) || !state.session || state.busy) return;
 
@@ -972,31 +1028,67 @@ async function uploadEntries({ files = [], dirs = [] }) {
     if (!ok) return;
   }
 
+  const orderedDirs = collectUploadDirs(normalizedDirs, normalizedFiles);
+  const archiveEligible =
+    state.root === "/ext" &&
+    typeof CompressionStream !== "undefined" &&
+    orderedDirs.length + normalizedFiles.length >= TAR_UPLOAD_MIN_ITEMS;
+
   await runBusy(async () => {
-    const ensureDir = createEnsureDir(state.session, state.path);
-    for (const d of normalizedDirs) {
-      setProgress(0, `Creating folder ${d}/…`);
-      await ensureDir(d);
+    let usedTarExtract = false;
+    let preloadedBytes = null;
+    const knownFreeSpace =
+      state.storageInfo && typeof state.storageInfo.freeSpace === "number" ? state.storageInfo.freeSpace : null;
+    const estimatedBytes = normalizedFiles.reduce((sum, item) => sum + (item.file.size || 0), 0);
+    const hasSpaceForEstimate = knownFreeSpace === null || knownFreeSpace >= estimatedBytes;
+
+    if (archiveEligible && hasSpaceForEstimate && (await canUseTarExtract())) {
+      setProgress(0, "Packing upload archive (.tgz)…");
+      const tarEntries = orderedDirs.map((name) => ({ name, type: "dir" }));
+      preloadedBytes = new Array(normalizedFiles.length);
+      let uncompressedBytes = 0;
+      for (let i = 0; i < normalizedFiles.length; i++) {
+        const { file, relPath } = normalizedFiles[i];
+        const data = new Uint8Array(await file.arrayBuffer());
+        preloadedBytes[i] = data;
+        uncompressedBytes += data.length;
+        tarEntries.push({ name: relPath, type: "file", data });
+      }
+      setProgress(10, "Compressing upload archive (.tgz)…");
+      const archiveBytes = await createTgz(tarEntries);
+
+      if (knownFreeSpace !== null && knownFreeSpace < archiveBytes.length + uncompressedBytes) {
+        log("info", "SD free space too low for temporary upload archive; falling back to per-file upload");
+      } else {
+        setProgress(15, "Uploading archive to Flipper…");
+        try {
+          await state.session.writeFile(EXT_UPLOAD_TEMP_TGZ, archiveBytes, (sent, total) => {
+            const pct = total > 0 ? 15 + (sent / total) * 70 : 85;
+            setProgress(pct, `Uploading archive (${formatBytes(sent)} / ${formatBytes(total)})`);
+          });
+          setProgress(85, "Extracting archive on Flipper…");
+          await state.session.tarExtract(EXT_UPLOAD_TEMP_TGZ, state.path);
+          usedTarExtract = true;
+        } catch (err) {
+          if (err instanceof RpcError && err.status === "ERROR_NOT_IMPLEMENTED") {
+            log("warn", "storageTarExtract not supported; falling back to per-file upload");
+          } else {
+            throw err;
+          }
+        } finally {
+          try {
+            await state.session.deletePath(EXT_UPLOAD_TEMP_TGZ);
+          } catch (err) {
+            log("warn", `cleanup ${EXT_UPLOAD_TEMP_TGZ}: ${err.message}`);
+          }
+        }
+      }
     }
 
-    const totalBytes = normalizedFiles.reduce((sum, item) => sum + (item.file.size || 0), 0);
-    let sentBefore = 0;
-    for (let i = 0; i < normalizedFiles.length; i++) {
-      const { file, relPath } = normalizedFiles[i];
-      const slash = relPath.lastIndexOf("/");
-      if (slash > 0) await ensureDir(relPath.slice(0, slash));
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const target = joinPath(state.path, relPath);
-      setProgress(
-        totalBytes > 0 ? (sentBefore / totalBytes) * 100 : 0,
-        `Uploading ${relPath} (${i + 1}/${normalizedFiles.length})…`,
-      );
-      await state.session.writeFile(target, bytes, (sent) => {
-        const pct = totalBytes > 0 ? ((sentBefore + sent) / totalBytes) * 100 : 100;
-        setProgress(pct, `Uploading ${relPath} (${i + 1}/${normalizedFiles.length})`);
-      });
-      sentBefore += bytes.length;
+    if (!usedTarExtract) {
+      await uploadSequential(normalizedDirs, normalizedFiles, preloadedBytes);
     }
+
     setProgress(100, "Upload complete");
     await loadDirectory(state.path, { refreshStorage: true });
     if (normalizedFiles.length) {
