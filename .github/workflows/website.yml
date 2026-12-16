@@ -12,11 +12,13 @@ on:
       - dev
     paths:
       - "website/**"
+      - "documentation/**"
       - "assets/protobuf"
       - ".github/workflows/website.yml"
   pull_request:
     paths:
       - "website/**"
+      - "documentation/**"
       - "assets/protobuf"
       - ".github/workflows/website.yml"
   workflow_dispatch:
@@ -55,6 +57,16 @@ jobs:
 
       - name: "Install test dependencies"
         run: npm ci
+
+      - name: "Verify generated docs are up to date"
+        run: |
+          npm run build:docs
+          if [ -n "$(git status --porcelain -- public/docs)" ]; then
+            echo "Generated docs in website/public/docs are out of date. Run 'npm run build:docs' in website/ and commit the result." >&2
+            git status --short -- public/docs >&2
+            git diff -- public/docs >&2
+            exit 1
+          fi
 
       - name: "Run tests"
         run: npm test

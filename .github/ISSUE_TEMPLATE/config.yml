@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Questions & troubleshooting (GitHub Discussions)
-    url: https://github.com/calvingunther66/Flipware/discussions
-    about: Ask installation, recovery, or usage questions and browse community Q&A instead of opening a bug report.
+  - name: Questions & troubleshooting
+    url: https://github.com/calvingunther66/Flipware/blob/dev/documentation/Install.md
+    about: Read the install, recovery, and troubleshooting guide first; open an issue below if it does not answer your question.
   - name: Report a security vulnerability
     url: https://github.com/calvingunther66/Flipware/security/advisories/new
     about: Report problems with the PIN lock, host sign-in, U2F or the expansion port privately. Please do not open a public issue.

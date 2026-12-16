@@ -74,7 +74,7 @@
         <ul>
           <li>Unlock the Flipper if it has a PIN; a locked Flipper turns off its USB serial port.</li>
           <li>Close qFlipper, lab.flipper.net and any other tab or app that has the Flipper open.</li>
-          <li>Go back to the desktop if an app that uses USB is open (Bad USB, U2F, USB-UART bridge).</li>
+          <li>Go back to the desktop if an app that uses USB is open (Bad USB, U2F / Passkeys, USB-UART bridge).</li>
           <li>Try another cable; some USB-C cables carry power only.</li>
         </ul>
       </details>
@@ -92,7 +92,19 @@
           <code>SD/asset_packs/.manifests/</code> format as Momentum, so existing packs are detected
           automatically. On browsers without Web Serial, click <strong>Download ZIP</strong> and extract the pack
           folder into <code>SD/asset_packs/</code> on your SD card, then pick it in
-          <strong>Momentum &gt; Interface &gt; Asset Pack</strong>.</p>
+          <strong>Flipware &gt; Interface &gt; Graphics &gt; Asset Pack</strong>.</p>
+      </details>
+      <details id="passkeys">
+        <summary>Which app should I use for USB passkeys?</summary>
+        <p>Use the built-in <strong>U2F / Passkeys</strong> app (under the main menu and
+          <code>Apps &gt; USB</code>). It supports FIDO2 CTAP2.1 resident passkeys, PIN / on-device UV, and
+          legacy U2F over USB, storing its data in <code>/ext/u2f/</code>. Saved shortcuts or CLI commands
+          pointing to <code>U2F</code> continue to launch it.</p>
+        <p>Flipware also bundles <strong>ZeroFIDO</strong> as a separate app under <code>Apps &gt; USB</code>
+          with its own isolated credentials in <code>/ext/apps_data/zerofido/</code>. Only one USB app can be
+          active at a time. See the
+          <a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/Passkeys.md">Passkeys
+          guide</a> for details.</p>
       </details>
       <details id="apps">
         <summary>Do my apps still work?</summary>
@@ -155,8 +167,8 @@
         <summary>I found a bug. Where do I report it?</summary>
         <p>Open an <a href="https://github.com/calvingunther66/flipware/issues/new/choose">issue on GitHub</a>
           with the firmware version (Settings &gt; About) and what you did. Reports from real Flipper tests are
-          especially welcome for features marked untested. For troubleshooting questions or general help, ask in
-          <a href="https://github.com/calvingunther66/Flipware/discussions">GitHub Discussions</a>.</p>
+          especially welcome for features marked untested. For troubleshooting questions or general help, open an
+          <a href="https://github.com/calvingunther66/Flipware/issues/new/choose">issue</a>.</p>
       </details>
     </div>
   </main>

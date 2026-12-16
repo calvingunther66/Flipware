@@ -320,6 +320,9 @@ static void loader_menu_build_menu(LoaderMenuApp* app, LoaderMenu* menu) {
                     furi_string_set(line, "Flipware");
                 }
             }
+            if(furi_string_equal(line, "U2F")) {
+                furi_string_set(line, "U2F / Passkeys");
+            }
             loader_menu_find_add_app(app, storage, line);
         }
     } else {

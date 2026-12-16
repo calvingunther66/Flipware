@@ -236,6 +236,8 @@ function createFakeTerminalDeps() {
       this.focused = false;
       this.dataHandlers = [];
       this.addons = [];
+      this.customKeyEventHandler = null;
+      this.textarea = null;
       instances.push(this);
     }
     loadAddon(addon) {
@@ -244,6 +246,16 @@ function createFakeTerminalDeps() {
     }
     open(el) {
       this.element = el;
+      const doc = el?.ownerDocument || globalThis.document;
+      if (doc) {
+        const ta = doc.createElement("textarea");
+        ta.className = "xterm-helper-textarea";
+        el?.appendChild(ta);
+        this.textarea = ta;
+      }
+    }
+    attachCustomKeyEventHandler(fn) {
+      this.customKeyEventHandler = fn;
     }
     write(text) {
       this.buffer.push(String(text));
@@ -259,6 +271,7 @@ function createFakeTerminalDeps() {
     }
     focus() {
       this.focused = true;
+      this.textarea?.focus?.();
     }
     onData(cb) {
       this.dataHandlers.push(cb);
@@ -328,7 +341,17 @@ function createFakeSerialPort(onWrite) {
   return port;
 }
 
-async function openCliPage({ serial = true, knownPorts = [], requestPortFn = null, initialHistory = null } = {}) {
+async function openCliPage({
+  serial = true,
+  knownPorts = [],
+  requestPortFn = null,
+  initialHistory = null,
+  initialFontSize = null,
+  initialDump = null,
+  cachedDeviceName = null,
+  manualDisconnect = false,
+  retryDelaysMs = undefined,
+} = {}) {
   const dom = new JSDOM(cliHtml, { url: "https://flipware-fw.dev/cli/" });
   const { window } = dom;
   const fakeDeps = createFakeTerminalDeps();
@@ -354,14 +377,36 @@ async function openCliPage({ serial = true, knownPorts = [], requestPortFn = nul
   if (initialHistory) {
     window.localStorage.setItem("flipware-cli-history", JSON.stringify(initialHistory));
   }
+  if (initialFontSize !== null) {
+    window.localStorage.setItem("cli-fontSize", String(initialFontSize));
+  }
+  if (initialDump !== null) {
+    window.localStorage.setItem("cli-dump", initialDump);
+  }
+  if (cachedDeviceName !== null) {
+    window.sessionStorage.setItem("flipware_device_name", cachedDeviceName);
+  }
+  if (manualDisconnect) {
+    window.sessionStorage.setItem("flipware_manual_disconnect", "1");
+  }
 
   Object.defineProperty(window, "isSecureContext", { value: true });
+  const serialListeners = new Map();
   const nav = serial
     ? {
         serial: {
           requestPort: requestPortFn || (async () => createFakeSerialPort()),
-          getPorts: async () => knownPorts,
-          addEventListener() {},
+          getPorts: async () => (typeof knownPorts === "function" ? knownPorts() : knownPorts),
+          addEventListener(type, fn) {
+            if (!serialListeners.has(type)) serialListeners.set(type, new Set());
+            serialListeners.get(type).add(fn);
+          },
+          removeEventListener(type, fn) {
+            serialListeners.get(type)?.delete(fn);
+          },
+          dispatch(type, evt = {}) {
+            for (const fn of serialListeners.get(type) || []) fn(evt);
+          },
         },
       }
     : {};
@@ -375,6 +420,7 @@ async function openCliPage({ serial = true, knownPorts = [], requestPortFn = nul
     HTMLElement: window.HTMLElement,
     URL: window.URL,
     localStorage: window.localStorage,
+    sessionStorage: window.sessionStorage,
   });
   Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
 
@@ -383,10 +429,11 @@ async function openCliPage({ serial = true, knownPorts = [], requestPortFn = nul
     Terminal: fakeDeps.FakeTerminal,
     FitAddon: fakeDeps.FakeFitAddon,
     SerializeAddon: fakeDeps.FakeSerializeAddon,
+    ...(retryDelaysMs !== undefined ? { retryDelaysMs } : {}),
   });
 
   const $ = (id) => window.document.getElementById(id);
-  return { window, $, ctrl, fakeDeps, downloads };
+  return { window, nav, $, ctrl, fakeDeps, downloads, mod };
 }
 
 test("/cli/ shows unsupported browser warning when Web Serial is unavailable", async () => {
@@ -415,6 +462,7 @@ test("/cli/ connects, streams commands, persists history, sends Ctrl+C, refits o
   const term = fakeDeps.instances[0];
   const fitAddon = term.addons[0];
   assert.equal(term.options.scrollback, 10000);
+  assert.equal(term.options.screenReaderMode, true);
   assert.equal($("btn-ctrl-c").disabled, true);
 
   // Connect
@@ -477,9 +525,162 @@ test("/cli/ auto-connects to previously granted Flipper port via WebSerialTransp
     }
   });
 
-  const { $ } = await openCliPage({ knownPorts: [knownPort] });
+  const { $, ctrl } = await openCliPage({ knownPorts: [knownPort] });
   await until(() => !$("connected-bar").hidden, "auto-connected via findKnown");
   assert.match($("connect-status").textContent, /Auto-connected/);
+  assert.equal(ctrl.state.keyboardCaptured, false, "auto-connect must not trap keyboard focus");
+  assert.equal($("btn-capture-keys").getAttribute("aria-pressed"), "false");
+});
+
+test("/cli/ keeps Tab/Shift+Tab/Escape unblocked before capture, toggles capture via Enter/Space/click/button, releases on Alt+Shift+E/blur/disconnect, and announces changes", async () => {
+  const port = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit(">: "), 5);
+    }
+  });
+
+  const { window, $, ctrl, fakeDeps } = await openCliPage({
+    requestPortFn: async () => port,
+  });
+
+  const term = fakeDeps.instances[0];
+  const mount = $("terminal-mount");
+  const btnCapture = $("btn-capture-keys");
+  const hint = $("cli-input-hint");
+
+  // Initial ARIA attributes and hint copy
+  assert.equal(typeof term.customKeyEventHandler, "function");
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
+  assert.equal(btnCapture.classList.contains("is-active"), false);
+  assert.equal(mount.getAttribute("aria-describedby"), "cli-input-hint");
+  assert.equal(term.textarea.getAttribute("aria-describedby"), "cli-input-hint");
+  assert.equal(mount.classList.contains("is-captured"), false);
+  assert.match(hint.textContent, /Alt\+Shift\+E/);
+  assert.equal(ctrl.state.keyboardCaptured, false);
+
+  // Before capture: Tab, Shift+Tab, Escape return false so browser focus moves freely
+  const tabEvt = new window.KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+  assert.equal(term.customKeyEventHandler(tabEvt), false);
+  assert.equal(tabEvt.defaultPrevented, false);
+
+  const shiftTabEvt = new window.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, cancelable: true });
+  assert.equal(term.customKeyEventHandler(shiftTabEvt), false);
+  assert.equal(shiftTabEvt.defaultPrevented, false);
+
+  const escEvt = new window.KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+  assert.equal(term.customKeyEventHandler(escEvt), false);
+  assert.equal(escEvt.defaultPrevented, false);
+
+  // Non-keydown events (keyup) never toggle capture
+  const enterKeyup = new window.KeyboardEvent("keyup", { key: "Enter", cancelable: true });
+  assert.equal(term.customKeyEventHandler(enterKeyup), false);
+  assert.equal(ctrl.state.keyboardCaptured, false);
+
+  // Unmodified Enter activates capture and announces politely
+  const enterEnable = new window.KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+  assert.equal(term.customKeyEventHandler(enterEnable), false);
+  assert.equal(enterEnable.defaultPrevented, true);
+  assert.equal(ctrl.state.keyboardCaptured, true);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "true");
+  assert.equal(btnCapture.classList.contains("is-active"), true);
+  assert.equal(mount.classList.contains("is-captured"), true);
+  assert.match(hint.textContent, /Keyboard captured/i);
+  assert.match($("a11y-announce-polite").textContent, /Keyboard captured/i);
+
+  // While captured: Tab and typing keys return true so xterm handles them (e.g. CLI Tab completion)
+  const tabCaptured = new window.KeyboardEvent("keydown", { key: "Tab", cancelable: true });
+  assert.equal(term.customKeyEventHandler(tabCaptured), true);
+  const keyA = new window.KeyboardEvent("keydown", { key: "a", cancelable: true });
+  assert.equal(term.customKeyEventHandler(keyA), true);
+
+  // Alt+Shift+E releases capture (checking code === "KeyE" for macOS/dead-key compatibility)
+  const releaseMac = new window.KeyboardEvent("keydown", {
+    key: "´",
+    code: "KeyE",
+    altKey: true,
+    shiftKey: true,
+    cancelable: true,
+  });
+  assert.equal(term.customKeyEventHandler(releaseMac), false);
+  assert.equal(releaseMac.defaultPrevented, true);
+  assert.equal(ctrl.state.keyboardCaptured, false);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
+  assert.equal(btnCapture.classList.contains("is-active"), false);
+  assert.equal(mount.classList.contains("is-captured"), false);
+  assert.match($("a11y-announce-polite").textContent, /Keyboard not captured/i);
+
+  // Subsequent keyup of Alt+Shift+E does not re-toggle
+  const releaseKeyup = new window.KeyboardEvent("keyup", {
+    key: "E",
+    code: "KeyE",
+    altKey: true,
+    shiftKey: true,
+  });
+  assert.equal(term.customKeyEventHandler(releaseKeyup), false);
+  assert.equal(ctrl.state.keyboardCaptured, false);
+
+  // Unmodified Space enables capture, and Alt+Shift+E with key === "e" releases it
+  const spaceEnable = new window.KeyboardEvent("keydown", { key: " ", code: "Space", cancelable: true });
+  assert.equal(term.customKeyEventHandler(spaceEnable), false);
+  assert.equal(spaceEnable.defaultPrevented, true);
+  assert.equal(ctrl.state.keyboardCaptured, true);
+
+  const releaseKeyE = new window.KeyboardEvent("keydown", {
+    key: "e",
+    altKey: true,
+    shiftKey: true,
+    cancelable: true,
+  });
+  assert.equal(term.customKeyEventHandler(releaseKeyE), false);
+  assert.equal(ctrl.state.keyboardCaptured, false);
+
+  // Clicking #terminal-mount enables capture and focuses terminal
+  term.focused = false;
+  mount.click();
+  assert.equal(ctrl.state.keyboardCaptured, true);
+  assert.equal(term.focused, true);
+
+  // Blur on term.textarea to an unrelated element releases capture
+  term.textarea.dispatchEvent(new window.FocusEvent("blur"));
+  assert.equal(ctrl.state.keyboardCaptured, false);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
+
+  // Clicking #btn-capture-keys toggles capture on, and blurring directly to #btn-capture-keys does not prevent toggling off
+  term.focused = false;
+  btnCapture.click();
+  assert.equal(ctrl.state.keyboardCaptured, true);
+  assert.equal(term.focused, true);
+  term.textarea.dispatchEvent(new window.FocusEvent("blur", { relatedTarget: btnCapture }));
+  assert.equal(ctrl.state.keyboardCaptured, true);
+  btnCapture.click();
+  assert.equal(ctrl.state.keyboardCaptured, false);
+
+  // Connect, enable capture, then disconnect: capture resets to false
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden, "connected");
+  btnCapture.click();
+  assert.equal(ctrl.state.keyboardCaptured, true);
+  $("disconnect").click();
+  await until(() => $("connected-bar").hidden, "disconnected");
+  assert.equal(ctrl.state.keyboardCaptured, false);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
+  assert.equal(mount.classList.contains("is-captured"), false);
+});
+
+test("/cli/ CSS defines :focus-within ring, forced-colors fallback, active button, and footer hint styles", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+  assert.match(
+    css,
+    /\.cli-terminal-mount:focus-within\s*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*2px;/s,
+  );
+  assert.match(
+    css,
+    /@media\s*\(forced-colors:\s*active\)\s*\{[^}]*\.cli-terminal-mount:focus-within\s*\{[^}]*outline:\s*2px solid Highlight;/s,
+  );
+  assert.match(css, /\.cli-terminal-mount\.is-captured\s*\{/);
+  assert.match(css, /\.cli-tool-btn\.is-active/);
+  assert.match(css, /\.cli-footer-bar\s*\{[^}]*border-top:\s*1px solid var\(--line\);/s);
+  assert.match(css, /\.cli-hint\s*\{/);
 });
 
 // ---- Static site & vendored xterm checks ---------------------------------
@@ -512,8 +713,99 @@ test("/cli/index.html satisfies Flipware accessibility and consent dialog struct
   assert.equal(doc.querySelector("main").getAttribute("id"), "main");
   assert.equal(doc.querySelector("main").getAttribute("tabindex"), "-1");
   assert.equal(doc.querySelectorAll("h1").length, 1);
+  const terminalMount = doc.querySelector("#terminal-mount");
+  assert.ok(terminalMount);
+  assert.equal(terminalMount.getAttribute("role"), "region");
+  assert.equal(terminalMount.getAttribute("aria-label"), "Flipper Zero Serial Terminal");
   assert.ok(doc.querySelector("footer"));
   assert.ok(doc.querySelector("dialog#consent.consent"));
+});
+
+test("/cli/ history disclosure uses region role without menu/menuitem and defines high-contrast focus-visible outline", async () => {
+  const { $ } = await openCliPage({ initialHistory: ["device_info", "uptime"] });
+
+  const historyBtn = $("btn-history");
+  const historyMenu = $("history-menu");
+  assert.equal(historyBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(historyBtn.getAttribute("aria-controls"), "history-menu");
+  assert.equal(historyBtn.getAttribute("aria-haspopup"), null);
+  assert.equal(historyMenu.getAttribute("role"), "region");
+  assert.equal(historyMenu.getAttribute("aria-label"), "Recent commands");
+
+  historyBtn.click();
+  assert.equal(historyBtn.getAttribute("aria-expanded"), "true");
+  assert.equal(historyMenu.hidden, false);
+
+  const items = [...$("history-list").querySelectorAll(".cli-history-item")];
+  assert.equal(items.length, 2);
+  for (const item of items) {
+    assert.equal(item.tagName, "BUTTON");
+    assert.equal(item.getAttribute("role"), null);
+  }
+  assert.equal(historyMenu.querySelector('[role="menu"], [role="menuitem"]'), null);
+
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+  const focusRule = css.match(/\.cli-history-item:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(focusRule, "expected .cli-history-item:focus-visible rule in style.css");
+  assert.match(focusRule[1], /outline:\s*2px\s+solid\s+var\(--accent\)/);
+  assert.match(focusRule[1], /outline-offset:\s*-2px/);
+  assert.doesNotMatch(focusRule[1], /outline:\s*none/);
+});
+
+test("/cli/ transfers focus on history clear, history close, disconnect, and Ctrl+C disable without stealing unrelated focus", async () => {
+  const port = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit(">: "), 5);
+    }
+  });
+
+  const { window, $, ctrl } = await openCliPage({
+    requestPortFn: async () => port,
+    initialHistory: ["device_info", "uptime"],
+  });
+
+  // 1. Closing history disclosure while a control inside it is focused restores focus to #btn-history.
+  $("btn-history").click();
+  assert.equal($("history-menu").hidden, false);
+  $("btn-history-clear").focus();
+  assert.equal(window.document.activeElement, $("btn-history-clear"));
+  window.document.body.click();
+  assert.equal($("history-menu").hidden, true);
+  assert.equal(window.document.activeElement, $("btn-history"));
+
+  // 2. Clearing history while #btn-history-clear is focused transfers focus to #btn-history before disabling.
+  $("btn-history").click();
+  $("btn-history-clear").focus();
+  assert.equal(window.document.activeElement, $("btn-history-clear"));
+  $("btn-history-clear").click();
+  assert.equal($("btn-history-clear").disabled, true);
+  assert.equal(window.document.activeElement, $("btn-history"));
+
+  // 3. Clicking #disconnect while focused transfers focus to #connect.
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden, "connected for disconnect focus test");
+  $("disconnect").focus();
+  assert.equal(window.document.activeElement, $("disconnect"));
+  $("disconnect").click();
+  await until(() => $("connected-bar").hidden && !$("connect-bar").hidden, "disconnected via button");
+  assert.equal(window.document.activeElement, $("connect"));
+
+  // 4. Disconnecting while #btn-ctrl-c is focused transfers focus to #connect.
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden, "reconnected for ctrl-c focus test");
+  $("btn-ctrl-c").focus();
+  assert.equal(window.document.activeElement, $("btn-ctrl-c"));
+  await ctrl.disconnect();
+  assert.equal($("btn-ctrl-c").disabled, true);
+  assert.equal(window.document.activeElement, $("connect"));
+
+  // 5. Disconnecting while an unrelated control is focused does not steal focus.
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden, "reconnected for unrelated focus test");
+  $("btn-download").focus();
+  assert.equal(window.document.activeElement, $("btn-download"));
+  await ctrl.disconnect();
+  assert.equal(window.document.activeElement, $("btn-download"));
 });
 
 test("vendored xterm browser ESM assets exist and export expected symbols", async () => {
@@ -527,4 +819,200 @@ test("vendored xterm browser ESM assets exist and export expected symbols", asyn
   assert.equal(typeof xtermMod.Terminal, "function");
   assert.equal(typeof fitMod.FitAddon, "function");
   assert.equal(typeof serMod.SerializeAddon, "function");
+});
+
+// ---- FlipperConnection migration & session persistence tests -------------
+
+test("/cli/ retries port-busy errors during auto-reconnect and connects when port frees up", async () => {
+  let openAttempts = 0;
+  const flakyPort = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit("Welcome to Flipper Zero\r\n>: "), 5);
+    }
+  });
+  const origOpen = flakyPort.open.bind(flakyPort);
+  flakyPort.open = async () => {
+    openAttempts++;
+    if (openAttempts === 1) throw Object.assign(new Error("Port busy"), { name: "NetworkError" });
+    if (openAttempts === 2) throw Object.assign(new Error("Port open"), { name: "InvalidStateError" });
+    return origOpen();
+  };
+
+  const { $, fakeDeps } = await openCliPage({
+    knownPorts: [flakyPort],
+    retryDelaysMs: [10, 15],
+  });
+
+  await until(() => !$("connected-bar").hidden, "auto-connected after port-busy retries");
+  assert.equal(openAttempts, 3);
+  assert.match($("connect-status").textContent, /Auto-connected via USB/);
+  assert.match(fakeDeps.instances[0].buffer.join(""), /Welcome to Flipper Zero/);
+});
+
+test("/cli/ honors flipware_manual_disconnect in sessionStorage and clears it on serial connect event", async () => {
+  const knownPort = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit(">: "), 5);
+    }
+  });
+
+  // 1. Auto-connects when flag is unset; clicking Disconnect sets sessionStorage opt-out.
+  const first = await openCliPage({ knownPorts: [knownPort] });
+  await until(() => !first.$("connected-bar").hidden, "initial auto-connect");
+  first.$("disconnect").click();
+  await until(() => first.$("connected-bar").hidden, "manual disconnect");
+  assert.equal(first.window.sessionStorage.getItem("flipware_manual_disconnect"), "1");
+
+  // 2. Reload with flipware_manual_disconnect=1 skips auto-reconnect.
+  let getPortsCalls = 0;
+  const secondPort = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit(">: "), 5);
+    }
+  });
+  const second = await openCliPage({
+    knownPorts: () => {
+      getPortsCalls++;
+      return [secondPort];
+    },
+    manualDisconnect: true,
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(second.$("connected-bar").hidden, true);
+  assert.equal(getPortsCalls, 0);
+
+  // 3. Web Serial connect event clears opt-out and reconnects.
+  second.nav.serial.dispatch("connect");
+  await until(() => !second.$("connected-bar").hidden, "reconnected after serial connect event");
+  assert.equal(second.window.sessionStorage.getItem("flipware_manual_disconnect"), null);
+});
+
+test("/cli/ tears down on pagehide without setting manual disconnect and saves cli-dump", async () => {
+  const port = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit("Welcome to Flipper Zero\r\n>: "), 5);
+    }
+  });
+
+  const { window, $, ctrl } = await openCliPage({ knownPorts: [port] });
+  await until(() => !$("connected-bar").hidden, "connected before pagehide");
+
+  window.dispatchEvent(new window.Event("pagehide"));
+  await until(() => port.closed && !ctrl.state.session, "port closed on pagehide");
+
+  assert.equal(window.sessionStorage.getItem("flipware_manual_disconnect"), null);
+  assert.match(window.localStorage.getItem("cli-dump") || "", /Welcome to Flipper Zero/);
+});
+
+test("/cli/ uses describePortOpenError() on manual connect open failures", async () => {
+  const deniedPort = createFakeSerialPort();
+  deniedPort.open = async () => {
+    throw Object.assign(new Error("Permission denied"), { name: "SecurityError" });
+  };
+
+  const { $ } = await openCliPage({ requestPortFn: async () => deniedPort });
+  $("connect").click();
+  await until(() => $("connect-status").classList.contains("bad"), "bad status shown");
+  assert.match($("connect-status").textContent, /blocked access|USB permissions/i);
+});
+
+test("/cli/ displays cached device name and updates #cli-device-name from hardware_name output", async () => {
+  const port = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit(">: "), 5);
+      return;
+    }
+    const str = new TextDecoder().decode(bytes);
+    if (str.includes("\r")) {
+      // Split hardware_name line across two chunks with ANSI coloring
+      setTimeout(() => p.emit("\r\n\x1b[32mhardware_name\x1b[0m        : "), 5);
+      setTimeout(() => p.emit("Mochi\r\n>: "), 12);
+    }
+  });
+
+  const { window, $, fakeDeps } = await openCliPage({
+    knownPorts: [port],
+    cachedDeviceName: "Flippy",
+  });
+  await until(() => !$("connected-bar").hidden, "connected with cached name");
+  assert.equal($("cli-device-name").textContent, "Flippy");
+
+  fakeDeps.instances[0].simulateInput("device_info\r");
+  await until(() => $("cli-device-name").textContent === "Mochi", "device name updated from output");
+  assert.equal(window.sessionStorage.getItem("flipware_device_name"), "Mochi");
+});
+
+test("/cli/ persists cli-fontSize in localStorage and clamps out-of-range values", async () => {
+  const { window, $, fakeDeps } = await openCliPage({ initialFontSize: 99 });
+  const term = fakeDeps.instances[0];
+  assert.equal(term.options.fontSize, 24, "clamped to MAX_FONT_SIZE");
+  assert.equal($("btn-font-inc").disabled, true);
+
+  $("btn-font-dec").click();
+  assert.equal(term.options.fontSize, 23);
+  assert.equal(window.localStorage.getItem("cli-fontSize"), "23");
+
+  const low = await openCliPage({ initialFontSize: 2 });
+  assert.equal(low.fakeDeps.instances[0].options.fontSize, 10, "clamped to MIN_FONT_SIZE");
+  assert.equal(low.$("btn-font-dec").disabled, true);
+});
+
+test("/cli/ restores previous session from cli-dump, announces politely, preserves it across auto-connect, and caps tail at 256 KB", async () => {
+  // Delay auto-connect so user clicks Restore previous session before connection finishes.
+  let openAttempts = 0;
+  const delayedPort = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit("Welcome back\r\n>: "), 5);
+    }
+  });
+  const origOpen = delayedPort.open.bind(delayedPort);
+  delayedPort.open = async () => {
+    openAttempts++;
+    if (openAttempts === 1) throw Object.assign(new Error("Port busy"), { name: "NetworkError" });
+    return origOpen();
+  };
+
+  const { window, $, fakeDeps, mod } = await openCliPage({
+    knownPorts: [delayedPort],
+    initialDump: "previous-line-1\r\n>: uptime\r\n",
+    retryDelaysMs: [40],
+  });
+
+  const term = fakeDeps.instances[0];
+  const restoreBtn = $("btn-restore-session");
+  assert.equal(restoreBtn.hidden, false, "Restore previous session button visible when cli-dump is non-empty");
+
+  restoreBtn.focus();
+  restoreBtn.click();
+  assert.equal(restoreBtn.hidden, true, "Restore button hides after click");
+  assert.match(term.buffer.join(""), /previous-line-1/);
+  assert.match($("a11y-announce-polite").textContent, /restored/i);
+
+  // Wait for auto-connect to complete — restored scrollback must still be present!
+  await until(() => !$("connected-bar").hidden, "auto-connected after restore");
+  const fullBuffer = term.buffer.join("");
+  assert.match(fullBuffer, /previous-line-1/, "restored scrollback preserved across auto-connect");
+  assert.match(fullBuffer, /Welcome back/, "new session output appended after restored scrollback");
+
+  // Tail-capping helper keeps trailing 256 KB and storage quota errors do not throw
+  const huge = "A".repeat(300 * 1024) + "TAIL_MARKER";
+  const capped = mod.capDumpTail(huge);
+  assert.ok(new TextEncoder().encode(capped).byteLength <= mod.MAX_DUMP_BYTES);
+  assert.ok(capped.endsWith("TAIL_MARKER"));
+
+  const quotaStorage = {
+    getItem() {
+      throw new Error("SecurityError");
+    },
+    setItem() {
+      throw Object.assign(new Error("Quota exceeded"), { name: "QuotaExceededError" });
+    },
+    removeItem() {
+      throw new Error("SecurityError");
+    },
+  };
+  assert.doesNotThrow(() => mod.saveSessionDump("hello", quotaStorage));
+  assert.equal(mod.loadSessionDump(quotaStorage), "");
+  assert.doesNotThrow(() => mod.saveFontSize(16, quotaStorage));
+  assert.equal(mod.loadFontSize(quotaStorage), mod.DEFAULT_FONT_SIZE);
 });

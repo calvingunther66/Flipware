@@ -369,9 +369,21 @@ async function refreshSdFree() {
   }
 }
 
+const PACK_ACTION_PAST = {
+  install: "installed",
+  update: "updated",
+  reflash: "reflashed",
+  remove: "removed",
+};
+
 function enqueuePackAction(pack, action) {
   if (!state.session || !state.device) return;
+  if (queue.has(pack.id)) return;
   state.errors.delete(pack.id);
+  const label = pack.name || pack.id;
+  if (queue.busy) {
+    announcePolite(`${label} queued`);
+  }
   queue
     .enqueue(pack.id, action, async () => {
       if (!state.session) throw new PackError("The Flipper was disconnected.");
@@ -381,6 +393,9 @@ function enqueuePackAction(pack, action) {
       const updateProgress = (stage, percent) => {
         state.progress.set(pack.id, { stage, percent });
         progressScheduler.schedule(pack.id, { stage, percent });
+        if (stage) {
+          announcePolite(pack.name ? `${pack.name}: ${stage}` : stage, { throttleMs: 1000 });
+        }
       };
       try {
         if (action === "remove") {
@@ -389,6 +404,7 @@ function enqueuePackAction(pack, action) {
             onStage: (stage) => updateProgress(stage, 50),
           });
           state.installed.delete(pack.id);
+          announcePolite(`${label} removed`, { force: true });
           log("info", `Removed pack ${pack.id}`);
           track("packs_remove", { pack: pack.id });
         } else {
@@ -397,11 +413,12 @@ function enqueuePackAction(pack, action) {
             installedManifest,
             onStage: (stage, pct) => updateProgress(stage, pct),
             onProgress: (phase, done, total, pct) => {
-              const label = phase === "download" ? `Downloading… ${pct}%` : `Uploading to Flipper… ${pct}%`;
-              updateProgress(label, pct);
+              const stageLabel = phase === "download" ? `Downloading… ${pct}%` : `Uploading to Flipper… ${pct}%`;
+              updateProgress(stageLabel, pct);
             },
           });
           state.installed.set(pack.id, manifest);
+          announcePolite(`${label} ${PACK_ACTION_PAST[action] || "updated"}`, { force: true });
           log("info", `${action} completed for pack ${pack.id}`);
           track("packs_install", { pack: pack.id, action });
         }
@@ -948,6 +965,7 @@ function init() {
     autoStream: false,
     keyboardOnlyWhenModalOpen: true,
     triggerBtn: liveScreenBtn,
+    fallbackFocusEl: $("connect"),
     isBusy: () => queue.busy || state.connecting,
     log,
     onStateChange: renderDeviceBar,

@@ -72,3 +72,19 @@ test("renders normal @username mentions, inline code, emphasis, and rejects unsa
     "<p><strong>click</strong></p>",
   );
 });
+
+test("renders fenced code blocks as keyboard-focusable Code block regions", () => {
+  const html = render("```sh\necho <ok> & \"done\"\n```");
+  assert.equal(
+    html,
+    '<pre tabindex="0" role="region" aria-label="Code block"><code>echo &lt;ok&gt; &amp; &quot;done&quot;</code></pre>',
+  );
+});
+
+test("renders tables inside keyboard-focusable Table regions", () => {
+  const html = render("| Name | Link |\n| --- | --- |\n| Guide | [docs](https://example.com/docs) |");
+  assert.equal(
+    html,
+    '<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th>Name</th><th>Link</th></tr></thead><tbody><tr><td>Guide</td><td><a href="https://example.com/docs">docs</a></td></tr></tbody></table></div>',
+  );
+});

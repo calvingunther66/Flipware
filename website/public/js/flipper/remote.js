@@ -5,6 +5,8 @@
 
 import { INPUT_TYPE, SCREEN_ORIENTATION } from "./protobuf.js";
 import { renderScreenFrame, clearScreen, exportScaledPngDataUrl } from "./screen.js";
+import { isFocusable } from "./focus.js";
+import { announcePolite } from "../a11y-announce.js";
 
 export const LONG_PRESS_MS = 300;
 export const REPEAT_INTERVAL_MS = 150;
@@ -188,6 +190,7 @@ export function createInputController({
 export function bindRemoteButton(btn, key, inputController) {
   let suppressNextClick = false;
   let pointerId = null;
+  let keyboardHeld = false;
 
   const onPointerDown = (e) => {
     if (btn.disabled) return;
@@ -232,6 +235,32 @@ export function bindRemoteButton(btn, key, inputController) {
     }
   };
 
+  const onKeydown = (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (e.key !== "Enter" && e.key !== " ") return;
+    if (btn.disabled) return;
+    if (typeof e.preventDefault === "function") e.preventDefault();
+    if (e.repeat) return;
+    if (inputController.press(key, "keyboard")) {
+      suppressNextClick = true;
+      keyboardHeld = true;
+    }
+  };
+
+  const onKeyup = (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    keyboardHeld = false;
+    inputController.release(key, "keyboard");
+  };
+
+  const onBlur = () => {
+    if (keyboardHeld) {
+      keyboardHeld = false;
+      suppressNextClick = false;
+    }
+    inputController.cancel();
+  };
+
   const onClick = () => {
     if (suppressNextClick) {
       suppressNextClick = false;
@@ -245,6 +274,9 @@ export function bindRemoteButton(btn, key, inputController) {
   btn.addEventListener("pointerup", onPointerUp);
   btn.addEventListener("pointercancel", onPointerCancel);
   btn.addEventListener("lostpointercapture", onLostPointerCapture);
+  btn.addEventListener("keydown", onKeydown);
+  btn.addEventListener("keyup", onKeyup);
+  btn.addEventListener("blur", onBlur);
   btn.addEventListener("click", onClick);
 
   return () => {
@@ -252,6 +284,9 @@ export function bindRemoteButton(btn, key, inputController) {
     btn.removeEventListener("pointerup", onPointerUp);
     btn.removeEventListener("pointercancel", onPointerCancel);
     btn.removeEventListener("lostpointercapture", onLostPointerCapture);
+    btn.removeEventListener("keydown", onKeydown);
+    btn.removeEventListener("keyup", onKeyup);
+    btn.removeEventListener("blur", onBlur);
     btn.removeEventListener("click", onClick);
   };
 }
@@ -274,6 +309,14 @@ function closeNativeDialog(dialog) {
   }
 }
 
+function queryOpenModalDialog() {
+  try {
+    return document.querySelector("dialog:modal");
+  } catch {
+    return null;
+  }
+}
+
 function createModalDom() {
   const dialog = document.createElement("dialog");
   dialog.id = "live-screen-dialog";
@@ -285,7 +328,7 @@ function createModalDom() {
       <h2 id="live-screen-title" class="modal-title">Live Flipper screen</h2>
       <button type="button" class="btn btn-sm live-modal-close">Close</button>
     </div>
-    <div class="lcd-bezel live-modal-bezel">
+    <div class="lcd-bezel live-modal-bezel" tabindex="0" role="group" aria-label="Flipper Zero live screen">
       <div class="lcd-screen live-modal-screen">
         <canvas class="live-modal-canvas" width="128" height="64" role="img" aria-label="Live Flipper Zero screen"></canvas>
         <div class="lcd-overlay live-modal-overlay" hidden>
@@ -310,15 +353,18 @@ function createModalDom() {
         <button type="button" class="btn btn-sm live-modal-save" disabled>Save PNG</button>
       </div>
     </div>
+    <div class="sr-only live-modal-status" role="status" aria-live="polite" aria-atomic="true"></div>
   `;
 
   document.body.append(dialog);
   return {
     dialog,
+    bezel: dialog.querySelector(".live-modal-bezel"),
     closeBtn: dialog.querySelector(".live-modal-close"),
     canvas: dialog.querySelector(".live-modal-canvas"),
     overlay: dialog.querySelector(".live-modal-overlay"),
     overlayText: dialog.querySelector(".live-modal-overlay-text"),
+    statusEl: dialog.querySelector(".live-modal-status"),
     keyButtons: [...dialog.querySelectorAll(".live-modal-btn[data-key]")],
     rotateBtn: dialog.querySelector(".live-modal-rotate"),
     saveBtn: dialog.querySelector(".live-modal-save"),
@@ -336,6 +382,7 @@ export function createLiveScreenController({
   inlineSaveBtn = null,
   inlineKeyboardTarget = null,
   triggerBtn = null,
+  fallbackFocusEl = null,
   isBusy = () => false,
   isUpdating = () => false,
   log = () => {},
@@ -349,9 +396,21 @@ export function createLiveScreenController({
   let lastFrame = null; // { data, orientation }
   let rotationSteps = 0;
   let modalOpen = false;
+  let closingModal = false;
   let modalDom = null;
   let returnFocusEl = null;
   const cleanups = [];
+
+  function restoreModalFocus(preferredEl) {
+    const candidates = [preferredEl, triggerBtn, fallbackFocusEl];
+    for (const candidate of candidates) {
+      if (isFocusable(candidate)) {
+        candidate.focus();
+        return true;
+      }
+    }
+    return false;
+  }
 
   const canSendInput = () => !!session && !session.closed && !isBusy() && !isUpdating();
 
@@ -371,6 +430,7 @@ export function createLiveScreenController({
   }
 
   function setOverlay(text) {
+    const normalized = String(text ?? "").trim();
     if (inlineOverlay && inlineOverlayText) {
       inlineOverlayText.textContent = text || "";
       inlineOverlay.hidden = !text;
@@ -378,8 +438,14 @@ export function createLiveScreenController({
     if (modalDom) {
       modalDom.overlayText.textContent = text || "";
       modalDom.overlay.hidden = !text;
+      if (modalOpen && modalDom.statusEl) {
+        modalDom.statusEl.textContent = normalized;
+      }
     }
-    if (text) onOverlay(text);
+    if (normalized) {
+      if (!modalOpen) announcePolite(normalized);
+      onOverlay(text);
+    }
   }
 
   // Returns false when a target rejected the frame (short or unusable),
@@ -460,16 +526,20 @@ export function createLiveScreenController({
       closeModal();
     });
     modalDom.dialog.addEventListener("close", () => {
-      if (modalOpen) finishModalClose();
+      if (modalOpen && !closingModal) finishModalClose();
     });
     modalDom.dialog.addEventListener("click", (e) => {
       if (e.target === modalDom.dialog) closeModal();
     });
+    if (modalDom.bezel) {
+      modalDom.bezel.addEventListener("blur", onBlur);
+      cleanups.push(() => modalDom && modalDom.bezel && modalDom.bezel.removeEventListener("blur", onBlur));
+    }
     syncDisabled();
     return modalDom;
   }
 
-  function resetStreamState({ clearCanvases = true } = {}) {
+  function resetStreamState({ clearCanvases = true, clearOverlay = true } = {}) {
     if (unsubscribeScreen) {
       unsubscribeScreen();
       unsubscribeScreen = null;
@@ -477,17 +547,17 @@ export function createLiveScreenController({
     streaming = false;
     hasFrame = false;
     lastFrame = null;
-    setOverlay("");
+    if (clearOverlay) setOverlay("");
     if (clearCanvases) {
       if (inlineCanvas) clearScreen(inlineCanvas);
       if (modalDom) clearScreen(modalDom.canvas);
     }
   }
 
-  async function startStream(targetSession = session) {
+  async function startStream(targetSession = session, { keepOverlay = false } = {}) {
     if (!targetSession || targetSession.closed) return false;
     if (streaming && session === targetSession) return true;
-    resetStreamState({ clearCanvases: false });
+    resetStreamState({ clearCanvases: false, clearOverlay: !keepOverlay });
     streaming = true;
     unsubscribeScreen = targetSession.onScreenFrame((frame) => {
       if (session !== targetSession || !streaming || isUpdating()) return;
@@ -548,7 +618,7 @@ export function createLiveScreenController({
       dom.closeBtn.focus();
     }
     if (!autoStream && !streaming) {
-      await startStream(session);
+      await startStream(session, { keepOverlay: true });
     }
     return true;
   }
@@ -556,8 +626,9 @@ export function createLiveScreenController({
   function finishModalClose({ restoreFocus = true } = {}) {
     if (!modalOpen) return;
     modalOpen = false;
+    if (modalDom?.statusEl) modalDom.statusEl.textContent = "";
     input.cancel();
-    const target = returnFocusEl || triggerBtn;
+    const target = returnFocusEl;
     returnFocusEl = null;
     if (!autoStream) {
       stopStream(session);
@@ -567,16 +638,21 @@ export function createLiveScreenController({
     }
     syncDisabled();
     onStateChange();
-    if (restoreFocus && target && typeof target.focus === "function" && !target.hidden && !target.disabled) {
-      target.focus();
+    if (restoreFocus) {
+      restoreModalFocus(target);
     }
   }
 
   function closeModal({ restoreFocus = true } = {}) {
-    if (!modalOpen) return;
+    if (!modalOpen || closingModal) return;
     const dom = modalDom;
-    finishModalClose({ restoreFocus });
-    if (dom) closeNativeDialog(dom.dialog);
+    closingModal = true;
+    try {
+      if (dom) closeNativeDialog(dom.dialog);
+      finishModalClose({ restoreFocus });
+    } finally {
+      closingModal = false;
+    }
   }
 
   async function attachSession(nextSession) {
@@ -593,10 +669,20 @@ export function createLiveScreenController({
 
   async function detachSession() {
     const prev = session;
+    const wasModalOpen = modalOpen;
+    const active = document.activeElement;
+    const focusWasInModal = !!(
+      modalDom &&
+      active &&
+      (active === modalDom.dialog ||
+        (typeof modalDom.dialog.contains === "function" && modalDom.dialog.contains(active)))
+    );
+    const savedReturnFocus = returnFocusEl;
     input.cancel();
     if (modalOpen) {
       modalOpen = false;
       returnFocusEl = null;
+      if (modalDom?.statusEl) modalDom.statusEl.textContent = "";
       if (modalDom) closeNativeDialog(modalDom.dialog);
     }
     session = null;
@@ -605,6 +691,9 @@ export function createLiveScreenController({
     resetStreamState({ clearCanvases: true });
     syncDisabled();
     onStateChange();
+    if (wasModalOpen || focusWasInModal) {
+      restoreModalFocus(savedReturnFocus);
+    }
   }
 
   async function pauseForBusy(overlayText = "") {
@@ -627,7 +716,7 @@ export function createLiveScreenController({
     if (!canSendInput()) return false;
     if (modalOpen) return true;
     if (keyboardOnlyWhenModalOpen) return false;
-    const openDialog = document.querySelector("dialog[open]");
+    const openDialog = queryOpenModalDialog();
     if (openDialog && (!modalDom || openDialog !== modalDom.dialog)) return false;
     if (e.target && e.target.closest && e.target.closest("dialog")) return false;
     if (inlineKeyboardTarget) {

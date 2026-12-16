@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 
 import { MockFlipper, loadProto } from "./mock-flipper.mjs";
-import { gunzip, untar, createTgz } from "../public/js/flipper/tar.js";
+import { gunzip, untar, tar, createTgz } from "../public/js/flipper/tar.js";
 import { USB_FILTER } from "../public/js/flipper/rpc.js";
 import { MANUAL_DISCONNECT_KEY } from "../public/js/flipper/connection.js";
 
@@ -27,12 +27,27 @@ function fakePort(flipper, info = USB_FILTER) {
       this.closed = false;
       this.readable = new ReadableStream({ start: (c) => (controller = c) });
       this.writable = new WritableStream({ write: (chunk) => flipper.write(chunk) });
-      flipper.onData((d) => controller.enqueue(d));
+      flipper.onData((d) => {
+        if (this.closed) return;
+        try {
+          controller.enqueue(d);
+        } catch {
+          /* port already errored/closed */
+        }
+      });
     },
     async setSignals() {},
     async close() {
       this.closed = true;
       this.readable = null;
+    },
+    disconnect() {
+      this.closed = true;
+      try {
+        controller?.error(new Error("The device has been lost."));
+      } catch {
+        /* ignore */
+      }
     },
   };
 }
@@ -73,12 +88,14 @@ async function openFilesPage({ flipperOpts = {}, serial = true, seed = null, get
 
   Object.defineProperty(window, "isSecureContext", { value: true });
   let requestCount = 0;
+  let lastPort = null;
   const nav = serial
     ? {
         serial: {
           requestPort: async () => {
             requestCount++;
-            return fakePort(flipper);
+            lastPort = fakePort(flipper);
+            return lastPort;
           },
           getPorts: async () => (getPorts ? getPorts(flipper) : []),
         },
@@ -95,7 +112,7 @@ async function openFilesPage({ flipperOpts = {}, serial = true, seed = null, get
 
   await import(`../public/js/files-page.js?${Math.random()}`);
   const $ = (id) => window.document.getElementById(id);
-  return { window, $, flipper, downloads, getRequestCount: () => requestCount };
+  return { window, $, flipper, downloads, getRequestCount: () => requestCount, getPort: () => lastPort };
 }
 
 function seedSampleSd(flipper) {
@@ -910,4 +927,369 @@ test("modal editor opens editable files, guards unsaved changes, saves edits, an
   $("confirm-ok").click();
   await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved config.cfg"), "/int file saved");
   assert.equal(new TextDecoder().decode(flipper.files.get("/int/config.cfg")), "mode=2\n");
+});
+
+test("/files/ live modal closes native dialog before focus() and moves focus to #connect on disconnect", async () => {
+  const { window, $, flipper, getPort } = await openFilesPage({ seed: seedSampleSd });
+  window.HTMLCanvasElement.prototype.getContext = () => ({
+    createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData: () => {},
+    clearRect: () => {},
+    fillRect: () => {},
+    drawImage: () => {},
+  });
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden, "connected");
+
+  const liveBtn = $("live-screen-btn");
+  liveBtn.click();
+  await until(() => flipper.streaming, "stream started on modal open");
+  const dialog = $("live-screen-dialog");
+  assert.equal(dialog.hasAttribute("open"), true);
+
+  const order = [];
+  dialog.open = true;
+  dialog.close = () => {
+    order.push("close");
+    dialog.open = false;
+    dialog.removeAttribute("open");
+    dialog.dispatchEvent(new window.Event("close"));
+  };
+  const origFocus = liveBtn.focus.bind(liveBtn);
+  liveBtn.focus = () => {
+    order.push("focus");
+    origFocus();
+  };
+  dialog.querySelector(".live-modal-close").click();
+  await until(() => !flipper.streaming, "stream stopped on modal close");
+  assert.deepEqual(order, ["close", "focus"], "dialog.close() must run before opener.focus()");
+  assert.equal(window.document.activeElement, liveBtn);
+
+  // Reopen modal, then unplug Flipper -> dialog closes and focus moves to #connect fallback.
+  dialog.showModal = () => {
+    dialog.open = true;
+    dialog.setAttribute("open", "");
+  };
+  liveBtn.click();
+  await until(() => flipper.streaming, "stream restarted");
+  assert.equal(dialog.hasAttribute("open"), true);
+  getPort().disconnect();
+  await until(() => !dialog.hasAttribute("open") && !$("connect-bar").hidden, "modal closed on disconnect");
+  assert.equal(window.document.activeElement, $("connect"), "disconnect while modal open moves focus to #connect");
+});
+
+test("editor save, folder upload, and batch delete restore focus without dropping to document.body", async () => {
+  const { window, $ } = await openFilesPage({ seed: seedSampleSd });
+  const doc = window.document;
+
+  $("connect").focus();
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // 1. Verify deterministic data-focus-key attributes on toolbar and file link controls
+  assert.equal($("upload-folder-btn").dataset.focusKey, "toolbar:upload-folder-btn");
+  assert.equal($("delete-selected-btn").dataset.focusKey, "toolbar:delete-selected-btn");
+  const fileLink = doc.querySelector('.entry-file-link[data-focus-key="entry:/ext/readme.txt:open"]');
+  assert.ok(fileLink, ".entry-file-link has distinct deterministic data-focus-key");
+
+  // 2. Saving in #editor-dialog opened from .entry-file-link restores focus to matching .entry-file-link in rebuilt tbody
+  fileLink.focus();
+  fileLink.click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "editor opened from file link");
+  assert.equal(doc.activeElement, $("editor-textarea"));
+  $("editor-textarea").value = "updated via file link";
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  $("editor-save").focus();
+  $("editor-save").click();
+  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved readme.txt"), "saved from file link");
+  assert.notEqual(doc.activeElement, doc.body, "editor save does not drop focus to body");
+  assert.equal(doc.activeElement.dataset.focusKey, "entry:/ext/readme.txt:open", "focus returns to rebuilt .entry-file-link");
+  assert.notEqual(doc.activeElement, fileLink, "restored element is the rebuilt DOM node");
+
+  // 3. Saving in #editor-dialog opened from Edit button restores focus to matching Edit button in rebuilt tbody
+  const editBtn = doc.querySelector('[data-focus-key="entry:/ext/readme.txt:edit"]');
+  assert.ok(editBtn);
+  editBtn.focus();
+  editBtn.click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "editor opened from Edit button");
+  $("editor-textarea").value = "updated via edit btn";
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  $("editor-save").focus();
+  $("editor-save").click();
+  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved readme.txt"), "saved from Edit button");
+  assert.notEqual(doc.activeElement, doc.body);
+  assert.equal(doc.activeElement.dataset.focusKey, "entry:/ext/readme.txt:edit", "focus returns to rebuilt Edit button");
+  assert.notEqual(doc.activeElement, editBtn, "restored Edit button is the rebuilt DOM node");
+
+  // 4. Folder upload keeps focus on #upload-folder-btn
+  $("upload-folder-btn").focus();
+  const folderFile = makeFakeFile("hello.txt", "note", "docs/hello.txt");
+  Object.defineProperty($("upload-folder-input"), "files", { value: [folderFile], configurable: true });
+  $("upload-folder-input").dispatchEvent(new window.Event("change"));
+  await until(() => $("files-status").textContent.includes("Uploaded 1 file"), "folder upload finished");
+  assert.equal(doc.activeElement, $("upload-folder-btn"), "focus returns to #upload-folder-btn after folder upload");
+
+  // 5. Batch delete moves focus to nearest row control when rows remain
+  const readmeCb = doc.querySelector('[data-focus-key="entry:/ext/readme.txt:select"]');
+  readmeCb.checked = true;
+  readmeCb.dispatchEvent(new window.Event("change"));
+  assert.equal($("delete-selected-btn").hidden, false);
+  $("delete-selected-btn").focus();
+  $("delete-selected-btn").click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  $("confirm-ok").focus();
+  $("confirm-ok").click();
+  await until(() => $("files-status").textContent.includes("Deleted 1 item"), "partial batch delete finished");
+  assert.equal($("delete-selected-btn").hidden, true);
+  assert.notEqual(doc.activeElement, doc.body, "partial batch delete never drops focus to body");
+  assert.ok($("file-list").contains(doc.activeElement), "partial batch delete moves focus to surviving row control");
+
+  // 6. Batch delete moves focus to #mkdir-btn when all rows are deleted
+  $("select-all").checked = true;
+  $("select-all").dispatchEvent(new window.Event("change"));
+  assert.equal($("delete-selected-btn").hidden, false);
+  $("delete-selected-btn").focus();
+  $("delete-selected-btn").click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  $("confirm-ok").focus();
+  $("confirm-ok").click();
+  await until(() => $("file-list").textContent.includes("This folder is empty."), "all items deleted");
+  assert.equal(doc.activeElement, $("mkdir-btn"), "emptying folder via batch delete moves focus to #mkdir-btn");
+});
+
+async function runRestoreFlow(window, $, fileName, bytes) {
+  const fakeArchive = {
+    name: fileName,
+    size: bytes.length,
+    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  };
+  $("restore-btn").click();
+  Object.defineProperty($("restore-input"), "files", { value: [fakeArchive], configurable: true });
+  $("restore-input").dispatchEvent(new window.Event("change"));
+  await until(() => !$("restore-start").disabled, `restore archive ${fileName} parsed`);
+  $("restore-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+  await until(() => $("confirm-dialog").hasAttribute("open"), `restore confirm dialog for ${fileName}`);
+  $("confirm-ok").click();
+}
+
+function summarizeRestoreRpcs(messages) {
+  const writeIds = new Set();
+  let protobufVersionCalls = 0;
+  let mkdirCalls = 0;
+  let tarExtractCalls = 0;
+  let deleteCalls = 0;
+  let writePayloadBytes = 0;
+  for (const m of messages) {
+    if (m.content === "systemProtobufVersionRequest") protobufVersionCalls++;
+    else if (m.content === "storageMkdirRequest") mkdirCalls++;
+    else if (m.content === "storageTarExtractRequest") tarExtractCalls++;
+    else if (m.content === "storageDeleteRequest") deleteCalls++;
+    else if (m.content === "storageWriteRequest") {
+      writeIds.add(m.commandId);
+      const data = m.storageWriteRequest?.file?.data;
+      if (data) writePayloadBytes += data.length;
+    }
+  }
+  const writeCalls = writeIds.size;
+  return {
+    protobufVersionCalls,
+    writeCalls,
+    mkdirCalls,
+    tarExtractCalls,
+    deleteCalls,
+    total: protobufVersionCalls + writeCalls + mkdirCalls + tarExtractCalls + deleteCalls,
+    writePayloadBytes,
+  };
+}
+
+test("benchmark: /ext .tgz restore uses tarExtract with O(1) RPCs and compressed payload instead of per-file loop", async () => {
+  const enc = new TextEncoder();
+  const entries = [];
+  const expectedFiles = new Map();
+  let uncompressedTotal = 0;
+  for (let d = 0; d < 5; d++) {
+    const parent = `pack_${d}`;
+    const nested = `${parent}/sub_${d}`;
+    entries.push({ name: parent, type: "dir" });
+    entries.push({ name: nested, type: "dir" });
+    for (let f = 0; f < 10; f++) {
+      const rel = `${nested}/signal_${f}.sub`;
+      const text = `Filetype: Flipper SubGhz RAW File\nVersion: 1\nFrequency: 433920000\n# dir=${d} file=${f}\n` + "RAW_Data: 500 -500 1000 -1000 500 -500\n".repeat(100);
+      const data = enc.encode(text);
+      entries.push({ name: rel, type: "file", data });
+      expectedFiles.set(`/ext/${rel}`, text);
+      uncompressedTotal += data.length;
+    }
+  }
+  assert.equal(entries.filter((e) => e.type === "dir").length, 10);
+  assert.equal(entries.filter((e) => e.type === "file").length, 50);
+  assert.ok(uncompressedTotal >= 190 * 1024, `expected ~200 KB uncompressed, got ${uncompressedTotal}`);
+
+  const archiveBytes = await createTgz(entries);
+  assert.ok(archiveBytes.length < uncompressedTotal / 10, "fixture archive should be highly compressible");
+
+  // Modern firmware (protobuf 0.25): O(1) RPCs via tarExtract
+  const { window, $, flipper } = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 25 },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const startIdx1 = flipper.received.length;
+  await runRestoreFlow(window, $, "big-backup.tgz", archiveBytes);
+  await until(() => $("files-status").textContent.includes("Restored 50 files to /ext"), "first tarExtract restore complete");
+
+  const firstStats = summarizeRestoreRpcs(flipper.received.slice(startIdx1));
+  assert.equal(firstStats.protobufVersionCalls, 1, "probes protobufVersion once on first restore");
+  assert.equal(firstStats.writeCalls, 1, "uploads archive in 1 storageWriteRequest");
+  assert.equal(firstStats.mkdirCalls, 0, "no mkdir needed when archive includes dir entries");
+  assert.equal(firstStats.tarExtractCalls, 1, "extracts archive in 1 storageTarExtractRequest");
+  assert.equal(firstStats.deleteCalls, 1, "deletes temp archive in 1 storageDeleteRequest");
+  assert.ok(firstStats.total <= 4, `expected <= 4 restore RPCs on first restore, got ${firstStats.total}`);
+  assert.equal(firstStats.writePayloadBytes, archiveBytes.length, "transfers compressed .tgz bytes");
+  assert.equal(flipper.files.has("/ext/.flipware-ext-restore.tgz"), false, "temp .tgz removed");
+  assert.deepEqual(flipper.extracted, [{ tarPath: "/ext/.flipware-ext-restore.tgz", outPath: "/ext" }]);
+  for (const [fullPath, expectedText] of expectedFiles) {
+    assert.equal(new TextDecoder().decode(flipper.files.get(fullPath)), expectedText);
+  }
+
+  // Second restore in same session reuses cached protobuf version (3 RPCs)
+  const startIdx2 = flipper.received.length;
+  await runRestoreFlow(window, $, "big-backup-2.tgz", archiveBytes);
+  await until(() => !$("restore-btn").disabled && flipper.extracted.length === 2, "second tarExtract restore complete");
+  const secondStats = summarizeRestoreRpcs(flipper.received.slice(startIdx2));
+  assert.equal(secondStats.protobufVersionCalls, 0, "protobufVersion cached across restores");
+  assert.equal(secondStats.total, 3, "subsequent restore uses 3 RPCs (write + tarExtract + delete)");
+
+  // Baseline comparison on older firmware (protobuf 0.22): sequential O(D + F) loop
+  const legacy = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 22 },
+  });
+  legacy.$("connect").click();
+  await until(() => !legacy.$("explorer").hidden && legacy.$("file-list").children.length > 0, "legacy connected");
+  const legacyStart = legacy.flipper.received.length;
+  await runRestoreFlow(legacy.window, legacy.$, "big-backup.tgz", archiveBytes);
+  await until(() => legacy.$("files-status").textContent.includes("Restored 50 files to /ext"), "legacy sequential restore complete", 20000);
+  const legacyStats = summarizeRestoreRpcs(legacy.flipper.received.slice(legacyStart));
+  assert.equal(legacyStats.mkdirCalls, 10, "legacy restore sends 10 mkdir RPCs");
+  assert.equal(legacyStats.writeCalls, 50, "legacy restore sends 50 writeFile RPCs");
+  assert.equal(legacyStats.tarExtractCalls, 0, "legacy restore does not call tarExtract");
+  assert.equal(legacyStats.writePayloadBytes, uncompressedTotal, "legacy restore transfers uncompressed bytes");
+});
+
+test("restores uncompressed .tar archive to /ext via /ext/.flipware-ext-restore.tar and creates missing parent dirs", async () => {
+  const tarBytes = tar([
+    { name: "implicit/nested/note.txt", type: "file", data: new TextEncoder().encode("plain-tar-body") },
+  ]);
+  const { window, $, flipper } = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 25 },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const startIdx = flipper.received.length;
+  await runRestoreFlow(window, $, "plain-backup.tar", tarBytes);
+  await until(() => $("files-status").textContent.includes("Restored 1 file to /ext"), "uncompressed tar restore complete");
+
+  const slice = flipper.received.slice(startIdx);
+  const mkdirPaths = slice.filter((m) => m.content === "storageMkdirRequest").map((m) => m.storageMkdirRequest.path);
+  assert.deepEqual(mkdirPaths, ["/ext/implicit", "/ext/implicit/nested"]);
+  assert.deepEqual(flipper.extracted, [{ tarPath: "/ext/.flipware-ext-restore.tar", outPath: "/ext" }]);
+  assert.equal(flipper.files.has("/ext/.flipware-ext-restore.tar"), false, "temp .tar removed");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/implicit/nested/note.txt")), "plain-tar-body");
+});
+
+test("falls back to sequential mkdir and writeFile on protobuf < 0.23, unimplemented protobufVersion, or ERROR_NOT_IMPLEMENTED", async () => {
+  const archive = await createTgz([
+    { name: "fallback_dir", type: "dir" },
+    { name: "fallback_dir/a.txt", type: "file", data: new TextEncoder().encode("alpha") },
+    { name: "fallback_dir/b.txt", type: "file", data: new TextEncoder().encode("beta") },
+  ]);
+
+  // 1. protobufVersion returns ERROR_NOT_IMPLEMENTED (protobufVersion: null)
+  const noProto = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protobufVersion: null },
+  });
+  noProto.$("connect").click();
+  await until(() => !noProto.$("explorer").hidden && noProto.$("file-list").children.length > 0, "noProto connected");
+  await runRestoreFlow(noProto.window, noProto.$, "fallback.tgz", archive);
+  await until(() => noProto.$("files-status").textContent.includes("Restored 2 files to /ext"), "noProto fallback complete");
+  assert.equal(noProto.flipper.extracted.length, 0);
+  assert.equal(new TextDecoder().decode(noProto.flipper.files.get("/ext/fallback_dir/a.txt")), "alpha");
+  assert.equal(new TextDecoder().decode(noProto.flipper.files.get("/ext/fallback_dir/b.txt")), "beta");
+
+  // 2. protobuf >= 0.23, but storageTarExtractRequest returns ERROR_NOT_IMPLEMENTED
+  const notImpl = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 25, tarExtractError: "ERROR_NOT_IMPLEMENTED" },
+  });
+  notImpl.$("connect").click();
+  await until(() => !notImpl.$("explorer").hidden && notImpl.$("file-list").children.length > 0, "notImpl connected");
+  const startIdx = notImpl.flipper.received.length;
+  await runRestoreFlow(notImpl.window, notImpl.$, "fallback.tgz", archive);
+  await until(() => notImpl.$("files-status").textContent.includes("Restored 2 files to /ext"), "notImpl fallback complete");
+
+  const stats = summarizeRestoreRpcs(notImpl.flipper.received.slice(startIdx));
+  assert.equal(stats.tarExtractCalls, 1, "attempted tarExtract once");
+  assert.equal(stats.deleteCalls, 1, "cleaned up temp archive before sequential fallback");
+  assert.equal(stats.writeCalls, 3, "1 temp archive write + 2 sequential file writes");
+  assert.equal(notImpl.flipper.files.has("/ext/.flipware-ext-restore.tgz"), false, "temp archive deleted");
+  assert.equal(new TextDecoder().decode(notImpl.flipper.files.get("/ext/fallback_dir/a.txt")), "alpha");
+  assert.equal(new TextDecoder().decode(notImpl.flipper.files.get("/ext/fallback_dir/b.txt")), "beta");
+});
+
+test("cleans up temp archive on tarExtract ERROR_STORAGE_INTERNAL and blocks unsafe paths before upload", async () => {
+  const { window, $, flipper } = await openFilesPage({
+    seed: seedSampleSd,
+    flipperOpts: { protoMajor: 0, protoMinor: 25, tarExtractError: "ERROR_STORAGE_INTERNAL" },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // 1. Unsafe path (..) rejected before any upload RPCs
+  const startUnsafe = flipper.received.length;
+  const traversalArchive = await createTgz([
+    { name: "../escape.txt", type: "file", data: new TextEncoder().encode("bad") },
+  ]);
+  $("restore-btn").click();
+  Object.defineProperty($("restore-input"), "files", {
+    value: [{ name: "traversal.tgz", size: traversalArchive.length, arrayBuffer: async () => traversalArchive.buffer }],
+    configurable: true,
+  });
+  $("restore-input").dispatchEvent(new window.Event("change"));
+  await until(() => $("restore-error").textContent.includes("unsafe path"), "unsafe path rejected");
+  assert.equal($("restore-start").disabled, true);
+  assert.equal(flipper.received.length, startUnsafe, "no RPCs sent for unsafe path");
+
+  // 2. Non-ASCII path rejected before any upload RPCs
+  const nonAsciiArchive = await createTgz([
+    { name: "caf\u00e9/file.txt", type: "file", data: new TextEncoder().encode("bad") },
+  ]);
+  Object.defineProperty($("restore-input"), "files", {
+    value: [{ name: "nonascii.tgz", size: nonAsciiArchive.length, arrayBuffer: async () => nonAsciiArchive.buffer }],
+    configurable: true,
+  });
+  $("restore-input").dispatchEvent(new window.Event("change"));
+  await until(() => $("restore-error").textContent.includes("non-ASCII"), "non-ASCII path rejected");
+  assert.equal($("restore-start").disabled, true);
+  assert.equal(flipper.received.length, startUnsafe, "no RPCs sent for non-ASCII path");
+
+  // 3. Extraction failure (ERROR_STORAGE_INTERNAL) cleans up temp archive and reports error
+  const validArchive = await createTgz([
+    { name: "ok", type: "dir" },
+    { name: "ok/data.txt", type: "file", data: new TextEncoder().encode("hello") },
+  ]);
+  const startErr = flipper.received.length;
+  await runRestoreFlow(window, $, "fail-extract.tgz", validArchive);
+  await until(() => $("files-status").className.includes("bad") && !$("restore-btn").disabled, "extract failure reported");
+
+  const stats = summarizeRestoreRpcs(flipper.received.slice(startErr));
+  assert.equal(stats.tarExtractCalls, 1);
+  assert.equal(stats.deleteCalls, 1, "temp archive deleted in finally block on error");
+  assert.equal(flipper.files.has("/ext/.flipware-ext-restore.tgz"), false, "temp archive must not remain on /ext");
 });

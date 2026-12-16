@@ -10,8 +10,10 @@ import {
   AppInstallError,
   checkApiCompatibility,
   filterApps,
+  getAppStatus,
   scanInstalledApps,
   installApp,
+  uninstallApp,
 } from "../public/js/flipper/apps.js";
 
 const enc = new TextEncoder();
@@ -167,16 +169,82 @@ test("scanInstalledApps lists without includeMd5 and hashes only matched catalog
     "storageMd5sumRequest must run only for matched catalog apps with app.md5",
   );
 
-  assert.equal(installed.size, 2);
+  assert.equal(installed.size, 3);
   assert.deepEqual(installed.get("matched_app"), {
     path: `${APPS_DIR}/Tools/matched_app.fap`,
     md5: md5(matchedBytes),
+    status: "installed",
   });
-  assert.equal(installed.has("mismatched_app"), false, "mismatched MD5 must exclude app");
+  assert.deepEqual(installed.get("mismatched_app"), {
+    path: `${APPS_DIR}/Tools/mismatched_app.fap`,
+    md5: md5(mismatchedOnSd),
+    status: "outdated",
+  });
   assert.deepEqual(installed.get("no_md5_app"), {
     path: `${APPS_DIR}/Tools/no_md5_app.fap`,
     md5: "",
+    status: "installed",
   });
   assert.equal(installed.has("not_installed"), false);
+  await session.stop();
+});
+
+test("getAppStatus and filterApps combine status, category, and search filters", () => {
+  const apps = [
+    { id: "a", name: "Sub-GHz Remote", category: "Sub-GHz", description: "Custom remote", file: "subghz_remote.fap", md5: "aaa" },
+    { id: "b", name: "NFC Magic", category: "NFC", description: "Write magic cards", file: "nfc_magic.fap", md5: "bbb" },
+    { id: "c", name: "UART Terminal", category: "GPIO", description: "Serial terminal", file: "uart_terminal.fap", md5: "ccc" },
+  ];
+  const installedMap = new Map([
+    ["a", { path: `${APPS_DIR}/Sub-GHz/subghz_remote.fap`, md5: "old", status: "outdated" }],
+    ["b", { path: `${APPS_DIR}/NFC/nfc_magic.fap`, md5: "bbb", status: "installed" }],
+  ]);
+
+  assert.equal(getAppStatus(apps[0], installedMap), "outdated");
+  assert.equal(getAppStatus(apps[1], installedMap), "installed");
+  assert.equal(getAppStatus(apps[2], installedMap), "available");
+
+  assert.deepEqual(filterApps(apps, { status: "all", installedMap }).map((a) => a.id), ["a", "b", "c"]);
+  assert.deepEqual(filterApps(apps, { status: "installed", installedMap }).map((a) => a.id), ["a", "b"]);
+  assert.deepEqual(filterApps(apps, { status: "updates", installedMap }).map((a) => a.id), ["a"]);
+  assert.deepEqual(filterApps(apps, { status: "installed", category: "NFC", installedMap }).map((a) => a.id), ["b"]);
+  assert.deepEqual(filterApps(apps, { status: "updates", query: "remote", installedMap }).map((a) => a.id), ["a"]);
+  assert.deepEqual(filterApps(apps, { status: "updates", query: "magic", installedMap }).length, 0);
+});
+
+test("uninstallApp deletes only the single .fap file and preserves /ext/apps_data/", async () => {
+  const { flipper, session } = await connectMock();
+  const fapPath = `${APPS_DIR}/NFC/nfc_magic.fap`;
+  const userDataPath = "/ext/apps_data/nfc_magic/settings.txt";
+  flipper.dirs.add(APPS_DIR);
+  flipper.dirs.add(`${APPS_DIR}/NFC`);
+  flipper.dirs.add("/ext/apps_data");
+  flipper.dirs.add("/ext/apps_data/nfc_magic");
+  flipper.files.set(fapPath, enc.encode("\x7fELF-nfc-magic"));
+  flipper.files.set(userDataPath, enc.encode("keep-my-data"));
+
+  const app = { id: "nfc_magic", name: "NFC Magic", category: "NFC", sd_category: "NFC", file: "nfc_magic.fap" };
+  const stages = [];
+  flipper.received.length = 0;
+
+  const res = await uninstallApp(session, app, {
+    onProgress: (p) => stages.push(p.stage),
+  });
+
+  assert.equal(res.path, fapPath);
+  assert.equal(flipper.files.has(fapPath), false, ".fap file must be deleted");
+  assert.equal(flipper.files.has(userDataPath), true, "/ext/apps_data/ must never be deleted");
+  assert.ok(stages.includes("Uninstalling…"));
+  assert.ok(stages.includes("Uninstalled"));
+
+  const deletes = flipper.received.filter((m) => m.content === "storageDeleteRequest");
+  assert.equal(deletes.length, 1);
+  assert.equal(deletes[0].storageDeleteRequest.path, fapPath);
+  assert.equal(Boolean(deletes[0].storageDeleteRequest.recursive), false);
+
+  await assert.rejects(
+    () => uninstallApp(session, { id: "bad", category: "../apps_data", file: "nfc_magic.fap" }),
+    (err) => err instanceof AppInstallError,
+  );
   await session.stop();
 });

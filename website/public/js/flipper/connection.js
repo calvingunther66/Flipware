@@ -1,13 +1,15 @@
-// Shared Web Serial + Flipper RPC connection manager for /update/, /files/,
-// and /asset-packs/. Handles silent auto-reconnect via findKnown() with
-// bounded port-busy retries, user-gesture request(), pagehide teardown,
-// session-scoped manual disconnect opt-out, and Web Serial connect events.
+// Shared Web Serial + Flipper connection manager for /update/, /files/,
+// /asset-packs/, /apps/, and /cli/. Handles silent auto-reconnect via
+// findKnown() with bounded port-busy retries, user-gesture request(),
+// pagehide teardown, session-scoped manual disconnect opt-out, and
+// Web Serial connect events.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { WebSerialTransport, RpcSession, sleep } from "./rpc.js";
 
 export const MANUAL_DISCONNECT_KEY = "flipware_manual_disconnect";
+export const DEVICE_NAME_KEY = "flipware_device_name";
 export const DEFAULT_AUTO_RECONNECT_RETRY_DELAYS = [250, 500];
 export const DEFAULT_AUTO_RECONNECT_MAX_MS = 1500;
 
@@ -33,6 +35,27 @@ export function setManualDisconnect(value, storage = defaultSessionStorage()) {
   try {
     if (value) storage.setItem(MANUAL_DISCONNECT_KEY, "1");
     else storage.removeItem(MANUAL_DISCONNECT_KEY);
+  } catch {
+    // Ignore storage errors (e.g., private browsing / disabled storage).
+  }
+}
+
+export function getCachedDeviceName(storage = defaultSessionStorage()) {
+  if (!storage) return "";
+  try {
+    const raw = storage.getItem(DEVICE_NAME_KEY);
+    return typeof raw === "string" ? raw.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+export function setCachedDeviceName(name, storage = defaultSessionStorage()) {
+  if (!storage) return;
+  try {
+    const trimmed = typeof name === "string" ? name.trim() : "";
+    if (trimmed) storage.setItem(DEVICE_NAME_KEY, trimmed);
+    else storage.removeItem(DEVICE_NAME_KEY);
   } catch {
     // Ignore storage errors (e.g., private browsing / disabled storage).
   }
@@ -65,6 +88,7 @@ export class FlipperConnection {
     sessionClass = RpcSession,
     retryDelaysMs = DEFAULT_AUTO_RECONNECT_RETRY_DELAYS,
     maxRetryMs = DEFAULT_AUTO_RECONNECT_MAX_MS,
+    onSessionCreated = null,
     onConnected = null,
     onBeforeDisconnect = null,
     onDisconnected = null,
@@ -77,6 +101,7 @@ export class FlipperConnection {
     this.sessionClass = sessionClass;
     this.retryDelaysMs = Array.isArray(retryDelaysMs) ? retryDelaysMs : DEFAULT_AUTO_RECONNECT_RETRY_DELAYS;
     this.maxRetryMs = maxRetryMs;
+    this.onSessionCreated = onSessionCreated;
     this.onConnected = onConnected;
     this.onBeforeDisconnect = onBeforeDisconnect;
     this.onDisconnected = onDisconnected;
@@ -144,6 +169,9 @@ export class FlipperConnection {
     this._bindTransportClose(transport);
     const session = new this.sessionClass(transport, { log: this.log });
     try {
+      if (this.onSessionCreated) {
+        await this.onSessionCreated({ session, transport, auto });
+      }
       await session.start();
       this.session = session;
       if (this.onConnected) {
