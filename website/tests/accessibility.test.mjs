@@ -202,24 +202,29 @@ test("faq #stuck lists inline DFU recovery steps, qFlipper Repair, and recovery 
   );
 });
 
-test("faq #bug and /docs/ include GitHub Discussions links", () => {
-  const discussionsUrl = "https://github.com/calvingunther66/Flipware/discussions";
+test("faq #bug and /docs/ link to the issue chooser and never to the disabled GitHub Discussions", () => {
+  const issuesRe = /^https:\/\/github\.com\/calvingunther66\/flipware\/issues(\/new\/choose)?$/i;
+  const isDiscussions = (a) => /\/discussions\b/.test(a.getAttribute("href") || "");
 
   const faqDoc = loadPage(pages.find((p) => p.file === "faq/index.html"));
   const bug = faqDoc.getElementById("bug");
   assert.ok(bug, "faq/index.html has #bug entry");
+  const bugLinks = [...bug.querySelectorAll("a")];
   assert.ok(
-    [...bug.querySelectorAll("a")].some((a) => a.getAttribute("href") === discussionsUrl),
-    "#bug links to GitHub Discussions",
+    bugLinks.some((a) => issuesRe.test(a.getAttribute("href") || "")),
+    "#bug links to the issue chooser",
   );
+  assert.ok(!bugLinks.some(isDiscussions), "#bug does not link to GitHub Discussions (disabled)");
 
   const docsDoc = loadPage(pages.find((p) => p.file === "docs/index.html"));
   const project = docsDoc.getElementById("project");
   assert.ok(project, "docs/index.html has #project section");
+  const projectLinks = [...project.querySelectorAll("a")];
   assert.ok(
-    [...project.querySelectorAll("a")].some((a) => a.getAttribute("href") === discussionsUrl),
-    "/docs/ #project links to GitHub Discussions",
+    projectLinks.some((a) => issuesRe.test(a.getAttribute("href") || "")),
+    "/docs/ #project links to Issues",
   );
+  assert.ok(!projectLinks.some(isDiscussions), "/docs/ #project does not link to GitHub Discussions (disabled)");
 });
 
 test("scrollable tool regions are keyboard-focusable with named region landmarks and focus-visible styles", () => {
