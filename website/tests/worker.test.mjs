@@ -1,7 +1,17 @@
 // Tests for the site Worker (src/worker.js) with GitHub mocked out.
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { parseSums, trimRelease, classifyChannel, buildDirectory, REPO, ASSET_PACKS_URL } from "../src/worker.js";
+import worker, {
+  parseSums,
+  trimRelease,
+  classifyChannel,
+  buildDirectory,
+  mergeCatalogApps,
+  REPO,
+  ASSET_PACKS_URL,
+  FLIPPER_CATALOG_ORIGIN,
+  FLIPPER_CATEGORIES,
+} from "../src/worker.js";
 
 const SHA = "a".repeat(64);
 const RELEASES = [
@@ -553,9 +563,10 @@ test("/api/apps proxies latest release catalog.json with CORS headers and caches
         assert.equal(body.apps[0].file, "nfc_magic.fap");
         assert.equal(body.sdk_url, `https://github.com/${REPO}/releases/download/flpw-003/flipper-z-f7-sdk-flpw-003.zip`);
 
+        const afterFirst = seen.length;
         const res2 = await callCached("/api/apps");
         assert.equal(res2.status, 200);
-        assert.equal(seen.length, 2); // releases + catalog.json, then cached
+        assert.equal(seen.length, afterFirst); // served from cache without additional upstream fetches
       },
     );
   });
@@ -1690,6 +1701,306 @@ test("/firmware/directory.json checks newest asset digest via selectAsset on mul
       },
     );
   });
+});
+
+test("/api/apps merges Flipper Lab API 88.3 catalog with Flipware curated apps, deduplicates by alias, and returns 11 categories", async () => {
+  const curatedSha = "1".repeat(64);
+  const upstreamSubSha = "2".repeat(64);
+  const upstreamGameSha = "3".repeat(64);
+  const catSubId = "64971d0f6617ba37a4bc79b3";
+  const catGamesId = "64971d11be1a76c06747de2f";
+  const uidSub = "64971d4d577d519190ede5c6";
+  const uidGame = "64974bb6577d519190ede620";
+  const verSub = "678790efd9b4ee25ba4f10a8";
+  const verGame = "66705c5ab4ce289ac47422b6";
+
+  const devReleases = [
+    {
+      tag_name: "flpw-dev",
+      name: "flpw-dev",
+      prerelease: true,
+      draft: false,
+      published_at: "2026-12-12T00:00:00Z",
+      html_url: `https://github.com/${REPO}/releases/tag/flpw-dev`,
+      body: "Dev build",
+      assets: [
+        { name: "catalog.json", size: 512, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/catalog.json` },
+        { name: "flipper-z-f7-sdk-flpw-dev-abc12345.zip", size: 2000000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-sdk-flpw-dev-abc12345.zip` },
+      ],
+    },
+  ];
+  const curatedCatalog = {
+    schema_version: 1,
+    tag: "flpw-dev",
+    api_version: "88.3",
+    apps: [
+      {
+        id: "subghz_remote",
+        alias: "subghz_remote",
+        name: "Sub-GHz Remote",
+        category: "Sub-GHz",
+        sd_category: "Sub-GHz",
+        version: "1.2",
+        api_version: "88.3",
+        description: "Curated Sub-GHz remote.",
+        file: "subghz_remote.fap",
+        size: 32000,
+        sha256: curatedSha,
+        md5: "a".repeat(32),
+      },
+    ],
+  };
+
+  const upstreamCategories = [
+    { _id: catSubId, priority: 0, name: "Sub-GHz", applications: 1 },
+    { _id: catGamesId, priority: 7, name: "Games", applications: 1 },
+  ];
+  const upstreamApps = [
+    {
+      _id: uidSub,
+      created_at: 1700000000,
+      updated_at: 1720000000,
+      category_id: catSubId,
+      alias: "subghz_remote",
+      author: "DarkFlippers",
+      downloads: 4200,
+      current_version: {
+        _id: verSub,
+        status: "READY",
+        name: "Sub-GHz Remote Upstream",
+        version: "1.1",
+        short_description: "Upstream duplicate that should be deduplicated.",
+        current_build: { sdk: { target: "f7", api: "88.2" }, fap_hash: upstreamSubSha },
+        icon_uri: `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/${verSub}`,
+        screenshots: [`${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/678790efd9b4ee25ba4f1065`],
+      },
+    },
+    {
+      _id: uidGame,
+      created_at: 1700000100,
+      updated_at: 1725000000,
+      category_id: catGamesId,
+      alias: "pokemon",
+      author: "KBEmbedded",
+      downloads: 9800,
+      current_version: {
+        _id: verGame,
+        status: "READY",
+        name: "Pokemon Trade Tool",
+        version: "2.3",
+        short_description: "Trade Pokemon over GPIO.",
+        current_build: { sdk: { target: "f7", api: "88.2" }, fap_hash: upstreamGameSha },
+        icon_uri: `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/${verGame}`,
+        screenshots: [
+          `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/66705c5ab4ce289ac47422ac`,
+          "https://evil.example/not-allowed.png",
+        ],
+      },
+    },
+  ];
+
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        const parsed = new URL(url);
+        if (parsed.hostname === "api.github.com") return Response.json(devReleases);
+        if (url === `https://github.com/${REPO}/releases/download/flpw-dev/catalog.json`) {
+          return Response.json(curatedCatalog);
+        }
+        if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
+          assert.equal(parsed.searchParams.get("target"), "f7");
+          assert.equal(parsed.searchParams.get("api"), "88.3");
+          return Response.json(upstreamCategories);
+        }
+        if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+          assert.equal(parsed.searchParams.get("target"), "f7");
+          assert.equal(parsed.searchParams.get("api"), "88.3");
+          return Response.json(upstreamApps);
+        }
+        return new Response("unexpected", { status: 500 });
+      },
+      async (seen) => {
+        const res = await callCached("/api/apps");
+        assert.equal(res.status, 200);
+        assert.equal(res.headers.get("access-control-allow-origin"), "*");
+        const body = await res.json();
+
+        assert.equal(body.upstream_degraded, false);
+        assert.equal(body.categories.length, FLIPPER_CATEGORIES.length);
+        assert.equal(body.apps.length, 2, "duplicate alias subghz_remote must be deduplicated");
+
+        const sub = body.apps.find((a) => a.alias === "subghz_remote");
+        assert.equal(sub.curated, true);
+        assert.equal(sub.source, "flipware");
+        assert.equal(sub.sha256, curatedSha, "curated binary hash takes precedence over upstream");
+        assert.equal(sub.icon_uri, `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/${verSub}`);
+        assert.equal(sub.screenshots.length, 1);
+        assert.equal(sub.downloads, 4200);
+
+        const game = body.apps.find((a) => a.alias === "pokemon");
+        assert.equal(game.curated, false);
+        assert.equal(game.source, "flipper-lab");
+        assert.equal(game.category, "Games");
+        assert.equal(game.sha256, upstreamGameSha);
+        assert.equal(game.download_path, `/api/apps/upstream/${verGame}/pokemon.fap`);
+        assert.deepEqual(game.screenshots, [`${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/66705c5ab4ce289ac47422ac`]);
+
+        const countAfterFirst = seen.length;
+        const cachedRes = await callCached("/api/apps");
+        assert.equal(cachedRes.status, 200);
+        assert.equal(seen.length, countAfterFirst, "second request served from edge cache");
+        assert.equal(store.get("https://flipware-fw.dev/api/apps").headers.get("cache-control"), "public, max-age=300");
+      },
+    );
+  });
+});
+
+test("/api/apps degrades gracefully to HTTP 200 with flpw-dev curated apps when Flipper Lab times out", async () => {
+  const curatedCatalog = {
+    schema_version: 1,
+    tag: "flpw-dev",
+    api_version: "88.3",
+    apps: [
+      {
+        id: "nfc_magic",
+        alias: "nfc_magic",
+        name: "NFC Magic",
+        category: "NFC",
+        sd_category: "NFC",
+        file: "nfc_magic.fap",
+        sha256: SHA,
+      },
+    ],
+  };
+  const devReleases = [
+    {
+      tag_name: "flpw-dev",
+      name: "flpw-dev",
+      prerelease: true,
+      draft: false,
+      published_at: "2026-12-12T00:00:00Z",
+      html_url: `https://github.com/${REPO}/releases/tag/flpw-dev`,
+      body: "",
+      assets: [
+        { name: "catalog.json", size: 256, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/catalog.json` },
+      ],
+    },
+  ];
+
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        const parsed = new URL(url);
+        if (parsed.hostname === "api.github.com") return Response.json(devReleases);
+        if (url === `https://github.com/${REPO}/releases/download/flpw-dev/catalog.json`) {
+          return Response.json(curatedCatalog);
+        }
+        if (parsed.origin === FLIPPER_CATALOG_ORIGIN) {
+          throw new Error("Simulated upstream timeout");
+        }
+        return new Response("unexpected", { status: 500 });
+      },
+      async () => {
+        const res = await callCached("/api/apps");
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.upstream_degraded, true);
+        assert.match(body.upstream_notice, /Flipper Lab/i);
+        assert.equal(body.apps.length, 1);
+        assert.equal(body.apps[0].id, "nfc_magic");
+        assert.equal(body.apps[0].curated, true);
+        assert.equal(store.get("https://flipware-fw.dev/api/apps").headers.get("cache-control"), "public, max-age=60");
+      },
+    );
+  });
+});
+
+test("/api/apps/upstream proxies allowlisted catalog.flipperzero.one .fap builds and blocks SSRF/invalid params", async () => {
+  const verId = "678790efd9b4ee25ba4f10a8";
+  const redirId = "66705c5ab4ce289ac47422b6";
+  const fapBytes = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0xaa, 0xbb]);
+
+  await withFetch(
+    (url) => {
+      if (url === `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/${verId}/build/compatible?target=f7&api=88.3`) {
+        return new Response(fapBytes, { headers: { "content-length": String(fapBytes.length) } });
+      }
+      if (url === `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/${redirId}/build/compatible?target=f7&api=88.3`) {
+        return new Response(null, { status: 302, headers: { location: "https://evil.example/hijack.fap" } });
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async (seen) => {
+      const ok = await call(`/api/apps/upstream/${verId}/pokemon.fap`);
+      assert.equal(ok.status, 200);
+      assert.equal(ok.headers.get("access-control-allow-origin"), "*");
+      assert.equal(ok.headers.get("content-type"), "application/octet-stream");
+      assert.match(ok.headers.get("content-disposition"), /pokemon\.fap/);
+      assert.deepEqual(new Uint8Array(await ok.arrayBuffer()), fapBytes);
+
+      const redir = await call(`/api/apps/upstream/${redirId}/evil.fap`);
+      assert.equal(redir.status, 502);
+      assert.ok(!seen.includes("https://evil.example/hijack.fap"), "cross-origin redirect must not be followed");
+
+      const beforeBad = seen.length;
+      for (const bad of [
+        "/api/apps/upstream/not-a-hex-id/pokemon.fap",
+        `/api/apps/upstream/${verId}/evil.sh`,
+        `/api/apps/upstream/${verId}/..%2Fsecret.fap`,
+      ]) {
+        const res = await call(bad);
+        assert.equal(res.status, 400, bad);
+      }
+      assert.equal(seen.length, beforeBad);
+    },
+  );
+});
+
+test("/api/apps/detail proxies sanitized Flipper Lab app details and rejects invalid ids", async () => {
+  const uid = "64971d4d577d519190ede5c6";
+  await withFetch(
+    (url) => {
+      if (url === `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/${uid}?target=f7&api=88.3`) {
+        return Response.json({
+          _id: uid,
+          current_version: {
+            description: "Full description for Pokemon Trade Tool.",
+            changelog: "v2.3 fixes",
+            links: {
+              source_code: { uri: "https://github.com/kbembedded/Flipper-Zero-Game-Boy-Pokemon-Trading" },
+            },
+            current_build: { metadata: { length: 189452 } },
+          },
+        });
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      const ok = await call(`/api/apps/detail/${uid}`);
+      assert.equal(ok.status, 200);
+      const body = await ok.json();
+      assert.equal(body.description, "Full description for Pokemon Trade Tool.");
+      assert.equal(body.source_url, "https://github.com/kbembedded/Flipper-Zero-Game-Boy-Pokemon-Trading");
+      assert.equal(body.size, 189452);
+
+      const bad = await call("/api/apps/detail/invalid-id");
+      assert.equal(bad.status, 400);
+    },
+  );
+});
+
+test("mergeCatalogApps deduplicates case-insensitively by alias", () => {
+  const merged = mergeCatalogApps(
+    [{ id: "subghz_remote", alias: "SubGHz_Remote", name: "Curated", sha256: "a".repeat(64) }],
+    [
+      { id: "subghz_remote", alias: "subghz_remote", name: "Upstream", sha256: "b".repeat(64), downloads: 50 },
+      { id: "snake", alias: "snake", name: "Snake", sha256: "c".repeat(64), downloads: 100 },
+    ],
+  );
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].name, "Curated");
+  assert.equal(merged[0].downloads, 50);
+  assert.equal(merged[1].id, "snake");
 });
 
 

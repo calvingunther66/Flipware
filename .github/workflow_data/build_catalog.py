@@ -20,7 +20,19 @@ from pathlib import Path
 
 FAP_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.fap$")
 SAFE_SEG_RE = re.compile(r"^[A-Za-z0-9 _-]+$")
-ALLOWED_CATEGORIES = {"Sub-GHz", "NFC", "Infrared", "GPIO", "Tools"}
+ALLOWED_CATEGORIES = {
+    "Sub-GHz",
+    "RFID",
+    "NFC",
+    "Infrared",
+    "GPIO",
+    "iButton",
+    "USB",
+    "Games",
+    "Media",
+    "Tools",
+    "Bluetooth",
+}
 
 
 def read_api_version(api_csv: Path) -> str:
@@ -112,6 +124,7 @@ def generate_catalog(
             catalog_apps.append(
                 {
                     "id": entry["id"],
+                    "alias": entry.get("alias") or entry["id"],
                     "name": entry["name"],
                     "category": entry["category"],
                     "sd_category": entry["sd_category"],
@@ -122,6 +135,7 @@ def generate_catalog(
                     "size": size,
                     "sha256": sha256,
                     "md5": md5,
+                    "source": "flipware",
                     "source_url": entry.get("source_url") or entry["repo"],
                     "license": entry.get("license") or "GPL-3.0",
                 }
@@ -147,6 +161,7 @@ def generate_catalog(
                 catalog_apps.append(
                     {
                         "id": entry["id"],
+                        "alias": entry.get("alias") or entry["id"],
                         "name": entry["name"],
                         "category": entry["category"],
                         "sd_category": entry["sd_category"],
@@ -157,16 +172,18 @@ def generate_catalog(
                         "size": size,
                         "sha256": sha256,
                         "md5": md5,
+                        "source": "flipware",
                         "source_url": entry.get("source_url") or entry["repo"],
                         "license": entry.get("license") or "GPL-3.0",
                     }
                 )
 
+    sdk_asset_name = sdk_path.name if sdk_path is not None else f"flipper-z-f7-sdk-{tag}.zip"
     catalog = {
         "schema_version": 1,
         "tag": tag,
         "api_version": api_version,
-        "sdk_asset": f"flipper-z-f7-sdk-{tag}.zip",
+        "sdk_asset": sdk_asset_name,
         "generated_at": datetime.datetime.now(datetime.timezone.utc)
         .replace(microsecond=0)
         .isoformat()

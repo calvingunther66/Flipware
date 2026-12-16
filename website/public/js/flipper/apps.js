@@ -8,7 +8,20 @@ import { md5Async } from "./md5.js";
 import { sha256Hex } from "./packs.js";
 
 export const APPS_DIR = "/ext/apps";
-export const CATEGORIES = ["All", "Sub-GHz", "NFC", "Infrared", "GPIO", "Tools"];
+export const CATEGORIES = [
+  "All",
+  "Sub-GHz",
+  "RFID",
+  "NFC",
+  "Infrared",
+  "GPIO",
+  "iButton",
+  "USB",
+  "Games",
+  "Media",
+  "Tools",
+  "Bluetooth",
+];
 
 const FAP_FILE_RE = /^[A-Za-z0-9._-]+\.fap$/;
 const SAFE_CATEGORY_RE = /^[A-Za-z0-9 _-]+$/;
@@ -100,9 +113,26 @@ export function filterApps(apps, { query = "", category = "All", status = "all",
       if (st === "updates" && appStatus !== "outdated") return false;
     }
     if (!q) return true;
-    const hay = `${app.name || ""} ${app.description || ""} ${app.category || ""} ${app.file || ""}`.toLowerCase();
+    const hay = `${app.name || ""} ${app.description || ""} ${app.category || ""} ${app.file || ""} ${app.author || ""} ${app.alias || ""}`.toLowerCase();
     return hay.includes(q);
   });
+}
+
+/**
+ * Sort catalog apps by "popular" (downloads desc), "updated" (updated_at desc), or "name" (A-Z).
+ * Uses stable sort so ties preserve original catalog order.
+ */
+export function sortApps(apps, sortBy = "popular") {
+  const list = Array.isArray(apps) ? [...apps] : [];
+  if (sortBy === "updated") {
+    return list.sort((a, b) => (Number(b?.updated_at) || 0) - (Number(a?.updated_at) || 0));
+  }
+  if (sortBy === "name") {
+    return list.sort((a, b) =>
+      String(a?.name || "").localeCompare(String(b?.name || ""), undefined, { sensitivity: "base" }),
+    );
+  }
+  return list.sort((a, b) => (Number(b?.downloads) || 0) - (Number(a?.downloads) || 0));
 }
 
 /**

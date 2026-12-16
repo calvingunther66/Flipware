@@ -706,7 +706,7 @@ jobs:
           fetch-depth: 1
           ref: ${{ github.sha }}
 
-      - name: "Download dev assets and generate SHA256SUMS"
+      - name: "Download dev assets"
         run: |
           set -e
           python3 .github/workflow_data/release.py check-tag "$TAG"
@@ -742,6 +742,29 @@ jobs:
           done
           python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
             "${sum_inputs[@]}"
+          (cd release-files && sha256sum --check SHA256SUMS)
+          cat release-files/SHA256SUMS
+
+      - name: "Build curated .fap catalog"
+        run: |
+          set -e
+          python3 -m pip install --quiet --upgrade ufbt
+          python3 .github/workflow_data/build_catalog.py \
+            --tag "$TAG" \
+            --api-csv targets/f7/api_symbols.csv \
+            --manifest .github/workflow_data/catalog_apps.json \
+            --sdk "release-files/flipper-z-f7-sdk-$SUFFIX.zip" \
+            --out-dir release-files \
+            --allow-partial
+
+      - name: "Add the curated catalog to SHA256SUMS"
+        run: |
+          set -e
+          shopt -s nullglob
+          python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
+            release-files/flipper-z-f7-* \
+            release-files/flipware-auth-* \
+            release-files/catalog.json release-files/*.fap
           (cd release-files && sha256sum --check SHA256SUMS)
           cat release-files/SHA256SUMS
 

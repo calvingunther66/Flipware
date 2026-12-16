@@ -1095,3 +1095,241 @@ test("/apps/ announces queued, throttled progress, and completion via polite liv
   assert.equal(assertive.getAttribute("aria-live"), "assertive");
   assert.match(assertive.textContent, /Sub-GHz Remote: download failed/);
 });
+
+test("/apps/ renders 11 category chips with counts, sorts by popular/updated/name, and shows Flipware curated badges", async (t) => {
+  const bytes = enc.encode("\x7fELF-sample");
+  const { window, document } = await openPage(t, {
+    serial: false,
+    catalogOverride: {
+      apps: [
+        {
+          id: "subghz_remote",
+          name: "Sub-GHz Remote",
+          category: "Sub-GHz",
+          sd_category: "Sub-GHz",
+          version: "1.2",
+          api_version: "88.3",
+          description: "Curated remote.",
+          downloads: 120,
+          updated_at: 1710000000,
+          curated: true,
+          source: "flipware",
+          file: "subghz_remote.fap",
+          sha256: sha256(bytes),
+        },
+        {
+          id: "pokemon",
+          name: "Pokemon Trade Tool",
+          category: "Games",
+          sd_category: "Games",
+          version: "2.3",
+          api_version: "88.2",
+          description: "Game Boy link cable trading.",
+          downloads: 5000,
+          updated_at: 1720000000,
+          curated: false,
+          source: "flipper-lab",
+          file: "pokemon.fap",
+          sha256: sha256(bytes),
+          download_path: "/api/apps/upstream/66705c5ab4ce289ac47422b6/pokemon.fap",
+        },
+        {
+          id: "ble_spam",
+          name: "BLE Scanner",
+          category: "Bluetooth",
+          sd_category: "Bluetooth",
+          version: "1.0",
+          api_version: "88.2",
+          description: "Bluetooth LE scanner.",
+          downloads: 800,
+          updated_at: 1730000000,
+          curated: false,
+          source: "flipper-lab",
+          file: "ble_spam.fap",
+          sha256: sha256(bytes),
+          download_path: "/api/apps/upstream/678790efd9b4ee25ba4f10a8/ble_spam.fap",
+        },
+      ],
+    },
+  });
+
+  // All 11 categories + All chip are rendered with counts
+  const chips = [...document.querySelectorAll(".category-btn")];
+  assert.equal(chips.length, 12);
+  assert.equal(document.querySelector('.category-btn[data-category="All"] .category-count').textContent, "3");
+  assert.equal(document.querySelector('.category-btn[data-category="Games"] .category-count').textContent, "1");
+  assert.equal(document.querySelector('.category-btn[data-category="Bluetooth"] .category-count').textContent, "1");
+
+  // Default sort: Most popular (downloads desc)
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["pokemon", "ble_spam", "subghz_remote"],
+  );
+
+  // Flipware curated badge only on curated apps
+  assert.equal(document.querySelector('[data-app-id="subghz_remote"] .app-badge-curated')?.textContent, "Flipware curated");
+  assert.equal(document.querySelector('[data-app-id="pokemon"] .app-badge-curated'), null);
+
+  // Upstream download_path is used for Flipper Lab apps
+  assert.equal(
+    document.querySelector('[data-app-id="pokemon"] .app-download').getAttribute("href"),
+    "/api/apps/upstream/66705c5ab4ce289ac47422b6/pokemon.fap",
+  );
+
+  // Sort by Recently updated
+  const sortEl = document.getElementById("app-sort");
+  sortEl.value = "updated";
+  sortEl.dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["ble_spam", "pokemon", "subghz_remote"],
+  );
+
+  // Sort by Name (A-Z)
+  sortEl.value = "name";
+  sortEl.dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["ble_spam", "pokemon", "subghz_remote"],
+  );
+
+  // Filter by Games
+  document.querySelector('.category-btn[data-category="Games"]').click();
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["pokemon"],
+  );
+});
+
+test("/apps/ opens accessible App Detail modal with screenshots and restores focus on Escape", async (t) => {
+  const bytes = enc.encode("\x7fELF-pokemon");
+  const uid = "64971d4d577d519190ede5c6";
+  const { window, document } = await openPage(t, {
+    serial: false,
+    catalogOverride: {
+      apps: [
+        {
+          id: "pokemon",
+          uid,
+          name: "Pokemon Trade Tool",
+          category: "Games",
+          sd_category: "Games",
+          version: "2.3",
+          api_version: "88.2",
+          author: "KBEmbedded",
+          license: "MIT",
+          description: "Short description.",
+          downloads: 5000,
+          file: "pokemon.fap",
+          sha256: sha256(bytes),
+          screenshots: [
+            "https://catalog.flipperzero.one/api/v0/application/version/assets/678790efd9b4ee25ba4f1065",
+            "https://catalog.flipperzero.one/api/v0/application/version/assets/678790efd9b4ee25ba4f1067",
+          ],
+        },
+      ],
+    },
+    fetchOverride: async (url, init, { defaultFetch }) => {
+      if (String(url) === `/api/apps/detail/${uid}`) {
+        return Response.json({
+          uid,
+          description: "Full enriched description from Flipper Lab.",
+          source_url: "https://github.com/kbembedded/Flipper-Zero-Game-Boy-Pokemon-Trading",
+        });
+      }
+      return defaultFetch(url, init);
+    },
+  });
+
+  const trigger = document.querySelector('[data-app-id="pokemon"] .app-detail-trigger');
+  trigger.focus();
+  trigger.click();
+
+  const dialog = document.getElementById("app-detail-dialog");
+  assert.ok(dialog.hasAttribute("open") || dialog.open, "detail dialog should be open");
+  assert.equal(document.getElementById("app-detail-title").textContent, "Pokemon Trade Tool");
+  assert.match(document.getElementById("app-detail-meta").textContent, /by KBEmbedded/);
+  assert.match(document.getElementById("app-detail-meta").textContent, /v2\.3/);
+  assert.match(document.getElementById("app-detail-meta").textContent, /MIT/);
+  assert.equal(document.querySelectorAll("#app-detail-screenshots img").length, 2);
+
+  await until(
+    () => document.getElementById("app-detail-desc").textContent.includes("Full enriched description"),
+    "detail enriched",
+  );
+  assert.equal(
+    document.querySelector("#app-detail-links a")?.getAttribute("href"),
+    "https://github.com/kbembedded/Flipper-Zero-Game-Boy-Pokemon-Trading",
+  );
+
+  // Press Escape -> closes modal and restores focus to triggering card button
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(dialog.hasAttribute("open") || dialog.open, false, "dialog should close on Escape");
+  assert.equal(document.activeElement, trigger, "focus must return to triggering card button on Escape");
+});
+
+test("/apps/ exposes Open on Flipper for installed apps, launches via RPC, and handles locked-app errors", async (t) => {
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const openBtn = document.querySelector('[data-app-id="subghz_remote"] [data-action="open"]');
+  assert.ok(openBtn, "installed app should expose Open on Flipper button");
+  assert.equal(openBtn.textContent, "Open on Flipper");
+
+  openBtn.click();
+  await until(
+    () =>
+      flipper.startedApps.length === 1 &&
+      /Opened Sub-GHz Remote on Flipper/i.test(document.getElementById("a11y-announce-polite").textContent),
+    "appStartRequest completed and announced",
+  );
+  assert.deepEqual(flipper.startedApps, [{ name: `${APPS_DIR}/Sub-GHz/subghz_remote.fap`, args: "" }]);
+
+  // Simulate another app already running on the Flipper
+  flipper.opts.appStartError = "ERROR_APP_SYSTEM_LOCKED";
+  document.querySelector('[data-app-id="subghz_remote"] [data-action="open"]').click();
+  await until(() => document.querySelector('[data-app-id="subghz_remote"] .app-error'), "locked error rendered");
+  assert.match(document.querySelector('[data-app-id="subghz_remote"] .app-error').textContent, /Another app is already running/i);
+});
+
+test("/apps/ displays degraded-mode banner when upstream is unavailable while keeping curated apps installable", async (t) => {
+  const { document, flipper, sample } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    catalogOverride: {
+      upstream_degraded: true,
+      upstream_notice: "Official Flipper Lab catalog is temporarily unavailable. Showing Flipware-curated apps.",
+    },
+  });
+
+  const status = document.getElementById("catalog-status");
+  assert.ok(status.classList.contains("warn"));
+  assert.match(status.textContent, /Official Flipper Lab catalog is temporarily unavailable/i);
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const installBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]');
+  assert.equal(installBtn.disabled, false, "Flipware-curated apps remain installable in degraded mode");
+  installBtn.click();
+  await until(() => flipper.files.has(`${APPS_DIR}/NFC/nfc_magic.fap`), "curated app installed");
+  assert.deepEqual(flipper.files.get(`${APPS_DIR}/NFC/nfc_magic.fap`), sample.bytes.get("nfc_magic.fap"));
+});
