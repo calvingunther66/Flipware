@@ -194,7 +194,10 @@ def fetch_repo_metadata(
             if isinstance(data, dict):
                 return data, None
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            return None, f"GitHub API returned invalid JSON ({exc}); falling back to HTTP HEAD"
+            return (
+                None,
+                f"GitHub API returned invalid JSON ({exc}); falling back to HTTP HEAD",
+            )
         return None, "GitHub API returned unexpected payload; falling back to HTTP HEAD"
 
     return (
