@@ -71,15 +71,16 @@ void compress_icon_decode(CompressIcon* instance, const uint8_t* icon_data, uint
     furi_check(icon_data);
     furi_check(output);
 
-    CompressHeader* header = (CompressHeader*)icon_data;
-    if(header->is_compressed) {
+    if(icon_data[0]) {
+        CompressHeader header;
+        memcpy(&header, icon_data, sizeof(header));
         size_t decoded_size = 0;
         /* If decompression fails - check that decode_buf_size is large enough */
         furi_check(compress_decode_internal(
             instance->decoder,
             icon_data,
             /* Decoder will check/process headers again - need to pass them */
-            sizeof(CompressHeader) + header->compressed_buff_size,
+            sizeof(CompressHeader) + header.compressed_buff_size,
             instance->buffer,
             instance->buffer_size,
             &decoded_size));
@@ -282,26 +283,33 @@ static bool compress_decode_stream_internal(
     return !decode_failed;
 }
 
-typedef struct {
-    uint8_t* data_ptr;
-    size_t data_size;
-    bool is_source;
-} MemoryStreamState;
+static bool compress_decoder_poll_direct(
+    heatshrink_decoder* decoder,
+    uint8_t* data_out,
+    size_t data_out_size,
+    size_t* decoded_size) {
+    HSD_poll_res poll_res;
+    size_t poll_size = 0;
 
-static int32_t memory_stream_io_callback(void* context, uint8_t* ptr, size_t size) {
-    MemoryStreamState* state = (MemoryStreamState*)context;
+    do {
+        if(*decoded_size < data_out_size) {
+            poll_res = heatshrink_decoder_poll(
+                decoder, &data_out[*decoded_size], data_out_size - *decoded_size, &poll_size);
+            if(poll_res < 0) {
+                return false;
+            }
+            *decoded_size += poll_size;
+        } else {
+            uint8_t overflow_probe = 0;
+            poll_res = heatshrink_decoder_poll(
+                decoder, &overflow_probe, sizeof(overflow_probe), &poll_size);
+            if(poll_res < 0 || poll_size > 0) {
+                return false;
+            }
+        }
+    } while(poll_res == HSDR_POLL_MORE);
 
-    if(size > state->data_size) {
-        size = state->data_size;
-    }
-    if(state->is_source) {
-        memcpy(ptr, state->data_ptr, size);
-    } else {
-        memcpy(state->data_ptr, ptr, size);
-    }
-    state->data_ptr += size;
-    state->data_size -= size;
-    return size;
+    return true;
 }
 
 static bool compress_decode_internal(
@@ -316,39 +324,66 @@ static bool compress_decode_internal(
     furi_check(data_out);
     furi_check(data_res_size);
 
-    bool result = false;
+    if(data_in_size == 0) {
+        return false;
+    }
 
-    CompressHeader* header = (CompressHeader*)data_in;
-    if(header->is_compressed) {
-        MemoryStreamState compressed_context = {
-            .data_ptr = (uint8_t*)&data_in[sizeof(CompressHeader)],
-            .data_size = header->compressed_buff_size,
-            .is_source = true,
-        };
-        MemoryStreamState decompressed_context = {
-            .data_ptr = data_out,
-            .data_size = data_out_size,
-            .is_source = false,
-        };
-        heatshrink_decoder_reset(decoder);
-        if((result = compress_decode_stream_internal(
-                decoder,
-                COMPRESS_ICON_ENCODED_BUFF_SIZE,
-                memory_stream_io_callback,
-                &compressed_context,
-                memory_stream_io_callback,
-                &decompressed_context))) {
-            *data_res_size = data_out_size - decompressed_context.data_size;
+    if(data_in[0]) {
+        if(data_in_size < sizeof(CompressHeader)) {
+            return false;
         }
+
+        CompressHeader header;
+        memcpy(&header, data_in, sizeof(header));
+        const size_t compressed_size = header.compressed_buff_size;
+        if(data_in_size - sizeof(CompressHeader) < compressed_size) {
+            return false;
+        }
+
+        const uint8_t* compressed_in = &data_in[sizeof(CompressHeader)];
+        size_t sunk = 0;
+        size_t decoded_size = 0;
+
+        heatshrink_decoder_reset(decoder);
+
+        while(sunk < compressed_size) {
+            size_t sink_size = 0;
+            HSD_sink_res sink_res = heatshrink_decoder_sink(
+                decoder, (uint8_t*)&compressed_in[sunk], compressed_size - sunk, &sink_size);
+            if(sink_res < 0 || sink_size == 0) {
+                return false;
+            }
+            sunk += sink_size;
+
+            if(!compress_decoder_poll_direct(decoder, data_out, data_out_size, &decoded_size)) {
+                return false;
+            }
+        }
+
+        HSD_finish_res finish_res;
+        while((finish_res = heatshrink_decoder_finish(decoder)) != HSDR_FINISH_DONE) {
+            if(finish_res < 0) {
+                return false;
+            }
+
+            if(!compress_decoder_poll_direct(decoder, data_out, data_out_size, &decoded_size)) {
+                return false;
+            }
+        }
+
+        *data_res_size = decoded_size;
+        return true;
     } else if(data_out_size >= data_in_size - 1) {
-        memcpy(data_out, &data_in[1], data_in_size);
-        *data_res_size = data_in_size - 1;
-        result = true;
+        const size_t payload_size = data_in_size - 1;
+        if(payload_size > 0) {
+            memcpy(data_out, &data_in[1], payload_size);
+        }
+        *data_res_size = payload_size;
+        return true;
     } else {
         /* Not enough space in output buffer */
-        result = false;
+        return false;
     }
-    return result;
 }
 
 bool compress_encode(
@@ -417,7 +452,11 @@ typedef struct {
 /* At start since uzlib->source_read_cb has no context, so cast uzlib pointer as struct pointer */
 _Static_assert(offsetof(gzip_decoder, uzlib) == 0, "Wrong layout");
 /* At end without specifying size, can be allocated at once with struct */
+#if UINTPTR_MAX == 0xFFFFFFFF
 _Static_assert(offsetof(gzip_decoder, dict) == sizeof(gzip_decoder), "Wrong layout");
+#else
+_Static_assert(offsetof(gzip_decoder, dict) <= sizeof(gzip_decoder), "Wrong layout");
+#endif
 
 struct CompressStreamDecoder {
     size_t stream_position;
