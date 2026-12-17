@@ -25,15 +25,17 @@ and runs one test; a non-zero exit means it failed.
 | `rpc_gpio` | Protobuf enum validation in `rpc_gpio.c`: valid pins, modes, and pull modes plus out-of-range enum rejection with `ERROR_INVALID_PARAMETERS` and zero HAL calls (ASan and UBSan) |
 | `storage_copy_md5` | Adaptive 4,096-byte transfer buffers with 512-byte low-RAM fallback in `stream_copy`, `storage_file_copy_to_file`, and `md5_calc_file`: 64 KiB 8x IPC reduction benchmark, low-heap threshold, small-transfer 512B allocation, cursor preservation, and error propagation (ASan and UBSan) |
 | `archive_favorites` | Buffered stream I/O and single-stat read path in `archive_favorites.c`: count, read, rescan, delete, rename, save, failure safety, and Storage IPC reduction (ASan and UBSan) |
+| `archive_search` | Display redraw throttling (250 ms after `MENU_ITEMS`), consolidated final commit, zero-match, `DirWalkError`, open failure, cancellation, and 32-bit tick wraparound in `archive_scene_search.c` (ASan and UBSan) |
 | `elf_section_batch` | Batched ELF section-table reads, `.shstrtab` caching, and cached `.fapmeta`/`.fapassets` spans in `elf_file.c`: 20-section IPC budget (92 -> 8), large `.shstrtab` and low-heap fallbacks, missing `.fapassets` zero-IPC lookup, `preload_manifest` + `preload`, and truncated file cleanup (ASan and UBSan) |
 | `text_scroll` | Read-only cursor wrapping in `widget_element_text_scroll.c`: baseline parity across control codes, wraps, unknown escapes, and trailing `\e`, zero `furi_string_right`/`memmove` regression check, and 4 KB benchmark (ASan and UBSan) |
 | `view_dispatcher` | `view_dispatcher_check_id` registration, lookup, removal, and re-registration lifecycle in `view_dispatcher.c` (ASan and UBSan) |
 | `abi_superset` | `targets/f7/api_symbols.csv` and `targets/f18/api_symbols.csv` Official 88.2 symbol exports and `scripts/check_abi_superset.py` validator |
+| `tar_archive_extract` | Negative `mtar_read_data` error rejection, short `storage_file_write` failure, zero-byte and multi-block extraction, compressed stream errors, and >`UINT16_MAX` read/write non-truncation in `tar_archive.c` (ASan and UBSan) |
 
 Run them all with `./fbt test_host` (`ARGS="host_auth"` for one) or
 `tests/host/run.sh [name...]`. Needs `gcc`, Python 3 with `cryptography`
 (`fido2` too if you want the host sign-in client data cross-check; point `PYTHON` at
-that interpreter), and the submodules `lib/mbedtls` and `lib/mlib`.
+that interpreter), and the submodules `lib/mbedtls`, `lib/mlib`, and `lib/microtar`.
 CI: `.github/workflows/host-tests.yml`. The check reports as **`host-tests`** (the job
 id, not the workflow name). To make it a required check, use exactly that name in the
 `dev` ruleset, and change the ruleset together with the job id if the job is ever renamed.

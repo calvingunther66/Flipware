@@ -166,14 +166,30 @@ function isEditableElement(el) {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(el.isContentEditable);
 }
 
+function isMacPlatform(nav) {
+  if (!nav) return false;
+  const uaDataPlatform = String(nav.userAgentData?.platform || "");
+  if (uaDataPlatform) return /mac/i.test(uaDataPlatform);
+  const platform = String(nav.platform || "");
+  if (platform) return /^mac/i.test(platform);
+  const ua = String(nav.userAgent || "");
+  return /Macintosh/i.test(ua) && !/iPhone|iPad|iPod/i.test(ua);
+}
+
 export function initDocsPage(doc = document, opts = {}) {
   const win = doc.defaultView || (typeof window !== "undefined" ? window : null);
   const input = doc.getElementById("docs-search-input");
+  const kbd = doc.querySelector(".docs-search-kbd");
   const resultsEl = doc.getElementById("docs-search-results");
   const filterBtns = Array.from(doc.querySelectorAll("[data-docs-category]"));
   const toggleBtns = Array.from(doc.querySelectorAll("[data-toggle-group]"));
   const sidebarToggle = doc.getElementById("docs-sidebar-toggle");
   const sidebar = doc.getElementById("docs-sidebar");
+
+  const nav = opts.navigator ?? win?.navigator ?? (typeof navigator !== "undefined" ? navigator : null);
+  if (kbd && isMacPlatform(nav)) {
+    kbd.textContent = "⌘K";
+  }
 
   let activeCategory = "All";
   let cachedEntries = Array.isArray(opts.entries) ? opts.entries : null;
@@ -361,10 +377,16 @@ export function initDocsPage(doc = document, opts = {}) {
     });
   }
 
-  // Global "/" shortcut to focus search
+  // Global Ctrl+K / Cmd+K shortcut to focus search
   doc.addEventListener("keydown", (e) => {
     if (!input) return;
-    if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (
+      (e.ctrlKey || e.metaKey) &&
+      !e.altKey &&
+      !e.shiftKey &&
+      typeof e.key === "string" &&
+      e.key.toLowerCase() === "k"
+    ) {
       if (doc.activeElement !== input && !isEditableElement(doc.activeElement)) {
         e.preventDefault();
         input.focus();

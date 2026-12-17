@@ -30,9 +30,9 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
 
       # Only the submodules the tests compile: mbedtls for host sign-in, mlib for the
-      # furi string and container headers.
+      # furi string and container headers, microtar for tar_archive_extract.
       - name: "Check out submodules"
-        run: git submodule update --init --depth 1 lib/mbedtls lib/mlib
+        run: git submodule update --init --depth 1 lib/mbedtls lib/mlib lib/microtar
 
       # fido2 lets the host sign-in test cross-check its client data JSON against
       # the library the Windows and Linux clients use. scripts/hostauth-fido2 is written

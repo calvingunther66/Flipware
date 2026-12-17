@@ -1437,6 +1437,146 @@ test("Inspect and Edit on raw .sub and .ir files render waveform preview, syntax
   assert.equal($("editor-code-wrap").dataset.highlighted, "true");
 });
 
+test("coalesces multi-chunk download and upload progress per animation frame and cancels pending frames on finish, error, and disconnect", async () => {
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCaf = globalThis.cancelAnimationFrame;
+  const frames = new Map();
+  let nextHandle = 1;
+  let rafRequests = 0;
+  let rafCancels = 0;
+
+  globalThis.requestAnimationFrame = (cb) => {
+    rafRequests++;
+    const h = nextHandle++;
+    frames.set(h, cb);
+    return h;
+  };
+  globalThis.cancelAnimationFrame = (h) => {
+    if (frames.delete(h)) rafCancels++;
+  };
+
+  const flushOneFrame = () => {
+    const entries = [...frames.entries()];
+    frames.clear();
+    for (const [, cb] of entries) cb();
+    return entries.length;
+  };
+
+  try {
+    // 64 KB file -> 128 x 512-byte storageReadResponse chunks on download
+    const payload = new Uint8Array(64 * 1024);
+    for (let i = 0; i < payload.length; i++) payload[i] = i & 0xff;
+
+    const { window, $, flipper, downloads, getPort } = await openFilesPage({
+      seed: (f) => {
+        f.files.set("/ext/large.bin", payload);
+      },
+    });
+
+    // Instrument progress DOM writes
+    let ariaWrites = 0;
+    const progressBar = $("progress-bar");
+    const origSetAttribute = progressBar.setAttribute.bind(progressBar);
+    progressBar.setAttribute = (name, value) => {
+      if (name === "aria-valuenow") ariaWrites++;
+      return origSetAttribute(name, value);
+    };
+
+    $("connect").click();
+    await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+    // 1. Multi-chunk download: 128 raw 512-byte RPC chunks coalesce to <= 1 DOM flush per animation frame
+    const row = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("large.bin"));
+    const dlBtn = [...row.querySelectorAll(".action-link")].find((b) => b.textContent === "Download");
+
+    // Pause mid-read after 64 chunks to flush exactly one animation frame during the transfer
+    const origHandle = flipper._handle.bind(flipper);
+    let flushedMidDownload = false;
+    flipper._handle = (m) => {
+      if (m.content === "storageReadRequest" && !flushedMidDownload) {
+        flushedMidDownload = true;
+        // Flush the scheduled initial frame once the read request arrives
+        flushOneFrame();
+      }
+      return origHandle(m);
+    };
+
+    const cancelsBeforeDl = rafCancels;
+    dlBtn.click();
+    await until(() => downloads.length === 1 && $("files-status").textContent.includes("Downloaded large.bin"), "large download finished");
+
+    assert.equal(downloads[0].blob.size, payload.length);
+    assert.ok(ariaWrites <= 2, `expected <= 2 coalesced progress DOM writes for 128 chunks, got ${ariaWrites}`);
+    assert.ok(ariaWrites >= 1, "expected at least 1 flushed progress DOM write");
+    assert.equal(frames.size, 0, "no pending animation frame after runBusy finishes");
+    assert.ok(rafCancels > cancelsBeforeDl, "setProgress(null) should cancel pending animation frame");
+    assert.equal($("progress").hidden, true, "#progress hidden after download completes");
+    assert.equal($("stage").textContent, "", "#stage cleared after download completes");
+
+    // 2. Multi-chunk upload: 64 KB -> 8 x 8 KB writeFile batches coalesce per frame
+    ariaWrites = 0;
+    const cancelsBeforeUl = rafCancels;
+    const uploadBytes = new Uint8Array(64 * 1024);
+    uploadBytes.fill(0x5a);
+    const fakeFile = { name: "upload.bin", size: uploadBytes.length, arrayBuffer: async () => uploadBytes.buffer };
+    Object.defineProperty($("upload-input"), "files", { value: [fakeFile], configurable: true });
+    $("upload-input").dispatchEvent(new window.Event("change"));
+    await until(() => $("files-status").textContent.includes("Uploaded 1 file"), "large upload finished");
+
+    assert.equal(flipper.files.get("/ext/upload.bin").length, uploadBytes.length);
+    assert.equal(ariaWrites, 0, "without frame tick before completion, all 8 write batches coalesce and cancel cleanly");
+    assert.equal(frames.size, 0, "no pending animation frame after upload finishes");
+    assert.ok(rafCancels > cancelsBeforeUl, "pending upload frame cancelled on completion");
+    assert.equal($("progress").hidden, true);
+
+    // 3. RPC error mid-transfer cancels pending frame and keeps #progress hidden
+    flipper._handle = (m) => {
+      if (m.content === "storageReadRequest") {
+        flipper._reply(m.commandId, undefined, { status: 6 }); // ERROR_STORAGE_INTERNAL
+        return;
+      }
+      return origHandle(m);
+    };
+    const cancelsBeforeErr = rafCancels;
+    const row2 = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("large.bin"));
+    const dlBtn2 = [...row2.querySelectorAll(".action-link")].find((b) => b.textContent === "Download");
+    dlBtn2.click();
+    await until(() => $("files-status").classList.contains("bad"), "download error shown");
+    assert.equal(frames.size, 0, "no pending animation frame after RPC error");
+    assert.ok(rafCancels > cancelsBeforeErr, "pending frame cancelled on RPC error");
+    assert.equal($("progress").hidden, true, "#progress remains hidden after RPC error");
+    assert.equal($("stage").textContent, "");
+
+    // 4. Unexpected disconnect mid-transfer cancels pending frame via clearSessionState
+    let holdReadCommandId = null;
+    flipper._handle = (m) => {
+      if (m.content === "storageReadRequest") {
+        holdReadCommandId = m.commandId;
+        return; // hang until disconnect
+      }
+      return origHandle(m);
+    };
+    const cancelsBeforeDisc = rafCancels;
+    const row3 = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("large.bin"));
+    const dlBtn3 = [...row3.querySelectorAll(".action-link")].find((b) => b.textContent === "Download");
+    dlBtn3.click();
+    await until(() => holdReadCommandId !== null && frames.size === 1, "transfer active with pending frame");
+
+    getPort().disconnect();
+    await until(() => $("explorer").hidden, "disconnected");
+    assert.equal(frames.size, 0, "no pending animation frame after unexpected disconnect");
+    assert.ok(rafCancels > cancelsBeforeDisc, "pending frame cancelled on disconnect");
+    assert.equal($("progress").hidden, true, "#progress stays hidden after disconnect");
+    assert.equal($("stage").textContent, "");
+    assert.ok(rafRequests >= 4, "expected scheduler to use requestAnimationFrame across transfers");
+  } finally {
+    if (prevRaf !== undefined) globalThis.requestAnimationFrame = prevRaf;
+    else delete globalThis.requestAnimationFrame;
+    if (prevCaf !== undefined) globalThis.cancelAnimationFrame = prevCaf;
+    else delete globalThis.cancelAnimationFrame;
+  }
+});
+
 test("benchmark: /ext multi-item folder upload packs .tgz and uses tarExtract with O(1) RPCs and compressed payload", async () => {
   const enc = new TextEncoder();
   const buildFolderFiles = (prefix) => {
@@ -1738,5 +1878,3 @@ test("upload falls back on unimplemented protobufVersion, tarExtract ERROR_NOT_I
   assert.equal(lowStats.writeCalls, 4, "4 sequential writes");
   assert.equal(new TextDecoder().decode(lowSpace.flipper.files.get("/ext/fb/f4.txt")), "four");
 });
-
-

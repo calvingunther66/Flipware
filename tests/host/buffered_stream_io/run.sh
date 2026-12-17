@@ -10,9 +10,12 @@ ${CC:-gcc} -std=gnu17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=
     -Wall -Wextra -Werror -Wno-format -Wno-incompatible-pointer-types \
     '-D_ATTRIBUTE(x)=__attribute__(x)' \
     '-DM_ASSERT(x)=((void)0)' \
-    -I "$HERE" -I "$HERE/../shim" -I "$R/furi" -I "$R/lib" -I "$R/lib/mlib" \
+    "-DFLIPWARE_ROOT=\"$R\"" \
+    -I "$HERE" -I "$HERE/../shim" -I "$R" -I "$R/furi" -I "$R/lib" -I "$R/lib/mlib" \
+    -I "$R/lib/bit_lib" -I "$R/lib/flipper_format" -I "$R/applications/main/nfc" \
     "$HERE/test_buffered_stream_io.c" \
     "$R/furi/core/string.c" \
+    "$R/lib/bit_lib/bit_lib.c" \
     "$R/lib/toolbox/hex.c" \
     "$R/lib/toolbox/strint.c" \
     "$R/lib/toolbox/stream/stream.c" \
@@ -23,5 +26,7 @@ ${CC:-gcc} -std=gnu17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=
     "$R/lib/update_util/resources/manifest.c" \
     "$R/lib/flipper_format/flipper_format.c" \
     "$R/lib/flipper_format/flipper_format_stream.c" \
+    "$R/applications/main/nfc/helpers/nfc_emv_parser.c" \
+    "$R/applications/main/nfc/helpers/protocol_support/emv/emv_render.c" \
     -o "$OUT"
 "$OUT"
