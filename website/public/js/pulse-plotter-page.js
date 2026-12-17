@@ -1,0 +1,441 @@
+// Standalone offline Pulse Plotter and Protocol Slicer page controller.
+// Runs in any browser without Web Serial or a connected Flipper Zero.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import {
+  isInspectableSignalFile,
+  parseSignalFile,
+  createWaveformViewer,
+} from "./flipper/signal-preview.js";
+import {
+  PLOTTER_HANDOFF_KEY,
+  MAX_PLOTTER_BYTES,
+  hasNulByte,
+  autoDetectPulseSettings,
+  slicePulses,
+} from "./flipper/pulse-slicer.js";
+
+const $ = (id) => document.getElementById(id);
+
+function track(event, params) {
+  if (typeof window.gtag === "function") {
+    try {
+      window.gtag("event", event, params || {});
+    } catch {
+      /* ignore analytics failures */
+    }
+  }
+}
+
+function formatBytes(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num) || num < 0) return "0 B";
+  if (num < 1024) return `${Math.round(num)} B`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1).replace(/\.0$/, "")} KB`;
+  return `${(num / (1024 * 1024)).toFixed(2).replace(/\.00$/, "")} MB`;
+}
+
+function formatDurationUs(us) {
+  const n = Number(us);
+  if (!Number.isFinite(n) || n <= 0) return "0 µs";
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(3).replace(/\.?0+$/, "")} s`;
+  if (n >= 1000) return `${(n / 1000).toFixed(2).replace(/\.?0+$/, "")} ms`;
+  return `${Math.round(n)} µs`;
+}
+
+function setMessage(id, text, cls = "") {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text || "";
+  if (id === "plotter-status") {
+    el.className = cls ? `status ${cls}` : "status";
+  }
+}
+
+async function copyText(text, statusId) {
+  const statusEl = $(statusId);
+  if (!text) return;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.append(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    if (statusEl) statusEl.textContent = "Copied";
+  } catch {
+    if (statusEl) statusEl.textContent = "Copy failed";
+  }
+}
+
+function init() {
+  const state = {
+    filename: "",
+    path: "",
+    source: "",
+    byteLength: 0,
+    parsed: null,
+    activePulses: [],
+    lastSlice: null,
+    showOverlay: true,
+  };
+
+  let viewer = null;
+
+  function renderSliceOutput(result) {
+    state.lastSlice = result;
+    const summary = result.summary;
+
+    $("stat-packets").textContent = String(summary.packetCount);
+    $("stat-bits").textContent = String(summary.totalBits);
+    $("stat-pulses").textContent = String(summary.pulseCount);
+    $("stat-duration").textContent = formatDurationUs(summary.totalDurationUs);
+    $("stat-marks").textContent = summary.markCount
+      ? `${summary.markMinUs} / ${summary.markMedianUs} / ${summary.markMaxUs} µs`
+      : "—";
+    $("stat-spaces").textContent = summary.spaceCount
+      ? `${summary.spaceMinUs} / ${summary.spaceMedianUs} / ${summary.spaceMaxUs} µs`
+      : "—";
+
+    const binCode = $("slicer-binary").querySelector("code");
+    const hexCode = $("slicer-hex").querySelector("code");
+    const hasBits = result.totalBits > 0;
+    binCode.textContent = hasBits ? result.binary : "No bits decoded with current timing thresholds.";
+    hexCode.textContent = hasBits ? result.hex : "—";
+
+    $("copy-binary-btn").disabled = !hasBits;
+    $("copy-hex-btn").disabled = !hasBits;
+    $("copy-binary-status").textContent = "";
+    $("copy-hex-status").textContent = "";
+
+    if (viewer) {
+      viewer.setSliceOverlay(state.showOverlay ? result.overlay : null);
+    }
+  }
+
+  function applyDetectedDefaults(pulses) {
+    const detected = autoDetectPulseSettings(pulses);
+    $("slicer-modulation").value = detected.modulation;
+    $("slicer-short").value = String(detected.shortUs || 0);
+    $("slicer-long").value = String(detected.longUs || 0);
+    $("slicer-sync").value = String(detected.syncUs || 0);
+    $("slicer-gap").value = String(detected.gapUs || 0);
+    $("slicer-detected-badge").textContent = pulses.length
+      ? `Auto-detected: ${detected.modulation}`
+      : "";
+    return detected;
+  }
+
+  function runSliceFromInputs() {
+    if (!state.activePulses.length) {
+      renderSliceOutput(slicePulses([], {}));
+      return;
+    }
+    const modulation = $("slicer-modulation").value;
+    const shortUs = Number($("slicer-short").value);
+    const longUs = Number($("slicer-long").value);
+    const syncUs = Number($("slicer-sync").value);
+    const gapUs = Number($("slicer-gap").value);
+
+    const result = slicePulses(state.activePulses, {
+      modulation,
+      shortUs,
+      longUs,
+      syncUs,
+      gapUs,
+    });
+    renderSliceOutput(result);
+  }
+
+  function handleSignalChange(sig) {
+    state.activePulses = sig && Array.isArray(sig.pulses) ? sig.pulses : [];
+    const slicerPanel = $("plotter-slicer-panel");
+    if (slicerPanel) slicerPanel.hidden = !state.activePulses.length;
+    if (state.activePulses.length) {
+      applyDetectedDefaults(state.activePulses);
+      runSliceFromInputs();
+    } else {
+      renderSliceOutput(slicePulses([], {}));
+    }
+  }
+
+  viewer = createWaveformViewer({
+    stage: $("waveform-stage"),
+    canvas: $("waveform-canvas"),
+    tooltip: $("waveform-tooltip"),
+    tooltipDot: $("waveform-tooltip-dot"),
+    tooltipText: $("waveform-tooltip-text"),
+    metaEl: $("waveform-meta"),
+    emptyEl: $("waveform-empty"),
+    signalSelect: $("waveform-signal-select"),
+    zoomInBtn: $("waveform-zoom-in"),
+    zoomOutBtn: $("waveform-zoom-out"),
+    resetBtn: $("waveform-reset"),
+    onSignalChange: handleSignalChange,
+  });
+
+  function clearCapture() {
+    state.filename = "";
+    state.path = "";
+    state.source = "";
+    state.byteLength = 0;
+    state.parsed = null;
+    state.activePulses = [];
+    state.lastSlice = null;
+    $("plotter-dropzone").hidden = false;
+    $("plotter-file-bar").hidden = true;
+    $("plotter-workspace").hidden = true;
+    $("plotter-file-input").value = "";
+    setMessage("plotter-status", "");
+    setMessage("plotter-error", "");
+    viewer.setSliceOverlay(null);
+  }
+
+  function loadSignalText({ filename, text, byteLength, source = "Local file", path = "" }) {
+    setMessage("plotter-error", "");
+    const parsed = parseSignalFile(text, filename);
+    state.filename = filename;
+    state.path = path;
+    state.source = source;
+    state.byteLength = byteLength;
+    state.parsed = parsed;
+
+    $("plotter-dropzone").hidden = true;
+    $("plotter-file-bar").hidden = false;
+    $("plotter-file-name").textContent = path || filename;
+    $("plotter-file-meta").textContent = `${formatBytes(byteLength)} · UTF-8`;
+    $("plotter-file-source").textContent = source;
+    $("plotter-workspace").hidden = false;
+
+    const emptyMessage =
+      "No raw pulse timings found in this file. Only text-encoded RAW_Data (.sub), raw Infrared (.ir), or .ask.raw / .psk.raw pulse captures can be plotted and sliced.";
+    viewer.setParsed(parsed, { emptyMessage });
+
+    if (!parsed.hasWaveform) {
+      handleSignalChange(null);
+      setMessage(
+        "plotter-status",
+        `Loaded "${filename}", but it does not contain RAW pulse timings.`,
+        "",
+      );
+    } else {
+      setMessage(
+        "plotter-status",
+        `Loaded "${filename}" (${parsed.signals.length > 1 ? `${parsed.signals.length} raw signals` : `${parsed.pulses.length} pulses`}).`,
+        "ok",
+      );
+    }
+
+    viewer.draw();
+    track("pulse_plotter_load", {
+      kind: parsed.kind,
+      has_waveform: parsed.hasWaveform,
+      source: source === "From File Manager" ? "files" : "local",
+    });
+  }
+
+  async function loadLocalFile(file) {
+    setMessage("plotter-error", "");
+    setMessage("plotter-status", "");
+    if (!file) return;
+
+    const filename = file.name || "capture.sub";
+    if (!isInspectableSignalFile(filename)) {
+      setMessage(
+        "plotter-error",
+        `Unsupported file "${filename}". Choose a .sub, .ir, .ask.raw, or .psk.raw signal capture.`,
+      );
+      return;
+    }
+
+    if (file.size > MAX_PLOTTER_BYTES) {
+      setMessage(
+        "plotter-error",
+        `Cannot open "${filename}": file is ${formatBytes(file.size)}, which exceeds the ${formatBytes(MAX_PLOTTER_BYTES)} local limit.`,
+      );
+      return;
+    }
+
+    let bytes;
+    try {
+      const buf = await file.arrayBuffer();
+      bytes = new Uint8Array(buf);
+    } catch (err) {
+      setMessage(
+        "plotter-error",
+        `Could not read "${filename}": ${err && err.message ? err.message : String(err)}`,
+      );
+      return;
+    }
+
+    if (bytes.length > MAX_PLOTTER_BYTES) {
+      setMessage(
+        "plotter-error",
+        `Cannot open "${filename}": file exceeds the ${formatBytes(MAX_PLOTTER_BYTES)} local limit.`,
+      );
+      return;
+    }
+
+    if (hasNulByte(bytes)) {
+      setMessage(
+        "plotter-error",
+        `Cannot plot "${filename}": binary file detected (contains NUL bytes). Only text-encoded RAW .sub, .ir, .ask.raw, and .psk.raw captures are supported.`,
+      );
+      return;
+    }
+
+    const text = new TextDecoder("utf-8").decode(bytes);
+    loadSignalText({
+      filename,
+      text,
+      byteLength: bytes.length,
+      source: "Local file",
+    });
+  }
+
+  function tryLoadSessionHandoff() {
+    let raw = null;
+    try {
+      raw = window.sessionStorage.getItem(PLOTTER_HANDOFF_KEY);
+      if (raw !== null) {
+        window.sessionStorage.removeItem(PLOTTER_HANDOFF_KEY);
+      }
+    } catch {
+      return;
+    }
+    if (!raw) return;
+
+    let payload = null;
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      setMessage("plotter-error", "Could not read signal payload handed off from File Manager.");
+      return;
+    }
+
+    if (!payload || typeof payload.text !== "string" || typeof payload.filename !== "string") {
+      setMessage("plotter-error", "Incomplete signal payload handed off from File Manager.");
+      return;
+    }
+
+    const bytes = new TextEncoder().encode(payload.text);
+    if (bytes.length > MAX_PLOTTER_BYTES) {
+      setMessage(
+        "plotter-error",
+        `Cannot open "${payload.filename}": capture exceeds the ${formatBytes(MAX_PLOTTER_BYTES)} local limit.`,
+      );
+      return;
+    }
+    if (hasNulByte(bytes)) {
+      setMessage(
+        "plotter-error",
+        `Cannot plot "${payload.filename}": binary file detected (contains NUL bytes).`,
+      );
+      return;
+    }
+
+    loadSignalText({
+      filename: payload.filename,
+      path: typeof payload.path === "string" ? payload.path : "",
+      text: payload.text,
+      byteLength: bytes.length,
+      source: "From File Manager",
+    });
+  }
+
+  // File picker & drag-and-drop wiring
+  const fileInput = $("plotter-file-input");
+  const dropzone = $("plotter-dropzone");
+
+  $("plotter-pick-btn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    fileInput.click();
+  });
+  $("plotter-replace-btn").addEventListener("click", () => fileInput.click());
+  $("plotter-clear-btn").addEventListener("click", clearCapture);
+
+  dropzone.addEventListener("click", () => fileInput.click());
+  dropzone.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fileInput.click();
+    }
+  });
+
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (file) loadLocalFile(file);
+  });
+
+  const loaderEl = document.querySelector(".plotter-loader");
+  const setDrag = (on) => dropzone.classList.toggle("drag-over", on);
+  for (const el of [loaderEl, dropzone]) {
+    if (!el) continue;
+    el.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      setDrag(true);
+    });
+    el.addEventListener("dragleave", (e) => {
+      if (!loaderEl.contains(e.relatedTarget)) setDrag(false);
+    });
+    el.addEventListener("drop", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setDrag(false);
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (files && files.length) {
+        loadLocalFile(files[0]);
+      }
+    });
+  }
+
+  // Slicer controls
+  $("slicer-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    $("slicer-detected-badge").textContent = `Manual: ${$("slicer-modulation").value}`;
+    runSliceFromInputs();
+    track("pulse_plotter_slice", { modulation: $("slicer-modulation").value });
+  });
+
+  $("slicer-auto").addEventListener("click", () => {
+    if (!state.activePulses.length) return;
+    applyDetectedDefaults(state.activePulses);
+    runSliceFromInputs();
+  });
+
+  $("plotter-overlay-toggle").addEventListener("change", (e) => {
+    state.showOverlay = Boolean(e.target.checked);
+    if (viewer) {
+      viewer.setSliceOverlay(state.showOverlay && state.lastSlice ? state.lastSlice.overlay : null);
+    }
+  });
+
+  $("copy-binary-btn").addEventListener("click", () => {
+    if (state.lastSlice && state.lastSlice.binary) {
+      copyText(state.lastSlice.binary, "copy-binary-status");
+    }
+  });
+
+  $("copy-hex-btn").addEventListener("click", () => {
+    if (state.lastSlice && state.lastSlice.hex) {
+      copyText(state.lastSlice.hex, "copy-hex-status");
+    }
+  });
+
+  window.addEventListener("resize", () => {
+    if (viewer && !$("plotter-workspace").hidden) {
+      viewer.draw();
+    }
+  });
+
+  tryLoadSessionHandoff();
+}
+
+init();

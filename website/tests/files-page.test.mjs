@@ -12,6 +12,7 @@ import { MockFlipper, loadProto } from "./mock-flipper.mjs";
 import { gunzip, untar, tar, createTgz } from "../public/js/flipper/tar.js";
 import { USB_FILTER } from "../public/js/flipper/rpc.js";
 import { MANUAL_DISCONNECT_KEY } from "../public/js/flipper/connection.js";
+import { PLOTTER_HANDOFF_KEY } from "../public/js/flipper/pulse-slicer.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, "../public/files/index.html"), "utf8");
@@ -331,6 +332,7 @@ test("exposes accessible labels, hidden separators, select-all indeterminate sta
     garageActions.map((b) => [b.textContent, b.getAttribute("aria-label")]),
     [
       ["Inspect", "Inspect garage_door.sub"],
+      ["Open in Pulse Plotter", "Open in Pulse Plotter garage_door.sub"],
       ["Edit", "Edit garage_door.sub"],
       ["Download", "Download garage_door.sub"],
       ["Rename", "Rename garage_door.sub"],
@@ -338,7 +340,7 @@ test("exposes accessible labels, hidden separators, select-all indeterminate sta
     ],
   );
   const actionSeps = [...garageRow.querySelectorAll(".action-sep")];
-  assert.equal(actionSeps.length, 4);
+  assert.equal(actionSeps.length, 5);
   for (const sep of actionSeps) {
     assert.equal(sep.getAttribute("aria-hidden"), "true");
   }
@@ -1316,10 +1318,10 @@ test("row actions expose Open for .fap on /ext, Inspect+Edit for .sub/.ir, and I
   };
 
   assert.deepEqual(actionsFor("demo_app.fap"), ["Open", "Download", "Rename", "Delete"]);
-  assert.deepEqual(actionsFor("garage_door.sub"), ["Inspect", "Edit", "Download", "Rename", "Delete"]);
-  assert.deepEqual(actionsFor("tv.ir"), ["Inspect", "Edit", "Download", "Rename", "Delete"]);
-  assert.deepEqual(actionsFor("raw1.ask.raw"), ["Inspect", "Download", "Rename", "Delete"]);
-  assert.deepEqual(actionsFor("raw2.psk.raw"), ["Inspect", "Download", "Rename", "Delete"]);
+  assert.deepEqual(actionsFor("garage_door.sub"), ["Inspect", "Open in Pulse Plotter", "Edit", "Download", "Rename", "Delete"]);
+  assert.deepEqual(actionsFor("tv.ir"), ["Inspect", "Open in Pulse Plotter", "Edit", "Download", "Rename", "Delete"]);
+  assert.deepEqual(actionsFor("raw1.ask.raw"), ["Inspect", "Open in Pulse Plotter", "Download", "Rename", "Delete"]);
+  assert.deepEqual(actionsFor("raw2.psk.raw"), ["Inspect", "Open in Pulse Plotter", "Download", "Rename", "Delete"]);
   assert.deepEqual(actionsFor("readme.txt"), ["Edit", "Download", "Rename", "Delete"]);
   assert.equal(flipper.startedApps.length, 0);
 });
@@ -1878,3 +1880,67 @@ test("upload falls back on unimplemented protobufVersion, tarExtract ERROR_NOT_I
   assert.equal(lowStats.writeCalls, 4, "4 sequential writes");
   assert.equal(new TextDecoder().decode(lowSpace.flipper.files.get("/ext/fb/f4.txt")), "four");
 });
+
+test("Open in Pulse Plotter hands off device signal from file row and #editor-dialog via sessionStorage", async () => {
+  const rawSub = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    "RAW_Data: 350 -1050 1050 -350",
+  ].join("\n");
+
+  const page = await openFilesPage({
+    seed: (flipper) => {
+      flipper.dirs.add("/ext/subghz");
+      flipper.files.set("/ext/subghz/gate.sub", new TextEncoder().encode(rawSub));
+    },
+  });
+
+  const navigated = [];
+  page.window.__navigateToPlotter = (url) => navigated.push(url);
+
+  page.$("connect").click();
+  await until(() => !page.$("explorer").hidden && page.$("file-list").children.length > 0, "connected");
+
+  // Navigate into /ext/subghz
+  const folderBtn = [...page.$("file-list").querySelectorAll("button.entry-link")].find((b) =>
+    b.textContent.includes("subghz"),
+  );
+  assert.ok(folderBtn, "subghz folder button exists");
+  folderBtn.click();
+  await until(
+    () => [...page.$("file-list").querySelectorAll("button.action-link")].some((b) => b.textContent === "Open in Pulse Plotter"),
+    "gate.sub listed with Open in Pulse Plotter action",
+  );
+
+  // 1. Click row action "Open in Pulse Plotter"
+  const rowPlotterBtn = [...page.$("file-list").querySelectorAll("button.action-link")].find(
+    (b) => b.textContent === "Open in Pulse Plotter",
+  );
+  rowPlotterBtn.click();
+  await until(() => navigated.length === 1, "navigated to /pulse-plotter/ from row");
+  assert.equal(navigated[0], "/pulse-plotter/");
+  const rowPayload = JSON.parse(page.window.sessionStorage.getItem(PLOTTER_HANDOFF_KEY));
+  assert.equal(rowPayload.filename, "gate.sub");
+  assert.equal(rowPayload.path, "/ext/subghz/gate.sub");
+  assert.equal(rowPayload.text, rawSub);
+  assert.equal(rowPayload.source, "files");
+  page.window.sessionStorage.removeItem(PLOTTER_HANDOFF_KEY);
+
+  // 2. Open #editor-dialog via Inspect and click #waveform-open-plotter
+  const inspectBtn = [...page.$("file-list").querySelectorAll("button.action-link")].find(
+    (b) => b.textContent === "Inspect",
+  );
+  inspectBtn.click();
+  await until(() => page.$("editor-dialog").open && !page.$("waveform-open-plotter").hidden, "editor opened with waveform");
+  page.$("waveform-open-plotter").click();
+  assert.equal(navigated.length, 2);
+  assert.equal(navigated[1], "/pulse-plotter/");
+  const editorPayload = JSON.parse(page.window.sessionStorage.getItem(PLOTTER_HANDOFF_KEY));
+  assert.equal(editorPayload.filename, "gate.sub");
+  assert.equal(editorPayload.path, "/ext/subghz/gate.sub");
+  assert.equal(editorPayload.text, rawSub);
+});
+

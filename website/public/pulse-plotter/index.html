@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pulse Plotter · Flipware</title>
+  <meta name="description" content="Inspect and slice Flipper Zero Sub-GHz (.sub, .ask.raw, .psk.raw) and Infrared (.ir) signal captures offline in any browser.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+  <script type="module" src="/js/pulse-plotter-page.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/pulse-plotter/" aria-current="page">Pulse Plotter</a>
+      <a href="/cli/">CLI</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="page-head">
+      <h1>Pulse Plotter</h1>
+      <p class="lede left">Inspect Sub-GHz and Infrared pulse captures and slice raw timings into bitstreams
+        locally in your browser. Works offline in any browser — no Flipper Zero or Web Serial required.</p>
+    </section>
+
+    <section class="panel plotter-loader" aria-label="Load signal capture">
+      <div id="plotter-dropzone" class="dropzone plotter-dropzone" tabindex="0" role="button" aria-label="Drop a .sub, .ir, .ask.raw, or .psk.raw file here, or activate to choose a file">
+        <p class="plotter-drop-title">Drop a <code>.sub</code>, <code>.ir</code>, <code>.ask.raw</code>, or <code>.psk.raw</code> file here</p>
+        <p class="note small">Processed locally in this browser tab. Files never leave your device (max 2 MB, text-encoded RAW captures).</p>
+        <div class="plotter-drop-actions">
+          <button type="button" class="btn primary btn-sm" id="plotter-pick-btn">Choose capture file</button>
+          <input type="file" id="plotter-file-input" accept=".sub,.ir,.ask.raw,.psk.raw,.raw,text/plain" hidden>
+        </div>
+      </div>
+
+      <div id="plotter-file-bar" class="plotter-file-bar" hidden>
+        <div class="plotter-file-info">
+          <strong id="plotter-file-name"></strong>
+          <span id="plotter-file-meta" class="plotter-file-meta"></span>
+          <span id="plotter-file-source" class="plotter-badge">Local file</span>
+        </div>
+        <div class="plotter-file-actions">
+          <button type="button" class="btn btn-sm" id="plotter-replace-btn">Open another file</button>
+          <button type="button" class="btn btn-sm" id="plotter-clear-btn">Clear</button>
+        </div>
+      </div>
+
+      <p id="plotter-status" class="status" role="status" aria-live="polite"></p>
+      <p id="plotter-error" class="status bad" role="alert"></p>
+    </section>
+
+    <section id="plotter-workspace" class="plotter-workspace" aria-label="Signal waveform and protocol slicer" hidden>
+      <section class="waveform-panel plotter-waveform-panel" aria-label="Signal waveform">
+        <div class="waveform-header">
+          <div class="waveform-title-group">
+            <span class="waveform-title">Signal Waveform</span>
+            <span class="waveform-sep" aria-hidden="true">|</span>
+            <span id="waveform-meta" class="waveform-meta"></span>
+          </div>
+          <div class="waveform-controls">
+            <select id="waveform-signal-select" class="waveform-select" aria-label="Select IR signal" hidden></select>
+            <label class="plotter-overlay-toggle">
+              <input type="checkbox" id="plotter-overlay-toggle" checked>
+              <span>Slice overlays</span>
+            </label>
+            <button type="button" class="btn btn-xs waveform-btn" id="waveform-zoom-out" aria-label="Zoom out waveform">Zoom -</button>
+            <button type="button" class="btn btn-xs waveform-btn" id="waveform-zoom-in" aria-label="Zoom in waveform">Zoom +</button>
+            <button type="button" class="btn btn-xs waveform-btn waveform-btn-muted" id="waveform-reset" aria-label="Reset waveform zoom and pan">Reset</button>
+          </div>
+        </div>
+        <div id="waveform-stage" class="waveform-stage plotter-stage">
+          <canvas id="waveform-canvas" class="waveform-canvas" tabindex="0" role="img" aria-label="Signal waveform preview"></canvas>
+          <div id="waveform-tooltip" class="waveform-tooltip" role="status" aria-live="polite" hidden>
+            <span id="waveform-tooltip-dot" class="waveform-tooltip-dot is-high" aria-hidden="true"></span>
+            <span id="waveform-tooltip-text"></span>
+          </div>
+        </div>
+        <p id="waveform-empty" class="waveform-empty" hidden></p>
+        <p class="note small plotter-shortcuts">Focus canvas for keyboard controls: <code>+</code> / <code>-</code> zoom, <code>0</code> reset, <code>←</code> / <code>→</code> pan, or drag when zoomed in.</p>
+      </section>
+
+      <section id="plotter-slicer-panel" class="panel plotter-slicer" aria-label="Protocol slicer">
+        <div class="plotter-slicer-head">
+          <h2>Protocol Slicer</h2>
+          <span id="slicer-detected-badge" class="plotter-badge" aria-live="polite"></span>
+        </div>
+
+        <form id="slicer-form" class="slicer-form">
+          <div class="slicer-fields">
+            <div class="slicer-field">
+              <label for="slicer-modulation">Modulation</label>
+              <select id="slicer-modulation" name="modulation" class="slicer-input">
+                <option value="OOK/PWM">OOK/PWM</option>
+                <option value="PPM">PPM</option>
+                <option value="Manchester">Manchester</option>
+                <option value="Differential Manchester">Differential Manchester</option>
+              </select>
+            </div>
+            <div class="slicer-field">
+              <label for="slicer-short">Short (µs)</label>
+              <input type="number" id="slicer-short" name="shortUs" class="slicer-input" min="1" step="10" required>
+            </div>
+            <div class="slicer-field">
+              <label for="slicer-long">Long (µs)</label>
+              <input type="number" id="slicer-long" name="longUs" class="slicer-input" min="1" step="10" required>
+            </div>
+            <div class="slicer-field">
+              <label for="slicer-sync">Sync (µs)</label>
+              <input type="number" id="slicer-sync" name="syncUs" class="slicer-input" min="0" step="10" value="0">
+            </div>
+            <div class="slicer-field">
+              <label for="slicer-gap">Gap (µs)</label>
+              <input type="number" id="slicer-gap" name="gapUs" class="slicer-input" min="0" step="50" value="0">
+            </div>
+          </div>
+          <div class="slicer-actions">
+            <button type="submit" class="btn primary btn-sm" id="slicer-run">Slice</button>
+            <button type="button" class="btn btn-sm" id="slicer-auto">Auto-detect</button>
+          </div>
+        </form>
+
+        <div id="slicer-summary" class="slicer-summary" aria-label="Timing summary">
+          <div class="slicer-stat">
+            <span class="slicer-stat-label">Packets</span>
+            <strong id="stat-packets" class="slicer-stat-value">0</strong>
+          </div>
+          <div class="slicer-stat">
+            <span class="slicer-stat-label">Decoded bits</span>
+            <strong id="stat-bits" class="slicer-stat-value">0</strong>
+          </div>
+          <div class="slicer-stat">
+            <span class="slicer-stat-label">Pulses</span>
+            <strong id="stat-pulses" class="slicer-stat-value">0</strong>
+          </div>
+          <div class="slicer-stat">
+            <span class="slicer-stat-label">Total duration</span>
+            <strong id="stat-duration" class="slicer-stat-value">0 µs</strong>
+          </div>
+          <div class="slicer-stat">
+            <span class="slicer-stat-label">Mark (min / med / max)</span>
+            <strong id="stat-marks" class="slicer-stat-value">—</strong>
+          </div>
+          <div class="slicer-stat">
+            <span class="slicer-stat-label">Space (min / med / max)</span>
+            <strong id="stat-spaces" class="slicer-stat-value">—</strong>
+          </div>
+        </div>
+
+        <div class="slicer-outputs">
+          <div class="slicer-output-block">
+            <div class="slicer-output-head">
+              <h3>Binary bitstream</h3>
+              <div class="slicer-output-actions">
+                <span id="copy-binary-status" class="slicer-copy-status" role="status" aria-live="polite"></span>
+                <button type="button" class="btn btn-sm" id="copy-binary-btn" disabled>Copy binary</button>
+              </div>
+            </div>
+            <pre id="slicer-binary" class="slicer-code" tabindex="0" role="region" aria-label="Decoded binary bitstream"><code></code></pre>
+          </div>
+
+          <div class="slicer-output-block">
+            <div class="slicer-output-head">
+              <h3>Hex bitstream</h3>
+              <div class="slicer-output-actions">
+                <span id="copy-hex-status" class="slicer-copy-status" role="status" aria-live="polite"></span>
+                <button type="button" class="btn btn-sm" id="copy-hex-btn" disabled>Copy hex</button>
+              </div>
+            </div>
+            <pre id="slicer-hex" class="slicer-code" tabindex="0" role="region" aria-label="Decoded hexadecimal bitstream"><code></code></pre>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <section class="small-print">
+      <h2>How it works</h2>
+      <p>Pulse Plotter parses text-encoded Flipper Zero <code>.sub</code> (<code>RAW_Data</code>),
+        <code>.ir</code> (<code>type: raw</code>), <code>.ask.raw</code>, and <code>.psk.raw</code> files
+        completely offline in your browser tab. Connected Flipper users can also jump straight here from the
+        <a href="/files/">File Manager</a> with one click.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+</body>
+</html>
