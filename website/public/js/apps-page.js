@@ -1188,11 +1188,39 @@ function renderDetailModalIfOpen(appId) {
   if (app) renderDetailModalActions(app);
 }
 
+function renderDetailScreenshots(app, screenshots) {
+  const shotsEl = $("app-detail-screenshots");
+  if (!shotsEl) return;
+  shotsEl.textContent = "";
+  const shots = Array.isArray(screenshots) ? screenshots.map(safeHttpUrl).filter(Boolean).slice(0, 6) : [];
+  if (shots.length) {
+    shots.forEach((url, idx) => {
+      const frame = document.createElement("div");
+      frame.className = "lcd-screen";
+      const img = document.createElement("img");
+      img.className = "app-screenshot";
+      img.src = url;
+      img.alt = `${app.name || app.id} screenshot ${idx + 1}`;
+      img.loading = "lazy";
+      img.decoding = "async";
+      frame.append(img);
+      shotsEl.append(frame);
+    });
+    shotsEl.hidden = false;
+  } else {
+    shotsEl.hidden = true;
+  }
+}
+
 function applyDetailEnrichment(app, detail) {
   if (!detail || state.detailAppId !== app.id) return;
   const descEl = $("app-detail-desc");
   if (descEl && detail.description) {
     descEl.textContent = detail.description;
+  }
+  const detailShots = Array.isArray(detail.screenshots) ? detail.screenshots.map(safeHttpUrl).filter(Boolean) : [];
+  if (detailShots.length) {
+    renderDetailScreenshots(app, detailShots);
   }
   const linksEl = $("app-detail-links");
   const sourceUrl = safeHttpUrl(detail.source_url) || safeHttpUrl(app.source_url);
@@ -1241,28 +1269,7 @@ async function openAppDetail(app, triggerEl = null) {
     metaEl.textContent = metaParts.join(" · ");
   }
 
-  const shotsEl = $("app-detail-screenshots");
-  if (shotsEl) {
-    shotsEl.textContent = "";
-    const shots = Array.isArray(app.screenshots) ? app.screenshots.map(safeHttpUrl).filter(Boolean).slice(0, 6) : [];
-    if (shots.length) {
-      shots.forEach((url, idx) => {
-        const frame = document.createElement("div");
-        frame.className = "lcd-screen";
-        const img = document.createElement("img");
-        img.className = "app-screenshot";
-        img.src = url;
-        img.alt = `${app.name || app.id} screenshot ${idx + 1}`;
-        img.loading = "lazy";
-        img.decoding = "async";
-        frame.append(img);
-        shotsEl.append(frame);
-      });
-      shotsEl.hidden = false;
-    } else {
-      shotsEl.hidden = true;
-    }
-  }
+  renderDetailScreenshots(app, app.screenshots);
 
   const descEl = $("app-detail-desc");
   if (descEl) {
