@@ -254,12 +254,26 @@ test("faq #bug and /docs/ link to the issue chooser and never to the disabled Gi
 test("scrollable tool regions are keyboard-focusable with named region landmarks and focus-visible styles", () => {
   const scrollableRegions = [
     { file: "apps/index.html", url: "https://flipware-fw.dev/apps/", selector: "#sdk-command" },
-    { file: "apps/index.html", url: "https://flipware-fw.dev/apps/", selector: "pre#log" },
     { file: "files/index.html", url: "https://flipware-fw.dev/files/", selector: ".file-table-wrap" },
-    { file: "files/index.html", url: "https://flipware-fw.dev/files/", selector: "pre#log" },
-    { file: "update/index.html", url: "https://flipware-fw.dev/update/", selector: "pre#log" },
-    { file: "asset-packs/index.html", url: "https://flipware-fw.dev/asset-packs/", selector: "pre#log" },
   ];
+
+  const logPages = [];
+  for (const page of pages) {
+    const doc = loadPage(page);
+    const logEl = doc.querySelector("#log");
+    if (!logEl) continue;
+    logPages.push(page.file);
+    assert.equal(logEl.getAttribute("tabindex"), "0", `${page.file}: #log has tabindex="0"`);
+    assert.equal(logEl.getAttribute("role"), "region", `${page.file}: #log has role="region"`);
+    const label = (logEl.getAttribute("aria-label") || "").trim();
+    assert.ok(label.length > 0, `${page.file}: #log has a non-empty aria-label`);
+  }
+
+  assert.ok(
+    logPages.includes("cli/index.html"),
+    `expected discovered #log pages to include cli/index.html (found: ${logPages.join(", ")})`,
+  );
+  assert.ok(logPages.length >= 5, `expected at least 5 pages with #log, found ${logPages.length}`);
 
   for (const entry of scrollableRegions) {
     const doc = loadPage(entry);
