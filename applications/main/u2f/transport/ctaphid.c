@@ -252,6 +252,14 @@ static bool ctaphid_parse_request(Ctaphid* hid) {
         return true;
 
     } else if(hid->packet.cmd == CTAPHID_LOCK) {
+        if(hid->packet.cid == 0 || hid->packet.cid == CTAPHID_BROADCAST_CID) {
+            ctaphid_send_error(hid->packet.cid, CTAPHID_ERR_INVALID_CID);
+            return true;
+        }
+        if(hid->lock && hid->packet.cid != hid->lock_cid) {
+            ctaphid_send_error(hid->packet.cid, CTAPHID_ERR_CHANNEL_BUSY);
+            return true;
+        }
         if(hid->packet.len != 1) {
             ctaphid_send_error(hid->packet.cid, CTAPHID_ERR_INVALID_LEN);
             return true;
@@ -262,6 +270,7 @@ static bool ctaphid_parse_request(Ctaphid* hid) {
             return true;
         }
         if(lock_timeout == 0) {
+            furi_timer_stop(hid->lock_timer);
             hid->lock = false;
             hid->lock_cid = 0;
         } else {
@@ -345,7 +354,10 @@ static int32_t ctaphid_worker(void* context) {
         if(flags & WorkerEvtRequest) {
             uint32_t len_cur = furi_hal_hid_u2f_get_request(packet_buf);
             do {
-                if(len_cur == 0) break;
+                if(len_cur < 5) {
+                    hid->req_len_left = 0;
+                    break;
+                }
                 if((packet_buf[4] & CTAPHID_TYPE_MASK) == CTAPHID_TYPE_INIT) {
                     if(len_cur < 7) {
                         hid->req_len_left = 0;
@@ -375,37 +387,39 @@ static int32_t ctaphid_worker(void* context) {
                     memset(
                         hid->packet.payload + len_cur, 0, sizeof(hid->packet.payload) - len_cur);
                 } else {
-                    if(len_cur < 5) {
-                        hid->req_len_left = 0;
+                    if(hid->req_len_left == 0) {
                         break;
                     }
-                    if(hid->req_len_left > 0) {
-                        uint32_t cid_temp = 0;
-                        memcpy(&cid_temp, packet_buf, 4);
-                        uint8_t seq_temp = packet_buf[4];
-                        if(cid_temp == hid->packet.cid && seq_temp == hid->seq_id_last) {
-                            if(hid->req_len_left > (len_cur - 5)) {
-                                len_cur = len_cur - 5;
-                                hid->req_len_left -= len_cur;
-                            } else {
-                                len_cur = hid->req_len_left;
-                                hid->req_len_left = 0;
-                            }
-                            memcpy(
-                                &(hid->packet.payload[hid->req_buf_ptr]), &packet_buf[5], len_cur);
-                            hid->req_buf_ptr += len_cur;
-                            hid->seq_id_last++;
-                        } else if(cid_temp == hid->packet.cid) {
+                    uint32_t cid_temp = 0;
+                    memcpy(&cid_temp, packet_buf, 4);
+                    if(cid_temp != hid->packet.cid) {
+                        break;
+                    }
+                    uint8_t seq_temp = packet_buf[4];
+                    if(seq_temp == hid->seq_id_last) {
+                        if(hid->req_len_left > (len_cur - 5)) {
+                            len_cur = len_cur - 5;
+                            hid->req_len_left -= len_cur;
+                        } else {
+                            len_cur = hid->req_len_left;
                             hid->req_len_left = 0;
-                            ctaphid_send_error(cid_temp, CTAPHID_ERR_INVALID_SEQ);
-                            break;
                         }
+                        memcpy(&(hid->packet.payload[hid->req_buf_ptr]), &packet_buf[5], len_cur);
+                        hid->req_buf_ptr += len_cur;
+                        hid->seq_id_last++;
+                    } else {
+                        hid->req_len_left = 0;
+                        ctaphid_send_error(cid_temp, CTAPHID_ERR_INVALID_SEQ);
+                        break;
                     }
                 }
                 if(hid->req_len_left == 0) {
                     if(!ctaphid_parse_request(hid)) {
                         ctaphid_send_error(hid->packet.cid, CTAPHID_ERR_INVALID_CMD);
                     }
+                    hid->packet.cid = 0;
+                    hid->packet.cmd = 0;
+                    hid->packet.len = 0;
                     memset(hid->packet.payload, 0, sizeof(hid->packet.payload));
                 }
             } while(0);
