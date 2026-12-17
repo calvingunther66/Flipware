@@ -153,6 +153,30 @@ test("style.css defines focus-visible skip-link rules and hero h1 reset", () => 
   assert.match(css, /\.hero\s+h1/);
 });
 
+test("style.css enforces 24px minimum target height on docs TOC links", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  const tocNavMatch = css.match(/\.docs-toc\s+nav\s*\{([^}]*)\}/);
+  assert.ok(tocNavMatch, "style.css defines .docs-toc nav");
+  assert.match(tocNavMatch[1], /\bgap\s*:\s*2px\b/);
+
+  const tocLinkMatch = css.match(/\.docs-toc\s+nav\s+a\s*\{([^}]*)\}/);
+  assert.ok(tocLinkMatch, "style.css defines .docs-toc nav a");
+  assert.match(tocLinkMatch[1], /\bdisplay\s*:\s*flex\b/);
+  assert.match(tocLinkMatch[1], /\balign-items\s*:\s*center\b/);
+  assert.match(tocLinkMatch[1], /\bmin-height\s*:\s*24px\b/);
+  assert.match(tocLinkMatch[1], /\bpadding\s*:\s*3px\s+0\b/);
+
+  const tocSubMatch = css.match(/\.docs-toc\s+nav\s+a\.toc-sub\s*\{([^}]*)\}/);
+  assert.ok(tocSubMatch, "style.css defines .docs-toc nav a.toc-sub");
+  assert.match(tocSubMatch[1], /\bpadding-left\s*:\s*10px\b/);
+  assert.doesNotMatch(
+    tocSubMatch[1],
+    /\bpadding(?:-top|-bottom)?\s*:/,
+    ".docs-toc nav a.toc-sub must not override vertical padding inherited from .docs-toc nav a",
+  );
+});
+
 test("update, files, and asset-packs pages share consistent primary navigation links", () => {
   const expectedLinks = [
     ["Install", "/update/"],
@@ -230,12 +254,26 @@ test("faq #bug and /docs/ link to the issue chooser and never to the disabled Gi
 test("scrollable tool regions are keyboard-focusable with named region landmarks and focus-visible styles", () => {
   const scrollableRegions = [
     { file: "apps/index.html", url: "https://flipware-fw.dev/apps/", selector: "#sdk-command" },
-    { file: "apps/index.html", url: "https://flipware-fw.dev/apps/", selector: "pre#log" },
     { file: "files/index.html", url: "https://flipware-fw.dev/files/", selector: ".file-table-wrap" },
-    { file: "files/index.html", url: "https://flipware-fw.dev/files/", selector: "pre#log" },
-    { file: "update/index.html", url: "https://flipware-fw.dev/update/", selector: "pre#log" },
-    { file: "asset-packs/index.html", url: "https://flipware-fw.dev/asset-packs/", selector: "pre#log" },
   ];
+
+  const logPages = [];
+  for (const page of pages) {
+    const doc = loadPage(page);
+    const logEl = doc.querySelector("#log");
+    if (!logEl) continue;
+    logPages.push(page.file);
+    assert.equal(logEl.getAttribute("tabindex"), "0", `${page.file}: #log has tabindex="0"`);
+    assert.equal(logEl.getAttribute("role"), "region", `${page.file}: #log has role="region"`);
+    const label = (logEl.getAttribute("aria-label") || "").trim();
+    assert.ok(label.length > 0, `${page.file}: #log has a non-empty aria-label`);
+  }
+
+  assert.ok(
+    logPages.includes("cli/index.html"),
+    `expected discovered #log pages to include cli/index.html (found: ${logPages.join(", ")})`,
+  );
+  assert.ok(logPages.length >= 5, `expected at least 5 pages with #log, found ${logPages.length}`);
 
   for (const entry of scrollableRegions) {
     const doc = loadPage(entry);

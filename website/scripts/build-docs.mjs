@@ -378,8 +378,8 @@ function renderSearchSection() {
           </svg>
           <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
             aria-label="Search docs, tools, and guides"
-            placeholder="Search docs, tools, and guides... (Press /)">
-          <kbd class="docs-search-kbd" aria-hidden="true">/</kbd>
+            placeholder="Search docs, tools, and guides... (Ctrl+K)">
+          <kbd class="docs-search-kbd" aria-hidden="true">Ctrl+K</kbd>
         </div>
         <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
           aria-expanded="false" aria-controls="docs-sidebar">Menu</button>
