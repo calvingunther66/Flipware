@@ -221,8 +221,12 @@ test("faq #stuck lists inline DFU recovery steps, qFlipper Repair, and recovery 
     "#stuck links to Official Firmware recovery guide",
   );
   assert.ok(
-    hrefs.some((h) => /documentation\/KeyCombo\.md$/.test(h || "")),
-    "#stuck links to documentation/KeyCombo.md",
+    hrefs.some((h) => h === "/docs/key-combo/"),
+    "#stuck links to /docs/key-combo/",
+  );
+  assert.ok(
+    hrefs.some((h) => h === "/docs/install/#if-it-goes-wrong"),
+    "#stuck links to /docs/install/#if-it-goes-wrong",
   );
 });
 
@@ -549,4 +553,32 @@ test("docs search result marks meet WCAG 4.5:1 contrast in both themes and focus
   const lastResultMatch = css.match(/\.docs-result-item:last-child\s+\.docs-result-link\s*\{([^}]*)\}/);
   assert.ok(lastResultMatch, "style.css rounds bottom corners on .docs-result-item:last-child .docs-result-link");
   assert.match(lastResultMatch[1], /\bborder-radius\s*:\s*0 0 9px 9px\s*;/);
+});
+
+test("asset-packs uses Flipware menu path and onboarding pages link to on-site /docs/ pages", () => {
+  const packsDoc = loadPage(pages.find((p) => p.file === "asset-packs/index.html"));
+  const packsText = packsDoc.querySelector(".small-print")?.textContent || "";
+  assert.match(packsText, /Flipware\s*>\s*Interface\s*>\s*Graphics\s*>\s*Asset Pack/);
+  assert.doesNotMatch(packsText, /Momentum\s*>\s*Interface\s*>\s*Asset Pack/);
+
+  const homeDoc = loadPage(pages.find((p) => p.file === "index.html"));
+  const homeGuide = homeDoc.querySelector('a[data-cta="install_guide"]');
+  assert.equal(homeGuide?.getAttribute("href"), "/docs/install/");
+
+  const faqDoc = loadPage(pages.find((p) => p.file === "faq/index.html"));
+  const faqHrefs = [...faqDoc.querySelectorAll(".faq a")].map((a) => a.getAttribute("href"));
+  assert.ok(faqHrefs.includes("/docs/install/"), "faq links to /docs/install/");
+  assert.ok(faqHrefs.includes("/docs/passkeys/"), "faq links to /docs/passkeys/");
+  assert.ok(faqHrefs.includes("/docs/key-combo/"), "faq links to /docs/key-combo/");
+  assert.ok(faqHrefs.includes("/docs/install/#if-it-goes-wrong"), "faq links to /docs/install/#if-it-goes-wrong");
+  assert.ok(
+    !faqHrefs.some((h) => /github\.com\/calvingunther66\/flipware\/blob\/dev\/documentation\//i.test(h || "")),
+    "faq has no GitHub blob/dev/documentation links",
+  );
+
+  const vgmDoc = loadPage(pages.find((p) => p.file === "vgm/index.html"));
+  assert.equal(
+    vgmDoc.getElementById("vgm-update-guide")?.getAttribute("href"),
+    "/docs/install/#install-video-game-module-firmware",
+  );
 });

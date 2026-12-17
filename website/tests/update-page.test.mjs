@@ -2402,3 +2402,114 @@ test("coalesces download status and install progress per animation frame, dedupl
     else delete globalThis.cancelAnimationFrame;
   }
 });
+
+test("post-flash next-steps card shows after reconnect with all four links, persists on disconnect, and hides on new install", async () => {
+  const proto = await loadProto();
+  const initialFlipper = new MockFlipper(proto, { firmwareOrigin: "Momentum", firmwareVersion: "mntm-012" });
+  const updatedFlipper = new MockFlipper(proto, { firmwareOrigin: "Flipware", firmwareVersion: "flpw-test" });
+  const secondFlipper = new MockFlipper(proto, { firmwareOrigin: "Flipware", firmwareVersion: "flpw-test" });
+  const origSecondHandle = secondFlipper._handle.bind(secondFlipper);
+  secondFlipper._handle = (m) => {
+    if (m.content === "storageWriteRequest") {
+      secondFlipper._reply(m.commandId, undefined, { status: 6 }); // ERROR_STORAGE_INTERNAL
+      return;
+    }
+    return origSecondHandle(m);
+  };
+  let connectCount = 0;
+  let pollAttempts = 0;
+
+  const { $ } = await openPage({
+    requestPort: () => fakePort(connectCount++ === 0 ? initialFlipper : secondFlipper),
+    getPorts: () => {
+      if (initialFlipper.rebooted === null) return [];
+      pollAttempts++;
+      if (pollAttempts < 2) return [];
+      return [fakePort(updatedFlipper)];
+    },
+    pollConfig: { intervalMs: 20, timeoutMs: 5000 },
+  });
+
+  const card = $("post-flash-next-steps");
+  assert.ok(card, "#post-flash-next-steps exists");
+  assert.equal(card.hidden, true, "card starts hidden");
+
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal(card.hidden, true, "card stays hidden before install");
+
+  $("install").click();
+  await until(() => /Reconnected\./.test($("install-status").textContent), "post-reboot reconnection", 15000);
+  assert.equal(card.hidden, false, "card becomes visible after post-reboot reconnection");
+
+  const hrefs = [...card.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+  assert.deepEqual(hrefs, ["/apps/", "/asset-packs/", "/vgm/", "/releases/"]);
+
+  // Manual disconnect keeps the handoff card visible so users can still click the links.
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Disconnected.", "manual disconnect");
+  assert.equal(card.hidden, false, "card remains visible after manual disconnect");
+
+  // Reconnecting and starting a new install hides the card immediately and keeps it hidden on failure.
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "reconnect for second install");
+  assert.equal(card.hidden, false, "card still visible before second install starts");
+
+  $("install").click();
+  await until(() => $("install-status").classList.contains("bad"), "second install failure");
+  assert.equal(card.hidden, true, "card hides when a new install starts and stays hidden on failure");
+});
+
+test("post-flash next-steps card stays hidden on polling timeout, Stop waiting, and install failure", async () => {
+  const proto = await loadProto();
+
+  // 1. Polling timeout keeps card hidden
+  const timeoutFlipper = new MockFlipper(proto);
+  const { $: $to } = await openPage({
+    requestPort: () => fakePort(timeoutFlipper),
+    getPorts: () => [],
+    pollConfig: { intervalMs: 20, timeoutMs: 60 },
+  });
+  await until(() => $to("release").value === "flpw-test", "timeout release list");
+  $to("connect").click();
+  await until(() => $to("connect-status").textContent === "Connected.", "timeout connect");
+  $to("install").click();
+  await until(() => /Check the Flipper's screen and click Connect/.test($to("install-status").textContent), "poll timeout", 5000);
+  assert.equal($to("post-flash-next-steps").hidden, true, "card stays hidden on timeout");
+
+  // 2. Stop waiting (cancelPolling) keeps card hidden
+  const cancelFlipper = new MockFlipper(proto);
+  const { $: $can } = await openPage({
+    requestPort: () => fakePort(cancelFlipper),
+    getPorts: () => [],
+    pollConfig: { intervalMs: 25, timeoutMs: 5000 },
+  });
+  await until(() => $can("release").value === "flpw-test", "cancel release list");
+  $can("connect").click();
+  await until(() => $can("connect-status").textContent === "Connected.", "cancel connect");
+  $can("install").click();
+  await until(() => $can("stop-wait").hidden === false, "cancel waiting state");
+  $can("stop-wait").click();
+  assert.equal($can("post-flash-next-steps").hidden, true, "card stays hidden on Stop waiting");
+
+  // 3. Install failure keeps card hidden
+  const { $: $err, flipper: errFlipper } = await openPage({
+    pollConfig: { intervalMs: 20, timeoutMs: 5000 },
+  });
+  const origErrHandle = errFlipper._handle.bind(errFlipper);
+  errFlipper._handle = (m) => {
+    if (m.content === "storageWriteRequest") {
+      errFlipper._reply(m.commandId, undefined, { status: 6 }); // ERROR_STORAGE_INTERNAL
+      return;
+    }
+    return origErrHandle(m);
+  };
+  await until(() => $err("release").value === "flpw-test", "err release list");
+  $err("connect").click();
+  await until(() => $err("connect-status").textContent === "Connected.", "err connect");
+  $err("install").click();
+  await until(() => $err("install-status").classList.contains("bad"), "err install failure");
+  assert.equal($err("post-flash-next-steps").hidden, true, "card stays hidden on install failure");
+});
+
