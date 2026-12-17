@@ -1068,7 +1068,12 @@ test("/asset-packs/ announces queued state, throttled progress, and completion f
       "beta reflashed announcement and remove button",
     );
 
-    // Remove Beta Pack
+    // Remove Beta Pack. The card is redrawn after the announcement, so wait for
+    // its Remove button instead of assuming it is already there.
+    await until(
+      () => window.document.querySelector('[data-pack-id="beta"] [data-action="remove"]'),
+      "beta remove button",
+    );
     window.document.querySelector('[data-pack-id="beta"] [data-action="remove"]').click();
     await until(() => window.document.querySelector('[data-pack-id="beta"] [data-action="install"]'), "beta removed");
     assert.ok(
