@@ -48,6 +48,13 @@ export const WEB_TOOLS = [
     keywords: "terminal console shell serial usb commands cli",
   },
   {
+    id: "tool-nfc",
+    title: "NFC Mfkey32",
+    url: "/nfc/",
+    summary: "Recover MIFARE Classic keys from Flipper Zero reader nonces over USB or offline in your browser.",
+    keywords: "nfc mfkey32 mifare classic key recovery dictionary nonces",
+  },
+  {
     id: "tool-asset-packs",
     title: "Asset packs",
     url: "/asset-packs/",
@@ -336,6 +343,7 @@ function renderHeader() {
       <a href="/apps/">Apps</a>
       <a href="/files/">Files</a>
       <a href="/cli/">CLI</a>
+      <a href="/nfc/">NFC</a>
       <a href="/asset-packs/">Asset Packs</a>
       <a href="/demo/">Demo</a>
       <a href="/vgm/">VGM Viewer</a>

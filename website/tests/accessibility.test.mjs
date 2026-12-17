@@ -183,6 +183,7 @@ test("update, files, and asset-packs pages share consistent primary navigation l
     ["Apps", "/apps/"],
     ["Files", "/files/"],
     ["CLI", "/cli/"],
+    ["NFC", "/nfc/"],
     ["Asset Packs", "/asset-packs/"],
     ["Demo", "/demo/"],
     ["VGM Viewer", "/vgm/"],
