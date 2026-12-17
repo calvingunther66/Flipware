@@ -49,6 +49,7 @@ const state = {
 };
 
 let remote = null;
+const cardCache = new Map(); // packId -> article.pack-card
 
 const prevQueueState = new Map();
 function onQueueChange() {
@@ -216,6 +217,16 @@ function clearSessionState() {
   if (remote) remote.detachSession();
 }
 
+function syncCardConnectButtons() {
+  const grid = $("packs-grid");
+  if (!grid) return;
+  const text = state.reconnecting ? "Reconnecting…" : state.connecting ? "Connecting…" : "Connect";
+  for (const btn of grid.querySelectorAll('button[data-action="connect"]')) {
+    btn.disabled = state.connecting;
+    btn.textContent = text;
+  }
+}
+
 const connection = new FlipperConnection({
   log,
   canAutoReconnect: () => !queue.busy,
@@ -228,7 +239,7 @@ const connection = new FlipperConnection({
       setStatus("connect-status", "Connecting…");
     }
     renderDeviceBar();
-    renderCards();
+    syncCardConnectButtons();
   },
   onConnected: async ({ session, transport, auto }) => {
     const device = await inspectDevice(session, {
@@ -258,7 +269,7 @@ const connection = new FlipperConnection({
     setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
     track("packs_connect", { result: "ok", installed: installed.size });
     renderDeviceBar();
-    renderCards();
+    renderCards({ patchMounted: true });
   },
   onBeforeDisconnect: async () => {
     queue.clearPending(new Error("The Flipper was disconnected."));
@@ -274,7 +285,7 @@ const connection = new FlipperConnection({
       setStatus("connect-status", "");
     }
     renderDeviceBar();
-    renderCards();
+    renderCards({ patchMounted: true });
   },
 });
 
@@ -288,7 +299,6 @@ async function tryAutoConnect() {
     setStatus("connect-status", "");
   }
   renderDeviceBar();
-  renderCards();
   return res.ok;
 }
 
@@ -298,7 +308,6 @@ async function connect() {
   const res = await connection.connect();
   if (res.ok || res.cancelled) {
     renderDeviceBar();
-    renderCards();
     return;
   }
   const e = res.error;
@@ -321,7 +330,7 @@ async function connect() {
     }
   }
   renderDeviceBar();
-  renderCards();
+  renderCards({ patchMounted: true });
 }
 
 // ---- Archive Fetcher & Pack Actions --------------------------------------
@@ -437,8 +446,7 @@ function enqueuePackAction(pack, action) {
         progressScheduler.cancel(pack.id);
         state.progress.delete(pack.id);
         renderDeviceBar();
-        if (state.filter === "all") patchPackCard(pack.id);
-        else renderCards();
+        reconcilePackCardAfterAction(pack.id);
       }
     })
     .catch(() => {
@@ -582,7 +590,10 @@ function updatePackProgress(packId) {
 
   let prog = footer.querySelector(".pack-progress");
   if (!prog) {
-    transferFocus(footer, cardFallbackControl(card, footer));
+    transferFocus(
+      footer,
+      cardFallbackControl(card, footer) || document.querySelector(".filter-btn.active") || $("pack-search"),
+    );
     prog = createPackProgressEl(activeProgress, packName);
     const actions = footer.querySelector(".pack-actions");
     if (actions) {
@@ -852,9 +863,7 @@ function renderCard(pack) {
 }
 
 function patchPackCard(packId) {
-  const grid = $("packs-grid");
-  if (!grid) return;
-  const card = [...grid.querySelectorAll("article[data-pack-id]")].find((el) => el.dataset.packId === packId);
+  const card = findPackCard(packId);
   const pack = state.packs.find((p) => p.id === packId);
   if (!card || !pack) return;
 
@@ -894,8 +903,14 @@ function patchPackCard(packId) {
   if (showingProgress && existingProg) {
     const label = existingProg.querySelector(".pack-progress-label");
     if (label) label.textContent = activeProgress.stage;
+    const pct = normalizeProgressPercent(activeProgress.percent);
+    const bar = existingProg.querySelector(".bar");
+    if (bar) {
+      bar.setAttribute("aria-valuenow", String(pct));
+      bar.setAttribute("aria-valuetext", activeProgress.stage || `${pct}%`);
+    }
     const fill = existingProg.querySelector(".bar > span");
-    if (fill) fill.style.width = `${Math.max(4, Math.min(100, activeProgress.percent || 0))}%`;
+    if (fill) fill.style.width = `${clampProgressPercent(activeProgress.percent)}%`;
     const errMsg = state.errors.get(pack.id);
     let errEl = footer.querySelector(".pack-error");
     if (errMsg) {
@@ -916,7 +931,10 @@ function patchPackCard(packId) {
   const activeAction = hadFooterFocus ? active.dataset?.action || null : null;
 
   if (showingProgress) {
-    transferFocus(footer, cardFallbackControl(card, footer));
+    transferFocus(
+      footer,
+      cardFallbackControl(card, footer) || document.querySelector(".filter-btn.active") || $("pack-search"),
+    );
     footer.textContent = "";
     footer.append(buildPackFooterContent(pack, status));
     return;
@@ -946,7 +964,58 @@ function patchPackCard(packId) {
   }
 }
 
-function renderCards() {
+function renderEmptyStatus() {
+  announcePolite("");
+  const msg =
+    (state.filter === "installed" || state.filter === "updates") && !state.session
+      ? "Connect your Flipper Zero over USB to view installed packs and available updates."
+      : state.filter === "updates"
+        ? "All installed asset packs are up to date."
+        : state.filter === "installed"
+          ? "No asset packs from this catalog are installed on your Flipper yet."
+          : "No asset packs match your search.";
+  setStatus("catalog-status", msg);
+}
+
+function reconcilePackCardAfterAction(packId) {
+  const pack = state.packs.find((p) => p.id === packId);
+  if (!pack) return;
+
+  const stillMatches =
+    filterPacks([pack], {
+      query: state.query,
+      filter: state.filter,
+      installedMap: state.installed,
+    }).length > 0;
+
+  if (stillMatches) {
+    if (findPackCard(packId)) patchPackCard(packId);
+    else renderCards();
+    return;
+  }
+
+  const card = findPackCard(packId);
+  if (!card) return;
+  const activeEl = document.activeElement;
+  if (activeEl && card.contains(activeEl)) {
+    const neighbor = card.nextElementSibling || card.previousElementSibling;
+    const neighborControl = neighbor?.querySelector("button[data-action]:not(:disabled), a.btn");
+    const target =
+      (isFocusable(neighborControl) ? neighborControl : null) ||
+      (neighbor && cardFallbackControl(neighbor)) ||
+      document.querySelector(".filter-btn.active") ||
+      $("pack-search");
+    transferFocus(activeEl, target);
+  }
+  card.remove();
+
+  const grid = $("packs-grid");
+  if (grid && grid.children.length === 0) {
+    renderEmptyStatus();
+  }
+}
+
+function renderCards({ patchMounted = false } = {}) {
   const grid = $("packs-grid");
   if (!grid) return;
   const active = document.activeElement;
@@ -956,8 +1025,8 @@ function renderCards() {
   const prevPackId = prevCard?.dataset?.packId || null;
   const prevCardIdx = prevCard ? [...grid.querySelectorAll(".pack-card")].indexOf(prevCard) : -1;
 
-  grid.innerHTML = "";
   if (!state.catalogLoaded) {
+    if (grid.children.length) grid.replaceChildren();
     if (hadGridFocus) restoreFocusKey(null, null, packToolbarFallbacks());
     return;
   }
@@ -970,24 +1039,57 @@ function renderCards() {
   const sorted = sortPacks(filtered, state.sort);
 
   if (!sorted.length) {
-    announcePolite("");
-    const msg =
-      (state.filter === "installed" || state.filter === "updates") && !state.session
-        ? "Connect your Flipper Zero over USB to view installed packs and available updates."
-        : state.filter === "updates"
-          ? "All installed asset packs are up to date."
-          : state.filter === "installed"
-            ? "No asset packs from this catalog are installed on your Flipper yet."
-            : "No asset packs match your search.";
-    setStatus("catalog-status", msg);
+    if (grid.children.length) grid.replaceChildren();
+    renderEmptyStatus();
     if (hadGridFocus) restoreFocusKey(null, null, packToolbarFallbacks());
     return;
   }
 
   setStatus("catalog-status", "");
-  const frag = document.createDocumentFragment();
-  for (const pack of sorted) frag.append(renderCard(pack));
-  grid.append(frag);
+  const desiredNodes = [];
+  const desiredSet = new Set();
+  const needsPatch = [];
+
+  for (const pack of sorted) {
+    let card = cardCache.get(pack.id);
+    let isNew = false;
+    if (!card) {
+      card = renderCard(pack);
+      cardCache.set(pack.id, card);
+      isNew = true;
+    }
+    const wasMounted = card.parentNode === grid;
+    desiredNodes.push(card);
+    desiredSet.add(card);
+    if (!isNew && (patchMounted || !wasMounted)) {
+      needsPatch.push(pack.id);
+    }
+  }
+
+  for (const child of [...grid.children]) {
+    if (!desiredSet.has(child)) {
+      child.remove();
+    }
+  }
+
+  if (grid.children.length === 0) {
+    const frag = document.createDocumentFragment();
+    for (const card of desiredNodes) frag.append(card);
+    grid.append(frag);
+  } else {
+    let cursor = grid.firstElementChild;
+    for (const card of desiredNodes) {
+      if (card === cursor) {
+        cursor = cursor.nextElementSibling;
+      } else {
+        grid.insertBefore(card, cursor);
+      }
+    }
+  }
+
+  for (const packId of needsPatch) {
+    patchPackCard(packId);
+  }
 
   if (hadGridFocus) {
     const sameCard = prevPackId ? findPackCard(prevPackId) : null;
@@ -1017,6 +1119,7 @@ async function loadCatalog() {
     }
     const data = await res.json();
     state.packs = Array.isArray(data.packs) ? data.packs : [];
+    cardCache.clear();
     state.catalogLoaded = true;
     log("info", `Loaded ${state.packs.length} asset packs`);
     renderCards();

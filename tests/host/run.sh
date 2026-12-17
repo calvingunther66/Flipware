@@ -3,7 +3,8 @@
 #   tests/host/run.sh            run all of them
 #   tests/host/run.sh host_auth  run only the named ones
 # Needs gcc, python3 with `cryptography` (and optionally `fido2`, via PYTHON=...), and the
-# lib/mbedtls and lib/mlib submodules: git submodule update --init lib/mbedtls lib/mlib
+# lib/mbedtls, lib/mlib, and lib/microtar submodules:
+#   git submodule update --init lib/mbedtls lib/mlib lib/microtar
 # Exits non-zero if any test fails, after running all of them.
 set -uo pipefail
 

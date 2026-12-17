@@ -153,6 +153,30 @@ test("style.css defines focus-visible skip-link rules and hero h1 reset", () => 
   assert.match(css, /\.hero\s+h1/);
 });
 
+test("style.css enforces 24px minimum target height on docs TOC links", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  const tocNavMatch = css.match(/\.docs-toc\s+nav\s*\{([^}]*)\}/);
+  assert.ok(tocNavMatch, "style.css defines .docs-toc nav");
+  assert.match(tocNavMatch[1], /\bgap\s*:\s*2px\b/);
+
+  const tocLinkMatch = css.match(/\.docs-toc\s+nav\s+a\s*\{([^}]*)\}/);
+  assert.ok(tocLinkMatch, "style.css defines .docs-toc nav a");
+  assert.match(tocLinkMatch[1], /\bdisplay\s*:\s*flex\b/);
+  assert.match(tocLinkMatch[1], /\balign-items\s*:\s*center\b/);
+  assert.match(tocLinkMatch[1], /\bmin-height\s*:\s*24px\b/);
+  assert.match(tocLinkMatch[1], /\bpadding\s*:\s*3px\s+0\b/);
+
+  const tocSubMatch = css.match(/\.docs-toc\s+nav\s+a\.toc-sub\s*\{([^}]*)\}/);
+  assert.ok(tocSubMatch, "style.css defines .docs-toc nav a.toc-sub");
+  assert.match(tocSubMatch[1], /\bpadding-left\s*:\s*10px\b/);
+  assert.doesNotMatch(
+    tocSubMatch[1],
+    /\bpadding(?:-top|-bottom)?\s*:/,
+    ".docs-toc nav a.toc-sub must not override vertical padding inherited from .docs-toc nav a",
+  );
+});
+
 test("update, files, and asset-packs pages share consistent primary navigation links", () => {
   const expectedLinks = [
     ["Install", "/update/"],
@@ -308,4 +332,53 @@ test("modal file editor uses a viewport-bounded flex column so short viewports d
   assert.match(shortViewportMatch[1], /\.editor-body\s*\{[^}]*padding:/);
   assert.match(shortViewportMatch[1], /\.editor-textarea\s*\{[^}]*min-height:\s*72px;/);
   assert.match(shortViewportMatch[1], /\.editor-footer\s*\{[^}]*padding:/);
+});
+
+test("apps actions and docs prose enforce 320px reflow containment while preserving pre code and table scrolling", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  const appActionsMatch = css.match(/\.app-actions\s*\{([^}]*)\}/);
+  assert.ok(appActionsMatch, "style.css defines .app-actions");
+  assert.match(appActionsMatch[1], /\bflex-wrap\s*:\s*wrap\b/, ".app-actions wraps controls onto multiple lines");
+  assert.match(appActionsMatch[1], /\bmin-width\s*:\s*0\b/, ".app-actions allows shrinking below min-content width");
+  assert.match(appActionsMatch[1], /\bmax-width\s*:\s*100%(?:\s|;|$)/, ".app-actions bounds width to its container");
+  assert.match(appActionsMatch[1], /\bflex-shrink\s*:\s*1\b/, ".app-actions permits flex shrinking");
+
+  const narrowAppsMatch = css.match(/@media\s*\(max-width:\s*640px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(narrowAppsMatch, "style.css defines @media (max-width: 640px) narrow-viewport rules");
+  assert.match(narrowAppsMatch[1], /\.app-actions\s*\{[^}]*width:\s*100%;/);
+
+  assert.match(
+    css,
+    /@media\s*\(max-width:\s*720px\)\s*\{[\s\S]*?\.app-list\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
+    "single-column .app-list uses minmax(0, 1fr) so cards cannot expand past 320px",
+  );
+
+  const docsWrapMatch = css.match(
+    /\.docs-content\s+p,\s*\.docs-content\s+li,\s*\.docs-content\s+a\s*\{([^}]*)\}/,
+  );
+  assert.ok(docsWrapMatch, "style.css defines wrapping rule for .docs-content p, li, and a");
+  assert.match(
+    docsWrapMatch[1],
+    /\boverflow-wrap\s*:\s*anywhere\b/,
+    ".docs-content prose and links wrap long unbroken tokens",
+  );
+
+  assert.match(
+    css,
+    /pre\s+code\s*\{[^}]*overflow-wrap\s*:\s*normal\b/,
+    "pre code preserves overflow-wrap: normal for code blocks",
+  );
+  assert.match(
+    css,
+    /\.table\s*\{[^}]*overflow-x\s*:\s*auto\b/,
+    ".table preserves horizontal scrolling for wide tables",
+  );
+  assert.match(css, /\.docs-content\s+\.table\s*\{/, ".docs-content .table container rule remains present");
+
+  const upstreamSyncDoc = loadPage(pages.find((p) => p.file === "docs/upstream-sync/index.html"));
+  const changelogLink = [...upstreamSyncDoc.querySelectorAll(".docs-content a")].find((a) =>
+    a.textContent.includes("upstream/MomentumChangelog.md"),
+  );
+  assert.ok(changelogLink, "/docs/upstream-sync/ contains upstream/MomentumChangelog.md inside .docs-content");
 });

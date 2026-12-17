@@ -12,7 +12,7 @@
 #include "loader_menu_storage_i.h"
 
 #include <flipper_application/flipper_application.h>
-#include <toolbox/stream/file_stream.h>
+#include <toolbox/stream/buffered_file_stream.h>
 #include <gui/modules/file_browser.h>
 #include <core/dangerous_defines.h>
 #include <momentum/momentum.h>
@@ -302,10 +302,10 @@ static void loader_menu_build_menu(LoaderMenuApp* app, LoaderMenu* menu) {
 
     MenuAppList_init(app->apps_list);
     Storage* storage = furi_record_open(RECORD_STORAGE);
-    Stream* stream = file_stream_alloc(storage);
+    Stream* stream = buffered_file_stream_alloc(storage);
     FuriString* line = furi_string_alloc();
     uint32_t version;
-    if(file_stream_open(stream, MAINMENU_APPS_PATH, FSAM_READ, FSOM_OPEN_EXISTING) &&
+    if(buffered_file_stream_open(stream, MAINMENU_APPS_PATH, FSAM_READ, FSOM_OPEN_EXISTING) &&
        stream_read_line(stream, line) &&
        sscanf(furi_string_get_cstr(line), "MenuAppList Version %lu", &version) == 1 &&
        version <= 1) {
@@ -336,6 +336,7 @@ static void loader_menu_build_menu(LoaderMenuApp* app, LoaderMenu* menu) {
         }
     }
     furi_string_free(line);
+    buffered_file_stream_close(stream);
     stream_free(stream);
     furi_record_close(RECORD_STORAGE);
 

@@ -16,9 +16,16 @@
 #include "ctap1/u2f_data.h"
 #include "transport/ctaphid.h"
 
-#define TEST_CID                0x01020304UL
-#define CTAPHID_CMD_MSG         0x83U
-#define CTAPHID_MAX_PAYLOAD_LEN ((HID_U2F_PACKET_LEN - 7U) + 128U * (HID_U2F_PACKET_LEN - 5U))
+#define TEST_CID                 0x01020304UL
+#define CTAPHID_CMD_PING         0x81U
+#define CTAPHID_CMD_MSG          0x83U
+#define CTAPHID_CMD_LOCK         0x84U
+#define CTAPHID_CMD_WINK         0x88U
+#define CTAPHID_CMD_ERROR        0xBFU
+#define CTAPHID_ERR_CHANNEL_BUSY 0x06U
+#define CTAPHID_ERR_INVALID_CID  0x0BU
+#define CTAPHID_BROADCAST_CID    0xFFFFFFFFUL
+#define CTAPHID_MAX_PAYLOAD_LEN  ((HID_U2F_PACKET_LEN - 7U) + 128U * (HID_U2F_PACKET_LEN - 5U))
 
 /* --- Mock Furi / HAL / Storage state --- */
 
@@ -61,20 +68,38 @@ static uint32_t g_notify_auth_count = 0;
 static uint32_t g_notify_auth_success_count = 0;
 static uint32_t g_notify_locked_count = 0;
 static uint32_t g_notify_error_count = 0;
+static uint32_t g_notify_wink_count = 0;
+
+static uint32_t g_timer_start_calls = 0;
+static uint32_t g_timer_stop_calls = 0;
+static uint32_t g_timer_last_ticks = 0;
 
 /* --- Queued CTAPHID packet transport for driving ctaphid_worker synchronously --- */
 
 #define RX_QUEUE_MAX 32
-static uint8_t g_rx_queue[RX_QUEUE_MAX][HID_U2F_PACKET_LEN];
+#define TX_RESP_MAX  16
+
+typedef struct {
+    uint32_t flags;
+    uint32_t len;
+    uint8_t data[HID_U2F_PACKET_LEN];
+} RxEvent;
+
+typedef struct {
+    uint32_t cid;
+    uint8_t cmd;
+    uint16_t expected_len;
+    uint16_t received_len;
+    uint8_t payload[CTAPHID_MAX_PAYLOAD_LEN];
+} TxResp;
+
+static RxEvent g_rx_queue[RX_QUEUE_MAX];
 static size_t g_rx_head = 0;
 static size_t g_rx_tail = 0;
 
-static uint8_t g_tx_payload[CTAPHID_MAX_PAYLOAD_LEN];
-static uint16_t g_tx_expected_len = 0;
-static uint16_t g_tx_received_len = 0;
-static uint8_t g_tx_cmd = 0;
-static uint32_t g_tx_cid = 0;
-static bool g_tx_started = false;
+static TxResp g_tx_resps[TX_RESP_MAX];
+static size_t g_tx_resp_count = 0;
+static bool g_tx_in_progress = false;
 
 static void reset_notify_counts(void) {
     g_notify_register_count = 0;
@@ -82,6 +107,17 @@ static void reset_notify_counts(void) {
     g_notify_auth_success_count = 0;
     g_notify_locked_count = 0;
     g_notify_error_count = 0;
+    g_notify_wink_count = 0;
+}
+
+static void reset_transport_queues(void) {
+    g_rx_head = 0;
+    g_rx_tail = 0;
+    g_tx_resp_count = 0;
+    g_tx_in_progress = false;
+    g_timer_start_calls = 0;
+    g_timer_stop_calls = 0;
+    g_timer_last_ticks = 0;
 }
 
 static void u2f_test_evt_cb(U2fNotifyEvent evt, void* context) {
@@ -101,6 +137,9 @@ static void u2f_test_evt_cb(U2fNotifyEvent evt, void* context) {
         break;
     case U2fNotifyError:
         g_notify_error_count++;
+        break;
+    case U2fNotifyWink:
+        g_notify_wink_count++;
         break;
     default:
         break;
@@ -157,9 +196,13 @@ uint32_t furi_thread_flags_wait(uint32_t flags, uint32_t options, uint32_t timeo
     UNUSED(flags);
     UNUSED(options);
     UNUSED(timeout);
-    /* WorkerEvtRequest = (1 << 4), WorkerEvtStop = (1 << 1) in ctaphid.c */
+    /* WorkerEvtRequest = (1 << 4), WorkerEvtUnlock = (1 << 5), WorkerEvtStop = (1 << 1) */
     if(g_rx_head < g_rx_tail) {
-        return (1U << 4);
+        uint32_t ev_flags = g_rx_queue[g_rx_head].flags;
+        if(ev_flags != (1U << 4)) {
+            g_rx_head++;
+        }
+        return ev_flags;
     }
     return (1U << 1);
 }
@@ -173,11 +216,13 @@ FuriTimer* furi_timer_alloc(FuriTimerCallback func, FuriTimerType type, void* co
 
 void furi_timer_start(FuriTimer* timer, uint32_t ticks) {
     UNUSED(timer);
-    UNUSED(ticks);
+    g_timer_start_calls++;
+    g_timer_last_ticks = ticks;
 }
 
 void furi_timer_stop(FuriTimer* timer) {
     UNUSED(timer);
+    g_timer_stop_calls++;
 }
 
 void furi_timer_free(FuriTimer* timer) {
@@ -210,31 +255,40 @@ void furi_hal_hid_u2f_set_callback(HidU2fCallback cb, void* ctx) {
 
 uint32_t furi_hal_hid_u2f_get_request(uint8_t* buff) {
     if(g_rx_head >= g_rx_tail) return 0;
-    memcpy(buff, g_rx_queue[g_rx_head++], HID_U2F_PACKET_LEN);
-    return HID_U2F_PACKET_LEN;
+    RxEvent* ev = &g_rx_queue[g_rx_head++];
+    if(ev->len > 0) {
+        memcpy(buff, ev->data, ev->len);
+    }
+    return ev->len;
 }
 
 void furi_hal_hid_u2f_send_response(uint8_t* buff, uint32_t len) {
     assert(len == HID_U2F_PACKET_LEN);
-    if(!g_tx_started) {
+    if(!g_tx_in_progress) {
+        assert(g_tx_resp_count < TX_RESP_MAX);
         assert((buff[4] & 0x80U) != 0);
-        memcpy(&g_tx_cid, buff, 4);
-        g_tx_cmd = buff[4];
-        g_tx_expected_len = (uint16_t)(((uint16_t)buff[5] << 8) | buff[6]);
-        assert(g_tx_expected_len <= sizeof(g_tx_payload));
-        uint16_t chunk = g_tx_expected_len < (HID_U2F_PACKET_LEN - 7U) ?
-                             g_tx_expected_len :
+        TxResp* resp = &g_tx_resps[g_tx_resp_count++];
+        memset(resp, 0, sizeof(*resp));
+        memcpy(&resp->cid, buff, 4);
+        resp->cmd = buff[4];
+        resp->expected_len = (uint16_t)(((uint16_t)buff[5] << 8) | buff[6]);
+        assert(resp->expected_len <= sizeof(resp->payload));
+        uint16_t chunk = resp->expected_len < (HID_U2F_PACKET_LEN - 7U) ?
+                             resp->expected_len :
                              (uint16_t)(HID_U2F_PACKET_LEN - 7U);
-        if(chunk > 0) memcpy(g_tx_payload, &buff[7], chunk);
-        g_tx_received_len = chunk;
-        g_tx_started = true;
+        if(chunk > 0) memcpy(resp->payload, &buff[7], chunk);
+        resp->received_len = chunk;
+        g_tx_in_progress = (resp->received_len < resp->expected_len);
     } else {
+        assert(g_tx_resp_count > 0);
         assert((buff[4] & 0x80U) == 0);
-        uint16_t remain = (uint16_t)(g_tx_expected_len - g_tx_received_len);
+        TxResp* resp = &g_tx_resps[g_tx_resp_count - 1];
+        uint16_t remain = (uint16_t)(resp->expected_len - resp->received_len);
         uint16_t chunk = remain < (HID_U2F_PACKET_LEN - 5U) ? remain :
                                                               (uint16_t)(HID_U2F_PACKET_LEN - 5U);
-        if(chunk > 0) memcpy(&g_tx_payload[g_tx_received_len], &buff[5], chunk);
-        g_tx_received_len = (uint16_t)(g_tx_received_len + chunk);
+        if(chunk > 0) memcpy(&resp->payload[resp->received_len], &buff[5], chunk);
+        resp->received_len = (uint16_t)(resp->received_len + chunk);
+        g_tx_in_progress = (resp->received_len < resp->expected_len);
     }
 }
 
@@ -482,64 +536,90 @@ static uint8_t* load_file_from_disk(const char* path, size_t* out_size) {
     return buf;
 }
 
+static void queue_init_pkt(uint32_t cid, uint8_t cmd, const uint8_t* payload, uint16_t len) {
+    assert(g_rx_tail < RX_QUEUE_MAX);
+    RxEvent* ev = &g_rx_queue[g_rx_tail++];
+    memset(ev, 0, sizeof(*ev));
+    ev->flags = (1U << 4); /* WorkerEvtRequest */
+    ev->len = HID_U2F_PACKET_LEN;
+    memcpy(ev->data, &cid, 4);
+    ev->data[4] = cmd;
+    ev->data[5] = (uint8_t)(len >> 8);
+    ev->data[6] = (uint8_t)(len & 0xFFU);
+    uint16_t chunk = len < (HID_U2F_PACKET_LEN - 7U) ? len : (uint16_t)(HID_U2F_PACKET_LEN - 7U);
+    if(chunk > 0 && payload) memcpy(&ev->data[7], payload, chunk);
+}
+
+static void queue_cont_pkt(uint32_t cid, uint8_t seq, const uint8_t* payload, uint16_t len) {
+    assert(g_rx_tail < RX_QUEUE_MAX);
+    RxEvent* ev = &g_rx_queue[g_rx_tail++];
+    memset(ev, 0, sizeof(*ev));
+    ev->flags = (1U << 4); /* WorkerEvtRequest */
+    ev->len = HID_U2F_PACKET_LEN;
+    memcpy(ev->data, &cid, 4);
+    ev->data[4] = seq;
+    uint16_t chunk = len < (HID_U2F_PACKET_LEN - 5U) ? len : (uint16_t)(HID_U2F_PACKET_LEN - 5U);
+    if(chunk > 0 && payload) memcpy(&ev->data[5], payload, chunk);
+}
+
+static void queue_short_pkt(const uint8_t* raw, uint32_t len) {
+    assert(g_rx_tail < RX_QUEUE_MAX);
+    assert(len <= HID_U2F_PACKET_LEN);
+    RxEvent* ev = &g_rx_queue[g_rx_tail++];
+    memset(ev, 0, sizeof(*ev));
+    ev->flags = (1U << 4); /* WorkerEvtRequest */
+    ev->len = len;
+    if(len > 0 && raw) memcpy(ev->data, raw, len);
+}
+
+static void queue_unlock_evt(void) {
+    assert(g_rx_tail < RX_QUEUE_MAX);
+    RxEvent* ev = &g_rx_queue[g_rx_tail++];
+    memset(ev, 0, sizeof(*ev));
+    ev->flags = (1U << 5); /* WorkerEvtUnlock */
+}
+
 static uint16_t send_ctaphid_msg(
     U2fData* u2f,
     const uint8_t* apdu,
     uint16_t apdu_len,
     uint8_t* out_resp,
     uint16_t* out_resp_len) {
-    g_rx_head = 0;
-    g_rx_tail = 0;
-    g_tx_started = false;
-    g_tx_expected_len = 0;
-    g_tx_received_len = 0;
-    g_tx_cmd = 0;
-    g_tx_cid = 0;
+    reset_transport_queues();
 
     uint32_t cid = TEST_CID;
-    uint16_t offset = 0;
     uint16_t chunk = apdu_len < (HID_U2F_PACKET_LEN - 7U) ? apdu_len :
                                                             (uint16_t)(HID_U2F_PACKET_LEN - 7U);
-
-    uint8_t* init_pkt = g_rx_queue[g_rx_tail++];
-    memset(init_pkt, 0, HID_U2F_PACKET_LEN);
-    memcpy(init_pkt, &cid, 4);
-    init_pkt[4] = CTAPHID_CMD_MSG;
-    init_pkt[5] = (uint8_t)(apdu_len >> 8);
-    init_pkt[6] = (uint8_t)(apdu_len & 0xFFU);
-    if(chunk > 0) memcpy(&init_pkt[7], apdu, chunk);
-    offset = chunk;
+    queue_init_pkt(cid, CTAPHID_CMD_MSG, apdu, apdu_len);
+    uint16_t offset = chunk;
 
     uint8_t seq = 0;
     while(offset < apdu_len) {
-        assert(g_rx_tail < RX_QUEUE_MAX);
-        uint8_t* cont_pkt = g_rx_queue[g_rx_tail++];
-        memset(cont_pkt, 0, HID_U2F_PACKET_LEN);
-        memcpy(cont_pkt, &cid, 4);
-        cont_pkt[4] = seq++;
         uint16_t remain = (uint16_t)(apdu_len - offset);
         uint16_t c = remain < (HID_U2F_PACKET_LEN - 5U) ? remain :
                                                           (uint16_t)(HID_U2F_PACKET_LEN - 5U);
-        memcpy(&cont_pkt[5], &apdu[offset], c);
+        queue_cont_pkt(cid, seq++, &apdu[offset], c);
         offset = (uint16_t)(offset + c);
     }
 
     Ctaphid* hid = ctaphid_start(u2f, NULL);
     ctaphid_stop(hid);
 
-    assert(g_tx_started);
-    assert(g_tx_cid == TEST_CID);
-    assert(g_tx_cmd == CTAPHID_CMD_MSG);
-    assert(g_tx_received_len == g_tx_expected_len);
-    assert(g_tx_received_len >= 2);
+    assert(g_tx_resp_count == 1);
+    assert(!g_tx_in_progress);
+    const TxResp* resp = &g_tx_resps[0];
+    assert(resp->cid == TEST_CID);
+    assert(resp->cmd == CTAPHID_CMD_MSG);
+    assert(resp->received_len == resp->expected_len);
+    assert(resp->received_len >= 2);
 
     if(out_resp && out_resp_len) {
-        memcpy(out_resp, g_tx_payload, g_tx_received_len);
-        *out_resp_len = g_tx_received_len;
+        memcpy(out_resp, resp->payload, resp->received_len);
+        *out_resp_len = resp->received_len;
     }
 
-    return (uint16_t)(((uint16_t)g_tx_payload[g_tx_received_len - 2] << 8) |
-                      g_tx_payload[g_tx_received_len - 1]);
+    return (uint16_t)(((uint16_t)resp->payload[resp->received_len - 2] << 8) |
+                      resp->payload[resp->received_len - 1]);
 }
 
 /* --- Tests --- */
@@ -715,12 +795,195 @@ static void test_ctap1_pin_lock_and_p1_allowlist(void) {
     u2f_free(u2f);
 }
 
+static void test_ctaphid_lock_ownership_and_cid_validation(void) {
+    g_device_locked = false;
+
+    U2fData* u2f = u2f_alloc();
+    assert(u2f != NULL);
+    u2f_set_event_callback(u2f, u2f_test_evt_cb, NULL);
+    assert(u2f_init(u2f) == true);
+
+    const uint32_t cid_a = 0x11111111UL;
+    const uint32_t cid_b = 0x22222222UL;
+    const uint8_t lock_5s[1] = {5};
+    const uint8_t lock_3s[1] = {3};
+    const uint8_t lock_0s[1] = {0};
+    const uint8_t ver_apdu[5] = {0x00, 0x03, 0x00, 0x00, 0x00};
+
+    /* 1. Lock isolation, hijack/clear rejection, reserved CIDs, owner renew & release */
+    reset_transport_queues();
+    queue_init_pkt(cid_a, CTAPHID_CMD_LOCK, lock_5s, 1); /* [0] acquire lock */
+    queue_init_pkt(cid_b, CTAPHID_CMD_MSG, ver_apdu, sizeof(ver_apdu)); /* [1] CHANNEL_BUSY */
+    queue_init_pkt(cid_b, CTAPHID_CMD_LOCK, lock_0s, 1); /* [2] CHANNEL_BUSY */
+    queue_init_pkt(cid_b, CTAPHID_CMD_LOCK, lock_5s, 1); /* [3] CHANNEL_BUSY */
+    queue_init_pkt(cid_b, CTAPHID_CMD_MSG, ver_apdu, sizeof(ver_apdu)); /* [4] still blocked */
+    queue_init_pkt(CTAPHID_BROADCAST_CID, CTAPHID_CMD_LOCK, lock_5s, 1); /* [5] INVALID_CID */
+    queue_init_pkt(0x00000000UL, CTAPHID_CMD_LOCK, lock_5s, 1); /* [6] INVALID_CID */
+    queue_init_pkt(cid_a, CTAPHID_CMD_MSG, ver_apdu, sizeof(ver_apdu)); /* [7] owner allowed */
+    queue_init_pkt(cid_a, CTAPHID_CMD_LOCK, lock_3s, 1); /* [8] owner renew */
+    queue_init_pkt(cid_a, CTAPHID_CMD_LOCK, lock_0s, 1); /* [9] owner release */
+    queue_init_pkt(cid_b, CTAPHID_CMD_MSG, ver_apdu, sizeof(ver_apdu)); /* [10] now allowed */
+
+    Ctaphid* hid = ctaphid_start(u2f, NULL);
+    ctaphid_stop(hid);
+
+    assert(!g_tx_in_progress);
+    assert(g_tx_resp_count == 11);
+
+    /* [0] Channel A acquires lock */
+    assert(g_tx_resps[0].cid == cid_a);
+    assert(g_tx_resps[0].cmd == CTAPHID_CMD_LOCK);
+    assert(g_tx_resps[0].received_len == 0);
+
+    /* [1..4] Channel B MSG and LOCK(0)/LOCK(5) all rejected with CHANNEL_BUSY */
+    for(size_t i = 1; i <= 4; i++) {
+        assert(g_tx_resps[i].cid == cid_b);
+        assert(g_tx_resps[i].cmd == CTAPHID_CMD_ERROR);
+        assert(g_tx_resps[i].received_len == 1);
+        assert(g_tx_resps[i].payload[0] == CTAPHID_ERR_CHANNEL_BUSY);
+    }
+
+    /* [5] Broadcast CID rejected with INVALID_CID */
+    assert(g_tx_resps[5].cid == CTAPHID_BROADCAST_CID);
+    assert(g_tx_resps[5].cmd == CTAPHID_CMD_ERROR);
+    assert(g_tx_resps[5].received_len == 1);
+    assert(g_tx_resps[5].payload[0] == CTAPHID_ERR_INVALID_CID);
+
+    /* [6] Zero CID rejected with INVALID_CID */
+    assert(g_tx_resps[6].cid == 0x00000000UL);
+    assert(g_tx_resps[6].cmd == CTAPHID_CMD_ERROR);
+    assert(g_tx_resps[6].received_len == 1);
+    assert(g_tx_resps[6].payload[0] == CTAPHID_ERR_INVALID_CID);
+
+    /* [7] Channel A MSG succeeds while holding lock */
+    assert(g_tx_resps[7].cid == cid_a);
+    assert(g_tx_resps[7].cmd == CTAPHID_CMD_MSG);
+    assert(g_tx_resps[7].received_len == 8);
+    assert(memcmp(g_tx_resps[7].payload, "U2F_V2", 6) == 0);
+
+    /* [8] Channel A renews lock */
+    assert(g_tx_resps[8].cid == cid_a);
+    assert(g_tx_resps[8].cmd == CTAPHID_CMD_LOCK);
+    assert(g_tx_resps[8].received_len == 0);
+
+    /* [9] Channel A releases lock with timeout 0 */
+    assert(g_tx_resps[9].cid == cid_a);
+    assert(g_tx_resps[9].cmd == CTAPHID_CMD_LOCK);
+    assert(g_tx_resps[9].received_len == 0);
+
+    /* [10] Channel B MSG succeeds after owner releases lock */
+    assert(g_tx_resps[10].cid == cid_b);
+    assert(g_tx_resps[10].cmd == CTAPHID_CMD_MSG);
+    assert(g_tx_resps[10].received_len == 8);
+    assert(memcmp(g_tx_resps[10].payload, "U2F_V2", 6) == 0);
+
+    /* Timer started twice (5s, then 3s) and stopped on release + worker exit */
+    assert(g_timer_start_calls == 2);
+    assert(g_timer_last_ticks == 3000);
+    assert(g_timer_stop_calls == 2);
+
+    /* 2. Lock timeout expiration via WorkerEvtUnlock releases lock */
+    reset_transport_queues();
+    queue_init_pkt(cid_a, CTAPHID_CMD_LOCK, lock_5s, 1); /* [0] acquire lock */
+    queue_init_pkt(cid_b, CTAPHID_CMD_MSG, ver_apdu, sizeof(ver_apdu)); /* [1] CHANNEL_BUSY */
+    queue_unlock_evt();
+    queue_init_pkt(cid_b, CTAPHID_CMD_MSG, ver_apdu, sizeof(ver_apdu)); /* [2] allowed */
+
+    hid = ctaphid_start(u2f, NULL);
+    ctaphid_stop(hid);
+
+    assert(g_tx_resp_count == 3);
+    assert(g_tx_resps[0].cmd == CTAPHID_CMD_LOCK);
+    assert(g_tx_resps[1].cmd == CTAPHID_CMD_ERROR);
+    assert(g_tx_resps[1].payload[0] == CTAPHID_ERR_CHANNEL_BUSY);
+    assert(g_tx_resps[2].cid == cid_b);
+    assert(g_tx_resps[2].cmd == CTAPHID_CMD_MSG);
+    assert(g_tx_resps[2].received_len == 8);
+
+    u2f_free(u2f);
+}
+
+static void test_ctaphid_spurious_continuation_and_short_frames(void) {
+    g_device_locked = false;
+
+    U2fData* u2f = u2f_alloc();
+    assert(u2f != NULL);
+    u2f_set_event_callback(u2f, u2f_test_evt_cb, NULL);
+    assert(u2f_init(u2f) == true);
+
+    const uint32_t cid_a = 0x33333333UL;
+    const uint32_t cid_other = 0x44444444UL;
+    const uint8_t ping_data[4] = {0xDE, 0xAD, 0xBE, 0xEF};
+    const uint8_t short_raw[4] = {0x33, 0x33, 0x33, 0x33};
+
+    uint8_t long_ping[70];
+    for(size_t i = 0; i < sizeof(long_ping); i++) {
+        long_ping[i] = (uint8_t)(i + 1U);
+    }
+
+    reset_notify_counts();
+    reset_transport_queues();
+
+    /* Spurious continuation while idle before any request */
+    queue_cont_pkt(cid_other, 0x00, NULL, 0);
+
+    /* Short frame (< 5 bytes) must be ignored without reading packet_buf[4] */
+    queue_short_pkt(short_raw, 4);
+
+    /* PING followed by spurious continuation frames from another CID and same CID */
+    queue_init_pkt(cid_a, CTAPHID_CMD_PING, ping_data, sizeof(ping_data)); /* [0] */
+    queue_cont_pkt(cid_other, 0x00, NULL, 0);
+    queue_cont_pkt(cid_a, 0x00, NULL, 0);
+
+    /* WINK followed by spurious continuation frames must invoke u2f_wink only once */
+    queue_init_pkt(cid_a, CTAPHID_CMD_WINK, NULL, 0); /* [1] */
+    queue_cont_pkt(cid_other, 0x00, NULL, 0);
+    queue_cont_pkt(cid_a, 0x00, NULL, 0);
+
+    /* Multi-frame PING with interleaved continuation frame from another CID */
+    queue_init_pkt(cid_a, CTAPHID_CMD_PING, long_ping, sizeof(long_ping));
+    queue_cont_pkt(cid_other, 0x00, NULL, 0); /* Must be ignored without aborting cid_a */
+    queue_cont_pkt(
+        cid_a,
+        0x00,
+        &long_ping[HID_U2F_PACKET_LEN - 7U],
+        (uint16_t)(sizeof(long_ping) - (HID_U2F_PACKET_LEN - 7U))); /* [2] */
+
+    Ctaphid* hid = ctaphid_start(u2f, NULL);
+    ctaphid_stop(hid);
+
+    assert(!g_tx_in_progress);
+    assert(g_tx_resp_count == 3);
+    assert(g_notify_wink_count == 1);
+
+    /* [0] PING echo */
+    assert(g_tx_resps[0].cid == cid_a);
+    assert(g_tx_resps[0].cmd == CTAPHID_CMD_PING);
+    assert(g_tx_resps[0].received_len == sizeof(ping_data));
+    assert(memcmp(g_tx_resps[0].payload, ping_data, sizeof(ping_data)) == 0);
+
+    /* [1] WINK response */
+    assert(g_tx_resps[1].cid == cid_a);
+    assert(g_tx_resps[1].cmd == CTAPHID_CMD_WINK);
+    assert(g_tx_resps[1].received_len == 0);
+
+    /* [2] Multi-frame PING echo completed intact */
+    assert(g_tx_resps[2].cid == cid_a);
+    assert(g_tx_resps[2].cmd == CTAPHID_CMD_PING);
+    assert(g_tx_resps[2].received_len == sizeof(long_ping));
+    assert(memcmp(g_tx_resps[2].payload, long_ping, sizeof(long_ping)) == 0);
+
+    u2f_free(u2f);
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     uint8_t* stock_cert = load_file_from_disk(argv[1], &g_cert_size);
     g_cert_data = stock_cert;
 
     test_ctap1_pin_lock_and_p1_allowlist();
+    test_ctaphid_lock_ownership_and_cid_validation();
+    test_ctaphid_spurious_continuation_and_short_frames();
 
     free(stock_cert);
     printf("u2f_ctap1 host tests: ALL PASSED\n");

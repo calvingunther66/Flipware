@@ -58,6 +58,12 @@ let keyboardCaptured = false;
 
 const ctx = canvas?.getContext ? canvas.getContext("2d") : null;
 let imageData = null;
+let pendingFrameId = null;
+let pendingWidth = 0;
+let pendingHeight = 0;
+let pendingRgba = null;
+let pendingDirtyMinY = -1;
+let pendingDirtyMaxY = -1;
 
 function setStatus(text, isError = false) {
   if (!statusEl) return;
@@ -134,8 +140,9 @@ function updateControls(connected) {
   }
 }
 
-function renderFrame(width, height, rgba) {
+function renderFrame(width, height, rgba, dirtyMinY, dirtyMaxY) {
   if (!canvas || !ctx) return;
+  let fullUpload = false;
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
@@ -143,13 +150,90 @@ function renderFrame(width, height, rgba) {
     fbHeight = height;
     imageData = null;
     updateCanvasScale(currentScale);
+    fullUpload = true;
   }
   if (!imageData && typeof ctx.createImageData === "function") {
     imageData = ctx.createImageData(width, height);
+    fullUpload = true;
   }
-  if (imageData && imageData.data && typeof ctx.putImageData === "function") {
+  if (!imageData || !imageData.data || typeof ctx.putImageData !== "function") return;
+
+  let minY;
+  let maxY;
+  if (fullUpload || dirtyMinY === undefined || dirtyMaxY === undefined) {
+    minY = 0;
+    maxY = height - 1;
+  } else {
+    if (dirtyMinY < 0 || dirtyMaxY < dirtyMinY) return;
+    minY = Math.max(0, Math.min(height - 1, dirtyMinY));
+    maxY = Math.max(minY, Math.min(height - 1, dirtyMaxY));
+  }
+
+  const rowBytes = width * 4;
+  const byteStart = minY * rowBytes;
+  const byteEnd = (maxY + 1) * rowBytes;
+  const dirtyHeight = maxY - minY + 1;
+  if (byteStart === 0 && byteEnd === rgba.length) {
     imageData.data.set(rgba);
-    ctx.putImageData(imageData, 0, 0);
+  } else {
+    imageData.data.set(rgba.subarray(byteStart, byteEnd), byteStart);
+  }
+  ctx.putImageData(imageData, 0, 0, 0, minY, width, dirtyHeight);
+}
+
+function cancelPendingRender() {
+  if (pendingFrameId !== null) {
+    if (typeof globalThis.cancelAnimationFrame === "function") {
+      globalThis.cancelAnimationFrame(pendingFrameId);
+    }
+    pendingFrameId = null;
+  }
+  pendingWidth = 0;
+  pendingHeight = 0;
+  pendingRgba = null;
+  pendingDirtyMinY = -1;
+  pendingDirtyMaxY = -1;
+}
+
+function flushPendingRender() {
+  pendingFrameId = null;
+  const width = pendingWidth;
+  const height = pendingHeight;
+  const rgba = pendingRgba;
+  const minY = pendingDirtyMinY;
+  const maxY = pendingDirtyMaxY;
+  pendingDirtyMinY = -1;
+  pendingDirtyMaxY = -1;
+  if (!rgba || width <= 0 || height <= 0) return;
+  renderFrame(width, height, rgba, minY, maxY);
+}
+
+function scheduleRender(width, height, rgba, dirtyMinY, dirtyMaxY) {
+  const hasDirty = dirtyMinY >= 0 && dirtyMaxY >= dirtyMinY;
+  const sizeChanged = pendingWidth !== width || pendingHeight !== height || !imageData;
+  pendingWidth = width;
+  pendingHeight = height;
+  pendingRgba = rgba;
+  if (sizeChanged) {
+    pendingDirtyMinY = 0;
+    pendingDirtyMaxY = height - 1;
+  } else if (hasDirty) {
+    if (pendingDirtyMinY < 0 || dirtyMinY < pendingDirtyMinY) {
+      pendingDirtyMinY = dirtyMinY;
+    }
+    if (dirtyMaxY > pendingDirtyMaxY) {
+      pendingDirtyMaxY = dirtyMaxY;
+    }
+  } else if (pendingDirtyMinY < 0) {
+    return;
+  }
+
+  if (typeof globalThis.requestAnimationFrame === "function") {
+    if (pendingFrameId === null) {
+      pendingFrameId = globalThis.requestAnimationFrame(flushPendingRender);
+    }
+  } else {
+    flushPendingRender();
   }
 }
 
@@ -159,6 +243,7 @@ const parser = new VgmStreamParser({
     fbHeight = height;
     paletteCount = count;
     if (canvas && (canvas.width !== width || canvas.height !== height)) {
+      cancelPendingRender();
       canvas.width = width;
       canvas.height = height;
       imageData = null;
@@ -170,10 +255,11 @@ const parser = new VgmStreamParser({
     if (fpsEl) fpsEl.textContent = "";
     setStatus(`Connected: Flipware VGM (${width}×${height})`);
   },
-  onFrame({ seq, width, height, rgba }) {
+  onFrame({ seq, width, height, rgba, dirtyMinY, dirtyMaxY }) {
+    const isFirstFrame = !hasFrame;
     hasFrame = true;
     if (overlayEl) overlayEl.hidden = true;
-    renderFrame(width, height, rgba);
+    scheduleRender(width, height, rgba, dirtyMinY, dirtyMaxY);
 
     const now = Date.now();
     if (fpsWindowStart === 0) fpsWindowStart = now;
@@ -184,8 +270,10 @@ const parser = new VgmStreamParser({
       frameCount = 0;
       fpsWindowStart = now;
       if (fpsEl) fpsEl.textContent = fps > 0 ? `· ${fps} FPS` : "";
-    }
-    if (metaStream) {
+      if (metaStream) {
+        metaStream.textContent = `Row-diffed RLE (frame #${seq})`;
+      }
+    } else if (isFirstFrame && metaStream) {
       metaStream.textContent = `Row-diffed RLE (frame #${seq})`;
     }
   },
@@ -207,6 +295,7 @@ async function sendBytes(bytes) {
 async function disconnect(reasonText = "Not connected — plug in your VGM over USB-C") {
   if (disconnecting) return;
   disconnecting = true;
+  cancelPendingRender();
   try {
     if (reader) {
       try {
@@ -246,6 +335,7 @@ async function disconnect(reasonText = "Not connected — plug in your VGM over 
       port = null;
     }
   } finally {
+    cancelPendingRender();
     hasFrame = false;
     fps = 0;
     frameCount = 0;
@@ -314,7 +404,7 @@ async function connect() {
 
   try {
     setStatus("Opening VGM Display port…");
-    await selected.open({ baudRate: 115200 });
+    await selected.open({ baudRate: 115200, bufferSize: 65536 });
     if (typeof selected.setSignals === "function") {
       await selected.setSignals({ dataTerminalReady: true, requestToSend: true });
     }
@@ -330,6 +420,7 @@ async function connect() {
 
   port = selected;
   writer = port.writable ? port.writable.getWriter() : null;
+  cancelPendingRender();
   hasFrame = false;
   fps = 0;
   frameCount = 0;

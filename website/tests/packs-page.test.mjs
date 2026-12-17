@@ -1252,7 +1252,7 @@ test("/asset-packs/ renderCards restores focus on filtered action completion and
   assert.equal(window.document.activeElement, updatesFilterBtn, "clicking filter button must keep focus on it");
   assert.equal($("packs-grid").querySelectorAll(".pack-card").length, 1);
 
-  // Focus alpha's carousel-next and trigger Update -> when finished, renderCards() removes alpha (0 cards left)
+  // Focus alpha's carousel-next and trigger Update -> when finished, reconcilePackCardAfterAction removes alpha (0 cards left)
   const alphaNext = window.document.querySelector('[data-pack-id="alpha"] .carousel-next');
   alphaNext.focus();
   assert.equal(window.document.activeElement, alphaNext);
@@ -1293,3 +1293,259 @@ test("/asset-packs/ renderCards restores focus on filtered action completion and
   assert.equal(window.document.activeElement, searchInput, "typing in #pack-search must keep focus on #pack-search");
 });
 
+test("connect and disconnect update pack cards in place without rebuilding #packs-grid or recreating preview images", async () => {
+  const { window, $ } = await openPage({
+    seedFlipper: (f) => {
+      f.dirs.add(PACKS_DIR);
+      f.dirs.add(MANIFESTS_DIR);
+      f.dirs.add(`${PACKS_DIR}/AlphaOld`);
+      f.files.set(
+        `${MANIFESTS_DIR}/alpha.pack`,
+        enc.encode(JSON.stringify({ sha256: "0".repeat(64), folders: ["AlphaOld"] })),
+      );
+    },
+  });
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+  const alphaCard = window.document.querySelector('[data-pack-id="alpha"]');
+  const alphaImg = alphaCard.querySelector(".pack-img");
+  const betaCard = window.document.querySelector('[data-pack-id="beta"]');
+  const betaImg = betaCard.querySelector(".pack-img");
+
+  const gridMutations = [];
+  const observer = new window.MutationObserver((records) => {
+    gridMutations.push(...records);
+  });
+  observer.observe($("packs-grid"), { childList: true });
+
+  try {
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connect");
+
+    assert.equal(gridMutations.length, 0, "connect must not add/remove cards in #packs-grid");
+    assert.equal(window.document.querySelector('[data-pack-id="alpha"]'), alphaCard, "alpha card identity preserved on connect");
+    assert.equal(alphaCard.querySelector(".pack-img"), alphaImg, "alpha preview img identity preserved on connect");
+    assert.equal(window.document.querySelector('[data-pack-id="beta"]'), betaCard, "beta card identity preserved on connect");
+    assert.equal(betaCard.querySelector(".pack-img"), betaImg, "beta preview img identity preserved on connect");
+    assert.ok(alphaCard.querySelector('[data-action="update"]'), "alpha card patched to Update");
+    assert.ok(betaCard.querySelector('[data-action="install"]'), "beta card patched to Install");
+
+    $("disconnect").click();
+    await until(() => $("connect-status").textContent === "Disconnected.", "disconnect");
+
+    assert.equal(gridMutations.length, 0, "disconnect must not add/remove cards in #packs-grid");
+    assert.equal(window.document.querySelector('[data-pack-id="alpha"]'), alphaCard, "alpha card identity preserved on disconnect");
+    assert.equal(alphaCard.querySelector(".pack-img"), alphaImg, "alpha preview img identity preserved on disconnect");
+    assert.equal(window.document.querySelector('[data-pack-id="beta"]'), betaCard, "beta card identity preserved on disconnect");
+    assert.equal(betaCard.querySelector(".pack-img"), betaImg, "beta preview img identity preserved on disconnect");
+    assert.equal(alphaCard.querySelector('[data-action="connect"]')?.textContent, "Connect");
+    assert.equal(betaCard.querySelector('[data-action="connect"]')?.textContent, "Connect");
+  } finally {
+    observer.disconnect();
+  }
+});
+
+test("search typing and sort reuse cached card and preview nodes without recreating surviving cards", async () => {
+  const { window, $ } = await openPage({ serial: false });
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+  const alphaCard = window.document.querySelector('[data-pack-id="alpha"]');
+  const alphaImg = alphaCard.querySelector(".pack-img");
+  const betaCard = window.document.querySelector('[data-pack-id="beta"]');
+  const betaImg = betaCard.querySelector(".pack-img");
+
+  const addedNodes = [];
+  const removedNodes = [];
+  const observer = new window.MutationObserver((records) => {
+    for (const r of records) {
+      addedNodes.push(...r.addedNodes);
+      removedNodes.push(...r.removedNodes);
+    }
+  });
+  observer.observe($("packs-grid"), { childList: true });
+
+  try {
+    const search = $("pack-search");
+    for (const q of ["a", "al", "alp", "alpha"]) {
+      search.value = q;
+      search.dispatchEvent(new window.Event("input"));
+    }
+    for (const r of observer.takeRecords()) {
+      addedNodes.push(...r.addedNodes);
+      removedNodes.push(...r.removedNodes);
+    }
+
+    assert.equal($("packs-grid").querySelectorAll(".pack-card").length, 1);
+    assert.equal(window.document.querySelector('[data-pack-id="alpha"]'), alphaCard, "surviving alpha card keeps identity");
+    assert.equal(alphaCard.querySelector(".pack-img"), alphaImg, "surviving alpha img keeps identity");
+    assert.equal(removedNodes.includes(alphaCard), false, "surviving alpha card must never be detached during search typing");
+    assert.equal(addedNodes.includes(alphaCard), false, "surviving alpha card must never be re-added during search typing");
+    assert.equal(removedNodes.filter((n) => n === betaCard).length, 1, "non-matching beta card detached once");
+
+    // Clear search -> beta re-enters from cache without touching alpha
+    search.value = "";
+    search.dispatchEvent(new window.Event("input"));
+    for (const r of observer.takeRecords()) {
+      addedNodes.push(...r.addedNodes);
+      removedNodes.push(...r.removedNodes);
+    }
+    assert.equal($("packs-grid").querySelectorAll(".pack-card").length, 2);
+    assert.equal(window.document.querySelector('[data-pack-id="alpha"]'), alphaCard);
+    assert.equal(window.document.querySelector('[data-pack-id="beta"]'), betaCard, "beta card reused from cache");
+    assert.equal(betaCard.querySelector(".pack-img"), betaImg, "beta preview img reused from cache");
+    assert.equal(removedNodes.includes(alphaCard), false, "alpha card stayed mounted when clearing search");
+
+    // Sort order change reuses existing card and preview nodes
+    $("pack-sort").value = "new-packs";
+    $("pack-sort").dispatchEvent(new window.Event("change"));
+    const ids = [...$("packs-grid").querySelectorAll(".pack-card")].map((el) => el.dataset.packId);
+    assert.deepEqual(ids, ["beta", "alpha"]);
+    assert.equal(window.document.querySelector('[data-pack-id="alpha"]'), alphaCard);
+    assert.equal(alphaCard.querySelector(".pack-img"), alphaImg);
+    assert.equal(window.document.querySelector('[data-pack-id="beta"]'), betaCard);
+    assert.equal(betaCard.querySelector(".pack-img"), betaImg);
+  } finally {
+    observer.disconnect();
+  }
+});
+
+test("filtered pack removal reconciles in place, preserves sibling nodes, and transfers focus", async () => {
+  const { window, $ } = await openPage({
+    seedFlipper: (f, cat) => {
+      f.dirs.add(PACKS_DIR);
+      f.dirs.add(MANIFESTS_DIR);
+      f.dirs.add(`${PACKS_DIR}/Alpha`);
+      f.dirs.add(`${PACKS_DIR}/Beta`);
+      f.files.set(
+        `${MANIFESTS_DIR}/alpha.pack`,
+        enc.encode(JSON.stringify({ sha256: cat.shaA, folders: ["Alpha"] })),
+      );
+      f.files.set(
+        `${MANIFESTS_DIR}/beta.pack`,
+        enc.encode(JSON.stringify({ sha256: cat.shaB, folders: ["Beta"] })),
+      );
+    },
+  });
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+
+  const installedFilterBtn = window.document.querySelector('.filter-btn[data-filter="installed"]');
+  installedFilterBtn.click();
+  assert.equal($("packs-grid").querySelectorAll(".pack-card").length, 2);
+
+  const alphaCard = window.document.querySelector('[data-pack-id="alpha"]');
+  const betaCard = window.document.querySelector('[data-pack-id="beta"]');
+  const betaImg = betaCard.querySelector(".pack-img");
+
+  const addedNodes = [];
+  const removedNodes = [];
+  const observer = new window.MutationObserver((records) => {
+    for (const r of records) {
+      addedNodes.push(...r.addedNodes);
+      removedNodes.push(...r.removedNodes);
+    }
+  });
+  observer.observe($("packs-grid"), { childList: true });
+
+  try {
+    // Focus Remove on alpha and remove it while under "installed" filter
+    const alphaRemove = alphaCard.querySelector('[data-action="remove"]');
+    alphaRemove.focus();
+    alphaRemove.click();
+    await until(() => window.document.querySelector('[data-pack-id="alpha"]') === null, "alpha removed from installed grid");
+
+    assert.equal(window.document.querySelector('[data-pack-id="beta"]'), betaCard, "sibling beta card keeps identity");
+    assert.equal(betaCard.querySelector(".pack-img"), betaImg, "sibling beta img keeps identity");
+    assert.equal(removedNodes.includes(betaCard), false, "sibling beta card must not be detached");
+    assert.equal(addedNodes.length, 0, "no cards should be re-added when removing alpha");
+    assert.equal(betaCard.contains(window.document.activeElement), true, "focus transfers to neighbor card control");
+
+    // Remove the last remaining installed card -> grid empties and focus moves to active filter button
+    const betaRemove = betaCard.querySelector('[data-action="remove"]');
+    betaRemove.focus();
+    betaRemove.click();
+    await until(() => $("packs-grid").children.length === 0, "beta removed and grid empty");
+
+    assert.match($("catalog-status").textContent, /No asset packs from this catalog are installed/i);
+    assert.equal(window.document.activeElement, installedFilterBtn, "focus moves to active .filter-btn when last card is removed");
+  } finally {
+    observer.disconnect();
+  }
+});
+
+test("cached card re-entering #packs-grid mid-transfer preserves node identity and updates progress bar attributes", async () => {
+  const largeBytes = new Uint8Array(16 * 1024);
+  for (let i = 0; i < largeBytes.length; i++) largeBytes[i] = (i * 5) & 0xff;
+  const largeSha = sha(largeBytes);
+  const urlA = "https://up.momentum-fw.dev/builds/asset-packs/alpha/download/alpha.tar.gz";
+
+  const cat = sampleCatalog();
+  cat.packs[0].files[1].sha256 = largeSha;
+
+  let releaseSecondChunk;
+  const secondChunkGate = new Promise((r) => (releaseSecondChunk = r));
+  let releaseThirdChunk;
+  const thirdChunkGate = new Promise((r) => (releaseThirdChunk = r));
+  let chunkIndex = 0;
+
+  const { window, $ } = await openPage({
+    packs: cat.packs,
+    fetchHook: async (url) => {
+      if (!url.startsWith("/api/asset-packs/download?")) return null;
+      const target = new URL(url, "https://flipware-fw.dev").searchParams.get("url");
+      if (target !== urlA) return null;
+      let offset = 0;
+      const stream = new ReadableStream({
+        async pull(controller) {
+          if (offset >= largeBytes.length) {
+            controller.close();
+            return;
+          }
+          if (chunkIndex === 1) await secondChunkGate;
+          if (chunkIndex === 2) await thirdChunkGate;
+          const end = Math.min(largeBytes.length, offset + 4096);
+          controller.enqueue(largeBytes.subarray(offset, end));
+          offset = end;
+          chunkIndex++;
+        },
+      });
+      return new Response(stream, { headers: { "content-length": String(largeBytes.length) } });
+    },
+  });
+
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+
+  const alphaCard = window.document.querySelector('[data-pack-id="alpha"]');
+  const alphaImg = alphaCard.querySelector(".pack-img");
+
+  alphaCard.querySelector('[data-action="install"]').click();
+  await until(() => alphaCard.querySelector(".pack-progress-label")?.textContent.includes("25%"), "25% progress");
+
+  // Detach alpha via search filter
+  $("pack-search").value = "minimal";
+  $("pack-search").dispatchEvent(new window.Event("input"));
+  assert.equal(window.document.querySelector('[data-pack-id="alpha"]'), null);
+
+  // Advance to 50% while detached
+  releaseSecondChunk();
+  await until(() => chunkIndex >= 2, "second chunk streamed while detached");
+  await new Promise((r) => setTimeout(r, 20));
+
+  // Clear filter -> cached alpha card re-enters and patches label, bar width, and aria-valuenow
+  $("pack-search").value = "";
+  $("pack-search").dispatchEvent(new window.Event("input"));
+
+  const restoredCard = window.document.querySelector('[data-pack-id="alpha"]');
+  assert.equal(restoredCard, alphaCard, "cached alpha card node reused on re-entry");
+  assert.equal(restoredCard.querySelector(".pack-img"), alphaImg, "cached alpha preview img reused on re-entry");
+  assert.match(restoredCard.querySelector(".pack-progress-label").textContent, /50%/);
+  assert.equal(restoredCard.querySelector(".bar").getAttribute("aria-valuenow"), "50");
+  assert.equal(restoredCard.querySelector(".bar span").style.width, "50%");
+
+  releaseThirdChunk();
+  await until(() => restoredCard.querySelector('[data-action="reflash"]'), "alpha installed");
+});

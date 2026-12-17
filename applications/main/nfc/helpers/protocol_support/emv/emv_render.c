@@ -1,8 +1,9 @@
 #include "emv_render.h"
 
-#include "../iso14443_4a/iso14443_4a_render.h"
+#include "../../nfc_emv_parser.h"
 #include <bit_lib.h>
-#include "nfc/nfc_app_i.h"
+#include <furi.h>
+#include <storage/storage.h>
 
 void nfc_render_emv_info(const EmvData* data, NfcProtocolFormatType format_type, FuriString* str) {
     nfc_render_emv_header(str);
@@ -87,23 +88,76 @@ void nfc_render_emv_application_interchange_profile(const EmvApplication* apl, F
     furi_string_cat_printf(str, "\n");
 }
 
+static int8_t emv_render_collect_code(uint16_t* codes, size_t* count, uint16_t code) {
+    for(size_t i = 0; i < *count; i++) {
+        if(codes[i] == code) {
+            return (int8_t)i;
+        }
+    }
+    furi_check(*count < NFC_EMV_PARSER_BATCH_MAX);
+    const size_t idx = (*count)++;
+    codes[idx] = code;
+    return (int8_t)idx;
+}
+
 void nfc_render_emv_transactions(const EmvApplication* apl, FuriString* str) {
     if(apl->transaction_counter)
         furi_string_cat_printf(str, "Transactions count: %d\n", apl->transaction_counter);
     if(apl->last_online_atc)
         furi_string_cat_printf(str, "Last Online ATC: %d\n", apl->last_online_atc);
 
-    const uint8_t len = apl->active_tr;
+    const uint8_t len = MIN(apl->active_tr, COUNT_OF(apl->trans));
     if(!len) {
         furi_string_cat_printf(str, "No transactions info\n");
         return;
     }
 
-    Storage* storage = furi_record_open(RECORD_STORAGE);
-    FuriString* tmp = furi_string_alloc();
+    uint16_t currency_codes[NFC_EMV_PARSER_BATCH_MAX];
+    FuriString* currency_names[NFC_EMV_PARSER_BATCH_MAX];
+    size_t currency_count = 0;
+    int8_t trans_currency_idx[NFC_EMV_PARSER_BATCH_MAX];
+
+    uint16_t country_codes[NFC_EMV_PARSER_BATCH_MAX];
+    FuriString* country_names[NFC_EMV_PARSER_BATCH_MAX];
+    size_t country_count = 0;
+    int8_t trans_country_idx[NFC_EMV_PARSER_BATCH_MAX];
+
+    for(uint8_t i = 0; i < len; i++) {
+        trans_currency_idx[i] = -1;
+        trans_country_idx[i] = -1;
+        if((!apl->trans[i].date) && (!apl->trans[i].amount)) continue;
+
+        if(apl->trans[i].currency) {
+            trans_currency_idx[i] =
+                emv_render_collect_code(currency_codes, &currency_count, apl->trans[i].currency);
+        }
+        if(apl->trans[i].country) {
+            trans_country_idx[i] =
+                emv_render_collect_code(country_codes, &country_count, apl->trans[i].country);
+        }
+    }
+
+    if(currency_count > 0 || country_count > 0) {
+        for(size_t i = 0; i < currency_count; i++) {
+            currency_names[i] = furi_string_alloc_set_str("UNK");
+        }
+        for(size_t i = 0; i < country_count; i++) {
+            country_names[i] = furi_string_alloc_set_str("UNK");
+        }
+
+        Storage* storage = furi_record_open(RECORD_STORAGE);
+        if(currency_count > 0) {
+            nfc_emv_parser_get_currency_names(
+                storage, currency_codes, currency_names, currency_count);
+        }
+        if(country_count > 0) {
+            nfc_emv_parser_get_country_names(storage, country_codes, country_names, country_count);
+        }
+        furi_record_close(RECORD_STORAGE);
+    }
 
     furi_string_cat_printf(str, "Transactions:\n");
-    for(int i = 0; i < len; i++) {
+    for(uint8_t i = 0; i < len; i++) {
         // If no date and amount - skip
         if((!apl->trans[i].date) && (!apl->trans[i].amount)) continue;
         // transaction counter
@@ -124,16 +178,14 @@ void nfc_render_emv_transactions(const EmvApplication* apl, FuriString* str) {
             furi_string_cat_printf(str, "%llu.%02u", amount / 100, amount_cents);
         }
 
-        if(apl->trans[i].currency) {
-            furi_string_set_str(tmp, "UNK");
-            nfc_emv_parser_get_currency_name(storage, apl->trans[i].currency, tmp);
-            furi_string_cat_printf(str, " %s\n", furi_string_get_cstr(tmp));
+        if(trans_currency_idx[i] >= 0) {
+            furi_string_cat_printf(
+                str, " %s\n", furi_string_get_cstr(currency_names[trans_currency_idx[i]]));
         }
 
-        if(apl->trans[i].country) {
-            furi_string_set_str(tmp, "UNK");
-            nfc_emv_parser_get_country_name(storage, apl->trans[i].country, tmp);
-            furi_string_cat_printf(str, "Country: %s\n", furi_string_get_cstr(tmp));
+        if(trans_country_idx[i] >= 0) {
+            furi_string_cat_printf(
+                str, "Country: %s\n", furi_string_get_cstr(country_names[trans_country_idx[i]]));
         }
 
         if(apl->trans[i].date)
@@ -156,8 +208,12 @@ void nfc_render_emv_transactions(const EmvApplication* apl, FuriString* str) {
         furi_string_cat_printf(str, "\n");
     }
 
-    furi_string_free(tmp);
-    furi_record_close(RECORD_STORAGE);
+    for(size_t i = 0; i < currency_count; i++) {
+        furi_string_free(currency_names[i]);
+    }
+    for(size_t i = 0; i < country_count; i++) {
+        furi_string_free(country_names[i]);
+    }
 }
 
 void nfc_render_emv_extra(const EmvData* data, FuriString* str) {

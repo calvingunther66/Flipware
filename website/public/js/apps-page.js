@@ -720,7 +720,14 @@ function enqueueUninstall(app) {
   if (!state.session || !state.device?.sdPresent || state.catalogFallback) {
     return Promise.resolve({ ok: false, skipped: true });
   }
+  if (queue.has(app.id)) {
+    return Promise.resolve({ ok: false, skipped: true });
+  }
   state.errors.delete(app.id);
+  const label = app.name || app.file || app.id;
+  if (queue.busy) {
+    announcePolite(`${label} queued for uninstall`);
+  }
   let ok = false;
   return queue
     .enqueue(app.id, "uninstall", async () => {
@@ -730,6 +737,9 @@ function enqueueUninstall(app) {
           onProgress: (p) => {
             state.progress.set(app.id, p);
             progressScheduler.schedule(app.id, p);
+            if (p?.stage) {
+              announcePolite(app.name ? `${app.name}: ${p.stage}` : p.stage, { throttleMs: 1000 });
+            }
           },
           log,
         });
@@ -868,18 +878,24 @@ function buildInstallButton(app) {
   if (queue.isActive(app.id) && prog) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "btn btn-sm app-install-btn";
+    const btnClass = queue.active?.action === "uninstall" ? "app-uninstall-btn" : "app-install-btn";
+    btn.className = `btn btn-sm ${btnClass}`;
     btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
     btn.textContent = prog.stage;
+    btn.setAttribute("aria-label", appName ? `${appName}: ${prog.stage}` : prog.stage);
     return [btn];
   }
 
   if (queue.isQueued(app.id)) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "btn btn-sm app-install-btn";
+    const queuedJob = queue.pending.find((j) => j.packId === app.id);
+    const btnClass = queuedJob?.action === "uninstall" ? "app-uninstall-btn" : "app-install-btn";
+    btn.className = `btn btn-sm ${btnClass}`;
     btn.disabled = true;
     btn.textContent = "Queued…";
+    btn.setAttribute("aria-label", appName ? `${appName}: Queued…` : "Queued…");
     return [btn];
   }
 
@@ -959,19 +975,29 @@ function findAppRow(appId) {
   return null;
 }
 
-function updateAppProgress(appId) {
+function updateAppProgress(appId, action = queue.active?.action) {
   const prog = state.progress.get(appId);
   if (!queue.isActive(appId) || !prog) return;
   const row = findAppRow(appId);
   if (!row) return;
-  const btn = row.querySelector(".app-install-btn");
+  const isUninstall = action === "uninstall";
+  const btnClass = isUninstall ? "app-uninstall-btn" : "app-install-btn";
+  const btn = row.querySelector(`.${btnClass}`);
   if (!btn) return;
+  const actions = row.querySelector(".app-actions");
   const dl = row.querySelector(".app-download");
-  transferFocus(btn, dl);
-  btn.disabled = true;
-  btn.className = "btn btn-sm app-install-btn";
+  const buttons = actions ? [...actions.querySelectorAll("button")] : [btn];
+  for (const rowBtn of buttons) {
+    transferFocus(rowBtn, dl);
+    rowBtn.disabled = true;
+  }
+  btn.className = `btn btn-sm ${btnClass}`;
+  btn.setAttribute("aria-busy", "true");
   if (btn.dataset.action) delete btn.dataset.action;
   btn.textContent = prog.stage;
+  const app = state.apps.find((a) => a.id === appId);
+  const appName = app?.name || app?.id || app?.file;
+  btn.setAttribute("aria-label", appName ? `${appName}: ${prog.stage}` : prog.stage);
 }
 
 function renderAppRow(app) {

@@ -8,6 +8,9 @@
 #include <toolbox/stream/file_stream.h>
 #include <toolbox/stream/buffered_file_stream.h>
 #include <update_util/resources/manifest.h>
+#include <helpers/nfc_emv_parser.h>
+#include <helpers/protocol_support/emv/emv_render.h>
+#include <bit_lib.h>
 
 #include <assert.h>
 #include <stdio.h>
@@ -27,6 +30,7 @@ typedef struct {
 
 typedef struct {
     size_t open_calls;
+    size_t close_calls;
     size_t remove_calls;
     size_t truncate_calls;
     size_t scratch_open_calls;
@@ -36,6 +40,7 @@ typedef struct {
     size_t seek_calls;
     size_t tell_calls;
     size_t size_calls;
+    size_t eof_calls;
     size_t bytes_read;
     size_t bytes_written;
 } StorageCounters;
@@ -58,6 +63,24 @@ struct File {
 
 size_t memmgr_heap_get_max_free_block(void) {
     return 65536;
+}
+
+static Storage* g_record_storage = NULL;
+
+void* furi_record_open(const char* name) {
+    assert(strcmp(name, RECORD_STORAGE) == 0);
+    assert(g_record_storage != NULL);
+    return g_record_storage;
+}
+
+void furi_record_close(const char* name) {
+    assert(strcmp(name, RECORD_STORAGE) == 0);
+}
+
+void nfc_render_emv_name(const char* data, FuriString* str) {
+    if(data && data[0]) {
+        furi_string_cat_printf(str, "%s\n", data);
+    }
 }
 
 static Storage* mock_storage_alloc(void) {
@@ -127,6 +150,9 @@ File* storage_file_alloc(Storage* storage) {
 }
 
 void storage_file_free(File* file) {
+    if(file && file->open) {
+        storage_file_close(file);
+    }
     free(file);
 }
 
@@ -180,6 +206,7 @@ bool storage_file_open(
 }
 
 bool storage_file_close(File* file) {
+    file->storage->counters.close_calls++;
     file->open = false;
     file->mem = NULL;
     file->pos = 0;
@@ -191,6 +218,7 @@ FS_Error storage_file_get_error(File* file) {
 }
 
 bool storage_file_eof(File* file) {
+    file->storage->counters.eof_calls++;
     if(!file->open || !file->mem) return true;
     return file->pos >= file->mem->size;
 }
@@ -836,27 +864,31 @@ static void test_flipper_format_multikey_parse_ipc(void) {
     flipper_format_free(ff);
 
     printf(
-        "Multi-key parse (%zu bytes, %zu keys): unbuffered=(%zu reads, %zu seeks, %zu tells, %zu sizes), "
-        "flipper_format_file_alloc=(%zu reads, %zu seeks, %zu tells, %zu sizes)\n",
+        "Multi-key parse (%zu bytes, %zu keys): unbuffered=(%zu reads, %zu seeks, %zu tells, %zu sizes, %zu eofs), "
+        "flipper_format_file_alloc=(%zu reads, %zu seeks, %zu tells, %zu sizes, %zu eofs)\n",
         file_size,
         key_count * 3 + 2,
         unbuf.read_calls,
         unbuf.seek_calls,
         unbuf.tell_calls,
         unbuf.size_calls,
+        unbuf.eof_calls,
         buf.read_calls,
         buf.seek_calls,
         buf.tell_calls,
-        buf.size_calls);
+        buf.size_calls,
+        buf.eof_calls);
     fflush(stdout);
 
     /* Unbuffered baseline must show the multi-IPC-per-token pathology */
     assert(unbuf.seek_calls >= key_count * 3);
     assert(unbuf.read_calls >= key_count * 3);
+    assert(unbuf.eof_calls >= key_count * 3);
 
-    /* Buffered flipper_format_file_alloc must coalesce reads and keep in-cache seeks out of StorageSrv */
+    /* Buffered flipper_format_file_alloc must coalesce reads and keep in-cache seeks/EOFs out of StorageSrv */
     assert(buf.read_calls * 10 < unbuf.read_calls);
     assert(buf.seek_calls * 20 < unbuf.seek_calls);
+    assert(buf.eof_calls <= 2);
 
     /* 3. Single-cache-block (< 1024 B) multi-key parse must have 0 seeks and 1 read IPC */
     FuriString* small = furi_string_alloc_set("Filetype: Small\nVersion: 1\n");
@@ -882,12 +914,14 @@ static void test_flipper_format_multikey_parse_ipc(void) {
     assert(flipper_format_file_close(ff));
     flipper_format_free(ff);
     printf(
-        "Single-block multi-key parse (18 keys): flipper_format_file_alloc=(%zu reads, %zu seeks)\n",
+        "Single-block multi-key parse (18 keys): flipper_format_file_alloc=(%zu reads, %zu seeks, %zu eofs)\n",
         small_buf.read_calls,
-        small_buf.seek_calls);
+        small_buf.seek_calls,
+        small_buf.eof_calls);
     fflush(stdout);
     assert(small_buf.read_calls == 1);
     assert(small_buf.seek_calls == 0);
+    assert(small_buf.eof_calls <= 1);
 
     furi_string_free(filetype);
     furi_string_free(str_val);
@@ -1359,6 +1393,317 @@ static void test_file_stream_tail_fast_path_regressions(void) {
     printf("PASS test_file_stream_tail_fast_path_regressions\n");
 }
 
+static void test_buffered_file_stream_eof_short_circuit(void) {
+    Storage* storage = mock_storage_alloc();
+
+    /* 1. Read mode: unread bytes in StreamCache must return false with 0 eof_calls */
+    FuriString* content = furi_string_alloc();
+    for(size_t i = 0; i < 64; i++) {
+        furi_string_cat_printf(content, "LINE_%02zu: payload_value_%02zu\n", i, i);
+    }
+    assert(furi_string_size(content) > 1024);
+    mock_storage_seed(storage, "/eof_read.txt", furi_string_get_cstr(content));
+    furi_string_free(content);
+
+    Stream* stream = buffered_file_stream_alloc(storage);
+    assert(buffered_file_stream_open(stream, "/eof_read.txt", FSAM_READ, FSOM_OPEN_EXISTING));
+    uint8_t first = 0;
+    assert(stream_read(stream, &first, 1) == 1);
+
+    mock_storage_reset_counters(storage);
+    for(size_t i = 0; i < 50; i++) {
+        assert(!stream_eof(stream));
+    }
+    assert(storage->counters.eof_calls == 0);
+
+    /* Reading the remainder until EOF should only hit storage_file_eof at cache end / EOF */
+    FuriString* line = furi_string_alloc();
+    while(!stream_eof(stream)) {
+        assert(stream_read_line(stream, line));
+    }
+    assert(stream_eof(stream));
+    assert(storage->counters.eof_calls <= 3);
+    furi_string_free(line);
+    assert(buffered_file_stream_close(stream));
+    stream_free(stream);
+
+    /* 2. Write mode (sync_pending == true):
+     *    - remaining_size > 0 must NOT call storage_file_eof
+     *    - remaining_size == 0 calls storage_file_eof and preserves exact EOF result */
+    mock_storage_seed(storage, "/eof_write.txt", "0123456789abcdef");
+    stream = buffered_file_stream_alloc(storage);
+    assert(buffered_file_stream_open(stream, "/eof_write.txt", FSAM_READ_WRITE, FSOM_OPEN_EXISTING));
+    /* Overwrite at start: remaining_size > 0, sync_pending == true */
+    assert(stream_write(stream, (const uint8_t*)"AB", 2) == 2);
+    mock_storage_reset_counters(storage);
+    assert(stream_eof(stream));
+    assert(storage->counters.eof_calls == 0);
+
+    /* Seek to end and append: remaining_size == 0, sync_pending == true */
+    assert(stream_seek(stream, 0, StreamOffsetFromEnd));
+    assert(stream_write(stream, (const uint8_t*)"XYZ", 3) == 3);
+    mock_storage_reset_counters(storage);
+    assert(stream_eof(stream));
+    assert(storage->counters.eof_calls == 1);
+    assert(buffered_file_stream_close(stream));
+    stream_free(stream);
+    assert_file_equals(storage, "/eof_write.txt", "AB23456789abcdefXYZ");
+
+    mock_storage_free(storage);
+    printf("PASS test_buffered_file_stream_eof_short_circuit\n");
+}
+
+static void mock_storage_seed_from_host_file(
+    Storage* storage,
+    const char* mock_path,
+    const char* host_path) {
+    FILE* f = fopen(host_path, "rb");
+    assert(f != NULL);
+    assert(fseek(f, 0, SEEK_END) == 0);
+    long sz = ftell(f);
+    assert(sz >= 0);
+    assert(fseek(f, 0, SEEK_SET) == 0);
+    char* buf = malloc((size_t)sz + 1);
+    assert(buf != NULL);
+    assert(fread(buf, 1, (size_t)sz, f) == (size_t)sz);
+    buf[sz] = '\0';
+    fclose(f);
+    mock_storage_seed(storage, mock_path, buf);
+    free(buf);
+}
+
+static void reference_render_emv_transactions(
+    Storage* storage,
+    const EmvApplication* apl,
+    FuriString* str) {
+    if(apl->transaction_counter)
+        furi_string_cat_printf(str, "Transactions count: %d\n", apl->transaction_counter);
+    if(apl->last_online_atc)
+        furi_string_cat_printf(str, "Last Online ATC: %d\n", apl->last_online_atc);
+
+    const uint8_t len = apl->active_tr;
+    if(!len) {
+        furi_string_cat_printf(str, "No transactions info\n");
+        return;
+    }
+
+    FuriString* tmp = furi_string_alloc();
+    furi_string_cat_printf(str, "Transactions:\n");
+    for(int i = 0; i < len; i++) {
+        if((!apl->trans[i].date) && (!apl->trans[i].amount)) continue;
+        furi_string_cat_printf(str, "\e#%d: ", apl->trans[i].atc);
+
+        if(!apl->trans[i].amount) {
+            furi_string_cat_printf(str, "???");
+        } else {
+            uint8_t amount_bytes[6];
+            bit_lib_num_to_bytes_le(apl->trans[i].amount, 6, amount_bytes);
+            bool junk = false;
+            uint64_t amount = bit_lib_bytes_to_num_bcd(amount_bytes, 6, &junk);
+            uint8_t amount_cents = amount % 100;
+            furi_string_cat_printf(str, "%llu.%02u", amount / 100, amount_cents);
+        }
+
+        if(apl->trans[i].currency) {
+            furi_string_set_str(tmp, "UNK");
+            nfc_emv_parser_get_currency_name(storage, apl->trans[i].currency, tmp);
+            furi_string_cat_printf(str, " %s\n", furi_string_get_cstr(tmp));
+        }
+
+        if(apl->trans[i].country) {
+            furi_string_set_str(tmp, "UNK");
+            nfc_emv_parser_get_country_name(storage, apl->trans[i].country, tmp);
+            furi_string_cat_printf(str, "Country: %s\n", furi_string_get_cstr(tmp));
+        }
+
+        if(apl->trans[i].date)
+            furi_string_cat_printf(
+                str,
+                "%02lx.%02lx.%02lx  ",
+                apl->trans[i].date >> 16,
+                (apl->trans[i].date >> 8) & 0xff,
+                apl->trans[i].date & 0xff);
+
+        if(apl->trans[i].time)
+            furi_string_cat_printf(
+                str,
+                "%02lx:%02lx:%02lx",
+                apl->trans[i].time & 0xff,
+                (apl->trans[i].time >> 8) & 0xff,
+                apl->trans[i].time >> 16);
+
+        furi_string_cat_printf(str, "\n");
+    }
+    furi_string_free(tmp);
+}
+
+static void test_emv_transactions_batch_lookup_and_render(void) {
+    Storage* storage = mock_storage_alloc();
+    g_record_storage = storage;
+
+    mock_storage_seed_from_host_file(
+        storage,
+        EXT_PATH("nfc/assets/currency_code.nfc"),
+        FLIPWARE_ROOT "/applications/main/nfc/resources/nfc/assets/currency_code.nfc");
+    mock_storage_seed_from_host_file(
+        storage,
+        EXT_PATH("nfc/assets/country_code.nfc"),
+        FLIPWARE_ROOT "/applications/main/nfc/resources/nfc/assets/country_code.nfc");
+    mock_storage_seed(
+        storage,
+        EXT_PATH("nfc/assets/aid.nfc"),
+        "Filetype: Flipper EMV resources\nVersion: 1\nA0000000031010: Visa\n");
+
+    FuriString* actual = furi_string_alloc();
+    FuriString* expected = furi_string_alloc();
+
+    /* 1. Worst-case 16 distinct transactions spanning all 5 cache blocks across both files
+     *    (reaches second-to-last lines 0x0012=DZD and 0x0887=YEM in the final cache blocks). */
+    const uint16_t cur16[16] = {
+        0x0840, 0x0978, 0x0826, 0x0392, 0x0756, 0x0124, 0x0036, 0x0643,
+        0x0986, 0x0985, 0x0949, 0x0702, 0x0484, 0x0578, 0x0032, 0x0012,
+    };
+    const uint16_t ctry16[16] = {
+        0x0004, 0x0036, 0x0076, 0x0124, 0x0156, 0x0250, 0x0276, 0x0392,
+        0x0484, 0x0528, 0x0616, 0x0756, 0x0826, 0x0840, 0x0882, 0x0887,
+    };
+    EmvApplication apl;
+    memset(&apl, 0, sizeof(apl));
+    apl.transaction_counter = 42;
+    apl.last_online_atc = 40;
+    apl.active_tr = 16;
+    for(uint8_t i = 0; i < 16; i++) {
+        apl.trans[i].atc = 100 + i;
+        apl.trans[i].amount = 0x000000001234ULL + (uint64_t)i;
+        apl.trans[i].currency = cur16[i];
+        apl.trans[i].country = ctry16[i];
+        apl.trans[i].date = 0x240501 + i;
+        apl.trans[i].time = 0x123456;
+    }
+
+    mock_storage_reset_counters(storage);
+    nfc_render_emv_transactions(&apl, actual);
+    StorageCounters c16 = storage->counters;
+    printf(
+        "EMV 16-transaction render: opens=%zu, closes=%zu, reads=%zu, eofs=%zu, seeks=%zu\n",
+        c16.open_calls,
+        c16.close_calls,
+        c16.read_calls,
+        c16.eof_calls,
+        c16.seek_calls);
+    fflush(stdout);
+    assert(c16.open_calls <= 2);
+    assert(c16.close_calls <= 2);
+    assert(c16.read_calls <= 5);
+    assert(c16.eof_calls <= 2);
+
+    reference_render_emv_transactions(storage, &apl, expected);
+    assert(furi_string_equal(actual, expected));
+
+    /* 2. Zero transactions: 0 file opens/reads/eofs */
+    memset(&apl, 0, sizeof(apl));
+    apl.active_tr = 0;
+    furi_string_reset(actual);
+    furi_string_reset(expected);
+    mock_storage_reset_counters(storage);
+    nfc_render_emv_transactions(&apl, actual);
+    assert(storage->counters.open_calls == 0);
+    assert(storage->counters.read_calls == 0);
+    assert(storage->counters.eof_calls == 0);
+    reference_render_emv_transactions(storage, &apl, expected);
+    assert(furi_string_equal(actual, expected));
+
+    /* 3. Duplicate codes, missing codes, zero codes, and skipped transactions (no date & no amount) */
+    memset(&apl, 0, sizeof(apl));
+    apl.active_tr = 6;
+    /* [0] repeated USD/USA */
+    apl.trans[0].atc = 1;
+    apl.trans[0].amount = 0x000000000500ULL;
+    apl.trans[0].currency = 0x0840;
+    apl.trans[0].country = 0x0840;
+    apl.trans[0].date = 0x240101;
+    /* [1] duplicate USD/USA with missing amount (prints ???) */
+    apl.trans[1].atc = 2;
+    apl.trans[1].amount = 0;
+    apl.trans[1].currency = 0x0840;
+    apl.trans[1].country = 0x0840;
+    apl.trans[1].date = 0x240102;
+    /* [2] unknown currency & country -> UNK */
+    apl.trans[2].atc = 3;
+    apl.trans[2].amount = 0x000000009999ULL;
+    apl.trans[2].currency = 0x9999;
+    apl.trans[2].country = 0x9998;
+    apl.trans[2].date = 0x240103;
+    /* [3] zero currency & zero country */
+    apl.trans[3].atc = 4;
+    apl.trans[3].amount = 0x000000000100ULL;
+    apl.trans[3].currency = 0;
+    apl.trans[3].country = 0;
+    apl.trans[3].date = 0x240104;
+    /* [4] skipped: no date and no amount, even though currency/country are set */
+    apl.trans[4].atc = 5;
+    apl.trans[4].amount = 0;
+    apl.trans[4].date = 0;
+    apl.trans[4].currency = 0x0978;
+    apl.trans[4].country = 0x0250;
+    /* [5] last-line codes without trailing newline (0x0008=ALL, 0x0894=ZMB) */
+    apl.trans[5].atc = 6;
+    apl.trans[5].amount = 0x000000000250ULL;
+    apl.trans[5].currency = 0x0008;
+    apl.trans[5].country = 0x0894;
+    apl.trans[5].date = 0x240105;
+
+    furi_string_reset(actual);
+    furi_string_reset(expected);
+    mock_storage_reset_counters(storage);
+    nfc_render_emv_transactions(&apl, actual);
+    assert(storage->counters.open_calls <= 2);
+    assert(storage->counters.close_calls <= 2);
+    assert(storage->counters.read_calls <= 7);
+    assert(storage->counters.eof_calls <= 4);
+    reference_render_emv_transactions(storage, &apl, expected);
+    assert(furi_string_equal(actual, expected));
+    assert(strstr(furi_string_get_cstr(actual), "UNK") != NULL);
+    assert(strstr(furi_string_get_cstr(actual), "ALL") != NULL);
+    assert(strstr(furi_string_get_cstr(actual), "ZMB") != NULL);
+
+    /* 4. All transactions skipped or having zero codes: 0 file opens */
+    memset(&apl, 0, sizeof(apl));
+    apl.active_tr = 2;
+    apl.trans[0].currency = 0x0840; /* skipped because date == 0 && amount == 0 */
+    apl.trans[1].amount = 0x000000000100ULL;
+    apl.trans[1].currency = 0;
+    apl.trans[1].country = 0;
+    furi_string_reset(actual);
+    furi_string_reset(expected);
+    mock_storage_reset_counters(storage);
+    nfc_render_emv_transactions(&apl, actual);
+    assert(storage->counters.open_calls == 0);
+    assert(storage->counters.read_calls == 0);
+    assert(storage->counters.eof_calls == 0);
+    reference_render_emv_transactions(storage, &apl, expected);
+    assert(furi_string_equal(actual, expected));
+
+    /* 5. Existing single-code parser APIs remain compatible */
+    FuriString* single = furi_string_alloc_set("KEEP");
+    assert(!nfc_emv_parser_get_currency_name(storage, 0x9999, single));
+    assert(furi_string_cmp_str(single, "KEEP") == 0);
+    assert(nfc_emv_parser_get_currency_name(storage, 0x0840, single));
+    assert(furi_string_cmp_str(single, "USD") == 0);
+    assert(nfc_emv_parser_get_country_name(storage, 0x0894, single));
+    assert(furi_string_cmp_str(single, "ZMB") == 0);
+    const uint8_t visa_aid[] = {0xA0, 0x00, 0x00, 0x00, 0x03, 0x10, 0x10};
+    assert(nfc_emv_parser_get_aid_name(storage, visa_aid, sizeof(visa_aid), single));
+    assert(furi_string_cmp_str(single, "Visa") == 0);
+    furi_string_free(single);
+
+    furi_string_free(actual);
+    furi_string_free(expected);
+    g_record_storage = NULL;
+    mock_storage_free(storage);
+    printf("PASS test_emv_transactions_batch_lookup_and_render\n");
+}
+
 int main(void) {
     test_buffered_append_cases();
     test_subghz_raw_write_and_playback_ipc();
@@ -1370,5 +1715,7 @@ int main(void) {
     test_manifest_backward_traversal_ipc();
     test_file_stream_tail_fast_path_benchmark();
     test_file_stream_tail_fast_path_regressions();
+    test_buffered_file_stream_eof_short_circuit();
+    test_emv_transactions_batch_lookup_and_render();
     return 0;
 }

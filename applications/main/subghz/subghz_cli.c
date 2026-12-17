@@ -35,7 +35,8 @@
 // Rx RAW        | only internal module
 // Chat          | both
 
-#define TAG "SubGhzCli"
+#define TAG                              "SubGhzCli"
+#define SUBGHZ_CLI_DECODE_RAW_BATCH_SIZE 512U
 
 static void subghz_cli_radio_device_power_on(void) {
     Power* power = furi_record_open(RECORD_POWER);
@@ -548,15 +549,30 @@ void subghz_cli_command_decode_raw(PipeSide* pipe, FuriString* args, void* conte
             furi_string_get_cstr(file_name));
 
         LevelDuration level_duration;
-        while(!cli_is_pipe_broken_or_is_etx_next_char(pipe)) {
-            furi_delay_us(500); //you need to have time to read from the file from the SD card
-            level_duration = subghz_file_encoder_worker_get_level_duration(file_worker_encoder);
-            if(!level_duration_is_reset(level_duration)) {
+        bool decode_done = false;
+        while(!decode_done && !cli_is_pipe_broken_or_is_etx_next_char(pipe)) {
+            bool waiting = false;
+            for(uint32_t i = 0; i < SUBGHZ_CLI_DECODE_RAW_BATCH_SIZE; i++) {
+                level_duration =
+                    subghz_file_encoder_worker_get_level_duration(file_worker_encoder);
+                if(level_duration_is_reset(level_duration)) {
+                    decode_done = true;
+                    break;
+                }
+                if(level_duration_is_wait(level_duration)) {
+                    waiting = true;
+                    break;
+                }
                 bool level = level_duration_get_level(level_duration);
                 uint32_t duration = level_duration_get_duration(level_duration);
                 subghz_receiver_decode(receiver, level, duration);
-            } else {
-                break;
+            }
+            if(!decode_done) {
+                if(waiting) {
+                    furi_delay_ms(1);
+                } else {
+                    furi_thread_yield();
+                }
             }
         }
 

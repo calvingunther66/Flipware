@@ -1459,3 +1459,277 @@ test("/apps/ renderApps leaves focus untouched on #app-search, category buttons,
   );
 });
 
+test("/apps/ uninstall on installed app disables row buttons, sets aria-busy, announces progress, and survives filter round-trip", async (t) => {
+  let releaseDelete;
+  const deleteGate = new Promise((r) => (releaseDelete = r));
+  let deleteRequests = 0;
+
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/NFC`);
+      f.files.set(`${APPS_DIR}/NFC/nfc_magic.fap`, s.bytes.get("nfc_magic.fap"));
+      const origHandle = f._handle.bind(f);
+      f._handle = (m) => {
+        if (m.content === "storageDeleteRequest") {
+          deleteRequests++;
+          deleteGate.then(() => origHandle(m));
+          return;
+        }
+        return origHandle(m);
+      };
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const nfcRow = document.querySelector('[data-app-id="nfc_magic"]');
+  const uninstallBtn = nfcRow.querySelector('[data-action="uninstall"]');
+  const openBtn = nfcRow.querySelector('[data-action="open"]');
+  const dlLink = nfcRow.querySelector(".app-download");
+  assert.ok(uninstallBtn && openBtn && dlLink);
+
+  uninstallBtn.focus();
+  assert.equal(document.activeElement, uninstallBtn);
+  uninstallBtn.click();
+
+  await until(
+    () => document.querySelector('[data-app-id="nfc_magic"] .app-uninstall-btn')?.textContent === "Uninstalling…",
+    "uninstalling stage shown",
+  );
+
+  const activeUninstallBtn = document.querySelector('[data-app-id="nfc_magic"] .app-uninstall-btn');
+  const activeOpenBtn = document.querySelector('[data-app-id="nfc_magic"] .app-open-btn');
+  assert.equal(activeUninstallBtn.disabled, true, "uninstall button must be disabled while uninstalling");
+  assert.equal(activeUninstallBtn.getAttribute("aria-busy"), "true", "uninstall button must set aria-busy=true");
+  assert.equal(activeUninstallBtn.getAttribute("aria-label"), "NFC Magic: Uninstalling…");
+  assert.equal(activeUninstallBtn.dataset.action, undefined);
+  assert.equal(activeOpenBtn.disabled, true, "sibling Open on Flipper button must also be disabled while uninstalling");
+  assert.equal(activeOpenBtn.textContent, "Open on Flipper", "sibling Open on Flipper label must remain unchanged");
+  assert.equal(activeOpenBtn.getAttribute("aria-busy"), null);
+  assert.equal(document.activeElement, dlLink, "focus must transfer from row button to download link");
+
+  const polite = document.getElementById("a11y-announce-polite");
+  assert.ok(polite, "polite live region must be mounted");
+  assert.equal(polite.getAttribute("role"), "status");
+  assert.equal(polite.textContent, "NFC Magic: Uninstalling…");
+
+  // Filter away and back mid-uninstall -> restores disabled uninstall button with aria-busy="true"
+  document.querySelector('.category-btn[data-category="Sub-GHz"]').click();
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"]'), null);
+  document.querySelector('.category-btn[data-category="All"]').click();
+
+  const restoredBtn = document.querySelector('[data-app-id="nfc_magic"] .app-uninstall-btn');
+  assert.ok(restoredBtn, "uninstall button should be restored with matching class");
+  assert.equal(restoredBtn.disabled, true);
+  assert.equal(restoredBtn.getAttribute("aria-busy"), "true");
+  assert.equal(restoredBtn.textContent, "Uninstalling…");
+  assert.equal(restoredBtn.getAttribute("aria-label"), "NFC Magic: Uninstalling…");
+
+  releaseDelete();
+  await until(
+    () => document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]'),
+    "nfc_magic reconciled to Install to SD",
+  );
+
+  assert.equal(deleteRequests, 1);
+  assert.equal(flipper.files.has(`${APPS_DIR}/NFC/nfc_magic.fap`), false);
+  const reconciledBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]');
+  assert.equal(reconciledBtn.getAttribute("aria-busy"), null);
+  assert.match(polite.textContent, /NFC Magic uninstalled/i);
+});
+
+test("/apps/ uninstall on outdated app targets Uninstall without mutating Update, blocks duplicates, and announces queued uninstalls", async (t) => {
+  const staleSubBytes = enc.encode("\x7fELF-old-subghz-remote");
+  let releaseSubDelete;
+  const subDeleteGate = new Promise((r) => (releaseSubDelete = r));
+  const deletedPaths = [];
+
+  const pendingFrames = new Map();
+  let nextFrame = 1;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextFrame++;
+    pendingFrames.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    pendingFrames.delete(id);
+  };
+  t.after(() => {
+    if (prevRaf !== undefined) globalThis.requestAnimationFrame = prevRaf;
+    else delete globalThis.requestAnimationFrame;
+    if (prevCaf !== undefined) globalThis.cancelAnimationFrame = prevCaf;
+    else delete globalThis.cancelAnimationFrame;
+  });
+
+  const flushFrames = () => {
+    const callbacks = [...pendingFrames.values()];
+    pendingFrames.clear();
+    for (const cb of callbacks) cb();
+  };
+
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.dirs.add(`${APPS_DIR}/NFC`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, staleSubBytes);
+      f.files.set(`${APPS_DIR}/NFC/nfc_magic.fap`, s.bytes.get("nfc_magic.fap"));
+      const origHandle = f._handle.bind(f);
+      f._handle = (m) => {
+        if (m.content === "storageDeleteRequest") {
+          const p = m.storageDeleteRequest.path;
+          deletedPaths.push(p);
+          if (p.endsWith("/subghz_remote.fap")) {
+            subDeleteGate.then(() => origHandle(m));
+            return;
+          }
+        }
+        return origHandle(m);
+      };
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const subRow = document.querySelector('[data-app-id="subghz_remote"]');
+  const subUninstall = subRow.querySelector('[data-action="uninstall"]');
+  assert.ok(subUninstall && subRow.querySelector('[data-action="update"]'));
+
+  // First click starts uninstall and queues an animation frame
+  subUninstall.click();
+  await until(() => pendingFrames.size > 0, "uninstall progress frame scheduled");
+
+  // Second click before rAF flushes must be ignored without clearing state.progress or reconciling early
+  const preFlushUninstall = document.querySelector('[data-app-id="subghz_remote"] .app-uninstall-btn');
+  preFlushUninstall.click();
+  assert.equal(pendingFrames.size, 1, "duplicate click must not cancel pending progress frame");
+
+  // Focus the sibling Update button before flushing rAF to verify focus transfers from any row button
+  const preFlushUpdate = document.querySelector('[data-app-id="subghz_remote"] [data-action="update"]');
+  preFlushUpdate.focus();
+  assert.equal(document.activeElement, preFlushUpdate);
+
+  flushFrames();
+
+  const busyUninstall = document.querySelector('[data-app-id="subghz_remote"] .app-uninstall-btn');
+  const siblingUpdate = document.querySelector('[data-app-id="subghz_remote"] .app-install-btn');
+  const subDownload = document.querySelector('[data-app-id="subghz_remote"] .app-download');
+  assert.equal(busyUninstall.disabled, true);
+  assert.equal(busyUninstall.getAttribute("aria-busy"), "true");
+  assert.equal(busyUninstall.textContent, "Uninstalling…");
+  assert.equal(busyUninstall.getAttribute("aria-label"), "Sub-GHz Remote: Uninstalling…");
+  assert.equal(siblingUpdate.disabled, true, "Update button must be disabled while uninstalling outdated app");
+  assert.equal(siblingUpdate.textContent, "Update", "Update button label must not be overwritten with Uninstalling…");
+  assert.equal(siblingUpdate.getAttribute("aria-busy"), null);
+  assert.equal(document.activeElement, subDownload, "focus must transfer from sibling Update button to download link");
+
+  const polite = document.getElementById("a11y-announce-polite");
+  assert.equal(polite.textContent, "Sub-GHz Remote: Uninstalling…");
+
+  // Queue a second uninstall while the first is active -> polite queued announcement
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]').click();
+  assert.equal(polite.textContent, "NFC Magic queued for uninstall");
+  const queuedNfcBtn = document.querySelector('[data-app-id="nfc_magic"] .app-uninstall-btn');
+  assert.ok(queuedNfcBtn, "queued uninstall should use .app-uninstall-btn class");
+  assert.equal(queuedNfcBtn.disabled, true);
+  assert.equal(queuedNfcBtn.textContent, "Queued…");
+
+  releaseSubDelete();
+  await until(
+    () =>
+      document.querySelector('[data-app-id="subghz_remote"] [data-action="install"]') &&
+      document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]'),
+    "both uninstalls completed",
+  );
+
+  assert.deepEqual(deletedPaths, [`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, `${APPS_DIR}/NFC/nfc_magic.fap`]);
+  assert.equal(flipper.files.has(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`), false);
+  assert.equal(flipper.files.has(`${APPS_DIR}/NFC/nfc_magic.fap`), false);
+});
+
+test("/apps/ disconnecting mid-uninstall cancels pending animation frame and clears aria-busy", async (t) => {
+  const pendingFrames = new Map();
+  let nextFrame = 1;
+  const cancelledFrames = [];
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextFrame++;
+    pendingFrames.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    cancelledFrames.push(id);
+    pendingFrames.delete(id);
+  };
+  t.after(() => {
+    if (prevRaf !== undefined) globalThis.requestAnimationFrame = prevRaf;
+    else delete globalThis.requestAnimationFrame;
+    if (prevCaf !== undefined) globalThis.cancelAnimationFrame = prevCaf;
+    else delete globalThis.cancelAnimationFrame;
+  });
+
+  const { document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/NFC`);
+      f.files.set(`${APPS_DIR}/NFC/nfc_magic.fap`, s.bytes.get("nfc_magic.fap"));
+      const origHandle = f._handle.bind(f);
+      let heldDeleteId = null;
+      f._handle = (m) => {
+        if (m.content === "storageDeleteRequest") {
+          heldDeleteId = m.commandId;
+          return;
+        }
+        if (m.content === "stopSession" && heldDeleteId !== null) {
+          f._reply(heldDeleteId, undefined, { status: 1 });
+          heldDeleteId = null;
+        }
+        return origHandle(m);
+      };
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]').click();
+  await until(() => pendingFrames.size > 0, "queued uninstall animation frame");
+
+  const disconnectBtn = document.getElementById("disconnect");
+  disconnectBtn.disabled = false;
+  disconnectBtn.click();
+  await until(() => document.getElementById("connect").hidden === false, "disconnected");
+
+  assert.equal(pendingFrames.size, 0, "pending uninstall animation frame must be cancelled on disconnect");
+  assert.ok(cancelledFrames.length >= 1, "cancelAnimationFrame must be called on disconnect");
+  const rebuiltBtn = document.querySelector('[data-app-id="nfc_magic"] .app-install-btn');
+  assert.equal(rebuiltBtn.textContent, "Install to SD");
+  assert.equal(rebuiltBtn.getAttribute("aria-busy"), null, "aria-busy must be cleared after disconnect rebuild");
+
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] .app-error'), "aborted uninstall settled");
+  assert.equal(pendingFrames.size, 0, "no stale progress frames scheduled after disconnect");
+});
