@@ -136,6 +136,13 @@
         <h2><span class="num">3</span> Install</h2>
         <p class="note">The package is copied to the SD card and checked, then the Flipper restarts into its
           updater. Keep the cable in until the Flipper is back on its desktop.</p>
+        <div class="preflash-backup">
+          <label class="preflash-backup-label" for="backup-before-install">
+            <input type="checkbox" id="backup-before-install">
+            <span>Back up internal storage (<code>/int</code>) before installing</span>
+          </label>
+          <p id="backup-before-install-note" class="note small">Downloads a <code>.tgz</code> backup of Bluetooth pairings, settings, and dolphin state before flashing. Requires an SD card.</p>
+        </div>
         <div class="actions">
           <button type="button" class="btn primary" id="install" disabled>Install</button>
           <button type="button" class="btn" id="stop-wait" hidden>Stop waiting</button>
@@ -185,6 +192,24 @@
         </dl>
         <p id="version-status" class="version-status" hidden></p>
         <p id="sd-hint" class="device-hint" hidden>Having trouble detecting your SD card? See the <a href="/faq/#no-answer">Troubleshooting FAQ</a>.</p>
+        <details id="maintenance-drawer" class="maintenance-drawer">
+          <summary id="maintenance-toggle">Device maintenance</summary>
+          <div class="maint-body">
+            <div class="maint-actions" role="group" aria-label="Device maintenance actions">
+              <button type="button" class="btn btn-sm" id="maint-backup" disabled>Backup /int</button>
+              <button type="button" class="btn btn-sm" id="maint-restore" disabled>Restore /int</button>
+              <button type="button" class="btn btn-sm" id="maint-reboot-os" disabled>Reboot OS</button>
+              <button type="button" class="btn btn-sm" id="maint-reboot-dfu" disabled>Reboot DFU</button>
+              <button type="button" class="btn btn-sm btn-danger maint-btn-full" id="maint-factory-reset" disabled>Factory Reset</button>
+            </div>
+            <p id="maint-sd-note" class="note small" hidden>Insert an SD card to back up or restore internal storage (<code>/int</code>).</p>
+            <div class="progress" id="maint-progress" hidden>
+              <div class="bar" id="maint-progress-bar" role="progressbar" aria-label="Device maintenance progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%"><span id="maint-bar"></span></div>
+            </div>
+            <p id="maint-stage" class="small" aria-live="polite" aria-atomic="true"></p>
+            <p id="maint-status" class="status" role="status"></p>
+          </div>
+        </details>
       </aside>
     </div>
 
@@ -231,6 +256,30 @@
       <button type="button" class="btn" data-consent="denied">No thanks</button>
       <button type="button" class="btn" data-consent-close>Close</button>
     </div>
+  </dialog>
+
+  <dialog id="maint-confirm-dialog" class="modal" aria-labelledby="maint-confirm-title" aria-describedby="maint-confirm-message">
+    <h2 id="maint-confirm-title" class="modal-title">Confirm</h2>
+    <p id="maint-confirm-message" class="modal-body"></p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-sm" id="maint-confirm-cancel">Cancel</button>
+      <button type="button" class="btn primary btn-sm" id="maint-confirm-ok">Confirm</button>
+    </div>
+  </dialog>
+
+  <dialog id="maint-restore-dialog" class="modal" aria-labelledby="maint-restore-title">
+    <form id="maint-restore-form" method="dialog">
+      <h2 id="maint-restore-title" class="modal-title">Restore internal storage (/int)</h2>
+      <label class="field-label" for="maint-restore-input">Backup archive (<code>.tgz</code> or <code>.tar</code>)</label>
+      <input type="file" id="maint-restore-input" aria-describedby="maint-restore-error" accept=".tgz,.tar.gz,.tar,application/gzip,application/x-gzip,application/x-tar">
+      <p class="note small">Target: Internal storage (<code>/int</code>) via <code>storageBackupRestore</code>. Existing internal settings and pairings will be overwritten.</p>
+      <p id="maint-restore-summary" class="note small"></p>
+      <p id="maint-restore-error" class="status bad" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-sm" id="maint-restore-cancel">Cancel</button>
+        <button type="submit" class="btn primary btn-sm" id="maint-restore-start" disabled>Restore</button>
+      </div>
+    </form>
   </dialog>
 </body>
 </html>
