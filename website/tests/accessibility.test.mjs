@@ -348,6 +348,40 @@ test("modal file editor uses a viewport-bounded flex column so short viewports d
   assert.match(shortViewportMatch[1], /\.editor-footer\s*\{[^}]*padding:/);
 });
 
+test("docs heading anchors omit aria-hidden on links and expose non-empty aria-label names", () => {
+  const docsArticlePages = pages.filter((p) => p.file.startsWith("docs/") && p.file !== "docs/index.html");
+  assert.equal(docsArticlePages.length, 15, "expected 15 generated docs article pages");
+
+  let totalAnchors = 0;
+
+  for (const page of pages) {
+    const doc = loadPage(page);
+    const hiddenAnchors = doc.querySelectorAll('a.heading-anchor[aria-hidden="true"]');
+    assert.equal(
+      hiddenAnchors.length,
+      0,
+      `${page.file}: must not emit focusable a.heading-anchor[aria-hidden="true"] links`,
+    );
+
+    const anchors = [...doc.querySelectorAll("a.heading-anchor")];
+    totalAnchors += anchors.length;
+    for (const anchor of anchors) {
+      const label = (anchor.getAttribute("aria-label") || "").trim();
+      assert.ok(label.length > 0, `${page.file}: heading anchor ${anchor.getAttribute("href")} has non-empty aria-label`);
+      assert.match(label, /^Link to section\b/, `${page.file}: heading anchor aria-label describes section permalink`);
+      assert.equal(anchor.getAttribute("aria-hidden"), null, `${page.file}: heading anchor does not set aria-hidden`);
+      const glyph = anchor.querySelector('span[aria-hidden="true"]');
+      assert.ok(glyph, `${page.file}: heading anchor wraps decorative # in <span aria-hidden="true">`);
+      assert.equal(glyph.textContent, "#");
+    }
+  }
+
+  assert.ok(totalAnchors > 0, "generated docs pages contain heading anchors");
+
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+  assert.match(css, /\.heading-anchor:focus-visible\s*\{[^}]*opacity:\s*1;/);
+});
+
 test("apps actions and docs prose enforce 320px reflow containment while preserving pre code and table scrolling", () => {
   const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
 
@@ -395,4 +429,124 @@ test("apps actions and docs prose enforce 320px reflow containment while preserv
     a.textContent.includes("upstream/MomentumChangelog.md"),
   );
   assert.ok(changelogLink, "/docs/upstream-sync/ contains upstream/MomentumChangelog.md inside .docs-content");
+});
+
+test("docs search result marks meet WCAG 4.5:1 contrast in both themes and focus outline is inset", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  function parseCustomProperties(block) {
+    const props = new Map();
+    for (const match of block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+      props.set(match[1], match[2].trim());
+    }
+    return props;
+  }
+
+  function resolveToken(name, tokens, seen = new Set()) {
+    assert.ok(!seen.has(name), `circular CSS custom property reference: ${name}`);
+    seen.add(name);
+    const raw = tokens.get(name);
+    assert.ok(raw, `expected CSS custom property ${name} to be defined`);
+    const varMatch = raw.match(/^var\(\s*(--[a-z0-9-]+)\s*\)$/i);
+    return varMatch ? resolveToken(varMatch[1], tokens, seen) : raw;
+  }
+
+  function parseColor(str) {
+    const hexMatch = str.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (hexMatch) {
+      const hex = hexMatch[1].length === 3
+        ? hexMatch[1].split("").map((c) => c + c).join("")
+        : hexMatch[1];
+      return {
+        r: parseInt(hex.slice(0, 2), 16),
+        g: parseInt(hex.slice(2, 4), 16),
+        b: parseInt(hex.slice(4, 6), 16),
+        a: 1,
+      };
+    }
+    const rgbaMatch = str.match(
+      /^rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+))?\s*\)$/i,
+    );
+    assert.ok(rgbaMatch, `unsupported color format: ${str}`);
+    return {
+      r: Number(rgbaMatch[1]),
+      g: Number(rgbaMatch[2]),
+      b: Number(rgbaMatch[3]),
+      a: rgbaMatch[4] === undefined ? 1 : Number(rgbaMatch[4]),
+    };
+  }
+
+  function compositeOver(fg, bg) {
+    return {
+      r: fg.r * fg.a + bg.r * (1 - fg.a),
+      g: fg.g * fg.a + bg.g * (1 - fg.a),
+      b: fg.b * fg.a + bg.b * (1 - fg.a),
+      a: 1,
+    };
+  }
+
+  function relativeLuminance({ r, g, b }) {
+    const toLinear = (v) => {
+      const s = v / 255;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  }
+
+  function contrastRatio(c1, c2) {
+    const l1 = relativeLuminance(c1);
+    const l2 = relativeLuminance(c2);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+
+  const lightRootMatch = css.match(/(?:^|\n):root\s*\{([^}]*)\}/);
+  assert.ok(lightRootMatch, "style.css defines light :root tokens");
+  const lightTokens = parseCustomProperties(lightRootMatch[1]);
+  assert.ok(lightTokens.has("--mark-bg"), "light :root defines --mark-bg");
+  assert.ok(lightTokens.has("--mark-fg"), "light :root defines --mark-fg");
+
+  const darkRootMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  assert.ok(darkRootMatch, "style.css defines dark :root tokens");
+  const darkOwnTokens = parseCustomProperties(darkRootMatch[1]);
+  assert.ok(darkOwnTokens.has("--mark-bg"), "dark :root defines --mark-bg");
+  assert.ok(darkOwnTokens.has("--mark-fg"), "dark :root defines --mark-fg");
+  const darkTokens = new Map([...lightTokens, ...darkOwnTokens]);
+
+  for (const [themeName, tokens] of [
+    ["light", lightTokens],
+    ["dark", darkTokens],
+  ]) {
+    const markFg = parseColor(resolveToken("--mark-fg", tokens));
+    const markBg = parseColor(resolveToken("--mark-bg", tokens));
+    for (const bgToken of ["--surface", "--bg"]) {
+      const baseBg = parseColor(resolveToken(bgToken, tokens));
+      const effectiveBg = compositeOver(markBg, baseBg);
+      const ratio = contrastRatio(markFg, effectiveBg);
+      assert.ok(
+        ratio >= 4.5,
+        `${themeName} mode --mark-fg over --mark-bg on ${bgToken} contrast ${ratio.toFixed(2)}:1 must be >= 4.5:1`,
+      );
+    }
+  }
+
+  const markRuleMatches = [...css.matchAll(/\.docs-result-link\s+mark\s*\{([^}]*)\}/g)];
+  assert.equal(markRuleMatches.length, 1, "style.css defines a single .docs-result-link mark rule");
+  assert.match(markRuleMatches[0][1], /\bbackground\s*:\s*var\(--mark-bg\)\s*;/);
+  assert.match(markRuleMatches[0][1], /\bcolor\s*:\s*var\(--mark-fg\)\s*;/);
+
+  const sharedFocusMatch = css.match(
+    /\.docs-filter-btn:focus-visible,\s*\.docs-sidebar-toggle:focus-visible,\s*\.docs-nav-heading:focus-visible\s*\{([^}]*)\}/,
+  );
+  assert.ok(sharedFocusMatch, "style.css keeps shared focus-visible rule for filter/sidebar/nav controls");
+  assert.match(sharedFocusMatch[1], /\boutline\s*:\s*2px solid var\(--accent\)\s*;/);
+  assert.match(sharedFocusMatch[1], /\boutline-offset\s*:\s*2px\s*;/);
+
+  const resultFocusMatch = css.match(/(?:^|\n)\.docs-result-link:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(resultFocusMatch, "style.css defines dedicated .docs-result-link:focus-visible rule");
+  assert.match(resultFocusMatch[1], /\boutline\s*:\s*2px solid var\(--accent\)\s*;/);
+  assert.match(resultFocusMatch[1], /\boutline-offset\s*:\s*-2px\s*;/);
+
+  const lastResultMatch = css.match(/\.docs-result-item:last-child\s+\.docs-result-link\s*\{([^}]*)\}/);
+  assert.ok(lastResultMatch, "style.css rounds bottom corners on .docs-result-item:last-child .docs-result-link");
+  assert.match(lastResultMatch[1], /\bborder-radius\s*:\s*0 0 9px 9px\s*;/);
 });
