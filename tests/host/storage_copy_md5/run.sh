@@ -1,6 +1,7 @@
 #!/bin/sh
 # Host regression test and benchmark for adaptive 4,096-byte transfer buffers with
-# 512-byte low-RAM fallback in stream_copy, storage_file_copy_to_file, and md5_calc_file.
+# 512-byte low-RAM fallback in stream_copy, storage_file_copy_to_file, md5_calc_file,
+# and crc32_calc_file.
 #   tests/host/storage_copy_md5/run.sh
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
@@ -28,6 +29,7 @@ ${CC:-gcc} -std=gnu17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=
     "$R/lib/toolbox/stream/stream.c" \
     "$R/lib/toolbox/stream/file_stream.c" \
     "$R/lib/toolbox/md5_calc.c" \
+    "$R/lib/toolbox/crc32_calc.c" \
     "$R/lib/toolbox/path.c" \
     "$R/furi/core/string.c" \
     "$MBED/library/md5.c" \
