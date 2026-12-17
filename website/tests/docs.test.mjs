@@ -50,6 +50,49 @@ test("markdown parser strips Doxygen {#anchor} attributes and generates heading 
   assert.match(html, /<h2 id="basic-combos-2">Basic combos<a class="heading-anchor" href="#basic-combos-2"/);
 });
 
+test("heading anchors omit aria-hidden on links and expose escaped aria-label names", () => {
+  const md = [
+    "# Top Title",
+    "",
+    "## Plain Heading",
+    "",
+    "### Inline `code`, **bold**, *italic*, and [link](https://example.com)",
+    "",
+    '## Special & "Quoted" <Chars> & \'Single\'',
+    "",
+    "## ![](icon.png)",
+  ].join("\n");
+
+  const html = render(md, { headingIds: true });
+  const doc = new JSDOM(`<!doctype html><body>${html}</body>`).window.document;
+
+  assert.equal(doc.querySelector("h1 a.heading-anchor"), null, "h1 does not emit a heading anchor");
+  assert.equal(
+    doc.querySelectorAll('a.heading-anchor[aria-hidden="true"]').length,
+    0,
+    "no heading anchor link has aria-hidden='true'",
+  );
+
+  const anchors = [...doc.querySelectorAll("a.heading-anchor")];
+  assert.equal(anchors.length, 4);
+
+  assert.equal(anchors[0].getAttribute("href"), "#plain-heading");
+  assert.equal(anchors[0].getAttribute("aria-label"), "Link to section: Plain Heading");
+
+  assert.equal(anchors[1].getAttribute("aria-label"), "Link to section: Inline code, bold, italic, and link");
+
+  assert.equal(anchors[2].getAttribute("aria-label"), "Link to section: Special & \"Quoted\" <Chars> & 'Single'");
+
+  assert.equal(anchors[3].getAttribute("aria-label"), "Link to section");
+
+  for (const anchor of anchors) {
+    assert.equal(anchor.getAttribute("aria-hidden"), null);
+    const glyph = anchor.querySelector('span[aria-hidden="true"]');
+    assert.ok(glyph, "decorative # glyph is wrapped in <span aria-hidden='true'>");
+    assert.equal(glyph.textContent, "#");
+  }
+});
+
 test("rewriteDocHref rewrites curated .md links to /docs/<slug>/ and resolves others to GitHub", () => {
   assert.equal(rewriteDocHref("PasskeySecurity.md"), "/docs/passkey-security/");
   assert.equal(rewriteDocHref("./AppsOnSDCard.md"), "/docs/apps-on-sd-card/");

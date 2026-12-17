@@ -123,14 +123,14 @@
 <div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th>File</th><th>Use it for</th></tr></thead><tbody><tr><td><code>flipper-z-f7-update-&lt;tag&gt;.tgz</code></td><td>Installing with qFlipper (the easy way)</td></tr><tr><td><code>flipper-z-f7-update-&lt;tag&gt;.zip</code></td><td>Installing from the SD card, without a computer app</td></tr><tr><td><code>flipware-vgm-&lt;tag&gt;.uf2</code></td><td>Video Game Module firmware for HDMI/USB desktop streaming and coprocessor offload (see <a href="#install-video-game-module-firmware">Install Video Game Module firmware</a>)</td></tr><tr><td><code>flipper-z-f7-full-&lt;tag&gt;.dfu</code></td><td>Recovery only, when the Flipper does not boot (see <a href="#if-it-goes-wrong">If it goes wrong</a>)</td></tr><tr><td><code>flipper-z-f7-sdk-&lt;tag&gt;.zip</code></td><td>Building apps against this release (API 88.3)</td></tr><tr><td><code>catalog.json</code> and <code>*.fap</code></td><td>Signed ABI-matched app catalog served at <a href="https://flipware-fw.dev/apps/">flipware-fw.dev/apps</a></td></tr><tr><td><code>SHA256SUMS</code></td><td>Checking that a download is intact</td></tr></tbody></table></div>
 <p><code>&lt;tag&gt;</code> is the release name, for example <code>flpw-001</code>. Releases whose name ends in <code>-rcN</code> are release candidates, marked as pre-release on the releases page; use them only if you want to help test.</p>
 <p><code>flpw-001</code> was published by hand, under the git tag <code>v1.0.0</code>. It has the <code>.tgz</code>, the <code>.zip</code> and the SDK zip, but <strong>no <code>.dfu</code> and no <code>SHA256SUMS</code></strong>. Releases from <code>flpw-002</code> on are published by the release pipeline and have all five files.</p>
-<h2 id="before-you-start">Before you start<a class="heading-anchor" href="#before-you-start" aria-hidden="true">#</a></h2>
+<h2 id="before-you-start">Before you start<a class="heading-anchor" href="#before-you-start" aria-label="Link to section: Before you start"><span aria-hidden="true">#</span></a></h2>
 <ul>
 <li><strong>Charge the Flipper</strong> to at least 50%. An update that loses power halfway can leave it needing recovery.</li>
 <li><strong>Copy your SD card to your computer</strong> if it holds anything you would miss. The update leaves your own files alone (see <a href="#what-the-update-changes">What the update changes</a>), but a backup costs two minutes.</li>
 <li><strong>Optional: check the download</strong> (releases from <code>flpw-002</code> on). Put <code>SHA256SUMS</code> next to the files and run <code>sha256sum --check --ignore-missing SHA256SUMS</code> (on a Mac: <code>shasum -a 256 -c SHA256SUMS --ignore-missing</code>).</li>
 <li>Flipware is built for the Flipper Zero (hardware target <code>f7</code>). There is no package for other devices.</li>
 </ul>
-<h2 id="install-on-mobile-ios-android-bluetooth">Install on mobile (iOS &amp; Android, Bluetooth)<a class="heading-anchor" href="#install-on-mobile-ios-android-bluetooth" aria-hidden="true">#</a></h2>
+<h2 id="install-on-mobile-ios-android-bluetooth">Install on mobile (iOS &amp; Android, Bluetooth)<a class="heading-anchor" href="#install-on-mobile-ios-android-bluetooth" aria-label="Link to section: Install on mobile (iOS &amp; Android, Bluetooth)"><span aria-hidden="true">#</span></a></h2>
 <p>You can install Flipware directly from your phone or tablet over Bluetooth using the <strong>Flipper Mobile App</strong> — no computer or USB cable needed.</p>
 <ol>
 <li>Install the <strong>Flipper Mobile App</strong> (iOS App Store or Android Google Play) and pair your Flipper Zero over Bluetooth.</li>
@@ -139,18 +139,18 @@
 <li>Confirm the update in the Flipper Mobile App and keep the Flipper close to your phone until it finishes restarting.</li>
 </ol>
 <p>If your browser does not hand off the link automatically, tap <strong>Download .tgz package</strong>, open the <strong>Flipper Mobile App</strong>, go to <strong>Options &gt; Install from file</strong>, and pick the downloaded <code>.tgz</code>.</p>
-<h2 id="install-with-qflipper">Install with qFlipper<a class="heading-anchor" href="#install-with-qflipper" aria-hidden="true">#</a></h2>
+<h2 id="install-with-qflipper">Install with qFlipper<a class="heading-anchor" href="#install-with-qflipper" aria-label="Link to section: Install with qFlipper"><span aria-hidden="true">#</span></a></h2>
 <ol>
 <li>Download the <code>.tgz</code> from the release. Do not unpack it.</li>
 <li>Open <a href="https://flipperzero.one/update">qFlipper</a> and connect the Flipper over USB.</li>
 <li>Click <strong>Install from file</strong>, choose the <code>.tgz</code> and wait.</li>
 <li>The Flipper restarts several times and shows the updater screen while it works. Leave it connected until it is back at the main screen. The first start shows a short welcome slideshow.</li>
 </ol>
-<h3 id="subscribe-to-the-update-channel-directoryjson">Subscribe to the update channel (<code>directory.json</code>)<a class="heading-anchor" href="#subscribe-to-the-update-channel-directoryjson" aria-hidden="true">#</a></h3>
+<h3 id="subscribe-to-the-update-channel-directoryjson">Subscribe to the update channel (<code>directory.json</code>)<a class="heading-anchor" href="#subscribe-to-the-update-channel-directoryjson" aria-label="Link to section: Subscribe to the update channel (directory.json)"><span aria-hidden="true">#</span></a></h3>
 <p>qFlipper and custom updaters that support the Flipper update directory format can subscribe directly to Flipware&#39;s <code>release</code> and <code>development</code> channels using:</p>
 <div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">text</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-1">Copy</button></div><pre tabindex="0" role="region" aria-label="text code block"><code id="doc-code-1">https://flipware-fw.dev/firmware/directory.json</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>
 <p>(Also available at <code>https://flipware-fw.dev/directory.json</code>.)</p>
-<h2 id="install-from-the-sd-card">Install from the SD card<a class="heading-anchor" href="#install-from-the-sd-card" aria-hidden="true">#</a></h2>
+<h2 id="install-from-the-sd-card">Install from the SD card<a class="heading-anchor" href="#install-from-the-sd-card" aria-label="Link to section: Install from the SD card"><span aria-hidden="true">#</span></a></h2>
 <p>For when you have no computer handy, or qFlipper will not talk to the Flipper.</p>
 <ol>
 <li>Download the <code>.zip</code> from the release. Its files (<code>update.fuf</code>, <code>Manifest</code> and the rest) are at the top level of the zip, with no folder around them.</li>
@@ -158,7 +158,7 @@
 <li>On the Flipper, open the file browser (press <strong>Down</strong> on the main screen), open <code>update</code>, then your folder, and run <strong>Update</strong> (the <code>update.fuf</code> file).</li>
 <li>Wait for the updater to finish; the Flipper restarts on its own.</li>
 </ol>
-<h2 id="install-video-game-module-firmware">Install Video Game Module firmware<a class="heading-anchor" href="#install-video-game-module-firmware" aria-hidden="true">#</a></h2>
+<h2 id="install-video-game-module-firmware">Install Video Game Module firmware<a class="heading-anchor" href="#install-video-game-module-firmware" aria-label="Link to section: Install Video Game Module firmware"><span aria-hidden="true">#</span></a></h2>
 <p>If you have a Flipper Video Game Module (VGM), flash <code>flipware-vgm-&lt;tag&gt;.uf2</code> onto its RP2040 to enable the 320×240 HDMI/USB desktop shell (including the browser viewer at <a href="https://flipware-fw.dev/vgm/">flipware-fw.dev/vgm</a>) and RP2040 coprocessor offload over UART.</p>
 <blockquote><p><strong>Stock VGM compatibility:</strong> You do not need to flash the VGM just to mirror your Flipper screen over HDMI. Stock VGM firmware (<code>0.1.0</code>) continues to work with Flipware for standard HDMI mirroring over RPC, while USB display streaming and coprocessor offload require Flipware VGM firmware.</p></blockquote>
 <ol>
@@ -169,13 +169,13 @@
 <li>Copy <code>flipware-vgm-&lt;tag&gt;.uf2</code> onto the <strong><code>RPI-RP2</code></strong> drive. The module flashes the firmware and reboots automatically (the <code>RPI-RP2</code> drive disconnects when flashing finishes).</li>
 <li>Attach the Video Game Module to your Flipper Zero for HDMI output and coprocessor offload, or keep it connected over USB-C and open <a href="https://flipware-fw.dev/vgm/">flipware-fw.dev/vgm</a> to view and control the desktop in your browser.</li>
 </ol>
-<h3 id="revert-to-stock-vgm-firmware">Revert to Stock VGM firmware<a class="heading-anchor" href="#revert-to-stock-vgm-firmware" aria-hidden="true">#</a></h3>
+<h3 id="revert-to-stock-vgm-firmware">Revert to Stock VGM firmware<a class="heading-anchor" href="#revert-to-stock-vgm-firmware" aria-label="Link to section: Revert to Stock VGM firmware"><span aria-hidden="true">#</span></a></h3>
 <p>To switch back to <a href="https://github.com/flipperdevices/video-game-module/releases/tag/0.1.0">Stock VGM 0.1.0</a>:</p>
 <ul>
 <li>Download the stock <code>.uf2</code> from the <a href="https://github.com/flipperdevices/video-game-module/releases/tag/0.1.0">Stock VGM 0.1.0 release</a> and copy it onto the <code>RPI-RP2</code> drive in BOOTSEL mode (steps 3–5 above), or</li>
 <li>Follow the <a href="https://docs.flipper.net/zero/video-game-module/firmware-update">official VGM update docs</a> to reinstall stock firmware using the Video Game Module Tool.</li>
 </ul>
-<h2 id="moving-over-from-momentum">Moving over from Momentum<a class="heading-anchor" href="#moving-over-from-momentum" aria-hidden="true">#</a></h2>
+<h2 id="moving-over-from-momentum">Moving over from Momentum<a class="heading-anchor" href="#moving-over-from-momentum" aria-label="Link to section: Moving over from Momentum"><span aria-hidden="true">#</span></a></h2>
 <p>Flipware is built on Momentum, so this is the smoothest switch.</p>
 <ul>
 <li>Install the package the usual way (above). There is nothing to uninstall first.</li>
@@ -186,7 +186,7 @@
 <li><strong>First boot.</strong> You will not see the one-time welcome slideshow again: the updater remembers that a Momentum-family firmware has already shown it (see <a href="/docs/ota/#first-boot-flag">OTA.md</a>).</li>
 </ul>
 <p>If you would rather go back, install the Momentum <code>.tgz</code> the same way.</p>
-<h2 id="moving-over-from-the-official-firmware">Moving over from the official firmware<a class="heading-anchor" href="#moving-over-from-the-official-firmware" aria-hidden="true">#</a></h2>
+<h2 id="moving-over-from-the-official-firmware">Moving over from the official firmware<a class="heading-anchor" href="#moving-over-from-the-official-firmware" aria-label="Link to section: Moving over from the official firmware"><span aria-hidden="true">#</span></a></h2>
 <p>The same steps work from the official firmware (OFW), from Unleashed and from other custom firmware.</p>
 <ul>
 <li><strong>Your saved signals, cards and keys are kept</strong>: Sub-GHz, NFC, RFID, iButton, Infrared and Bad KB files live on the SD card and the update does not touch them. Internal settings and pairings (Bluetooth, desktop, name) are backed up before the update and put back afterwards.</li>
@@ -194,14 +194,14 @@
 <li><strong>App compatibility (API 88.3).</strong> Each <code>.fap</code> app is built for one API version, and the major number has to match the firmware&#39;s. Flipware is on <strong>API 88.3</strong> (Momentum is on 87.1; the Official Firmware is on 88.5). Apps built for an older major (87.x) show <strong>&quot;App Too Old&quot;</strong> and fail if they call removed symbols (such as the 94 Infrared remote button icons moved in API 88.0; <code>mjs_*</code> exports were removed in 88.0 and restored in 88.3). Official Firmware apps built for API 88.5 may show <strong>&quot;App Too New&quot;</strong> or fail to map if they call symbols added after 88.3. Bundled apps in the update work out of the box; install ABI-matched third-party apps from the <a href="https://flipware-fw.dev/apps/">Flipware Apps catalog</a>, or rebuild unlisted apps with <code>flipper-z-f7-sdk-&lt;tag&gt;.zip</code>.</li>
 <li><strong>To go back</strong>, install the official <code>.tgz</code> (qFlipper&#39;s own <strong>Update</strong> button does it for you).</li>
 </ul>
-<h2 id="what-the-update-changes">What the update changes<a class="heading-anchor" href="#what-the-update-changes" aria-hidden="true">#</a></h2>
+<h2 id="what-the-update-changes">What the update changes<a class="heading-anchor" href="#what-the-update-changes" aria-label="Link to section: What the update changes"><span aria-hidden="true">#</span></a></h2>
 <ul>
 <li>The firmware and the radio stack, if the package carries a newer one. The radio update takes the longest and restarts the Flipper a few times.</li>
 <li>Files on the SD card that came with the previous firmware (its bundled apps, asset packs and databases) are removed and replaced by the ones in the new package. <strong>Files you added yourself are never removed.</strong> A bundled file you edited by hand is replaced, so keep a copy of anything like that.</li>
 <li>Everything else on the SD card stays as it is.</li>
 <li>**A package you build yourself with <code>SKIP_EXTERNAL=1</code> carries none of the bundled apps.** Installing it removes the ones the previous package brought, including their folders (for example <code>apps/GPIO/ESP</code>, <code>apps/GPIO/FlipperHTTP</code>). Install a release or CI package to get them back; <code>./fbt updater_package</code> prints a warning when <code>SKIP_EXTERNAL</code> is set.</li>
 </ul>
-<h2 id="if-it-goes-wrong">If it goes wrong<a class="heading-anchor" href="#if-it-goes-wrong" aria-hidden="true">#</a></h2>
+<h2 id="if-it-goes-wrong">If it goes wrong<a class="heading-anchor" href="#if-it-goes-wrong" aria-label="Link to section: If it goes wrong"><span aria-hidden="true">#</span></a></h2>
 <ul>
 <li><strong>The updater shows an error code</strong> such as <code>[2-30]</code>: the codes are listed in <a href="/docs/ota/#ota-update-error-codes">OTA.md</a>. Most are fixed by trying again with the SD card reseated, or by installing with qFlipper instead of from the SD card.</li>
 <li><strong>Update from SD card finds nothing</strong>: the folder has to be inside <code>SD/update</code> and the folder you open must contain the <code>update.fuf</code> file directly, not another folder around it.</li>

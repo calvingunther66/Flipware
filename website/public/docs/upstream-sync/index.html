@@ -119,13 +119,13 @@
         </header>
         <div class="docs-content">
 <p>Flipware started as a fork of Momentum. On 2026-11-27 it was split from that project: the repository left the fork network, there is no upstream remote, and nothing in Flipware tracks, merges from or sends anything to another firmware project. This page says where Flipware stood at the split and how to bring in a fix from a public source by hand, if that is ever wanted.</p>
-<h2 id="where-flipware-stood-at-the-split">Where Flipware stood at the split<a class="heading-anchor" href="#where-flipware-stood-at-the-split" aria-hidden="true">#</a></h2>
+<h2 id="where-flipware-stood-at-the-split">Where Flipware stood at the split<a class="heading-anchor" href="#where-flipware-stood-at-the-split" aria-label="Link to section: Where Flipware stood at the split"><span aria-hidden="true">#</span></a></h2>
 <ul>
 <li>Last merge from the projects it was built on: 2026-06-01. Momentum <code>dev</code> at <code>33671b9</code>, plus Unleashed <code>unlshd-093</code> and <code>unlshd-094</code> ports. On 2026-11-27 the maintainer judged Flipware up to date with Momentum; that was not checked against Momentum&#39;s repository when this note was written.</li>
 <li>Everything newer in those projects is not in Flipware, and no one is watching for it.</li>
 <li>Momentum&#39;s changelog up to that point is kept for reference in <a href="https://github.com/calvingunther66/flipware/blob/dev/documentation/upstream/MomentumChangelog.md">upstream/MomentumChangelog.md</a>. It is not part of Flipware&#39;s release notes.</li>
 </ul>
-<h2 id="what-this-means">What this means<a class="heading-anchor" href="#what-this-means" aria-hidden="true">#</a></h2>
+<h2 id="what-this-means">What this means<a class="heading-anchor" href="#what-this-means" aria-label="Link to section: What this means"><span aria-hidden="true">#</span></a></h2>
 <ul>
 <li><strong>No sync and no cadence.</strong> There is no monthly merge and no sync branch.</li>
 <li><strong>No upstream remotes.</strong> The repository has only <code>origin</code>. Don&#39;t add others to the project&#39;s checkouts; use a throwaway clone for reading (below).</li>
@@ -133,7 +133,7 @@
 <li><strong>Two submodules still live elsewhere.</strong> <code>applications/external</code> (bundled apps) and <code>assets/protobuf</code> are pinned to commits in other projects&#39; repositories. A pin only moves in a pull request that says so; see <a href="#bundled-apps">Bundled apps</a>.</li>
 <li><strong>Compatibility stays.</strong> Flipware keeps the app API version in <code>targets/*/api_symbols.csv</code> and still defines <code>FW_ORIGIN_Momentum</code>, so apps that exist today keep running. Exported symbols are removed only at a deliberate API major bump decided in a Flipware issue (see <a href="https://github.com/calvingunther66/flipware/blob/dev/CONTRIBUTING.md">CONTRIBUTING.md</a>).</li>
 </ul>
-<h2 id="taking-a-fix-from-a-public-source-by-hand">Taking a fix from a public source by hand<a class="heading-anchor" href="#taking-a-fix-from-a-public-source-by-hand" aria-hidden="true">#</a></h2>
+<h2 id="taking-a-fix-from-a-public-source-by-hand">Taking a fix from a public source by hand<a class="heading-anchor" href="#taking-a-fix-from-a-public-source-by-hand" aria-label="Link to section: Taking a fix from a public source by hand"><span aria-hidden="true">#</span></a></h2>
 <p>Do this only for a change that is worth its cost: a security fix, a crash, or a feature someone here asked for. Port the change, not the history.</p>
 <ol>
 <li><strong>Read it in a throwaway clone</strong>, outside the Flipware checkout, so no remote is left behind. Find the commit or pull request that holds the change.</li>
@@ -153,7 +153,7 @@
 <li><strong>Pass the same gates as any change:</strong> the flash and RAM report (free flash must stay above the 512-byte floor), the host tests and the emulator checks. Flash is tight, so a ported feature may need space freed first or may belong on the SD card as an app or plugin.</li>
 <li><strong>Put it in the changelog</strong> under Unreleased, like any other change.</li>
 </ol>
-<h2 id="bundled-apps">Bundled apps<a class="heading-anchor" href="#bundled-apps" aria-hidden="true">#</a></h2>
+<h2 id="bundled-apps">Bundled apps<a class="heading-anchor" href="#bundled-apps" aria-label="Link to section: Bundled apps"><span aria-hidden="true">#</span></a></h2>
 <p><code>applications/external</code> is a submodule of an app collection hosted by another project. The bundled apps are built into every Flipware update package, so a bump changes what ships.</p>
 <ul>
 <li>The pin stays where it is until someone bumps it on purpose, in its own pull request. Check that the apps still build (<code>./fbt fap_dist</code>) and that the ones you changed boot in the emulator.</li>
@@ -161,7 +161,7 @@
 <li>If Flipware ever needs to patch an app, host a plain copy of that app collection under the project&#39;s account and point <code>.gitmodules</code> at it. Don&#39;t use GitHub&#39;s Fork button, which would put the copy back in the fork network.</li>
 <li><code>assets/protobuf</code> is handled the same way. Its pin moves only when the RPC definitions Flipware ships change.</li>
 </ul>
-<h2 id="hand-port-history">Hand-port history<a class="heading-anchor" href="#hand-port-history" aria-hidden="true">#</a></h2>
+<h2 id="hand-port-history">Hand-port history<a class="heading-anchor" href="#hand-port-history" aria-label="Link to section: Hand-port history"><span aria-hidden="true">#</span></a></h2>
 <p>Ports made so far came from Unleashed (<code>unlshd-093</code>, <code>unlshd-094</code>: Doorbell32, KeyFinder2, Texkom keys, RFID facility-code formats, Seed Capturer, infrared universal remote save). They are credited in <a href="https://github.com/calvingunther66/flipware/blob/dev/CHANGELOG.md">CHANGELOG.md</a>.</p>
         </div>
       </article>

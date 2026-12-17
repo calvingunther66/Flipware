@@ -121,12 +121,12 @@
 <p>This file lists all supported Sub-GHz protocols available in Flipware, both tested and untested.</p>
 <p>Many protocols support, and this documentation page, comes from <a href="https://github.com/DarkFlippers/unleashed-firmware">Unleashed Firmware</a>. The list follows Unleashed as of the last merge (<code>unlshd-094</code>). Some decoders are disabled in Flipware to save flash; see <code>lib/subghz/protocols/protocol_items.c</code>.</p>
 <p>That list is only for default SubGHz app, apps like <em>Weather Station</em> have their own protocols list</p>
-<h2 id="static-dynamic-protocols-list">Static &amp; Dynamic protocols list<a class="heading-anchor" href="#static-dynamic-protocols-list" aria-hidden="true">#</a></h2>
+<h2 id="static-dynamic-protocols-list">Static &amp; Dynamic protocols list<a class="heading-anchor" href="#static-dynamic-protocols-list" aria-label="Link to section: Static &amp; Dynamic protocols list"><span aria-hidden="true">#</span></a></h2>
 <p><em>433 MHz usually means <code>433.92MHz</code> and 868 MHz = <code>868.35MHz</code></em></p>
 <p><em>If you see no frequency after protocol name, that means we don&#39;t know it, let us know in issues tab!</em></p>
 <p><em><code>AM650</code>, <code>FM</code>, <code>FSK476</code> - means modulation to use when reading the remote</em></p>
 <p><em><code>FM</code> means you should try any existing FM modulations, <code>FSK???</code> means <code>FM???</code> in SubGHz - Read - Config</em></p>
-<h3 id="garage-door-openers-gate-openers-boom-barriers-roller-shutters-etc">Garage Door Openers &amp; Gate Openers (Boom barriers, roller shutters, etc.)<a class="heading-anchor" href="#garage-door-openers-gate-openers-boom-barriers-roller-shutters-etc" aria-hidden="true">#</a></h3>
+<h3 id="garage-door-openers-gate-openers-boom-barriers-roller-shutters-etc">Garage Door Openers &amp; Gate Openers (Boom barriers, roller shutters, etc.)<a class="heading-anchor" href="#garage-door-openers-gate-openers-boom-barriers-roller-shutters-etc" aria-label="Link to section: Garage Door Openers &amp; Gate Openers (Boom barriers, roller shutters, etc.)"><span aria-hidden="true">#</span></a></h3>
 <ul>
 <li>Alutech AT-4N <code>433.92MHz</code> <code>AM650</code> (72 bits, Dynamic)</li>
 <li>AN-Motors (Alutech) AT4 <code>433.92MHz</code> <code>AM650</code> (64 bits, Pseudo-Dynamic, KeeLoq based)</li>
@@ -173,7 +173,7 @@
 <li>Security+2.0 <code>310MHz, 390MHz, 868MHz</code> <code>AM650</code> (62 bits, Dynamic)</li>
 <li>Allstar Firefly 318ALD31K <code>318MHz</code> <code>AM650</code> (18 bits, Static)</li>
 </ul>
-<h3 id="sensors-smart-home">Sensors &amp; Smart home<a class="heading-anchor" href="#sensors-smart-home" aria-hidden="true">#</a></h3>
+<h3 id="sensors-smart-home">Sensors &amp; Smart home<a class="heading-anchor" href="#sensors-smart-home" aria-label="Link to section: Sensors &amp; Smart home"><span aria-hidden="true">#</span></a></h3>
 <ul>
 <li>Intertechno V3 <code>AM650</code> (32 bits, Static) - Lights, sockets, other.</li>
 <li>Dooya <code>AM650</code> (40 bits, Static) - Electric blinds</li>
@@ -186,12 +186,12 @@
 <li>Magellan <code>433.92MHz</code> <code>AM650</code> (32 bits, Static) - Sensor, alarm</li>
 <li>Jarolift <code>433.92MHz</code> <code>AM650</code> (72 bits, Dynamic, KeeLoq based) - Automatic roller shutters</li>
 </ul>
-<h3 id="alarms">Alarms<a class="heading-anchor" href="#alarms" aria-hidden="true">#</a></h3>
+<h3 id="alarms">Alarms<a class="heading-anchor" href="#alarms" aria-label="Link to section: Alarms"><span aria-hidden="true">#</span></a></h3>
 <ul>
 <li>Hollarm <code>433.92MHz</code> <code>AM650</code> (42 bits, Static) - Bike alarms</li>
 <li>GangQi <code>433.92MHz</code> <code>AM650</code> (34 bits, Static) - Bike alarms</li>
 </ul>
-<h3 id="generic-any-branded-remotes">Generic any branded remotes<a class="heading-anchor" href="#generic-any-branded-remotes" aria-hidden="true">#</a></h3>
+<h3 id="generic-any-branded-remotes">Generic any branded remotes<a class="heading-anchor" href="#generic-any-branded-remotes" aria-label="Link to section: Generic any branded remotes"><span aria-hidden="true">#</span></a></h3>
 <ul>
 <li>Holtek <code>AM650</code> (40 bits, Static)</li>
 <li>Holtek HT12X <code>AM650</code> (12 bits, Static)</li>
@@ -202,11 +202,11 @@
 <li>KeyFinder <code>433.92MHz</code> <code>AM650</code> (24 bits, Static)</li>
 </ul>
 <hr>
-<h2 id="keeloq-rolling-code-supported-manufacturers-list">KeeLoq Rolling Code Supported Manufacturers list<a class="heading-anchor" href="#keeloq-rolling-code-supported-manufacturers-list" aria-hidden="true">#</a></h2>
+<h2 id="keeloq-rolling-code-supported-manufacturers-list">KeeLoq Rolling Code Supported Manufacturers list<a class="heading-anchor" href="#keeloq-rolling-code-supported-manufacturers-list" aria-label="Link to section: KeeLoq Rolling Code Supported Manufacturers list"><span aria-hidden="true">#</span></a></h2>
 <p>KeeLoq is a rolling code encryption system used by many garage door openers and gate systems. The following manufacturers have KeeLoq support in Unleashed firmware:</p>
 <p><em>Default value for encryption type &quot;learning&quot; is <code>simple</code> and <code>10bits</code> for serial part in Hop</em></p>
 <p><em>In case if remote uses other serial bits or different encryption type and it was verified - it will be stated in the end</em></p>
-<h3 id="garage-door-openers-gate-openers-boom-barriers-roller-shutters-etc-2">Garage Door Openers &amp; Gate Openers (Boom barriers, roller shutters, etc.)<a class="heading-anchor" href="#garage-door-openers-gate-openers-boom-barriers-roller-shutters-etc-2" aria-hidden="true">#</a></h3>
+<h3 id="garage-door-openers-gate-openers-boom-barriers-roller-shutters-etc-2">Garage Door Openers &amp; Gate Openers (Boom barriers, roller shutters, etc.)<a class="heading-anchor" href="#garage-door-openers-gate-openers-boom-barriers-roller-shutters-etc-2" aria-label="Link to section: Garage Door Openers &amp; Gate Openers (Boom barriers, roller shutters, etc.)"><span aria-hidden="true">#</span></a></h3>
 <ul>
 <li>Allmatic - <code>868MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (no serial part in Hop - magic XOR)</li>
 <li>Aprimatic - <code>433.92MHz</code> <code>AM650</code> (KeeLoq, 64 bits) (12bit serial number art in Hop + 2bit &quot;parity&quot; in front of it replacing first 2 bits of serial)</li>
@@ -280,7 +280,7 @@
 <li>JCM1G Serviparking (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
 <li>JCM1G Zibor (KeeLoq, 64 bits) (8bit serial part in Hop - simple learning)</li>
 </ul>
-<h3 id="alarms-unknown-origin-etc">Alarms, unknown origin, etc.<a class="heading-anchor" href="#alarms-unknown-origin-etc" aria-hidden="true">#</a></h3>
+<h3 id="alarms-unknown-origin-etc">Alarms, unknown origin, etc.<a class="heading-anchor" href="#alarms-unknown-origin-etc" aria-label="Link to section: Alarms, unknown origin, etc."><span aria-hidden="true">#</span></a></h3>
 <ul>
 <li>APS-1100/APS-2550 (KeeLoq, 64 bits)</li>
 <li>Alligator (KeeLoq, 64 bits)</li>
@@ -323,7 +323,7 @@
 </ul>
 <p><em>Note: Most KeeLoq manufacturers operate in the 433 MHz and 868 MHz frequency bands with AM650 modulation. Some operate at other frequencies or modulations. Not all KeeLoq systems are supported for full decoding or emulation.</em></p>
 <hr>
-<h2 id="protocol-type-reference">Protocol Type Reference<a class="heading-anchor" href="#protocol-type-reference" aria-hidden="true">#</a></h2>
+<h2 id="protocol-type-reference">Protocol Type Reference<a class="heading-anchor" href="#protocol-type-reference" aria-label="Link to section: Protocol Type Reference"><span aria-hidden="true">#</span></a></h2>
 <p>Unleashed firmware supports various protocol types:</p>
 <ul>
 <li><strong>Static Code</strong>: Fixed transmission codes (e.g., Roger, Princeton, Marantec, Revers RB2)</li>

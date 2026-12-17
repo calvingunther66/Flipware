@@ -119,7 +119,7 @@
         </header>
         <div class="docs-content">
 <p>Flipware&#39;s <strong>U2F / Passkeys</strong> app (<code>applications/main/u2f/</code>, SD <code>.fap</code>, <code>appid=&quot;u2f&quot;</code>) supports <strong>FIDO2 / CTAP2.1</strong> passkeys and legacy <strong>U2F (CTAP1 / <code>U2F_V2</code>)</strong> over USB HID.</p>
-<h2 id="capabilities">Capabilities<a class="heading-anchor" href="#capabilities" aria-hidden="true">#</a></h2>
+<h2 id="capabilities">Capabilities<a class="heading-anchor" href="#capabilities" aria-label="Link to section: Capabilities"><span aria-hidden="true">#</span></a></h2>
 <ul>
 <li><strong>Protocols:</strong> <code>FIDO_2_1</code>, <code>FIDO_2_0</code>, and <code>U2F_V2</code> (<code>CTAPHID_INIT</code> capabilities: <code>WINK | CBOR</code>, with <code>MSG</code> enabled).</li>
 <li><strong>CTAP2.1 Passkey Management (<code>credentialManagement</code>, <code>0x0A</code>):</strong> <code>getCredsMetadata</code>, <code>enumerateRPsBegin</code> / <code>enumerateRPsGetNextRP</code>, <code>enumerateCredentialsBegin</code> / <code>enumerateCredentialsGetNextCredential</code>, <code>deleteCredential</code>, and <code>updateUserInformation</code>, protected by <code>pinUvAuthToken</code> (<code>cm</code> permission) and Desktop unlock.</li>
@@ -133,7 +133,7 @@
 <li><strong>Attestation:</strong> <code>none</code> by default; local per-device <code>packed</code> self-attestation on request (stored under <code>/ext/u2f/passkeys/att_*</code>, never reusing the factory U2F attestation key).</li>
 <li><strong>AAGUID:</strong> <code>464c5057-3246-4944-4f32-303030303031</code> (<code>46 4C 50 57 32 46 49 44 4F 32 30 30 30 30 30 31</code>).</li>
 </ul>
-<h2 id="on-device-controls-reset-rules">On-Device Controls &amp; Reset Rules<a class="heading-anchor" href="#on-device-controls-reset-rules" aria-hidden="true">#</a></h2>
+<h2 id="on-device-controls-reset-rules">On-Device Controls &amp; Reset Rules<a class="heading-anchor" href="#on-device-controls-reset-rules" aria-label="Link to section: On-Device Controls &amp; Reset Rules"><span aria-hidden="true">#</span></a></h2>
 <ul>
 <li><strong>Ready screen:</strong> Press <strong>OK</strong> to approve prompts, <strong>Back</strong> on prompts to deny (30 s timeout), <strong>Right</strong> on the Ready screen to open the menu (<strong>Back</strong> on the Ready screen exits the app).</li>
 <li><strong>Device UV PIN entry:</strong> When prompted for your on-device D-pad PIN, enter 4–8 <strong>Up / Down / Left / Right / OK</strong> presses, <strong>Back</strong> to delete/cancel, and <strong>Hold OK</strong> to submit.</li>
@@ -142,11 +142,11 @@
 <li><strong>Menu → Delete all passkeys:</strong> Double-confirmed wipe of <code>/ext/u2f/passkeys/</code> (passkeys and PIN).</li>
 <li><strong>Menu → Reset legacy U2F key:</strong> Separate, clearly worded action that regenerates <code>/ext/u2f/key.u2f</code> without touching passkeys.</li>
 </ul>
-<h2 id="security-note">Security Note<a class="heading-anchor" href="#security-note" aria-hidden="true">#</a></h2>
+<h2 id="security-note">Security Note<a class="heading-anchor" href="#security-note" aria-label="Link to section: Security Note"><span aria-hidden="true">#</span></a></h2>
 <p>Passkey private keys and metadata are encrypted with the Flipper Zero&#39;s hardware-unique secure enclave key, stored under random opaque filenames, and cannot be exported or migrated between devices. See <a href="/docs/passkey-security/">PasskeySecurity.md</a> for the full threat model, anti-rollback design, and backup recommendations.</p>
-<h2 id="attribution">Attribution<a class="heading-anchor" href="#attribution" aria-hidden="true">#</a></h2>
+<h2 id="attribution">Attribution<a class="heading-anchor" href="#attribution" aria-label="Link to section: Attribution"><span aria-hidden="true">#</span></a></h2>
 <p>The CTAP2.0 engine, CBOR codec, and store design are adapted from <a href="https://github.com/MinorGlitch/zerofido">ZeroFIDO</a> (commit <code>358ef94</code>, GPL-3.0-or-later, Copyright (C) 2026 Alex Stoyanov).</p>
-<h2 id="zerofido-separate-bundled-app">ZeroFIDO (separate bundled app)<a class="heading-anchor" href="#zerofido-separate-bundled-app" aria-hidden="true">#</a></h2>
+<h2 id="zerofido-separate-bundled-app">ZeroFIDO (separate bundled app)<a class="heading-anchor" href="#zerofido-separate-bundled-app" aria-label="Link to section: ZeroFIDO (separate bundled app)"><span aria-hidden="true">#</span></a></h2>
 <p>Flipware also bundles <a href="https://github.com/MinorGlitch/zerofido">ZeroFIDO</a> v0.8 (GPL-3.0-or-later) as a separate SD app (category USB). It has its own keys and data (<code>/ext/apps_data/zerofido/</code>) and does not share or touch the <strong>U2F / Passkeys</strong> app&#39;s data (<code>/ext/u2f/</code>). Only one USB mode can be active at a time; close one app before opening the other. Build: <code>./fbt SKIP_EXTERNAL=1 --extra-ext-apps=zerofido fap_zerofido</code>. Source and local changes: <code>applications/system/zerofido/VENDORED.md</code>.</p>
 <blockquote class="doc-callout doc-callout-warning"><p class="doc-callout-title">Warning</p><p><strong>Keep a backup sign-in method</strong> for every account you register. Reflashing, wiping the SD card or losing the device loses the keys. The Flipper has no secure element; treat this as a convenience key.</p></blockquote>
         </div>

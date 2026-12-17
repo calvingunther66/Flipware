@@ -2379,9 +2379,9 @@ test("coalesces download status and install progress per animation frame, dedupl
     discFlipper._handle = (m) => {
       if (m.content === "storageWriteRequest") {
         discWrites++;
-        if (discWrites === 20) {
+        if (discWrites >= 20) {
           heldForDisconnect = true;
-          return; // hang until disconnect
+          return; // hang until disconnect (ignore remaining chunks including final !hasNext)
         }
       }
       return origDiscHandle(m);
