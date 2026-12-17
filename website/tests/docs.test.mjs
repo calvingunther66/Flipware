@@ -139,7 +139,11 @@ test("generated docs pages, hub, and search-index.json meet all requirements and
   // Check docs hub
   const hubHtml = fs.readFileSync(path.join(docsDir, "index.html"), "utf8");
   const hubDoc = new JSDOM(hubHtml, { url: "https://flipware-fw.dev/docs/" }).window.document;
-  assert.ok(hubDoc.getElementById("docs-search-input"), "/docs/ has search input");
+  const hubSearchInput = hubDoc.getElementById("docs-search-input");
+  assert.ok(hubSearchInput, "/docs/ has search input");
+  assert.match(hubSearchInput.getAttribute("placeholder") || "", /\(Ctrl\+K\)/, "/docs/ placeholder advertises Ctrl+K");
+  assert.doesNotMatch(hubHtml, /Press \//, "/docs/ does not advertise bare / shortcut");
+  assert.equal(hubDoc.querySelector(".docs-search-kbd")?.textContent.trim(), "Ctrl+K", "/docs/ kbd badge shows Ctrl+K");
 
   const webToolsSection = hubDoc.getElementById("web-tools");
   assert.ok(webToolsSection, "/docs/ has #web-tools section");
@@ -160,6 +164,17 @@ test("generated docs pages, hub, and search-index.json meet all requirements and
     assert.ok(editLink, `${doc.slug}: has Edit on GitHub link`);
     assert.match(editLink.getAttribute("href"), new RegExp(`documentation/${doc.file.replace(".", "\\.")}$`));
     assert.doesNotMatch(dom.querySelector("h1").textContent, /\{#/, `${doc.slug}: h1 has no raw {#anchor}`);
+    assert.match(
+      dom.getElementById("docs-search-input")?.getAttribute("placeholder") || "",
+      /\(Ctrl\+K\)/,
+      `${doc.slug}: search placeholder advertises Ctrl+K`,
+    );
+    assert.doesNotMatch(html, /Press \//, `${doc.slug}: does not advertise bare / shortcut`);
+    assert.equal(
+      dom.querySelector(".docs-search-kbd")?.textContent.trim(),
+      "Ctrl+K",
+      `${doc.slug}: kbd badge shows Ctrl+K`,
+    );
   }
 
   // Spot check rewritten link inside /docs/passkeys/ -> /docs/passkey-security/
@@ -216,7 +231,7 @@ test("searchDocs returns fast ranked matches for passkey, DFU, VGM, and rebuild"
   assert.ok(snippet.length <= 185);
 });
 
-test("docs-page.js handles / shortcut, category filters, sidebar collapse, and screen-reader announcements", async () => {
+test("docs-page.js handles Ctrl+K / Cmd+K shortcut, category filters, sidebar collapse, and screen-reader announcements", async () => {
   const html = fs.readFileSync(path.join(docsDir, "passkeys/index.html"), "utf8");
   const { entries } = JSON.parse(fs.readFileSync(path.join(docsDir, "search-index.json"), "utf8"));
 
@@ -226,13 +241,82 @@ test("docs-page.js handles / shortcut, category filters, sidebar collapse, and s
 
   try {
     const doc = dom.window.document;
-    const { runSearch } = initDocsPage(doc, { entries });
+    const { runSearch } = initDocsPage(doc, { entries, navigator: { platform: "Linux x86_64" } });
     const input = doc.getElementById("docs-search-input");
+    const kbd = doc.querySelector(".docs-search-kbd");
     const resultsEl = doc.getElementById("docs-search-results");
 
-    // "/" keyboard shortcut focuses search input
-    doc.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }));
-    assert.equal(doc.activeElement, input, 'Pressing "/" focuses #docs-search-input');
+    assert.equal(kbd.textContent, "Ctrl+K", "non-macOS platform keeps Ctrl+K badge");
+
+    // Bare "/" must not steal focus or cancel the event (WCAG 2.1.4)
+    const slashEv = new dom.window.KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+    doc.dispatchEvent(slashEv);
+    assert.notEqual(doc.activeElement, input, 'Pressing bare "/" does not focus #docs-search-input');
+    assert.equal(slashEv.defaultPrevented, false, 'Pressing bare "/" does not call preventDefault()');
+
+    // Ctrl+Shift+K and Ctrl+Alt+K must not steal focus
+    for (const mods of [
+      { ctrlKey: true, shiftKey: true },
+      { ctrlKey: true, altKey: true },
+    ]) {
+      const modEv = new dom.window.KeyboardEvent("keydown", {
+        key: "k",
+        ...mods,
+        bubbles: true,
+        cancelable: true,
+      });
+      doc.dispatchEvent(modEv);
+      assert.notEqual(doc.activeElement, input, "Ctrl+K with extra modifiers does not focus #docs-search-input");
+      assert.equal(modEv.defaultPrevented, false);
+    }
+
+    // Ctrl+K inside an editable element must not steal focus
+    const editable = doc.createElement("textarea");
+    doc.body.append(editable);
+    editable.focus();
+    const editableEv = new dom.window.KeyboardEvent("keydown", {
+      key: "k",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    editable.dispatchEvent(editableEv);
+    assert.equal(doc.activeElement, editable, "Ctrl+K inside an editable field does not steal focus");
+    assert.equal(editableEv.defaultPrevented, false);
+    editable.blur();
+    editable.remove();
+
+    // Ctrl+K focuses search input
+    const ctrlKEv = new dom.window.KeyboardEvent("keydown", {
+      key: "k",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    doc.dispatchEvent(ctrlKEv);
+    assert.equal(doc.activeElement, input, "Pressing Ctrl+K focuses #docs-search-input");
+    assert.equal(ctrlKEv.defaultPrevented, true, "Pressing Ctrl+K calls preventDefault()");
+
+    // Cmd+K (including uppercase K with Caps Lock) focuses search input
+    input.blur();
+    const cmdKEv = new dom.window.KeyboardEvent("keydown", {
+      key: "K",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    doc.dispatchEvent(cmdKEv);
+    assert.equal(doc.activeElement, input, "Pressing Cmd+K focuses #docs-search-input");
+    assert.equal(cmdKEv.defaultPrevented, true, "Pressing Cmd+K calls preventDefault()");
+
+    // macOS platform updates .docs-search-kbd badge to ⌘K
+    const macDom = new JSDOM(html, { url: "https://flipware-fw.dev/docs/passkeys/" });
+    initDocsPage(macDom.window.document, { entries, navigator: { platform: "MacIntel" } });
+    assert.equal(
+      macDom.window.document.querySelector(".docs-search-kbd")?.textContent,
+      "⌘K",
+      "macOS platform updates .docs-search-kbd to ⌘K",
+    );
 
     // Searching renders highlighted results and announces count
     input.value = "passkey";
