@@ -1,6 +1,10 @@
 #include "crc32_calc.h"
 
-#define CRC_DATA_BUFFER_MAX_LEN 512
+#include <core/memmgr_heap.h>
+
+#define CRC_DATA_BUFFER_BASE_LEN     512u
+#define CRC_DATA_BUFFER_LARGE_LEN    4096u
+#define CRC_DATA_BUFFER_HEAP_RESERVE 1024u
 
 uint32_t crc32_calc_buffer(uint32_t crc, const void* buffer, size_t size) {
     crc = ~crc;
@@ -38,22 +42,36 @@ uint32_t crc32_calc_file(File* file, const FileCrcProgressCb progress_cb, void* 
     furi_check(storage_file_is_open(file) && storage_file_seek(file, 0, true));
 
     uint32_t file_crc = 0;
-
-    uint8_t* data_buffer = malloc(CRC_DATA_BUFFER_MAX_LEN);
-    size_t data_buffer_valid_len;
-
     uint32_t file_size = storage_file_size(file);
+    if(file_size == 0) {
+        return file_crc;
+    }
 
-    /* Feed file contents per sector into CRC calc */
+    size_t buffer_size = CRC_DATA_BUFFER_BASE_LEN;
+    if(file_size > CRC_DATA_BUFFER_BASE_LEN &&
+       memmgr_heap_get_max_free_block() >=
+           CRC_DATA_BUFFER_LARGE_LEN + CRC_DATA_BUFFER_HEAP_RESERVE) {
+        buffer_size = CRC_DATA_BUFFER_LARGE_LEN;
+    }
+
+    uint8_t* data_buffer = malloc(buffer_size);
+    size_t data_buffer_valid_len;
+    uint8_t last_progress = 0;
+
+    /* Feed file contents into CRC calc */
     for(uint32_t fptr = 0; fptr < file_size;) {
-        data_buffer_valid_len = storage_file_read(file, data_buffer, CRC_DATA_BUFFER_MAX_LEN);
+        data_buffer_valid_len = storage_file_read(file, data_buffer, buffer_size);
         if(data_buffer_valid_len == 0) {
             break;
         }
         fptr += data_buffer_valid_len;
 
-        if(progress_cb && (fptr % CRC_DATA_BUFFER_MAX_LEN == 0)) {
-            progress_cb(fptr * 100 / file_size, context);
+        if(progress_cb) {
+            uint8_t progress = fptr * 100 / file_size;
+            if(progress != last_progress) {
+                last_progress = progress;
+                progress_cb(progress, context);
+            }
         }
 
         file_crc = crc32_calc_buffer(file_crc, data_buffer, data_buffer_valid_len);

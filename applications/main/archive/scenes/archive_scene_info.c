@@ -1,8 +1,13 @@
 #include "../archive_i.h"
 #include "../helpers/archive_browser.h"
+#include <core/memmgr_heap.h>
 #include <mbedtls/md5.h>
 
 #define TAG "Archive"
+
+#define ARCHIVE_MD5_READ_BUFFER_SIZE       512u
+#define ARCHIVE_MD5_LARGE_READ_BUFFER_SIZE 4096u
+#define ARCHIVE_MD5_READ_HEAP_RESERVE      1024u
 
 const char* units[] = {"Bytes", "KiB", "MiB", "GiB", "TiB"};
 
@@ -86,7 +91,11 @@ static uint32_t archive_scene_info_md5sum(void* context) {
     if(storage_file_open(
            file, furi_string_get_cstr(current->path), FSAM_READ, FSOM_OPEN_EXISTING)) {
         uint8_t output[16];
-        const size_t size_to_read = 512;
+        size_t size_to_read = ARCHIVE_MD5_READ_BUFFER_SIZE;
+        if(memmgr_heap_get_max_free_block() >=
+           ARCHIVE_MD5_LARGE_READ_BUFFER_SIZE + ARCHIVE_MD5_READ_HEAP_RESERVE) {
+            size_to_read = ARCHIVE_MD5_LARGE_READ_BUFFER_SIZE;
+        }
         uint8_t* data = malloc(size_to_read);
         mbedtls_md5_context* md5_ctx = malloc(sizeof(mbedtls_md5_context));
         mbedtls_md5_init(md5_ctx);
