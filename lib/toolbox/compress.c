@@ -452,7 +452,11 @@ typedef struct {
 /* At start since uzlib->source_read_cb has no context, so cast uzlib pointer as struct pointer */
 _Static_assert(offsetof(gzip_decoder, uzlib) == 0, "Wrong layout");
 /* At end without specifying size, can be allocated at once with struct */
+#if UINTPTR_MAX == 0xFFFFFFFF
+_Static_assert(offsetof(gzip_decoder, dict) == sizeof(gzip_decoder), "Wrong layout");
+#else
 _Static_assert(offsetof(gzip_decoder, dict) <= sizeof(gzip_decoder), "Wrong layout");
+#endif
 
 struct CompressStreamDecoder {
     size_t stream_position;
