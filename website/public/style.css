@@ -3092,7 +3092,7 @@ dialog.modal.app-detail-modal {
   color: var(--ink);
   border: 1px solid var(--control-border);
   border-radius: 8px;
-  padding: 10px 42px 10px 38px;
+  padding: 10px 76px 10px 38px;
   font: 15px var(--sans);
 }
 
