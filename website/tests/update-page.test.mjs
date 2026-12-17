@@ -100,12 +100,15 @@ async function openPage({
   requestPort = null,
   pollConfig = null,
   savedChannel = null,
+  customTgz = null,
+  downloadChunkSize = null,
+  onDownloadChunk = null,
 } = {}) {
   if (cleanupPrevPage) {
     cleanupPrevPage();
     cleanupPrevPage = null;
   }
-  const tgz = samplePackage();
+  const tgz = customTgz ?? samplePackage();
   const sum = sha ?? createHash("sha256").update(tgz).digest("hex");
   const url = "https://flipware-fw.dev/update/" + (query ? (query.startsWith("?") ? query : "?" + query) : "");
   const dom = new JSDOM(html, { url });
@@ -179,6 +182,25 @@ async function openPage({
     if (match) {
       tgzAttempts += 1;
       if (failTgzOnce && tgzAttempts === 1) return Response.json({ error: "transient error" }, { status: 502 });
+      if (downloadChunkSize) {
+        let offset = 0;
+        let chunkIdx = 0;
+        const stream = new ReadableStream({
+          pull(controller) {
+            if (offset >= tgz.length) {
+              controller.close();
+              return;
+            }
+            const end = Math.min(tgz.length, offset + downloadChunkSize);
+            const slice = tgz.subarray(offset, end);
+            offset = end;
+            chunkIdx++;
+            if (onDownloadChunk) onDownloadChunk(chunkIdx, offset, tgz.length);
+            controller.enqueue(slice);
+          },
+        });
+        return new Response(stream, { headers: { "content-length": String(tgz.length) } });
+      }
       return new Response(tgz, { headers: { "content-length": String(tgz.length) } });
     }
     if ((reqUrl === "/api/download/flpw-test/SHA256SUMS" || reqUrl === "/api/download/flpw-dev/SHA256SUMS") && hasSums) {
@@ -2141,5 +2163,242 @@ test("/update/ preserves keyboard focus across Retry, Connect/Disconnect, Re-che
     $("stop-wait").click();
     assert.equal($("stop-wait").hidden, true);
     assert.equal(doc.activeElement, $("connect"), "cancelPolling transfers focus from #stop-wait to #connect");
+  }
+});
+
+test("coalesces download status and install progress per animation frame, deduplicates unchanged percentages, and cancels pending frames on unpack, error, and disconnect", async () => {
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCaf = globalThis.cancelAnimationFrame;
+
+  // Part 1: Immediate fallback deduplication (requestAnimationFrame undefined)
+  // Streaming a package in small chunks that map to repeated integer percentages skips duplicate setStatus writes.
+  delete globalThis.requestAnimationFrame;
+  delete globalThis.cancelAnimationFrame;
+  try {
+    const tgz = samplePackage();
+    // Choose a small chunk size (~4 bytes) so >150 chunks map to <=101 distinct integer percentages.
+    const chunkSize = Math.max(1, Math.floor(tgz.length / 220));
+    let rawChunks = 0;
+    const { $ } = await openPage({
+      customTgz: tgz,
+      downloadChunkSize: chunkSize,
+      onDownloadChunk: () => {
+        rawChunks++;
+      },
+      pollConfig: { intervalMs: 20, timeoutMs: 5000 },
+    });
+    await until(() => $("release").value === "flpw-test", "releases loaded");
+
+    let downloadStatusWrites = 0;
+    const pkgStatus = $("package-status");
+    const origAppend = pkgStatus.append.bind(pkgStatus);
+    pkgStatus.append = (...nodes) => {
+      const text = nodes.map((n) => (typeof n === "string" ? n : n?.textContent || "")).join("");
+      if (text.startsWith("Downloading ")) downloadStatusWrites++;
+      return origAppend(...nodes);
+    };
+
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connected");
+    $("install").click();
+    await until(() => !$("stop-wait").hidden, "install finished");
+
+    assert.ok(rawChunks >= 150, `expected >= 150 raw download chunks, got ${rawChunks}`);
+    assert.ok(
+      downloadStatusWrites <= 101 && downloadStatusWrites < rawChunks,
+      `expected deduplicated download status writes (<=101 and < ${rawChunks}), got ${downloadStatusWrites}`,
+    );
+    assert.match($("package-status").textContent, /flpw-test downloaded\./);
+    assert.equal($("bar").style.width, "100%");
+    $("stop-wait").click();
+  } finally {
+    if (prevRaf !== undefined) globalThis.requestAnimationFrame = prevRaf;
+    else delete globalThis.requestAnimationFrame;
+    if (prevCaf !== undefined) globalThis.cancelAnimationFrame = prevCaf;
+    else delete globalThis.cancelAnimationFrame;
+  }
+
+  // Part 2: rAF frame coalescing + cancellation on unpack, error, and disconnect
+  const frames = new Map();
+  let nextHandle = 1;
+  let rafCancels = 0;
+  globalThis.requestAnimationFrame = (cb) => {
+    const h = nextHandle++;
+    frames.set(h, cb);
+    return h;
+  };
+  globalThis.cancelAnimationFrame = (h) => {
+    if (frames.delete(h)) rafCancels++;
+  };
+  const flushOneFrame = () => {
+    const entries = [...frames.entries()];
+    frames.clear();
+    for (const [, cb] of entries) cb();
+    return entries.length;
+  };
+
+  try {
+    // Create a package with a 64 KB firmware file so installPackage emits multiple 8 KB writeFile progress callbacks.
+    const { createTgz } = await import("../public/js/flipper/tar.js");
+    const bigFw = new Uint8Array(64 * 1024);
+    bigFw.fill(0x42);
+    const manifest = [
+      "Filetype: Flipper firmware upgrade configuration",
+      "Version: 2",
+      "Info: flpw-test",
+      "Target: 7",
+      "Loader: loader.bin",
+      "Loader CRC: 00000000",
+      "Firmware: firmware.dfu",
+    ].join("\n") + "\n";
+    const bigTgz = await createTgz([
+      { name: "f7-update-flpw-test", type: "dir" },
+      { name: "f7-update-flpw-test/update.fuf", type: "file", data: new TextEncoder().encode(manifest) },
+      { name: "f7-update-flpw-test/loader.bin", type: "file", data: new Uint8Array(128) },
+      { name: "f7-update-flpw-test/firmware.dfu", type: "file", data: bigFw },
+    ]);
+
+    const chunkSize = Math.max(1, Math.floor(bigTgz.length / 80));
+    let dlChunks = 0;
+    let flushedDownloadFrame = false;
+
+    const { $, flipper } = await openPage({
+      customTgz: bigTgz,
+      downloadChunkSize: chunkSize,
+      onDownloadChunk: (idx) => {
+        dlChunks++;
+        if (idx === 40 && !flushedDownloadFrame) {
+          flushedDownloadFrame = true;
+          flushOneFrame();
+        }
+      },
+      pollConfig: { intervalMs: 20, timeoutMs: 5000 },
+    });
+    await until(() => $("release").value === "flpw-test", "releases loaded");
+
+    let downloadStatusWrites = 0;
+    const pkgStatus = $("package-status");
+    const origAppend = pkgStatus.append.bind(pkgStatus);
+    pkgStatus.append = (...nodes) => {
+      const text = nodes.map((n) => (typeof n === "string" ? n : n?.textContent || "")).join("");
+      if (text.startsWith("Downloading ")) downloadStatusWrites++;
+      return origAppend(...nodes);
+    };
+
+    let progressBarWrites = 0;
+    const progressBar = $("progress-bar");
+    const origSetAttr = progressBar.setAttribute.bind(progressBar);
+    progressBar.setAttribute = (name, value) => {
+      if (name === "aria-valuenow") progressBarWrites++;
+      return origSetAttr(name, value);
+    };
+
+    // Flush one frame during installPackage writes
+    const origHandle = flipper._handle.bind(flipper);
+    let writeMsgCount = 0;
+    let flushedInstallFrame = false;
+    flipper._handle = (m) => {
+      if (m.content === "storageWriteRequest") {
+        writeMsgCount++;
+        if (writeMsgCount === 32 && !flushedInstallFrame) {
+          flushedInstallFrame = true;
+          flushOneFrame();
+        }
+      }
+      return origHandle(m);
+    };
+
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+    const cancelsBeforeInstall = rafCancels;
+    $("install").click();
+    await until(() => !$("stop-wait").hidden, "install finished");
+
+    assert.ok(dlChunks >= 60, `expected >= 60 download chunks, got ${dlChunks}`);
+    assert.equal(downloadStatusWrites, 1, "80 download chunks with 1 frame tick should produce exactly 1 package-status write");
+    assert.match($("package-status").textContent, /flpw-test downloaded\./, "cancelled download frame did not overwrite final package-status");
+    assert.ok(writeMsgCount >= 64, `expected >= 64 writeFile chunks, got ${writeMsgCount}`);
+    // 1 mid-install frame flush + 1 immediate 100% completion flush = 2 writes
+    assert.ok(progressBarWrites <= 2, `expected <= 2 coalesced install progress writes, got ${progressBarWrites}`);
+    assert.equal($("bar").style.width, "100%");
+    assert.equal($("progress-bar").getAttribute("aria-valuenow"), "100");
+    assert.equal(frames.size, 0, "no pending animation frame left after install completes");
+    assert.ok(rafCancels > cancelsBeforeInstall, "pending download/install frames were cancelled cleanly");
+    $("stop-wait").click();
+
+    // Part 2b: Checksum fetch error mid-download cancels pending download frame cleanly
+    const { $: $sumErr } = await openPage({
+      customTgz: bigTgz,
+      downloadChunkSize: chunkSize,
+      failSums: true,
+      pollConfig: { intervalMs: 20, timeoutMs: 5000 },
+    });
+    await until(() => $sumErr("release").value === "flpw-test", "sumErr releases loaded");
+    $sumErr("connect").click();
+    await until(() => $sumErr("connect-status").textContent === "Connected.", "sumErr connected");
+    $sumErr("install").click();
+    await until(() => $sumErr("install-status").classList.contains("bad"), "checksum error shown");
+    assert.equal(frames.size, 0, "no pending download animation frame left after checksum error");
+
+    // Part 3: Install error cancels pending install frame
+    const { $: $err, flipper: errFlipper } = await openPage({
+      customTgz: bigTgz,
+      pollConfig: { intervalMs: 20, timeoutMs: 5000 },
+    });
+    await until(() => $err("release").value === "flpw-test", "err releases loaded");
+    const origErrHandle = errFlipper._handle.bind(errFlipper);
+    let errWrites = 0;
+    errFlipper._handle = (m) => {
+      if (m.content === "storageWriteRequest") {
+        errWrites++;
+        if (errWrites === 20) {
+          errFlipper._reply(m.commandId, undefined, { status: 6 }); // ERROR_STORAGE_INTERNAL
+          return;
+        }
+      }
+      return origErrHandle(m);
+    };
+    $err("connect").click();
+    await until(() => $err("connect-status").textContent === "Connected.", "err connected");
+    const cancelsBeforeErr = rafCancels;
+    $err("install").click();
+    await until(() => $err("install-status").classList.contains("bad"), "install error shown");
+    assert.equal(frames.size, 0, "no pending animation frame left after install error");
+    assert.ok(rafCancels > cancelsBeforeErr, "install catch block cancelled pending frame");
+
+    // Part 4: Unexpected disconnect mid-install cancels pending install frame
+    const { $: $disc, flipper: discFlipper, getPort: getDiscPort } = await openPage({
+      customTgz: bigTgz,
+      pollConfig: { intervalMs: 20, timeoutMs: 5000 },
+    });
+    await until(() => $disc("release").value === "flpw-test", "disc releases loaded");
+    const origDiscHandle = discFlipper._handle.bind(discFlipper);
+    let discWrites = 0;
+    let heldForDisconnect = false;
+    discFlipper._handle = (m) => {
+      if (m.content === "storageWriteRequest") {
+        discWrites++;
+        if (discWrites === 20) {
+          heldForDisconnect = true;
+          return; // hang until disconnect
+        }
+      }
+      return origDiscHandle(m);
+    };
+    $disc("connect").click();
+    await until(() => $disc("connect-status").textContent === "Connected.", "disc connected");
+    const cancelsBeforeDisc = rafCancels;
+    $disc("install").click();
+    await until(() => heldForDisconnect && frames.size === 1, "install active with pending frame");
+    getDiscPort().disconnect();
+    await until(() => $disc("install-status").classList.contains("bad"), "disconnect error shown");
+    assert.equal(frames.size, 0, "no pending animation frame left after disconnect");
+    assert.ok(rafCancels > cancelsBeforeDisc, "disconnect cancelled pending install frame");
+  } finally {
+    if (prevRaf !== undefined) globalThis.requestAnimationFrame = prevRaf;
+    else delete globalThis.requestAnimationFrame;
+    if (prevCaf !== undefined) globalThis.cancelAnimationFrame = prevCaf;
+    else delete globalThis.cancelAnimationFrame;
   }
 });

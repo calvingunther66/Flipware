@@ -1,5 +1,6 @@
 #include "tar_archive.h"
 
+#include <limits.h>
 #include <microtar.h>
 #include <storage/storage.h>
 #include <furi.h>
@@ -46,13 +47,19 @@ typedef struct TarArchive {
 
 /* Plain file backend - uncompressed, supports read and write */
 static int mtar_storage_file_write(void* stream, const void* data, unsigned size) {
-    uint16_t bytes_written = storage_file_write(stream, data, size);
-    return (bytes_written == size) ? bytes_written : MTAR_EWRITEFAIL;
+    if(size > INT_MAX) {
+        return MTAR_EWRITEFAIL;
+    }
+    size_t bytes_written = storage_file_write(stream, data, size);
+    return (bytes_written == size) ? (int)bytes_written : MTAR_EWRITEFAIL;
 }
 
 static int mtar_storage_file_read(void* stream, void* data, unsigned size) {
-    uint16_t bytes_read = storage_file_read(stream, data, size);
-    return (bytes_read == size) ? bytes_read : MTAR_EREADFAIL;
+    if(size > INT_MAX) {
+        return MTAR_EREADFAIL;
+    }
+    size_t bytes_read = storage_file_read(stream, data, size);
+    return (bytes_read == size) ? (int)bytes_read : MTAR_EREADFAIL;
 }
 
 static int mtar_storage_file_seek(void* stream, unsigned offset) {
@@ -110,6 +117,9 @@ static int mtar_compressed_file_close(void* stream) {
 }
 
 static int mtar_compressed_file_read(void* stream, void* data, unsigned size) {
+    if(size > INT_MAX) {
+        return MTAR_EREADFAIL;
+    }
     CompressedStream* compressed_stream = stream;
     bool read_success = compress_stream_decoder_read(compressed_stream->decoder, data, size);
     return read_success ? (int)size : MTAR_EREADFAIL;
@@ -355,7 +365,8 @@ static bool archive_extract_current_file(TarArchive* archive, const char* dst_pa
 
         while(!mtar_eof_data(tar)) {
             int32_t readcnt = mtar_read_data(tar, readbuf, FILE_BLOCK_SIZE);
-            if(!readcnt || !storage_file_write(out_file, readbuf, readcnt)) {
+            if(readcnt <= 0 || readcnt > FILE_BLOCK_SIZE ||
+               storage_file_write(out_file, readbuf, (size_t)readcnt) != (size_t)readcnt) {
                 success = false;
                 break;
             }
@@ -471,7 +482,7 @@ bool tar_archive_add_file(
         }
 
         success = true; // if file is empty, that's not an error
-        uint16_t bytes_read = 0;
+        size_t bytes_read = 0;
         while((bytes_read = storage_file_read(src_file, file_buffer, FILE_BLOCK_SIZE))) {
             success = tar_archive_file_add_data_block(archive, file_buffer, bytes_read);
             if(!success) {

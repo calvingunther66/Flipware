@@ -9,7 +9,8 @@
 
 #define TAG "Archive"
 
-#define SCENE_SEARCH_CUSTOM_EVENT (0UL)
+#define SCENE_SEARCH_CUSTOM_EVENT       (0UL)
+#define SCENE_SEARCH_UPDATE_INTERVAL_MS (250U)
 
 void archive_scene_search_text_input_callback(void* context) {
     ArchiveApp* archive = (ArchiveApp*)context;
@@ -50,17 +51,19 @@ uint32_t archive_scene_search_dirwalk(void* context) {
     FileInfo fileinfo;
 
     if(dir_walk_open(dir_walk, STORAGE_EXT_PATH_PREFIX)) {
+        const uint32_t update_interval = furi_ms_to_ticks(SCENE_SEARCH_UPDATE_INTERVAL_MS);
+        uint32_t last_update_tick = furi_get_tick();
         while(scene_manager_get_scene_state(archive->scene_manager, ArchiveAppSceneSearch)) {
             DirWalkResult result = dir_walk_read(dir_walk, path, &fileinfo);
             if(result == DirWalkError) {
                 archive_add_app_item(archive->browser, "/app:search/Error while searching!");
-                archive_set_item_count(archive->browser, ++count);
+                ++count;
                 break;
             }
             if(result == DirWalkLast) {
                 if(count == 1) {
                     archive_add_app_item(archive->browser, "/app:search/No results found!");
-                    archive_set_item_count(archive->browser, ++count);
+                    ++count;
                 }
                 break;
             }
@@ -69,17 +72,23 @@ uint32_t archive_scene_search_dirwalk(void* context) {
                     name, furi_string_get_cstr(path) + furi_string_search_rchar(path, '/') + 1);
                 if(strcasestr(furi_string_get_cstr(name), archive->text_store) != NULL) {
                     archive_add_file_item(archive->browser, false, furi_string_get_cstr(path));
-                    archive_set_item_count(archive->browser, ++count);
+                    ++count;
+                    uint32_t now = furi_get_tick();
+                    if((count <= MENU_ITEMS) || ((now - last_update_tick) >= update_interval)) {
+                        archive_set_item_count(archive->browser, count);
+                        last_update_tick = now;
+                    }
                 }
             }
         }
     } else {
         archive_add_app_item(archive->browser, "/app:search/Error while searching!");
-        archive_set_item_count(archive->browser, ++count);
+        ++count;
     }
     furi_string_set(
         archive_get_file_at(archive->browser, 0)->path, "/app:search/Search for files");
     scene_manager_set_scene_state(archive->scene_manager, ArchiveAppSceneSearch, false);
+    archive_set_item_count(archive->browser, count);
 
     furi_string_free(name);
     furi_string_free(path);

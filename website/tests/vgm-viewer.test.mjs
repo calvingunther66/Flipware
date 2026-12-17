@@ -135,10 +135,20 @@ async function openVgmPage({ serial, releases = [], fetchImpl } = {}) {
   const dom = new JSDOM(vgmHtml, { url: "https://flipware-fw.dev/vgm/" });
   const { window } = dom;
   const putImageCalls = [];
+  const imageDataCopySizes = [];
   const canvasEl = window.document.getElementById("vgm-canvas");
   canvasEl.getContext = () => ({
-    createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
-    putImageData: (img, x, y) => putImageCalls.push({ width: img.width, height: img.height, x, y }),
+    createImageData: (w, h) => {
+      const data = new Uint8ClampedArray(w * h * 4);
+      const origSet = data.set.bind(data);
+      data.set = (arr, offset = 0) => {
+        imageDataCopySizes.push({ length: arr.length, offset });
+        return origSet(arr, offset);
+      };
+      return { width: w, height: h, data };
+    },
+    putImageData: (img, x, y, dirtyX, dirtyY, dirtyWidth, dirtyHeight) =>
+      putImageCalls.push({ width: img.width, height: img.height, x, y, dirtyX, dirtyY, dirtyWidth, dirtyHeight }),
   });
   canvasEl.getBoundingClientRect = () => ({ left: 0, top: 0, width: 640, height: 480 });
 
@@ -167,7 +177,7 @@ async function openVgmPage({ serial, releases = [], fetchImpl } = {}) {
 
   await import(`../public/js/vgm-page.js?${Math.random()}`);
   const $ = (id) => window.document.getElementById(id);
-  return { window, $, putImageCalls };
+  return { window, $, putImageCalls, imageDataCopySizes };
 }
 
 test("/vgm/ shows compatibility warning without throwing in browsers lacking Web Serial", async () => {
@@ -597,5 +607,243 @@ test("/vgm/ links to Flipware BOOTSEL flashing docs and shows explicit notice wh
   assert.equal(apiFail.$("vgm-download-uf2").textContent, "Check Releases for VGM .uf2");
   assert.equal(apiFail.$("vgm-uf2-status").hidden, false);
   assert.match(apiFail.$("vgm-uf2-status").textContent, /Could not load release metadata/i);
+});
+
+test("vgm-protocol: reuses scratch buffer and tracks dirty row bounds across HELLO, ROW, and FRAME", () => {
+  const frames = [];
+  const dispatchedPayloads = [];
+  const parser = new VgmStreamParser({
+    onFrame: (info) =>
+      frames.push({
+        seq: info.seq,
+        dirtyMinY: info.dirtyMinY,
+        dirtyMaxY: info.dirtyMaxY,
+      }),
+  });
+
+  const initialScratch = parser._scratch;
+  const initialHdr = parser._hdr;
+  assert.equal(initialScratch.length, 4096);
+
+  const origDispatch = parser._dispatch.bind(parser);
+  parser._dispatch = (type, payload, len) => {
+    dispatchedPayloads.push({ type, payload, len });
+    return origDispatch(type, payload, len);
+  };
+
+  // HELLO with size change marks full height (0..7) dirty
+  parser.feed(makeHelloFrame(4, 8, [0xaa, 0xbb, 0xcc, 0x10, 0x20, 0x30]));
+  assert.equal(parser.dirtyMinY, 0);
+  assert.equal(parser.dirtyMaxY, 7);
+
+  // Frame 1 gets full dirty bounds and resets parser bounds to -1..-1
+  parser.feed(makeFrameMarker(1));
+  assert.deepEqual(frames[0], { seq: 1, dirtyMinY: 0, dirtyMaxY: 7 });
+  assert.equal(parser.dirtyMinY, -1);
+  assert.equal(parser.dirtyMaxY, -1);
+
+  // Partial rows out of order (row 6 then row 2), plus an out-of-range row 99 (ignored)
+  parser.feed(makeRowFrame(6, [4, 0]));
+  parser.feed(makeRowFrame(2, [2, 1, 2, 9])); // index 9 is out-of-range -> opaque black
+  parser.feed(makeRowFrame(99, [4, 0]));
+  parser.feed(makeFrameMarker(2));
+  assert.deepEqual(frames[1], { seq: 2, dirtyMinY: 2, dirtyMaxY: 6 });
+
+  // Verify 32-bit RLE output matches exact RGBA bytes (including out-of-range palette index -> opaque black)
+  const row2Off = 2 * 4 * 4;
+  assert.deepEqual([...parser.rgba.slice(row2Off, row2Off + 16)], [
+    0x10, 0x20, 0x30, 0xff,
+    0x10, 0x20, 0x30, 0xff,
+    0x00, 0x00, 0x00, 0xff,
+    0x00, 0x00, 0x00, 0xff,
+  ]);
+
+  // Empty frame (no rows since last frame) reports -1..-1
+  parser.feed(makeFrameMarker(3));
+  assert.deepEqual(frames[2], { seq: 3, dirtyMinY: -1, dirtyMaxY: -1 });
+
+  // Zero-length packet uses shared empty Uint8Array(0)
+  parser.feed(makeDeviceFrame(0x7f, new Uint8Array(0)));
+  parser.feed(makeDeviceFrame(0x7f, new Uint8Array(0)));
+  const zeroPayloads = dispatchedPayloads.filter((p) => p.type === 0x7f);
+  assert.equal(zeroPayloads.length, 2);
+  assert.equal(zeroPayloads[0].payload.length, 0);
+  assert.equal(zeroPayloads[0].payload, zeroPayloads[1].payload, "zero-length packets must share one empty Uint8Array");
+
+  // All non-empty packets reused the exact same pre-allocated scratch buffer
+  const nonEmptyPayloads = dispatchedPayloads.filter((p) => p.len > 0);
+  assert.ok(nonEmptyPayloads.length >= 6);
+  for (const item of nonEmptyPayloads) {
+    assert.equal(item.payload, initialScratch, "parser must reuse its pre-allocated scratch buffer");
+  }
+
+  // resetBuffer preserves pre-allocated buffers and clears dirty bounds
+  parser.feed(makeRowFrame(4, [4, 0]));
+  assert.equal(parser.dirtyMinY, 4);
+  parser.resetBuffer();
+  assert.equal(parser._scratch, initialScratch);
+  assert.equal(parser._hdr, initialHdr);
+  assert.equal(parser.dirtyMinY, -1);
+  assert.equal(parser.dirtyMaxY, -1);
+});
+
+test("/vgm/ opens Web Serial with 64 KiB bufferSize, coalesces dirty rows via rAF, cancels on disconnect, and throttles metaStream", async () => {
+  const openOpts = [];
+  let pushChunk;
+  let closeStream;
+
+  const mockPort = {
+    async open(opts) {
+      openOpts.push(opts);
+    },
+    async setSignals() {},
+    async close() {},
+    readable: {
+      getReader() {
+        return {
+          read() {
+            return new Promise((resolve) => {
+              pushChunk = (value) => resolve({ value, done: false });
+              closeStream = () => resolve({ value: undefined, done: true });
+            });
+          },
+          async cancel() {
+            closeStream?.();
+          },
+          releaseLock() {},
+        };
+      },
+    },
+    writable: {
+      getWriter() {
+        return {
+          async write() {},
+          releaseLock() {},
+        };
+      },
+    },
+  };
+
+  const mockSerial = {
+    async requestPort() {
+      return mockPort;
+    },
+    addEventListener() {},
+  };
+
+  // Controlled rAF queue for testing coalescing and cancellation
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCaf = globalThis.cancelAnimationFrame;
+  let nextRafId = 1;
+  const rafQueue = new Map();
+  const cancelledRafIds = [];
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextRafId++;
+    rafQueue.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    cancelledRafIds.push(id);
+    rafQueue.delete(id);
+  };
+
+  try {
+    const { window, $, putImageCalls, imageDataCopySizes } = await openVgmPage({ serial: mockSerial });
+
+    $("btn-connect").click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Verify 64 KiB serial bufferSize
+    assert.deepEqual(openOpts, [{ baudRate: 115200, bufferSize: 65536 }]);
+
+    // Helper to concatenate packets into a single chunk
+    const concat = (...parts) => {
+      const total = parts.reduce((acc, p) => acc + p.length, 0);
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const p of parts) {
+        out.set(p, off);
+        off += p.length;
+      }
+      return out;
+    };
+
+    const hello = makeHelloFrame(320, 240, [0xff, 0x8c, 0x24, 0x1c, 0x1c, 0x1a]);
+    pushChunk(concat(hello, makeRowFrame(0, [200, 0, 120, 1]), makeFrameMarker(1)));
+    await new Promise((r) => setTimeout(r, 20));
+
+    // First frame updates metaStream immediately and schedules one rAF
+    assert.equal($("vgm-meta-stream").textContent, "Row-diffed RLE (frame #1)");
+    assert.equal(putImageCalls.length, 0, "paint should wait for requestAnimationFrame");
+    assert.equal(rafQueue.size, 1);
+
+    // Flush rAF #1 -> full 320x240 upload
+    const [raf1Id, raf1Cb] = [...rafQueue.entries()][0];
+    rafQueue.delete(raf1Id);
+    raf1Cb();
+    assert.equal(putImageCalls.length, 1);
+    assert.equal(putImageCalls[0].dirtyY, 0);
+    assert.equal(putImageCalls[0].dirtyHeight, 240);
+    assert.equal(imageDataCopySizes[0].length, 320 * 240 * 4);
+
+    // Observe metaStream mutations during burst within 500ms window
+    let metaMutations = 0;
+    const metaObserver = new window.MutationObserver(() => {
+      metaMutations++;
+    });
+    metaObserver.observe($("vgm-meta-stream"), { childList: true, characterData: true, subtree: true });
+
+    // Send two partial frames before the next rAF: row 10 (frame #2) and row 25 (frame #3)
+    pushChunk(concat(makeRowFrame(10, [160, 0, 160, 1]), makeFrameMarker(2)));
+    await new Promise((r) => setTimeout(r, 10));
+    pushChunk(concat(makeRowFrame(25, [160, 1, 160, 0]), makeFrameMarker(3)));
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Coalesced into a single rAF; metaStream not mutated within 500ms window
+    assert.equal(rafQueue.size, 1, "multiple frames before rAF must coalesce into one callback");
+    assert.equal(putImageCalls.length, 1);
+    assert.equal(metaMutations, 0, "metaStream must not update on every frame within 500ms");
+    assert.equal($("vgm-meta-stream").textContent, "Row-diffed RLE (frame #1)");
+
+    // Flush coalesced rAF -> single putImageData for unioned rows 10..25 (height 16)
+    const [raf2Id, raf2Cb] = [...rafQueue.entries()][0];
+    rafQueue.delete(raf2Id);
+    raf2Cb();
+    assert.equal(putImageCalls.length, 2);
+    assert.equal(putImageCalls[1].dirtyX, 0);
+    assert.equal(putImageCalls[1].dirtyY, 10);
+    assert.equal(putImageCalls[1].dirtyWidth, 320);
+    assert.equal(putImageCalls[1].dirtyHeight, 16);
+    assert.equal(imageDataCopySizes[1].offset, 10 * 320 * 4);
+    assert.equal(imageDataCopySizes[1].length, 16 * 320 * 4);
+
+    // Unchanged frame (no dirty rows) schedules no rAF
+    pushChunk(makeFrameMarker(4));
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(rafQueue.size, 0, "frame with no dirty rows should not schedule a paint");
+
+    // Wait > 500ms -> next frame updates metaStream and schedules a rAF
+    await new Promise((r) => setTimeout(r, 520));
+    pushChunk(concat(makeRowFrame(50, [200, 0, 120, 1]), makeFrameMarker(5)));
+    await new Promise((r) => setTimeout(r, 20));
+    metaObserver.disconnect();
+    assert.equal(metaMutations, 1, "metaStream should update once after 500ms window");
+    assert.equal($("vgm-meta-stream").textContent, "Row-diffed RLE (frame #5)");
+    assert.equal(rafQueue.size, 1);
+
+    // Disconnect while rAF is pending -> cancels rAF and resets metaStream to idle
+    const pendingId = [...rafQueue.keys()][0];
+    $("btn-disconnect").click();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(cancelledRafIds.includes(pendingId), "disconnect must cancel pending requestAnimationFrame");
+    assert.equal(rafQueue.size, 0);
+    assert.equal(putImageCalls.length, 2, "cancelled rAF must not paint after disconnect");
+    assert.equal($("vgm-meta-stream").textContent, "Row-diffed RLE (idle)");
+  } finally {
+    if (prevRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = prevRaf;
+    if (prevCaf === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = prevCaf;
+  }
 });
 
