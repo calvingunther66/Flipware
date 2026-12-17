@@ -1733,3 +1733,163 @@ test("/apps/ disconnecting mid-uninstall cancels pending animation frame and cle
   await until(() => document.querySelector('[data-app-id="nfc_magic"] .app-error'), "aborted uninstall settled");
   assert.equal(pendingFrames.size, 0, "no stale progress frames scheduled after disconnect");
 });
+
+test("/apps/ detail modal preserves focus across action rebuilds during install and launch", async (t) => {
+  let releaseDownload;
+  const downloadGate = new Promise((r) => (releaseDownload = r));
+  let releaseStartApp;
+  const startAppGate = new Promise((r) => (releaseStartApp = r));
+
+  const { document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f) => {
+      const origHandle = f._handle.bind(f);
+      f._handle = (m) => {
+        if (m.content === "appStartRequest") {
+          startAppGate.then(() => origHandle(m));
+          return;
+        }
+        return origHandle(m);
+      };
+    },
+    fetchOverride: async (url, init, { defaultFetch }) => {
+      if (String(url) === "/api/apps/download/flpw-003/nfc_magic.fap") {
+        await downloadGate;
+      }
+      return defaultFetch(url, init);
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Start installing nfc_magic so the queue is busy and subghz_remote will enter the Queued… state
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+
+  const trigger = document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger');
+  trigger.focus();
+  trigger.click();
+
+  const dialog = document.getElementById("app-detail-dialog");
+  assert.ok(dialog.hasAttribute("open") || dialog.open, "detail dialog should open");
+
+  // Modal download link exposes a deterministic data-focus-key
+  const modalDownload = document.querySelector("#app-detail-actions .app-detail-download");
+  assert.ok(modalDownload, "modal should render .app-detail-download");
+  assert.equal(modalDownload.dataset.focusKey, "detail:subghz_remote:download");
+
+  // Focusing Install to SD and clicking it queues the app (disabling the button) -> focus transfers to .app-detail-download
+  const modalInstall = document.querySelector('#app-detail-actions [data-action="install"]');
+  assert.ok(modalInstall && !modalInstall.disabled, "Install to SD should be enabled");
+  modalInstall.focus();
+  assert.equal(document.activeElement, modalInstall);
+  modalInstall.click();
+
+  const queuedBtn = document.querySelector("#app-detail-actions .app-install-btn");
+  assert.equal(queuedBtn?.disabled, true, "modal install button should enter disabled Queued… state");
+  assert.equal(queuedBtn?.textContent, "Queued…");
+  const rebuiltDownload = document.querySelector("#app-detail-actions .app-detail-download");
+  assert.equal(
+    document.activeElement,
+    rebuiltDownload,
+    "focus must move to .app-detail-download instead of document.body when modal install button disables",
+  );
+
+  // When install finishes while focus is on .app-detail-download, focus stays on the rebuilt .app-detail-download
+  releaseDownload();
+  await until(
+    () => document.querySelector('#app-detail-actions [data-action="open"]'),
+    "modal actions reconciled to installed state",
+  );
+  const postInstallDownload = document.querySelector("#app-detail-actions .app-detail-download");
+  assert.equal(
+    document.activeElement,
+    postInstallDownload,
+    "focus on .app-detail-download must survive modal action rebuild by data-focus-key",
+  );
+
+  // Focusing Open on Flipper and launching disables the button -> focus transfers to .app-detail-download
+  const modalOpen = document.querySelector('#app-detail-actions [data-action="open"]');
+  modalOpen.focus();
+  assert.equal(document.activeElement, modalOpen);
+  modalOpen.click();
+
+  const duringLaunchDownload = document.querySelector("#app-detail-actions .app-detail-download");
+  assert.equal(
+    document.activeElement,
+    duringLaunchDownload,
+    "focus must transfer to .app-detail-download while Open on Flipper is disabled during launch",
+  );
+
+  // Move focus outside #app-detail-actions (to #app-detail-desc) and finish launch -> focus must not be stolen
+  const descEl = document.getElementById("app-detail-desc");
+  descEl.focus();
+  assert.equal(document.activeElement, descEl);
+  releaseStartApp();
+  await until(
+    () => document.querySelector('#app-detail-actions [data-action="open"]')?.disabled === false,
+    "launch finished and modal actions re-enabled",
+  );
+  assert.equal(
+    document.activeElement,
+    descEl,
+    "rebuilding #app-detail-actions must not steal focus from #app-detail-desc",
+  );
+});
+
+test("/apps/ detail modal restores focus by data-focus-key or toolbar fallback when renderApps detaches trigger", async (t) => {
+  const { window, document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+  });
+
+  const dialog = document.getElementById("app-detail-dialog");
+  const originalTrigger = document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger');
+  originalTrigger.focus();
+  originalTrigger.click();
+  assert.ok(dialog.hasAttribute("open") || dialog.open, "detail dialog should open");
+
+  // Trigger a full catalog rebuild while modal is open so originalTrigger is detached
+  const sortEl = document.getElementById("app-sort");
+  sortEl.value = "name";
+  sortEl.dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.equal(originalTrigger.isConnected, false, "original trigger must be detached after renderApps");
+
+  // Closing the modal restores focus to the newly rendered app:nfc_magic:detail trigger
+  document.getElementById("app-detail-close").click();
+  assert.equal(dialog.hasAttribute("open") || dialog.open, false, "detail dialog should close");
+  const rebuiltTrigger = document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger');
+  assert.ok(rebuiltTrigger && rebuiltTrigger !== originalTrigger);
+  assert.equal(
+    document.activeElement,
+    rebuiltTrigger,
+    "closing modal after renderApps must restore focus to rebuilt app:nfc_magic:detail trigger",
+  );
+
+  // Re-open the modal (verifies dialog.hidden was cleared) and filter out nfc_magic while open
+  rebuiltTrigger.click();
+  assert.ok(dialog.hasAttribute("open") || dialog.open, "detail dialog should re-open cleanly");
+  assert.equal(dialog.hidden, false, "re-opened dialog must not remain hidden");
+
+  document.querySelector('.category-btn[data-category="Sub-GHz"]').click();
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"]'), null, "nfc_magic filtered out");
+
+  // Close with Escape -> falls back to #app-search (since status bar is hidden while disconnected)
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(dialog.hasAttribute("open") || dialog.open, false, "detail dialog should close on Escape");
+  assert.equal(
+    document.activeElement,
+    document.getElementById("app-search"),
+    "closing modal when trigger app is filtered out must fall back to appToolbarFallbacks()",
+  );
+});
+
