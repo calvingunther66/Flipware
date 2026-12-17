@@ -31,11 +31,12 @@ and runs one test; a non-zero exit means it failed.
 | `view_dispatcher` | `view_dispatcher_check_id` registration, lookup, removal, and re-registration lifecycle in `view_dispatcher.c` (ASan and UBSan) |
 | `abi_superset` | `targets/f7/api_symbols.csv` and `targets/f18/api_symbols.csv` Official 88.2 symbol exports and `scripts/check_abi_superset.py` validator |
 | `tar_archive_extract` | Negative `mtar_read_data` error rejection, short `storage_file_write` failure, zero-byte and multi-block extraction, compressed stream errors, and >`UINT16_MAX` read/write non-truncation in `tar_archive.c` (ASan and UBSan) |
+| `compress_icon` | Direct in-memory heatshrink icon decompression in `lib/toolbox/compress.c`: byte-identical parity, exact-fit/overflow/truncation checks, zero `malloc`/`calloc`/`free` calls via linker wrapping, and before/after throughput benchmark (ASan and UBSan) |
 
 Run them all with `./fbt test_host` (`ARGS="host_auth"` for one) or
 `tests/host/run.sh [name...]`. Needs `gcc`, Python 3 with `cryptography`
 (`fido2` too if you want the host sign-in client data cross-check; point `PYTHON` at
-that interpreter), and the submodules `lib/mbedtls`, `lib/mlib`, and `lib/microtar`.
+that interpreter), and the submodules `lib/mbedtls`, `lib/mlib`, `lib/microtar`, and `lib/heatshrink`.
 CI: `.github/workflows/host-tests.yml`. The check reports as **`host-tests`** (the job
 id, not the workflow name). To make it a required check, use exactly that name in the
 `dev` ruleset, and change the ruleset together with the job id if the job is ever renamed.
