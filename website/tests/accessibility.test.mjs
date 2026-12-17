@@ -153,6 +153,30 @@ test("style.css defines focus-visible skip-link rules and hero h1 reset", () => 
   assert.match(css, /\.hero\s+h1/);
 });
 
+test("style.css enforces 24px minimum target height on docs TOC links", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  const tocNavMatch = css.match(/\.docs-toc\s+nav\s*\{([^}]*)\}/);
+  assert.ok(tocNavMatch, "style.css defines .docs-toc nav");
+  assert.match(tocNavMatch[1], /\bgap\s*:\s*2px\b/);
+
+  const tocLinkMatch = css.match(/\.docs-toc\s+nav\s+a\s*\{([^}]*)\}/);
+  assert.ok(tocLinkMatch, "style.css defines .docs-toc nav a");
+  assert.match(tocLinkMatch[1], /\bdisplay\s*:\s*flex\b/);
+  assert.match(tocLinkMatch[1], /\balign-items\s*:\s*center\b/);
+  assert.match(tocLinkMatch[1], /\bmin-height\s*:\s*24px\b/);
+  assert.match(tocLinkMatch[1], /\bpadding\s*:\s*3px\s+0\b/);
+
+  const tocSubMatch = css.match(/\.docs-toc\s+nav\s+a\.toc-sub\s*\{([^}]*)\}/);
+  assert.ok(tocSubMatch, "style.css defines .docs-toc nav a.toc-sub");
+  assert.match(tocSubMatch[1], /\bpadding-left\s*:\s*10px\b/);
+  assert.doesNotMatch(
+    tocSubMatch[1],
+    /\bpadding(?:-top|-bottom)?\s*:/,
+    ".docs-toc nav a.toc-sub must not override vertical padding inherited from .docs-toc nav a",
+  );
+});
+
 test("update, files, and asset-packs pages share consistent primary navigation links", () => {
   const expectedLinks = [
     ["Install", "/update/"],
