@@ -40,3 +40,8 @@ jobs:
 
       - name: "Check API version in compatibility docs"
         run: python3 scripts/check_api_docs.py
+
+      - name: "Check support links"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/check_support_links.py
