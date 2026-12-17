@@ -1065,7 +1065,7 @@ test("/asset-packs/ announces queued state, throttled progress, and completion f
       () =>
         announcements.includes("Beta Pack reflashed") &&
         window.document.querySelector('[data-pack-id="beta"] [data-action="remove"]'),
-      "beta reflashed announcement and actions restored",
+      "beta reflashed announcement and remove button",
     );
 
     // Remove Beta Pack
