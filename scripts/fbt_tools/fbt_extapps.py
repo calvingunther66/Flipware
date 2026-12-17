@@ -1,4 +1,5 @@
 import itertools
+import os
 import pathlib
 import re
 from dataclasses import dataclass, field
@@ -432,8 +433,15 @@ def _validate_app_imports(target, source, env):
 
 
 def _app_api_table_syms(env, header):
-    """Names exported by an app's API table header (API_METHOD / API_VARIABLE entries)."""
-    with open(env.Dir("#").File(header).abspath, "rt") as f:
+    """Names exported by an app's API table header (API_METHOD / API_VARIABLE entries).
+
+    The uFBT SDK ships scripts/ but not applications/, so the header is absent
+    there. Return nothing then instead of failing every external app build.
+    """
+    path = env.Dir("#").File(header).abspath
+    if not os.path.isfile(path):
+        return ()
+    with open(path, "rt") as f:
         text = f.read()
     return tuple(re.findall(r"API_(?:METHOD|VARIABLE)\(\s*(\w+)", text))
 
