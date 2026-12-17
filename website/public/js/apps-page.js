@@ -62,6 +62,30 @@ const state = {
   detailCache: new Map(), // uid -> detail payload
 };
 
+const rowCache = new Map(); // appId -> article.app-row
+const SEARCH_DEBOUNCE_MS = 100;
+const SEARCH_ANNOUNCE_DEBOUNCE_MS = 200;
+let searchDebounceTimer = null;
+
+function cancelPendingSearchRender() {
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+}
+
+function scheduleSearchRender() {
+  cancelPendingSearchRender();
+  searchDebounceTimer = setTimeout(() => {
+    searchDebounceTimer = null;
+    if (typeof document === "undefined") return;
+    renderApps({ updateChrome: false, announceDebounceMs: SEARCH_ANNOUNCE_DEBOUNCE_MS });
+  }, SEARCH_DEBOUNCE_MS);
+  if (searchDebounceTimer && typeof searchDebounceTimer === "object" && typeof searchDebounceTimer.unref === "function") {
+    searchDebounceTimer.unref();
+  }
+}
+
 const prevQueueState = new Map();
 function onQueueChange() {
   const next = new Map();
@@ -243,18 +267,20 @@ function buildAppIcon(app) {
 
 function renderCategoryFilters() {
   const counts = new Map(CATEGORIES.map((c) => [c, 0]));
-  const baseApps = filterApps(state.apps, {
-    query: "",
-    category: "All",
-    status: state.statusFilter,
-    installedMap: state.installed,
-  });
-  counts.set("All", baseApps.length);
-  for (const app of baseApps) {
+  const st = state.statusFilter || "all";
+  let total = 0;
+  for (const app of state.apps) {
+    if (st === "installed" || st === "updates") {
+      const appStatus = getAppStatus(app, state.installed);
+      if (st === "installed" && appStatus === "available") continue;
+      if (st === "updates" && appStatus !== "outdated") continue;
+    }
+    total++;
     if (counts.has(app.category)) {
       counts.set(app.category, counts.get(app.category) + 1);
     }
   }
+  counts.set("All", total);
   const buttons = [...document.querySelectorAll(".category-btn")];
   for (const btn of buttons) {
     const cat = btn.dataset.category || "All";
@@ -287,17 +313,22 @@ function formatFallbackAppName(fileName) {
 function getStatusCounts() {
   let installed = 0;
   let updates = 0;
+  let hasUnqueuedOutdated = false;
   for (const app of state.apps) {
     const st = getAppStatus(app, state.installed);
     if (st !== "available") installed++;
-    if (st === "outdated") updates++;
+    if (st === "outdated") {
+      updates++;
+      if (!hasUnqueuedOutdated && !queue.has(app.id)) {
+        hasUnqueuedOutdated = true;
+      }
+    }
   }
-  return { total: state.apps.length, installed, updates };
+  return { total: state.apps.length, installed, updates, hasUnqueuedOutdated };
 }
 
-function syncStatusFilterButtons() {
+function syncStatusFilterButtons(counts = getStatusCounts()) {
   const buttons = [...document.querySelectorAll(".status-filter-btn")];
-  const counts = getStatusCounts();
   const labels = {
     all: `All (${counts.total})`,
     installed: `Installed (${counts.installed})`,
@@ -332,12 +363,10 @@ function renderStatusBar() {
   }
 
   bar.hidden = false;
-  syncStatusFilterButtons();
+  const counts = getStatusCounts();
+  syncStatusFilterButtons(counts);
 
   if (!updateAllBtn) return;
-  const counts = getStatusCounts();
-  const outdatedApps = state.apps.filter((app) => getAppStatus(app, state.installed) === "outdated");
-  const hasUnqueuedOutdated = outdatedApps.some((app) => !queue.has(app.id));
   const shouldShow = Boolean(state.device?.sdPresent) && (counts.updates > 0 || state.updatingAll);
 
   if (!shouldShow) {
@@ -350,7 +379,8 @@ function renderStatusBar() {
   }
 
   updateAllBtn.hidden = false;
-  const shouldDisable = state.updatingAll || !state.device?.sdPresent || counts.updates === 0 || !hasUnqueuedOutdated;
+  const shouldDisable =
+    state.updatingAll || !state.device?.sdPresent || counts.updates === 0 || !counts.hasUnqueuedOutdated;
   if (shouldDisable && document.activeElement === updateAllBtn) {
     const activeFilter = document.querySelector(".status-filter-btn.active") || $("app-search");
     transferFocus(updateAllBtn, activeFilter);
@@ -528,8 +558,7 @@ const connection = new FlipperConnection({
     setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
     track("apps_connect", { result: "ok", api: device.api || "unknown" });
     renderDeviceBar();
-    renderStatusBar();
-    renderApps();
+    renderApps({ patchMounted: true });
   },
   onBeforeDisconnect: async () => {
     queue.clearPending(new Error("The Flipper was disconnected."));
@@ -544,8 +573,7 @@ const connection = new FlipperConnection({
       setStatus("connect-status", "");
     }
     renderDeviceBar();
-    renderStatusBar();
-    renderApps();
+    renderApps({ patchMounted: true });
   },
 });
 
@@ -570,8 +598,7 @@ async function refreshInstalled() {
   } catch (e) {
     log("warn", "Could not scan installed apps: " + e.message);
   }
-  renderStatusBar();
-  renderApps();
+  renderApps({ patchMounted: true });
 }
 
 async function connect() {
@@ -603,8 +630,7 @@ async function connect() {
     }
   }
   renderDeviceBar();
-  renderStatusBar();
-  renderApps();
+  renderApps({ patchMounted: true });
 }
 
 // ---- Install / Update / Uninstall Actions --------------------------------
@@ -969,6 +995,8 @@ function buildInstallButton(app) {
 function findAppRow(appId) {
   const list = $("app-list");
   if (!list) return null;
+  const cached = rowCache.get(appId);
+  if (cached) return cached.parentNode === list ? cached : null;
   for (const el of list.children) {
     if (el.dataset?.appId === appId) return el;
   }
@@ -1093,9 +1121,9 @@ function renderAppRow(app) {
   return row;
 }
 
-function patchAppRow(appId) {
+function patchAppRow(appId, appObj = null) {
   const row = findAppRow(appId);
-  const app = state.apps.find((a) => a.id === appId);
+  const app = appObj || state.apps.find((a) => a.id === appId);
   if (!row || !app) {
     renderDetailModalIfOpen(appId);
     return;
@@ -1396,7 +1424,8 @@ function appToolbarFallbacks() {
   return [document.querySelector(".status-filter-btn.active"), $("app-search")];
 }
 
-function renderApps() {
+function renderApps({ patchMounted = false, updateChrome = true, announceDebounceMs = 300 } = {}) {
+  cancelPendingSearchRender();
   const list = $("app-list");
   if (!list) return;
   const active = document.activeElement;
@@ -1406,16 +1435,19 @@ function renderApps() {
   const prevAppId = prevRow?.dataset?.appId || null;
   const prevRowIdx = prevRow ? [...list.querySelectorAll(".app-row")].indexOf(prevRow) : -1;
 
-  list.textContent = "";
   if (!state.catalogLoaded) {
+    if (list.children.length) list.replaceChildren();
     if (hadListFocus) restoreFocusKey(null, null, appToolbarFallbacks());
     return;
   }
 
-  renderStatusBar();
-  renderCategoryFilters();
+  if (updateChrome) {
+    renderStatusBar();
+    renderCategoryFilters();
+  }
 
   if (!state.apps.length) {
+    if (list.children.length) list.replaceChildren();
     announcePolite("");
     if (state.catalogFallback && state.catalogNotice) {
       setStatus("catalog-status", state.catalogNotice, "warn");
@@ -1439,6 +1471,7 @@ function renderApps() {
   });
   const visible = sortApps(filtered, state.sortBy);
   if (!visible.length) {
+    if (list.children.length) list.replaceChildren();
     announcePolite("");
     renderEmptyStatus();
     if (hadListFocus) restoreFocusKey(null, null, appToolbarFallbacks());
@@ -1453,9 +1486,50 @@ function renderApps() {
     setStatus("catalog-status", "");
   }
 
-  const frag = document.createDocumentFragment();
-  for (const app of visible) frag.append(renderAppRow(app));
-  list.append(frag);
+  const desiredNodes = [];
+  const desiredSet = new Set();
+  const needsPatch = [];
+
+  for (const app of visible) {
+    let row = rowCache.get(app.id);
+    let isNew = false;
+    if (!row) {
+      row = renderAppRow(app);
+      rowCache.set(app.id, row);
+      isNew = true;
+    }
+    const wasMounted = row.parentNode === list;
+    desiredNodes.push(row);
+    desiredSet.add(row);
+    if (!isNew && (patchMounted || !wasMounted)) {
+      needsPatch.push(app);
+    }
+  }
+
+  for (const child of [...list.children]) {
+    if (!desiredSet.has(child)) {
+      child.remove();
+    }
+  }
+
+  if (list.children.length === 0) {
+    const frag = document.createDocumentFragment();
+    for (const row of desiredNodes) frag.append(row);
+    list.append(frag);
+  } else {
+    let cursor = list.firstElementChild;
+    for (const row of desiredNodes) {
+      if (row === cursor) {
+        cursor = cursor.nextElementSibling;
+      } else {
+        list.insertBefore(row, cursor);
+      }
+    }
+  }
+
+  for (const app of needsPatch) {
+    patchAppRow(app.id, app);
+  }
 
   if (hadListFocus) {
     const sameRow = prevAppId ? findAppRow(prevAppId) : null;
@@ -1473,7 +1547,7 @@ function renderApps() {
   if (state.category && state.category !== "All") parts.push(`in ${state.category}`);
   const q = state.query.trim();
   if (q) parts.push(`matching "${q}"`);
-  announcePolite(parts.join(" "), { debounceMs: 300 });
+  announcePolite(parts.join(" "), { debounceMs: announceDebounceMs });
 }
 
 // ---- Catalog Loading -----------------------------------------------------
@@ -1533,6 +1607,7 @@ async function loadCatalog() {
     state.apiVersion = data.api_version || "88.3";
     state.sdkAsset = data.sdk_asset || null;
     state.sdkUrl = data.sdk_url || null;
+    rowCache.clear();
     state.apps = Array.isArray(data.apps) ? data.apps : [];
     state.catalogFallback = false;
     state.catalogNotice = "";
@@ -1542,7 +1617,6 @@ async function loadCatalog() {
     log("info", `Loaded ${state.apps.length} catalog app(s) for ${state.tag || "untagged"} (API ${state.apiVersion})`);
     renderSdkPanel();
     renderDeviceBar();
-    renderStatusBar();
     renderApps();
     if (state.session && state.device?.sdPresent) {
       await refreshInstalled();
@@ -1559,6 +1633,7 @@ async function loadCatalog() {
     state.apiVersion = fallback.api_version || "88.3";
     state.sdkAsset = fallback.sdk_asset;
     state.sdkUrl = fallback.sdk_url;
+    rowCache.clear();
     state.apps = fallback.apps;
     state.catalogFallback = true;
     state.catalogNotice = fallback.tag
@@ -1568,7 +1643,6 @@ async function loadCatalog() {
     log("info", `Loaded ${state.apps.length} fallback .fap asset(s) from GitHub release ${state.tag || "unknown"}`);
     renderSdkPanel();
     renderDeviceBar();
-    renderStatusBar();
     renderApps();
   } catch (ghErr) {
     log("error", `Loading catalog: ${siteError.message}; GitHub fallback: ${ghErr.message}`);
@@ -1619,7 +1693,7 @@ function init() {
   if (searchInput) {
     searchInput.addEventListener("input", (e) => {
       state.query = e.target.value;
-      renderApps();
+      scheduleSearchRender();
     });
   }
 
@@ -1627,7 +1701,7 @@ function init() {
   if (sortSelect) {
     sortSelect.addEventListener("change", (e) => {
       state.sortBy = e.target.value || "popular";
-      renderApps();
+      renderApps({ updateChrome: false });
     });
   }
 
@@ -1635,7 +1709,6 @@ function init() {
   for (const btn of filterButtons) {
     btn.addEventListener("click", () => {
       state.category = btn.dataset.category || "All";
-      renderCategoryFilters();
       renderApps();
     });
   }
@@ -1644,7 +1717,6 @@ function init() {
   for (const btn of statusButtons) {
     btn.addEventListener("click", () => {
       state.statusFilter = btn.dataset.status || "all";
-      syncStatusFilterButtons();
       renderApps();
     });
   }
