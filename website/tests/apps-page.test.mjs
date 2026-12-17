@@ -1334,6 +1334,131 @@ test("/apps/ displays degraded-mode banner when upstream is unavailable while ke
   assert.deepEqual(flipper.files.get(`${APPS_DIR}/NFC/nfc_magic.fap`), sample.bytes.get("nfc_magic.fap"));
 });
 
+test("/apps/ renderApps preserves focus by data-focus-key and row/toolbar fallbacks across connect, disconnect, and error", async (t) => {
+  let failNextConnect = false;
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, enc.encode("\x7fELF-old-subghz"));
+      f.dirs.add(`${APPS_DIR}/GPIO`);
+      f.files.set(`${APPS_DIR}/GPIO/uart_terminal.fap`, s.bytes.get("uart_terminal.fap"));
+    },
+    requestPortImpl: async () => {
+      if (failNextConnect) {
+        failNextConnect = false;
+        throw new Error("Simulated USB failure");
+      }
+      return fakePort(flipper);
+    },
+  });
+
+  // Verify deterministic data-focus-key attributes on initial row controls
+  const dlLink = document.querySelector('[data-app-id="nfc_magic"] .app-download');
+  const detailBtn = document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger');
+  const installBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]');
+  assert.equal(dlLink.dataset.focusKey, "app:nfc_magic:download");
+  assert.equal(detailBtn.dataset.focusKey, "app:nfc_magic:detail");
+  assert.equal(installBtn.dataset.focusKey, "app:nfc_magic:install");
+
+  // 1. Focus inside #app-list while connecting -> restores exact matching key
+  dlLink.focus();
+  assert.equal(document.activeElement, dlLink);
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  assert.notEqual(document.activeElement, document.body, "connect must not drop focus to document.body");
+  assert.equal(document.activeElement.dataset.focusKey, "app:nfc_magic:download");
+
+  // Verify connected status keys (update, uninstall, open)
+  assert.equal(
+    document.querySelector('[data-app-id="subghz_remote"] [data-action="update"]')?.dataset.focusKey,
+    "app:subghz_remote:update",
+  );
+  assert.equal(
+    document.querySelector('[data-app-id="subghz_remote"] [data-action="uninstall"]')?.dataset.focusKey,
+    "app:subghz_remote:uninstall",
+  );
+  assert.equal(
+    document.querySelector('[data-app-id="uart_terminal"] [data-action="open"]')?.dataset.focusKey,
+    "app:uart_terminal:open",
+  );
+
+  // 2. Focus enabled Install button, then disconnect -> button becomes disabled so focus falls back to same row's .app-download
+  const connectedInstallBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]');
+  connectedInstallBtn.focus();
+  assert.equal(document.activeElement, connectedInstallBtn);
+
+  document.getElementById("disconnect").click();
+  await until(() => document.getElementById("disconnect").hidden, "disconnected");
+
+  assert.notEqual(document.activeElement, document.body, "disconnect must not drop focus to document.body");
+  assert.equal(
+    document.activeElement.dataset.focusKey,
+    "app:nfc_magic:download",
+    "disconnecting from now-disabled install button should fall back to same row download link",
+  );
+
+  // 3. Focus inside #app-list while connection errors -> restores matching key
+  failNextConnect = true;
+  const subDetail = document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger');
+  subDetail.focus();
+  assert.equal(document.activeElement, subDetail);
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("connect-status").classList.contains("bad"), "connect error rendered");
+
+  assert.notEqual(document.activeElement, document.body, "connect error must not drop focus to document.body");
+  assert.equal(document.activeElement.dataset.focusKey, "app:subghz_remote:detail");
+});
+
+test("/apps/ renderApps leaves focus untouched on #app-search, category buttons, and status filter buttons", async (t) => {
+  const { window, document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+  });
+
+  // Search input keeps focus while filtering
+  const search = document.getElementById("app-search");
+  search.focus();
+  search.value = "nfc";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(document.activeElement, search, "typing in #app-search must keep focus on #app-search");
+
+  search.value = "";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(document.activeElement, search);
+
+  // Category filter button keeps focus when clicked
+  const nfcCategoryBtn = document.querySelector('.category-btn[data-category="NFC"]');
+  nfcCategoryBtn.focus();
+  nfcCategoryBtn.click();
+  assert.equal(document.activeElement, nfcCategoryBtn, "clicking a category button must keep focus on that button");
+
+  // Status filter button keeps focus when clicked (connected)
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const installedFilterBtn = document.querySelector('.status-filter-btn[data-status="installed"]');
+  installedFilterBtn.focus();
+  installedFilterBtn.click();
+  assert.equal(
+    document.activeElement,
+    installedFilterBtn,
+    "clicking a status filter button must keep focus on that button",
+  );
+});
+
 test("/apps/ uninstall on installed app disables row buttons, sets aria-busy, announces progress, and survives filter round-trip", async (t) => {
   let releaseDelete;
   const deleteGate = new Promise((r) => (releaseDelete = r));

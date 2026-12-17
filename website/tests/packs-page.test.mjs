@@ -1084,6 +1084,220 @@ test("/asset-packs/ announces queued state, throttled progress, and completion f
   }
 });
 
+test("/asset-packs/ moves focus to neighbor card or toolbar when single-preview or zero-preview installed card swaps to progress", async () => {
+  let releaseBeta;
+  const betaGate = new Promise((r) => (releaseBeta = r));
+
+  // Case 1: Two cards; beta has 1 preview image and is installed (no carousel buttons, no source link)
+  const { window, $ } = await openPage({
+    seedFlipper: (f, cat) => {
+      f.dirs.add(PACKS_DIR);
+      f.dirs.add(MANIFESTS_DIR);
+      f.dirs.add(`${PACKS_DIR}/Beta`);
+      f.files.set(
+        `${MANIFESTS_DIR}/beta.pack`,
+        enc.encode(JSON.stringify({ sha256: cat.shaB, folders: ["Beta"] })),
+      );
+    },
+    fetchHook: async (url, cat) => {
+      if (!url.startsWith("/api/asset-packs/download?")) return null;
+      const target = new URL(url, "https://flipware-fw.dev").searchParams.get("url");
+      const bytes = cat.bytes.get(target);
+      if (!bytes || !target.includes("beta.tar.gz")) return null;
+      const mid = Math.max(1, Math.floor(bytes.length / 2));
+      const stream = new ReadableStream({
+        async start(controller) {
+          controller.enqueue(bytes.subarray(0, mid));
+          await betaGate;
+          controller.enqueue(bytes.subarray(mid));
+          controller.close();
+        },
+      });
+      return new Response(stream, { headers: { "content-length": String(bytes.length) } });
+    },
+  });
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+  // Verify deterministic data-focus-key attributes on card controls
+  assert.equal(
+    window.document.querySelector('[data-pack-id="alpha"] .carousel-prev')?.dataset.focusKey,
+    "pack:alpha:preview-prev",
+  );
+  assert.equal(
+    window.document.querySelector('[data-pack-id="alpha"] .carousel-next')?.dataset.focusKey,
+    "pack:alpha:preview-next",
+  );
+  assert.equal(
+    window.document.querySelector('[data-pack-id="alpha"] .pack-dot')?.dataset.focusKey,
+    "pack:alpha:preview-dot:0",
+  );
+  assert.equal(
+    window.document.querySelector('[data-pack-id="alpha"] .pack-source')?.dataset.focusKey,
+    "pack:alpha:source",
+  );
+  assert.equal(
+    window.document.querySelector('[data-pack-id="alpha"] [data-action="connect"]')?.dataset.focusKey,
+    "pack:alpha:connect",
+  );
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  const reflashBtn = window.document.querySelector('[data-pack-id="beta"] [data-action="reflash"]');
+  assert.equal(reflashBtn.dataset.focusKey, "pack:beta:reflash");
+  reflashBtn.focus();
+  assert.equal(window.document.activeElement, reflashBtn);
+
+  try {
+    reflashBtn.click();
+    await until(() => window.document.querySelector('[data-pack-id="beta"] .pack-progress') !== null, "beta progress shown");
+
+    assert.notEqual(
+      window.document.activeElement,
+      window.document.body,
+      "progress swap on single-preview installed card must not drop focus to document.body",
+    );
+    assert.ok(
+      window.document.querySelector('[data-pack-id="alpha"]').contains(window.document.activeElement),
+      "focus should move to neighboring alpha card control",
+    );
+  } finally {
+    releaseBeta();
+  }
+  await until(() => window.document.querySelector('[data-pack-id="beta"] [data-action="reflash"]') !== null, "beta reflash done");
+
+  // Case 2: Single card with 0 preview images and installed -> falls back to active .filter-btn
+  let releaseSolo;
+  const soloGate = new Promise((r) => (releaseSolo = r));
+  const soloPack = {
+    ...sampleCatalog().packs[1],
+    preview_urls: [],
+  };
+  const solo = await openPage({
+    packs: [soloPack],
+    seedFlipper: (f, cat) => {
+      f.dirs.add(PACKS_DIR);
+      f.dirs.add(MANIFESTS_DIR);
+      f.dirs.add(`${PACKS_DIR}/Beta`);
+      f.files.set(
+        `${MANIFESTS_DIR}/beta.pack`,
+        enc.encode(JSON.stringify({ sha256: cat.shaB, folders: ["Beta"] })),
+      );
+    },
+    fetchHook: async (url, cat) => {
+      if (!url.startsWith("/api/asset-packs/download?")) return null;
+      const target = new URL(url, "https://flipware-fw.dev").searchParams.get("url");
+      const bytes = cat.bytes.get(target);
+      if (!bytes || !target.includes("beta.tar.gz")) return null;
+      const mid = Math.max(1, Math.floor(bytes.length / 2));
+      const stream = new ReadableStream({
+        async start(controller) {
+          controller.enqueue(bytes.subarray(0, mid));
+          await soloGate;
+          controller.enqueue(bytes.subarray(mid));
+          controller.close();
+        },
+      });
+      return new Response(stream, { headers: { "content-length": String(bytes.length) } });
+    },
+  });
+  await until(() => solo.$("packs-grid").querySelectorAll(".pack-card").length === 1, "solo card rendered");
+  solo.$("connect").click();
+  await until(() => solo.$("connect-status").textContent === "Connected.", "solo connected");
+
+  const soloReflash = solo.window.document.querySelector('[data-pack-id="beta"] [data-action="reflash"]');
+  soloReflash.focus();
+  try {
+    soloReflash.click();
+    await until(
+      () => solo.window.document.querySelector('[data-pack-id="beta"] .pack-progress') !== null,
+      "solo progress shown",
+    );
+    assert.notEqual(
+      solo.window.document.activeElement,
+      solo.window.document.body,
+      "progress swap on sole zero-preview card must not drop focus to document.body",
+    );
+    assert.equal(
+      solo.window.document.activeElement,
+      solo.window.document.querySelector(".filter-btn.active"),
+      "focus should fall back to active .filter-btn when no neighbor card exists",
+    );
+  } finally {
+    releaseSolo();
+  }
+});
+
+test("/asset-packs/ renderCards restores focus on filtered action completion and connection changes without stealing toolbar focus", async () => {
+  const { window, $ } = await openPage({
+    seedFlipper: (f, cat) => {
+      f.dirs.add(PACKS_DIR);
+      f.dirs.add(MANIFESTS_DIR);
+      f.dirs.add(`${PACKS_DIR}/AlphaOld`);
+      f.files.set(
+        `${MANIFESTS_DIR}/alpha.pack`,
+        enc.encode(JSON.stringify({ sha256: "0".repeat(64), folders: ["AlphaOld"] })),
+      );
+      f.dirs.add(`${PACKS_DIR}/Beta`);
+      f.files.set(
+        `${MANIFESTS_DIR}/beta.pack`,
+        enc.encode(JSON.stringify({ sha256: cat.shaB, folders: ["Beta"] })),
+      );
+    },
+  });
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  // 1. Switch to "Updates available" filter (only alpha is visible)
+  const updatesFilterBtn = window.document.querySelector('.filter-btn[data-filter="updates"]');
+  updatesFilterBtn.focus();
+  updatesFilterBtn.click();
+  assert.equal(window.document.activeElement, updatesFilterBtn, "clicking filter button must keep focus on it");
+  assert.equal($("packs-grid").querySelectorAll(".pack-card").length, 1);
+
+  // Focus alpha's carousel-next and trigger Update -> when finished, reconcilePackCardAfterAction removes alpha (0 cards left)
+  const alphaNext = window.document.querySelector('[data-pack-id="alpha"] .carousel-next');
+  alphaNext.focus();
+  assert.equal(window.document.activeElement, alphaNext);
+  window.document.querySelector('[data-pack-id="alpha"] [data-action="update"]').click();
+
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 0, "updated pack removed from updates filter");
+  assert.notEqual(window.document.activeElement, window.document.body, "filtered rebuild must not drop focus to body");
+  assert.equal(
+    window.document.activeElement,
+    updatesFilterBtn,
+    "empty filtered rebuild should restore focus to active .filter-btn",
+  );
+
+  // 2. Switch back to "All packs", focus pack:alpha:preview-next, and disconnect -> restores exact key
+  const allFilterBtn = window.document.querySelector('.filter-btn[data-filter="all"]');
+  allFilterBtn.click();
+  assert.equal($("packs-grid").querySelectorAll(".pack-card").length, 2);
+
+  const previewNext = window.document.querySelector('[data-pack-id="alpha"] .carousel-next');
+  previewNext.focus();
+  assert.equal(window.document.activeElement, previewNext);
+
+  $("disconnect").click();
+  await until(() => !$("connect").hidden, "disconnected");
+
+  assert.notEqual(window.document.activeElement, window.document.body, "disconnect rebuild must not drop focus to body");
+  assert.equal(
+    window.document.activeElement.dataset.focusKey,
+    "pack:alpha:preview-next",
+    "disconnect rebuild should restore focus to matching data-focus-key",
+  );
+
+  // 3. Typing in #pack-search keeps focus on #pack-search during renderCards()
+  const searchInput = $("pack-search");
+  searchInput.focus();
+  searchInput.value = "alpha";
+  searchInput.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(window.document.activeElement, searchInput, "typing in #pack-search must keep focus on #pack-search");
+});
+
 test("connect and disconnect update pack cards in place without rebuilding #packs-grid or recreating preview images", async () => {
   const { window, $ } = await openPage({
     seedFlipper: (f) => {

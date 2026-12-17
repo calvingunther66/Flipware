@@ -20,7 +20,7 @@ import {
   installApp,
   uninstallApp,
 } from "./flipper/apps.js";
-import { transferFocus } from "./flipper/focus.js";
+import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable } from "./flipper/focus.js";
 import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 
@@ -904,6 +904,7 @@ function buildInstallButton(app) {
     uninstallBtn.type = "button";
     uninstallBtn.className = "btn btn-sm app-uninstall-btn";
     uninstallBtn.dataset.action = "uninstall";
+    uninstallBtn.dataset.focusKey = `app:${app.id}:uninstall`;
     uninstallBtn.textContent = "Uninstall";
     if (appName) uninstallBtn.setAttribute("aria-label", `Uninstall ${appName}`);
     uninstallBtn.disabled = !state.device?.sdPresent;
@@ -913,6 +914,7 @@ function buildInstallButton(app) {
     updateBtn.type = "button";
     updateBtn.className = "btn primary btn-sm app-install-btn";
     updateBtn.dataset.action = "update";
+    updateBtn.dataset.focusKey = `app:${app.id}:update`;
     updateBtn.textContent = "Update";
     if (appName) updateBtn.setAttribute("aria-label", `Update ${appName}`);
     updateBtn.disabled = !state.device?.sdPresent;
@@ -926,6 +928,7 @@ function buildInstallButton(app) {
     uninstallBtn.type = "button";
     uninstallBtn.className = "btn btn-sm app-uninstall-btn";
     uninstallBtn.dataset.action = "uninstall";
+    uninstallBtn.dataset.focusKey = `app:${app.id}:uninstall`;
     uninstallBtn.textContent = "Uninstall";
     if (appName) uninstallBtn.setAttribute("aria-label", `Uninstall ${appName}`);
     uninstallBtn.disabled = !state.device?.sdPresent || state.launching.has(app.id);
@@ -935,6 +938,7 @@ function buildInstallButton(app) {
     openBtn.type = "button";
     openBtn.className = "btn primary btn-sm app-open-btn";
     openBtn.dataset.action = "open";
+    openBtn.dataset.focusKey = `app:${app.id}:open`;
     openBtn.textContent = state.launching.has(app.id) ? "Opening…" : "Open on Flipper";
     if (appName) openBtn.setAttribute("aria-label", `Open ${appName} on Flipper`);
     openBtn.disabled = !state.device?.sdPresent || state.launching.has(app.id);
@@ -947,6 +951,7 @@ function buildInstallButton(app) {
   btn.type = "button";
   btn.className = "btn primary btn-sm app-install-btn";
   btn.dataset.action = "install";
+  btn.dataset.focusKey = `app:${app.id}:install`;
   btn.textContent = "Install to SD";
   const ready = Boolean(state.session && state.device?.sdPresent && !state.catalogFallback);
   btn.disabled = !ready;
@@ -1021,6 +1026,7 @@ function renderAppRow(app) {
   const detailBtn = document.createElement("button");
   detailBtn.type = "button";
   detailBtn.className = "app-detail-trigger";
+  detailBtn.dataset.focusKey = `app:${app.id}:detail`;
   detailBtn.textContent = app.name;
   detailBtn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -1067,6 +1073,7 @@ function renderAppRow(app) {
 
   const dl = document.createElement("a");
   dl.className = "app-download";
+  dl.dataset.focusKey = `app:${app.id}:download`;
   dl.href = downloadUrlFor(app);
   dl.download = app.file || "";
   dl.textContent = "Download .fap";
@@ -1368,11 +1375,42 @@ function renderEmptyStatus() {
   }
 }
 
+function nearestAppRowControl(list, rowIndex) {
+  if (!list) return null;
+  const rows = [...list.querySelectorAll(".app-row")];
+  if (!rows.length) return null;
+  const startIdx = rowIndex >= 0 ? Math.min(rowIndex, rows.length - 1) : 0;
+  for (let offset = 0; offset < rows.length; offset++) {
+    const indices = offset === 0 ? [startIdx] : [startIdx + offset, startIdx - offset];
+    for (const idx of indices) {
+      if (idx < 0 || idx >= rows.length) continue;
+      for (const el of rows[idx].querySelectorAll("button, a[href]")) {
+        if (isFocusable(el)) return el;
+      }
+    }
+  }
+  return null;
+}
+
+function appToolbarFallbacks() {
+  return [document.querySelector(".status-filter-btn.active"), $("app-search")];
+}
+
 function renderApps() {
   const list = $("app-list");
   if (!list) return;
+  const active = document.activeElement;
+  const hadListFocus = Boolean(active && list.contains(active));
+  const prevKey = hadListFocus ? captureFocusKey(list) : null;
+  const prevRow = hadListFocus ? active.closest(".app-row") : null;
+  const prevAppId = prevRow?.dataset?.appId || null;
+  const prevRowIdx = prevRow ? [...list.querySelectorAll(".app-row")].indexOf(prevRow) : -1;
+
   list.textContent = "";
-  if (!state.catalogLoaded) return;
+  if (!state.catalogLoaded) {
+    if (hadListFocus) restoreFocusKey(null, null, appToolbarFallbacks());
+    return;
+  }
 
   renderStatusBar();
   renderCategoryFilters();
@@ -1389,6 +1427,7 @@ function renderApps() {
         "No release app catalog is published yet. Use the SDK rebuild panel below to compile any .fap for Flipware.",
       );
     }
+    if (hadListFocus) restoreFocusKey(null, null, appToolbarFallbacks());
     return;
   }
 
@@ -1402,6 +1441,7 @@ function renderApps() {
   if (!visible.length) {
     announcePolite("");
     renderEmptyStatus();
+    if (hadListFocus) restoreFocusKey(null, null, appToolbarFallbacks());
     return;
   }
 
@@ -1416,6 +1456,15 @@ function renderApps() {
   const frag = document.createDocumentFragment();
   for (const app of visible) frag.append(renderAppRow(app));
   list.append(frag);
+
+  if (hadListFocus) {
+    const sameRow = prevAppId ? findAppRow(prevAppId) : null;
+    restoreFocusKey(list, prevKey, [
+      sameRow?.querySelector(".app-download") || null,
+      nearestAppRowControl(list, prevRowIdx),
+      ...appToolbarFallbacks(),
+    ]);
+  }
 
   const noun = visible.length === 1 ? "app" : "apps";
   const parts = [`Showing ${visible.length} ${noun}`];
