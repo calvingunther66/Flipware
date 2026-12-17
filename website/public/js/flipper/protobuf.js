@@ -44,6 +44,8 @@ export const MAIN = {
   guiStopScreenStreamRequest: 21,
   guiScreenFrame: 22,
   guiSendInputEventRequest: 23,
+  guiStartVirtualDisplayRequest: 26,
+  guiStopVirtualDisplayRequest: 27,
 };
 
 const CONTENT_NAME = Object.fromEntries(Object.entries(MAIN).map(([k, v]) => [v, k]));
@@ -209,6 +211,16 @@ const BODY = {
   stopSession: () => new Uint8Array(0),
   guiStartScreenStreamRequest: () => new Uint8Array(0),
   guiStopScreenStreamRequest: () => new Uint8Array(0),
+  guiScreenFrame: (a) => encodeScreenFrame(a),
+  guiStartVirtualDisplayRequest: (a = {}) => {
+    const w = new Writer();
+    if (a.firstFrame) {
+      w.message(1, encodeScreenFrame(a.firstFrame));
+    }
+    w.bool(2, !!a.sendInput);
+    return w.finish();
+  },
+  guiStopVirtualDisplayRequest: () => new Uint8Array(0),
   guiSendInputEventRequest: (a) => {
     const w = new Writer();
     w.uint(1, a.key);
@@ -275,6 +287,13 @@ const BODY = {
     return w.finish();
   },
 };
+
+function encodeScreenFrame(a = {}) {
+  const w = new Writer();
+  w.bytesField(1, a.data);
+  w.uint(2, a.orientation);
+  return w.finish();
+}
 
 function pathOnly(a) {
   const w = new Writer();

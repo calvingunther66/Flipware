@@ -18,11 +18,12 @@ function startServer(handler) {
 }
 
 describe("post-deploy smoke check", () => {
-  it("checks all eight required production routes", () => {
+  it("checks all nine required production routes", () => {
     assert.deepEqual(ROUTES, [
       "/",
       "/apps/",
       "/asset-packs/",
+      "/paint/",
       "/files/",
       "/cli/",
       "/vgm/",

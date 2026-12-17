@@ -6,6 +6,7 @@ export const ROUTES = [
   "/",
   "/apps/",
   "/asset-packs/",
+  "/paint/",
   "/files/",
   "/cli/",
   "/vgm/",
