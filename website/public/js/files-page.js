@@ -12,6 +12,7 @@ import { createLiveScreenController } from "./flipper/remote.js";
 import { isInspectableSignalFile, parseSignalFile, createWaveformViewer } from "./flipper/signal-preview.js";
 import { isSyntaxHighlightedFile, renderHighlightedHtml } from "./flipper/syntax-highlight.js";
 import { announcePolite } from "./a11y-announce.js";
+import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -246,25 +247,35 @@ function setStatus(id, text, kind = "") {
   el.className = "status" + (kind ? " " + kind : "");
 }
 
+const progressScheduler = createProgressScheduler((_id, { stage, percent }) => {
+  const wrap = $("progress");
+  if (!wrap) return;
+  wrap.hidden = false;
+  const rounded = Math.round(percent);
+  $("bar").style.width = `${percent === 0 || percent === 100 ? percent : percent.toFixed(1)}%`;
+  const bar = $("progress-bar");
+  bar.setAttribute("aria-valuenow", String(rounded));
+  bar.setAttribute("aria-valuetext", `${rounded}%`);
+  const stageEl = $("stage");
+  if (stageEl) stageEl.textContent = stage;
+  if (stage) announcePolite(stage, { throttleMs: 1000 });
+});
+
 function setProgress(percent, stageText = "") {
   const wrap = $("progress");
   if (percent === null) {
-    wrap.hidden = true;
+    progressScheduler.cancel("transfer");
+    if (wrap) wrap.hidden = true;
     const stage = $("stage");
     if (stage) stage.textContent = "";
     return;
   }
-  wrap.hidden = false;
   const clamped = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
-  const rounded = Math.round(clamped);
-  $("bar").style.width = `${clamped === 0 || clamped === 100 ? clamped : clamped.toFixed(1)}%`;
-  const bar = $("progress-bar");
-  bar.setAttribute("aria-valuenow", String(rounded));
-  bar.setAttribute("aria-valuetext", `${rounded}%`);
-  if (stageText !== undefined) {
-    $("stage").textContent = stageText;
-    if (stageText) announcePolite(stageText, { throttleMs: 1000 });
-  }
+  const normalized = Math.round(clamped * 10) / 10;
+  progressScheduler.schedule("transfer", {
+    stage: stageText ?? "",
+    percent: normalized,
+  });
 }
 
 const dialogFocus = createDialogFocus({

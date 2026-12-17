@@ -35,6 +35,16 @@ export const USB_DISPLAY_KEY = Object.freeze({
 });
 
 const MAX_PACKET_LEN = 4096;
+const EMPTY_PAYLOAD = new Uint8Array(0);
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([0x11223344]).buffer)[0] === 0x44;
+
+function packRgba32(r, g, b, a = 0xff) {
+  return IS_LITTLE_ENDIAN
+    ? (((a & 0xff) << 24) | ((b & 0xff) << 16) | ((g & 0xff) << 8) | (r & 0xff)) >>> 0
+    : (((r & 0xff) << 24) | ((g & 0xff) << 16) | ((b & 0xff) << 8) | (a & 0xff)) >>> 0;
+}
+
+const OPAQUE_BLACK_32 = packRgba32(0, 0, 0, 0xff);
 
 function buildFrame(type, payload = null) {
   const len = payload ? payload.length : 0;
@@ -122,31 +132,41 @@ export class VgmStreamParser {
     this.height = 0;
     this.paletteCount = 0;
     this.palette = new Uint8Array(0);
+    this._palette32 = new Uint32Array(0);
     this.rgba = new Uint8ClampedArray(0);
+    this._rgba32 = new Uint32Array(0);
     this.frameSeq = 0;
+    this._hdr = new Uint8Array(HDR_LEN);
+    this._scratch = new Uint8Array(MAX_PACKET_LEN);
+    this.dirtyMinY = -1;
+    this.dirtyMaxY = -1;
     this.resetBuffer();
   }
 
   resetBuffer() {
     this._state = 0; // 0: wait MAGIC0, 1: wait MAGIC1, 2: header, 3: payload
-    this._hdr = new Uint8Array(HDR_LEN);
     this._hdrPos = 0;
     this._type = 0;
     this._len = 0;
-    this._payload = null;
     this._payloadPos = 0;
+    this.dirtyMinY = -1;
+    this.dirtyMaxY = -1;
   }
 
   feed(chunk) {
     if (!chunk || !chunk.length) return;
-    for (let i = 0; i < chunk.length; i++) {
-      const b = chunk[i];
+    const chunkLen = chunk.length;
+    const isTyped = typeof chunk.subarray === "function";
+    let i = 0;
+    while (i < chunkLen) {
       if (this._state === 0) {
+        const b = chunk[i++];
         if (b === MAGIC0) {
           this._hdr[0] = b;
           this._state = 1;
         }
       } else if (this._state === 1) {
+        const b = chunk[i++];
         if (b === MAGIC1) {
           this._hdr[1] = b;
           this._hdrPos = 2;
@@ -155,7 +175,7 @@ export class VgmStreamParser {
           this._state = 0;
         }
       } else if (this._state === 2) {
-        this._hdr[this._hdrPos++] = b;
+        this._hdr[this._hdrPos++] = chunk[i++];
         if (this._hdrPos === HDR_LEN) {
           this._type = this._hdr[2];
           this._len = this._hdr[3] | (this._hdr[4] << 8);
@@ -164,87 +184,118 @@ export class VgmStreamParser {
             continue;
           }
           if (this._len === 0) {
-            this._dispatch(this._type, new Uint8Array(0));
+            const type = this._type;
             this._state = 0;
+            this._dispatch(type, EMPTY_PAYLOAD, 0);
           } else {
-            this._payload = new Uint8Array(this._len);
             this._payloadPos = 0;
             this._state = 3;
           }
         }
       } else if (this._state === 3) {
-        this._payload[this._payloadPos++] = b;
+        const remaining = this._len - this._payloadPos;
+        const avail = chunkLen - i;
+        const copyLen = remaining < avail ? remaining : avail;
+        if (isTyped) {
+          const src = i === 0 && copyLen === chunkLen ? chunk : chunk.subarray(i, i + copyLen);
+          this._scratch.set(src, this._payloadPos);
+        } else {
+          for (let k = 0; k < copyLen; k++) {
+            this._scratch[this._payloadPos + k] = chunk[i + k];
+          }
+        }
+        this._payloadPos += copyLen;
+        i += copyLen;
         if (this._payloadPos === this._len) {
-          const payload = this._payload;
-          this._payload = null;
+          const type = this._type;
+          const len = this._len;
           this._state = 0;
-          this._dispatch(this._type, payload);
+          this._payloadPos = 0;
+          this._dispatch(type, this._scratch, len);
         }
       }
     }
   }
 
-  _dispatch(type, payload) {
+  _dispatch(type, payload, len = payload.length) {
     if (type === MSG_HELLO) {
-      this._handleHello(payload);
+      this._handleHello(payload, len);
     } else if (type === MSG_ROW) {
-      this._handleRow(payload);
+      this._handleRow(payload, len);
     } else if (type === MSG_FRAME) {
-      this._handleFrame(payload);
+      this._handleFrame(payload, len);
     }
   }
 
-  _handleHello(payload) {
-    if (payload.length < 6) return;
+  _handleHello(payload, len = payload.length) {
+    if (len < 6) return;
     const width = payload[0] | (payload[1] << 8);
     const height = payload[2] | (payload[3] << 8);
     const count = payload[4] | (payload[5] << 8);
     if (width === 0 || height === 0 || width > 1024 || height > 1024) return;
-    if (payload.length < 6 + count * 3) return;
+    if (len < 6 + count * 3) return;
 
     const sizeChanged = width !== this.width || height !== this.height;
     this.width = width;
     this.height = height;
     this.paletteCount = count;
     this.palette = payload.slice(6, 6 + count * 3);
+    const palette32 = new Uint32Array(count);
+    for (let i = 0; i < count; i++) {
+      const pOff = 6 + i * 3;
+      palette32[i] = packRgba32(payload[pOff], payload[pOff + 1], payload[pOff + 2], 0xff);
+    }
+    this._palette32 = palette32;
     if (sizeChanged) {
       this.rgba = new Uint8ClampedArray(width * height * 4);
-      for (let i = 3; i < this.rgba.length; i += 4) this.rgba[i] = 255;
+      this._rgba32 = new Uint32Array(this.rgba.buffer, this.rgba.byteOffset, width * height);
+      this._rgba32.fill(OPAQUE_BLACK_32);
+      this.dirtyMinY = 0;
+      this.dirtyMaxY = height - 1;
     }
     this.onHello?.({ width, height, paletteCount: count, palette: this.palette });
   }
 
-  _handleRow(payload) {
-    if (this.width === 0 || this.height === 0 || payload.length < 2) return;
+  _handleRow(payload, len = payload.length) {
+    if (this.width === 0 || this.height === 0 || len < 2) return;
     const y = payload[0] | (payload[1] << 8);
     if (y >= this.height) return;
 
-    const rowOffset = y * this.width * 4;
+    const width = this.width;
+    const rowStart = y * width;
+    const rgba32 = this._rgba32;
+    const palette32 = this._palette32;
+    const paletteCount = this.paletteCount;
     let x = 0;
-    for (let i = 2; i + 1 < payload.length && x < this.width; i += 2) {
+    for (let i = 2; i + 1 < len && x < width; i += 2) {
       const count = payload[i];
       const idx = payload[i + 1];
       if (count === 0) continue;
-      const pOff = idx < this.paletteCount ? idx * 3 : -1;
-      const r = pOff >= 0 ? this.palette[pOff] : 0;
-      const g = pOff >= 0 ? this.palette[pOff + 1] : 0;
-      const b = pOff >= 0 ? this.palette[pOff + 2] : 0;
-      const end = Math.min(this.width, x + count);
-      for (; x < end; x++) {
-        const dst = rowOffset + x * 4;
-        this.rgba[dst] = r;
-        this.rgba[dst + 1] = g;
-        this.rgba[dst + 2] = b;
-        this.rgba[dst + 3] = 255;
-      }
+      const color = idx < paletteCount ? palette32[idx] : OPAQUE_BLACK_32;
+      const end = x + count < width ? x + count : width;
+      rgba32.fill(color, rowStart + x, rowStart + end);
+      x = end;
     }
+    if (this.dirtyMinY < 0 || y < this.dirtyMinY) this.dirtyMinY = y;
+    if (y > this.dirtyMaxY) this.dirtyMaxY = y;
     this.onRow?.({ y });
   }
 
-  _handleFrame(payload) {
-    if (payload.length < 2 || this.width === 0 || this.height === 0) return;
+  _handleFrame(payload, len = payload.length) {
+    if (len < 2 || this.width === 0 || this.height === 0) return;
     const seq = payload[0] | (payload[1] << 8);
+    const dirtyMinY = this.dirtyMinY;
+    const dirtyMaxY = this.dirtyMaxY;
+    this.dirtyMinY = -1;
+    this.dirtyMaxY = -1;
     this.frameSeq = seq;
-    this.onFrame?.({ seq, width: this.width, height: this.height, rgba: this.rgba });
+    this.onFrame?.({
+      seq,
+      width: this.width,
+      height: this.height,
+      rgba: this.rgba,
+      dirtyMinY,
+      dirtyMaxY,
+    });
   }
 }

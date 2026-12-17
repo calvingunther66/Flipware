@@ -11,6 +11,10 @@ extern "C" {
 
 #define STORAGE_EXT_PATH_PREFIX "/ext"
 #define EXT_PATH(path)          STORAGE_EXT_PATH_PREFIX "/" path
+#define RECORD_STORAGE          "storage"
+
+void* furi_record_open(const char* name);
+void furi_record_close(const char* name);
 
 typedef struct Storage Storage;
 typedef struct File File;
