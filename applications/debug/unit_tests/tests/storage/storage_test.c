@@ -176,10 +176,78 @@ MU_TEST(storage_file_read_write_64k) {
     furi_record_close(RECORD_STORAGE);
 }
 
+typedef struct {
+    FuriSemaphore* locked;
+    FuriSemaphore* next;
+    size_t iterations;
+} StorageRapidLockCtx;
+
+static int32_t storage_file_rapid_locker(void* ctx) {
+    StorageRapidLockCtx* lock_ctx = ctx;
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+
+    for(size_t i = 0; i < lock_ctx->iterations; i++) {
+        furi_check(
+            storage_file_open(file, STORAGE_LOCKED_FILE, FSAM_READ_WRITE, FSOM_OPEN_EXISTING));
+        furi_semaphore_release(lock_ctx->locked);
+        furi_check(storage_file_close(file));
+        furi_semaphore_acquire(lock_ctx->next, FuriWaitForever);
+    }
+
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+    return 0;
+}
+
+MU_TEST(storage_file_open_not_exist) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+
+    mu_check(!storage_file_open(
+        file, UNIT_TESTS_PATH("does_not_exist.test"), FSAM_READ, FSOM_OPEN_EXISTING));
+    mu_assert_int_eq(FSE_NOT_EXIST, storage_file_get_error(file));
+
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+}
+
+MU_TEST(storage_file_open_rapid_unlock) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+    StorageRapidLockCtx lock_ctx = {
+        .locked = furi_semaphore_alloc(1, 0),
+        .next = furi_semaphore_alloc(1, 0),
+        .iterations = 20,
+    };
+
+    FuriThread* locker_thread =
+        furi_thread_alloc_ex("StorageFileRapidLocker", 2048, storage_file_rapid_locker, &lock_ctx);
+    furi_thread_start(locker_thread);
+
+    for(size_t i = 0; i < lock_ctx.iterations; i++) {
+        furi_semaphore_acquire(lock_ctx.locked, FuriWaitForever);
+        bool result =
+            storage_file_open(file, STORAGE_LOCKED_FILE, FSAM_READ_WRITE, FSOM_OPEN_EXISTING);
+        mu_assert(result, "cannot open rapidly unlocked file");
+        mu_check(storage_file_close(file));
+        furi_semaphore_release(lock_ctx.next);
+    }
+
+    mu_check(furi_thread_join(locker_thread));
+    furi_thread_free(locker_thread);
+    furi_semaphore_free(lock_ctx.locked);
+    furi_semaphore_free(lock_ctx.next);
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+}
+
 MU_TEST_SUITE(storage_file) {
     storage_file_open_lock_setup();
     MU_RUN_TEST(storage_file_open_close);
     MU_RUN_TEST(storage_file_open_lock);
+    MU_RUN_TEST(storage_file_open_not_exist);
+    MU_RUN_TEST(storage_file_open_rapid_unlock);
     storage_file_open_lock_teardown();
 }
 
@@ -361,9 +429,68 @@ MU_TEST(storage_dir_tell_seek) {
     furi_record_close(RECORD_STORAGE);
 }
 
+static int32_t storage_dir_rapid_locker(void* ctx) {
+    StorageRapidLockCtx* lock_ctx = ctx;
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+
+    for(size_t i = 0; i < lock_ctx->iterations; i++) {
+        furi_check(storage_dir_open(file, STORAGE_LOCKED_DIR));
+        furi_semaphore_release(lock_ctx->locked);
+        furi_check(storage_dir_close(file));
+        furi_semaphore_acquire(lock_ctx->next, FuriWaitForever);
+    }
+
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+    return 0;
+}
+
+MU_TEST(storage_dir_open_not_exist) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+
+    mu_check(!storage_dir_open(file, UNIT_TESTS_PATH("does_not_exist_dir")));
+    mu_assert_int_eq(FSE_NOT_EXIST, storage_file_get_error(file));
+
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+}
+
+MU_TEST(storage_dir_open_rapid_unlock) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+    StorageRapidLockCtx lock_ctx = {
+        .locked = furi_semaphore_alloc(1, 0),
+        .next = furi_semaphore_alloc(1, 0),
+        .iterations = 20,
+    };
+
+    FuriThread* locker_thread =
+        furi_thread_alloc_ex("StorageDirRapidLocker", 2048, storage_dir_rapid_locker, &lock_ctx);
+    furi_thread_start(locker_thread);
+
+    for(size_t i = 0; i < lock_ctx.iterations; i++) {
+        furi_semaphore_acquire(lock_ctx.locked, FuriWaitForever);
+        bool result = storage_dir_open(file, STORAGE_LOCKED_DIR);
+        mu_assert(result, "cannot open rapidly unlocked dir");
+        mu_check(storage_dir_close(file));
+        furi_semaphore_release(lock_ctx.next);
+    }
+
+    mu_check(furi_thread_join(locker_thread));
+    furi_thread_free(locker_thread);
+    furi_semaphore_free(lock_ctx.locked);
+    furi_semaphore_free(lock_ctx.next);
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+}
+
 MU_TEST_SUITE(storage_dir) {
     MU_RUN_TEST(storage_dir_open_close);
     MU_RUN_TEST(storage_dir_open_lock);
+    MU_RUN_TEST(storage_dir_open_not_exist);
+    MU_RUN_TEST(storage_dir_open_rapid_unlock);
     MU_RUN_TEST(storage_dir_exists_test);
     MU_RUN_TEST(storage_dir_tell_seek);
 }
