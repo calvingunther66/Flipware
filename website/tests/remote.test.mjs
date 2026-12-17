@@ -8,8 +8,18 @@ import { JSDOM } from "jsdom";
 
 import { INPUT_TYPE, SCREEN_ORIENTATION } from "../public/js/flipper/protobuf.js";
 import {
+  LCD_THEMES,
+  FRAME_BYTES,
+  decodeFrameToRgba,
+  renderScreenFrame,
+  exportScaledPngBlob,
+} from "../public/js/flipper/screen.js";
+import {
   LONG_PRESS_MS,
   REPEAT_INTERVAL_MS,
+  LCD_THEME_STORAGE_KEY,
+  DEFAULT_LCD_THEME,
+  formatScreenshotFilename,
   createInputController,
   bindRemoteButton,
   mapKeyboardEventToKey,
@@ -601,6 +611,498 @@ test("setOverlay updates persistent modal role=status when modal is open and ann
     assert.equal(polite.textContent, "Live screen unavailable");
   } finally {
     remote.destroy();
+    window.close();
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.HTMLElement = prev.HTMLElement;
+  }
+});
+
+function installMockCanvas(window, { fillCalls = [], blobPayload = "png-bytes" } = {}) {
+  const proto = window.HTMLCanvasElement.prototype;
+  const origGetContext = proto.getContext;
+  const origToDataURL = proto.toDataURL;
+  const origToBlob = proto.toBlob;
+
+  proto.getContext = function getContext(type) {
+    if (type !== "2d") return null;
+    if (!this.__mockCtx) {
+      this.__mockCtx = {
+        fillStyle: "",
+        imageSmoothingEnabled: true,
+        createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+        putImageData: (img) => {
+          this.__lastImageData = img;
+        },
+        clearRect: () => {
+          this.__lastImageData = null;
+        },
+        fillRect: (x, y, w, h) => {
+          fillCalls.push({ fillStyle: this.__mockCtx.fillStyle, x, y, w, h });
+        },
+        drawImage: () => {},
+      };
+    }
+    return this.__mockCtx;
+  };
+  proto.toDataURL = function toDataURL() {
+    return "data:image/png;base64,iVBORw0KGgo=";
+  };
+  proto.toBlob = function toBlob(cb, type = "image/png") {
+    cb(blobPayload ? new Blob([blobPayload], { type }) : null);
+  };
+
+  return () => {
+    proto.getContext = origGetContext;
+    proto.toDataURL = origToDataURL;
+    proto.toBlob = origToBlob;
+  };
+}
+
+test("LCD_THEMES, custom ink decoding, and exportScaledPngBlob produce theme-accurate output", async () => {
+  assert.deepEqual(Object.keys(LCD_THEMES).sort(), ["high-contrast", "monochrome", "orange", "white"]);
+  assert.equal(LCD_THEMES.orange.bg, "#ff8c29");
+  assert.equal(LCD_THEMES.monochrome.bg, "#c5d1be");
+  assert.equal(LCD_THEMES.white.bg, "#ffffff");
+  assert.equal(LCD_THEMES["high-contrast"].bg, "#000000");
+  assert.deepEqual(LCD_THEMES["high-contrast"].ink, [0xff, 0xff, 0xff, 0xff]);
+
+  const frame = new Uint8Array(FRAME_BYTES);
+  frame[0] = 0x01; // pixel (0, 0) active
+  const hc = decodeFrameToRgba(frame, SCREEN_ORIENTATION.HORIZONTAL, null, LCD_THEMES["high-contrast"].ink);
+  assert.deepEqual([...hc.rgba.slice(0, 4)], [255, 255, 255, 255]);
+  assert.deepEqual([...hc.rgba.slice(4, 8)], [0, 0, 0, 0]);
+
+  const dom = new JSDOM(`<!doctype html><body><canvas id="c" width="128" height="64"></canvas></body>`, {
+    url: "https://flipware-fw.dev/update/",
+  });
+  const { window } = dom;
+  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+  const fillCalls = [];
+  const restoreCanvas = installMockCanvas(window, { fillCalls });
+
+  try {
+    const canvas = window.document.getElementById("c");
+    assert.equal(renderScreenFrame(canvas, frame, SCREEN_ORIENTATION.HORIZONTAL, LCD_THEMES["high-contrast"].ink), true);
+    assert.deepEqual([...canvas.__lastImageData.data.slice(0, 4)], [255, 255, 255, 255]);
+
+    const blob = await exportScaledPngBlob(canvas, 4, { bg: LCD_THEMES.orange.bg });
+    assert.ok(blob instanceof Blob);
+    assert.equal(blob.type, "image/png");
+    assert.equal(fillCalls.at(-1)?.fillStyle, "#ff8c29");
+    assert.equal(fillCalls.at(-1)?.w, 512);
+    assert.equal(fillCalls.at(-1)?.h, 256);
+  } finally {
+    restoreCanvas();
+    window.close();
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.HTMLElement = prev.HTMLElement;
+  }
+});
+
+test("formatScreenshotFilename generates flipper-screen-YYYYMMDD-HHMMSS.png and savePng uses it with active theme bg", async () => {
+  assert.equal(
+    formatScreenshotFilename(new Date(2026, 0, 5, 9, 4, 7)),
+    "flipper-screen-20260105-090407.png",
+  );
+  assert.equal(
+    formatScreenshotFilename(new Date(2026, 11, 31, 23, 59, 58)),
+    "flipper-screen-20261231-235958.png",
+  );
+
+  const dom = new JSDOM(
+    `<!doctype html><body>
+      <div class="lcd-screen"><canvas id="screen" width="128" height="64"></canvas></div>
+      <select id="lcd-theme">
+        <option value="monochrome">Monochrome</option>
+        <option value="orange">Classic Orange</option>
+        <option value="white">White</option>
+        <option value="high-contrast">High Contrast</option>
+      </select>
+      <button id="save-png" type="button">Save PNG</button>
+    </body>`,
+    { url: "https://flipware-fw.dev/update/" },
+  );
+  const { window } = dom;
+  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+  const fillCalls = [];
+  const restoreCanvas = installMockCanvas(window, { fillCalls });
+
+  let screenCb = null;
+  const fakeSession = {
+    closed: false,
+    onScreenFrame: (cb) => {
+      screenCb = cb;
+      return () => {
+        screenCb = null;
+      };
+    },
+    startScreenStream: async () => {},
+    stopScreenStream: async () => {},
+    sendInputEvent: async () => {},
+  };
+
+  let clickedDownload = null;
+  const origClick = window.HTMLAnchorElement.prototype.click;
+  window.HTMLAnchorElement.prototype.click = function () {
+    clickedDownload = this.download;
+  };
+
+  const remote = createLiveScreenController({
+    autoStream: true,
+    inlineCanvas: window.document.getElementById("screen"),
+    inlineSaveBtn: window.document.getElementById("save-png"),
+    inlineThemeSelect: window.document.getElementById("lcd-theme"),
+  });
+
+  try {
+    await remote.attachSession(fakeSession);
+    screenCb({ data: new Uint8Array(FRAME_BYTES), orientation: SCREEN_ORIENTATION.HORIZONTAL });
+    remote.setLcdTheme("orange");
+    remote.savePng();
+
+    assert.match(clickedDownload, /^flipper-screen-\d{8}-\d{6}\.png$/);
+    assert.equal(fillCalls.at(-1)?.fillStyle, "#ff8c29");
+  } finally {
+    window.HTMLAnchorElement.prototype.click = origClick;
+    restoreCanvas();
+    remote.destroy();
+    window.close();
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.HTMLElement = prev.HTMLElement;
+  }
+});
+
+test("copyPng writes PNG Blob via ClipboardItem, announces status, and handles unavailable/denied clipboard gracefully", async () => {
+  const dom = new JSDOM(
+    `<!doctype html><body>
+      <div class="lcd-screen"><canvas id="screen" width="128" height="64"></canvas></div>
+      <button id="open" type="button">Expand</button>
+      <button id="copy-png" type="button" disabled>Copy PNG</button>
+      <button id="save-png" type="button" disabled>Save PNG</button>
+    </body>`,
+    { url: "https://flipware-fw.dev/update/" },
+  );
+  const { window } = dom;
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+    ClipboardItem: globalThis.ClipboardItem,
+    navigatorDesc: Object.getOwnPropertyDescriptor(globalThis, "navigator"),
+  };
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+  const restoreCanvas = installMockCanvas(window);
+
+  let screenCb = null;
+  const fakeSession = {
+    closed: false,
+    onScreenFrame: (cb) => {
+      screenCb = cb;
+      return () => {
+        screenCb = null;
+      };
+    },
+    startScreenStream: async () => {},
+    stopScreenStream: async () => {},
+    sendInputEvent: async () => {},
+  };
+
+  class FakeClipboardItem {
+    constructor(items) {
+      this.items = items;
+    }
+  }
+
+  let writtenItems = null;
+  let clipboardImpl = {
+    write: async (items) => {
+      writtenItems = items;
+    },
+  };
+  Object.defineProperty(globalThis, "navigator", {
+    value: { get clipboard() { return clipboardImpl; } },
+    configurable: true,
+  });
+  globalThis.ClipboardItem = FakeClipboardItem;
+
+  const copyBtn = window.document.getElementById("copy-png");
+  const openBtn = window.document.getElementById("open");
+  const remote = createLiveScreenController({
+    autoStream: true,
+    inlineCanvas: window.document.getElementById("screen"),
+    inlineCopyBtn: copyBtn,
+    inlineSaveBtn: window.document.getElementById("save-png"),
+    triggerBtn: openBtn,
+  });
+
+  try {
+    await remote.attachSession(fakeSession);
+    assert.equal(copyBtn.disabled, true, "Copy PNG stays disabled before first frame");
+    screenCb({ data: new Uint8Array(FRAME_BYTES), orientation: SCREEN_ORIENTATION.HORIZONTAL });
+    assert.equal(copyBtn.disabled, false, "Copy PNG enables once a frame arrives");
+
+    // 1. Inline copy success announces via shared polite live region
+    const okInline = await remote.copyPng();
+    assert.equal(okInline, true);
+    assert.equal(writtenItems.length, 1);
+    assert.ok(writtenItems[0] instanceof FakeClipboardItem);
+    assert.ok(writtenItems[0].items["image/png"] instanceof Blob);
+    assert.equal(window.document.getElementById("a11y-announce-polite")?.textContent, "Screenshot copied to clipboard.");
+
+    // 2. Modal copy success announces via modal statusEl
+    await remote.openModal(openBtn);
+    const dialog = remote.modal;
+    const modalStatus = dialog.querySelector(".live-modal-status");
+    const modalCopyBtn = dialog.querySelector(".live-modal-copy");
+    assert.equal(modalCopyBtn.disabled, false);
+
+    writtenItems = null;
+    const okModal = await remote.copyPng();
+    assert.equal(okModal, true);
+    assert.equal(writtenItems.length, 1);
+    assert.equal(modalStatus.textContent, "Screenshot copied to clipboard.");
+
+    // 3. Clipboard write denied/rejected -> fallback message directing to Save PNG, no throw
+    clipboardImpl = {
+      write: async () => {
+        throw new Error("Permission denied");
+      },
+    };
+    const denied = await remote.copyPng();
+    assert.equal(denied, false);
+    assert.match(modalStatus.textContent, /Save PNG/);
+
+    // 4. Clipboard API unavailable -> fallback message directing to Save PNG, no throw
+    clipboardImpl = undefined;
+    const unavail = await remote.copyPng();
+    assert.equal(unavail, false);
+    assert.match(modalStatus.textContent, /Save PNG/);
+  } finally {
+    restoreCanvas();
+    remote.destroy();
+    window.close();
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.HTMLElement = prev.HTMLElement;
+    globalThis.ClipboardItem = prev.ClipboardItem;
+    if (prev.navigatorDesc) Object.defineProperty(globalThis, "navigator", prev.navigatorDesc);
+  }
+});
+
+test("modal Ctrl+C and Cmd+C copy screenshot unless text is selected, focus is on a form control, or modal is closed", async () => {
+  const dom = new JSDOM(
+    `<!doctype html><body>
+      <div class="lcd-screen"><canvas id="screen" width="128" height="64"></canvas></div>
+      <button id="open" type="button">Expand</button>
+    </body>`,
+    { url: "https://flipware-fw.dev/update/" },
+  );
+  const { window } = dom;
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+    ClipboardItem: globalThis.ClipboardItem,
+    navigatorDesc: Object.getOwnPropertyDescriptor(globalThis, "navigator"),
+  };
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+  const restoreCanvas = installMockCanvas(window);
+
+  let screenCb = null;
+  const fakeSession = {
+    closed: false,
+    onScreenFrame: (cb) => {
+      screenCb = cb;
+      return () => {
+        screenCb = null;
+      };
+    },
+    startScreenStream: async () => {},
+    stopScreenStream: async () => {},
+    sendInputEvent: async () => {},
+  };
+
+  let writeCount = 0;
+  Object.defineProperty(globalThis, "navigator", {
+    value: {
+      clipboard: {
+        write: async () => {
+          writeCount++;
+        },
+      },
+    },
+    configurable: true,
+  });
+  globalThis.ClipboardItem = class {
+    constructor(items) {
+      this.items = items;
+    }
+  };
+
+  const openBtn = window.document.getElementById("open");
+  const remote = createLiveScreenController({
+    autoStream: true,
+    inlineCanvas: window.document.getElementById("screen"),
+    triggerBtn: openBtn,
+  });
+
+  try {
+    await remote.attachSession(fakeSession);
+    screenCb({ data: new Uint8Array(FRAME_BYTES), orientation: SCREEN_ORIENTATION.HORIZONTAL });
+
+    // Modal closed: Ctrl+C is not intercepted
+    const closedEv = new window.KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true });
+    window.document.body.dispatchEvent(closedEv);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(closedEv.defaultPrevented, false);
+    assert.equal(writeCount, 0);
+
+    // Modal open: Ctrl+C and Cmd+C copy screenshot
+    await remote.openModal(openBtn);
+    const dialog = remote.modal;
+    const bezel = dialog.querySelector(".live-modal-bezel");
+    bezel.focus();
+
+    const ctrlEv = new window.KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true });
+    bezel.dispatchEvent(ctrlEv);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(ctrlEv.defaultPrevented, true);
+    assert.equal(writeCount, 1);
+
+    const cmdEv = new window.KeyboardEvent("keydown", { key: "C", metaKey: true, bubbles: true, cancelable: true });
+    bezel.dispatchEvent(cmdEv);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(cmdEv.defaultPrevented, true);
+    assert.equal(writeCount, 2);
+
+    // Focused form control (<select>): Ctrl+C is not intercepted
+    const themeSelect = dialog.querySelector(".live-modal-theme");
+    themeSelect.focus();
+    const selectEv = new window.KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true });
+    themeSelect.dispatchEvent(selectEv);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(selectEv.defaultPrevented, false);
+    assert.equal(writeCount, 2);
+
+    // Non-empty text selection: Cmd+C is not intercepted
+    bezel.focus();
+    const origGetSelection = window.getSelection;
+    window.getSelection = () => ({ toString: () => "selected text" });
+    const selEv = new window.KeyboardEvent("keydown", { key: "c", metaKey: true, bubbles: true, cancelable: true });
+    bezel.dispatchEvent(selEv);
+    await new Promise((r) => setTimeout(r, 10));
+    window.getSelection = origGetSelection;
+    assert.equal(selEv.defaultPrevented, false);
+    assert.equal(writeCount, 2);
+  } finally {
+    restoreCanvas();
+    remote.destroy();
+    window.close();
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.HTMLElement = prev.HTMLElement;
+    globalThis.ClipboardItem = prev.ClipboardItem;
+    if (prev.navigatorDesc) Object.defineProperty(globalThis, "navigator", prev.navigatorDesc);
+  }
+});
+
+test("LCD theme persists in localStorage under flipware_lcd_theme and falls back to monochrome on unknown values or storage errors", async () => {
+  const dom = new JSDOM(
+    `<!doctype html><body>
+      <div id="inline-screen" class="lcd-screen"><canvas id="screen" width="128" height="64"></canvas></div>
+      <select id="lcd-theme">
+        <option value="monochrome">Monochrome</option>
+        <option value="orange">Classic Orange</option>
+        <option value="white">White</option>
+        <option value="high-contrast">High Contrast</option>
+      </select>
+      <button id="open" type="button">Expand</button>
+    </body>`,
+    { url: "https://flipware-fw.dev/update/" },
+  );
+  const { window } = dom;
+  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+  const restoreCanvas = installMockCanvas(window);
+
+  const fakeSession = {
+    closed: false,
+    onScreenFrame: () => () => {},
+    startScreenStream: async () => {},
+    stopScreenStream: async () => {},
+    sendInputEvent: async () => {},
+  };
+
+  try {
+    // 1. Unknown stored value falls back to monochrome
+    window.localStorage.setItem(LCD_THEME_STORAGE_KEY, "neon-purple");
+    const inlineScreen = window.document.getElementById("inline-screen");
+    const inlineSelect = window.document.getElementById("lcd-theme");
+    const openBtn = window.document.getElementById("open");
+
+    const remote1 = createLiveScreenController({
+      inlineCanvas: window.document.getElementById("screen"),
+      inlineThemeSelect: inlineSelect,
+      triggerBtn: openBtn,
+    });
+    assert.equal(remote1.lcdTheme, DEFAULT_LCD_THEME);
+    assert.equal(inlineScreen.getAttribute("data-lcd-theme"), "monochrome");
+    assert.equal(inlineSelect.value, "monochrome");
+
+    // 2. Changing inline select persists and syncs to modal
+    await remote1.attachSession(fakeSession);
+    inlineSelect.value = "high-contrast";
+    inlineSelect.dispatchEvent(new window.Event("change", { bubbles: true }));
+    assert.equal(remote1.lcdTheme, "high-contrast");
+    assert.equal(window.localStorage.getItem(LCD_THEME_STORAGE_KEY), "high-contrast");
+    assert.equal(inlineScreen.getAttribute("data-lcd-theme"), "high-contrast");
+
+    await remote1.openModal(openBtn);
+    const modalScreen = remote1.modal.querySelector(".live-modal-screen");
+    const modalSelect = remote1.modal.querySelector(".live-modal-theme");
+    assert.equal(modalScreen.getAttribute("data-lcd-theme"), "high-contrast");
+    assert.equal(modalSelect.value, "high-contrast");
+
+    // 3. Changing modal select persists and syncs back to inline
+    modalSelect.value = "orange";
+    modalSelect.dispatchEvent(new window.Event("change", { bubbles: true }));
+    assert.equal(remote1.lcdTheme, "orange");
+    assert.equal(window.localStorage.getItem(LCD_THEME_STORAGE_KEY), "orange");
+    assert.equal(inlineScreen.getAttribute("data-lcd-theme"), "orange");
+    assert.equal(inlineSelect.value, "orange");
+    remote1.destroy();
+
+    // 4. New controller restores persisted theme
+    const remote2 = createLiveScreenController({
+      inlineCanvas: window.document.getElementById("screen"),
+      inlineThemeSelect: inlineSelect,
+    });
+    assert.equal(remote2.lcdTheme, "orange");
+    assert.equal(inlineScreen.getAttribute("data-lcd-theme"), "orange");
+    remote2.destroy();
+
+    // 5. Private browsing (localStorage throws) falls back cleanly to monochrome
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new Error("SecurityError: storage disabled");
+      },
+      configurable: true,
+    });
+    const remote3 = createLiveScreenController({
+      inlineCanvas: window.document.getElementById("screen"),
+      inlineThemeSelect: inlineSelect,
+    });
+    assert.equal(remote3.lcdTheme, "monochrome");
+    assert.doesNotThrow(() => remote3.setLcdTheme("white"));
+    assert.equal(remote3.lcdTheme, "white");
+    remote3.destroy();
+  } finally {
+    restoreCanvas();
     window.close();
     globalThis.window = prev.window;
     globalThis.document = prev.document;

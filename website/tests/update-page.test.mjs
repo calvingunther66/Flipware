@@ -1156,7 +1156,7 @@ test("Save PNG: disabled until first frame, then exports 4x scaled PNG with opaq
   }
 
   assert.ok(downloaded, "Save PNG should trigger download");
-  assert.equal(downloaded.download, "flipper-screen.png");
+  assert.match(downloaded.download, /^flipper-screen-\d{8}-\d{6}\.png$/);
   assert.match(downloaded.href, /^data:image\/png;base64,/);
   assert.ok(canvasOps.fillRect.some((r) => r.w === 512 && r.h === 256), "fills 4x background before drawImage");
   assert.ok(canvasOps.drawImage.some((d) => d.w === 512 && d.h === 256), "scales 128x64 canvas by 4x");
@@ -1201,7 +1201,7 @@ test("Expand button opens 4x live screen modal with rotation, PNG export, and ke
     window.HTMLAnchorElement.prototype.click = origClick;
   }
   assert.ok(downloaded);
-  assert.equal(downloaded.download, "flipper-screen.png");
+  assert.match(downloaded.download, /^flipper-screen-\d{8}-\d{6}\.png$/);
   assert.ok(canvasOps.drawImage.some((d) => d.w === 256 && d.h === 512), "exports rotated 4x PNG");
 
   // Closing the modal on /update/ keeps the inline stream active and restores focus.
