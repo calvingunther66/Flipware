@@ -23,6 +23,7 @@ import {
 import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable } from "./flipper/focus.js";
 import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
+import { initLogToolbar } from "./log-toolbar.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -1656,6 +1657,7 @@ function init() {
 
   setupDetailDialog();
   setupSdkCopy();
+  initLogToolbar({ filename: "flipware-apps-log.txt" });
   renderSdkPanel();
   renderDeviceBar();
   renderStatusBar();

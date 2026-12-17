@@ -496,6 +496,7 @@ input[type="file"]:focus-visible {
   font: 600 12px var(--mono);
   cursor: pointer;
   line-height: 1.5;
+  text-decoration: none;
 }
 .btn-inline:hover:not(:disabled) { background: var(--bg); }
 .btn-inline:disabled { opacity: .45; cursor: not-allowed; }
