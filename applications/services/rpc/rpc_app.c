@@ -18,9 +18,35 @@ struct RpcAppSystem {
 
     uint32_t last_command_id;
     RpcAppSystemEventType last_event_type;
+
+    RpcAppSystem* next;
 };
 
+#if UINTPTR_MAX == 0xFFFFFFFF
 #define RPC_SYSTEM_APP_TEMP_ARGS_SIZE 16
+#else
+#define RPC_SYSTEM_APP_TEMP_ARGS_SIZE 24
+#endif
+
+static RpcAppSystem* rpc_app_active_list = NULL;
+
+static bool rpc_system_app_is_valid(const RpcAppSystem* rpc_app) {
+    if(!rpc_app) {
+        return false;
+    }
+
+    bool valid = false;
+    FURI_CRITICAL_ENTER();
+    for(const RpcAppSystem* cur = rpc_app_active_list; cur != NULL; cur = cur->next) {
+        if(cur == rpc_app) {
+            valid = true;
+            break;
+        }
+    }
+    FURI_CRITICAL_EXIT();
+
+    return valid;
+}
 
 static void rpc_system_app_send_state_response(
     RpcAppSystem* rpc_app,
@@ -81,24 +107,38 @@ static void rpc_system_app_start_process(const PB_Main* request, void* context) 
 
         char app_args_temp[RPC_SYSTEM_APP_TEMP_ARGS_SIZE];
         const char* app_args = request->content.app_start_request.args;
+        bool args_valid = true;
 
-        if(app_args && strcmp(app_args, "RPC") == 0) {
-            // If app is being started in RPC mode - pass RPC context via args string
-            snprintf(app_args_temp, RPC_SYSTEM_APP_TEMP_ARGS_SIZE, "RPC %08lX", (uint32_t)rpc_app);
-            app_args = app_args_temp;
+        if(app_args && strncmp(app_args, "RPC", 3) == 0) {
+            if(strcmp(app_args, "RPC") == 0) {
+                // If app is being started in RPC mode - pass RPC context via args string
+                snprintf(
+                    app_args_temp,
+                    RPC_SYSTEM_APP_TEMP_ARGS_SIZE,
+                    "RPC %08lX",
+                    (unsigned long)(uintptr_t)rpc_app);
+                app_args = app_args_temp;
+            } else {
+                FURI_LOG_E(TAG, "StartProcess: invalid RPC args");
+                args_valid = false;
+            }
         }
 
-        const LoaderStatus status = loader_start(loader, app_name, app_args, NULL);
-        if(status == LoaderStatusErrorAppStarted) {
-            result = PB_CommandStatus_ERROR_APP_SYSTEM_LOCKED;
-        } else if(status == LoaderStatusErrorInternal) {
-            result = PB_CommandStatus_ERROR_APP_CANT_START;
-        } else if(status == LoaderStatusErrorUnknownApp) {
-            result = PB_CommandStatus_ERROR_INVALID_PARAMETERS;
-        } else if(status == LoaderStatusOk) {
-            result = PB_CommandStatus_OK;
+        if(args_valid) {
+            const LoaderStatus status = loader_start(loader, app_name, app_args, NULL);
+            if(status == LoaderStatusErrorAppStarted) {
+                result = PB_CommandStatus_ERROR_APP_SYSTEM_LOCKED;
+            } else if(status == LoaderStatusErrorInternal) {
+                result = PB_CommandStatus_ERROR_APP_CANT_START;
+            } else if(status == LoaderStatusErrorUnknownApp) {
+                result = PB_CommandStatus_ERROR_INVALID_PARAMETERS;
+            } else if(status == LoaderStatusOk) {
+                result = PB_CommandStatus_OK;
+            } else {
+                furi_crash();
+            }
         } else {
-            furi_crash();
+            result = PB_CommandStatus_ERROR_INVALID_PARAMETERS;
         }
     } else {
         result = PB_CommandStatus_ERROR_INVALID_PARAMETERS;
@@ -349,17 +389,17 @@ static void rpc_system_app_data_exchange_process(const PB_Main* request, void* c
 }
 
 void rpc_system_app_send_started(RpcAppSystem* rpc_app) {
-    furi_check(rpc_app);
+    furi_check(rpc_system_app_is_valid(rpc_app));
     rpc_system_app_send_state_response(rpc_app, PB_App_AppState_APP_STARTED, "SendStarted");
 }
 
 void rpc_system_app_send_exited(RpcAppSystem* rpc_app) {
-    furi_check(rpc_app);
+    furi_check(rpc_system_app_is_valid(rpc_app));
     rpc_system_app_send_state_response(rpc_app, PB_App_AppState_APP_CLOSED, "SendExit");
 }
 
 void rpc_system_app_confirm(RpcAppSystem* rpc_app, bool result) {
-    furi_check(rpc_app);
+    furi_check(rpc_system_app_is_valid(rpc_app));
     furi_check(rpc_app->last_command_id != 0);
     /* Ensure that only commands of these types can be confirmed */
     furi_check(
@@ -389,19 +429,19 @@ void rpc_system_app_confirm(RpcAppSystem* rpc_app, bool result) {
 }
 
 void rpc_system_app_set_callback(RpcAppSystem* rpc_app, RpcAppSystemCallback callback, void* ctx) {
-    furi_check(rpc_app);
+    furi_check(rpc_system_app_is_valid(rpc_app));
 
     rpc_app->callback = callback;
     rpc_app->callback_context = ctx;
 }
 
 void rpc_system_app_set_error_code(RpcAppSystem* rpc_app, uint32_t error_code) {
-    furi_check(rpc_app);
+    furi_check(rpc_system_app_is_valid(rpc_app));
     rpc_app->error_code = error_code;
 }
 
 void rpc_system_app_set_error_text(RpcAppSystem* rpc_app, const char* error_text) {
-    furi_check(rpc_app);
+    furi_check(rpc_system_app_is_valid(rpc_app));
 
     if(rpc_app->error_text) {
         free(rpc_app->error_text);
@@ -411,14 +451,14 @@ void rpc_system_app_set_error_text(RpcAppSystem* rpc_app, const char* error_text
 }
 
 void rpc_system_app_error_reset(RpcAppSystem* rpc_app) {
-    furi_check(rpc_app);
+    furi_check(rpc_system_app_is_valid(rpc_app));
 
     rpc_system_app_set_error_code(rpc_app, 0);
     rpc_system_app_set_error_text(rpc_app, NULL);
 }
 
 void rpc_system_app_exchange_data(RpcAppSystem* rpc_app, const uint8_t* data, size_t data_size) {
-    furi_check(rpc_app);
+    furi_check(rpc_system_app_is_valid(rpc_app));
 
     PB_Main* request = malloc(sizeof(PB_Main));
 
@@ -443,6 +483,11 @@ void* rpc_system_app_alloc(RpcSession* session) {
 
     RpcAppSystem* rpc_app = malloc(sizeof(RpcAppSystem));
     rpc_app->session = session;
+
+    FURI_CRITICAL_ENTER();
+    rpc_app->next = rpc_app_active_list;
+    rpc_app_active_list = rpc_app;
+    FURI_CRITICAL_EXIT();
 
     RpcHandler rpc_handler = {
         .message_handler = NULL,
@@ -500,6 +545,22 @@ void rpc_system_app_free(void* context) {
 
     while(rpc_app->callback) {
         furi_delay_tick(1);
+    }
+
+    FURI_CRITICAL_ENTER();
+    RpcAppSystem** cur = &rpc_app_active_list;
+    while(*cur) {
+        if(*cur == rpc_app) {
+            *cur = rpc_app->next;
+            rpc_app->next = NULL;
+            break;
+        }
+        cur = &(*cur)->next;
+    }
+    FURI_CRITICAL_EXIT();
+
+    if(rpc_app->error_text) {
+        free(rpc_app->error_text);
     }
 
     free(rpc_app);
