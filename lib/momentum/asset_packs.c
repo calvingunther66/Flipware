@@ -7,11 +7,15 @@
 #include <furi_hal.h>
 #include <gui/icon_i.h>
 #include <storage/storage.h>
+#include <strings.h>
 
 #define TAG "AssetPacks"
 
-#define ICONS_FMT ASSET_PACKS_PATH "/%s/Icons/%s"
-#define FONTS_FMT ASSET_PACKS_PATH "/%s/Fonts/%s.u8f"
+#define ICONS_FMT ASSET_PACKS_PATH "/%s/Icons%s"
+#define FONTS_FMT ASSET_PACKS_PATH "/%s/Fonts/%s"
+
+#define ASSET_PACKS_MAX_ICON_DEPTH 3
+#define ASSET_PACKS_NAME_BUF_SIZE  256
 
 // See lib/u8g2/u8g2_font.c
 #define U8G2_FONT_DATA_STRUCT_SIZE 23
@@ -39,7 +43,7 @@ static void
         bool ok = storage_file_read(file, &meta, sizeof(meta)) == sizeof(meta);
         storage_file_close(file);
 
-        if(ok) {
+        if(ok && meta.frame_count > 0) {
             AnimatedIconSwap* swap =
                 malloc(sizeof(AnimatedIconSwap) + (sizeof(uint8_t*) * meta.frame_count));
             int i = 0;
@@ -79,8 +83,9 @@ static void
                 free(swap);
             }
         }
+    } else {
+        storage_file_close(file);
     }
-    storage_file_close(file);
 }
 
 typedef struct {
@@ -96,29 +101,32 @@ typedef struct {
 
 static void
     load_icon_static(const Icon* original, const char* name, FuriString* path, File* file) {
-    furi_string_printf(path, ICONS_FMT ".bmx", momentum_settings.asset_pack, name);
+    furi_string_printf(path, ICONS_FMT, momentum_settings.asset_pack, name);
     if(storage_file_open(file, furi_string_get_cstr(path), FSAM_READ, FSOM_OPEN_EXISTING)) {
         StaticIconBmxHeader header;
-        uint64_t frame_size = storage_file_size(file) - sizeof(header);
-        StaticIconSwap* swap = malloc(sizeof(StaticIconSwap) + frame_size);
+        uint64_t file_size = storage_file_size(file);
+        if(file_size >= sizeof(header)) {
+            uint64_t frame_size = file_size - sizeof(header);
+            StaticIconSwap* swap = malloc(sizeof(StaticIconSwap) + frame_size);
 
-        if(storage_file_read(file, &header, sizeof(header)) == sizeof(header) &&
-           storage_file_read(file, swap->frame, frame_size) == frame_size) {
-            FURI_CONST_ASSIGN(swap->icon.width, header.width);
-            FURI_CONST_ASSIGN(swap->icon.height, header.height);
-            FURI_CONST_ASSIGN(swap->icon.frame_count, 1);
-            FURI_CONST_ASSIGN(swap->icon.frame_rate, 0);
-            FURI_CONST_ASSIGN_PTR(swap->icon.frames, swap->frames);
-            swap->frames[0] = swap->frame;
+            if(storage_file_read(file, &header, sizeof(header)) == sizeof(header) &&
+               storage_file_read(file, swap->frame, frame_size) == frame_size) {
+                FURI_CONST_ASSIGN(swap->icon.width, header.width);
+                FURI_CONST_ASSIGN(swap->icon.height, header.height);
+                FURI_CONST_ASSIGN(swap->icon.frame_count, 1);
+                FURI_CONST_ASSIGN(swap->icon.frame_rate, 0);
+                FURI_CONST_ASSIGN_PTR(swap->icon.frames, swap->frames);
+                swap->frames[0] = swap->frame;
 
-            IconSwapList_push_back(
-                asset_packs->icons,
-                (IconSwap){
-                    .original = original,
-                    .replaced = &swap->icon,
-                });
-        } else {
-            free(swap);
+                IconSwapList_push_back(
+                    asset_packs->icons,
+                    (IconSwap){
+                        .original = original,
+                        .replaced = &swap->icon,
+                    });
+            } else {
+                free(swap);
+            }
         }
     }
     storage_file_close(file);
@@ -132,8 +140,9 @@ static void free_icon(const Icon* icon) {
     // By checking if the first frame points to later in same allocation, we
     // can tell if it is static or animated
     if(swap->frames[0] != swap->frame) {
-        for(size_t i = 0; i < swap->icon.frame_count; i++) {
-            free(swap->frames[i]);
+        AnimatedIconSwap* anim = (void*)icon;
+        for(size_t i = 0; i < anim->icon.frame_count; i++) {
+            free(anim->frames[i]);
         }
     }
     free(swap);
@@ -176,6 +185,94 @@ static const char* font_names[] = {
     [FontBatteryPercent] = "BatteryPercent",
 };
 
+static const Icon* find_icon_path(const char* rel, size_t len, bool animated) {
+    for(size_t i = 0; i < ICON_PATHS_COUNT; i++) {
+        if((ICON_PATHS[i].icon->frame_count > 1) == animated &&
+           strncasecmp(ICON_PATHS[i].path, rel, len) == 0 && ICON_PATHS[i].path[len] == '\0') {
+            return ICON_PATHS[i].icon;
+        }
+    }
+    return NULL;
+}
+
+static bool has_icon_prefix(const char* rel, size_t len) {
+    for(size_t i = 0; i < ICON_PATHS_COUNT; i++) {
+        if(strncasecmp(ICON_PATHS[i].path, rel, len) == 0 && ICON_PATHS[i].path[len] == '/') {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void load_icon_dir(
+    Storage* storage,
+    File* file,
+    FuriString* path,
+    FuriString* rel_path,
+    char* name_buf,
+    uint8_t depth) {
+    furi_string_printf(
+        path, ICONS_FMT, momentum_settings.asset_pack, furi_string_get_cstr(rel_path));
+
+    File* dir = storage_file_alloc(storage);
+    if(storage_dir_open(dir, furi_string_get_cstr(path))) {
+        FileInfo info;
+        while(storage_dir_read(dir, &info, name_buf, ASSET_PACKS_NAME_BUF_SIZE)) {
+            if(name_buf[0] == '.') continue;
+
+            size_t rel_len = furi_string_size(rel_path);
+            furi_string_cat_printf(rel_path, "/%s", name_buf);
+            const char* rel_slash = furi_string_get_cstr(rel_path);
+            const char* rel = rel_slash + 1;
+            size_t len = furi_string_size(rel_path) - 1;
+
+            if(info.flags & FSF_DIRECTORY) {
+                const Icon* icon = find_icon_path(rel, len, true);
+                if(icon) {
+                    load_icon_animated(icon, rel_slash, path, file);
+                } else if(depth < ASSET_PACKS_MAX_ICON_DEPTH && has_icon_prefix(rel, len)) {
+                    load_icon_dir(storage, file, path, rel_path, name_buf, depth + 1);
+                }
+            } else if(len > 4 && strcasecmp(rel + len - 4, ".bmx") == 0) {
+                const Icon* icon = find_icon_path(rel, len - 4, false);
+                if(icon) {
+                    load_icon_static(icon, rel_slash, path, file);
+                }
+            }
+
+            furi_string_left(rel_path, rel_len);
+        }
+    }
+    storage_dir_close(dir);
+    storage_file_free(dir);
+}
+
+static void load_fonts_dir(Storage* storage, File* file, FuriString* path, char* name_buf) {
+    furi_string_printf(path, ASSET_PACKS_PATH "/%s/Fonts", momentum_settings.asset_pack);
+    File* dir = storage_file_alloc(storage);
+    if(storage_dir_open(dir, furi_string_get_cstr(path))) {
+        FileInfo info;
+        while(storage_dir_read(dir, &info, name_buf, ASSET_PACKS_NAME_BUF_SIZE)) {
+            if(name_buf[0] == '.' || (info.flags & FSF_DIRECTORY)) continue;
+
+            size_t len = strlen(name_buf);
+            if(len <= 4 || strcasecmp(name_buf + len - 4, ".u8f") != 0) continue;
+
+            size_t stem_len = len - 4;
+            for(Font font = 0; font < FontTotalNumber; font++) {
+                if(asset_packs->fonts[font] == NULL &&
+                   strncasecmp(name_buf, font_names[font], stem_len) == 0 &&
+                   font_names[font][stem_len] == '\0') {
+                    load_font(font, name_buf, path, file);
+                    break;
+                }
+            }
+        }
+    }
+    storage_dir_close(dir);
+    storage_file_free(dir);
+}
+
 void asset_packs_init(void) {
     if(asset_packs) return;
 
@@ -191,27 +288,17 @@ void asset_packs_init(void) {
         IconSwapList_init(asset_packs->icons);
 
         File* f = storage_file_alloc(storage);
+        char* name_buf = malloc(ASSET_PACKS_NAME_BUF_SIZE);
 
-        furi_string_printf(p, ASSET_PACKS_PATH "/%s/Icons", pack);
-        if(storage_common_stat(storage, furi_string_get_cstr(p), &info) == FSE_OK &&
-           info.flags & FSF_DIRECTORY) {
-            for(size_t i = 0; i < ICON_PATHS_COUNT; i++) {
-                if(ICON_PATHS[i].icon->frame_count > 1) {
-                    load_icon_animated(ICON_PATHS[i].icon, ICON_PATHS[i].path, p, f);
-                } else {
-                    load_icon_static(ICON_PATHS[i].icon, ICON_PATHS[i].path, p, f);
-                }
-            }
+        if(ICON_PATHS_COUNT > 0) {
+            FuriString* rel_path = furi_string_alloc();
+            load_icon_dir(storage, f, p, rel_path, name_buf, 0);
+            furi_string_free(rel_path);
         }
 
-        furi_string_printf(p, ASSET_PACKS_PATH "/%s/Fonts", pack);
-        if(storage_common_stat(storage, furi_string_get_cstr(p), &info) == FSE_OK &&
-           info.flags & FSF_DIRECTORY) {
-            for(Font font = 0; font < FontTotalNumber; font++) {
-                load_font(font, font_names[font], p, f);
-            }
-        }
+        load_fonts_dir(storage, f, p, name_buf);
 
+        free(name_buf);
         storage_file_free(f);
     }
     furi_string_free(p);
@@ -239,7 +326,7 @@ void asset_packs_free(void) {
 
 const Icon* asset_packs_swap_icon(const Icon* requested) {
     if(!asset_packs) return requested;
-    if((uint32_t)requested < FLASH_BASE || (uint32_t)requested > (FLASH_BASE + FLASH_SIZE)) {
+    if((uintptr_t)requested < FLASH_BASE || (uintptr_t)requested > (FLASH_BASE + FLASH_SIZE)) {
         return requested;
     }
     for
