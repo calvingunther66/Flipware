@@ -2380,12 +2380,8 @@ test("coalesces download status and install progress per animation frame, dedupl
       if (m.content === "storageWriteRequest") {
         discWrites++;
         if (discWrites >= 20) {
-          // Drop this chunk and every later one, so the final chunk of the file is
-          // never answered and the install stays in flight until the disconnect.
-          // Dropping only one mid-file chunk let the write finish, and on a slow
-          // runner the whole install could end before the wait below saw the frame.
           heldForDisconnect = true;
-          return;
+          return; // hang until disconnect (ignore remaining chunks including final !hasNext)
         }
       }
       return origDiscHandle(m);

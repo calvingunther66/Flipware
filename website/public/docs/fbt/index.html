@@ -120,7 +120,7 @@
         <div class="docs-content">
 <p>FBT is the entry point for firmware-related commands and utilities. It is invoked by <code>./fbt</code> in the firmware project root directory. Internally, it is a wrapper around <a href="https://scons.org/">scons</a> build system.</p>
 <p>If you don&#39;t need all features of <code>fbt</code> — like building the whole firmware — and only want to build and debug a single app, you can use <a href="https://pypi.org/project/ufbt/">ufbt</a>.</p>
-<h2 id="environment">Environment<a class="heading-anchor" href="#environment" aria-hidden="true">#</a></h2>
+<h2 id="environment">Environment<a class="heading-anchor" href="#environment" aria-label="Link to section: Environment"><span aria-hidden="true">#</span></a></h2>
 <p>To use <code>fbt</code>, you only need <code>git</code> installed in your system.</p>
 <p><code>fbt</code> by default downloads and unpacks a pre-built toolchain, and then modifies environment variables for itself to use it. It does not contaminate your global system&#39;s path with the toolchain.</p>
 <blockquote><p>However, if you wish to use tools supplied with the toolchain outside <code>fbt</code>, you can open an <em>fbt shell</em>, with properly configured environment.    - On Windows, simply run <code>scripts/toolchain/fbtenv.cmd</code>.    - On Linux &amp; MacOS, run <code>source scripts/toolchain/fbtenv.sh</code> in a new shell.    - You can also type ``<code>. </code>./fbt -s env<code> </code>`` in your shell. (Keep  the &quot;.&quot; at the beginning.)</p></blockquote>
@@ -133,14 +133,14 @@
 <li>On \*nix, it&#39;s <code>$ FBT_NO_SYNC=1 ./fbt ...</code></li>
 </ul>
 <blockquote><p>There are more variables controlling basic <code>fbt</code> behavior. See <code>fbt</code> &amp; <code>fbtenv</code> scripts&#39; sources for details.</p></blockquote>
-<h2 id="invoking-fbt">Invoking FBT<a class="heading-anchor" href="#invoking-fbt" aria-hidden="true">#</a></h2>
+<h2 id="invoking-fbt">Invoking FBT<a class="heading-anchor" href="#invoking-fbt" aria-label="Link to section: Invoking FBT"><span aria-hidden="true">#</span></a></h2>
 <p>To build with FBT, call it and specify configuration options &amp; targets to build. For example:</p>
 <p><code>./fbt COMPACT=1 DEBUG=0 VERBOSE=1 updater_package copro_dist</code></p>
 <p>To run cleanup (think of <code>make clean</code>) for specified targets, add the <code>-c</code> option.</p>
-<h2 id="build-directories">Build directories<a class="heading-anchor" href="#build-directories" aria-hidden="true">#</a></h2>
+<h2 id="build-directories">Build directories<a class="heading-anchor" href="#build-directories" aria-label="Link to section: Build directories"><span aria-hidden="true">#</span></a></h2>
 <p><code>fbt</code> builds updater &amp; firmware in separate subdirectories in <code>build</code>, and their names depend on optimization settings (<code>COMPACT</code> &amp; <code>DEBUG</code> options). However, for ease of integration with IDEs, the latest built variant&#39;s directory is always linked as <code>built/latest</code>. Additionally, <code>compile_commands.json</code> is generated in that folder (it is used for code completion support in IDEs).</p>
 <p><code>build/latest</code> symlink &amp; compilation database are only updated upon <em>firmware build targets</em> — that is, when you&#39;re re-building the firmware itself. Running other tasks, like firmware flashing or building update bundles <em>for a different debug/release configuration or hardware target</em>, does not update <code>built/latest</code> dir to point to that configuration.</p>
-<h2 id="vscode-integration">VSCode integration<a class="heading-anchor" href="#vscode-integration" aria-hidden="true">#</a></h2>
+<h2 id="vscode-integration">VSCode integration<a class="heading-anchor" href="#vscode-integration" aria-label="Link to section: VSCode integration"><span aria-hidden="true">#</span></a></h2>
 <p><code>fbt</code> includes basic development environment configuration for VS Code. Run <code>./fbt vscode_dist</code> to deploy it. That will copy the initial environment configuration to the <code>.vscode</code> folder. After that, you can use that configuration by starting VS Code and choosing the firmware root folder in the &quot;File &gt; Open Folder&quot; menu.</p>
 <p>To use language servers other than the default VS Code C/C++ language server, use <code>./fbt vscode_dist LANG_SERVER=&lt;language-server&gt;</code> instead. Currently <code>fbt</code> supports the default language server (<code>cpptools</code>) and <code>clangd</code>.</p>
 <ul>
@@ -152,9 +152,9 @@
 <li>J-Link for flashing and debugging (in VSCode only). _Note that J-Link tools are not included with our toolchain and you have to <a href="https://www.segger.com/downloads/jlink/">download</a> them yourself and put them on your system&#39;s PATH._</li>
 <li>Without a supported probe, you can install firmware on Flipper using the USB installation method.</li>
 </ul>
-<h2 id="fbt-targets">FBT targets<a class="heading-anchor" href="#fbt-targets" aria-hidden="true">#</a></h2>
+<h2 id="fbt-targets">FBT targets<a class="heading-anchor" href="#fbt-targets" aria-label="Link to section: FBT targets"><span aria-hidden="true">#</span></a></h2>
 <p><code>fbt</code> keeps track of internal dependencies, so you only need to build the highest-level target you need, and <code>fbt</code> will make sure everything they depend on is up-to-date.</p>
-<h3 id="high-level-what-you-most-likely-need">High-level (what you most likely need)<a class="heading-anchor" href="#high-level-what-you-most-likely-need" aria-hidden="true">#</a></h3>
+<h3 id="high-level-what-you-most-likely-need">High-level (what you most likely need)<a class="heading-anchor" href="#high-level-what-you-most-likely-need" aria-label="Link to section: High-level (what you most likely need)"><span aria-hidden="true">#</span></a></h3>
 <ul>
 <li><code>fw_dist</code> — build &amp; publish firmware to the <code>dist</code> folder. This is a default target when no others are specified.</li>
 <li><code>fap_dist</code> — build external plugins &amp; publish to the <code>dist</code> folder.</li>
@@ -179,7 +179,7 @@
 <li><code>doxygen</code> — generate Doxygen documentation for the firmware. <code>doxy</code> target also opens web browser to view the generated documentation.</li>
 <li><code>cli</code> — start a Flipper CLI session over USB.</li>
 </ul>
-<h3 id="firmware-targets">Firmware targets<a class="heading-anchor" href="#firmware-targets" aria-hidden="true">#</a></h3>
+<h3 id="firmware-targets">Firmware targets<a class="heading-anchor" href="#firmware-targets" aria-label="Link to section: Firmware targets"><span aria-hidden="true">#</span></a></h3>
 <ul>
 <li><code>faps</code> — build all external &amp; plugin apps as <a href="/docs/apps-on-sd-card/"><code>.faps</code></a>.</li>
 <li><code>fbt</code> also defines per-app targets. For example, for an app with <code>appid=snake_game</code> target names are:</li>
@@ -192,7 +192,7 @@
 <li><code>firmware_list</code>, <code>updater_list</code> — generate source + assembler listing.</li>
 <li><code>firmware_cdb</code>, <code>updater_cdb</code> — generate a <code>compilation_database.json</code> file for external tools and IDEs. It can be created without actually building the firmware.</li>
 </ul>
-<h3 id="assets">Assets<a class="heading-anchor" href="#assets" aria-hidden="true">#</a></h3>
+<h3 id="assets">Assets<a class="heading-anchor" href="#assets" aria-label="Link to section: Assets"><span aria-hidden="true">#</span></a></h3>
 <ul>
 <li><code>resources</code> — build resources and their manifest files</li>
 <li><code>dolphin_ext</code> — process dolphin animations for the SD card</li>
@@ -201,7 +201,7 @@
 <li><code>proto_ver</code> — generate <code>.h</code> with a protobuf version</li>
 <li><code>dolphin_internal</code>, <code>dolphin_blocking</code> — generate <code>.c+.h</code> for corresponding dolphin assets</li>
 </ul>
-<h2 id="command-line-parameters">Command-line parameters<a class="heading-anchor" href="#command-line-parameters" aria-hidden="true">#</a></h2>
+<h2 id="command-line-parameters">Command-line parameters<a class="heading-anchor" href="#command-line-parameters" aria-label="Link to section: Command-line parameters"><span aria-hidden="true">#</span></a></h2>
 <ul>
 <li><code>--options optionfile.py</code> (default value <code>fbt_options.py</code>) — load a file with multiple configuration values</li>
 <li><code>--extra-int-apps=app1,app2,appN</code> — force listed apps to be built as internal with the <code>firmware</code> target</li>
@@ -209,11 +209,11 @@
 <li><code>--extra-define=A --extra-define=B=C </code> — extra global defines that will be passed to the C/C++ compiler, can be specified multiple times</li>
 <li><code>--proxy-env=VAR1,VAR2</code> — additional environment variables to expose to subprocesses spawned by <code>fbt</code>. By default, <code>fbt</code> sanitizes the execution environment and doesn&#39;t forward all inherited environment variables. You can find the list of variables that are always forwarded in the <code>environ.scons</code> file.</li>
 </ul>
-<h2 id="configuration">Configuration<a class="heading-anchor" href="#configuration" aria-hidden="true">#</a></h2>
+<h2 id="configuration">Configuration<a class="heading-anchor" href="#configuration" aria-label="Link to section: Configuration"><span aria-hidden="true">#</span></a></h2>
 <p>Default configuration variables are set in the configuration file: <code>fbt_options.py</code>. Values set in the command line have higher precedence over the configuration file.</p>
 <p>You can also create a file called <code>fbt_options_local.py</code> that will be evaluated when loading default options file, enabling persistent overriding of  default options without modifying default configuration.</p>
 <p>You can find out available options with <code>./fbt -h</code>.</p>
-<h3 id="firmware-application-set">Firmware application set<a class="heading-anchor" href="#firmware-application-set" aria-hidden="true">#</a></h3>
+<h3 id="firmware-application-set">Firmware application set<a class="heading-anchor" href="#firmware-application-set" aria-label="Link to section: Firmware application set"><span aria-hidden="true">#</span></a></h3>
 <p>You can create customized firmware builds by modifying the list of apps to be included in the build. App presets are configured with the <code>FIRMWARE_APPS</code> option, which is a <code>map(configuration_name:str → application_list:tuple(str))</code>. To specify an app set to use in the build, set <code>FIRMWARE_APP_SET</code> to its name. For example, to build a firmware image with unit tests, run <code>./fbt FIRMWARE_APP_SET=unit_tests</code>.</p>
 <p>Check out <code>fbt_options.py</code> for details.</p>
         </div>

@@ -348,6 +348,40 @@ test("modal file editor uses a viewport-bounded flex column so short viewports d
   assert.match(shortViewportMatch[1], /\.editor-footer\s*\{[^}]*padding:/);
 });
 
+test("docs heading anchors omit aria-hidden on links and expose non-empty aria-label names", () => {
+  const docsArticlePages = pages.filter((p) => p.file.startsWith("docs/") && p.file !== "docs/index.html");
+  assert.equal(docsArticlePages.length, 15, "expected 15 generated docs article pages");
+
+  let totalAnchors = 0;
+
+  for (const page of pages) {
+    const doc = loadPage(page);
+    const hiddenAnchors = doc.querySelectorAll('a.heading-anchor[aria-hidden="true"]');
+    assert.equal(
+      hiddenAnchors.length,
+      0,
+      `${page.file}: must not emit focusable a.heading-anchor[aria-hidden="true"] links`,
+    );
+
+    const anchors = [...doc.querySelectorAll("a.heading-anchor")];
+    totalAnchors += anchors.length;
+    for (const anchor of anchors) {
+      const label = (anchor.getAttribute("aria-label") || "").trim();
+      assert.ok(label.length > 0, `${page.file}: heading anchor ${anchor.getAttribute("href")} has non-empty aria-label`);
+      assert.match(label, /^Link to section\b/, `${page.file}: heading anchor aria-label describes section permalink`);
+      assert.equal(anchor.getAttribute("aria-hidden"), null, `${page.file}: heading anchor does not set aria-hidden`);
+      const glyph = anchor.querySelector('span[aria-hidden="true"]');
+      assert.ok(glyph, `${page.file}: heading anchor wraps decorative # in <span aria-hidden="true">`);
+      assert.equal(glyph.textContent, "#");
+    }
+  }
+
+  assert.ok(totalAnchors > 0, "generated docs pages contain heading anchors");
+
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+  assert.match(css, /\.heading-anchor:focus-visible\s*\{[^}]*opacity:\s*1;/);
+});
+
 test("apps actions and docs prose enforce 320px reflow containment while preserving pre code and table scrolling", () => {
   const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
 
