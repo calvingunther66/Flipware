@@ -31,6 +31,8 @@ const track = (name, params) => {
 
 const REPO_RELEASES_BASE = "https://github.com/calvingunther66/Flipware/releases";
 const SDK_ASSET_RE = /^flipper-z-f7-sdk-[A-Za-z0-9._-]+\.zip$/;
+const VALID_SORTS = new Set(["popular", "updated", "name"]);
+const VALID_STATUSES = new Set(["all", "installed", "updates"]);
 
 const state = {
   tag: null,
@@ -47,6 +49,7 @@ const state = {
   category: "All",
   sortBy: "popular", // "popular" | "updated" | "name"
   statusFilter: "all", // "all" | "installed" | "updates"
+  pendingStatusFilter: null,
   transport: null,
   session: null,
   device: null,
@@ -58,9 +61,130 @@ const state = {
   errors: new Map(), // app.id -> string
   launching: new Set(), // app.id currently launching
   detailAppId: null,
+  pendingAppId: null,
   detailTriggerEl: null,
   detailCache: new Map(), // uid -> detail payload
 };
+
+let detailCopyTimer = null;
+
+function isDeviceConnected() {
+  return Boolean(state.session && state.device && !state.catalogFallback);
+}
+
+function parseCatalogUrlParams(search = window.location.search) {
+  const params = new URLSearchParams(search);
+  const rawQuery = params.get("q") || "";
+  const rawCategory = (params.get("category") || "").trim();
+  const category =
+    CATEGORIES.find((c) => c.toLowerCase() === rawCategory.toLowerCase()) || "All";
+  const rawSort = (params.get("sort") || "").trim().toLowerCase();
+  const sortBy = VALID_SORTS.has(rawSort) ? rawSort : "popular";
+  const rawStatus = (params.get("status") || "").trim().toLowerCase();
+  const statusFilter = VALID_STATUSES.has(rawStatus) ? rawStatus : "all";
+  const appId = (params.get("app") || "").trim() || null;
+  return { query: rawQuery, category, sortBy, statusFilter, appId };
+}
+
+function syncUrlFromState() {
+  try {
+    const url = new URL(window.location.href);
+    const q = state.query.trim();
+    if (q) url.searchParams.set("q", q);
+    else url.searchParams.delete("q");
+
+    if (state.category && state.category !== "All") url.searchParams.set("category", state.category);
+    else url.searchParams.delete("category");
+
+    if (state.sortBy && state.sortBy !== "popular") url.searchParams.set("sort", state.sortBy);
+    else url.searchParams.delete("sort");
+
+    if (state.statusFilter && state.statusFilter !== "all" && isDeviceConnected()) {
+      url.searchParams.set("status", state.statusFilter);
+    } else {
+      url.searchParams.delete("status");
+    }
+
+    if (state.detailAppId) url.searchParams.set("app", state.detailAppId);
+    else url.searchParams.delete("app");
+
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  } catch {
+    // Ignore history errors in restricted environments.
+  }
+}
+
+function buildShareableAppUrl(appId) {
+  const url = new URL(window.location.href);
+  url.search = "";
+  url.hash = "";
+  if (appId) url.searchParams.set("app", appId);
+  return url.toString();
+}
+
+function applyUrlStateToControls() {
+  const searchInput = $("app-search");
+  if (searchInput && searchInput.value !== state.query) {
+    searchInput.value = state.query;
+  }
+  const sortSelect = $("app-sort");
+  if (sortSelect && sortSelect.value !== state.sortBy) {
+    sortSelect.value = state.sortBy;
+  }
+  renderCategoryFilters();
+  syncStatusFilterButtons();
+}
+
+function applyPendingAppFromUrl() {
+  if (!state.pendingAppId || !state.catalogLoaded) return;
+  const targetId = state.pendingAppId;
+  state.pendingAppId = null;
+  const app = state.apps.find((a) => a.id === targetId);
+  if (app) {
+    openAppDetail(app, null, { syncUrl: false });
+  }
+}
+
+function applyUrlStateFromLocation({ render = true } = {}) {
+  const parsed = parseCatalogUrlParams(window.location.search);
+  state.query = parsed.query;
+  state.category = parsed.category;
+  state.sortBy = parsed.sortBy;
+
+  if (parsed.statusFilter !== "all" && isDeviceConnected()) {
+    state.statusFilter = parsed.statusFilter;
+    state.pendingStatusFilter = null;
+  } else {
+    state.statusFilter = "all";
+    state.pendingStatusFilter = parsed.statusFilter !== "all" ? parsed.statusFilter : null;
+  }
+
+  applyUrlStateToControls();
+  if (render && state.catalogLoaded) {
+    renderApps();
+  }
+
+  if (parsed.appId) {
+    if (state.catalogLoaded) {
+      state.pendingAppId = null;
+      const app = state.apps.find((a) => a.id === parsed.appId);
+      if (app) {
+        if (state.detailAppId !== app.id || !isDialogOpen($("app-detail-dialog"))) {
+          openAppDetail(app, null, { syncUrl: false });
+        }
+      } else if (isDialogOpen($("app-detail-dialog"))) {
+        closeAppDetail({ syncUrl: false });
+      }
+    } else {
+      state.pendingAppId = parsed.appId;
+    }
+  } else {
+    state.pendingAppId = null;
+    if (isDialogOpen($("app-detail-dialog"))) {
+      closeAppDetail({ syncUrl: false });
+    }
+  }
+}
 
 const prevQueueState = new Map();
 function onQueueChange() {
@@ -481,10 +605,12 @@ function clearSessionState() {
   state.device = null;
   state.installed = new Map();
   state.statusFilter = "all";
+  state.pendingStatusFilter = null;
   state.updatingAll = false;
   state.launching.clear();
   progressScheduler.cancelAll();
   state.progress.clear();
+  syncUrlFromState();
 }
 
 const connection = new FlipperConnection({
@@ -519,6 +645,12 @@ const connection = new FlipperConnection({
     state.device = device;
     state.installed = installed;
     state.errors.clear();
+
+    if (state.pendingStatusFilter && !state.catalogFallback) {
+      state.statusFilter = state.pendingStatusFilter;
+      state.pendingStatusFilter = null;
+      syncUrlFromState();
+    }
 
     const outdatedCount = [...installed.values()].filter((e) => e.status === "outdated").length;
     log(
@@ -1172,6 +1304,40 @@ function renderDetailModalActions(app) {
   dl.addEventListener("click", () => track("apps_download", { app: app.id, category: app.category }));
   actionsEl.append(dl);
 
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.id = "app-detail-copy-link";
+  copyBtn.className = "btn btn-sm app-detail-copy-link";
+  copyBtn.textContent = "Copy link";
+  copyBtn.setAttribute("aria-label", appName ? `Copy link to ${appName}` : "Copy link");
+  copyBtn.addEventListener("click", async () => {
+    const live = $("app-detail-copy-status");
+    const shareUrl = buildShareableAppUrl(app.id);
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+      if (live) live.textContent = "Copy failed. Copy the link from your browser address bar.";
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      if (copyBtn.isConnected) copyBtn.textContent = "Copied";
+      if (live) {
+        live.textContent = appName ? `Link to ${appName} copied to clipboard` : "App link copied to clipboard";
+      }
+      track("apps_copy_link", { app: app.id, category: app.category });
+      if (detailCopyTimer) clearTimeout(detailCopyTimer);
+      detailCopyTimer = setTimeout(() => {
+        detailCopyTimer = null;
+        if (copyBtn.isConnected) copyBtn.textContent = "Copy link";
+        if (live) live.textContent = "";
+      }, 1500);
+      if (detailCopyTimer && typeof detailCopyTimer.unref === "function") detailCopyTimer.unref();
+    } catch {
+      if (copyBtn.isConnected) copyBtn.textContent = "Copy link";
+      if (live) live.textContent = "Copy failed. Copy the link from your browser address bar.";
+    }
+  });
+  actionsEl.append(copyBtn);
+
   const right = document.createElement("div");
   right.className = "app-detail-actions-right";
   if (isWebSerialAvailable()) {
@@ -1208,12 +1374,20 @@ function applyDetailEnrichment(app, detail) {
   }
 }
 
-async function openAppDetail(app, triggerEl = null) {
+async function openAppDetail(app, triggerEl = null, { syncUrl = true } = {}) {
   const dialog = $("app-detail-dialog");
   if (!dialog || !app) return;
 
+  if (detailCopyTimer) {
+    clearTimeout(detailCopyTimer);
+    detailCopyTimer = null;
+  }
+  const copyLive = $("app-detail-copy-status");
+  if (copyLive) copyLive.textContent = "";
+
   state.detailAppId = app.id;
   state.detailTriggerEl = triggerEl || document.activeElement;
+  if (syncUrl) syncUrlFromState();
 
   const iconBox = $("app-detail-icon");
   if (iconBox) {
@@ -1322,9 +1496,15 @@ async function openAppDetail(app, triggerEl = null) {
   }
 }
 
-function closeAppDetail() {
+function closeAppDetail({ syncUrl = true } = {}) {
   const dialog = $("app-detail-dialog");
   if (!dialog || !isDialogOpen(dialog)) return;
+  if (detailCopyTimer) {
+    clearTimeout(detailCopyTimer);
+    detailCopyTimer = null;
+  }
+  const copyLive = $("app-detail-copy-status");
+  if (copyLive) copyLive.textContent = "";
   if (typeof dialog.close === "function") {
     try {
       dialog.close();
@@ -1337,6 +1517,7 @@ function closeAppDetail() {
   const trigger = state.detailTriggerEl;
   state.detailAppId = null;
   state.detailTriggerEl = null;
+  if (syncUrl) syncUrlFromState();
   if (trigger && typeof trigger.focus === "function" && trigger.isConnected) {
     trigger.focus();
   }
@@ -1544,6 +1725,7 @@ async function loadCatalog() {
     renderDeviceBar();
     renderStatusBar();
     renderApps();
+    applyPendingAppFromUrl();
     if (state.session && state.device?.sdPresent) {
       await refreshInstalled();
     }
@@ -1570,6 +1752,7 @@ async function loadCatalog() {
     renderDeviceBar();
     renderStatusBar();
     renderApps();
+    applyPendingAppFromUrl();
   } catch (ghErr) {
     log("error", `Loading catalog: ${siteError.message}; GitHub fallback: ${ghErr.message}`);
     setStatus("catalog-status", "Couldn't load the app catalog. Try reloading in a moment.", "bad");
@@ -1619,6 +1802,7 @@ function init() {
   if (searchInput) {
     searchInput.addEventListener("input", (e) => {
       state.query = e.target.value;
+      syncUrlFromState();
       renderApps();
     });
   }
@@ -1626,7 +1810,8 @@ function init() {
   const sortSelect = $("app-sort");
   if (sortSelect) {
     sortSelect.addEventListener("change", (e) => {
-      state.sortBy = e.target.value || "popular";
+      state.sortBy = VALID_SORTS.has(e.target.value) ? e.target.value : "popular";
+      syncUrlFromState();
       renderApps();
     });
   }
@@ -1635,6 +1820,7 @@ function init() {
   for (const btn of filterButtons) {
     btn.addEventListener("click", () => {
       state.category = btn.dataset.category || "All";
+      syncUrlFromState();
       renderCategoryFilters();
       renderApps();
     });
@@ -1643,7 +1829,9 @@ function init() {
   const statusButtons = [...document.querySelectorAll(".status-filter-btn")];
   for (const btn of statusButtons) {
     btn.addEventListener("click", () => {
-      state.statusFilter = btn.dataset.status || "all";
+      state.statusFilter = VALID_STATUSES.has(btn.dataset.status) ? btn.dataset.status : "all";
+      state.pendingStatusFilter = null;
+      syncUrlFromState();
       syncStatusFilterButtons();
       renderApps();
     });
@@ -1653,6 +1841,11 @@ function init() {
   if (updateAllBtn) {
     updateAllBtn.addEventListener("click", enqueueUpdateAll);
   }
+
+  applyUrlStateFromLocation({ render: false });
+  window.addEventListener("popstate", () => {
+    applyUrlStateFromLocation({ render: true });
+  });
 
   setupDetailDialog();
   setupSdkCopy();
