@@ -54,6 +54,7 @@ bool storage_file_open(
 bool storage_file_close(File* file);
 size_t storage_file_read(File* file, void* buff, size_t bytes_to_read);
 size_t storage_file_write(File* file, const void* buff, size_t bytes_to_write);
+uint64_t storage_file_size(File* file);
 bool storage_file_eof(File* file);
 
 bool storage_dir_open(File* file, const char* path);
