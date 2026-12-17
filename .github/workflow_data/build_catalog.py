@@ -144,7 +144,10 @@ def generate_catalog(
         if sdk_path is None or not sdk_path.is_file():
             raise FileNotFoundError(f"Release SDK zip not found: {sdk_path}")
         sdk_abs = sdk_path.resolve()
-        subprocess.run(["ufbt", "update", f"--url={sdk_abs.as_uri()}"], check=True)
+        # ufbt refuses a direct SDK URL unless the hardware target is named.
+        subprocess.run(
+            ["ufbt", "update", "--hw-target=f7", f"--url={sdk_abs.as_uri()}"], check=True
+        )
         with tempfile.TemporaryDirectory(prefix="flipware-catalog-") as tmp:
             work_dir = Path(tmp)
             for entry in manifest_apps:

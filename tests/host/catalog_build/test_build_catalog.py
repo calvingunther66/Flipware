@@ -6,6 +6,7 @@ import importlib.util
 import json
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -65,6 +66,39 @@ class TestBuildCatalog(unittest.TestCase):
                 self.assertEqual(item["api_version"], api_version)
                 self.assertEqual(item["alias"], item["id"])
                 self.assertEqual(item["source"], "flipware")
+
+    def test_sdk_update_names_hw_target(self):
+        # ufbt refuses a direct SDK URL without a target ("HW target must be
+        # specified when using direct SDK URL"), which broke the dev-release job.
+        manifest = json.loads(
+            (ROOT / ".github" / "workflow_data" / "catalog_apps.json").read_text(encoding="utf-8")
+        )["apps"]
+
+        class Stop(Exception):
+            pass
+
+        calls = []
+
+        def fake_run(args, **kwargs):
+            calls.append(args)
+            raise Stop()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sdk = Path(tmp) / "flipper-z-f7-sdk-flpw-003.zip"
+            sdk.write_bytes(b"PK")
+            with mock.patch.object(build_catalog.subprocess, "run", side_effect=fake_run):
+                with self.assertRaises(Stop):
+                    build_catalog.generate_catalog(
+                        tag="flpw-003",
+                        api_version="88.3",
+                        manifest_apps=manifest,
+                        out_dir=Path(tmp) / "out",
+                        sdk_path=sdk,
+                    )
+
+        self.assertEqual(calls[0][:2], ["ufbt", "update"])
+        self.assertIn("--hw-target=f7", calls[0])
+        self.assertIn(f"--url={sdk.resolve().as_uri()}", calls[0])
 
     def test_all_eleven_categories_are_allowed(self):
         expected = {
