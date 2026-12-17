@@ -530,7 +530,7 @@ test("closeModal closes native dialog before restoring focus, guards re-entrant 
   window.close();
 });
 
-test("setOverlay updates persistent modal role=status when modal is open and announcePolite when closed", async () => {
+test("setOverlay routes through shared announcePolite in both modal and inline modes without .live-modal-status", async () => {
   const dom = new JSDOM(
     `<!doctype html><body><div id="overlay" hidden><span id="overlay-text"></span></div><button id="open" type="button">Open</button></body>`,
     { url: "https://flipware-fw.dev/files/" },
@@ -558,7 +558,7 @@ test("setOverlay updates persistent modal role=status when modal is open and ann
   try {
     await remote.attachSession(fakeSession);
 
-    // Modal closed: setOverlay routes to shared polite announcer
+    // Modal closed: setOverlay routes to shared body polite announcer
     remote.setOverlay("Paused during transfer…");
     const polite = window.document.getElementById("a11y-announce-polite");
     assert.ok(polite, "shared polite announcer should be mounted");
@@ -567,12 +567,13 @@ test("setOverlay updates persistent modal role=status when modal is open and ann
     assert.equal(polite.getAttribute("aria-atomic"), "true");
     assert.equal(polite.textContent, "Paused during transfer…");
 
-    // Open modal: persistent status element exists inside <dialog> and is never hidden
+    // Open modal: shared announcer mounts polite region inside <dialog> without local .live-modal-status
     await remote.openModal(window.document.getElementById("open"));
     const dialog = window.document.getElementById("live-screen-dialog");
     assert.ok(dialog, "live screen dialog should be created");
+    assert.equal(dialog.querySelector(".live-modal-status"), null, "local .live-modal-status workaround must be removed");
     const modalStatus = dialog.querySelector('[role="status"]');
-    assert.ok(modalStatus, "persistent role=status element should exist inside dialog");
+    assert.ok(modalStatus, "shared modal role=status element should exist inside dialog");
     assert.equal(modalStatus.getAttribute("aria-live"), "polite");
     assert.equal(modalStatus.getAttribute("aria-atomic"), "true");
     assert.equal(modalStatus.hidden, false);
@@ -586,16 +587,12 @@ test("setOverlay updates persistent modal role=status when modal is open and ann
     assert.equal(modalStatus.hidden, false);
     assert.equal(polite.textContent, "Paused during transfer…");
 
-    // Clearing overlay clears modalStatus text while keeping it non-hidden
-    remote.setOverlay("");
-    assert.equal(modalStatus.textContent, "");
-    assert.equal(modalStatus.hidden, false);
-
-    // Closing modal clears modalStatus and routes future overlays back to announcePolite
+    // Closing modal clears and removes modalStatus and routes future overlays back to document.body
     remote.setOverlay("Paused during transfer…");
     assert.equal(modalStatus.textContent, "Paused during transfer…");
     remote.closeModal();
     assert.equal(modalStatus.textContent, "");
+    assert.equal(dialog.querySelector('[role="status"]'), null);
 
     remote.setOverlay("Live screen unavailable");
     assert.equal(polite.textContent, "Live screen unavailable");

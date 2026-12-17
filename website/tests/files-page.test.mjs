@@ -666,10 +666,15 @@ test("/files/ keeps #stage outside #progress[hidden] without aria-live and annou
   $("restore-input").dispatchEvent(new window.Event("change"));
   await until(() => !$("restore-start").disabled, "restore parsed");
 
-  const polite = $("a11y-announce-polite");
-  assert.ok(polite, "shared polite announcer mounted");
-  assert.equal(polite.textContent, $("restore-summary").textContent);
-  assert.match(polite.textContent, /Ready: 1 file, 1 folder/);
+  const restoreDialog = $("restore-dialog");
+  const modalPolite = restoreDialog.querySelector('[role="status"][aria-live="polite"]');
+  assert.ok(modalPolite, "modal polite announcer mounted inside open #restore-dialog");
+  assert.equal(modalPolite.textContent, $("restore-summary").textContent);
+  assert.match(modalPolite.textContent, /Ready: 1 file, 1 folder/);
+
+  // Closing #restore-dialog cleans up modal regions so future announcements return to document.body.
+  restoreDialog.querySelector("[data-modal-cancel]").click();
+  assert.equal(restoreDialog.querySelector('[data-a11y-announce="polite"]'), null);
 });
 
 function makeFakeFile(name, content, webkitRelativePath = "") {

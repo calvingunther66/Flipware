@@ -5,7 +5,7 @@
 
 import { INPUT_TYPE, SCREEN_ORIENTATION } from "./protobuf.js";
 import { renderScreenFrame, clearScreen, exportScaledPngDataUrl } from "./screen.js";
-import { isFocusable } from "./focus.js";
+import { isFocusable, createDialogFocus } from "./focus.js";
 import { announcePolite } from "../a11y-announce.js";
 
 export const LONG_PRESS_MS = 300;
@@ -291,24 +291,6 @@ export function bindRemoteButton(btn, key, inputController) {
   };
 }
 
-function openNativeDialog(dialog) {
-  if (typeof dialog.showModal === "function") {
-    if (!dialog.open) dialog.showModal();
-  } else {
-    dialog.setAttribute("open", "");
-    dialog.hidden = false;
-  }
-}
-
-function closeNativeDialog(dialog) {
-  if (typeof dialog.close === "function") {
-    if (dialog.open) dialog.close();
-  } else {
-    dialog.removeAttribute("open");
-    dialog.hidden = true;
-  }
-}
-
 function queryOpenModalDialog() {
   try {
     return document.querySelector("dialog:modal");
@@ -353,7 +335,6 @@ function createModalDom() {
         <button type="button" class="btn btn-sm live-modal-save" disabled>Save PNG</button>
       </div>
     </div>
-    <div class="sr-only live-modal-status" role="status" aria-live="polite" aria-atomic="true"></div>
   `;
 
   document.body.append(dialog);
@@ -364,7 +345,6 @@ function createModalDom() {
     canvas: dialog.querySelector(".live-modal-canvas"),
     overlay: dialog.querySelector(".live-modal-overlay"),
     overlayText: dialog.querySelector(".live-modal-overlay-text"),
-    statusEl: dialog.querySelector(".live-modal-status"),
     keyButtons: [...dialog.querySelectorAll(".live-modal-btn[data-key]")],
     rotateBtn: dialog.querySelector(".live-modal-rotate"),
     saveBtn: dialog.querySelector(".live-modal-save"),
@@ -400,6 +380,9 @@ export function createLiveScreenController({
   let modalDom = null;
   let returnFocusEl = null;
   const cleanups = [];
+  const modalFocus = createDialogFocus({
+    fallback: () => [triggerBtn, fallbackFocusEl],
+  });
 
   function restoreModalFocus(preferredEl) {
     const candidates = [preferredEl, triggerBtn, fallbackFocusEl];
@@ -438,12 +421,9 @@ export function createLiveScreenController({
     if (modalDom) {
       modalDom.overlayText.textContent = text || "";
       modalDom.overlay.hidden = !text;
-      if (modalOpen && modalDom.statusEl) {
-        modalDom.statusEl.textContent = normalized;
-      }
     }
     if (normalized) {
-      if (!modalOpen) announcePolite(normalized);
+      announcePolite(normalized);
       onOverlay(text);
     }
   }
@@ -606,7 +586,7 @@ export function createLiveScreenController({
     const dom = ensureModal();
     returnFocusEl = opener || triggerBtn || document.activeElement;
     modalOpen = true;
-    openNativeDialog(dom.dialog);
+    modalFocus.open(dom.dialog, { trigger: returnFocusEl });
     if (lastFrame) {
       renderFrameToTargets(lastFrame);
       setOverlay("");
@@ -626,7 +606,6 @@ export function createLiveScreenController({
   function finishModalClose({ restoreFocus = true } = {}) {
     if (!modalOpen) return;
     modalOpen = false;
-    if (modalDom?.statusEl) modalDom.statusEl.textContent = "";
     input.cancel();
     const target = returnFocusEl;
     returnFocusEl = null;
@@ -648,8 +627,8 @@ export function createLiveScreenController({
     const dom = modalDom;
     closingModal = true;
     try {
-      if (dom) closeNativeDialog(dom.dialog);
-      finishModalClose({ restoreFocus });
+      const restored = dom ? modalFocus.close(dom.dialog, { restoreFocus }) : false;
+      finishModalClose({ restoreFocus: restoreFocus && !restored });
     } finally {
       closingModal = false;
     }
@@ -682,8 +661,7 @@ export function createLiveScreenController({
     if (modalOpen) {
       modalOpen = false;
       returnFocusEl = null;
-      if (modalDom?.statusEl) modalDom.statusEl.textContent = "";
-      if (modalDom) closeNativeDialog(modalDom.dialog);
+      if (modalDom) modalFocus.close(modalDom.dialog, { restoreFocus: false });
     }
     session = null;
     rotationSteps = 0;

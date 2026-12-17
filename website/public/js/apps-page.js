@@ -20,7 +20,13 @@ import {
   installApp,
   uninstallApp,
 } from "./flipper/apps.js";
-import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable } from "./flipper/focus.js";
+import {
+  transferFocus,
+  captureFocusKey,
+  restoreFocusKey,
+  isFocusable,
+  createDialogFocus,
+} from "./flipper/focus.js";
 import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 
@@ -58,7 +64,6 @@ const state = {
   errors: new Map(), // app.id -> string
   launching: new Set(), // app.id currently launching
   detailAppId: null,
-  detailTriggerEl: null,
   detailCache: new Map(), // uid -> detail payload
 };
 
@@ -699,7 +704,9 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
     .catch((e) => {
       log("error", `${action === "update" ? "Update" : "Install"} ${app.file}: ${e.message}`);
       state.errors.set(app.id, e.message);
-      announceAssertive(app.name ? `${app.name}: ${e.message}` : e.message);
+      if (!isDetailModalOpenFor(app.id)) {
+        announceAssertive(app.name ? `${app.name}: ${e.message}` : e.message);
+      }
       track(action === "update" ? "apps_update" : "apps_install", {
         app: app.id,
         category: app.category,
@@ -755,7 +762,9 @@ function enqueueUninstall(app) {
     .catch((e) => {
       log("error", `Uninstall ${app.file}: ${e.message}`);
       state.errors.set(app.id, e.message);
-      announceAssertive(app.name ? `${app.name}: ${e.message}` : e.message);
+      if (!isDetailModalOpenFor(app.id)) {
+        announceAssertive(app.name ? `${app.name}: ${e.message}` : e.message);
+      }
       track("apps_uninstall", { app: app.id, category: app.category, result: "error" });
       return { ok: false, error: e };
     })
@@ -819,7 +828,9 @@ async function launchApp(app) {
     }
     log("error", `Open ${app.file}: ${msg}`);
     state.errors.set(app.id, msg);
-    announceAssertive(app.name ? `${app.name}: ${msg}` : msg);
+    if (!isDetailModalOpenFor(app.id)) {
+      announceAssertive(app.name ? `${app.name}: ${msg}` : msg);
+    }
     track("apps_launch", { app: app.id, category: app.category, result: "error" });
   } finally {
     state.launching.delete(app.id);
@@ -1142,8 +1153,21 @@ function patchAppRow(appId) {
 
 // ---- App Detail Modal ----------------------------------------------------
 
+const detailDialogFocus = createDialogFocus({
+  container: () => $("app-list"),
+  fallback: () => [$("app-search"), $("connect")],
+});
+
 function isDialogOpen(dialog) {
   return Boolean(dialog && (dialog.open || dialog.hasAttribute("open")));
+}
+
+function isDetailModalOpenFor(appId) {
+  return (
+    state.detailAppId === appId &&
+    isDialogOpen($("app-detail-dialog")) &&
+    Boolean($("app-detail-error"))
+  );
 }
 
 function renderDetailModalActions(app) {
@@ -1213,7 +1237,6 @@ async function openAppDetail(app, triggerEl = null) {
   if (!dialog || !app) return;
 
   state.detailAppId = app.id;
-  state.detailTriggerEl = triggerEl || document.activeElement;
 
   const iconBox = $("app-detail-icon");
   if (iconBox) {
@@ -1289,15 +1312,7 @@ async function openAppDetail(app, triggerEl = null) {
   renderDetailModalActions(app);
 
   if (!isDialogOpen(dialog)) {
-    if (typeof dialog.showModal === "function") {
-      try {
-        dialog.showModal();
-      } catch {
-        dialog.setAttribute("open", "");
-      }
-    } else {
-      dialog.setAttribute("open", "");
-    }
+    detailDialogFocus.open(dialog, { trigger: triggerEl });
   }
 
   const closeBtn = $("app-detail-close");
@@ -1325,21 +1340,8 @@ async function openAppDetail(app, triggerEl = null) {
 function closeAppDetail() {
   const dialog = $("app-detail-dialog");
   if (!dialog || !isDialogOpen(dialog)) return;
-  if (typeof dialog.close === "function") {
-    try {
-      dialog.close();
-    } catch {
-      dialog.removeAttribute("open");
-    }
-  } else {
-    dialog.removeAttribute("open");
-  }
-  const trigger = state.detailTriggerEl;
   state.detailAppId = null;
-  state.detailTriggerEl = null;
-  if (trigger && typeof trigger.focus === "function" && trigger.isConnected) {
-    trigger.focus();
-  }
+  detailDialogFocus.close(dialog);
 }
 
 function setupDetailDialog() {
@@ -1353,6 +1355,9 @@ function setupDetailDialog() {
   dialog.addEventListener("cancel", (e) => {
     e.preventDefault();
     closeAppDetail();
+  });
+  dialog.addEventListener("close", () => {
+    state.detailAppId = null;
   });
   dialog.addEventListener("click", (e) => {
     if (e.target === dialog) closeAppDetail();
