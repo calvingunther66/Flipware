@@ -18,6 +18,7 @@ import {
 } from "./releases-api.js";
 import { render } from "./markdown.js";
 import { announcePolite } from "./a11y-announce.js";
+import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 
 const STORAGE_KEY = "flipware_selected_release";
 
@@ -207,6 +208,22 @@ function setStatus(id, text, kind = "", options = {}) {
     el.append(wrap);
   }
 }
+
+function applyInstallProgress(percent) {
+  const rounded = Math.round(percent);
+  $("bar").style.width = `${percent === 0 || percent === 100 ? percent : percent.toFixed(1)}%`;
+  const progressBar = $("progress-bar");
+  progressBar.setAttribute("aria-valuenow", String(rounded));
+  progressBar.setAttribute("aria-valuetext", `${rounded}%`);
+}
+
+const progressScheduler = createProgressScheduler((id, { stage, percent }) => {
+  if (id === "download") {
+    setStatus("package-status", stage);
+  } else if (id === "install") {
+    applyInstallProgress(percent);
+  }
+});
 
 let remote = null;
 
@@ -569,16 +586,27 @@ async function prepareRelease() {
   const cacheKey = packageCacheKey(r);
   if (state.downloaded.has(cacheKey)) return state.downloaded.get(cacheKey);
   const url = `/api/download/${encodeURIComponent(r.tag)}/${encodeURIComponent(r.package.name)}`;
-  const [bytes, expectedSha] = await Promise.all([
-    fetchWithProgress(url, r.package.size, (got, total) =>
-      setStatus("package-status", `Downloading ${r.package.name}: ${total ? Math.floor((got / total) * 100) + "%" : mb(got)}`),
-    ),
-    r.package.sha256
-      ? Promise.resolve(r.package.sha256)
-      : loadPackageSha256(r).catch((e) => {
-          throw new InstallError(`Couldn't fetch the release's checksum (${e.message}). Try again; nothing was flashed.`);
-        }),
-  ]);
+  let downloadActive = true;
+  let bytes;
+  let expectedSha;
+  try {
+    [bytes, expectedSha] = await Promise.all([
+      fetchWithProgress(url, r.package.size, (got, total) => {
+        if (!downloadActive) return;
+        const pct = total ? Math.floor((got / total) * 100) : null;
+        const text = `Downloading ${r.package.name}: ${total ? pct + "%" : mb(got)}`;
+        progressScheduler.schedule("download", { stage: text, percent: pct });
+      }),
+      r.package.sha256
+        ? Promise.resolve(r.package.sha256)
+        : loadPackageSha256(r).catch((e) => {
+            throw new InstallError(`Couldn't fetch the release's checksum (${e.message}). Try again; nothing was flashed.`);
+          }),
+    ]);
+  } finally {
+    downloadActive = false;
+    progressScheduler.cancel("download");
+  }
   let checked = "";
   if (expectedSha) {
     const got = await sha256(bytes);
@@ -645,6 +673,7 @@ async function preparePackage() {
 
 function hideDevice() {
   state.updating = false;
+  progressScheduler.cancel("install");
   if (remote) remote.detachSession();
   $("device").hidden = true;
   const ws = $("workspace");
@@ -870,13 +899,15 @@ async function recheckSd() {
 
 // ---- Step 3: install -----------------------------------------------------
 
-function setProgress(percent) {
+function setProgress(percent, { immediate = false } = {}) {
   const clamped = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
-  const rounded = Math.round(clamped);
-  $("bar").style.width = `${clamped === 0 || clamped === 100 ? clamped : clamped.toFixed(1)}%`;
-  const progressBar = $("progress-bar");
-  progressBar.setAttribute("aria-valuenow", String(rounded));
-  progressBar.setAttribute("aria-valuetext", `${rounded}%`);
+  const normalized = Math.round(clamped * 10) / 10;
+  if (immediate) {
+    progressScheduler.cancel("install");
+    applyInstallProgress(normalized);
+    return;
+  }
+  progressScheduler.schedule("install", { stage: "", percent: normalized });
 }
 
 function startPostRebootPolling() {
@@ -1014,6 +1045,7 @@ async function install() {
         const problems = checkFit(state.device, state.pkg);
         if (problems.length) throw new InstallError(problems.join(" "));
         $("progress").hidden = false;
+        progressScheduler.cancel("install");
         setProgress(0);
         state.updating = true;
         refresh();
@@ -1034,7 +1066,7 @@ async function install() {
             setProgress(total > 0 ? (sent / total) * 100 : 0);
           },
         });
-        setProgress(100);
+        setProgress(100, { immediate: true });
         $("stage").textContent = "Waiting for Flipper to reboot and reconnect…";
         $("install-status").dataset.sticky = "1";
         setStatus(
@@ -1050,6 +1082,7 @@ async function install() {
         startPostRebootPolling();
         return;
       } catch (e) {
+        progressScheduler.cancelAll();
         log("error", e.stack || e.message);
         state.updating = false;
         state.busy = false;
