@@ -357,6 +357,61 @@ test("shared --lcd-focus token meets WCAG 2.2 SC 1.4.11 (>= 3:1) against --lcd i
   );
 });
 
+test(".category-count inherits full-opacity semantic tokens and meets WCAG 2.2 SC 1.4.3 (>= 4.5:1) in both themes", () => {
+  const lightMatch = css.match(/^:root\s*\{([^}]*)\}/m);
+  const darkMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  assert.ok(lightMatch, "Light :root block should exist");
+  assert.ok(darkMatch, "Dark :root block should exist");
+
+  const light = extractVars(lightMatch[1]);
+  const dark = extractVars(darkMatch[1]);
+
+  const countRule = css.match(/\.category-count\s*\{([^}]*)\}/);
+  assert.ok(countRule, ".category-count rule should exist");
+  assert.match(countRule[1], /font-size:\s*11px;/);
+  assert.doesNotMatch(
+    countRule[1],
+    /\bopacity\s*:/i,
+    ".category-count must not apply opacity dimming that reduces contrast below WCAG AA",
+  );
+  assert.match(css, /\.category-count:empty\s*\{\s*display:\s*none;\s*\}/);
+
+  const btnRule = css.match(/\.category-btn,\s*\.status-filter-btn\s*\{([^}]*)\}/);
+  const hoverRule = css.match(/\.category-btn:hover,\s*\.status-filter-btn:hover\s*\{([^}]*)\}/);
+  const activeRule = css.match(/\.category-btn\.active,\s*\.status-filter-btn\.active\s*\{([^}]*)\}/);
+  assert.ok(btnRule, ".category-btn base rule should exist");
+  assert.ok(hoverRule, ".category-btn:hover rule should exist");
+  assert.ok(activeRule, ".category-btn.active rule should exist");
+
+  assert.match(btnRule[1], /background:\s*var\(--surface\);/);
+  assert.match(btnRule[1], /color:\s*var\(--muted\);/);
+  assert.match(hoverRule[1], /color:\s*var\(--ink\);/);
+  assert.match(activeRule[1], /background:\s*var\(--ink\);/);
+  assert.match(activeRule[1], /color:\s*var\(--bg\);/);
+
+  for (const [themeName, vars] of [
+    ["light", light],
+    ["dark", dark],
+  ]) {
+    const unselected = contrastRatio(vars["--muted"], vars["--surface"]);
+    const hover = contrastRatio(vars["--ink"], vars["--surface"]);
+    const active = contrastRatio(vars["--bg"], vars["--ink"]);
+
+    assert.ok(
+      unselected >= 4.5,
+      `Expected ${themeName} unselected .category-count (${vars["--muted"]} on ${vars["--surface"]}) >= 4.5:1, got ${unselected.toFixed(2)}:1`,
+    );
+    assert.ok(
+      hover >= 4.5,
+      `Expected ${themeName} hover .category-count (${vars["--ink"]} on ${vars["--surface"]}) >= 4.5:1, got ${hover.toFixed(2)}:1`,
+    );
+    assert.ok(
+      active >= 4.5,
+      `Expected ${themeName} active .category-count (${vars["--bg"]} on ${vars["--ink"]}) >= 4.5:1, got ${active.toFixed(2)}:1`,
+    );
+  }
+});
+
 test(".overlay start button overrides button.btn.primary and meets WCAG fill, text, and focus contrast", () => {
   const canvasRule = css.match(/\.flipper-screen\s+canvas\s*\{([^}]*)\}/);
   const overlayRule = css.match(/(?:^|\n)\.overlay\s*\{([^}]*)\}/);
