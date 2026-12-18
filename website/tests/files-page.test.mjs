@@ -603,9 +603,16 @@ test("Live screen modal on /files/ streams only while open, rotates, exports PNG
   const dialog = $("live-screen-dialog");
   assert.equal(dialog.hasAttribute("open"), true);
 
-  // Keyboard shortcut works while modal is open.
-  dialog.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
-  dialog.dispatchEvent(new window.KeyboardEvent("keyup", { key: "Backspace", bubbles: true }));
+  // Keyboard shortcuts are ignored outside .live-modal-bezel and work when the bezel is focused.
+  const dialogKd = new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
+  dialog.dispatchEvent(dialogKd);
+  assert.equal(dialogKd.defaultPrevented, false, "dialog target outside bezel must not capture shortcuts");
+  assert.equal(flipper.inputEvents.length, 0, "no input sent when bezel is not focused");
+
+  const bezel = dialog.querySelector(".live-modal-bezel");
+  bezel.focus();
+  bezel.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
+  bezel.dispatchEvent(new window.KeyboardEvent("keyup", { key: "Backspace", bubbles: true }));
   await until(() => flipper.inputEvents.length === 3, "modal Backspace input");
   assert.deepEqual(flipper.inputEvents, [
     { key: 5, type: 0 },
