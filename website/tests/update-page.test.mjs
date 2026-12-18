@@ -792,8 +792,12 @@ test("corrupt radio stack and missing Manifest show warnings in device diagnosti
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   assert.match($("d-radio").textContent, /Corrupt/);
   assert.equal($("d-radio").className, "bad");
+  assert.equal($("radio-hint").hidden, false);
+  assert.equal($("radio-hint").querySelector("a")?.getAttribute("href"), "/faq/#stuck");
   assert.equal($("d-db").textContent, "Missing");
   assert.equal($("d-db").className, "warn");
+  assert.equal($("db-hint").hidden, false);
+  assert.equal($("db-hint").querySelector("a")?.getAttribute("href"), "/faq/#sd-card");
   assert.equal($("install").disabled, false);
 });
 
@@ -804,6 +808,8 @@ test("older firmware without powerInfo or radio_alive shows Unavailable and does
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   assert.equal($("d-battery").textContent, "Unavailable");
   assert.equal($("d-radio").textContent, "Unavailable");
+  assert.equal($("radio-hint").hidden, true);
+  assert.equal($("db-hint").hidden, true);
   assert.equal($("install").disabled, false);
   $("install").click();
   await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
@@ -862,6 +868,9 @@ test("Re-check SD re-probes storageInfo without reconnecting", async () => {
   assert.equal($("d-sd").textContent, "none found");
   assert.equal($("d-db").textContent, "Unavailable");
   assert.equal($("sd-hint").hidden, false);
+  assert.equal($("sd-hint").querySelector("a")?.getAttribute("href"), "/faq/#sd-card");
+  assert.equal($("db-hint").hidden, true);
+  assert.equal($("radio-hint").hidden, true);
   assert.equal($("install").disabled, true);
 
   // User inserts SD card and clicks Re-check SD.
@@ -871,6 +880,7 @@ test("Re-check SD re-probes storageInfo without reconnecting", async () => {
   assert.equal($("d-sd").textContent, "14.0 GB / 16.0 GB (2.0 GB free)");
   assert.equal($("d-db").textContent, "Present");
   assert.equal($("sd-hint").hidden, true);
+  assert.equal($("db-hint").hidden, true);
   assert.equal($("install").disabled, false);
 });
 
@@ -930,6 +940,12 @@ test("Copy log and Download log work with and without navigator.clipboard", asyn
   $("copy-log").click();
   await until(() => $("log-status").textContent === "Copied.", "copied status");
   assert.equal(copiedText, "[12:00:00] info: test line\n");
+  assert.equal(
+    $("report-issue").getAttribute("href"),
+    "https://github.com/calvingunther66/Flipware/issues/new?template=01_bug_report.yml",
+  );
+  assert.equal($("report-issue").getAttribute("target"), "_blank");
+  assert.equal($("report-issue").getAttribute("rel"), "noopener");
 
   // Download log creates a blob URL and clicks an anchor with flipware-installer-log.txt.
   let createdBlob = null;

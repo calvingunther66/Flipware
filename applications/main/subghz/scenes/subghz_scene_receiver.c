@@ -109,6 +109,8 @@ static void subghz_scene_receiver_update_statusbar(void* context) {
 
     subghz_view_receiver_set_radio_device_type(
         subghz->subghz_receiver, subghz_txrx_radio_device_get(subghz->txrx));
+    subghz_view_receiver_set_plugins_skipped(
+        subghz->subghz_receiver, subghz_txrx_plugins_get_skipped_count(subghz->txrx));
 }
 
 void subghz_scene_receiver_callback(SubGhzCustomEvent event, void* context) {
