@@ -77,6 +77,7 @@ typedef enum {
 typedef enum {
     SubGhzViewIdMenu,
     SubGhzViewIdReceiver,
+    SubGhzViewIdReceiverInfo,
     SubGhzViewIdPopup,
     SubGhzViewIdTextInput,
     SubGhzViewIdByteInput,

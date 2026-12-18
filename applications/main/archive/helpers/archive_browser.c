@@ -473,6 +473,27 @@ void archive_add_file_item(ArchiveBrowserView* browser, bool is_folder, const ch
 
 void archive_show_file_menu(ArchiveBrowserView* browser, bool show, bool manage) {
     furi_assert(browser);
+    FuriString* selected_path = NULL;
+    bool is_fav = false;
+
+    if(show) {
+        with_view_model(
+            browser->view,
+            ArchiveBrowserViewModel * model,
+            {
+                if(archive_is_item_in_array(model, model->item_idx)) {
+                    ArchiveFile_t* selected =
+                        files_array_get(model->files, model->item_idx - model->array_offset);
+                    selected_path = furi_string_alloc_set(selected->path);
+                }
+            },
+            false);
+
+        if(selected_path) {
+            is_fav = archive_is_favorite("%s", furi_string_get_cstr(selected_path));
+        }
+    }
+
     with_view_model(
         browser->view,
         ArchiveBrowserViewModel * model,
@@ -486,8 +507,9 @@ void archive_show_file_menu(ArchiveBrowserView* browser, bool show, bool manage)
                 if(archive_is_item_in_array(model, model->item_idx)) {
                     ArchiveFile_t* selected =
                         files_array_get(model->files, model->item_idx - model->array_offset);
-                    selected->fav =
-                        archive_is_favorite("%s", furi_string_get_cstr(selected->path));
+                    if(selected_path && furi_string_equal(selected->path, selected_path)) {
+                        selected->fav = is_fav;
+                    }
                     if(selected->type == ArchiveFileTypeSearch) {
                         if(!furi_string_cmp_str(selected->path, "/app:search/Search for files")) {
                             model->menu_manage = false;
@@ -511,6 +533,10 @@ void archive_show_file_menu(ArchiveBrowserView* browser, bool show, bool manage)
             }
         },
         true);
+
+    if(selected_path) {
+        furi_string_free(selected_path);
+    }
     if(!show) {
         view_scroll_timer_arm(&browser->scroll);
     }
