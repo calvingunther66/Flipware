@@ -19,6 +19,7 @@ ${CC:-gcc} -std=gnu17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=
     -I "$R/applications/services/rpc" \
     -I "$R/applications/services/loader" \
     -I "$R" \
+    -include "$HERE/stubs/test_furi_extra.h" \
     "$HERE/test_rpc_app_args.c" \
     "$R/applications/services/rpc/rpc_app.c" \
     "$R/applications/services/loader/loader_cli.c" \

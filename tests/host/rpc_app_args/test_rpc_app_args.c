@@ -6,12 +6,9 @@
 #include <applications.h>
 
 #include <assert.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #define MAX_HANDLERS  16
 #define MAX_RESPONSES 16
@@ -174,25 +171,7 @@ bool loader_signal(Loader* instance, uint32_t signal, void* arg) {
 
 /* ---- Helpers ---- */
 
-typedef void (*AbortFn)(void* arg);
-
-static void assert_aborts(AbortFn fn, void* arg) {
-    fflush(stdout);
-    fflush(stderr);
-    pid_t pid = fork();
-    assert(pid >= 0);
-    if(pid == 0) {
-        /* Silence expected furi_check stderr output in child */
-        FILE* devnull = freopen("/dev/null", "w", stderr);
-        (void)devnull;
-        fn(arg);
-        _exit(0);
-    }
-    int status = 0;
-    pid_t waited = waitpid(pid, &status, 0);
-    assert(waited == pid);
-    assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
-}
+typedef void (*ApiFn)(void* arg);
 
 static size_t g_callback_calls = 0;
 static RpcAppSystemEventType g_last_event_type = RpcAppEventTypeInvalid;
@@ -429,11 +408,11 @@ static void test_rpc_app_pointer_validation(void) {
     /* Clear callback before freeing app1 */
     rpc_system_app_set_callback(app1, NULL, NULL);
 
-    /* Unregistered forged stack pointer must fail safely in all 8 APIs */
+    /* Unregistered forged stack pointer and NULL must return cleanly without crashing */
     uint8_t canary[128];
     memset(canary, 0x5A, sizeof(canary));
 
-    AbortFn all_apis[] = {
+    ApiFn all_apis[] = {
         call_set_callback,
         call_send_started,
         call_send_exited,
@@ -444,22 +423,28 @@ static void test_rpc_app_pointer_validation(void) {
         call_exchange_data,
     };
 
+    const size_t s1_responses_before = session1.response_count;
+    const size_t s2_responses_before = session2.response_count;
     for(size_t i = 0; i < COUNT_OF(all_apis); i++) {
-        assert_aborts(all_apis[i], &canary);
-        assert_aborts(all_apis[i], NULL);
+        all_apis[i](&canary);
+        all_apis[i](NULL);
     }
 
+    assert(session1.response_count == s1_responses_before);
+    assert(session2.response_count == s2_responses_before);
     for(size_t i = 0; i < sizeof(canary); i++) {
         assert(canary[i] == 0x5A);
     }
 
-    /* Free app1: app1 becomes invalid while app2 stays valid */
+    /* Free app1: app1 becomes invalid (returns cleanly, no UAF/crash) while app2 stays valid */
     RpcAppSystem* freed_app1 = app1;
     rpc_system_app_free(app1);
 
     for(size_t i = 0; i < COUNT_OF(all_apis); i++) {
-        assert_aborts(all_apis[i], freed_app1);
+        all_apis[i](freed_app1);
     }
+    assert(session1.response_count == s1_responses_before);
+    assert(session2.response_count == s2_responses_before);
 
     rpc_system_app_set_callback(app2, test_app_callback, NULL);
     rpc_system_app_send_started(app2);

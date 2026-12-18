@@ -31,19 +31,22 @@ struct RpcAppSystem {
 static RpcAppSystem* rpc_app_active_list = NULL;
 
 static bool rpc_system_app_is_valid(const RpcAppSystem* rpc_app) {
-    if(!rpc_app) {
-        return false;
+    bool valid = false;
+
+    if(rpc_app) {
+        FURI_CRITICAL_ENTER();
+        for(const RpcAppSystem* cur = rpc_app_active_list; cur != NULL; cur = cur->next) {
+            if(cur == rpc_app) {
+                valid = true;
+                break;
+            }
+        }
+        FURI_CRITICAL_EXIT();
     }
 
-    bool valid = false;
-    FURI_CRITICAL_ENTER();
-    for(const RpcAppSystem* cur = rpc_app_active_list; cur != NULL; cur = cur->next) {
-        if(cur == rpc_app) {
-            valid = true;
-            break;
-        }
+    if(!valid) {
+        FURI_LOG_E(TAG, "Invalid RpcAppSystem pointer");
     }
-    FURI_CRITICAL_EXIT();
 
     return valid;
 }
@@ -389,17 +392,17 @@ static void rpc_system_app_data_exchange_process(const PB_Main* request, void* c
 }
 
 void rpc_system_app_send_started(RpcAppSystem* rpc_app) {
-    furi_check(rpc_system_app_is_valid(rpc_app));
+    if(!rpc_system_app_is_valid(rpc_app)) return;
     rpc_system_app_send_state_response(rpc_app, PB_App_AppState_APP_STARTED, "SendStarted");
 }
 
 void rpc_system_app_send_exited(RpcAppSystem* rpc_app) {
-    furi_check(rpc_system_app_is_valid(rpc_app));
+    if(!rpc_system_app_is_valid(rpc_app)) return;
     rpc_system_app_send_state_response(rpc_app, PB_App_AppState_APP_CLOSED, "SendExit");
 }
 
 void rpc_system_app_confirm(RpcAppSystem* rpc_app, bool result) {
-    furi_check(rpc_system_app_is_valid(rpc_app));
+    if(!rpc_system_app_is_valid(rpc_app)) return;
     furi_check(rpc_app->last_command_id != 0);
     /* Ensure that only commands of these types can be confirmed */
     furi_check(
@@ -429,19 +432,19 @@ void rpc_system_app_confirm(RpcAppSystem* rpc_app, bool result) {
 }
 
 void rpc_system_app_set_callback(RpcAppSystem* rpc_app, RpcAppSystemCallback callback, void* ctx) {
-    furi_check(rpc_system_app_is_valid(rpc_app));
+    if(!rpc_system_app_is_valid(rpc_app)) return;
 
     rpc_app->callback = callback;
     rpc_app->callback_context = ctx;
 }
 
 void rpc_system_app_set_error_code(RpcAppSystem* rpc_app, uint32_t error_code) {
-    furi_check(rpc_system_app_is_valid(rpc_app));
+    if(!rpc_system_app_is_valid(rpc_app)) return;
     rpc_app->error_code = error_code;
 }
 
 void rpc_system_app_set_error_text(RpcAppSystem* rpc_app, const char* error_text) {
-    furi_check(rpc_system_app_is_valid(rpc_app));
+    if(!rpc_system_app_is_valid(rpc_app)) return;
 
     if(rpc_app->error_text) {
         free(rpc_app->error_text);
@@ -451,14 +454,14 @@ void rpc_system_app_set_error_text(RpcAppSystem* rpc_app, const char* error_text
 }
 
 void rpc_system_app_error_reset(RpcAppSystem* rpc_app) {
-    furi_check(rpc_system_app_is_valid(rpc_app));
+    if(!rpc_system_app_is_valid(rpc_app)) return;
 
     rpc_system_app_set_error_code(rpc_app, 0);
     rpc_system_app_set_error_text(rpc_app, NULL);
 }
 
 void rpc_system_app_exchange_data(RpcAppSystem* rpc_app, const uint8_t* data, size_t data_size) {
-    furi_check(rpc_system_app_is_valid(rpc_app));
+    if(!rpc_system_app_is_valid(rpc_app)) return;
 
     PB_Main* request = malloc(sizeof(PB_Main));
 
