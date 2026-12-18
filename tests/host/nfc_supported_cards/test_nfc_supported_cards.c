@@ -13,7 +13,7 @@
 
 /* ---------- Fake environment & instrumentation ---------- */
 
-#define MAX_FS_FILES   32
+#define MAX_FS_FILES   64
 #define MAX_FILE_BYTES 16384
 #define MAX_TRACE      64
 #define ELF_HEAP_COST  (8 * 1024U)
@@ -52,13 +52,27 @@ struct FlipperApplication {
 static struct Storage g_storage;
 static FakeFile g_files[MAX_FS_FILES];
 static size_t g_free_heap = 128 * 1024U;
+static bool g_override_max_free_block = false;
+static size_t g_max_free_block = 128 * 1024U;
+static uint32_t g_volume_timestamp = 1000;
+static bool g_timestamp_fail = false;
 static bool g_readonly_fs = false;
 static bool g_dir_missing = false;
 
 static int g_storage_open_refs = 0;
+static int g_file_open_calls = 0;
+static int g_file_close_calls = 0;
+static int g_file_size_calls = 0;
+static int g_file_read_calls = 0;
+static int g_file_write_calls = 0;
+static int g_file_eof_calls = 0;
 static int g_dir_open_calls = 0;
+static int g_dir_read_calls = 0;
+static int g_dir_close_calls = 0;
 static int g_stat_calls = 0;
 static int g_timestamp_calls = 0;
+static int g_rename_calls = 0;
+static int g_remove_calls = 0;
 static int g_index_write_opens = 0;
 static int g_elf_preload_calls = 0;
 static int g_elf_map_calls = 0;
@@ -70,10 +84,26 @@ static char g_last_loaded_plugin[128];
 static char g_eval_trace[MAX_TRACE][64];
 static size_t g_eval_trace_len = 0;
 
+static int total_storage_ipcs(void) {
+    return g_file_open_calls + g_file_close_calls + g_file_size_calls + g_file_read_calls +
+           g_file_write_calls + g_file_eof_calls + g_dir_open_calls + g_dir_read_calls +
+           g_dir_close_calls + g_stat_calls + g_timestamp_calls + g_rename_calls + g_remove_calls;
+}
+
 static void reset_counters(void) {
+    g_file_open_calls = 0;
+    g_file_close_calls = 0;
+    g_file_size_calls = 0;
+    g_file_read_calls = 0;
+    g_file_write_calls = 0;
+    g_file_eof_calls = 0;
     g_dir_open_calls = 0;
+    g_dir_read_calls = 0;
+    g_dir_close_calls = 0;
     g_stat_calls = 0;
     g_timestamp_calls = 0;
+    g_rename_calls = 0;
+    g_remove_calls = 0;
     g_index_write_opens = 0;
     g_elf_preload_calls = 0;
     g_elf_map_calls = 0;
@@ -86,6 +116,10 @@ static void reset_counters(void) {
 static void reset_fs(void) {
     memset(g_files, 0, sizeof(g_files));
     g_free_heap = 128 * 1024U;
+    g_override_max_free_block = false;
+    g_max_free_block = 128 * 1024U;
+    g_volume_timestamp = 1000;
+    g_timestamp_fail = false;
     g_readonly_fs = false;
     g_dir_missing = false;
     g_live_elfs = 0;
@@ -163,6 +197,10 @@ size_t memmgr_get_free_heap(void) {
     return g_free_heap;
 }
 
+size_t memmgr_heap_get_max_free_block(void) {
+    return g_override_max_free_block ? g_max_free_block : g_free_heap;
+}
+
 void* furi_record_open(const char* name) {
     assert(strcmp(name, RECORD_STORAGE) == 0);
     g_storage_open_refs++;
@@ -195,6 +233,7 @@ bool storage_file_open(
     FS_AccessMode access_mode,
     FS_OpenMode open_mode) {
     assert(file);
+    g_file_open_calls++;
     file->is_open = false;
     file->is_dir = false;
     file->offset = 0;
@@ -227,12 +266,20 @@ bool storage_file_open(
 
 bool storage_file_close(File* file) {
     assert(file);
+    g_file_close_calls++;
     file->is_open = false;
     return true;
 }
 
+uint64_t storage_file_size(File* file) {
+    assert(file && file->is_open);
+    g_file_size_calls++;
+    return g_files[file->file_idx].size;
+}
+
 size_t storage_file_read(File* file, void* buff, size_t bytes_to_read) {
     assert(file && file->is_open && !file->write_mode);
+    g_file_read_calls++;
     FakeFile* f = &g_files[file->file_idx];
     if(file->offset >= f->data_len) return 0;
     size_t avail = f->data_len - file->offset;
@@ -244,6 +291,7 @@ size_t storage_file_read(File* file, void* buff, size_t bytes_to_read) {
 
 size_t storage_file_write(File* file, const void* buff, size_t bytes_to_write) {
     assert(file && file->is_open && file->write_mode);
+    g_file_write_calls++;
     if(g_readonly_fs) return 0;
     FakeFile* f = &g_files[file->file_idx];
     if(file->offset + bytes_to_write > MAX_FILE_BYTES) return 0;
@@ -258,6 +306,7 @@ size_t storage_file_write(File* file, const void* buff, size_t bytes_to_write) {
 
 bool storage_file_eof(File* file) {
     assert(file && file->is_open);
+    g_file_eof_calls++;
     FakeFile* f = &g_files[file->file_idx];
     return file->offset >= f->data_len;
 }
@@ -277,12 +326,14 @@ bool storage_dir_open(File* file, const char* path) {
 
 bool storage_dir_close(File* file) {
     assert(file);
+    g_dir_close_calls++;
     file->is_open = false;
     return true;
 }
 
 bool storage_dir_read(File* file, FileInfo* fileinfo, char* name, uint16_t name_length) {
     assert(file);
+    g_dir_read_calls++;
     if(!file->is_open || !file->is_dir) return false;
     while(file->dir_cursor < MAX_FS_FILES) {
         size_t i = file->dir_cursor++;
@@ -303,12 +354,12 @@ bool storage_dir_read(File* file, FileInfo* fileinfo, char* name, uint16_t name_
 FS_Error storage_common_timestamp(Storage* storage, const char* path, uint32_t* timestamp) {
     assert(storage == &g_storage);
     g_timestamp_calls++;
-    const char* name = strip_plugins_prefix(path);
-    if(!name) return FSE_NOT_EXIST;
-    int idx = find_file_by_name(name);
-    if(idx < 0) return FSE_NOT_EXIST;
-    if(timestamp) *timestamp = g_files[idx].timestamp;
-    return FSE_OK;
+    if(g_timestamp_fail) return FSE_INTERNAL;
+    if(strcmp(path, "/data/plugins") == 0 || strip_plugins_prefix(path) != NULL) {
+        if(timestamp) *timestamp = g_volume_timestamp;
+        return FSE_OK;
+    }
+    return FSE_NOT_EXIST;
 }
 
 FS_Error storage_common_stat(Storage* storage, const char* path, FileInfo* fileinfo) {
@@ -327,6 +378,7 @@ FS_Error storage_common_stat(Storage* storage, const char* path, FileInfo* filei
 
 FS_Error storage_common_remove(Storage* storage, const char* path) {
     assert(storage == &g_storage);
+    g_remove_calls++;
     const char* name = strip_plugins_prefix(path);
     if(!name) return FSE_NOT_EXIST;
     int idx = find_file_by_name(name);
@@ -337,6 +389,7 @@ FS_Error storage_common_remove(Storage* storage, const char* path) {
 
 FS_Error storage_common_rename(Storage* storage, const char* old_path, const char* new_path) {
     assert(storage == &g_storage);
+    g_rename_calls++;
     if(g_readonly_fs) return FSE_DENIED;
     const char* old_name = strip_plugins_prefix(old_path);
     const char* new_name = strip_plugins_prefix(new_path);
@@ -463,26 +516,30 @@ static void test_cold_and_warm_index(void) {
     add_fake_plugin("card3", 4200, 1003, &card3_plugin);
     add_fake_plugin("card6", 3500, 1006, &card6_plugin);
 
-    // Cold load: loads all 4 plugins once, persists index, leaves 0 ELFs mapped.
+    // Cold load: loads all 4 plugins once, persists index with 1 write, leaves 0 ELFs mapped.
     NfcSupportedCards* sc = nfc_supported_cards_alloc(NULL);
     nfc_supported_cards_load_cache(sc);
     assert(g_elf_preload_calls == 4);
     assert(g_elf_map_calls == 4);
     assert(g_live_elfs == 0);
     assert(g_index_write_opens == 1);
+    assert(g_file_write_calls == 1);
     assert(find_file_by_name(".plugin_index.bin") >= 0);
     nfc_supported_cards_free(sc);
     assert(g_storage_open_refs == 0);
 
-    // Warm load: 0 ELF loads, 0 index writes!
+    // Warm load: 0 ELF loads, 0 index writes, 1 buffered read, 0 stat, 1 hoisted timestamp!
     reset_counters();
     sc = nfc_supported_cards_alloc(NULL);
     nfc_supported_cards_load_cache(sc);
     assert(g_elf_preload_calls == 0);
     assert(g_elf_map_calls == 0);
     assert(g_index_write_opens == 0);
-    assert(g_stat_calls == 4);
-    assert(g_timestamp_calls == 4);
+    assert(g_file_size_calls == 1);
+    assert(g_file_read_calls == 1);
+    assert(g_file_eof_calls == 0);
+    assert(g_stat_calls == 0);
+    assert(g_timestamp_calls == 1);
     assert(g_live_elfs == 0);
 
     // Second call in same session is a no-op.
@@ -530,17 +587,17 @@ static void test_index_invalidation_add_modify_delete(void) {
     assert(g_index_write_opens == 1);
     nfc_supported_cards_free(sc);
 
-    // 3. Modify timestamp of card3: only 1 ELF load.
-    int idx3 = find_file_by_name("card3_parser.fal");
-    assert(idx3 >= 0);
-    g_files[idx3].timestamp += 60;
+    // 3. Modify volume timestamp: invalidates and reloads all 4 plugins.
+    g_volume_timestamp += 60;
     reset_counters();
     sc = nfc_supported_cards_alloc(NULL);
     nfc_supported_cards_load_cache(sc);
-    assert(g_elf_preload_calls == 1);
-    assert(g_elf_map_calls == 1);
-    assert(strcmp(g_last_loaded_plugin, "card3_parser.fal") == 0);
+    assert(g_elf_preload_calls == 4);
+    assert(g_elf_map_calls == 4);
+    assert(g_timestamp_calls == 1);
+    assert(g_stat_calls == 0);
     assert(g_index_write_opens == 1);
+    assert(g_file_write_calls == 1);
     nfc_supported_cards_free(sc);
 
     // 4. Delete card1: 0 ELF loads, index rewritten without card1.
@@ -852,6 +909,171 @@ static void test_invalid_abi_and_empty_dir(void) {
     assert(g_storage_open_refs == 0);
 }
 
+static void test_warm_45_plugins_ipc_budget(void) {
+    reset_fs();
+    const size_t plugin_count = 45;
+    for(size_t i = 0; i < plugin_count; i++) {
+        char name[32];
+        snprintf(name, sizeof(name), "plugin_%02zu", i);
+        add_fake_plugin(name, 4000 + i * 16, g_volume_timestamp, &card1_plugin);
+    }
+
+    // Cold load persists the index with a single buffered write.
+    NfcSupportedCards* sc = nfc_supported_cards_alloc(NULL);
+    nfc_supported_cards_load_cache(sc);
+    assert(g_elf_preload_calls == (int)plugin_count);
+    assert(g_file_write_calls == 1);
+    assert(g_stat_calls == 0);
+    assert(g_timestamp_calls == 1);
+    nfc_supported_cards_free(sc);
+
+    // Warm load must execute exactly N + 9 = 54 storage IPCs across 45 plugins:
+    // index_read: open(1) + size(1) + read(1) + close(1) = 4
+    // load_cache: dir_open(1) + timestamp(1) + dir_read(45 + 1 index + 1 EOF = 47) + dir_close(1) = 50
+    reset_counters();
+    sc = nfc_supported_cards_alloc(NULL);
+    nfc_supported_cards_load_cache(sc);
+    assert(g_elf_preload_calls == 0);
+    assert(g_elf_map_calls == 0);
+    assert(g_index_write_opens == 0);
+    assert(g_file_open_calls == 1);
+    assert(g_file_size_calls == 1);
+    assert(g_file_read_calls == 1);
+    assert(g_file_close_calls == 1);
+    assert(g_file_eof_calls == 0);
+    assert(g_dir_open_calls == 1);
+    assert(g_timestamp_calls == 1);
+    assert(g_stat_calls == 0);
+    assert(g_dir_read_calls == (int)plugin_count + 2);
+    assert(g_dir_close_calls == 1);
+    assert(total_storage_ipcs() == (int)plugin_count + 9);
+    nfc_supported_cards_free(sc);
+    assert(g_storage_open_refs == 0);
+}
+
+static void test_reordered_directory_entries(void) {
+    reset_fs();
+    add_fake_plugin("card1", 4000, g_volume_timestamp, &card1_plugin);
+    add_fake_plugin("card2", 4100, g_volume_timestamp, &card2_plugin);
+    add_fake_plugin("card3", 4200, g_volume_timestamp, &card3_plugin);
+    add_fake_plugin("card4", 4300, g_volume_timestamp, &card4_plugin);
+    add_fake_plugin("card5", 4400, g_volume_timestamp, &card5_plugin);
+    add_fake_plugin("card6", 3500, g_volume_timestamp, &card6_plugin);
+
+    NfcSupportedCards* sc = nfc_supported_cards_alloc(NULL);
+    nfc_supported_cards_load_cache(sc);
+    nfc_supported_cards_free(sc);
+
+    // Reverse the 6 plugin slots in the fake directory to trigger lazy heapsort + binary search.
+    for(int i = 0; i < 3; i++) {
+        FakeFile tmp = g_files[i];
+        g_files[i] = g_files[5 - i];
+        g_files[5 - i] = tmp;
+    }
+
+    // Reordered warm load: 0 ELF reloads (all 6 hit via binary search), but index is rewritten
+    // because saved_idx != current_pos.
+    reset_counters();
+    sc = nfc_supported_cards_alloc(NULL);
+    nfc_supported_cards_load_cache(sc);
+    assert(g_elf_preload_calls == 0);
+    assert(g_elf_map_calls == 0);
+    assert(g_index_write_opens == 1);
+    assert(g_file_write_calls == 1);
+
+    // Verify plugins evaluate in the new (reversed) directory order: card5 before card1.
+    Nfc nfc_unknown = {.card_id = 99};
+    NfcDevice dev = {.protocol = NfcProtocolMfClassic, .card_id = 0};
+    assert(!nfc_supported_cards_read(sc, &dev, &nfc_unknown));
+    assert(g_eval_trace_len == 5);
+    assert(strcmp(g_eval_trace[0], "card5:verify") == 0);
+    assert(strcmp(g_eval_trace[4], "card1:verify") == 0);
+    nfc_supported_cards_free(sc);
+
+    // Next warm load is now in-order again: 0 ELF loads and 0 writes.
+    reset_counters();
+    sc = nfc_supported_cards_alloc(NULL);
+    nfc_supported_cards_load_cache(sc);
+    assert(g_elf_preload_calls == 0);
+    assert(g_index_write_opens == 0);
+    nfc_supported_cards_free(sc);
+    assert(g_storage_open_refs == 0);
+}
+
+static void test_timestamp_failure_forces_cold_reload(void) {
+    reset_fs();
+    add_fake_plugin("card1", 4000, g_volume_timestamp, &card1_plugin);
+    add_fake_plugin("card2", 4100, g_volume_timestamp, &card2_plugin);
+    add_fake_plugin("card3", 4200, g_volume_timestamp, &card3_plugin);
+
+    NfcSupportedCards* sc = nfc_supported_cards_alloc(NULL);
+    nfc_supported_cards_load_cache(sc);
+    nfc_supported_cards_free(sc);
+
+    // If the hoisted storage_common_timestamp call fails, every plugin must cold-reload.
+    g_timestamp_fail = true;
+    reset_counters();
+    sc = nfc_supported_cards_alloc(NULL);
+    nfc_supported_cards_load_cache(sc);
+    assert(g_timestamp_calls == 1);
+    assert(g_elf_preload_calls == 3);
+    assert(g_elf_map_calls == 3);
+    assert(g_index_write_opens == 1);
+    nfc_supported_cards_free(sc);
+    assert(g_storage_open_refs == 0);
+}
+
+static void test_oversized_and_oom_index_fallback(void) {
+    reset_fs();
+    add_fake_plugin("card1", 4000, g_volume_timestamp, &card1_plugin);
+    add_fake_plugin("card2", 4100, g_volume_timestamp, &card2_plugin);
+
+    NfcSupportedCards* sc = nfc_supported_cards_alloc(NULL);
+    nfc_supported_cards_load_cache(sc);
+    nfc_supported_cards_free(sc);
+
+    // 1. Oversized .plugin_index.bin (> NFC_SUPPORTED_CARDS_INDEX_MAX_SIZE):
+    // rejected before storage_file_read and rebuilt cleanly.
+    int idx = find_file_by_name(".plugin_index.bin");
+    assert(idx >= 0);
+    g_files[idx].size = 100000;
+
+    reset_counters();
+    sc = nfc_supported_cards_alloc(NULL);
+    nfc_supported_cards_load_cache(sc);
+    assert(g_file_size_calls == 1);
+    assert(g_file_read_calls == 0);
+    assert(g_elf_preload_calls == 2);
+    assert(g_file_write_calls == 1);
+    nfc_supported_cards_free(sc);
+
+    // 2. OOM on index_read and index_write: triggers safe cold scan and leaves existing
+    // .plugin_index.bin intact without crashing or leaving .plugin_index.tmp behind.
+    idx = find_file_by_name(".plugin_index.bin");
+    assert(idx >= 0);
+    uint8_t saved_index_copy[256];
+    size_t saved_index_len = g_files[idx].data_len;
+    assert(saved_index_len <= sizeof(saved_index_copy));
+    memcpy(saved_index_copy, g_files[idx].data, saved_index_len);
+
+    g_override_max_free_block = true;
+    g_max_free_block = 32; // smaller than index size + malloc overhead
+    reset_counters();
+    sc = nfc_supported_cards_alloc(NULL);
+    nfc_supported_cards_load_cache(sc);
+    assert(g_file_read_calls == 0);
+    assert(g_file_write_calls == 0);
+    assert(g_elf_preload_calls == 2);
+    assert(find_file_by_name(".plugin_index.tmp") < 0);
+    idx = find_file_by_name(".plugin_index.bin");
+    assert(idx >= 0 && g_files[idx].data_len == saved_index_len);
+    assert(memcmp(g_files[idx].data, saved_index_copy, saved_index_len) == 0);
+    nfc_supported_cards_free(sc);
+
+    g_override_max_free_block = false;
+    assert(g_storage_open_refs == 0);
+}
+
 int main(void) {
     test_cold_and_warm_index();
     test_index_invalidation_add_modify_delete();
@@ -862,6 +1084,10 @@ int main(void) {
     test_lru_capacity_eviction();
     test_low_memory_eviction();
     test_invalid_abi_and_empty_dir();
+    test_warm_45_plugins_ipc_budget();
+    test_reordered_directory_entries();
+    test_timestamp_failure_forces_cold_reload();
+    test_oversized_and_oom_index_fallback();
     printf("nfc_supported_cards: all tests passed\n");
     return 0;
 }
