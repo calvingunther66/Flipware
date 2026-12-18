@@ -144,7 +144,7 @@ static NfcProtocol nfc_cli_apdu_protocol_autodetect(Nfc* nfc) {
     const char* supported_names[] = {"Iso14443_4a", "Iso14443_4b", "Iso15693_3"};
 
     NfcProtocol protocol = NfcProtocolInvalid;
-    for(uint8_t i = 0; i < COUNT_OF(supported_protocols); i++) {
+    for(size_t i = 0; i < COUNT_OF(supported_protocols); i++) {
         NfcPoller* poller = nfc_poller_alloc(nfc, supported_protocols[i]);
         bool is_detected = nfc_poller_detect(poller);
         nfc_poller_free(poller);

@@ -59,6 +59,11 @@ static void loader_cli_open(FuriString* args, Loader* loader) {
         const char* args_str = furi_string_get_cstr(args);
         if(strlen(args_str) == 0) {
             args_str = NULL;
+        } else if(
+            strncmp(args_str, "RPC", 3) == 0 ||
+            (args_str[0] == '\"' && strncmp(args_str + 1, "RPC", 3) == 0)) {
+            printf("RPC argument is not allowed\r\n");
+            break;
         }
 
         const char* app_name_str = furi_string_get_cstr(app_name);
