@@ -19,6 +19,7 @@ import {
 import { render } from "./markdown.js";
 import { announcePolite } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
+import { initLogToolbar } from "./log-toolbar.js";
 
 const STORAGE_KEY = "flipware_selected_release";
 
@@ -832,6 +833,7 @@ function showDevice(d) {
   } else {
     setDeviceField("d-radio", "Unavailable");
   }
+  if ($("radio-hint")) $("radio-hint").hidden = d.radioAlive !== false;
 
   if (d.sdPresent) {
     const sdText =
@@ -858,6 +860,7 @@ function showDevice(d) {
   } else {
     setDeviceField("d-db", "Unavailable");
   }
+  if ($("db-hint")) $("db-hint").hidden = d.databasesPresent !== false;
   $("device").hidden = false;
   const ws = $("workspace");
   if (ws) ws.classList.add("connected");
@@ -1165,53 +1168,6 @@ async function cleanStaleUpdate(folder, btn) {
   );
 }
 
-// ---- Log export ----------------------------------------------------------
-
-async function copyLog() {
-  const text = $("log").textContent;
-  const status = $("log-status");
-  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-    try {
-      await navigator.clipboard.writeText(text);
-      if (status) status.textContent = "Copied.";
-      return;
-    } catch (e) {
-      // Fall through to fallback below.
-    }
-  }
-  let copied = false;
-  if (typeof document.execCommand === "function") {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.append(ta);
-    ta.select();
-    try {
-      copied = document.execCommand("copy");
-    } catch (e) {
-      copied = false;
-    }
-    ta.remove();
-  }
-  if (status) status.textContent = copied ? "Copied." : "Copy unavailable — use Download log.";
-}
-
-function downloadLog() {
-  const text = $("log").textContent;
-  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "flipware-installer-log.txt";
-  document.body.append(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-  if ($("log-status")) $("log-status").textContent = "Downloaded.";
-}
-
 export function isMobileClient(nav = navigator) {
   if (!nav) return false;
   if (typeof nav.userAgentData?.mobile === "boolean") {
@@ -1386,8 +1342,7 @@ function init() {
   const expandBtn = $("expand-screen");
   if (expandBtn) expandBtn.addEventListener("click", () => remote.openModal(expandBtn));
   if ($("recheck-sd")) $("recheck-sd").addEventListener("click", recheckSd);
-  if ($("copy-log")) $("copy-log").addEventListener("click", copyLog);
-  if ($("download-log")) $("download-log").addEventListener("click", downloadLog);
+  initLogToolbar({ filename: "flipware-installer-log.txt" });
   const stopWait = $("stop-wait");
   if (stopWait) stopWait.addEventListener("click", cancelPolling);
   window.addEventListener("beforeunload", (e) => {

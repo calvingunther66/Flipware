@@ -620,7 +620,7 @@ ${guideLinks}
             to its <code>application.fam</code>.</p>
           <div class="code">
             <button class="copy" type="button" data-copy="rebuild-fap-cmd">Copy</button>
-<pre tabindex="0" role="region" aria-label="Rebuild .fap commands"><code id="rebuild-fap-cmd">pip install --upgrade ufbt
+<pre tabindex="0" role="group" aria-label="Rebuild .fap commands"><code id="rebuild-fap-cmd">pip install --upgrade ufbt
 ufbt update --url=https://github.com/calvingunther66/Flipware/releases/download/&lt;tag&gt;/flipper-z-f7-sdk-&lt;tag&gt;.zip
 cd /path/to/your-app
 ufbt</code></pre>

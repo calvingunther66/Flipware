@@ -79,6 +79,72 @@ void subghz_txrx_set_plugins_follow_preset(SubGhzTxRx* instance, bool follow) {
     furi_assert(instance);
     instance->plugins_follow_preset = follow;
 }
+
+size_t subghz_txrx_plugins_get_bundle_count(SubGhzTxRx* instance) {
+    furi_assert(instance);
+    UNUSED(instance);
+    return subghz_plugins_bundle_count();
+}
+
+const char* subghz_txrx_plugins_get_bundle_id(SubGhzTxRx* instance, size_t index) {
+    furi_assert(instance);
+    UNUSED(instance);
+    return subghz_plugins_get_bundle_id(index);
+}
+
+SubGhzProtocolFlag subghz_txrx_plugins_get_bundle_modulation(SubGhzTxRx* instance, size_t index) {
+    furi_assert(instance);
+    UNUSED(instance);
+    return subghz_plugins_get_bundle_modulation(index);
+}
+
+bool subghz_txrx_plugins_is_bundle_disabled(SubGhzTxRx* instance, size_t index) {
+    furi_assert(instance);
+    return instance->plugins ? subghz_plugins_is_bundle_disabled(instance->plugins, index) : false;
+}
+
+SubGhzPluginStatus subghz_txrx_plugins_get_bundle_status(SubGhzTxRx* instance, size_t index) {
+    furi_assert(instance);
+    return instance->plugins ? subghz_plugins_get_bundle_status(instance->plugins, index) :
+                               SubGhzPluginStatusIdle;
+}
+
+size_t subghz_txrx_plugins_get_loaded_count(SubGhzTxRx* instance) {
+    furi_assert(instance);
+    return instance->plugins ? subghz_plugins_loaded_count(instance->plugins) : 0;
+}
+
+size_t subghz_txrx_plugins_get_skipped_count(SubGhzTxRx* instance) {
+    furi_assert(instance);
+    return instance->plugins ? subghz_plugins_skipped_count(instance->plugins) : 0;
+}
+
+bool subghz_txrx_plugins_reload(SubGhzTxRx* instance) {
+    furi_assert(instance);
+    if(!instance->plugins) return false;
+    if(!subghz_txrx_plugins_can_change(instance)) {
+        instance->plugins_selected = false;
+        return false;
+    }
+
+    SubGhzPluginsModulation modulation =
+        subghz_plugins_modulation_for_preset(furi_string_get_cstr(instance->preset->name));
+    subghz_txrx_receiver_free_for_plugins(instance);
+    subghz_plugins_select(instance->plugins, modulation);
+    instance->plugins_modulation = modulation;
+    instance->plugins_selected = true;
+    subghz_txrx_receiver_alloc_with_plugins(instance);
+    return true;
+}
+
+bool subghz_txrx_plugins_set_bundle_disabled(SubGhzTxRx* instance, size_t index, bool disabled) {
+    furi_assert(instance);
+    if(!instance->plugins) return false;
+    subghz_plugins_set_bundle_disabled(instance->plugins, index, disabled);
+    bool saved = subghz_plugins_save_disabled(instance->plugins);
+    subghz_txrx_plugins_reload(instance);
+    return saved;
+}
 #else
 static void subghz_txrx_plugins_follow_preset(SubGhzTxRx* instance) {
     UNUSED(instance);

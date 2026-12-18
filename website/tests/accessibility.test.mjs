@@ -551,3 +551,60 @@ test("docs search result marks meet WCAG 4.5:1 contrast in both themes and focus
   assert.ok(lastResultMatch, "style.css rounds bottom corners on .docs-result-item:last-child .docs-result-link");
   assert.match(lastResultMatch[1], /\bborder-radius\s*:\s*0 0 9px 9px\s*;/);
 });
+
+test("docs code blocks use inset focus outlines and sticky nav containers pad focus rings", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  const docCodePreMatch = css.match(/(?:^|\n)\.doc-code\s+pre\s*\{([^}]*)\}/);
+  assert.ok(docCodePreMatch, "style.css defines .doc-code pre");
+  assert.match(docCodePreMatch[1], /\bborder-radius\s*:\s*0 0 9px 9px\s*;/);
+
+  const docCodeFocusMatch = css.match(/(?:^|\n)\.doc-code\s+pre:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(docCodeFocusMatch, "style.css defines .doc-code pre:focus-visible");
+  assert.match(docCodeFocusMatch[1], /\boutline\s*:\s*2px solid var\(--accent\)\s*;/);
+  assert.match(docCodeFocusMatch[1], /\boutline-offset\s*:\s*-2px\s*;/);
+
+  const navLinkFocusMatch = css.match(
+    /\.docs-nav-overview a:focus-visible,\s*\.docs-nav-list li a:focus-visible,\s*\.docs-toc nav a:focus-visible\s*\{([^}]*)\}/,
+  );
+  assert.ok(navLinkFocusMatch, "style.css defines consistent :focus-visible outline for docs sidebar and TOC links");
+  assert.match(navLinkFocusMatch[1], /\boutline\s*:\s*2px solid var\(--accent\)\s*;/);
+  assert.match(navLinkFocusMatch[1], /\boutline-offset\s*:\s*2px\s*;/);
+
+  const desktopSidebarMatch = css.match(
+    /@media\s*\(min-width:\s*900px\)\s*\{[\s\S]*?\.docs-sidebar\s*\{([^}]*)\}/,
+  );
+  assert.ok(desktopSidebarMatch, "style.css defines desktop .docs-sidebar rule");
+  const sidebarPadMatch = desktopSidebarMatch[1].match(/\bpadding\s*:\s*(\d+)px\s*;/);
+  assert.ok(
+    sidebarPadMatch && Number(sidebarPadMatch[1]) >= 4,
+    "desktop .docs-sidebar sets at least 4px padding so focus outlines are not clipped",
+  );
+
+  const desktopTocMatch = css.match(
+    /@media\s*\(min-width:\s*1120px\)\s*\{[\s\S]*?\.docs-toc\s*\{([^}]*)\}/,
+  );
+  assert.ok(desktopTocMatch, "style.css defines desktop .docs-toc rule");
+  const tocPadMatch = desktopTocMatch[1].match(/\bpadding\s*:\s*(\d+)px\s*;/);
+  assert.ok(
+    tocPadMatch && Number(tocPadMatch[1]) >= 4,
+    "desktop .docs-toc sets at least 4px padding so focus outlines are not clipped",
+  );
+
+  const expectedCodePages = [
+    "docs/app-manifests/index.html",
+    "docs/expansion-modules/index.html",
+    "docs/host-auth/index.html",
+    "docs/install/index.html",
+    "docs/ota/index.html",
+    "docs/vgm-usb-display/index.html",
+  ];
+  let totalDocCodePre = 0;
+  for (const file of expectedCodePages) {
+    const doc = loadPage(pages.find((p) => p.file === file));
+    const blocks = doc.querySelectorAll('.doc-code pre[tabindex="0"]');
+    assert.ok(blocks.length > 0, `${file}: contains focusable .doc-code pre[tabindex="0"]`);
+    totalDocCodePre += blocks.length;
+  }
+  assert.equal(totalDocCodePre, 9, "expected 9 focusable .doc-code pre blocks across the 6 docs pages");
+});
