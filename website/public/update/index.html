@@ -206,7 +206,9 @@
           <div class="meta-row"><dt>Databases:</dt><dd id="d-db"></dd></div>
         </dl>
         <p id="version-status" class="version-status" hidden></p>
-        <p id="sd-hint" class="device-hint" hidden>Having trouble detecting your SD card? See the <a href="/faq/#no-answer">Troubleshooting FAQ</a>.</p>
+        <p id="sd-hint" class="device-hint" hidden>Having trouble detecting your SD card? See the <a href="/faq/#sd-card">SD card FAQ</a>.</p>
+        <p id="radio-hint" class="device-hint" hidden>Radio stack not running. Run a normal <code>.tgz</code> update or recover in DFU mode; see the <a href="/faq/#stuck">Recovery FAQ</a>.</p>
+        <p id="db-hint" class="device-hint" hidden>Firmware databases are missing on the SD card. Run a full <code>.tgz</code> update to restore them, or check the <a href="/faq/#sd-card">SD card FAQ</a>.</p>
       </aside>
     </div>
 
@@ -216,6 +218,7 @@
         <span id="log-status" class="small" role="status" aria-live="polite"></span>
         <button type="button" class="btn-inline" id="copy-log">Copy log</button>
         <button type="button" class="btn-inline" id="download-log">Download log</button>
+        <a class="btn-inline" id="report-issue" href="https://github.com/calvingunther66/Flipware/issues/new?template=01_bug_report.yml" target="_blank" rel="noopener">Report issue</a>
       </div>
       <pre id="log" tabindex="0" role="region" aria-label="Bug report log"></pre>
     </details>

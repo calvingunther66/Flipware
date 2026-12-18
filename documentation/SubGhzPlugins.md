@@ -98,12 +98,14 @@ a protocol without loading all of them.
   loaded (an FM file while an AM preset is set, or a bundle that was disabled) loads that
   one bundle for the file and keeps it until the app closes.
 - **RAM guard.** Two checks keep the app alive. Before a bundle is loaded the free heap
-  has to cover half the file size (only the loaded sections go to RAM) plus a 12 KiB
-  reserve. After the load, a bundle that left less than the reserve is unloaded again.
-  A bundle that does not fit is skipped and logged (`SubGhzPlugins`), and the app keeps
-  running with what is loaded. The first device run showed the first guard (2x file size
-  plus 16 KiB) was far too strict: it skipped four of five AM bundles with 31 KB free
-  although ws1 costs about 9 KB.
+  has to cover half the file size (only the loaded sections go to RAM) plus a 28 KiB
+  reserve (`SUBGHZ_PLUGINS_HEAP_RESERVE`, keeping room for `SubGhzReceiver`,
+  `SubGhzWorker`, active RPC/screen-stream sessions, and capture headroom). After the
+  load, a bundle that left less than the 28 KiB reserve is unloaded again. A bundle that
+  does not fit is skipped, logged (`SubGhzPlugins`), and surfaced as a non-blocking
+  warning in Sub-GHz Read so the app keeps running with what is loaded. The first device
+  run showed the initial guard (2x file size plus 16 KiB) was far too strict: it skipped
+  four of five AM bundles with 31 KB free although ws1 costs about 9 KB.
 - **Add Manually.** `subghz_add_manually.fap` allocates `SubGhzPlugins` without preloading
   by preset, and `subghz_txrx_gen_data_protocol()` calls `subghz_txrx_ensure_protocol()`
   to load only the single bundle for the selected protocol on demand (even if disabled).
@@ -113,9 +115,15 @@ a protocol without loading all of them.
   `subghz_protocol_registry` when the plugin directory is missing. `subghz_environment_unload_plugins(env)`
   (and `subghz_environment_free(env)`) unloads them again. `subghz_cli`, `js_subghz`, and
   `subghz_test` use this helper.
-- **Disabling bundles.** `/ext/subghz/assets/disabled_plugins.txt` lists bundle ids to
-  skip, separated by spaces or new lines, for example `ws2 ws3`. A saved file still loads
-  its bundle.
+- **Disabling bundles and Protocol Plugins UI.** Open `Radio Settings > Protocol Plugins`
+  or `Receiver Config > Protocol Plugins` to see loaded/skipped counts, free heap, and
+  each bundle's modulation tag and live status (`Loaded`, `Off`, `Low RAM`, `Missing`, or
+  `Idle`). Toggling a bundle writes `/ext/subghz/assets/disabled_plugins.txt` (one bundle
+  id per line, or deletes the file when no bundles are disabled) and reloads active
+  bundles when the radio is idle. Manual edits to `disabled_plugins.txt` (whitespace or
+  newline-separated bundle ids, for example `ws2 ws3`) remain compatible. User-disabled
+  bundles do not trigger the receiver skip warning, and opening a saved `.sub` file still
+  loads and pins its bundle on demand.
 - **Failure.** A missing or broken `.fal` is logged and skipped: the app has fewer
   protocols, not a crash. Protocols that are not found are reported the way they always
   were.
@@ -152,7 +160,6 @@ it in the same registry. The roadmap asks for receive-only, and that is what is 
 
 ## Future
 
-- A settings screen for the disabled list (today it is a text file).
 - A per-bundle RAM readout, if the full AM set turns out to be too much next to the
   app on a real device.
 - Splitting `ws_generic.c` out is not possible without plugin-to-plugin linking; if the
