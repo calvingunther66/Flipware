@@ -3182,6 +3182,13 @@ dialog.modal.app-detail-modal {
   outline-offset: -2px;
 }
 
+.docs-nav-overview a:focus-visible,
+.docs-nav-list li a:focus-visible,
+.docs-toc nav a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .docs-search-results {
   margin-top: 12px;
   background: var(--surface);
@@ -3557,7 +3564,12 @@ dialog.modal.app-detail-modal {
 .doc-code pre {
   margin: 0;
   border: 0;
-  border-radius: 0;
+  border-radius: 0 0 9px 9px;
+}
+
+.doc-code pre:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .docs-content .table {
@@ -3637,7 +3649,7 @@ dialog.modal.app-detail-modal {
     background: transparent;
     border: 0;
     border-radius: 0;
-    padding: 0;
+    padding: 4px;
     position: sticky;
     top: 20px;
     max-height: calc(100vh - 40px);
@@ -3658,6 +3670,7 @@ dialog.modal.app-detail-modal {
 
   .docs-toc {
     display: block;
+    padding: 4px;
     position: sticky;
     top: 20px;
     max-height: calc(100vh - 40px);
