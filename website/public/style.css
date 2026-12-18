@@ -674,11 +674,48 @@ input[type="file"]:focus-visible {
 }
 
 .lcd-screen {
+  --lcd-bg: #c5d1be;
+  --lcd-border: #9aa893;
+  --lcd-overlay-bg: rgba(197, 209, 190, 0.92);
+  --lcd-overlay-ink: #1b2218;
   position: relative;
-  background: #c5d1be;
-  border: 1px solid #9aa893;
+  background: var(--lcd-bg);
+  border: 1px solid var(--lcd-border);
   border-radius: 3px;
   overflow: hidden;
+}
+
+.lcd-screen[data-lcd-theme] {
+  background: var(--lcd-bg);
+  border: 1px solid var(--lcd-border);
+}
+
+.lcd-screen[data-lcd-theme="monochrome"] {
+  --lcd-bg: #c5d1be;
+  --lcd-border: #9aa893;
+  --lcd-overlay-bg: rgba(197, 209, 190, 0.92);
+  --lcd-overlay-ink: #1b2218;
+}
+
+.lcd-screen[data-lcd-theme="orange"] {
+  --lcd-bg: #ff8c29;
+  --lcd-border: #c96a15;
+  --lcd-overlay-bg: rgba(255, 140, 41, 0.92);
+  --lcd-overlay-ink: #1a0d00;
+}
+
+.lcd-screen[data-lcd-theme="white"] {
+  --lcd-bg: #ffffff;
+  --lcd-border: #b8b8b0;
+  --lcd-overlay-bg: rgba(255, 255, 255, 0.92);
+  --lcd-overlay-ink: #111111;
+}
+
+.lcd-screen[data-lcd-theme="high-contrast"] {
+  --lcd-bg: #000000;
+  --lcd-border: #4a4a4a;
+  --lcd-overlay-bg: rgba(0, 0, 0, 0.92);
+  --lcd-overlay-ink: #ffffff;
 }
 
 .lcd-screen canvas {
@@ -704,8 +741,8 @@ input[type="file"]:focus-visible {
   justify-content: center;
   padding: 12px;
   text-align: center;
-  background: rgba(197, 209, 190, 0.92);
-  color: #1b2218;
+  background: var(--lcd-overlay-bg);
+  color: var(--lcd-overlay-ink);
   font: 700 13px/1.4 var(--mono);
 }
 
@@ -767,7 +804,27 @@ input[type="file"]:focus-visible {
 .remote-actions {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.lcd-theme-select,
+.live-modal-theme {
+  font: 12px/1.2 var(--mono);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  min-height: 28px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.lcd-theme-select:disabled,
+.live-modal-theme:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .remote-action,
@@ -819,8 +876,8 @@ dialog.modal.live-screen-modal {
 
 .live-modal-screen {
   padding: 6px;
-  background: #a8c69f;
-  border: 1px solid rgba(26, 36, 22, 0.3);
+  background: var(--lcd-bg);
+  border: 1px solid var(--lcd-border);
   border-radius: 4px;
   max-width: 100%;
 }
@@ -932,6 +989,7 @@ dialog.modal.live-screen-modal {
 .live-modal-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   flex-shrink: 0;
 }
