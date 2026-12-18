@@ -37,14 +37,23 @@ static void subghz_scene_plugins_refresh(SubGhz* subghz) {
     snprintf(header, sizeof(header), "On:%zu Sk:%zu %zuK", loaded, skipped, free_kb);
     variable_item_list_set_header(variable_item_list, header);
 
+    uint32_t initial_mask =
+        scene_manager_get_scene_state(subghz->scene_manager, SubGhzScenePlugins);
     size_t count = subghz_txrx_plugins_get_bundle_count(subghz->txrx);
     for(size_t i = 0; i < count; i++) {
         VariableItem* item = variable_item_list_get(variable_item_list, i);
         if(!item) continue;
         bool disabled = subghz_txrx_plugins_is_bundle_disabled(subghz->txrx, i);
-        SubGhzPluginStatus status = subghz_txrx_plugins_get_bundle_status(subghz->txrx, i);
+        bool was_disabled = (initial_mask & (UINT32_C(1) << i)) != 0;
+        const char* text;
+        if(disabled != was_disabled) {
+            text = disabled ? "Off" : "Pending";
+        } else {
+            SubGhzPluginStatus status = subghz_txrx_plugins_get_bundle_status(subghz->txrx, i);
+            text = subghz_scene_plugins_status_text(status);
+        }
         variable_item_set_current_value_index(item, disabled ? 0 : 1);
-        variable_item_set_current_value_text(item, subghz_scene_plugins_status_text(status));
+        variable_item_set_current_value_text(item, text);
     }
 }
 
@@ -64,8 +73,11 @@ static void subghz_scene_plugins_enter_callback(void* context, uint32_t index) {
 void subghz_scene_plugins_on_enter(void* context) {
     SubGhz* subghz = context;
 
-    // Stop active RX/TX so plugin changes can reload active-modulation bundles immediately.
+    // Stop active RX/TX so plugin changes can reload active-modulation bundles on exit.
     subghz_txrx_stop(subghz->txrx);
+
+    uint32_t initial_mask = subghz_txrx_plugins_get_disabled_mask(subghz->txrx);
+    scene_manager_set_scene_state(subghz->scene_manager, SubGhzScenePlugins, initial_mask);
 
     VariableItemList* variable_item_list = subghz_get_variable_item_list(subghz);
     variable_item_list_reset(variable_item_list);
@@ -107,7 +119,7 @@ bool subghz_scene_plugins_on_event(void* context, SceneManagerEvent event) {
                     VariableItem* item = variable_item_list_get(subghz->variable_item_list, index);
                     disabled = item ? (variable_item_get_current_value_index(item) == 0) : false;
                 }
-                subghz_txrx_plugins_set_bundle_disabled(subghz->txrx, index, disabled);
+                subghz_txrx_plugins_set_bundle_disabled_deferred(subghz->txrx, index, disabled);
                 subghz_scene_plugins_refresh(subghz);
             }
             consumed = true;
@@ -122,4 +134,8 @@ void subghz_scene_plugins_on_exit(void* context) {
     variable_item_list_set_selected_item(subghz->variable_item_list, 0);
     variable_item_list_reset(subghz->variable_item_list);
     subghz_release_lazy_view(subghz, SubGhzViewIdVariableItemList);
+
+    uint32_t initial_mask =
+        scene_manager_get_scene_state(subghz->scene_manager, SubGhzScenePlugins);
+    subghz_txrx_plugins_commit_disabled(subghz->txrx, initial_mask);
 }
