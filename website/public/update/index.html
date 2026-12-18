@@ -177,7 +177,15 @@
             <button type="button" class="remote-btn remote-back" data-key="BACK" title="Back (Backspace)" disabled>Back</button>
           </div>
           <div class="remote-actions">
+            <label class="sr-only" for="lcd-theme">LCD color theme</label>
+            <select id="lcd-theme" class="lcd-theme-select" aria-label="LCD color theme" title="LCD color theme" disabled>
+              <option value="monochrome">Monochrome</option>
+              <option value="orange">Classic Orange</option>
+              <option value="white">White</option>
+              <option value="high-contrast">High Contrast</option>
+            </select>
             <button type="button" id="expand-screen" class="remote-action" disabled>Expand</button>
+            <button type="button" id="copy-png" class="remote-action" disabled>Copy PNG</button>
             <button type="button" id="save-png" class="save-png" disabled>Save PNG</button>
           </div>
         </div>

@@ -16,6 +16,34 @@ export const FRAME_BYTES = (SCREEN_WIDTH * SCREEN_HEIGHT) / 8;
 // Dark monochrome LCD pixel ink; inactive pixels stay transparent so the
 // bezel's --lcd background shows through in both light and dark modes.
 const INK = [0x11, 0x11, 0x11, 0xff];
+const LIGHT_INK = [0xff, 0xff, 0xff, 0xff];
+
+export const LCD_THEMES = Object.freeze({
+  monochrome: Object.freeze({
+    id: "monochrome",
+    label: "Monochrome",
+    bg: "#c5d1be",
+    ink: INK,
+  }),
+  orange: Object.freeze({
+    id: "orange",
+    label: "Classic Orange",
+    bg: "#ff8c29",
+    ink: INK,
+  }),
+  white: Object.freeze({
+    id: "white",
+    label: "White",
+    bg: "#ffffff",
+    ink: INK,
+  }),
+  "high-contrast": Object.freeze({
+    id: "high-contrast",
+    label: "High Contrast",
+    bg: "#000000",
+    ink: LIGHT_INK,
+  }),
+});
 
 export function isVerticalOrientation(orientation) {
   return orientation === SCREEN_ORIENTATION.VERTICAL || orientation === SCREEN_ORIENTATION.VERTICAL_FLIP;
@@ -23,11 +51,12 @@ export function isVerticalOrientation(orientation) {
 
 // Decode a 1024-byte Flipper framebuffer into an RGBA Uint8ClampedArray with
 // the oriented width and height.
-export function decodeFrameToRgba(data, orientation = SCREEN_ORIENTATION.HORIZONTAL, out = null) {
+export function decodeFrameToRgba(data, orientation = SCREEN_ORIENTATION.HORIZONTAL, out = null, ink = INK) {
   const vertical = isVerticalOrientation(orientation);
   const width = vertical ? SCREEN_HEIGHT : SCREEN_WIDTH;
   const height = vertical ? SCREEN_WIDTH : SCREEN_HEIGHT;
   const rgba = out && out.length === width * height * 4 ? out : new Uint8ClampedArray(width * height * 4);
+  const pixelInk = ink && ink.length >= 4 ? ink : INK;
   rgba.fill(0);
 
   if (!data || data.length < FRAME_BYTES) {
@@ -55,10 +84,10 @@ export function decodeFrameToRgba(data, orientation = SCREEN_ORIENTATION.HORIZON
       }
 
       const off = (dy * width + dx) * 4;
-      rgba[off] = INK[0];
-      rgba[off + 1] = INK[1];
-      rgba[off + 2] = INK[2];
-      rgba[off + 3] = INK[3];
+      rgba[off] = pixelInk[0];
+      rgba[off + 1] = pixelInk[1];
+      rgba[off + 2] = pixelInk[2];
+      rgba[off + 3] = pixelInk[3];
     }
   }
 
@@ -67,7 +96,7 @@ export function decodeFrameToRgba(data, orientation = SCREEN_ORIENTATION.HORIZON
 
 const imageDataCache = new WeakMap();
 
-export function renderScreenFrame(canvas, data, orientation = SCREEN_ORIENTATION.HORIZONTAL) {
+export function renderScreenFrame(canvas, data, orientation = SCREEN_ORIENTATION.HORIZONTAL, ink = INK) {
   if (!canvas || !data || data.length < FRAME_BYTES) return false;
   const vertical = isVerticalOrientation(orientation);
   const width = vertical ? SCREEN_HEIGHT : SCREEN_WIDTH;
@@ -85,7 +114,8 @@ export function renderScreenFrame(canvas, data, orientation = SCREEN_ORIENTATION
     cached = { width, height, imageData: ctx.createImageData(width, height) };
     imageDataCache.set(canvas, cached);
   }
-  decodeFrameToRgba(data, orientation, cached.imageData.data);
+  const pixelInk = ink && !Array.isArray(ink) && !ArrayBuffer.isView(ink) && ink.ink ? ink.ink : ink;
+  decodeFrameToRgba(data, orientation, cached.imageData.data, pixelInk);
   ctx.putImageData(cached.imageData, 0, 0);
   return true;
 }
@@ -100,10 +130,7 @@ export function clearScreen(canvas) {
   if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
 
-// Render an upscaled, crisp (nearest-neighbor) PNG data URL from a canvas.
-// Fills the background first because renderScreenFrame leaves inactive pixels
-// transparent so the bezel's LCD background shows through on the page.
-export function exportScaledPngDataUrl(canvas, scale = 4, { bg = "#c5d1be" } = {}) {
+function createScaledCanvas(canvas, scale = 4, { bg = "#c5d1be" } = {}) {
   const w = (canvas.width || SCREEN_WIDTH) * scale;
   const h = (canvas.height || SCREEN_HEIGHT) * scale;
   const out = document.createElement("canvas");
@@ -122,10 +149,51 @@ export function exportScaledPngDataUrl(canvas, scale = 4, { bg = "#c5d1be" } = {
     }
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(canvas, 0, 0, w, h);
-    if (typeof out.toDataURL === "function") return out.toDataURL("image/png");
+    return out;
   }
+  return null;
+}
+
+// Render an upscaled, crisp (nearest-neighbor) PNG data URL from a canvas.
+// Fills the background first because renderScreenFrame leaves inactive pixels
+// transparent so the bezel's LCD background shows through on the page.
+export function exportScaledPngDataUrl(canvas, scale = 4, { bg = "#c5d1be" } = {}) {
+  const out = createScaledCanvas(canvas, scale, { bg });
+  if (out && typeof out.toDataURL === "function") return out.toDataURL("image/png");
   if (typeof canvas.toDataURL === "function") return canvas.toDataURL("image/png");
   return null;
+}
+
+// Render an upscaled, crisp (nearest-neighbor) PNG Blob from a canvas for
+// clipboard writes via ClipboardItem.
+export function exportScaledPngBlob(canvas, scale = 4, { bg = "#c5d1be" } = {}) {
+  if (!canvas) return Promise.resolve(null);
+  const out = createScaledCanvas(canvas, scale, { bg });
+  const target = out || canvas;
+  if (target && typeof target.toBlob === "function") {
+    return new Promise((resolve) => {
+      try {
+        target.toBlob((blob) => resolve(blob || null), "image/png");
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+  if (target && typeof target.toDataURL === "function") {
+    try {
+      const dataUrl = target.toDataURL("image/png");
+      const comma = typeof dataUrl === "string" ? dataUrl.indexOf(",") : -1;
+      if (comma > 0 && dataUrl.startsWith("data:image/png;base64,")) {
+        const bin = atob(dataUrl.slice(comma + 1));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return Promise.resolve(new Blob([bytes], { type: "image/png" }));
+      }
+    } catch {
+      return Promise.resolve(null);
+    }
+  }
+  return Promise.resolve(null);
 }
 
 // Encode a 128x64 monochrome pixel array (1 byte per pixel; truthy = ink/on)
@@ -199,4 +267,3 @@ export function encodeXbmToBm(xbmBytes) {
   out.set(xbmBytes, 1);
   return out;
 }
-
