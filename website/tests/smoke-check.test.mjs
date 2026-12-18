@@ -26,6 +26,7 @@ describe("post-deploy smoke check", () => {
       "/paint/",
       "/files/",
       "/cli/",
+      "/nfc/",
       "/vgm/",
       "/demo/",
       "/firmware/directory.json",

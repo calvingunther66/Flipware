@@ -98,6 +98,7 @@ export class MockFlipper {
     this.inputEvents = [];
     this.startedApps = [];
     this.rebooted = null;
+    this.factoryResetRequested = false;
     this.updateRequested = null;
     this.listeners = [];
     this.received = []; // decoded requests, for assertions
@@ -377,6 +378,13 @@ export class MockFlipper {
       }
       case "storageBackupCreateRequest": {
         const archivePath = m.storageBackupCreateRequest.archivePath;
+        if (this.opts.backupCreateError) {
+          const errStatus =
+            typeof this.opts.backupCreateError === "string"
+              ? this.Main.root.lookupEnum("PB.CommandStatus").values[this.opts.backupCreateError] ?? STATUS.ERROR
+              : this.opts.backupCreateError;
+          return this._reply(id, undefined, { status: errStatus });
+        }
         if (!archivePath || !this.dirs.has(path.posix.dirname(archivePath))) {
           return this._reply(id, undefined, { status: STATUS.ERROR });
         }
@@ -392,6 +400,13 @@ export class MockFlipper {
       }
       case "storageBackupRestoreRequest": {
         const archivePath = m.storageBackupRestoreRequest.archivePath;
+        if (this.opts.backupRestoreError) {
+          const errStatus =
+            typeof this.opts.backupRestoreError === "string"
+              ? this.Main.root.lookupEnum("PB.CommandStatus").values[this.opts.backupRestoreError] ?? STATUS.ERROR
+              : this.opts.backupRestoreError;
+          return this._reply(id, undefined, { status: errStatus });
+        }
         const raw = archivePath ? this.files.get(archivePath) : null;
         if (!raw) return this._reply(id, undefined, { status: STATUS.ERROR });
         try {
@@ -515,6 +530,16 @@ export class MockFlipper {
       }
       case "systemRebootRequest":
         this.rebooted = m.systemRebootRequest.mode || 0;
+        return;
+      case "systemFactoryResetRequest":
+        this.factoryResetRequested = true;
+        for (const f of [...this.files.keys()]) {
+          if (f.startsWith("/int/")) this.files.delete(f);
+        }
+        for (const d of [...this.dirs]) {
+          if (d.startsWith("/int/")) this.dirs.delete(d);
+        }
+        this.rebooted = 0;
         return;
       case "appStartRequest": {
         const req = m.appStartRequest || {};

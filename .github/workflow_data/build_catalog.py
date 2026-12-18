@@ -72,6 +72,16 @@ def validate_manifest_app(entry: dict) -> None:
         raise ValueError(f"Only open-source GitHub repositories are allowed: {entry['repo']!r}")
 
 
+# uFBT refuses a direct SDK URL without a hardware target ("HW target must be
+# specified when using direct SDK URL"), so the target is always passed.
+SDK_HW_TARGET = "f7"
+
+
+def ufbt_update_command(sdk_zip: Path) -> list[str]:
+    """Return the `ufbt update` command that deploys a local release SDK zip."""
+    return ["ufbt", "update", f"--hw-target={SDK_HW_TARGET}", f"--url={sdk_zip.resolve().as_uri()}"]
+
+
 def build_fap_with_ufbt(entry: dict, work_dir: Path) -> Path:
     repo_dir = work_dir / entry["id"]
     ref = entry.get("ref") or "main"
@@ -80,6 +90,12 @@ def build_fap_with_ufbt(entry: dict, work_dir: Path) -> Path:
         check=True,
     )
     app_dir = repo_dir / (entry.get("app_dir") or ".")
+    if not app_dir.is_dir():
+        # Raise RuntimeError (not FileNotFoundError from subprocess) so that
+        # --allow-partial turns a stale manifest entry into a warning.
+        raise RuntimeError(
+            f"{entry['repo']}@{ref} has no app folder {entry.get('app_dir') or '.'!r} for {entry['id']}"
+        )
     subprocess.run(["ufbt"], cwd=app_dir, check=True)
     dist_dir = app_dir / "dist"
     faps = list(dist_dir.glob("*.fap")) if dist_dir.is_dir() else []
@@ -144,7 +160,7 @@ def generate_catalog(
         if sdk_path is None or not sdk_path.is_file():
             raise FileNotFoundError(f"Release SDK zip not found: {sdk_path}")
         sdk_abs = sdk_path.resolve()
-        subprocess.run(["ufbt", "update", f"--url={sdk_abs.as_uri()}"], check=True)
+        subprocess.run(ufbt_update_command(sdk_abs), check=True)
         with tempfile.TemporaryDirectory(prefix="flipware-catalog-") as tmp:
             work_dir = Path(tmp)
             for entry in manifest_apps:

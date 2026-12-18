@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mfkey32 NFC key recovery · Flipware</title>
+  <meta name="description" content="Recover MIFARE Classic keys from Flipper Zero reader nonces locally in your browser over USB or offline via manual entry.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+  <script type="module" src="/js/nfc-page.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/cli/">CLI</a>
+      <a href="/nfc/" aria-current="page">NFC</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/paint/">Paint</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="page-head">
+      <h1>Mfkey32 key recovery</h1>
+      <p class="lede left">Recover MIFARE Classic keys from captured reader nonces locally in your browser.
+        Sync directly with your Flipper Zero over USB, or enter nonces offline without connecting a device.</p>
+    </section>
+
+    <section id="usb-panel" class="panel" aria-label="Flipper Zero USB recovery">
+      <h2>Flipper Zero USB recovery</h2>
+
+      <div id="usb-unsupported" class="nfc-usb-notice" role="status" hidden>
+        <p><strong>USB sync requires a Chromium browser.</strong> Web Serial is available in Chrome, Edge,
+          Opera, and other Chromium browsers on desktop. Offline manual recovery and log paste below work
+          in any browser.</p>
+      </div>
+
+      <div id="usb-controls">
+        <div id="connect-bar" class="device-bar-row">
+          <p class="note small">Unlock your Flipper if it has a PIN, close qFlipper and any other tab using it,
+            then connect over USB to read <code>/ext/nfc/.mfkey32.log</code> and update your user dictionary.</p>
+          <button type="button" class="btn primary btn-sm" id="connect">Connect</button>
+        </div>
+
+        <div id="connected-bar" class="device-bar-row" hidden>
+          <div id="device-summary" class="device-summary">
+            Connected: <strong id="d-name"></strong> · <span id="d-firmware"></span>
+          </div>
+          <div class="device-bar-actions">
+            <button type="button" class="btn btn-sm" id="disconnect">Disconnect</button>
+          </div>
+        </div>
+        <p id="connect-status" class="status" role="status"></p>
+
+        <div class="nfc-action-row">
+          <button type="button" class="btn primary btn-sm" id="recover-btn" disabled>Recover keys</button>
+          <button type="button" class="btn btn-sm nfc-danger-btn" id="clear-log-btn" hidden>Clear .mfkey32.log</button>
+        </div>
+      </div>
+
+      <div class="nfc-action-row nfc-solver-controls">
+        <button type="button" class="btn btn-sm" id="cancel-btn" hidden>Cancel</button>
+        <label class="small nfc-timeout-label" for="timeout-sec">
+          Timeout per nonce (s)
+          <input type="number" id="timeout-sec" class="text-input nfc-timeout-input" min="1" max="120" step="1" value="15">
+        </label>
+      </div>
+
+      <div class="progress" id="progress" hidden>
+        <div class="bar" id="progress-bar" role="progressbar" aria-label="Key recovery progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%"><span id="bar"></span></div>
+      </div>
+      <p id="recover-status" class="status" role="status"></p>
+      <p class="note small nfc-path-note">Reads <code>/ext/nfc/.mfkey32.log</code> and merges unique keys into
+        <code>/ext/nfc/assets/mf_classic_dict_user.nfc</code>.</p>
+    </section>
+
+    <section id="offline-panel" class="panel" aria-label="Offline manual recovery">
+      <h2>Offline manual recovery</h2>
+      <p class="note small">No Flipper Zero required. Enter a single captured nonce pair or paste lines from
+        <code>.mfkey32.log</code> to recover keys locally in a background worker.</p>
+
+      <form id="manual-form" class="nfc-manual-form" novalidate>
+        <div class="nfc-fields-grid">
+          <div class="nfc-field">
+            <label class="field-label" for="m-cuid"><code>cuid</code></label>
+            <input type="text" id="m-cuid" name="cuid" class="text-input nfc-hex-input" maxlength="10" spellcheck="false" autocomplete="off" placeholder="1a2b3c4d" required>
+          </div>
+          <div class="nfc-field">
+            <label class="field-label" for="m-nt0"><code>nt0</code></label>
+            <input type="text" id="m-nt0" name="nt0" class="text-input nfc-hex-input" maxlength="10" spellcheck="false" autocomplete="off" placeholder="01020304" required>
+          </div>
+          <div class="nfc-field">
+            <label class="field-label" for="m-nr0"><code>nr0</code></label>
+            <input type="text" id="m-nr0" name="nr0" class="text-input nfc-hex-input" maxlength="10" spellcheck="false" autocomplete="off" placeholder="11223344" required>
+          </div>
+          <div class="nfc-field">
+            <label class="field-label" for="m-ar0"><code>ar0</code></label>
+            <input type="text" id="m-ar0" name="ar0" class="text-input nfc-hex-input" maxlength="10" spellcheck="false" autocomplete="off" placeholder="55667788" required>
+          </div>
+          <div class="nfc-field">
+            <label class="field-label" for="m-nt1"><code>nt1</code></label>
+            <input type="text" id="m-nt1" name="nt1" class="text-input nfc-hex-input" maxlength="10" spellcheck="false" autocomplete="off" placeholder="99aabbcc" required>
+          </div>
+          <div class="nfc-field">
+            <label class="field-label" for="m-nr1"><code>nr1</code></label>
+            <input type="text" id="m-nr1" name="nr1" class="text-input nfc-hex-input" maxlength="10" spellcheck="false" autocomplete="off" placeholder="ddeeff00" required>
+          </div>
+          <div class="nfc-field">
+            <label class="field-label" for="m-ar1"><code>ar1</code></label>
+            <input type="text" id="m-ar1" name="ar1" class="text-input nfc-hex-input" maxlength="10" spellcheck="false" autocomplete="off" placeholder="12345678" required>
+          </div>
+        </div>
+        <div class="actions">
+          <button type="submit" class="btn primary btn-sm" id="manual-solve-btn">Recover key</button>
+          <button type="button" class="btn btn-sm" id="manual-clear-btn">Clear</button>
+        </div>
+        <p id="manual-status" class="status" role="status"></p>
+      </form>
+
+      <hr class="nfc-divider">
+
+      <form id="paste-form" class="nfc-paste-form" novalidate>
+        <label class="field-label" for="paste-log">Paste <code>.mfkey32.log</code> lines</label>
+        <textarea id="paste-log" class="text-input nfc-textarea" rows="4" spellcheck="false" placeholder="Sec 0 key A cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678"></textarea>
+        <div class="actions">
+          <button type="submit" class="btn btn-sm" id="paste-solve-btn">Crack pasted log</button>
+          <button type="button" class="btn btn-sm" id="paste-clear-btn">Clear</button>
+        </div>
+        <p id="paste-status" class="status" role="status"></p>
+      </form>
+    </section>
+
+    <section id="results-panel" class="panel" aria-label="Recovered keys" hidden>
+      <div class="nfc-results-head">
+        <div>
+          <h2>Recovered keys</h2>
+          <p id="results-summary" class="note small"></p>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn btn-sm" id="copy-all-btn" hidden>Copy all unique keys</button>
+        </div>
+      </div>
+
+      <div class="file-table-wrap nfc-results-wrap" tabindex="0" role="region" aria-label="Recovered keys table">
+        <table class="file-table nfc-results-table">
+          <thead>
+            <tr>
+              <th scope="col">Source</th>
+              <th scope="col">Sector / Key</th>
+              <th scope="col">Status</th>
+              <th scope="col">Recovered Key</th>
+              <th scope="col" class="col-actions">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="results-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <details class="log">
+      <summary>Details for bug reports</summary>
+      <pre id="log" tabindex="0" role="region" aria-label="Bug report log"></pre>
+    </details>
+
+    <section class="small-print">
+      <h2>How it works</h2>
+      <p>All nonce parsing, Crypto1 key recovery (<code>mfkey32v2</code>), and dictionary merging run
+        completely locally inside a Web Worker in this browser tab. Captured nonces and recovered keys never
+        leave your device.</p>
+    </section>
+  </main>
+
+  <dialog id="confirm-dialog" class="modal" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <h2 id="confirm-title" class="modal-title">Clear .mfkey32.log?</h2>
+    <p id="confirm-message" class="modal-body">Delete <code>/ext/nfc/.mfkey32.log</code> from your Flipper Zero SD card? Recovered keys have already been saved to <code>/ext/nfc/assets/mf_classic_dict_user.nfc</code>.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-sm" id="confirm-cancel">Cancel</button>
+      <button type="button" class="btn primary btn-sm" id="confirm-ok">Delete log</button>
+    </div>
+  </dialog>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="link-btn" data-consent-close hidden>Close</button>
+    </div>
+  </dialog>
+</body>
+</html>

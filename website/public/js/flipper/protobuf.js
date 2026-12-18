@@ -16,6 +16,7 @@ export const MAIN = {
   systemRebootRequest: 31,
   systemDeviceInfoRequest: 32,
   systemDeviceInfoResponse: 33,
+  systemFactoryResetRequest: 34,
   systemProtobufVersionRequest: 39,
   systemProtobufVersionResponse: 40,
   systemUpdateRequest: 41,
@@ -206,6 +207,7 @@ const BODY = {
     return w.finish();
   },
   systemDeviceInfoRequest: () => new Uint8Array(0),
+  systemFactoryResetRequest: () => new Uint8Array(0),
   systemProtobufVersionRequest: () => new Uint8Array(0),
   systemPowerInfoRequest: () => new Uint8Array(0),
   stopSession: () => new Uint8Array(0),

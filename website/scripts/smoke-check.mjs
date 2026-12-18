@@ -9,6 +9,7 @@ export const ROUTES = [
   "/paint/",
   "/files/",
   "/cli/",
+  "/nfc/",
   "/vgm/",
   "/demo/",
   "/firmware/directory.json",

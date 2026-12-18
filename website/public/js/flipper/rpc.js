@@ -517,10 +517,31 @@ export class RpcSession {
     return UPDATE_RESULT[code] || "code " + code;
   }
 
-  // Restart into the updater. The Flipper drops off USB without answering.
-  async rebootToUpdate() {
+  // Restart into the updater, OS, or DFU. The Flipper drops off USB without answering.
+  async _sendReboot(mode) {
+    if (this.closed) throw new Error("The connection is closed");
     const commandId = this.nextId++;
-    await this.t.write(encodeMain({ commandId, type: "systemRebootRequest", args: { mode: REBOOT_MODE.UPDATE } }));
+    await this.t.write(encodeMain({ commandId, type: "systemRebootRequest", args: { mode } }));
+    this.closed = true;
+  }
+
+  async rebootToUpdate() {
+    await this._sendReboot(REBOOT_MODE.UPDATE);
+  }
+
+  async rebootToOs() {
+    await this._sendReboot(REBOOT_MODE.OS);
+  }
+
+  async rebootToDfu() {
+    await this._sendReboot(REBOOT_MODE.DFU);
+  }
+
+  // Wipe internal storage and restart into the OS. The Flipper drops off USB without answering.
+  async factoryReset() {
+    if (this.closed) throw new Error("The connection is closed");
+    const commandId = this.nextId++;
+    await this.t.write(encodeMain({ commandId, type: "systemFactoryResetRequest" }));
     this.closed = true;
   }
 
