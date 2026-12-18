@@ -3045,6 +3045,42 @@ dialog.modal.app-detail-modal {
   }
 }
 
+@media (forced-colors: active) {
+  .filter-btn,
+  .scale-btn,
+  .scale-btn:last-child {
+    border: 1px solid ButtonBorder;
+  }
+
+  button[aria-pressed="true"],
+  .filter-btn.active,
+  .category-btn.active,
+  .status-filter-btn.active {
+    forced-color-adjust: none;
+    background-color: Highlight !important;
+    background-color: SelectedItem !important;
+    color: HighlightText !important;
+    color: SelectedItemText !important;
+    border-color: Highlight !important;
+    border-color: SelectedItem !important;
+  }
+
+  button[aria-pressed="true"]:hover:not(:disabled),
+  .filter-btn.active:hover:not(:disabled),
+  .category-btn.active:hover:not(:disabled),
+  .status-filter-btn.active:hover:not(:disabled) {
+    opacity: 1 !important;
+  }
+
+  button[aria-pressed]:focus-visible,
+  .filter-btn:focus-visible,
+  .category-btn:focus-visible,
+  .status-filter-btn:focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px !important;
+  }
+}
+
 @media (prefers-color-scheme: dark) {
   .cli-terminal-mount {
     background: #0e0f10;
