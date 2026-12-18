@@ -621,9 +621,13 @@ test("editor dialog title, waveform flex controls, and pulse tooltip reflow at 3
     ".editor-header .modal-title wraps long unbroken filenames",
   );
 
-  for (const selector of [".waveform-panel", ".waveform-title-group", ".waveform-controls", ".waveform-select"]) {
-    const escaped = selector.replace(/\./g, "\\.");
-    const match = css.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`));
+  for (const [selector, pattern] of [
+    [".waveform-panel", /(?:^|\n)\.waveform-panel\s*\{([^}]*)\}/],
+    [".waveform-title-group", /(?:^|\n)\.waveform-title-group\s*\{([^}]*)\}/],
+    [".waveform-controls", /(?:^|\n)\.waveform-controls\s*\{([^}]*)\}/],
+    [".waveform-select", /(?:^|\n)\.waveform-select\s*\{([^}]*)\}/],
+  ]) {
+    const match = css.match(pattern);
     assert.ok(match, `style.css defines ${selector}`);
     assert.match(match[1], /\bmin-width\s*:\s*0\b/, `${selector} sets min-width: 0 for flex shrinking`);
   }
