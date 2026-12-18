@@ -13,6 +13,7 @@
 #include <gui/icon_animation_i.h>
 #include <gui/view.h>
 #include <flipper_application/plugins/plugin_manager.h>
+#include <gui/modules/button_menu.h>
 #include <gui/modules/variable_item_list.h>
 #include <gui/modules/file_browser.h>
 #include <gui/modules/file_browser_worker.h>
@@ -74,6 +75,8 @@ DEFINE_ICON(I_ButtonLeft_4x7, 4, 7);
 DEFINE_ICON(I_ButtonRight_4x7, 4, 7);
 DEFINE_ICON(I_ButtonUp_7x4, 7, 4);
 DEFINE_ICON(I_ButtonDown_7x4, 7, 4);
+DEFINE_ICON(I_InfraredArrowUp_4x8, 4, 8);
+DEFINE_ICON(I_InfraredArrowDown_4x8, 4, 8);
 
 /* ---------------- Instrumented draw capture & GUI counters ---------------- */
 
@@ -519,6 +522,9 @@ void view_free(View* view) {
 }
 void view_set_context(View* view, void* context) {
     view->context = context;
+}
+void view_set_orientation(View* view, ViewOrientation orientation) {
+    view->orientation = orientation;
 }
 void view_allocate_model(View* view, ViewModelType type, size_t size) {
     (void)type;
@@ -1106,6 +1112,155 @@ static void test_archive_browser_view(void) {
     printf("PASS test_archive_browser_view\n");
 }
 
+/* ---------------- Test 5: ButtonMenu ---------------- */
+
+static void test_button_menu(void) {
+    g_gui_redraw_count = 0;
+    g_canvas_commit_count = 0;
+
+    ButtonMenu* bm = button_menu_alloc();
+    View* view = button_menu_get_view(bm);
+    FuriTimer* scroll_timer = find_last_timer();
+
+    /* One-shot timer, NOT started at alloc; 0 wakeups before enter */
+    assert(scroll_timer->type == FuriTimerTypeOnce);
+    assert(!scroll_timer->armed);
+    assert(scroll_timer->start_count == 0);
+    assert(!test_timer_fire(scroll_timer));
+
+    /* Mutations while inactive must NOT arm timer */
+    button_menu_set_header(bm, "Remote");
+    assert(!scroll_timer->armed);
+    button_menu_add_item(bm, "Power", 0, NULL, ButtonMenuItemTypeCommon, NULL);
+    assert(!scroll_timer->armed);
+    button_menu_add_item(
+        bm, "VeryLongButtonLabelThatOverflows56Px", 1, NULL, ButtonMenuItemTypeCommon, NULL);
+    assert(!scroll_timer->armed);
+    button_menu_add_item(bm, "Mute", 2, NULL, ButtonMenuItemTypeControl, NULL);
+    assert(!scroll_timer->armed);
+    button_menu_set_selected_item(bm, 1);
+    assert(!scroll_timer->armed);
+    button_menu_set_selected_item(bm, 0);
+    assert(!scroll_timer->armed);
+
+    /* Enter view on fitting header + fitting item 0 (unselected item 1 overflows) */
+    g_gui_redraw_count = 0;
+    g_canvas_commit_count = 0;
+    test_view_enter(view);
+    assert(g_gui_redraw_count == 1);
+    assert(g_canvas_commit_count == 1);
+    assert(scroll_timer->armed && scroll_timer->ticks == 333);
+
+    /* First one-shot tick fires: scroll_needed is false -> 0 redraws, timer disarms */
+    assert(test_timer_fire(scroll_timer));
+    assert(g_gui_redraw_count == 1);
+    assert(g_canvas_commit_count == 1);
+    assert(!scroll_timer->armed);
+
+    /* Idle: 0 further wakeups */
+    assert(!test_timer_fire(scroll_timer));
+
+    /* Navigate Down to overflowing item 1 -> arms timer and scrolls at 333 ms */
+    test_view_input(view, InputKeyDown, InputTypeShort);
+    assert(scroll_timer->armed && scroll_timer->ticks == 333);
+    /* g_drawn_texts: [0]=header, [1]=item0, [2]=item1 (selected, overflowing) */
+    assert(g_drawn_text_count >= 3);
+    char item_frame0[256];
+    snprintf(item_frame0, sizeof(item_frame0), "%s", g_drawn_texts[2].text);
+
+    uint32_t redraws_before = g_gui_redraw_count;
+    assert(test_timer_fire(scroll_timer));
+    assert(g_gui_redraw_count == redraws_before + 1);
+    assert(scroll_timer->armed && scroll_timer->ticks == 333);
+    /* ButtonMenu has no initial delay: scroll_counter=1 shifts immediately */
+    assert(strcmp(item_frame0, g_drawn_texts[2].text) != 0);
+
+    /* Second tick advances further */
+    char item_frame1[256];
+    snprintf(item_frame1, sizeof(item_frame1), "%s", g_drawn_texts[2].text);
+    assert(test_timer_fire(scroll_timer));
+    assert(g_gui_redraw_count == redraws_before + 2);
+    assert(scroll_timer->armed);
+    assert(strcmp(item_frame1, g_drawn_texts[2].text) != 0);
+
+    /* Navigate Down to fitting item 2 -> resets scroll_counter and disarms after 1 check tick */
+    test_view_input(view, InputKeyDown, InputTypeShort);
+    assert(scroll_timer->armed);
+    redraws_before = g_gui_redraw_count;
+    assert(test_timer_fire(scroll_timer));
+    assert(g_gui_redraw_count == redraws_before);
+    assert(!scroll_timer->armed);
+
+    /* Navigate Up back to overflowing item 1 -> scroll_counter was reset to 0 (starts at frame0) */
+    test_view_input(view, InputKeyUp, InputTypeShort);
+    assert(scroll_timer->armed && scroll_timer->ticks == 333);
+    assert(strcmp(item_frame0, g_drawn_texts[2].text) == 0);
+
+    /* Advance scroll on item 1, then re-select item 1 via button_menu_set_selected_item -> resets counter */
+    assert(test_timer_fire(scroll_timer));
+    assert(strcmp(item_frame0, g_drawn_texts[2].text) != 0);
+    button_menu_set_selected_item(bm, 1);
+    assert(scroll_timer->armed && scroll_timer->ticks == 333);
+    assert(strcmp(item_frame0, g_drawn_texts[2].text) == 0);
+
+    /* Select fitting item 0 -> disarms cleanly */
+    button_menu_set_selected_item(bm, 0);
+    assert(scroll_timer->armed);
+    redraws_before = g_gui_redraw_count;
+    assert(test_timer_fire(scroll_timer));
+    assert(g_gui_redraw_count == redraws_before);
+    assert(!scroll_timer->armed);
+
+    /* Live button_menu_set_header with overflowing header while active -> re-arms and scrolls */
+    button_menu_set_header(bm, "VeryLongRemoteHeaderNameThatOverflows56Px");
+    assert(scroll_timer->armed && scroll_timer->ticks == 333);
+    char hdr_frame0[256];
+    snprintf(hdr_frame0, sizeof(hdr_frame0), "%s", g_drawn_texts[0].text);
+
+    redraws_before = g_gui_redraw_count;
+    assert(test_timer_fire(scroll_timer));
+    assert(g_gui_redraw_count == redraws_before + 1);
+    assert(scroll_timer->armed && scroll_timer->ticks == 333);
+    assert(strcmp(hdr_frame0, g_drawn_texts[0].text) != 0);
+
+    /* Live button_menu_set_header back to short header -> disarms after 1 check tick */
+    button_menu_set_header(bm, "TV");
+    assert(scroll_timer->armed);
+    redraws_before = g_gui_redraw_count;
+    assert(test_timer_fire(scroll_timer));
+    assert(g_gui_redraw_count == redraws_before);
+    assert(!scroll_timer->armed);
+
+    /* Reset clears scroll_needed; adding an overflowing first item while active re-arms and scrolls */
+    button_menu_reset(bm);
+    assert(!scroll_timer->armed);
+    button_menu_add_item(
+        bm, "OverflowingFirstItemAddedWhileActive", 10, NULL, ButtonMenuItemTypeCommon, NULL);
+    assert(scroll_timer->armed && scroll_timer->ticks == 333);
+    redraws_before = g_gui_redraw_count;
+    assert(test_timer_fire(scroll_timer));
+    assert(g_gui_redraw_count == redraws_before + 1);
+    assert(scroll_timer->armed);
+
+    /* Exit view -> immediately stops timer, 0 wakeups after exit */
+    uint32_t fires_at_exit = scroll_timer->fire_count;
+    test_view_exit(view);
+    assert(!scroll_timer->armed);
+    assert(!test_timer_fire(scroll_timer));
+    assert(scroll_timer->fire_count == fires_at_exit);
+
+    /* Mutations after exit must not re-arm timer */
+    button_menu_set_header(bm, "AnotherVeryLongHeaderAfterExit");
+    assert(!scroll_timer->armed);
+    button_menu_add_item(bm, "Extra", 11, NULL, ButtonMenuItemTypeCommon, NULL);
+    assert(!scroll_timer->armed);
+    button_menu_set_selected_item(bm, 10);
+    assert(!scroll_timer->armed);
+
+    button_menu_free(bm);
+    printf("PASS test_button_menu\n");
+}
+
 int main(void) {
     init_test_canvas(&g_canvas);
 
@@ -1113,6 +1268,7 @@ int main(void) {
     test_file_browser();
     test_menu();
     test_archive_browser_view();
+    test_button_menu();
 
     CanvasCallbackPairArray_clear(g_canvas.canvas_callback_pair);
     furi_mutex_free(g_canvas.mutex);

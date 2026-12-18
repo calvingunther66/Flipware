@@ -379,3 +379,93 @@ test("parseFaqItems decodes HTML entities in a single pass without double-unesca
   assert.equal(items[0].title, "A &lt;b&gt; & — B");
   assert.equal(items[0].excerpt, "&quot;hi&quot; <code>x</code> 'ok'");
 });
+
+test("generated docs pages expose unique landmarks, role=group code/table wrappers, and matching copy labels", () => {
+  const docsPages = [
+    { name: "docs/index.html", filePath: path.join(docsDir, "index.html"), url: "https://flipware-fw.dev/docs/" },
+    ...DOCS.map((doc) => ({
+      name: `docs/${doc.slug}/index.html`,
+      filePath: path.join(docsDir, doc.slug, "index.html"),
+      url: `https://flipware-fw.dev/docs/${doc.slug}/`,
+    })),
+  ];
+
+  const getAccessibleName = (el, doc) => {
+    const ariaLabel = (el.getAttribute("aria-label") || "").trim();
+    if (ariaLabel) return ariaLabel;
+    const labelledBy = (el.getAttribute("aria-labelledby") || "").trim();
+    if (!labelledBy) return "";
+    return labelledBy
+      .split(/\s+/)
+      .map((id) => doc.getElementById(id)?.textContent?.trim() || "")
+      .filter(Boolean)
+      .join(" ");
+  };
+
+  for (const page of docsPages) {
+    const html = fs.readFileSync(page.filePath, "utf8");
+    const doc = new JSDOM(html, { url: page.url }).window.document;
+
+    // 1. No docs tables or code blocks use role="region"; all use role="group" with tabindex="0" and unique aria-labels.
+    const regionBlocks = doc.querySelectorAll('.table[role="region"], pre[role="region"]');
+    assert.equal(regionBlocks.length, 0, `${page.name}: tables and code blocks must not use role="region"`);
+
+    const seenGroupLabels = new Set();
+    for (const el of doc.querySelectorAll(".table, pre")) {
+      assert.equal(el.getAttribute("role"), "group", `${page.name}: ${el.tagName} uses role="group"`);
+      assert.equal(el.getAttribute("tabindex"), "0", `${page.name}: ${el.tagName} keeps tabindex="0"`);
+      const label = (el.getAttribute("aria-label") || "").trim();
+      assert.ok(label.length > 0, `${page.name}: ${el.tagName} has a non-empty aria-label`);
+      const key = label.toLowerCase();
+      assert.ok(!seenGroupLabels.has(key), `${page.name}: duplicate group aria-label "${label}"`);
+      seenGroupLabels.add(key);
+    }
+
+    // 2. Generated doc copy buttons declare data-copy-label matching their sibling <pre>'s aria-label.
+    for (const btn of doc.querySelectorAll(".doc-copy-btn")) {
+      const copyLabel = (btn.getAttribute("data-copy-label") || "").trim();
+      assert.ok(copyLabel.length > 0, `${page.name}: .doc-copy-btn has non-empty data-copy-label`);
+      const pre = btn.closest(".doc-code")?.querySelector("pre");
+      assert.ok(pre, `${page.name}: .doc-copy-btn has sibling <pre>`);
+      assert.equal(
+        copyLabel,
+        pre.getAttribute("aria-label"),
+        `${page.name}: data-copy-label matches sibling <pre> aria-label`,
+      );
+    }
+
+    // 3. Landmarks of the same type on a page must have unique accessible names (WCAG 1.3.1 / ARIA11).
+    const landmarksByRole = new Map();
+    const recordLandmark = (role, el) => {
+      if (!landmarksByRole.has(role)) landmarksByRole.set(role, []);
+      landmarksByRole.get(role).push(getAccessibleName(el, doc));
+    };
+
+    for (const el of doc.querySelectorAll("header, nav, main, aside, footer, [role]")) {
+      const explicitRole = (el.getAttribute("role") || "").trim().toLowerCase();
+      const tag = el.tagName.toLowerCase();
+      if (explicitRole) {
+        if (["banner", "navigation", "main", "complementary", "contentinfo", "region", "search"].includes(explicitRole)) {
+          recordLandmark(explicitRole, el);
+        }
+        continue;
+      }
+      if (tag === "header" && !el.closest("article, aside, main, nav, section")) recordLandmark("banner", el);
+      else if (tag === "footer" && !el.closest("article, aside, main, nav, section")) recordLandmark("contentinfo", el);
+      else if (tag === "nav") recordLandmark("navigation", el);
+      else if (tag === "main") recordLandmark("main", el);
+      else if (tag === "aside") recordLandmark("complementary", el);
+    }
+
+    for (const [role, names] of landmarksByRole.entries()) {
+      if (names.length <= 1) continue;
+      const seen = new Set();
+      for (const name of names) {
+        assert.ok(name.length > 0, `${page.name}: repeated "${role}" landmark must have an accessible name`);
+        const key = name.toLowerCase();
+        assert.ok(!seen.has(key), `${page.name}: duplicate "${role}" landmark label "${name}"`);
+        seen.add(key);
+      }
+    }
+  }
+});

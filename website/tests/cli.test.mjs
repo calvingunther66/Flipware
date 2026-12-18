@@ -752,6 +752,29 @@ test("/cli/ history disclosure uses region role without menu/menuitem and define
   assert.doesNotMatch(focusRule[1], /outline:\s*none/);
 });
 
+test("/cli/ anchors history menu to .cli-toolbar on narrow viewports to prevent reflow clipping", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  const toolbarRule = css.match(/\.cli-toolbar\s*\{([^}]*)\}/);
+  assert.ok(toolbarRule, "expected .cli-toolbar rule in style.css");
+  assert.match(toolbarRule[1], /position:\s*relative\b/);
+
+  const mediaBlocks = [...css.matchAll(/@media\s*\(max-width:\s*720px\)\s*\{((?:[^{}]|\{[^}]*\})*)\}/g)];
+  const cliMedia = mediaBlocks.find((m) => m[1].includes(".cli-history-wrap") && m[1].includes(".cli-history-menu"));
+  assert.ok(cliMedia, "expected @media (max-width: 720px) block for .cli-history-wrap and .cli-history-menu");
+
+  const wrapRule = cliMedia[1].match(/\.cli-history-wrap\s*\{([^}]*)\}/);
+  const menuRule = cliMedia[1].match(/\.cli-history-menu\s*\{([^}]*)\}/);
+  assert.ok(wrapRule, "expected .cli-history-wrap rule inside @media (max-width: 720px)");
+  assert.ok(menuRule, "expected .cli-history-menu rule inside @media (max-width: 720px)");
+  assert.match(wrapRule[1], /position:\s*static\b/);
+  assert.match(menuRule[1], /left:\s*12px\b/);
+  assert.match(menuRule[1], /right:\s*12px\b/);
+  assert.match(menuRule[1], /top:\s*calc\(100%\s*\+\s*6px\)/);
+  assert.match(menuRule[1], /min-width:\s*0\b/);
+  assert.match(menuRule[1], /max-width:\s*none\b/);
+});
+
 test("/cli/ transfers focus on history clear, history close, disconnect, and Ctrl+C disable without stealing unrelated focus", async () => {
   const port = createFakeSerialPort((bytes, p) => {
     if (bytes.length === 1 && bytes[0] === 0x01) {

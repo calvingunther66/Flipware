@@ -1,7 +1,7 @@
 #!/bin/sh
 # Host test for demand-gated scroll timers and VariableItemList lifecycle.
-# Compiles real canvas.c, elements.c, variable_item_list.c, file_browser.c,
-# menu.c, and archive_browser_view.c under GCC ASan + UBSan.
+# Compiles real canvas.c, elements.c, button_menu.c, variable_item_list.c,
+# file_browser.c, menu.c, and archive_browser_view.c under GCC ASan + UBSan.
 #   tests/host/scroll_timers/run.sh
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
@@ -69,6 +69,7 @@ for src in \
     "$GUI/canvas.c" \
     "$GUI/elements.c" \
     "$GUI/view_scroll_timer.c" \
+    "$GUI/modules/button_menu.c" \
     "$GUI/modules/variable_item_list.c" \
     "$GUI/modules/file_browser.c" \
     "$GUI/modules/menu.c" \
@@ -97,6 +98,7 @@ ${CC:-gcc} $COMMON_FLAGS -Wl,--gc-sections \
     "$WORK/canvas.o" \
     "$WORK/elements.o" \
     "$WORK/view_scroll_timer.o" \
+    "$WORK/button_menu.o" \
     "$WORK/variable_item_list.o" \
     "$WORK/file_browser.o" \
     "$WORK/menu.o" \

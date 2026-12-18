@@ -288,21 +288,44 @@
   function setupCopy() {
     document.querySelectorAll("[data-copy]").forEach(function (btn) {
       var resetTimer = null;
+      var announceTimer = null;
+      var clearTimers = function () {
+        if (announceTimer !== null) {
+          clearTimeout(announceTimer);
+          announceTimer = null;
+        }
+        if (resetTimer !== null) {
+          clearTimeout(resetTimer);
+          resetTimer = null;
+        }
+      };
       btn.addEventListener("click", function () {
         var target = document.getElementById(btn.getAttribute("data-copy"));
         if (!target) return;
         var container = btn.closest ? btn.closest(".code") : null;
         var status = container ? container.querySelector("[data-copy-status]") : null;
+        var pre = container ? container.querySelector("pre") : target.closest ? target.closest("pre") : null;
+        var label =
+          (btn.getAttribute("data-copy-label") || (pre && pre.getAttribute("aria-label")) || "").trim() || "Code";
+        var failMessage =
+          (btn.getAttribute("data-copy-error") || "").trim() || "Copy failed. Select and copy the text manually.";
         var text = target.innerText || target.textContent || "";
         var announce = function (message) {
           if (!status) return;
+          if (announceTimer !== null) {
+            clearTimeout(announceTimer);
+            announceTimer = null;
+          }
           status.textContent = "";
-          status.textContent = message;
+          announceTimer = setTimeout(function () {
+            announceTimer = null;
+            status.textContent = message;
+          }, 0);
         };
         var done = function () {
-          if (resetTimer) clearTimeout(resetTimer);
+          clearTimers();
           btn.textContent = "Copied";
-          announce("Build commands copied to clipboard");
+          announce(label + " copied to clipboard");
           resetTimer = setTimeout(function () {
             btn.textContent = "Copy";
             if (status) status.textContent = "";
@@ -310,12 +333,9 @@
           }, 1500);
         };
         var fail = function () {
-          if (resetTimer) {
-            clearTimeout(resetTimer);
-            resetTimer = null;
-          }
+          clearTimers();
           btn.textContent = "Copy";
-          announce("Copy failed. Select and copy the commands manually.");
+          announce(failMessage);
         };
         if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
           try {
