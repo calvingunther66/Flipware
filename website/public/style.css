@@ -3792,3 +3792,139 @@ dialog.modal.app-detail-modal {
     overflow-y: auto;
   }
 }
+
+/* ---- /nfc/ Mfkey32 key recovery page ---- */
+
+.nfc-usb-notice {
+  background: var(--bg);
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+
+.nfc-usb-notice p {
+  margin: 0;
+}
+
+.nfc-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 14px;
+}
+
+.nfc-timeout-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  margin-left: auto;
+}
+
+.nfc-timeout-input {
+  width: 76px;
+  font-family: var(--mono);
+  text-align: right;
+}
+
+.nfc-path-note {
+  margin: 12px 0 0;
+}
+
+.nfc-danger-btn {
+  color: var(--danger);
+  border-color: var(--danger-border);
+}
+
+.nfc-danger-btn:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger-hover-bg);
+}
+
+.nfc-fields-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 12px;
+  margin: 14px 0 16px;
+}
+
+.nfc-field {
+  min-width: 0;
+}
+
+.nfc-hex-input {
+  width: 100%;
+  font-family: var(--mono);
+}
+
+.nfc-divider {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 22px 0 18px;
+}
+
+.nfc-textarea {
+  width: 100%;
+  min-height: 96px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+  margin-bottom: 12px;
+}
+
+.nfc-results-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.nfc-results-head h2 {
+  margin-bottom: 4px;
+}
+
+.nfc-results-head .note {
+  margin: 0;
+}
+
+.nfc-key-code {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.nfc-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 5px;
+  font: 600 12px var(--mono);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.nfc-badge.ok {
+  border-color: var(--ink);
+}
+
+.nfc-badge.bad {
+  color: var(--danger);
+  border-color: var(--danger-border);
+}
+
+.nfc-badge.warn {
+  border-color: var(--control-border);
+}
+
+@media (max-width: 640px) {
+  .nfc-timeout-label {
+    margin-left: 0;
+  }
+}
+
