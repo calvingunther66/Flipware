@@ -2862,6 +2862,7 @@ dialog.modal.app-detail-modal {
 }
 
 .cli-toolbar {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2934,6 +2935,20 @@ dialog.modal.app-detail-modal {
 
 .cli-history-menu[hidden] {
   display: none;
+}
+
+@media (max-width: 720px) {
+  .cli-history-wrap {
+    position: static;
+  }
+
+  .cli-history-menu {
+    left: 12px;
+    right: 12px;
+    top: calc(100% + 6px);
+    min-width: 0;
+    max-width: none;
+  }
 }
 
 .cli-history-list {
@@ -3166,6 +3181,13 @@ dialog.modal.app-detail-modal {
 .docs-result-link:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+
+.docs-nav-overview a:focus-visible,
+.docs-nav-list li a:focus-visible,
+.docs-toc nav a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .docs-search-results {
@@ -3543,7 +3565,12 @@ dialog.modal.app-detail-modal {
 .doc-code pre {
   margin: 0;
   border: 0;
-  border-radius: 0;
+  border-radius: 0 0 9px 9px;
+}
+
+.doc-code pre:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .docs-content .table {
@@ -3623,7 +3650,7 @@ dialog.modal.app-detail-modal {
     background: transparent;
     border: 0;
     border-radius: 0;
-    padding: 0;
+    padding: 4px;
     position: sticky;
     top: 20px;
     max-height: calc(100vh - 40px);
@@ -3644,6 +3671,7 @@ dialog.modal.app-detail-modal {
 
   .docs-toc {
     display: block;
+    padding: 4px;
     position: sticky;
     top: 20px;
     max-height: calc(100vh - 40px);

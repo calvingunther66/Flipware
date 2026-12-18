@@ -952,6 +952,7 @@ function buildInstallButton(app) {
   btn.dataset.action = "install";
   btn.dataset.focusKey = `app:${app.id}:install`;
   btn.textContent = "Install to SD";
+  if (appName) btn.setAttribute("aria-label", `Install to SD: ${appName}`);
   const ready = Boolean(state.session && state.device?.sdPresent && !state.catalogFallback);
   btn.disabled = !ready;
   if (state.catalogFallback) {
