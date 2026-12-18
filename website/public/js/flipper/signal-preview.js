@@ -334,6 +334,7 @@ export function createWaveformViewer({
   let activeIndex = 0;
   let pulses = [];
   let pulseIndex = buildPulseIndex([]);
+  let dataVersion = 0;
   let zoom = 1;
   let panUs = 0; // left edge of viewport in microseconds
   let hover = null; // { x, pulseIdx }
@@ -341,6 +342,18 @@ export function createWaveformViewer({
   let dragging = false;
   let dragStartX = 0;
   let dragStartPanUs = 0;
+
+  let cachedRect = null;
+  let cachedColors = null;
+  let baseCanvas = null;
+  let baseCtx = null;
+  let baseCacheKey = "";
+
+  let rafId = null;
+  let pendingPointerClientX = null;
+  let hasPendingWheel = false;
+  let pendingWheelFactor = 1;
+  let pendingWheelClientX = null;
 
   function visibleSpanUs() {
     return pulseIndex.totalUs > 0 ? pulseIndex.totalUs / zoom : 0;
@@ -382,6 +395,63 @@ export function createWaveformViewer({
     if (typeof onAnnounce === "function") {
       onAnnounce(text);
     }
+  }
+
+  function invalidateBounds() {
+    cachedRect = null;
+  }
+
+  function invalidateColors() {
+    cachedColors = null;
+  }
+
+  function invalidateBaseCache() {
+    baseCacheKey = "";
+  }
+
+  function getCanvasRect() {
+    if (cachedRect) return cachedRect;
+    if (!canvas || typeof canvas.getBoundingClientRect !== "function") {
+      return { left: 0, width: 600, height: 108 };
+    }
+    const rect = canvas.getBoundingClientRect();
+    // Do not lock cache while hidden/zero-sized (e.g., modal not yet open).
+    if (rect && rect.width > 0 && rect.height > 0) {
+      cachedRect = {
+        left: rect.left || 0,
+        width: rect.width,
+        height: rect.height,
+      };
+      return cachedRect;
+    }
+    return rect || { left: 0, width: 600, height: 108 };
+  }
+
+  function scheduleFrame(cb) {
+    if (typeof requestAnimationFrame === "function") return requestAnimationFrame(cb);
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      return window.requestAnimationFrame(cb);
+    }
+    return null;
+  }
+
+  function cancelFrame(id) {
+    if (id == null) return;
+    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(id);
+    else if (typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(id);
+    }
+  }
+
+  function cancelPendingFrame() {
+    if (rafId != null) {
+      cancelFrame(rafId);
+      rafId = null;
+    }
+    pendingPointerClientX = null;
+    hasPendingWheel = false;
+    pendingWheelFactor = 1;
+    pendingWheelClientX = null;
   }
 
   function updateControls() {
@@ -435,16 +505,183 @@ export function createWaveformViewer({
   }
 
   function getThemeColors() {
+    if (cachedColors) return cachedColors;
     const style = typeof getComputedStyle === "function" && stage ? getComputedStyle(stage) : null;
     const read = (prop, fallback) => (style ? style.getPropertyValue(prop).trim() || fallback : fallback);
-    return {
+    cachedColors = {
       wave: read("--wave-stroke", "#2f6f4e"),
       grid: read("--wave-grid", "rgba(47, 111, 78, 0.14)"),
       marker: read("--wave-marker", "rgba(20, 20, 19, 0.35)"),
     };
+    return cachedColors;
   }
 
-  function draw() {
+  function ensureBaseCanvas(targetW, targetH) {
+    if (!baseCanvas) {
+      const doc = (canvas && canvas.ownerDocument) || (typeof document !== "undefined" ? document : null);
+      let candidate = null;
+      try {
+        if (doc && typeof doc.createElement === "function") {
+          candidate = doc.createElement("canvas");
+        } else if (typeof OffscreenCanvas === "function") {
+          candidate = new OffscreenCanvas(targetW, targetH);
+        }
+      } catch {
+        candidate = null;
+      }
+      if (!candidate || typeof candidate.getContext !== "function") return false;
+      let ctx2d = null;
+      try {
+        ctx2d = candidate.getContext("2d");
+      } catch {
+        ctx2d = null;
+      }
+      if (
+        !ctx2d ||
+        typeof ctx2d.setTransform !== "function" ||
+        typeof ctx2d.clearRect !== "function" ||
+        typeof ctx2d.beginPath !== "function" ||
+        typeof ctx2d.moveTo !== "function" ||
+        typeof ctx2d.lineTo !== "function" ||
+        typeof ctx2d.stroke !== "function"
+      ) {
+        return false;
+      }
+      baseCanvas = candidate;
+      baseCtx = ctx2d;
+      baseCacheKey = "";
+    }
+    if (baseCanvas.width !== targetW || baseCanvas.height !== targetH) {
+      baseCanvas.width = targetW;
+      baseCanvas.height = targetH;
+      baseCacheKey = "";
+    }
+    return true;
+  }
+
+  function drawWaveformPath(targetCtx, plotW, dpr, highY, lowY, viewStartUs, viewEndUs, spanUs) {
+    const startIdx = Math.max(0, findPulseAtTime(pulseIndex, viewStartUs));
+    const endIdx = Math.min(pulses.length - 1, Math.max(startIdx, findPulseAtTime(pulseIndex, viewEndUs)));
+    const visibleCount = endIdx - startIdx + 1;
+    const maxColumns = Math.max(1, Math.ceil(plotW * dpr));
+
+    targetCtx.beginPath();
+
+    if (visibleCount <= maxColumns) {
+      let started = false;
+      for (let i = startIdx; i <= endIdx; i++) {
+        const pStart = Math.max(viewStartUs, pulseIndex.starts[i]);
+        const pEnd = Math.min(viewEndUs, pulseIndex.ends[i]);
+        if (pEnd <= pStart) continue;
+        const x0 = PAD_X + ((pStart - viewStartUs) / spanUs) * plotW;
+        const x1 = PAD_X + ((pEnd - viewStartUs) / spanUs) * plotW;
+        const y = pulses[i] > 0 ? highY : lowY;
+        if (!started) {
+          targetCtx.moveTo(x0, y);
+          started = true;
+        } else {
+          targetCtx.lineTo(x0, y);
+        }
+        targetCtx.lineTo(x1, y);
+      }
+      targetCtx.stroke();
+      return;
+    }
+
+    // Decimate dense pulses per horizontal pixel column into high/low presence plus entry/exit levels.
+    const colScale = maxColumns / spanUs;
+    let started = false;
+    let curCol = -1;
+    let colHasHigh = false;
+    let colHasLow = false;
+    let colEntryY = 0;
+    let colExitY = 0;
+
+    const flushColumn = () => {
+      if (curCol < 0) return;
+      const x = PAD_X + ((curCol + 0.5) / maxColumns) * plotW;
+      if (!started) {
+        targetCtx.moveTo(x, colEntryY);
+        started = true;
+      } else {
+        targetCtx.lineTo(x, colEntryY);
+      }
+      if (colHasHigh && colHasLow) {
+        const otherY = colEntryY === highY ? lowY : highY;
+        targetCtx.lineTo(x, otherY);
+        if (colExitY !== otherY) {
+          targetCtx.lineTo(x, colExitY);
+        }
+      }
+    };
+
+    const startColumn = (col, y) => {
+      curCol = col;
+      colHasHigh = y === highY;
+      colHasLow = y === lowY;
+      colEntryY = y;
+      colExitY = y;
+    };
+
+    for (let i = startIdx; i <= endIdx; i++) {
+      const pStart = Math.max(viewStartUs, pulseIndex.starts[i]);
+      const pEnd = Math.min(viewEndUs, pulseIndex.ends[i]);
+      if (pEnd <= pStart) continue;
+      const y = pulses[i] > 0 ? highY : lowY;
+      const c0 = Math.max(0, Math.min(maxColumns - 1, Math.floor((pStart - viewStartUs) * colScale)));
+      const c1 = Math.max(0, Math.min(maxColumns - 1, Math.floor((pEnd - viewStartUs) * colScale)));
+
+      if (curCol < 0) {
+        startColumn(c0, y);
+      } else if (c0 !== curCol) {
+        flushColumn();
+        startColumn(c0, y);
+      } else {
+        if (y === highY) colHasHigh = true;
+        else colHasLow = true;
+        colExitY = y;
+      }
+
+      if (c1 > curCol) {
+        flushColumn();
+        startColumn(c1, y);
+      }
+    }
+    flushColumn();
+    targetCtx.stroke();
+  }
+
+  function drawBaseLayer(targetCtx, w, h, dpr, colors) {
+    targetCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    targetCtx.clearRect(0, 0, w, h);
+
+    const highY = 24;
+    const lowY = h - 20;
+
+    // Horizontal reference grid lines
+    targetCtx.strokeStyle = colors.grid;
+    targetCtx.lineWidth = 1;
+    for (const y of [highY, Math.round((highY + lowY) / 2), lowY]) {
+      targetCtx.beginPath();
+      targetCtx.moveTo(0, y + 0.5);
+      targetCtx.lineTo(w, y + 0.5);
+      targetCtx.stroke();
+    }
+
+    if (!pulses.length || pulseIndex.totalUs <= 0) return;
+
+    const plotW = Math.max(1, w - PAD_X * 2);
+    const spanUs = visibleSpanUs();
+    const viewStartUs = panUs;
+    const viewEndUs = panUs + spanUs;
+
+    targetCtx.strokeStyle = colors.wave;
+    targetCtx.lineWidth = 1.75;
+    targetCtx.lineJoin = "miter";
+    drawWaveformPath(targetCtx, plotW, dpr, highY, lowY, viewStartUs, viewEndUs, spanUs);
+  }
+
+  function render(rect = getCanvasRect()) {
     updateControls();
     if (!canvas) return;
     let ctx = null;
@@ -455,7 +692,6 @@ export function createWaveformViewer({
     }
     if (!ctx) return;
 
-    const rect = canvas.getBoundingClientRect();
     const w = Math.max(1, Math.floor(rect.width || 600));
     const h = Math.max(1, Math.floor(rect.height || 108));
     const dpr = (typeof window !== "undefined" && window.devicePixelRatio) || 1;
@@ -465,29 +701,23 @@ export function createWaveformViewer({
       canvas.width = targetW;
       canvas.height = targetH;
     }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
 
-    const highY = 24;
-    const lowY = h - 20;
     const colors = getThemeColors();
-
-    // Horizontal reference grid lines
-    ctx.strokeStyle = colors.grid;
-    ctx.lineWidth = 1;
-    for (const y of [highY, Math.round((highY + lowY) / 2), lowY]) {
-      ctx.beginPath();
-      ctx.moveTo(0, y + 0.5);
-      ctx.lineTo(w, y + 0.5);
-      ctx.stroke();
+    const canCacheBase = typeof ctx.drawImage === "function" && ensureBaseCanvas(targetW, targetH);
+    if (canCacheBase) {
+      const nextKey = `${dataVersion}|${zoom}|${panUs}|${w}|${h}|${dpr}|${colors.wave}|${colors.grid}`;
+      if (baseCacheKey !== nextKey) {
+        drawBaseLayer(baseCtx, w, h, dpr, colors);
+        baseCacheKey = nextKey;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(baseCanvas, 0, 0, w, h);
+    } else {
+      drawBaseLayer(ctx, w, h, dpr, colors);
     }
 
     if (!pulses.length || pulseIndex.totalUs <= 0) return;
-
-    const plotW = Math.max(1, w - PAD_X * 2);
-    const spanUs = visibleSpanUs();
-    const viewStartUs = panUs;
-    const viewEndUs = panUs + spanUs;
 
     // Active pulse marker line (pointer hover or keyboard selection)
     const markerX = getActiveMarkerX(w);
@@ -501,55 +731,43 @@ export function createWaveformViewer({
       ctx.stroke();
       ctx.setLineDash([]);
     }
-
-    // Find visible pulse range
-    const startIdx = Math.max(0, findPulseAtTime(pulseIndex, viewStartUs));
-    const endIdx = Math.min(pulses.length - 1, Math.max(startIdx, findPulseAtTime(pulseIndex, viewEndUs)));
-
-    ctx.strokeStyle = colors.wave;
-    ctx.lineWidth = 1.75;
-    ctx.lineJoin = "miter";
-    ctx.beginPath();
-
-    let started = false;
-    for (let i = startIdx; i <= endIdx; i++) {
-      const pStart = Math.max(viewStartUs, pulseIndex.starts[i]);
-      const pEnd = Math.min(viewEndUs, pulseIndex.ends[i]);
-      if (pEnd <= pStart) continue;
-      const x0 = PAD_X + ((pStart - viewStartUs) / spanUs) * plotW;
-      const x1 = PAD_X + ((pEnd - viewStartUs) / spanUs) * plotW;
-      const y = pulses[i] > 0 ? highY : lowY;
-      if (!started) {
-        ctx.moveTo(x0, y);
-        started = true;
-      } else {
-        ctx.lineTo(x0, y);
-      }
-      ctx.lineTo(x1, y);
-    }
-    ctx.stroke();
   }
 
-  function setZoom(nextZoom, anchorRatio = 0.5) {
-    if (!pulses.length) return;
+  function draw() {
+    invalidateBounds();
+    invalidateColors();
+    render();
+  }
+
+  function applyZoomChange(nextZoom, anchorRatio = 0.5) {
+    if (!pulses.length) return false;
     const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
-    if (clamped === zoom) return;
+    if (clamped === zoom) return false;
     const oldSpan = visibleSpanUs();
     const anchorTime = panUs + oldSpan * anchorRatio;
     zoom = clamped;
     const newSpan = visibleSpanUs();
     panUs = anchorTime - newSpan * anchorRatio;
     clampPan();
-    draw();
+    return true;
+  }
+
+  function setZoom(nextZoom, anchorRatio = 0.5) {
+    hasPendingWheel = false;
+    pendingWheelFactor = 1;
+    pendingWheelClientX = null;
+    if (!applyZoomChange(nextZoom, anchorRatio)) return;
+    render();
     updateTooltip();
     announce(`Zoom ${formatZoomLabel(zoom)}`);
   }
 
   function resetView() {
+    cancelPendingFrame();
     zoom = 1;
     panUs = 0;
     hideTooltip();
-    draw();
+    render();
     if (pulses.length) announce("View reset to 1x");
   }
 
@@ -558,7 +776,7 @@ export function createWaveformViewer({
     const prevPan = panUs;
     panUs += visibleSpanUs() * fraction;
     clampPan();
-    draw();
+    render();
     updateTooltip();
     if (panUs !== prevPan) {
       const maxPan = getMaxPanUs();
@@ -569,6 +787,7 @@ export function createWaveformViewer({
 
   function selectPulse(nextIdx) {
     if (!pulses.length) return;
+    cancelPendingFrame();
     const clamped = Math.max(0, Math.min(pulses.length - 1, nextIdx));
     selectedPulseIdx = clamped;
     hover = null;
@@ -582,7 +801,7 @@ export function createWaveformViewer({
         clampPan();
       }
     }
-    draw();
+    render();
     updateTooltip();
     const val = pulses[clamped];
     const polarity = val > 0 ? "high" : "low";
@@ -590,9 +809,12 @@ export function createWaveformViewer({
   }
 
   function applyActiveSignal({ preserveView = false } = {}) {
+    cancelPendingFrame();
     const sig = signals[activeIndex] || null;
     pulses = sig ? sig.pulses : [];
     pulseIndex = buildPulseIndex(pulses);
+    dataVersion++;
+    invalidateBaseCache();
     if (preserveView) {
       zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
       clampPan();
@@ -610,10 +832,14 @@ export function createWaveformViewer({
         sig ? `Signal waveform preview: ${sig.metadataText}` : "Signal waveform preview",
       );
     }
-    draw();
+    render();
   }
 
   function setParsed(parsed, { emptyMessage = "", preserveView = false } = {}) {
+    cancelPendingFrame();
+    invalidateBounds();
+    invalidateColors();
+    invalidateBaseCache();
     signals = parsed && Array.isArray(parsed.signals) ? parsed.signals : [];
     if (preserveView && signals.length) {
       activeIndex = Math.max(0, Math.min(activeIndex, signals.length - 1));
@@ -643,6 +869,7 @@ export function createWaveformViewer({
     } else {
       pulses = [];
       pulseIndex = buildPulseIndex([]);
+      dataVersion++;
       zoom = 1;
       panUs = 0;
       hideTooltip();
@@ -657,13 +884,105 @@ export function createWaveformViewer({
     }
   }
 
-  function pointerToTimeUs(clientX) {
-    const rect = canvas.getBoundingClientRect();
+  function pointerToTimeUs(clientX, rect = getCanvasRect()) {
     const w = Math.max(1, rect.width || 600);
     const x = clientX - rect.left;
     const plotW = Math.max(1, w - PAD_X * 2);
     const ratio = (x - PAD_X) / plotW;
     return { x, ratio, timeUs: panUs + ratio * visibleSpanUs() };
+  }
+
+  function flushPendingFrame() {
+    rafId = null;
+    const doWheel = hasPendingWheel;
+    const wheelFactor = pendingWheelFactor;
+    const wheelClientX = pendingWheelClientX;
+    const pointerClientX = pendingPointerClientX;
+    hasPendingWheel = false;
+    pendingWheelFactor = 1;
+    pendingWheelClientX = null;
+    pendingPointerClientX = null;
+
+    if (!pulses.length) return;
+
+    const rect = getCanvasRect();
+    let needsDraw = false;
+    let zoomChanged = false;
+
+    if (doWheel && wheelClientX !== null) {
+      const { ratio } = pointerToTimeUs(wheelClientX, rect);
+      const clampedRatio = Math.max(0, Math.min(1, ratio));
+      if (applyZoomChange(zoom * wheelFactor, clampedRatio)) {
+        needsDraw = true;
+        zoomChanged = true;
+      }
+    }
+
+    if (pointerClientX !== null) {
+      const plotW = Math.max(1, (rect.width || 600) - PAD_X * 2);
+      if (dragging) {
+        const dx = pointerClientX - dragStartX;
+        const deltaUs = -(dx / plotW) * visibleSpanUs();
+        panUs = dragStartPanUs + deltaUs;
+        clampPan();
+      }
+      const { x, timeUs } = pointerToTimeUs(pointerClientX, rect);
+      const pulseIdx = findPulseAtTime(pulseIndex, timeUs);
+      hover = pulseIdx >= 0 ? { x, pulseIdx } : null;
+      needsDraw = true;
+    }
+
+    if (needsDraw) {
+      render(rect);
+      updateTooltip();
+      if (zoomChanged) announce(`Zoom ${formatZoomLabel(zoom)}`);
+    }
+  }
+
+  function requestInteractionFrame() {
+    if (rafId != null) return;
+    const id = scheduleFrame(flushPendingFrame);
+    if (id == null) {
+      flushPendingFrame();
+    } else {
+      rafId = id;
+    }
+  }
+
+  if (typeof ResizeObserver === "function" && canvas) {
+    try {
+      const ro = new ResizeObserver(() => {
+        invalidateBounds();
+        if (pulses.length) render();
+      });
+      ro.observe(canvas);
+    } catch {
+      /* ignore in minimal test mocks */
+    }
+  }
+
+  const matchMediaFn =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia.bind(window)
+      : typeof matchMedia === "function"
+        ? matchMedia
+        : null;
+  if (matchMediaFn) {
+    try {
+      const mql = matchMediaFn("(prefers-color-scheme: dark)");
+      const onThemeChange = () => {
+        invalidateColors();
+        invalidateBaseCache();
+        if (pulses.length) render();
+      };
+      if (mql && typeof mql.addEventListener === "function") {
+        mql.addEventListener("change", onThemeChange);
+      } else if (mql && typeof mql.addListener === "function") {
+        mql.addListener(onThemeChange);
+      }
+    } catch {
+      /* ignore in minimal test mocks */
+    }
   }
 
   if (panLeftBtn) panLeftBtn.addEventListener("click", () => panByFraction(-0.2));
@@ -688,6 +1007,7 @@ export function createWaveformViewer({
 
   if (canvas) {
     canvas.addEventListener("pointerdown", (e) => {
+      invalidateBounds();
       if (!pulses.length || zoom <= 1) return;
       dragging = true;
       dragStartX = e.clientX;
@@ -704,19 +1024,8 @@ export function createWaveformViewer({
 
     canvas.addEventListener("pointermove", (e) => {
       if (!pulses.length) return;
-      const rect = canvas.getBoundingClientRect();
-      const plotW = Math.max(1, (rect.width || 600) - PAD_X * 2);
-      if (dragging) {
-        const dx = e.clientX - dragStartX;
-        const deltaUs = -(dx / plotW) * visibleSpanUs();
-        panUs = dragStartPanUs + deltaUs;
-        clampPan();
-      }
-      const { x, timeUs } = pointerToTimeUs(e.clientX);
-      const pulseIdx = findPulseAtTime(pulseIndex, timeUs);
-      hover = pulseIdx >= 0 ? { x, pulseIdx } : null;
-      draw();
-      updateTooltip();
+      pendingPointerClientX = e.clientX;
+      requestInteractionFrame();
     });
 
     const endDrag = () => {
@@ -727,10 +1036,11 @@ export function createWaveformViewer({
     canvas.addEventListener("pointerup", endDrag);
     canvas.addEventListener("pointercancel", endDrag);
     canvas.addEventListener("pointerleave", () => {
+      cancelPendingFrame();
       endDrag();
       hover = null;
       updateTooltip();
-      draw();
+      render();
     });
 
     canvas.addEventListener(
@@ -738,10 +1048,11 @@ export function createWaveformViewer({
       (e) => {
         if (!pulses.length) return;
         e.preventDefault();
-        const { ratio } = pointerToTimeUs(e.clientX);
-        const clampedRatio = Math.max(0, Math.min(1, ratio));
         const factor = e.deltaY < 0 ? 1.5 : 1 / 1.5;
-        setZoom(zoom * factor, clampedRatio);
+        pendingWheelFactor *= factor;
+        pendingWheelClientX = e.clientX;
+        hasPendingWheel = true;
+        requestInteractionFrame();
       },
       { passive: false },
     );
@@ -785,8 +1096,9 @@ export function createWaveformViewer({
         if (hover !== null || selectedPulseIdx >= 0 || (tooltip && !tooltip.hidden)) {
           e.preventDefault();
           e.stopPropagation();
+          cancelPendingFrame();
           hideTooltip();
-          draw();
+          render();
         }
       }
     });

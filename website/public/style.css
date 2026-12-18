@@ -2316,6 +2316,7 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
 .status-filter-btn:focus-visible,
 .app-detail-trigger:focus-visible,
 .app-detail-close:focus-visible,
+.app-detail-desc:focus-visible,
 .app-download:focus-visible,
 .app-install-btn:focus-visible,
 .app-uninstall-btn:focus-visible,
@@ -2351,7 +2352,6 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
 
 .category-count {
   font-size: 11px;
-  opacity: 0.72;
 }
 .category-count:empty { display: none; }
 
