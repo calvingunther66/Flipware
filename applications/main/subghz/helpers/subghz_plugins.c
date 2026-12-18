@@ -38,7 +38,13 @@ struct SubGhzPlugins {
     SubGhzProtocolRegistry registry;
     const SubGhzProtocol** items;
     size_t skipped;
+    SubGhzPluginsModulation last_modulation;
+    bool has_selected;
+    bool has_low_heap;
+    size_t low_heap_free;
 };
+
+_Static_assert(SUBGHZ_PLUGIN_BUNDLES_MAX <= 32, "disabled bitmask requires <= 32 bundles");
 
 static void subghz_plugins_read_disabled(SubGhzPlugins* instance) {
     Storage* storage = furi_record_open(RECORD_STORAGE);
@@ -234,19 +240,32 @@ bool subghz_plugins_select(SubGhzPlugins* instance, SubGhzPluginsModulation modu
     furi_check(instance);
     const SubGhzProtocolFlag wanted_flag =
         modulation == SubGhzPluginsModulationFM ? SubGhzProtocolFlag_FM : SubGhzProtocolFlag_AM;
+    const bool modulation_changed = !instance->has_selected ||
+                                    (modulation != instance->last_modulation);
     bool changed = false;
+    bool unloaded_any = false;
     instance->skipped = 0;
 
     // Unload first, so the memory is there for the ones to come
     for(size_t i = 0; i < subghz_plugin_bundle_count; i++) {
         SubGhzPluginSlot* slot = &instance->slots[i];
         slot->wanted = (subghz_plugin_bundles[i].modulation & wanted_flag) != 0;
-        slot->skip_reason = SubGhzPluginSkipReasonNone;
         if(slot->loaded && !slot->pinned && (!slot->wanted || slot->disabled)) {
             subghz_plugins_unload_slot(slot);
+            unloaded_any = true;
             changed = true;
         }
+        if(slot->loaded) {
+            slot->skip_reason = SubGhzPluginSkipReasonNone;
+        } else if(!slot->wanted && slot->skip_reason != SubGhzPluginSkipReasonMissing) {
+            slot->skip_reason = SubGhzPluginSkipReasonNone;
+        }
     }
+
+    const bool reprobe_low_heap =
+        modulation_changed || unloaded_any ||
+        (instance->has_low_heap && memmgr_get_free_heap() > instance->low_heap_free);
+    bool any_low_heap = false;
     Storage* storage = NULL;
     for(size_t i = 0; i < subghz_plugin_bundle_count; i++) {
         SubGhzPluginSlot* slot = &instance->slots[i];
@@ -255,11 +274,23 @@ bool subghz_plugins_select(SubGhzPlugins* instance, SubGhzPluginsModulation modu
             slot->skip_reason = SubGhzPluginSkipReasonDisabled;
             continue;
         }
+        if(slot->skip_reason == SubGhzPluginSkipReasonMissing) {
+            instance->skipped++;
+            continue;
+        }
+        if(slot->skip_reason == SubGhzPluginSkipReasonLowHeap && !reprobe_low_heap) {
+            instance->skipped++;
+            any_low_heap = true;
+            continue;
+        }
         if(!storage) {
             storage = furi_record_open(RECORD_STORAGE);
         }
         if(!subghz_plugins_load_slot(instance, storage, i)) {
             instance->skipped++;
+            if(slot->skip_reason == SubGhzPluginSkipReasonLowHeap) {
+                any_low_heap = true;
+            }
         } else {
             changed = true;
         }
@@ -267,6 +298,10 @@ bool subghz_plugins_select(SubGhzPlugins* instance, SubGhzPluginsModulation modu
     if(storage) {
         furi_record_close(RECORD_STORAGE);
     }
+    instance->has_low_heap = any_low_heap;
+    instance->low_heap_free = any_low_heap ? memmgr_get_free_heap() : 0;
+    instance->last_modulation = modulation;
+    instance->has_selected = true;
     if(changed) subghz_plugins_rebuild_registry(instance);
     return changed;
 }
@@ -351,6 +386,34 @@ void subghz_plugins_set_bundle_disabled(SubGhzPlugins* instance, size_t index, b
     furi_check(instance);
     furi_check(index < subghz_plugin_bundle_count);
     instance->slots[index].disabled = disabled;
+}
+
+uint32_t subghz_plugins_get_disabled_mask(SubGhzPlugins* instance) {
+    furi_check(instance);
+    uint32_t mask = 0;
+    for(size_t i = 0; i < subghz_plugin_bundle_count; i++) {
+        if(instance->slots[i].disabled) {
+            mask |= (UINT32_C(1) << i);
+        }
+    }
+    return mask;
+}
+
+void subghz_plugins_apply_disabled_changes(SubGhzPlugins* instance, uint32_t changed_mask) {
+    furi_check(instance);
+    for(size_t i = 0; i < subghz_plugin_bundle_count; i++) {
+        if((changed_mask & (UINT32_C(1) << i)) == 0) continue;
+        SubGhzPluginSlot* slot = &instance->slots[i];
+        if(slot->disabled) {
+            if(!slot->loaded) {
+                slot->skip_reason = SubGhzPluginSkipReasonDisabled;
+            }
+        } else if(
+            slot->skip_reason == SubGhzPluginSkipReasonDisabled ||
+            slot->skip_reason == SubGhzPluginSkipReasonMissing) {
+            slot->skip_reason = SubGhzPluginSkipReasonNone;
+        }
+    }
 }
 
 SubGhzPluginSkipReason

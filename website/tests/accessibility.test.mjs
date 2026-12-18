@@ -183,6 +183,7 @@ test("update, files, and asset-packs pages share consistent primary navigation l
     ["Apps", "/apps/"],
     ["Files", "/files/"],
     ["CLI", "/cli/"],
+    ["NFC", "/nfc/"],
     ["Asset Packs", "/asset-packs/"],
     ["Demo", "/demo/"],
     ["VGM Viewer", "/vgm/"],
@@ -612,4 +613,72 @@ test("docs code blocks use inset focus outlines and sticky nav containers pad fo
     totalDocCodePre += blocks.length;
   }
   assert.equal(totalDocCodePre, 9, "expected 9 focusable .doc-code pre blocks across the 6 docs pages");
+});
+
+test("editor dialog title, waveform flex controls, and pulse tooltip reflow at 320px without clipping", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  const editorTitleMatch = css.match(/\.editor-header\s+\.modal-title\s*\{([^}]*)\}/);
+  assert.ok(editorTitleMatch, "style.css defines .editor-header .modal-title");
+  assert.match(editorTitleMatch[1], /\bmin-width\s*:\s*0\b/, ".editor-header .modal-title sets min-width: 0");
+  assert.match(editorTitleMatch[1], /\bmax-width\s*:\s*100%(?:\s|;|$)/, ".editor-header .modal-title sets max-width: 100%");
+  assert.match(
+    editorTitleMatch[1],
+    /\boverflow-wrap\s*:\s*anywhere\b/,
+    ".editor-header .modal-title wraps long unbroken filenames",
+  );
+
+  for (const [selector, pattern] of [
+    [".waveform-panel", /(?:^|\n)\.waveform-panel\s*\{([^}]*)\}/],
+    [".waveform-title-group", /(?:^|\n)\.waveform-title-group\s*\{([^}]*)\}/],
+    [".waveform-controls", /(?:^|\n)\.waveform-controls\s*\{([^}]*)\}/],
+    [".waveform-select", /(?:^|\n)\.waveform-select\s*\{([^}]*)\}/],
+  ]) {
+    const match = css.match(pattern);
+    assert.ok(match, `style.css defines ${selector}`);
+    assert.match(match[1], /\bmin-width\s*:\s*0\b/, `${selector} sets min-width: 0 for flex shrinking`);
+  }
+
+  const waveformSelectMatch = css.match(/(?:^|\n)\.waveform-select\s*\{([^}]*)\}/);
+  assert.ok(waveformSelectMatch, "style.css defines .waveform-select");
+  assert.match(waveformSelectMatch[1], /\bmax-width\s*:\s*100%(?:\s|;|$)/, ".waveform-select bounds width to 100%");
+  assert.match(waveformSelectMatch[1], /\bmargin\s*:\s*0\b/, ".waveform-select resets extra global select margin");
+
+  const waveformMetaMatch = css.match(/(?:^|\n)\.waveform-meta\s*\{([^}]*)\}/);
+  assert.ok(waveformMetaMatch, "style.css defines .waveform-meta");
+  assert.match(
+    waveformMetaMatch[1],
+    /\boverflow-wrap\s*:\s*anywhere\b/,
+    ".waveform-meta wraps long signal metadata",
+  );
+
+  const tooltipMatch = css.match(/(?:^|\n)\.waveform-tooltip\s*\{([^}]*)\}/);
+  assert.ok(tooltipMatch, "style.css defines .waveform-tooltip");
+  assert.doesNotMatch(
+    tooltipMatch[1],
+    /\bwhite-space\s*:\s*nowrap\b/,
+    ".waveform-tooltip must not force single-line nowrap",
+  );
+  assert.doesNotMatch(
+    tooltipMatch[1],
+    /\boverflow\s*:\s*hidden\b/,
+    ".waveform-tooltip must not clip pulse readouts with overflow: hidden",
+  );
+  assert.doesNotMatch(
+    tooltipMatch[1],
+    /\btext-overflow\s*:\s*ellipsis\b/,
+    ".waveform-tooltip must not truncate pulse readouts with ellipsis",
+  );
+  assert.match(tooltipMatch[1], /\bwhite-space\s*:\s*normal\b/, ".waveform-tooltip allows multi-line wrapping");
+  assert.match(tooltipMatch[1], /\boverflow-wrap\s*:\s*anywhere\b/, ".waveform-tooltip wraps long tokens");
+  assert.match(tooltipMatch[1], /\bmin-width\s*:\s*0\b/, ".waveform-tooltip sets min-width: 0");
+
+  const tooltipTextMatch = css.match(/(?:^|\n)#waveform-tooltip-text\s*\{([^}]*)\}/);
+  assert.ok(tooltipTextMatch, "style.css defines #waveform-tooltip-text");
+  assert.match(tooltipTextMatch[1], /\bmin-width\s*:\s*0\b/, "#waveform-tooltip-text sets min-width: 0");
+  assert.match(
+    tooltipTextMatch[1],
+    /\boverflow-wrap\s*:\s*anywhere\b/,
+    "#waveform-tooltip-text wraps cleanly inside flex container",
+  );
 });
