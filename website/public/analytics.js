@@ -77,10 +77,67 @@
       typeof banner.show === "function" &&
       typeof banner.close === "function";
     var returnFocusTo = null;
+    var lastExternalFocus = null;
+    var shouldRestoreNonModalFocus = false;
     var isModalOpen = false;
     var root = document.documentElement;
     var resizeObserver = null;
     var watchingClearance = false;
+
+    function isTrackableExternalElement(el) {
+      if (!el || el === document || el === window || el === document.body || el === document.documentElement) {
+        return false;
+      }
+      if (banner.contains(el)) return false;
+      return typeof el.focus === "function";
+    }
+
+    function isUsableFocusTarget(el) {
+      if (!isTrackableExternalElement(el)) return false;
+      if (typeof el.isConnected === "boolean" ? !el.isConnected : !document.contains(el)) {
+        return false;
+      }
+      if (el.disabled || (typeof el.hasAttribute === "function" && el.hasAttribute("disabled"))) {
+        return false;
+      }
+      if (typeof el.matches === "function") {
+        try {
+          if (el.matches(":disabled")) return false;
+        } catch (e) {}
+      }
+      var node = el;
+      while (node && node.nodeType === 1) {
+        if (node.hidden || (typeof node.hasAttribute === "function" && node.hasAttribute("hidden"))) {
+          return false;
+        }
+        if (typeof node.hasAttribute === "function" && node.hasAttribute("inert")) {
+          return false;
+        }
+        if (typeof window.getComputedStyle === "function") {
+          var nodeStyle = window.getComputedStyle(node);
+          if (nodeStyle && nodeStyle.display === "none") return false;
+        }
+        node = node.parentElement;
+      }
+      if (typeof window.getComputedStyle === "function") {
+        var elStyle = window.getComputedStyle(el);
+        if (elStyle && (elStyle.visibility === "hidden" || elStyle.visibility === "collapse")) {
+          return false;
+        }
+      }
+      if (typeof el.checkVisibility === "function" && !el.checkVisibility({ checkVisibilityCSS: true })) {
+        return false;
+      }
+      return true;
+    }
+
+    function resolveNonModalFocusTarget(tracked) {
+      if (isUsableFocusTarget(tracked)) return tracked;
+      if (isUsableFocusTarget(reopen)) return reopen;
+      var main = document.getElementById("main");
+      if (isUsableFocusTarget(main)) return main;
+      return null;
+    }
 
     function isOpen() {
       return hasDialogApi ? banner.open : banner.hasAttribute("open") && !banner.hidden;
@@ -104,6 +161,9 @@
       var target = e.target;
       if (!target || target === document || target === window) return;
       if (banner.contains(target)) return;
+      if (isTrackableExternalElement(target)) {
+        lastExternalFocus = target;
+      }
       if (typeof target.getBoundingClientRect !== "function") return;
       var dialogRect = banner.getBoundingClientRect();
       if (dialogRect.height <= 0) return;
@@ -148,21 +208,30 @@
 
     function restoreFocus() {
       if (isOpen()) return;
+      var restoreNonModal = shouldRestoreNonModalFocus;
+      var trackedFocus = lastExternalFocus;
+      shouldRestoreNonModalFocus = false;
+      lastExternalFocus = null;
       isModalOpen = false;
       clearClearance();
-      if (returnFocusTo) {
-        var target = returnFocusTo;
-        returnFocusTo = null;
-        if (typeof target.focus === "function") target.focus();
+      var target = returnFocusTo;
+      returnFocusTo = null;
+      if (!target && restoreNonModal) {
+        target = resolveNonModalFocusTarget(trackedFocus);
+      }
+      if (target && typeof target.focus === "function") {
+        target.focus();
       }
     }
 
     function openNonModal() {
       returnFocusTo = null;
+      shouldRestoreNonModalFocus = false;
       isModalOpen = false;
+      var prevFocus = document.activeElement;
+      lastExternalFocus = isTrackableExternalElement(prevFocus) ? prevFocus : null;
       if (hasDialogApi) {
         if (!banner.open) {
-          var prevFocus = document.activeElement;
           banner.show();
           if (banner.contains(document.activeElement)) {
             if (prevFocus && prevFocus !== document.body && typeof prevFocus.focus === "function") {
@@ -180,6 +249,8 @@
     }
 
     function openModal(trigger) {
+      shouldRestoreNonModalFocus = false;
+      lastExternalFocus = null;
       clearClearance();
       if (hasDialogApi) {
         if (banner.open) banner.close();
@@ -197,9 +268,12 @@
     }
 
     function closeBanner() {
+      shouldRestoreNonModalFocus =
+        isNonModalOpen() && Boolean(document.activeElement && banner.contains(document.activeElement));
       clearClearance();
       if (hasDialogApi) {
         if (banner.open) banner.close();
+        restoreFocus();
       } else {
         banner.removeAttribute("open");
         banner.hidden = true;
