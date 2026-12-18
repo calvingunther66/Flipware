@@ -2345,7 +2345,6 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
 
 .category-count {
   font-size: 11px;
-  opacity: 0.72;
 }
 .category-count:empty { display: none; }
 
