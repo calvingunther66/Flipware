@@ -1279,6 +1279,9 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
 .editor-header .modal-title {
   margin: 0;
   font-size: 15px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .editor-badge {
   font: 500 11px var(--mono);
@@ -1306,6 +1309,7 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
   gap: 14px;
 }
 .waveform-panel {
+  min-width: 0;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
@@ -1325,6 +1329,7 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   font: 12px var(--mono);
 }
 .waveform-title {
@@ -1337,14 +1342,20 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
 }
 .waveform-meta {
   color: var(--muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .waveform-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 .waveform-select {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
   font: 11.5px var(--mono);
   padding: 3px 8px;
   border-radius: 6px;
@@ -1397,18 +1408,23 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--ink);
-  font: 600 11.5px var(--mono);
+  font: 600 11.5px/1.4 var(--mono);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .waveform-tooltip[hidden] { display: none; }
+#waveform-tooltip-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .waveform-tooltip-dot {
   width: 8px;
   height: 8px;
+  margin-top: 4px;
   border-radius: 50%;
   flex-shrink: 0;
 }
