@@ -14,6 +14,8 @@ import { samplePackage } from "./package-fixture.mjs";
 import { REGION_API_URL, REGION_FILE_PATH } from "../public/js/flipper/region.js";
 import { WebSerialTransport, USB_FILTER } from "../public/js/flipper/rpc.js";
 import { MANUAL_DISCONNECT_KEY } from "../public/js/flipper/connection.js";
+import { tar, untar, gzip, gunzip } from "../public/js/flipper/tar.js";
+import { INT_BACKUP_TEMP, INT_RESTORE_TEMP } from "../public/js/flipper/backup.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, "../public/update/index.html"), "utf8");
@@ -1172,7 +1174,7 @@ test("Save PNG: disabled until first frame, then exports 4x scaled PNG with opaq
   }
 
   assert.ok(downloaded, "Save PNG should trigger download");
-  assert.equal(downloaded.download, "flipper-screen.png");
+  assert.match(downloaded.download, /^flipper-screen-\d{8}-\d{6}\.png$/);
   assert.match(downloaded.href, /^data:image\/png;base64,/);
   assert.ok(canvasOps.fillRect.some((r) => r.w === 512 && r.h === 256), "fills 4x background before drawImage");
   assert.ok(canvasOps.drawImage.some((d) => d.w === 512 && d.h === 256), "scales 128x64 canvas by 4x");
@@ -1217,7 +1219,7 @@ test("Expand button opens 4x live screen modal with rotation, PNG export, and ke
     window.HTMLAnchorElement.prototype.click = origClick;
   }
   assert.ok(downloaded);
-  assert.equal(downloaded.download, "flipper-screen.png");
+  assert.match(downloaded.download, /^flipper-screen-\d{8}-\d{6}\.png$/);
   assert.ok(canvasOps.drawImage.some((d) => d.w === 256 && d.h === 512), "exports rotated 4x PNG");
 
   // Closing the modal on /update/ keeps the inline stream active and restores focus.
@@ -2418,3 +2420,273 @@ test("coalesces download status and install progress per animation frame, dedupl
     else delete globalThis.cancelAnimationFrame;
   }
 });
+
+test("pre-flash backup checkbox: defaults checked on Dev with opt-out, downloads valid .tgz before install, and aborts on failure", async () => {
+  const tgz = samplePackage();
+  const releases = [
+    {
+      tag: "flpw-dev",
+      name: "flpw-dev-1234abcd",
+      prerelease: true,
+      channel: "dev",
+      date: "2026-12-15T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-dev-1234abcd.tgz", size: tgz.length },
+      hasSums: true,
+    },
+    {
+      tag: "flpw-002",
+      name: "flpw-002",
+      prerelease: false,
+      channel: "release",
+      date: "2026-12-07T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-002.tgz", size: tgz.length },
+      hasSums: true,
+    },
+  ];
+  const { window, $, flipper } = await openPage({ releases });
+  await until(() => $("release").value === "flpw-002", "releases loaded");
+
+  // Unchecked on Release, auto-checked on Dev, user can opt out.
+  assert.equal($("backup-before-install").checked, false);
+  $("channel-dev").click();
+  assert.equal($("backup-before-install").checked, true);
+  $("backup-before-install").checked = false;
+  $("backup-before-install").dispatchEvent(new window.Event("change", { bubbles: true }));
+  $("channel-release").click();
+  $("channel-dev").click();
+  assert.equal($("backup-before-install").checked, false, "user opt-out persists across channel switches");
+
+  // Re-check and run install: downloads valid .tgz before installPackage runs.
+  flipper.files.set("/int/.bt.settings", new TextEncoder().encode("pairings-data"));
+  $("backup-before-install").checked = true;
+  $("backup-before-install").dispatchEvent(new window.Event("change", { bubbles: true }));
+
+  const downloads = [];
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  const origAnchorClick = window.HTMLAnchorElement.prototype.click;
+  let lastBlob = null;
+  URL.createObjectURL = (b) => {
+    lastBlob = b;
+    return "blob:preflash-backup";
+  };
+  URL.revokeObjectURL = () => {};
+  window.HTMLAnchorElement.prototype.click = function () {
+    downloads.push({ filename: this.download, blob: lastBlob });
+  };
+  try {
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connected");
+    $("install").click();
+    await until(() => /restarted into its updater/.test($("install-status").textContent), "install finished", 30000);
+
+    assert.equal(downloads.length, 1);
+    assert.match(downloads[0].filename, /^Testy-int-backup-\d{4}-\d{2}-\d{2}\.tgz$/);
+    const gzBytes = new Uint8Array(await downloads[0].blob.arrayBuffer());
+    const entries = untar(await gunzip(gzBytes));
+    assert.ok(entries.some((e) => e.name === ".bt.settings" && new TextDecoder().decode(e.data) === "pairings-data"));
+    assert.equal(flipper.files.has(INT_BACKUP_TEMP), false, "temp backup cleaned up");
+
+    const backupIdx = flipper.received.findIndex((m) => m.content === "storageBackupCreateRequest");
+    const updateIdx = flipper.received.findIndex((m) => m.content === "systemUpdateRequest");
+    assert.ok(backupIdx >= 0 && updateIdx > backupIdx, "backupCreate ran before systemUpdateRequest");
+    assert.equal(flipper.rebooted, 2);
+  } finally {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+    window.HTMLAnchorElement.prototype.click = origAnchorClick;
+  }
+
+  // Backup failure aborts install before installPackage and resumes live screen.
+  const { $: $fail, flipper: failFlipper } = await openPage({
+    flipperOpts: { backupCreateError: "ERROR_STORAGE_INTERNAL" },
+  });
+  await until(() => $fail("release").value === "flpw-test", "fail releases loaded");
+  $fail("backup-before-install").checked = true;
+  $fail("connect").click();
+  await until(() => $fail("connect-status").textContent === "Connected.", "fail connected");
+  await until(() => failFlipper.streaming === true, "live screen streaming");
+
+  $fail("install").click();
+  await until(() => $fail("install-status").classList.contains("bad"), "backup error reported");
+  assert.match($fail("install-status").textContent, /Pre-flash internal storage backup failed/i);
+  assert.equal(failFlipper.updateRequested, null, "installPackage did not run");
+  assert.equal(failFlipper.rebooted, null, "device did not reboot");
+  await until(() => failFlipper.streaming === true, "live screen resumed after backup failure");
+});
+
+test("Device Maintenance drawer: gates controls by connection/SD state, backs up and restores /int, and cleans temp files", async () => {
+  // Without SD card: Backup /int, Restore /int, and pre-flash backup are disabled; reboot/reset stay enabled.
+  const { $: $noSd } = await openPage({ flipperOpts: { sd: false } });
+  await until(() => $noSd("release").value === "flpw-test", "no-sd releases loaded");
+  $noSd("connect").click();
+  await until(() => $noSd("connect-status").textContent === "Connected.", "no-sd connected");
+  assert.equal($noSd("maint-backup").disabled, true);
+  assert.equal($noSd("maint-restore").disabled, true);
+  assert.equal($noSd("backup-before-install").disabled, true);
+  assert.equal($noSd("maint-sd-note").hidden, false);
+  assert.equal($noSd("maint-reboot-os").disabled, false);
+  assert.equal($noSd("maint-reboot-dfu").disabled, false);
+  assert.equal($noSd("maint-factory-reset").disabled, false);
+
+  // With SD card: all 5 enabled when connected, disabled when disconnected.
+  const { window, $, flipper } = await openPage();
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+  assert.equal($("maint-backup").disabled, true);
+  assert.equal($("maint-reboot-os").disabled, true);
+
+  flipper.files.set("/int/.bt.settings", new TextEncoder().encode("original-bt"));
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+  await until(() => flipper.streaming === true, "streaming started");
+
+  $("maintenance-drawer").open = true;
+  assert.equal($("maint-backup").disabled, false);
+  assert.equal($("maint-restore").disabled, false);
+  assert.equal($("maint-reboot-os").disabled, false);
+  assert.equal($("maint-reboot-dfu").disabled, false);
+  assert.equal($("maint-factory-reset").disabled, false);
+  assert.equal($("maint-sd-note").hidden, true);
+
+  // Backup /int from drawer
+  const downloads = [];
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  const origAnchorClick = window.HTMLAnchorElement.prototype.click;
+  let lastBlob = null;
+  URL.createObjectURL = (b) => {
+    lastBlob = b;
+    return "blob:maint-backup";
+  };
+  URL.revokeObjectURL = () => {};
+  window.HTMLAnchorElement.prototype.click = function () {
+    downloads.push({ filename: this.download, blob: lastBlob });
+  };
+  try {
+    $("maint-backup").click();
+    await until(() => $("maint-status").classList.contains("ok"), "maint backup complete");
+    assert.equal(downloads.length, 1);
+    assert.match(downloads[0].filename, /^Testy-int-backup-\d{4}-\d{2}-\d{2}\.tgz$/);
+    assert.equal(flipper.files.has(INT_BACKUP_TEMP), false, "maint backup temp cleaned");
+    await until(() => flipper.streaming === true, "live screen resumed after backup");
+  } finally {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+    window.HTMLAnchorElement.prototype.click = origAnchorClick;
+  }
+
+  // Restore /int: rejects unsafe archive before writing bytes
+  $("maint-restore").focus();
+  $("maint-restore").click();
+  assert.equal($("maint-restore-dialog").hasAttribute("open"), true);
+
+  const badTar = tar([{ name: "../escape.txt", type: "file", data: new Uint8Array([1, 2]) }]);
+  const badFile = { name: "bad.tar", async arrayBuffer() { return badTar.buffer.slice(badTar.byteOffset, badTar.byteOffset + badTar.byteLength); } };
+  Object.defineProperty($("maint-restore-input"), "files", { value: [badFile], configurable: true });
+  $("maint-restore-input").dispatchEvent(new window.Event("change", { bubbles: true }));
+  await until(() => /unsafe path/i.test($("maint-restore-error").textContent), "unsafe archive rejected");
+  assert.equal($("maint-restore-start").disabled, true);
+  assert.equal($("maint-restore-input").getAttribute("aria-invalid"), "true");
+
+  // Valid .tgz archive -> cancel confirmation sends no restore RPC
+  const restoreTgz = await gzip(tar([{ name: ".bt.settings", type: "file", data: new TextEncoder().encode("restored-bt") }]));
+  const goodFile = { name: "good-backup.tgz", async arrayBuffer() { return restoreTgz.buffer.slice(restoreTgz.byteOffset, restoreTgz.byteOffset + restoreTgz.byteLength); } };
+  Object.defineProperty($("maint-restore-input"), "files", { value: [goodFile], configurable: true });
+  $("maint-restore-input").dispatchEvent(new window.Event("change", { bubbles: true }));
+  await until(() => $("maint-restore-start").disabled === false, "valid archive enabled restore");
+  assert.match($("maint-restore-summary").textContent, /1 file/);
+
+  $("maint-restore-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(() => $("maint-confirm-dialog").hasAttribute("open"), "restore confirm opened");
+  $("maint-confirm-cancel").click();
+  assert.equal(flipper.received.some((m) => m.content === "storageBackupRestoreRequest"), false, "cancel sent no restore RPC");
+
+  // Confirm restore -> overwrites /int, cleans temp file, resumes live screen
+  $("maint-restore").click();
+  Object.defineProperty($("maint-restore-input"), "files", { value: [goodFile], configurable: true });
+  $("maint-restore-input").dispatchEvent(new window.Event("change", { bubbles: true }));
+  await until(() => $("maint-restore-start").disabled === false, "valid archive enabled restore 2");
+  $("maint-restore-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(() => $("maint-confirm-dialog").hasAttribute("open"), "restore confirm opened 2");
+  $("maint-confirm-ok").click();
+
+  await until(() => /Restored internal storage from good-backup\.tgz/.test($("maint-status").textContent), "maint restore done");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/int/.bt.settings")), "restored-bt");
+  assert.equal(flipper.files.has(INT_RESTORE_TEMP), false, "restore temp cleaned up");
+  await until(() => flipper.streaming === true, "live screen resumed after restore");
+});
+
+test("Device Maintenance drawer: Reboot OS and Factory Reset reconnect via polling; Reboot DFU disconnects with guidance", async () => {
+  // 1. Reboot OS -> sends mode 0 and reconnects via post-reboot polling
+  let returnedPorts = [];
+  const { $: $os, flipper: osFlipper, proto: osProto } = await openPage({
+    pollConfig: { intervalMs: 20, timeoutMs: 3000 },
+    getPorts: () => returnedPorts,
+  });
+  await until(() => $os("release").value === "flpw-test", "os releases loaded");
+  $os("connect").click();
+  await until(() => $os("connect-status").textContent === "Connected.", "os connected");
+
+  $os("maint-reboot-os").click();
+  await until(() => osFlipper.rebooted === 0, "OS reboot sent");
+  await until(() => !$os("stop-wait").hidden, "post-reboot polling active after OS reboot");
+  assert.match($os("install-status").textContent, /rebooting into OS/i);
+
+  const freshOsFlipper = new MockFlipper(osProto, { firmwareVersion: "flpw-002" });
+  returnedPorts = [fakePort(freshOsFlipper)];
+  await until(() => /Reconnected after reboot/.test($os("install-status").textContent), "reconnected after OS reboot");
+  assert.equal($os("device").hidden, false);
+
+  // 2. Reboot DFU -> requires confirmation, sends mode 1, disconnects without polling, shows DFU guidance
+  const { $: $dfu, flipper: dfuFlipper, window: dfuWin } = await openPage({
+    pollConfig: { intervalMs: 20, timeoutMs: 3000 },
+  });
+  await until(() => $dfu("release").value === "flpw-test", "dfu releases loaded");
+  $dfu("connect").click();
+  await until(() => $dfu("connect-status").textContent === "Connected.", "dfu connected");
+
+  $dfu("maintenance-drawer").open = true;
+  $dfu("maint-reboot-dfu").focus();
+  $dfu("maint-reboot-dfu").click();
+  await until(() => $dfu("maint-confirm-dialog").hasAttribute("open"), "DFU confirm opened");
+  $dfu("maint-confirm-cancel").click();
+  assert.equal(dfuFlipper.rebooted, null, "cancelling DFU dialog does not reboot");
+  assert.equal(dfuWin.document.activeElement, $dfu("maint-reboot-dfu"), "focus restored to DFU trigger on cancel");
+
+  $dfu("maint-reboot-dfu").click();
+  await until(() => $dfu("maint-confirm-dialog").hasAttribute("open"), "DFU confirm opened 2");
+  $dfu("maint-confirm-ok").click();
+  await until(() => dfuFlipper.rebooted === 1, "DFU reboot sent");
+  await until(() => /DFU mode/.test($dfu("connect-status").textContent), "DFU guidance shown");
+  assert.equal($dfu("stop-wait").hidden, true, "DFU reboot does not start post-reboot polling");
+  assert.equal($dfu("device").hidden, true);
+  assert.ok($dfu("connect-status").querySelector('a[href="/faq/#stuck"]'), "DFU guidance links to Recovery FAQ");
+
+  // 3. Factory Reset -> requires confirmation, sends PB_Main field 34, starts post-reboot polling and reconnects
+  let resetReturnedPorts = [];
+  const { $: $rst, flipper: rstFlipper, proto: rstProto } = await openPage({
+    pollConfig: { intervalMs: 20, timeoutMs: 3000 },
+    getPorts: () => resetReturnedPorts,
+  });
+  await until(() => $rst("release").value === "flpw-test", "reset releases loaded");
+  $rst("connect").click();
+  await until(() => $rst("connect-status").textContent === "Connected.", "reset connected");
+
+  $rst("maint-factory-reset").click();
+  await until(() => $rst("maint-confirm-dialog").hasAttribute("open"), "factory reset confirm opened");
+  $rst("maint-confirm-cancel").click();
+  assert.equal(rstFlipper.factoryResetRequested, false, "cancelling factory reset sends no RPC");
+
+  $rst("maint-factory-reset").click();
+  await until(() => $rst("maint-confirm-dialog").hasAttribute("open"), "factory reset confirm opened 2");
+  $rst("maint-confirm-ok").click();
+  await until(() => rstFlipper.factoryResetRequested === true, "factory reset RPC field 34 sent");
+  await until(() => !$rst("stop-wait").hidden, "post-reboot polling active after factory reset");
+  assert.match($rst("install-status").textContent, /Factory reset started/i);
+
+  const freshResetFlipper = new MockFlipper(rstProto, { firmwareVersion: "flpw-002" });
+  resetReturnedPorts = [fakePort(freshResetFlipper)];
+  await until(() => /Reconnected after factory reset/.test($rst("install-status").textContent), "reconnected after factory reset");
+  assert.equal($rst("device").hidden, false);
+});
+

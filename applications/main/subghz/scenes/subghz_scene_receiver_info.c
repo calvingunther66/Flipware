@@ -7,27 +7,28 @@
 
 #define TAG "SubGhzSceneReceiverInfo"
 
-void subghz_scene_receiver_info_callback(GuiButtonType result, InputType type, void* context) {
+static void subghz_scene_receiver_info_callback(SubGhzCustomEvent event, void* context) {
     furi_assert(context);
     SubGhz* subghz = context;
+    view_dispatcher_send_custom_event(subghz->view_dispatcher, event);
+}
 
-    if((result == GuiButtonTypeCenter) && (type == InputTypePress)) {
-        view_dispatcher_send_custom_event(
-            subghz->view_dispatcher, SubGhzCustomEventSceneReceiverInfoTxStart);
-    } else if((result == GuiButtonTypeCenter) && (type == InputTypeRelease)) {
-        view_dispatcher_send_custom_event(
-            subghz->view_dispatcher, SubGhzCustomEventSceneReceiverInfoTxStop);
-    } else if((result == GuiButtonTypeRight) && (type == InputTypeShort)) {
-        view_dispatcher_send_custom_event(
-            subghz->view_dispatcher, SubGhzCustomEventSceneReceiverInfoSave);
-    } else if((result == GuiButtonTypeLeft) && (type == InputTypeShort) && subghz->gps) {
-        view_dispatcher_send_custom_event(
-            subghz->view_dispatcher, SubGhzCustomEventSceneReceiverInfoSats);
+static uint16_t subghz_scene_receiver_info_clamp_index(SubGhz* subghz) {
+    uint16_t history_total = subghz_history_get_item(subghz->history);
+    if(history_total == 0) {
+        subghz->idx_menu_chosen = 0;
+    } else if(subghz->idx_menu_chosen >= history_total) {
+        subghz->idx_menu_chosen = history_total - 1;
     }
+    return history_total;
 }
 
 static bool subghz_scene_receiver_info_update_parser(void* context) {
     SubGhz* subghz = context;
+
+    if(subghz_scene_receiver_info_clamp_index(subghz) == 0) {
+        return false;
+    }
 
     if(subghz_txrx_load_decoder_by_name_protocol(
            subghz->txrx,
@@ -39,6 +40,9 @@ static bool subghz_scene_receiver_info_update_parser(void* context) {
 
         SubGhzRadioPreset* preset =
             subghz_history_get_radio_preset(subghz->history, subghz->idx_menu_chosen);
+        if(!preset) {
+            return false;
+        }
 
         //Edit TX power, if necessary.
         subghz_txrx_set_tx_power(preset->data, preset->data_size, subghz->tx_power);
@@ -57,7 +61,7 @@ static bool subghz_scene_receiver_info_update_parser(void* context) {
     return false;
 }
 
-void subghz_scene_receiver_info_draw_widget(SubGhz* subghz) {
+static void subghz_scene_receiver_info_draw_view(SubGhz* subghz) {
     if(subghz_scene_receiver_info_update_parser(subghz)) {
         FuriString* frequency_str = furi_string_alloc();
         FuriString* modulation_str = furi_string_alloc();
@@ -65,73 +69,44 @@ void subghz_scene_receiver_info_draw_widget(SubGhz* subghz) {
 
         subghz_txrx_get_frequency_and_modulation(
             subghz->txrx, frequency_str, modulation_str, false);
-        widget_add_string_element(
-            subghz->widget,
-            78,
-            0,
-            AlignLeft,
-            AlignTop,
-            FontSecondary,
-            furi_string_get_cstr(frequency_str));
-
-        widget_add_string_element(
-            subghz->widget,
-            113,
-            0,
-            AlignLeft,
-            AlignTop,
-            FontSecondary,
-            furi_string_get_cstr(modulation_str));
         subghz_protocol_decoder_base_get_string(subghz_txrx_get_decoder(subghz->txrx), text);
-        widget_add_string_multiline_element(
-            subghz->widget, 0, 0, AlignLeft, AlignTop, FontSecondary, furi_string_get_cstr(text));
 
-        if(subghz->gps) {
-            widget_add_button_element(
-                subghz->widget,
-                GuiButtonTypeLeft,
-                "Geo",
-                subghz_scene_receiver_info_callback,
-                subghz);
-        }
+        uint16_t history_total = subghz_history_get_item(subghz->history);
+        // Removed static check
+        bool can_send = subghz_txrx_protocol_is_transmittable(subghz->txrx, false);
+        bool can_save = subghz_txrx_protocol_is_serializable(subghz->txrx);
+
+        subghz_view_receiver_info_set_data(
+            subghz->subghz_receiver_info,
+            furi_string_get_cstr(text),
+            furi_string_get_cstr(frequency_str),
+            furi_string_get_cstr(modulation_str),
+            subghz->idx_menu_chosen,
+            history_total,
+            can_send,
+            can_save,
+            subghz->gps != NULL);
 
         furi_string_free(frequency_str);
         furi_string_free(modulation_str);
         furi_string_free(text);
-
-        if(subghz_txrx_protocol_is_serializable(subghz->txrx)) {
-            widget_add_button_element(
-                subghz->widget,
-                GuiButtonTypeRight,
-                "Save",
-                subghz_scene_receiver_info_callback,
-                subghz);
-        }
-        // Removed static check
-        if(subghz_txrx_protocol_is_transmittable(subghz->txrx, false)) {
-            widget_add_button_element(
-                subghz->widget,
-                GuiButtonTypeCenter,
-                "Send",
-                subghz_scene_receiver_info_callback,
-                subghz);
-        }
     } else {
-        widget_add_icon_element(subghz->widget, 83, 22, &I_WarningDolphinFlip_45x42);
-        widget_add_string_element(
-            subghz->widget, 13, 8, AlignLeft, AlignBottom, FontSecondary, "Error history parse.");
+        uint16_t history_total = subghz_history_get_item(subghz->history);
+        subghz_view_receiver_info_set_error(
+            subghz->subghz_receiver_info, subghz->idx_menu_chosen, history_total);
     }
-
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdWidget);
 }
 
 void subghz_scene_receiver_info_on_enter(void* context) {
     SubGhz* subghz = context;
 
     subghz_custom_btns_reset();
-    subghz_get_widget(subghz);
+    subghz_get_receiver_info(subghz);
+    subghz_view_receiver_info_set_callback(
+        subghz->subghz_receiver_info, subghz_scene_receiver_info_callback, subghz);
 
-    subghz_scene_receiver_info_draw_widget(subghz);
+    subghz_scene_receiver_info_draw_view(subghz);
+    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdReceiverInfo);
 
     if(!subghz_history_full(subghz->history) &&
        !scene_manager_has_previous_scene(subghz->scene_manager, SubGhzSceneDecodeRAW)) {
@@ -192,13 +167,53 @@ bool subghz_scene_receiver_info_on_event(void* context, SceneManagerEvent event)
             }
             return true;
         } else if(event.event == SubGhzCustomEventSceneReceiverInfoSats) {
-            if(subghz->gps) {
+            if(subghz->gps && subghz_scene_receiver_info_clamp_index(subghz) > 0) {
                 scene_manager_set_scene_state(subghz->scene_manager, SubGhzSceneShowGps, false);
                 scene_manager_next_scene(subghz->scene_manager, SubGhzSceneShowGps);
                 return true;
             } else {
                 return false;
             }
+        } else if(event.event == SubGhzCustomEventSceneReceiverInfoPrev) {
+            if(subghz->state_notifications == SubGhzNotificationStateTx ||
+               subghz->state_notifications == SubGhzNotificationStateTxWait) {
+                return true;
+            }
+            uint16_t history_total = subghz_history_get_item(subghz->history);
+            if(history_total == 0) {
+                subghz->idx_menu_chosen = 0;
+                subghz_custom_btns_reset();
+                subghz_scene_receiver_info_draw_view(subghz);
+            } else if(subghz->idx_menu_chosen >= history_total) {
+                subghz->idx_menu_chosen = history_total - 1;
+                subghz_custom_btns_reset();
+                subghz_scene_receiver_info_draw_view(subghz);
+            } else if(subghz->idx_menu_chosen > 0) {
+                subghz->idx_menu_chosen--;
+                subghz_custom_btns_reset();
+                subghz_scene_receiver_info_draw_view(subghz);
+            }
+            return true;
+        } else if(event.event == SubGhzCustomEventSceneReceiverInfoNext) {
+            if(subghz->state_notifications == SubGhzNotificationStateTx ||
+               subghz->state_notifications == SubGhzNotificationStateTxWait) {
+                return true;
+            }
+            uint16_t history_total = subghz_history_get_item(subghz->history);
+            if(history_total == 0) {
+                subghz->idx_menu_chosen = 0;
+                subghz_custom_btns_reset();
+                subghz_scene_receiver_info_draw_view(subghz);
+            } else if(subghz->idx_menu_chosen >= history_total) {
+                subghz->idx_menu_chosen = history_total - 1;
+                subghz_custom_btns_reset();
+                subghz_scene_receiver_info_draw_view(subghz);
+            } else if(subghz->idx_menu_chosen + 1 < history_total) {
+                subghz->idx_menu_chosen++;
+                subghz_custom_btns_reset();
+                subghz_scene_receiver_info_draw_view(subghz);
+            }
+            return true;
         }
     } else if(event.type == SceneManagerEventTypeTick) {
         if(subghz_txrx_hopper_get_state(subghz->txrx) != SubGhzHopperStateOFF) {
@@ -219,10 +234,14 @@ bool subghz_scene_receiver_info_on_event(void* context, SceneManagerEvent event)
                 notification_message(subghz->notifications, &sequence_blink_cyan_10);
             }
             break;
-        case SubGhzNotificationStateRxDone:
+        case SubGhzNotificationStateRxDone: {
             notification_message(subghz->notifications, &sequence_blink_green_100);
             subghz->state_notifications = SubGhzNotificationStateRx;
+            uint16_t history_total = subghz_scene_receiver_info_clamp_index(subghz);
+            subghz_view_receiver_info_update_index(
+                subghz->subghz_receiver_info, subghz->idx_menu_chosen, history_total);
             break;
+        }
         case SubGhzNotificationStateTxWait:
             // we wait until hardware TX finished and after stop TX and start RX, else just blink led
             if(!subghz_devices_is_async_complete_tx(subghz->txrx->radio_device)) {
@@ -230,8 +249,7 @@ bool subghz_scene_receiver_info_on_event(void* context, SceneManagerEvent event)
             } else {
                 subghz_txrx_stop(subghz->txrx);
                 // update screen
-                widget_reset(subghz->widget);
-                subghz_scene_receiver_info_draw_widget(subghz);
+                subghz_scene_receiver_info_draw_view(subghz);
 
                 subghz->state_notifications = SubGhzNotificationStateIDLE;
 
@@ -254,7 +272,6 @@ bool subghz_scene_receiver_info_on_event(void* context, SceneManagerEvent event)
 void subghz_scene_receiver_info_on_exit(void* context) {
     SubGhz* subghz = context;
 
-    widget_reset(subghz->widget);
-    subghz_release_lazy_view(subghz, SubGhzViewIdWidget);
+    subghz_release_lazy_view(subghz, SubGhzViewIdReceiverInfo);
     subghz_txrx_reset_dynamic_and_custom_btns(subghz->txrx);
 }
