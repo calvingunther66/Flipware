@@ -81,6 +81,8 @@ typedef struct {
     bool show_time;
 
     bool nodraw;
+
+    size_t plugins_skipped;
 } SubGhzViewReceiverModel;
 
 void subghz_view_receiver_set_mode(
@@ -251,6 +253,17 @@ void subghz_view_receiver_set_radio_device_type(
         true);
 }
 
+void subghz_view_receiver_set_plugins_skipped(
+    SubGhzViewReceiver* subghz_receiver,
+    size_t plugins_skipped) {
+    furi_assert(subghz_receiver);
+    with_view_model(
+        subghz_receiver->view,
+        SubGhzViewReceiverModel * model,
+        { model->plugins_skipped = plugins_skipped; },
+        true);
+}
+
 static void subghz_view_receiver_draw_frame(Canvas* canvas, uint16_t idx, bool scrollbar) {
     canvas_set_color(canvas, ColorBlack);
     canvas_draw_box(canvas, 0, 0 + idx * FRAME_HEIGHT, scrollbar ? 122 : 127, FRAME_HEIGHT);
@@ -358,6 +371,19 @@ void subghz_view_receiver_draw(Canvas* canvas, SubGhzViewReceiverModel* model) {
                 const uint8_t horizontal_offset = 118;
                 canvas_draw_icon(canvas, horizontal_offset, vertical_offset, &I_Cos_9x7);
             }
+
+            if(model->plugins_skipped > 0) {
+                char skip_buf[24];
+                snprintf(
+                    skip_buf, sizeof(skip_buf), "!%u skipped", (unsigned)model->plugins_skipped);
+                uint8_t text_w = canvas_string_width(canvas, skip_buf);
+                uint8_t pill_w = text_w + 6;
+                canvas_set_color(canvas, ColorBlack);
+                canvas_draw_rbox(canvas, 59, 25, pill_w, 11, 2);
+                canvas_set_color(canvas, ColorWhite);
+                canvas_draw_str(canvas, 62, 33, skip_buf);
+                canvas_set_color(canvas, ColorBlack);
+            }
         } else {
             canvas_draw_icon(
                 canvas,
@@ -455,6 +481,19 @@ void subghz_view_receiver_draw(Canvas* canvas, SubGhzViewReceiverModel* model) {
         canvas_draw_str(canvas, 79, 62, furi_string_get_cstr(model->preset_str));
 #endif
         if(!furi_string_empty(model->history_stat_str)) {
+            if(model->mode == SubGhzViewReceiverModeLive && model->history_item > 0 &&
+               model->plugins_skipped > 0) {
+                char skip_buf[16];
+                snprintf(skip_buf, sizeof(skip_buf), "!%u", (unsigned)model->plugins_skipped);
+                uint8_t preset_end =
+                    79 + canvas_string_width(canvas, furi_string_get_cstr(model->preset_str)) + 3;
+                uint8_t hist_start =
+                    114 -
+                    canvas_string_width(canvas, furi_string_get_cstr(model->history_stat_str)) - 3;
+                if(preset_end + canvas_string_width(canvas, skip_buf) <= hist_start) {
+                    canvas_draw_str(canvas, preset_end, 62, skip_buf);
+                }
+            }
             canvas_draw_str_aligned(
                 canvas,
                 114,
@@ -633,6 +672,7 @@ void subghz_view_receiver_exit(void* context) {
                 model->hopping_enabled = false;
                 model->bin_raw_enabled = false;
                 model->repeater_state = SubGhzRepeaterStateOff;
+                model->plugins_skipped = 0;
         },
         false);
     furi_timer_stop(subghz_receiver->timer);

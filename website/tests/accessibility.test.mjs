@@ -183,6 +183,7 @@ test("update, files, and asset-packs pages share consistent primary navigation l
     ["Apps", "/apps/"],
     ["Files", "/files/"],
     ["CLI", "/cli/"],
+    ["NFC", "/nfc/"],
     ["Asset Packs", "/asset-packs/"],
     ["Demo", "/demo/"],
     ["VGM Viewer", "/vgm/"],
@@ -254,6 +255,7 @@ test("faq #bug and /docs/ link to the issue chooser and never to the disabled Gi
 test("scrollable tool regions are keyboard-focusable with named region landmarks and focus-visible styles", () => {
   const scrollableRegions = [
     { file: "apps/index.html", url: "https://flipware-fw.dev/apps/", selector: "#sdk-command" },
+    { file: "apps/index.html", url: "https://flipware-fw.dev/apps/", selector: "#app-detail-desc" },
     { file: "files/index.html", url: "https://flipware-fw.dev/files/", selector: ".file-table-wrap" },
   ];
 
@@ -290,6 +292,11 @@ test("scrollable tool regions are keyboard-focusable with named region landmarks
     css,
     /\.hostauth-cmd code:focus-visible,\s*\.file-table-wrap:focus-visible,\s*\.table:focus-visible,\s*pre:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*2px;/,
     "style.css applies shared accent focus-visible outline to pre, .hostauth-cmd code, .file-table-wrap, and .table",
+  );
+  assert.match(
+    css,
+    /\.app-detail-desc:focus-visible\b[^{]*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*2px;/,
+    "style.css applies accent focus-visible outline to .app-detail-desc",
   );
 });
 

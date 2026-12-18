@@ -19,6 +19,7 @@
       <a href="/apps/">Apps</a>
       <a href="/files/" aria-current="page">Files</a>
       <a href="/cli/">CLI</a>
+      <a href="/nfc/">NFC</a>
       <a href="/asset-packs/">Asset Packs</a>
       <a href="/demo/">Demo</a>
       <a href="/vgm/">VGM Viewer</a>
@@ -121,6 +122,12 @@
 
     <details class="log">
       <summary>Details for bug reports</summary>
+      <div class="log-actions">
+        <span id="log-status" class="small" role="status" aria-live="polite"></span>
+        <button type="button" class="btn-inline" id="copy-log">Copy log</button>
+        <button type="button" class="btn-inline" id="download-log">Download log</button>
+        <a class="btn-inline" id="report-issue" href="https://github.com/calvingunther66/Flipware/issues/new?template=01_bug_report.yml" target="_blank" rel="noopener">Report issue</a>
+      </div>
       <pre id="log" tabindex="0" role="region" aria-label="Bug report log"></pre>
     </details>
 
@@ -223,18 +230,22 @@
           </div>
           <div class="waveform-controls">
             <select id="waveform-signal-select" class="waveform-select" aria-label="Select IR signal" hidden></select>
+            <button type="button" class="btn btn-xs waveform-btn" id="waveform-pan-left" aria-label="Pan waveform left">Pan left</button>
+            <button type="button" class="btn btn-xs waveform-btn" id="waveform-pan-right" aria-label="Pan waveform right">Pan right</button>
             <button type="button" class="btn btn-xs waveform-btn" id="waveform-zoom-out" aria-label="Zoom out waveform">Zoom -</button>
             <button type="button" class="btn btn-xs waveform-btn" id="waveform-zoom-in" aria-label="Zoom in waveform">Zoom +</button>
             <button type="button" class="btn btn-xs waveform-btn waveform-btn-muted" id="waveform-reset" aria-label="Reset waveform zoom and pan">Reset</button>
           </div>
         </div>
         <div id="waveform-stage" class="waveform-stage">
-          <canvas id="waveform-canvas" class="waveform-canvas" tabindex="0" role="img" aria-label="Signal waveform preview"></canvas>
-          <div id="waveform-tooltip" class="waveform-tooltip" role="status" aria-live="polite" hidden>
-            <span id="waveform-tooltip-dot" class="waveform-tooltip-dot is-high" aria-hidden="true"></span>
-            <span id="waveform-tooltip-text"></span>
-          </div>
+          <canvas id="waveform-canvas" class="waveform-canvas" tabindex="0" role="group" aria-roledescription="interactive waveform viewer" aria-label="Signal waveform preview" aria-describedby="waveform-hint"></canvas>
         </div>
+        <div id="waveform-tooltip" class="waveform-tooltip" hidden>
+          <span id="waveform-tooltip-dot" class="waveform-tooltip-dot is-high" aria-hidden="true"></span>
+          <span id="waveform-tooltip-text"></span>
+        </div>
+        <p id="waveform-hint" class="sr-only">Use plus and minus to zoom, left and right arrows to pan, bracket keys, Page Up, Page Down, Home, or End to step through pulses, 0 to reset view, and Escape to clear the pulse readout.</p>
+        <p id="waveform-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
         <p id="waveform-empty" class="waveform-empty" hidden></p>
       </section>
 

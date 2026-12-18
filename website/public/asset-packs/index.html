@@ -19,6 +19,7 @@
       <a href="/apps/">Apps</a>
       <a href="/files/">Files</a>
       <a href="/cli/">CLI</a>
+      <a href="/nfc/">NFC</a>
       <a href="/asset-packs/" aria-current="page">Asset Packs</a>
       <a href="/demo/">Demo</a>
       <a href="/vgm/">VGM Viewer</a>
@@ -90,6 +91,12 @@
 
     <details class="log">
       <summary>Details for bug reports</summary>
+      <div class="log-actions">
+        <span id="log-status" class="small" role="status" aria-live="polite"></span>
+        <button type="button" class="btn-inline" id="copy-log">Copy log</button>
+        <button type="button" class="btn-inline" id="download-log">Download log</button>
+        <a class="btn-inline" id="report-issue" href="https://github.com/calvingunther66/Flipware/issues/new?template=01_bug_report.yml" target="_blank" rel="noopener">Report issue</a>
+      </div>
       <pre id="log" tabindex="0" role="region" aria-label="Bug report log"></pre>
     </details>
 

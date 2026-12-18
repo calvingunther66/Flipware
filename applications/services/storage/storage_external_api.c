@@ -104,24 +104,27 @@ bool storage_file_open(
     FS_OpenMode open_mode) {
     furi_check(file);
 
-    bool result;
-    FuriEventFlag* event = furi_event_flag_alloc();
-    FuriPubSubSubscription* subscription = furi_pubsub_subscribe(
-        storage_get_pubsub(file->storage), storage_file_close_callback, event);
+    bool result = storage_file_open_internal(file, path, access_mode, open_mode);
 
-    do {
-        result = storage_file_open_internal(file, path, access_mode, open_mode);
+    if(!result && file->error_id == FSE_ALREADY_OPEN) {
+        FuriEventFlag* event = furi_event_flag_alloc();
+        FuriPubSubSubscription* subscription = furi_pubsub_subscribe(
+            storage_get_pubsub(file->storage), storage_file_close_callback, event);
 
-        if(!result && file->error_id == FSE_ALREADY_OPEN) {
-            furi_event_flag_wait(
-                event, StorageEventFlagFileClose, FuriFlagWaitAny, FuriWaitForever);
-        } else {
-            break;
-        }
-    } while(true);
+        do {
+            result = storage_file_open_internal(file, path, access_mode, open_mode);
 
-    furi_pubsub_unsubscribe(storage_get_pubsub(file->storage), subscription);
-    furi_event_flag_free(event);
+            if(!result && file->error_id == FSE_ALREADY_OPEN) {
+                furi_event_flag_wait(
+                    event, StorageEventFlagFileClose, FuriFlagWaitAny, FuriWaitForever);
+            } else {
+                break;
+            }
+        } while(true);
+
+        furi_pubsub_unsubscribe(storage_get_pubsub(file->storage), subscription);
+        furi_event_flag_free(event);
+    }
 
     FURI_LOG_T(
         TAG,
@@ -370,24 +373,27 @@ static bool storage_dir_open_internal(File* file, const char* path) {
 bool storage_dir_open(File* file, const char* path) {
     furi_check(file);
 
-    bool result;
-    FuriEventFlag* event = furi_event_flag_alloc();
-    FuriPubSubSubscription* subscription = furi_pubsub_subscribe(
-        storage_get_pubsub(file->storage), storage_file_close_callback, event);
+    bool result = storage_dir_open_internal(file, path);
 
-    do {
-        result = storage_dir_open_internal(file, path);
+    if(!result && file->error_id == FSE_ALREADY_OPEN) {
+        FuriEventFlag* event = furi_event_flag_alloc();
+        FuriPubSubSubscription* subscription = furi_pubsub_subscribe(
+            storage_get_pubsub(file->storage), storage_file_close_callback, event);
 
-        if(!result && file->error_id == FSE_ALREADY_OPEN) {
-            furi_event_flag_wait(
-                event, StorageEventFlagFileClose, FuriFlagWaitAny, FuriWaitForever);
-        } else {
-            break;
-        }
-    } while(true);
+        do {
+            result = storage_dir_open_internal(file, path);
 
-    furi_pubsub_unsubscribe(storage_get_pubsub(file->storage), subscription);
-    furi_event_flag_free(event);
+            if(!result && file->error_id == FSE_ALREADY_OPEN) {
+                furi_event_flag_wait(
+                    event, StorageEventFlagFileClose, FuriFlagWaitAny, FuriWaitForever);
+            } else {
+                break;
+            }
+        } while(true);
+
+        furi_pubsub_unsubscribe(storage_get_pubsub(file->storage), subscription);
+        furi_event_flag_free(event);
+    }
 
     FURI_LOG_T(
         TAG,
