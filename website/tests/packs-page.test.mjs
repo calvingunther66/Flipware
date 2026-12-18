@@ -500,7 +500,7 @@ test("Live screen modal on /asset-packs/ streams only while open, rotates, expor
   } finally {
     window.HTMLAnchorElement.prototype.click = origClick;
   }
-  assert.match(downloaded?.download || "", /^flipper-screen-\d{8}-\d{6}\.png$/);
+  assert.equal(downloaded?.download, "flipper-screen.png");
   assert.ok(canvasOps.drawImage.some((d) => d.w === 256 && d.h === 512));
 
   dialog.querySelector(".live-modal-close").click();

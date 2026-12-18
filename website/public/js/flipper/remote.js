@@ -456,6 +456,7 @@ export function createLiveScreenController({
   fallbackFocusEl = null,
   isBusy = () => false,
   isUpdating = () => false,
+  getScreenshotFilename = formatScreenshotFilename,
   log = () => {},
   onOverlay = () => {},
   onStateChange = () => {},
@@ -614,7 +615,7 @@ export function createLiveScreenController({
     if (!url) return;
     const a = document.createElement("a");
     a.href = url;
-    a.download = formatScreenshotFilename();
+    a.download = typeof getScreenshotFilename === "function" ? getScreenshotFilename() : formatScreenshotFilename();
     document.body.append(a);
     a.click();
     a.remove();

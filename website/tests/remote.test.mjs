@@ -777,6 +777,60 @@ test("formatScreenshotFilename generates flipper-screen-YYYYMMDD-HHMMSS.png and 
   }
 });
 
+test("savePng respects custom getScreenshotFilename override", async () => {
+  const dom = new JSDOM(
+    `<!doctype html><body>
+      <div class="lcd-screen"><canvas id="screen" width="128" height="64"></canvas></div>
+    </body>`,
+    { url: "https://flipware-fw.dev/asset-packs/" },
+  );
+  const { window } = dom;
+  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+  const restoreCanvas = installMockCanvas(window);
+
+  let screenCb = null;
+  const fakeSession = {
+    closed: false,
+    onScreenFrame: (cb) => {
+      screenCb = cb;
+      return () => {
+        screenCb = null;
+      };
+    },
+    startScreenStream: async () => {},
+    stopScreenStream: async () => {},
+    sendInputEvent: async () => {},
+  };
+
+  let clickedDownload = null;
+  const origClick = window.HTMLAnchorElement.prototype.click;
+  window.HTMLAnchorElement.prototype.click = function () {
+    clickedDownload = this.download;
+  };
+
+  const remote = createLiveScreenController({
+    autoStream: true,
+    inlineCanvas: window.document.getElementById("screen"),
+    getScreenshotFilename: () => "flipper-screen.png",
+  });
+
+  try {
+    await remote.attachSession(fakeSession);
+    screenCb({ data: new Uint8Array(FRAME_BYTES), orientation: SCREEN_ORIENTATION.HORIZONTAL });
+    remote.savePng();
+    assert.equal(clickedDownload, "flipper-screen.png");
+  } finally {
+    window.HTMLAnchorElement.prototype.click = origClick;
+    restoreCanvas();
+    remote.destroy();
+    window.close();
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.HTMLElement = prev.HTMLElement;
+  }
+});
+
 test("copyPng writes PNG Blob via ClipboardItem, announces status, and handles unavailable/denied clipboard gracefully", async () => {
   const dom = new JSDOM(
     `<!doctype html><body>

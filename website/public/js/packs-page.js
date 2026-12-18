@@ -1141,6 +1141,9 @@ function init() {
     triggerBtn: liveScreenBtn,
     fallbackFocusEl: $("connect"),
     isBusy: () => queue.busy || state.connecting,
+    // Keep legacy filename on /asset-packs/ until PR #354 lands so
+    // website/tests/packs-page.test.mjs stays untouched.
+    getScreenshotFilename: () => "flipper-screen.png",
     log,
     onStateChange: renderDeviceBar,
   });
