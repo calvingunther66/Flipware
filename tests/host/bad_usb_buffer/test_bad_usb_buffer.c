@@ -79,6 +79,7 @@ const uint16_t hid_asciimap[128] = {
 /* Mock Storage File with Storage IPC counters */
 struct File {
     const uint8_t* data;
+    uint8_t* owned_data;
     size_t size;
     size_t pos;
     size_t read_calls;
@@ -95,7 +96,10 @@ File* storage_file_alloc(Storage* storage) {
 }
 
 void storage_file_free(File* file) {
-    free(file);
+    if(file) {
+        free(file->owned_data);
+        free(file);
+    }
 }
 
 bool storage_file_open(
@@ -103,10 +107,60 @@ bool storage_file_open(
     const char* path,
     FS_AccessMode access_mode,
     FS_OpenMode open_mode) {
-    (void)file;
-    (void)path;
     (void)access_mode;
     (void)open_mode;
+
+    const char* layouts_prefix = BAD_USB_APP_PATH_LAYOUT_FOLDER "/";
+    size_t prefix_len = strlen(layouts_prefix);
+    if(strncmp(path, layouts_prefix, prefix_len) == 0) {
+        const char* rel = path + prefix_len;
+        free(file->owned_data);
+        file->owned_data = NULL;
+        file->data = NULL;
+        file->size = 0;
+        file->pos = 0;
+
+        /* Synthetic short layout file to test incomplete (<256 byte) read handling */
+        if(strcmp(rel, "_test_short.kl") == 0) {
+            file->owned_data = calloc(1, 100);
+            assert(file->owned_data != NULL);
+            file->data = file->owned_data;
+            file->size = 100;
+            return true;
+        }
+
+        char host_path[512];
+        int n = snprintf(
+            host_path,
+            sizeof(host_path),
+            FW_ROOT "/applications/main/bad_usb/resources/badusb/assets/layouts/%s",
+            rel);
+        if((n <= 0) || ((size_t)n >= sizeof(host_path))) {
+            return false;
+        }
+
+        FILE* fp = fopen(host_path, "rb");
+        if(!fp) {
+            return false;
+        }
+        if(fseek(fp, 0, SEEK_END) != 0) {
+            fclose(fp);
+            return false;
+        }
+        long sz = ftell(fp);
+        if((sz < 0) || (fseek(fp, 0, SEEK_SET) != 0)) {
+            fclose(fp);
+            return false;
+        }
+        file->owned_data = malloc((size_t)sz);
+        assert(file->owned_data != NULL);
+        size_t rd = fread(file->owned_data, 1, (size_t)sz, fp);
+        fclose(fp);
+        file->data = file->owned_data;
+        file->size = rd;
+        return true;
+    }
+
     return true;
 }
 
@@ -289,6 +343,8 @@ typedef struct {
     size_t line_cur;
     size_t commands_executed;
     size_t keys_pressed;
+    size_t error_line;
+    char error[64];
     bool hit_error;
 } RunResult;
 
@@ -357,6 +413,9 @@ static RunResult run_script(
     res.exec_reads = file.read_calls;
     res.exec_eofs = file.eof_calls;
     res.line_cur = bad_usb->st.line_cur;
+    res.error_line = bad_usb->st.error_line;
+    strncpy(res.error, bad_usb->st.error, sizeof(res.error) - 1);
+    res.error[sizeof(res.error) - 1] = '\0';
     res.keys_pressed = g_hid.count;
 
     if(out_cfg) {
@@ -548,6 +607,206 @@ static void test_16kb_scripts(void) {
     free(buf);
 }
 
+static void test_ducky_lang_aliases_and_direct_names(void) {
+    /* Lowercase and uppercase short aliases */
+    const char* s_de = "DUCKY_LANG de\nSTRING zy\n";
+    RunResult r = run_script((const uint8_t*)s_de, strlen(s_de), false, NULL, false, 0);
+    assert(!r.hit_error);
+    assert(r.keys_pressed == 2);
+    assert(g_hid.keys[0] == HID_KEYBOARD_Y);
+    assert(g_hid.keys[1] == HID_KEYBOARD_Z);
+
+    const char* s_de_upper = "DUCKY_LANG DE\nSTRING zy\n";
+    r = run_script((const uint8_t*)s_de_upper, strlen(s_de_upper), false, NULL, false, 0);
+    assert(!r.hit_error);
+    assert(r.keys_pressed == 2);
+    assert(g_hid.keys[0] == HID_KEYBOARD_Y);
+    assert(g_hid.keys[1] == HID_KEYBOARD_Z);
+
+    const char* s_fr = "DUCKY_LANG FR\nSTRING aq\n";
+    r = run_script((const uint8_t*)s_fr, strlen(s_fr), false, NULL, false, 0);
+    assert(!r.hit_error);
+    assert(r.keys_pressed == 2);
+    assert(g_hid.keys[0] == HID_KEYBOARD_Q);
+    assert(g_hid.keys[1] == HID_KEYBOARD_A);
+
+    /* Direct layout stem and .kl filename (including uppercase .KL) */
+    const char* s_fr_ch = "DUCKY_LANG fr-CH\nSTRING zy\n";
+    r = run_script((const uint8_t*)s_fr_ch, strlen(s_fr_ch), false, NULL, false, 0);
+    assert(!r.hit_error);
+    assert(r.keys_pressed == 2);
+    assert(g_hid.keys[0] == HID_KEYBOARD_Y);
+    assert(g_hid.keys[1] == HID_KEYBOARD_Z);
+
+    const char* s_fr_ch_kl = "DUCKY_LANG fr-CH.kl\nSTRING zy\n";
+    r = run_script((const uint8_t*)s_fr_ch_kl, strlen(s_fr_ch_kl), false, NULL, false, 0);
+    assert(!r.hit_error);
+    assert(r.keys_pressed == 2);
+    assert(g_hid.keys[0] == HID_KEYBOARD_Y);
+    assert(g_hid.keys[1] == HID_KEYBOARD_Z);
+
+    const char* s_colemak = "DUCKY_LANG colemak.kl\nSTRING y\n";
+    r = run_script((const uint8_t*)s_colemak, strlen(s_colemak), false, NULL, false, 0);
+    assert(!r.hit_error);
+    assert(r.keys_pressed == 1);
+    assert(g_hid.keys[0] == HID_KEYBOARD_O);
+
+    /* Verify every bundled alias in ducky_layout_aliases[] loads a real 256-byte .kl file */
+    BadUsbScript* bad_usb = calloc(1, sizeof(BadUsbScript));
+    assert(bad_usb != NULL);
+    bad_usb_script_set_default_keyboard_layout(bad_usb);
+    for(size_t i = 0; i < COUNT_OF(ducky_layout_aliases); i++) {
+        bool ok = ducky_set_keyboard_layout(bad_usb, ducky_layout_aliases[i].alias);
+        if(strcmp(ducky_layout_aliases[i].alias, "jp") == 0) {
+            assert(!ok);
+        } else {
+            assert(ok);
+        }
+    }
+    free(bad_usb);
+}
+
+static void test_ducky_lang_errors_and_security(void) {
+    const char* cases[] = {
+        "DUCKY_LANG nonexistent\nSTRING abc\n",
+        "DUCKY_LANG jp\nSTRING abc\n",
+        "DUCKY_LANG\nSTRING abc\n",
+        "DUCKY_LANG   \nSTRING abc\n",
+        "DUCKY_LANG ../en-US\nSTRING abc\n",
+        "DUCKY_LANG ../../etc/passwd\nSTRING abc\n",
+        "DUCKY_LANG /en-US\nSTRING abc\n",
+        "DUCKY_LANG sub/de-DE\nSTRING abc\n",
+        "DUCKY_LANG sub\\de-DE\nSTRING abc\n",
+        "DUCKY_LANG .hidden\nSTRING abc\n",
+        "DUCKY_LANG _test_short.kl\nSTRING abc\n",
+    };
+
+    for(size_t i = 0; i < COUNT_OF(cases); i++) {
+        RunResult r =
+            run_script((const uint8_t*)cases[i], strlen(cases[i]), false, NULL, false, 0);
+        assert(r.hit_error);
+        assert(r.error_line == 1);
+        assert(r.keys_pressed == 0);
+        assert(strstr(r.error, "Invalid layout") != NULL);
+        assert(strlen(r.error) < sizeof(r.error));
+    }
+
+    /* Error on line 2 after a valid line 1 */
+    const char* line2_err = "REM header\nDUCKY_LANG missing_layout\nSTRING abc\n";
+    RunResult r = run_script((const uint8_t*)line2_err, strlen(line2_err), false, NULL, false, 0);
+    assert(r.hit_error);
+    assert(r.error_line == 2);
+    assert(r.keys_pressed == 0);
+    assert(strcmp(r.error, "Invalid layout missing_layout") == 0);
+}
+
+static void run_script_on_existing_instance(
+    BadUsbScript* bad_usb,
+    const char* script,
+    bool* out_hit_error,
+    size_t* out_error_line) {
+    File file;
+    memset(&file, 0, sizeof(file));
+    file.data = (const uint8_t*)script;
+    file.size = strlen(script);
+
+    mock_hid_reset();
+    bad_usb->st.line_nb = 0;
+    bad_usb->st.line_cur = 0;
+    bad_usb->st.error_line = 0;
+    bad_usb->st.error[0] = '\0';
+    bad_usb->buf_len = 0;
+    bad_usb->buf_start = 0;
+    bad_usb->file_end = false;
+    bad_usb->repeat_cnt = 0;
+
+    assert(ducky_script_preload(bad_usb, &file));
+
+    bool hit_error = false;
+    while(1) {
+        int32_t ret = ducky_script_execute_next(bad_usb, &file);
+        if(ret == SCRIPT_STATE_END) {
+            break;
+        } else if(ret == SCRIPT_STATE_ERROR) {
+            hit_error = true;
+            break;
+        }
+    }
+    if(out_hit_error) *out_hit_error = hit_error;
+    if(out_error_line) *out_error_line = bad_usb->st.error_line;
+}
+
+static void test_ducky_lang_restore_and_idle_guard(void) {
+    BadUsbScript* bad_usb = calloc(1, sizeof(BadUsbScript));
+    assert(bad_usb != NULL);
+
+    BadUsbHidInterface iface = BadUsbHidInterfaceUsb;
+    BadUsbHidConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+
+    bad_usb->interface = &iface;
+    bad_usb->hid_cfg = &cfg;
+    bad_usb->load_id_cfg = false;
+    bad_usb->hid = &g_mock_hid_api;
+    bad_usb->line = furi_string_alloc();
+    bad_usb->line_prev = furi_string_alloc();
+    bad_usb->string_print = furi_string_alloc();
+    bad_usb_script_set_default_keyboard_layout(bad_usb);
+
+    /* Configure user's default layout as fr-FR.kl */
+    FuriString* fr_path = furi_string_alloc_set(BAD_USB_APP_PATH_LAYOUT_FOLDER "/fr-FR.kl");
+    bad_usb_script_set_keyboard_layout(bad_usb, fr_path);
+    furi_string_free(fr_path);
+    assert(bad_usb->layout['a'] == HID_KEYBOARD_Q);
+    assert(bad_usb->layout_default['a'] == HID_KEYBOARD_Q);
+
+    /* Guard: bad_usb_script_set_keyboard_layout() must be a no-op while running */
+    bad_usb->st.state = BadUsbStateRunning;
+    FuriString* de_path = furi_string_alloc_set(BAD_USB_APP_PATH_LAYOUT_FOLDER "/de-DE.kl");
+    bad_usb_script_set_keyboard_layout(bad_usb, de_path);
+    furi_string_free(de_path);
+    assert(bad_usb->layout['a'] == HID_KEYBOARD_Q);
+    assert(bad_usb->layout_default['a'] == HID_KEYBOARD_Q);
+    bad_usb->st.state = BadUsbStateIdle;
+
+    /* Run 1: DUCKY_LANG de overrides layout during execution, then restores fr-FR on completion */
+    bool hit_error = false;
+    size_t error_line = 0;
+    run_script_on_existing_instance(
+        bad_usb, "DUCKY_LANG de\nSTRING az\n", &hit_error, &error_line);
+    assert(!hit_error);
+    assert(g_hid.count == 2);
+    assert(g_hid.keys[0] == HID_KEYBOARD_A);
+    assert(g_hid.keys[1] == HID_KEYBOARD_Y);
+    assert(memcmp(bad_usb->layout, bad_usb->layout_default, sizeof(bad_usb->layout)) == 0);
+
+    /* Run 2: script without DUCKY_LANG uses user's restored fr-FR layout */
+    run_script_on_existing_instance(bad_usb, "STRING az\n", &hit_error, &error_line);
+    assert(!hit_error);
+    assert(g_hid.count == 2);
+    assert(g_hid.keys[0] == HID_KEYBOARD_Q);
+    assert(g_hid.keys[1] == HID_KEYBOARD_W);
+
+    /* Run 3: error after DUCKY_LANG de must also restore fr-FR layout */
+    run_script_on_existing_instance(
+        bad_usb, "DUCKY_LANG de\nDUCKY_LANG nonexistent\nSTRING a\n", &hit_error, &error_line);
+    assert(hit_error);
+    assert(error_line == 2);
+    assert(g_hid.count == 0);
+    assert(memcmp(bad_usb->layout, bad_usb->layout_default, sizeof(bad_usb->layout)) == 0);
+
+    /* Run 4: verify fr-FR still active */
+    run_script_on_existing_instance(bad_usb, "STRING a\n", &hit_error, &error_line);
+    assert(!hit_error);
+    assert(g_hid.count == 1);
+    assert(g_hid.keys[0] == HID_KEYBOARD_Q);
+
+    furi_string_free(bad_usb->line);
+    furi_string_free(bad_usb->line_prev);
+    furi_string_free(bad_usb->string_print);
+    free(bad_usb);
+}
+
 int main(void) {
     test_empty_file();
     test_missing_trailing_newline();
@@ -557,6 +816,9 @@ int main(void) {
     test_mid_file_read_error();
     test_id_and_repeat();
     test_16kb_scripts();
+    test_ducky_lang_aliases_and_direct_names();
+    test_ducky_lang_errors_and_security();
+    test_ducky_lang_restore_and_idle_guard();
     free(g_hid.keys);
     printf("bad_usb_buffer: all tests passed\n");
     return 0;
