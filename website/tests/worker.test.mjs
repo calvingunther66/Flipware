@@ -2412,4 +2412,93 @@ test("/api/apps benchmark: parallel Flipper Lab and GitHub fetches complete near
   );
 });
 
+test("LIST_TTL JSON endpoints return and cache public, max-age=300", async () => {
+  const uid = "64971d0f6617ba37a4bc79b3";
+  const releases = makeCatalogRelease();
+  const curatedCatalog = {
+    schema_version: 1,
+    tag: "flpw-dev",
+    api_version: "88.3",
+    apps: [{ id: "nfc_magic", alias: "nfc_magic", name: "NFC Magic", category: "NFC", file: "nfc_magic.fap", sha256: SHA }],
+  };
+
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        const parsed = new URL(url);
+        if (parsed.hostname === "api.github.com") return Response.json(releases);
+        if (url === ASSET_PACKS_URL) return Response.json({ packs: [{ id: "pack1", name: "Pack 1", files: [] }] });
+        if (url.endsWith("/catalog.json")) return Response.json(curatedCatalog);
+        if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === `/api/v0/application/${uid}`) {
+          return Response.json({
+            _id: uid,
+            current_version: {
+              description: "Full description",
+              changelog: "Initial release",
+              screenshots: [],
+              current_build: { metadata: { length: 1234 } },
+            },
+          });
+        }
+        return new Response("unexpected", { status: 500 });
+      },
+      async () => {
+        const paths = [
+          "/api/releases",
+          "/api/releases?view=installer",
+          "/api/asset-packs",
+          "/api/apps?tag=flpw-dev",
+          `/api/apps/detail/${uid}`,
+        ];
+        for (const path of paths) {
+          const res = await callCached(path);
+          assert.equal(res.status, 200, path);
+          assert.equal(res.headers.get("cache-control"), "public, max-age=300", `${path} response cache-control`);
+          const stored = store.get(`https://flipware-fw.dev${path}`);
+          assert.ok(stored, `${path} should be stored in edge cache`);
+          assert.equal(stored.headers.get("cache-control"), "public, max-age=300", `${path} cached cache-control`);
+        }
+      },
+    );
+  });
+});
+
+test("non-200 JSON responses return public, max-age=0 and are not written to edge cache", async () => {
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        if (url === ASSET_PACKS_URL) return new Response("upstream down", { status: 503 });
+        if (url.startsWith("https://api.github.com/")) return Response.json(RELEASES);
+        return new Response("unexpected", { status: 500 });
+      },
+      async () => {
+        const badReq = await callCached("/api/releases?view=bogus");
+        assert.equal(badReq.status, 400);
+        assert.equal(badReq.headers.get("cache-control"), "public, max-age=0");
+        assert.equal(store.has("https://flipware-fw.dev/api/releases?view=bogus"), false);
+
+        const notFound = await callCached("/api/nothing");
+        assert.equal(notFound.status, 404);
+        assert.equal(notFound.headers.get("cache-control"), "public, max-age=0");
+        assert.equal(store.has("https://flipware-fw.dev/api/nothing"), false);
+
+        const methodNotAllowed = await callCached("/api/releases", { method: "POST" });
+        assert.equal(methodNotAllowed.status, 405);
+        assert.equal(methodNotAllowed.headers.get("cache-control"), "public, max-age=0");
+        assert.equal(store.has("https://flipware-fw.dev/api/releases"), false);
+
+        const badGateway = await callCached("/api/asset-packs");
+        assert.equal(badGateway.status, 502);
+        assert.equal(badGateway.headers.get("cache-control"), "public, max-age=0");
+        assert.equal(store.has("https://flipware-fw.dev/api/asset-packs"), false);
+
+        const missingTag = await callCached("/api/apps?tag=does-not-exist");
+        assert.equal(missingTag.status, 404);
+        assert.equal(missingTag.headers.get("cache-control"), "public, max-age=0");
+        assert.equal(store.has("https://flipware-fw.dev/api/apps?tag=does-not-exist"), false);
+      },
+    );
+  });
+});
+
 
