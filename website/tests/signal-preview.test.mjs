@@ -2,6 +2,7 @@
 // and zero-build syntax tokenization for .sub, .ir, .nfc, .rfid, .ibtn files.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
 
 import {
   isInspectableSignalFile,
@@ -11,6 +12,7 @@ import {
   formatFrequency,
   formatPreset,
   formatPulseDuration,
+  createWaveformViewer,
 } from "../public/js/flipper/signal-preview.js";
 import {
   isSyntaxHighlightedFile,
@@ -178,4 +180,201 @@ test("tokenizeFlipperText preserves exact character-for-character text across al
   assert.match(html, /<span class="syn-comment">/);
   assert.match(html, /<span class="syn-key">Key:<\/span>/);
   assert.match(html, /<span class="syn-hex">0A 0B<\/span>/);
+});
+
+function setupWaveformDom() {
+  const dom = new JSDOM(`<!doctype html>
+    <div id="parent">
+      <div class="waveform-controls">
+        <select id="signal-select" hidden></select>
+        <button id="pan-left" type="button">Pan left</button>
+        <button id="pan-right" type="button">Pan right</button>
+        <button id="zoom-out" type="button">Zoom -</button>
+        <button id="zoom-in" type="button">Zoom +</button>
+        <button id="reset" type="button">Reset</button>
+      </div>
+      <div id="stage">
+        <canvas id="canvas" tabindex="0"></canvas>
+      </div>
+      <div id="tooltip" hidden>
+        <span id="tooltip-dot" class="waveform-tooltip-dot is-high"></span>
+        <span id="tooltip-text"></span>
+      </div>
+      <span id="meta"></span>
+      <p id="status" role="status" aria-live="polite" aria-atomic="true"></p>
+      <p id="empty" hidden></p>
+    </div>`);
+  const { window } = dom;
+  const prevDoc = globalThis.document;
+  globalThis.document = window.document;
+  const $ = (id) => window.document.getElementById(id);
+  const announcements = [];
+  const viewer = createWaveformViewer({
+    stage: $("stage"),
+    canvas: $("canvas"),
+    tooltip: $("tooltip"),
+    tooltipDot: $("tooltip-dot"),
+    tooltipText: $("tooltip-text"),
+    metaEl: $("meta"),
+    emptyEl: $("empty"),
+    signalSelect: $("signal-select"),
+    panLeftBtn: $("pan-left"),
+    panRightBtn: $("pan-right"),
+    zoomInBtn: $("zoom-in"),
+    zoomOutBtn: $("zoom-out"),
+    resetBtn: $("reset"),
+    statusEl: $("status"),
+    onAnnounce: (msg) => announcements.push(msg),
+  });
+  return {
+    window,
+    $,
+    viewer,
+    announcements,
+    cleanup: () => {
+      globalThis.document = prevDoc;
+      dom.window.close();
+    },
+  };
+}
+
+test("createWaveformViewer supports pan button states, keyboard pulse stepping, Escape dismissal, and announcements", () => {
+  const { window, $, viewer, announcements, cleanup } = setupWaveformDom();
+  try {
+    const parsed = parseSignalFile(
+      "500 -500 1000 -500 250 -750 600 -400 800 -200 300 -700 400 -600",
+      "demo.ask.raw",
+    );
+    viewer.setParsed(parsed);
+
+    // At 1x zoom, pan buttons are disabled
+    assert.equal($("pan-left").disabled, true);
+    assert.equal($("pan-right").disabled, true);
+    assert.equal(announcements.length, 0);
+
+    // Zoom in -> both pan buttons enabled, status announced
+    $("zoom-in").click();
+    assert.equal(viewer.getState().zoom, 2);
+    assert.equal($("pan-left").disabled, false);
+    assert.equal($("pan-right").disabled, false);
+    assert.equal($("status").textContent, "Zoom 2x");
+    assert.equal(announcements.at(-1), "Zoom 2x");
+
+    // Pan all the way left disables pan-left; pan all the way right disables pan-right
+    for (let i = 0; i < 6; i++) $("pan-left").click();
+    assert.equal(viewer.getState().panUs, 0);
+    assert.equal($("pan-left").disabled, true);
+    assert.equal($("pan-right").disabled, false);
+    assert.equal($("status").textContent, "Panned to 0%");
+
+    for (let i = 0; i < 10; i++) $("pan-right").click();
+    assert.equal($("pan-right").disabled, true);
+    assert.equal($("pan-left").disabled, false);
+    assert.equal($("status").textContent, "Panned to 100%");
+
+    // Keyboard pulse stepping with ], [, PageDown, PageUp, Home, End and auto-panning
+    const canvas = $("canvas");
+    const fireKey = (key) => {
+      const ev = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      canvas.dispatchEvent(ev);
+      return ev;
+    };
+
+    fireKey("]");
+    assert.equal(viewer.getState().selectedPulseIdx, 0);
+    assert.equal($("tooltip").hidden, false);
+    assert.equal($("tooltip-text").textContent, "Pulse 1 of 14 · High +500 µs");
+    assert.equal($("tooltip-dot").classList.contains("is-high"), true);
+    assert.equal(viewer.getState().panUs, 0, "auto-panned back to bring pulse 0 into view");
+    assert.equal($("status").textContent, "Pulse 1 of 14, high, +500 µs");
+
+    fireKey("PageDown");
+    assert.equal(viewer.getState().selectedPulseIdx, 10);
+    assert.ok(viewer.getState().panUs > 0, "auto-panned forward to keep pulse 11 visible");
+
+    fireKey("PageUp");
+    assert.equal(viewer.getState().selectedPulseIdx, 0);
+
+    fireKey("End");
+    assert.equal(viewer.getState().selectedPulseIdx, 13);
+    assert.equal($("tooltip-text").textContent, "Pulse 14 of 14 · Low -600 µs");
+    assert.equal($("tooltip-dot").classList.contains("is-low"), true);
+
+    fireKey("[");
+    assert.equal(viewer.getState().selectedPulseIdx, 12);
+
+    fireKey("Home");
+    assert.equal(viewer.getState().selectedPulseIdx, 0);
+
+    // Pointer hover + leave while keyboard pulse is active does not spam announcements or trap Escape
+    const countBeforeHover = announcements.length;
+    canvas.dispatchEvent(new window.MouseEvent("pointermove", { clientX: 300, bubbles: true }));
+    assert.equal(announcements.length, countBeforeHover, "pointer hover must not trigger live announcements");
+    canvas.dispatchEvent(new window.MouseEvent("pointerleave", { bubbles: true }));
+    assert.equal($("tooltip").hidden, false, "keyboard pulse readout remains visible after pointer leaves");
+
+    // First Escape consumes event and stops propagation; second Escape bubbles
+    let parentEscCount = 0;
+    $("parent").addEventListener("keydown", (e) => {
+      if (e.key === "Escape") parentEscCount++;
+    });
+    const esc1 = fireKey("Escape");
+    assert.equal(esc1.defaultPrevented, true);
+    assert.equal(parentEscCount, 0, "first Escape stops propagation");
+    assert.equal($("tooltip").hidden, true);
+    assert.equal(viewer.getState().selectedPulseIdx, -1);
+
+    const esc2 = fireKey("Escape");
+    assert.equal(esc2.defaultPrevented, false);
+    assert.equal(parentEscCount, 1, "second Escape bubbles to parent");
+
+    // Reset announces politely
+    $("reset").click();
+    assert.equal($("status").textContent, "View reset to 1x");
+  } finally {
+    cleanup();
+  }
+});
+
+test("createWaveformViewer handles zero-pulse files and multi-signal IR selection announcements", () => {
+  const { window, $, viewer, announcements, cleanup } = setupWaveformDom();
+  try {
+    // Zero-pulse file keeps pan buttons disabled and ignores pulse-stepping keys
+    const nonRaw = parseSignalFile("Protocol: Princeton\nFrequency: 315000000\n", "key.sub");
+    viewer.setParsed(nonRaw);
+    assert.equal($("pan-left").disabled, true);
+    assert.equal($("pan-right").disabled, true);
+    assert.equal($("zoom-in").disabled, true);
+    $("canvas").dispatchEvent(new window.KeyboardEvent("keydown", { key: "]", bubbles: true, cancelable: true }));
+    assert.equal($("tooltip").hidden, true);
+    assert.equal(announcements.length, 0);
+
+    // Multi-signal IR file announces signal selection change
+    const ir = parseSignalFile(
+      [
+        "Filetype: IR signals file",
+        "Version: 1",
+        "name: Power",
+        "type: raw",
+        "frequency: 38000",
+        "duty_cycle: 0.330000",
+        "data: 9000 4500 560 560",
+        "#",
+        "name: Vol_Up",
+        "type: raw",
+        "frequency: 36000",
+        "duty_cycle: 0.500000",
+        "data: 2400 600 1200 600",
+      ].join("\n"),
+      "tv.ir",
+    );
+    viewer.setParsed(ir);
+    assert.equal($("signal-select").hidden, false);
+    $("signal-select").value = "1";
+    $("signal-select").dispatchEvent(new window.Event("change"));
+    assert.match($("status").textContent, /Selected signal Vol_Up/);
+    assert.match(announcements.at(-1), /Selected signal Vol_Up/);
+  } finally {
+    cleanup();
+  }
 });

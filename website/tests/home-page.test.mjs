@@ -11,8 +11,8 @@ const html = fs.readFileSync(path.join(here, "../public/index.html"), "utf8");
 const css = fs.readFileSync(path.join(here, "../public/style.css"), "utf8");
 const analyticsSrc = fs.readFileSync(path.join(here, "../public/analytics.js"), "utf8");
 
-function openHomePage({ clipboard } = {}) {
-  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/" });
+function openHomePage({ clipboard, pageHtml = html } = {}) {
+  const dom = new JSDOM(pageHtml, { url: "https://flipware-fw.dev/" });
   const { window } = dom;
   const timers = [];
   let nextTimerId = 1;
@@ -51,9 +51,9 @@ function openHomePage({ clipboard } = {}) {
   });
   vm.runInNewContext(analyticsSrc, sandbox);
 
-  const runPendingTimeouts = () => {
+  const runPendingTimeouts = (filterMs) => {
     for (const entry of timers) {
-      if (!entry.cleared) {
+      if (!entry.cleared && (filterMs === undefined || entry.ms === filterMs)) {
         entry.cleared = true;
         entry.fn();
       }
@@ -84,7 +84,7 @@ test("#build code block has keyboard focus attributes and live status region", (
   assert.match(css, /\.sr-only\s*\{/);
 });
 
-test("copy button announces success, tracks analytics, and resets after 1500ms", async () => {
+test("copy button announces success asynchronously, tracks analytics, and resets after 1500ms", async () => {
   const copied = [];
   const { window, document, timers, runPendingTimeouts } = openHomePage({
     clipboard: {
@@ -103,9 +103,13 @@ test("copy button announces success, tracks analytics, and resets after 1500ms",
   assert.equal(copied.length, 1);
   assert.match(copied[0], /git clone --recursive --jobs 8/);
   assert.equal(btn.textContent, "Copied");
+  assert.equal(status.textContent, "", "status clears synchronously before async announcement");
+  assert.equal(timers.length, 2);
+  assert.equal(timers[0].ms, 0);
+  assert.equal(timers[1].ms, 1500);
+
+  runPendingTimeouts(0);
   assert.equal(status.textContent, "Build commands copied to clipboard");
-  assert.equal(timers.length, 1);
-  assert.equal(timers[0].ms, 1500);
 
   const copyEvents = window.dataLayer.filter(
     (args) => args[0] === "event" && args[1] === "copy_command"
@@ -113,13 +117,13 @@ test("copy button announces success, tracks analytics, and resets after 1500ms",
   assert.equal(copyEvents.length, 1);
   assert.equal(copyEvents[0][2].command, "build-cmd");
 
-  runPendingTimeouts();
+  runPendingTimeouts(1500);
   assert.equal(btn.textContent, "Copy");
   assert.equal(status.textContent, "");
 });
 
-test("rapid copy clicks clear the previous reset timer", async () => {
-  const { document, timers } = openHomePage({
+test("rapid copy clicks clear both pending announce and reset timers and re-trigger announcements", async () => {
+  const { document, timers, runPendingTimeouts } = openHomePage({
     clipboard: {
       writeText: async () => {},
     },
@@ -131,31 +135,47 @@ test("rapid copy clicks clear the previous reset timer", async () => {
   btn.click();
   await Promise.resolve();
   await Promise.resolve();
-  assert.equal(timers.length, 1);
+  assert.equal(timers.length, 2);
   assert.equal(timers[0].cleared, false);
+  assert.equal(timers[1].cleared, false);
 
   btn.click();
   await Promise.resolve();
   await Promise.resolve();
-  assert.equal(timers.length, 2);
-  assert.equal(timers[0].cleared, true);
-  assert.equal(timers[1].cleared, false);
+  assert.equal(timers.length, 4);
+  assert.equal(timers[0].cleared, true, "previous 0ms announce timer is cancelled");
+  assert.equal(timers[1].cleared, true, "previous 1500ms reset timer is cancelled");
+  assert.equal(timers[2].cleared, false);
+  assert.equal(timers[3].cleared, false);
   assert.equal(btn.textContent, "Copied");
+  assert.equal(status.textContent, "");
+
+  runPendingTimeouts(0);
+  assert.equal(status.textContent, "Build commands copied to clipboard");
+
+  // Clicking again while the status is already populated clears it before re-announcing on the next tick
+  btn.click();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(status.textContent, "", "status is cleared before re-announcing on repeated click");
+  runPendingTimeouts(0);
   assert.equal(status.textContent, "Build commands copied to clipboard");
 });
 
 test("missing navigator.clipboard announces copy failure without throwing", () => {
-  const { document } = openHomePage({ clipboard: undefined });
+  const { document, runPendingTimeouts } = openHomePage({ clipboard: undefined });
   const btn = document.querySelector('#build [data-copy="build-cmd"]');
   const status = document.querySelector("#build [data-copy-status]");
 
   assert.doesNotThrow(() => btn.click());
   assert.equal(btn.textContent, "Copy");
-  assert.equal(status.textContent, "Copy failed. Select and copy the commands manually.");
+  assert.equal(status.textContent, "");
+  runPendingTimeouts(0);
+  assert.equal(status.textContent, "Copy failed. Select and copy the text manually.");
 });
 
 test("rejected clipboard write announces copy failure and resets button text", async () => {
-  const { document } = openHomePage({
+  const { document, runPendingTimeouts } = openHomePage({
     clipboard: {
       writeText: () => Promise.reject(new Error("permission denied")),
     },
@@ -169,5 +189,60 @@ test("rejected clipboard write announces copy failure and resets button text", a
   await Promise.resolve();
 
   assert.equal(btn.textContent, "Copy");
-  assert.equal(status.textContent, "Copy failed. Select and copy the commands manually.");
+  assert.equal(status.textContent, "");
+  runPendingTimeouts(0);
+  assert.equal(status.textContent, "Copy failed. Select and copy the text manually.");
+});
+
+test("setupCopy uses data-copy-label, falls back to Code, and supports custom failure messages", async () => {
+  const customHtml = `<!doctype html><html><body>
+    <div class="doc-code code">
+      <button class="copy doc-copy-btn" type="button" data-copy="c1" data-copy-label="Host Auth python code block">Copy</button>
+      <pre tabindex="0" role="group" aria-label="Ignored pre label"><code id="c1">print("hi")</code></pre>
+      <span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span>
+    </div>
+    <div class="code">
+      <button class="copy" type="button" data-copy="c2">Copy</button>
+      <pre tabindex="0" role="group"><code id="c2">echo ok</code></pre>
+      <span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span>
+    </div>
+    <div class="code">
+      <button class="copy" type="button" data-copy="c3" data-copy-error="Manual copy required.">Copy</button>
+      <pre tabindex="0" role="group"><code id="c3">secret</code></pre>
+      <span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span>
+    </div>
+  </body></html>`;
+
+  const { document, runPendingTimeouts } = openHomePage({
+    pageHtml: customHtml,
+    clipboard: {
+      writeText: async (text) => {
+        if (text === "secret") throw new Error("blocked");
+      },
+    },
+  });
+
+  const btn1 = document.querySelector('[data-copy="c1"]');
+  const status1 = btn1.closest(".code").querySelector("[data-copy-status]");
+  btn1.click();
+  await Promise.resolve();
+  await Promise.resolve();
+  runPendingTimeouts(0);
+  assert.equal(status1.textContent, "Host Auth python code block copied to clipboard");
+
+  const btn2 = document.querySelector('[data-copy="c2"]');
+  const status2 = btn2.closest(".code").querySelector("[data-copy-status]");
+  btn2.click();
+  await Promise.resolve();
+  await Promise.resolve();
+  runPendingTimeouts(0);
+  assert.equal(status2.textContent, "Code copied to clipboard");
+
+  const btn3 = document.querySelector('[data-copy="c3"]');
+  const status3 = btn3.closest(".code").querySelector("[data-copy-status]");
+  btn3.click();
+  await Promise.resolve();
+  await Promise.resolve();
+  runPendingTimeouts(0);
+  assert.equal(status3.textContent, "Manual copy required.");
 });

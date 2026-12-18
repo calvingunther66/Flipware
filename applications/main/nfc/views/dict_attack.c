@@ -282,6 +282,33 @@ void dict_attack_set_callback(DictAttack* instance, DictAttackCallback callback,
     instance->context = context;
 }
 
+void dict_attack_update_mf_classic(DictAttack* instance, const DictAttackMfClassicState* state) {
+    furi_assert(instance);
+    furi_assert(state);
+
+    with_view_model(
+        instance->view,
+        DictAttackViewModel * model,
+        {
+            if(state->header) {
+                furi_string_set(model->header, state->header);
+            }
+            model->is_key_attack = false;
+            model->sectors_total = state->sectors_total;
+            model->sectors_read = state->sectors_read;
+            model->keys_found = state->keys_found;
+            model->current_sector = state->current_sector;
+            model->dict_keys_total = state->dict_keys_total;
+            model->dict_keys_current = state->dict_keys_current;
+            model->nested_phase = state->nested_phase;
+            model->prng_type = state->prng_type;
+            model->backdoor = state->backdoor;
+            model->nested_target_key = state->nested_target_key;
+            model->msb_count = state->msb_count;
+        },
+        true);
+}
+
 void dict_attack_set_header(DictAttack* instance, const char* header) {
     furi_assert(instance);
     furi_assert(header);

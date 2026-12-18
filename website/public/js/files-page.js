@@ -14,6 +14,7 @@ import { PLOTTER_HANDOFF_KEY } from "./flipper/pulse-slicer.js";
 import { isSyntaxHighlightedFile, renderHighlightedHtml } from "./flipper/syntax-highlight.js";
 import { announcePolite } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
+import { initLogToolbar } from "./log-toolbar.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -1928,6 +1929,8 @@ async function submitRestore(e) {
 // ---- Page Setup ----------------------------------------------------------
 
 function init() {
+  initLogToolbar({ filename: "flipware-files-log.txt" });
+
   if (!WebSerialTransport.supported() || !window.isSecureContext) {
     $("unsupported").hidden = false;
     $("file-manager").hidden = true;
@@ -2007,9 +2010,13 @@ function init() {
     metaEl: $("waveform-meta"),
     emptyEl: $("waveform-empty"),
     signalSelect: $("waveform-signal-select"),
+    panLeftBtn: $("waveform-pan-left"),
+    panRightBtn: $("waveform-pan-right"),
     zoomInBtn: $("waveform-zoom-in"),
     zoomOutBtn: $("waveform-zoom-out"),
     resetBtn: $("waveform-reset"),
+    statusEl: $("waveform-status"),
+    onAnnounce: (msg) => announcePolite(msg, { debounceMs: 120 }),
   });
   window.addEventListener("resize", () => {
     if (state.editor && waveformViewer && !$("editor-waveform-section").hidden) {

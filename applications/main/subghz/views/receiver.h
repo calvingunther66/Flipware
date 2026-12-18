@@ -41,6 +41,10 @@ void subghz_view_receiver_set_radio_device_type(
     SubGhzViewReceiver* subghz_receiver,
     SubGhzRadioDeviceType device_type);
 
+void subghz_view_receiver_set_plugins_skipped(
+    SubGhzViewReceiver* subghz_receiver,
+    size_t plugins_skipped);
+
 void subghz_view_receiver_add_data_progress(
     SubGhzViewReceiver* subghz_receiver,
     const char* progress_str);
