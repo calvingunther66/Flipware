@@ -164,6 +164,70 @@ export async function loadPackageSha256(release, fetchFn = (...a) => fetch(...a)
   return sha;
 }
 
+async function releaseNotesFromSite(tag, fetchFn) {
+  const res = await fetchFn(`/api/releases/${encodeURIComponent(tag)}/notes`);
+  if (!res.ok) {
+    const why = (await res.json().catch(() => ({}))).error;
+    throw new Error(why || `HTTP ${res.status}`);
+  }
+  const data = await res.json();
+  return {
+    tag: data?.tag || tag,
+    url: typeof data?.url === "string" ? data.url : "",
+    notes: typeof data?.notes === "string" ? data.notes.slice(0, 20000) : "",
+  };
+}
+
+async function releaseNotesFromGitHub(tag, fetchFn) {
+  const res = await fetchFn(`https://api.github.com/repos/${REPO}/releases/tags/${encodeURIComponent(tag)}`, {
+    headers: { accept: "application/vnd.github+json" },
+  });
+  if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+  const r = await res.json();
+  if (r?.draft) throw new Error("GitHub answered 404");
+  return {
+    tag: r.tag_name || tag,
+    url: typeof r.html_url === "string" ? r.html_url : "",
+    notes: (r.body || "").slice(0, 20000),
+  };
+}
+
+/**
+ * Loads release notes for a single release tag on demand.
+ * Caches resolved notes and url on the release object when one is passed,
+ * requests /api/releases/<tag>/notes first, and falls back to GitHub's
+ * single-release tag endpoint on site failure.
+ */
+export async function loadReleaseNotes(releaseOrTag, fetchFn = (...a) => fetch(...a)) {
+  const release = typeof releaseOrTag === "string" ? null : releaseOrTag;
+  const tag = typeof releaseOrTag === "string" ? releaseOrTag : release?.tag;
+  if (!tag) return null;
+  if (release && typeof release.notes === "string") {
+    return { tag, url: release.url || "", notes: release.notes, source: "cache" };
+  }
+  let first;
+  try {
+    const data = await releaseNotesFromSite(tag, fetchFn);
+    if (release) {
+      release.notes = data.notes;
+      if (data.url) release.url = data.url;
+    }
+    return { ...data, url: data.url || release?.url || "", source: "site" };
+  } catch (e) {
+    first = e;
+  }
+  try {
+    const data = await releaseNotesFromGitHub(tag, fetchFn);
+    if (release) {
+      release.notes = data.notes;
+      if (data.url) release.url = data.url;
+    }
+    return { ...data, url: data.url || release?.url || "", source: "github" };
+  } catch (e) {
+    throw new Error(`${first.message}; asking GitHub directly: ${e.message}`);
+  }
+}
+
 /**
  * Returns { releases, source } where source is "site" or "github".
  * Throws only when both ways fail; the message names both causes.
