@@ -13,6 +13,7 @@ import { isInspectableSignalFile, parseSignalFile, createWaveformViewer } from "
 import { isSyntaxHighlightedFile, renderHighlightedHtml } from "./flipper/syntax-highlight.js";
 import { announcePolite } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
+import { initLogToolbar } from "./log-toolbar.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -1849,6 +1850,8 @@ async function submitRestore(e) {
 // ---- Page Setup ----------------------------------------------------------
 
 function init() {
+  initLogToolbar({ filename: "flipware-files-log.txt" });
+
   if (!WebSerialTransport.supported() || !window.isSecureContext) {
     $("unsupported").hidden = false;
     $("file-manager").hidden = true;
