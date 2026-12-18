@@ -8,6 +8,7 @@ export const ROUTES = [
   "/asset-packs/",
   "/files/",
   "/cli/",
+  "/nfc/",
   "/vgm/",
   "/demo/",
   "/firmware/directory.json",

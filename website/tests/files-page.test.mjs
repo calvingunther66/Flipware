@@ -639,7 +639,7 @@ test("Live screen modal on /files/ streams only while open, rotates, exports PNG
   } finally {
     window.HTMLAnchorElement.prototype.click = origClick;
   }
-  assert.equal(downloaded?.download, "flipper-screen.png");
+  assert.match(downloaded?.download || "", /^flipper-screen-\d{8}-\d{6}\.png$/);
   assert.ok(canvasOps.drawImage.some((d) => d.w === 256 && d.h === 512));
 
   // Closing the modal stops screen stream and restores focus to Live screen button.
