@@ -128,7 +128,16 @@ bool ibutton_scene_write_on_event(void* context, SceneManagerEvent event) {
             ibutton_scene_write_draw(ibutton, NULL);
             ibutton_notification_message(ibutton, iButtonNotificationMessageEmulateBlink);
         } else if(event.event == iButtonCustomEventWorkerWriteCannotWrite) {
-            ibutton_notification_message(ibutton, iButtonNotificationMessageYellowBlink);
+            FuriString* tmp = furi_string_alloc();
+            ibutton_protocols_render_error(ibutton->protocols, ibutton->key, tmp);
+            if(furi_string_empty(tmp)) {
+                furi_string_set(tmp, "This key cannot be written");
+            }
+            ibutton_scene_write_show_error(ibutton, furi_string_get_cstr(tmp));
+            furi_string_free(tmp);
+            ibutton_notification_message(ibutton, iButtonNotificationMessageBlinkStop);
+            ibutton_notification_message(ibutton, iButtonNotificationMessageError);
+            ibutton_notification_message(ibutton, iButtonNotificationMessageRedOn);
         } else if(event.event == iButtonCustomEventWorkerWriteStartTarget) {
             ibutton_scene_write_draw(ibutton, ibutton_worker_get_write_chip_name(ibutton->worker));
         } else if(event.event == iButtonCustomEventWorkerWriteNoEnabledTarget) {
@@ -147,5 +156,6 @@ void ibutton_scene_write_on_exit(void* context) {
     ibutton_worker_stop(ibutton->worker);
     widget_reset(ibutton->widget);
 
+    ibutton_notification_message(ibutton, iButtonNotificationMessageRedOff);
     ibutton_notification_message(ibutton, iButtonNotificationMessageBlinkStop);
 }

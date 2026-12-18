@@ -39,6 +39,8 @@ static struct {
     size_t receiver_free_count;
     size_t plugin_load_count;
     size_t plugin_unload_count;
+    size_t disabled_write_count;
+    size_t stat_count;
     char loaded_paths[MAX_EVENTS][128];
 
     bool fap_exists;
@@ -69,6 +71,8 @@ static void mock_reset_counters(void) {
     mock.receiver_free_count = 0;
     mock.plugin_load_count = 0;
     mock.plugin_unload_count = 0;
+    mock.disabled_write_count = 0;
+    mock.stat_count = 0;
     memset(mock.loaded_paths, 0, sizeof(mock.loaded_paths));
 }
 
@@ -269,6 +273,7 @@ bool storage_file_open(
             return true;
         }
         if(access_mode == FSAM_WRITE) {
+            mock.disabled_write_count++;
             mock.disabled_file_exists = true;
             mock.disabled_file_len = 0;
             mock.disabled_file_data[0] = '\0';
@@ -323,6 +328,7 @@ bool storage_simply_mkdir(Storage* storage, const char* path) {
 bool storage_simply_remove(Storage* storage, const char* path) {
     UNUSED(storage);
     if(strcmp(path, EXT_PATH("subghz/assets/disabled_plugins.txt")) == 0) {
+        mock.disabled_write_count++;
         mock.disabled_file_exists = false;
         mock.disabled_file_len = 0;
         mock.disabled_file_data[0] = '\0';
@@ -333,6 +339,7 @@ bool storage_simply_remove(Storage* storage, const char* path) {
 
 FS_Error storage_common_stat(Storage* storage, const char* path, FileInfo* fileinfo) {
     UNUSED(storage);
+    mock.stat_count++;
     if(mock.missing_file_substr && strstr(path, mock.missing_file_substr)) {
         return FSE_NOT_EXIST;
     }
@@ -1009,6 +1016,195 @@ static void test_plugin_low_heap_recovery_and_busy_rx_deferral(void) {
     subghz_txrx_free(txrx);
 }
 
+static void test_deferred_toggle_commit_batches_sd_writes_and_reloads(void) {
+    mock_reset_all();
+    SubGhzTxRx* txrx = subghz_txrx_alloc();
+    subghz_txrx_set_plugins_follow_preset(txrx, true);
+    subghz_txrx_set_preset_internal(txrx, 433920000, 0 /* AM650 */, 0);
+
+    size_t idx_ws1 = find_bundle_index("ws1");
+    size_t idx_ws2 = find_bundle_index("ws2");
+    size_t idx_ws3 = find_bundle_index("ws3");
+    size_t idx_pager = find_bundle_index("pager");
+    size_t idx_bisecur = find_bundle_index("bisecur");
+    size_t idx_r1 = find_bundle_index("remotes1");
+
+    assert(subghz_txrx_plugins_get_loaded_count(txrx) == 11);
+    assert(subghz_txrx_plugins_get_skipped_count(txrx) == 0);
+
+    /* 1. Toggling 3 active-modulation bundles performs 0 SD writes, 0 stats, 0 receiver rebuilds
+     * until commit; commit performs 1 SD write and 1 receiver rebuild. */
+    uint32_t initial_mask = subghz_txrx_plugins_get_disabled_mask(txrx);
+    mock_reset_counters();
+    subghz_txrx_plugins_set_bundle_disabled_deferred(txrx, idx_ws1, true);
+    subghz_txrx_plugins_set_bundle_disabled_deferred(txrx, idx_ws2, true);
+    subghz_txrx_plugins_set_bundle_disabled_deferred(txrx, idx_ws3, true);
+
+    assert(mock.disabled_write_count == 0);
+    assert(mock.storage_open_count == 0);
+    assert(mock.stat_count == 0);
+    assert(mock.receiver_free_count == 0);
+    assert(mock.receiver_alloc_count == 0);
+    assert(mock.plugin_unload_count == 0);
+    assert(subghz_txrx_plugins_is_bundle_disabled(txrx, idx_ws1));
+    assert(subghz_txrx_plugins_is_bundle_disabled(txrx, idx_ws2));
+    assert(subghz_txrx_plugins_is_bundle_disabled(txrx, idx_ws3));
+
+    assert(subghz_txrx_plugins_commit_disabled(txrx, initial_mask));
+    assert(mock.disabled_write_count == 1);
+    assert(mock.receiver_free_count == 1);
+    assert(mock.receiver_alloc_count == 1);
+    assert(mock.plugin_unload_count == 3);
+    assert(mock.plugin_load_count == 0);
+    assert(mock.stat_count == 0);
+    assert(subghz_txrx_plugins_get_loaded_count(txrx) == 8);
+    assert(subghz_txrx_plugins_get_skipped_count(txrx) == 0);
+    assert(strstr(mock.disabled_file_data, "ws1\n") != NULL);
+    assert(strstr(mock.disabled_file_data, "ws2\n") != NULL);
+    assert(strstr(mock.disabled_file_data, "ws3\n") != NULL);
+
+    /* 2. Toggling only inactive-modulation bundles (FM on AM preset) writes disabled_plugins.txt
+     * once and performs 0 receiver rebuilds, 0 stats, and 0 ELF loads. */
+    initial_mask = subghz_txrx_plugins_get_disabled_mask(txrx);
+    mock_reset_counters();
+    subghz_txrx_plugins_set_bundle_disabled_deferred(txrx, idx_pager, true);
+    subghz_txrx_plugins_set_bundle_disabled_deferred(txrx, idx_bisecur, true);
+    assert(mock.disabled_write_count == 0);
+    assert(mock.receiver_free_count == 0);
+
+    assert(subghz_txrx_plugins_commit_disabled(txrx, initial_mask));
+    assert(mock.disabled_write_count == 1);
+    assert(mock.receiver_free_count == 0);
+    assert(mock.receiver_alloc_count == 0);
+    assert(mock.stat_count == 0);
+    assert(mock.plugin_load_count == 0);
+    assert(mock.plugin_unload_count == 0);
+    assert(strstr(mock.disabled_file_data, "pager\n") != NULL);
+    assert(strstr(mock.disabled_file_data, "bisecur\n") != NULL);
+
+    /* 3. Reverting all toggles before commit performs 0 SD writes and 0 receiver rebuilds. */
+    initial_mask = subghz_txrx_plugins_get_disabled_mask(txrx);
+    mock_reset_counters();
+    subghz_txrx_plugins_set_bundle_disabled_deferred(txrx, idx_r1, true);
+    subghz_txrx_plugins_set_bundle_disabled_deferred(txrx, idx_r1, false);
+    assert(subghz_txrx_plugins_commit_disabled(txrx, initial_mask));
+    assert(mock.disabled_write_count == 0);
+    assert(mock.storage_open_count == 0);
+    assert(mock.receiver_free_count == 0);
+    assert(mock.receiver_alloc_count == 0);
+    assert(mock.stat_count == 0);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r1) == SubGhzPluginStatusLoaded);
+
+    /* 4. On-demand load still works for a disabled inactive-modulation bundle (pager -> POCSAG). */
+    assert(subghz_txrx_load_decoder_by_name_protocol(txrx, "POCSAG"));
+    assert(subghz_txrx_plugins_is_bundle_disabled(txrx, idx_pager));
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_pager) == SubGhzPluginStatusLoaded);
+
+    subghz_txrx_free(txrx);
+}
+
+static void test_select_avoids_reprobing_missing_and_low_ram_bundles(void) {
+    /* Part A: Missing bundle is not re-probed until disabled and re-enabled. */
+    mock_reset_all();
+    mock.missing_file_substr = "subghz_plugin_tpms.fal";
+
+    SubGhzTxRx* txrx = subghz_txrx_alloc();
+    subghz_txrx_set_plugins_follow_preset(txrx, true);
+    subghz_txrx_set_preset_internal(txrx, 433920000, 0 /* AM650 */, 0);
+
+    size_t idx_tpms = find_bundle_index("tpms");
+    size_t idx_ws1 = find_bundle_index("ws1");
+    assert(subghz_txrx_plugins_get_loaded_count(txrx) == 10);
+    assert(subghz_txrx_plugins_get_skipped_count(txrx) == 1);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_tpms) == SubGhzPluginStatusMissing);
+
+    /* Disabling ws1 unloads ws1 without re-probing Missing tpms. */
+    uint32_t initial_mask = subghz_txrx_plugins_get_disabled_mask(txrx);
+    mock_reset_counters();
+    subghz_txrx_plugins_set_bundle_disabled_deferred(txrx, idx_ws1, true);
+    assert(subghz_txrx_plugins_commit_disabled(txrx, initial_mask));
+    assert(mock.stat_count == 0);
+    assert(mock.plugin_unload_count == 1);
+    assert(mock.plugin_load_count == 0);
+    assert(subghz_txrx_plugins_get_loaded_count(txrx) == 9);
+    assert(subghz_txrx_plugins_get_skipped_count(txrx) == 1);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_tpms) == SubGhzPluginStatusMissing);
+
+    /* Re-enabling ws1 probes only ws1 (1 stat), not Missing tpms. */
+    initial_mask = subghz_txrx_plugins_get_disabled_mask(txrx);
+    mock_reset_counters();
+    subghz_txrx_plugins_set_bundle_disabled_deferred(txrx, idx_ws1, false);
+    assert(subghz_txrx_plugins_commit_disabled(txrx, initial_mask));
+    assert(mock.stat_count == 1);
+    assert(mock.plugin_load_count == 1);
+    assert(subghz_txrx_plugins_get_loaded_count(txrx) == 10);
+    assert(subghz_txrx_plugins_get_skipped_count(txrx) == 1);
+
+    /* Disabling and re-enabling tpms clears its Missing skip cache and re-probes it. */
+    initial_mask = subghz_txrx_plugins_get_disabled_mask(txrx);
+    subghz_txrx_plugins_set_bundle_disabled_deferred(txrx, idx_tpms, true);
+    assert(subghz_txrx_plugins_commit_disabled(txrx, initial_mask));
+    assert(subghz_txrx_plugins_get_skipped_count(txrx) == 0);
+
+    mock.missing_file_substr = NULL;
+    initial_mask = subghz_txrx_plugins_get_disabled_mask(txrx);
+    mock_reset_counters();
+    subghz_txrx_plugins_set_bundle_disabled_deferred(txrx, idx_tpms, false);
+    assert(subghz_txrx_plugins_commit_disabled(txrx, initial_mask));
+    assert(mock.stat_count == 1);
+    assert(mock.plugin_load_count == 1);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_tpms) == SubGhzPluginStatusLoaded);
+    assert(subghz_txrx_plugins_get_loaded_count(txrx) == 11);
+    assert(subghz_txrx_plugins_get_skipped_count(txrx) == 0);
+
+    subghz_txrx_free(txrx);
+
+    /* Part B: Low RAM bundles are not re-probed unless heap is freed or modulation changes. */
+    mock_reset_all();
+    mock.free_heap = 48 * 1024;
+    mock.max_free_block = 48 * 1024;
+    mock.heap_cost_per_load = 8 * 1024;
+
+    txrx = subghz_txrx_alloc();
+    subghz_txrx_set_plugins_follow_preset(txrx, true);
+    subghz_txrx_set_preset_internal(txrx, 433920000, 0 /* AM650 */, 0);
+
+    size_t idx_r1 = find_bundle_index("remotes1");
+    size_t idx_r3 = find_bundle_index("remotes3");
+    assert(subghz_txrx_plugins_get_loaded_count(txrx) == 2);
+    assert(subghz_txrx_plugins_get_skipped_count(txrx) == 9);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_ws1) == SubGhzPluginStatusLowHeap);
+
+    /* Disabling an unloaded Low RAM bundle frees no heap -> 0 stats for other Low RAM bundles. */
+    initial_mask = subghz_txrx_plugins_get_disabled_mask(txrx);
+    mock_reset_counters();
+    subghz_txrx_plugins_set_bundle_disabled_deferred(txrx, idx_ws1, true);
+    assert(subghz_txrx_plugins_commit_disabled(txrx, initial_mask));
+    assert(mock.stat_count == 0);
+    assert(mock.plugin_load_count == 0);
+    assert(subghz_txrx_plugins_get_loaded_count(txrx) == 2);
+    assert(subghz_txrx_plugins_get_skipped_count(txrx) == 8);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r3) == SubGhzPluginStatusLowHeap);
+
+    /* Disabling a loaded bundle (remotes1) frees heap -> Low RAM bundles ARE re-probed. */
+    initial_mask = subghz_txrx_plugins_get_disabled_mask(txrx);
+    mock_reset_counters();
+    subghz_txrx_plugins_set_bundle_disabled_deferred(txrx, idx_r1, true);
+    assert(subghz_txrx_plugins_commit_disabled(txrx, initial_mask));
+    assert(mock.stat_count > 0);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r3) == SubGhzPluginStatusLoaded);
+    assert(subghz_txrx_plugins_get_loaded_count(txrx) == 2);
+    assert(subghz_txrx_plugins_get_skipped_count(txrx) == 7);
+
+    /* Switching modulation to FM476 re-probes wanted FM bundles cleanly. */
+    mock_reset_counters();
+    subghz_txrx_set_preset_internal(txrx, 433920000, 1 /* FM476 */, 0);
+    assert(mock.stat_count > 0);
+    assert(subghz_txrx_plugins_get_loaded_count(txrx) == 2);
+
+    subghz_txrx_free(txrx);
+}
+
 int main(void) {
     init_fake_bundle_eps();
     test_fm_startup_avoids_am_preload_and_allocs_receiver_once();
@@ -1017,6 +1213,8 @@ int main(void) {
     test_environment_load_plugins_missing_or_empty_dir_extracts_assets();
     test_plugin_skip_reasons_and_disabled_persistence();
     test_plugin_low_heap_recovery_and_busy_rx_deferral();
+    test_deferred_toggle_commit_batches_sd_writes_and_reloads();
+    test_select_avoids_reprobing_missing_and_low_ram_bundles();
     printf("ok: subghz loader fast paths regression tests passed\n");
     return 0;
 }

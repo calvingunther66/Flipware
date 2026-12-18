@@ -319,36 +319,39 @@ static bool animation_storage_load_frames(
 
     bool frames_ok = false;
     File* file = storage_file_alloc(storage);
-    FileInfo file_info;
+    uint64_t file_size = 0;
     FuriString* filename;
     filename = furi_string_alloc();
     size_t max_filesize = ROUND_UP_TO(width, 8) * height + 1;
 
     for(int i = 0; i < icon->frame_count; ++i) {
         frames_ok = false;
+        file_size = 0;
         furi_string_printf(filename, "%s/%s/frame_%d.bm", ANIMATION_DIR, name, i);
 
-        if(storage_common_stat(storage, furi_string_get_cstr(filename), &file_info) != FSE_OK)
-            break;
-        if(file_info.size > max_filesize) {
-            FURI_LOG_E(
-                TAG,
-                "Filesize %llu, max: %zu (width %u, height %u)",
-                file_info.size,
-                max_filesize,
-                width,
-                height);
-            break;
-        }
         if(!storage_file_open(
                file, furi_string_get_cstr(filename), FSAM_READ, FSOM_OPEN_EXISTING)) {
             FURI_LOG_E(TAG, "Can't open file \'%s\'", furi_string_get_cstr(filename));
             break;
         }
 
-        FURI_CONST_ASSIGN_PTR(icon->frames[i], malloc(file_info.size));
-        if(storage_file_read(file, (void*)icon->frames[i], file_info.size) != file_info.size) {
+        file_size = storage_file_size(file);
+        if((file_size == 0) || (file_size > max_filesize)) {
+            FURI_LOG_E(
+                TAG,
+                "Filesize %llu, max: %zu (width %u, height %u)",
+                file_size,
+                max_filesize,
+                width,
+                height);
+            storage_file_close(file);
+            break;
+        }
+
+        FURI_CONST_ASSIGN_PTR(icon->frames[i], malloc(file_size));
+        if(storage_file_read(file, (void*)icon->frames[i], file_size) != file_size) {
             FURI_LOG_E(TAG, "Read failed: \'%s\'", furi_string_get_cstr(filename));
+            storage_file_close(file);
             break;
         }
         storage_file_close(file);
@@ -362,7 +365,7 @@ static bool animation_storage_load_frames(
             furi_string_get_cstr(filename),
             width,
             height,
-            file_info.size);
+            file_size);
         animation_storage_free_frames(animation);
     } else {
         furi_check(animation->icon_animation.frames);
