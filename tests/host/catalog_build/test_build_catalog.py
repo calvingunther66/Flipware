@@ -66,6 +66,47 @@ class TestBuildCatalog(unittest.TestCase):
                 self.assertEqual(item["alias"], item["id"])
                 self.assertEqual(item["source"], "flipware")
 
+    def test_ufbt_update_passes_hw_target_with_sdk_url(self):
+        # uFBT exits with "HW target must be specified when using direct SDK
+        # URL" unless --hw-target is given alongside --url.
+        with tempfile.TemporaryDirectory() as tmp:
+            sdk = Path(tmp) / "flipper-z-f7-sdk-flpw-dev-test.zip"
+            cmd = build_catalog.ufbt_update_command(sdk)
+        self.assertEqual(cmd[:2], ["ufbt", "update"])
+        self.assertIn("--hw-target=f7", cmd)
+        self.assertIn(f"--url={sdk.resolve().as_uri()}", cmd)
+
+    def test_missing_app_dir_is_a_partial_build_warning(self):
+        # A manifest entry whose app folder no longer exists upstream must not
+        # crash the whole catalog step when --allow-partial is set.
+        entry = {
+            "id": "gone_app",
+            "name": "Gone App",
+            "category": "Tools",
+            "sd_category": "Tools",
+            "version": "1.0",
+            "description": "Folder was removed upstream.",
+            "repo": "https://example.invalid/repo.git",
+            "ref": "main",
+            "app_dir": "gone_app",
+            "fap_name": "gone_app.fap",
+        }
+
+        def fake_run(cmd, **kwargs):
+            if cmd[:2] == ["git", "clone"]:
+                Path(cmd[-1]).mkdir(parents=True)
+                return None
+            raise AssertionError(f"unexpected command {cmd}")
+
+        real_run = build_catalog.subprocess.run
+        build_catalog.subprocess.run = fake_run
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(RuntimeError):
+                    build_catalog.build_fap_with_ufbt(entry, Path(tmp))
+        finally:
+            build_catalog.subprocess.run = real_run
+
     def test_all_eleven_categories_are_allowed(self):
         expected = {
             "Sub-GHz",

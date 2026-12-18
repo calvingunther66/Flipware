@@ -22,6 +22,7 @@ enum SubGhzSettingIndex {
     // SubGhzSettingIndexIgnoreWeather,
     // SubGhzSettingIndexIgnoreTPMS,
     SubGhzSettingIndexSound,
+    SubGhzSettingIndexPlugins,
     SubGhzSettingIndexResetToDefault,
     SubGhzSettingIndexLock,
 };
@@ -453,6 +454,10 @@ static void subghz_scene_receiver_config_var_list_enter_callback(void* context, 
     if(index == SubGhzSettingIndexRemoveDuplicates) {
         view_dispatcher_send_custom_event(
             subghz->view_dispatcher, SubGhzCustomEventSceneSettingRemoveDuplicates);
+    } else if(index == SubGhzSettingIndexPlugins) {
+        scene_manager_set_scene_state(
+            subghz->scene_manager, SubGhzSceneReceiverConfig, SubGhzSettingIndexPlugins);
+        view_dispatcher_send_custom_event(subghz->view_dispatcher, SubGhzCustomEventScenePlugins);
     } else if(index == SubGhzSettingIndexLock) {
         view_dispatcher_send_custom_event(
             subghz->view_dispatcher, SubGhzCustomEventSceneSettingLock);
@@ -715,6 +720,22 @@ void subghz_scene_receiver_config_on_enter(void* context) {
 
     if(scene_manager_get_scene_state(subghz->scene_manager, SubGhzSceneReadRAW) !=
        SubGhzCustomEventManagerSet) {
+        item =
+            variable_item_list_add(subghz->variable_item_list, "Protocol Plugins", 1, NULL, NULL);
+        char plugins_text[24];
+        size_t skipped = subghz_txrx_plugins_get_skipped_count(subghz->txrx);
+        if(skipped > 0) {
+            snprintf(plugins_text, sizeof(plugins_text), "!%zu skip", skipped);
+        } else {
+            snprintf(
+                plugins_text,
+                sizeof(plugins_text),
+                "%zu/%zu",
+                subghz_txrx_plugins_get_loaded_count(subghz->txrx),
+                subghz_txrx_plugins_get_bundle_count(subghz->txrx));
+        }
+        variable_item_set_current_value_text(item, plugins_text);
+
         // Reset to default
         variable_item_list_add(subghz->variable_item_list, "Reset to Default", 1, NULL, NULL);
 
@@ -776,6 +797,9 @@ bool subghz_scene_receiver_config_on_event(void* context, SceneManagerEvent even
             consumed = true;
         } else if(event.event == SubGhzCustomEventSceneSettingResetToDefault) {
             scene_manager_previous_scene(subghz->scene_manager);
+            consumed = true;
+        } else if(event.event == SubGhzCustomEventScenePlugins) {
+            scene_manager_next_scene(subghz->scene_manager, SubGhzScenePlugins);
             consumed = true;
         }
     }
