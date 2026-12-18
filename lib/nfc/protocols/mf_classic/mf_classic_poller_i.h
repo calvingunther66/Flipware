@@ -87,14 +87,12 @@ typedef struct {
     uint32_t cuid;
     MfClassicNestedDictTarget* targets;
     MfClassicNestedDictNonce* nonces;
-    size_t target_count;
-    size_t target_capacity;
+    uint8_t target_count;
+    uint8_t target_capacity;
     uint8_t nonces_per_target;
     bool active;
     bool collection_done;
     bool has_candidate;
-    bool scan_exhausted;
-    size_t matched_target_index;
 } MfClassicNestedDictBatch;
 
 typedef enum {
@@ -180,7 +178,6 @@ typedef struct {
     KeysDict* mf_classic_system_dict;
     KeysDict* mf_classic_user_dict;
     uint8_t nested_dict_index;
-    MfClassicNestedDictBatch nested_dict_batch;
     // Hardnested
     uint8_t nt_enc_msb
         [32]; // Bit-packed array to track which unique most significant bytes have been seen (256 bits = 32 bytes)
@@ -227,6 +224,8 @@ struct MfClassicPoller {
     MfClassicPollerEventData mfc_event_data;
     NfcGenericCallback callback;
     void* context;
+
+    MfClassicNestedDictBatch nested_dict_batch;
 };
 
 typedef struct {
