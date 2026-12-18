@@ -16,3 +16,13 @@
 #ifndef FURI_PACKED
 #define FURI_PACKED __attribute__((packed))
 #endif
+#ifndef FURI_CRITICAL_ENTER
+#define FURI_CRITICAL_ENTER() \
+    do {                      \
+    } while(0)
+#endif
+#ifndef FURI_CRITICAL_EXIT
+#define FURI_CRITICAL_EXIT() \
+    do {                     \
+    } while(0)
+#endif
