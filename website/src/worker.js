@@ -753,31 +753,23 @@ async function fetchUpstreamCatalog() {
     if (!isValidSha256(fapHash)) continue;
 
     const uid = typeof item._id === "string" && OBJECT_ID_RE.test(item._id) ? item._id : null;
-    const screenshots = Array.isArray(cv.screenshots)
-      ? cv.screenshots.map(safeCatalogAssetUrl).filter(Boolean)
-      : [];
 
     apps.push({
       id: alias,
       alias,
       uid,
-      version_id: versionId,
       name: typeof cv.name === "string" && cv.name.trim() ? cv.name.trim() : alias,
       category,
-      sd_category: category,
       version: typeof cv.version === "string" ? cv.version : "",
       api_version: typeof cv.current_build?.sdk?.api === "string" ? cv.current_build.sdk.api : FLIPPER_CATALOG_API,
       description: typeof cv.short_description === "string" ? cv.short_description : "",
       author: typeof item.author === "string" ? item.author : "",
       downloads: Number(item.downloads) || 0,
       updated_at: Number(item.updated_at) || 0,
-      created_at: Number(item.created_at) || 0,
       file,
       size: Number(cv.current_build?.metadata?.length) || 0,
       sha256: fapHash.toLowerCase(),
-      md5: null,
       icon_uri: safeCatalogAssetUrl(cv.icon_uri),
-      screenshots,
       source: "flipper-lab",
       curated: false,
       download_path: `/api/apps/upstream/${encodeURIComponent(versionId)}/${encodeURIComponent(file)}`,
@@ -804,16 +796,18 @@ export function mergeCatalogApps(curatedApps, upstreamApps) {
     const match = key ? upstreamByAlias.get(key) : null;
     if (key) seenAliases.add(key);
 
+    const { screenshots: rawScreenshots, ...rest } = raw;
+    const screenshots = Array.isArray(rawScreenshots)
+      ? rawScreenshots.map(safeCatalogAssetUrl).filter(Boolean)
+      : [];
+
     merged.push({
-      ...raw,
+      ...rest,
       alias: alias || raw.id,
       source: "flipware",
       curated: true,
       icon_uri: safeCatalogAssetUrl(raw.icon_uri) || match?.icon_uri || null,
-      screenshots:
-        Array.isArray(raw.screenshots) && raw.screenshots.length
-          ? raw.screenshots.map(safeCatalogAssetUrl).filter(Boolean)
-          : match?.screenshots || [],
+      ...(screenshots.length ? { screenshots } : {}),
       author: raw.author || match?.author || "Flipware",
       downloads: Number(raw.downloads) || match?.downloads || 0,
       updated_at: Number(raw.updated_at) || match?.updated_at || 0,
@@ -1062,6 +1056,9 @@ async function appDetail(request, env, ctx, uid) {
       return json({ error: "Flipper Lab catalog returned invalid JSON." }, 502, CORS_HEADERS);
     }
     const cv = data?.current_version || {};
+    const screenshots = Array.isArray(cv.screenshots)
+      ? cv.screenshots.map(safeCatalogAssetUrl).filter(Boolean)
+      : [];
     return json(
       {
         uid,
@@ -1069,6 +1066,7 @@ async function appDetail(request, env, ctx, uid) {
         changelog: typeof cv.changelog === "string" ? cv.changelog : "",
         source_url: safeHttpUrl(cv.links?.source_code?.uri) || safeHttpUrl(cv.links?.manifest_uri) || null,
         size: Number(cv.current_build?.metadata?.length) || 0,
+        screenshots,
       },
       200,
       CORS_HEADERS,

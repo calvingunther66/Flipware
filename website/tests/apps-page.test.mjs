@@ -1202,9 +1202,11 @@ test("/apps/ renders 11 category chips with counts, sorts by popular/updated/nam
   );
 });
 
-test("/apps/ opens accessible App Detail modal with screenshots and restores focus on Escape", async (t) => {
+test("/apps/ opens accessible App Detail modal, lazily hydrates screenshots from detail API, and restores focus on Escape", async (t) => {
   const bytes = enc.encode("\x7fELF-pokemon");
   const uid = "64971d4d577d519190ede5c6";
+  const shot1 = "https://catalog.flipperzero.one/api/v0/application/version/assets/678790efd9b4ee25ba4f1065";
+  const shot2 = "https://catalog.flipperzero.one/api/v0/application/version/assets/678790efd9b4ee25ba4f1067";
   const { window, document } = await openPage(t, {
     serial: false,
     catalogOverride: {
@@ -1214,7 +1216,6 @@ test("/apps/ opens accessible App Detail modal with screenshots and restores foc
           uid,
           name: "Pokemon Trade Tool",
           category: "Games",
-          sd_category: "Games",
           version: "2.3",
           api_version: "88.2",
           author: "KBEmbedded",
@@ -1223,10 +1224,6 @@ test("/apps/ opens accessible App Detail modal with screenshots and restores foc
           downloads: 5000,
           file: "pokemon.fap",
           sha256: sha256(bytes),
-          screenshots: [
-            "https://catalog.flipperzero.one/api/v0/application/version/assets/678790efd9b4ee25ba4f1065",
-            "https://catalog.flipperzero.one/api/v0/application/version/assets/678790efd9b4ee25ba4f1067",
-          ],
         },
       ],
     },
@@ -1236,6 +1233,7 @@ test("/apps/ opens accessible App Detail modal with screenshots and restores foc
           uid,
           description: "Full enriched description from Flipper Lab.",
           source_url: "https://github.com/kbembedded/Flipper-Zero-Game-Boy-Pokemon-Trading",
+          screenshots: [shot1, "javascript:alert(1)", shot2],
         });
       }
       return defaultFetch(url, init);
@@ -1247,16 +1245,23 @@ test("/apps/ opens accessible App Detail modal with screenshots and restores foc
   trigger.click();
 
   const dialog = document.getElementById("app-detail-dialog");
+  const shotsEl = document.getElementById("app-detail-screenshots");
   assert.ok(dialog.hasAttribute("open") || dialog.open, "detail dialog should be open");
   assert.equal(document.getElementById("app-detail-title").textContent, "Pokemon Trade Tool");
   assert.match(document.getElementById("app-detail-meta").textContent, /by KBEmbedded/);
   assert.match(document.getElementById("app-detail-meta").textContent, /v2\.3/);
   assert.match(document.getElementById("app-detail-meta").textContent, /MIT/);
-  assert.equal(document.querySelectorAll("#app-detail-screenshots img").length, 2);
+  assert.equal(shotsEl.hidden, true, "screenshots container starts hidden when catalog omits screenshots");
+  assert.equal(shotsEl.querySelectorAll("img").length, 0);
 
   await until(
     () => document.getElementById("app-detail-desc").textContent.includes("Full enriched description"),
     "detail enriched",
+  );
+  assert.equal(shotsEl.hidden, false, "screenshots container becomes visible after detail hydration");
+  assert.deepEqual(
+    [...shotsEl.querySelectorAll("img")].map((img) => img.getAttribute("src")),
+    [shot1, shot2],
   );
   assert.equal(
     document.querySelector("#app-detail-links a")?.getAttribute("href"),
@@ -1267,6 +1272,105 @@ test("/apps/ opens accessible App Detail modal with screenshots and restores foc
   document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   assert.equal(dialog.hasAttribute("open") || dialog.open, false, "dialog should close on Escape");
   assert.equal(document.activeElement, trigger, "focus must return to triggering card button on Escape");
+});
+
+test("/apps/ renders inline curated screenshots, keeps them on empty detail response, and ignores stale detail responses", async (t) => {
+  const curatedBytes = enc.encode("\x7fELF-curated");
+  const upstreamBytes = enc.encode("\x7fELF-upstream");
+  const curatedUid = "64971d4d577d519190ede5c1";
+  const upstreamUid = "64971d4d577d519190ede5c2";
+  const curatedShot = "https://catalog.flipperzero.one/api/v0/application/version/assets/678790efd9b4ee25ba4f1065";
+  const staleShot = "https://catalog.flipperzero.one/api/v0/application/version/assets/678790efd9b4ee25ba4f1069";
+
+  let resolveSlowDetail;
+  const slowDetailPromise = new Promise((resolve) => {
+    resolveSlowDetail = resolve;
+  });
+
+  const { document } = await openPage(t, {
+    serial: false,
+    catalogOverride: {
+      apps: [
+        {
+          id: "curated_app",
+          uid: curatedUid,
+          name: "Curated App",
+          category: "Tools",
+          curated: true,
+          source: "flipware",
+          version: "1.0",
+          api_version: "88.3",
+          description: "Curated description.",
+          file: "curated_app.fap",
+          sha256: sha256(curatedBytes),
+          screenshots: [curatedShot],
+        },
+        {
+          id: "slow_app",
+          uid: upstreamUid,
+          name: "Slow App",
+          category: "Games",
+          version: "1.0",
+          api_version: "88.3",
+          description: "Slow description.",
+          file: "slow_app.fap",
+          sha256: sha256(upstreamBytes),
+        },
+      ],
+    },
+    fetchOverride: async (url, init, { defaultFetch }) => {
+      if (String(url) === `/api/apps/detail/${curatedUid}`) {
+        return Response.json({
+          uid: curatedUid,
+          description: "Curated enriched description.",
+          screenshots: [],
+        });
+      }
+      if (String(url) === `/api/apps/detail/${upstreamUid}`) {
+        return slowDetailPromise;
+      }
+      return defaultFetch(url, init);
+    },
+  });
+
+  const shotsEl = document.getElementById("app-detail-screenshots");
+
+  // Open slow upstream app first, then immediately switch to curated app before slow detail resolves
+  document.querySelector('[data-app-id="slow_app"] .app-detail-trigger').click();
+  assert.equal(shotsEl.hidden, true);
+
+  document.querySelector('[data-app-id="curated_app"] .app-detail-trigger').click();
+  assert.equal(shotsEl.hidden, false, "inline curated screenshots render immediately");
+  assert.deepEqual(
+    [...shotsEl.querySelectorAll("img")].map((img) => img.getAttribute("src")),
+    [curatedShot],
+  );
+
+  // Wait for curated detail enrichment with empty screenshots -> must keep inline curated screenshot
+  await until(
+    () => document.getElementById("app-detail-desc").textContent.includes("Curated enriched description"),
+    "curated detail enriched",
+  );
+  assert.equal(shotsEl.hidden, false);
+  assert.deepEqual(
+    [...shotsEl.querySelectorAll("img")].map((img) => img.getAttribute("src")),
+    [curatedShot],
+  );
+
+  // Now resolve the slow detail response for slow_app -> must NOT overwrite curated_app's modal
+  resolveSlowDetail(
+    Response.json({
+      uid: upstreamUid,
+      description: "Stale slow description.",
+      screenshots: [staleShot],
+    }),
+  );
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(document.getElementById("app-detail-desc").textContent, "Curated enriched description.");
+  assert.deepEqual(
+    [...shotsEl.querySelectorAll("img")].map((img) => img.getAttribute("src")),
+    [curatedShot],
+  );
 });
 
 test("/apps/ exposes Open on Flipper for installed apps, launches via RPC, and handles locked-app errors", async (t) => {

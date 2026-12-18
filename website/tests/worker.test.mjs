@@ -1834,7 +1834,7 @@ test("/api/apps merges Flipper Lab API 88.3 catalog with Flipware curated apps, 
         assert.equal(sub.source, "flipware");
         assert.equal(sub.sha256, curatedSha, "curated binary hash takes precedence over upstream");
         assert.equal(sub.icon_uri, `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/${verSub}`);
-        assert.equal(sub.screenshots.length, 1);
+        assert.equal("screenshots" in sub, false, "curated app without inline screenshots omits screenshots");
         assert.equal(sub.downloads, 4200);
 
         const game = body.apps.find((a) => a.alias === "pokemon");
@@ -1843,7 +1843,11 @@ test("/api/apps merges Flipper Lab API 88.3 catalog with Flipware curated apps, 
         assert.equal(game.category, "Games");
         assert.equal(game.sha256, upstreamGameSha);
         assert.equal(game.download_path, `/api/apps/upstream/${verGame}/pokemon.fap`);
-        assert.deepEqual(game.screenshots, [`${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/66705c5ab4ce289ac47422ac`]);
+        assert.equal("screenshots" in game, false, "upstream catalog item omits screenshots");
+        assert.equal("version_id" in game, false, "upstream catalog item omits version_id");
+        assert.equal("created_at" in game, false, "upstream catalog item omits created_at");
+        assert.equal("sd_category" in game, false, "upstream catalog item omits duplicate sd_category");
+        assert.equal("md5" in game, false, "upstream catalog item omits null md5");
 
         const countAfterFirst = seen.length;
         const cachedRes = await callCached("/api/apps");
@@ -1958,6 +1962,7 @@ test("/api/apps/upstream proxies allowlisted catalog.flipperzero.one .fap builds
 
 test("/api/apps/detail proxies sanitized Flipper Lab app details and rejects invalid ids", async () => {
   const uid = "64971d4d577d519190ede5c6";
+  const validShot = `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/66705c5ab4ce289ac47422ac`;
   await withFetch(
     (url) => {
       if (url === `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/${uid}?target=f7&api=88.3`) {
@@ -1970,6 +1975,7 @@ test("/api/apps/detail proxies sanitized Flipper Lab app details and rejects inv
               source_code: { uri: "https://github.com/kbembedded/Flipper-Zero-Game-Boy-Pokemon-Trading" },
             },
             current_build: { metadata: { length: 189452 } },
+            screenshots: [validShot, "https://evil.example/not-allowed.png"],
           },
         });
       }
@@ -1982,6 +1988,7 @@ test("/api/apps/detail proxies sanitized Flipper Lab app details and rejects inv
       assert.equal(body.description, "Full description for Pokemon Trade Tool.");
       assert.equal(body.source_url, "https://github.com/kbembedded/Flipper-Zero-Game-Boy-Pokemon-Trading");
       assert.equal(body.size, 189452);
+      assert.deepEqual(body.screenshots, [validShot]);
 
       const bad = await call("/api/apps/detail/invalid-id");
       assert.equal(bad.status, 400);
@@ -1989,18 +1996,43 @@ test("/api/apps/detail proxies sanitized Flipper Lab app details and rejects inv
   );
 });
 
-test("mergeCatalogApps deduplicates case-insensitively by alias", () => {
+test("mergeCatalogApps deduplicates case-insensitively by alias and preserves only explicit sanitized curated screenshots", () => {
+  const validShot = `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/678790efd9b4ee25ba4f1065`;
   const merged = mergeCatalogApps(
-    [{ id: "subghz_remote", alias: "SubGHz_Remote", name: "Curated", sha256: "a".repeat(64) }],
     [
-      { id: "subghz_remote", alias: "subghz_remote", name: "Upstream", sha256: "b".repeat(64), downloads: 50 },
+      {
+        id: "subghz_remote",
+        alias: "SubGHz_Remote",
+        name: "Curated",
+        sha256: "a".repeat(64),
+        screenshots: [validShot, "https://evil.example/bad.png"],
+      },
+      {
+        id: "nfc_magic",
+        alias: "nfc_magic",
+        name: "NFC Magic",
+        sha256: "d".repeat(64),
+        screenshots: [],
+      },
+    ],
+    [
+      {
+        id: "subghz_remote",
+        alias: "subghz_remote",
+        name: "Upstream",
+        sha256: "b".repeat(64),
+        downloads: 50,
+        screenshots: [`${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/66705c5ab4ce289ac47422ac`],
+      },
       { id: "snake", alias: "snake", name: "Snake", sha256: "c".repeat(64), downloads: 100 },
     ],
   );
-  assert.equal(merged.length, 2);
+  assert.equal(merged.length, 3);
   assert.equal(merged[0].name, "Curated");
   assert.equal(merged[0].downloads, 50);
-  assert.equal(merged[1].id, "snake");
+  assert.deepEqual(merged[0].screenshots, [validShot]);
+  assert.equal("screenshots" in merged[1], false, "empty curated screenshots array must be omitted");
+  assert.equal(merged[2].id, "snake");
 });
 
 function makeUpstreamApp(index, categoryId) {
