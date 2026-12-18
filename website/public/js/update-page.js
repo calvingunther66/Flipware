@@ -6,7 +6,13 @@ import { FlipperConnection, describePortOpenError } from "./flipper/connection.j
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
 import { inspectDevice, checkFit, installPackage, InstallError, MIN_BATTERY_LEVEL, describeStatus, removeUpdateFolder } from "./flipper/installer.js";
 import { createLiveScreenController } from "./flipper/remote.js";
-import { transferFocus, preserveFocus } from "./flipper/focus.js";
+import { transferFocus, preserveFocus, createDialogFocus } from "./flipper/focus.js";
+import {
+  readRestoreArchive,
+  triggerDownload,
+  backupInternalStorage,
+  restoreInternalStorage,
+} from "./flipper/backup.js";
 import {
   loadReleases as fetchReleases,
   loadReleaseNotes as fetchReleaseNotes,
@@ -73,6 +79,8 @@ const state = {
   polling: false,
   pollTimer: null,
   pollToken: 0,
+  backupPrefTouched: false,
+  pendingRestore: null,
 };
 
 const mb = (n) => (n / 1048576).toFixed(1) + " MB";
@@ -219,6 +227,54 @@ function applyInstallProgress(percent) {
   progressBar.setAttribute("aria-valuetext", `${rounded}%`);
 }
 
+function applyMaintProgress(percent, stage = "") {
+  const clamped = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
+  const rounded = Math.round(clamped);
+  const progress = $("maint-progress");
+  const bar = $("maint-bar");
+  const progressBar = $("maint-progress-bar");
+  if (progress) progress.hidden = false;
+  if (bar) bar.style.width = `${clamped === 0 || clamped === 100 ? clamped : clamped.toFixed(1)}%`;
+  if (progressBar) {
+    progressBar.setAttribute("aria-valuenow", String(rounded));
+    progressBar.setAttribute("aria-valuetext", `${rounded}%`);
+  }
+  if ($("maint-stage") && stage !== undefined) $("maint-stage").textContent = stage;
+}
+
+const dialogFocus = createDialogFocus({
+  container: () => $("device"),
+  fallback: () => [$("maintenance-toggle"), $("connect")],
+});
+
+function confirmMaintenanceAction({ title, message, confirmText = "Confirm", danger = false }) {
+  const dialog = $("maint-confirm-dialog");
+  const okBtn = $("maint-confirm-ok");
+  const cancelBtn = $("maint-confirm-cancel");
+  $("maint-confirm-title").textContent = title;
+  $("maint-confirm-message").textContent = message;
+  okBtn.textContent = confirmText;
+  okBtn.classList.toggle("btn-danger", !!danger);
+  return new Promise((resolve) => {
+    const cleanup = (result) => {
+      okBtn.removeEventListener("click", onOk);
+      cancelBtn.removeEventListener("click", onCancel);
+      dialog.removeEventListener("cancel", onCancel);
+      dialogFocus.close(dialog);
+      resolve(result);
+    };
+    const onOk = () => cleanup(true);
+    const onCancel = (e) => {
+      if (e && e.type === "cancel") e.preventDefault();
+      cleanup(false);
+    };
+    okBtn.addEventListener("click", onOk);
+    cancelBtn.addEventListener("click", onCancel);
+    dialog.addEventListener("cancel", onCancel);
+    dialogFocus.open(dialog);
+  });
+}
+
 const progressScheduler = createProgressScheduler((id, { stage, percent }) => {
   if (id === "download") {
     setStatus("package-status", stage);
@@ -266,6 +322,17 @@ function refresh() {
   $("file").disabled = state.busy;
   for (const btn of document.querySelectorAll(".channel-btn")) btn.disabled = state.busy;
   if ($("recheck-sd")) $("recheck-sd").disabled = state.busy || !state.session;
+  const sdReady = !!(state.device && state.device.sdPresent);
+  const canMaint = connected && !busy && !state.polling;
+  const canIntStorage = canMaint && sdReady;
+  const backupBox = $("backup-before-install");
+  if (backupBox) backupBox.disabled = busy || state.polling || (connected && !sdReady);
+  if ($("maint-backup")) $("maint-backup").disabled = !canIntStorage;
+  if ($("maint-restore")) $("maint-restore").disabled = !canIntStorage;
+  if ($("maint-reboot-os")) $("maint-reboot-os").disabled = !canMaint;
+  if ($("maint-reboot-dfu")) $("maint-reboot-dfu").disabled = !canMaint;
+  if ($("maint-factory-reset")) $("maint-factory-reset").disabled = !canMaint;
+  if ($("maint-sd-note")) $("maint-sd-note").hidden = !connected || sdReady;
   if (remote) remote.syncDisabled();
   updateBluetoothLinks();
 }
@@ -448,6 +515,10 @@ function setChannel(channel, { persist = true } = {}) {
   const next = channel === "dev" ? "dev" : "release";
   state.channel = next;
   if (persist) saveChannel(next);
+  const backupBox = $("backup-before-install");
+  if (backupBox && !state.backupPrefTouched) {
+    backupBox.checked = next === "dev";
+  }
   renderChannel();
 }
 
@@ -682,8 +753,16 @@ async function preparePackage() {
 
 function hideDevice() {
   state.updating = false;
+  state.pendingRestore = null;
   progressScheduler.cancel("install");
   if (remote) remote.detachSession();
+  const confirmDlg = $("maint-confirm-dialog");
+  if (confirmDlg && (confirmDlg.open || confirmDlg.hasAttribute("open"))) dialogFocus.close(confirmDlg);
+  const restoreDlg = $("maint-restore-dialog");
+  if (restoreDlg && (restoreDlg.open || restoreDlg.hasAttribute("open"))) dialogFocus.close(restoreDlg);
+  if ($("maint-progress")) $("maint-progress").hidden = true;
+  if ($("maint-stage")) $("maint-stage").textContent = "";
+  if ($("maint-status")) setStatus("maint-status", "");
   $("device").hidden = true;
   const ws = $("workspace");
   if (ws) ws.classList.remove("connected");
@@ -921,7 +1000,7 @@ function setProgress(percent, { immediate = false } = {}) {
   progressScheduler.schedule("install", { stage: "", percent: normalized });
 }
 
-function startPostRebootPolling() {
+function startPostRebootPolling({ reason = "install" } = {}) {
   stopPolling();
   const { intervalMs, timeoutMs } = pollConfig;
   const token = ++state.pollToken;
@@ -988,7 +1067,13 @@ function startPostRebootPolling() {
         setStatus("connect-status", "Auto-connected via USB.", "ok");
         $("install-status").dataset.sticky = "1";
         $("stage").textContent = "Reconnected after reboot";
-        setStatus("install-status", `Reconnected. ${device.name} now reports ${device.firmware}.`, "ok");
+        const msg =
+          reason === "factory-reset"
+            ? `Reconnected after factory reset. ${device.name} now reports ${device.firmware}.`
+            : reason === "reboot"
+              ? `Reconnected after reboot. ${device.name} now reports ${device.firmware}.`
+              : `Reconnected. ${device.name} now reports ${device.firmware}.`;
+        setStatus("install-status", msg, "ok");
         refresh();
         return;
       }
@@ -1040,6 +1125,7 @@ function cancelPolling() {
 
 async function install() {
   if (!state.session) return;
+  const shouldBackup = !!($("backup-before-install")?.checked && !$("backup-before-install")?.disabled);
   return preserveFocus(
     $("step-install"),
     async () => {
@@ -1063,6 +1149,33 @@ async function install() {
         if (remote) {
           remote.closeModal({ restoreFocus: false });
           await remote.pauseForBusy("Updating firmware…");
+        }
+        if (shouldBackup) {
+          if (!state.device?.sdPresent) {
+            throw new InstallError(
+              "Pre-flash internal storage backup requires an SD card. Insert an SD card or uncheck pre-flash backup. Nothing was flashed.",
+            );
+          }
+          setStatus("install-status", "Backing up internal storage (/int) before installing…");
+          try {
+            const { tgz, filename } = await backupInternalStorage(state.session, {
+              deviceName: state.device?.name || "flipper",
+              onProgress: (pct, stage) => {
+                $("stage").textContent = stage;
+                setProgress(pct);
+              },
+              onLog: log,
+            });
+            triggerDownload(tgz, filename, "application/gzip");
+            log("info", `Saved pre-flash internal storage backup as ${filename} (${formatBytes(tgz.length)}).`);
+            track("installer_preflash_backup", { bytes: tgz.length });
+          } catch (backupErr) {
+            const detail = backupErr instanceof RpcError ? describeStatus(backupErr.status) : backupErr.message;
+            throw new InstallError(
+              `Pre-flash internal storage backup failed (${detail}). Nothing was flashed. Check your SD card and try again, or uncheck pre-flash backup to continue without backing up.`,
+            );
+          }
+          setProgress(0, { immediate: true });
         }
         setStatus("install-status", "Installing. Keep the Flipper plugged in and this tab open.");
         track("installer_start", { source: fromRelease() ? "release" : "file" });
@@ -1176,6 +1289,279 @@ async function cleanStaleUpdate(folder, btn) {
   );
 }
 
+// ---- Device maintenance --------------------------------------------------
+
+async function runMaintenanceBackup() {
+  if (!state.session || !state.device || state.busy || state.polling) return;
+  if (!state.device.sdPresent) {
+    setStatus("maint-status", "Internal storage backup requires an SD card.", "bad");
+    return;
+  }
+  return preserveFocus(
+    $("device"),
+    async () => {
+      state.busy = true;
+      setStatus("maint-status", "");
+      applyMaintProgress(0, "Starting internal storage backup…");
+      refresh();
+      try {
+        if (remote) {
+          remote.closeModal({ restoreFocus: false });
+          await remote.pauseForBusy("Backing up internal storage…");
+        }
+        const { tgz, filename } = await backupInternalStorage(state.session, {
+          deviceName: state.device?.name || "flipper",
+          onProgress: (pct, stage) => applyMaintProgress(pct, stage),
+          onLog: log,
+        });
+        triggerDownload(tgz, filename, "application/gzip");
+        applyMaintProgress(100, "Backup complete");
+        const msg = `Saved internal storage backup as ${filename} (${formatBytes(tgz.length)}).`;
+        setStatus("maint-status", msg, "ok");
+        log("info", msg);
+        track("updater_maint_backup", { bytes: tgz.length });
+      } catch (e) {
+        log("error", e.stack || e.message);
+        const detail = e instanceof RpcError ? describeStatus(e.status) : e.message;
+        setStatus("maint-status", `Internal storage backup failed: ${detail}`, "bad");
+      } finally {
+        state.busy = false;
+        if (remote && state.session && !state.session.closed) {
+          await remote.resumeAfterBusy();
+        }
+        refresh();
+      }
+    },
+    { fallback: () => [$("maint-backup"), $("maintenance-toggle"), $("connect")] },
+  );
+}
+
+function openMaintenanceRestoreDialog() {
+  if (!state.session || !state.device || state.busy || state.polling || !state.device.sdPresent) return;
+  state.pendingRestore = null;
+  const input = $("maint-restore-input");
+  input.value = "";
+  input.removeAttribute("aria-invalid");
+  $("maint-restore-start").disabled = true;
+  setStatus("maint-restore-error", "");
+  $("maint-restore-summary").textContent = "";
+  dialogFocus.open($("maint-restore-dialog"));
+}
+
+async function onMaintenanceRestoreFileChange() {
+  state.pendingRestore = null;
+  const input = $("maint-restore-input");
+  input.removeAttribute("aria-invalid");
+  $("maint-restore-start").disabled = true;
+  setStatus("maint-restore-error", "");
+  $("maint-restore-summary").textContent = "";
+  const file = input.files && input.files[0];
+  if (!file) return;
+  try {
+    const rawBytes = new Uint8Array(await file.arrayBuffer());
+    const parsed = await readRestoreArchive(rawBytes);
+    state.pendingRestore = { fileName: file.name, ...parsed };
+    const summary = `Ready: ${parsed.files.length} file${parsed.files.length === 1 ? "" : "s"}, ${parsed.dirs.length} folder${parsed.dirs.length === 1 ? "" : "s"} (${formatBytes(parsed.totalBytes)}).`;
+    $("maint-restore-summary").textContent = summary;
+    announcePolite(summary);
+    $("maint-restore-start").disabled = false;
+  } catch (e) {
+    input.setAttribute("aria-invalid", "true");
+    setStatus("maint-restore-error", "Couldn't read archive: " + e.message, "bad");
+  }
+}
+
+async function submitMaintenanceRestore(e) {
+  e.preventDefault();
+  const pending = state.pendingRestore;
+  if (!pending) return;
+  dialogFocus.close($("maint-restore-dialog"));
+
+  const ok = await confirmMaintenanceAction({
+    title: "Restore internal storage (/int)?",
+    message: `Restore "${pending.fileName}" (${pending.files.length} file${pending.files.length === 1 ? "" : "s"}) to /int? Existing internal settings, Bluetooth pairings, and keys will be overwritten.`,
+    confirmText: "Restore /int",
+    danger: true,
+  });
+  if (!ok || !state.session || !state.device || state.busy || state.polling) return;
+
+  return preserveFocus(
+    $("device"),
+    async () => {
+      state.busy = true;
+      setStatus("maint-status", "");
+      applyMaintProgress(0, "Starting internal storage restore…");
+      refresh();
+      try {
+        if (remote) {
+          remote.closeModal({ restoreFocus: false });
+          await remote.pauseForBusy("Restoring internal storage…");
+        }
+        await restoreInternalStorage(state.session, pending.tarBytes, {
+          onProgress: (pct, stage) => applyMaintProgress(pct, stage),
+          onLog: log,
+        });
+        applyMaintProgress(100, "Restore complete");
+        const msg = `Restored internal storage from ${pending.fileName}.`;
+        setStatus("maint-status", msg, "ok");
+        log("info", msg);
+        track("updater_maint_restore", { files: pending.files.length });
+      } catch (e) {
+        log("error", e.stack || e.message);
+        const detail = e instanceof RpcError ? describeStatus(e.status) : e.message;
+        setStatus("maint-status", `Internal storage restore failed: ${detail}`, "bad");
+      } finally {
+        state.pendingRestore = null;
+        state.busy = false;
+        if (remote && state.session && !state.session.closed) {
+          await remote.resumeAfterBusy();
+        }
+        refresh();
+      }
+    },
+    { fallback: () => [$("maint-restore"), $("maintenance-toggle"), $("connect")] },
+  );
+}
+
+async function runMaintenanceRebootOs() {
+  if (!state.session || state.busy || state.polling) return;
+  return preserveFocus(
+    $("device"),
+    async () => {
+      state.busy = true;
+      setStatus("maint-status", "");
+      refresh();
+      try {
+        if (remote) {
+          remote.closeModal({ restoreFocus: false });
+          await remote.pauseForBusy("Rebooting Flipper…");
+        }
+        await state.session.rebootToOs();
+        log("info", "Sent OS reboot request");
+        track("updater_maint_reboot", { mode: "os" });
+        await disconnect();
+        $("device").hidden = true;
+        setStatus("connect-status", "");
+        $("stage").textContent = "Waiting for Flipper to reboot and reconnect…";
+        $("install-status").dataset.sticky = "1";
+        setStatus("install-status", "The Flipper is rebooting into OS. Waiting for it to reconnect…", "ok");
+        state.busy = false;
+        startPostRebootPolling({ reason: "reboot" });
+        return;
+      } catch (e) {
+        log("error", e.stack || e.message);
+        const detail = e instanceof RpcError ? describeStatus(e.status) : e.message;
+        setStatus("maint-status", `Reboot failed: ${detail}`, "bad");
+        state.busy = false;
+        if (remote && state.session && !state.session.closed) {
+          await remote.resumeAfterBusy();
+        }
+        refresh();
+      }
+    },
+    { fallback: () => [$("stop-wait"), $("connect"), $("maint-reboot-os")] },
+  );
+}
+
+async function runMaintenanceRebootDfu() {
+  if (!state.session || state.busy || state.polling) return;
+  const ok = await confirmMaintenanceAction({
+    title: "Reboot into DFU mode?",
+    message:
+      "The Flipper will restart into DFU bootloader mode and disconnect from USB serial. To exit DFU later, hold LEFT + BACK for 5 seconds or recover with qFlipper.",
+    confirmText: "Reboot DFU",
+    danger: true,
+  });
+  if (!ok || !state.session || state.busy || state.polling) return;
+
+  return preserveFocus(
+    $("device"),
+    async () => {
+      state.busy = true;
+      setStatus("maint-status", "");
+      refresh();
+      try {
+        if (remote) {
+          remote.closeModal({ restoreFocus: false });
+          await remote.pauseForBusy("Rebooting into DFU…");
+        }
+        await state.session.rebootToDfu();
+        log("info", "Sent DFU reboot request");
+        track("updater_maint_reboot", { mode: "dfu" });
+        await disconnect();
+        $("device").hidden = true;
+        setStatus(
+          "connect-status",
+          "The Flipper rebooted into DFU mode and disconnected. Use qFlipper for DFU recovery, or hold LEFT + BACK for 5 seconds to return to normal mode.",
+          "warn",
+          { link: { href: "/faq/#stuck", text: "Recovery FAQ" } },
+        );
+        state.busy = false;
+        refresh();
+      } catch (e) {
+        log("error", e.stack || e.message);
+        const detail = e instanceof RpcError ? describeStatus(e.status) : e.message;
+        setStatus("maint-status", `DFU reboot failed: ${detail}`, "bad");
+        state.busy = false;
+        if (remote && state.session && !state.session.closed) {
+          await remote.resumeAfterBusy();
+        }
+        refresh();
+      }
+    },
+    { fallback: () => [$("connect"), $("maint-reboot-dfu")] },
+  );
+}
+
+async function runMaintenanceFactoryReset() {
+  if (!state.session || state.busy || state.polling) return;
+  const ok = await confirmMaintenanceAction({
+    title: "Factory reset Flipper Zero?",
+    message:
+      "This permanently erases internal storage (/int) — including Bluetooth pairings, settings, and dolphin state — and reboots the Flipper. Files on your SD card are not erased. Consider backing up /int first.",
+    confirmText: "Factory reset",
+    danger: true,
+  });
+  if (!ok || !state.session || state.busy || state.polling) return;
+
+  return preserveFocus(
+    $("device"),
+    async () => {
+      state.busy = true;
+      setStatus("maint-status", "");
+      refresh();
+      try {
+        if (remote) {
+          remote.closeModal({ restoreFocus: false });
+          await remote.pauseForBusy("Factory resetting Flipper…");
+        }
+        await state.session.factoryReset();
+        log("info", "Sent factory reset request");
+        track("updater_maint_factory_reset", {});
+        await disconnect();
+        $("device").hidden = true;
+        setStatus("connect-status", "");
+        $("stage").textContent = "Waiting for Flipper to finish factory reset and reconnect…";
+        $("install-status").dataset.sticky = "1";
+        setStatus("install-status", "Factory reset started. Waiting for the Flipper to reboot and reconnect…", "warn");
+        state.busy = false;
+        startPostRebootPolling({ reason: "factory-reset" });
+        return;
+      } catch (e) {
+        log("error", e.stack || e.message);
+        const detail = e instanceof RpcError ? describeStatus(e.status) : e.message;
+        setStatus("maint-status", `Factory reset failed: ${detail}`, "bad");
+        state.busy = false;
+        if (remote && state.session && !state.session.closed) {
+          await remote.resumeAfterBusy();
+        }
+        refresh();
+      }
+    },
+    { fallback: () => [$("stop-wait"), $("connect"), $("maint-factory-reset")] },
+  );
+}
+
 export function isMobileClient(nav = navigator) {
   if (!nav) return false;
   if (typeof nav.userAgentData?.mobile === "boolean") {
@@ -1238,7 +1624,19 @@ async function copyChannelUrl({
 // ---- Page setup ----------------------------------------------------------
 
 function init() {
-  for (const id of ["connect", "install", "stop-wait", "recheck-sd"]) {
+  for (const id of [
+    "connect",
+    "install",
+    "stop-wait",
+    "recheck-sd",
+    "backup-before-install",
+    "maintenance-toggle",
+    "maint-backup",
+    "maint-restore",
+    "maint-reboot-os",
+    "maint-reboot-dfu",
+    "maint-factory-reset",
+  ]) {
     const el = $(id);
     if (el) el.dataset.focusKey = `update:${id}`;
   }
@@ -1331,6 +1729,27 @@ function init() {
   $("file").addEventListener("change", preparePackage);
   $("connect").addEventListener("click", onConnectClick);
   $("install").addEventListener("click", install);
+  if ($("backup-before-install")) {
+    $("backup-before-install").addEventListener("change", () => {
+      state.backupPrefTouched = true;
+    });
+  }
+  if ($("maint-backup")) $("maint-backup").addEventListener("click", runMaintenanceBackup);
+  if ($("maint-restore")) $("maint-restore").addEventListener("click", openMaintenanceRestoreDialog);
+  if ($("maint-restore-input")) $("maint-restore-input").addEventListener("change", onMaintenanceRestoreFileChange);
+  if ($("maint-restore-form")) $("maint-restore-form").addEventListener("submit", submitMaintenanceRestore);
+  if ($("maint-restore-cancel")) {
+    $("maint-restore-cancel").addEventListener("click", () => dialogFocus.close($("maint-restore-dialog")));
+  }
+  if ($("maint-restore-dialog")) {
+    $("maint-restore-dialog").addEventListener("cancel", (e) => {
+      e.preventDefault();
+      dialogFocus.close($("maint-restore-dialog"));
+    });
+  }
+  if ($("maint-reboot-os")) $("maint-reboot-os").addEventListener("click", runMaintenanceRebootOs);
+  if ($("maint-reboot-dfu")) $("maint-reboot-dfu").addEventListener("click", runMaintenanceRebootDfu);
+  if ($("maint-factory-reset")) $("maint-factory-reset").addEventListener("click", runMaintenanceFactoryReset);
   remote = createLiveScreenController({
     autoStream: true,
     keyboardOnlyWhenModalOpen: false,
@@ -1338,7 +1757,9 @@ function init() {
     inlineOverlay: $("screen-overlay"),
     inlineOverlayText: $("screen-overlay-text"),
     inlineButtons: [...document.querySelectorAll(".remote-btn")],
+    inlineCopyBtn: $("copy-png"),
     inlineSaveBtn: $("save-png"),
+    inlineThemeSelect: $("lcd-theme"),
     inlineKeyboardTarget: $("screen-wrap"),
     triggerBtn: $("expand-screen"),
     fallbackFocusEl: $("connect"),

@@ -7,7 +7,15 @@ import { createHash } from "node:crypto";
 
 import { MockFlipper, loadProto } from "./mock-flipper.mjs";
 import { RpcSession, RpcError } from "../public/js/flipper/rpc.js";
+import { MAIN, encodeMain } from "../public/js/flipper/protobuf.js";
 import { tar, untar, gzip, gunzip, createTgz } from "../public/js/flipper/tar.js";
+import {
+  INT_BACKUP_TEMP,
+  INT_RESTORE_TEMP,
+  readRestoreArchive,
+  backupInternalStorage,
+  restoreInternalStorage,
+} from "../public/js/flipper/backup.js";
 
 async function connect(opts) {
   const root = await loadProto();
@@ -176,4 +184,82 @@ test("RPC appStart: encodes PB_App.StartRequest against flipper.proto and surfac
     (e) => e instanceof RpcError && e.status === "ERROR_APP_CANT_START",
   );
 });
+
+test("RPC rebootToOs, rebootToDfu, and factoryReset encode against flipper.proto and close session", async () => {
+  assert.equal(MAIN.systemFactoryResetRequest, 34);
+
+  const os = await connect();
+  await os.session.rebootToOs();
+  assert.equal(os.flipper.rebooted, 0);
+  assert.equal(os.session.closed, true);
+  assert.equal(os.flipper.received.at(-1).content, "systemRebootRequest");
+
+  const dfu = await connect();
+  await dfu.session.rebootToDfu();
+  assert.equal(dfu.flipper.rebooted, 1);
+  assert.equal(dfu.session.closed, true);
+  assert.equal(dfu.flipper.received.at(-1).content, "systemRebootRequest");
+
+  const reset = await connect();
+  reset.flipper.files.set("/int/.bt.settings", new TextEncoder().encode("paired"));
+  await reset.session.factoryReset();
+  assert.equal(reset.flipper.factoryResetRequested, true);
+  assert.equal(reset.flipper.rebooted, 0);
+  assert.equal(reset.session.closed, true);
+  assert.equal(reset.flipper.received.at(-1).content, "systemFactoryResetRequest");
+  assert.equal(reset.flipper.files.has("/int/.bt.settings"), false);
+
+  // Verify raw field tag 34 wire encoding via protobufjs directly
+  const root = await loadProto();
+  const Main = root.lookupType("PB.Main");
+  const wire = encodeMain({ commandId: 7, type: "systemFactoryResetRequest" });
+  const decoded = Main.decodeDelimited(wire);
+  assert.equal(decoded.commandId, 7);
+  assert.equal(decoded.content, "systemFactoryResetRequest");
+});
+
+test("shared backup.js: backupInternalStorage and restoreInternalStorage round-trip and clean up temp files even on failure", async () => {
+  const { flipper, session } = await connect();
+  flipper.files.set("/int/.bt.settings", new TextEncoder().encode("bt-pairings"));
+  flipper.files.set("/int/.dolphin.state", new TextEncoder().encode("dolphin-v1"));
+
+  const { tgz, filename } = await backupInternalStorage(session, {
+    deviceName: "Testy Zero!",
+    date: new Date("2026-12-17T00:00:00Z"),
+  });
+  assert.equal(filename, "Testy_Zero_-int-backup-2026-12-17.tgz");
+  assert.equal(flipper.files.has(INT_BACKUP_TEMP), false, "backup temp archive cleaned up");
+
+  // Validate with readRestoreArchive (both gzipped .tgz and raw .tar)
+  const parsed = await readRestoreArchive(tgz);
+  assert.equal(parsed.compressed, true);
+  assert.equal(parsed.files.length, 2);
+
+  const parsedRaw = await readRestoreArchive(parsed.tarBytes);
+  assert.equal(parsedRaw.compressed, false);
+  assert.equal(parsedRaw.files.length, 2);
+
+  // Unsafe and non-ASCII paths are rejected
+  const unsafeTar = tar([{ name: "../escape.txt", type: "file", data: new Uint8Array([1]) }]);
+  await assert.rejects(readRestoreArchive(unsafeTar), /unsafe path/i);
+  const nonAsciiTar = tar([{ name: "caf\u00e9.txt", type: "file", data: new Uint8Array([1]) }]);
+  await assert.rejects(readRestoreArchive(nonAsciiTar), /non-ASCII/i);
+
+  // Wipe /int and restore via restoreInternalStorage
+  flipper.files.delete("/int/.bt.settings");
+  flipper.files.delete("/int/.dolphin.state");
+  await restoreInternalStorage(session, parsed.tarBytes);
+  assert.equal(flipper.files.has(INT_RESTORE_TEMP), false, "restore temp archive cleaned up");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/int/.bt.settings")), "bt-pairings");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/int/.dolphin.state")), "dolphin-v1");
+
+  // Cleanup runs in finally even when backupRestore fails
+  const failing = await connect({ backupRestoreError: "ERROR_STORAGE_INTERNAL" });
+  await assert.rejects(
+    restoreInternalStorage(failing.session, parsed.tarBytes),
+    (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_INTERNAL",
+  );
+  assert.equal(failing.flipper.files.has(INT_RESTORE_TEMP), false, "restore temp archive cleaned up on failure");
+});
+
 
