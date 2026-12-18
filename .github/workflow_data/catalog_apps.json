@@ -66,7 +66,7 @@
       "description": "Generate time-based one-time passwords (2FA) directly on your Flipper Zero.",
       "repo": "https://github.com/akopachov/flipper-zero_authenticator.git",
       "ref": "master",
-      "app_dir": ".",
+      "app_dir": "totp",
       "fap_name": "totp.fap",
       "source_url": "https://github.com/akopachov/flipper-zero_authenticator",
       "license": "GPL-3.0"
