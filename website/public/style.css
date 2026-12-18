@@ -1920,7 +1920,9 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
   line-height: 1.6;
 }
 .overlay[hidden] { display: none; }
-.overlay .btn { background: #ff8c1a; color: #17110a; border-color: #17110a; }
+.overlay .btn,
+.overlay button.btn.primary { background: #ff8c1a; color: #17110a; border-color: #17110a; }
+.overlay .btn:focus-visible { outline: 3px solid #fff7ec; outline-offset: 3px; }
 .pad {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
