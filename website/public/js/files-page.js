@@ -13,6 +13,7 @@ import { isInspectableSignalFile, parseSignalFile, createWaveformViewer } from "
 import { isSyntaxHighlightedFile, renderHighlightedHtml } from "./flipper/syntax-highlight.js";
 import { announcePolite } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
+import { initLogToolbar } from "./log-toolbar.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -1532,12 +1533,25 @@ async function requestCloseEditor() {
 
 async function saveEditor() {
   if (!state.editor || !state.session || state.busy) return;
+  const hadPendingUpdate =
+    editorUpdateTimer !== null || $("editor-code-wrap")?.dataset.highlightPending === "true";
   cancelPendingEditorUpdate({ clearPending: false });
+  const flushPendingIfNeeded = () => {
+    if (
+      hadPendingUpdate ||
+      editorUpdateTimer !== null ||
+      $("editor-code-wrap")?.dataset.highlightPending === "true"
+    ) {
+      cancelPendingEditorUpdate({ clearPending: false });
+      flushEditorUi();
+    }
+  };
   setStatus("editor-error", "");
   const text = $("editor-textarea").value;
   const bytes = textEncoder.encode(text);
   if (bytes.length > MAX_EDITOR_BYTES) {
     setStatus("editor-error", `File exceeds the 512 KB editor limit (${formatBytes(bytes.length)}).`, "bad");
+    flushPendingIfNeeded();
     return;
   }
 
@@ -1548,7 +1562,10 @@ async function saveEditor() {
       message: `Save edits to "${fullPath}"? Modifying internal storage can affect Flipper system settings or keys.`,
       confirmText: "Save to /int",
     });
-    if (!ok) return;
+    if (!ok) {
+      flushPendingIfNeeded();
+      return;
+    }
   }
 
   let saved = false;
@@ -1574,9 +1591,12 @@ async function saveEditor() {
     closeDialog($("editor-dialog"));
     setStatus("files-status", `Saved ${entry.name} (${formatBytes(bytes.length)}).`, "ok");
     track("files_editor_save", { bytes: bytes.length });
-  } else if (!document.activeElement || document.activeElement === document.body) {
-    const target = isFocusable($("editor-save")) ? $("editor-save") : $("editor-textarea");
-    if (isFocusable(target)) target.focus();
+  } else {
+    flushPendingIfNeeded();
+    if (!document.activeElement || document.activeElement === document.body) {
+      const target = isFocusable($("editor-save")) ? $("editor-save") : $("editor-textarea");
+      if (isFocusable(target)) target.focus();
+    }
   }
 }
 
@@ -1909,6 +1929,8 @@ async function submitRestore(e) {
 // ---- Page Setup ----------------------------------------------------------
 
 function init() {
+  initLogToolbar({ filename: "flipware-files-log.txt" });
+
   if (!WebSerialTransport.supported() || !window.isSecureContext) {
     $("unsupported").hidden = false;
     $("file-manager").hidden = true;
@@ -1988,9 +2010,13 @@ function init() {
     metaEl: $("waveform-meta"),
     emptyEl: $("waveform-empty"),
     signalSelect: $("waveform-signal-select"),
+    panLeftBtn: $("waveform-pan-left"),
+    panRightBtn: $("waveform-pan-right"),
     zoomInBtn: $("waveform-zoom-in"),
     zoomOutBtn: $("waveform-zoom-out"),
     resetBtn: $("waveform-reset"),
+    statusEl: $("waveform-status"),
+    onAnnounce: (msg) => announcePolite(msg, { debounceMs: 120 }),
   });
   window.addEventListener("resize", () => {
     if (state.editor && waveformViewer && !$("editor-waveform-section").hidden) {

@@ -23,6 +23,7 @@ import {
 import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable } from "./flipper/focus.js";
 import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
+import { initLogToolbar } from "./log-toolbar.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -1174,6 +1175,7 @@ function init() {
   });
 
   connection.bindLifecycle();
+  initLogToolbar({ filename: "flipware-asset-packs-log.txt" });
   renderDeviceBar();
   loadCatalog();
   tryAutoConnect();

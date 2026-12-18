@@ -603,9 +603,16 @@ test("Live screen modal on /files/ streams only while open, rotates, exports PNG
   const dialog = $("live-screen-dialog");
   assert.equal(dialog.hasAttribute("open"), true);
 
-  // Keyboard shortcut works while modal is open.
-  dialog.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
-  dialog.dispatchEvent(new window.KeyboardEvent("keyup", { key: "Backspace", bubbles: true }));
+  // Keyboard shortcuts are ignored outside .live-modal-bezel and work when the bezel is focused.
+  const dialogKd = new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
+  dialog.dispatchEvent(dialogKd);
+  assert.equal(dialogKd.defaultPrevented, false, "dialog target outside bezel must not capture shortcuts");
+  assert.equal(flipper.inputEvents.length, 0, "no input sent when bezel is not focused");
+
+  const bezel = dialog.querySelector(".live-modal-bezel");
+  bezel.focus();
+  bezel.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
+  bezel.dispatchEvent(new window.KeyboardEvent("keyup", { key: "Backspace", bubbles: true }));
   await until(() => flipper.inputEvents.length === 3, "modal Backspace input");
   assert.deepEqual(flipper.inputEvents, [
     { key: 5, type: 0 },
@@ -2015,4 +2022,198 @@ test("debounces editor highlight, gutter, byte-count, and waveform updates while
   assert.equal($("editor-code-wrap").dataset.highlightPending, undefined);
   await new Promise((r) => setTimeout(r, 220));
   assert.equal(highlightRenders, rendersBeforeClose, "pending debounce timer cancelled on close");
+});
+
+test("saveEditor flushes pending highlight, byte-count, and waveform updates when save aborts within debounce window", async () => {
+  const rawSub = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    "RAW_Data: 512 -504 1024 -512",
+  ].join("\n");
+
+  const { window, $, flipper } = await openFilesPage({
+    seed: (f) => {
+      f.files.set("/ext/abort_test.sub", new TextEncoder().encode(rawSub));
+      f.files.set("/int/abort_int.sub", new TextEncoder().encode(rawSub));
+    },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length === 1, "connected");
+
+  const openEditRow = async (name) => {
+    const row = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes(name));
+    const editBtn = [...row.querySelectorAll(".action-link")].find((b) => b.textContent === "Edit");
+    editBtn.click();
+    await until(() => $("editor-dialog").hasAttribute("open"), `${name} editor opened`);
+  };
+
+  // 1. Over-512 KB early exit within debounce window flushes pending highlight and byte count
+  await openEditRow("abort_test.sub");
+  const initialMeta = $("editor-meta").textContent;
+  const oversizedText = rawSub + "\n# " + "A".repeat(512 * 1024);
+  $("editor-textarea").value = oversizedText;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  assert.equal($("editor-code-wrap").dataset.highlightPending, "true");
+  assert.equal($("editor-meta").textContent, initialMeta);
+  $("editor-save").click();
+  await until(() => $("editor-error").textContent.includes("512 KB"), "oversized error shown");
+  assert.equal($("editor-dialog").hasAttribute("open"), true, "editor remains open on size error");
+  assert.equal($("editor-code-wrap").dataset.highlightPending, undefined, "highlightPending cleared on size error");
+  assert.notEqual($("editor-meta").textContent, initialMeta, "byte count flushed on size error");
+  assert.ok($("editor-highlight-code").textContent.includes("AAAA"), "highlight HTML refreshed on size error");
+
+  // 2. writeFile failure within debounce window flushes pending highlight, byte count, and waveform
+  const origHandle = flipper._handle.bind(flipper);
+  flipper._handle = (m) => {
+    if (m.content === "storageWriteRequest") {
+      flipper._reply(m.commandId, undefined, { status: 6 }); // ERROR_STORAGE_INTERNAL
+      return;
+    }
+    return origHandle(m);
+  };
+  const writeFailText = rawSub + " 222 -222";
+  $("editor-textarea").value = writeFailText;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  assert.equal($("editor-code-wrap").dataset.highlightPending, "true");
+  $("editor-save").click();
+  await until(
+    () => $("editor-error").classList.contains("bad") && !$("editor-error").textContent.includes("512 KB"),
+    "write error shown",
+  );
+  assert.equal($("editor-dialog").hasAttribute("open"), true, "editor remains open on write failure");
+  assert.equal($("editor-code-wrap").dataset.highlightPending, undefined, "highlightPending cleared on write failure");
+  assert.equal(
+    $("editor-meta").textContent,
+    `${new TextEncoder().encode(writeFailText).length} B · UTF-8`,
+    "byte count flushed on write failure",
+  );
+  assert.ok($("editor-highlight-code").textContent.includes("222 -222"), "highlight HTML refreshed on write failure");
+  assert.equal($("waveform-meta").textContent, "RAW · 433.92 MHz · OOK 650 · 6 pulses", "waveform flushed on write failure");
+
+  // Restore normal write handling and close /ext editor
+  flipper._handle = origHandle;
+  $("editor-close").click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  $("confirm-ok").click();
+  await until(() => !$("editor-dialog").hasAttribute("open"), "closed /ext editor");
+
+  // 3. /int save confirmation cancelled within debounce window flushes pending highlight, byte count, and waveform
+  $("root-int").click();
+  await until(
+    () => $("root-int").getAttribute("aria-pressed") === "true" && $("file-list").textContent.includes("abort_int.sub"),
+    "switched to /int",
+  );
+  await openEditRow("abort_int.sub");
+  const intInitialMeta = $("editor-meta").textContent;
+  const intEditedText = rawSub + " 333 -333";
+  $("editor-textarea").value = intEditedText;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  assert.equal($("editor-code-wrap").dataset.highlightPending, "true");
+  assert.equal($("editor-meta").textContent, intInitialMeta);
+  $("editor-save").click();
+  await until(() => $("confirm-dialog").hasAttribute("open"), "/int confirm dialog opened");
+  $("confirm-cancel").click();
+  await until(() => !$("confirm-dialog").hasAttribute("open"), "/int confirm dialog cancelled");
+  assert.equal($("editor-dialog").hasAttribute("open"), true, "editor remains open after cancelling /int confirm");
+  assert.equal($("editor-code-wrap").dataset.highlightPending, undefined, "highlightPending cleared on /int cancel");
+  assert.equal(
+    $("editor-meta").textContent,
+    `${new TextEncoder().encode(intEditedText).length} B · UTF-8`,
+    "byte count flushed on /int cancel",
+  );
+  assert.ok($("editor-highlight-code").textContent.includes("333 -333"), "highlight HTML refreshed on /int cancel");
+  assert.equal($("waveform-meta").textContent, "RAW · 433.92 MHz · OOK 650 · 6 pulses", "waveform flushed on /int cancel");
+});
+
+test("waveform preview exposes WCAG 2.2 pan buttons, keyboard pulse stepping, Escape dismissal, ARIA, and polite status", async () => {
+  const askRaw = "500 -500 1000 -500 250 -750 600 -400 800 -200 300 -700";
+  const { window, $ } = await openFilesPage({
+    seed: (f) => {
+      f.files.set("/ext/capture.ask.raw", new TextEncoder().encode(askRaw));
+    },
+  });
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length === 1, "connected");
+
+  // Open inspect-only .ask.raw file
+  const row = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("capture.ask.raw"));
+  const inspectBtn = [...row.querySelectorAll(".action-link")].find((b) => b.textContent === "Inspect");
+  inspectBtn.click();
+
+  await until(() => $("editor-dialog").hasAttribute("open"), "ask.raw dialog opened");
+  assert.equal($("editor-code-wrap").hidden, true, "inspect-only .ask.raw hides text editor");
+  assert.equal($("editor-waveform-section").hidden, false, "waveform section is visible");
+
+  // ARIA markup checks (SC 4.1.2, SC 4.1.3, SC 1.4.13)
+  const canvas = $("waveform-canvas");
+  assert.equal(canvas.getAttribute("role"), "group");
+  assert.equal(canvas.getAttribute("aria-roledescription"), "interactive waveform viewer");
+  assert.equal(canvas.getAttribute("aria-describedby"), "waveform-hint");
+  assert.ok($("waveform-hint").classList.contains("sr-only"));
+
+  const tooltip = $("waveform-tooltip");
+  assert.equal($("waveform-stage").contains(tooltip), false, "readout bar sits outside waveform-stage");
+  assert.equal(tooltip.getAttribute("role"), null, "readout bar avoids hover live-region spam");
+  assert.equal(tooltip.getAttribute("aria-live"), null);
+
+  const statusEl = $("waveform-status");
+  assert.equal($("editor-dialog").contains(statusEl), true, "status live region lives inside editor-dialog");
+  assert.equal(statusEl.getAttribute("role"), "status");
+  assert.equal(statusEl.getAttribute("aria-live"), "polite");
+  assert.equal(statusEl.getAttribute("aria-atomic"), "true");
+
+  // Pan buttons (SC 2.5.7)
+  const panLeft = $("waveform-pan-left");
+  const panRight = $("waveform-pan-right");
+  assert.equal(panLeft.disabled, true, "pan left disabled at 1x");
+  assert.equal(panRight.disabled, true, "pan right disabled at 1x");
+
+  $("waveform-zoom-in").click();
+  assert.equal(statusEl.textContent, "Zoom 2x");
+  assert.equal(panLeft.disabled, false, "pan left enabled when zoomed in around center");
+  assert.equal(panRight.disabled, false, "pan right enabled when zoomed in around center");
+
+  panRight.click();
+  assert.match(statusEl.textContent, /^Panned to \d+%$/);
+
+  panLeft.click();
+  assert.match(statusEl.textContent, /^Panned to \d+%$/);
+
+  // Keyboard pulse stepping on inspect-only file (SC 2.1.1)
+  canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "]", bubbles: true, cancelable: true }));
+  assert.equal(tooltip.hidden, false, "readout visible after stepping to first pulse");
+  assert.equal($("waveform-tooltip-text").textContent, "Pulse 1 of 12 · High +500 µs");
+  assert.equal($("waveform-tooltip-dot").classList.contains("is-high"), true);
+  assert.equal(statusEl.textContent, "Pulse 1 of 12, high, +500 µs");
+
+  canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "]", bubbles: true, cancelable: true }));
+  assert.equal($("waveform-tooltip-text").textContent, "Pulse 2 of 12 · Low -500 µs");
+  assert.equal($("waveform-tooltip-dot").classList.contains("is-low"), true);
+
+  canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
+  assert.equal($("waveform-tooltip-text").textContent, "Pulse 12 of 12 · Low -700 µs");
+
+  // Debounced announcePolite also receives the latest status message
+  await until(
+    () => window.document.getElementById("a11y-announce-polite")?.textContent === "Pulse 12 of 12, low, -700 µs",
+    "debounced polite announcement",
+  );
+
+  // First Escape dismisses pulse readout without closing #editor-dialog (SC 1.4.13)
+  const firstEsc = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  canvas.dispatchEvent(firstEsc);
+  assert.equal(firstEsc.defaultPrevented, true, "first Escape is consumed to dismiss readout");
+  assert.equal(tooltip.hidden, true, "readout hidden after first Escape");
+  assert.equal($("editor-dialog").hasAttribute("open"), true, "editor dialog stays open on first Escape");
+
+  // Second Escape is not consumed so dialog cancel closes the modal
+  const secondEsc = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  canvas.dispatchEvent(secondEsc);
+  assert.equal(secondEsc.defaultPrevented, false, "second Escape bubbles to close dialog");
+  $("editor-dialog").dispatchEvent(new window.Event("cancel", { cancelable: true }));
+  assert.equal($("editor-dialog").hasAttribute("open"), false, "editor dialog closes on cancel");
 });
