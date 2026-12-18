@@ -19,6 +19,21 @@ typedef enum {
     DictAttackEventSkipPressed,
 } DictAttackEvent;
 
+typedef struct {
+    const char* header;
+    uint8_t sectors_total;
+    uint8_t sectors_read;
+    uint8_t keys_found;
+    uint8_t current_sector;
+    size_t dict_keys_total;
+    size_t dict_keys_current;
+    MfClassicNestedPhase nested_phase;
+    MfClassicPrngType prng_type;
+    MfClassicBackdoor backdoor;
+    uint16_t nested_target_key;
+    uint16_t msb_count;
+} DictAttackMfClassicState;
+
 typedef void (*DictAttackCallback)(DictAttackEvent event, void* context);
 
 DictAttack* dict_attack_alloc(void);
@@ -30,6 +45,8 @@ void dict_attack_reset(DictAttack* instance);
 View* dict_attack_get_view(DictAttack* instance);
 
 void dict_attack_set_callback(DictAttack* instance, DictAttackCallback callback, void* context);
+
+void dict_attack_update_mf_classic(DictAttack* instance, const DictAttackMfClassicState* state);
 
 void dict_attack_set_header(DictAttack* instance, const char* header);
 

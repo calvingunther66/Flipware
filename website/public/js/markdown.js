@@ -129,7 +129,16 @@ export function render(
   let quote = [];
   let seenH1 = false;
   let codeCounter = 0;
+  let currentHeading = "";
   const usedIds = new Map();
+  const usedBlockLabels = new Map();
+
+  const nextBlockLabel = (baseLabel) => {
+    const key = baseLabel.toLowerCase();
+    const count = (usedBlockLabels.get(key) || 0) + 1;
+    usedBlockLabels.set(key, count);
+    return count === 1 ? baseLabel : `${baseLabel} ${count}`;
+  };
 
   const nextHeadingId = (rawText) => {
     const { text, explicitId } = parseHeadingAnchor(rawText);
@@ -178,16 +187,23 @@ export function render(
       const lang = line.slice(3).trim();
       const code = [];
       while (++i < lines.length && !/^```/.test(lines[i])) code.push(lines[i]);
+      const codeBaseLabel = currentHeading
+        ? lang
+          ? `${currentHeading} ${lang} code block`
+          : `${currentHeading} code block`
+        : lang
+          ? `${lang} code block`
+          : "Code block";
+      const ariaLabel = nextBlockLabel(codeBaseLabel);
       if (codeCopyButtons) {
         codeCounter++;
         const codeId = `doc-code-${codeCounter}`;
         const labelText = lang || "code";
-        const ariaLabel = lang ? `${lang} code block` : "Code block";
         out.push(
-          `<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">${esc(labelText)}</span><button class="copy doc-copy-btn" type="button" data-copy="${codeId}">Copy</button></div><pre tabindex="0" role="region" aria-label="${esc(ariaLabel)}"><code id="${codeId}">${esc(code.join("\n"))}</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>`,
+          `<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">${esc(labelText)}</span><button class="copy doc-copy-btn" type="button" data-copy="${codeId}" data-copy-label="${esc(ariaLabel)}">Copy</button></div><pre tabindex="0" role="group" aria-label="${esc(ariaLabel)}"><code id="${codeId}">${esc(code.join("\n"))}</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>`,
         );
       } else {
-        out.push(`<pre tabindex="0" role="region" aria-label="Code block"><code>${esc(code.join("\n"))}</code></pre>`);
+        out.push(`<pre tabindex="0" role="group" aria-label="${esc(ariaLabel)}"><code>${esc(code.join("\n"))}</code></pre>`);
       }
       continue;
     }
@@ -216,13 +232,16 @@ export function render(
       if (stripFirstH1 && rawLevel === 1) {
         if (!seenH1) {
           seenH1 = true;
-          if (onHeading) onHeading({ level: 1, id, text: stripMarkdownInline(text) });
+          const h1Plain = stripMarkdownInline(text);
+          currentHeading = h1Plain;
+          if (onHeading) onHeading({ level: 1, id, text: h1Plain });
           continue;
         }
         rawLevel = 2;
       }
       const level = Math.min(6, rawLevel + headingOffset);
-      const plainText = stripMarkdownInline(text);
+      const plainText = stripMarkdownInline(headingIds ? text : parseHeadingAnchor(text).text);
+      currentHeading = plainText;
       if (onHeading) onHeading({ level, id, text: plainText });
       if (headingIds && id) {
         const anchorLabel = plainText ? `Link to section: ${plainText}` : "Link to section";
@@ -244,8 +263,9 @@ export function render(
       i++;
       const rows = [];
       while (i + 1 < lines.length && /^\s*\|.*\|\s*$/.test(lines[i + 1])) rows.push(cells(lines[++i]));
+      const tableLabel = nextBlockLabel(currentHeading ? `${currentHeading} table` : "Table");
       out.push(
-        `<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>` +
+        `<div class="table" tabindex="0" role="group" aria-label="${esc(tableLabel)}"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>` +
           rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("") +
           "</tbody></table></div>",
       );
