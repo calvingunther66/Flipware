@@ -727,6 +727,7 @@ test("/apps/ disconnecting mid-install cancels pending animation frame cleanly",
   assert.ok(cancelledFrames.length >= 1, "cancelAnimationFrame should have been invoked");
   const btn = document.querySelector('[data-app-id="nfc_magic"] .app-install-btn');
   assert.equal(btn.textContent, "Install to SD");
+  assert.equal(btn.getAttribute("aria-label"), "Install to SD: NFC Magic");
 
   // Release the in-flight fetch so the aborted job settles before globalThis.document is torn down
   releaseBinary();
@@ -1804,4 +1805,80 @@ test("/apps/ #app-detail-dialog mounts modal live regions, announces modal actio
     () => /Another app is already running/i.test(document.getElementById("a11y-announce-assertive")?.textContent || ""),
     "closed-modal error announced via document.body assertive region",
   );
+});
+
+test("/apps/ sets app-specific aria-label on rendered, patched, and modal Install to SD buttons", async (t) => {
+  const { document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+    },
+  });
+
+  // 1. Rendered catalog rows (disconnected / disabled) expose Install to SD: <appName>
+  const initialButtons = [...document.querySelectorAll(".app-install-btn")];
+  assert.deepEqual(
+    initialButtons.map((b) => [b.textContent, b.getAttribute("aria-label"), b.disabled]),
+    [
+      ["Install to SD", "Install to SD: Sub-GHz Remote", true],
+      ["Install to SD", "Install to SD: NFC Magic", true],
+      ["Install to SD", "Install to SD: UART Terminal", true],
+    ],
+  );
+
+  // 2. Detail modal Install to SD button exposes the same aria-label
+  document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger').click();
+  const modalInstallBtn = document.querySelector("#app-detail-actions .app-install-btn");
+  assert.ok(modalInstallBtn, "detail modal should render Install to SD button");
+  assert.equal(modalInstallBtn.textContent, "Install to SD");
+  assert.equal(modalInstallBtn.getAttribute("aria-label"), "Install to SD: NFC Magic");
+
+  // 3. Connect and uninstall Sub-GHz Remote -> patchAppRow rebuilds Install to SD with aria-label
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const nfcConnectedBtn = document.querySelector('[data-app-id="nfc_magic"] .app-install-btn');
+  assert.equal(nfcConnectedBtn.disabled, false);
+  assert.equal(nfcConnectedBtn.textContent, "Install to SD");
+  assert.equal(nfcConnectedBtn.getAttribute("aria-label"), "Install to SD: NFC Magic");
+
+  document.querySelector('[data-app-id="subghz_remote"] [data-action="uninstall"]').click();
+  await until(
+    () => document.querySelector('[data-app-id="subghz_remote"] [data-action="install"]'),
+    "subghz_remote patched back to Install to SD",
+  );
+  const patchedBtn = document.querySelector('[data-app-id="subghz_remote"] .app-install-btn');
+  assert.equal(patchedBtn.textContent, "Install to SD");
+  assert.equal(patchedBtn.getAttribute("aria-label"), "Install to SD: Sub-GHz Remote");
+});
+
+test("/apps/ omits aria-label on Install to SD button when app name, id, and file are empty", async (t) => {
+  const { document } = await openPage(t, {
+    catalogOverride: {
+      apps: [
+        {
+          id: "",
+          name: "",
+          category: "Misc",
+          sd_category: "Misc",
+          version: "1.0",
+          api_version: "88.3",
+          description: "Nameless test entry.",
+          file: "",
+        },
+      ],
+    },
+  });
+
+  const btn = document.querySelector(".app-install-btn");
+  assert.ok(btn, "install button should render for nameless entry");
+  assert.equal(btn.textContent, "Install to SD");
+  assert.equal(btn.getAttribute("aria-label"), null);
 });

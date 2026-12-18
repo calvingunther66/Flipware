@@ -381,6 +381,154 @@ test("live modal: holding Enter or Space on .live-modal-btn[data-key='OK'] and .
   window.close();
 });
 
+test("live modal: scopes WASD and Arrow keyboard capture to focused .live-modal-bezel and links aria-describedby hint", async () => {
+  const dom = new JSDOM(`<!doctype html><body><button id="open">Open</button><button id="connect">Connect</button></body>`, {
+    url: "https://flipware-fw.dev/update/",
+  });
+  const { window } = dom;
+  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+
+  const sent = [];
+  const fakeSession = {
+    closed: false,
+    onScreenFrame: () => () => {},
+    startScreenStream: async () => {},
+    stopScreenStream: async () => {},
+    sendInputEvent: async (key, type) => sent.push({ key, type }),
+  };
+
+  const openBtn = window.document.getElementById("open");
+  const connectBtn = window.document.getElementById("connect");
+  const remote = createLiveScreenController({
+    autoStream: false,
+    keyboardOnlyWhenModalOpen: true,
+    triggerBtn: openBtn,
+    fallbackFocusEl: connectBtn,
+  });
+
+  try {
+    await remote.attachSession(fakeSession);
+    await remote.openModal(openBtn);
+
+    const dialog = remote.modal;
+    const bezel = dialog.querySelector(".live-modal-bezel");
+    const canvas = dialog.querySelector(".live-modal-canvas");
+    const hint = dialog.querySelector(".live-modal-hint");
+    const closeBtn = dialog.querySelector(".live-modal-close");
+    const rotateBtn = dialog.querySelector(".live-modal-rotate");
+    const saveBtn = dialog.querySelector(".live-modal-save");
+    const dpadBtns = [...dialog.querySelectorAll(".live-modal-btn[data-key]")];
+
+    // Initial focus lands on Close, and .live-modal-bezel references .live-modal-hint via aria-describedby.
+    assert.equal(window.document.activeElement, closeBtn);
+    assert.equal(bezel.getAttribute("tabindex"), "0");
+    const describedById = bezel.getAttribute("aria-describedby");
+    assert.ok(describedById, ".live-modal-bezel must have aria-describedby");
+    assert.equal(hint.id, describedById, "aria-describedby must reference .live-modal-hint");
+    assert.match(hint.textContent, /focus the live screen/i);
+    assert.match(hint.textContent, /Arrow keys/i);
+    assert.match(hint.textContent, /WASD/);
+    assert.match(hint.textContent, /Enter/);
+    assert.match(hint.textContent, /Space/);
+    assert.match(hint.textContent, /Backspace/);
+    assert.match(hint.textContent, /Tab/);
+
+    // WASD and Arrow keys dispatched on modal buttons or dialog must not preventDefault or send input.
+    rotateBtn.disabled = false;
+    saveBtn.disabled = false;
+    const blockedKeys = ["w", "W", "a", "A", "s", "S", "d", "D", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+    const nonBezelTargets = [closeBtn, rotateBtn, saveBtn, ...dpadBtns, dialog];
+    for (const target of nonBezelTargets) {
+      if (typeof target.focus === "function") target.focus();
+      for (const key of blockedKeys) {
+        const kd = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+        target.dispatchEvent(kd);
+        assert.equal(kd.defaultPrevented, false, `${key} on ${target.className || target.tagName} must not preventDefault`);
+        target.dispatchEvent(new window.KeyboardEvent("keyup", { key, bubbles: true }));
+      }
+    }
+    await remote.input.flush();
+    assert.deepEqual(sent, [], "No Flipper inputs should fire when focus is outside .live-modal-bezel");
+
+    // Focusing .live-modal-bezel captures WASD, Arrow keys, Enter, Space, and Backspace.
+    bezel.focus();
+    const expectedMappings = [
+      ["w", "UP"],
+      ["W", "UP"],
+      ["a", "LEFT"],
+      ["A", "LEFT"],
+      ["s", "DOWN"],
+      ["S", "DOWN"],
+      ["d", "RIGHT"],
+      ["D", "RIGHT"],
+      ["ArrowUp", "UP"],
+      ["ArrowDown", "DOWN"],
+      ["ArrowLeft", "LEFT"],
+      ["ArrowRight", "RIGHT"],
+      ["Enter", "OK"],
+      [" ", "OK"],
+      ["Backspace", "BACK"],
+    ];
+    for (const [key, flipperKey] of expectedMappings) {
+      sent.length = 0;
+      const kd = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      bezel.dispatchEvent(kd);
+      assert.equal(kd.defaultPrevented, true, `${key} on .live-modal-bezel should preventDefault`);
+      bezel.dispatchEvent(new window.KeyboardEvent("keyup", { key, bubbles: true }));
+      await remote.input.flush();
+      assert.deepEqual(sent, [
+        { key: flipperKey, type: INPUT_TYPE.PRESS },
+        { key: flipperKey, type: INPUT_TYPE.SHORT },
+        { key: flipperKey, type: INPUT_TYPE.RELEASE },
+      ]);
+    }
+
+    // Events originating from a descendant of .live-modal-bezel (such as .live-modal-canvas) are also captured.
+    sent.length = 0;
+    const canvasKd = new window.KeyboardEvent("keydown", { key: "w", bubbles: true, cancelable: true });
+    canvas.dispatchEvent(canvasKd);
+    assert.equal(canvasKd.defaultPrevented, true, "descendant of .live-modal-bezel should allow capture");
+    canvas.dispatchEvent(new window.KeyboardEvent("keyup", { key: "w", bubbles: true }));
+    await remote.input.flush();
+    assert.deepEqual(sent, [
+      { key: "UP", type: INPUT_TYPE.PRESS },
+      { key: "UP", type: INPUT_TYPE.SHORT },
+      { key: "UP", type: INPUT_TYPE.RELEASE },
+    ]);
+
+    // Moving focus away from .live-modal-bezel cancels an active hold and stops character-key capture.
+    sent.length = 0;
+    bezel.focus();
+    const holdKd = new window.KeyboardEvent("keydown", { key: "w", bubbles: true, cancelable: true });
+    bezel.dispatchEvent(holdKd);
+    assert.equal(holdKd.defaultPrevented, true);
+    assert.equal(remote.input.isHolding(), true);
+
+    bezel.dispatchEvent(new window.Event("blur"));
+    closeBtn.focus();
+    await remote.input.flush();
+    assert.equal(remote.input.isHolding(), false);
+    assert.deepEqual(sent, [
+      { key: "UP", type: INPUT_TYPE.PRESS },
+      { key: "UP", type: INPUT_TYPE.RELEASE },
+    ]);
+
+    sent.length = 0;
+    const afterBlurKd = new window.KeyboardEvent("keydown", { key: "d", bubbles: true, cancelable: true });
+    closeBtn.dispatchEvent(afterBlurKd);
+    assert.equal(afterBlurKd.defaultPrevented, false);
+    await remote.input.flush();
+    assert.deepEqual(sent, [], "character-key capture must stay inactive after leaving .live-modal-bezel");
+  } finally {
+    remote.destroy();
+    window.close();
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.HTMLElement = prev.HTMLElement;
+  }
+});
+
 test("inline keyboard capture allows open non-modal #consent and blocks true modal dialogs", async () => {
   const dom = new JSDOM(
     `<!doctype html><body>

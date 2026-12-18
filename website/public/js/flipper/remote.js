@@ -310,7 +310,7 @@ function createModalDom() {
       <h2 id="live-screen-title" class="modal-title">Live Flipper screen</h2>
       <button type="button" class="btn btn-sm live-modal-close">Close</button>
     </div>
-    <div class="lcd-bezel live-modal-bezel" tabindex="0" role="group" aria-label="Flipper Zero live screen">
+    <div class="lcd-bezel live-modal-bezel" tabindex="0" role="group" aria-label="Flipper Zero live screen" aria-describedby="live-screen-hint">
       <div class="lcd-screen live-modal-screen">
         <canvas class="live-modal-canvas" width="128" height="64" role="img" aria-label="Live Flipper Zero screen"></canvas>
         <div class="lcd-overlay live-modal-overlay" hidden>
@@ -328,7 +328,7 @@ function createModalDom() {
           <button type="button" class="live-modal-btn live-modal-ok" data-key="OK" title="OK (Enter / Space)">OK</button>
           <button type="button" class="live-modal-btn live-modal-back" data-key="BACK" title="Back (Backspace)">Back</button>
         </div>
-        <p class="live-modal-hint">Click for short press · Hold for long press &amp; repeat (Arrow keys, WASD, Enter, Backspace)</p>
+        <p id="live-screen-hint" class="live-modal-hint">Focus the live screen to use Arrow keys, WASD, Enter, Space, or Backspace; press Tab to leave. Click buttons for short press or hold for long press &amp; repeat.</p>
       </div>
       <div class="live-modal-actions">
         <button type="button" class="btn btn-sm live-modal-rotate" title="Rotate 90°">Rotate</button>
@@ -690,19 +690,22 @@ export function createLiveScreenController({
     }
   }
 
+  function isTargetInside(container, target) {
+    if (!container || !target) return false;
+    return target === container || (typeof container.contains === "function" && container.contains(target));
+  }
+
   function isKeyboardCaptureAllowed(e) {
     if (!canSendInput()) return false;
-    if (modalOpen) return true;
+    if (modalOpen) {
+      return isTargetInside(modalDom && modalDom.bezel, e.target);
+    }
     if (keyboardOnlyWhenModalOpen) return false;
     const openDialog = queryOpenModalDialog();
     if (openDialog && (!modalDom || openDialog !== modalDom.dialog)) return false;
     if (e.target && e.target.closest && e.target.closest("dialog")) return false;
     if (inlineKeyboardTarget) {
-      if (
-        !e.target ||
-        (e.target !== inlineKeyboardTarget &&
-          !(typeof inlineKeyboardTarget.contains === "function" && inlineKeyboardTarget.contains(e.target)))
-      ) {
+      if (!isTargetInside(inlineKeyboardTarget, e.target)) {
         return false;
       }
     }
