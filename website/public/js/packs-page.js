@@ -225,6 +225,9 @@ function syncCardConnectButtons() {
   for (const btn of grid.querySelectorAll('button[data-action="connect"]')) {
     btn.disabled = state.connecting;
     btn.textContent = text;
+    const packId = btn.closest(".pack-card")?.dataset.packId;
+    const packName = btn.dataset.packName || (packId ? state.packs.find((p) => p.id === packId)?.name || packId : "");
+    btn.setAttribute("aria-label", packName ? `${text} for ${packName}` : text);
   }
 }
 
@@ -458,6 +461,7 @@ function enqueuePackAction(pack, action) {
 // ---- Catalog Rendering ---------------------------------------------------
 
 function renderPreviewCarousel(pack) {
+  const packName = pack.name || pack.id;
   const wrap = document.createElement("div");
   wrap.className = "pack-preview";
 
@@ -472,7 +476,7 @@ function renderPreviewCarousel(pack) {
     const img = document.createElement("img");
     img.className = "pack-img";
     img.src = urls[idx];
-    img.alt = `${pack.name} preview ${idx + 1} of ${urls.length}`;
+    img.alt = `${packName} preview ${idx + 1} of ${urls.length}`;
     img.loading = "lazy";
     stage.append(img);
 
@@ -481,14 +485,14 @@ function renderPreviewCarousel(pack) {
       prev.type = "button";
       prev.className = "carousel-btn carousel-prev";
       prev.dataset.focusKey = `pack:${pack.id}:preview-prev`;
-      prev.setAttribute("aria-label", "Previous preview");
+      prev.setAttribute("aria-label", `Previous preview for ${packName}`);
       prev.textContent = "‹";
 
       const next = document.createElement("button");
       next.type = "button";
       next.className = "carousel-btn carousel-next";
       next.dataset.focusKey = `pack:${pack.id}:preview-next`;
-      next.setAttribute("aria-label", "Next preview");
+      next.setAttribute("aria-label", `Next preview for ${packName}`);
       next.textContent = "›";
 
       const dotsWrap = document.createElement("div");
@@ -499,7 +503,7 @@ function renderPreviewCarousel(pack) {
         const isCurrent = i === idx;
         dot.className = "pack-dot" + (isCurrent ? " active" : "");
         dot.dataset.focusKey = `pack:${pack.id}:preview-dot:${i}`;
-        dot.setAttribute("aria-label", `Preview ${i + 1}`);
+        dot.setAttribute("aria-label", `Preview ${i + 1} of ${urls.length} for ${packName}`);
         if (isCurrent) dot.setAttribute("aria-current", "true");
         dot.addEventListener("click", () => setSlide(i));
         dotsWrap.append(dot);
@@ -507,16 +511,20 @@ function renderPreviewCarousel(pack) {
       });
 
       const setSlide = (nextIdx) => {
-        idx = (nextIdx + urls.length) % urls.length;
+        const resolvedIdx = (nextIdx + urls.length) % urls.length;
+        if (resolvedIdx === idx) return;
+        idx = resolvedIdx;
         state.slideIndex.set(pack.id, idx);
+        const slideSummary = `${packName} preview ${idx + 1} of ${urls.length}`;
         img.src = urls[idx];
-        img.alt = `${pack.name} preview ${idx + 1} of ${urls.length}`;
+        img.alt = slideSummary;
         dots.forEach((d, i) => {
           const isCurrent = i === idx;
           d.classList.toggle("active", isCurrent);
           if (isCurrent) d.setAttribute("aria-current", "true");
           else d.removeAttribute("aria-current");
         });
+        announcePolite(slideSummary);
       };
 
       prev.addEventListener("click", () => setSlide(idx - 1));
@@ -673,6 +681,7 @@ function buildPackFooterContent(pack, status) {
         up.dataset.focusKey = `pack:${pack.id}:update-firmware`;
         up.href = "/update/";
         up.textContent = "Update firmware";
+        up.setAttribute("aria-label", `Update firmware for ${packName}`);
         actions.append(up);
       } else if (state.device.sdPresent && tar) {
         if (queue.isQueued(pack.id)) {
@@ -681,6 +690,7 @@ function buildPackFooterContent(pack, status) {
           qBtn.className = "btn btn-sm";
           qBtn.disabled = true;
           qBtn.textContent = "Queued…";
+          qBtn.setAttribute("aria-label", `${packName}: Queued…`);
           actions.append(qBtn);
         } else if (status === "available") {
           const btn = document.createElement("button");
@@ -689,6 +699,7 @@ function buildPackFooterContent(pack, status) {
           btn.dataset.action = "install";
           btn.dataset.focusKey = `pack:${pack.id}:install`;
           btn.textContent = "Install";
+          btn.setAttribute("aria-label", `Install ${packName}`);
           btn.addEventListener("click", () => enqueuePackAction(pack, "install"));
           actions.append(btn);
         } else if (status === "update") {
@@ -698,6 +709,7 @@ function buildPackFooterContent(pack, status) {
           upBtn.dataset.action = "update";
           upBtn.dataset.focusKey = `pack:${pack.id}:update`;
           upBtn.textContent = "Update";
+          upBtn.setAttribute("aria-label", `Update ${packName}`);
           upBtn.addEventListener("click", () => enqueuePackAction(pack, "update"));
 
           const rmBtn = document.createElement("button");
@@ -706,6 +718,7 @@ function buildPackFooterContent(pack, status) {
           rmBtn.dataset.action = "remove";
           rmBtn.dataset.focusKey = `pack:${pack.id}:remove`;
           rmBtn.textContent = "Remove";
+          rmBtn.setAttribute("aria-label", `Remove ${packName}`);
           rmBtn.addEventListener("click", () => enqueuePackAction(pack, "remove"));
           actions.append(upBtn, rmBtn);
         } else {
@@ -715,6 +728,7 @@ function buildPackFooterContent(pack, status) {
           reBtn.dataset.action = "reflash";
           reBtn.dataset.focusKey = `pack:${pack.id}:reflash`;
           reBtn.textContent = "Reflash";
+          reBtn.setAttribute("aria-label", `Reflash ${packName}`);
           reBtn.addEventListener("click", () => enqueuePackAction(pack, "reflash"));
 
           const rmBtn = document.createElement("button");
@@ -723,6 +737,7 @@ function buildPackFooterContent(pack, status) {
           rmBtn.dataset.action = "remove";
           rmBtn.dataset.focusKey = `pack:${pack.id}:remove`;
           rmBtn.textContent = "Remove";
+          rmBtn.setAttribute("aria-label", `Remove ${packName}`);
           rmBtn.addEventListener("click", () => enqueuePackAction(pack, "remove"));
           actions.append(reBtn, rmBtn);
         }
@@ -733,8 +748,11 @@ function buildPackFooterContent(pack, status) {
       btn.className = "btn btn-sm primary";
       btn.dataset.action = "connect";
       btn.dataset.focusKey = `pack:${pack.id}:connect`;
+      btn.dataset.packName = packName;
       btn.disabled = state.connecting;
-      btn.textContent = state.reconnecting ? "Reconnecting…" : state.connecting ? "Connecting…" : "Connect";
+      const text = state.reconnecting ? "Reconnecting…" : state.connecting ? "Connecting…" : "Connect";
+      btn.textContent = text;
+      btn.setAttribute("aria-label", `${text} for ${packName}`);
       btn.addEventListener("click", connect);
       actions.append(btn);
     }

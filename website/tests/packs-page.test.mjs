@@ -239,16 +239,28 @@ test("outdated protobuf (< 0.23) shows Update firmware link to /update/", async 
   assert.match($("proto-warning-text").textContent, /v0\.22/);
   const updateLinks = window.document.querySelectorAll('a[href="/update/"]');
   assert.ok(updateLinks.length >= 2, "should show Update firmware links");
+  const alphaUpdateFirmware = window.document.querySelector('[data-pack-id="alpha"] a[href="/update/"]');
+  assert.equal(alphaUpdateFirmware.textContent, "Update firmware");
+  assert.equal(alphaUpdateFirmware.getAttribute("aria-label"), "Update firmware for Alpha Pack");
   assert.equal(window.document.querySelector('[data-action="install"]'), null, "should not offer Install on protobuf < 0.23");
 });
 
-test("exposes visible form labels, dot aria-current, contextual link names, and progressbar semantics", async () => {
+test("exposes visible form labels, dot aria-current, contextual link names, pack-scoped action labels, carousel announcements, and progressbar semantics", async () => {
   let releaseDownload;
   const downloadGate = new Promise((resolve) => {
     releaseDownload = resolve;
   });
 
   const { window, $ } = await openPage({
+    seedFlipper: (f) => {
+      f.dirs.add(PACKS_DIR);
+      f.dirs.add(MANIFESTS_DIR);
+      f.dirs.add(`${PACKS_DIR}/BetaOld`);
+      f.files.set(
+        `${MANIFESTS_DIR}/beta.pack`,
+        enc.encode(JSON.stringify({ sha256: "0".repeat(64), folders: ["BetaOld"] })),
+      );
+    },
     fetchHook: async (url, cat) => {
       if (!url.startsWith("/api/asset-packs/download?")) return null;
       const target = new URL(url, "https://flipware-fw.dev").searchParams.get("url");
@@ -279,8 +291,9 @@ test("exposes visible form labels, dot aria-current, contextual link names, and 
   assert.equal(searchLabel.control, $("pack-search"));
   assert.equal(sortLabel.control, $("pack-sort"));
 
-  // Contextual aria-label on Source and Download ZIP links while preserving compact link text
+  // Contextual aria-label on Source, Download ZIP, and disconnected Connect controls
   const alphaCard = window.document.querySelector('[data-pack-id="alpha"]');
+  const betaCard = window.document.querySelector('[data-pack-id="beta"]');
   const sourceLink = alphaCard.querySelector(".pack-source");
   assert.ok(sourceLink, "Source link rendered");
   assert.equal(sourceLink.textContent, "Source");
@@ -290,25 +303,73 @@ test("exposes visible form labels, dot aria-current, contextual link names, and 
   assert.equal(zipLink.textContent, "Download ZIP");
   assert.equal(zipLink.getAttribute("aria-label"), "Download ZIP for Alpha Pack");
 
-  // Carousel .pack-dot aria-current state
+  const alphaConnect = alphaCard.querySelector('[data-action="connect"]');
+  const betaConnect = betaCard.querySelector('[data-action="connect"]');
+  assert.equal(alphaConnect.textContent, "Connect");
+  assert.equal(alphaConnect.getAttribute("aria-label"), "Connect for Alpha Pack");
+  assert.equal(betaConnect.textContent, "Connect");
+  assert.equal(betaConnect.getAttribute("aria-label"), "Connect for Beta Pack");
+
+  // Carousel controls include packName, update aria-current, and announce slide changes politely
+  const prevBtn = alphaCard.querySelector(".carousel-prev");
+  const nextBtn = alphaCard.querySelector(".carousel-next");
+  assert.equal(prevBtn.getAttribute("aria-label"), "Previous preview for Alpha Pack");
+  assert.equal(nextBtn.getAttribute("aria-label"), "Next preview for Alpha Pack");
+
   const dots = [...alphaCard.querySelectorAll(".pack-dot")];
   assert.equal(dots.length, 2);
+  assert.equal(dots[0].getAttribute("aria-label"), "Preview 1 of 2 for Alpha Pack");
+  assert.equal(dots[1].getAttribute("aria-label"), "Preview 2 of 2 for Alpha Pack");
   assert.equal(dots[0].getAttribute("aria-current"), "true");
   assert.equal(dots[1].getAttribute("aria-current"), null);
 
-  alphaCard.querySelector(".carousel-next").click();
+  nextBtn.focus();
+  nextBtn.click();
   assert.equal(dots[0].getAttribute("aria-current"), null);
   assert.equal(dots[1].getAttribute("aria-current"), "true");
+  const polite = $("a11y-announce-polite");
+  assert.ok(polite, "shared polite region mounted");
+  assert.equal(polite.textContent, "Alpha Pack preview 2 of 2");
+  assert.equal(window.document.activeElement, nextBtn, "slide announcement must not move focus");
 
-  // Connect and start install to inspect active progressbar semantics
+  // Clicking the already-active dot does not re-announce
+  polite.textContent = "";
+  dots[1].click();
+  assert.equal(polite.textContent, "", "clicking active dot must not emit duplicate announcement");
+
+  prevBtn.click();
+  assert.equal(polite.textContent, "Alpha Pack preview 1 of 2");
+
+  // Connect and inspect pack-scoped aria-label across Install, Update, Remove, Queued…, and Reflash
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
 
-  window.document.querySelector('[data-pack-id="alpha"] [data-action="install"]').click();
+  const alphaInstall = alphaCard.querySelector('[data-action="install"]');
+  assert.equal(alphaInstall.textContent, "Install");
+  assert.equal(alphaInstall.getAttribute("aria-label"), "Install Alpha Pack");
+
+  const betaUpdate = betaCard.querySelector('[data-action="update"]');
+  const betaRemove = betaCard.querySelector('[data-action="remove"]');
+  assert.equal(betaUpdate.textContent, "Update");
+  assert.equal(betaUpdate.getAttribute("aria-label"), "Update Beta Pack");
+  assert.equal(betaRemove.textContent, "Remove");
+  assert.equal(betaRemove.getAttribute("aria-label"), "Remove Beta Pack");
+
+  // Start install on alpha and queue update on beta
+  alphaInstall.click();
   await until(
     () => window.document.querySelector('[data-pack-id="alpha"] .bar[role="progressbar"]'),
     "active progressbar rendered",
   );
+
+  betaUpdate.click();
+  await until(
+    () => betaCard.querySelector("button:disabled")?.textContent === "Queued…",
+    "beta queued button rendered",
+  );
+  const betaQueued = betaCard.querySelector("button:disabled");
+  assert.equal(betaQueued.textContent, "Queued…");
+  assert.equal(betaQueued.getAttribute("aria-label"), "Beta Pack: Queued…");
 
   const bar = window.document.querySelector('[data-pack-id="alpha"] .bar');
   assert.equal(bar.getAttribute("role"), "progressbar");
@@ -321,6 +382,101 @@ test("exposes visible form labels, dot aria-current, contextual link names, and 
 
   releaseDownload();
   await until(() => window.document.querySelector('[data-pack-id="alpha"] [data-action="reflash"]'), "alpha installed");
+  await until(() => window.document.querySelector('[data-pack-id="beta"] [data-action="reflash"]'), "beta updated");
+
+  const alphaReflash = alphaCard.querySelector('[data-action="reflash"]');
+  const alphaRemove = alphaCard.querySelector('[data-action="remove"]');
+  assert.equal(alphaReflash.textContent, "Reflash");
+  assert.equal(alphaReflash.getAttribute("aria-label"), "Reflash Alpha Pack");
+  assert.equal(alphaRemove.textContent, "Remove");
+  assert.equal(alphaRemove.getAttribute("aria-label"), "Remove Alpha Pack");
+});
+
+test("syncCardConnectButtons updates aria-label across Connecting…/Reconnecting… transitions and falls back to pack.id", async () => {
+  let releaseAutoOpen;
+  const autoOpenGate = new Promise((resolve) => {
+    releaseAutoOpen = resolve;
+  });
+  let releaseManualOpen;
+  const manualOpenGate = new Promise((resolve) => {
+    releaseManualOpen = resolve;
+  });
+
+  const makeGatedFailPort = (gate) => ({
+    getInfo: () => USB_FILTER,
+    async open() {
+      await gate;
+      const err = new Error("Port open denied");
+      err.name = "SecurityError";
+      throw err;
+    },
+    async close() {},
+  });
+
+  const cat = sampleCatalog();
+  const unnamedPack = {
+    ...cat.packs[0],
+    id: "unnamed-pack",
+    name: "",
+  };
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/asset-packs/" });
+  const { window } = dom;
+
+  const fetchMock = async (url) => {
+    if (String(url) === "/api/asset-packs") return Response.json({ packs: [unnamedPack, cat.packs[1]] });
+    return new Response("{}", { status: 404 });
+  };
+
+  Object.defineProperty(window, "isSecureContext", { value: true });
+  const nav = {
+    serial: {
+      requestPort: async () => makeGatedFailPort(manualOpenGate),
+      getPorts: async () => [makeGatedFailPort(autoOpenGate)],
+    },
+  };
+  Object.assign(globalThis, { window, document: window.document, fetch: fetchMock, HTMLElement: window.HTMLElement });
+  Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
+  window.gtag = () => {};
+
+  await import(`../public/js/packs-page.js?${Math.random()}`);
+  const $ = (id) => window.document.getElementById(id);
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+  // During initial auto-reconnect, card connect buttons should expose Reconnecting… + packName
+  const unnamedCard = window.document.querySelector('[data-pack-id="unnamed-pack"]');
+  const betaCard = window.document.querySelector('[data-pack-id="beta"]');
+  const unnamedConnect = unnamedCard.querySelector('[data-action="connect"]');
+  const betaConnect = betaCard.querySelector('[data-action="connect"]');
+
+  await until(() => betaConnect.textContent === "Reconnecting…", "Reconnecting… state");
+  assert.equal(unnamedConnect.textContent, "Reconnecting…");
+  assert.equal(unnamedConnect.getAttribute("aria-label"), "Reconnecting… for unnamed-pack");
+  assert.equal(betaConnect.textContent, "Reconnecting…");
+  assert.equal(betaConnect.getAttribute("aria-label"), "Reconnecting… for Beta Pack");
+
+  // Carousel controls and announcements fall back to pack.id when pack.name is empty
+  assert.equal(unnamedCard.querySelector(".carousel-prev").getAttribute("aria-label"), "Previous preview for unnamed-pack");
+  assert.equal(unnamedCard.querySelector(".carousel-next").getAttribute("aria-label"), "Next preview for unnamed-pack");
+  assert.equal(unnamedCard.querySelector(".pack-dot").getAttribute("aria-label"), "Preview 1 of 2 for unnamed-pack");
+  unnamedCard.querySelector(".carousel-next").click();
+  assert.equal($("a11y-announce-polite").textContent, "unnamed-pack preview 2 of 2");
+
+  // Finish auto-reconnect with open error -> returns to Connect
+  releaseAutoOpen();
+  await until(() => betaConnect.textContent === "Connect", "reverted to Connect");
+  assert.equal(unnamedConnect.getAttribute("aria-label"), "Connect for unnamed-pack");
+  assert.equal(betaConnect.getAttribute("aria-label"), "Connect for Beta Pack");
+
+  // Manual connect transitions to Connecting… and then back to Connect on open error
+  betaConnect.click();
+  await until(() => betaConnect.textContent === "Connecting…", "Connecting… state");
+  assert.equal(unnamedConnect.getAttribute("aria-label"), "Connecting… for unnamed-pack");
+  assert.equal(betaConnect.getAttribute("aria-label"), "Connecting… for Beta Pack");
+
+  releaseManualOpen();
+  await until(() => betaConnect.textContent === "Connect", "back to Connect after error");
+  assert.equal(unnamedConnect.getAttribute("aria-label"), "Connect for unnamed-pack");
+  assert.equal(betaConnect.getAttribute("aria-label"), "Connect for Beta Pack");
 });
 
 test("disconnected pack cards render Connect button when Web Serial is available and connect on click", async () => {
@@ -1226,6 +1382,10 @@ test("/asset-packs/ moves focus to neighbor card or toolbar when single-preview 
   } finally {
     releaseSolo();
   }
+  await until(
+    () => solo.window.document.querySelector('[data-pack-id="beta"] [data-action="reflash"]') !== null,
+    "solo reflash done",
+  );
 });
 
 test("/asset-packs/ renderCards restores focus on filtered action completion and connection changes without stealing toolbar focus", async () => {
