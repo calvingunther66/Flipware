@@ -724,12 +724,15 @@ MU_TEST(mf_classic_dict_readonly_test) {
         mu_assert(key_idx == COUNT_OF(expected_keys), "ReadOnly key count mismatch");
 
         mu_assert(keys_dict_rewind(dict), "ReadOnly rewind failed");
-        mu_assert(
-            keys_dict_get_next_key(dict, key_dut.data, sizeof(MfClassicKey)),
-            "ReadOnly read after rewind failed");
-        mu_assert(
-            memcmp(expected_keys[0].data, key_dut.data, sizeof(MfClassicKey)) == 0,
-            "ReadOnly first key after rewind mismatch");
+        key_idx = 0;
+        while(keys_dict_get_next_key(dict, key_dut.data, sizeof(MfClassicKey))) {
+            mu_assert(key_idx < COUNT_OF(expected_keys), "Unexpected extra key after rewind");
+            mu_assert(
+                memcmp(expected_keys[key_idx].data, key_dut.data, sizeof(MfClassicKey)) == 0,
+                "ReadOnly key after rewind mismatch");
+            key_idx++;
+        }
+        mu_assert(key_idx == COUNT_OF(expected_keys), "ReadOnly key count after rewind mismatch");
 
         keys_dict_free(dict);
 
@@ -997,6 +1000,122 @@ MU_TEST(mf_classic_nested_dict_resume_test) {
 
     keys_dict_free(sys_dict);
     free(bench_keys);
+
+    // 6. Multi-target single-pass batch scan: ascending target order, false-positive resume,
+    //    and key-reuse pruning across user_dict and system_dict
+    const uint32_t batch_cuid = 0x12345678;
+    const MfClassicNestedNonce batch_nonce_a = {
+        .cuid = batch_cuid,
+        .nt_enc = 0x87654321,
+        .par = 0x0E,
+    };
+    const MfClassicNestedNonce batch_nonce_b = {
+        .cuid = batch_cuid,
+        .nt_enc = 0x13579BDF,
+        .par = 0x05,
+    };
+
+    MfClassicKey batch_key_a[2] = {};
+    MfClassicKey batch_key_b = {};
+    MfClassicKey batch_filler[2] = {};
+    size_t found_a_cnt = 0;
+    bool found_b = false;
+    size_t filler_cnt = 0;
+    for(uint64_t v = 0xC00000000001ULL; found_a_cnt < 2 || !found_b || filler_cnt < 2; v++) {
+        MfClassicKey k = {};
+        nfc_test_make_key(v, &k);
+        bool ma = nfc_test_key_matches_nonce(&k, &batch_nonce_a, false);
+        bool mb = nfc_test_key_matches_nonce(&k, &batch_nonce_b, false);
+        if(ma && !mb && found_a_cnt < 2) {
+            batch_key_a[found_a_cnt++] = k;
+        } else if(mb && !ma && !found_b) {
+            batch_key_b = k;
+            found_b = true;
+        } else if(!ma && !mb && filler_cnt < 2) {
+            batch_filler[filler_cnt++] = k;
+        }
+    }
+
+    const MfClassicKey batch_user_keys[] = {batch_filler[0], batch_key_a[0], batch_key_a[1]};
+    const MfClassicKey batch_sys_keys[] = {batch_filler[1], batch_key_b};
+    user_dict = nfc_test_create_dict_with_keys(
+        storage,
+        NFC_APP_MF_CLASSIC_NESTED_USER_DICT_TEST_PATH,
+        batch_user_keys,
+        COUNT_OF(batch_user_keys));
+    sys_dict = nfc_test_create_dict_with_keys(
+        storage,
+        NFC_APP_MF_CLASSIC_NESTED_SYS_DICT_TEST_PATH,
+        batch_sys_keys,
+        COUNT_OF(batch_sys_keys));
+    mu_assert(user_dict != NULL, "batch user_dict alloc failed");
+    mu_assert(sys_dict != NULL, "batch sys_dict alloc failed");
+
+    MfClassicNestedDictBatch batch = {};
+    mu_assert(
+        mf_classic_nested_dict_batch_init(&batch, batch_cuid, 8, false), "batch init failed");
+    mu_assert(
+        mf_classic_nested_dict_batch_add_nonce(
+            &batch, 1, MfClassicKeyTypeA, batch_nonce_a.nt_enc, batch_nonce_a.par),
+        "batch add target 0 failed");
+    mu_assert(
+        mf_classic_nested_dict_batch_add_nonce(
+            &batch, 3, MfClassicKeyTypeB, batch_nonce_b.nt_enc, batch_nonce_b.par),
+        "batch add target 1 failed");
+    mu_assert(
+        mf_classic_nested_dict_batch_add_nonce(
+            &batch, 5, MfClassicKeyTypeA, batch_nonce_a.nt_enc, batch_nonce_a.par),
+        "batch add target 2 failed");
+
+    MfClassicKey batch_out_key = {};
+    size_t batch_matched_idx = 99;
+    ctx.nested_phase = MfClassicNestedPhaseDictAttack;
+
+    // First match (treated as false positive) -> lowest matching target (idx 0: sector 1 KeyA)
+    mu_assert(
+        mf_classic_poller_search_dicts_for_nonce_batch(
+            &ctx, &batch, sys_dict, user_dict, false, &batch_out_key, &batch_matched_idx),
+        "Expected batch_key_a[0]");
+    mu_assert(
+        memcmp(batch_out_key.data, batch_key_a[0].data, sizeof(MfClassicKey)) == 0,
+        "Wrong batch key #0");
+    mu_assert(batch_matched_idx == 0, "Expected lowest matching target idx 0");
+
+    // Resume after false positive -> advances to batch_key_a[1] without rewinding
+    ctx.nested_phase = MfClassicNestedPhaseDictAttackResume;
+    mu_assert(
+        mf_classic_poller_search_dicts_for_nonce_batch(
+            &ctx, &batch, sys_dict, user_dict, false, &batch_out_key, &batch_matched_idx),
+        "Expected batch_key_a[1]");
+    mu_assert(
+        memcmp(batch_out_key.data, batch_key_a[1].data, sizeof(MfClassicKey)) == 0,
+        "Wrong batch key #1");
+    mu_assert(batch_matched_idx == 0, "Expected lowest matching target idx 0 on resume");
+
+    // Simulate key-reuse resolving both idx 0 and idx 2
+    batch.targets[0].resolved = true;
+    batch.targets[2].resolved = true;
+
+    // Resume crosses user_dict EOF into system_dict -> matches idx 1 (sector 3 KeyB)
+    mu_assert(
+        mf_classic_poller_search_dicts_for_nonce_batch(
+            &ctx, &batch, sys_dict, user_dict, false, &batch_out_key, &batch_matched_idx),
+        "Expected batch_key_b");
+    mu_assert(
+        memcmp(batch_out_key.data, batch_key_b.data, sizeof(MfClassicKey)) == 0,
+        "Wrong batch key #2");
+    mu_assert(batch_matched_idx == 1, "Expected target idx 1");
+
+    // All targets resolved -> immediate false return
+    batch.targets[1].resolved = true;
+    mu_assert(
+        !mf_classic_poller_search_dicts_for_nonce_batch(
+            &ctx, &batch, sys_dict, user_dict, false, &batch_out_key, &batch_matched_idx),
+        "Expected false once all targets resolved");
+
+    mf_classic_nested_dict_batch_free(&batch);
+    keys_dict_free(user_dict);
+    keys_dict_free(sys_dict);
 
     storage_simply_remove(storage, NFC_APP_MF_CLASSIC_NESTED_USER_DICT_TEST_PATH);
     storage_simply_remove(storage, NFC_APP_MF_CLASSIC_NESTED_SYS_DICT_TEST_PATH);

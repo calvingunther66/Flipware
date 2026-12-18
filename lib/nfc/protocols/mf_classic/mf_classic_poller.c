@@ -87,6 +87,9 @@ void mf_classic_poller_free(MfClassicPoller* instance) {
             dict_attack_ctx->nested_nonce.nonces = NULL;
             dict_attack_ctx->nested_nonce.count = 0;
         }
+
+        // Free the nested dictionary batch if allocated
+        mf_classic_nested_dict_batch_free(&dict_attack_ctx->nested_dict_batch);
     }
 
     free(instance);
@@ -1614,11 +1617,296 @@ MfClassicKey* mf_classic_poller_search_dicts_for_nonce_key(
     return NULL;
 }
 
+bool mf_classic_nested_dict_batch_init(
+    MfClassicNestedDictBatch* batch,
+    uint32_t cuid,
+    uint8_t sectors_total,
+    bool is_weak) {
+    furi_assert(batch);
+
+    mf_classic_nested_dict_batch_free(batch);
+
+    size_t target_capacity = (size_t)sectors_total * 2;
+    uint8_t nonces_per_target = is_weak ? 1 : MF_CLASSIC_NESTED_DICT_HARD_NONCE_COUNT;
+    if(target_capacity == 0) {
+        return false;
+    }
+
+    size_t targets_bytes = target_capacity * sizeof(MfClassicNestedDictTarget);
+    size_t nonces_bytes = target_capacity * nonces_per_target * sizeof(MfClassicNestedDictNonce);
+
+    MfClassicNestedDictTarget* targets = malloc(targets_bytes);
+    if(!targets) {
+        return false;
+    }
+
+    MfClassicNestedDictNonce* nonces = malloc(nonces_bytes);
+    if(!nonces) {
+        free(targets);
+        return false;
+    }
+
+    memset(targets, 0, targets_bytes);
+    memset(nonces, 0, nonces_bytes);
+
+    batch->cuid = cuid;
+    batch->targets = targets;
+    batch->nonces = nonces;
+    batch->target_count = 0;
+    batch->target_capacity = target_capacity;
+    batch->nonces_per_target = nonces_per_target;
+    batch->active = true;
+    batch->collection_done = false;
+    batch->has_candidate = false;
+    batch->scan_exhausted = false;
+    batch->matched_target_index = 0;
+    return true;
+}
+
+void mf_classic_nested_dict_batch_free(MfClassicNestedDictBatch* batch) {
+    furi_assert(batch);
+
+    if(batch->targets) {
+        free(batch->targets);
+        batch->targets = NULL;
+    }
+    if(batch->nonces) {
+        free(batch->nonces);
+        batch->nonces = NULL;
+    }
+    batch->cuid = 0;
+    batch->target_count = 0;
+    batch->target_capacity = 0;
+    batch->nonces_per_target = 0;
+    batch->active = false;
+    batch->collection_done = false;
+    batch->has_candidate = false;
+    batch->scan_exhausted = false;
+    batch->matched_target_index = 0;
+}
+
+bool mf_classic_nested_dict_batch_add_nonce(
+    MfClassicNestedDictBatch* batch,
+    uint8_t sector,
+    MfClassicKeyType key_type,
+    uint32_t nt_enc,
+    uint8_t par) {
+    furi_assert(batch);
+    if(!batch->active || !batch->targets || !batch->nonces || batch->nonces_per_target == 0) {
+        return false;
+    }
+
+    size_t target_idx = 0;
+    if(batch->target_count > 0 && batch->targets[batch->target_count - 1].sector == sector &&
+       batch->targets[batch->target_count - 1].key_type == (uint8_t)key_type) {
+        target_idx = batch->target_count - 1;
+    } else {
+        if(batch->target_count >= batch->target_capacity) {
+            return false;
+        }
+        target_idx = batch->target_count++;
+        batch->targets[target_idx].sector = sector;
+        batch->targets[target_idx].key_type = (uint8_t)key_type;
+        batch->targets[target_idx].nonce_count = 0;
+        batch->targets[target_idx].resolved = false;
+    }
+
+    MfClassicNestedDictTarget* target = &batch->targets[target_idx];
+    if(target->nonce_count >= batch->nonces_per_target) {
+        return false;
+    }
+
+    size_t nonce_idx = target_idx * batch->nonces_per_target + target->nonce_count;
+    batch->nonces[nonce_idx].nt_enc = nt_enc;
+    batch->nonces[nonce_idx].par = par;
+    target->nonce_count++;
+    return true;
+}
+
+static void mf_classic_nested_dict_batch_drop_incomplete_target(
+    MfClassicNestedDictBatch* batch,
+    uint8_t sector,
+    MfClassicKeyType key_type) {
+    if(!batch->active || batch->target_count == 0) {
+        return;
+    }
+    MfClassicNestedDictTarget* last = &batch->targets[batch->target_count - 1];
+    if(last->sector == sector && last->key_type == (uint8_t)key_type &&
+       last->nonce_count < batch->nonces_per_target) {
+        batch->target_count--;
+    }
+}
+
+static size_t mf_classic_nested_dict_batch_prune_resolved(
+    MfClassicNestedDictBatch* batch,
+    const MfClassicData* data) {
+    size_t unresolved = 0;
+    for(size_t i = 0; i < batch->target_count; i++) {
+        MfClassicNestedDictTarget* target = &batch->targets[i];
+        if(!target->resolved && mf_classic_is_key_found(data, target->sector, target->key_type)) {
+            target->resolved = true;
+        }
+        if(!target->resolved) {
+            unresolved++;
+        }
+    }
+    return unresolved;
+}
+
+static bool mf_classic_poller_key_matches_target_nonces(
+    uint32_t cuid,
+    const MfClassicNestedDictNonce* nonces,
+    uint8_t nonce_count,
+    MfClassicKey key,
+    bool is_weak) {
+    if(nonce_count == 0) {
+        return false;
+    }
+    for(uint8_t j = 0; j < nonce_count; j++) {
+        uint32_t nt_enc_plain = crypto1_decrypt_nt_enc(cuid, nonces[j].nt_enc, key);
+        if(is_weak && !crypto1_is_weak_prng_nonce(nt_enc_plain)) {
+            return false;
+        }
+        if(!crypto1_nonce_matches_encrypted_parity_bits(
+               nt_enc_plain, nt_enc_plain ^ nonces[j].nt_enc, nonces[j].par)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool mf_classic_poller_search_dicts_for_nonce_batch(
+    MfClassicPollerDictAttackContext* dict_attack_ctx,
+    const MfClassicNestedDictBatch* batch,
+    KeysDict* system_dict,
+    KeysDict* user_dict,
+    bool is_weak,
+    MfClassicKey* key_out,
+    size_t* matched_target_index_out) {
+    furi_assert(dict_attack_ctx);
+    furi_assert(batch);
+    furi_assert(key_out);
+    furi_assert(matched_target_index_out);
+
+    MfClassicKey stack_key;
+    KeysDict* dicts[] = {user_dict, system_dict};
+    bool is_resumed = dict_attack_ctx->nested_phase == MfClassicNestedPhaseDictAttackResume;
+
+    if(!is_resumed) {
+        for(size_t i = 0; i < COUNT_OF(dicts); i++) {
+            if(dicts[i]) keys_dict_rewind(dicts[i]);
+        }
+        dict_attack_ctx->nested_dict_index = 0;
+    }
+
+    bool has_unresolved = false;
+    for(size_t t = 0; t < batch->target_count; t++) {
+        if(!batch->targets[t].resolved && batch->targets[t].nonce_count > 0) {
+            has_unresolved = true;
+            break;
+        }
+    }
+    if(!has_unresolved) {
+        dict_attack_ctx->nested_dict_index = COUNT_OF(dicts);
+        return false;
+    }
+
+    for(size_t i = dict_attack_ctx->nested_dict_index; i < COUNT_OF(dicts); i++) {
+        dict_attack_ctx->nested_dict_index = i;
+        if(!dicts[i]) continue;
+        while(keys_dict_get_next_key(dicts[i], stack_key.data, sizeof(MfClassicKey))) {
+            for(size_t t = 0; t < batch->target_count; t++) {
+                const MfClassicNestedDictTarget* target = &batch->targets[t];
+                if(target->resolved || target->nonce_count == 0) continue;
+                const MfClassicNestedDictNonce* target_nonces =
+                    &batch->nonces[t * batch->nonces_per_target];
+                if(mf_classic_poller_key_matches_target_nonces(
+                       batch->cuid, target_nonces, target->nonce_count, stack_key, is_weak)) {
+                    *key_out = stack_key;
+                    *matched_target_index_out = t;
+                    return true;
+                }
+            }
+        }
+    }
+
+    dict_attack_ctx->nested_dict_index = COUNT_OF(dicts);
+    return false;
+}
+
+static void mf_classic_nested_dict_attack_finish(MfClassicPoller* instance) {
+    MfClassicPollerDictAttackContext* dict_attack_ctx = &instance->mode_ctx.dict_attack_ctx;
+
+    mf_classic_nested_dict_batch_free(&dict_attack_ctx->nested_dict_batch);
+    if(dict_attack_ctx->nested_nonce.nonces) {
+        free(dict_attack_ctx->nested_nonce.nonces);
+        dict_attack_ctx->nested_nonce.nonces = NULL;
+        dict_attack_ctx->nested_nonce.count = 0;
+    }
+    if(dict_attack_ctx->mf_classic_system_dict) {
+        keys_dict_free(dict_attack_ctx->mf_classic_system_dict);
+        dict_attack_ctx->mf_classic_system_dict = NULL;
+    }
+    if(dict_attack_ctx->mf_classic_user_dict) {
+        keys_dict_free(dict_attack_ctx->mf_classic_user_dict);
+        dict_attack_ctx->mf_classic_user_dict = NULL;
+    }
+    dict_attack_ctx->nested_target_key = 0;
+    dict_attack_ctx->attempt_count = 0;
+    if(mf_classic_is_card_read(instance->data)) {
+        // All keys have been collected
+        FURI_LOG_D(TAG, "All keys collected and sectors read");
+        dict_attack_ctx->nested_phase = MfClassicNestedPhaseFinished;
+        instance->state = MfClassicPollerStateSuccess;
+        return;
+    }
+    if(dict_attack_ctx->backdoor == MfClassicBackdoorAuth3) {
+        // Skip initial calibration for static encrypted backdoored tags
+        dict_attack_ctx->calibrated = true;
+    }
+    dict_attack_ctx->nested_phase = MfClassicNestedPhaseCalibrate;
+    instance->state = MfClassicPollerStateNestedController;
+}
+
 NfcCommand mf_classic_poller_handler_nested_dict_attack(MfClassicPoller* instance) {
     // TODO FL-3926: Handle when nonce is not collected (retry counter? Do not increment nested_target_key)
     // TODO FL-3926: Look into using MfClassicNt more
     NfcCommand command = NfcCommandContinue;
     MfClassicPollerDictAttackContext* dict_attack_ctx = &instance->mode_ctx.dict_attack_ctx;
+    MfClassicNestedDictBatch* batch = &dict_attack_ctx->nested_dict_batch;
+    bool is_weak = dict_attack_ctx->prng_type == MfClassicPrngTypeWeak;
+
+    if(batch->active && batch->collection_done) {
+        MfClassicKey key_candidate;
+        size_t matched_target_index = 0;
+        if(mf_classic_poller_search_dicts_for_nonce_batch(
+               dict_attack_ctx,
+               batch,
+               dict_attack_ctx->mf_classic_system_dict,
+               dict_attack_ctx->mf_classic_user_dict,
+               is_weak,
+               &key_candidate,
+               &matched_target_index)) {
+            const MfClassicNestedDictTarget* target = &batch->targets[matched_target_index];
+            FURI_LOG_I(
+                TAG,
+                "Found key candidate %06llx for sector %u key %s",
+                bit_lib_bytes_to_num_be(key_candidate.data, sizeof(MfClassicKey)),
+                target->sector,
+                (target->key_type == MfClassicKeyTypeA) ? "A" : "B");
+            dict_attack_ctx->current_key = key_candidate;
+            dict_attack_ctx->reuse_key_sector = target->sector;
+            dict_attack_ctx->current_key_type = target->key_type;
+            batch->matched_target_index = matched_target_index;
+            batch->has_candidate = true;
+            batch->scan_exhausted = false;
+        } else {
+            batch->has_candidate = false;
+            batch->scan_exhausted = true;
+        }
+        instance->state = MfClassicPollerStateNestedController;
+        return command;
+    }
 
     do {
         uint8_t block =
@@ -1629,7 +1917,6 @@ NfcCommand mf_classic_poller_handler_nested_dict_attack(MfClassicPoller* instanc
         MfClassicError error;
 
         bool use_backdoor_for_initial_auth = (dict_attack_ctx->backdoor != MfClassicBackdoorNone);
-        bool is_weak = dict_attack_ctx->prng_type == MfClassicPrngTypeWeak;
         bool is_last_iter_for_hard_key =
             ((!is_weak) && ((dict_attack_ctx->nested_target_key % 8) == 7));
         MfClassicKeyType target_key_type =
@@ -1641,8 +1928,11 @@ NfcCommand mf_classic_poller_handler_nested_dict_attack(MfClassicPoller* instanc
         uint8_t target_block = mf_classic_get_sector_trailer_num_by_sector(target_sector);
         uint8_t parity = 0;
 
-        if(((is_weak) && (dict_attack_ctx->nested_nonce.count == 0)) ||
-           ((!is_weak) && (dict_attack_ctx->nested_nonce.count < 8))) {
+        bool should_collect_nonce = batch->active ||
+                                    (((is_weak) && (dict_attack_ctx->nested_nonce.count == 0)) ||
+                                     ((!is_weak) && (dict_attack_ctx->nested_nonce.count < 8)));
+
+        if(should_collect_nonce) {
             // Step 1: Perform full authentication once
             error = mf_classic_poller_auth(
                 instance,
@@ -1683,25 +1973,36 @@ NfcCommand mf_classic_poller_handler_nested_dict_attack(MfClassicPoller* instanc
                 parity = (parity << 1) | (((parity_data[0] >> i) & 0x01) ^ 0x01);
             }
 
-            bool success = add_nested_nonce(
-                &dict_attack_ctx->nested_nonce,
-                cuid,
-                dict_attack_ctx->nested_target_key,
-                0,
-                nt_enc,
-                parity,
-                0);
-            if(!success) {
-                FURI_LOG_E(TAG, "Failed to add nested nonce to array. OOM?");
-                dict_attack_ctx->auth_passed = false;
-                break;
+            if(batch->active) {
+                bool success = mf_classic_nested_dict_batch_add_nonce(
+                    batch, target_sector, target_key_type, nt_enc, parity);
+                if(!success) {
+                    FURI_LOG_E(TAG, "Failed to add nested nonce to batch");
+                    dict_attack_ctx->auth_passed = false;
+                    break;
+                }
+            } else {
+                bool success = add_nested_nonce(
+                    &dict_attack_ctx->nested_nonce,
+                    cuid,
+                    dict_attack_ctx->nested_target_key,
+                    0,
+                    nt_enc,
+                    parity,
+                    0);
+                if(!success) {
+                    FURI_LOG_E(TAG, "Failed to add nested nonce to array. OOM?");
+                    dict_attack_ctx->auth_passed = false;
+                    break;
+                }
             }
 
             dict_attack_ctx->auth_passed = true;
         }
-        // If we have sufficient nonces, search the dictionaries for the key
-        if((is_weak && (dict_attack_ctx->nested_nonce.count == 1)) ||
-           (is_last_iter_for_hard_key && (dict_attack_ctx->nested_nonce.count == 8))) {
+        // Fallback single-target path: search dictionaries immediately when nonces are ready
+        if(!batch->active &&
+           ((is_weak && (dict_attack_ctx->nested_nonce.count == 1)) ||
+            (is_last_iter_for_hard_key && (dict_attack_ctx->nested_nonce.count == 8)))) {
             // Identify key candidates
             MfClassicKey* key_candidate = mf_classic_poller_search_dicts_for_nonce_key(
                 dict_attack_ctx,
@@ -1933,7 +2234,19 @@ NfcCommand mf_classic_poller_handler_nested_controller(MfClassicPoller* instance
     uint16_t dict_target_key_max = (dict_attack_ctx->prng_type == MfClassicPrngTypeWeak) ?
                                        (instance->sectors_total * 2) :
                                        (instance->sectors_total * 16);
+    MfClassicNestedDictBatch* batch = &dict_attack_ctx->nested_dict_batch;
     if(dict_attack_ctx->nested_phase == MfClassicNestedPhaseDictAttackVerify) {
+        if(batch->active) {
+            size_t unresolved_count =
+                mf_classic_nested_dict_batch_prune_resolved(batch, instance->data);
+            if(unresolved_count == 0 || mf_classic_is_card_read(instance->data)) {
+                mf_classic_nested_dict_attack_finish(instance);
+                return command;
+            }
+            dict_attack_ctx->nested_phase = MfClassicNestedPhaseDictAttackResume;
+            instance->state = MfClassicPollerStateNestedDictAttack;
+            return command;
+        }
         if(!(mf_classic_nested_is_target_key_found(instance, true)) &&
            (dict_attack_ctx->nested_nonce.count > 0)) {
             dict_attack_ctx->nested_phase = MfClassicNestedPhaseDictAttackResume;
@@ -1951,11 +2264,8 @@ NfcCommand mf_classic_poller_handler_nested_controller(MfClassicPoller* instance
             dict_attack_ctx->nested_phase = MfClassicNestedPhaseDictAttack;
         }
     }
-    if((dict_attack_ctx->nested_phase == MfClassicNestedPhaseDictAttack ||
-        dict_attack_ctx->nested_phase == MfClassicNestedPhaseDictAttackResume) &&
-       (dict_attack_ctx->nested_target_key < dict_target_key_max)) {
-        bool is_last_iter_for_hard_key =
-            ((!is_weak) && ((dict_attack_ctx->nested_target_key % 8) == 7));
+    if(dict_attack_ctx->nested_phase == MfClassicNestedPhaseDictAttack ||
+       dict_attack_ctx->nested_phase == MfClassicNestedPhaseDictAttackResume) {
         if(initial_dict_attack_iter) {
             // Emit data update before opening dictionaries so the app releases its handle
             command = mf_classic_poller_handle_data_update(instance);
@@ -1977,66 +2287,113 @@ NfcCommand mf_classic_poller_handler_nested_controller(MfClassicPoller* instance
                         KeysDictModeOpenExistingReadOnly,
                         sizeof(MfClassicKey)) :
                     NULL;
+
+            uint32_t cuid = iso14443_3a_get_cuid(instance->data->iso14443_3a_data);
+            if(!mf_classic_nested_dict_batch_init(batch, cuid, instance->sectors_total, is_weak)) {
+                FURI_LOG_W(
+                    TAG,
+                    "Failed to allocate nested dict batch, falling back to single-target scan");
+            }
         }
-        if((is_weak && (dict_attack_ctx->nested_nonce.count == 1)) ||
-           (is_last_iter_for_hard_key && (dict_attack_ctx->nested_nonce.count == 8))) {
-            // Key verify and reuse
-            dict_attack_ctx->nested_phase = MfClassicNestedPhaseDictAttackVerify;
-            dict_attack_ctx->auth_passed = false;
-            instance->state = MfClassicPollerStateKeyReuseStartNoOffset;
-            return command;
-        } else if(dict_attack_ctx->nested_phase == MfClassicNestedPhaseDictAttackResume) {
-            dict_attack_ctx->nested_phase = MfClassicNestedPhaseDictAttack;
+        if(batch->active) {
+            if(batch->collection_done) {
+                if(batch->has_candidate) {
+                    batch->has_candidate = false;
+                    dict_attack_ctx->nested_phase = MfClassicNestedPhaseDictAttackVerify;
+                    dict_attack_ctx->auth_passed = false;
+                    instance->state = MfClassicPollerStateKeyReuseStartNoOffset;
+                    return command;
+                }
+                mf_classic_nested_dict_attack_finish(instance);
+                return command;
+            }
+            if(!(dict_attack_ctx->auth_passed)) {
+                dict_attack_ctx->attempt_count++;
+            } else if(!(initial_dict_attack_iter)) {
+                dict_attack_ctx->nested_target_key++;
+                dict_attack_ctx->attempt_count = 0;
+            }
             dict_attack_ctx->auth_passed = true;
-        }
-        if(!(dict_attack_ctx->auth_passed)) {
-            dict_attack_ctx->attempt_count++;
-        } else if(!(initial_dict_attack_iter)) {
-            dict_attack_ctx->nested_target_key++;
-            dict_attack_ctx->attempt_count = 0;
-        }
-        dict_attack_ctx->auth_passed = true;
-        if(dict_attack_ctx->nested_target_key == dict_target_key_max) {
-            if(dict_attack_ctx->mf_classic_system_dict) {
-                keys_dict_free(dict_attack_ctx->mf_classic_system_dict);
-                dict_attack_ctx->mf_classic_system_dict = NULL;
+            if(dict_attack_ctx->attempt_count >= 3) {
+                // Unpredictable, skip this target key
+                FURI_LOG_E(TAG, "Failed to collect nonce, skipping key");
+                MfClassicKeyType target_key_type =
+                    (((is_weak) && ((dict_attack_ctx->nested_target_key % 2) == 0)) ||
+                     ((!is_weak) && ((dict_attack_ctx->nested_target_key % 16) < 8))) ?
+                        MfClassicKeyTypeA :
+                        MfClassicKeyTypeB;
+                uint8_t target_sector = dict_attack_ctx->nested_target_key / (is_weak ? 2 : 16);
+                mf_classic_nested_dict_batch_drop_incomplete_target(
+                    batch, target_sector, target_key_type);
+                if(is_weak) {
+                    dict_attack_ctx->nested_target_key++;
+                } else {
+                    dict_attack_ctx->nested_target_key =
+                        ((dict_attack_ctx->nested_target_key / 8) + 1) * 8;
+                }
+                dict_attack_ctx->attempt_count = 0;
             }
-            if(dict_attack_ctx->mf_classic_user_dict) {
-                keys_dict_free(dict_attack_ctx->mf_classic_user_dict);
-                dict_attack_ctx->mf_classic_user_dict = NULL;
-            }
-            dict_attack_ctx->nested_target_key = 0;
-            if(mf_classic_is_card_read(instance->data)) {
-                // All keys have been collected
-                FURI_LOG_D(TAG, "All keys collected and sectors read");
-                dict_attack_ctx->nested_phase = MfClassicNestedPhaseFinished;
-                instance->state = MfClassicPollerStateSuccess;
+            if(dict_attack_ctx->nested_target_key >= dict_target_key_max) {
+                batch->collection_done = true;
+                if(batch->target_count == 0) {
+                    mf_classic_nested_dict_attack_finish(instance);
+                    return command;
+                }
+                dict_attack_ctx->nested_phase = MfClassicNestedPhaseDictAttack;
+                instance->state = MfClassicPollerStateNestedDictAttack;
                 return command;
             }
-            if(dict_attack_ctx->backdoor == MfClassicBackdoorAuth3) {
-                // Skip initial calibration for static encrypted backdoored tags
-                dict_attack_ctx->calibrated = true;
+            if(dict_attack_ctx->attempt_count == 0) {
+                if(mf_classic_nested_is_target_key_found(instance, true)) {
+                    instance->state = MfClassicPollerStateNestedController;
+                    return command;
+                }
             }
-            dict_attack_ctx->nested_phase = MfClassicNestedPhaseCalibrate;
-            instance->state = MfClassicPollerStateNestedController;
+            instance->state = MfClassicPollerStateNestedDictAttack;
             return command;
         }
-        if(dict_attack_ctx->attempt_count == 0) {
-            // Check if the nested target key is a known key
-            if(mf_classic_nested_is_target_key_found(instance, true)) {
-                // Continue to next key
-                instance->state = MfClassicPollerStateNestedController;
+        if(dict_attack_ctx->nested_target_key < dict_target_key_max) {
+            bool is_last_iter_for_hard_key =
+                ((!is_weak) && ((dict_attack_ctx->nested_target_key % 8) == 7));
+            if((is_weak && (dict_attack_ctx->nested_nonce.count == 1)) ||
+               (is_last_iter_for_hard_key && (dict_attack_ctx->nested_nonce.count == 8))) {
+                // Key verify and reuse
+                dict_attack_ctx->nested_phase = MfClassicNestedPhaseDictAttackVerify;
+                dict_attack_ctx->auth_passed = false;
+                instance->state = MfClassicPollerStateKeyReuseStartNoOffset;
+                return command;
+            } else if(dict_attack_ctx->nested_phase == MfClassicNestedPhaseDictAttackResume) {
+                dict_attack_ctx->nested_phase = MfClassicNestedPhaseDictAttack;
+                dict_attack_ctx->auth_passed = true;
+            }
+            if(!(dict_attack_ctx->auth_passed)) {
+                dict_attack_ctx->attempt_count++;
+            } else if(!(initial_dict_attack_iter)) {
+                dict_attack_ctx->nested_target_key++;
+                dict_attack_ctx->attempt_count = 0;
+            }
+            dict_attack_ctx->auth_passed = true;
+            if(dict_attack_ctx->nested_target_key == dict_target_key_max) {
+                mf_classic_nested_dict_attack_finish(instance);
                 return command;
             }
+            if(dict_attack_ctx->attempt_count == 0) {
+                // Check if the nested target key is a known key
+                if(mf_classic_nested_is_target_key_found(instance, true)) {
+                    // Continue to next key
+                    instance->state = MfClassicPollerStateNestedController;
+                    return command;
+                }
+            }
+            if(dict_attack_ctx->attempt_count >= 3) {
+                // Unpredictable, skip
+                FURI_LOG_E(TAG, "Failed to collect nonce, skipping key");
+                dict_attack_ctx->nested_target_key++;
+                dict_attack_ctx->attempt_count = 0;
+            }
+            instance->state = MfClassicPollerStateNestedDictAttack;
+            return command;
         }
-        if(dict_attack_ctx->attempt_count >= 3) {
-            // Unpredictable, skip
-            FURI_LOG_E(TAG, "Failed to collect nonce, skipping key");
-            dict_attack_ctx->nested_target_key++;
-            dict_attack_ctx->attempt_count = 0;
-        }
-        instance->state = MfClassicPollerStateNestedDictAttack;
-        return command;
     }
     // Calibration
     bool initial_collect_nt_enc_iter = false;
