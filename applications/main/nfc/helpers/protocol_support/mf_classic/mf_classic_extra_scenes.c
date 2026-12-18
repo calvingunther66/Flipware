@@ -727,7 +727,7 @@ static void mf_classic_scene_mfkey_complete_on_enter(NfcApp* instance) {
             AlignCenter,
             AlignTop,
             FontSecondary,
-            "Now use Mfkey32 to extract \nkeys: r.flipper.net/nfc-tools");
+            "Now use Mfkey32 to extract \nkeys: flipware-fw.dev/nfc/");
         widget_add_icon_element(instance->widget, 50, 39, &I_MFKey_qr_25x25);
         widget_add_button_element(
             instance->widget,

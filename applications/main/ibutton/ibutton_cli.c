@@ -2,6 +2,8 @@
 #include <furi_hal.h>
 
 #include <cli/cli_main_commands.h>
+#include <notification/notification.h>
+#include <notification/notification_messages.h>
 #include <toolbox/args.h>
 #include <toolbox/pipe.h>
 
@@ -120,6 +122,15 @@ typedef struct {
     iButtonWorkerWriteResult result;
 } iButtonWriteContext;
 
+static void ibutton_cli_format_error(FuriString* error) {
+    furi_string_replace_all_str(error, "\e#", "");
+    furi_string_replace_all_str(error, "\e!", "");
+    furi_string_replace_all_str(error, "\n", "\r\n");
+    if(furi_string_empty(error)) {
+        furi_string_set(error, "This key cannot be written");
+    }
+}
+
 static void ibutton_cli_worker_write_cb(void* context, iButtonWorkerWriteResult result) {
     furi_assert(context);
     iButtonWriteContext* write_context = (iButtonWriteContext*)context;
@@ -166,7 +177,14 @@ void ibutton_cli_write(PipeSide* pipe, FuriString* args) {
                     printf("Write success\r\n");
                     break;
                 } else if(write_context.result == iButtonWorkerWriteCannotWrite) {
-                    printf("Write fail\r\n");
+                    FuriString* error = furi_string_alloc();
+                    ibutton_protocols_render_error(protocols, key, error);
+                    ibutton_cli_format_error(error);
+                    printf("Write fail: %s\r\n", furi_string_get_cstr(error));
+                    furi_string_free(error);
+                    NotificationApp* notification = furi_record_open(RECORD_NOTIFICATION);
+                    notification_message(notification, &sequence_error);
+                    furi_record_close(RECORD_NOTIFICATION);
                     break;
                 } else if(write_context.result == iButtonWorkerWriteNoEnabledTarget) {
                     // The setting can only be changed on the device, so name the screen.

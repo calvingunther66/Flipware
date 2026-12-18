@@ -20,7 +20,7 @@ import {
   installApp,
   uninstallApp,
 } from "./flipper/apps.js";
-import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable } from "./flipper/focus.js";
+import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable, createDialogFocus } from "./flipper/focus.js";
 import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 import { initLogToolbar } from "./log-toolbar.js";
@@ -59,7 +59,6 @@ const state = {
   errors: new Map(), // app.id -> string
   launching: new Set(), // app.id currently launching
   detailAppId: null,
-  detailTriggerEl: null,
   detailCache: new Map(), // uid -> detail payload
 };
 
@@ -1144,6 +1143,11 @@ function patchAppRow(appId) {
 
 // ---- App Detail Modal ----------------------------------------------------
 
+const detailDialogFocus = createDialogFocus({
+  container: () => $("app-list"),
+  fallback: () => appToolbarFallbacks(),
+});
+
 function isDialogOpen(dialog) {
   return Boolean(dialog && (dialog.open || dialog.hasAttribute("open")));
 }
@@ -1162,24 +1166,33 @@ function renderDetailModalActions(app) {
     }
   }
   if (!actionsEl) return;
-  actionsEl.textContent = "";
+
+  const active = document.activeElement;
+  const hadActionFocus = Boolean(active && actionsEl.contains(active));
+  const prevKey = hadActionFocus ? captureFocusKey(actionsEl) : null;
 
   const dl = document.createElement("a");
   dl.className = "btn btn-sm app-detail-download";
+  dl.dataset.focusKey = `detail:${app.id}:download`;
   dl.href = downloadUrlFor(app);
   dl.download = app.file || "";
   dl.textContent = "Download .fap";
   const appName = app.name || app.id || app.file;
   if (appName) dl.setAttribute("aria-label", `Download .fap for ${appName}`);
   dl.addEventListener("click", () => track("apps_download", { app: app.id, category: app.category }));
-  actionsEl.append(dl);
 
   const right = document.createElement("div");
   right.className = "app-detail-actions-right";
-  if (isWebSerialAvailable()) {
-    right.append(...buildInstallButton(app));
+  const newBtns = isWebSerialAvailable() ? buildInstallButton(app) : [];
+  right.append(...newBtns);
+
+  actionsEl.textContent = "";
+  actionsEl.append(dl, right);
+
+  if (hadActionFocus) {
+    const firstEnabled = newBtns.find((b) => isFocusable(b)) || null;
+    restoreFocusKey(actionsEl, prevKey, [firstEnabled, dl, $("app-detail-close")]);
   }
-  actionsEl.append(right);
 }
 
 function renderDetailModalIfOpen(appId) {
@@ -1243,7 +1256,7 @@ async function openAppDetail(app, triggerEl = null) {
   if (!dialog || !app) return;
 
   state.detailAppId = app.id;
-  state.detailTriggerEl = triggerEl || document.activeElement;
+  detailDialogFocus.capture(dialog, { trigger: triggerEl });
 
   const iconBox = $("app-detail-icon");
   if (iconBox) {
@@ -1298,6 +1311,7 @@ async function openAppDetail(app, triggerEl = null) {
   renderDetailModalActions(app);
 
   if (!isDialogOpen(dialog)) {
+    dialog.hidden = false;
     if (typeof dialog.showModal === "function") {
       try {
         dialog.showModal();
@@ -1334,21 +1348,8 @@ async function openAppDetail(app, triggerEl = null) {
 function closeAppDetail() {
   const dialog = $("app-detail-dialog");
   if (!dialog || !isDialogOpen(dialog)) return;
-  if (typeof dialog.close === "function") {
-    try {
-      dialog.close();
-    } catch {
-      dialog.removeAttribute("open");
-    }
-  } else {
-    dialog.removeAttribute("open");
-  }
-  const trigger = state.detailTriggerEl;
   state.detailAppId = null;
-  state.detailTriggerEl = null;
-  if (trigger && typeof trigger.focus === "function" && trigger.isConnected) {
-    trigger.focus();
-  }
+  detailDialogFocus.close(dialog);
 }
 
 function setupDetailDialog() {
