@@ -25,7 +25,7 @@ size_t test_icon_paths_count = 0;
  * In-memory mock Storage with strict IPC accounting and 1-to-1 open/close checks
  * -------------------------------------------------------------------------- */
 
-#define MOCK_MAX_NODES 256
+#define MOCK_MAX_NODES 512
 #define MOCK_MAX_NAME  128
 #define MOCK_MAX_PATH  256
 #define MOCK_MAX_DATA  128
@@ -37,6 +37,7 @@ typedef struct {
     bool is_dir;
     uint8_t data[MOCK_MAX_DATA];
     size_t size;
+    uint64_t reported_size;
 } MockNode;
 
 struct File {
@@ -112,6 +113,7 @@ static int mock_add_node(
     n->is_dir = is_dir;
     n->size = size;
     if(data && size > 0) memcpy(n->data, data, size);
+    n->reported_size = 0;
 
     const char* slash = strrchr(path, '/');
     if(slash == NULL || slash == path) {
@@ -145,6 +147,12 @@ static void mock_mkdir_p(Storage* s, const char* path) {
     if(mock_find_node(s, buf) < 0) {
         mock_add_node(s, buf, true, NULL, 0, false);
     }
+}
+
+static void mock_set_reported_size(Storage* s, const char* path, uint64_t reported_size) {
+    int idx = mock_find_node(s, path);
+    assert(idx >= 0);
+    s->nodes[idx].reported_size = reported_size;
 }
 
 static void mock_add_bmx(Storage* s, const char* path, int32_t w, int32_t h, uint8_t tag) {
@@ -288,7 +296,8 @@ bool storage_file_close(File* file) {
 uint64_t storage_file_size(File* file) {
     assert(file->is_open && file->node_idx >= 0);
     file->storage->file_size_calls++;
-    return file->storage->nodes[file->node_idx].size;
+    const MockNode* n = &file->storage->nodes[file->node_idx];
+    return n->reported_size ? n->reported_size : n->size;
 }
 
 size_t storage_file_read(File* file, void* buff, size_t bytes_to_read) {
@@ -793,6 +802,253 @@ static void test_missing_directories(void) {
     printf("  [PASS] missing pack, missing Fonts/, and missing Icons/ directories handled cleanly\n");
 }
 
+static void test_animated_icon_meta_bounds(void) {
+    const struct {
+        int32_t w;
+        int32_t h;
+        int32_t fps;
+        int32_t frame_count;
+    } invalid_cases[] = {
+        {14, 14, 6, 0x40000000},      /* 32-bit multiplication overflow */
+        {14, 14, 6, UINT8_MAX + 1},   /* exceeds Icon.frame_count (uint8_t) */
+        {14, 14, 6, 0},               /* zero frames */
+        {14, 14, 6, -1},              /* negative frames */
+        {0, 14, 6, 2},                /* zero width */
+        {-1, 14, 6, 2},               /* negative width */
+        {UINT16_MAX + 1, 14, 6, 2},   /* width exceeds uint16_t */
+        {14, 0, 6, 2},                /* zero height */
+        {14, -1, 6, 2},               /* negative height */
+        {14, UINT16_MAX + 1, 6, 2},   /* height exceeds uint16_t */
+        {14, 14, -1, 2},              /* negative frame_rate */
+        {14, 14, UINT8_MAX + 1, 2},   /* frame_rate exceeds uint8_t */
+    };
+
+    for(size_t c = 0; c < sizeof(invalid_cases) / sizeof(invalid_cases[0]); c++) {
+        mock_reset();
+        init_full_icon_paths();
+        snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "BadAnimMeta");
+        mock_add_animated_icon(
+            &g_storage,
+            "/ext/asset_packs/BadAnimMeta/Icons/MainMenu/NFC_14",
+            invalid_cases[c].w,
+            invalid_cases[c].h,
+            invalid_cases[c].fps,
+            invalid_cases[c].frame_count,
+            0);
+
+        asset_packs_init();
+        assert(asset_packs != NULL);
+        assert_storage_clean();
+        assert(asset_packs_swap_icon(&A_NFC_14) == &A_NFC_14);
+        /* Only /meta should have been opened; no frame files attempted */
+        assert(g_storage.file_open_calls == 1);
+        assert(g_storage.file_close_calls == 1);
+        asset_packs_free();
+    }
+
+    /* Boundary valid case: frame_count = 255 (UINT8_MAX) with frame_00.bm..frame_254.bm */
+    mock_reset();
+    init_full_icon_paths();
+    snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "MaxAnimPack");
+    mock_add_animated_icon(
+        &g_storage,
+        "/ext/asset_packs/MaxAnimPack/Icons/MainMenu/NFC_14",
+        UINT16_MAX,
+        UINT16_MAX,
+        UINT8_MAX,
+        UINT8_MAX,
+        UINT8_MAX);
+
+    asset_packs_init();
+    assert(asset_packs != NULL);
+    assert_storage_clean();
+    const Icon* swapped = asset_packs_swap_icon(&A_NFC_14);
+    assert(swapped != &A_NFC_14);
+    assert(swapped->width == UINT16_MAX);
+    assert(swapped->height == UINT16_MAX);
+    assert(swapped->frame_rate == UINT8_MAX);
+    assert(swapped->frame_count == UINT8_MAX);
+    assert(swapped->frames[0][0] == 0xA0);
+    assert(swapped->frames[254][0] == (uint8_t)(0xA0 + 254));
+    asset_packs_free();
+
+    printf("  [PASS] animated icon metadata bounds (including 0x40000000, 256, and valid 255)\n");
+}
+
+static void test_animated_icon_frame_size_bounds(void) {
+    /* Mid-sequence oversized frame must free prior frames without leaking */
+    mock_reset();
+    init_full_icon_paths();
+    snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "BigFramePack");
+    mock_add_animated_icon(
+        &g_storage, "/ext/asset_packs/BigFramePack/Icons/MainMenu/NFC_14", 14, 14, 6, 3, 3);
+    mock_set_reported_size(
+        &g_storage,
+        "/ext/asset_packs/BigFramePack/Icons/MainMenu/NFC_14/frame_01.bm",
+        ASSET_PACKS_MAX_FRAME_SIZE + 1);
+
+    asset_packs_init();
+    assert(asset_packs != NULL);
+    assert_storage_clean();
+    assert(asset_packs_swap_icon(&A_NFC_14) == &A_NFC_14);
+    /* meta + frame_00 + frame_01 (rejected by size before read) */
+    assert(g_storage.file_open_calls == 3);
+    assert(g_storage.file_read_calls == 2);
+    asset_packs_free();
+
+    /* Mid-sequence empty (0-byte) frame must free prior frames cleanly */
+    mock_reset();
+    init_full_icon_paths();
+    snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "EmptyFramePack");
+    mock_add_animated_icon(
+        &g_storage, "/ext/asset_packs/EmptyFramePack/Icons/MainMenu/NFC_14", 14, 14, 6, 2, 1);
+    mock_add_node(
+        &g_storage,
+        "/ext/asset_packs/EmptyFramePack/Icons/MainMenu/NFC_14/frame_01.bm",
+        false,
+        NULL,
+        0,
+        false);
+
+    asset_packs_init();
+    assert(asset_packs != NULL);
+    assert_storage_clean();
+    assert(asset_packs_swap_icon(&A_NFC_14) == &A_NFC_14);
+    assert(g_storage.file_open_calls == 3);
+    assert(g_storage.file_read_calls == 2);
+    asset_packs_free();
+
+    printf("  [PASS] animated icon frame size bounds and partial-load cleanup\n");
+}
+
+static void test_static_icon_bounds(void) {
+    /* file_size == sizeof(StaticIconBmxHeader) (8 bytes, zero payload) */
+    mock_reset();
+    init_full_icon_paths();
+    snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "HeaderOnlyBmx");
+    mock_mkdir_p(&g_storage, "/ext/asset_packs/HeaderOnlyBmx/Icons/Dolphin");
+    struct {
+        int32_t width;
+        int32_t height;
+    } __attribute__((packed)) hdr_only = {.width = 91, .height = 55};
+    mock_add_node(
+        &g_storage,
+        "/ext/asset_packs/HeaderOnlyBmx/Icons/Dolphin/DolphinSuccess_91x55.bmx",
+        false,
+        &hdr_only,
+        sizeof(hdr_only),
+        false);
+
+    asset_packs_init();
+    assert(asset_packs != NULL);
+    assert_storage_clean();
+    assert(asset_packs_swap_icon(&I_DolphinSuccess_91x55) == &I_DolphinSuccess_91x55);
+    assert(g_storage.file_read_calls == 0);
+    asset_packs_free();
+
+    /* Oversized static icon rejected before reading */
+    mock_reset();
+    init_full_icon_paths();
+    snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "OversizedBmx");
+    mock_mkdir_p(&g_storage, "/ext/asset_packs/OversizedBmx/Icons/Dolphin");
+    mock_add_bmx(
+        &g_storage,
+        "/ext/asset_packs/OversizedBmx/Icons/Dolphin/DolphinSuccess_91x55.bmx",
+        91,
+        55,
+        1);
+    mock_set_reported_size(
+        &g_storage,
+        "/ext/asset_packs/OversizedBmx/Icons/Dolphin/DolphinSuccess_91x55.bmx",
+        sizeof(hdr_only) + ASSET_PACKS_MAX_FRAME_SIZE + 1);
+
+    asset_packs_init();
+    assert(asset_packs != NULL);
+    assert_storage_clean();
+    assert(asset_packs_swap_icon(&I_DolphinSuccess_91x55) == &I_DolphinSuccess_91x55);
+    assert(g_storage.file_read_calls == 0);
+    asset_packs_free();
+
+    /* Invalid static icon dimensions */
+    const struct {
+        int32_t w;
+        int32_t h;
+    } bad_dims[] = {
+        {0, 55},
+        {-10, 55},
+        {UINT16_MAX + 1, 55},
+        {91, 0},
+        {91, -1},
+        {91, UINT16_MAX + 1},
+    };
+    for(size_t i = 0; i < sizeof(bad_dims) / sizeof(bad_dims[0]); i++) {
+        mock_reset();
+        init_full_icon_paths();
+        snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "BadDimBmx");
+        mock_mkdir_p(&g_storage, "/ext/asset_packs/BadDimBmx/Icons/Dolphin");
+        mock_add_bmx(
+            &g_storage,
+            "/ext/asset_packs/BadDimBmx/Icons/Dolphin/DolphinSuccess_91x55.bmx",
+            bad_dims[i].w,
+            bad_dims[i].h,
+            1);
+
+        asset_packs_init();
+        assert(asset_packs != NULL);
+        assert_storage_clean();
+        assert(asset_packs_swap_icon(&I_DolphinSuccess_91x55) == &I_DolphinSuccess_91x55);
+        /* Only header read; frame payload never read */
+        assert(g_storage.file_read_calls == 1);
+        asset_packs_free();
+    }
+
+    printf("  [PASS] static icon size and dimension bounds\n");
+}
+
+static void test_font_size_bounds(void) {
+    /* Undersized font (<= 23 bytes) rejected before allocation/read */
+    mock_reset();
+    init_full_icon_paths();
+    snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "SmallFontPack");
+    mock_mkdir_p(&g_storage, "/ext/asset_packs/SmallFontPack/Fonts");
+    uint8_t tiny[23];
+    memset(tiny, 0x11, sizeof(tiny));
+    mock_add_node(
+        &g_storage, "/ext/asset_packs/SmallFontPack/Fonts/Primary.u8f", false, tiny, sizeof(tiny), false);
+
+    asset_packs_init();
+    assert(asset_packs != NULL);
+    assert_storage_clean();
+    assert(asset_packs->fonts[FontPrimary] == NULL);
+    assert(asset_packs->font_params[FontPrimary] == NULL);
+    assert(g_storage.file_read_calls == 0);
+    asset_packs_free();
+
+    /* Oversized font (> ASSET_PACKS_MAX_FONT_SIZE) rejected before allocation/read */
+    mock_reset();
+    init_full_icon_paths();
+    snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "HugeFontPack");
+    mock_mkdir_p(&g_storage, "/ext/asset_packs/HugeFontPack/Fonts");
+    mock_add_font(&g_storage, "/ext/asset_packs/HugeFontPack/Fonts/Primary.u8f", 10, 8, 2, false);
+    mock_set_reported_size(
+        &g_storage,
+        "/ext/asset_packs/HugeFontPack/Fonts/Primary.u8f",
+        ASSET_PACKS_MAX_FONT_SIZE + 1);
+    mock_add_font(&g_storage, "/ext/asset_packs/HugeFontPack/Fonts/Secondary.u8f", 9, 7, 1, false);
+    mock_set_reported_size(
+        &g_storage, "/ext/asset_packs/HugeFontPack/Fonts/Secondary.u8f", 0x100000000ULL);
+
+    asset_packs_init();
+    assert(asset_packs != NULL);
+    assert_storage_clean();
+    assert(asset_packs->fonts[FontPrimary] == NULL);
+    assert(asset_packs->fonts[FontSecondary] == NULL);
+    assert(g_storage.file_read_calls == 0);
+    asset_packs_free();
+
+    printf("  [PASS] font file size bounds\n");
+}
+
 int main(void) {
     printf("Running asset_packs host tests:\n");
     test_empty_pack();
@@ -803,6 +1059,10 @@ int main(void) {
     test_dotfiles_unknown_and_prefix_trap();
     test_empty_icon_paths_ram_exec();
     test_missing_directories();
+    test_animated_icon_meta_bounds();
+    test_animated_icon_frame_size_bounds();
+    test_static_icon_bounds();
+    test_font_size_bounds();
     printf("All asset_packs host tests passed!\n");
     return 0;
 }
