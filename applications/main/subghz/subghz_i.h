@@ -5,6 +5,7 @@
 #include <lib/subghz/types.h>
 #include "subghz.h"
 #include "views/receiver.h"
+#include "views/receiver_info.h"
 #include "views/transmitter.h"
 #include "views/subghz_frequency_analyzer.h"
 #include "views/subghz_read_raw.h"
@@ -69,6 +70,7 @@ struct SubGhz {
     SubGhzNotificationState state_notifications;
 
     SubGhzViewReceiver* subghz_receiver;
+    SubGhzViewReceiverInfo* subghz_receiver_info;
     SubGhzViewTransmitter* subghz_transmitter;
     VariableItemList* variable_item_list;
 
@@ -144,6 +146,7 @@ Widget* subghz_get_widget(SubGhz* subghz);
 VariableItemList* subghz_get_variable_item_list(SubGhz* subghz);
 #ifndef SUBGHZ_ADD_MANUALLY
 SubGhzViewReceiver* subghz_get_receiver(SubGhz* subghz);
+SubGhzViewReceiverInfo* subghz_get_receiver_info(SubGhz* subghz);
 SubGhzViewTransmitter* subghz_get_transmitter(SubGhz* subghz);
 SubGhzFrequencyAnalyzer* subghz_get_frequency_analyzer(SubGhz* subghz);
 SubGhzReadRAW* subghz_get_read_raw(SubGhz* subghz);

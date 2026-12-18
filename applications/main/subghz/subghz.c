@@ -160,6 +160,13 @@ SUBGHZ_LAZY_VIEW_GETTER(
     subghz_view_receiver_alloc(),
     subghz_view_receiver_get_view)
 SUBGHZ_LAZY_VIEW_GETTER(
+    subghz_get_receiver_info,
+    SubGhzViewReceiverInfo,
+    subghz_receiver_info,
+    SubGhzViewIdReceiverInfo,
+    subghz_view_receiver_info_alloc(),
+    subghz_view_receiver_info_get_view)
+SUBGHZ_LAZY_VIEW_GETTER(
     subghz_get_transmitter,
     SubGhzViewTransmitter,
     subghz_transmitter,
@@ -194,6 +201,8 @@ void subghz_release_lazy_view(SubGhz* subghz, SubGhzViewId view_id) {
             SubGhzViewIdVariableItemList, variable_item_list, variable_item_list_free);
 #ifndef SUBGHZ_ADD_MANUALLY
         SUBGHZ_RELEASE_CASE(SubGhzViewIdReceiver, subghz_receiver, subghz_view_receiver_free);
+        SUBGHZ_RELEASE_CASE(
+            SubGhzViewIdReceiverInfo, subghz_receiver_info, subghz_view_receiver_info_free);
         SUBGHZ_RELEASE_CASE(
             SubGhzViewIdTransmitter, subghz_transmitter, subghz_view_transmitter_free);
         SUBGHZ_RELEASE_CASE(
@@ -371,6 +380,7 @@ void subghz_free(SubGhz* subghz, bool alloc_for_tx_only) {
         SubGhzViewIdVariableItemList,
 #ifndef SUBGHZ_ADD_MANUALLY
         SubGhzViewIdReceiver,
+        SubGhzViewIdReceiverInfo,
         SubGhzViewIdTransmitter,
         SubGhzViewIdFrequencyAnalyzer,
         SubGhzViewIdReadRAW,

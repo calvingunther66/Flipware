@@ -4,12 +4,69 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { INPUT_TYPE, SCREEN_ORIENTATION } from "./protobuf.js";
-import { renderScreenFrame, clearScreen, exportScaledPngDataUrl } from "./screen.js";
+import {
+  LCD_THEMES,
+  renderScreenFrame,
+  clearScreen,
+  exportScaledPngDataUrl,
+  exportScaledPngBlob,
+} from "./screen.js";
 import { isFocusable } from "./focus.js";
 import { announcePolite } from "../a11y-announce.js";
 
 export const LONG_PRESS_MS = 300;
 export const REPEAT_INTERVAL_MS = 150;
+export const LCD_THEME_STORAGE_KEY = "flipware_lcd_theme";
+export const DEFAULT_LCD_THEME = "monochrome";
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+export function formatScreenshotFilename(date = new Date()) {
+  const d = date instanceof Date && !Number.isNaN(date.getTime()) ? date : new Date();
+  const y = d.getFullYear();
+  const m = pad2(d.getMonth() + 1);
+  const day = pad2(d.getDate());
+  const hh = pad2(d.getHours());
+  const mm = pad2(d.getMinutes());
+  const ss = pad2(d.getSeconds());
+  return `flipper-screen-${y}${m}${day}-${hh}${mm}${ss}.png`;
+}
+
+export function normalizeLcdTheme(theme) {
+  if (typeof theme === "string" && Object.prototype.hasOwnProperty.call(LCD_THEMES, theme)) {
+    return theme;
+  }
+  return DEFAULT_LCD_THEME;
+}
+
+function readSavedLcdTheme() {
+  try {
+    return normalizeLcdTheme(window.localStorage?.getItem(LCD_THEME_STORAGE_KEY));
+  } catch {
+    return DEFAULT_LCD_THEME;
+  }
+}
+
+function saveLcdTheme(theme) {
+  try {
+    window.localStorage?.setItem(LCD_THEME_STORAGE_KEY, theme);
+  } catch {
+    /* ignore storage errors (e.g. private browsing) */
+  }
+}
+
+function hasSelectedText() {
+  try {
+    const sel = window.getSelection && window.getSelection();
+    if (!sel) return false;
+    if (typeof sel.toString === "function") return sel.toString().length > 0;
+    return String(sel).length > 0;
+  } catch {
+    return false;
+  }
+}
 
 export const REMOTE_KEY_MAP = Object.freeze({
   ArrowUp: "UP",
@@ -349,7 +406,15 @@ function createModalDom() {
         <p id="live-screen-hint" class="live-modal-hint">Focus the live screen to use Arrow keys, WASD, Enter, Space, or Backspace; press Tab to leave. Click buttons for short press or hold for long press &amp; repeat.</p>
       </div>
       <div class="live-modal-actions">
+        <label class="sr-only" for="live-modal-theme">LCD color theme</label>
+        <select id="live-modal-theme" class="live-modal-theme" aria-label="LCD color theme" title="LCD color theme">
+          <option value="monochrome">Monochrome</option>
+          <option value="orange">Classic Orange</option>
+          <option value="white">White</option>
+          <option value="high-contrast">High Contrast</option>
+        </select>
         <button type="button" class="btn btn-sm live-modal-rotate" title="Rotate 90°">Rotate</button>
+        <button type="button" class="btn btn-sm live-modal-copy" title="Copy PNG (Ctrl+C / Cmd+C)" disabled>Copy PNG</button>
         <button type="button" class="btn btn-sm live-modal-save" disabled>Save PNG</button>
       </div>
     </div>
@@ -360,13 +425,16 @@ function createModalDom() {
   return {
     dialog,
     bezel: dialog.querySelector(".live-modal-bezel"),
+    screen: dialog.querySelector(".live-modal-screen"),
     closeBtn: dialog.querySelector(".live-modal-close"),
     canvas: dialog.querySelector(".live-modal-canvas"),
     overlay: dialog.querySelector(".live-modal-overlay"),
     overlayText: dialog.querySelector(".live-modal-overlay-text"),
     statusEl: dialog.querySelector(".live-modal-status"),
     keyButtons: [...dialog.querySelectorAll(".live-modal-btn[data-key]")],
+    themeSelect: dialog.querySelector(".live-modal-theme"),
     rotateBtn: dialog.querySelector(".live-modal-rotate"),
+    copyBtn: dialog.querySelector(".live-modal-copy"),
     saveBtn: dialog.querySelector(".live-modal-save"),
   };
 }
@@ -379,12 +447,16 @@ export function createLiveScreenController({
   inlineOverlay = null,
   inlineOverlayText = null,
   inlineButtons = [],
+  inlineCopyBtn = null,
   inlineSaveBtn = null,
+  inlineThemeSelect = null,
+  inlineScreen = null,
   inlineKeyboardTarget = null,
   triggerBtn = null,
   fallbackFocusEl = null,
   isBusy = () => false,
   isUpdating = () => false,
+  getScreenshotFilename = formatScreenshotFilename,
   log = () => {},
   onOverlay = () => {},
   onStateChange = () => {},
@@ -395,11 +467,14 @@ export function createLiveScreenController({
   let hasFrame = false;
   let lastFrame = null; // { data, orientation }
   let rotationSteps = 0;
+  let lcdTheme = readSavedLcdTheme();
   let modalOpen = false;
   let closingModal = false;
   let modalDom = null;
   let returnFocusEl = null;
   const cleanups = [];
+  const resolvedInlineScreen =
+    inlineScreen || (inlineCanvas && typeof inlineCanvas.closest === "function" ? inlineCanvas.closest(".lcd-screen") : null);
 
   function restoreModalFocus(preferredEl) {
     const candidates = [preferredEl, triggerBtn, fallbackFocusEl];
@@ -448,17 +523,53 @@ export function createLiveScreenController({
     }
   }
 
+  function activeTheme() {
+    return LCD_THEMES[lcdTheme] || LCD_THEMES[DEFAULT_LCD_THEME];
+  }
+
+  function announceStatus(message) {
+    const normalized = String(message ?? "").trim();
+    if (!normalized) return;
+    if (modalOpen && modalDom?.statusEl) {
+      modalDom.statusEl.textContent = normalized;
+    } else {
+      announcePolite(normalized);
+    }
+  }
+
+  function applyLcdTheme(nextTheme, { persist = true } = {}) {
+    lcdTheme = normalizeLcdTheme(nextTheme);
+    if (persist) saveLcdTheme(lcdTheme);
+    if (resolvedInlineScreen) {
+      resolvedInlineScreen.setAttribute("data-lcd-theme", lcdTheme);
+    }
+    if (modalDom?.screen) {
+      modalDom.screen.setAttribute("data-lcd-theme", lcdTheme);
+    }
+    if (inlineThemeSelect && inlineThemeSelect.value !== lcdTheme) {
+      inlineThemeSelect.value = lcdTheme;
+    }
+    if (modalDom?.themeSelect && modalDom.themeSelect.value !== lcdTheme) {
+      modalDom.themeSelect.value = lcdTheme;
+    }
+    if (lastFrame) {
+      renderFrameToTargets(lastFrame);
+    }
+    return lcdTheme;
+  }
+
   // Returns false when a target rejected the frame (short or unusable),
   // true when it was drawn, and null when there is nowhere to draw it.
   function renderFrameToTargets(frame) {
     if (!frame || !frame.data) return false;
+    const ink = activeTheme().ink;
     let result = null;
     if (inlineCanvas) {
-      result = renderScreenFrame(inlineCanvas, frame.data, frame.orientation) !== false;
+      result = renderScreenFrame(inlineCanvas, frame.data, frame.orientation, ink) !== false;
     }
     if (modalDom && modalOpen) {
       const oriented = rotateOrientation(frame.orientation, rotationSteps);
-      const ok = renderScreenFrame(modalDom.canvas, frame.data, oriented) !== false;
+      const ok = renderScreenFrame(modalDom.canvas, frame.data, oriented, ink) !== false;
       result = result === null ? ok : result && ok;
     }
     return result;
@@ -475,15 +586,23 @@ export function createLiveScreenController({
       if (locked) inlineKeyboardTarget.setAttribute("aria-disabled", "true");
       else inlineKeyboardTarget.removeAttribute("aria-disabled");
     }
+    if (inlineCopyBtn) {
+      inlineCopyBtn.disabled = !connected || !hasFrame || isUpdating();
+    }
     if (inlineSaveBtn) {
       inlineSaveBtn.disabled = !connected || !hasFrame || isUpdating();
+    }
+    if (inlineThemeSelect) {
+      inlineThemeSelect.disabled = !connected || isUpdating();
     }
     if (triggerBtn) {
       triggerBtn.disabled = locked;
     }
     if (modalDom) {
       for (const btn of modalDom.keyButtons) btn.disabled = locked;
+      modalDom.themeSelect.disabled = !connected || isUpdating();
       modalDom.rotateBtn.disabled = !connected || !hasFrame || isUpdating();
+      modalDom.copyBtn.disabled = !connected || !hasFrame || isUpdating();
       modalDom.saveBtn.disabled = !connected || !hasFrame || isUpdating();
     }
   }
@@ -492,14 +611,48 @@ export function createLiveScreenController({
     if (!hasFrame || isUpdating()) return;
     const canvas = canvasOverride || (modalOpen && modalDom ? modalDom.canvas : inlineCanvas);
     if (!canvas) return;
-    const url = exportScaledPngDataUrl(canvas, 4);
+    const url = exportScaledPngDataUrl(canvas, 4, { bg: activeTheme().bg });
     if (!url) return;
     const a = document.createElement("a");
     a.href = url;
-    a.download = "flipper-screen.png";
+    a.download = typeof getScreenshotFilename === "function" ? getScreenshotFilename() : formatScreenshotFilename();
     document.body.append(a);
     a.click();
     a.remove();
+  }
+
+  async function copyPng(canvasOverride = null) {
+    if (!hasFrame || isUpdating()) return false;
+    const canvas = canvasOverride || (modalOpen && modalDom ? modalDom.canvas : inlineCanvas);
+    if (!canvas) return false;
+    const clipboard = navigator?.clipboard;
+    const ClipboardItemCtor = globalThis.ClipboardItem || window?.ClipboardItem;
+    if (!clipboard || typeof clipboard.write !== "function" || typeof ClipboardItemCtor !== "function") {
+      announceStatus("Clipboard image copy is unavailable in this browser. Use Save PNG instead.");
+      return false;
+    }
+    const blob = await exportScaledPngBlob(canvas, 4, { bg: activeTheme().bg });
+    if (!blob) {
+      announceStatus("Could not copy screenshot to clipboard. Use Save PNG instead.");
+      return false;
+    }
+    try {
+      await clipboard.write([new ClipboardItemCtor({ "image/png": blob })]);
+      announceStatus("Screenshot copied to clipboard.");
+      return true;
+    } catch (e) {
+      announceStatus("Could not copy screenshot to clipboard. Use Save PNG instead.");
+      log("warn", "Copy screenshot failed: " + (e?.message || e));
+      return false;
+    }
+  }
+
+  if (inlineCopyBtn) {
+    const onInlineCopy = () => {
+      copyPng(inlineCanvas);
+    };
+    inlineCopyBtn.addEventListener("click", onInlineCopy);
+    cleanups.push(() => inlineCopyBtn.removeEventListener("click", onInlineCopy));
   }
 
   if (inlineSaveBtn) {
@@ -508,6 +661,14 @@ export function createLiveScreenController({
     cleanups.push(() => inlineSaveBtn.removeEventListener("click", onInlineSave));
   }
 
+  if (inlineThemeSelect) {
+    const onInlineThemeChange = (e) => applyLcdTheme(e.target.value, { persist: true });
+    inlineThemeSelect.addEventListener("change", onInlineThemeChange);
+    cleanups.push(() => inlineThemeSelect.removeEventListener("change", onInlineThemeChange));
+  }
+
+  applyLcdTheme(lcdTheme, { persist: false });
+
   function ensureModal() {
     if (modalDom) return modalDom;
     modalDom = createModalDom();
@@ -515,10 +676,14 @@ export function createLiveScreenController({
       cleanups.push(bindRemoteButton(btn, btn.dataset.key, input));
     }
     modalDom.closeBtn.addEventListener("click", () => closeModal());
+    modalDom.themeSelect.addEventListener("change", (e) => applyLcdTheme(e.target.value, { persist: true }));
     modalDom.rotateBtn.addEventListener("click", () => {
       rotationSteps = (rotationSteps + 1) % 4;
       modalDom.rotateBtn.setAttribute("aria-label", `Rotate (${rotationSteps * 90}°)`);
       if (lastFrame) renderFrameToTargets(lastFrame);
+    });
+    modalDom.copyBtn.addEventListener("click", () => {
+      copyPng(modalDom.canvas);
     });
     modalDom.saveBtn.addEventListener("click", () => savePng(modalDom.canvas));
     modalDom.dialog.addEventListener("cancel", (e) => {
@@ -535,6 +700,7 @@ export function createLiveScreenController({
       modalDom.bezel.addEventListener("blur", onBlur);
       cleanups.push(() => modalDom && modalDom.bezel && modalDom.bezel.removeEventListener("blur", onBlur));
     }
+    applyLcdTheme(lcdTheme, { persist: false });
     syncDisabled();
     return modalDom;
   }
@@ -735,6 +901,19 @@ export function createLiveScreenController({
   }
 
   const onKeydown = (e) => {
+    if (
+      (e.metaKey || e.ctrlKey) &&
+      !e.altKey &&
+      !e.shiftKey &&
+      typeof e.key === "string" &&
+      e.key.toLowerCase() === "c"
+    ) {
+      if (modalOpen && hasFrame && !isUpdating() && !isFormControl(e.target) && !hasSelectedText()) {
+        e.preventDefault();
+        if (!e.repeat) copyPng(modalDom?.canvas);
+      }
+      return;
+    }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const allowEscape = !modalOpen && !!inlineKeyboardTarget;
     const key = mapKeyboardEventToKey(e, { allowEscape });
@@ -791,7 +970,9 @@ export function createLiveScreenController({
     pauseForBusy,
     resumeAfterBusy,
     syncDisabled,
+    copyPng,
     savePng,
+    setLcdTheme: (theme) => applyLcdTheme(theme, { persist: true }),
     setOverlay,
     destroy,
     get streaming() {
@@ -805,6 +986,9 @@ export function createLiveScreenController({
     },
     get rotationSteps() {
       return rotationSteps;
+    },
+    get lcdTheme() {
+      return lcdTheme;
     },
     get modal() {
       return modalDom ? modalDom.dialog : null;
