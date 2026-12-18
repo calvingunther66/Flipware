@@ -2003,4 +2003,381 @@ test("mergeCatalogApps deduplicates case-insensitively by alias", () => {
   assert.equal(merged[1].id, "snake");
 });
 
+function makeUpstreamApp(index, categoryId) {
+  return {
+    _id: (index + 1).toString(16).padStart(24, "0"),
+    created_at: 1700000000 + index,
+    updated_at: 1720000000 + index,
+    category_id: categoryId,
+    alias: `app_${String(index).padStart(4, "0")}`,
+    author: "FlipperDev",
+    downloads: index,
+    current_version: {
+      _id: (index + 100000).toString(16).padStart(24, "0"),
+      status: "READY",
+      name: `App ${index}`,
+      version: "1.0",
+      short_description: `Description ${index}`,
+      current_build: { sdk: { target: "f7", api: "88.3" }, fap_hash: SHA },
+    },
+  };
+}
+
+function makeCatalogRelease(tag = "flpw-dev") {
+  return [
+    {
+      tag_name: tag,
+      name: tag,
+      prerelease: true,
+      draft: false,
+      published_at: "2026-12-12T00:00:00Z",
+      html_url: `https://github.com/${REPO}/releases/tag/${tag}`,
+      body: "Dev build",
+      assets: [
+        {
+          name: "catalog.json",
+          size: 512,
+          browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/catalog.json`,
+        },
+      ],
+    },
+  ];
+}
+
+test("/api/apps overlaps Flipper Lab category, page 0, page 1, and GitHub catalog.json in flight", async () => {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const catId = "64971d0f6617ba37a4bc79b3";
+  const page0 = Array.from({ length: 500 }, (_, i) => makeUpstreamApp(i, catId));
+  const page1 = Array.from({ length: 68 }, (_, i) => makeUpstreamApp(500 + i, catId));
+  const releases = makeCatalogRelease();
+  const curatedCatalog = {
+    schema_version: 1,
+    tag: "flpw-dev",
+    api_version: "88.3",
+    apps: [
+      {
+        id: "curated_tool",
+        alias: "curated_tool",
+        name: "Curated Tool",
+        category: "Tools",
+        sd_category: "Tools",
+        file: "curated_tool.fap",
+        sha256: SHA,
+      },
+    ],
+  };
+
+  const active = new Set();
+  const overlaps = {
+    page0WithCategory: false,
+    page1WithPage0: false,
+    catalogWithFlipperLab: false,
+  };
+
+  async function track(label, delayMs, responseFactory) {
+    if (label === "page0" && active.has("category")) overlaps.page0WithCategory = true;
+    if (label === "category" && active.has("page0")) overlaps.page0WithCategory = true;
+    if (label === "page1" && active.has("page0")) overlaps.page1WithPage0 = true;
+    if (label === "catalog" && (active.has("category") || active.has("page0") || active.has("page1"))) {
+      overlaps.catalogWithFlipperLab = true;
+    }
+    active.add(label);
+    try {
+      await sleep(delayMs);
+      return responseFactory();
+    } finally {
+      active.delete(label);
+    }
+  }
+
+  await withFetch(
+    (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") {
+        return track("releases", 25, () => Response.json(releases));
+      }
+      if (url === `https://github.com/${REPO}/releases/download/flpw-dev/catalog.json`) {
+        return track("catalog", 30, () => Response.json(curatedCatalog));
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
+        return track("category", 20, () => Response.json([{ _id: catId, name: "Sub-GHz", applications: 568 }]));
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+        const offset = Number(parsed.searchParams.get("offset"));
+        if (offset === 0) return track("page0", 90, () => Response.json(page0));
+        if (offset === 500) return track("page1", 25, () => Response.json(page1));
+        return Response.json([]);
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.upstream_degraded, false);
+      assert.equal(body.apps.length, 569);
+      assert.equal(body.apps[0].alias, "curated_tool");
+      assert.equal(body.apps[1].alias, "app_0000");
+      assert.equal(body.apps[500].alias, "app_0499");
+      assert.equal(body.apps[501].alias, "app_0500");
+      assert.equal(body.apps[568].alias, "app_0567");
+      assert.equal(overlaps.page0WithCategory, true, "page 0 should start concurrently with /api/v0/category");
+      assert.equal(overlaps.page1WithPage0, true, "page 1 should start while page 0 is still in flight");
+      assert.equal(overlaps.catalogWithFlipperLab, true, "catalog.json should overlap with Flipper Lab fetches");
+    },
+  );
+});
+
+test("/api/apps handles missing, undercounted, and overcounted category applications totals", async () => {
+  const catId = "64971d0f6617ba37a4bc79b3";
+  const page0 = Array.from({ length: 500 }, (_, i) => makeUpstreamApp(i, catId));
+  const page1 = Array.from({ length: 500 }, (_, i) => makeUpstreamApp(500 + i, catId));
+  const page2 = Array.from({ length: 25 }, (_, i) => makeUpstreamApp(1000 + i, catId));
+
+  // Case 1: missing applications count -> falls back sequentially after page 0
+  await withFetch(
+    (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") return Response.json(RELEASES);
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
+        return Response.json([{ _id: catId, name: "Sub-GHz" }]);
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+        const offset = Number(parsed.searchParams.get("offset"));
+        if (offset === 0) return Response.json(page0);
+        if (offset === 500) return Response.json(page2);
+        return Response.json([]);
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async (seen) => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.upstream_degraded, false);
+      assert.equal(body.apps.length, 525);
+      assert.equal(body.apps[0].alias, "app_0000");
+      assert.equal(body.apps[500].alias, "app_1000");
+      const appOffsets = seen
+        .filter((u) => u.includes("/api/v0/0/application"))
+        .map((u) => Number(new URL(u).searchParams.get("offset")));
+      assert.deepEqual(appOffsets, [0, 500]);
+    },
+  );
+
+  // Case 2: undercounted total (568 reported, 1025 actual) -> pages 0 & 1 parallel, page 2 sequential fallback
+  await withFetch(
+    (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") return Response.json(RELEASES);
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
+        return Response.json([{ _id: catId, name: "Sub-GHz", applications: 568 }]);
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+        const offset = Number(parsed.searchParams.get("offset"));
+        if (offset === 0) return Response.json(page0);
+        if (offset === 500) return Response.json(page1);
+        if (offset === 1000) return Response.json(page2);
+        return Response.json([]);
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async (seen) => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.upstream_degraded, false);
+      assert.equal(body.apps.length, 1025);
+      assert.equal(body.apps[0].alias, "app_0000");
+      assert.equal(body.apps[500].alias, "app_0500");
+      assert.equal(body.apps[1000].alias, "app_1000");
+      assert.equal(body.apps[1024].alias, "app_1024");
+      const appOffsets = seen
+        .filter((u) => u.includes("/api/v0/0/application"))
+        .map((u) => Number(new URL(u).searchParams.get("offset")));
+      assert.deepEqual(appOffsets, [0, 500, 1000]);
+    },
+  );
+
+  // Case 3: overcounted total (1200 reported, 25 actual) -> extra empty pages handled cleanly
+  await withFetch(
+    (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") return Response.json(RELEASES);
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
+        return Response.json([{ _id: catId, name: "Sub-GHz", applications: 1200 }]);
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+        const offset = Number(parsed.searchParams.get("offset"));
+        if (offset === 0) return Response.json(page2);
+        return Response.json([]);
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async (seen) => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.upstream_degraded, false);
+      assert.equal(body.apps.length, 25);
+      const appOffsets = seen
+        .filter((u) => u.includes("/api/v0/0/application"))
+        .map((u) => Number(new URL(u).searchParams.get("offset")));
+      assert.deepEqual(appOffsets, [0, 500, 1000]);
+    },
+  );
+});
+
+test("/api/apps handles partial page failures, category failure with in-flight page 0, and catalog.json fallback without 502", async () => {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const catId = "64971d0f6617ba37a4bc79b3";
+  const page0 = Array.from({ length: 500 }, (_, i) => makeUpstreamApp(i, catId));
+  const releases = makeCatalogRelease();
+  const curatedCatalog = {
+    schema_version: 1,
+    tag: "flpw-dev",
+    api_version: "88.3",
+    apps: [{ id: "nfc_magic", alias: "nfc_magic", name: "NFC Magic", category: "NFC", file: "nfc_magic.fap", sha256: SHA }],
+  };
+
+  // Partial page failure (page 0 ok, page 1 500) -> degraded 200 with curated apps and 60s TTL
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        const parsed = new URL(url);
+        if (parsed.hostname === "api.github.com") return Response.json(releases);
+        if (url.endsWith("/catalog.json")) return Response.json(curatedCatalog);
+        if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
+          return Response.json([{ _id: catId, name: "Sub-GHz", applications: 568 }]);
+        }
+        if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+          const offset = Number(parsed.searchParams.get("offset"));
+          if (offset === 0) return Response.json(page0);
+          return new Response("upstream error", { status: 500 });
+        }
+        return new Response("unexpected", { status: 500 });
+      },
+      async () => {
+        const res = await callCached("/api/apps");
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.upstream_degraded, true);
+        assert.match(body.upstream_notice, /Showing Flipware-curated apps/);
+        assert.equal(body.apps.length, 1);
+        assert.equal(body.apps[0].id, "nfc_magic");
+        assert.equal(store.get("https://flipware-fw.dev/api/apps").headers.get("cache-control"), "public, max-age=60");
+      },
+    );
+  });
+
+  // Category fails immediately while page 0 is still running and later rejects -> settles cleanly without unhandledRejection
+  let page0Settled = false;
+  await withFetch(
+    async (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") return Response.json(releases);
+      if (url.endsWith("/catalog.json")) return Response.json(curatedCatalog);
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
+        return new Response("category down", { status: 503 });
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+        await sleep(30);
+        page0Settled = true;
+        throw new Error("delayed page 0 rejection");
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 200);
+      assert.equal(page0Settled, true, "in-flight page 0 must settle before fetchUpstreamCatalog rejects");
+      const body = await res.json();
+      assert.equal(body.upstream_degraded, true);
+      assert.equal(body.apps.length, 1);
+    },
+  );
+
+  // GitHub catalog.json failure falls back to curatedCatalog = null without triggering HTTP 502 (even if Flipper Lab also fails)
+  await withFetch(
+    (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") return Response.json(releases);
+      if (url.endsWith("/catalog.json")) return new Response("not found", { status: 500 });
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN) return new Response("down", { status: 503 });
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.upstream_degraded, true);
+      assert.equal(body.upstream_notice, "Official Flipper Lab catalog is temporarily unavailable.");
+      assert.deepEqual(body.apps, []);
+    },
+  );
+
+  // Both GitHub releases API and Flipper Lab fail -> HTTP 502
+  await withFetch(
+    (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") return new Response("rate limited", { status: 503 });
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN) return new Response("down", { status: 503 });
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 502);
+    },
+  );
+});
+
+test("/api/apps benchmark: parallel Flipper Lab and GitHub fetches complete near slowest single branch", async () => {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const catId = "64971d0f6617ba37a4bc79b3";
+  const page0 = Array.from({ length: 500 }, (_, i) => makeUpstreamApp(i, catId));
+  const page1 = Array.from({ length: 68 }, (_, i) => makeUpstreamApp(500 + i, catId));
+  const releases = makeCatalogRelease();
+
+  await withFetch(
+    async (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") {
+        await sleep(175);
+        return Response.json(releases);
+      }
+      if (url.endsWith("/catalog.json")) {
+        await sleep(175);
+        return Response.json({ schema_version: 1, tag: "flpw-dev", api_version: "88.3", apps: [] });
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
+        await sleep(129);
+        return Response.json([{ _id: catId, name: "Sub-GHz", applications: 568 }]);
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+        const offset = Number(parsed.searchParams.get("offset"));
+        if (offset === 0) {
+          await sleep(399);
+          return Response.json(page0);
+        }
+        if (offset === 500) {
+          await sleep(160);
+          return Response.json(page1);
+        }
+        return Response.json([]);
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      const start = performance.now();
+      const res = await call("/api/apps");
+      const elapsedMs = performance.now() - start;
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.apps.length, 568);
+      // Sequential waterfall would take 129 + 399 + 160 + 175 = 863ms; parallel critical path is max(399, 129+160, 175+175) = 399ms.
+      assert.ok(elapsedMs < 600, `expected parallel /api/apps to finish well under sequential 863ms, got ${Math.round(elapsedMs)}ms`);
+    },
+  );
+});
+
 
