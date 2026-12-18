@@ -2,6 +2,7 @@
 // and zero-build syntax tokenization for .sub, .ir, .nfc, .rfid, .ibtn files.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
 
 import {
   isInspectableSignalFile,
@@ -11,6 +12,7 @@ import {
   formatFrequency,
   formatPreset,
   formatPulseDuration,
+  createWaveformViewer,
 } from "../public/js/flipper/signal-preview.js";
 import {
   isSyntaxHighlightedFile,
@@ -178,4 +180,657 @@ test("tokenizeFlipperText preserves exact character-for-character text across al
   assert.match(html, /<span class="syn-comment">/);
   assert.match(html, /<span class="syn-key">Key:<\/span>/);
   assert.match(html, /<span class="syn-hex">0A 0B<\/span>/);
+});
+
+function createViewerHarness({
+  rect = { left: 0, top: 0, width: 600, height: 108 },
+  supportOffscreen = true,
+  supportDrawImage = true,
+  supportRaf = true,
+  themeVars = {
+    "--wave-stroke": "#2f6f4e",
+    "--wave-grid": "rgba(47, 111, 78, 0.14)",
+    "--wave-marker": "rgba(20, 20, 19, 0.35)",
+  },
+} = {}) {
+  let currentRect = { ...rect };
+  let currentTheme = { ...themeVars };
+  const stats = {
+    mainLineTo: 0,
+    baseLineTo: 0,
+    drawImage: 0,
+    getRect: 0,
+    getStyle: 0,
+    rafScheduled: 0,
+    rafCancelled: 0,
+    mainStrokeStyles: [],
+    baseStrokeStyles: [],
+    baseMovesAndLines: [],
+    lastMainMoveX: null,
+  };
+
+  const listeners = new Map();
+  const makeCtx = (isBase) => {
+    let strokeStyle = "";
+    const ctx = {
+      get strokeStyle() {
+        return strokeStyle;
+      },
+      set strokeStyle(v) {
+        strokeStyle = v;
+        if (isBase) stats.baseStrokeStyles.push(v);
+        else stats.mainStrokeStyles.push(v);
+      },
+      lineWidth: 1,
+      lineJoin: "miter",
+      setTransform() {},
+      clearRect() {},
+      beginPath() {},
+      moveTo(x, y) {
+        if (isBase) stats.baseMovesAndLines.push({ op: "M", x, y });
+        else stats.lastMainMoveX = x;
+      },
+      lineTo(x, y) {
+        if (isBase) {
+          stats.baseLineTo++;
+          stats.baseMovesAndLines.push({ op: "L", x, y });
+        } else {
+          stats.mainLineTo++;
+        }
+      },
+      stroke() {},
+      setLineDash() {},
+    };
+    if (!isBase && supportDrawImage) {
+      ctx.drawImage = () => {
+        stats.drawImage++;
+      };
+    }
+    return ctx;
+  };
+
+  const mainCtx = makeCtx(false);
+  const offscreenDoc = {
+    createElement(tag) {
+      if (tag === "canvas" && supportOffscreen) {
+        const baseCtx = makeCtx(true);
+        return { width: 0, height: 0, getContext: (kind) => (kind === "2d" ? baseCtx : null) };
+      }
+      return { value: "", textContent: "" };
+    },
+  };
+
+  const stageClasses = new Set();
+  const stage = {
+    hidden: false,
+    classList: {
+      toggle(cls, force) {
+        if (force) stageClasses.add(cls);
+        else stageClasses.delete(cls);
+      },
+      has(cls) {
+        return stageClasses.has(cls);
+      },
+    },
+  };
+
+  const canvas = {
+    width: 0,
+    height: 0,
+    attrs: {},
+    ownerDocument: supportOffscreen ? offscreenDoc : null,
+    getContext: (kind) => (kind === "2d" ? mainCtx : null),
+    getBoundingClientRect() {
+      stats.getRect++;
+      return { ...currentRect };
+    },
+    addEventListener(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    setAttribute(k, v) {
+      this.attrs[k] = v;
+    },
+  };
+
+  const tooltip = { hidden: true, style: {} };
+  const tooltipDot = { className: "" };
+  const tooltipText = { textContent: "" };
+  const metaEl = { textContent: "" };
+  const emptyEl = { hidden: true, textContent: "" };
+  const zoomInBtn = { disabled: false, listeners: {}, addEventListener(e, fn) { this.listeners[e] = fn; } };
+  const zoomOutBtn = { disabled: false, listeners: {}, addEventListener(e, fn) { this.listeners[e] = fn; } };
+  const resetBtn = { disabled: false, listeners: {}, addEventListener(e, fn) { this.listeners[e] = fn; } };
+
+  const rafQueue = [];
+  let nextRafId = 1;
+  const resizeCallbacks = [];
+  const mediaListeners = [];
+
+  const origGetComputedStyle = globalThis.getComputedStyle;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+  const origResizeObserver = globalThis.ResizeObserver;
+  const origMatchMedia = globalThis.matchMedia;
+
+  globalThis.getComputedStyle = () => {
+    stats.getStyle++;
+    return { getPropertyValue: (prop) => currentTheme[prop] || "" };
+  };
+  if (supportRaf) {
+    globalThis.requestAnimationFrame = (cb) => {
+      stats.rafScheduled++;
+      const id = nextRafId++;
+      rafQueue.push({ id, cb });
+      return id;
+    };
+    globalThis.cancelAnimationFrame = (id) => {
+      const idx = rafQueue.findIndex((item) => item.id === id);
+      if (idx >= 0) {
+        rafQueue.splice(idx, 1);
+        stats.rafCancelled++;
+      }
+    };
+  } else {
+    globalThis.requestAnimationFrame = undefined;
+    globalThis.cancelAnimationFrame = undefined;
+  }
+  globalThis.ResizeObserver = class {
+    constructor(cb) {
+      resizeCallbacks.push(cb);
+    }
+    observe() {}
+  };
+  globalThis.matchMedia = () => ({
+    matches: false,
+    addEventListener(ev, fn) {
+      if (ev === "change") mediaListeners.push(fn);
+    },
+  });
+
+  const viewer = createWaveformViewer({
+    stage,
+    canvas,
+    tooltip,
+    tooltipDot,
+    tooltipText,
+    metaEl,
+    emptyEl,
+    zoomInBtn,
+    zoomOutBtn,
+    resetBtn,
+  });
+
+  function resetStats() {
+    stats.mainLineTo = 0;
+    stats.baseLineTo = 0;
+    stats.drawImage = 0;
+    stats.getRect = 0;
+    stats.getStyle = 0;
+    stats.rafScheduled = 0;
+    stats.rafCancelled = 0;
+    stats.mainStrokeStyles.length = 0;
+    stats.baseStrokeStyles.length = 0;
+    stats.baseMovesAndLines.length = 0;
+    stats.lastMainMoveX = null;
+  }
+
+  function dispatch(ev, payload = {}) {
+    for (const fn of listeners.get(ev) || []) fn(payload);
+  }
+
+  function flushRaf() {
+    const batch = rafQueue.splice(0);
+    for (const item of batch) item.cb();
+  }
+
+  function cleanup() {
+    globalThis.getComputedStyle = origGetComputedStyle;
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancelRaf;
+    globalThis.ResizeObserver = origResizeObserver;
+    globalThis.matchMedia = origMatchMedia;
+  }
+
+  return {
+    viewer,
+    stats,
+    tooltip,
+    tooltipDot,
+    tooltipText,
+    canvas,
+    stage,
+    zoomInBtn,
+    zoomOutBtn,
+    resetBtn,
+    rafQueue,
+    resetStats,
+    dispatch,
+    flushRaf,
+    setRect(next) {
+      currentRect = { ...next };
+    },
+    setTheme(next) {
+      currentTheme = { ...next };
+    },
+    triggerResize() {
+      for (const cb of resizeCallbacks) cb();
+    },
+    triggerThemeChange() {
+      for (const fn of mediaListeners) fn({ matches: true });
+    },
+    cleanup,
+  };
+}
+
+function makeLargeParsedSub(pulseCount = 50000) {
+  const pulses = new Array(pulseCount);
+  for (let i = 0; i < pulseCount; i++) pulses[i] = i % 2 === 0 ? 500 : -500;
+  return {
+    kind: "sub",
+    hasWaveform: true,
+    metadataText: `RAW · 433.92 MHz · ${pulseCount} pulses`,
+    signals: [
+      {
+        name: "RAW",
+        protocol: "RAW",
+        pulses,
+        totalDurationUs: pulseCount * 500,
+        metadataText: `RAW · 433.92 MHz · ${pulseCount} pulses`,
+      },
+    ],
+  };
+}
+
+test("createWaveformViewer caches base layer, decimates 50,000 pulses to O(plotW), and does 1 marker lineTo + 0 layout/style reads per cached hover frame", () => {
+  const h = createViewerHarness();
+  try {
+    h.viewer.setParsed(makeLargeParsedSub(50000));
+    const plotW = 600 - 24; // PAD_X = 12 on both sides
+    assert.ok(h.stats.baseLineTo > 0, "base layer should render decimated waveform");
+    assert.ok(h.stats.baseLineTo <= plotW * 3 + 3, `expected O(plotW) lineTo calls, got ${h.stats.baseLineTo}`);
+    assert.equal(h.stats.drawImage, 1);
+    assert.equal(h.stats.getRect, 1);
+    assert.equal(h.stats.getStyle, 1);
+
+    // Cached hover frame: 1 marker lineTo, 0 base redraws, 0 getBoundingClientRect, 0 getComputedStyle
+    h.resetStats();
+    h.dispatch("pointermove", { clientX: 300 });
+    assert.equal(h.stats.mainLineTo, 0, "pointermove should defer rendering to rAF");
+    h.flushRaf();
+
+    assert.equal(h.stats.mainLineTo, 1, "hover frame should draw only the 1 vertical marker line");
+    assert.equal(h.stats.baseLineTo, 0, "hover frame should reuse cached offscreen base layer");
+    assert.equal(h.stats.drawImage, 1, "hover frame should composite cached base layer");
+    assert.equal(h.stats.getRect, 0, "hover frame should reuse cached bounds");
+    assert.equal(h.stats.getStyle, 0, "hover frame should reuse cached theme colors");
+    assert.equal(h.tooltip.hidden, false);
+    assert.match(h.tooltipText.textContent, /^Pulse \d+ of 50000 · (High \+500|Low -500) µs$/);
+    assert.equal(h.stats.lastMainMoveX, 300);
+
+    // Wheel zoom redraw on 50,000 pulses: decimated to O(plotW), 0 layout/style reads
+    h.resetStats();
+    let prevented = false;
+    h.dispatch("wheel", { clientX: 300, deltaY: -100, preventDefault() { prevented = true; } });
+    assert.equal(prevented, true, "wheel must call preventDefault() synchronously");
+    h.flushRaf();
+    assert.ok(h.stats.baseLineTo <= plotW * 3 + 3, `expected O(plotW) wheel lineTo calls, got ${h.stats.baseLineTo}`);
+    assert.equal(h.stats.getRect, 0);
+    assert.equal(h.stats.getStyle, 0);
+    assert.equal(h.viewer.getState().zoom, 1.5);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("createWaveformViewer keeps exact step drawing for sparse pulses and falls back when offscreen canvas is unavailable", () => {
+  const sparse = parseSignalFile("RAW_Data: 512 -504 1024 -512 512 -1016 508 -512\n", "sparse.sub");
+  const h = createViewerHarness({ supportOffscreen: false, supportDrawImage: false, supportRaf: false });
+  try {
+    h.viewer.setParsed(sparse);
+    // 3 horizontal grid lines + (2 * 8 - 1) = 15 exact waveform lineTo calls = 18
+    assert.equal(h.stats.mainLineTo, 18);
+    assert.equal(h.stats.drawImage, 0);
+
+    // Without rAF, pointermove updates synchronously and tooltip shows exact pulse polarity
+    h.resetStats();
+    h.dispatch("pointermove", { clientX: 20 });
+    assert.equal(h.tooltip.hidden, false);
+    assert.equal(h.tooltipText.textContent, "Pulse 1 of 8 · High +512 µs");
+    assert.equal(h.tooltipDot.className, "waveform-tooltip-dot is-high");
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("createWaveformViewer coalesces rapid pointermove and wheel events and cancels pending frames on pointerleave, resetView, and setParsed", () => {
+  const h = createViewerHarness();
+  try {
+    const parsed = makeLargeParsedSub(2000);
+    h.viewer.setParsed(parsed);
+    h.resetStats();
+
+    // 10 rapid pointermove events schedule only 1 rAF and render only the latest coordinate
+    for (let i = 0; i < 10; i++) {
+      h.dispatch("pointermove", { clientX: 100 + i * 20 });
+    }
+    assert.equal(h.stats.rafScheduled, 1);
+    h.flushRaf();
+    assert.equal(h.stats.drawImage, 1);
+    assert.equal(h.stats.lastMainMoveX, 280);
+
+    // 3 rapid wheel events accumulate zoom factor (1.5^3 = 3.375) into 1 frame
+    h.resetStats();
+    let preventCount = 0;
+    for (let i = 0; i < 3; i++) {
+      h.dispatch("wheel", { clientX: 300, deltaY: -100, preventDefault() { preventCount++; } });
+    }
+    assert.equal(preventCount, 3);
+    assert.equal(h.stats.rafScheduled, 1);
+    h.flushRaf();
+    assert.ok(Math.abs(h.viewer.getState().zoom - 1.5 ** 3) < 1e-9);
+    assert.equal(h.stats.drawImage, 1);
+
+    // pointerleave cancels pending pointermove so stale callback cannot restore tooltip
+    h.resetStats();
+    h.dispatch("pointermove", { clientX: 200 });
+    assert.equal(h.rafQueue.length, 1);
+    h.dispatch("pointerleave");
+    assert.equal(h.stats.rafCancelled, 1);
+    assert.equal(h.tooltip.hidden, true);
+    h.flushRaf();
+    assert.equal(h.tooltip.hidden, true);
+
+    // resetView cancels pending frame and resets zoom/pan
+    h.resetStats();
+    h.dispatch("pointermove", { clientX: 250 });
+    h.viewer.resetView();
+    assert.equal(h.stats.rafCancelled, 1);
+    assert.equal(h.viewer.getState().zoom, 1);
+    assert.equal(h.viewer.getState().panUs, 0);
+    h.flushRaf();
+    assert.equal(h.tooltip.hidden, true);
+
+    // setParsed cancels pending frame
+    h.resetStats();
+    h.dispatch("pointermove", { clientX: 250 });
+    h.viewer.setParsed(parsed);
+    assert.equal(h.stats.rafCancelled, 1);
+    h.flushRaf();
+    assert.equal(h.tooltip.hidden, true);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("createWaveformViewer clamps zoom and pan and handles drag panning and keyboard shortcuts", () => {
+  const h = createViewerHarness({ supportRaf: false });
+  try {
+    h.viewer.setParsed(parseSignalFile("RAW_Data: 1000 -1000 1000 -1000\n", "test.sub"));
+
+    // Zoom clamping [1, 64]
+    h.viewer.setZoom(128, 0.5);
+    assert.equal(h.viewer.getState().zoom, 64);
+    assert.equal(h.zoomInBtn.disabled, true);
+    h.viewer.setZoom(0.25, 0.5);
+    assert.equal(h.viewer.getState().zoom, 1);
+    assert.equal(h.viewer.getState().panUs, 0);
+    assert.equal(h.zoomOutBtn.disabled, true);
+
+    // Keyboard shortcuts: +, ArrowRight, ArrowLeft, 0
+    h.dispatch("keydown", { key: "+", preventDefault() {} });
+    assert.equal(h.viewer.getState().zoom, 2);
+    const panBefore = h.viewer.getState().panUs;
+    h.dispatch("keydown", { key: "ArrowRight", preventDefault() {} });
+    assert.ok(h.viewer.getState().panUs > panBefore);
+    h.dispatch("keydown", { key: "ArrowLeft", preventDefault() {} });
+    assert.ok(Math.abs(h.viewer.getState().panUs - panBefore) < 1e-6);
+
+    // Drag panning invalidates bounds on pointerdown and clamps pan within [0, total - span]
+    h.resetStats();
+    h.dispatch("pointerdown", { clientX: 300, pointerId: 1 });
+    h.dispatch("pointermove", { clientX: -1000 });
+    assert.equal(h.stats.getRect, 1, "pointerdown should invalidate bounds once for the drag");
+    assert.equal(h.viewer.getState().panUs, 2000, "pan should clamp at maxPan (totalUs - span)");
+    h.dispatch("pointerup");
+
+    h.dispatch("keydown", { key: "0", preventDefault() {} });
+    assert.equal(h.viewer.getState().zoom, 1);
+    assert.equal(h.viewer.getState().panUs, 0);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("createWaveformViewer does not lock zero-sized bounds while modal is hidden and invalidates caches on draw, ResizeObserver, and dark mode change", () => {
+  const h = createViewerHarness({ rect: { left: 0, top: 0, width: 0, height: 0 } });
+  try {
+    h.viewer.setParsed(makeLargeParsedSub(1000));
+    // Modal opens and canvas gets real non-zero size
+    h.setRect({ left: 10, top: 20, width: 800, height: 120 });
+    h.resetStats();
+    h.viewer.draw();
+    assert.equal(h.stats.getRect, 1);
+    assert.equal(h.stats.getStyle, 1);
+    assert.equal(h.canvas.width, 800);
+    assert.equal(h.canvas.height, 120);
+
+    // ResizeObserver invalidates bounds and re-renders at new width
+    h.setRect({ left: 10, top: 20, width: 500, height: 120 });
+    h.resetStats();
+    h.triggerResize();
+    assert.equal(h.stats.getRect, 1);
+    assert.equal(h.canvas.width, 500);
+
+    // Dark mode media query change invalidates color cache and offscreen base layer immediately
+    h.setTheme({
+      "--wave-stroke": "#63c08c",
+      "--wave-grid": "rgba(99, 192, 140, 0.2)",
+      "--wave-marker": "rgba(255, 255, 255, 0.5)",
+    });
+    h.resetStats();
+    h.triggerThemeChange();
+    assert.equal(h.stats.getStyle, 1);
+    assert.ok(h.stats.baseStrokeStyles.includes("#63c08c"), "base layer should re-render with dark-mode stroke");
+    assert.equal(h.stats.drawImage, 1);
+  } finally {
+    h.cleanup();
+  }
+});
+
+function setupWaveformDom() {
+  const dom = new JSDOM(`<!doctype html>
+    <div id="parent">
+      <div class="waveform-controls">
+        <select id="signal-select" hidden></select>
+        <button id="pan-left" type="button">Pan left</button>
+        <button id="pan-right" type="button">Pan right</button>
+        <button id="zoom-out" type="button">Zoom -</button>
+        <button id="zoom-in" type="button">Zoom +</button>
+        <button id="reset" type="button">Reset</button>
+      </div>
+      <div id="stage">
+        <canvas id="canvas" tabindex="0"></canvas>
+      </div>
+      <div id="tooltip" hidden>
+        <span id="tooltip-dot" class="waveform-tooltip-dot is-high"></span>
+        <span id="tooltip-text"></span>
+      </div>
+      <span id="meta"></span>
+      <p id="status" role="status" aria-live="polite" aria-atomic="true"></p>
+      <p id="empty" hidden></p>
+    </div>`);
+  const { window } = dom;
+  const prevDoc = globalThis.document;
+  globalThis.document = window.document;
+  const $ = (id) => window.document.getElementById(id);
+  const announcements = [];
+  const viewer = createWaveformViewer({
+    stage: $("stage"),
+    canvas: $("canvas"),
+    tooltip: $("tooltip"),
+    tooltipDot: $("tooltip-dot"),
+    tooltipText: $("tooltip-text"),
+    metaEl: $("meta"),
+    emptyEl: $("empty"),
+    signalSelect: $("signal-select"),
+    panLeftBtn: $("pan-left"),
+    panRightBtn: $("pan-right"),
+    zoomInBtn: $("zoom-in"),
+    zoomOutBtn: $("zoom-out"),
+    resetBtn: $("reset"),
+    statusEl: $("status"),
+    onAnnounce: (msg) => announcements.push(msg),
+  });
+  return {
+    window,
+    $,
+    viewer,
+    announcements,
+    cleanup: () => {
+      globalThis.document = prevDoc;
+      dom.window.close();
+    },
+  };
+}
+
+test("createWaveformViewer supports pan button states, keyboard pulse stepping, Escape dismissal, and announcements", () => {
+  const { window, $, viewer, announcements, cleanup } = setupWaveformDom();
+  try {
+    const parsed = parseSignalFile(
+      "500 -500 1000 -500 250 -750 600 -400 800 -200 300 -700 400 -600",
+      "demo.ask.raw",
+    );
+    viewer.setParsed(parsed);
+
+    // At 1x zoom, pan buttons are disabled
+    assert.equal($("pan-left").disabled, true);
+    assert.equal($("pan-right").disabled, true);
+    assert.equal(announcements.length, 0);
+
+    // Zoom in -> both pan buttons enabled, status announced
+    $("zoom-in").click();
+    assert.equal(viewer.getState().zoom, 2);
+    assert.equal($("pan-left").disabled, false);
+    assert.equal($("pan-right").disabled, false);
+    assert.equal($("status").textContent, "Zoom 2x");
+    assert.equal(announcements.at(-1), "Zoom 2x");
+
+    // Pan all the way left disables pan-left; pan all the way right disables pan-right
+    for (let i = 0; i < 6; i++) $("pan-left").click();
+    assert.equal(viewer.getState().panUs, 0);
+    assert.equal($("pan-left").disabled, true);
+    assert.equal($("pan-right").disabled, false);
+    assert.equal($("status").textContent, "Panned to 0%");
+
+    for (let i = 0; i < 10; i++) $("pan-right").click();
+    assert.equal($("pan-right").disabled, true);
+    assert.equal($("pan-left").disabled, false);
+    assert.equal($("status").textContent, "Panned to 100%");
+
+    // Keyboard pulse stepping with ], [, PageDown, PageUp, Home, End and auto-panning
+    const canvas = $("canvas");
+    const fireKey = (key) => {
+      const ev = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      canvas.dispatchEvent(ev);
+      return ev;
+    };
+
+    fireKey("]");
+    assert.equal(viewer.getState().selectedPulseIdx, 0);
+    assert.equal($("tooltip").hidden, false);
+    assert.equal($("tooltip-text").textContent, "Pulse 1 of 14 · High +500 µs");
+    assert.equal($("tooltip-dot").classList.contains("is-high"), true);
+    assert.equal(viewer.getState().panUs, 0, "auto-panned back to bring pulse 0 into view");
+    assert.equal($("status").textContent, "Pulse 1 of 14, high, +500 µs");
+
+    fireKey("PageDown");
+    assert.equal(viewer.getState().selectedPulseIdx, 10);
+    assert.ok(viewer.getState().panUs > 0, "auto-panned forward to keep pulse 11 visible");
+
+    fireKey("PageUp");
+    assert.equal(viewer.getState().selectedPulseIdx, 0);
+
+    fireKey("End");
+    assert.equal(viewer.getState().selectedPulseIdx, 13);
+    assert.equal($("tooltip-text").textContent, "Pulse 14 of 14 · Low -600 µs");
+    assert.equal($("tooltip-dot").classList.contains("is-low"), true);
+
+    fireKey("[");
+    assert.equal(viewer.getState().selectedPulseIdx, 12);
+
+    fireKey("Home");
+    assert.equal(viewer.getState().selectedPulseIdx, 0);
+
+    // Pointer hover + leave while keyboard pulse is active does not spam announcements or trap Escape
+    const countBeforeHover = announcements.length;
+    canvas.dispatchEvent(new window.MouseEvent("pointermove", { clientX: 300, bubbles: true }));
+    assert.equal(announcements.length, countBeforeHover, "pointer hover must not trigger live announcements");
+    canvas.dispatchEvent(new window.MouseEvent("pointerleave", { bubbles: true }));
+    assert.equal($("tooltip").hidden, false, "keyboard pulse readout remains visible after pointer leaves");
+
+    // First Escape consumes event and stops propagation; second Escape bubbles
+    let parentEscCount = 0;
+    $("parent").addEventListener("keydown", (e) => {
+      if (e.key === "Escape") parentEscCount++;
+    });
+    const esc1 = fireKey("Escape");
+    assert.equal(esc1.defaultPrevented, true);
+    assert.equal(parentEscCount, 0, "first Escape stops propagation");
+    assert.equal($("tooltip").hidden, true);
+    assert.equal(viewer.getState().selectedPulseIdx, -1);
+
+    const esc2 = fireKey("Escape");
+    assert.equal(esc2.defaultPrevented, false);
+    assert.equal(parentEscCount, 1, "second Escape bubbles to parent");
+
+    // Reset announces politely
+    $("reset").click();
+    assert.equal($("status").textContent, "View reset to 1x");
+  } finally {
+    cleanup();
+  }
+});
+
+test("createWaveformViewer handles zero-pulse files and multi-signal IR selection announcements", () => {
+  const { window, $, viewer, announcements, cleanup } = setupWaveformDom();
+  try {
+    // Zero-pulse file keeps pan buttons disabled and ignores pulse-stepping keys
+    const nonRaw = parseSignalFile("Protocol: Princeton\nFrequency: 315000000\n", "key.sub");
+    viewer.setParsed(nonRaw);
+    assert.equal($("pan-left").disabled, true);
+    assert.equal($("pan-right").disabled, true);
+    assert.equal($("zoom-in").disabled, true);
+    $("canvas").dispatchEvent(new window.KeyboardEvent("keydown", { key: "]", bubbles: true, cancelable: true }));
+    assert.equal($("tooltip").hidden, true);
+    assert.equal(announcements.length, 0);
+
+    // Multi-signal IR file announces signal selection change
+    const ir = parseSignalFile(
+      [
+        "Filetype: IR signals file",
+        "Version: 1",
+        "name: Power",
+        "type: raw",
+        "frequency: 38000",
+        "duty_cycle: 0.330000",
+        "data: 9000 4500 560 560",
+        "#",
+        "name: Vol_Up",
+        "type: raw",
+        "frequency: 36000",
+        "duty_cycle: 0.500000",
+        "data: 2400 600 1200 600",
+      ].join("\n"),
+      "tv.ir",
+    );
+    viewer.setParsed(ir);
+    assert.equal($("signal-select").hidden, false);
+    $("signal-select").value = "1";
+    $("signal-select").dispatchEvent(new window.Event("change"));
+    assert.match($("status").textContent, /Selected signal Vol_Up/);
+    assert.match(announcements.at(-1), /Selected signal Vol_Up/);
+  } finally {
+    cleanup();
+  }
 });
