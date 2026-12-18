@@ -1931,9 +1931,13 @@ function init() {
     metaEl: $("waveform-meta"),
     emptyEl: $("waveform-empty"),
     signalSelect: $("waveform-signal-select"),
+    panLeftBtn: $("waveform-pan-left"),
+    panRightBtn: $("waveform-pan-right"),
     zoomInBtn: $("waveform-zoom-in"),
     zoomOutBtn: $("waveform-zoom-out"),
     resetBtn: $("waveform-reset"),
+    statusEl: $("waveform-status"),
+    onAnnounce: (msg) => announcePolite(msg, { debounceMs: 120 }),
   });
   window.addEventListener("resize", () => {
     if (state.editor && waveformViewer && !$("editor-waveform-section").hidden) {
