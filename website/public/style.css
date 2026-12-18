@@ -2861,6 +2861,7 @@ dialog.modal.app-detail-modal {
 }
 
 .cli-toolbar {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2933,6 +2934,20 @@ dialog.modal.app-detail-modal {
 
 .cli-history-menu[hidden] {
   display: none;
+}
+
+@media (max-width: 720px) {
+  .cli-history-wrap {
+    position: static;
+  }
+
+  .cli-history-menu {
+    left: 12px;
+    right: 12px;
+    top: calc(100% + 6px);
+    min-width: 0;
+    max-width: none;
+  }
 }
 
 .cli-history-list {
