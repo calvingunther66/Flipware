@@ -71,7 +71,7 @@ function fakePort(flipper, info = USB_FILTER) {
 }
 
 // In-process mock Web Worker that runs mfkey32v2 (or custom handler) asynchronously.
-function createMockWorkerFactory(customSolve = null) {
+function createMockWorkerFactory(customSolve = null, { delayMs = 5 } = {}) {
   const calls = [];
   const factory = () => {
     const listeners = { message: [], error: [] };
@@ -99,7 +99,7 @@ function createMockWorkerFactory(customSolve = null) {
               fn({ data: { id: msg.id, ok: false, key: null, timedOut: false, error: err.message } });
             }
           }
-        }, 5);
+        }, delayMs);
       },
       terminate() {
         terminated = true;
@@ -117,7 +117,7 @@ const until = async (check, what, ms = 10000) => {
   }
 };
 
-async function openNfcPage({ serial = true, seed = null, customSolve = null } = {}) {
+async function openNfcPage({ serial = true, seed = null, customSolve = null, workerDelayMs = 5 } = {}) {
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/nfc/" });
   const { window } = dom;
   const flipper = new MockFlipper(await loadProto(), { extFiles: null });
@@ -163,7 +163,7 @@ async function openNfcPage({ serial = true, seed = null, customSolve = null } = 
   window.gtag = () => {};
 
   const { initNfcPage } = await import(`../public/js/nfc-page.js?${Math.random()}`);
-  const mockWorker = createMockWorkerFactory(customSolve);
+  const mockWorker = createMockWorkerFactory(customSolve, { delayMs: workerDelayMs });
   const controller = initNfcPage({ createWorker: mockWorker.factory });
   const $ = (id) => window.document.getElementById(id);
 
@@ -324,4 +324,190 @@ test("USB recovery creates /ext/nfc/assets and writes new user dictionary when m
   assert.equal(flipper.dirs.has("/ext/nfc/assets"), true);
   const written = new TextDecoder().decode(flipper.files.get("/ext/nfc/assets/mf_classic_dict_user.nfc"));
   assert.equal(written, "B0B1B2B3B4B5\n");
+});
+
+test("focus transfers to a visible enabled fallback when #cancel-btn, #clear-log-btn, #connect, or #disconnect hides", async () => {
+  const line = makeLogLine(0, "A", "A0A1A2A3A4A5", 0x11111111, 0x01020304, 0x10101010, 0x05060708, 0x20202020);
+
+  // 1. Offline cancel moves focus from #cancel-btn to #manual-solve-btn
+  const offline = await openNfcPage({
+    serial: false,
+    workerDelayMs: 500,
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+  offline.$("m-cuid").value = "1a2b3c4d";
+  offline.$("m-nt0").value = "01020304";
+  offline.$("m-nr0").value = "11223344";
+  offline.$("m-ar0").value = "55667788";
+  offline.$("m-nt1").value = "99aabbcc";
+  offline.$("m-nr1").value = "ddeeff00";
+  offline.$("m-ar1").value = "12345678";
+
+  offline.$("manual-form").dispatchEvent(new offline.window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(() => !offline.$("cancel-btn").hidden, "cancel button visible offline");
+  offline.$("cancel-btn").focus();
+  assert.equal(offline.window.document.activeElement, offline.$("cancel-btn"));
+
+  offline.$("cancel-btn").click();
+  await until(() => offline.$("cancel-btn").hidden, "cancel button hidden offline");
+  assert.equal(offline.window.document.activeElement, offline.$("manual-solve-btn"));
+  assert.equal(offline.$("manual-solve-btn").disabled, false);
+
+  // 2. USB connect -> disconnect, connected cancel -> #recover-btn, and clear-log-btn hiding
+  const usb = await openNfcPage({
+    serial: true,
+    workerDelayMs: 500,
+    seed: (f) => {
+      f.dirs.add("/ext/nfc");
+      f.files.set("/ext/nfc/.mfkey32.log", new TextEncoder().encode(`${line}\n`));
+    },
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+
+  usb.$("connect").focus();
+  assert.equal(usb.window.document.activeElement, usb.$("connect"));
+  usb.$("connect").click();
+  await until(() => !usb.$("connected-bar").hidden && !usb.$("recover-btn").disabled, "connected");
+  assert.equal(usb.window.document.activeElement, usb.$("disconnect"));
+
+  // Cancel while connected moves focus from #cancel-btn to #recover-btn
+  usb.$("recover-btn").click();
+  await until(() => !usb.$("cancel-btn").hidden, "cancel button visible during USB recovery");
+  usb.$("cancel-btn").focus();
+  assert.equal(usb.window.document.activeElement, usb.$("cancel-btn"));
+  usb.$("cancel-btn").click();
+  await until(() => usb.$("cancel-btn").hidden, "cancel button hidden after USB cancel");
+  assert.equal(usb.window.document.activeElement, usb.$("recover-btn"));
+  assert.equal(usb.$("recover-btn").disabled, false);
+
+  // Complete a fast recovery so #clear-log-btn is shown, then clear the log while #clear-log-btn is focused
+  const usbClear = await openNfcPage({
+    serial: true,
+    workerDelayMs: 5,
+    seed: (f) => {
+      f.dirs.add("/ext/nfc");
+      f.files.set("/ext/nfc/.mfkey32.log", new TextEncoder().encode(`${line}\n`));
+    },
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+  usbClear.$("connect").click();
+  await until(() => !usbClear.$("connected-bar").hidden && !usbClear.$("recover-btn").disabled, "connected for clear");
+  usbClear.$("recover-btn").click();
+  await until(() => !usbClear.$("clear-log-btn").hidden, "clear-log-btn visible");
+
+  usbClear.$("clear-log-btn").focus();
+  assert.equal(usbClear.window.document.activeElement, usbClear.$("clear-log-btn"));
+  usbClear.$("clear-log-btn").click();
+  assert.equal(usbClear.$("confirm-dialog").open, true);
+  usbClear.$("confirm-ok").click();
+  await until(() => usbClear.$("clear-log-btn").hidden, "clear-log-btn hidden after confirm");
+  assert.notEqual(usbClear.window.document.activeElement, usbClear.window.document.body);
+  assert.equal(usbClear.window.document.activeElement.hidden, false);
+  assert.equal(usbClear.window.document.activeElement.disabled, false);
+
+  // Disconnect moves focus from #disconnect to #connect
+  usbClear.$("disconnect").focus();
+  assert.equal(usbClear.window.document.activeElement, usbClear.$("disconnect"));
+  usbClear.$("disconnect").click();
+  await until(() => usbClear.$("connected-bar").hidden && !usbClear.$("connect-bar").hidden, "disconnected");
+  assert.equal(usbClear.window.document.activeElement, usbClear.$("connect"));
+});
+
+test("#manual-form sets aria-invalid and aria-describedby, focuses first invalid input, and clears errors on input, clear, or valid submit", async () => {
+  const { window, $ } = await openNfcPage({
+    serial: false,
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+  const ids = ["m-cuid", "m-nt0", "m-nr0", "m-ar0", "m-nt1", "m-nr1", "m-ar1"];
+
+  // Empty submission flags all seven inputs and focuses the first invalid input
+  $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.match($("manual-status").textContent, /cuid/);
+  assert.equal(window.document.activeElement, $("m-cuid"));
+  for (const id of ids) {
+    assert.equal($(id).getAttribute("aria-invalid"), "true", `${id} should be aria-invalid`);
+    assert.equal($(id).getAttribute("aria-describedby"), "manual-status", `${id} should reference manual-status`);
+  }
+
+  // Typing into a single input clears only that input's error attributes
+  $("m-cuid").value = "1a2b3c4d";
+  $("m-cuid").dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal($("m-cuid").getAttribute("aria-invalid"), null);
+  assert.equal($("m-cuid").getAttribute("aria-describedby"), null);
+  assert.equal($("m-nt0").getAttribute("aria-invalid"), "true");
+  assert.equal($("m-nt0").getAttribute("aria-describedby"), "manual-status");
+
+  // Partial invalid submission flags only invalid fields and focuses the first invalid field
+  $("m-nr0").value = "11223344";
+  $("m-ar0").value = "55667788";
+  $("m-nt1").value = "99aabbcc";
+  $("m-nr1").value = "ddeeff00";
+  $("m-nt0").value = "zzzz";
+  $("m-ar1").value = "";
+  $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.equal(window.document.activeElement, $("m-nt0"));
+  for (const id of ["m-nt0", "m-ar1"]) {
+    assert.equal($(id).getAttribute("aria-invalid"), "true");
+    assert.equal($(id).getAttribute("aria-describedby"), "manual-status");
+  }
+  for (const id of ["m-cuid", "m-nr0", "m-ar0", "m-nt1", "m-nr1"]) {
+    assert.equal($(id).getAttribute("aria-invalid"), null);
+    assert.equal($(id).getAttribute("aria-describedby"), null);
+  }
+
+  // Clicking Clear resets all seven inputs' error attributes
+  $("manual-clear-btn").click();
+  for (const id of ids) {
+    assert.equal($(id).getAttribute("aria-invalid"), null);
+    assert.equal($(id).getAttribute("aria-describedby"), null);
+  }
+  assert.equal($("manual-status").textContent, "");
+
+  // Valid submission clears any lingering error attributes
+  $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.equal($("m-cuid").getAttribute("aria-invalid"), "true");
+  $("m-cuid").value = "1a2b3c4d";
+  $("m-nt0").value = "01020304";
+  $("m-nr0").value = "11223344";
+  $("m-ar0").value = "55667788";
+  $("m-nt1").value = "99aabbcc";
+  $("m-nr1").value = "ddeeff00";
+  $("m-ar1").value = "12345678";
+  $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(() => $("manual-status").textContent.includes("A0A1A2A3A4A5"), "valid manual solve");
+  for (const id of ids) {
+    assert.equal($(id).getAttribute("aria-invalid"), null);
+    assert.equal($(id).getAttribute("aria-describedby"), null);
+  }
+});
+
+test("setStatus() does not duplicate role=status updates into #a11y-announce-polite, while clipboard copy still announces", async () => {
+  const { window, $ } = await openNfcPage({
+    serial: false,
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+
+  // Trigger status updates on role="status" elements
+  $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.match($("manual-status").textContent, /cuid/);
+  assert.equal($("a11y-announce-polite")?.textContent || "", "");
+
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.match($("paste-status").textContent, /Paste at least one line/);
+  assert.equal($("a11y-announce-polite")?.textContent || "", "");
+
+  // Solve a key and click Copy -> non-live-region feedback should announce politely
+  $("m-cuid").value = "1a2b3c4d";
+  $("m-nt0").value = "01020304";
+  $("m-nr0").value = "11223344";
+  $("m-ar0").value = "55667788";
+  $("m-nt1").value = "99aabbcc";
+  $("m-nr1").value = "ddeeff00";
+  $("m-ar1").value = "12345678";
+  $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(() => $("manual-status").textContent.includes("A0A1A2A3A4A5"), "key recovered");
+  assert.equal($("a11y-announce-polite")?.textContent || "", "");
+
+  $("copy-all-btn").click();
+  await until(() => $("a11y-announce-polite")?.textContent === "Copied to clipboard.", "clipboard announcement");
 });
