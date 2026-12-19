@@ -15,6 +15,7 @@ import {
   slicePulses,
 } from "./flipper/pulse-slicer.js";
 import { announcePolite } from "./a11y-announce.js";
+import { transferFocus } from "./flipper/focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -195,6 +196,7 @@ function init() {
     state.activePulses = [];
     state.lastSlice = null;
     $("plotter-dropzone").hidden = false;
+    transferFocus($("plotter-file-bar"), $("plotter-pick-btn"));
     $("plotter-file-bar").hidden = true;
     $("plotter-workspace").hidden = true;
     $("plotter-file-input").value = "";
@@ -212,8 +214,9 @@ function init() {
     state.byteLength = byteLength;
     state.parsed = parsed;
 
-    $("plotter-dropzone").hidden = true;
     $("plotter-file-bar").hidden = false;
+    transferFocus($("plotter-dropzone"), $("plotter-replace-btn"));
+    $("plotter-dropzone").hidden = true;
     $("plotter-file-name").textContent = path || filename;
     $("plotter-file-meta").textContent = `${formatBytes(byteLength)} · UTF-8`;
     $("plotter-file-source").textContent = source;
@@ -367,12 +370,6 @@ function init() {
   $("plotter-clear-btn").addEventListener("click", clearCapture);
 
   dropzone.addEventListener("click", () => fileInput.click());
-  dropzone.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      fileInput.click();
-    }
-  });
 
   fileInput.addEventListener("change", () => {
     const file = fileInput.files && fileInput.files[0];

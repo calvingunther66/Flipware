@@ -336,3 +336,65 @@ test("/pulse-plotter/ announces manual re-slice results even when modulation doe
     dom.window.close();
   }
 });
+
+test("/pulse-plotter/ dropzone avoids nested interactive semantics and preserves focus on load and clear", async () => {
+  const { dom, window, $ } = await openPlotterPage();
+  try {
+    const dropzone = $("plotter-dropzone");
+    const pickBtn = $("plotter-pick-btn");
+    const replaceBtn = $("plotter-replace-btn");
+    const clearBtn = $("plotter-clear-btn");
+    const fileInput = $("plotter-file-input");
+
+    // #plotter-dropzone must not act as a nested button around #plotter-pick-btn
+    assert.equal(dropzone.getAttribute("role"), null);
+    assert.equal(dropzone.getAttribute("tabindex"), null);
+    assert.equal(dropzone.getAttribute("aria-label"), null);
+    assert.equal(pickBtn.tagName, "BUTTON");
+
+    // Pointer click anywhere on #plotter-dropzone still triggers the file input
+    let fileInputClicks = 0;
+    fileInput.addEventListener("click", () => {
+      fileInputClicks += 1;
+    });
+    dropzone.click();
+    assert.equal(fileInputClicks, 1);
+
+    // Loading a capture while #plotter-pick-btn is focused moves focus to #plotter-replace-btn
+    pickBtn.focus();
+    assert.equal(window.document.activeElement, pickBtn);
+
+    const fakeFile = makeFakeFile("garage.sub", SAMPLE_SUB);
+    Object.defineProperty(fileInput, "files", { value: [fakeFile], configurable: true });
+    fileInput.dispatchEvent(new window.Event("change"));
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(dropzone.hidden, true);
+    assert.equal($("plotter-file-bar").hidden, false);
+    assert.equal(window.document.activeElement, replaceBtn);
+
+    // Clearing the capture while #plotter-clear-btn is focused moves focus to #plotter-pick-btn
+    clearBtn.focus();
+    assert.equal(window.document.activeElement, clearBtn);
+    clearBtn.click();
+
+    assert.equal(dropzone.hidden, false);
+    assert.equal($("plotter-file-bar").hidden, true);
+    assert.equal(window.document.activeElement, pickBtn);
+
+    // Drag-and-drop load with focus outside #plotter-dropzone does not steal focus
+    const outsideLink = window.document.querySelector("header a");
+    outsideLink.focus();
+    assert.equal(window.document.activeElement, outsideLink);
+
+    const dropEvent = new window.Event("drop", { bubbles: true, cancelable: true });
+    dropEvent.dataTransfer = { files: [makeFakeFile("garage.sub", SAMPLE_SUB)] };
+    dropzone.dispatchEvent(dropEvent);
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(dropzone.hidden, true);
+    assert.equal(window.document.activeElement, outsideLink);
+  } finally {
+    dom.window.close();
+  }
+});

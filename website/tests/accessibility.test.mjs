@@ -716,3 +716,140 @@ test("editor dialog title, waveform flex controls, and pulse tooltip reflow at 3
     "#waveform-tooltip-text wraps cleanly inside flex container",
   );
 });
+
+test("filled accent and danger button tokens meet WCAG 2.2 contrast in both themes", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  function parseCustomProperties(block) {
+    const props = new Map();
+    for (const match of block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+      props.set(match[1], match[2].trim());
+    }
+    return props;
+  }
+
+  function resolveToken(name, tokens, seen = new Set()) {
+    assert.ok(!seen.has(name), `circular CSS custom property reference: ${name}`);
+    seen.add(name);
+    const raw = tokens.get(name);
+    assert.ok(raw, `expected CSS custom property ${name} to be defined`);
+    const varMatch = raw.match(/^var\(\s*(--[a-z0-9-]+)\s*\)$/i);
+    return varMatch ? resolveToken(varMatch[1], tokens, seen) : raw;
+  }
+
+  function parseColor(str) {
+    const hexMatch = str.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (hexMatch) {
+      const hex = hexMatch[1].length === 3
+        ? hexMatch[1].split("").map((c) => c + c).join("")
+        : hexMatch[1];
+      return {
+        r: parseInt(hex.slice(0, 2), 16),
+        g: parseInt(hex.slice(2, 4), 16),
+        b: parseInt(hex.slice(4, 6), 16),
+        a: 1,
+      };
+    }
+    const rgbaMatch = str.match(
+      /^rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+))?\s*\)$/i,
+    );
+    assert.ok(rgbaMatch, `unsupported color format: ${str}`);
+    return {
+      r: Number(rgbaMatch[1]),
+      g: Number(rgbaMatch[2]),
+      b: Number(rgbaMatch[3]),
+      a: rgbaMatch[4] === undefined ? 1 : Number(rgbaMatch[4]),
+    };
+  }
+
+  function compositeOver(fg, bg) {
+    return {
+      r: fg.r * fg.a + bg.r * (1 - fg.a),
+      g: fg.g * fg.a + bg.g * (1 - fg.a),
+      b: fg.b * fg.a + bg.b * (1 - fg.a),
+      a: 1,
+    };
+  }
+
+  function relativeLuminance({ r, g, b }) {
+    const toLinear = (v) => {
+      const s = v / 255;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  }
+
+  function contrastRatio(c1, c2) {
+    const l1 = relativeLuminance(c1);
+    const l2 = relativeLuminance(c2);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+
+  const lightRootMatch = css.match(/(?:^|\n):root\s*\{([^}]*)\}/);
+  assert.ok(lightRootMatch, "style.css defines light :root tokens");
+  const lightTokens = parseCustomProperties(lightRootMatch[1]);
+
+  const darkRootMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  assert.ok(darkRootMatch, "style.css defines dark :root tokens");
+  const darkOwnTokens = parseCustomProperties(darkRootMatch[1]);
+  const darkTokens = new Map([...lightTokens, ...darkOwnTokens]);
+
+  for (const token of ["--accent-fill", "--accent-on-fill", "--danger-fill", "--danger-on-fill"]) {
+    assert.ok(lightTokens.has(token), `light :root defines ${token}`);
+    assert.ok(darkOwnTokens.has(token), `dark :root defines ${token}`);
+  }
+
+  assert.equal(resolveToken("--accent", darkTokens).toLowerCase(), "#6f9bff", "dark --accent remains #6f9bff");
+  assert.equal(resolveToken("--danger", darkTokens).toLowerCase(), "#ff8a80", "dark --danger remains #ff8a80");
+
+  for (const [themeName, tokens] of [
+    ["light", lightTokens],
+    ["dark", darkTokens],
+  ]) {
+    for (const [label, fillToken, onFillToken] of [
+      ["accent", "--accent-fill", "--accent-on-fill"],
+      ["danger", "--danger-fill", "--danger-on-fill"],
+    ]) {
+      const fillColor = parseColor(resolveToken(fillToken, tokens));
+      const onFillColor = parseColor(resolveToken(onFillToken, tokens));
+
+      const textRatio = contrastRatio(onFillColor, fillColor);
+      assert.ok(
+        textRatio >= 4.5,
+        `${themeName} mode ${onFillToken} on ${fillToken} contrast ${textRatio.toFixed(2)}:1 must be >= 4.5:1`,
+      );
+
+      for (const bgToken of ["--surface", "--bg"]) {
+        const baseBg = parseColor(resolveToken(bgToken, tokens));
+        const boundaryRatio = contrastRatio(fillColor, baseBg);
+        assert.ok(
+          boundaryRatio >= 3.0,
+          `${themeName} mode ${fillToken} against ${bgToken} non-text contrast ${boundaryRatio.toFixed(2)}:1 must be >= 3.0:1`,
+        );
+
+        if (label === "danger") {
+          const hoverBg = compositeOver({ ...fillColor, a: 0.9 }, baseBg);
+          const hoverRatio = contrastRatio(onFillColor, hoverBg);
+          assert.ok(
+            hoverRatio >= 4.5,
+            `${themeName} mode ${onFillToken} on hovered ${fillToken} (opacity 0.9 over ${bgToken}) contrast ${hoverRatio.toFixed(2)}:1 must be >= 4.5:1`,
+          );
+        }
+      }
+    }
+  }
+
+  const dangerBtnMatch = css.match(/(?:^|\n)\.btn\.primary\.btn-danger\s*\{([^}]*)\}/);
+  assert.ok(dangerBtnMatch, "style.css defines .btn.primary.btn-danger");
+  assert.match(dangerBtnMatch[1], /\bbackground\s*:\s*var\(--danger-fill\)\s*;/);
+  assert.match(dangerBtnMatch[1], /\bborder-color\s*:\s*var\(--danger-fill\)\s*;/);
+  assert.match(dangerBtnMatch[1], /\bcolor\s*:\s*var\(--danger-on-fill\)\s*;/);
+
+  const paintActiveMatch = css.match(
+    /\.paint-tool\.is-active,\s*#paint-checkerboard\.is-active,\s*#paint-live-toggle\.is-active\s*\{([^}]*)\}/,
+  );
+  assert.ok(paintActiveMatch, "style.css defines active Paint tool button rule");
+  assert.match(paintActiveMatch[1], /\bbackground\s*:\s*var\(--accent-fill\)\s*;/);
+  assert.match(paintActiveMatch[1], /\bborder-color\s*:\s*var\(--accent-fill\)\s*;/);
+  assert.match(paintActiveMatch[1], /\bcolor\s*:\s*var\(--accent-on-fill\)\s*;/);
+});
