@@ -1839,6 +1839,78 @@ test("/apps/ disconnecting mid-uninstall cancels pending animation frame and cle
   assert.equal(pendingFrames.size, 0, "no stale progress frames scheduled after disconnect");
 });
 
+test("/apps/ #app-detail-dialog mounts modal live regions, announces modal actions, surfaces errors once via role=alert, and restores on close", async (t) => {
+  const { window, document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const errEl = document.getElementById("app-detail-error");
+  assert.equal(errEl.getAttribute("role"), "alert", "#app-detail-error must carry role=alert");
+
+  // Open detail modal for installed app
+  const trigger = document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger');
+  trigger.focus();
+  trigger.click();
+
+  const dialog = document.getElementById("app-detail-dialog");
+  assert.ok(dialog.hasAttribute("open") || dialog.open, "detail dialog should open");
+
+  const modalPolite = dialog.querySelector('[data-a11y-announce="polite"]');
+  const modalAssertive = dialog.querySelector('[data-a11y-announce="assertive"]');
+  assert.ok(modalPolite, "modal polite live region mounted inside #app-detail-dialog");
+  assert.ok(modalAssertive, "modal assertive live region mounted inside #app-detail-dialog");
+  assert.equal(modalPolite.getAttribute("role"), "status");
+  assert.equal(modalPolite.getAttribute("aria-live"), "polite");
+  assert.equal(modalAssertive.getAttribute("role"), "alert");
+  assert.equal(modalAssertive.getAttribute("aria-live"), "assertive");
+
+  // Trigger launch from inside modal -> polite announcement routes to modal polite region
+  const modalOpenBtn = dialog.querySelector('#app-detail-actions [data-action="open"]');
+  assert.ok(modalOpenBtn, "modal exposes Open on Flipper button");
+  modalOpenBtn.click();
+  await until(
+    () => /Opened Sub-GHz Remote on Flipper/i.test(modalPolite.textContent),
+    "launch announced in modal polite live region",
+  );
+
+  // Trigger launch failure while modal is open -> rendered in #app-detail-error (role="alert") ONLY, not duplicated in modalAssertive
+  flipper.opts.appStartError = "ERROR_APP_SYSTEM_LOCKED";
+  dialog.querySelector('#app-detail-actions [data-action="open"]').click();
+  await until(() => !errEl.hidden && /Another app is already running/i.test(errEl.textContent), "modal error shown");
+  assert.equal(
+    modalAssertive.textContent,
+    "",
+    "modal-displayed error must not be duplicated into modal assertive live region",
+  );
+
+  // Close modal via Escape -> cleans up modal regions and restores focus + document.body routing
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(dialog.hasAttribute("open") || dialog.open, false);
+  assert.equal(dialog.querySelector('[data-a11y-announce="polite"]'), null);
+  assert.equal(dialog.querySelector('[data-a11y-announce="assertive"]'), null);
+  assert.equal(document.activeElement, trigger);
+
+  // Triggering a launch failure with modal closed announces via document.body assertive region
+  document.querySelector('[data-app-id="subghz_remote"] [data-action="open"]').click();
+  await until(
+    () => /Another app is already running/i.test(document.getElementById("a11y-announce-assertive")?.textContent || ""),
+    "closed-modal error announced via document.body assertive region",
+  );
+});
+
 test("/apps/ sets app-specific aria-label on rendered, patched, and modal Install to SD buttons", async (t) => {
   const { document } = await openPage(t, {
     flipperOpts: {

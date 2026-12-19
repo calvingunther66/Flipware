@@ -725,7 +725,9 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
     .catch((e) => {
       log("error", `${action === "update" ? "Update" : "Install"} ${app.file}: ${e.message}`);
       state.errors.set(app.id, e.message);
-      announceAssertive(app.name ? `${app.name}: ${e.message}` : e.message);
+      if (!isDetailModalOpenFor(app.id)) {
+        announceAssertive(app.name ? `${app.name}: ${e.message}` : e.message);
+      }
       track(action === "update" ? "apps_update" : "apps_install", {
         app: app.id,
         category: app.category,
@@ -781,7 +783,9 @@ function enqueueUninstall(app) {
     .catch((e) => {
       log("error", `Uninstall ${app.file}: ${e.message}`);
       state.errors.set(app.id, e.message);
-      announceAssertive(app.name ? `${app.name}: ${e.message}` : e.message);
+      if (!isDetailModalOpenFor(app.id)) {
+        announceAssertive(app.name ? `${app.name}: ${e.message}` : e.message);
+      }
       track("apps_uninstall", { app: app.id, category: app.category, result: "error" });
       return { ok: false, error: e };
     })
@@ -845,7 +849,9 @@ async function launchApp(app) {
     }
     log("error", `Open ${app.file}: ${msg}`);
     state.errors.set(app.id, msg);
-    announceAssertive(app.name ? `${app.name}: ${msg}` : msg);
+    if (!isDetailModalOpenFor(app.id)) {
+      announceAssertive(app.name ? `${app.name}: ${msg}` : msg);
+    }
     track("apps_launch", { app: app.id, category: app.category, result: "error" });
   } finally {
     state.launching.delete(app.id);
@@ -1180,6 +1186,14 @@ function isDialogOpen(dialog) {
   return Boolean(dialog && (dialog.open || dialog.hasAttribute("open")));
 }
 
+function isDetailModalOpenFor(appId) {
+  return (
+    state.detailAppId === appId &&
+    isDialogOpen($("app-detail-dialog")) &&
+    Boolean($("app-detail-error"))
+  );
+}
+
 function renderDetailModalActions(app) {
   const actionsEl = $("app-detail-actions");
   const errEl = $("app-detail-error");
@@ -1284,7 +1298,6 @@ async function openAppDetail(app, triggerEl = null) {
   if (!dialog || !app) return;
 
   state.detailAppId = app.id;
-  detailDialogFocus.capture(dialog, { trigger: triggerEl });
 
   const iconBox = $("app-detail-icon");
   if (iconBox) {
@@ -1340,15 +1353,7 @@ async function openAppDetail(app, triggerEl = null) {
 
   if (!isDialogOpen(dialog)) {
     dialog.hidden = false;
-    if (typeof dialog.showModal === "function") {
-      try {
-        dialog.showModal();
-      } catch {
-        dialog.setAttribute("open", "");
-      }
-    } else {
-      dialog.setAttribute("open", "");
-    }
+    detailDialogFocus.open(dialog, { trigger: triggerEl });
   }
 
   const closeBtn = $("app-detail-close");
@@ -1391,6 +1396,9 @@ function setupDetailDialog() {
   dialog.addEventListener("cancel", (e) => {
     e.preventDefault();
     closeAppDetail();
+  });
+  dialog.addEventListener("close", () => {
+    state.detailAppId = null;
   });
   dialog.addEventListener("click", (e) => {
     if (e.target === dialog) closeAppDetail();
