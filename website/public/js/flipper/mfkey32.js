@@ -455,16 +455,18 @@ export function validateManualNonces(fields) {
   const names = ["cuid", "nt0", "nr0", "ar0", "nt1", "nr1", "ar1"];
   const parsed = {};
   const errors = [];
+  const invalidFields = [];
   for (const name of names) {
     const val = parseHex32(fields?.[name] ?? "");
     if (val === null) {
       errors.push(`${name} must be 1 to 8 hexadecimal characters.`);
+      invalidFields.push(name);
     } else {
       parsed[name] = val;
     }
   }
   if (errors.length > 0) {
-    return { ok: false, errors };
+    return { ok: false, errors, invalidFields };
   }
   return {
     ok: true,

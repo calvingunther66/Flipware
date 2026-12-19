@@ -170,6 +170,7 @@ test("parseHex32 and validateManualNonces validate 32-bit hex inputs", () => {
   assert.equal(bad.ok, false);
   assert.equal(bad.errors.length, 1);
   assert.match(bad.errors[0], /nt0/);
+  assert.deepEqual(bad.invalidFields, ["nt0"]);
 
   const good = validateManualNonces({
     cuid: "1a2b3c4d",
