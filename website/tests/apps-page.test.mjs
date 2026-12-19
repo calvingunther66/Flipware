@@ -107,6 +107,7 @@ function sampleCatalog() {
 async function openPage(
   t,
   {
+    url = "https://flipware-fw.dev/apps/",
     flipperOpts = {},
     serial = true,
     seedFlipper = null,
@@ -115,13 +116,14 @@ async function openPage(
     requestPortImpl = null,
     fetchOverride = null,
     waitForApps = true,
+    expectedAppCount = null,
   } = {},
 ) {
   const sample = sampleCatalog();
   if (catalogOverride) {
     sample.catalog = { ...sample.catalog, ...catalogOverride };
   }
-  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/apps/" });
+  const dom = new JSDOM(html, { url });
   const { window } = dom;
   t.after(() => window.close());
 
@@ -181,9 +183,10 @@ async function openPage(
   await import(pageUrl.href);
 
   if (waitForApps) {
+    const targetCount = expectedAppCount === null ? sample.catalog.apps.length : expectedAppCount;
     await until(
       () =>
-        window.document.querySelectorAll(".app-row").length === sample.catalog.apps.length &&
+        window.document.querySelectorAll(".app-row").length === targetCount &&
         window.document.getElementById("catalog-status").textContent !== "Loading apps…",
       "apps rendered",
     );
@@ -1985,6 +1988,228 @@ test("/apps/ omits aria-label on Install to SD button when app name, id, and fil
   assert.ok(btn, "install button should render for nameless entry");
   assert.equal(btn.textContent, "Install to SD");
   assert.equal(btn.getAttribute("aria-label"), null);
+});
+
+test("/apps/ hydrates initial filters from URL, syncs changes, omits defaults, and preserves unrelated params", async (t) => {
+  const { window, document } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?category=NFC&q=magic&sort=name&utm_source=docs#top",
+    expectedAppCount: 1,
+  });
+
+  // Initial controls and rendered list hydrated from URL
+  assert.equal(document.getElementById("app-search").value, "magic");
+  assert.equal(document.getElementById("app-sort").value, "name");
+  const nfcBtn = document.querySelector('.category-btn[data-category="NFC"]');
+  assert.equal(nfcBtn.classList.contains("active"), true);
+  assert.equal(nfcBtn.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["nfc_magic"],
+  );
+
+  // Reset filters to defaults -> default params omitted, unrelated utm_source and hash preserved
+  const search = document.getElementById("app-search");
+  search.value = "";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  document.querySelector('.category-btn[data-category="All"]').click();
+  const sort = document.getElementById("app-sort");
+  sort.value = "popular";
+  sort.dispatchEvent(new window.Event("change", { bubbles: true }));
+
+  assert.equal(window.location.search, "?utm_source=docs");
+  assert.equal(window.location.hash, "#top");
+  assert.equal(document.querySelectorAll(".app-row").length, 3);
+
+  // Applying non-default filters writes them back while preserving utm_source
+  document.querySelector('.category-btn[data-category="GPIO"]').click();
+  search.value = "uart";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  sort.value = "updated";
+  sort.dispatchEvent(new window.Event("change", { bubbles: true }));
+
+  const params = new URLSearchParams(window.location.search);
+  assert.equal(params.get("category"), "GPIO");
+  assert.equal(params.get("q"), "uart");
+  assert.equal(params.get("sort"), "updated");
+  assert.equal(params.get("utm_source"), "docs");
+  assert.equal(params.has("status"), false);
+  assert.equal(params.has("app"), false);
+});
+
+test("/apps/ deep-links ?app= modal on load, syncs ?app= on open/close, and ignores unknown ?app= IDs", async (t) => {
+  const { window, document } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?app=nfc_magic",
+  });
+
+  const dialog = document.getElementById("app-detail-dialog");
+  assert.equal(dialog.hasAttribute("open"), true, "deep-linked ?app= should open detail dialog");
+  assert.equal(document.getElementById("app-detail-title").textContent, "NFC Magic");
+  assert.equal(new URLSearchParams(window.location.search).get("app"), "nfc_magic");
+
+  // Closing modal removes ?app= from URL
+  document.getElementById("app-detail-close").click();
+  assert.equal(dialog.hasAttribute("open"), false);
+  assert.equal(window.location.search, "");
+
+  // Clicking another app opens modal and writes ?app=
+  document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger').click();
+  assert.equal(dialog.hasAttribute("open"), true);
+  assert.equal(new URLSearchParams(window.location.search).get("app"), "subghz_remote");
+
+  // Unknown ?app= ID on load does not throw or open an empty modal
+  const { document: docUnknown } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?app=does_not_exist",
+  });
+  const unknownDialog = docUnknown.getElementById("app-detail-dialog");
+  assert.equal(unknownDialog.hasAttribute("open"), false, "unknown ?app= must not open modal");
+  assert.equal(docUnknown.querySelectorAll(".app-row").length, 3);
+});
+
+test("/apps/ handles popstate transitions for filters and detail modal", async (t) => {
+  const { window, document } = await openPage(t);
+  const dialog = document.getElementById("app-detail-dialog");
+
+  // Navigate to filtered view + open modal via popstate
+  window.history.pushState(null, "", "/apps/?category=Sub-GHz&q=remote&sort=name&app=subghz_remote");
+  window.dispatchEvent(new window.PopStateEvent("popstate"));
+
+  assert.equal(document.getElementById("app-search").value, "remote");
+  assert.equal(document.getElementById("app-sort").value, "name");
+  assert.equal(document.querySelector('.category-btn[data-category="Sub-GHz"]').classList.contains("active"), true);
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["subghz_remote"],
+  );
+  assert.equal(dialog.hasAttribute("open"), true);
+  assert.equal(document.getElementById("app-detail-title").textContent, "Sub-GHz Remote");
+
+  // Switch open modal to another app via popstate
+  window.history.pushState(null, "", "/apps/?app=nfc_magic");
+  window.dispatchEvent(new window.PopStateEvent("popstate"));
+
+  assert.equal(document.getElementById("app-search").value, "");
+  assert.equal(document.querySelector('.category-btn[data-category="All"]').classList.contains("active"), true);
+  assert.equal(document.querySelectorAll(".app-row").length, 3);
+  assert.equal(dialog.hasAttribute("open"), true);
+  assert.equal(document.getElementById("app-detail-title").textContent, "NFC Magic");
+
+  // Navigate back to clean /apps/ via popstate -> closes modal
+  window.history.pushState(null, "", "/apps/");
+  window.dispatchEvent(new window.PopStateEvent("popstate"));
+
+  assert.equal(dialog.hasAttribute("open"), false);
+  assert.equal(document.querySelectorAll(".app-row").length, 3);
+});
+
+test("/apps/ ignores unknown params, defers ?status= until Flipper connects, clears ?status= on disconnect, and tolerates restricted history", async (t) => {
+  // Unknown category/sort/status fall back cleanly to defaults
+  const { document: fallbackDoc } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?category=NotACategory&sort=invalid&status=bogus",
+  });
+  assert.equal(fallbackDoc.getElementById("app-sort").value, "popular");
+  assert.equal(fallbackDoc.querySelector('.category-btn[data-category="All"]').classList.contains("active"), true);
+  assert.equal(fallbackDoc.querySelectorAll(".app-row").length, 3);
+
+  // ?status=installed is ignored while disconnected so visitors see all apps, then applies on connect and clears on disconnect
+  const { window, document } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?status=installed",
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/NFC`);
+      f.files.set(`${APPS_DIR}/NFC/nfc_magic.fap`, s.bytes.get("nfc_magic.fap"));
+    },
+  });
+
+  // Disconnected: all 3 apps are shown instead of an empty list
+  assert.equal(document.querySelectorAll(".app-row").length, 3);
+
+  // Connect Flipper -> deferred ?status=installed activates automatically
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["nfc_magic"],
+  );
+  assert.equal(new URLSearchParams(window.location.search).get("status"), "installed");
+
+  // Switch status to all -> omits ?status=
+  document.querySelector('.status-filter-btn[data-status="all"]').click();
+  assert.equal(new URLSearchParams(window.location.search).has("status"), false);
+
+  // Switch back to installed, then disconnect -> clearSessionState removes ?status=
+  document.querySelector('.status-filter-btn[data-status="installed"]').click();
+  assert.equal(new URLSearchParams(window.location.search).get("status"), "installed");
+
+  document.getElementById("disconnect").click();
+  await until(() => document.getElementById("connect").hidden === false, "disconnected");
+  assert.equal(new URLSearchParams(window.location.search).has("status"), false);
+  assert.equal(document.querySelectorAll(".app-row").length, 3);
+
+  // Restricted browser where history.replaceState throws does not break filter/modal actions
+  window.history.replaceState = () => {
+    throw new Error("SecurityError");
+  };
+  document.querySelector('.category-btn[data-category="NFC"]').click();
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["nfc_magic"],
+  );
+  document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger').click();
+  assert.equal(document.getElementById("app-detail-dialog").hasAttribute("open"), true);
+});
+
+test("/apps/ detail modal Copy link copies shareable ?app= URL and handles clipboard errors", async (t) => {
+  const { window, document } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?category=NFC&utm_source=docs",
+    expectedAppCount: 1,
+  });
+
+  const copied = [];
+  let failCopy = false;
+  Object.defineProperty(window.navigator, "clipboard", {
+    value: {
+      writeText: async (text) => {
+        if (failCopy) throw new Error("NotAllowedError");
+        copied.push(text);
+      },
+    },
+    configurable: true,
+  });
+
+  document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger').click();
+  const copyBtn = document.getElementById("app-detail-copy-link");
+  const live = document.getElementById("app-detail-copy-status");
+  assert.ok(copyBtn, "Copy link button rendered in #app-detail-actions");
+  assert.ok(live, "polite live region exists in #app-detail-dialog");
+  assert.equal(live.getAttribute("role"), "status");
+  assert.equal(live.getAttribute("aria-live"), "polite");
+  assert.equal(copyBtn.getAttribute("aria-label"), "Copy link to NFC Magic");
+
+  copyBtn.click();
+  await until(() => copyBtn.textContent === "Copied", "copy link succeeded");
+  assert.deepEqual(copied, ["https://flipware-fw.dev/apps/?app=nfc_magic"]);
+  assert.match(live.textContent, /Link to NFC Magic copied to clipboard/i);
+
+  // Rejected clipboard write announces failure and restores button label
+  failCopy = true;
+  copyBtn.click();
+  await until(() => /Copy failed/i.test(live.textContent), "copy failure announced");
+  assert.equal(copyBtn.textContent, "Copy link");
+
+  // Missing clipboard API announces failure gracefully
+  Object.defineProperty(window.navigator, "clipboard", {
+    value: undefined,
+    configurable: true,
+  });
+  live.textContent = "";
+  copyBtn.click();
+  assert.match(live.textContent, /Copy failed/i);
 });
 
 test("/apps/ detail modal preserves focus across action rebuilds during install and launch", async (t) => {
