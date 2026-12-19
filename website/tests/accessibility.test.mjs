@@ -853,3 +853,72 @@ test("filled accent and danger button tokens meet WCAG 2.2 contrast in both them
   assert.match(paintActiveMatch[1], /\bborder-color\s*:\s*var\(--accent-fill\)\s*;/);
   assert.match(paintActiveMatch[1], /\bcolor\s*:\s*var\(--accent-on-fill\)\s*;/);
 });
+
+test("live-screen modal reflows at 320px with shrinkable actions and responsive canvas aspect ratio", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  const screenMatch = css.match(/(?:^|\n)\.lcd-screen\.live-modal-screen\s*\{([^}]*)\}/);
+  assert.ok(screenMatch, "style.css defines .lcd-screen.live-modal-screen");
+  assert.match(screenMatch[1], /\bwidth\s*:\s*100%/, ".lcd-screen.live-modal-screen sets width: 100%");
+  assert.match(screenMatch[1], /\bmax-width\s*:\s*100%/, ".lcd-screen.live-modal-screen sets max-width: 100%");
+  assert.match(
+    screenMatch[1],
+    /\baspect-ratio\s*:\s*auto\b/,
+    ".lcd-screen.live-modal-screen resets aspect-ratio: auto so vertical frames are not clipped",
+  );
+
+  const canvasMatch = css.match(/(?:^|\n)\.live-modal-screen\s+\.live-modal-canvas\s*\{([^}]*)\}/);
+  assert.ok(canvasMatch, "style.css defines .live-modal-screen .live-modal-canvas");
+  assert.match(canvasMatch[1], /\bwidth\s*:\s*100%/, ".live-modal-canvas uses responsive width: 100%");
+  assert.match(canvasMatch[1], /\bmax-width\s*:\s*512px\b/, ".live-modal-canvas caps width at 512px");
+  assert.match(canvasMatch[1], /\bheight\s*:\s*auto\b/, ".live-modal-canvas uses height: auto");
+  assert.match(canvasMatch[1], /\baspect-ratio\s*:\s*2\s*\/\s*1\b/, ".live-modal-canvas preserves 2 / 1 aspect ratio");
+  assert.doesNotMatch(
+    canvasMatch[1],
+    /(?:^|[\s;])height\s*:\s*256px\b/,
+    ".live-modal-canvas must not fix height: 256px",
+  );
+  assert.doesNotMatch(
+    canvasMatch[1],
+    /(?:^|[\s;])width\s*:\s*512px\b/,
+    ".live-modal-canvas must not fix width: 512px",
+  );
+
+  const verticalCanvasMatch = css.match(
+    /(?:^|\n)\.live-modal-screen\s+\.live-modal-canvas\[data-orientation="vertical"\]\s*\{([^}]*)\}/,
+  );
+  assert.ok(verticalCanvasMatch, "style.css defines .live-modal-screen .live-modal-canvas[data-orientation='vertical']");
+  assert.match(verticalCanvasMatch[1], /\bheight\s*:\s*auto\b/, "vertical .live-modal-canvas uses height: auto");
+  assert.match(
+    verticalCanvasMatch[1],
+    /\bmax-width\s*:\s*100%/,
+    "vertical .live-modal-canvas constrains max-width: 100%",
+  );
+  assert.match(
+    verticalCanvasMatch[1],
+    /\baspect-ratio\s*:\s*1\s*\/\s*2\b/,
+    "vertical .live-modal-canvas preserves 1 / 2 aspect ratio",
+  );
+  assert.doesNotMatch(
+    verticalCanvasMatch[1],
+    /(?:^|[\s;])height\s*:\s*512px\b/,
+    "vertical .live-modal-canvas must not fix height: 512px",
+  );
+
+  const actionsMatch = css.match(/(?:^|\n)\.live-modal-actions\s*\{([^}]*)\}/);
+  assert.ok(actionsMatch, "style.css defines .live-modal-actions");
+  assert.doesNotMatch(
+    actionsMatch[1],
+    /\bflex-shrink\s*:\s*0\b/,
+    ".live-modal-actions must not set flex-shrink: 0",
+  );
+  assert.match(actionsMatch[1], /\bflex-wrap\s*:\s*wrap\b/, ".live-modal-actions allows wrapping");
+  assert.match(actionsMatch[1], /\bmin-width\s*:\s*0\b/, ".live-modal-actions sets min-width: 0");
+  assert.match(actionsMatch[1], /\bmax-width\s*:\s*100%/, ".live-modal-actions sets max-width: 100%");
+
+  assert.doesNotMatch(
+    css,
+    /@media\s*\(max-width:\s*600px\)\s*\{[^}]*(?:^|\n)\s*\.live-modal-canvas\b/,
+    "@media (max-width: 600px) must not use lower-specificity bare .live-modal-canvas selectors",
+  );
+});

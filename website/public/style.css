@@ -913,8 +913,8 @@ input[type="file"]:focus-visible {
 .save-png:disabled { opacity: 0.4; cursor: not-allowed; text-decoration: none; }
 
 dialog.modal.live-screen-modal {
-  width: min(600px, calc(100% - 32px));
-  max-width: 600px;
+  width: min(608px, calc(100% - 32px));
+  max-width: 608px;
   padding: 22px 24px;
   border-radius: 12px;
 }
@@ -942,19 +942,27 @@ dialog.modal.live-screen-modal {
   border-radius: 12px;
 }
 
-.live-modal-screen {
+.lcd-screen.live-modal-screen {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  aspect-ratio: auto;
   padding: 6px;
   background: var(--lcd-bg);
   border: 1px solid var(--lcd-border);
   border-radius: 4px;
-  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.lcd-screen.live-modal-screen:has(.live-modal-canvas[data-orientation="vertical"]) {
+  width: fit-content;
 }
 
 .live-modal-screen .live-modal-canvas {
   display: block;
-  width: 512px;
-  height: 256px;
-  max-width: 100%;
+  width: 100%;
+  max-width: 512px;
+  height: auto;
   aspect-ratio: 2 / 1;
   image-rendering: -moz-crisp-edges;
   image-rendering: -webkit-crisp-edges;
@@ -963,9 +971,9 @@ dialog.modal.live-screen-modal {
 }
 
 .live-modal-screen .live-modal-canvas[data-orientation="vertical"] {
-  width: 256px;
-  height: 512px;
+  width: min(256px, 30vh);
   max-width: 100%;
+  height: auto;
   max-height: 60vh;
   aspect-ratio: 1 / 2;
   margin: 0 auto;
@@ -1059,17 +1067,15 @@ dialog.modal.live-screen-modal {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  flex-shrink: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 @media (max-width: 600px) {
-  .live-modal-canvas {
-    width: 100%;
-    height: auto;
-  }
-  .live-modal-canvas[data-orientation="vertical"] {
-    width: auto;
-    height: min(384px, 55vh);
+  .live-modal-screen .live-modal-canvas[data-orientation="vertical"] {
+    width: min(192px, 27.5vh);
+    max-height: 55vh;
   }
 }
 
