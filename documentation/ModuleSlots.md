@@ -56,6 +56,7 @@ Immediately following the 24-byte header is `struct sym_entry entries[symbol_cou
    - Shows `"Loading 125 kHz RFID library..."` on a dedicated high-priority `GuiLayerFullscreen` viewport when GUI is active.
    - Reads `/ext/apps_data/slots/lfrfid.slot`, validating header, `fw_build_id`, and `payload_crc32` in RAM *before* erasing any internal flash page.
    - Erases only the flash pages required by `image_size`.
+   - Programs with regular double-word writes (`furi_hal_flash_write_dword`, one CPU2 flash-semaphore handshake per double word, all-`0xFF` double words skipped). It must not use `furi_hal_flash_program_page`: that uses fast (row) programming, which ST only supports from code running in SRAM with interrupts masked. The loader runs from internal flash with BLE active, and on real hardware fast programming crashed with a BusFault during the cold load (QEMU does not model this).
    - Programs payload pages `1..N-1` **first**, then header page `0` excluding the first 8-byte doubleword, and finally commits word `0..7` (`magic` + `abi_version` + `slot_id` + `image_size`) **last**. Power loss at any prior step leaves an invalid header, causing a clean re-flash on next access.
    - Calls `furi_hal_flash_flush_cache()` (`__DSB(); __ISB();`) and re-verifies `payload_crc32` in flash before releasing the slot.
 
