@@ -23,6 +23,7 @@ describe("post-deploy smoke check", () => {
       "/",
       "/apps/",
       "/asset-packs/",
+      "/paint/",
       "/files/",
       "/cli/",
       "/nfc/",

@@ -62,6 +62,13 @@ export const WEB_TOOLS = [
     keywords: "animations icons fonts themes graphics packs",
   },
   {
+    id: "tool-paint",
+    title: "Paint",
+    url: "/paint/",
+    summary: "Draw 128x64 monochrome graphics, dither images, export PNG, XBM, and BM files, and preview live via Virtual Display.",
+    keywords: "paint pixel editor dither floyd steinberg atkinson xbm bm virtual display",
+  },
+  {
     id: "tool-demo",
     title: "Browser demo",
     url: "/demo/",
@@ -345,6 +352,7 @@ function renderHeader() {
       <a href="/cli/">CLI</a>
       <a href="/nfc/">NFC</a>
       <a href="/asset-packs/">Asset Packs</a>
+      <a href="/paint/">Paint</a>
       <a href="/demo/">Demo</a>
       <a href="/vgm/">VGM Viewer</a>
       <a href="/#features">Features</a>

@@ -1,0 +1,832 @@
+// Flipware /paint/ page controller: 128x64 monochrome pixel editor,
+// Floyd-Steinberg / Atkinson / Threshold image ditherer, PNG/XBM/BM exporter,
+// and throttled live Virtual Display streaming over Web Serial RPC.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
+import { WebSerialTransport, RpcSession, RpcError, NoCliError } from "./flipper/rpc.js";
+import {
+  SCREEN_WIDTH,
+  SCREEN_HEIGHT,
+  exportScaledPngDataUrl,
+  encodePixelsToXbm,
+  formatXbmFile,
+  encodeXbmToBm,
+} from "./flipper/screen.js";
+import {
+  PAINT_WIDTH,
+  PAINT_HEIGHT,
+  DITHER_MODES,
+  createPixelBuffer,
+  clonePixelBuffer,
+  clearPixelBuffer,
+  getPixel,
+  setPixel,
+  drawLine,
+  drawRect,
+  floodFill,
+  createHistory,
+  renderPixelsToCanvas,
+  rgbaToGrayscale,
+  applyDither,
+  createFrameThrottler,
+} from "./flipper/paint.js";
+import { createDialogFocus } from "./flipper/focus.js";
+import { announcePolite } from "./a11y-announce.js";
+
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 8;
+const DEFAULT_ZOOM = 4;
+
+function exportTimestamp() {
+  return new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+}
+
+function defaultDownloadDataUrl(doc, dataUrl, filename) {
+  const a = doc.createElement("a");
+  a.href = dataUrl;
+  a.download = filename;
+  doc.body.append(a);
+  a.click();
+  a.remove();
+}
+
+function defaultDownloadBlob(doc, blob, filename) {
+  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return;
+  const url = URL.createObjectURL(blob);
+  try {
+    defaultDownloadDataUrl(doc, url, filename);
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+// Decode an uploaded File into a 128x64 RGBA Uint8ClampedArray by scaling it
+// onto an offscreen canvas (fit/contain on white background).
+async function defaultLoadImageToRgba(file, doc) {
+  const img = await new Promise((resolve, reject) => {
+    const el = new (doc.defaultView?.Image || Image)();
+    const url = URL.createObjectURL(file);
+    el.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(el);
+    };
+    el.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Could not decode the selected image."));
+    };
+    el.src = url;
+  });
+
+  const off = doc.createElement("canvas");
+  off.width = PAINT_WIDTH;
+  off.height = PAINT_HEIGHT;
+  const ctx = off.getContext && off.getContext("2d");
+  if (!ctx) throw new Error("Canvas 2D context unavailable.");
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, PAINT_WIDTH, PAINT_HEIGHT);
+
+  const sw = img.naturalWidth || img.width || PAINT_WIDTH;
+  const sh = img.naturalHeight || img.height || PAINT_HEIGHT;
+  const scale = Math.min(PAINT_WIDTH / sw, PAINT_HEIGHT / sh);
+  const dw = Math.max(1, Math.round(sw * scale));
+  const dh = Math.max(1, Math.round(sh * scale));
+  const dx = Math.floor((PAINT_WIDTH - dw) / 2);
+  const dy = Math.floor((PAINT_HEIGHT - dh) / 2);
+  ctx.drawImage(img, dx, dy, dw, dh);
+
+  return ctx.getImageData(0, 0, PAINT_WIDTH, PAINT_HEIGHT).data;
+}
+
+export function initPaintPage(root = document, opts = {}) {
+  const doc = root.ownerDocument || root;
+  const win = opts.win || doc.defaultView || (typeof window !== "undefined" ? window : null);
+  const nav = opts.nav || win?.navigator || (typeof navigator !== "undefined" ? navigator : null);
+  const transportClass = opts.transportClass || WebSerialTransport;
+  const sessionClass = opts.sessionClass || RpcSession;
+  const downloadDataUrl = opts.downloadDataUrl || ((dataUrl, name) => defaultDownloadDataUrl(doc, dataUrl, name));
+  const downloadBlob = opts.downloadBlob || ((blob, name) => defaultDownloadBlob(doc, blob, name));
+  const loadImageToRgba = opts.loadImageToRgba || ((file) => defaultLoadImageToRgba(file, doc));
+  const throttleMs = opts.throttleMs ?? 40;
+
+  const canvas = doc.getElementById("paint-canvas");
+  if (!canvas) return null;
+
+  const serialNote = doc.getElementById("paint-serial-note");
+  const statusEl = doc.getElementById("paint-device-status");
+  const coordsEl = doc.getElementById("paint-coords");
+  const connectBtn = doc.getElementById("paint-connect");
+  const liveToggleBtn = doc.getElementById("paint-live-toggle");
+  const disconnectBtn = doc.getElementById("paint-disconnect");
+  const toolBtns = [...doc.querySelectorAll(".paint-tool[data-tool]")];
+  const checkerBtn = doc.getElementById("paint-checkerboard");
+  const undoBtn = doc.getElementById("paint-undo");
+  const redoBtn = doc.getElementById("paint-redo");
+  const clearBtn = doc.getElementById("paint-clear");
+  const zoomOutBtn = doc.getElementById("paint-zoom-out");
+  const zoomInBtn = doc.getElementById("paint-zoom-in");
+  const zoomLabel = doc.getElementById("paint-zoom-label");
+  const uploadBtn = doc.getElementById("paint-upload-btn");
+  const uploadInput = doc.getElementById("paint-upload-input");
+  const exportPng1xBtn = doc.getElementById("paint-export-png-1x");
+  const exportPng4xBtn = doc.getElementById("paint-export-png-4x");
+  const exportXbmBtn = doc.getElementById("paint-export-xbm");
+  const exportBmBtn = doc.getElementById("paint-export-bm");
+
+  const ditherDialog = doc.getElementById("dither-dialog");
+  const ditherCloseBtn = doc.getElementById("dither-close");
+  const ditherCancelBtn = doc.getElementById("dither-cancel");
+  const ditherApplyBtn = doc.getElementById("dither-apply");
+  const ditherThresholdInput = doc.getElementById("dither-threshold");
+  const ditherThresholdVal = doc.getElementById("dither-threshold-val");
+  const ditherInvertInput = doc.getElementById("dither-invert");
+  const ditherCards = [...doc.querySelectorAll(".paint-dither-card[data-dither]")];
+
+  const dialogFocus = createDialogFocus({ fallback: uploadBtn });
+
+  // ---- Editor State -----------------------------------------------------
+
+  let pixels = createPixelBuffer();
+  const history = createHistory(pixels, { limit: 50 });
+  let activeTool = "pencil";
+  let checkerboard = false;
+  let zoom = DEFAULT_ZOOM;
+  let kbdCursor = { x: 0, y: 0, active: false };
+
+  // Pointer drag state
+  let drawing = false;
+  let activePointerId = null;
+  let startPt = null;
+  let lastPt = null;
+  let previewBuffer = null;
+
+  // Dither dialog state
+  let ditherGray = null;
+  let selectedDitherMode = "floyd-steinberg";
+  let ditherPreviews = new Map();
+
+  // Virtual Display state
+  let virtualDisplayActive = false;
+  let livePreviewWanted = false;
+
+  const serialSupported = Boolean(transportClass && typeof transportClass.supported === "function" && transportClass.supported());
+
+  function setStatus(msg) {
+    if (statusEl) statusEl.textContent = msg;
+  }
+
+  function updateCoords(x = null, y = null) {
+    if (!coordsEl) return;
+    if (x === null || y === null) {
+      coordsEl.textContent = `${PAINT_WIDTH}×${PAINT_HEIGHT}`;
+    } else {
+      coordsEl.textContent = `${x}, ${y} · ${PAINT_WIDTH}×${PAINT_HEIGHT}`;
+    }
+  }
+
+  function updateHistoryButtons() {
+    if (undoBtn) undoBtn.disabled = !history.canUndo();
+    if (redoBtn) redoBtn.disabled = !history.canRedo();
+  }
+
+  function applyZoom(nextZoom) {
+    zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(nextZoom)));
+    canvas.style.width = `${PAINT_WIDTH * zoom}px`;
+    canvas.style.height = `${PAINT_HEIGHT * zoom}px`;
+    canvas.dataset.zoom = String(zoom);
+    if (zoomLabel) zoomLabel.textContent = `${zoom}×`;
+    if (zoomOutBtn) zoomOutBtn.disabled = zoom <= MIN_ZOOM;
+    if (zoomInBtn) zoomInBtn.disabled = zoom >= MAX_ZOOM;
+  }
+
+  function setTool(tool) {
+    activeTool = tool;
+    for (const btn of toolBtns) {
+      const active = btn.dataset.tool === tool;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+  }
+
+  function setCheckerboard(enabled) {
+    checkerboard = Boolean(enabled);
+    if (checkerBtn) {
+      checkerBtn.classList.toggle("is-active", checkerboard);
+      checkerBtn.setAttribute("aria-pressed", String(checkerboard));
+    }
+  }
+
+  function render(buf = pixels) {
+    renderPixelsToCanvas(canvas, buf);
+    if (kbdCursor.active) {
+      drawKeyboardCursor();
+    }
+  }
+
+  function drawKeyboardCursor() {
+    let ctx = null;
+    try {
+      ctx = canvas.getContext && canvas.getContext("2d");
+    } catch {
+      ctx = null;
+    }
+    if (!ctx || typeof ctx.fillRect !== "function") return;
+    const isInk = getPixel(pixels, kbdCursor.x, kbdCursor.y);
+    ctx.fillStyle = isInk ? "#6f9bff" : "#1d4ed8";
+    ctx.fillRect(kbdCursor.x, kbdCursor.y, 1, 1);
+  }
+
+  // ---- Virtual Display Streaming ----------------------------------------
+
+  const throttler = createFrameThrottler(
+    async (buf) => {
+      if (!virtualDisplayActive || !connection.connected || !connection.session) return;
+      try {
+        await connection.session.sendVirtualDisplayFrame(encodePixelsToXbm(buf));
+      } catch (e) {
+        setStatus(`Live preview error: ${e.message}`);
+      }
+    },
+    throttleMs,
+  );
+
+  function scheduleVirtualDisplayFrame(buf = pixels, { immediate = false } = {}) {
+    if (!virtualDisplayActive || !connection.connected) return;
+    const snapshot = clonePixelBuffer(buf);
+    if (immediate) {
+      throttler.flushNow(snapshot).catch(() => {});
+    } else {
+      throttler.schedule(snapshot);
+    }
+  }
+
+  function updateDeviceControls() {
+    if (!serialSupported) {
+      if (serialNote) serialNote.hidden = false;
+      if (connectBtn) {
+        connectBtn.disabled = true;
+        connectBtn.title = "Web Serial requires a Chromium browser";
+      }
+      if (liveToggleBtn) {
+        liveToggleBtn.disabled = true;
+        liveToggleBtn.setAttribute("aria-pressed", "false");
+        liveToggleBtn.textContent = "Live preview: Off";
+      }
+      if (disconnectBtn) disconnectBtn.hidden = true;
+      return;
+    }
+
+    const connected = connection.connected;
+    const connecting = connection.connecting;
+
+    if (connectBtn) {
+      connectBtn.hidden = connected;
+      connectBtn.disabled = connecting;
+      connectBtn.textContent = connecting ? "Connecting…" : "Connect Flipper";
+    }
+    if (disconnectBtn) {
+      disconnectBtn.hidden = !connected;
+      disconnectBtn.disabled = !connected;
+    }
+    if (liveToggleBtn) {
+      liveToggleBtn.disabled = !connected;
+      liveToggleBtn.setAttribute("aria-pressed", String(virtualDisplayActive));
+      liveToggleBtn.classList.toggle("is-active", virtualDisplayActive);
+      liveToggleBtn.textContent = virtualDisplayActive ? "Live preview: On" : "Live preview: Off";
+    }
+  }
+
+  async function startLivePreview() {
+    if (!connection.connected || !connection.session) return false;
+    livePreviewWanted = true;
+    const firstFrame = encodePixelsToXbm(pixels);
+    try {
+      await connection.session.startVirtualDisplay({ firstFrame });
+      virtualDisplayActive = true;
+      setStatus("Connected — live Virtual Display active");
+      updateDeviceControls();
+      return true;
+    } catch (e) {
+      if (e instanceof RpcError && e.status === "ERROR_VIRTUAL_DISPLAY_ALREADY_STARTED") {
+        // Virtual Display was already running on the Flipper; adopt it and push
+        // the current canvas immediately so the session never gets stuck.
+        virtualDisplayActive = true;
+        setStatus("Connected — live Virtual Display active");
+        updateDeviceControls();
+        await connection.session.sendVirtualDisplayFrame(firstFrame).catch(() => {});
+        return true;
+      }
+      virtualDisplayActive = false;
+      livePreviewWanted = false;
+      setStatus(`Could not start Virtual Display: ${e.message}`);
+      updateDeviceControls();
+      return false;
+    }
+  }
+
+  async function stopLivePreview({ silent = false } = {}) {
+    livePreviewWanted = false;
+    throttler.cancel();
+    const wasActive = virtualDisplayActive;
+    virtualDisplayActive = false;
+    if (wasActive && connection.connected && connection.session) {
+      try {
+        await connection.session.stopVirtualDisplay();
+      } catch (e) {
+        if (!silent) setStatus(`Could not stop Virtual Display: ${e.message}`);
+      }
+    }
+    if (!silent && connection.connected) {
+      setStatus("Connected — live preview paused");
+    }
+    updateDeviceControls();
+  }
+
+  const connection = new FlipperConnection({
+    transportClass,
+    sessionClass,
+    storage: opts.storage,
+    onConnected: async () => {
+      updateDeviceControls();
+      await startLivePreview();
+    },
+    onBeforeDisconnect: async ({ session }) => {
+      throttler.cancel();
+      const shouldStop = virtualDisplayActive || livePreviewWanted;
+      virtualDisplayActive = false;
+      livePreviewWanted = false;
+      if (shouldStop && session && !session.closed) {
+        try {
+          await session.stopVirtualDisplay();
+        } catch {
+          // Ignore errors during disconnect/teardown.
+        }
+      }
+    },
+    onDisconnected: ({ manual }) => {
+      throttler.cancel();
+      virtualDisplayActive = false;
+      livePreviewWanted = false;
+      setStatus(manual ? "Disconnected — offline drawing still available" : "Flipper disconnected — offline drawing still available");
+      updateDeviceControls();
+    },
+    onStateChange: () => {
+      updateDeviceControls();
+    },
+  });
+
+  const unbindLifecycle = connection.bindLifecycle(win, nav);
+
+  // ---- Canvas Coordinate Mapping & Drawing ------------------------------
+
+  function eventToPixel(e) {
+    const rect = canvas.getBoundingClientRect();
+    const w = rect.width || PAINT_WIDTH * zoom;
+    const h = rect.height || PAINT_HEIGHT * zoom;
+    const x = Math.floor(((e.clientX - rect.left) / w) * PAINT_WIDTH);
+    const y = Math.floor(((e.clientY - rect.top) / h) * PAINT_HEIGHT);
+    return {
+      x: Math.max(0, Math.min(PAINT_WIDTH - 1, x)),
+      y: Math.max(0, Math.min(PAINT_HEIGHT - 1, y)),
+    };
+  }
+
+  function commitMutation({ pushToHistory = true, immediateFrame = true } = {}) {
+    if (pushToHistory) {
+      history.push(pixels);
+      updateHistoryButtons();
+    }
+    render(pixels);
+    scheduleVirtualDisplayFrame(pixels, { immediate: immediateFrame });
+  }
+
+  function onPointerDown(e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+    kbdCursor.active = false;
+    const pt = eventToPixel(e);
+    updateCoords(pt.x, pt.y);
+
+    if (activeTool === "fill") {
+      const changed = floodFill(pixels, pt.x, pt.y, 1, { checkerboard });
+      if (changed) commitMutation({ pushToHistory: true, immediateFrame: true });
+      return;
+    }
+
+    drawing = true;
+    activePointerId = e.pointerId ?? null;
+    startPt = pt;
+    lastPt = pt;
+    if (typeof canvas.setPointerCapture === "function" && activePointerId !== null) {
+      try {
+        canvas.setPointerCapture(activePointerId);
+      } catch {
+        // Ignore capture errors in synthetic events.
+      }
+    }
+
+    if (activeTool === "pencil" || activeTool === "eraser") {
+      const val = activeTool === "pencil" ? 1 : 0;
+      setPixel(pixels, pt.x, pt.y, val, { checkerboard: activeTool === "pencil" && checkerboard });
+      render(pixels);
+      scheduleVirtualDisplayFrame(pixels, { immediate: false });
+    } else if (activeTool === "line" || activeTool === "rect") {
+      previewBuffer = clonePixelBuffer(pixels);
+      if (activeTool === "line") {
+        drawLine(previewBuffer, pt.x, pt.y, pt.x, pt.y, 1, { checkerboard });
+      } else {
+        drawRect(previewBuffer, pt.x, pt.y, pt.x, pt.y, 1, { checkerboard });
+      }
+      render(previewBuffer);
+      scheduleVirtualDisplayFrame(previewBuffer, { immediate: false });
+    }
+  }
+
+  function onPointerMove(e) {
+    const pt = eventToPixel(e);
+    updateCoords(pt.x, pt.y);
+    if (!drawing) return;
+
+    if (activeTool === "pencil" || activeTool === "eraser") {
+      const val = activeTool === "pencil" ? 1 : 0;
+      drawLine(pixels, lastPt.x, lastPt.y, pt.x, pt.y, val, { checkerboard: activeTool === "pencil" && checkerboard });
+      lastPt = pt;
+      render(pixels);
+      scheduleVirtualDisplayFrame(pixels, { immediate: false });
+    } else if (activeTool === "line" || activeTool === "rect") {
+      previewBuffer = clonePixelBuffer(pixels);
+      if (activeTool === "line") {
+        drawLine(previewBuffer, startPt.x, startPt.y, pt.x, pt.y, 1, { checkerboard });
+      } else {
+        drawRect(previewBuffer, startPt.x, startPt.y, pt.x, pt.y, 1, { checkerboard });
+      }
+      render(previewBuffer);
+      scheduleVirtualDisplayFrame(previewBuffer, { immediate: false });
+    }
+  }
+
+  function finishStroke(commit = true) {
+    if (!drawing) return;
+    drawing = false;
+    if (typeof canvas.releasePointerCapture === "function" && activePointerId !== null) {
+      try {
+        canvas.releasePointerCapture(activePointerId);
+      } catch {
+        // Ignore release errors.
+      }
+    }
+    activePointerId = null;
+
+    if (previewBuffer) {
+      if (commit) {
+        pixels = previewBuffer;
+      }
+      previewBuffer = null;
+    }
+    startPt = null;
+    lastPt = null;
+    if (commit) {
+      commitMutation({ pushToHistory: true, immediateFrame: true });
+    } else {
+      render(pixels);
+    }
+  }
+
+  function onPointerUp() {
+    finishStroke(true);
+  }
+
+  function onPointerCancel() {
+    finishStroke(false);
+  }
+
+  function onPointerLeave() {
+    if (!drawing) updateCoords(null, null);
+  }
+
+  // ---- Keyboard Canvas Editing & Shortcuts ------------------------------
+
+  function onCanvasFocus() {
+    kbdCursor.active = true;
+    updateCoords(kbdCursor.x, kbdCursor.y);
+    render(pixels);
+  }
+
+  function onCanvasBlur() {
+    kbdCursor.active = false;
+    updateCoords(null, null);
+    render(pixels);
+  }
+
+  function onCanvasKeyDown(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      kbdCursor.x = Math.max(0, kbdCursor.x - 1);
+      kbdCursor.active = true;
+      updateCoords(kbdCursor.x, kbdCursor.y);
+      render(pixels);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      kbdCursor.x = Math.min(PAINT_WIDTH - 1, kbdCursor.x + 1);
+      kbdCursor.active = true;
+      updateCoords(kbdCursor.x, kbdCursor.y);
+      render(pixels);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      kbdCursor.y = Math.max(0, kbdCursor.y - 1);
+      kbdCursor.active = true;
+      updateCoords(kbdCursor.x, kbdCursor.y);
+      render(pixels);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      kbdCursor.y = Math.min(PAINT_HEIGHT - 1, kbdCursor.y + 1);
+      kbdCursor.active = true;
+      updateCoords(kbdCursor.x, kbdCursor.y);
+      render(pixels);
+    } else if (e.key === " " || e.key === "Enter") {
+      e.preventDefault();
+      kbdCursor.active = true;
+      if (activeTool === "fill") {
+        if (floodFill(pixels, kbdCursor.x, kbdCursor.y, 1, { checkerboard })) {
+          commitMutation({ pushToHistory: true, immediateFrame: true });
+        }
+      } else {
+        const current = getPixel(pixels, kbdCursor.x, kbdCursor.y);
+        const nextVal = activeTool === "eraser" ? 0 : current ? 0 : 1;
+        setPixel(pixels, kbdCursor.x, kbdCursor.y, nextVal, { checkerboard: false });
+        commitMutation({ pushToHistory: true, immediateFrame: true });
+      }
+    }
+  }
+
+  function onDocumentKeyDown(e) {
+    if (ditherDialog && (ditherDialog.open || ditherDialog.hasAttribute("open"))) return;
+    const tag = e.target?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) {
+        e.preventDefault();
+        doUndo();
+      } else if (k === "y" || (k === "z" && e.shiftKey)) {
+        e.preventDefault();
+        doRedo();
+      }
+      return;
+    }
+
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    switch (e.key.toLowerCase()) {
+      case "p":
+        setTool("pencil");
+        break;
+      case "e":
+        setTool("eraser");
+        break;
+      case "l":
+        setTool("line");
+        break;
+      case "r":
+        setTool("rect");
+        break;
+      case "f":
+        setTool("fill");
+        break;
+      case "c":
+        setCheckerboard(!checkerboard);
+        break;
+      default:
+        break;
+    }
+  }
+
+  // ---- History & Clear --------------------------------------------------
+
+  function doUndo() {
+    const prev = history.undo();
+    if (!prev) return;
+    pixels = prev;
+    updateHistoryButtons();
+    render(pixels);
+    scheduleVirtualDisplayFrame(pixels, { immediate: true });
+    announcePolite("Undid last edit");
+  }
+
+  function doRedo() {
+    const next = history.redo();
+    if (!next) return;
+    pixels = next;
+    updateHistoryButtons();
+    render(pixels);
+    scheduleVirtualDisplayFrame(pixels, { immediate: true });
+    announcePolite("Redid edit");
+  }
+
+  function doClear() {
+    clearPixelBuffer(pixels);
+    commitMutation({ pushToHistory: true, immediateFrame: true });
+    announcePolite("Canvas cleared");
+  }
+
+  // ---- Dither Import Flow -----------------------------------------------
+
+  function selectDitherMode(mode) {
+    selectedDitherMode = mode;
+    for (const card of ditherCards) {
+      const selected = card.dataset.dither === mode;
+      card.classList.toggle("is-selected", selected);
+      card.setAttribute("aria-pressed", String(selected));
+    }
+  }
+
+  function renderDitherPreviews() {
+    if (!ditherGray) return;
+    const threshold = Number(ditherThresholdInput?.value ?? 128);
+    const invert = Boolean(ditherInvertInput?.checked);
+    if (ditherThresholdVal) ditherThresholdVal.textContent = String(threshold);
+
+    ditherPreviews.clear();
+    for (const mode of DITHER_MODES) {
+      const result = applyDither(mode, ditherGray, PAINT_WIDTH, PAINT_HEIGHT, threshold, { invert });
+      ditherPreviews.set(mode, result);
+      const previewCanvas = doc.querySelector(`[data-dither-canvas="${mode}"]`);
+      if (previewCanvas) {
+        renderPixelsToCanvas(previewCanvas, result);
+      }
+    }
+  }
+
+  function openDitherWithRgba(rgba) {
+    ditherGray = rgbaToGrayscale(rgba, PAINT_WIDTH, PAINT_HEIGHT);
+    if (ditherThresholdInput) ditherThresholdInput.value = "128";
+    if (ditherInvertInput) ditherInvertInput.checked = false;
+    selectDitherMode("floyd-steinberg");
+    renderDitherPreviews();
+    if (ditherDialog) {
+      dialogFocus.open(ditherDialog, { trigger: uploadBtn });
+    }
+  }
+
+  function closeDitherDialog() {
+    if (ditherDialog) dialogFocus.close(ditherDialog);
+  }
+
+  function applySelectedDither() {
+    const chosen = ditherPreviews.get(selectedDitherMode);
+    if (chosen) {
+      pixels = clonePixelBuffer(chosen);
+      commitMutation({ pushToHistory: true, immediateFrame: true });
+      announcePolite(`Loaded ${selectedDitherMode} image onto canvas`);
+    }
+    closeDitherDialog();
+  }
+
+  // ---- Exports ----------------------------------------------------------
+
+  function exportPng(scale) {
+    const bg = scale === 1 ? "#ffffff" : "#c5d1be";
+    const tmp = doc.createElement("canvas");
+    tmp.width = SCREEN_WIDTH;
+    tmp.height = SCREEN_HEIGHT;
+    renderPixelsToCanvas(tmp, pixels);
+    const dataUrl = exportScaledPngDataUrl(tmp, scale, { bg });
+    if (dataUrl) {
+      downloadDataUrl(dataUrl, `Paint_${exportTimestamp()}_${scale}x.png`);
+      announcePolite(`Exported ${scale}x PNG`);
+    }
+    return dataUrl;
+  }
+
+  function exportXbm() {
+    const xbmBytes = encodePixelsToXbm(pixels);
+    const text = formatXbmFile(xbmBytes, "flipware_paint", PAINT_WIDTH, PAINT_HEIGHT);
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    downloadBlob(blob, `Paint_${exportTimestamp()}.xbm`);
+    announcePolite("Exported XBM file");
+    return text;
+  }
+
+  function exportBm() {
+    const xbmBytes = encodePixelsToXbm(pixels);
+    const bmBytes = encodeXbmToBm(xbmBytes);
+    const blob = new Blob([bmBytes], { type: "application/octet-stream" });
+    downloadBlob(blob, `Paint_${exportTimestamp()}.bm`);
+    announcePolite("Exported BM file");
+    return bmBytes;
+  }
+
+  // ---- Event Wiring -----------------------------------------------------
+
+  canvas.addEventListener("pointerdown", onPointerDown);
+  canvas.addEventListener("pointermove", onPointerMove);
+  canvas.addEventListener("pointerup", onPointerUp);
+  canvas.addEventListener("pointercancel", onPointerCancel);
+  canvas.addEventListener("pointerleave", onPointerLeave);
+  canvas.addEventListener("focus", onCanvasFocus);
+  canvas.addEventListener("blur", onCanvasBlur);
+  canvas.addEventListener("keydown", onCanvasKeyDown);
+  doc.addEventListener("keydown", onDocumentKeyDown);
+
+  for (const btn of toolBtns) {
+    btn.addEventListener("click", () => setTool(btn.dataset.tool));
+  }
+  checkerBtn?.addEventListener("click", () => setCheckerboard(!checkerboard));
+  undoBtn?.addEventListener("click", doUndo);
+  redoBtn?.addEventListener("click", doRedo);
+  clearBtn?.addEventListener("click", doClear);
+  zoomOutBtn?.addEventListener("click", () => applyZoom(zoom - 1));
+  zoomInBtn?.addEventListener("click", () => applyZoom(zoom + 1));
+
+  uploadBtn?.addEventListener("click", () => uploadInput?.click());
+  uploadInput?.addEventListener("change", async () => {
+    const file = uploadInput.files?.[0];
+    uploadInput.value = "";
+    if (!file) return;
+    try {
+      const rgba = await loadImageToRgba(file);
+      openDitherWithRgba(rgba);
+    } catch (e) {
+      setStatus(`Image import failed: ${e.message}`);
+    }
+  });
+
+  for (const card of ditherCards) {
+    card.addEventListener("click", () => selectDitherMode(card.dataset.dither));
+  }
+  ditherThresholdInput?.addEventListener("input", renderDitherPreviews);
+  ditherInvertInput?.addEventListener("change", renderDitherPreviews);
+  ditherCloseBtn?.addEventListener("click", closeDitherDialog);
+  ditherCancelBtn?.addEventListener("click", closeDitherDialog);
+  ditherApplyBtn?.addEventListener("click", applySelectedDither);
+
+  exportPng1xBtn?.addEventListener("click", () => exportPng(1));
+  exportPng4xBtn?.addEventListener("click", () => exportPng(4));
+  exportXbmBtn?.addEventListener("click", () => exportXbm());
+  exportBmBtn?.addEventListener("click", () => exportBm());
+
+  connectBtn?.addEventListener("click", async () => {
+    setStatus("Select your Flipper Zero in the browser prompt…");
+    const res = await connection.connect();
+    if (res.cancelled) {
+      setStatus("Offline — drawing works without a Flipper connected");
+    } else if (!res.ok) {
+      if (res.stage === "open") {
+        setStatus(describePortOpenError(res.error));
+      } else if (res.error instanceof NoCliError) {
+        setStatus("Flipper did not answer — unlock its PIN lock and try again.");
+      } else {
+        setStatus(`Connection failed: ${res.error?.message || "unknown error"}`);
+      }
+    }
+  });
+
+  liveToggleBtn?.addEventListener("click", async () => {
+    if (!connection.connected) return;
+    if (virtualDisplayActive) {
+      await stopLivePreview();
+    } else {
+      await startLivePreview();
+    }
+  });
+
+  disconnectBtn?.addEventListener("click", async () => {
+    await connection.disconnect({ manual: true });
+  });
+
+  // Initial render
+  applyZoom(DEFAULT_ZOOM);
+  updateHistoryButtons();
+  updateDeviceControls();
+  render(pixels);
+
+  function destroy() {
+    throttler.cancel();
+    unbindLifecycle();
+    doc.removeEventListener("keydown", onDocumentKeyDown);
+  }
+
+  return {
+    getPixels: () => clonePixelBuffer(pixels),
+    setPixels: (next) => {
+      pixels = clonePixelBuffer(next);
+      commitMutation({ pushToHistory: true, immediateFrame: true });
+    },
+    getZoom: () => zoom,
+    getTool: () => activeTool,
+    isVirtualDisplayActive: () => virtualDisplayActive,
+    openDitherWithRgba,
+    exportPng,
+    exportXbm,
+    exportBm,
+    connection,
+    destroy,
+  };
+}
+
+if (typeof document !== "undefined" && document.getElementById("paint-canvas")) {
+  initPaintPage(document);
+}

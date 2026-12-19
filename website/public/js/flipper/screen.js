@@ -195,3 +195,75 @@ export function exportScaledPngBlob(canvas, scale = 4, { bg = "#c5d1be" } = {}) 
   }
   return Promise.resolve(null);
 }
+
+// Encode a 128x64 monochrome pixel array (1 byte per pixel; truthy = ink/on)
+// into a 1024-byte XBM buffer in horizontal row-major LSB-first layout,
+// matching canvas_draw_xbm in applications/services/rpc/rpc_gui.c.
+export function encodePixelsToXbm(pixels, width = SCREEN_WIDTH, height = SCREEN_HEIGHT) {
+  if (!pixels || pixels.length < width * height) {
+    throw new Error(`Expected at least ${width * height} pixels (got ${pixels ? pixels.length : 0})`);
+  }
+  const bytesPerRow = Math.ceil(width / 8);
+  const out = new Uint8Array(bytesPerRow * height);
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    const outRow = y * bytesPerRow;
+    for (let x = 0; x < width; x++) {
+      if (pixels[rowOff + x]) {
+        out[outRow + (x >> 3)] |= 1 << (x & 7);
+      }
+    }
+  }
+  return out;
+}
+
+// Encode an RGBA ImageData (or { data, width, height }) into a 1024-byte XBM
+// buffer. Opaque pixels darker than threshold become ink (bit 1).
+export function encodeImageDataToXbm(imageData, threshold = 128) {
+  const width = imageData?.width ?? SCREEN_WIDTH;
+  const height = imageData?.height ?? SCREEN_HEIGHT;
+  const rgba = imageData?.data;
+  if (!rgba || rgba.length < width * height * 4) {
+    throw new Error(`Expected RGBA data for ${width}x${height} image`);
+  }
+  const pixels = new Uint8Array(width * height);
+  for (let i = 0, p = 0; p < pixels.length; i += 4, p++) {
+    const a = rgba[i + 3];
+    if (a < 128) continue;
+    const luma = 0.2126 * rgba[i] + 0.7152 * rgba[i + 1] + 0.0722 * rgba[i + 2];
+    if (luma < threshold) pixels[p] = 1;
+  }
+  return encodePixelsToXbm(pixels, width, height);
+}
+
+// Format a raw XBM byte buffer as a standard C-header .xbm text file.
+export function formatXbmFile(xbmBytes, name = "flipware_paint", width = SCREEN_WIDTH, height = SCREEN_HEIGHT) {
+  const safeName = String(name || "flipware_paint").replace(/[^a-zA-Z0-9_]/g, "_") || "flipware_paint";
+  const lines = [
+    `#define ${safeName}_width ${width}`,
+    `#define ${safeName}_height ${height}`,
+    `static unsigned char ${safeName}_bits[] = {`,
+  ];
+  const perLine = 16;
+  for (let i = 0; i < xbmBytes.length; i += perLine) {
+    const slice = xbmBytes.subarray(i, Math.min(i + perLine, xbmBytes.length));
+    const hex = Array.from(slice, (b) => "0x" + b.toString(16).padStart(2, "0")).join(", ");
+    const suffix = i + perLine < xbmBytes.length ? "," : "";
+    lines.push(`  ${hex}${suffix}`);
+  }
+  lines.push("};");
+  return lines.join("\n") + "\n";
+}
+
+// Encode a raw 1024-byte XBM buffer into an uncompressed Flipper .bm binary
+// (leading 0x00 uncompressed marker byte + 1024-byte XBM payload, matching
+// scripts/asset_packer.py).
+export function encodeXbmToBm(xbmBytes) {
+  if (!(xbmBytes instanceof Uint8Array) || xbmBytes.length !== FRAME_BYTES) {
+    throw new Error(`Expected ${FRAME_BYTES}-byte XBM buffer (got ${xbmBytes ? xbmBytes.length : 0})`);
+  }
+  const out = new Uint8Array(1 + FRAME_BYTES);
+  out[0] = 0x00;
+  out.set(xbmBytes, 1);
+  return out;
+}

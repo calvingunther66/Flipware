@@ -32,6 +32,8 @@ const STATUS = {
   APP_CANT_START: 16,
   APP_SYSTEM_LOCKED: 17,
   DIR_NOT_EMPTY: 18,
+  VIRTUAL_DISPLAY_ALREADY_STARTED: 19,
+  VIRTUAL_DISPLAY_NOT_STARTED: 20,
 };
 
 const isAscii = (s) => typeof s === "string" && /^[\x20-\x7e]+$/.test(s);
@@ -91,6 +93,8 @@ export class MockFlipper {
     this.inBuf = Buffer.alloc(0);
     this.writing = null; // { id, path, parts }
     this.streaming = false;
+    this.virtualDisplayActive = false;
+    this.virtualDisplayFrames = [];
     this.inputEvents = [];
     this.startedApps = [];
     this.rebooted = null;
@@ -567,6 +571,37 @@ export class MockFlipper {
         }
         this.streaming = false;
         return this._reply(id);
+      case "guiStartVirtualDisplayRequest": {
+        if (this.virtualDisplayActive) {
+          return this._reply(id, undefined, { status: STATUS.VIRTUAL_DISPLAY_ALREADY_STARTED });
+        }
+        const req = m.guiStartVirtualDisplayRequest || {};
+        if (req.firstFrame) {
+          const data = req.firstFrame.data;
+          if (!data || data.length !== 1024) {
+            return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
+          }
+          this.virtualDisplayFrames.push(Uint8Array.from(data));
+        }
+        this.virtualDisplayActive = true;
+        return this._reply(id);
+      }
+      case "guiStopVirtualDisplayRequest": {
+        if (!this.virtualDisplayActive) {
+          return this._reply(id, undefined, { status: STATUS.VIRTUAL_DISPLAY_NOT_STARTED });
+        }
+        this.virtualDisplayActive = false;
+        return this._reply(id);
+      }
+      case "guiScreenFrame": {
+        // Firmware rpc_system_gui_virtual_display_frame_process validates 1024
+        // bytes and intentionally sends NO reply.
+        if (!this.virtualDisplayActive) return;
+        const data = m.guiScreenFrame && m.guiScreenFrame.data;
+        if (!data || data.length !== 1024) return;
+        this.virtualDisplayFrames.push(Uint8Array.from(data));
+        return;
+      }
       case "guiSendInputEventRequest": {
         const ev = m.guiSendInputEventRequest || {};
         this.inputEvents.push({ key: ev.key || 0, type: ev.type || 0 });

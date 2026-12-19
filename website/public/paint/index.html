@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paint · Flipware</title>
+  <meta name="description" content="Draw 128x64 monochrome Flipper Zero graphics, dither images, export PNG, XBM, and BM files, and preview live on a connected Flipper Zero via Virtual Display.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+  <script type="module" src="/js/paint-page.js"></script>
+</head>
+<body class="paint-page">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <nav aria-label="Primary">
+      <a href="/update/">Install</a>
+      <a href="/apps/">Apps</a>
+      <a href="/files/">Files</a>
+      <a href="/cli/">CLI</a>
+      <a href="/nfc/">NFC</a>
+      <a href="/asset-packs/">Asset Packs</a>
+      <a href="/paint/" aria-current="page">Paint</a>
+      <a href="/demo/">Demo</a>
+      <a href="/vgm/">VGM Viewer</a>
+      <a href="/#features">Features</a>
+      <a href="/releases/">Releases</a>
+      <a href="/docs/">Docs</a>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="page-head">
+      <h1>Pixel Editor &amp; Image Ditherer</h1>
+      <p class="lede left">Draw 128×64 monochrome art for Flipper Zero Asset Packs, dither uploaded images, export PNG, XBM, or BM files, and preview edits live on your Flipper screen.</p>
+    </section>
+
+    <div id="paint-serial-note" class="panel note-banner" role="note" hidden>
+      <p><strong>Offline mode:</strong> All drawing, dithering, and file export tools work in any browser. Live Flipper Zero screen preview requires Web Serial in a Chromium browser (Chrome, Edge, Brave, or Opera).</p>
+    </div>
+
+    <section class="panel paint-panel" aria-label="Pixel Editor Workspace">
+      <div class="paint-device-bar">
+        <div class="paint-status-group">
+          <span id="paint-device-status" class="paint-status" role="status" aria-live="polite">Offline — drawing works without a Flipper connected</span>
+          <span id="paint-coords" class="paint-coords" aria-live="off">128×64</span>
+        </div>
+        <div class="paint-device-actions">
+          <button type="button" class="btn btn-sm primary" id="paint-connect">Connect Flipper</button>
+          <button type="button" class="btn btn-sm" id="paint-live-toggle" aria-pressed="false" disabled>Live preview: Off</button>
+          <button type="button" class="btn btn-sm" id="paint-disconnect" hidden>Disconnect</button>
+        </div>
+      </div>
+
+      <div class="paint-toolbar" role="toolbar" aria-label="Drawing tools">
+        <div class="paint-tool-group" role="group" aria-label="Tools">
+          <button type="button" class="btn btn-sm paint-tool is-active" data-tool="pencil" aria-pressed="true" title="Pencil (P)">Pencil</button>
+          <button type="button" class="btn btn-sm paint-tool" data-tool="eraser" aria-pressed="false" title="Eraser (E)">Eraser</button>
+          <button type="button" class="btn btn-sm paint-tool" data-tool="line" aria-pressed="false" title="Line (L)">Line</button>
+          <button type="button" class="btn btn-sm paint-tool" data-tool="rect" aria-pressed="false" title="Rectangle (R)">Rectangle</button>
+          <button type="button" class="btn btn-sm paint-tool" data-tool="fill" aria-pressed="false" title="Flood fill (F)">Fill</button>
+        </div>
+
+        <div class="paint-tool-group" role="group" aria-label="Pattern and history">
+          <button type="button" class="btn btn-sm" id="paint-checkerboard" aria-pressed="false" title="Checkerboard pattern (C)">Checkerboard</button>
+          <button type="button" class="btn btn-sm" id="paint-undo" disabled title="Undo (Ctrl+Z)">Undo</button>
+          <button type="button" class="btn btn-sm" id="paint-redo" disabled title="Redo (Ctrl+Y)">Redo</button>
+          <button type="button" class="btn btn-sm" id="paint-clear" title="Clear canvas">Clear</button>
+        </div>
+
+        <div class="paint-tool-group" role="group" aria-label="Zoom">
+          <button type="button" class="btn btn-sm" id="paint-zoom-out" aria-label="Zoom out">−</button>
+          <span id="paint-zoom-label" class="paint-zoom-label" aria-live="polite">4×</span>
+          <button type="button" class="btn btn-sm" id="paint-zoom-in" aria-label="Zoom in">+</button>
+        </div>
+
+        <div class="paint-tool-group" role="group" aria-label="Import and export">
+          <button type="button" class="btn btn-sm" id="paint-upload-btn">Import image…</button>
+          <input type="file" id="paint-upload-input" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
+          <button type="button" class="btn btn-sm" id="paint-export-png-1x">PNG 1×</button>
+          <button type="button" class="btn btn-sm" id="paint-export-png-4x">PNG 4×</button>
+          <button type="button" class="btn btn-sm" id="paint-export-xbm">XBM</button>
+          <button type="button" class="btn btn-sm" id="paint-export-bm">BM</button>
+        </div>
+      </div>
+
+      <div class="paint-stage">
+        <div class="paint-bezel">
+          <canvas
+            id="paint-canvas"
+            width="128"
+            height="64"
+            tabindex="0"
+            role="application"
+            aria-label="128 by 64 monochrome pixel canvas"
+            aria-describedby="paint-kbd-hint"
+          ></canvas>
+        </div>
+      </div>
+
+      <div class="paint-footer-bar">
+        <p id="paint-kbd-hint" class="paint-hint">Draw with mouse or touch, or focus the canvas and use Arrow keys + Space/Enter. Shortcuts: P Pencil, E Eraser, L Line, R Rectangle, F Fill, C Checkerboard, Ctrl+Z Undo, Ctrl+Y Redo.</p>
+      </div>
+    </section>
+
+    <section class="small-print">
+      <h2>Export formats &amp; Virtual Display</h2>
+      <p><strong>PNG 1×</strong> exports a crisp 128×64 black-on-white bitmap ready for Asset Pack animations and icons. <strong>PNG 4×</strong> exports an upscaled preview on the classic LCD background. <strong>XBM</strong> saves a C-header monochrome bitmap, and <strong>BM</strong> saves an uncompressed 1025-byte Flipper binary frame (<code>0x00</code> + 1024-byte XBM). When connected over Web Serial, Live Preview uses the firmware's built-in Virtual Display RPC to render edits directly on your Flipper Zero LCD.</p>
+    </section>
+  </main>
+
+  <dialog id="dither-dialog" class="modal modal-wide" aria-labelledby="dither-dialog-title">
+    <div class="editor-header">
+      <h2 id="dither-dialog-title">Dither imported image (128×64)</h2>
+      <button type="button" class="btn btn-sm" id="dither-close" aria-label="Close dither dialog">Close</button>
+    </div>
+    <div class="editor-body paint-dither-body">
+      <div class="paint-dither-controls">
+        <label for="dither-threshold">
+          Threshold: <strong id="dither-threshold-val">128</strong>
+        </label>
+        <input type="range" id="dither-threshold" min="0" max="255" value="128">
+        <label class="paint-checkbox">
+          <input type="checkbox" id="dither-invert">
+          Invert pixels
+        </label>
+      </div>
+      <div class="paint-dither-grid" role="group" aria-label="Dithering methods">
+        <button type="button" class="paint-dither-card is-selected" data-dither="floyd-steinberg" aria-pressed="true">
+          <span class="paint-dither-bezel"><canvas width="128" height="64" data-dither-canvas="floyd-steinberg"></canvas></span>
+          <span class="paint-dither-name">Floyd-Steinberg</span>
+          <span class="paint-dither-desc">Smooth error diffusion for photos and gradients</span>
+        </button>
+        <button type="button" class="paint-dither-card" data-dither="atkinson" aria-pressed="false">
+          <span class="paint-dither-bezel"><canvas width="128" height="64" data-dither-canvas="atkinson"></canvas></span>
+          <span class="paint-dither-name">Atkinson</span>
+          <span class="paint-dither-desc">High-contrast retro dither with crisp highlights</span>
+        </button>
+        <button type="button" class="paint-dither-card" data-dither="threshold" aria-pressed="false">
+          <span class="paint-dither-bezel"><canvas width="128" height="64" data-dither-canvas="threshold"></canvas></span>
+          <span class="paint-dither-name">Threshold</span>
+          <span class="paint-dither-desc">Sharp 1-bit cutoff for logos and line art</span>
+        </button>
+      </div>
+    </div>
+    <div class="editor-footer">
+      <button type="button" class="btn" id="dither-cancel">Cancel</button>
+      <button type="button" class="btn primary" id="dither-apply">Load onto canvas</button>
+    </div>
+  </dialog>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+</body>
+</html>
