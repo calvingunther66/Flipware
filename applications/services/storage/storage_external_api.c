@@ -1,3 +1,4 @@
+#include <strings.h>
 #include <core/log.h>
 #include <core/memmgr_heap.h>
 #include <core/record.h>
@@ -1287,20 +1288,87 @@ void storage_get_next_filename(
     uint8_t max_len) {
     furi_check(storage);
 
-    FuriString* temp_str;
-    uint16_t num = 0;
+    const size_t filename_len = strlen(filename);
+    if(max_len <= filename_len) {
+        furi_string_set(nextfilename, filename);
+        return;
+    }
 
-    temp_str = furi_string_alloc_printf("%s/%s%s", dirname, filename, fileextension);
+    File* dir = storage_file_alloc(storage);
+    if(!storage_dir_open(dir, dirname)) {
+        storage_file_free(dir);
+        furi_string_set(nextfilename, filename);
+        return;
+    }
 
-    while(storage_common_stat(storage, furi_string_get_cstr(temp_str), NULL) == FSE_OK) {
+    FuriString* probe_a = furi_string_alloc_printf("%s/a", dirname);
+    FuriString* probe_A = furi_string_alloc_printf("%s/A", dirname);
+    const bool case_insensitive = storage_common_equivalent_path(
+        storage, furi_string_get_cstr(probe_a), furi_string_get_cstr(probe_A));
+    furi_string_free(probe_a);
+    furi_string_free(probe_A);
+
+    int (*const cmp_fn)(const char*, const char*, size_t) = case_insensitive ? strncasecmp :
+                                                                               strncmp;
+
+    const size_t ext_len = strlen(fileextension);
+    const size_t min_len = filename_len + ext_len;
+    uint8_t used[32] = {0};
+    char name[256];
+
+    while(storage_dir_read(dir, NULL, name, sizeof(name))) {
+        const size_t name_len = strlen(name);
+        if(name_len < min_len || cmp_fn(name, filename, filename_len) != 0 ||
+           cmp_fn(name + name_len - ext_len, fileextension, ext_len) != 0) {
+            continue;
+        }
+
+        const size_t num_len = name_len - min_len;
+        if(num_len == 0) {
+            used[0] |= 1u;
+        } else if(num_len <= 3) {
+            const char* num_str = name + filename_len;
+            if(num_str[0] != '0') {
+                uint32_t val = 0;
+                for(size_t i = 0; i < num_len; i++) {
+                    const uint32_t d = (uint32_t)(unsigned char)num_str[i] - '0';
+                    if(d > 9u) {
+                        val = 256u;
+                        break;
+                    }
+                    val = val * 10u + d;
+                }
+                if(val <= 255u) {
+                    used[val >> 3] |= (uint8_t)(1u << (val & 7u));
+                }
+            }
+        }
+    }
+
+    storage_dir_close(dir);
+    storage_file_free(dir);
+
+    uint32_t num = 0;
+    while(num < 256u && (used[num >> 3] & (1u << (num & 7u)))) {
         num++;
-        furi_string_printf(temp_str, "%s/%s%d%s", dirname, filename, num, fileextension);
-    }
-    if(num && (max_len > strlen(filename))) {
-        furi_string_printf(nextfilename, "%s%d", filename, num);
-    } else {
-        furi_string_printf(nextfilename, "%s", filename);
     }
 
-    furi_string_free(temp_str);
+    if(num == 256u) {
+        FuriString* temp_str = furi_string_alloc();
+        do {
+            furi_string_printf(
+                temp_str, "%s/%s%lu%s", dirname, filename, (unsigned long)num, fileextension);
+            if(storage_common_stat(storage, furi_string_get_cstr(temp_str), NULL) != FSE_OK) {
+                break;
+            }
+            num++;
+        } while(true);
+        furi_string_free(temp_str);
+    }
+
+    if(num > 0) {
+        furi_string_printf(nextfilename, "%s%lu", filename, (unsigned long)num);
+    } else {
+        furi_string_set(nextfilename, filename);
+    }
 }
