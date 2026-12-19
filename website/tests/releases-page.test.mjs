@@ -186,7 +186,7 @@ test("groups flipware-auth macOS, Windows, and Linux binaries into the desktop C
     "https://github.com/calvingunther66/flipware/releases/download/flpw-003/flipware-auth-linux.tar.gz",
   );
   const hostauthCode = panels[0].querySelector(".hostauth-cmd code");
-  assert.equal(hostauthCode.textContent, "flipware-auth enroll && flipware-auth watch");
+  assert.equal(hostauthCode.textContent, "flipware-auth setup");
   assert.equal(hostauthCode.getAttribute("tabindex"), "0");
   assert.equal(hostauthCode.getAttribute("role"), "group");
   assert.equal(hostauthCode.getAttribute("aria-label"), "Host sign-in CLI command for flpw-003");

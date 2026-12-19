@@ -19,6 +19,7 @@ import os
 import platform
 import re
 import select
+import shutil
 import signal
 import socket
 import struct
@@ -39,6 +40,10 @@ GRANT_MAX_HOURS = 2.0
 GRANT_DEFAULT_HOURS = 1.0
 GRANT_DEFAULT_MAX_UNLOCKS = 25
 UDEV_RULES_FILENAME = "70-flipware-hostauth.rules"
+UDEV_RULES_PATH = Path("/etc/udev/rules.d") / UDEV_RULES_FILENAME
+SYSTEMD_SERVICE_NAME = "flipware-auth.service"
+WINDOWS_TASK_NAME = "FlipwareHostAuth"
+WINDOWS_STARTUP_SCRIPT_NAME = "FlipwareHostAuth.vbs"
 
 
 class Fail(Exception):
@@ -377,13 +382,166 @@ def format_duration(seconds: int) -> str:
 # =============
 
 
-def linux_udev_remediation_message() -> str:
+def linux_udev_remediation_message(rules_source: str | None = None) -> str:
+    src = rules_source or UDEV_RULES_FILENAME
     return (
         "No FIDO2 security key found or accessible over USB HID.\n"
         "Make sure your security key is plugged in. On Linux, USB HID access requires udev rules:\n"
-        f"  sudo cp {UDEV_RULES_FILENAME} /etc/udev/rules.d/\n"
+        f"  sudo cp {src} /etc/udev/rules.d/\n"
         "  sudo udevadm control --reload-rules && sudo udevadm trigger\n"
         "Then unplug and replug your security key and try again."
+    )
+
+
+def _is_tty() -> bool:
+    try:
+        return bool(sys.stdin is not None and sys.stdin.isatty())
+    except Exception:
+        return False
+
+
+def _has_graphical_session() -> bool:
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def _notify_desktop(title: str, body: str) -> bool:
+    notify = shutil.which("notify-send")
+    if not notify:
+        return False
+    try:
+        res = subprocess.run(
+            [notify, "-a", "flipware-auth", title, body],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def _unescape_assuan(value: str) -> str:
+    return re.sub(
+        r"%([0-9A-Fa-f]{2})", lambda m: chr(int(m.group(1), 16)), value
+    )
+
+
+def _request_pin_pinentry(pinentry_bin: str) -> str:
+    script = (
+        "SETTITLE Flipware Host Sign-In\n"
+        "SETDESC Enter the PIN for your FIDO2 security key to unlock Flipper Zero.\n"
+        "SETPROMPT PIN:\n"
+        "GETPIN\n"
+        "BYE\n"
+    )
+    try:
+        res = subprocess.run(
+            [pinentry_bin],
+            input=script,
+            text=True,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise Fail("Timed out waiting for FIDO2 security key PIN entry.")
+    except OSError as e:
+        raise Fail(f"Failed to launch {pinentry_bin}: {e}")
+
+    pin = None
+    saw_ok_after_getpin = False
+    for line in (res.stdout or "").splitlines():
+        if line.startswith("D "):
+            pin = _unescape_assuan(line[2:])
+        elif line.startswith("ERR "):
+            lower = line.lower()
+            if "83886179" in line or "cancel" in lower:
+                raise Fail("Security key PIN entry was cancelled.")
+            raise Fail(
+                "Graphical pinentry failed to read the FIDO2 security key PIN. "
+                "Ensure your desktop session is unlocked, or run `flipware-auth unlock` in a terminal."
+            )
+        elif line == "OK" and pin is not None:
+            saw_ok_after_getpin = True
+
+    if pin is not None and (saw_ok_after_getpin or res.returncode == 0):
+        return pin
+    raise Fail("Security key PIN entry did not return a PIN.")
+
+
+def _request_pin_askpass(cmd: list[str]) -> str:
+    try:
+        res = subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise Fail("Timed out waiting for FIDO2 security key PIN entry.")
+    except OSError as e:
+        raise Fail(f"Failed to launch graphical PIN helper: {e}")
+
+    if res.returncode != 0:
+        raise Fail("Security key PIN entry was cancelled.")
+    return (res.stdout or "").rstrip("\r\n")
+
+
+def _request_pin_gui() -> str:
+    if not _has_graphical_session():
+        raise Fail(
+            "Cannot prompt for FIDO2 security key PIN without a terminal or graphical session "
+            "(DISPLAY/WAYLAND_DISPLAY is unset). Unlock from a desktop session with pinentry installed, "
+            "or run `flipware-auth unlock` in a terminal."
+        )
+
+    for candidate in (
+        "pinentry-gnome3",
+        "pinentry-qt",
+        "pinentry-gtk-2",
+        "pinentry-qt5",
+        "pinentry",
+    ):
+        found = shutil.which(candidate)
+        if found:
+            return _request_pin_pinentry(found)
+
+    zenity = shutil.which("zenity")
+    if zenity:
+        return _request_pin_askpass(
+            [zenity, "--password", "--title=Flipware Host Sign-In"]
+        )
+
+    kdialog = shutil.which("kdialog")
+    if kdialog:
+        return _request_pin_askpass(
+            [
+                kdialog,
+                "--password",
+                "Enter your FIDO2 security key PIN to unlock Flipper Zero:",
+                "--title",
+                "Flipware Host Sign-In",
+            ]
+        )
+
+    askpass_env = os.environ.get("SSH_ASKPASS", "").strip()
+    askpass = shutil.which(askpass_env) if askpass_env else None
+    if not askpass:
+        askpass = shutil.which("ssh-askpass")
+    if askpass:
+        return _request_pin_askpass(
+            [askpass, "Security key PIN for Flipware Host Sign-In:"]
+        )
+
+    raise Fail(
+        "Cannot prompt for FIDO2 security key PIN without a terminal: no graphical pinentry or "
+        "askpass helper (pinentry, zenity, kdialog, ssh-askpass) was found. "
+        "Install pinentry (or zenity/kdialog) for background PIN prompts, "
+        "or run `flipware-auth unlock` in a terminal."
     )
 
 
@@ -415,9 +573,16 @@ def make_client(interactive: bool = True):
 
     class Prompt(UserInteraction):
         def prompt_up(self):
-            print("Touch your security key...")
+            print("Touch your security key...", flush=True)
+            if not _is_tty() and platform.system() == "Linux":
+                _notify_desktop(
+                    "Flipware Host Sign-In",
+                    "Touch your FIDO2 security key to unlock Flipper Zero.",
+                )
 
         def request_pin(self, permissions, rp_id):
+            if not _is_tty():
+                return _request_pin_gui()
             import getpass
 
             return getpass.getpass("Security key PIN: ")
@@ -923,7 +1088,7 @@ def _make_fido2_grant_signer(client, record: dict):
 # ========
 
 
-def cmd_enroll(args):
+def cmd_enroll(args, flipper: Flipper | None = None):
     from fido2.webauthn import (
         AuthenticatorSelectionCriteria,
         PublicKeyCredentialCreationOptions,
@@ -935,70 +1100,80 @@ def cmd_enroll(args):
         UserVerificationRequirement,
     )
 
-    flipper = Flipper(args.port)
-    info = flipper.info()
-    if info.get("locked") == "1":
-        raise Fail("Unlock the Flipper with its PIN first, then enroll.")
-    if store_path(info["uid"]).exists():
-        raise Fail(
-            f"This computer already has a key for Flipper {info['uid']}. Run `forget` first."
-        )
-
-    client, kind = make_client()
-    options = PublicKeyCredentialCreationOptions(
-        rp=PublicKeyCredentialRpEntity(id=RP_ID, name="Flipware host sign-in"),
-        user=PublicKeyCredentialUserEntity(
-            id=bytes.fromhex(info["uid"]), name=f"flipper-{info['uid']}"
-        ),
-        challenge=os.urandom(
-            32
-        ),  # no attestation is checked: the Flipper's on-device prompt is the trust step
-        pub_key_cred_params=[
-            PublicKeyCredentialParameters(
-                type=PublicKeyCredentialType.PUBLIC_KEY, alg=-7
+    owns_flipper = flipper is None
+    if flipper is None:
+        flipper = Flipper(args.port)
+    try:
+        info = flipper.info()
+        if info.get("locked") == "1":
+            raise Fail("Unlock the Flipper with its PIN first, then enroll.")
+        if store_path(info["uid"]).exists():
+            raise Fail(
+                f"This computer already has a key for Flipper {info['uid']}. Run `forget` first."
             )
-        ],
-        authenticator_selection=AuthenticatorSelectionCriteria(
-            resident_key=ResidentKeyRequirement.DISCOURAGED,
-            user_verification=UserVerificationRequirement.PREFERRED,
-        ),
-        timeout=60000,
-    )
-    print("Approve the new credential on this computer...")
-    reg = client.make_credential(options)
-    auth_data = reg.response.attestation_object.auth_data
-    check_device_bound(auth_data.flags)
-    cred = auth_data.credential_data
-    pub = cose_to_uncompressed(cred.public_key)
-    fp = fingerprint(pub)
-    uv = 1 if (auth_data.flags & FLAG_UV) else 0
-    if args.require_uv:
-        uv = 1
 
-    label = sanitize_label(args.label or platform.node() or "computer")
-    print(f"Fingerprint: {grouped(fp)}")
-    print(
-        "Check that the Flipper shows the same fingerprint, then hold OK on it (Back cancels)."
-    )
-    replies = flipper.command(f"hostauth enroll {pub.hex()} {uv} {label}", timeout=75)
-    ok = next((f for k, w, f in replies if k == "ok"), None)
-    if not ok or ok.get("fp") != fp:
-        raise Fail("Enrollment failed: " + error_text(replies))
-    store_save(
-        info["uid"],
-        {
-            "version": 2,
-            "uid": info["uid"],
-            "label": label,
-            "fingerprint": fp,
-            "credential_id": b64url(cred.credential_id),
-            "uv": uv,
-            "client": kind,
-        },
-    )
-    print(
-        f"Enrolled with Flipper {info['uid']} ({'user verification' if uv else 'touch only'} on every unlock)."
-    )
+        client, kind = make_client()
+        options = PublicKeyCredentialCreationOptions(
+            rp=PublicKeyCredentialRpEntity(id=RP_ID, name="Flipware host sign-in"),
+            user=PublicKeyCredentialUserEntity(
+                id=bytes.fromhex(info["uid"]), name=f"flipper-{info['uid']}"
+            ),
+            challenge=os.urandom(
+                32
+            ),  # no attestation is checked: the Flipper's on-device prompt is the trust step
+            pub_key_cred_params=[
+                PublicKeyCredentialParameters(
+                    type=PublicKeyCredentialType.PUBLIC_KEY, alg=-7
+                )
+            ],
+            authenticator_selection=AuthenticatorSelectionCriteria(
+                resident_key=ResidentKeyRequirement.DISCOURAGED,
+                user_verification=UserVerificationRequirement.PREFERRED,
+            ),
+            timeout=60000,
+        )
+        print("Approve the new credential on this computer...")
+        reg = client.make_credential(options)
+        auth_data = reg.response.attestation_object.auth_data
+        check_device_bound(auth_data.flags)
+        cred = auth_data.credential_data
+        pub = cose_to_uncompressed(cred.public_key)
+        fp = fingerprint(pub)
+        uv = 1 if (auth_data.flags & FLAG_UV) else 0
+        if getattr(args, "require_uv", False):
+            uv = 1
+
+        label = sanitize_label(
+            getattr(args, "label", None) or platform.node() or "computer"
+        )
+        print(f"Fingerprint: {grouped(fp)}")
+        print(
+            "Check that the Flipper shows the same fingerprint, then hold OK on it (Back cancels)."
+        )
+        replies = flipper.command(
+            f"hostauth enroll {pub.hex()} {uv} {label}", timeout=75
+        )
+        ok = next((f for k, w, f in replies if k == "ok"), None)
+        if not ok or ok.get("fp") != fp:
+            raise Fail("Enrollment failed: " + error_text(replies))
+        store_save(
+            info["uid"],
+            {
+                "version": 2,
+                "uid": info["uid"],
+                "label": label,
+                "fingerprint": fp,
+                "credential_id": b64url(cred.credential_id),
+                "uv": uv,
+                "client": kind,
+            },
+        )
+        print(
+            f"Enrolled with Flipper {info['uid']} ({'user verification' if uv else 'touch only'} on every unlock)."
+        )
+    finally:
+        if owns_flipper:
+            flipper.close()
 
 
 def assertion_to_response(
@@ -1113,11 +1288,69 @@ def cmd_unlock(args):
     unlock_device(args.port, use_grant=not getattr(args, "no_grant", False))
 
 
-def cmd_watch(args):
-    print("Watching for locked Flipper devices. Ctrl-C to stop.", flush=True)
-    seen: set[str] = set()
-    use_grant = not getattr(args, "no_grant", False)
+def service_log_path() -> Path:
+    return store_dir() / "service.log"
+
+
+def watch_pid_path() -> Path:
+    return store_dir() / "watch.pid"
+
+
+def _ensure_private_dir(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
     try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass
+
+
+def _ensure_private_file(path: Path) -> None:
+    _ensure_private_dir(path.parent)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    fd = os.open(path, flags, 0o600)
+    os.close(fd)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _write_watch_pid(pid_path: Path) -> None:
+    try:
+        _ensure_private_dir(pid_path.parent)
+        fd = os.open(pid_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, f"{os.getpid()}\n".encode())
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def _clear_watch_pid(pid_path: Path) -> None:
+    try:
+        if pid_path.exists() and pid_path.read_text().strip() == str(os.getpid()):
+            pid_path.unlink()
+    except OSError:
+        pass
+
+
+def cmd_watch(args):
+    log_file_arg = getattr(args, "log_file", None)
+    log_handle = None
+    prev_stdout, prev_stderr = sys.stdout, sys.stderr
+    pid_path = watch_pid_path()
+    try:
+        if log_file_arg:
+            log_path = Path(log_file_arg)
+            _ensure_private_file(log_path)
+            log_handle = open(log_path, "a", encoding="utf-8", buffering=1)
+            sys.stdout = log_handle
+            sys.stderr = log_handle
+        _write_watch_pid(pid_path)
+        print("Watching for locked Flipper devices. Ctrl-C to stop.", flush=True)
+        seen: set[str] = set()
+        use_grant = not getattr(args, "no_grant", False)
         while True:
             current = set(flipper_ports())
             ports = {args.port} if args.port else current
@@ -1130,12 +1363,535 @@ def cmd_watch(args):
             time.sleep(WATCH_POLL_SECONDS)
     except KeyboardInterrupt:
         return
+    finally:
+        _clear_watch_pid(pid_path)
+        if log_handle is not None:
+            sys.stdout = prev_stdout
+            sys.stderr = prev_stderr
+            log_handle.close()
 
 
 def _self_command_prefix() -> list[str]:
     if getattr(sys, "frozen", False):
-        return [sys.executable]
-    return [sys.executable, os.path.abspath(__file__)]
+        return [os.path.abspath(sys.executable)]
+    return [os.path.abspath(sys.executable), os.path.abspath(__file__)]
+
+
+# ============================
+# Per-user background services
+# ============================
+
+
+def _refuse_root_service() -> None:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        raise Fail(
+            "Refusing to install a background service as root. "
+            "Run `flipware-auth service install` as your normal desktop user so "
+            "FIDO2 prompts and per-user USB access work in your desktop session."
+        )
+
+
+def _find_bundled_udev_rules() -> Path | None:
+    candidates = []
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / UDEV_RULES_FILENAME)
+    candidates.append(Path(__file__).resolve().parent / UDEV_RULES_FILENAME)
+    candidates.append(Path.cwd() / UDEV_RULES_FILENAME)
+    for c in candidates:
+        if c.is_file():
+            return c
+    return None
+
+
+def linux_udev_rules_installed() -> bool:
+    return UDEV_RULES_PATH.exists()
+
+
+def linux_udev_install_instructions() -> str:
+    bundled = _find_bundled_udev_rules()
+    src = str(bundled) if bundled is not None else UDEV_RULES_FILENAME
+    return (
+        f"Missing Linux udev rules at {UDEV_RULES_PATH}.\n"
+        "Install them so Flipper Zero USB serial and FIDO2 security keys work without root:\n"
+        f"  sudo cp {src} /etc/udev/rules.d/\n"
+        "  sudo udevadm control --reload-rules && sudo udevadm trigger\n"
+        "Then unplug and replug your Flipper Zero and FIDO2 security key."
+    )
+
+
+def linux_systemd_unit_path() -> Path:
+    base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "systemd" / "user" / SYSTEMD_SERVICE_NAME
+
+
+def _systemd_quote(arg: str) -> str:
+    if not arg or any(ch.isspace() or ch in '"\\' for ch in arg):
+        escaped = arg.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return arg
+
+
+def _watch_service_command(args, log_path: Path) -> list[str]:
+    cmd = _self_command_prefix() + ["watch", "--log-file", str(log_path)]
+    if getattr(args, "port", None):
+        cmd += ["--port", args.port]
+    if getattr(args, "no_grant", False):
+        cmd.append("--no-grant")
+    return cmd
+
+
+def render_systemd_unit(exec_args: list[str]) -> str:
+    exec_start = " ".join(_systemd_quote(a) for a in exec_args)
+    return (
+        "[Unit]\n"
+        "Description=Flipware Host Sign-In USB Watcher\n"
+        "After=graphical-session.target\n"
+        "\n"
+        "[Service]\n"
+        "Type=simple\n"
+        f"ExecStart={exec_start}\n"
+        "Restart=on-failure\n"
+        "RestartSec=3\n"
+        "UMask=0077\n"
+        "\n"
+        "[Install]\n"
+        "WantedBy=default.target\n"
+    )
+
+
+def _run_service_cmd(cmd: list[str], timeout: float = 30.0) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except FileNotFoundError:
+        raise Fail(f"Required system tool not found: {cmd[0]}")
+    except subprocess.TimeoutExpired:
+        raise Fail(f"Command timed out: {' '.join(cmd)}")
+
+
+def linux_service_install(args) -> dict:
+    _refuse_root_service()
+    log_path = service_log_path()
+    _ensure_private_file(log_path)
+
+    unit_path = linux_systemd_unit_path()
+    unit_path.parent.mkdir(parents=True, exist_ok=True)
+    exec_args = _watch_service_command(args, log_path)
+    unit_path.write_text(render_systemd_unit(exec_args), encoding="utf-8")
+
+    reload_res = _run_service_cmd(["systemctl", "--user", "daemon-reload"])
+    if reload_res.returncode != 0:
+        detail = (reload_res.stderr or reload_res.stdout or "").strip()
+        raise Fail(f"systemctl --user daemon-reload failed: {detail}")
+
+    enable_res = _run_service_cmd(
+        ["systemctl", "--user", "enable", "--now", SYSTEMD_SERVICE_NAME]
+    )
+    if enable_res.returncode != 0:
+        detail = (enable_res.stderr or enable_res.stdout or "").strip()
+        raise Fail(f"systemctl --user enable --now failed: {detail}")
+
+    # Restart cleanly if the unit was already active so an upgraded/moved binary takes effect.
+    _run_service_cmd(["systemctl", "--user", "restart", SYSTEMD_SERVICE_NAME])
+
+    status = linux_service_status()
+    print(f"Installed systemd user service at {unit_path}.")
+    _print_service_status(status)
+    if not status.get("udev_installed", True):
+        print()
+        print(linux_udev_install_instructions())
+    return status
+
+
+def linux_service_uninstall(args) -> None:
+    _refuse_root_service()
+    unit_path = linux_systemd_unit_path()
+    if shutil.which("systemctl"):
+        _run_service_cmd(
+            ["systemctl", "--user", "disable", "--now", SYSTEMD_SERVICE_NAME]
+        )
+    if unit_path.exists():
+        unit_path.unlink()
+    if shutil.which("systemctl"):
+        _run_service_cmd(["systemctl", "--user", "daemon-reload"])
+    print(f"Stopped and removed systemd user service ({unit_path}).")
+
+
+def linux_service_status() -> dict:
+    unit_path = linux_systemd_unit_path()
+    log_path = service_log_path()
+    udev_ok = linux_udev_rules_installed()
+    if not unit_path.exists():
+        return {
+            "state": "not-installed",
+            "pid": None,
+            "service_file": str(unit_path),
+            "log_file": str(log_path),
+            "backend": "systemd-user",
+            "udev_installed": udev_ok,
+        }
+
+    state = "stopped"
+    pid = None
+    if shutil.which("systemctl"):
+        active_res = _run_service_cmd(
+            ["systemctl", "--user", "is-active", SYSTEMD_SERVICE_NAME]
+        )
+        if active_res.returncode == 0 and active_res.stdout.strip() == "active":
+            state = "active"
+            pid_res = _run_service_cmd(
+                [
+                    "systemctl",
+                    "--user",
+                    "show",
+                    "-p",
+                    "MainPID",
+                    "--value",
+                    SYSTEMD_SERVICE_NAME,
+                ]
+            )
+            if pid_res.returncode == 0:
+                try:
+                    parsed = int(pid_res.stdout.strip())
+                    if parsed > 0:
+                        pid = parsed
+                except ValueError:
+                    pass
+    return {
+        "state": state,
+        "pid": pid,
+        "service_file": str(unit_path),
+        "log_file": str(log_path),
+        "backend": "systemd-user",
+        "udev_installed": udev_ok,
+    }
+
+
+def windows_launcher_path() -> Path:
+    return store_dir() / "launch-watch.vbs"
+
+
+def windows_startup_path() -> Path:
+    base = Path(os.environ.get("APPDATA", Path.home()))
+    return (
+        base
+        / "Microsoft"
+        / "Windows"
+        / "Start Menu"
+        / "Programs"
+        / "Startup"
+        / WINDOWS_STARTUP_SCRIPT_NAME
+    )
+
+
+def _windows_quote_arg(arg: str) -> str:
+    if not arg or any(ch in arg for ch in ' \t"'):
+        return '"' + arg.replace('"', '\\"') + '"'
+    return arg
+
+
+def render_windows_vbs_launcher(exec_args: list[str]) -> str:
+    cmd_line = " ".join(_windows_quote_arg(a) for a in exec_args)
+    escaped = cmd_line.replace('"', '""')
+    return (
+        'Set WshShell = CreateObject("WScript.Shell")\r\n'
+        f'WshShell.Run "{escaped}", 0, False\r\n'
+    )
+
+
+def _is_pid_running(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if platform.system() == "Windows":
+        res = _run_service_cmd(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"]
+        )
+        return res.returncode == 0 and f'"{pid}"' in (res.stdout or "")
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _read_running_watch_pid() -> int | None:
+    pid_path = watch_pid_path()
+    if not pid_path.exists():
+        return None
+    try:
+        pid = int(pid_path.read_text().strip())
+    except (OSError, ValueError):
+        return None
+    if _is_pid_running(pid):
+        return pid
+    return None
+
+
+def _stop_watch_pid() -> None:
+    pid_path = watch_pid_path()
+    pid = _read_running_watch_pid()
+    if pid is not None:
+        if platform.system() == "Windows":
+            _run_service_cmd(["taskkill", "/PID", str(pid), "/F"])
+        else:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+    try:
+        pid_path.unlink()
+    except OSError:
+        pass
+
+
+def windows_service_install(args) -> dict:
+    log_path = service_log_path()
+    _ensure_private_file(log_path)
+
+    exec_args = _watch_service_command(args, log_path)
+    vbs_content = render_windows_vbs_launcher(exec_args)
+    launcher = windows_launcher_path()
+    launcher.write_text(vbs_content, encoding="utf-8")
+
+    # Stop any previous watcher before reinstalling to prevent duplicates.
+    _run_service_cmd(["schtasks", "/End", "/TN", WINDOWS_TASK_NAME])
+    _stop_watch_pid()
+
+    task_cmd = f'wscript.exe //B //NoLogo "{launcher}"'
+    create_res = _run_service_cmd(
+        [
+            "schtasks",
+            "/Create",
+            "/F",
+            "/SC",
+            "ONLOGON",
+            "/IT",
+            "/RL",
+            "LIMITED",
+            "/TN",
+            WINDOWS_TASK_NAME,
+            "/TR",
+            task_cmd,
+        ]
+    )
+
+    startup = windows_startup_path()
+    if create_res.returncode == 0:
+        try:
+            if startup.exists():
+                startup.unlink()
+        except OSError:
+            pass
+        _run_service_cmd(["schtasks", "/Run", "/TN", WINDOWS_TASK_NAME])
+        status = windows_service_status()
+        print(
+            f"Installed Windows logon Task Scheduler task '{WINDOWS_TASK_NAME}' "
+            f"(launcher: {launcher})."
+        )
+        _print_service_status(status)
+        return status
+
+    # Fallback: per-user Startup folder launcher when Task Scheduler access is restricted.
+    startup.parent.mkdir(parents=True, exist_ok=True)
+    startup.write_text(vbs_content, encoding="utf-8")
+    popen_kwargs = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    if platform.system() == "Windows":
+        popen_kwargs["creationflags"] = getattr(
+            subprocess, "DETACHED_PROCESS", 0
+        ) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    subprocess.Popen(["wscript.exe", "//B", "//NoLogo", str(startup)], **popen_kwargs)
+
+    status = windows_service_status()
+    print(
+        f"Task Scheduler access was restricted; installed per-user Startup launcher at {startup}."
+    )
+    _print_service_status(status)
+    return status
+
+
+def windows_service_uninstall(args) -> None:
+    _run_service_cmd(["schtasks", "/End", "/TN", WINDOWS_TASK_NAME])
+    _run_service_cmd(["schtasks", "/Delete", "/TN", WINDOWS_TASK_NAME, "/F"])
+    _stop_watch_pid()
+    for p in (windows_startup_path(), windows_launcher_path()):
+        try:
+            if p.exists():
+                p.unlink()
+        except OSError:
+            pass
+    print(f"Stopped and removed Windows background service ('{WINDOWS_TASK_NAME}').")
+
+
+def windows_service_status() -> dict:
+    log_path = service_log_path()
+    pid = _read_running_watch_pid()
+
+    query_res = _run_service_cmd(
+        ["schtasks", "/Query", "/TN", WINDOWS_TASK_NAME, "/FO", "LIST", "/V"]
+    )
+    if query_res.returncode == 0:
+        task_running = any(
+            line.strip().lower().startswith("status:")
+            and "running" in line.lower()
+            for line in (query_res.stdout or "").splitlines()
+        )
+        state = "active" if (task_running or pid is not None) else "stopped"
+        return {
+            "state": state,
+            "pid": pid,
+            "service_file": f"Task Scheduler: {WINDOWS_TASK_NAME} ({windows_launcher_path()})",
+            "log_file": str(log_path),
+            "backend": "windows-task-scheduler",
+        }
+
+    startup = windows_startup_path()
+    if startup.exists():
+        return {
+            "state": "active" if pid is not None else "stopped",
+            "pid": pid,
+            "service_file": str(startup),
+            "log_file": str(log_path),
+            "backend": "windows-startup-folder",
+        }
+
+    return {
+        "state": "not-installed",
+        "pid": None,
+        "service_file": f"Task Scheduler: {WINDOWS_TASK_NAME}",
+        "log_file": str(log_path),
+        "backend": "windows-task-scheduler",
+    }
+
+
+def _print_service_status(info: dict) -> None:
+    state = info["state"]
+    if state == "active":
+        pid_note = f", pid {info['pid']}" if info.get("pid") else ""
+        print(f"Service: active (running{pid_note})")
+    elif state == "stopped":
+        print("Service: stopped")
+    else:
+        print("Service: not installed")
+    print(f"Backend: {info['backend']}")
+    print(f"Service file: {info['service_file']}")
+    print(f"Log: {info['log_file']}")
+    if "udev_installed" in info:
+        print(
+            f"Linux udev rules ({UDEV_RULES_PATH}): "
+            f"{'installed' if info['udev_installed'] else 'missing'}"
+        )
+
+
+def service_install(args) -> dict:
+    sys_name = platform.system()
+    if sys_name == "Linux":
+        return linux_service_install(args)
+    if sys_name == "Windows":
+        return windows_service_install(args)
+    raise Fail(
+        f"`service install` in this Python CLI supports Linux and Windows (detected {sys_name})."
+    )
+
+
+def service_uninstall(args) -> None:
+    sys_name = platform.system()
+    if sys_name == "Linux":
+        linux_service_uninstall(args)
+        return
+    if sys_name == "Windows":
+        windows_service_uninstall(args)
+        return
+    raise Fail(
+        f"`service uninstall` in this Python CLI supports Linux and Windows (detected {sys_name})."
+    )
+
+
+def service_status() -> dict:
+    sys_name = platform.system()
+    if sys_name == "Linux":
+        return linux_service_status()
+    if sys_name == "Windows":
+        return windows_service_status()
+    raise Fail(
+        f"`service status` in this Python CLI supports Linux and Windows (detected {sys_name})."
+    )
+
+
+def cmd_service(args):
+    action = getattr(args, "service_cmd", None)
+    if action == "install":
+        service_install(args)
+    elif action == "uninstall":
+        service_uninstall(args)
+    elif action == "status":
+        status = service_status()
+        _print_service_status(status)
+        if status.get("udev_installed") is False:
+            print()
+            print(linux_udev_install_instructions())
+    else:
+        raise Fail(
+            "Unknown service subcommand. Use `service install`, `service status`, or `service uninstall`."
+        )
+
+
+def cmd_setup(args):
+    _refuse_root_service()
+    print("1/4 Running self-test...")
+    cmd_selftest(args)
+
+    print("2/4 Checking platform prerequisites...")
+    sys_name = platform.system()
+    if sys_name == "Linux":
+        if linux_udev_rules_installed():
+            print(f"Linux udev rules found at {UDEV_RULES_PATH}.")
+        else:
+            print("Warning: " + linux_udev_install_instructions())
+    elif sys_name == "Windows":
+        try:
+            from fido2.client.windows import WindowsClient
+
+            if WindowsClient.is_available():
+                print("Windows WebAuthn API (Windows Hello / security keys) is available.")
+            else:
+                print(
+                    "Note: Windows WebAuthn API is unavailable; will use a USB FIDO2 security key."
+                )
+        except Exception:
+            print("Note: will check for a FIDO2 authenticator during enrollment.")
+    else:
+        print(f"Platform: {sys_name}")
+
+    print("3/4 Checking Flipper Zero enrollment...")
+    with Flipper(args.port) as flipper:
+        info = flipper.info()
+        if store_path(info["uid"]).exists():
+            print(
+                f"Flipper {info['uid']} is already enrolled on this computer; skipping enrollment."
+            )
+        else:
+            if info.get("locked") == "1":
+                raise Fail(
+                    f"Unlock Flipper {info['uid']} with its PIN first, then run `flipware-auth setup` again."
+                )
+            cmd_enroll(args, flipper=flipper)
+
+    print("4/4 Installing background service...")
+    service_install(args)
+    print(
+        "Setup complete. Plugging in a locked Flipper Zero will trigger unlock automatically, "
+        "even after closing the terminal or restarting."
+    )
 
 
 def cmd_grant(args):
@@ -1468,6 +2224,38 @@ def main():
         "--port", help="serial port of the Flipper (default: the only one found)"
     )
     sub = p.add_subparsers(dest="cmd", required=True)
+    stp = sub.add_parser(
+        "setup",
+        help="guided setup: run selftest, check prerequisites, enroll if needed, and install background service",
+    )
+    stp.add_argument("--label", help="computer label shown on the Flipper during enrollment")
+    stp.add_argument(
+        "--require-uv",
+        action="store_true",
+        help="refuse unlocks without PIN/biometry on the authenticator",
+    )
+    stp.add_argument(
+        "--no-grant",
+        action="store_true",
+        help="configure the background watcher to ignore active grants",
+    )
+    svc = sub.add_parser(
+        "service",
+        help="manage the per-user background watcher service (install, status, uninstall)",
+    )
+    svc_sub = svc.add_subparsers(dest="service_cmd", required=True)
+    svc_install = svc_sub.add_parser(
+        "install", help="install and start the per-user background watcher service"
+    )
+    svc_install.add_argument(
+        "--no-grant",
+        action="store_true",
+        help="configure the background watcher to ignore active grants",
+    )
+    svc_sub.add_parser("status", help="show background watcher service status and paths")
+    svc_sub.add_parser(
+        "uninstall", help="stop and remove the per-user background watcher service"
+    )
     e = sub.add_parser("enroll", help="Flipper unlocked; hold OK on it to confirm")
     e.add_argument("--label")
     e.add_argument(
@@ -1488,6 +2276,10 @@ def main():
         "--no-grant",
         action="store_true",
         help="ignore an active grant and request fresh approval",
+    )
+    w.add_argument(
+        "--log-file",
+        help=argparse.SUPPRESS,
     )
     g = sub.add_parser(
         "grant",
@@ -1524,6 +2316,8 @@ def main():
     args = p.parse_args()
     try:
         {
+            "setup": cmd_setup,
+            "service": cmd_service,
             "enroll": cmd_enroll,
             "unlock": cmd_unlock,
             "watch": cmd_watch,

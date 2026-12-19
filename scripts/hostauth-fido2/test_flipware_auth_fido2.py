@@ -409,5 +409,365 @@ class TestSerialEventDrivenReads(unittest.TestCase):
         self.assertLessEqual(ser.timeout_sets, 2)
 
 
+class TestHeadlessLinuxPrompt(unittest.TestCase):
+    def _make_prompt(self):
+        captured = {}
+
+        class FakeFido2Client:
+            def __init__(self, dev, client_data_collector=None, user_interaction=None):
+                captured["interaction"] = user_interaction
+
+        fake_hid = types.SimpleNamespace(
+            CtapHidDevice=types.SimpleNamespace(list_devices=lambda: iter([object()]))
+        )
+        fake_client = types.SimpleNamespace(
+            ClientDataCollector=object,
+            UserInteraction=object,
+            Fido2Client=FakeFido2Client,
+        )
+        fake_webauthn = types.SimpleNamespace(
+            CollectedClientData=object,
+            PublicKeyCredentialCreationOptions=object,
+        )
+        with mock.patch.object(
+            fa.platform, "system", return_value="Linux"
+        ), mock.patch.dict(
+            "sys.modules",
+            {
+                "fido2": types.SimpleNamespace(),
+                "fido2.client": fake_client,
+                "fido2.webauthn": fake_webauthn,
+                "fido2.hid": fake_hid,
+            },
+        ):
+            fa.make_client(interactive=True)
+        return captured["interaction"]
+
+    def test_headless_prompt_up_notifies_desktop(self):
+        prompt = self._make_prompt()
+        with mock.patch.object(
+            fa.platform, "system", return_value="Linux"
+        ), mock.patch.object(
+            fa, "_is_tty", return_value=False
+        ), mock.patch.object(
+            fa, "_notify_desktop", return_value=True
+        ) as notify_mock:
+            prompt.prompt_up()
+        notify_mock.assert_called_once()
+        self.assertIn("Touch", notify_mock.call_args[0][1])
+
+    def test_headless_request_pin_uses_pinentry_and_unescapes_assuan(self):
+        prompt = self._make_prompt()
+        fake_res = types.SimpleNamespace(
+            returncode=0,
+            stdout="OK Pleased to meet you\nOK\nOK\nOK\nD 12%2534\nOK\nOK closing\n",
+            stderr="",
+        )
+        with mock.patch.dict(
+            os.environ, {"DISPLAY": ":0"}, clear=False
+        ), mock.patch.object(
+            fa, "_is_tty", return_value=False
+        ), mock.patch.object(
+            fa.shutil,
+            "which",
+            side_effect=lambda name: "/usr/bin/pinentry" if name == "pinentry" else None,
+        ), mock.patch.object(
+            fa.subprocess, "run", return_value=fake_res
+        ) as run_mock, mock.patch(
+            "getpass.getpass", side_effect=AssertionError("getpass must not be called")
+        ):
+            pin = prompt.request_pin(None, fa.RP_ID)
+        self.assertEqual(pin, "12%34")
+        self.assertEqual(run_mock.call_args[0][0], ["/usr/bin/pinentry"])
+
+    def test_headless_request_pin_falls_back_to_zenity(self):
+        prompt = self._make_prompt()
+        fake_res = types.SimpleNamespace(returncode=0, stdout="secretpin\n", stderr="")
+        with mock.patch.dict(
+            os.environ, {"WAYLAND_DISPLAY": "wayland-0"}, clear=False
+        ), mock.patch.object(
+            fa, "_is_tty", return_value=False
+        ), mock.patch.object(
+            fa.shutil,
+            "which",
+            side_effect=lambda name: "/usr/bin/zenity" if name == "zenity" else None,
+        ), mock.patch.object(
+            fa.subprocess, "run", return_value=fake_res
+        ):
+            pin = prompt.request_pin(None, fa.RP_ID)
+        self.assertEqual(pin, "secretpin")
+
+    def test_headless_request_pin_fails_clearly_without_helper(self):
+        prompt = self._make_prompt()
+        with mock.patch.dict(
+            os.environ, {"DISPLAY": ":0", "SSH_ASKPASS": ""}, clear=False
+        ), mock.patch.object(
+            fa, "_is_tty", return_value=False
+        ), mock.patch.object(
+            fa.shutil, "which", return_value=None
+        ), mock.patch(
+            "getpass.getpass", side_effect=AssertionError("getpass must not be called")
+        ):
+            with self.assertRaises(fa.Fail) as ctx:
+                prompt.request_pin(None, fa.RP_ID)
+        self.assertIn("pinentry", str(ctx.exception))
+
+    def test_tty_request_pin_uses_getpass(self):
+        prompt = self._make_prompt()
+        with mock.patch.object(
+            fa, "_is_tty", return_value=True
+        ), mock.patch("getpass.getpass", return_value="9876") as gp:
+            pin = prompt.request_pin(None, fa.RP_ID)
+        self.assertEqual(pin, "9876")
+        gp.assert_called_once()
+
+
+class TestLinuxServiceLifecycle(unittest.TestCase):
+    def test_install_status_uninstall_and_missing_udev_hint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            xdg = Path(tmp) / "config"
+            recorded = []
+
+            def fake_run(cmd, timeout=30.0):
+                recorded.append(cmd)
+                if "is-active" in cmd:
+                    return types.SimpleNamespace(returncode=0, stdout="active\n", stderr="")
+                if "MainPID" in cmd:
+                    return types.SimpleNamespace(returncode=0, stdout="4321\n", stderr="")
+                return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            args = types.SimpleNamespace(port=None, no_grant=False)
+            with mock.patch.dict(
+                os.environ, {"XDG_CONFIG_HOME": str(xdg)}, clear=False
+            ), mock.patch.object(
+                fa.platform, "system", return_value="Linux"
+            ), mock.patch.object(
+                fa.os, "geteuid", return_value=1000
+            ), mock.patch.object(
+                fa.shutil, "which", return_value="/usr/bin/systemctl"
+            ), mock.patch.object(
+                fa, "_run_service_cmd", side_effect=fake_run
+            ), mock.patch.object(
+                fa, "UDEV_RULES_PATH", Path(tmp) / "missing-udev.rules"
+            ):
+                self.assertEqual(fa.service_status()["state"], "not-installed")
+
+                import io
+                from contextlib import redirect_stdout
+
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    st = fa.service_install(args)
+                out = buf.getvalue()
+
+                unit = xdg / "systemd" / "user" / fa.SYSTEMD_SERVICE_NAME
+                self.assertTrue(unit.exists())
+                unit_text = unit.read_text(encoding="utf-8")
+                self.assertIn("watch --log-file", unit_text)
+                self.assertIn("UMask=0077", unit_text)
+                self.assertIn("After=graphical-session.target", unit_text)
+
+                self.assertEqual(st["state"], "active")
+                self.assertEqual(st["pid"], 4321)
+                self.assertFalse(st["udev_installed"])
+                self.assertIn("70-flipware-hostauth.rules", out)
+                self.assertIn("udevadm control --reload-rules", out)
+
+                # Verify user-private 0700 directory and 0600 log file
+                self.assertEqual(stat.S_IMODE(fa.store_dir().stat().st_mode), 0o700)
+                self.assertEqual(
+                    stat.S_IMODE(fa.service_log_path().stat().st_mode), 0o600
+                )
+
+                # Verify systemctl calls include daemon-reload, enable --now, restart
+                self.assertIn(["systemctl", "--user", "daemon-reload"], recorded)
+                self.assertIn(
+                    ["systemctl", "--user", "enable", "--now", fa.SYSTEMD_SERVICE_NAME],
+                    recorded,
+                )
+                self.assertIn(
+                    ["systemctl", "--user", "restart", fa.SYSTEMD_SERVICE_NAME],
+                    recorded,
+                )
+
+                fa.service_uninstall(args)
+                self.assertFalse(unit.exists())
+                self.assertEqual(fa.service_status()["state"], "not-installed")
+
+    def test_linux_service_install_refuses_root(self):
+        args = types.SimpleNamespace(port=None, no_grant=False)
+        with mock.patch.object(
+            fa.platform, "system", return_value="Linux"
+        ), mock.patch.object(fa.os, "geteuid", return_value=0):
+            with self.assertRaises(fa.Fail) as ctx:
+                fa.service_install(args)
+        self.assertIn("root", str(ctx.exception).lower())
+
+
+class TestWindowsServiceLifecycle(unittest.TestCase):
+    def test_task_scheduler_install_status_and_uninstall(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            appdata = Path(tmp) / "AppData"
+            recorded = []
+            task_present = [False]
+
+            def fake_run(cmd, timeout=30.0):
+                recorded.append(cmd)
+                if cmd[:2] == ["schtasks", "/Create"]:
+                    task_present[0] = True
+                    return types.SimpleNamespace(returncode=0, stdout="SUCCESS\n", stderr="")
+                if cmd[:2] == ["schtasks", "/Query"]:
+                    if task_present[0]:
+                        return types.SimpleNamespace(
+                            returncode=0, stdout="Status: Running\n", stderr=""
+                        )
+                    return types.SimpleNamespace(returncode=1, stdout="", stderr="ERROR")
+                if cmd[:2] == ["schtasks", "/Delete"]:
+                    task_present[0] = False
+                    return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+                return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            args = types.SimpleNamespace(port=None, no_grant=False)
+            with mock.patch.dict(
+                os.environ, {"APPDATA": str(appdata)}, clear=False
+            ), mock.patch.object(
+                fa.platform, "system", return_value="Windows"
+            ), mock.patch.object(
+                fa, "_run_service_cmd", side_effect=fake_run
+            ):
+                self.assertEqual(fa.service_status()["state"], "not-installed")
+                st = fa.service_install(args)
+                self.assertEqual(st["state"], "active")
+                self.assertEqual(st["backend"], "windows-task-scheduler")
+
+                launcher = fa.windows_launcher_path()
+                self.assertTrue(launcher.exists())
+                vbs = launcher.read_text(encoding="utf-8")
+                self.assertIn("WScript.Shell", vbs)
+                self.assertIn(", 0, False", vbs)
+                self.assertIn("watch", vbs)
+
+                create_cmds = [c for c in recorded if c[:2] == ["schtasks", "/Create"]]
+                self.assertEqual(len(create_cmds), 1)
+                self.assertIn("/SC", create_cmds[0])
+                self.assertIn("ONLOGON", create_cmds[0])
+                self.assertIn("/IT", create_cmds[0])
+                self.assertIn("/RL", create_cmds[0])
+                self.assertIn("LIMITED", create_cmds[0])
+
+                fa.service_uninstall(args)
+                self.assertFalse(launcher.exists())
+                self.assertEqual(fa.service_status()["state"], "not-installed")
+
+    def test_windows_falls_back_to_startup_folder_when_schtasks_restricted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            appdata = Path(tmp) / "AppData"
+
+            def fake_run(cmd, timeout=30.0):
+                if cmd[:2] in (["schtasks", "/Create"], ["schtasks", "/Query"]):
+                    return types.SimpleNamespace(
+                        returncode=1, stdout="", stderr="ERROR: Access is denied."
+                    )
+                return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            args = types.SimpleNamespace(port=None, no_grant=False)
+            with mock.patch.dict(
+                os.environ, {"APPDATA": str(appdata)}, clear=False
+            ), mock.patch.object(
+                fa.platform, "system", return_value="Windows"
+            ), mock.patch.object(
+                fa, "_run_service_cmd", side_effect=fake_run
+            ), mock.patch.object(
+                fa.subprocess, "Popen"
+            ) as popen_mock:
+                st = fa.service_install(args)
+                self.assertEqual(st["backend"], "windows-startup-folder")
+                self.assertTrue(fa.windows_startup_path().exists())
+                popen_mock.assert_called_once()
+                self.assertEqual(popen_mock.call_args[0][0][0], "wscript.exe")
+
+                fa.service_uninstall(args)
+                self.assertFalse(fa.windows_startup_path().exists())
+
+
+class TestGuidedSetup(unittest.TestCase):
+    def test_setup_skips_enroll_when_key_exists_and_installs_service(self):
+        uid = "0123456789abcdef"
+        with tempfile.TemporaryDirectory() as tmp:
+            class FakeFlipper:
+                def __init__(self, _port=None):
+                    pass
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def info(self):
+                    return {"uid": uid, "locked": "0", "pin": "1", "keys": "1", "fps": []}
+
+            args = types.SimpleNamespace(
+                port=None, label="Test", require_uv=False, no_grant=False
+            )
+            with mock.patch.object(
+                fa, "store_dir", return_value=Path(tmp)
+            ), mock.patch.object(
+                fa.os, "geteuid", return_value=1000
+            ), mock.patch.object(
+                fa, "Flipper", FakeFlipper
+            ), mock.patch.object(
+                fa, "cmd_selftest"
+            ) as selftest_mock, mock.patch.object(
+                fa, "cmd_enroll"
+            ) as enroll_mock, mock.patch.object(
+                fa, "service_install", return_value={"state": "active"}
+            ) as install_mock:
+                fa.store_save(uid, {"uid": uid, "fingerprint": "0011223344556677"})
+                fa.cmd_setup(args)
+
+            selftest_mock.assert_called_once()
+            enroll_mock.assert_not_called()
+            install_mock.assert_called_once()
+
+    def test_setup_enrolls_when_key_missing_and_installs_service(self):
+        uid = "0123456789abcdef"
+        with tempfile.TemporaryDirectory() as tmp:
+            class FakeFlipper:
+                def __init__(self, _port=None):
+                    pass
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def info(self):
+                    return {"uid": uid, "locked": "0", "pin": "1", "keys": "0", "fps": []}
+
+            args = types.SimpleNamespace(
+                port=None, label="Test", require_uv=False, no_grant=False
+            )
+            with mock.patch.object(
+                fa, "store_dir", return_value=Path(tmp)
+            ), mock.patch.object(
+                fa.os, "geteuid", return_value=1000
+            ), mock.patch.object(
+                fa, "Flipper", FakeFlipper
+            ), mock.patch.object(
+                fa, "cmd_selftest"
+            ) as selftest_mock, mock.patch.object(
+                fa, "cmd_enroll"
+            ) as enroll_mock, mock.patch.object(
+                fa, "service_install", return_value={"state": "active"}
+            ) as install_mock:
+                fa.cmd_setup(args)
+
+            selftest_mock.assert_called_once()
+            enroll_mock.assert_called_once()
+            install_mock.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
