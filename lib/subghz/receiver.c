@@ -8,17 +8,44 @@ typedef struct {
     SubGhzProtocolEncoderBase* base;
 } SubGhzReceiverSlot;
 
+typedef struct {
+    SubGhzProtocolDecoderBase* base;
+    SubGhzDecoderFeed feed;
+} SubGhzReceiverActiveSlot;
+
 ARRAY_DEF(SubGhzReceiverSlotArray, SubGhzReceiverSlot, M_POD_OPLIST); //-V658
 #define M_OPL_SubGhzReceiverSlotArray_t() ARRAY_OPLIST(SubGhzReceiverSlotArray, M_POD_OPLIST)
 
 struct SubGhzReceiver {
     SubGhzReceiverSlotArray_t slots;
+    SubGhzReceiverActiveSlot* active_slots;
+    size_t active_slots_count;
     SubGhzProtocolFlag filter;
     SubGhzProtocolFilter ignore_filter;
 
     SubGhzReceiverCallback callback;
     void* context;
 };
+
+static void subghz_receiver_rebuild_active_slots(SubGhzReceiver* instance) {
+    size_t count = 0;
+
+    if(instance->active_slots != NULL) {
+        for
+            M_EACH(slot, instance->slots, SubGhzReceiverSlotArray_t) {
+                const SubGhzProtocol* protocol = slot->base->protocol;
+                if((protocol->flag & instance->filter) != 0 &&
+                   (protocol->filter & instance->ignore_filter) == 0 &&
+                   protocol->decoder != NULL && protocol->decoder->feed != NULL) {
+                    instance->active_slots[count].base = (SubGhzProtocolDecoderBase*)slot->base;
+                    instance->active_slots[count].feed = protocol->decoder->feed;
+                    count++;
+                }
+            }
+    }
+
+    instance->active_slots_count = count;
+}
 
 SubGhzReceiver* subghz_receiver_alloc_init(SubGhzEnvironment* environment) {
     SubGhzReceiver* instance = malloc(sizeof(SubGhzReceiver));
@@ -36,6 +63,17 @@ SubGhzReceiver* subghz_receiver_alloc_init(SubGhzEnvironment* environment) {
         }
     }
 
+    const size_t slot_count = SubGhzReceiverSlotArray_size(instance->slots);
+    if(slot_count > 0) {
+        instance->active_slots = malloc(slot_count * sizeof(SubGhzReceiverActiveSlot));
+    } else {
+        instance->active_slots = NULL;
+    }
+    instance->active_slots_count = 0;
+    instance->filter = 0;
+    instance->ignore_filter = 0;
+    subghz_receiver_rebuild_active_slots(instance);
+
     instance->callback = NULL;
     instance->context = NULL;
     return instance;
@@ -46,6 +84,10 @@ void subghz_receiver_free(SubGhzReceiver* instance) {
 
     instance->callback = NULL;
     instance->context = NULL;
+
+    free(instance->active_slots);
+    instance->active_slots = NULL;
+    instance->active_slots_count = 0;
 
     // Release allocated slots
     for
@@ -62,13 +104,12 @@ void subghz_receiver_decode(SubGhzReceiver* instance, bool level, uint32_t durat
     furi_check(instance);
     furi_check(instance->slots);
 
-    for
-        M_EACH(slot, instance->slots, SubGhzReceiverSlotArray_t) {
-            if((slot->base->protocol->flag & instance->filter) != 0 &&
-               (slot->base->protocol->filter & instance->ignore_filter) == 0) {
-                slot->base->protocol->decoder->feed(slot->base, level, duration);
-            }
-        }
+    SubGhzReceiverActiveSlot* const active_slots = instance->active_slots;
+    const size_t active_slots_count = instance->active_slots_count;
+
+    for(size_t i = 0; i < active_slots_count; ++i) {
+        active_slots[i].feed(active_slots[i].base, level, duration);
+    }
 }
 
 void subghz_receiver_reset(SubGhzReceiver* instance) {
@@ -107,6 +148,7 @@ void subghz_receiver_set_rx_callback(
 void subghz_receiver_set_filter(SubGhzReceiver* instance, SubGhzProtocolFlag filter) {
     furi_check(instance);
     instance->filter = filter;
+    subghz_receiver_rebuild_active_slots(instance);
 }
 
 void subghz_receiver_set_ignore_filter(
@@ -114,6 +156,7 @@ void subghz_receiver_set_ignore_filter(
     SubGhzProtocolFilter ignore_filter) {
     furi_assert(instance);
     instance->ignore_filter = ignore_filter;
+    subghz_receiver_rebuild_active_slots(instance);
 }
 
 SubGhzProtocolDecoderBase* subghz_receiver_search_decoder_base_by_name(
