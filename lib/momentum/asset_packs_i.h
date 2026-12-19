@@ -2,6 +2,9 @@
 
 #include <m-list.h>
 
+#define ASSET_PACKS_MAX_FRAME_SIZE (16 * 1024U)
+#define ASSET_PACKS_MAX_FONT_SIZE  (64 * 1024U)
+
 typedef struct {
     const Icon* original;
     const Icon* replaced;
