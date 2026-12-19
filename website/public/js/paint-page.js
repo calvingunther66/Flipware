@@ -38,6 +38,8 @@ import { announcePolite } from "./a11y-announce.js";
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 8;
 const DEFAULT_ZOOM = 4;
+const DEFAULT_STAGE_PADDING_X = 24;
+const DEFAULT_BEZEL_PADDING_X = 24;
 const DEFAULT_CURSOR_ANNOUNCE_DEBOUNCE_MS = 120;
 
 const TOOL_LABELS = {
@@ -47,6 +49,30 @@ const TOOL_LABELS = {
   rect: "Rectangle",
   fill: "Fill",
 };
+
+function getHorizontalPadding(el, win, fallback) {
+  if (!el) return 0;
+  if (!win || typeof win.getComputedStyle !== "function") return fallback;
+  const style = win.getComputedStyle(el);
+  const left = Number.parseFloat(style?.paddingLeft);
+  const right = Number.parseFloat(style?.paddingRight);
+  if (!Number.isFinite(left) && !Number.isFinite(right)) return fallback;
+  return (Number.isFinite(left) ? left : 0) + (Number.isFinite(right) ? right : 0);
+}
+
+function computeInitialZoom(canvas, win) {
+  const stage = canvas.closest?.(".paint-stage");
+  const stageWidth = stage?.clientWidth ?? 0;
+  if (!Number.isFinite(stageWidth) || stageWidth <= 0) {
+    return DEFAULT_ZOOM;
+  }
+  const bezel = canvas.closest?.(".paint-bezel");
+  const stagePaddingX = getHorizontalPadding(stage, win, DEFAULT_STAGE_PADDING_X);
+  const bezelPaddingX = getHorizontalPadding(bezel, win, DEFAULT_BEZEL_PADDING_X);
+  const availableWidth = stageWidth - stagePaddingX - bezelPaddingX;
+  const fitZoom = Math.floor(availableWidth / PAINT_WIDTH);
+  return Math.max(MIN_ZOOM, Math.min(DEFAULT_ZOOM, fitZoom));
+}
 
 function exportTimestamp() {
   return new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -832,7 +858,7 @@ export function initPaintPage(root = document, opts = {}) {
   });
 
   // Initial render
-  applyZoom(DEFAULT_ZOOM);
+  applyZoom(computeInitialZoom(canvas, win));
   updateHistoryButtons();
   updateDeviceControls();
   render(pixels);
