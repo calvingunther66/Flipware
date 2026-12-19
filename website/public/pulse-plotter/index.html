@@ -80,20 +80,23 @@
               <input type="checkbox" id="plotter-overlay-toggle" checked>
               <span>Slice overlays</span>
             </label>
+            <button type="button" class="btn btn-xs waveform-btn" id="waveform-pan-left" aria-label="Pan waveform left">Pan left</button>
+            <button type="button" class="btn btn-xs waveform-btn" id="waveform-pan-right" aria-label="Pan waveform right">Pan right</button>
             <button type="button" class="btn btn-xs waveform-btn" id="waveform-zoom-out" aria-label="Zoom out waveform">Zoom -</button>
             <button type="button" class="btn btn-xs waveform-btn" id="waveform-zoom-in" aria-label="Zoom in waveform">Zoom +</button>
             <button type="button" class="btn btn-xs waveform-btn waveform-btn-muted" id="waveform-reset" aria-label="Reset waveform zoom and pan">Reset</button>
           </div>
         </div>
         <div id="waveform-stage" class="waveform-stage plotter-stage">
-          <canvas id="waveform-canvas" class="waveform-canvas" tabindex="0" role="img" aria-label="Signal waveform preview"></canvas>
-          <div id="waveform-tooltip" class="waveform-tooltip" role="status" aria-live="polite" hidden>
-            <span id="waveform-tooltip-dot" class="waveform-tooltip-dot is-high" aria-hidden="true"></span>
-            <span id="waveform-tooltip-text"></span>
-          </div>
+          <canvas id="waveform-canvas" class="waveform-canvas" tabindex="0" role="group" aria-roledescription="interactive waveform viewer" aria-label="Signal waveform preview" aria-describedby="plotter-shortcuts"></canvas>
         </div>
+        <div id="waveform-tooltip" class="waveform-tooltip" hidden>
+          <span id="waveform-tooltip-dot" class="waveform-tooltip-dot is-high" aria-hidden="true"></span>
+          <span id="waveform-tooltip-text"></span>
+        </div>
+        <p id="waveform-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
         <p id="waveform-empty" class="waveform-empty" hidden></p>
-        <p class="note small plotter-shortcuts">Focus canvas for keyboard controls: <code>+</code> / <code>-</code> zoom, <code>0</code> reset, <code>←</code> / <code>→</code> pan, or drag when zoomed in.</p>
+        <p id="plotter-shortcuts" class="note small plotter-shortcuts">Focus canvas for keyboard controls: <code>+</code> / <code>-</code> zoom, <code>←</code> / <code>→</code> pan, <code>[</code> / <code>]</code>, <code>PageUp</code> / <code>PageDown</code>, <code>Home</code> / <code>End</code> step pulses, <code>0</code> reset, <code>Escape</code> clear readout, or drag when zoomed in.</p>
       </section>
 
       <section id="plotter-slicer-panel" class="panel plotter-slicer" aria-label="Protocol slicer">

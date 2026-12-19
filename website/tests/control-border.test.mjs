@@ -60,6 +60,32 @@ test("--control-border meets WCAG 2.2 SC 1.4.11 (>= 3:1) against --surface and -
   assert.ok(contrastRatio(dark["--control-border"], dark["--bg"]) >= 3);
 });
 
+test("--wave-border meets WCAG 2.2 SC 1.4.11 (>= 3:1) against --wave-bg and --surface in both themes", () => {
+  const lightMatch = css.match(/^:root\s*\{([^}]*)\}/m);
+  const darkMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  assert.ok(lightMatch, "Light :root block should exist");
+  assert.ok(darkMatch, "Dark :root block should exist");
+
+  const light = extractVars(lightMatch[1]);
+  const dark = extractVars(darkMatch[1]);
+
+  for (const [themeName, vars] of [
+    ["light", light],
+    ["dark", dark],
+  ]) {
+    const vsWaveBg = contrastRatio(vars["--wave-border"], vars["--wave-bg"]);
+    const vsSurface = contrastRatio(vars["--wave-border"], vars["--surface"]);
+    assert.ok(
+      vsWaveBg >= 3,
+      `Expected ${themeName} --wave-border (${vars["--wave-border"]}) on --wave-bg (${vars["--wave-bg"]}) >= 3:1, got ${vsWaveBg.toFixed(2)}:1`,
+    );
+    assert.ok(
+      vsSurface >= 3,
+      `Expected ${themeName} --wave-border (${vars["--wave-border"]}) on --surface (${vars["--surface"]}) >= 3:1, got ${vsSurface.toFixed(2)}:1`,
+    );
+  }
+});
+
 test("interactive controls use 1px solid var(--control-border) and define :focus-visible outline", () => {
   const copyRule = css.match(/\.copy\s*\{([^}]*)\}/);
   const formRule = css.match(/select,\s*input\[type="file"\]\s*\{([^}]*)\}/);

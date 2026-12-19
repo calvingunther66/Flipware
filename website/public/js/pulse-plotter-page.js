@@ -14,6 +14,7 @@ import {
   autoDetectPulseSettings,
   slicePulses,
 } from "./flipper/pulse-slicer.js";
+import { announcePolite } from "./a11y-announce.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -175,9 +176,13 @@ function init() {
     metaEl: $("waveform-meta"),
     emptyEl: $("waveform-empty"),
     signalSelect: $("waveform-signal-select"),
+    panLeftBtn: $("waveform-pan-left"),
+    panRightBtn: $("waveform-pan-right"),
     zoomInBtn: $("waveform-zoom-in"),
     zoomOutBtn: $("waveform-zoom-out"),
     resetBtn: $("waveform-reset"),
+    statusEl: $("waveform-status"),
+    onAnnounce: (msg) => announcePolite(msg, { debounceMs: 120 }),
     onSignalChange: handleSignalChange,
   });
 
@@ -399,9 +404,19 @@ function init() {
   // Slicer controls
   $("slicer-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    $("slicer-detected-badge").textContent = `Manual: ${$("slicer-modulation").value}`;
+    const modulation = $("slicer-modulation").value;
+    $("slicer-detected-badge").textContent = `Manual: ${modulation}`;
     runSliceFromInputs();
-    track("pulse_plotter_slice", { modulation: $("slicer-modulation").value });
+    const summary = state.lastSlice && state.lastSlice.summary;
+    if (summary) {
+      const pktLabel = summary.packetCount === 1 ? "packet" : "packets";
+      const bitLabel = summary.totalBits === 1 ? "bit" : "bits";
+      announcePolite(
+        `Sliced with ${modulation}: ${summary.packetCount} ${pktLabel}, ${summary.totalBits} decoded ${bitLabel}.`,
+        { force: true },
+      );
+    }
+    track("pulse_plotter_slice", { modulation });
   });
 
   $("slicer-auto").addEventListener("click", () => {
