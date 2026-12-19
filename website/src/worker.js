@@ -243,7 +243,7 @@ function json(data, status = 200, extra = {}) {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
-      "cache-control": `public, max-age=${status === 200 ? 60 : 0}`,
+      "cache-control": `public, max-age=${status === 200 ? LIST_TTL : 0}`,
       ...extra,
     },
   });
