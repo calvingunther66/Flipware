@@ -218,6 +218,125 @@ test("/pulse-plotter/ consumes and removes sessionStorage handoff payload on loa
   }
 });
 
+test("/pulse-plotter/ waveform markup matches /files/ accessibility parity", async () => {
+  const { dom, $ } = await openPlotterPage();
+  try {
+    const stage = $("waveform-stage");
+    const canvas = $("waveform-canvas");
+    const tooltip = $("waveform-tooltip");
+    const status = $("waveform-status");
+    const shortcuts = $("plotter-shortcuts");
+    const panLeft = $("waveform-pan-left");
+    const panRight = $("waveform-pan-right");
+
+    assert.ok(stage && canvas && tooltip && status && shortcuts && panLeft && panRight);
+    assert.equal(stage.contains(tooltip), false, "#waveform-tooltip must sit outside #waveform-stage");
+    assert.equal(stage.nextElementSibling, tooltip, "#waveform-tooltip should immediately follow #waveform-stage");
+    assert.equal(tooltip.getAttribute("role"), null, "#waveform-tooltip must not duplicate role=status");
+    assert.equal(tooltip.getAttribute("aria-live"), null, "#waveform-tooltip must not duplicate aria-live");
+
+    assert.equal(canvas.getAttribute("role"), "group");
+    assert.equal(canvas.getAttribute("aria-roledescription"), "interactive waveform viewer");
+    assert.equal(canvas.getAttribute("aria-describedby"), "plotter-shortcuts");
+
+    assert.equal(status.classList.contains("sr-only"), true);
+    assert.equal(status.getAttribute("role"), "status");
+    assert.equal(status.getAttribute("aria-live"), "polite");
+    assert.equal(status.getAttribute("aria-atomic"), "true");
+
+    for (const token of ["+", "-", "←", "→", "[", "]", "PageUp", "PageDown", "Home", "End", "0", "Escape"]) {
+      assert.ok(
+        shortcuts.textContent.includes(token),
+        `#plotter-shortcuts should document "${token}"`,
+      );
+    }
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("/pulse-plotter/ wires pan buttons, keyboard pulse stepping, and live announcements", async () => {
+  const { dom, window, $ } = await openPlotterPage({
+    handoff: {
+      filename: "garage.sub",
+      text: SAMPLE_SUB,
+      source: "files",
+    },
+  });
+  try {
+    const panLeft = $("waveform-pan-left");
+    const panRight = $("waveform-pan-right");
+    const zoomIn = $("waveform-zoom-in");
+    const canvas = $("waveform-canvas");
+    const tooltip = $("waveform-tooltip");
+    const status = $("waveform-status");
+
+    // At 1x zoom, pan buttons are disabled
+    assert.equal(panLeft.disabled, true);
+    assert.equal(panRight.disabled, true);
+
+    // Zooming in enables panning and announces zoom level
+    zoomIn.click();
+    assert.equal(status.textContent, "Zoom 2x");
+    assert.equal(panLeft.disabled, false);
+    assert.equal(panRight.disabled, false);
+
+    // Clicking Pan right pans the waveform and announces pan position
+    panRight.click();
+    assert.match(status.textContent, /^Panned to \d+%$/);
+
+    // Clicking Pan left pans back
+    panLeft.click();
+    assert.match(status.textContent, /^Panned to \d+%$/);
+
+    // Stepping with ] updates external tooltip and announces pulse
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "]", cancelable: true }));
+    assert.equal(tooltip.hidden, false);
+    assert.match($("waveform-tooltip-text").textContent, /^Pulse 1 of 16 · High \+350 µs$/);
+    assert.match(status.textContent, /^Pulse 1 of 16, high, \+350 µs$/);
+
+    // Debounced announcePolite delivers announcement to shared polite live region
+    await new Promise((r) => setTimeout(r, 150));
+    const politeRegion = window.document.getElementById("a11y-announce-polite");
+    assert.ok(politeRegion, "Shared polite live region should be mounted");
+    assert.match(politeRegion.textContent, /^Pulse 1 of 16, high, \+350 µs$/);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("/pulse-plotter/ announces manual re-slice results even when modulation does not change", async () => {
+  const { dom, window, $ } = await openPlotterPage({
+    handoff: {
+      filename: "garage.sub",
+      text: SAMPLE_SUB,
+      source: "files",
+    },
+  });
+  try {
+    // Initial auto-detect is OOK/PWM (1 packet, 8 bits); submit without changing modulation
+    $("slicer-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    const politeRegion = window.document.getElementById("a11y-announce-polite");
+    assert.ok(politeRegion, "Shared polite live region should be mounted");
+    assert.equal(
+      politeRegion.textContent,
+      "Sliced with OOK/PWM: 1 packet, 8 decoded bits.",
+    );
+
+    // Submitting a second time with the exact same modulation and counts still re-announces
+    // via force:true (clears synchronously and restores on microtask)
+    $("slicer-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    assert.equal(politeRegion.textContent, "");
+    await Promise.resolve();
+    assert.equal(
+      politeRegion.textContent,
+      "Sliced with OOK/PWM: 1 packet, 8 decoded bits.",
+    );
+  } finally {
+    dom.window.close();
+  }
+});
+
 test("/pulse-plotter/ dropzone avoids nested interactive semantics and preserves focus on load and clear", async () => {
   const { dom, window, $ } = await openPlotterPage();
   try {

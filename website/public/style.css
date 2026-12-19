@@ -23,7 +23,7 @@
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --consent-clearance: 0px;
   --wave-bg: #f1f5f2;
-  --wave-border: #d5e0d7;
+  --wave-border: #728778;
   --wave-stroke: #2f6f4e;
   --wave-grid: rgba(47, 111, 78, 0.14);
   --wave-marker: rgba(20, 20, 19, 0.35);
@@ -64,7 +64,7 @@
     --danger-border: #cc5e56;
     --danger-hover-bg: rgba(255, 138, 128, 0.1);
     --wave-bg: #121c17;
-    --wave-border: #274033;
+    --wave-border: #557a66;
     --wave-stroke: #5cc48b;
     --wave-grid: rgba(92, 196, 139, 0.16);
     --wave-marker: rgba(242, 242, 238, 0.4);
