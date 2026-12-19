@@ -165,6 +165,7 @@
 <li>Shows <code>&quot;Loading 125 kHz RFID library...&quot;</code> on a dedicated high-priority <code>GuiLayerFullscreen</code> viewport when GUI is active.</li>
 <li>Reads <code>/ext/apps_data/slots/lfrfid.slot</code>, validating header, <code>fw_build_id</code>, and <code>payload_crc32</code> in RAM <em>before</em> erasing any internal flash page.</li>
 <li>Erases only the flash pages required by <code>image_size</code>.</li>
+<li>Programs with regular double-word writes (<code>furi_hal_flash_write_dword</code>, one CPU2 flash-semaphore handshake per double word, all-<code>0xFF</code> double words skipped). It must not use <code>furi_hal_flash_program_page</code>: that uses fast (row) programming, which ST only supports from code running in SRAM with interrupts masked. The loader runs from internal flash with BLE active, and on real hardware fast programming crashed with a BusFault during the cold load (QEMU does not model this).</li>
 <li>Programs payload pages <code>1..N-1</code> <strong>first</strong>, then header page <code>0</code> excluding the first 8-byte doubleword, and finally commits word <code>0..7</code> (<code>magic</code> + <code>abi_version</code> + <code>slot_id</code> + <code>image_size</code>) <strong>last</strong>. Power loss at any prior step leaves an invalid header, causing a clean re-flash on next access.</li>
 <li>Calls <code>furi_hal_flash_flush_cache()</code> (<code>__DSB(); __ISB();</code>) and re-verifies <code>payload_crc32</code> in flash before releasing the slot.</li>
 </ul>

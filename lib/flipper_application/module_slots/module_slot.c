@@ -150,6 +150,32 @@ static bool module_slot_verify_file_crc(
     return crc == file_hdr->payload_crc32;
 }
 
+/* Program a buffer with regular double-word writes.
+ *
+ * Do NOT use furi_hal_flash_program_page() here. It programs in the flash
+ * controller's fast (row) mode, which is only safe from code running in SRAM
+ * with every interrupt masked (ST's HAL puts FLASH_Program_Fast() in RAM and
+ * calls __disable_irq()). The updater meets that because it is a RAM build
+ * (FURI_RAM_EXEC). This loader runs from internal flash while BLE and the rest
+ * of the system keep running, so instruction fetches and higher-priority
+ * interrupts hit the flash in the middle of a fast-program row. QEMU does not
+ * model that; real STM32WB55 silicon faults (seen as a BusFault while the
+ * "Loading ... library" banner was up).
+ *
+ * furi_hal_flash_write_dword() takes the CPU2 flash semaphore per double word
+ * and is the path upstream has long used from flash-resident code with BLE on.
+ * Double words that are all 0xFF are skipped: the page was just erased. */
+static void module_slot_program_dwords(size_t address, const uint8_t* data, size_t len) {
+    furi_check((address % sizeof(uint64_t)) == 0U);
+    furi_check((len % sizeof(uint64_t)) == 0U);
+    for(size_t off = 0; off < len; off += sizeof(uint64_t)) {
+        uint64_t dword = 0;
+        memcpy(&dword, data + off, sizeof(dword));
+        if(dword == UINT64_MAX) continue;
+        furi_hal_flash_write_dword(address + off, dword);
+    }
+}
+
 static bool module_slot_program_from_file(
     File* file,
     const ModuleSlotHeader* file_hdr,
@@ -158,6 +184,7 @@ static bool module_slot_program_from_file(
     size_t page_size) {
     int16_t first_page = furi_hal_flash_get_page_number(slot_base);
     furi_check(first_page >= 0);
+    furi_check((page_size % sizeof(uint64_t)) == 0U);
 
     const size_t pages_needed = (file_hdr->image_size + page_size - 1U) / page_size;
     furi_check(pages_needed >= 1U && pages_needed <= FURI_HAL_FLASH_MODULE_SLOT_PAGES);
@@ -165,15 +192,18 @@ static bool module_slot_program_from_file(
     /* Power-loss step 1: erase page 0 first so magic becomes 0xFFFFFFFF immediately */
     furi_hal_flash_erase((uint8_t)first_page);
 
-    /* Power-loss step 2: program payload pages 1..N-1 before page 0 header */
+    /* Power-loss step 2: erase and program payload pages 1..N-1 before page 0 header */
     for(size_t p = 1U; p < pages_needed; p++) {
         size_t offset = p * page_size;
         size_t chunk = MIN(page_size, (size_t)file_hdr->image_size - offset);
+        memset(page_buf, 0xFF, page_size);
         if(!storage_file_seek(file, offset, true) ||
            storage_file_read(file, page_buf, chunk) != chunk) {
             return false;
         }
-        furi_hal_flash_program_page((uint8_t)(first_page + p), page_buf, (uint16_t)chunk);
+        furi_hal_flash_erase((uint8_t)(first_page + p));
+        size_t padded_len = (chunk + 7U) & ~((size_t)7U);
+        module_slot_program_dwords(slot_base + offset, page_buf, padded_len);
     }
 
     /* Power-loss step 3: program page 0 bytes [8..end), keeping dword 0 (magic/abi/slot) erased */
@@ -185,10 +215,11 @@ static bool module_slot_program_from_file(
     }
 
     size_t padded_len = (page0_len + 7U) & ~((size_t)7U);
-    for(size_t off = sizeof(uint64_t); off < padded_len; off += sizeof(uint64_t)) {
-        uint64_t dword = 0;
-        memcpy(&dword, page_buf + off, sizeof(dword));
-        furi_hal_flash_write_dword(slot_base + off, dword);
+    if(padded_len > sizeof(uint64_t)) {
+        module_slot_program_dwords(
+            slot_base + sizeof(uint64_t),
+            page_buf + sizeof(uint64_t),
+            padded_len - sizeof(uint64_t));
     }
 
     furi_hal_flash_flush_cache();
