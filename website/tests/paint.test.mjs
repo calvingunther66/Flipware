@@ -269,10 +269,19 @@ test("RpcSession Virtual Display lifecycle encodes valid protobufs and sends fra
 
 // ---- 5. /paint/ page DOM interactions & offline/live flows --------------
 
-function setupPaintDom({ serialSupported = false, mockFlipper = null } = {}) {
+function setupPaintDom({ serialSupported = false, mockFlipper = null, stageWidth = null } = {}) {
   const dom = new JSDOM(paintHtml, { url: "https://flipware-fw.dev/paint/" });
   const { window } = dom;
   window.HTMLCanvasElement.prototype.getContext = () => null;
+  if (stageWidth !== null) {
+    const stage = window.document.querySelector(".paint-stage");
+    if (stage) {
+      Object.defineProperty(stage, "clientWidth", {
+        value: stageWidth,
+        configurable: true,
+      });
+    }
+  }
   const downloads = [];
 
   class FakeTransport {
@@ -440,5 +449,71 @@ test("/paint/ connects to MockFlipper, starts Virtual Display, streams edits, an
     assert.equal(ctrl.isVirtualDisplayActive(), false);
   } finally {
     cleanup();
+  }
+});
+
+test("/paint/ selects responsive initial zoom for narrow stages while keeping 4x on wide or unmeasured stages and allowing 1x..8x manual zoom", () => {
+  // Narrow 320px viewport stage (244px clientWidth): fits 1x (128px + 48px padding <= 244px)
+  {
+    const { document, ctrl, cleanup } = setupPaintDom({ stageWidth: 244 });
+    try {
+      const canvas = document.getElementById("paint-canvas");
+      assert.equal(ctrl.getZoom(), 1);
+      assert.equal(canvas.style.width, "128px");
+      assert.equal(canvas.style.height, "64px");
+      assert.equal(document.getElementById("paint-zoom-label").textContent, "1×");
+      assert.equal(document.getElementById("paint-zoom-out").disabled, true);
+      assert.equal(document.getElementById("paint-zoom-in").disabled, false);
+
+      // Manual zoom from 1x up to 8x and back to 1x still works
+      for (let expected = 2; expected <= 8; expected++) {
+        document.getElementById("paint-zoom-in").click();
+        assert.equal(ctrl.getZoom(), expected);
+        assert.equal(canvas.style.width, `${128 * expected}px`);
+      }
+      assert.equal(document.getElementById("paint-zoom-in").disabled, true);
+
+      for (let expected = 7; expected >= 1; expected--) {
+        document.getElementById("paint-zoom-out").click();
+        assert.equal(ctrl.getZoom(), expected);
+      }
+      assert.equal(document.getElementById("paint-zoom-out").disabled, true);
+    } finally {
+      cleanup();
+    }
+  }
+
+  // Intermediate stage widths select largest fitting integer zoom below DEFAULT_ZOOM
+  for (const [stageWidth, expectedZoom] of [
+    [320, 2],
+    [450, 3],
+    [560, 4],
+  ]) {
+    const { ctrl, cleanup } = setupPaintDom({ stageWidth });
+    try {
+      assert.equal(ctrl.getZoom(), expectedZoom, `stageWidth ${stageWidth}px should initialize at ${expectedZoom}x`);
+    } finally {
+      cleanup();
+    }
+  }
+
+  // Wide desktop stage keeps DEFAULT_ZOOM (4x)
+  {
+    const { ctrl, cleanup } = setupPaintDom({ stageWidth: 960 });
+    try {
+      assert.equal(ctrl.getZoom(), 4);
+    } finally {
+      cleanup();
+    }
+  }
+
+  // Unmeasured stage (JSDOM default clientWidth === 0) falls back to DEFAULT_ZOOM (4x)
+  {
+    const { ctrl, cleanup } = setupPaintDom();
+    try {
+      assert.equal(ctrl.getZoom(), 4);
+    } finally {
+      cleanup();
+    }
   }
 });

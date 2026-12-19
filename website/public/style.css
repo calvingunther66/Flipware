@@ -11,6 +11,7 @@
   --mark-fg: var(--ink);
   --lcd: #e9ecdf;
   --lcd-focus: #1d4ed8;
+  --paint-bezel-focus: #fff7ec;
   --danger: #b3261e;
   --danger-border: #c94c45;
   --danger-hover-bg: rgba(179, 38, 30, 0.06);
@@ -4474,7 +4475,7 @@ dialog.modal.app-detail-modal {
 
 .paint-stage {
   display: flex;
-  justify-content: center;
+  justify-content: safe center;
   align-items: center;
   padding: 20px 12px;
   background: var(--bg);
@@ -4485,6 +4486,7 @@ dialog.modal.app-detail-modal {
 
 .paint-bezel {
   display: inline-flex;
+  margin: 0 auto;
   padding: 12px;
   border-radius: 10px;
   background: #232629;
@@ -4502,7 +4504,7 @@ dialog.modal.app-detail-modal {
 }
 
 #paint-canvas:focus-visible {
-  outline: 2px solid var(--lcd-focus);
+  outline: 2px solid var(--paint-bezel-focus);
   outline-offset: 3px;
 }
 
