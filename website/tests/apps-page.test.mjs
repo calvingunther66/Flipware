@@ -2023,7 +2023,7 @@ test("/apps/ detail modal preserves focus across action rebuilds during install 
   );
 });
 
-test("/apps/ detail modal restores focus by data-focus-key or toolbar fallback when renderApps detaches trigger", async (t) => {
+test("/apps/ detail modal restores focus across in-place sort, detached trigger data-focus-key, and toolbar fallback", async (t) => {
   const { window, document } = await openPage(t, {
     flipperOpts: {
       firmwareOrigin: "Flipware",
@@ -2039,25 +2039,22 @@ test("/apps/ detail modal restores focus by data-focus-key or toolbar fallback w
   originalTrigger.click();
   assert.ok(dialog.hasAttribute("open") || dialog.open, "detail dialog should open");
 
-  // Trigger a full catalog rebuild while modal is open so originalTrigger is detached
+  // Sorting reconciles rows in place while modal is open; closing restores focus to the trigger
   const sortEl = document.getElementById("app-sort");
   sortEl.value = "name";
   sortEl.dispatchEvent(new window.Event("change", { bubbles: true }));
-  assert.equal(originalTrigger.isConnected, false, "original trigger must be detached after renderApps");
+  assert.equal(originalTrigger.isConnected, true, "in-place sort keeps original trigger connected");
 
-  // Closing the modal restores focus to the newly rendered app:nfc_magic:detail trigger
   document.getElementById("app-detail-close").click();
   assert.equal(dialog.hasAttribute("open") || dialog.open, false, "detail dialog should close");
-  const rebuiltTrigger = document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger');
-  assert.ok(rebuiltTrigger && rebuiltTrigger !== originalTrigger);
   assert.equal(
     document.activeElement,
-    rebuiltTrigger,
-    "closing modal after renderApps must restore focus to rebuilt app:nfc_magic:detail trigger",
+    originalTrigger,
+    "closing modal after in-place sort must restore focus to app:nfc_magic:detail trigger",
   );
 
   // Re-open the modal (verifies dialog.hidden was cleared) and filter out nfc_magic while open
-  rebuiltTrigger.click();
+  originalTrigger.click();
   assert.ok(dialog.hasAttribute("open") || dialog.open, "detail dialog should re-open cleanly");
   assert.equal(dialog.hidden, false, "re-opened dialog must not remain hidden");
 
@@ -2072,4 +2069,169 @@ test("/apps/ detail modal restores focus by data-focus-key or toolbar fallback w
     document.getElementById("app-search"),
     "closing modal when trigger app is filtered out must fall back to appToolbarFallbacks()",
   );
+
+  // If the trigger node is detached and replaced by a new node with the same data-focus-key,
+  // closing the modal restores focus to the replacement via data-focus-key
+  document.querySelector('.category-btn[data-category="All"]').click();
+  originalTrigger.focus();
+  originalTrigger.click();
+  assert.ok(dialog.hasAttribute("open") || dialog.open, "detail dialog should open before trigger replacement");
+  const replacementTrigger = originalTrigger.cloneNode(true);
+  originalTrigger.replaceWith(replacementTrigger);
+  assert.equal(originalTrigger.isConnected, false, "original trigger must be detached after replacement");
+
+  document.getElementById("app-detail-close").click();
+  assert.equal(dialog.hasAttribute("open") || dialog.open, false, "detail dialog should close");
+  assert.equal(
+    document.activeElement,
+    replacementTrigger,
+    "closing modal when trigger is detached must restore focus by data-focus-key",
+  );
+});
+
+test("/apps/ reuses cached .app-row DOM nodes across filter, sort, search, connect, disconnect, and detached re-mount", async (t) => {
+  const { window, document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/NFC`);
+      f.files.set(`${APPS_DIR}/NFC/nfc_magic.fap`, s.bytes.get("nfc_magic.fap"));
+    },
+  });
+
+  const subRow = document.querySelector('[data-app-id="subghz_remote"]');
+  const nfcRow = document.querySelector('[data-app-id="nfc_magic"]');
+  const uartRow = document.querySelector('[data-app-id="uart_terminal"]');
+  assert.ok(subRow && nfcRow && uartRow);
+
+  // 1. Sort change reorders in place without recreating rows
+  const sortEl = document.getElementById("app-sort");
+  sortEl.value = "name";
+  sortEl.dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")],
+    [nfcRow, subRow, uartRow],
+    "sort must reuse exact .app-row DOM nodes",
+  );
+
+  // 2. Category filter detaches unmatched rows and re-mounts the same nodes when cleared
+  document.querySelector('.category-btn[data-category="NFC"]').click();
+  assert.deepEqual([...document.querySelectorAll(".app-row")], [nfcRow]);
+  document.querySelector('.category-btn[data-category="All"]').click();
+  assert.deepEqual([...document.querySelectorAll(".app-row")], [nfcRow, subRow, uartRow]);
+
+  // 3. Search reuses cached rows
+  const search = document.getElementById("app-search");
+  search.value = "uart";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await until(() => document.querySelectorAll(".app-row").length === 1, "debounced search rendered");
+  assert.equal(document.querySelector('[data-app-id="uart_terminal"]'), uartRow);
+  search.value = "";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await until(() => document.querySelectorAll(".app-row").length === 3, "cleared search rendered");
+  assert.deepEqual([...document.querySelectorAll(".app-row")], [nfcRow, subRow, uartRow]);
+
+  // 4. Connect patches mounted rows in place (same node identity, updated badges & actions)
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"]'), nfcRow);
+  assert.equal(document.querySelector('[data-app-id="subghz_remote"]'), subRow);
+  assert.equal(document.querySelector('[data-app-id="uart_terminal"]'), uartRow);
+  assert.equal(nfcRow.querySelector(".app-badge-installed")?.textContent, "Installed");
+  assert.ok(nfcRow.querySelector('[data-action="uninstall"]'));
+  assert.equal(subRow.querySelector('[data-action="install"]')?.disabled, false);
+
+  // 5. Row detached by reconcileRowAfterAction is patched when it re-enters view
+  document.querySelector('.status-filter-btn[data-status="installed"]').click();
+  assert.deepEqual([...document.querySelectorAll(".app-row")], [nfcRow]);
+  nfcRow.querySelector('[data-action="uninstall"]').click();
+  await until(() => document.querySelectorAll(".app-row").length === 0, "nfc_magic detached after uninstall");
+  document.querySelector('.status-filter-btn[data-status="all"]').click();
+  assert.deepEqual([...document.querySelectorAll(".app-row")], [nfcRow, subRow, uartRow]);
+  assert.equal(nfcRow.querySelector(".app-badge-installed"), null, "re-mounted row must clear Installed badge");
+  assert.ok(nfcRow.querySelector('[data-action="install"]'), "re-mounted row must restore Install button");
+
+  // 6. Disconnect patches mounted rows in place
+  document.getElementById("disconnect").click();
+  await until(() => document.getElementById("disconnect").hidden, "disconnected");
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"]'), nfcRow);
+  assert.equal(document.querySelector('[data-app-id="subghz_remote"]'), subRow);
+  assert.equal(document.querySelector('[data-app-id="uart_terminal"]'), uartRow);
+  assert.equal(nfcRow.querySelector('[data-action="install"]')?.disabled, true);
+});
+
+test("/apps/ debounces #app-search input, cancels pending timer on immediate filter/sort, preserves focus, and keeps 300ms polite announcement delay", async (t) => {
+  const { window, document } = await openPage(t);
+
+  const appList = document.getElementById("app-list");
+  let listMutations = 0;
+  const observer = new window.MutationObserver(() => {
+    listMutations++;
+  });
+  observer.observe(appList, { childList: true });
+  t.after(() => observer.disconnect());
+
+  // Rapid typing must coalesce into a single debounced DOM update after ~100ms
+  const search = document.getElementById("app-search");
+  search.focus();
+  for (const val of ["n", "nf", "nfc"]) {
+    search.value = val;
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  }
+
+  // Immediately after typing, list has not yet re-rendered and focus remains in search
+  assert.equal(document.querySelectorAll(".app-row").length, 3, "debounced search must not render synchronously");
+  assert.equal(listMutations, 0);
+  assert.equal(document.activeElement, search);
+
+  // Wait for 100ms search debounce (plus margin); list updates once, polite announcement still pending (~200ms remaining)
+  await until(() => document.querySelectorAll(".app-row").length === 1, "coalesced search rendered");
+  assert.equal(listMutations, 1, "rapid keystrokes must coalesce into a single list mutation");
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"]')?.dataset.appId, "nfc_magic");
+
+  const polite = document.getElementById("a11y-announce-polite");
+  assert.ok(polite);
+  assert.equal(polite.textContent, "", "polite announcement must still wait for total ~300ms delay");
+
+  await new Promise((r) => setTimeout(r, 250));
+  assert.match(polite.textContent, /Showing 1 app.*nfc/i);
+
+  // Typing and immediately clicking a category button must cancel the pending debounce timer and render with latest query
+  listMutations = 0;
+  search.value = "sub";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  document.querySelector('.category-btn[data-category="Sub-GHz"]').click();
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["subghz_remote"],
+    "immediate category click must render immediately using latest state.query",
+  );
+  // Flush the MutationObserver microtask from the immediate click before waiting
+  await Promise.resolve();
+  const mutationsAfterClick = listMutations;
+  assert.equal(mutationsAfterClick, 1, "immediate category click should produce one list mutation");
+
+  // Wait past the 100ms debounce window to confirm no duplicate stale timer fires
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(listMutations, mutationsAfterClick, "cancelled search timer must not trigger a second render");
+
+  // Preserves data-focus-key when sorting while focus is inside #app-list
+  document.querySelector('.category-btn[data-category="All"]').click();
+  search.value = "";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await until(() => document.querySelectorAll(".app-row").length === 3, "all rows restored");
+
+  const detailBtn = document.querySelector('[data-app-id="uart_terminal"] .app-detail-trigger');
+  detailBtn.focus();
+  assert.equal(document.activeElement, detailBtn);
+
+  const sortEl = document.getElementById("app-sort");
+  sortEl.value = "name";
+  sortEl.dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.equal(document.activeElement, detailBtn, "focus must stay on same data-focus-key control after in-place sort");
 });

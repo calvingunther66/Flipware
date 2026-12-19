@@ -874,15 +874,20 @@ export function createWaveformViewer({
     announce(`Pulse ${clamped + 1} of ${pulses.length}, ${polarity}, ${formatPulseDuration(val)}`);
   }
 
-  function applyActiveSignal() {
+  function applyActiveSignal({ preserveView = false } = {}) {
     cancelPendingFrame();
     const sig = signals[activeIndex] || null;
     pulses = sig ? sig.pulses : [];
     pulseIndex = buildPulseIndex(pulses);
     dataVersion++;
     invalidateBaseCache();
-    zoom = 1;
-    panUs = 0;
+    if (preserveView) {
+      zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
+      clampPan();
+    } else {
+      zoom = 1;
+      panUs = 0;
+    }
     hideTooltip();
     if (metaEl) metaEl.textContent = sig ? sig.metadataText : "";
     if (stage) stage.hidden = !pulses.length;
@@ -904,13 +909,17 @@ export function createWaveformViewer({
     render();
   }
 
-  function setParsed(parsed, { emptyMessage = "" } = {}) {
+  function setParsed(parsed, { emptyMessage = "", preserveView = false } = {}) {
     cancelPendingFrame();
     invalidateBounds();
     invalidateColors();
     invalidateBaseCache();
     signals = parsed && Array.isArray(parsed.signals) ? parsed.signals : [];
-    activeIndex = 0;
+    if (preserveView && signals.length) {
+      activeIndex = Math.max(0, Math.min(activeIndex, signals.length - 1));
+    } else {
+      activeIndex = 0;
+    }
     if (statusEl) statusEl.textContent = "";
 
     if (signalSelect) {
@@ -922,6 +931,7 @@ export function createWaveformViewer({
           opt.textContent = sig.name || `Signal ${idx + 1}`;
           signalSelect.append(opt);
         });
+        signalSelect.value = String(activeIndex);
         signalSelect.hidden = false;
       } else {
         signalSelect.hidden = true;
@@ -929,7 +939,7 @@ export function createWaveformViewer({
     }
 
     if (signals.length) {
-      applyActiveSignal();
+      applyActiveSignal({ preserveView });
     } else {
       pulses = [];
       pulseIndex = buildPulseIndex([]);

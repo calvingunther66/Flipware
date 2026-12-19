@@ -33,6 +33,8 @@ const EXT_RESTORE_TEMP_TAR = "/ext/.flipware-ext-restore.tar";
 const EXT_UPLOAD_TEMP_TGZ = "/ext/.flipware-ext-upload.tgz";
 const TAR_UPLOAD_MIN_ITEMS = 4;
 export const MAX_EDITOR_BYTES = 512 * 1024;
+const EDITOR_UPDATE_DEBOUNCE_MS = 150;
+const textEncoder = new TextEncoder();
 export const EDITABLE_EXTENSIONS = new Set([
   ".sub", ".ir", ".nfc", ".rfid", ".ibtn",
   ".txt", ".js", ".json", ".md", ".log", ".cfg", ".ini",
@@ -56,6 +58,8 @@ const state = {
 
 let remote = null;
 let waveformViewer = null;
+let editorUpdateTimer = null;
+let lastEditorGutterLineCount = -1;
 
 // ---- Helpers -------------------------------------------------------------
 
@@ -667,6 +671,7 @@ function clearSessionState() {
   state.selected.clear();
   if (remote) remote.detachSession();
   if (state.editor) {
+    cancelPendingEditorUpdate();
     state.editor = null;
     const editorDialog = $("editor-dialog");
     if (editorDialog) closeDialog(editorDialog);
@@ -1290,6 +1295,27 @@ function syncEditorHighlightScroll() {
   }
 }
 
+function clearEditorHighlightPending() {
+  const wrap = $("editor-code-wrap");
+  if (wrap) delete wrap.dataset.highlightPending;
+}
+
+function cancelPendingEditorUpdate({ clearPending = true } = {}) {
+  if (editorUpdateTimer !== null) {
+    clearTimeout(editorUpdateTimer);
+    editorUpdateTimer = null;
+  }
+  if (clearPending) clearEditorHighlightPending();
+}
+
+function countLines(text) {
+  let count = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) count++;
+  }
+  return count;
+}
+
 function renderEditorHighlight(text, filename, highlighted) {
   const wrap = $("editor-code-wrap");
   const pre = $("editor-highlight");
@@ -1298,25 +1324,34 @@ function renderEditorHighlight(text, filename, highlighted) {
   if (!wrap || !pre || !code || !gutter) return;
 
   wrap.dataset.highlighted = highlighted ? "true" : "false";
+  delete wrap.dataset.highlightPending;
   pre.hidden = !highlighted;
   gutter.hidden = !highlighted;
   if (!highlighted) {
     code.textContent = "";
     gutter.textContent = "";
+    lastEditorGutterLineCount = -1;
     return;
   }
 
   code.innerHTML = renderHighlightedHtml(text, filename);
-  const lineCount = text.split("\n").length;
-  let nums = "";
-  for (let i = 1; i <= lineCount; i++) {
-    nums += i === lineCount ? String(i) : `${i}\n`;
+  const lineCount = countLines(text);
+  if (lineCount !== lastEditorGutterLineCount || gutter.textContent === "") {
+    let nums = "";
+    for (let i = 1; i <= lineCount; i++) {
+      nums += i === lineCount ? String(i) : `${i}\n`;
+    }
+    gutter.textContent = nums;
+    lastEditorGutterLineCount = lineCount;
   }
-  gutter.textContent = nums;
   syncEditorHighlightScroll();
 }
 
-function updateEditorWaveform(text, filename, { forceShow = false, emptyMessage = "", canOpenPlotter = false } = {}) {
+function updateEditorWaveform(
+  text,
+  filename,
+  { forceShow = false, emptyMessage = "", preserveView = false, canOpenPlotter = false } = {},
+) {
   const section = $("editor-waveform-section");
   const openPlotterBtn = $("waveform-open-plotter");
   if (!section || !waveformViewer) return;
@@ -1330,7 +1365,7 @@ function updateEditorWaveform(text, filename, { forceShow = false, emptyMessage 
   if (parsed.hasWaveform || forceShow) {
     section.hidden = false;
     if (openPlotterBtn) openPlotterBtn.hidden = !canOpenPlotter;
-    waveformViewer.setParsed(parsed, { emptyMessage });
+    waveformViewer.setParsed(parsed, { emptyMessage, preserveView });
   } else {
     section.hidden = true;
     if (openPlotterBtn) openPlotterBtn.hidden = true;
@@ -1402,13 +1437,14 @@ async function openEntryInPulsePlotter(entry) {
   handoffToPulsePlotter({ filename: entry.name, path: fullPath, text: loadedText });
 }
 
-function updateEditorUi() {
-  if (!state.editor) return;
+function flushEditorUi() {
+  editorUpdateTimer = null;
+  if (!state.editor) {
+    clearEditorHighlightPending();
+    return;
+  }
   const text = $("editor-textarea").value;
-  const dirty = state.editor.editable && text !== state.editor.originalText;
-  state.editor.dirty = dirty;
-  $("editor-dirty").hidden = !dirty;
-  const byteLen = new TextEncoder().encode(text).length;
+  const byteLen = textEncoder.encode(text).length;
   $("editor-meta").textContent = `${formatBytes(byteLen)} · UTF-8`;
   if (state.editor.highlighted) {
     renderEditorHighlight(text, state.editor.entry.name, true);
@@ -1416,9 +1452,26 @@ function updateEditorUi() {
   if (state.editor.inspectable) {
     updateEditorWaveform(text, state.editor.entry.name, {
       forceShow: state.editor.inspectMode,
+      preserveView: true,
       canOpenPlotter: !state.editor.isBinary,
     });
   }
+}
+
+function updateEditorUi() {
+  if (!state.editor) return;
+  const text = $("editor-textarea").value;
+  const dirty = state.editor.editable && text !== state.editor.originalText;
+  state.editor.dirty = dirty;
+  $("editor-dirty").hidden = !dirty;
+  if (state.editor.highlighted) {
+    const wrap = $("editor-code-wrap");
+    if (wrap) wrap.dataset.highlightPending = "true";
+  }
+  if (editorUpdateTimer !== null) {
+    clearTimeout(editorUpdateTimer);
+  }
+  editorUpdateTimer = setTimeout(flushEditorUi, EDITOR_UPDATE_DEBOUNCE_MS);
 }
 
 async function openEditor(entry, { focusWaveform = false } = {}) {
@@ -1474,6 +1527,8 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
 
   if (loadedText === null) return;
 
+  cancelPendingEditorUpdate();
+  lastEditorGutterLineCount = -1;
   const canEdit = editable && !isBinary;
   state.editor = {
     entry,
@@ -1537,17 +1592,32 @@ async function requestCloseEditor() {
       return;
     }
   }
+  cancelPendingEditorUpdate();
   state.editor = null;
   closeDialog($("editor-dialog"));
 }
 
 async function saveEditor() {
   if (!state.editor || !state.session || state.busy) return;
+  const hadPendingUpdate =
+    editorUpdateTimer !== null || $("editor-code-wrap")?.dataset.highlightPending === "true";
+  cancelPendingEditorUpdate({ clearPending: false });
+  const flushPendingIfNeeded = () => {
+    if (
+      hadPendingUpdate ||
+      editorUpdateTimer !== null ||
+      $("editor-code-wrap")?.dataset.highlightPending === "true"
+    ) {
+      cancelPendingEditorUpdate({ clearPending: false });
+      flushEditorUi();
+    }
+  };
   setStatus("editor-error", "");
   const text = $("editor-textarea").value;
-  const bytes = new TextEncoder().encode(text);
+  const bytes = textEncoder.encode(text);
   if (bytes.length > MAX_EDITOR_BYTES) {
     setStatus("editor-error", `File exceeds the 512 KB editor limit (${formatBytes(bytes.length)}).`, "bad");
+    flushPendingIfNeeded();
     return;
   }
 
@@ -1558,7 +1628,10 @@ async function saveEditor() {
       message: `Save edits to "${fullPath}"? Modifying internal storage can affect Flipper system settings or keys.`,
       confirmText: "Save to /int",
     });
-    if (!ok) return;
+    if (!ok) {
+      flushPendingIfNeeded();
+      return;
+    }
   }
 
   let saved = false;
@@ -1579,13 +1652,17 @@ async function saveEditor() {
   });
 
   if (saved) {
+    cancelPendingEditorUpdate();
     state.editor = null;
     closeDialog($("editor-dialog"));
     setStatus("files-status", `Saved ${entry.name} (${formatBytes(bytes.length)}).`, "ok");
     track("files_editor_save", { bytes: bytes.length });
-  } else if (!document.activeElement || document.activeElement === document.body) {
-    const target = isFocusable($("editor-save")) ? $("editor-save") : $("editor-textarea");
-    if (isFocusable(target)) target.focus();
+  } else {
+    flushPendingIfNeeded();
+    if (!document.activeElement || document.activeElement === document.body) {
+      const target = isFocusable($("editor-save")) ? $("editor-save") : $("editor-textarea");
+      if (isFocusable(target)) target.focus();
+    }
   }
 }
 
