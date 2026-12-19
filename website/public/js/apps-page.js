@@ -24,6 +24,7 @@ import {
 import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable, createDialogFocus } from "./flipper/focus.js";
 import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
+import { createLiveScreenController } from "./flipper/remote.js";
 import { initLogToolbar } from "./log-toolbar.js";
 
 const $ = (id) => document.getElementById(id);
@@ -60,13 +61,14 @@ const state = {
   updatingAll: false,
   installed: new Map(), // app.id -> { path, md5, status }
   progress: new Map(), // app.id -> { stage, percent }
-  errors: new Map(), // app.id -> string | { message, showFilesLink }
+  errors: new Map(), // app.id -> string | { message, showFilesLink, locked }
   launching: new Set(), // app.id currently launching
   detailAppId: null,
   pendingAppId: null,
   detailCache: new Map(), // uid -> detail payload
 };
 
+let remote = null;
 let detailCopyTimer = null;
 
 function isDeviceConnected() {
@@ -232,6 +234,7 @@ function onQueueChange() {
   for (const [k, v] of next) prevQueueState.set(k, v);
   renderDeviceBar();
   renderStatusBar();
+  if (!queue.busy && state.launching.size === 0 && remote) remote.resumeAfterBusy();
 }
 
 const queue = new PackQueue({
@@ -554,6 +557,7 @@ function renderDeviceBar() {
   const summary = $("device-summary");
   const dot = $("device-dot");
   const connectBtn = $("connect");
+  const liveScreenBtn = $("live-screen-btn");
   const disconnectBtn = $("disconnect");
   const apiWarning = $("api-warning");
   const apiWarningText = $("api-warning-text");
@@ -578,12 +582,17 @@ function renderDeviceBar() {
     const sdText = d.sdPresent ? `SD card ${formatBytes(d.sdFree)} free` : "No SD card";
     summary.append(label, nameEl, sep(), fwText, sep(), sdText);
 
+    if (liveScreenBtn) {
+      liveScreenBtn.hidden = false;
+      liveScreenBtn.disabled = queue.busy || state.connecting || state.launching.size > 0;
+    }
     if (disconnectBtn) {
       disconnectBtn.hidden = false;
       disconnectBtn.disabled = queue.busy;
     }
     transferFocus(connectBtn, disconnectBtn);
     if (connectBtn) connectBtn.hidden = true;
+    if (remote) remote.syncDisabled();
 
     const compat = checkApiCompatibility(d.api, state.apiVersion);
     if (!d.sdPresent) {
@@ -621,7 +630,7 @@ function renderDeviceBar() {
       connectBtn.setAttribute("aria-disabled", "true");
       connectBtn.textContent = "Reconnecting…";
     }
-    transferFocus(disconnectBtn, connectBtn);
+    transferFocus(disconnectBtn, connectBtn) || (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
   } else {
     summary.append("No Flipper connected", sep(), "Plug in over USB to install apps straight to your SD card");
     if (connectBtn) {
@@ -631,9 +640,14 @@ function renderDeviceBar() {
       else connectBtn.removeAttribute("aria-disabled");
       connectBtn.textContent = state.connecting ? "Connecting…" : "Connect";
     }
-    transferFocus(disconnectBtn, connectBtn);
+    transferFocus(disconnectBtn, connectBtn) || (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
+  }
+  if (liveScreenBtn) {
+    liveScreenBtn.hidden = true;
+    liveScreenBtn.disabled = true;
   }
   if (disconnectBtn) disconnectBtn.hidden = true;
+  if (remote) remote.syncDisabled();
 }
 
 function clearSessionState() {
@@ -647,6 +661,7 @@ function clearSessionState() {
   state.launching.clear();
   progressScheduler.cancelAll();
   state.progress.clear();
+  if (remote) remote.detachSession();
   syncUrlFromState();
 }
 
@@ -680,6 +695,7 @@ const connection = new FlipperConnection({
     state.transport = transport;
     state.session = session;
     state.device = device;
+    if (remote) await remote.attachSession(session);
     state.installed = installed;
     state.errors.clear();
 
@@ -701,6 +717,7 @@ const connection = new FlipperConnection({
   },
   onBeforeDisconnect: async () => {
     queue.clearPending(new Error("The Flipper was disconnected."));
+    if (remote) await remote.detachSession();
   },
   onDisconnected: ({ reason }) => {
     clearSessionState();
@@ -859,10 +876,11 @@ function formatAppStorageError(err) {
 
 function normalizeAppError(err) {
   if (!err) return null;
-  if (typeof err === "string") return { message: err, showFilesLink: false };
+  if (typeof err === "string") return { message: err, showFilesLink: false, locked: false };
   return {
     message: err.message || "",
     showFilesLink: Boolean(err.showFilesLink),
+    locked: Boolean(err.locked),
   };
 }
 
@@ -878,6 +896,18 @@ function renderErrorContent(el, err) {
     link.className = "app-error-link";
     link.textContent = "Open Files to free space";
     el.append(link);
+  }
+  if (normalized.locked && state.session) {
+    el.append(document.createTextNode(" "));
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-sm app-error-live-screen";
+    btn.textContent = "Open Live Screen";
+    btn.disabled = queue.busy || state.connecting || state.launching.size > 0;
+    btn.addEventListener("click", () => {
+      if (remote) remote.openModal(btn);
+    });
+    el.append(btn);
   }
   return true;
 }
@@ -897,6 +927,9 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
   let ok = false;
   return queue
     .enqueue(app.id, action, async () => {
+      if (remote && (remote.streaming || remote.modalOpen || remote.input.isHolding())) {
+        await remote.pauseForBusy("Paused during transfer…");
+      }
       renderDeviceBar();
       try {
         const result = await installApp(state.session, app, {
@@ -973,6 +1006,9 @@ function enqueueUninstall(app) {
   let ok = false;
   return queue
     .enqueue(app.id, "uninstall", async () => {
+      if (remote && (remote.streaming || remote.modalOpen || remote.input.isHolding())) {
+        await remote.pauseForBusy("Paused during transfer…");
+      }
       renderDeviceBar();
       try {
         await uninstallApp(state.session, app, {
@@ -1046,33 +1082,52 @@ async function launchApp(app) {
   if (state.launching.has(app.id)) return;
   state.errors.delete(app.id);
   state.launching.add(app.id);
+  renderDeviceBar();
   patchAppRow(app.id);
   renderDetailModalIfOpen(app.id);
 
   const label = app.name || app.file || app.id;
+  let launched = false;
   try {
+    if (remote && (remote.streaming || remote.input.isHolding())) {
+      await remote.pauseForBusy("Paused during launch…");
+    }
     const path = appSdPath(app);
     await state.session.startApp(path, "");
+    launched = true;
     log("info", `${app.file}: launched on Flipper (${path})`);
     announcePolite(`Opened ${label} on Flipper.`, { force: true });
     track("apps_launch", { app: app.id, category: app.category, result: "ok" });
   } catch (e) {
     let msg = e.message;
+    let locked = false;
     if (e instanceof RpcError && e.status === "ERROR_APP_SYSTEM_LOCKED") {
       msg = "Another app is already running on your Flipper. Close it and try again.";
+      locked = true;
     } else if (e instanceof RpcError && e.status === "ERROR_APP_CANT_START") {
       msg = "Flipper couldn't start this app. Check that it is installed on the SD card.";
     }
     log("error", `Open ${app.file}: ${msg}`);
-    state.errors.set(app.id, msg);
+    state.errors.set(app.id, locked ? { message: msg, locked: true } : msg);
     if (!isDetailModalOpenFor(app.id)) {
       announceAssertive(app.name ? `${app.name}: ${msg}` : msg);
     }
     track("apps_launch", { app: app.id, category: app.category, result: "error" });
   } finally {
     state.launching.delete(app.id);
+    renderDeviceBar();
     patchAppRow(app.id);
     renderDetailModalIfOpen(app.id);
+  }
+
+  if (launched && remote && state.session) {
+    const opener =
+      document.activeElement && document.activeElement !== document.body
+        ? document.activeElement
+        : $("live-screen-btn");
+    await remote.openModal(opener);
+  } else if (!queue.busy && state.launching.size === 0 && remote) {
+    await remote.resumeAfterBusy();
   }
 }
 
@@ -1081,6 +1136,7 @@ async function launchApp(app) {
 function syncAppRowError(info, app) {
   const err = state.errors.get(app.id);
   let errEl = info.querySelector(".app-error");
+  const hadErrFocus = Boolean(errEl && document.activeElement && errEl.contains(document.activeElement));
   if (err) {
     if (!errEl) {
       errEl = document.createElement("p");
@@ -1089,9 +1145,17 @@ function syncAppRowError(info, app) {
     }
     if (!renderErrorContent(errEl, err)) {
       errEl.remove();
+      errEl = null;
     }
   } else if (errEl) {
     errEl.remove();
+  }
+  if (hadErrFocus && (!errEl || !errEl.contains(document.activeElement))) {
+    const target =
+      errEl?.querySelector("button:not(:disabled)") ||
+      info.querySelector(".app-detail-trigger") ||
+      $("connect");
+    if (isFocusable(target)) target.focus();
   }
 }
 
@@ -1421,12 +1485,17 @@ function renderDetailModalActions(app) {
   const actionsEl = $("app-detail-actions");
   const errEl = $("app-detail-error");
   if (errEl) {
+    const hadErrFocus = Boolean(document.activeElement && errEl.contains(document.activeElement));
     const err = state.errors.get(app.id);
     if (err && renderErrorContent(errEl, err)) {
       errEl.hidden = false;
     } else {
       errEl.textContent = "";
       errEl.hidden = true;
+    }
+    if (hadErrFocus && !errEl.contains(document.activeElement)) {
+      const target = errEl.querySelector("button:not(:disabled)") || $("app-detail-close");
+      if (isFocusable(target)) target.focus();
     }
   }
   if (!actionsEl) return;
@@ -1678,6 +1747,7 @@ function setupDetailDialog() {
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && isDialogOpen(dialog)) {
+      if (remote?.modalOpen) return;
       e.preventDefault();
       closeAppDetail();
     }
@@ -1979,8 +2049,19 @@ function setupSdkCopy() {
 function init() {
   const connectBtn = $("connect");
   const disconnectBtn = $("disconnect");
+  const liveScreenBtn = $("live-screen-btn");
   if (connectBtn) connectBtn.addEventListener("click", connect);
   if (disconnectBtn) disconnectBtn.addEventListener("click", () => disconnect({ manual: true }));
+  remote = createLiveScreenController({
+    autoStream: false,
+    keyboardOnlyWhenModalOpen: true,
+    triggerBtn: liveScreenBtn,
+    fallbackFocusEl: connectBtn,
+    isBusy: () => queue.busy || state.connecting || state.launching.size > 0,
+    log,
+    onStateChange: renderDeviceBar,
+  });
+  if (liveScreenBtn) liveScreenBtn.addEventListener("click", () => remote.openModal(liveScreenBtn));
 
   const searchInput = $("app-search");
   if (searchInput) {

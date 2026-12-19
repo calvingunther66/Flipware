@@ -127,6 +127,20 @@ async function openPage(
   const { window } = dom;
   t.after(() => window.close());
 
+  const canvasOps = { putImageData: [], clearRect: [], fillRect: [], drawImage: [] };
+  window.HTMLCanvasElement.prototype.getContext = function () {
+    return {
+      imageSmoothingEnabled: true,
+      fillStyle: "#000",
+      createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: (img) => canvasOps.putImageData.push(img),
+      clearRect: (x, y, w, h) => canvasOps.clearRect.push({ x, y, w, h }),
+      fillRect: (x, y, w, h) => canvasOps.fillRect.push({ x, y, w, h }),
+      drawImage: (src, x, y, w, h) => canvasOps.drawImage.push({ w, h }),
+    };
+  };
+  window.HTMLCanvasElement.prototype.toDataURL = () => "data:image/png;base64,iVBORw0KGgo=";
+
   const flipper = new MockFlipper(await loadProto(), flipperOpts);
   if (seedFlipper) seedFlipper(flipper, sample);
 
@@ -191,7 +205,7 @@ async function openPage(
       "apps rendered",
     );
   }
-  return { window, document: window.document, flipper, sample };
+  return { window, document: window.document, flipper, sample, canvasOps };
 }
 
 test("/apps/ connects over Web Serial, filters by category, installs .fap to SD, and marks Installed", async (t) => {
@@ -1402,10 +1416,13 @@ test("/apps/ exposes Open on Flipper for installed apps, launches via RPC, and h
   await until(
     () =>
       flipper.startedApps.length === 1 &&
-      /Opened Sub-GHz Remote on Flipper/i.test(document.getElementById("a11y-announce-polite").textContent),
-    "appStartRequest completed and announced",
+      /Opened Sub-GHz Remote on Flipper/i.test(document.getElementById("a11y-announce-polite").textContent) &&
+      document.getElementById("live-screen-dialog")?.hasAttribute("open"),
+    "appStartRequest completed, announced, and live screen modal opened",
   );
   assert.deepEqual(flipper.startedApps, [{ name: `${APPS_DIR}/Sub-GHz/subghz_remote.fap`, args: "" }]);
+  document.querySelector("#live-screen-dialog .live-modal-close").click();
+  await until(() => !flipper.streaming, "live screen stream stopped");
 
   // Simulate another app already running on the Flipper
   flipper.opts.appStartError = "ERROR_APP_SYSTEM_LOCKED";
@@ -1880,13 +1897,20 @@ test("/apps/ #app-detail-dialog mounts modal live regions, announces modal actio
   assert.equal(modalAssertive.getAttribute("role"), "alert");
   assert.equal(modalAssertive.getAttribute("aria-live"), "assertive");
 
-  // Trigger launch from inside modal -> polite announcement routes to modal polite region
+  // Trigger launch from inside modal -> polite announcement routes to modal polite region and auto-opens live screen modal
   const modalOpenBtn = dialog.querySelector('#app-detail-actions [data-action="open"]');
   assert.ok(modalOpenBtn, "modal exposes Open on Flipper button");
   modalOpenBtn.click();
   await until(
-    () => /Opened Sub-GHz Remote on Flipper/i.test(modalPolite.textContent),
-    "launch announced in modal polite live region",
+    () =>
+      /Opened Sub-GHz Remote on Flipper/i.test(modalPolite.textContent) &&
+      document.getElementById("live-screen-dialog")?.hasAttribute("open"),
+    "launch announced in modal polite live region and live screen modal opened",
+  );
+  document.querySelector("#live-screen-dialog .live-modal-close").click();
+  await until(
+    () => !flipper.streaming && !document.getElementById("live-screen-dialog")?.hasAttribute("open"),
+    "live screen modal closed before testing detail modal error",
   );
 
   // Trigger launch failure while modal is open -> rendered in #app-detail-error (role="alert") ONLY, not duplicated in modalAssertive
@@ -2304,19 +2328,31 @@ test("/apps/ detail modal preserves focus across action rebuilds during install 
     "focus must transfer to .app-detail-download while Open on Flipper is disabled during launch",
   );
 
-  // Move focus outside #app-detail-actions (to #app-detail-desc) and finish launch -> focus must not be stolen
+  // Move focus outside #app-detail-actions (to #app-detail-desc) and finish launch ->
+  // action rebuild preserves #app-detail-desc as opener, then auto-opened remote modal takes focus
+  // and returns it cleanly to #app-detail-desc on close.
   const descEl = document.getElementById("app-detail-desc");
   descEl.focus();
   assert.equal(document.activeElement, descEl);
   releaseStartApp();
   await until(
-    () => document.querySelector('#app-detail-actions [data-action="open"]')?.disabled === false,
-    "launch finished and modal actions re-enabled",
+    () =>
+      document.querySelector('#app-detail-actions [data-action="open"]')?.disabled === false &&
+      document.getElementById("live-screen-dialog")?.hasAttribute("open"),
+    "launch finished, modal actions re-enabled, and live screen modal auto-opened",
   );
+  const liveDialog = document.getElementById("live-screen-dialog");
+  assert.equal(
+    document.activeElement,
+    liveDialog.querySelector(".live-modal-close"),
+    "focus should move into the auto-opened live screen modal",
+  );
+  liveDialog.querySelector(".live-modal-close").click();
+  await until(() => !liveDialog.hasAttribute("open"), "live screen modal closed");
   assert.equal(
     document.activeElement,
     descEl,
-    "rebuilding #app-detail-actions must not steal focus from #app-detail-desc",
+    "closing the auto-opened live screen modal must return focus cleanly to #app-detail-desc",
   );
 });
 
@@ -2533,6 +2569,302 @@ test("/apps/ debounces #app-search input, cancels pending timer on immediate fil
   assert.equal(document.activeElement, detailBtn, "focus must stay on same data-focus-key control after in-place sort");
 });
 
+test("/apps/ #live-screen-btn toggles on connect/disconnect, opens remote modal, and transfers focus on disconnect", async (t) => {
+  const { document, flipper, canvasOps } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+  });
+
+  const liveBtn = document.getElementById("live-screen-btn");
+  assert.ok(liveBtn, "#live-screen-btn should exist in .device-bar-actions");
+  assert.equal(liveBtn.hidden, true, "#live-screen-btn hidden while disconnected");
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+  assert.equal(flipper.streaming, false, "must not auto-stream on connect");
+  assert.equal(liveBtn.hidden, false, "#live-screen-btn visible when connected");
+  assert.equal(liveBtn.disabled, false, "#live-screen-btn enabled when connected and idle");
+
+  liveBtn.focus();
+  liveBtn.click();
+  await until(() => flipper.streaming && canvasOps.putImageData.length >= 1, "stream started on modal open");
+  const liveDialog = document.getElementById("live-screen-dialog");
+  assert.equal(liveDialog.hasAttribute("open"), true, "live screen modal opened");
+
+  liveDialog.querySelector(".live-modal-close").click();
+  await until(() => !flipper.streaming && !liveDialog.hasAttribute("open"), "stream stopped on modal close");
+  assert.equal(document.activeElement, liveBtn, "focus returns to #live-screen-btn on modal close");
+
+  // Disconnecting while #live-screen-btn is focused transfers focus to #connect
+  liveBtn.focus();
+  assert.equal(document.activeElement, liveBtn);
+  document.getElementById("disconnect").click();
+  await until(() => document.getElementById("connect").hidden === false, "disconnected");
+  assert.equal(liveBtn.hidden, true, "#live-screen-btn hidden after disconnect");
+  assert.equal(document.activeElement, document.getElementById("connect"), "focus transferred from #live-screen-btn to #connect");
+});
+
+test("/apps/ launchApp auto-opens live screen modal and restores focus to triggering control or #live-screen-btn", async (t) => {
+  const { document, flipper, canvasOps } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Click Open on Flipper without prior focus -> opener falls back to #live-screen-btn
+  const openBtn = document.querySelector('[data-app-id="subghz_remote"] [data-action="open"]');
+  openBtn.click();
+  await until(
+    () =>
+      flipper.startedApps.length === 1 &&
+      flipper.streaming &&
+      canvasOps.putImageData.length >= 1 &&
+      document.getElementById("live-screen-dialog")?.hasAttribute("open"),
+    "launch auto-opened live screen modal and started stream",
+  );
+  const liveDialog = document.getElementById("live-screen-dialog");
+  assert.equal(document.activeElement, liveDialog.querySelector(".live-modal-close"));
+
+  liveDialog.querySelector(".live-modal-close").click();
+  await until(() => !flipper.streaming && !liveDialog.hasAttribute("open"), "live screen modal closed");
+  assert.equal(
+    document.activeElement,
+    document.getElementById("live-screen-btn"),
+    "focus falls back to #live-screen-btn when opener was document.body",
+  );
+
+  // Focusing Open on Flipper before launch transfers focus to .app-download during launch; closing returns focus there
+  const openBtn2 = document.querySelector('[data-app-id="subghz_remote"] [data-action="open"]');
+  openBtn2.focus();
+  openBtn2.click();
+  await until(
+    () => flipper.startedApps.length === 2 && flipper.streaming && liveDialog.hasAttribute("open"),
+    "second launch auto-opened live screen modal",
+  );
+  liveDialog.querySelector(".live-modal-close").click();
+  await until(() => !flipper.streaming && !liveDialog.hasAttribute("open"), "live screen modal closed again");
+  assert.equal(
+    document.activeElement,
+    document.querySelector('[data-app-id="subghz_remote"] .app-download'),
+    "focus returns to the row control that held focus when remote modal opened",
+  );
+});
+
+test("/apps/ Escape over stacked #app-detail-dialog closes only #live-screen-dialog, and disconnect cleans up focus", async (t) => {
+  const { window, document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const detailTrigger = document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger');
+  detailTrigger.focus();
+  detailTrigger.click();
+  const detailDialog = document.getElementById("app-detail-dialog");
+  assert.equal(detailDialog.hasAttribute("open"), true, "detail dialog opened");
+
+  const modalOpenBtn = detailDialog.querySelector('#app-detail-actions [data-action="open"]');
+  modalOpenBtn.focus();
+  modalOpenBtn.click();
+  await until(
+    () => flipper.streaming && document.getElementById("live-screen-dialog")?.hasAttribute("open"),
+    "live screen modal opened over detail dialog",
+  );
+  const liveDialog = document.getElementById("live-screen-dialog");
+
+  // Document Escape keydown while remote modal is open must NOT close #app-detail-dialog
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(detailDialog.hasAttribute("open"), true, "#app-detail-dialog must stay open when remote modal is open");
+
+  // Native dialog cancel event on #live-screen-dialog closes only #live-screen-dialog
+  liveDialog.dispatchEvent(new window.Event("cancel", { cancelable: true }));
+  await until(() => !flipper.streaming && !liveDialog.hasAttribute("open"), "live screen modal closed on cancel");
+  assert.equal(detailDialog.hasAttribute("open"), true, "#app-detail-dialog remains open after closing live screen modal");
+  assert.equal(
+    document.activeElement,
+    detailDialog.querySelector("#app-detail-actions .app-detail-download"),
+    "focus returns inside #app-detail-dialog",
+  );
+
+  // Re-open live screen modal over #app-detail-dialog, then disconnect -> closes remote modal without stranding focus
+  detailDialog.querySelector('#app-detail-actions [data-action="open"]').click();
+  await until(() => flipper.streaming && liveDialog.hasAttribute("open"), "live screen modal re-opened");
+  document.getElementById("disconnect").click();
+  await until(() => document.getElementById("connect").hidden === false && !liveDialog.hasAttribute("open"), "disconnected");
+  assert.equal(flipper.streaming, false, "stream stopped on disconnect");
+  assert.equal(liveDialog.hasAttribute("open"), false, "live screen modal closed on disconnect");
+  assert.notEqual(document.activeElement, document.body, "focus must not be stranded on document.body");
+  assert.equal(document.activeElement?.hidden, false, "restored focus target must not be hidden");
+});
+
+test("/apps/ PackQueue install and uninstall transfers pause and resume live screen streaming", async (t) => {
+  let releaseDownload;
+  const downloadGate = new Promise((r) => (releaseDownload = r));
+  let releaseDelete;
+  const deleteGate = new Promise((r) => (releaseDelete = r));
+
+  const { document, flipper, canvasOps } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f) => {
+      const origHandle = f._handle.bind(f);
+      f._handle = (m) => {
+        if (m.content === "storageDeleteRequest") {
+          deleteGate.then(() => origHandle(m));
+          return;
+        }
+        return origHandle(m);
+      };
+    },
+    fetchOverride: async (url, init, { defaultFetch }) => {
+      if (String(url) === "/api/apps/download/flpw-003/nfc_magic.fap") {
+        await downloadGate;
+      }
+      return defaultFetch(url, init);
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Open live screen modal so streaming is active
+  document.getElementById("live-screen-btn").click();
+  await until(() => flipper.streaming && canvasOps.putImageData.length >= 1, "live screen streaming");
+
+  // Enqueue install -> pauses stream and disables #live-screen-btn
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(() => !flipper.streaming, "stream paused during install");
+  assert.equal(document.getElementById("live-screen-btn").disabled, true, "#live-screen-btn disabled during transfer");
+  assert.ok(flipper.received.some((m) => m.content === "guiStopScreenStreamRequest"));
+
+  // Finish install -> resumes stream
+  releaseDownload();
+  await until(
+    () =>
+      document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]') &&
+      flipper.streaming &&
+      document.getElementById("live-screen-btn").disabled === false,
+    "install finished and stream resumed",
+  );
+
+  // Enqueue uninstall -> pauses stream again
+  const stopsBeforeUninstall = flipper.received.filter((m) => m.content === "guiStopScreenStreamRequest").length;
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]').click();
+  await until(
+    () =>
+      !flipper.streaming &&
+      flipper.received.filter((m) => m.content === "guiStopScreenStreamRequest").length > stopsBeforeUninstall,
+    "stream paused during uninstall",
+  );
+
+  // Finish uninstall -> resumes stream
+  releaseDelete();
+  await until(
+    () =>
+      document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]') &&
+      flipper.streaming,
+    "uninstall finished and stream resumed",
+  );
+
+  document.querySelector("#live-screen-dialog .live-modal-close").click();
+  await until(() => !flipper.streaming, "stream stopped on cleanup");
+});
+
+test("/apps/ ERROR_APP_SYSTEM_LOCKED renders Open Live Screen recovery button in row and detail modal", async (t) => {
+  const { document, flipper, canvasOps } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+      appStartError: "ERROR_APP_SYSTEM_LOCKED",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Launch from app row -> fails with ERROR_APP_SYSTEM_LOCKED and renders Open Live Screen recovery button
+  document.querySelector('[data-app-id="subghz_remote"] [data-action="open"]').click();
+  await until(
+    () => document.querySelector('[data-app-id="subghz_remote"] .app-error button'),
+    "row locked error recovery button rendered",
+  );
+  const rowRecoveryBtn = document.querySelector('[data-app-id="subghz_remote"] .app-error button');
+  assert.equal(rowRecoveryBtn.textContent, "Open Live Screen");
+  assert.equal(document.getElementById("live-screen-dialog"), null, "live screen modal does not auto-open on launch error");
+
+  // Clicking row recovery button opens live screen modal without opening detail dialog
+  rowRecoveryBtn.focus();
+  rowRecoveryBtn.click();
+  await until(
+    () => flipper.streaming && canvasOps.putImageData.length >= 1 && document.getElementById("live-screen-dialog")?.hasAttribute("open"),
+    "live screen opened from row recovery button",
+  );
+  assert.equal(document.getElementById("app-detail-dialog").hasAttribute("open"), false, "row recovery click must not open detail modal");
+  const liveDialog = document.getElementById("live-screen-dialog");
+  liveDialog.querySelector(".live-modal-close").click();
+  await until(() => !flipper.streaming && !liveDialog.hasAttribute("open"), "live screen closed");
+  assert.equal(document.activeElement, rowRecoveryBtn, "focus returns to row recovery button on close");
+
+  // Open detail modal -> #app-detail-error also shows Open Live Screen recovery button
+  document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger').click();
+  const detailDialog = document.getElementById("app-detail-dialog");
+  assert.equal(detailDialog.hasAttribute("open"), true);
+  const modalRecoveryBtn = document.querySelector("#app-detail-error button");
+  assert.ok(modalRecoveryBtn, "detail modal error should render Open Live Screen button");
+  assert.equal(modalRecoveryBtn.textContent, "Open Live Screen");
+
+  modalRecoveryBtn.focus();
+  modalRecoveryBtn.click();
+  await until(() => flipper.streaming && liveDialog.hasAttribute("open"), "live screen opened from detail modal recovery button");
+  liveDialog.querySelector(".live-modal-close").click();
+  await until(() => !flipper.streaming && !liveDialog.hasAttribute("open"), "live screen closed");
+  assert.equal(document.activeElement, modalRecoveryBtn, "focus returns to detail modal recovery button");
+
+  // Disconnect -> removes Open Live Screen button from row and detail modal without stranding focus
+  document.getElementById("disconnect").click();
+  await until(() => document.getElementById("connect").hidden === false, "disconnected");
+  assert.equal(document.querySelector('[data-app-id="subghz_remote"] .app-error button'), null, "row recovery button hidden after disconnect");
+  assert.equal(document.querySelector("#app-detail-error button"), null, "detail modal recovery button hidden after disconnect");
+  assert.equal(document.activeElement, document.getElementById("app-detail-close"), "focus moves safely to detail close button on disconnect");
+});
+
 test("/apps/ blocks install pre-write on low sdFree and renders /files/ link in row, modal, and assertive announcement", async (t) => {
   const { document, flipper } = await openPage(t, {
     flipperOpts: {
@@ -2664,6 +2996,7 @@ test("/apps/ refreshes sdFree in device bar after install and uninstall", async 
     "device bar must refresh sdFree after uninstall",
   );
 });
+
 test("/apps/ restores focus on Escape for deep-linked ?app= modal on load and popstate (visible row and filtered-out fallback)", async (t) => {
   // 1. Initial load with /apps/?app=nfc_magic (row visible): Escape returns focus to matching .app-detail-trigger
   const { window, document } = await openPage(t, {
