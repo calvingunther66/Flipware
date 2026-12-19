@@ -3319,6 +3319,14 @@ dialog.modal.app-detail-modal {
     border-color: SelectedItem !important;
   }
 
+  button[aria-pressed="true"] *:not(canvas),
+  .filter-btn.active *:not(canvas),
+  .category-btn.active *:not(canvas),
+  .status-filter-btn.active *:not(canvas) {
+    color: HighlightText !important;
+    color: SelectedItemText !important;
+  }
+
   button[aria-pressed="true"]:hover:not(:disabled),
   .filter-btn.active:hover:not(:disabled),
   .category-btn.active:hover:not(:disabled),
@@ -3329,9 +3337,50 @@ dialog.modal.app-detail-modal {
   button[aria-pressed]:focus-visible,
   .filter-btn:focus-visible,
   .category-btn:focus-visible,
-  .status-filter-btn:focus-visible {
+  .status-filter-btn:focus-visible,
+  .pack-dot:focus-visible {
     outline: 2px solid Highlight !important;
     outline-offset: 2px !important;
+  }
+
+  .progress .bar,
+  .pack-progress .bar {
+    background-color: Canvas;
+    border-color: ButtonBorder;
+  }
+
+  .progress .bar span,
+  .pack-progress .bar span {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+
+  .pack-dot::after {
+    border: 1px solid ButtonText;
+    background-color: Canvas;
+  }
+
+  .pack-dot.active::after {
+    forced-color-adjust: none;
+    background-color: Highlight;
+    background-color: SelectedItem;
+    border-color: Highlight;
+    border-color: SelectedItem;
+  }
+
+  .waveform-tooltip-dot {
+    border: 1px solid CanvasText;
+    background-color: Canvas;
+  }
+
+  .waveform-tooltip-dot.is-high {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+
+  .waveform-tooltip-dot.is-low {
+    background-color: Canvas;
+    border: 2px solid CanvasText;
   }
 }
 
