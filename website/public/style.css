@@ -7,12 +7,16 @@
   --line: #d9d9d0;
   --control-border: #76766e;
   --accent: #1d4ed8;
+  --accent-fill: #1d4ed8;
+  --accent-on-fill: #ffffff;
   --mark-bg: rgba(29, 78, 216, 0.16);
   --mark-fg: var(--ink);
   --lcd: #e9ecdf;
   --lcd-focus: #1d4ed8;
   --paint-bezel-focus: #fff7ec;
   --danger: #b3261e;
+  --danger-fill: #b3261e;
+  --danger-on-fill: #ffffff;
   --danger-border: #c94c45;
   --danger-hover-bg: rgba(179, 38, 30, 0.06);
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -49,10 +53,14 @@
     --line: #2a2d30;
     --control-border: #767a80;
     --accent: #6f9bff;
+    --accent-fill: #6f9bff;
+    --accent-on-fill: #0f1113;
     --mark-bg: rgba(111, 155, 255, 0.28);
     --mark-fg: var(--ink);
     --lcd: #d9dccf;
     --danger: #ff8a80;
+    --danger-fill: #ff8a80;
+    --danger-on-fill: #0f1113;
     --danger-border: #cc5e56;
     --danger-hover-bg: rgba(255, 138, 128, 0.1);
     --wave-bg: #121c17;
@@ -493,7 +501,7 @@ input[type="file"]:focus-visible {
   max-width: 560px;
 }
 
-.status { min-height: 1.2em; margin: 12px 0 0; font-size: 15px; }
+.status { min-height: 1.2em; margin: 12px 0 0; font-size: 15px; overflow-wrap: anywhere; }
 .status:empty { height: 0; min-height: 0; margin: 0; overflow: hidden; }
 .status.ok::before { content: "✓ "; font-weight: 700; }
 .status.bad { color: var(--danger); }
@@ -691,9 +699,9 @@ input[type="file"]:focus-visible {
 }
 
 .btn.primary.btn-danger {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: #ffffff;
+  background: var(--danger-fill);
+  border-color: var(--danger-fill);
+  color: var(--danger-on-fill);
 }
 
 .btn.primary.btn-danger:hover:not(:disabled) {
@@ -1449,7 +1457,7 @@ th { background: var(--surface); font-family: var(--mono); }
 .action-sep { color: var(--muted); margin: 0 5px; user-select: none; }
 
 .dropzone {
-  border: 1px dashed var(--line);
+  border: 1px dashed var(--control-border);
   border-radius: 6px;
   padding: 12px 16px;
   text-align: center;
@@ -3995,11 +4003,6 @@ dialog.modal.app-detail-modal {
   display: none;
 }
 
-.plotter-dropzone:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
 .plotter-drop-title {
   margin: 0;
   font-weight: 600;
@@ -4462,9 +4465,9 @@ dialog.modal.app-detail-modal {
 .paint-tool.is-active,
 #paint-checkerboard.is-active,
 #paint-live-toggle.is-active {
-  background: var(--accent);
-  color: #ffffff;
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  color: var(--accent-on-fill);
+  border-color: var(--accent-fill);
 }
 
 .paint-zoom-label {

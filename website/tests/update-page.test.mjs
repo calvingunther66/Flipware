@@ -705,7 +705,8 @@ test("?tag= preselects a release, renders inline markdown notes, and links View 
 
   assert.equal($("release-notes").hidden, false);
   const body = $("release-notes-body");
-  assert.ok(body.querySelector("h4"), "markdown heading is offset inside release notes");
+  assert.ok(body.querySelector("h3"), "markdown ## heading renders as h3 under step h2");
+  assert.equal(body.querySelector("h4"), null, "markdown ## heading must not skip to h4");
   assert.equal(body.querySelectorAll("li").length, 2);
   assert.equal(body.querySelector("code")?.textContent, "Sub-GHz");
 });
@@ -2939,4 +2940,170 @@ test("Device Maintenance drawer: Reboot OS and Factory Reset reconnect via polli
   await until(() => /Reconnected after factory reset/.test($rst("install-status").textContent), "reconnected after factory reset");
   assert.equal($rst("device").hidden, false);
 });
+
+test("release notes announce loading, loaded, empty, and HTTP 500 states with aria-busy and render h3 under h2", async () => {
+  const full = makeReleases();
+  const slim = full.map(({ tag, name, prerelease, date, package: pkg }) => ({
+    tag,
+    name,
+    prerelease,
+    date,
+    package: pkg,
+    hasSums: true,
+  }));
+
+  let resolveNotes;
+  let notesGate = new Promise((r) => {
+    resolveNotes = r;
+  });
+  let failTag = null;
+
+  const { window, $ } = await openPage({
+    query: "?tag=flpw-002",
+    releases: slim,
+    fullReleases: full,
+    notesHandler: async (url, tag) => {
+      if (tag === failTag) {
+        return new Response("Internal Server Error", { status: 500 });
+      }
+      if (tag === "flpw-002" && notesGate) {
+        await notesGate;
+        return Response.json({ tag: "flpw-002", url: full[1].url, notes: full[1].notes });
+      }
+      return null;
+    },
+  });
+  await until(() => $("release").value === "flpw-002", "flpw-002 selected");
+
+  // Backup checkbox links to its SD card helper note via aria-describedby.
+  const backupCheckbox = $("backup-before-install");
+  const backupNote = $("backup-before-install-note");
+  assert.ok(backupCheckbox, "#backup-before-install exists");
+  assert.ok(backupNote, "#backup-before-install-note exists");
+  assert.equal(backupCheckbox.getAttribute("aria-describedby"), "backup-before-install-note");
+  assert.match(backupNote.textContent, /SD card/i);
+
+  const notesBox = $("release-notes");
+  const notesBody = $("release-notes-body");
+  assert.equal(notesBody.getAttribute("aria-busy"), null);
+
+  // 1. Expanding triggers loading state with aria-busy="true" and polite announcement.
+  notesBox.open = true;
+  notesBox.dispatchEvent(new window.Event("toggle"));
+  assert.equal(notesBody.getAttribute("aria-busy"), "true");
+  assert.equal($("a11y-announce-polite")?.textContent, "Loading release notes…");
+
+  // 2. Successful load clears aria-busy, renders <h3> under step <h2>, and announces completion.
+  resolveNotes();
+  await until(() => notesBody.querySelector("h3")?.textContent === "Highlights", "h3 heading rendered");
+  assert.equal(notesBody.getAttribute("aria-busy"), null);
+  assert.equal(notesBody.querySelector("h4"), null);
+  const stepHeading = $("step-firmware").querySelector("h2");
+  assert.ok(stepHeading, "step-firmware has h2 heading");
+  assert.equal($("a11y-announce-polite")?.textContent, "Release notes loaded.");
+
+  // 3. Switching to a release with empty notes announces empty state and clears aria-busy.
+  $("release").value = "flpw-001";
+  $("release").dispatchEvent(new window.Event("change"));
+  assert.equal(notesBody.getAttribute("aria-busy"), "true");
+  assert.equal($("a11y-announce-polite")?.textContent, "Loading release notes…");
+  await until(() => notesBody.textContent.trim() === "No release notes provided.", "empty notes rendered");
+  assert.equal(notesBody.getAttribute("aria-busy"), null);
+  assert.equal($("a11y-announce-polite")?.textContent, "No release notes provided.");
+
+  // 4. HTTP 500 error clears aria-busy, renders fallback error text, and announces failure.
+  failTag = "flpw-003-rc1";
+  $("show-pre").checked = true;
+  $("show-pre").dispatchEvent(new window.Event("change"));
+  $("release").value = "flpw-003-rc1";
+  $("release").dispatchEvent(new window.Event("change"));
+  assert.equal(notesBody.getAttribute("aria-busy"), "true");
+  assert.equal($("a11y-announce-polite")?.textContent, "Loading release notes…");
+  await until(() => notesBody.textContent.trim() === "Couldn't load release notes.", "error state rendered");
+  assert.equal(notesBody.getAttribute("aria-busy"), null);
+  assert.equal($("a11y-announce-polite")?.textContent, "Couldn't load release notes.");
+});
+
+test("release notes stay silent for stale tag, closed details, and dev channel responses", async () => {
+  const full = [
+    { ...makeReleases()[1], tag: "flpw-002", name: "flpw-002", notes: "## A\n- Notes A" },
+    { ...makeReleases()[2], tag: "flpw-001", name: "flpw-001", notes: "## B\n- Notes B" },
+    {
+      tag: "flpw-dev",
+      name: "flpw-dev",
+      channel: "dev",
+      prerelease: true,
+      date: "2026-12-11T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-dev.tgz", size: 4000000, sha256: null },
+      hasSums: true,
+    },
+  ];
+  const slim = full.map(({ tag, name, channel, prerelease, date, package: pkg }) => ({
+    tag,
+    name,
+    ...(channel ? { channel } : {}),
+    prerelease,
+    date,
+    package: pkg,
+    hasSums: true,
+  }));
+
+  let resolveA;
+  const gateA = new Promise((r) => {
+    resolveA = r;
+  });
+  let resolveB;
+  const gateB = new Promise((r) => {
+    resolveB = r;
+  });
+
+  const { window, $ } = await openPage({
+    query: "?tag=flpw-002",
+    releases: slim,
+    fullReleases: full,
+    notesHandler: async (url, tag) => {
+      if (tag === "flpw-002") {
+        await gateA;
+        return new Response("Internal Server Error", { status: 500 });
+      }
+      if (tag === "flpw-001") {
+        await gateB;
+        return Response.json({ tag: "flpw-001", url: full[1].url, notes: full[1].notes });
+      }
+      return null;
+    },
+  });
+  await until(() => $("release").value === "flpw-002", "flpw-002 selected");
+
+  const notesBox = $("release-notes");
+  const notesBody = $("release-notes-body");
+  notesBox.open = true;
+  notesBox.dispatchEvent(new window.Event("toggle"));
+  assert.equal($("a11y-announce-polite")?.textContent, "Loading release notes…");
+
+  // Closing #release-notes clears aria-busy and suppresses announcement when the fetch settles.
+  notesBox.open = false;
+  notesBox.dispatchEvent(new window.Event("toggle"));
+  assert.equal(notesBody.getAttribute("aria-busy"), null);
+  $("a11y-announce-polite").textContent = "Sentinel";
+  resolveA();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal($("a11y-announce-polite").textContent, "Sentinel", "closed details must not announce error");
+
+  // Reopen on flpw-001, then switch to dev channel before flpw-001 resolves.
+  $("release").value = "flpw-001";
+  $("release").dispatchEvent(new window.Event("change"));
+  notesBox.open = true;
+  notesBox.dispatchEvent(new window.Event("toggle"));
+  assert.equal(notesBody.getAttribute("aria-busy"), "true");
+
+  $("channel-dev").click();
+  assert.equal(notesBox.hidden, true);
+  assert.equal(notesBody.getAttribute("aria-busy"), null);
+  $("a11y-announce-polite").textContent = "Dev sentinel";
+  resolveB();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal($("a11y-announce-polite").textContent, "Dev sentinel", "dev channel must suppress stale release notes announcement");
+});
+
 
