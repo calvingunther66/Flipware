@@ -182,6 +182,145 @@ test("tokenizeFlipperText preserves exact character-for-character text across al
   assert.match(html, /<span class="syn-hex">0A 0B<\/span>/);
 });
 
+test("createWaveformViewer preserves zoom and clamps panUs and activeIndex when preserveView is true", () => {
+  const makeEl = () => ({
+    hidden: false,
+    disabled: false,
+    textContent: "",
+    innerHTML: "",
+    value: "0",
+    children: [],
+    style: {},
+    classList: { toggle() {} },
+    addEventListener(type, fn) {
+      this._listeners = this._listeners || {};
+      this._listeners[type] = fn;
+    },
+    append(child) {
+      this.children.push(child);
+    },
+    setAttribute() {},
+    getContext() {
+      return null;
+    },
+  });
+
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement() {
+      return { value: "", textContent: "" };
+    },
+  };
+
+  try {
+    const stage = makeEl();
+    const emptyEl = makeEl();
+    const metaEl = makeEl();
+    const signalSelect = makeEl();
+    const viewer = createWaveformViewer({
+      stage,
+      canvas: makeEl(),
+      tooltip: makeEl(),
+      tooltipDot: makeEl(),
+      tooltipText: makeEl(),
+      metaEl,
+      emptyEl,
+      signalSelect,
+      zoomInBtn: makeEl(),
+      zoomOutBtn: makeEl(),
+      resetBtn: makeEl(),
+    });
+
+    const twoSignals = parseSignalFile(
+      [
+        "Filetype: IR signals file",
+        "Version: 1",
+        "name: First",
+        "type: raw",
+        "frequency: 38000",
+        "duty_cycle: 0.33",
+        "data: 1000 1000 1000 1000",
+        "#",
+        "name: Second",
+        "type: raw",
+        "frequency: 38000",
+        "duty_cycle: 0.33",
+        "data: 2000 2000 2000 2000",
+      ].join("\n"),
+      "remote.ir",
+    );
+
+    viewer.setParsed(twoSignals);
+    // Select second signal and zoom in near the right edge
+    signalSelect.value = "1";
+    signalSelect._listeners.change();
+    viewer.setZoom(4, 1);
+    const before = viewer.getState();
+    assert.equal(before.activeIndex, 1);
+    assert.equal(before.zoom, 4);
+    assert.equal(before.panUs, 6000);
+
+    // Live edit shrinks second signal -> preserveView keeps zoom=4, activeIndex=1, clamps panUs to new maxPan (1500)
+    const shorterSecond = parseSignalFile(
+      [
+        "Filetype: IR signals file",
+        "Version: 1",
+        "name: First",
+        "type: raw",
+        "frequency: 38000",
+        "duty_cycle: 0.33",
+        "data: 1000 1000 1000 1000",
+        "#",
+        "name: Second",
+        "type: raw",
+        "frequency: 38000",
+        "duty_cycle: 0.33",
+        "data: 500 500 500 500",
+      ].join("\n"),
+      "remote.ir",
+    );
+    viewer.setParsed(shorterSecond, { preserveView: true });
+    const afterShrink = viewer.getState();
+    assert.equal(afterShrink.activeIndex, 1);
+    assert.equal(signalSelect.value, "1");
+    assert.equal(afterShrink.zoom, 4);
+    assert.equal(afterShrink.panUs, 1500);
+
+    // Removing second signal clamps activeIndex to 0 while keeping zoom
+    const oneSignal = parseSignalFile(
+      [
+        "Filetype: IR signals file",
+        "Version: 1",
+        "name: First",
+        "type: raw",
+        "frequency: 38000",
+        "duty_cycle: 0.33",
+        "data: 1000 1000 1000 1000",
+      ].join("\n"),
+      "remote.ir",
+    );
+    viewer.setParsed(oneSignal, { preserveView: true });
+    assert.equal(viewer.getState().activeIndex, 0);
+    assert.equal(viewer.getState().zoom, 4);
+
+    // Default preserveView=false resets zoom and panUs
+    viewer.setParsed(twoSignals);
+    assert.equal(viewer.getState().zoom, 1);
+    assert.equal(viewer.getState().panUs, 0);
+    assert.equal(viewer.getState().activeIndex, 0);
+
+    // Empty parsed result hides stage and shows emptyEl even when preserveView is true
+    viewer.setZoom(2);
+    viewer.setParsed(parseSignalFile("Filetype: IR signals file\nVersion: 1\n", "remote.ir"), { preserveView: true });
+    assert.equal(stage.hidden, true);
+    assert.equal(emptyEl.hidden, false);
+    assert.equal(viewer.getState().zoom, 1);
+    assert.equal(viewer.getState().pulseCount, 0);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
 function createViewerHarness({
   rect = { left: 0, top: 0, width: 600, height: 108 },
   supportOffscreen = true,

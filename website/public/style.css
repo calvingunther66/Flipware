@@ -1697,6 +1697,12 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
 .editor-code-wrap[data-highlighted="true"] .editor-textarea::selection {
   background: rgba(29, 78, 216, 0.22);
 }
+.editor-code-wrap[data-highlighted="true"][data-highlight-pending="true"] .editor-textarea {
+  color: var(--ink);
+}
+.editor-code-wrap[data-highlighted="true"][data-highlight-pending="true"] .editor-highlight {
+  visibility: hidden;
+}
 .editor-textarea:focus {
   outline: none;
 }
