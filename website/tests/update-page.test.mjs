@@ -95,6 +95,7 @@ async function openPage({
   query = "",
   releases = null,
   fullReleases = null,
+  notesHandler = null,
   savedRelease = null,
   brokenStorage = false,
   regionResponse = null,
@@ -170,6 +171,29 @@ async function openPage({
   const fetchMock = async (reqUrl) => {
     fetches.push(String(reqUrl));
     const parsedUrl = new URL(String(reqUrl), "https://flipware-fw.dev");
+    const notesMatch = /^\/api\/releases\/([^/]+)\/notes$/.exec(String(reqUrl));
+    if (notesMatch) {
+      const tag = decodeURIComponent(notesMatch[1]);
+      if (notesHandler) {
+        const handled = await notesHandler(String(reqUrl), tag);
+        if (handled) return handled;
+      }
+      const found = fullReleaseList.find((r) => r.tag === tag);
+      if (!found) return Response.json({ error: `Release '${tag}' not found.` }, { status: 404 });
+      return Response.json({ tag: found.tag, url: found.url || "", notes: found.notes ?? "" });
+    }
+    const ghTagMatch =
+      parsedUrl.hostname === "api.github.com" && /^\/repos\/[^/]+\/[^/]+\/releases\/tags\/([^/]+)$/.exec(parsedUrl.pathname);
+    if (ghTagMatch) {
+      const tag = decodeURIComponent(ghTagMatch[1]);
+      if (notesHandler) {
+        const handled = await notesHandler(String(reqUrl), tag);
+        if (handled) return handled;
+      }
+      const found = fullReleaseList.find((r) => r.tag === tag);
+      if (!found) return new Response("{}", { status: 404 });
+      return Response.json({ tag_name: found.tag, html_url: found.url || "", body: found.notes ?? "", draft: false });
+    }
     if (reqUrl === "/api/releases?view=installer" || parsedUrl.hostname === "api.github.com") {
       if (releaseFailLeft > 0) {
         releaseFailLeft--;
@@ -1513,7 +1537,7 @@ test("requests /api/releases?view=installer and preserves empty-state message wh
   assert.deepEqual(fetches, ["/api/releases?view=installer"]);
 });
 
-test("slim view=installer payload constructs View on GitHub link and lazily loads release notes on expand", async () => {
+test("slim view=installer payload constructs View on GitHub link and lazily loads per-tag release notes on expand", async () => {
   const slim = makeReleases().map(({ tag, name, prerelease, date, package: pkg }) => ({
     tag,
     name,
@@ -1538,13 +1562,129 @@ test("slim view=installer payload constructs View on GitHub link and lazily load
   notesBox.open = true;
   notesBox.dispatchEvent(new window.Event("toggle"));
   await until(() => $("release-notes-body").querySelector("code")?.textContent === "Sub-GHz", "lazy notes rendered");
-  assert.deepEqual(fetches, ["/api/releases?view=installer", "/api/releases"]);
+  assert.deepEqual(fetches, ["/api/releases?view=installer", "/api/releases/flpw-002/notes"]);
+  assert.ok(!fetches.includes("/api/releases"), "must never fetch full /api/releases");
 
-  // Switching releases reuses the already-fetched notes without refetching /api/releases.
+  // Switching to flpw-001 fetches only flpw-001 notes and renders empty state without refetching on re-expand.
   $("release").value = "flpw-001";
   $("release").dispatchEvent(new window.Event("change"));
+  await until(() => $("release-notes-body").textContent.trim() === "No release notes provided.", "flpw-001 empty notes rendered");
+  assert.deepEqual(fetches, [
+    "/api/releases?view=installer",
+    "/api/releases/flpw-002/notes",
+    "/api/releases/flpw-001/notes",
+  ]);
+
+  // Collapsing and re-expanding empty notes does not refetch.
+  notesBox.open = false;
+  notesBox.dispatchEvent(new window.Event("toggle"));
+  notesBox.open = true;
+  notesBox.dispatchEvent(new window.Event("toggle"));
   assert.equal($("release-notes-body").textContent.trim(), "No release notes provided.");
-  assert.deepEqual(fetches, ["/api/releases?view=installer", "/api/releases"]);
+  assert.equal(fetches.length, 3);
+
+  // Switching back to flpw-002 uses cached notes with zero additional network requests.
+  $("release").value = "flpw-002";
+  $("release").dispatchEvent(new window.Event("change"));
+  assert.equal($("release-notes-body").querySelector("code")?.textContent, "Sub-GHz");
+  assert.equal(fetches.length, 3);
+});
+
+test("switching releases while notes fetch is in flight discards stale response and deduplicates concurrent loads", async () => {
+  const full = [
+    { ...makeReleases()[0], tag: "flpw-002", name: "flpw-002", notes: "Notes for **release A**." },
+    { ...makeReleases()[1], tag: "flpw-001", name: "flpw-001", notes: "Notes for **release B**." },
+  ];
+  const slim = full.map(({ tag, name, prerelease, date, package: pkg }) => ({
+    tag,
+    name,
+    prerelease,
+    date,
+    package: pkg,
+    hasSums: true,
+  }));
+
+  let resolveA;
+  const gateA = new Promise((r) => {
+    resolveA = r;
+  });
+  const { window, $, fetches } = await openPage({
+    query: "?tag=flpw-002",
+    releases: slim,
+    fullReleases: full,
+    notesHandler: async (url, tag) => {
+      if (tag === "flpw-002") {
+        await gateA;
+        return Response.json({ tag: "flpw-002", url: full[0].url, notes: full[0].notes });
+      }
+      if (tag === "flpw-001") {
+        return Response.json({ tag: "flpw-001", url: full[1].url, notes: full[1].notes });
+      }
+      return null;
+    },
+  });
+  await until(() => $("release").value === "flpw-002", "flpw-002 selected");
+
+  const notesBox = $("release-notes");
+  notesBox.open = true;
+  notesBox.dispatchEvent(new window.Event("toggle"));
+  // Fire a second toggle while A is still pending to verify per-tag deduplication.
+  notesBox.dispatchEvent(new window.Event("toggle"));
+  await until(() => fetches.includes("/api/releases/flpw-002/notes"), "A notes requested");
+  assert.equal(fetches.filter((u) => u === "/api/releases/flpw-002/notes").length, 1);
+
+  // Switch to release B while A is still pending.
+  $("release").value = "flpw-001";
+  $("release").dispatchEvent(new window.Event("change"));
+  await until(() => $("release-notes-body").textContent.includes("release B"), "B notes rendered");
+
+  // Resolve A now; B's rendered notes must NOT be overwritten.
+  resolveA();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.ok($("release-notes-body").textContent.includes("release B"), "stale A response must not overwrite B");
+  assert.ok(!$("release-notes-body").textContent.includes("release A"));
+
+  // Switching back to A uses the cached notes that arrived while B was active (0 new fetches).
+  const fetchCountBefore = fetches.length;
+  $("release").value = "flpw-002";
+  $("release").dispatchEvent(new window.Event("change"));
+  assert.ok($("release-notes-body").textContent.includes("release A"));
+  assert.equal(fetches.length, fetchCountBefore);
+});
+
+test("falls back to GitHub single-release tag endpoint when /api/releases/<tag>/notes returns HTTP 502", async () => {
+  const full = makeReleases();
+  const slim = full.map(({ tag, name, prerelease, date, package: pkg }) => ({
+    tag,
+    name,
+    prerelease,
+    date,
+    package: pkg,
+    hasSums: true,
+  }));
+  const { window, $, fetches } = await openPage({
+    query: "?tag=flpw-002",
+    releases: slim,
+    fullReleases: full,
+    notesHandler: async (url) => {
+      if (url === "/api/releases/flpw-002/notes") {
+        return Response.json({ error: "Upstream 502" }, { status: 502 });
+      }
+      return null;
+    },
+  });
+  await until(() => $("release").value === "flpw-002", "flpw-002 selected");
+
+  const notesBox = $("release-notes");
+  notesBox.open = true;
+  notesBox.dispatchEvent(new window.Event("toggle"));
+  await until(() => $("release-notes-body").querySelector("code")?.textContent === "Sub-GHz", "fallback notes rendered");
+  assert.deepEqual(fetches, [
+    "/api/releases?view=installer",
+    "/api/releases/flpw-002/notes",
+    "https://api.github.com/repos/calvingunther66/flipware/releases/tags/flpw-002",
+  ]);
+  assert.ok(!fetches.includes("/api/releases"), "must not fall back to full /api/releases");
 });
 
 test("unparseable firmware tag not in the release list shows neutral status instead of Update available", async () => {

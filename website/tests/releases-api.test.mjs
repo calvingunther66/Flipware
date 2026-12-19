@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 
 import {
   loadReleases,
+  loadReleaseNotes,
   loadPackageSha256,
   classifyChannel,
   directoryChannel,
@@ -321,4 +322,78 @@ test("trimRelease picks newest multi-asset flpw-dev archive by timestamp and loa
   });
   assert.equal(await loadPackageSha256(trimmed, fn), newSum);
   assert.equal(trimmed.package.sha256, newSum);
+});
+
+test("loadReleaseNotes fetches /api/releases/<tag>/notes, caches notes and url on release, and skips refetching", async () => {
+  const { fn, calls } = mock({
+    "/api/releases/flpw-test/notes": () =>
+      Response.json({
+        tag: "flpw-test",
+        url: `https://github.com/${REPO}/releases/tag/flpw-test`,
+        notes: "## Changes\n- Fixed thing",
+      }),
+    "/api/releases/flpw-empty/notes": () =>
+      Response.json({
+        tag: "flpw-empty",
+        url: `https://github.com/${REPO}/releases/tag/flpw-empty`,
+        notes: "",
+      }),
+  });
+
+  const rel = { tag: "flpw-test", package: { name: PKG, size: 123 } };
+  const first = await loadReleaseNotes(rel, fn);
+  assert.deepEqual(first, {
+    tag: "flpw-test",
+    url: `https://github.com/${REPO}/releases/tag/flpw-test`,
+    notes: "## Changes\n- Fixed thing",
+    source: "site",
+  });
+  assert.equal(rel.notes, "## Changes\n- Fixed thing");
+  assert.equal(rel.url, `https://github.com/${REPO}/releases/tag/flpw-test`);
+  assert.deepEqual(calls, ["/api/releases/flpw-test/notes"]);
+
+  // Second call returns cached notes with 0 additional fetches.
+  const second = await loadReleaseNotes(rel, fn);
+  assert.equal(second.source, "cache");
+  assert.equal(second.notes, "## Changes\n- Fixed thing");
+  assert.equal(calls.length, 1);
+
+  // Empty notes are also cached and not refetched.
+  const emptyRel = { tag: "flpw-empty" };
+  const e1 = await loadReleaseNotes(emptyRel, fn);
+  assert.equal(e1.notes, "");
+  assert.equal(emptyRel.notes, "");
+  const e2 = await loadReleaseNotes(emptyRel, fn);
+  assert.equal(e2.source, "cache");
+  assert.equal(calls.length, 2);
+});
+
+test("loadReleaseNotes falls back to GitHub single-release tag endpoint on HTTP 502 and truncates to 20,000 chars", async () => {
+  const longBody = "A".repeat(25000);
+  const { fn, calls } = mock({
+    "/api/releases/flpw-test/notes": () => Response.json({ error: "Couldn't reach GitHub" }, { status: 502 }),
+    [`https://api.github.com/repos/${REPO}/releases/tags/flpw-test`]: () =>
+      Response.json({ ...ghRelease, body: longBody }),
+  });
+
+  const rel = { tag: "flpw-test" };
+  const got = await loadReleaseNotes(rel, fn);
+  assert.equal(got.source, "github");
+  assert.equal(got.tag, "flpw-test");
+  assert.equal(got.url, `https://github.com/${REPO}/releases/tag/flpw-test`);
+  assert.equal(got.notes.length, 20000);
+  assert.equal(rel.notes.length, 20000);
+  assert.equal(rel.url, `https://github.com/${REPO}/releases/tag/flpw-test`);
+  assert.deepEqual(calls, [
+    "/api/releases/flpw-test/notes",
+    `https://api.github.com/repos/${REPO}/releases/tags/flpw-test`,
+  ]);
+});
+
+test("loadReleaseNotes throws naming both causes when both site and GitHub fail", async () => {
+  const { fn } = mock({
+    "/api/releases/flpw-test/notes": () => Response.json({ error: "Worker 502" }, { status: 502 }),
+    [`https://api.github.com/repos/${REPO}/releases/tags/flpw-test`]: () => new Response("{}", { status: 403 }),
+  });
+  await assert.rejects(loadReleaseNotes({ tag: "flpw-test" }, fn), /Worker 502.*asking GitHub directly: GitHub answered 403/);
 });

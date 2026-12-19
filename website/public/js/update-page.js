@@ -15,6 +15,7 @@ import {
 } from "./flipper/backup.js";
 import {
   loadReleases as fetchReleases,
+  loadReleaseNotes as fetchReleaseNotes,
   loadPackageSha256,
   releaseHasSums,
   buildDownloadUrl,
@@ -521,30 +522,37 @@ function setChannel(channel, { persist = true } = {}) {
   renderChannel();
 }
 
-let fullNotesPromise = null;
-async function loadReleaseNotes() {
-  if (fullNotesPromise) return fullNotesPromise;
-  fullNotesPromise = fetchReleases()
-    .then(({ releases }) => {
-      const byTag = new Map(releases.map((r) => [r.tag, r]));
-      for (const rel of state.releases) {
-        const full = byTag.get(rel.tag);
-        if (full) {
-          rel.notes = full.notes ?? "";
-          if (full.url) rel.url = full.url;
-        } else if (rel.notes === undefined) {
-          rel.notes = "";
+const notesPromises = new Map();
+async function loadReleaseNotes(release = selectedRelease()) {
+  if (!release?.tag) return;
+  const tag = release.tag;
+  if (typeof release.notes === "string") {
+    if (state.channel !== "dev" && selectedRelease()?.tag === tag) showReleaseInfo();
+    return;
+  }
+  let p = notesPromises.get(tag);
+  if (!p) {
+    p = fetchReleaseNotes(release)
+      .then((data) => {
+        release.notes = typeof data?.notes === "string" ? data.notes : "";
+        if (data?.url) release.url = data.url;
+        if (state.channel !== "dev" && selectedRelease()?.tag === tag) {
+          showReleaseInfo();
         }
-      }
-      showReleaseInfo();
-    })
-    .catch((e) => {
-      fullNotesPromise = null;
-      log("error", "Loading release notes: " + e.message);
-      const notesBody = $("release-notes-body");
-      if (notesBody) notesBody.innerHTML = "<p>Couldn't load release notes.</p>";
-    });
-  return fullNotesPromise;
+      })
+      .catch((e) => {
+        log("error", "Loading release notes: " + e.message);
+        if (state.channel !== "dev" && selectedRelease()?.tag === tag) {
+          const notesBody = $("release-notes-body");
+          if (notesBody) notesBody.innerHTML = "<p>Couldn't load release notes.</p>";
+        }
+      })
+      .finally(() => {
+        if (notesPromises.get(tag) === p) notesPromises.delete(tag);
+      });
+    notesPromises.set(tag, p);
+  }
+  return p;
 }
 
 function showReleaseInfo() {
@@ -577,7 +585,7 @@ function showReleaseInfo() {
       notesBody.innerHTML = r.notes.trim() ? render(r.notes, { headingOffset: 2 }) : "<p>No release notes provided.</p>";
     } else if (notesBox.open) {
       notesBody.innerHTML = "<p>Loading release notes…</p>";
-      loadReleaseNotes();
+      loadReleaseNotes(r);
     } else {
       notesBody.textContent = "";
     }
@@ -1711,7 +1719,7 @@ function init() {
       const r = selectedRelease();
       if (r && typeof r.notes !== "string") {
         $("release-notes-body").innerHTML = "<p>Loading release notes…</p>";
-        loadReleaseNotes();
+        loadReleaseNotes(r);
       }
     });
   }

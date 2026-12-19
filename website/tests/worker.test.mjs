@@ -359,6 +359,120 @@ test("/api/releases?view=installer reduces uncompressed payload size by >95% on 
   );
 });
 
+test("/api/releases/<tag>/notes returns { tag, url, notes } for GET/HEAD, truncates at 20,000 chars, and rejects invalid/unknown/draft tags", async () => {
+  const longBody = "x".repeat(25000);
+  const fixture = [
+    { ...RELEASES[0], body: longBody },
+    RELEASES[1], // draft: "secret"
+    RELEASES[2], // v1.0.0 with empty body
+  ];
+  await withFetch(
+    (url) => {
+      if (url.startsWith("https://api.github.com/")) return Response.json(fixture);
+      return new Response("unexpected fetch", { status: 500 });
+    },
+    async (seen) => {
+      // Invalid tags return 400 without calling GitHub.
+      for (const badPath of [
+        "/api/releases/bad%20tag/notes",
+        "/api/releases/" + "a".repeat(65) + "/notes",
+        "/api/releases/bad$tag/notes",
+        "/api/releases/a%2Fb/notes",
+        "/api/releases/%E0%A4%A/notes",
+      ]) {
+        const res = await call(badPath);
+        assert.equal(res.status, 400, badPath);
+        const body = await res.json();
+        assert.equal(typeof body.error, "string");
+      }
+      assert.equal(seen.length, 0, "invalid tags must not hit GitHub");
+
+      // Known non-draft tag returns 200 with { tag, url, notes } truncated to 20,000 chars.
+      const res = await call("/api/releases/flpw-002/notes");
+      assert.equal(res.status, 200);
+      const data = await res.json();
+      assert.deepEqual(Object.keys(data).sort(), ["notes", "tag", "url"]);
+      assert.equal(data.tag, "flpw-002");
+      assert.equal(data.url, `https://github.com/${REPO}/releases/tag/flpw-002`);
+      assert.equal(data.notes.length, 20000);
+
+      // HEAD is supported.
+      const head = await call("/api/releases/flpw-002/notes", { method: "HEAD" });
+      assert.equal(head.status, 200);
+
+      // Empty notes still return 200 with empty string.
+      const empty = await call("/api/releases/v1.0.0/notes");
+      assert.equal(empty.status, 200);
+      assert.deepEqual(await empty.json(), { tag: "v1.0.0", url: "x", notes: "" });
+
+      // Draft and unknown tags return 404.
+      const draftRes = await call("/api/releases/secret/notes");
+      assert.equal(draftRes.status, 404);
+      const missingRes = await call("/api/releases/does-not-exist/notes");
+      assert.equal(missingRes.status, 404);
+    },
+  );
+});
+
+test("/api/releases?view=installer followed by /api/releases/<tag>/notes makes at most 1 upstream GitHub call and caches per-tag notes", async () => {
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        if (url.startsWith("https://api.github.com/")) return Response.json(RELEASES);
+        return new Response("unexpected fetch", { status: 500 });
+      },
+      async (seen) => {
+        const r1 = await callCached("/api/releases?view=installer");
+        assert.equal(r1.status, 200);
+        const r2 = await callCached("/api/releases/flpw-002/notes");
+        assert.equal(r2.status, 200);
+        assert.deepEqual(await r2.json(), {
+          tag: "flpw-002",
+          url: `https://github.com/${REPO}/releases/tag/flpw-002`,
+          notes: "Notes",
+        });
+        const r3 = await callCached("/api/releases/flpw-002/notes?utm_source=test");
+        assert.equal(r3.status, 200);
+        const r4 = await callCached("/api/releases/v1.0.0/notes");
+        assert.equal(r4.status, 200);
+
+        const ghCalls = seen.filter((u) => u.startsWith("https://api.github.com/"));
+        assert.equal(ghCalls.length, 1, "warm fullReleases cache should avoid extra GitHub calls");
+        assert.deepEqual([...store.keys()].sort(), [
+          "https://flipware-fw.dev/api/releases",
+          "https://flipware-fw.dev/api/releases/flpw-002/notes",
+          "https://flipware-fw.dev/api/releases/v1.0.0/notes",
+          "https://flipware-fw.dev/api/releases?view=installer",
+        ]);
+      },
+    );
+  });
+});
+
+test("/api/releases/<tag>/notes transfers only one release's notes instead of the full catalog (regression)", async () => {
+  const manyReleases = Array.from({ length: 10 }, (_, i) => {
+    const tag = `flpw-${String(10 - i).padStart(3, "0")}`;
+    return {
+      ...RELEASES[0],
+      tag_name: tag,
+      name: tag,
+      html_url: `https://github.com/${REPO}/releases/tag/${tag}`,
+      body: `Changelog for ${tag}.\n`.repeat(300),
+    };
+  });
+  await withFetch(
+    (url) => {
+      if (url.startsWith("https://api.github.com/")) return Response.json(manyReleases);
+      return new Response("unexpected fetch", { status: 500 });
+    },
+    async () => {
+      const fullBytes = Buffer.byteLength(await (await call("/api/releases")).text(), "utf8");
+      const oneBytes = Buffer.byteLength(await (await call("/api/releases/flpw-010/notes")).text(), "utf8");
+      assert.ok(oneBytes < fullBytes / 5, `expected single-tag notes (${oneBytes} B) << full catalog (${fullBytes} B)`);
+    },
+  );
+});
+
 const SAMPLE_CATALOG = {
   packs: [
     {

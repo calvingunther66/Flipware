@@ -8,6 +8,8 @@
 //                                  trimmed list of GitHub releases (full view
 //                                  includes assets; installer view includes
 //                                  only what /update/ needs, plus hasSums)
+//   GET /api/releases/<tag>/notes  single release { tag, url, notes } derived
+//                                  from cached fullReleases()
 //   GET /api/download/<tag>/<file> the update package (.tgz/.zip/.dfu), SDK
 //                                  archive (.zip), or SHA256SUMS of a release,
 //                                  fetched from GitHub
@@ -398,6 +400,21 @@ async function releases(request, env, ctx) {
     if (full.status !== 200) return full;
     const data = await full.json();
     return json({ repo: data.repo, releases: data.releases.map(toInstallerRelease) });
+  });
+}
+
+async function releaseNotes(request, env, ctx, tag) {
+  if (!TAG_RE.test(tag) || tag === "." || tag === "..") {
+    return json({ error: "Invalid release tag." }, 400);
+  }
+  const url = new URL(request.url);
+  return cached(`${url.origin}/api/releases/${encodeURIComponent(tag)}/notes`, ctx, LIST_TTL, async () => {
+    const full = await fullReleases(url.origin, env, ctx);
+    if (full.status !== 200) return full;
+    const data = await full.json();
+    const rel = (data.releases || []).find((r) => r.tag === tag);
+    if (!rel) return json({ error: `Release '${tag}' not found.` }, 404);
+    return json({ tag: rel.tag, url: rel.url || "", notes: rel.notes ?? "" });
   });
 }
 
@@ -1125,6 +1142,16 @@ export async function handleApi(request, env, ctx) {
   }
   if (isDirectoryPath(url.pathname)) return firmwareDirectory(request, env, ctx);
   if (url.pathname === "/api/releases") return releases(request, env, ctx);
+  const notesMatch = /^\/api\/releases\/([^/]+)\/notes$/.exec(url.pathname);
+  if (notesMatch) {
+    let tag;
+    try {
+      tag = decodeURIComponent(notesMatch[1]);
+    } catch {
+      return json({ error: "Invalid release tag." }, 400);
+    }
+    return releaseNotes(request, env, ctx, tag);
+  }
   if (url.pathname === "/api/apps") return appsCatalog(request, env, ctx);
   const appDl = /^\/api\/apps\/download\/([^/]+)\/([^/]+)$/.exec(url.pathname);
   if (appDl) return downloadApp(request, env, ctx, decodeURIComponent(appDl[1]), decodeURIComponent(appDl[2]));
