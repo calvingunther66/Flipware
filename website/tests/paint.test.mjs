@@ -442,3 +442,123 @@ test("/paint/ connects to MockFlipper, starts Virtual Display, streams edits, an
     cleanup();
   }
 });
+
+test("/paint/ routes dither import confirmation to #a11y-announce-polite after closing #dither-dialog", async () => {
+  const { document, ctrl, cleanup } = setupPaintDom({ serialSupported: false });
+  try {
+    // Seed #a11y-announce-polite with prior text to catch stale-region regressions.
+    document.getElementById("paint-clear").click();
+    const politeEl = document.getElementById("a11y-announce-polite");
+    assert.ok(politeEl, "polite live region exists on document.body");
+    assert.equal(politeEl.textContent, "Canvas cleared");
+
+    // Clicking apply when no dither preview exists closes without emitting a false import notice.
+    const dialog = document.getElementById("dither-dialog");
+    dialog.setAttribute("open", "");
+    document.getElementById("dither-apply").click();
+    assert.equal(dialog.hasAttribute("open"), false, "dialog closes even when no preview is loaded");
+    assert.equal(politeEl.textContent, "Canvas cleared", "no false import confirmation emitted");
+
+    // Open dither dialog with an image, choose threshold, and apply.
+    const darkRgba = new Uint8ClampedArray(SCREEN_WIDTH * SCREEN_HEIGHT * 4);
+    for (let i = 0; i < darkRgba.length; i += 4) {
+      darkRgba[i] = 16;
+      darkRgba[i + 1] = 16;
+      darkRgba[i + 2] = 16;
+      darkRgba[i + 3] = 255;
+    }
+    ctrl.openDitherWithRgba(darkRgba);
+    assert.ok(dialog.hasAttribute("open"), "dither dialog opens");
+
+    document.querySelector('.paint-dither-card[data-dither="threshold"]').click();
+    document.getElementById("dither-apply").click();
+    assert.equal(dialog.hasAttribute("open"), false, "dither dialog closes on apply");
+    assert.equal(
+      politeEl.textContent,
+      "Loaded threshold image onto canvas",
+      "import confirmation writes to document #a11y-announce-polite after modal host pops",
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("/paint/ announces keyboard canvas navigation, edits, and tool shortcuts without pointer-hover or button-click chatter", async () => {
+  const { window, document, ctrl, cleanup } = setupPaintDom({ serialSupported: false });
+  try {
+    const canvas = document.getElementById("paint-canvas");
+    const coords = document.getElementById("paint-coords");
+    assert.equal(coords.getAttribute("aria-live"), "off", "#paint-coords stays aria-live=off");
+
+    // Rapid arrow moves debounce into a single polite cursor announcement.
+    canvas.focus();
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+
+    const politeEl = document.getElementById("a11y-announce-polite");
+    assert.ok(politeEl, "polite live region mounted before debounce fires");
+    assert.equal(politeEl.textContent, "", "rapid arrow moves are debounced before firing");
+
+    await new Promise((r) => setTimeout(r, 160));
+    assert.equal(politeEl.textContent, "Cursor 2, 1, blank");
+
+    // Space draws and Enter erases immediately.
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    assert.equal(getPixel(ctrl.getPixels(), 2, 1), 1);
+    assert.equal(politeEl.textContent, "Pixel 2, 1 drawn");
+
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    assert.equal(getPixel(ctrl.getPixels(), 2, 1), 0);
+    assert.equal(politeEl.textContent, "Pixel 2, 1 erased");
+
+    // Keyboard tool shortcuts announce politely, while toolbar clicks rely on aria-pressed.
+    const shortcutCases = [
+      ["e", "Eraser tool selected"],
+      ["l", "Line tool selected"],
+      ["r", "Rectangle tool selected"],
+      ["f", "Fill tool selected"],
+      ["p", "Pencil tool selected"],
+      ["c", "Checkerboard pattern on"],
+      ["c", "Checkerboard pattern off"],
+    ];
+    for (const [key, expected] of shortcutCases) {
+      document.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      assert.equal(politeEl.textContent, expected);
+    }
+
+    // Repeated identical edit with eraser still re-announces via force: true.
+    document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "e", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    assert.equal(politeEl.textContent, "Pixel 2, 1 erased");
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    assert.equal(politeEl.textContent, "", "force: true clears identical text synchronously before re-writing");
+    await Promise.resolve();
+    assert.equal(politeEl.textContent, "Pixel 2, 1 erased", "force: true re-emits repeated identical edit");
+
+    // Flood fill commit via keyboard announces politely.
+    document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "f", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    assert.equal(politeEl.textContent, "Filled area at 2, 1");
+
+    // Toolbar button clicks update aria-pressed without emitting duplicate live announcements.
+    const eraserBtn = document.querySelector('.paint-tool[data-tool="eraser"]');
+    const checkerBtn = document.getElementById("paint-checkerboard");
+    eraserBtn.click();
+    assert.equal(eraserBtn.getAttribute("aria-pressed"), "true");
+    assert.equal(politeEl.textContent, "Filled area at 2, 1", "toolbar tool click does not duplicate speech");
+
+    checkerBtn.click();
+    assert.equal(checkerBtn.getAttribute("aria-pressed"), "true");
+    assert.equal(politeEl.textContent, "Filled area at 2, 1", "checkerboard click does not duplicate speech");
+
+    // Pointer hover updates #paint-coords visually without writing to #a11y-announce-polite.
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 512, height: 256 });
+    canvas.dispatchEvent(new window.MouseEvent("pointermove", { clientX: 40, clientY: 20, bubbles: true }));
+    assert.equal(coords.textContent, "10, 5 · 128×64");
+    await new Promise((r) => setTimeout(r, 160));
+    assert.equal(politeEl.textContent, "Filled area at 2, 1", "pointer hover emits no live announcement");
+  } finally {
+    cleanup();
+  }
+});

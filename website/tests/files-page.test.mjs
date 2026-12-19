@@ -61,10 +61,11 @@ const until = async (check, what, ms = 10000) => {
   }
 };
 
-async function openFilesPage({ flipperOpts = {}, serial = true, seed = null, getPorts = null, manualDisconnected = false } = {}) {
+async function openFilesPage({ flipperOpts = {}, serial = true, seed = null, getPorts = null, manualDisconnected = false, beforeInit = null } = {}) {
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/files/" });
   const { window } = dom;
   if (manualDisconnected) window.sessionStorage.setItem(MANUAL_DISCONNECT_KEY, "1");
+  if (beforeInit) beforeInit(window);
   const flipper = new MockFlipper(await loadProto(), { extFiles: null, ...flipperOpts });
   if (seed) seed(flipper);
 
@@ -161,9 +162,13 @@ test("connects, lists /ext, navigates into nested folder and back via breadcrumb
   rootCrumb.click();
   await until(() => $("dropzone").textContent.endsWith("to /ext"), "breadcrumb back to /ext");
 
-  // Switch root to /int
+  // Switch root to /int (dotfiles hidden by default, then revealed via Hidden files toggle)
   $("root-int").click();
-  await until(() => $("root-int").getAttribute("aria-pressed") === "true" && $("file-list").textContent.includes(".bt.settings"), "switch to /int");
+  await until(() => $("root-int").getAttribute("aria-pressed") === "true" && $("dropzone").textContent.endsWith("to /int") && !$("toggle-hidden-btn").disabled, "switch to /int");
+  assert.match($("file-list").textContent, /1 hidden item/);
+  $("toggle-hidden-btn").click();
+  assert.equal($("toggle-hidden-btn").getAttribute("aria-pressed"), "true");
+  assert.ok($("file-list").textContent.includes(".bt.settings"), ".bt.settings shown when Hidden files enabled");
   assert.match($("d-storage").textContent, /Internal: .* free/);
 });
 
@@ -261,7 +266,7 @@ test("backs up and restores /int using storageBackupCreate and storageBackupRest
   await until(() => !$("explorer").hidden, "connected");
 
   $("root-int").click();
-  await until(() => $("root-int").getAttribute("aria-pressed") === "true" && $("file-list").textContent.includes(".bt.settings"), "on /int");
+  await until(() => $("root-int").getAttribute("aria-pressed") === "true" && $("dropzone").textContent.endsWith("to /int") && !$("backup-btn").disabled, "on /int");
 
   // Back up /int
   $("backup-btn").click();
@@ -535,7 +540,8 @@ test("maintains keyboard focus across connect, navigateTo, switchRoot, sorting, 
   assert.notEqual(doc.activeElement, doc.body, "delete never drops focus to document.body");
   assert.ok($("file-list").contains(doc.activeElement), "delete falls back to nearest surviving row");
 
-  // 7. switchRoot to /int moves focus to first interactive row control
+  // 7. switchRoot to /int moves focus to first interactive row control when hidden files are shown
+  $("toggle-hidden-btn").click();
   $("root-int").focus();
   $("root-int").click();
   await until(() => $("root-int").getAttribute("aria-pressed") === "true" && $("file-list").textContent.includes(".bt.settings"), "switched to /int");
@@ -1796,7 +1802,7 @@ test("keeps 1-3 item /ext uploads and all /int uploads on sequential path with z
   await until(() => !$("root-int").disabled, "ready to switch root");
   $("root-int").click();
   await until(
-    () => $("root-int").getAttribute("aria-pressed") === "true" && !$("upload-btn").disabled && $("file-list").textContent.includes(".bt.settings"),
+    () => $("root-int").getAttribute("aria-pressed") === "true" && !$("upload-btn").disabled && $("dropzone").textContent.endsWith("to /int"),
     "switched to /int",
   );
   const startInt = flipper.received.length;
@@ -2286,4 +2292,233 @@ test("waveform preview exposes WCAG 2.2 pan buttons, keyboard pulse stepping, Es
   assert.equal(secondEsc.defaultPrevented, false, "second Escape bubbles to close dialog");
   $("editor-dialog").dispatchEvent(new window.Event("cancel", { cancelable: true }));
   assert.equal($("editor-dialog").hasAttribute("open"), false, "editor dialog closes on cancel");
+});
+
+test("Refresh button reloads current directory and storage info while preserving focus", async () => {
+  const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
+  const doc = window.document;
+
+  assert.equal($("refresh-btn").disabled, true, "refresh disabled while disconnected");
+  assert.equal($("refresh-btn").dataset.focusKey, "toolbar:refresh-btn");
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+  assert.equal($("refresh-btn").disabled, false, "refresh enabled while connected");
+
+  // Simulate an external file appearing on the Flipper SD card
+  flipper.files.set("/ext/added_externally.txt", new TextEncoder().encode("from flipper"));
+  const beforeRpcCount = flipper.received.length;
+
+  $("refresh-btn").focus();
+  $("refresh-btn").click();
+  await until(() => $("file-list").textContent.includes("added_externally.txt") && !$("refresh-btn").disabled, "refreshed listing");
+
+  const rpcs = flipper.received.slice(beforeRpcCount).map((m) => m.content);
+  assert.ok(rpcs.includes("storageInfoRequest"), "refresh requests updated storage info");
+  assert.ok(rpcs.includes("storageListRequest"), "refresh requests updated directory listing");
+  assert.equal(doc.activeElement, $("refresh-btn"), "preserveFocus keeps focus on #refresh-btn");
+});
+
+test("Hidden files toggle filters dotfiles, scopes select-all, prunes selection, persists, and tolerates restricted localStorage", async () => {
+  const seedWithDotfiles = (flipper) => {
+    seedSampleSd(flipper);
+    flipper.files.set("/ext/.secret.txt", new TextEncoder().encode("hidden-secret"));
+    flipper.dirs.add("/ext/.hidden_dir");
+  };
+
+  const { window, $ } = await openFilesPage({ seed: seedWithDotfiles });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const toggleBtn = $("toggle-hidden-btn");
+  assert.equal(toggleBtn.dataset.focusKey, "toolbar:toggle-hidden-btn");
+  assert.equal(toggleBtn.getAttribute("aria-pressed"), "false");
+  assert.equal($("file-list").textContent.includes(".secret.txt"), false, "dotfiles hidden by default");
+  assert.equal($("file-list").textContent.includes(".hidden_dir"), false, "dotdirs hidden by default");
+
+  // #select-all selects only visible items (subghz/ and readme.txt)
+  $("select-all").checked = true;
+  $("select-all").dispatchEvent(new window.Event("change"));
+  assert.equal($("delete-selected-btn").textContent, "Delete selected (2)");
+
+  // Enable Hidden files: reveals dotfiles, persists, and updates select-all to indeterminate
+  toggleBtn.click();
+  assert.equal(toggleBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(window.localStorage.getItem("flipware.files.showHidden"), "true");
+  assert.equal($("file-list").textContent.includes(".secret.txt"), true, "hidden file visible when enabled");
+  assert.equal($("file-list").textContent.includes(".hidden_dir/"), true, "hidden dir visible when enabled");
+  assert.equal($("select-all").checked, false);
+  assert.equal($("select-all").indeterminate, true);
+
+  // Select all now includes hidden items (4 total)
+  $("select-all").checked = true;
+  $("select-all").dispatchEvent(new window.Event("change"));
+  assert.equal($("delete-selected-btn").textContent, "Delete selected (4)");
+
+  // Disabling Hidden files prunes hidden items from selection so invisible items cannot be deleted
+  toggleBtn.click();
+  assert.equal(toggleBtn.getAttribute("aria-pressed"), "false");
+  assert.equal(window.localStorage.getItem("flipware.files.showHidden"), "false");
+  assert.equal($("delete-selected-btn").textContent, "Delete selected (2)");
+  assert.equal($("select-all").checked, true);
+  assert.equal($("select-all").indeterminate, false);
+
+  // Folder containing only dotfiles shows a hidden-items hint rather than claiming empty
+  $("root-int").click();
+  await until(() => $("root-int").getAttribute("aria-pressed") === "true" && $("dropzone").textContent.endsWith("to /int") && !$("toggle-hidden-btn").disabled, "on /int");
+  const emptyRow = $("file-list").querySelector("tr.empty-row");
+  assert.ok(emptyRow, "empty-row rendered on /int with only dotfiles");
+  assert.match(emptyRow.textContent, /No visible items \(1 hidden item\)\. Enable Hidden files to view them\./);
+  assert.equal($("select-all").disabled, true);
+
+  // Reloading with localStorage showHidden="true" restores pressed state and shows dotfiles immediately
+  const page2 = await openFilesPage({
+    seed: seedWithDotfiles,
+    beforeInit: (w) => w.localStorage.setItem("flipware.files.showHidden", "true"),
+  });
+  page2.$("connect").click();
+  await until(() => !page2.$("explorer").hidden && page2.$("file-list").children.length > 0, "page2 connected");
+  assert.equal(page2.$("toggle-hidden-btn").getAttribute("aria-pressed"), "true");
+  assert.equal(page2.$("file-list").textContent.includes(".secret.txt"), true);
+
+  // Restricted localStorage (throwing on access) must not throw or break connect/toggle
+  const page3 = await openFilesPage({
+    seed: seedWithDotfiles,
+    beforeInit: (w) => {
+      Object.defineProperty(w, "localStorage", {
+        get() {
+          throw new Error("SecurityError: storage blocked");
+        },
+        configurable: true,
+      });
+    },
+  });
+  page3.$("connect").click();
+  await until(() => !page3.$("explorer").hidden && page3.$("file-list").children.length > 0, "page3 connected with blocked storage");
+  assert.equal(page3.$("toggle-hidden-btn").getAttribute("aria-pressed"), "false");
+  page3.$("toggle-hidden-btn").click();
+  assert.equal(page3.$("toggle-hidden-btn").getAttribute("aria-pressed"), "true");
+});
+
+test("persists last directory in localStorage and safely falls back to /ext when stale or invalid", async () => {
+  // 1. Navigating saves path to localStorage
+  const page1 = await openFilesPage({ seed: seedSampleSd });
+  page1.$("connect").click();
+  await until(() => !page1.$("explorer").hidden && page1.$("file-list").children.length > 0, "page1 connected");
+  assert.equal(page1.window.localStorage.getItem("flipware.files.lastPath"), "/ext");
+
+  const subghzBtn = [...page1.window.document.querySelectorAll(".entry-link")].find((b) => b.textContent === "subghz/");
+  subghzBtn.click();
+  await until(() => page1.$("dropzone").textContent.includes("/ext/subghz"), "navigated to /ext/subghz");
+  assert.equal(page1.window.localStorage.getItem("flipware.files.lastPath"), "/ext/subghz");
+
+  // 2. Reconnecting restores saved /ext/subghz path
+  const page2 = await openFilesPage({
+    seed: seedSampleSd,
+    beforeInit: (w) => w.localStorage.setItem("flipware.files.lastPath", "/ext/subghz"),
+  });
+  page2.$("connect").click();
+  await until(() => !page2.$("explorer").hidden && page2.$("dropzone").textContent.endsWith("to /ext/subghz"), "restored /ext/subghz");
+  assert.equal(page2.$("root-ext").getAttribute("aria-pressed"), "true");
+  assert.ok(page2.$("file-list").textContent.includes("garage_door.sub"));
+
+  // 3. Reconnecting restores saved /int path and derives root="/int"
+  const pageInt = await openFilesPage({
+    seed: seedSampleSd,
+    beforeInit: (w) => w.localStorage.setItem("flipware.files.lastPath", "/int"),
+  });
+  pageInt.$("connect").click();
+  await until(() => !pageInt.$("explorer").hidden && pageInt.$("dropzone").textContent.endsWith("to /int"), "restored /int");
+  assert.equal(pageInt.$("root-int").getAttribute("aria-pressed"), "true");
+  assert.match(pageInt.$("d-storage").textContent, /Internal: .* free/);
+
+  // 4. Stale saved path that returns ERROR_STORAGE_NOT_EXIST falls back to /ext without disconnecting
+  const pageStale = await openFilesPage({
+    seed: seedSampleSd,
+    beforeInit: (w) => w.localStorage.setItem("flipware.files.lastPath", "/ext/does_not_exist"),
+  });
+  pageStale.$("connect").click();
+  await until(() => !pageStale.$("explorer").hidden && pageStale.$("file-list").textContent.includes("readme.txt"), "fallback to /ext");
+  assert.equal(pageStale.$("explorer").hidden, false, "stays connected after stale path fallback");
+  assert.equal(pageStale.$("connect-status").textContent, "Connected.");
+  assert.equal(pageStale.$("dropzone").textContent, "Drop files or folders here to upload to /ext");
+  assert.equal(pageStale.window.localStorage.getItem("flipware.files.lastPath"), "/ext");
+
+  // 5. Invalid saved path (traversal or unknown root) is ignored and defaults to /ext
+  const pageInvalid = await openFilesPage({
+    seed: seedSampleSd,
+    beforeInit: (w) => w.localStorage.setItem("flipware.files.lastPath", "/ext/../int"),
+  });
+  pageInvalid.$("connect").click();
+  await until(() => !pageInvalid.$("explorer").hidden && pageInvalid.$("file-list").textContent.includes("readme.txt"), "invalid path defaults to /ext");
+  assert.equal(pageInvalid.$("root-ext").getAttribute("aria-pressed"), "true");
+  assert.equal(pageInvalid.$("dropzone").textContent, "Drop files or folders here to upload to /ext");
+});
+
+test("supports scoped ArrowUp, ArrowDown, Enter, and Backspace table navigation without hijacking open dialogs or action buttons", async () => {
+  const { window, $ } = await openFilesPage({ seed: seedSampleSd });
+  const doc = window.document;
+  const table = $("file-explorer-table");
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const rows = () => [...$("file-list").querySelectorAll("tr:not(.empty-row)")];
+  assert.equal(rows().length, 2, "subghz/ and readme.txt");
+
+  // Focus first row control and step down/up with ArrowDown / ArrowUp
+  const firstCb = rows()[0].querySelector('input[type="checkbox"]');
+  const secondCb = rows()[1].querySelector('input[type="checkbox"]');
+  firstCb.focus();
+  assert.equal(doc.activeElement, firstCb);
+
+  const downEvt = new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+  firstCb.dispatchEvent(downEvt);
+  assert.equal(downEvt.defaultPrevented, true);
+  assert.equal(doc.activeElement, secondCb, "ArrowDown moves focus to next row");
+
+  const upEvt = new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true });
+  secondCb.dispatchEvent(upEvt);
+  assert.equal(upEvt.defaultPrevented, true);
+  assert.equal(doc.activeElement, firstCb, "ArrowUp moves focus to previous row");
+
+  // Enter on an action button must NOT hijack it to activate .entry-link
+  const subghzRenameBtn = doc.querySelector('[data-focus-key="entry:/ext/subghz:rename"]');
+  subghzRenameBtn.focus();
+  const actionEnterEvt = new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+  subghzRenameBtn.dispatchEvent(actionEnterEvt);
+  assert.equal(actionEnterEvt.defaultPrevented, false, "Enter on action button is not hijacked");
+  assert.equal($("dropzone").textContent, "Drop files or folders here to upload to /ext");
+
+  // Enter on row checkbox activates primary .entry-link and navigates into /ext/subghz
+  firstCb.focus();
+  const enterDirEvt = new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+  firstCb.dispatchEvent(enterDirEvt);
+  assert.equal(enterDirEvt.defaultPrevented, true);
+  await until(() => $("dropzone").textContent.endsWith("to /ext/subghz"), "Enter opened subghz/");
+
+  // Open a dialog: Backspace and ArrowDown must be ignored while <dialog open> is active
+  $("mkdir-btn").click();
+  assert.equal($("mkdir-dialog").hasAttribute("open"), true);
+  const dialogBackEvt = new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
+  table.dispatchEvent(dialogBackEvt);
+  assert.equal(dialogBackEvt.defaultPrevented, false, "Backspace ignored when dialog is open");
+  assert.equal($("dropzone").textContent, "Drop files or folders here to upload to /ext/subghz");
+  $("mkdir-dialog").querySelector("[data-modal-cancel]").click();
+  assert.equal($("mkdir-dialog").hasAttribute("open"), false);
+
+  // Backspace while focused inside #file-list navigates to parent folder /ext
+  const parentLink = doc.querySelector('[data-focus-key="entry:..:open"]');
+  parentLink.focus();
+  const backEvt = new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
+  parentLink.dispatchEvent(backEvt);
+  assert.equal(backEvt.defaultPrevented, true);
+  await until(() => $("dropzone").textContent.endsWith("to /ext"), "Backspace navigated to parent /ext");
+
+  // Backspace at root /ext does nothing
+  const rootFirstCb = rows()[0].querySelector('input[type="checkbox"]');
+  rootFirstCb.focus();
+  const rootBackEvt = new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
+  rootFirstCb.dispatchEvent(rootBackEvt);
+  assert.equal(rootBackEvt.defaultPrevented, false, "Backspace at root is a no-op");
 });

@@ -2664,3 +2664,80 @@ test("/apps/ refreshes sdFree in device bar after install and uninstall", async 
     "device bar must refresh sdFree after uninstall",
   );
 });
+test("/apps/ restores focus on Escape for deep-linked ?app= modal on load and popstate (visible row and filtered-out fallback)", async (t) => {
+  // 1. Initial load with /apps/?app=nfc_magic (row visible): Escape returns focus to matching .app-detail-trigger
+  const { window, document } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?app=nfc_magic",
+  });
+  const dialog = document.getElementById("app-detail-dialog");
+  assert.equal(dialog.hasAttribute("open"), true);
+  assert.equal(document.activeElement, document.getElementById("app-detail-close"));
+
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  assert.equal(dialog.hasAttribute("open"), false);
+  const nfcTrigger = document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger');
+  assert.ok(nfcTrigger);
+  assert.equal(document.activeElement, nfcTrigger, "Escape on deep-linked modal must focus matching .app-detail-trigger");
+
+  // 2. Initial load with /apps/?category=Sub-GHz&app=nfc_magic (row filtered out): Escape falls back to #app-search
+  const { window: filteredWin, document: filteredDoc } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?category=Sub-GHz&app=nfc_magic",
+    expectedAppCount: 1,
+  });
+  const filteredDialog = filteredDoc.getElementById("app-detail-dialog");
+  assert.equal(filteredDialog.hasAttribute("open"), true);
+  assert.equal(filteredDoc.querySelector('[data-app-id="nfc_magic"]'), null, "nfc_magic row should be filtered out");
+  assert.equal(filteredDoc.activeElement, filteredDoc.getElementById("app-detail-close"));
+
+  filteredDoc.dispatchEvent(
+    new filteredWin.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  assert.equal(filteredDialog.hasAttribute("open"), false);
+  assert.equal(
+    filteredDoc.activeElement,
+    filteredDoc.getElementById("app-search"),
+    "Escape on filtered-out deep-linked modal must fall back to #app-search",
+  );
+
+  // 3. popstate navigation from clean page with activeElement on body -> visible row trigger
+  const { window: popWin, document: popDoc } = await openPage(t);
+  const popDialog = popDoc.getElementById("app-detail-dialog");
+  assert.equal(popDoc.activeElement, popDoc.body);
+
+  popWin.history.pushState(null, "", "/apps/?app=subghz_remote");
+  popWin.dispatchEvent(new popWin.PopStateEvent("popstate"));
+  assert.equal(popDialog.hasAttribute("open"), true);
+  assert.equal(popDoc.activeElement, popDoc.getElementById("app-detail-close"));
+
+  // Switching an already-open modal via popstate keeps the original focus record intact
+  popWin.history.pushState(null, "", "/apps/?app=nfc_magic");
+  popWin.dispatchEvent(new popWin.PopStateEvent("popstate"));
+  assert.equal(popDialog.hasAttribute("open"), true);
+  assert.equal(popDoc.getElementById("app-detail-title").textContent, "NFC Magic");
+
+  popDoc.dispatchEvent(new popWin.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  assert.equal(popDialog.hasAttribute("open"), false);
+  const subTrigger = popDoc.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger');
+  assert.equal(
+    popDoc.activeElement,
+    subTrigger,
+    "Escape after popstate modal switch must restore original trigger focus record",
+  );
+
+  // 4. popstate navigation to filtered-out app while activeElement is body -> #app-search fallback
+  subTrigger.blur();
+  assert.equal(popDoc.activeElement, popDoc.body);
+  popWin.history.pushState(null, "", "/apps/?category=NFC&app=subghz_remote");
+  popWin.dispatchEvent(new popWin.PopStateEvent("popstate"));
+  assert.equal(popDialog.hasAttribute("open"), true);
+  assert.equal(popDoc.querySelector('[data-app-id="subghz_remote"]'), null);
+
+  popDoc.dispatchEvent(new popWin.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  assert.equal(popDialog.hasAttribute("open"), false);
+  assert.equal(
+    popDoc.activeElement,
+    popDoc.getElementById("app-search"),
+    "Escape after popstate to filtered-out app must fall back to #app-search",
+  );
+});
+

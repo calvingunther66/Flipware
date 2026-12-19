@@ -33,12 +33,60 @@ const EXT_RESTORE_TEMP_TAR = "/ext/.flipware-ext-restore.tar";
 const EXT_UPLOAD_TEMP_TGZ = "/ext/.flipware-ext-upload.tgz";
 const TAR_UPLOAD_MIN_ITEMS = 4;
 export const MAX_EDITOR_BYTES = 512 * 1024;
+export const HIDDEN_FILES_STORAGE_KEY = "flipware.files.showHidden";
+export const LAST_PATH_STORAGE_KEY = "flipware.files.lastPath";
 const EDITOR_UPDATE_DEBOUNCE_MS = 150;
 const textEncoder = new TextEncoder();
 export const EDITABLE_EXTENSIONS = new Set([
   ".sub", ".ir", ".nfc", ".rfid", ".ibtn",
   ".txt", ".js", ".json", ".md", ".log", ".cfg", ".ini",
 ]);
+
+function readStorageItem(key) {
+  try {
+    return typeof window !== "undefined" && window.localStorage ? window.localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStorageItem(key, value) {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem(key, value);
+    }
+  } catch {
+    /* ignore restricted or full localStorage */
+  }
+}
+
+function removeStorageItem(key) {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    /* ignore restricted localStorage */
+  }
+}
+
+function parseSavedPath(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  let root = null;
+  if (trimmed === "/ext" || trimmed.startsWith("/ext/")) root = "/ext";
+  else if (trimmed === "/int" || trimmed.startsWith("/int/")) root = "/int";
+  else return null;
+  if (trimmed === root) return { root, path: root };
+  const rel = trimmed.slice(root.length + 1);
+  const parts = rel.split("/");
+  if (parts.some((seg) => !seg || seg === "." || seg === "..")) return null;
+  return { root, path: trimmed };
+}
+
+function isHiddenEntry(entry) {
+  return typeof entry?.name === "string" && entry.name.startsWith(".");
+}
 
 const state = {
   transport: null,
@@ -51,6 +99,7 @@ const state = {
   selected: new Set(), // full paths in current dir
   sortBy: "name",
   sortDir: "asc",
+  showHidden: readStorageItem(HIDDEN_FILES_STORAGE_KEY) === "true",
   busy: false,
   pendingRestore: null, // { fileName, rawBytes, entries }
   editor: null, // { entry, fullPath, originalText, dirty }
@@ -379,6 +428,11 @@ function refreshControls() {
   disconnectBtn.disabled = state.busy || connection.connecting;
   $("root-ext").disabled = state.busy || !connected;
   $("root-int").disabled = state.busy || !connected;
+  if ($("refresh-btn")) $("refresh-btn").disabled = state.busy || !connected;
+  if ($("toggle-hidden-btn")) {
+    $("toggle-hidden-btn").disabled = state.busy || !connected;
+    $("toggle-hidden-btn").setAttribute("aria-pressed", String(state.showHidden));
+  }
   $("upload-btn").disabled = state.busy || !connected;
   $("upload-folder-btn").disabled = state.busy || !connected;
   $("mkdir-btn").disabled = state.busy || !connected;
@@ -456,9 +510,13 @@ function renderBreadcrumbs() {
   });
 }
 
+function visibleEntries() {
+  return state.showHidden ? state.entries : state.entries.filter((entry) => !isHiddenEntry(entry));
+}
+
 function sortedEntries() {
   const dir = state.sortDir === "asc" ? 1 : -1;
-  return [...state.entries].sort((a, b) => {
+  return [...visibleEntries()].sort((a, b) => {
     if (state.sortBy === "type") {
       if (a.type !== b.type) return (a.type === "DIR" ? -1 : 1) * dir;
       return a.name.localeCompare(b.name);
@@ -512,7 +570,12 @@ function renderTable() {
     tr.className = "empty-row";
     const td = document.createElement("td");
     td.colSpan = 5;
-    td.textContent = "This folder is empty.";
+    const hiddenCount = state.entries.length;
+    if (!state.showHidden && hiddenCount > 0) {
+      td.textContent = `No visible items (${hiddenCount} hidden item${hiddenCount === 1 ? "" : "s"}). Enable Hidden files to view them.`;
+    } else {
+      td.textContent = "This folder is empty.";
+    }
     tr.append(td);
     tbody.append(tr);
   }
@@ -637,7 +700,7 @@ function renderTable() {
 function syncSelectAll() {
   const all = $("select-all");
   if (all) {
-    const totalCount = state.entries.length;
+    const totalCount = visibleEntries().length;
     const selectedCount = state.selected.size;
     all.disabled = state.busy || totalCount === 0;
     all.checked = totalCount > 0 && selectedCount === totalCount;
@@ -702,10 +765,25 @@ const connection = new FlipperConnection({
     state.session = session;
     state.device = device;
     if (remote) await remote.attachSession(session);
-    state.root = "/ext";
-    state.path = "/ext";
+    const saved = parseSavedPath(readStorageItem(LAST_PATH_STORAGE_KEY));
+    const initialRoot = saved ? saved.root : "/ext";
+    const initialPath = saved ? saved.path : "/ext";
+    state.root = initialRoot;
+    state.path = initialPath;
     track("files_connect", { result: "ok" });
-    await loadDirectory("/ext", { refreshStorage: true });
+    if (initialPath !== "/ext") {
+      try {
+        await loadDirectory(initialPath, { refreshStorage: true });
+      } catch (err) {
+        log("warn", `Saved path ${initialPath} unavailable (${err.message}); falling back to /ext`);
+        removeStorageItem(LAST_PATH_STORAGE_KEY);
+        state.root = "/ext";
+        state.path = "/ext";
+        await loadDirectory("/ext", { refreshStorage: true });
+      }
+    } else {
+      await loadDirectory("/ext", { refreshStorage: true });
+    }
     setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
     renderAll();
   },
@@ -778,6 +856,30 @@ async function loadDirectory(targetPath, { refreshStorage = false } = {}) {
   state.path = targetPath;
   state.entries = entries;
   state.selected.clear();
+  writeStorageItem(LAST_PATH_STORAGE_KEY, targetPath);
+}
+
+async function refreshCurrentDirectory() {
+  if (!state.session || state.busy) return;
+  await runBusy(async () => {
+    await loadDirectory(state.path, { refreshStorage: true });
+  });
+}
+
+function toggleHiddenFiles() {
+  if (!state.session || state.busy) return;
+  state.showHidden = !state.showHidden;
+  writeStorageItem(HIDDEN_FILES_STORAGE_KEY, String(state.showHidden));
+  if (!state.showHidden) {
+    for (const entry of state.entries) {
+      if (isHiddenEntry(entry)) {
+        state.selected.delete(joinPath(state.path, entry.name));
+      }
+    }
+  }
+  const btn = $("toggle-hidden-btn");
+  if (btn) btn.setAttribute("aria-pressed", String(state.showHidden));
+  renderTable();
 }
 
 async function navigateTo(targetPath) {
@@ -1959,6 +2061,8 @@ function init() {
   for (const id of [
     "root-ext",
     "root-int",
+    "refresh-btn",
+    "toggle-hidden-btn",
     "upload-btn",
     "upload-folder-btn",
     "mkdir-btn",
@@ -1989,6 +2093,8 @@ function init() {
   if (liveScreenBtn) liveScreenBtn.addEventListener("click", () => remote.openModal(liveScreenBtn));
   $("root-ext").addEventListener("click", () => switchRoot("/ext"));
   $("root-int").addEventListener("click", () => switchRoot("/int"));
+  if ($("refresh-btn")) $("refresh-btn").addEventListener("click", refreshCurrentDirectory);
+  if ($("toggle-hidden-btn")) $("toggle-hidden-btn").addEventListener("click", toggleHiddenFiles);
 
   $("upload-btn").addEventListener("click", () => {
     $("upload-input").value = "";
@@ -2087,10 +2193,62 @@ function init() {
     const checked = $("select-all").checked;
     state.selected.clear();
     if (checked) {
-      for (const e of state.entries) state.selected.add(joinPath(state.path, e.name));
+      for (const e of visibleEntries()) state.selected.add(joinPath(state.path, e.name));
     }
     renderTable();
   });
+
+  const fileTable = $("file-explorer-table");
+  if (fileTable) {
+    fileTable.addEventListener("keydown", (e) => {
+      if (!state.session || state.busy) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      if (document.querySelector("dialog[open]")) return;
+      const tbody = $("file-list");
+      const active = document.activeElement;
+      if (!tbody || !active || !tbody.contains(active)) return;
+      if (active.matches('input:not([type="checkbox"]), textarea, select')) return;
+
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        const rows = [...tbody.querySelectorAll("tr:not(.empty-row)")];
+        if (!rows.length) return;
+        const currentIdx = focusedRowIndex();
+        const nextIdx =
+          e.key === "ArrowDown"
+            ? currentIdx < 0
+              ? 0
+              : Math.min(currentIdx + 1, rows.length - 1)
+            : currentIdx <= 0
+              ? 0
+              : currentIdx - 1;
+        const target = nearestRowControl(nextIdx);
+        if (target) {
+          e.preventDefault();
+          target.focus();
+        }
+        return;
+      }
+
+      if (e.key === "Enter") {
+        if (active.matches("button:not(.entry-link), a[href]")) return;
+        const tr = active.closest("tr");
+        if (!tr || tr.classList.contains("empty-row")) return;
+        const primary = tr.querySelector(".entry-link");
+        if (primary && !primary.disabled) {
+          e.preventDefault();
+          primary.click();
+        }
+        return;
+      }
+
+      if (e.key === "Backspace") {
+        if (state.path !== state.root) {
+          e.preventDefault();
+          navigateTo(parentPath(state.path, state.root));
+        }
+      }
+    });
+  }
 
   for (const btn of document.querySelectorAll(".sort-btn")) {
     btn.addEventListener("click", () => {
