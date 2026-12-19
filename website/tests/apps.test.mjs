@@ -8,6 +8,7 @@ import { RpcSession, RpcError } from "../public/js/flipper/rpc.js";
 import { encodeMain, MAIN } from "../public/js/flipper/protobuf.js";
 import {
   APPS_DIR,
+  SD_FREE_SPACE_MARGIN,
   CATEGORIES,
   AppInstallError,
   checkApiCompatibility,
@@ -360,4 +361,81 @@ test("sortApps('name') performs locale-aware base-sensitivity stable sorting", (
     apps.map((a) => a.id),
     ["e2", "z", "e1", "a_upper", "a_lower", "b"],
   );
+});
+
+test("installApp rejects with NO_FREE_SPACE before calling mkdir or writeFile when sdFree is below size + 32 KiB", async () => {
+  const { flipper, session } = await connectMock();
+  const bytes = new Uint8Array(8 * 1024);
+  bytes.fill(0x42);
+  const app = {
+    id: "nfc_magic",
+    name: "NFC Magic",
+    category: "NFC",
+    sd_category: "NFC",
+    file: "nfc_magic.fap",
+    sha256: sha256(bytes),
+    md5: md5(bytes),
+  };
+
+  assert.equal(SD_FREE_SPACE_MARGIN, 32 * 1024);
+  const required = bytes.length + SD_FREE_SPACE_MARGIN;
+  flipper.received.length = 0;
+
+  await assert.rejects(
+    () => installApp(session, app, { fetchBinary: async () => bytes, sdFree: required - 1 }),
+    (err) =>
+      err instanceof AppInstallError &&
+      err.code === "NO_FREE_SPACE" &&
+      err.required === required &&
+      err.available === required - 1 &&
+      /Not enough free space/i.test(err.message),
+  );
+
+  const storageRpcs = flipper.received.filter(
+    (m) => m.content === "storageMkdirRequest" || m.content === "storageWriteRequest",
+  );
+  assert.equal(storageRpcs.length, 0, "must not call mkdir or writeFile when free space is insufficient");
+  assert.equal(flipper.files.size, 0);
+
+  // Also supports async getFreeSpace() callback and succeeds at exact boundary
+  let queried = 0;
+  const res = await installApp(session, app, {
+    fetchBinary: async () => bytes,
+    getFreeSpace: async () => {
+      queried++;
+      return required;
+    },
+  });
+  assert.equal(queried, 1);
+  assert.equal(res.path, `${APPS_DIR}/NFC/nfc_magic.fap`);
+  assert.deepEqual(flipper.files.get(`${APPS_DIR}/NFC/nfc_magic.fap`), bytes);
+  await session.stop();
+});
+
+test("installApp leaves existing installed .fap untouched when update fails pre-write free-space check", async () => {
+  const { flipper, session } = await connectMock();
+  const targetPath = `${APPS_DIR}/NFC/nfc_magic.fap`;
+  const oldBytes = enc.encode("\x7fELF-old-version");
+  const newBytes = new Uint8Array(16 * 1024);
+  newBytes.fill(0x99);
+  flipper.dirs.add(APPS_DIR);
+  flipper.dirs.add(`${APPS_DIR}/NFC`);
+  flipper.files.set(targetPath, oldBytes);
+
+  const app = {
+    id: "nfc_magic",
+    name: "NFC Magic",
+    category: "NFC",
+    sd_category: "NFC",
+    file: "nfc_magic.fap",
+    sha256: sha256(newBytes),
+    md5: md5(newBytes),
+  };
+
+  await assert.rejects(
+    () => installApp(session, app, { fetchBinary: async () => newBytes, sdFree: 10 * 1024 }),
+    (err) => err instanceof AppInstallError && err.code === "NO_FREE_SPACE",
+  );
+  assert.deepEqual(flipper.files.get(targetPath), oldBytes, "existing .fap must remain intact on NO_FREE_SPACE");
+  await session.stop();
 });
