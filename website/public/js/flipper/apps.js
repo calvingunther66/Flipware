@@ -98,6 +98,19 @@ export function getAppStatus(app, installedMap) {
   return "installed";
 }
 
+const searchHaystackCache = new WeakMap();
+const nameCollator = new Intl.Collator(undefined, { sensitivity: "base" });
+
+function getSearchHaystack(app) {
+  if (!app || typeof app !== "object") return "";
+  let hay = searchHaystackCache.get(app);
+  if (hay === undefined) {
+    hay = `${app.name || ""} ${app.description || ""} ${app.category || ""} ${app.file || ""} ${app.author || ""} ${app.alias || ""}`.toLowerCase();
+    searchHaystackCache.set(app, hay);
+  }
+  return hay;
+}
+
 /**
  * Filter catalog apps by category, install status, and search query.
  */
@@ -113,8 +126,7 @@ export function filterApps(apps, { query = "", category = "All", status = "all",
       if (st === "updates" && appStatus !== "outdated") return false;
     }
     if (!q) return true;
-    const hay = `${app.name || ""} ${app.description || ""} ${app.category || ""} ${app.file || ""} ${app.author || ""} ${app.alias || ""}`.toLowerCase();
-    return hay.includes(q);
+    return getSearchHaystack(app).includes(q);
   });
 }
 
@@ -128,9 +140,7 @@ export function sortApps(apps, sortBy = "popular") {
     return list.sort((a, b) => (Number(b?.updated_at) || 0) - (Number(a?.updated_at) || 0));
   }
   if (sortBy === "name") {
-    return list.sort((a, b) =>
-      String(a?.name || "").localeCompare(String(b?.name || ""), undefined, { sensitivity: "base" }),
-    );
+    return list.sort((a, b) => nameCollator.compare(String(a?.name || ""), String(b?.name || "")));
   }
   return list.sort((a, b) => (Number(b?.downloads) || 0) - (Number(a?.downloads) || 0));
 }

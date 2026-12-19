@@ -3,6 +3,8 @@
 // structural list rebuilds (WCAG 2.2 SC 2.4.3 / Technique G59).
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { pushAnnouncementHost, popAnnouncementHost } from "../a11y-announce.js";
+
 function getDoc(el) {
   return el?.ownerDocument || (typeof document !== "undefined" ? document : null);
 }
@@ -133,6 +135,25 @@ function readElementFocusKey(el, container = null) {
  */
 export function createDialogFocus({ container = null, fallback = null } = {}) {
   const records = new WeakMap();
+  const closeListeners = new WeakMap();
+
+  function detachCloseListener(dialog) {
+    const listener = closeListeners.get(dialog);
+    if (listener && typeof dialog.removeEventListener === "function") {
+      dialog.removeEventListener("close", listener);
+    }
+    closeListeners.delete(dialog);
+  }
+
+  function attachCloseListener(dialog) {
+    if (closeListeners.has(dialog) || typeof dialog.addEventListener !== "function") return;
+    const onClose = () => {
+      closeListeners.delete(dialog);
+      popAnnouncementHost(dialog);
+    };
+    closeListeners.set(dialog, onClose);
+    dialog.addEventListener("close", onClose, { once: true });
+  }
 
   function capture(dialog, { container: overrideContainer = null, trigger = null } = {}) {
     if (!dialog) return null;
@@ -157,14 +178,23 @@ export function createDialogFocus({ container = null, fallback = null } = {}) {
     if (!dialog) return;
     capture(dialog, options);
     if (typeof dialog.showModal === "function") {
-      if (!dialog.open) dialog.showModal();
+      if (!dialog.open) {
+        try {
+          dialog.showModal();
+        } catch {
+          dialog.setAttribute("open", "");
+          dialog.hidden = false;
+        }
+      }
     } else {
       dialog.setAttribute("open", "");
       dialog.hidden = false;
     }
+    pushAnnouncementHost(dialog);
+    attachCloseListener(dialog);
   }
 
-  function close(dialog, { fallback: overrideFallback = null } = {}) {
+  function close(dialog, { fallback: overrideFallback = null, restoreFocus = true } = {}) {
     if (!dialog) return false;
     const doc = getDoc(dialog);
     const active = doc?.activeElement || null;
@@ -172,15 +202,25 @@ export function createDialogFocus({ container = null, fallback = null } = {}) {
       !active || active === doc?.body || active === doc?.documentElement || isWithin(dialog, active);
 
     if (typeof dialog.close === "function") {
-      if (dialog.open) dialog.close();
+      if (dialog.open) {
+        try {
+          dialog.close();
+        } catch {
+          dialog.removeAttribute("open");
+          dialog.hidden = true;
+        }
+      }
     } else {
       dialog.removeAttribute("open");
       dialog.hidden = true;
     }
 
+    detachCloseListener(dialog);
+    popAnnouncementHost(dialog);
+
     const record = records.get(dialog);
     records.delete(dialog);
-    if (!focusInDialog || !record) return false;
+    if (!restoreFocus || !focusInDialog || !record) return false;
 
     if (record.trigger && isFocusable(record.trigger)) {
       record.trigger.focus();

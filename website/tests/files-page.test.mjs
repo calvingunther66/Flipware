@@ -673,10 +673,15 @@ test("/files/ keeps #stage outside #progress[hidden] without aria-live and annou
   $("restore-input").dispatchEvent(new window.Event("change"));
   await until(() => !$("restore-start").disabled, "restore parsed");
 
-  const polite = $("a11y-announce-polite");
-  assert.ok(polite, "shared polite announcer mounted");
-  assert.equal(polite.textContent, $("restore-summary").textContent);
-  assert.match(polite.textContent, /Ready: 1 file, 1 folder/);
+  const restoreDialog = $("restore-dialog");
+  const modalPolite = restoreDialog.querySelector('[role="status"][aria-live="polite"]');
+  assert.ok(modalPolite, "modal polite announcer mounted inside open #restore-dialog");
+  assert.equal(modalPolite.textContent, $("restore-summary").textContent);
+  assert.match(modalPolite.textContent, /Ready: 1 file, 1 folder/);
+
+  // Closing #restore-dialog cleans up modal regions so future announcements return to document.body.
+  restoreDialog.querySelector("[data-modal-cancel]").click();
+  assert.equal(restoreDialog.querySelector('[data-a11y-announce="polite"]'), null);
 });
 
 function makeFakeFile(name, content, webkitRelativePath = "") {
@@ -888,11 +893,12 @@ test("modal editor opens editable files, guards unsaved changes, saves edits, an
   assert.equal($("editor-dirty").hidden, true);
   assert.equal($("editor-meta").textContent, "14 B · UTF-8");
 
-  // Edit text -> dirty badge appears and byte counter updates
+  // Edit text -> dirty badge appears immediately and byte counter updates after debounce
   $("editor-textarea").value = "hello flipware updated!";
   $("editor-textarea").dispatchEvent(new window.Event("input"));
   assert.equal($("editor-dirty").hidden, false);
-  assert.equal($("editor-meta").textContent, "23 B · UTF-8");
+  assert.equal($("editor-meta").textContent, "14 B · UTF-8");
+  await until(() => $("editor-meta").textContent === "23 B · UTF-8", "debounced byte counter");
 
   // Attempting to close via Escape (cancel) prompts for discard; cancelling keeps editor open
   $("editor-dialog").dispatchEvent(new window.Event("cancel", { cancelable: true }));
@@ -1428,7 +1434,12 @@ test("Inspect and Edit on raw .sub and .ir files render waveform preview, syntax
   $("editor-textarea").value = updatedSub;
   $("editor-textarea").dispatchEvent(new window.Event("input"));
   assert.equal($("editor-dirty").hidden, false);
-  assert.equal($("waveform-meta").textContent, "RAW · 433.92 MHz · OOK 650 · 6 pulses", "waveform updates live on edit");
+  assert.equal($("editor-code-wrap").dataset.highlightPending, "true");
+  await until(
+    () => $("waveform-meta").textContent === "RAW · 433.92 MHz · OOK 650 · 6 pulses",
+    "waveform updates live after debounce",
+  );
+  assert.equal($("editor-code-wrap").dataset.highlightPending, undefined);
 
   $("editor-save").click();
   await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved garage_door.sub"), "saved updated .sub");
@@ -1886,6 +1897,242 @@ test("upload falls back on unimplemented protobufVersion, tarExtract ERROR_NOT_I
   assert.equal(new TextDecoder().decode(lowSpace.flipper.files.get("/ext/fb/f4.txt")), "four");
 });
 
+test("debounces editor highlight, gutter, byte-count, and waveform updates while preserving zoom and cancelling timers on save/close", async () => {
+  const rawSub = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    "RAW_Data: 512 -504 1024 -512",
+  ].join("\n");
+
+  const { window, $, flipper } = await openFilesPage({
+    seed: (f) => {
+      f.files.set("/ext/garage_door.sub", new TextEncoder().encode(rawSub));
+    },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length === 1, "connected");
+
+  const openInspect = async () => {
+    const subRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("garage_door.sub"));
+    const inspectBtn = [...subRow.querySelectorAll(".action-link")].find((b) => b.textContent === "Inspect");
+    inspectBtn.click();
+    await until(() => $("editor-dialog").hasAttribute("open"), "sub editor opened");
+  };
+
+  await openInspect();
+  assert.equal($("editor-code-wrap").dataset.highlighted, "true");
+  assert.equal($("editor-code-wrap").dataset.highlightPending, undefined);
+
+  // Zoom in before editing
+  $("waveform-zoom-in").click();
+  assert.equal($("waveform-zoom-out").disabled, false);
+  assert.equal($("waveform-reset").disabled, false);
+
+  // Spy on highlight innerHTML and gutter textContent mutations
+  const codeEl = $("editor-highlight-code");
+  const gutterEl = $("editor-gutter");
+  const innerHtmlDesc = Object.getOwnPropertyDescriptor(window.Element.prototype, "innerHTML");
+  const textContentDesc = Object.getOwnPropertyDescriptor(window.Node.prototype, "textContent");
+  let highlightRenders = 0;
+  let gutterUpdates = 0;
+
+  Object.defineProperty(codeEl, "innerHTML", {
+    configurable: true,
+    get() {
+      return innerHtmlDesc.get.call(this);
+    },
+    set(v) {
+      highlightRenders++;
+      return innerHtmlDesc.set.call(this, v);
+    },
+  });
+  Object.defineProperty(gutterEl, "textContent", {
+    configurable: true,
+    get() {
+      return textContentDesc.get.call(this);
+    },
+    set(v) {
+      gutterUpdates++;
+      return textContentDesc.set.call(this, v);
+    },
+  });
+
+  // Burst of 5 same-line input events -> synchronous dirty + pending flag, single coalesced recomputation
+  const initialMeta = $("editor-meta").textContent;
+  for (let i = 1; i <= 5; i++) {
+    $("editor-textarea").value = rawSub + ` ${100 * i} -${100 * i}`;
+    $("editor-textarea").dispatchEvent(new window.Event("input"));
+  }
+  assert.equal($("editor-dirty").hidden, false, "dirty badge updates synchronously");
+  assert.equal($("editor-code-wrap").dataset.highlightPending, "true", "highlight pending during debounce");
+  assert.equal($("editor-meta").textContent, initialMeta, "byte count deferred until debounce");
+  assert.equal(highlightRenders, 0, "no synchronous highlight rebuild on burst");
+  assert.equal(gutterUpdates, 0, "no synchronous gutter rebuild on burst");
+
+  await until(() => $("editor-code-wrap").dataset.highlightPending === undefined, "debounced flush completed");
+  assert.equal(highlightRenders, 1, "burst coalesced into a single highlight render");
+  assert.equal(gutterUpdates, 0, "gutter rebuild skipped when line count is unchanged");
+  assert.equal($("waveform-meta").textContent, "RAW · 433.92 MHz · OOK 650 · 6 pulses");
+  assert.equal($("waveform-zoom-out").disabled, false, "waveform zoom preserved across live edit");
+  assert.equal($("waveform-reset").disabled, false, "waveform reset stays enabled when zoomed");
+
+  // Adding a line updates the gutter once
+  const multiLineSub = rawSub + "\nRAW_Data: 256 -256";
+  $("editor-textarea").value = multiLineSub;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  await until(() => $("editor-code-wrap").dataset.highlightPending === undefined, "multiline debounced flush");
+  assert.equal(highlightRenders, 2);
+  assert.equal(gutterUpdates, 1, "gutter rebuilt when line count changed");
+  assert.equal(gutterEl.textContent, "1\n2\n3\n4\n5\n6\n7");
+
+  // Switching from valid RAW capture to empty pulse text hides stage and shows empty message even with preserveView
+  const noPulseSub = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+  ].join("\n");
+  $("editor-textarea").value = noPulseSub;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  await until(() => $("waveform-stage").hidden === true && $("waveform-empty").hidden === false, "empty waveform shown");
+
+  // Saving during a pending debounce writes latest text and cancels pending timer
+  const savedSub = rawSub + "\nRAW_Data: 300 -300";
+  const rendersBeforeSave = highlightRenders;
+  $("editor-textarea").value = savedSub;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  assert.equal($("editor-code-wrap").dataset.highlightPending, "true");
+  $("editor-save").click();
+  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved garage_door.sub"), "saved during debounce");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/garage_door.sub")), savedSub);
+  assert.equal($("editor-code-wrap").dataset.highlightPending, undefined);
+  await new Promise((r) => setTimeout(r, 220));
+  assert.equal(highlightRenders, rendersBeforeSave, "pending debounce timer cancelled on save");
+
+  // Re-opening resets waveform zoom to default, and closing cancels pending debounce timer
+  await openInspect();
+  assert.equal($("waveform-zoom-out").disabled, true, "openEditor resets waveform zoom to default");
+  const rendersBeforeClose = highlightRenders;
+  $("editor-textarea").value = savedSub + " 128 -128";
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  assert.equal($("editor-code-wrap").dataset.highlightPending, "true");
+  $("editor-close").click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  $("confirm-ok").click();
+  await until(() => !$("editor-dialog").hasAttribute("open"), "closed after discard");
+  assert.equal($("editor-code-wrap").dataset.highlightPending, undefined);
+  await new Promise((r) => setTimeout(r, 220));
+  assert.equal(highlightRenders, rendersBeforeClose, "pending debounce timer cancelled on close");
+});
+
+test("saveEditor flushes pending highlight, byte-count, and waveform updates when save aborts within debounce window", async () => {
+  const rawSub = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    "RAW_Data: 512 -504 1024 -512",
+  ].join("\n");
+
+  const { window, $, flipper } = await openFilesPage({
+    seed: (f) => {
+      f.files.set("/ext/abort_test.sub", new TextEncoder().encode(rawSub));
+      f.files.set("/int/abort_int.sub", new TextEncoder().encode(rawSub));
+    },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length === 1, "connected");
+
+  const openEditRow = async (name) => {
+    const row = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes(name));
+    const editBtn = [...row.querySelectorAll(".action-link")].find((b) => b.textContent === "Edit");
+    editBtn.click();
+    await until(() => $("editor-dialog").hasAttribute("open"), `${name} editor opened`);
+  };
+
+  // 1. Over-512 KB early exit within debounce window flushes pending highlight and byte count
+  await openEditRow("abort_test.sub");
+  const initialMeta = $("editor-meta").textContent;
+  const oversizedText = rawSub + "\n# " + "A".repeat(512 * 1024);
+  $("editor-textarea").value = oversizedText;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  assert.equal($("editor-code-wrap").dataset.highlightPending, "true");
+  assert.equal($("editor-meta").textContent, initialMeta);
+  $("editor-save").click();
+  await until(() => $("editor-error").textContent.includes("512 KB"), "oversized error shown");
+  assert.equal($("editor-dialog").hasAttribute("open"), true, "editor remains open on size error");
+  assert.equal($("editor-code-wrap").dataset.highlightPending, undefined, "highlightPending cleared on size error");
+  assert.notEqual($("editor-meta").textContent, initialMeta, "byte count flushed on size error");
+  assert.ok($("editor-highlight-code").textContent.includes("AAAA"), "highlight HTML refreshed on size error");
+
+  // 2. writeFile failure within debounce window flushes pending highlight, byte count, and waveform
+  const origHandle = flipper._handle.bind(flipper);
+  flipper._handle = (m) => {
+    if (m.content === "storageWriteRequest") {
+      flipper._reply(m.commandId, undefined, { status: 6 }); // ERROR_STORAGE_INTERNAL
+      return;
+    }
+    return origHandle(m);
+  };
+  const writeFailText = rawSub + " 222 -222";
+  $("editor-textarea").value = writeFailText;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  assert.equal($("editor-code-wrap").dataset.highlightPending, "true");
+  $("editor-save").click();
+  await until(
+    () => $("editor-error").classList.contains("bad") && !$("editor-error").textContent.includes("512 KB"),
+    "write error shown",
+  );
+  assert.equal($("editor-dialog").hasAttribute("open"), true, "editor remains open on write failure");
+  assert.equal($("editor-code-wrap").dataset.highlightPending, undefined, "highlightPending cleared on write failure");
+  assert.equal(
+    $("editor-meta").textContent,
+    `${new TextEncoder().encode(writeFailText).length} B · UTF-8`,
+    "byte count flushed on write failure",
+  );
+  assert.ok($("editor-highlight-code").textContent.includes("222 -222"), "highlight HTML refreshed on write failure");
+  assert.equal($("waveform-meta").textContent, "RAW · 433.92 MHz · OOK 650 · 6 pulses", "waveform flushed on write failure");
+
+  // Restore normal write handling and close /ext editor
+  flipper._handle = origHandle;
+  $("editor-close").click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  $("confirm-ok").click();
+  await until(() => !$("editor-dialog").hasAttribute("open"), "closed /ext editor");
+
+  // 3. /int save confirmation cancelled within debounce window flushes pending highlight, byte count, and waveform
+  $("root-int").click();
+  await until(
+    () => $("root-int").getAttribute("aria-pressed") === "true" && $("file-list").textContent.includes("abort_int.sub"),
+    "switched to /int",
+  );
+  await openEditRow("abort_int.sub");
+  const intInitialMeta = $("editor-meta").textContent;
+  const intEditedText = rawSub + " 333 -333";
+  $("editor-textarea").value = intEditedText;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  assert.equal($("editor-code-wrap").dataset.highlightPending, "true");
+  assert.equal($("editor-meta").textContent, intInitialMeta);
+  $("editor-save").click();
+  await until(() => $("confirm-dialog").hasAttribute("open"), "/int confirm dialog opened");
+  $("confirm-cancel").click();
+  await until(() => !$("confirm-dialog").hasAttribute("open"), "/int confirm dialog cancelled");
+  assert.equal($("editor-dialog").hasAttribute("open"), true, "editor remains open after cancelling /int confirm");
+  assert.equal($("editor-code-wrap").dataset.highlightPending, undefined, "highlightPending cleared on /int cancel");
+  assert.equal(
+    $("editor-meta").textContent,
+    `${new TextEncoder().encode(intEditedText).length} B · UTF-8`,
+    "byte count flushed on /int cancel",
+  );
+  assert.ok($("editor-highlight-code").textContent.includes("333 -333"), "highlight HTML refreshed on /int cancel");
+  assert.equal($("waveform-meta").textContent, "RAW · 433.92 MHz · OOK 650 · 6 pulses", "waveform flushed on /int cancel");
+});
+
 test("waveform preview exposes WCAG 2.2 pan buttons, keyboard pulse stepping, Escape dismissal, ARIA, and polite status", async () => {
   const askRaw = "500 -500 1000 -500 250 -750 600 -400 800 -200 300 -700";
   const { window, $ } = await openFilesPage({
@@ -1955,9 +2202,9 @@ test("waveform preview exposes WCAG 2.2 pan buttons, keyboard pulse stepping, Es
   canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
   assert.equal($("waveform-tooltip-text").textContent, "Pulse 12 of 12 · Low -700 µs");
 
-  // Debounced announcePolite also receives the latest status message
+  // Debounced announcePolite routes to the active modal polite live region inside #editor-dialog
   await until(
-    () => window.document.getElementById("a11y-announce-polite")?.textContent === "Pulse 12 of 12, low, -700 µs",
+    () => $("editor-dialog").querySelector('[data-a11y-announce="polite"]')?.textContent === "Pulse 12 of 12, low, -700 µs",
     "debounced polite announcement",
   );
 

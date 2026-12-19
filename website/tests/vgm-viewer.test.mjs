@@ -589,7 +589,7 @@ test("/vgm/ links to Flipware BOOTSEL flashing docs and shows explicit notice wh
 
   assert.equal(
     noUf2.$("vgm-update-guide").getAttribute("href"),
-    "https://github.com/calvingunther66/flipware/blob/dev/documentation/Install.md#install-video-game-module-firmware",
+    "/docs/install/#install-video-game-module-firmware",
   );
   assert.equal(noUf2.$("vgm-download-uf2").getAttribute("href"), "/releases/");
   assert.equal(noUf2.$("vgm-download-uf2").textContent, "Browse releases (no .uf2 yet)");

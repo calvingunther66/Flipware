@@ -9,6 +9,8 @@ import {
   announcePolite,
   announceAssertive,
   clearAnnouncements,
+  pushAnnouncementHost,
+  popAnnouncementHost,
 } from "../public/js/a11y-announce.js";
 
 function setupDom() {
@@ -165,4 +167,106 @@ test("clearAnnouncements cancels pending timers and clears text while keeping re
   // Same message can now be announced again after clearAnnouncements()
   announcePolite("Initial polite");
   assert.equal(polite().textContent, "Initial polite");
+});
+
+test("pushAnnouncementHost and popAnnouncementHost stack modal live regions and restore to document.body", () => {
+  const { document, polite, assertive } = setupDom();
+
+  const dialog1 = document.createElement("dialog");
+  const dialog2 = document.createElement("dialog");
+  document.body.append(dialog1, dialog2);
+
+  announcePolite("Body polite");
+  announceAssertive("Body alert");
+  assert.equal(polite().textContent, "Body polite");
+  assert.equal(assertive().textContent, "Body alert");
+
+  // Push first modal: mounts polite and assertive .sr-only regions immediately
+  pushAnnouncementHost(dialog1);
+  const d1Polite = dialog1.querySelector('[role="status"][aria-live="polite"]');
+  const d1Assertive = dialog1.querySelector('[role="alert"][aria-live="assertive"]');
+  assert.ok(d1Polite, "dialog1 polite region pre-mounted on push");
+  assert.ok(d1Assertive, "dialog1 assertive region pre-mounted on push");
+  assert.equal(d1Polite.className, "sr-only");
+  assert.equal(d1Polite.getAttribute("aria-atomic"), "true");
+  assert.equal(d1Assertive.className, "sr-only");
+  assert.equal(d1Assertive.getAttribute("aria-atomic"), "true");
+
+  // Announcements route to dialog1 without touching document.body regions
+  announcePolite("Modal 1 status");
+  announceAssertive("Modal 1 error");
+  assert.equal(d1Polite.textContent, "Modal 1 status");
+  assert.equal(d1Assertive.textContent, "Modal 1 error");
+  assert.equal(polite().textContent, "Body polite");
+  assert.equal(assertive().textContent, "Body alert");
+
+  // Push second stacked modal: routes to dialog2
+  pushAnnouncementHost(dialog2);
+  const d2Polite = dialog2.querySelector('[role="status"][aria-live="polite"]');
+  const d2Assertive = dialog2.querySelector('[role="alert"][aria-live="assertive"]');
+  assert.ok(d2Polite && d2Assertive);
+
+  // Same text as previous host is NOT suppressed after host switch
+  announcePolite("Modal 1 status");
+  announceAssertive("Modal 2 error");
+  assert.equal(d2Polite.textContent, "Modal 1 status");
+  assert.equal(d2Assertive.textContent, "Modal 2 error");
+
+  // clearAnnouncements clears active modal regions as well as body regions
+  clearAnnouncements();
+  assert.equal(d2Polite.textContent, "");
+  assert.equal(d2Assertive.textContent, "");
+  assert.equal(polite().textContent, "");
+
+  // Pop dialog2: cleans up dialog2 regions and restores routing to dialog1
+  popAnnouncementHost(dialog2);
+  assert.equal(dialog2.querySelector('[role="status"]'), null);
+  assert.equal(dialog2.querySelector('[role="alert"]'), null);
+
+  announcePolite("Back in modal 1");
+  assert.equal(d1Polite.textContent, "Back in modal 1");
+  assert.equal(polite().textContent, "");
+
+  // Pop dialog1: cleans up dialog1 regions and restores routing to document.body
+  popAnnouncementHost(dialog1);
+  assert.equal(dialog1.querySelector('[role="status"]'), null);
+  assert.equal(dialog1.querySelector('[role="alert"]'), null);
+
+  announcePolite("Back on body");
+  announceAssertive("Body alert restored");
+  assert.equal(polite().textContent, "Back on body");
+  assert.equal(assertive().textContent, "Body alert restored");
+});
+
+test("safety fallback detects unregistered dialog:modal and cleans up on native close event", () => {
+  const { window, document, polite } = setupDom();
+
+  const rawDialog = document.createElement("dialog");
+  rawDialog.setAttribute("open", "");
+  document.body.append(rawDialog);
+
+  // Simulate browser dialog:modal matching for an unregistered modal dialog
+  let isModalOpen = true;
+  const origQsa = document.querySelectorAll.bind(document);
+  document.querySelectorAll = (selector) => {
+    if (selector === "dialog:modal") {
+      return isModalOpen ? [rawDialog] : [];
+    }
+    return origQsa(selector);
+  };
+
+  announcePolite("Raw modal status");
+  const modalPolite = rawDialog.querySelector('[role="status"][aria-live="polite"]');
+  assert.ok(modalPolite, "fallback mounts live region inside unregistered dialog:modal");
+  assert.equal(modalPolite.textContent, "Raw modal status");
+  assert.equal(polite(), null, "body region was not touched while raw modal was open");
+
+  // Native close event pops the fallback host and restores routing to document.body
+  isModalOpen = false;
+  rawDialog.removeAttribute("open");
+  rawDialog.dispatchEvent(new window.Event("close"));
+  assert.equal(rawDialog.querySelector('[role="status"]'), null);
+
+  announcePolite("After raw modal closed");
+  assert.equal(polite().textContent, "After raw modal closed");
 });

@@ -981,6 +981,11 @@ async function recheckSd() {
 
 // ---- Step 3: install -----------------------------------------------------
 
+function setPostFlashNextStepsVisible(visible) {
+  const el = $("post-flash-next-steps");
+  if (el) el.hidden = !visible;
+}
+
 function setProgress(percent, { immediate = false } = {}) {
   const clamped = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
   const normalized = Math.round(clamped * 10) / 10;
@@ -1066,6 +1071,7 @@ function startPostRebootPolling({ reason = "install" } = {}) {
               ? `Reconnected after reboot. ${device.name} now reports ${device.firmware}.`
               : `Reconnected. ${device.name} now reports ${device.firmware}.`;
         setStatus("install-status", msg, "ok");
+        if (reason === "install") setPostFlashNextStepsVisible(true);
         refresh();
         return;
       }
@@ -1124,6 +1130,7 @@ async function install() {
       stopPolling();
       state.busy = true;
       $("install-status").dataset.sticky = "";
+      setPostFlashNextStepsVisible(false);
       refresh();
       try {
         if (!state.pkg && fromRelease()) {
