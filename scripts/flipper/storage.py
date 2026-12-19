@@ -6,6 +6,7 @@ import os
 import posixpath
 import sys
 import time
+from typing import Optional
 
 import serial
 
@@ -230,9 +231,16 @@ class FlipperStorage:
         for new_path in walk_dirs:
             yield from self.walk(new_path)
 
-    def send_file(self, filename_from: str, filename_to: str):
+    def send_file(
+        self,
+        filename_from: str,
+        filename_to: str,
+        exists: Optional[bool] = None,
+    ):
         """Send file from local device to Flipper"""
-        if self.exist_file(filename_to):
+        if exists is None:
+            exists = self.exist_file(filename_to)
+        if exists:
             self.remove(filename_to)
 
         with open(filename_from, "rb") as file:
@@ -418,35 +426,49 @@ class FlipperStorageOperations:
             f"* send_file_to_storage:  {local_file_path}->{flipper_file_path}, {force=}"
         )
         exists = self.storage.exist_file(flipper_file_path)
-        do_upload = not exists
-        if exists:
+        do_upload = force or not exists
+        if not do_upload:
             hash_local = self.storage.hash_local(local_file_path)
             hash_flipper = self.storage.hash_flipper(flipper_file_path)
             self.logger.debug(f"hash check: local {hash_local}, flipper {hash_flipper}")
-            do_upload = force or (hash_local != hash_flipper)
+            do_upload = hash_local != hash_flipper
 
         if do_upload:
             self.logger.info(f'Sending "{local_file_path}" to "{flipper_file_path}"')
-            self.storage.send_file(local_file_path, flipper_file_path)
+            self.storage.send_file(local_file_path, flipper_file_path, exists=exists)
 
     # make directory with exist check
-    def mkpath(self, flipper_dir_path: str):
-        path_components, dirs_to_create = flipper_dir_path.split("/"), []
-        while not self.storage.exist_dir(dir_path := "/".join(path_components)):
+    def mkpath(self, flipper_dir_path: str, verified_dirs: Optional[set[str]] = None):
+        normalized_path = flipper_dir_path.rstrip("/") or (
+            "/" if flipper_dir_path.startswith("/") else ""
+        )
+        path_components, dirs_to_create = normalized_path.split("/"), []
+        while True:
+            dir_path = "/".join(path_components)
+            if verified_dirs is not None and dir_path in verified_dirs:
+                break
+            if self.storage.exist_dir(dir_path):
+                if verified_dirs is not None:
+                    verified_dirs.add(dir_path)
+                break
             self.logger.debug(f'"{dir_path}" does not exist, will create')
             dirs_to_create.append(path_components.pop())
         for dir_to_create in reversed(dirs_to_create):
             path_components.append(dir_to_create)
-            self.storage.mkdir("/".join(path_components))
+            created_path = "/".join(path_components)
+            self.storage.mkdir(created_path)
+            if verified_dirs is not None:
+                verified_dirs.add(created_path)
 
     # send file or folder recursively
     def recursive_send(self, flipper_path: str, local_path: str, force: bool = False):
         if not os.path.exists(local_path):
             raise FlipperStorageException(f'"{local_path}" does not exist')
 
+        verified_dirs: set[str] = set()
         if os.path.isdir(local_path):
             # create parent dir
-            self.mkpath(flipper_path)
+            self.mkpath(flipper_path, verified_dirs=verified_dirs)
 
             for dirpath, dirnames, filenames in os.walk(local_path):
                 self.logger.debug(f'Processing directory "{os.path.normpath(dirpath)}"')
@@ -460,7 +482,7 @@ class FlipperStorageOperations:
                     flipper_dir_path = os.path.normpath(flipper_dir_path).replace(
                         os.sep, "/"
                     )
-                    self.mkpath(flipper_dir_path)
+                    self.mkpath(flipper_dir_path, verified_dirs=verified_dirs)
 
                 # send files
                 for filename in filenames:
@@ -471,7 +493,7 @@ class FlipperStorageOperations:
                     local_file_path = os.path.normpath(os.path.join(dirpath, filename))
                     self.send_file_to_storage(flipper_file_path, local_file_path, force)
         else:
-            self.mkpath(posixpath.dirname(flipper_path))
+            self.mkpath(posixpath.dirname(flipper_path), verified_dirs=verified_dirs)
             self.send_file_to_storage(flipper_path, local_path, force)
 
     def recursive_receive(self, flipper_path: str, local_path: str):
