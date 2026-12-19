@@ -17,6 +17,7 @@ import { supportsTarExtract } from "./flipper/packs.js";
 import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable, createDialogFocus, preserveFocus } from "./flipper/focus.js";
 import { createLiveScreenController } from "./flipper/remote.js";
 import { isInspectableSignalFile, parseSignalFile, createWaveformViewer } from "./flipper/signal-preview.js";
+import { PLOTTER_HANDOFF_KEY } from "./flipper/pulse-slicer.js";
 import { isSyntaxHighlightedFile, renderHighlightedHtml } from "./flipper/syntax-highlight.js";
 import { announcePolite } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
@@ -610,6 +611,7 @@ function renderTable() {
       if (inspectable) {
         addAction("Inspect", () => openEditor(entry, { focusWaveform: true }), hasPrior);
         hasPrior = true;
+        addAction("Open in Pulse Plotter", () => openEntryInPulsePlotter(entry), hasPrior);
       }
       if (editable) {
         addAction("Edit", () => openEditor(entry, { focusWaveform: false }), hasPrior);
@@ -1348,22 +1350,91 @@ function renderEditorHighlight(text, filename, highlighted) {
 function updateEditorWaveform(
   text,
   filename,
-  { forceShow = false, emptyMessage = "", preserveView = false } = {},
+  { forceShow = false, emptyMessage = "", preserveView = false, canOpenPlotter = false } = {},
 ) {
   const section = $("editor-waveform-section");
+  const openPlotterBtn = $("waveform-open-plotter");
   if (!section || !waveformViewer) return;
   const inspectable = isInspectableSignalFile(filename);
   if (!inspectable) {
     section.hidden = true;
+    if (openPlotterBtn) openPlotterBtn.hidden = true;
     return;
   }
   const parsed = parseSignalFile(text, filename);
   if (parsed.hasWaveform || forceShow) {
     section.hidden = false;
+    if (openPlotterBtn) openPlotterBtn.hidden = !canOpenPlotter;
     waveformViewer.setParsed(parsed, { emptyMessage, preserveView });
   } else {
     section.hidden = true;
+    if (openPlotterBtn) openPlotterBtn.hidden = true;
   }
+}
+
+function handoffToPulsePlotter({ filename, path, text }) {
+  try {
+    window.sessionStorage.setItem(
+      PLOTTER_HANDOFF_KEY,
+      JSON.stringify({ filename, path, text, source: "files" }),
+    );
+  } catch (err) {
+    setStatus(
+      "files-status",
+      `Could not hand off "${filename}" to Pulse Plotter: ${err && err.message ? err.message : "sessionStorage unavailable"}.`,
+      "bad",
+    );
+    return false;
+  }
+  track("files_open_pulse_plotter", {});
+  if (typeof window.__navigateToPlotter === "function") {
+    window.__navigateToPlotter("/pulse-plotter/");
+  } else {
+    window.location.assign("/pulse-plotter/");
+  }
+  return true;
+}
+
+async function openEntryInPulsePlotter(entry) {
+  if (!state.session || state.busy) return;
+  const fullPath = joinPath(state.path, entry.name);
+  if (entry.size > MAX_EDITOR_BYTES) {
+    setStatus(
+      "files-status",
+      `Cannot open "${entry.name}" in Pulse Plotter: file is larger than 512 KB (${formatBytes(entry.size)}).`,
+      "bad",
+    );
+    return;
+  }
+
+  let loadedText = null;
+  await runBusy(async () => {
+    setProgress(0, `Opening ${entry.name} for Pulse Plotter…`);
+    const bytes = await state.session.readFile(fullPath, (received) => {
+      const pct = entry.size > 0 ? (received / entry.size) * 100 : 100;
+      setProgress(pct, `Opening ${entry.name} (${formatBytes(received)})…`);
+    });
+    if (bytes.length > MAX_EDITOR_BYTES) {
+      setStatus(
+        "files-status",
+        `Cannot open "${entry.name}" in Pulse Plotter: file is larger than 512 KB (${formatBytes(bytes.length)}).`,
+        "bad",
+      );
+      return;
+    }
+    if (hasNulByte(bytes)) {
+      setStatus(
+        "files-status",
+        `Cannot open "${entry.name}" in Pulse Plotter: binary file detected (contains NUL bytes).`,
+        "bad",
+      );
+      return;
+    }
+    loadedText = new TextDecoder("utf-8").decode(bytes);
+  });
+
+  if (loadedText === null) return;
+  handoffToPulsePlotter({ filename: entry.name, path: fullPath, text: loadedText });
 }
 
 function flushEditorUi() {
@@ -1382,6 +1453,7 @@ function flushEditorUi() {
     updateEditorWaveform(text, state.editor.entry.name, {
       forceShow: state.editor.inspectMode,
       preserveView: true,
+      canOpenPlotter: !state.editor.isBinary,
     });
   }
 }
@@ -1465,6 +1537,7 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
     dirty: false,
     editable: canEdit,
     inspectable,
+    isBinary,
     inspectMode: focusWaveform,
     highlighted,
   };
@@ -1486,7 +1559,11 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
   const binaryMsg = isBinary
     ? "Binary raw capture detected. Only text-encoded RAW_Data / IR raw pulse timings can be plotted inline."
     : "";
-  updateEditorWaveform(loadedText, entry.name, { forceShow: focusWaveform, emptyMessage: binaryMsg });
+  updateEditorWaveform(loadedText, entry.name, {
+    forceShow: focusWaveform,
+    emptyMessage: binaryMsg,
+    canOpenPlotter: !isBinary,
+  });
 
   openDialog($("editor-dialog"));
   if (waveformViewer && !$("editor-waveform-section").hidden) {
@@ -1975,6 +2052,18 @@ function init() {
   });
   $("editor-save").addEventListener("click", saveEditor);
   $("editor-close").addEventListener("click", requestCloseEditor);
+  const openPlotterBtn = $("waveform-open-plotter");
+  if (openPlotterBtn) {
+    openPlotterBtn.addEventListener("click", () => {
+      if (!state.editor || state.editor.isBinary) return;
+      const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
+      handoffToPulsePlotter({
+        filename: state.editor.entry.name,
+        path: state.editor.fullPath,
+        text,
+      });
+    });
+  }
   $("editor-dialog").addEventListener("cancel", (e) => {
     e.preventDefault();
     requestCloseEditor();

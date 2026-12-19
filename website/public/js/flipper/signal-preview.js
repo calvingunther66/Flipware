@@ -324,6 +324,7 @@ export function createWaveformViewer({
   resetBtn,
   statusEl,
   onAnnounce,
+  onSignalChange = null,
 }) {
   const MIN_ZOOM = 1;
   const MAX_ZOOM = 64;
@@ -334,6 +335,7 @@ export function createWaveformViewer({
   let activeIndex = 0;
   let pulses = [];
   let pulseIndex = buildPulseIndex([]);
+  let sliceOverlay = null;
   let dataVersion = 0;
   let zoom = 1;
   let panUs = 0; // left edge of viewport in microseconds
@@ -512,6 +514,10 @@ export function createWaveformViewer({
       wave: read("--wave-stroke", "#2f6f4e"),
       grid: read("--wave-grid", "rgba(47, 111, 78, 0.14)"),
       marker: read("--wave-marker", "rgba(20, 20, 19, 0.35)"),
+      overlayGap: read("--wave-overlay-gap", "rgba(180, 83, 9, 0.12)"),
+      overlayDivider: read("--wave-overlay-divider", "rgba(29, 78, 216, 0.35)"),
+      overlayBit: read("--wave-overlay-bit", "#1d4ed8"),
+      overlayBitBg: read("--wave-overlay-bit-bg", "rgba(29, 78, 216, 0.08)"),
     };
     return cachedColors;
   }
@@ -719,6 +725,66 @@ export function createWaveformViewer({
 
     if (!pulses.length || pulseIndex.totalUs <= 0) return;
 
+    // Optional slice overlay (gap shading, packet boundaries, and bit labels when legible)
+    if (sliceOverlay) {
+      const highY = 24;
+      const lowY = h - 20;
+      const plotW = Math.max(1, w - PAD_X * 2);
+      const spanUs = visibleSpanUs();
+      const viewStartUs = panUs;
+      const viewEndUs = panUs + spanUs;
+
+      if (spanUs > 0) {
+        const { gapSpans = [], packetBoundariesUs = [], bitSpans = [] } = sliceOverlay;
+
+        if (gapSpans.length) {
+          ctx.fillStyle = colors.overlayGap;
+          for (let i = 0; i < gapSpans.length; i++) {
+            const g = gapSpans[i];
+            if (g.endUs < viewStartUs || g.startUs > viewEndUs) continue;
+            const x0 = PAD_X + ((Math.max(viewStartUs, g.startUs) - viewStartUs) / spanUs) * plotW;
+            const x1 = PAD_X + ((Math.min(viewEndUs, g.endUs) - viewStartUs) / spanUs) * plotW;
+            if (x1 > x0) ctx.fillRect(x0, 0, x1 - x0, h);
+          }
+        }
+
+        if (packetBoundariesUs.length) {
+          ctx.strokeStyle = colors.overlayDivider;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 3]);
+          for (let i = 0; i < packetBoundariesUs.length; i++) {
+            const tUs = packetBoundariesUs[i];
+            if (tUs < viewStartUs || tUs > viewEndUs) continue;
+            const x = PAD_X + ((tUs - viewStartUs) / spanUs) * plotW;
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, h);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+        }
+
+        if (bitSpans.length) {
+          ctx.font = '600 10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          for (let i = 0; i < bitSpans.length; i++) {
+            const b = bitSpans[i];
+            if (b.endUs < viewStartUs || b.startUs > viewEndUs) continue;
+            const x0 = PAD_X + ((Math.max(viewStartUs, b.startUs) - viewStartUs) / spanUs) * plotW;
+            const x1 = PAD_X + ((Math.min(viewEndUs, b.endUs) - viewStartUs) / spanUs) * plotW;
+            const bw = x1 - x0;
+            if (bw < 12) continue;
+            if (i % 2 === 1) {
+              ctx.fillStyle = colors.overlayBitBg;
+              ctx.fillRect(x0, highY - 4, bw, lowY - highY + 8);
+            }
+            ctx.fillStyle = colors.overlayBit;
+            ctx.fillText(b.bit, (x0 + x1) / 2, 6);
+          }
+        }
+      }
+    }
     // Active pulse marker line (pointer hover or keyboard selection)
     const markerX = getActiveMarkerX(w);
     if (markerX !== null && markerX >= PAD_X && markerX <= w - PAD_X) {
@@ -832,6 +898,14 @@ export function createWaveformViewer({
         sig ? `Signal waveform preview: ${sig.metadataText}` : "Signal waveform preview",
       );
     }
+    if (typeof onSignalChange === "function") {
+      onSignalChange(sig, activeIndex);
+    }
+    render();
+  }
+
+  function setSliceOverlay(overlay) {
+    sliceOverlay = overlay || null;
     render();
   }
 
@@ -1106,9 +1180,11 @@ export function createWaveformViewer({
 
   return {
     setParsed,
+    setSliceOverlay,
     draw,
     setZoom,
     resetView,
+    getActiveSignal: () => signals[activeIndex] || null,
     getState: () => ({
       zoom,
       panUs,

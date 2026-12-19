@@ -182,6 +182,7 @@ test("update, files, and asset-packs pages share consistent primary navigation l
     ["Install", "/update/"],
     ["Apps", "/apps/"],
     ["Files", "/files/"],
+    ["Pulse Plotter", "/pulse-plotter/"],
     ["CLI", "/cli/"],
     ["NFC", "/nfc/"],
     ["Asset Packs", "/asset-packs/"],
