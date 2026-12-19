@@ -10,6 +10,7 @@ import { safeHttpUrl } from "./url.js";
 import { REPO } from "./releases-api.js";
 import {
   CATEGORIES,
+  AppInstallError,
   appSdPath,
   checkApiCompatibility,
   filterApps,
@@ -59,7 +60,7 @@ const state = {
   updatingAll: false,
   installed: new Map(), // app.id -> { path, md5, status }
   progress: new Map(), // app.id -> { stage, percent }
-  errors: new Map(), // app.id -> string
+  errors: new Map(), // app.id -> string | { message, showFilesLink }
   launching: new Set(), // app.id currently launching
   detailAppId: null,
   pendingAppId: null,
@@ -809,6 +810,78 @@ function reconcileRowAfterAction(appId) {
   }
 }
 
+async function refreshStorageInfo() {
+  if (!state.session || !state.device) return;
+  try {
+    const info = await state.session.storageInfo("/ext");
+    if (!state.device) return;
+    state.device.sdPresent = true;
+    state.device.sdTotal = Number(info?.totalSpace || 0);
+    state.device.sdFree = Number(info?.freeSpace || 0);
+  } catch (e) {
+    if (!state.device) return;
+    if (e instanceof RpcError && e.status === "ERROR_STORAGE_NOT_READY") {
+      state.device.sdPresent = false;
+      state.device.sdTotal = 0;
+      state.device.sdFree = 0;
+    }
+    log("warn", "Could not refresh SD storage info: " + (e?.message || String(e)));
+  }
+}
+
+function formatAppStorageError(err) {
+  if (err instanceof AppInstallError && err.code === "NO_FREE_SPACE") {
+    const base = err.message || "Not enough free space on the SD card to install this app.";
+    return {
+      message: `${base} Delete unused files and try again.`,
+      showFilesLink: true,
+    };
+  }
+  if (err instanceof RpcError) {
+    if (err.status === "ERROR_STORAGE_INTERNAL") {
+      return {
+        message: "The Flipper reported an internal storage error. Check that the SD card has free space and is seated properly.",
+        showFilesLink: true,
+      };
+    }
+    if (err.status === "ERROR_STORAGE_NOT_READY") {
+      return {
+        message: "Storage is not ready. Make sure an SD card is inserted and mounted, then try again.",
+        showFilesLink: false,
+      };
+    }
+  }
+  return {
+    message: err && err.message ? err.message : String(err),
+    showFilesLink: false,
+  };
+}
+
+function normalizeAppError(err) {
+  if (!err) return null;
+  if (typeof err === "string") return { message: err, showFilesLink: false };
+  return {
+    message: err.message || "",
+    showFilesLink: Boolean(err.showFilesLink),
+  };
+}
+
+function renderErrorContent(el, err) {
+  const normalized = normalizeAppError(err);
+  el.textContent = "";
+  if (!normalized || !normalized.message) return false;
+  el.append(document.createTextNode(normalized.message));
+  if (normalized.showFilesLink) {
+    el.append(document.createTextNode(" "));
+    const link = document.createElement("a");
+    link.href = "/files/";
+    link.className = "app-error-link";
+    link.textContent = "Open Files to free space";
+    el.append(link);
+  }
+  return true;
+}
+
 function enqueueInstall(app, { action = "install", announce = true } = {}) {
   if (!state.session || !state.device?.sdPresent || state.catalogFallback) {
     return Promise.resolve({ ok: false, skipped: true });
@@ -827,6 +900,7 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
       renderDeviceBar();
       try {
         const result = await installApp(state.session, app, {
+          sdFree: state.device?.sdFree,
           fetchBinary: async (item) => {
             const res = await fetch(downloadUrlFor(item));
             if (!res.ok) {
@@ -857,14 +931,16 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
         });
       } finally {
         progressScheduler.cancel(app.id);
+        await refreshStorageInfo();
       }
     })
     .then(() => ({ ok }))
     .catch((e) => {
-      log("error", `${action === "update" ? "Update" : "Install"} ${app.file}: ${e.message}`);
-      state.errors.set(app.id, e.message);
+      const formatted = formatAppStorageError(e);
+      log("error", `${action === "update" ? "Update" : "Install"} ${app.file}: ${formatted.message}`);
+      state.errors.set(app.id, formatted);
       if (!isDetailModalOpenFor(app.id)) {
-        announceAssertive(app.name ? `${app.name}: ${e.message}` : e.message);
+        announceAssertive(app.name ? `${app.name}: ${formatted.message}` : formatted.message);
       }
       track(action === "update" ? "apps_update" : "apps_install", {
         app: app.id,
@@ -915,14 +991,16 @@ function enqueueUninstall(app) {
         track("apps_uninstall", { app: app.id, category: app.category, result: "ok" });
       } finally {
         progressScheduler.cancel(app.id);
+        await refreshStorageInfo();
       }
     })
     .then(() => ({ ok }))
     .catch((e) => {
-      log("error", `Uninstall ${app.file}: ${e.message}`);
-      state.errors.set(app.id, e.message);
+      const formatted = formatAppStorageError(e);
+      log("error", `Uninstall ${app.file}: ${formatted.message}`);
+      state.errors.set(app.id, formatted);
       if (!isDetailModalOpenFor(app.id)) {
-        announceAssertive(app.name ? `${app.name}: ${e.message}` : e.message);
+        announceAssertive(app.name ? `${app.name}: ${formatted.message}` : formatted.message);
       }
       track("apps_uninstall", { app: app.id, category: app.category, result: "error" });
       return { ok: false, error: e };
@@ -1001,15 +1079,17 @@ async function launchApp(app) {
 // ---- App List Rendering --------------------------------------------------
 
 function syncAppRowError(info, app) {
-  const errMsg = state.errors.get(app.id);
+  const err = state.errors.get(app.id);
   let errEl = info.querySelector(".app-error");
-  if (errMsg) {
+  if (err) {
     if (!errEl) {
       errEl = document.createElement("p");
       errEl.className = "status bad app-error";
       info.append(errEl);
     }
-    errEl.textContent = errMsg;
+    if (!renderErrorContent(errEl, err)) {
+      errEl.remove();
+    }
   } else if (errEl) {
     errEl.remove();
   }
@@ -1341,9 +1421,8 @@ function renderDetailModalActions(app) {
   const actionsEl = $("app-detail-actions");
   const errEl = $("app-detail-error");
   if (errEl) {
-    const errMsg = state.errors.get(app.id);
-    if (errMsg) {
-      errEl.textContent = errMsg;
+    const err = state.errors.get(app.id);
+    if (err && renderErrorContent(errEl, err)) {
       errEl.hidden = false;
     } else {
       errEl.textContent = "";

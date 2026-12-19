@@ -8,6 +8,7 @@ import { md5Async } from "./md5.js";
 import { sha256Hex } from "./packs.js";
 
 export const APPS_DIR = "/ext/apps";
+export const SD_FREE_SPACE_MARGIN = 32 * 1024; // 32 KiB FAT cluster margin
 export const CATEGORIES = [
   "All",
   "Sub-GHz",
@@ -27,7 +28,25 @@ const FAP_FILE_RE = /^[A-Za-z0-9._-]+\.fap$/;
 const SAFE_CATEGORY_RE = /^[A-Za-z0-9 _-]+$/;
 const SHA256_RE = /^[0-9a-f]{64}$/i;
 
-export class AppInstallError extends Error {}
+export class AppInstallError extends Error {
+  constructor(message, { code = null, required = null, available = null } = {}) {
+    super(message);
+    this.name = "AppInstallError";
+    this.code = code;
+    if (required !== null) this.required = required;
+    if (available !== null) this.available = available;
+  }
+}
+
+function formatSpaceBytes(n, { round = "ceil" } = {}) {
+  if (!Number.isFinite(n) || n <= 0) return "0 KB";
+  if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`;
+  if (round === "floor") {
+    const kb = Math.floor(n / 1024);
+    return kb > 0 ? `${kb} KB` : `${Math.floor(n)} B`;
+  }
+  return `${Math.max(1, Math.ceil(n / 1024))} KB`;
+}
 
 export function isValidFapFile(name) {
   return typeof name === "string" && FAP_FILE_RE.test(name);
@@ -217,7 +236,7 @@ export async function uninstallApp(session, app, { onProgress = () => {}, log = 
 export async function installApp(
   session,
   app,
-  { fetchBinary, onProgress = () => {}, log = () => {} } = {},
+  { fetchBinary, sdFree = null, getFreeSpace = null, onProgress = () => {}, log = () => {} } = {},
 ) {
   const cat = appSdCategory(app);
   const path = appSdPath(app);
@@ -247,6 +266,17 @@ export async function installApp(
   const expectedMd5 = (await md5Async(bytes)).toLowerCase();
   if (app.md5 && app.md5.toLowerCase() !== expectedMd5) {
     throw new AppInstallError(`MD5 mismatch against catalog for ${app.file}.`);
+  }
+
+  const resolvedSdFree = typeof getFreeSpace === "function" ? await getFreeSpace() : sdFree;
+  if (typeof resolvedSdFree === "number" && Number.isFinite(resolvedSdFree)) {
+    const required = bytes.length + SD_FREE_SPACE_MARGIN;
+    if (resolvedSdFree < required) {
+      throw new AppInstallError(
+        `Not enough free space on the SD card to install ${app.name || app.file} (needs about ${formatSpaceBytes(required, { round: "ceil" })}, ${formatSpaceBytes(resolvedSdFree, { round: "floor" })} free).`,
+        { code: "NO_FREE_SPACE", required, available: resolvedSdFree },
+      );
+    }
   }
 
   onProgress({ stage: "Preparing SD folder…", percent: 40 });

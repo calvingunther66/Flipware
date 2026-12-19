@@ -323,6 +323,9 @@ export class MockFlipper {
         const p = m.storageDeleteRequest.path;
         const recursive = !!m.storageDeleteRequest.recursive;
         if (!p) return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
+        if ((p === "/ext" || p.startsWith("/ext/")) && !this.opts.sd) {
+          return this._reply(id, undefined, { status: STATUS.NOT_READY });
+        }
         if (this.files.has(p)) {
           this.files.delete(p);
           return this._reply(id);
@@ -477,6 +480,9 @@ export class MockFlipper {
       case "storageMkdirRequest": {
         const p = m.storageMkdirRequest.path;
         if (!isAscii(p)) return this._reply(id, undefined, { status: STATUS.INVALID_NAME });
+        if ((p === "/ext" || p.startsWith("/ext/")) && !this.opts.sd) {
+          return this._reply(id, undefined, { status: STATUS.NOT_READY });
+        }
         if (this.dirs.has(p)) return this._reply(id, undefined, { status: STATUS.EXIST });
         if (!this.dirs.has(path.posix.dirname(p))) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
         this.dirs.add(p);
@@ -485,6 +491,9 @@ export class MockFlipper {
       case "storageWriteRequest": {
         const w = m.storageWriteRequest;
         if (!this.writing) {
+          if ((w.path === "/ext" || w.path.startsWith("/ext/")) && !this.opts.sd) {
+            return this._reply(id, undefined, { status: STATUS.NOT_READY });
+          }
           if (!this.dirs.has(path.posix.dirname(w.path))) {
             return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
           }
