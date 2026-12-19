@@ -323,3 +323,60 @@ test("createDialogFocus mounts modal live regions on open and pops on close even
     window.close();
   }
 });
+
+test("createDialogFocus restores explicit focusKey or fallback when opened with trigger=null from document.body", () => {
+  const doc = makeDom(`
+    <div id="list">
+      <button id="row-trigger" data-focus-key="app:alpha:detail">Alpha</button>
+    </div>
+    <input id="fallback-search" type="search">
+    <dialog id="dlg">
+      <button id="dlg-close">Close</button>
+    </dialog>
+  `);
+  const list = doc.getElementById("list");
+  const rowTrigger = doc.getElementById("row-trigger");
+  const fallbackSearch = doc.getElementById("fallback-search");
+  const dlg = doc.getElementById("dlg");
+  const dlgClose = doc.getElementById("dlg-close");
+
+  const dialogFocus = createDialogFocus({
+    container: () => list,
+    fallback: () => [fallbackSearch],
+  });
+
+  // 1. Opened from document.body with trigger: null and explicit focusKey restores matching element
+  assert.equal(doc.activeElement, doc.body);
+  dialogFocus.open(dlg, { trigger: null, focusKey: "app:alpha:detail" });
+  dlgClose.focus();
+  // Re-capturing while focus is inside the dialog must not overwrite the saved record
+  assert.equal(dialogFocus.capture(dlg, { trigger: null, focusKey: "app:other:detail" }), null);
+  assert.equal(dialogFocus.close(dlg), true);
+  assert.equal(doc.activeElement, rowTrigger);
+
+  // 2. Opened from document.body with trigger: null and absent focusKey falls back to fallback target
+  rowTrigger.blur();
+  assert.equal(doc.activeElement, doc.body);
+  dialogFocus.open(dlg, { trigger: null, focusKey: "app:filtered-out:detail" });
+  dlgClose.focus();
+  assert.equal(dialogFocus.close(dlg), true);
+  assert.equal(doc.activeElement, fallbackSearch);
+
+  // 3. Opened from document.body with no focusKey still falls back to fallback target
+  fallbackSearch.blur();
+  assert.equal(doc.activeElement, doc.body);
+  dialogFocus.open(dlg, { trigger: null });
+  dlgClose.focus();
+  assert.equal(dialogFocus.close(dlg), true);
+  assert.equal(doc.activeElement, fallbackSearch);
+
+  // 4. Passing restoreFocus: false skips fallback restoration
+  fallbackSearch.blur();
+  assert.equal(doc.activeElement, doc.body);
+  dialogFocus.open(dlg, { trigger: null, focusKey: "app:alpha:detail" });
+  dlgClose.focus();
+  assert.equal(dialogFocus.close(dlg, { restoreFocus: false }), false);
+  assert.notEqual(doc.activeElement, rowTrigger);
+  assert.notEqual(doc.activeElement, fallbackSearch);
+});
+

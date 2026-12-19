@@ -155,19 +155,29 @@ export function createDialogFocus({ container = null, fallback = null } = {}) {
     dialog.addEventListener("close", onClose, { once: true });
   }
 
-  function capture(dialog, { container: overrideContainer = null, trigger = null } = {}) {
+  function capture(dialog, { container: overrideContainer = null, trigger = null, focusKey: explicitFocusKey = null } = {}) {
     if (!dialog) return null;
     const doc = getDoc(dialog);
+    const preferredContainer = resolveTarget(overrideContainer ?? container);
     const active = trigger || doc?.activeElement || null;
-    if (!active || active === doc?.body || active === doc?.documentElement) return null;
+    if (!active || active === doc?.body || active === doc?.documentElement) {
+      const record = {
+        trigger: null,
+        focusKey: explicitFocusKey || null,
+        container: preferredContainer || doc,
+      };
+      records.set(dialog, record);
+      return record;
+    }
     if (isWithin(dialog, active)) return null;
 
-    const preferredContainer = resolveTarget(overrideContainer ?? container);
     const resolvedContainer = isWithin(preferredContainer, active) ? preferredContainer : doc;
     const focusKey =
-      trigger && trigger !== doc?.activeElement
+      (trigger && trigger !== doc?.activeElement
         ? readElementFocusKey(trigger, resolvedContainer)
-        : captureFocusKey(resolvedContainer) || readElementFocusKey(active, doc);
+        : captureFocusKey(resolvedContainer) || readElementFocusKey(active, doc)) ||
+      explicitFocusKey ||
+      null;
 
     const record = { trigger: active, focusKey, container: resolvedContainer };
     records.set(dialog, record);

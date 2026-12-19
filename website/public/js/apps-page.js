@@ -141,7 +141,10 @@ function applyPendingAppFromUrl() {
   state.pendingAppId = null;
   const app = state.apps.find((a) => a.id === targetId);
   if (app) {
-    openAppDetail(app, null, { syncUrl: false });
+    openAppDetail(app, findAppDetailTrigger(app.id), {
+      syncUrl: false,
+      focusKey: `app:${app.id}:detail`,
+    });
   }
 }
 
@@ -170,7 +173,10 @@ function applyUrlStateFromLocation({ render = true } = {}) {
       const app = state.apps.find((a) => a.id === parsed.appId);
       if (app) {
         if (state.detailAppId !== app.id || !isDialogOpen($("app-detail-dialog"))) {
-          openAppDetail(app, null, { syncUrl: false });
+          openAppDetail(app, findAppDetailTrigger(app.id), {
+            syncUrl: false,
+            focusKey: `app:${app.id}:detail`,
+          });
         }
       } else if (isDialogOpen($("app-detail-dialog"))) {
         closeAppDetail({ syncUrl: false });
@@ -1142,6 +1148,11 @@ function findAppRow(appId) {
   return null;
 }
 
+function findAppDetailTrigger(appId) {
+  const row = findAppRow(appId);
+  return row ? row.querySelector(".app-detail-trigger") : null;
+}
+
 function updateAppProgress(appId, action = queue.active?.action) {
   const prog = state.progress.get(appId);
   if (!queue.isActive(appId) || !prog) return;
@@ -1458,7 +1469,7 @@ function applyDetailEnrichment(app, detail) {
   }
 }
 
-async function openAppDetail(app, triggerEl = null, { syncUrl = true } = {}) {
+async function openAppDetail(app, triggerEl = null, { syncUrl = true, focusKey = null } = {}) {
   const dialog = $("app-detail-dialog");
   if (!dialog || !app) return;
 
@@ -1526,7 +1537,10 @@ async function openAppDetail(app, triggerEl = null, { syncUrl = true } = {}) {
 
   if (!isDialogOpen(dialog)) {
     dialog.hidden = false;
-    detailDialogFocus.open(dialog, { trigger: triggerEl });
+    detailDialogFocus.open(dialog, {
+      trigger: triggerEl,
+      focusKey: focusKey || `app:${app.id}:detail`,
+    });
   }
 
   const closeBtn = $("app-detail-close");
