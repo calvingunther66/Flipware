@@ -41,29 +41,40 @@ Every Flipware release publishes a prebuilt universal macOS binary (Apple Silico
 ```sh
 shasum -a 256 --check --ignore-missing SHA256SUMS
 tar -xzf flipware-auth-macos.tar.gz
-./flipware-auth selftest
-./flipware-auth enroll --label "My MacBook"   # Flipper unlocked; hold OK on it
-./flipware-auth watch                         # unlock whenever a locked Flipper is plugged in
+./flipware-auth setup --label "My MacBook"    # selftest, enroll (hold OK on Flipper), install LaunchAgent
 ```
 
-Move `flipware-auth` to a directory on your `PATH` (for example `/usr/local/bin/flipware-auth`) to run it from anywhere.
+`setup` installs a per-user LaunchAgent (`~/Library/LaunchAgents/dev.flipware.hostauth.plist`) in your Aqua GUI session so Touch ID prompts appear automatically when you plug in a locked Flipper Zero — even after closing the terminal or restarting your Mac.
+
+Manage the background service at any time:
+
+```sh
+./flipware-auth service status      # check running state, plist path, and log path
+./flipware-auth service install     # reinstall/update the LaunchAgent (for example after moving the binary)
+./flipware-auth service uninstall   # stop and remove the LaunchAgent
+```
+
+Move `flipware-auth` to a directory on your `PATH` (for example `/usr/local/bin/flipware-auth`) and run `flipware-auth service install` if you want to run it from anywhere.
 
 ## Build from source
 
 ```sh
 cd scripts/hostauth-mac
 swift build -c release
+.build/release/flipware-auth setup --label "My MacBook"    # selftest, enroll if needed, install LaunchAgent
+.build/release/flipware-auth service status                # check background LaunchAgent status and log path
+.build/release/flipware-auth service uninstall             # stop and remove the LaunchAgent
 .build/release/flipware-auth enroll --label "My MacBook"   # Flipper unlocked; hold OK on it
-.build/release/flipware-auth unlock                         # Flipper locked; Touch ID on the Mac
-.build/release/flipware-auth watch                          # unlock whenever a locked Flipper is plugged in
+.build/release/flipware-auth unlock                        # Flipper locked; Touch ID on the Mac
+.build/release/flipware-auth watch                         # foreground watcher (used by the LaunchAgent)
 .build/release/flipware-auth status
-.build/release/flipware-auth enroll-grant                   # once, for timed grants; hold OK on the Flipper
-.build/release/flipware-auth grant --hours 1.5              # one Touch ID, then unlocks need none for 1.5 h (max 2)
-.build/release/flipware-auth revoke-grant                   # end the grant now
-.build/release/flipware-auth forget                         # revoke on the Flipper, delete the local keys
-.build/release/flipware-auth forget-grant                   # the same for the grant key only
-.build/release/flipware-auth forget --local-only            # delete the local key only (lost Flipper)
-.build/release/flipware-auth revoke-all                     # revoke every computer on the Flipper
+.build/release/flipware-auth enroll-grant                  # once, for timed grants; hold OK on the Flipper
+.build/release/flipware-auth grant --hours 1.5             # one Touch ID, then unlocks need none for 1.5 h (max 2)
+.build/release/flipware-auth revoke-grant                  # end the grant now
+.build/release/flipware-auth forget                        # revoke on the Flipper, delete the local keys
+.build/release/flipware-auth forget-grant                  # the same for the grant key only
+.build/release/flipware-auth forget --local-only           # delete the local key only (lost Flipper)
+.build/release/flipware-auth revoke-all                    # revoke every computer on the Flipper
 ```
 
 ## Timed grant (unlock without a fingerprint each time)

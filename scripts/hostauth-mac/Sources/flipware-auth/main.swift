@@ -5,6 +5,7 @@ import Foundation
 
 struct Options {
     var command = "help"
+    var serviceAction: String?
     var port: String?
     var label = Host.current().localizedName ?? "Mac"
     var policy = KeyPolicy.biometryCurrentSet
@@ -35,7 +36,12 @@ struct Options {
                 guard let text = it.next(), let value = Double(text), value >= 0 else { fail("--wait needs seconds") }
                 wait = value
             case "--no-grant": useGrant = false
-            default: fail("Unknown option \(arg)")
+            default:
+                if command == "service", serviceAction == nil, !arg.hasPrefix("-") {
+                    serviceAction = arg
+                } else {
+                    fail("Unknown option \(arg)")
+                }
             }
         }
     }
@@ -93,8 +99,8 @@ func openPort(_ options: Options) throws -> SerialPort {
     return port
 }
 
-func enroll(_ options: Options) throws {
-    let port = try openPort(options)
+func enroll(_ options: Options, port existing: SerialPort? = nil) throws {
+    let port = try existing ?? openPort(options)
     let device = try info(port)
     if device.locked { fail("Unlock the Flipper with its PIN first, then enroll.") }
     if (try? KeyStore.load(uid: device.uid)) != nil {
@@ -375,6 +381,8 @@ func selftest() throws {
 let options = Options(CommandLine.arguments)
 do {
     switch options.command {
+    case "setup": try setupCommand(options)
+    case "service": try serviceCommand(options)
     case "enroll": try enroll(options)
     case "unlock": try unlock(options)
     case "watch": try watch(options)
@@ -392,7 +400,9 @@ do {
         print(
             """
             usage: flipware-auth <command> [--port PATH]
-              enroll [--label NAME] [--allow-password]   Flipper unlocked; hold OK on it to confirm
+              setup [--label NAME] [--allow-password]     guided setup: selftest, enroll if needed, install service
+              service <install|status|uninstall>          manage the per-user macOS LaunchAgent background watcher
+              enroll [--label NAME] [--allow-password]    Flipper unlocked; hold OK on it to confirm
               unlock [--no-grant]                         Flipper locked; Touch ID on the Mac (or an active grant)
               enroll-grant [--label NAME]                 once, before the first grant; hold OK on the Flipper
               grant [--hours N] [--uid UID] [--max-unlocks N]

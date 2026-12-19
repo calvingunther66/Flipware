@@ -23,9 +23,16 @@ Every Flipware release publishes standalone executables for Windows and Linux â€
 
 ```powershell
 # Verify checksum against SHA256SUMS, then extract flipware-auth-windows.zip
-.\flipware-auth.exe selftest
-.\flipware-auth.exe enroll --label "Desk PC"    # Flipper unlocked; hold OK on it
-.\flipware-auth.exe watch                       # unlock whenever a locked Flipper is plugged in
+.\flipware-auth.exe setup --label "Desk PC"     # selftest, enroll (hold OK on Flipper), install logon service
+```
+
+`setup` registers a per-user interactive logon task (or Startup folder launcher if Task Scheduler access is restricted) that runs `flipware-auth.exe watch` without a visible console window so Windows Hello and security key dialogs appear automatically after sign-in.
+
+Check or remove the background service at any time:
+
+```powershell
+.\flipware-auth.exe service status
+.\flipware-auth.exe service uninstall
 ```
 
 ### Linux quick start (with udev rules)
@@ -36,14 +43,25 @@ tar -xzf flipware-auth-linux.tar.gz
 sudo cp 70-flipware-hostauth.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
 # Unplug and replug your Flipper Zero and FIDO2 security key
-./flipware-auth selftest
-./flipware-auth enroll --label "Linux Box"      # Flipper unlocked; hold OK on it
-./flipware-auth watch                           # unlock whenever a locked Flipper is plugged in
+./flipware-auth setup --label "Linux Box"       # selftest, enroll (hold OK on Flipper), install user service
+```
+
+`setup` installs and starts `~/.config/systemd/user/flipware-auth.service`. When running in the background without a terminal, `flipware-auth` sends a desktop notification via `notify-send` (if installed) when your security key needs a touch, and prompts for your FIDO2 PIN via a graphical `pinentry` (or `zenity`/`kdialog`/`ssh-askpass`) helper if required.
+
+Check or remove the background service at any time:
+
+```sh
+./flipware-auth service status
+./flipware-auth service uninstall
 ```
 
 ## Commands
 
 ```sh
+flipware-auth setup [--label "Desk PC"]         # guided setup: selftest, prerequisites, enroll if needed, install service
+flipware-auth service install                   # install/update and start the per-user background watcher
+flipware-auth service status                    # show background watcher running state and service/log paths
+flipware-auth service uninstall                 # stop and remove the per-user background watcher
 flipware-auth selftest
 flipware-auth enroll --label "Desk PC"          # Flipper unlocked; hold OK on it
 flipware-auth unlock [--no-grant]               # Flipper locked
