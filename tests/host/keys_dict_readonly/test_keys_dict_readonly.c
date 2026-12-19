@@ -7,6 +7,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#if defined(__SANITIZE_ADDRESS__)
+extern int __sanitizer_install_malloc_and_free_hooks(
+    void (*malloc_hook)(const volatile void*, size_t),
+    void (*free_hook)(const volatile void*));
+#endif
 
 #define MAX_FILES 16
 #define MAX_PATH  256
@@ -55,6 +60,27 @@ size_t memmgr_heap_get_max_free_block(void) {
 }
 
 static Storage* g_storage = NULL;
+
+#if defined(__SANITIZE_ADDRESS__)
+static size_t g_alloc_count = 0;
+static size_t g_free_count = 0;
+static bool g_track_allocs = false;
+
+static void test_malloc_hook(const volatile void* ptr, size_t size) {
+    (void)ptr;
+    (void)size;
+    if(g_track_allocs) {
+        g_alloc_count++;
+    }
+}
+
+static void test_free_hook(const volatile void* ptr) {
+    (void)ptr;
+    if(g_track_allocs) {
+        g_free_count++;
+    }
+}
+#endif
 
 void* furi_record_open(const char* name) {
     assert(strcmp(name, RECORD_STORAGE) == 0);
@@ -450,6 +476,51 @@ static void test_already_open_and_handle_release(void) {
     printf("PASS test_already_open_and_handle_release\n");
 }
 
+static void test_zero_per_key_heap_allocations(void) {
+    const uint8_t expected[4][KEY_SIZE] = {
+        {0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5},
+        {0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5},
+        {0x11, 0x22, 0x33, 0x44, 0x55, 0x66},
+        {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF},
+    };
+    const char* content =
+        "# Header\nA0A1A2A3A4A5\n# Short\nB0B1B2B3B4B5\n\n112233445566\nFFFFFFFFFFFF\n";
+    const char* path = EXT_PATH("nfc/assets/test_zero_alloc.nfc");
+    mock_storage_seed(g_storage, path, content);
+
+    KeysDict* dict = keys_dict_alloc(path, KeysDictModeOpenExistingReadOnly, KEY_SIZE);
+    assert(dict != NULL);
+
+#if defined(__SANITIZE_ADDRESS__)
+    g_alloc_count = 0;
+    g_free_count = 0;
+    g_track_allocs = true;
+#endif
+
+    // Two full passes separated by a rewind, exercising comments, blank lines, and EOF
+    for(int pass = 0; pass < 2; pass++) {
+        uint8_t key[KEY_SIZE];
+        size_t count = 0;
+        while(keys_dict_get_next_key(dict, key, KEY_SIZE)) {
+            assert(count < 4);
+            assert(memcmp(key, expected[count], KEY_SIZE) == 0);
+            count++;
+        }
+        assert(count == 4);
+        assert(keys_dict_rewind(dict));
+    }
+
+#if defined(__SANITIZE_ADDRESS__)
+    g_track_allocs = false;
+    assert(g_alloc_count == 0);
+    assert(g_free_count == 0);
+#endif
+
+    keys_dict_free(dict);
+    storage_common_remove(g_storage, path);
+    printf("PASS test_zero_per_key_heap_allocations\n");
+}
+
 static void benchmark_real_system_dict(const char* real_dict_host_path) {
     FILE* fp = fopen(real_dict_host_path, "rb");
     assert(fp != NULL);
@@ -544,15 +615,66 @@ static void benchmark_real_system_dict(const char* real_dict_host_path) {
         after_cnt.remove_calls / (size_t)iters);
 
     storage_common_remove(g_storage, sys_path);
+
+    // Benchmark full-pass key reads on the real 45,110-byte system dictionary
+    mock_storage_seed_bytes(g_storage, sys_path, dict_bytes, (size_t)fsize);
+    KeysDict* scan_dict = keys_dict_alloc(sys_path, KeysDictModeOpenExistingReadOnly, KEY_SIZE);
+    assert(scan_dict != NULL);
+
+    const int scan_iters = 50;
+#if defined(__SANITIZE_ADDRESS__)
+    g_alloc_count = 0;
+    g_free_count = 0;
+    g_track_allocs = true;
+#endif
+    double t_scan = now_ms();
+    for(int i = 0; i < scan_iters; i++) {
+        assert(keys_dict_rewind(scan_dict));
+        size_t n = 0;
+        while(keys_dict_get_next_key(scan_dict, key, KEY_SIZE)) {
+            n++;
+        }
+        assert(n == total_keys);
+    }
+    double scan_ms = (now_ms() - t_scan) / (double)scan_iters;
+#if defined(__SANITIZE_ADDRESS__)
+    g_track_allocs = false;
+    size_t allocs_per_pass = g_alloc_count / (size_t)scan_iters;
+    size_t frees_per_pass = g_free_count / (size_t)scan_iters;
+    // Key lines themselves perform zero allocations; total allocations per pass are strictly
+    // bounded by long comment lines and far below total_keys (2,475).
+    assert(allocs_per_pass < total_keys);
+    assert(frees_per_pass == allocs_per_pass);
+    printf(
+        "BENCH full-pass keys_dict_get_next_key (%zu keys, avg over %d runs): %.4f ms/pass | allocs=%zu | frees=%zu (previously >= %zu per pass)\n",
+        total_keys,
+        scan_iters,
+        scan_ms,
+        allocs_per_pass,
+        frees_per_pass,
+        total_keys);
+#else
+    printf(
+        "BENCH full-pass keys_dict_get_next_key (%zu keys, avg over %d runs): %.4f ms/pass\n",
+        total_keys,
+        scan_iters,
+        scan_ms);
+#endif
+    keys_dict_free(scan_dict);
+    storage_common_remove(g_storage, sys_path);
     free(dict_bytes);
 }
 
 int main(int argc, char** argv) {
     assert(argc == 2);
+#if defined(__SANITIZE_ADDRESS__)
+    assert(__sanitizer_install_malloc_and_free_hooks(test_malloc_hook, test_free_hook) == 1);
+#endif
     g_storage = mock_storage_alloc();
 
     test_readonly_with_and_without_trailing_newline();
     test_already_open_and_handle_release();
+    test_zero_per_key_heap_allocations();
     benchmark_real_system_dict(argv[1]);
 
     mock_storage_free(g_storage);

@@ -10,6 +10,7 @@
 
 struct KeysDict {
     Stream* stream;
+    FuriString* line_buffer;
     size_t key_size;
     size_t key_size_symbols;
     size_t total_keys;
@@ -72,6 +73,7 @@ KeysDict* keys_dict_alloc(const char* path, KeysDictMode mode, size_t key_size) 
 
     Storage* storage = furi_record_open(RECORD_STORAGE);
     instance->stream = buffered_file_stream_alloc(storage);
+    instance->line_buffer = furi_string_alloc();
 
     bool read_only = (mode == KeysDictModeOpenExistingReadOnly);
     FS_AccessMode access_mode = read_only ? FSAM_READ : FSAM_READ_WRITE;
@@ -92,22 +94,18 @@ KeysDict* keys_dict_alloc(const char* path, KeysDictMode mode, size_t key_size) 
         // Eventually add new line character in the last line to avoid skipping keys
         keys_dict_add_ending_new_line(instance);
 
-        FuriString* line = furi_string_alloc();
-
         bool is_endfile = false;
 
         // In this loop we only count the entries in the file
         // We prefer not to load the whole file in memory for space reasons
         while(!is_endfile) {
-            bool read_key = keys_dict_read_key_line(instance, line, &is_endfile);
+            bool read_key = keys_dict_read_key_line(instance, instance->line_buffer, &is_endfile);
             if(read_key) {
                 instance->total_keys++;
             }
         }
         stream_rewind(instance->stream);
         FURI_LOG_I(TAG, "Loaded dictionary with %zu keys", instance->total_keys);
-
-        furi_string_free(line);
     }
 
     return instance;
@@ -116,9 +114,11 @@ KeysDict* keys_dict_alloc(const char* path, KeysDictMode mode, size_t key_size) 
 void keys_dict_free(KeysDict* instance) {
     furi_check(instance);
     furi_check(instance->stream);
+    furi_check(instance->line_buffer);
 
     buffered_file_stream_close(instance->stream);
     stream_free(instance->stream);
+    furi_string_free(instance->line_buffer);
     free(instance);
 
     furi_record_close(RECORD_STORAGE);
@@ -185,18 +185,16 @@ static bool keys_dict_get_next_key_str(KeysDict* instance, FuriString* key) {
 bool keys_dict_get_next_key(KeysDict* instance, uint8_t* key, size_t key_size) {
     furi_check(instance);
     furi_check(instance->stream);
+    furi_check(instance->line_buffer);
     furi_check(instance->key_size == key_size);
     furi_check(key);
 
-    FuriString* temp_key = furi_string_alloc();
-
-    bool key_read = keys_dict_get_next_key_str(instance, temp_key);
+    bool key_read = keys_dict_get_next_key_str(instance, instance->line_buffer);
 
     if(key_read) {
-        keys_dict_str_to_int(instance, temp_key, key);
+        keys_dict_str_to_int(instance, instance->line_buffer, key);
     }
 
-    furi_string_free(temp_key);
     return key_read;
 }
 

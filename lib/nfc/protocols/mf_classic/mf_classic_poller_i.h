@@ -22,6 +22,7 @@ extern "C" {
 #define MF_CLASSIC_NESTED_RETRY_MAXIMUM         (60)
 #define MF_CLASSIC_NESTED_HARD_RETRY_MAXIMUM    (3)
 #define MF_CLASSIC_NESTED_CALIBRATION_COUNT     (21)
+#define MF_CLASSIC_NESTED_DICT_HARD_NONCE_COUNT (8)
 #define MF_CLASSIC_NESTED_LOGS_FILE_NAME        ".nested.log"
 #define MF_CLASSIC_NESTED_SYSTEM_DICT_FILE_NAME "mf_classic_dict.nfc"
 #define MF_CLASSIC_NESTED_USER_DICT_FILE_NAME   "mf_classic_dict_user.nfc"
@@ -69,6 +70,30 @@ typedef struct {
     MfClassicNestedNonce* nonces;
     size_t count;
 } MfClassicNestedNonceArray;
+
+typedef struct {
+    uint32_t nt_enc;
+    uint8_t par;
+} MfClassicNestedDictNonce;
+
+typedef struct {
+    uint8_t sector;
+    uint8_t key_type;
+    uint8_t nonce_count;
+    bool resolved;
+} MfClassicNestedDictTarget;
+
+typedef struct {
+    uint32_t cuid;
+    MfClassicNestedDictTarget* targets;
+    MfClassicNestedDictNonce* nonces;
+    uint8_t target_count;
+    uint8_t target_capacity;
+    uint8_t nonces_per_target;
+    bool active;
+    bool collection_done;
+    bool has_candidate;
+} MfClassicNestedDictBatch;
 
 typedef enum {
     MfClassicPollerStateDetectType,
@@ -199,6 +224,8 @@ struct MfClassicPoller {
     MfClassicPollerEventData mfc_event_data;
     NfcGenericCallback callback;
     void* context;
+
+    MfClassicNestedDictBatch nested_dict_batch;
 };
 
 typedef struct {
@@ -264,6 +291,30 @@ MfClassicKey* mf_classic_poller_search_dicts_for_nonce_key(
     KeysDict* system_dict,
     KeysDict* user_dict,
     bool is_weak);
+
+bool mf_classic_nested_dict_batch_init(
+    MfClassicNestedDictBatch* batch,
+    uint32_t cuid,
+    uint8_t sectors_total,
+    bool is_weak);
+
+void mf_classic_nested_dict_batch_free(MfClassicNestedDictBatch* batch);
+
+bool mf_classic_nested_dict_batch_add_nonce(
+    MfClassicNestedDictBatch* batch,
+    uint8_t sector,
+    MfClassicKeyType key_type,
+    uint32_t nt_enc,
+    uint8_t par);
+
+bool mf_classic_poller_search_dicts_for_nonce_batch(
+    MfClassicPollerDictAttackContext* dict_attack_ctx,
+    const MfClassicNestedDictBatch* batch,
+    KeysDict* system_dict,
+    KeysDict* user_dict,
+    bool is_weak,
+    MfClassicKey* key_out,
+    size_t* matched_target_index_out);
 
 #ifdef __cplusplus
 }

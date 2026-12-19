@@ -403,10 +403,243 @@ static void test_benchmark_single_pass_vs_resumes(void) {
     free(keys);
 }
 
+static void test_batch_multi_target_and_pruning(void) {
+    const uint32_t cuid = 0x12345678;
+    const MfClassicNestedNonce nonce_a = {.cuid = cuid, .nt_enc = 0x87654321, .par = 0x0E};
+    const MfClassicNestedNonce nonce_b = {.cuid = cuid, .nt_enc = 0x13579BDF, .par = 0x05};
+
+    // Find a key matching nonce_a (and not nonce_b), a key matching nonce_b (and not nonce_a),
+    // and non-matching filler keys.
+    MfClassicKey key_a = {};
+    MfClassicKey key_b = {};
+    MfClassicKey filler[3] = {};
+    bool found_a = false;
+    bool found_b = false;
+    size_t filler_n = 0;
+
+    for(uint64_t v = 0xC00000000001ULL; !found_a || !found_b || filler_n < 3; v++) {
+        MfClassicKey k = make_key(v);
+        bool ma = key_matches_nonce(&k, &nonce_a, false);
+        bool mb = key_matches_nonce(&k, &nonce_b, false);
+        if(ma && !mb && !found_a) {
+            key_a = k;
+            found_a = true;
+        } else if(mb && !ma && !found_b) {
+            key_b = k;
+            found_b = true;
+        } else if(!ma && !mb && filler_n < 3) {
+            filler[filler_n++] = k;
+        }
+    }
+
+    // Batch targets in ascending (sector, key_type) order:
+    //   idx 0: (sector 1, KeyA) -> nonce_a
+    //   idx 1: (sector 3, KeyB) -> nonce_b
+    //   idx 2: (sector 5, KeyA) -> nonce_a (shares key_a with idx 0)
+    MfClassicNestedDictBatch batch = {0};
+    assert(mf_classic_nested_dict_batch_init(&batch, cuid, 8, false));
+    assert(mf_classic_nested_dict_batch_add_nonce(
+        &batch, 1, MfClassicKeyTypeA, nonce_a.nt_enc, nonce_a.par));
+    assert(mf_classic_nested_dict_batch_add_nonce(
+        &batch, 3, MfClassicKeyTypeB, nonce_b.nt_enc, nonce_b.par));
+    assert(mf_classic_nested_dict_batch_add_nonce(
+        &batch, 5, MfClassicKeyTypeA, nonce_a.nt_enc, nonce_a.par));
+    assert(batch.target_count == 3);
+
+    // user_dict has key_a; system_dict has key_b followed by trailing filler
+    const MfClassicKey user_keys[] = {filler[0], key_a};
+    const MfClassicKey sys_keys[] = {filler[1], key_b, filler[2]};
+    KeysDict* user_dict = test_dict_alloc_from_keys(user_keys, 2);
+    KeysDict* sys_dict = test_dict_alloc_from_keys(sys_keys, 3);
+
+    MfClassicPollerDictAttackContext ctx = {0};
+    ctx.nested_phase = MfClassicNestedPhaseDictAttack;
+
+    // 1. Fresh scan matches key_a and must return lowest matching target (idx 0: sector 1 KeyA)
+    MfClassicKey out_key = {};
+    size_t matched_idx = 99;
+    assert(mf_classic_poller_search_dicts_for_nonce_batch(
+        &ctx, &batch, sys_dict, user_dict, false, &out_key, &matched_idx));
+    assert(memcmp(out_key.data, key_a.data, sizeof(MfClassicKey)) == 0);
+    assert(matched_idx == 0);
+    assert(batch.targets[matched_idx].sector == 1);
+    assert(batch.targets[matched_idx].key_type == MfClassicKeyTypeA);
+    assert(user_dict->rewind_count == 1);
+    assert(sys_dict->rewind_count == 1);
+
+    // Simulate KeyReuse resolving both idx 0 (sector 1 KeyA) and idx 2 (sector 5 KeyA)
+    batch.targets[0].resolved = true;
+    batch.targets[2].resolved = true;
+
+    // 2. Resume crosses user_dict EOF into system_dict without rewinding and matches idx 1
+    ctx.nested_phase = MfClassicNestedPhaseDictAttackResume;
+    assert(mf_classic_poller_search_dicts_for_nonce_batch(
+        &ctx, &batch, sys_dict, user_dict, false, &out_key, &matched_idx));
+    assert(memcmp(out_key.data, key_b.data, sizeof(MfClassicKey)) == 0);
+    assert(matched_idx == 1);
+    assert(batch.targets[matched_idx].sector == 3);
+    assert(batch.targets[matched_idx].key_type == MfClassicKeyTypeB);
+    assert(user_dict->rewind_count == 1);
+    assert(sys_dict->rewind_count == 1);
+    assert(sys_dict->read_key_calls == 2);
+
+    // Mark remaining target resolved -> next resume must early-exit with zero reads (does not read filler[2])
+    batch.targets[1].resolved = true;
+    assert(!mf_classic_poller_search_dicts_for_nonce_batch(
+        &ctx, &batch, sys_dict, user_dict, false, &out_key, &matched_idx));
+    assert(sys_dict->read_key_calls == 2);
+
+    mf_classic_nested_dict_batch_free(&batch);
+    test_dict_free(user_dict);
+    test_dict_free(sys_dict);
+}
+
+static void test_batch_false_positive_resume_no_rewind(void) {
+    const uint32_t cuid = 0x12345678;
+    const MfClassicNestedNonce nonce = {.cuid = cuid, .nt_enc = 0x87654321, .par = 0x0E};
+
+    MfClassicKey matching[3];
+    MfClassicKey non_matching[2];
+    collect_test_keys(&nonce, matching, 3, non_matching, 2);
+
+    MfClassicNestedDictBatch batch = {0};
+    assert(mf_classic_nested_dict_batch_init(&batch, cuid, 4, false));
+    assert(mf_classic_nested_dict_batch_add_nonce(
+        &batch, 2, MfClassicKeyTypeA, nonce.nt_enc, nonce.par));
+
+    const MfClassicKey sys_keys[] = {
+        non_matching[0], matching[0], matching[1], non_matching[1], matching[2]};
+    KeysDict* sys_dict = test_dict_alloc_from_keys(sys_keys, 5);
+
+    MfClassicPollerDictAttackContext ctx = {0};
+    ctx.nested_phase = MfClassicNestedPhaseDictAttack;
+
+    MfClassicKey out_key = {};
+    size_t matched_idx = 99;
+
+    // matching[0] and matching[1] are treated as false positives (target stays unresolved)
+    for(size_t i = 0; i < 3; i++) {
+        assert(mf_classic_poller_search_dicts_for_nonce_batch(
+            &ctx, &batch, sys_dict, NULL, false, &out_key, &matched_idx));
+        assert(memcmp(out_key.data, matching[i].data, sizeof(MfClassicKey)) == 0);
+        assert(matched_idx == 0);
+        assert(sys_dict->rewind_count == 1);
+        ctx.nested_phase = MfClassicNestedPhaseDictAttackResume;
+    }
+
+    // Exhausted after matching[2] -> returns false with 1 rewind total and 6 reads (5 keys + EOF)
+    assert(!mf_classic_poller_search_dicts_for_nonce_batch(
+        &ctx, &batch, sys_dict, NULL, false, &out_key, &matched_idx));
+    assert(sys_dict->rewind_count == 1);
+    assert(sys_dict->read_key_calls == 6);
+
+    mf_classic_nested_dict_batch_free(&batch);
+    test_dict_free(sys_dict);
+}
+
+static void test_benchmark_single_pass_vs_per_target(void) {
+    // 4K card scale: 40 sectors * 2 keys = 80 targets, 2,475-key system dictionary
+    const uint8_t sectors_total = 40;
+    const size_t n_targets = (size_t)sectors_total * 2;
+    const size_t n_keys = 2475;
+    const uint32_t cuid = 0x12345678;
+
+    MfClassicKey* keys = malloc(n_keys * sizeof(MfClassicKey));
+    assert(keys != NULL);
+    for(size_t i = 0; i < n_keys; i++) {
+        keys[i] = make_key(0xD00000000001ULL + i);
+    }
+
+    // Build 80 distinct weak-PRNG target nonces (1 per (sector, key_type))
+    MfClassicNestedNonce* target_nonces = calloc(n_targets, sizeof(MfClassicNestedNonce));
+    assert(target_nonces != NULL);
+    for(size_t t = 0; t < n_targets; t++) {
+        target_nonces[t].cuid = cuid;
+        target_nonces[t].nt_enc = 0x87654321u ^ (uint32_t)(t * 0x01010101u);
+        target_nonces[t].par = (uint8_t)((t * 5u + 3u) & 0x0Fu);
+    }
+
+    KeysDict* sys_dict = test_dict_alloc_from_keys(keys, n_keys);
+
+    // BEFORE: per-target rescan calling mf_classic_poller_search_dicts_for_nonce_key 80 times
+    test_dict_reset_counters(sys_dict);
+    double t0 = now_ms();
+    size_t before_candidates = 0;
+    for(size_t t = 0; t < n_targets; t++) {
+        MfClassicNestedNonceArray arr = {.nonces = &target_nonces[t], .count = 1};
+        MfClassicPollerDictAttackContext ctx = {0};
+        ctx.nested_phase = MfClassicNestedPhaseDictAttack;
+        MfClassicKey* cand = NULL;
+        while((cand = mf_classic_poller_search_dicts_for_nonce_key(
+                   &ctx, &arr, sys_dict, NULL, true)) != NULL) {
+            before_candidates++;
+            free(cand);
+            ctx.nested_phase = MfClassicNestedPhaseDictAttackResume;
+        }
+    }
+    double before_ms = now_ms() - t0;
+    size_t before_rewinds = sys_dict->rewind_count;
+    size_t before_reads = sys_dict->read_key_calls;
+
+    // AFTER: single-pass batch scan across all 80 targets
+    MfClassicNestedDictBatch batch = {0};
+    assert(mf_classic_nested_dict_batch_init(&batch, cuid, sectors_total, true));
+    for(size_t t = 0; t < n_targets; t++) {
+        uint8_t sector = (uint8_t)(t / 2);
+        MfClassicKeyType key_type = (t % 2 == 0) ? MfClassicKeyTypeA : MfClassicKeyTypeB;
+        assert(mf_classic_nested_dict_batch_add_nonce(
+            &batch, sector, key_type, target_nonces[t].nt_enc, target_nonces[t].par));
+    }
+
+    test_dict_reset_counters(sys_dict);
+    double t1 = now_ms();
+    size_t after_candidates = 0;
+    MfClassicPollerDictAttackContext batch_ctx = {0};
+    batch_ctx.nested_phase = MfClassicNestedPhaseDictAttack;
+    MfClassicKey out_key = {};
+    size_t matched_idx = 0;
+    while(mf_classic_poller_search_dicts_for_nonce_batch(
+        &batch_ctx, &batch, sys_dict, NULL, true, &out_key, &matched_idx)) {
+        after_candidates++;
+        batch_ctx.nested_phase = MfClassicNestedPhaseDictAttackResume;
+    }
+    double after_ms = now_ms() - t1;
+    size_t after_rewinds = sys_dict->rewind_count;
+    size_t after_reads = sys_dict->read_key_calls;
+
+    assert(before_rewinds == n_targets);
+    assert(before_reads == n_targets * (n_keys + 1));
+    assert(after_rewinds == 1);
+    assert(after_reads == n_keys + 1);
+
+    printf(
+        "BENCH nested 4K (%zu targets, %zu keys):\n"
+        "  BEFORE (per-target rescan): rewinds=%zu | key_reads=%zu | candidates=%zu | %.3f ms\n"
+        "  AFTER  (single-pass batch): rewinds=%zu | key_reads=%zu | candidates=%zu | %.3f ms\n",
+        n_targets,
+        n_keys,
+        before_rewinds,
+        before_reads,
+        before_candidates,
+        before_ms,
+        after_rewinds,
+        after_reads,
+        after_candidates,
+        after_ms);
+
+    mf_classic_nested_dict_batch_free(&batch);
+    test_dict_free(sys_dict);
+    free(target_nonces);
+    free(keys);
+}
+
 int main(void) {
     test_fresh_multi_resume_and_eof();
     test_missing_dicts();
     test_duplicate_keys();
     test_benchmark_single_pass_vs_resumes();
+    test_batch_multi_target_and_pruning();
+    test_batch_false_positive_resume_no_rewind();
+    test_benchmark_single_pass_vs_per_target();
     return 0;
 }
