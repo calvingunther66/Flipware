@@ -5,7 +5,7 @@
 import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
 import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
 import { inspectDevice } from "./flipper/installer.js";
-import { createDialogFocus } from "./flipper/focus.js";
+import { createDialogFocus, transferFocus } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
 import {
   parseMfkey32Log,
@@ -22,6 +22,16 @@ export const DEFAULT_TIMEOUT_SEC = 15;
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
   if (window.gtag) window.gtag("event", name, params || {});
+};
+
+const MANUAL_FIELD_IDS = {
+  cuid: "m-cuid",
+  nt0: "m-nt0",
+  nr0: "m-nr0",
+  ar0: "m-ar0",
+  nt1: "m-nt1",
+  nr1: "m-nr1",
+  ar1: "m-ar1",
 };
 
 const decoder = new TextDecoder();
@@ -144,12 +154,43 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
     el.scrollTop = el.scrollHeight;
   }
 
+  function isLiveRegion(el) {
+    if (!el || typeof el.getAttribute !== "function") return false;
+    const ariaLive = (el.getAttribute("aria-live") || "").trim().toLowerCase();
+    if (ariaLive === "off") return false;
+    if (ariaLive) return true;
+    const role = (el.getAttribute("role") || "").trim().toLowerCase();
+    return role === "status" || role === "alert";
+  }
+
   function setStatus(id, text, kind = "") {
     const el = $(id);
     if (!el) return;
     el.textContent = text || "";
     el.className = kind ? `status ${kind}` : "status";
-    if (text) announcePolite(text);
+    if (text && !isLiveRegion(el)) announcePolite(text);
+  }
+
+  function transferFocusToFirst(fromEl, candidates) {
+    if (!fromEl) return false;
+    for (const candidate of candidates) {
+      if (candidate && transferFocus(fromEl, candidate)) return true;
+    }
+    return false;
+  }
+
+  function clearManualFieldError(input) {
+    if (!input) return;
+    input.removeAttribute("aria-invalid");
+    if (input.getAttribute("aria-describedby") === "manual-status") {
+      input.removeAttribute("aria-describedby");
+    }
+  }
+
+  function clearAllManualFieldErrors() {
+    for (const id of Object.values(MANUAL_FIELD_IDS)) {
+      clearManualFieldError($(id));
+    }
   }
 
   function getTimeoutMs() {
@@ -179,10 +220,31 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
   function updateControls() {
     const connected = Boolean(state.session && !state.session.closed);
     if ($("recover-btn")) $("recover-btn").disabled = !connected || state.busy;
-    if ($("cancel-btn")) $("cancel-btn").hidden = !state.busy;
-    if ($("clear-log-btn")) $("clear-log-btn").hidden = !connected || !state.writeVerified || state.busy;
     if ($("manual-solve-btn")) $("manual-solve-btn").disabled = state.busy;
     if ($("paste-solve-btn")) $("paste-solve-btn").disabled = state.busy;
+
+    const fallbacks = [
+      $("recover-btn"),
+      $("manual-solve-btn"),
+      $("paste-solve-btn"),
+      $("timeout-sec"),
+      $("disconnect"),
+      $("connect"),
+    ];
+
+    const hideCancel = !state.busy;
+    const cancelBtn = $("cancel-btn");
+    if (cancelBtn) {
+      if (hideCancel) transferFocusToFirst(cancelBtn, fallbacks);
+      cancelBtn.hidden = hideCancel;
+    }
+
+    const hideClearLog = !connected || !state.writeVerified || state.busy;
+    const clearLogBtn = $("clear-log-btn");
+    if (clearLogBtn) {
+      if (hideClearLog) transferFocusToFirst(clearLogBtn, fallbacks);
+      clearLogBtn.hidden = hideClearLog;
+    }
   }
 
   async function copyText(text, feedbackBtn) {
@@ -565,9 +627,22 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
       ar1: $("m-ar1")?.value || "",
     };
 
+    clearAllManualFieldErrors();
     const validation = validateManualNonces(fields);
     if (!validation.ok) {
+      let firstInvalid = null;
+      const invalidFields = Array.isArray(validation.invalidFields) ? validation.invalidFields : [];
+      for (const fieldName of invalidFields) {
+        const input = $(MANUAL_FIELD_IDS[fieldName]);
+        if (!input) continue;
+        input.setAttribute("aria-invalid", "true");
+        input.setAttribute("aria-describedby", "manual-status");
+        if (!firstInvalid) firstInvalid = input;
+      }
       setStatus("manual-status", validation.errors[0], "bad");
+      if (firstInvalid && typeof firstInvalid.focus === "function") {
+        firstInvalid.focus();
+      }
       return;
     }
 
@@ -679,8 +754,11 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
       if ($("d-firmware")) {
         $("d-firmware").textContent = [dev.firmwareOrigin, dev.firmwareVersion].filter(Boolean).join(" ") || "connected";
       }
-      if ($("connect-bar")) $("connect-bar").hidden = true;
-      if ($("connected-bar")) $("connected-bar").hidden = false;
+      const connectBar = $("connect-bar");
+      const connectedBar = $("connected-bar");
+      if (connectedBar) connectedBar.hidden = false;
+      transferFocus(connectBar, $("disconnect"));
+      if (connectBar) connectBar.hidden = true;
       setStatus("connect-status", "");
       updateControls();
       log("info", `Connected to ${dev.name || "Flipper Zero"}`);
@@ -689,8 +767,11 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
       state.session = null;
       state.device = null;
       state.writeVerified = false;
-      if ($("connect-bar")) $("connect-bar").hidden = false;
-      if ($("connected-bar")) $("connected-bar").hidden = true;
+      const connectBar = $("connect-bar");
+      const connectedBar = $("connected-bar");
+      if (connectBar) connectBar.hidden = false;
+      transferFocus(connectedBar, $("connect"));
+      if (connectedBar) connectedBar.hidden = true;
       updateControls();
       if (!manual && reason === "unexpected") {
         setStatus("connect-status", "Flipper Zero disconnected.", "warn");
@@ -753,9 +834,16 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
   if ($("manual-form")) {
     $("manual-form").addEventListener("submit", runManualRecovery);
   }
+  for (const id of Object.values(MANUAL_FIELD_IDS)) {
+    const input = $(id);
+    if (input) {
+      input.addEventListener("input", () => clearManualFieldError(input));
+    }
+  }
   if ($("manual-clear-btn")) {
     $("manual-clear-btn").addEventListener("click", () => {
       $("manual-form")?.reset();
+      clearAllManualFieldErrors();
       setStatus("manual-status", "");
     });
   }

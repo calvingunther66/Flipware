@@ -52,11 +52,7 @@ void u2f_scene_passkey_detail_on_enter(void* context) {
 bool u2f_scene_passkey_detail_on_event(void* context, SceneManagerEvent event) {
     U2fApp* app = context;
     if(event.type == SceneManagerEventTypeCustom && event.event == PasskeyDetailDelete) {
-        if(app->fido2_engine && app->selected_passkey < app->fido2_engine->store.count) {
-            passkey_store_delete_by_index(
-                &app->fido2_engine->store, app->fido2_engine->store_dir, app->selected_passkey);
-        }
-        scene_manager_previous_scene(app->scene_manager);
+        scene_manager_next_scene(app->scene_manager, U2fScenePasskeyDelete);
         return true;
     }
     return false;
