@@ -305,3 +305,59 @@ test("encodeMain encodes appStartRequest matching flipper.proto and RpcSession.s
   );
   await locked.session.stop();
 });
+
+test("filterApps caches haystacks across repeated calls without mutating app objects", () => {
+  const app1 = Object.freeze({
+    id: "a",
+    name: "Sub-GHz Remote",
+    category: "Sub-GHz",
+    description: "Replay saved captures",
+    file: "subghz_remote.fap",
+    author: "AliceDev",
+    alias: "sub_rem",
+  });
+  const app2 = Object.freeze({
+    id: "b",
+    name: "NFC Magic",
+    category: "NFC",
+    description: "Write magic cards",
+    file: "nfc_magic.fap",
+    author: "BobMaker",
+    alias: "magic_uid",
+  });
+  const apps = [app1, app2];
+
+  // Repeated queries across all six indexed fields must succeed on frozen objects
+  assert.deepEqual(filterApps(apps, { query: "alicedev" }).map((a) => a.id), ["a"]);
+  assert.deepEqual(filterApps(apps, { query: "magic_uid" }).map((a) => a.id), ["b"]);
+  assert.deepEqual(filterApps(apps, { query: "subghz_remote.fap" }).map((a) => a.id), ["a"]);
+  assert.deepEqual(filterApps(apps, { query: "replay" }).map((a) => a.id), ["a"]);
+  assert.deepEqual(filterApps(apps, { query: "NFC" }).map((a) => a.id), ["b"]);
+  assert.deepEqual(filterApps(apps, { query: "  SUB_REM  " }).map((a) => a.id), ["a"]);
+  assert.deepEqual(filterApps(apps, { query: "nonexistent" }), []);
+  assert.deepEqual(Object.keys(app1), ["id", "name", "category", "description", "file", "author", "alias"]);
+});
+
+test("sortApps('name') performs locale-aware base-sensitivity stable sorting", () => {
+  const apps = [
+    { id: "e2", name: "éclair", downloads: 10 },
+    { id: "z", name: "Zebra", downloads: 20 },
+    { id: "e1", name: "Eclair", downloads: 30 },
+    { id: "a_upper", name: "Alpha", downloads: 40 },
+    { id: "a_lower", name: "alpha", downloads: 50 },
+    { id: "b", name: "beta", downloads: 60 },
+  ];
+
+  const sorted = sortApps(apps, "name");
+  assert.notEqual(sorted, apps, "sortApps must return a new array");
+  assert.deepEqual(
+    sorted.map((a) => a.id),
+    ["a_upper", "a_lower", "b", "e2", "e1", "z"],
+    "case- and diacritic-equivalent names must sort together stably in original order",
+  );
+  // Original array must remain untouched
+  assert.deepEqual(
+    apps.map((a) => a.id),
+    ["e2", "z", "e1", "a_upper", "a_lower", "b"],
+  );
+});
