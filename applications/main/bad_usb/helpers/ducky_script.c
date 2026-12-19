@@ -1,5 +1,6 @@
 #include <furi.h>
 #include <furi_hal.h>
+#include <strings.h>
 #include <gui/gui.h>
 #include <input/input.h>
 #include <lib/toolbox/args.h>
@@ -27,6 +28,21 @@ typedef enum {
 static const char ducky_cmd_id[] = {"ID"};
 static const char ducky_cmd_bt_id[] = {"BT_ID"};
 static const char ducky_cmd_ble_id[] = {"BLE_ID"};
+
+typedef struct {
+    const char* alias;
+    const char* layout;
+} DuckyLayoutAlias;
+
+static const DuckyLayoutAlias ducky_layout_aliases[] = {
+    {"us", "en-US"}, {"en", "en-US"}, {"uk", "en-UK"},    {"gb", "en-UK"}, {"de", "de-DE"},
+    {"fr", "fr-FR"}, {"es", "es-ES"}, {"it", "it-IT"},    {"pt", "pt-PT"}, {"br", "pt-BR"},
+    {"nl", "nl-NL"}, {"be", "fr-BE"}, {"ch", "de-CH"},    {"se", "sv-SE"}, {"sv", "sv-SE"},
+    {"fi", "fi-FI"}, {"no", "nb-NO"}, {"nb", "nb-NO"},    {"da", "da-DA"}, {"dk", "da-DA"},
+    {"cz", "cz_CS"}, {"cs", "cz_CS"}, {"cz-cs", "cz_CS"}, {"sk", "sk-SK"}, {"hu", "hu-HU"},
+    {"tr", "tr-TR"}, {"hr", "hr-HR"}, {"si", "si-SI"},    {"sl", "si-SI"}, {"ba", "ba-BA"},
+    {"ca", "fr-CA"}, {"la", "es-LA"}, {"jp", "jp-JP"},
+};
 
 static const uint8_t numpad_keys[10] = {
     HID_KEYPAD_0,
@@ -361,6 +377,7 @@ static int32_t ducky_script_execute_next(BadUsbScript* bad_usb, File* script_fil
         } else if(delay_val < 0) { // Script error
             bad_usb->st.error_line = bad_usb->st.line_cur - 1;
             FURI_LOG_E(WORKER_TAG, "Unknown command at line %zu", bad_usb->st.line_cur - 1U);
+            ducky_restore_keyboard_layout(bad_usb);
             return SCRIPT_STATE_ERROR;
         } else {
             return delay_val + bad_usb->defdelay;
@@ -372,7 +389,10 @@ static int32_t ducky_script_execute_next(BadUsbScript* bad_usb, File* script_fil
 
     while(1) {
         if(bad_usb->buf_len == 0) {
-            if(bad_usb->file_end) return SCRIPT_STATE_END;
+            if(bad_usb->file_end) {
+                ducky_restore_keyboard_layout(bad_usb);
+                return SCRIPT_STATE_END;
+            }
 
             bad_usb->buf_len = storage_file_read(script_file, bad_usb->file_buf, FILE_BUFFER_LEN);
             if((bad_usb->buf_len < FILE_BUFFER_LEN) && (bad_usb->file_end == false)) {
@@ -384,7 +404,10 @@ static int32_t ducky_script_execute_next(BadUsbScript* bad_usb, File* script_fil
             }
 
             bad_usb->buf_start = 0;
-            if(bad_usb->buf_len == 0) return SCRIPT_STATE_END;
+            if(bad_usb->buf_len == 0) {
+                ducky_restore_keyboard_layout(bad_usb);
+                return SCRIPT_STATE_END;
+            }
         }
         const size_t buf_end = (size_t)bad_usb->buf_start + bad_usb->buf_len;
         for(size_t i = bad_usb->buf_start; i < buf_end; i++) {
@@ -403,6 +426,7 @@ static int32_t ducky_script_execute_next(BadUsbScript* bad_usb, File* script_fil
                 } else if(delay_val < 0) {
                     bad_usb->st.error_line = bad_usb->st.line_cur;
                     FURI_LOG_E(WORKER_TAG, "Unknown command at line %zu", bad_usb->st.line_cur);
+                    ducky_restore_keyboard_layout(bad_usb);
                     return SCRIPT_STATE_ERROR;
                 } else {
                     return delay_val + bad_usb->defdelay;
@@ -412,7 +436,10 @@ static int32_t ducky_script_execute_next(BadUsbScript* bad_usb, File* script_fil
             }
         }
         bad_usb->buf_len = 0;
-        if(bad_usb->file_end) return SCRIPT_STATE_END;
+        if(bad_usb->file_end) {
+            ducky_restore_keyboard_layout(bad_usb);
+            return SCRIPT_STATE_END;
+        }
     }
 
     return 0;
@@ -508,6 +535,7 @@ static int32_t bad_usb_worker(void* context) {
                 bad_usb->repeat_cnt = 0;
                 bad_usb->key_hold_nb = 0;
                 bad_usb->file_end = false;
+                ducky_restore_keyboard_layout(bad_usb);
                 storage_file_seek(script_file, 0, true);
                 worker_state = BadUsbStateRunning;
                 bad_usb->st.elapsed = 0;
@@ -535,6 +563,7 @@ static int32_t bad_usb_worker(void* context) {
                 bad_usb->defstringdelay = 0;
                 bad_usb->repeat_cnt = 0;
                 bad_usb->file_end = false;
+                ducky_restore_keyboard_layout(bad_usb);
                 storage_file_seek(script_file, 0, true);
                 // extra time for PC to recognize Flipper as keyboard
                 flags = furi_thread_flags_wait(
@@ -570,9 +599,11 @@ static int32_t bad_usb_worker(void* context) {
                 } else if(flags & WorkerEvtStartStop) {
                     worker_state = BadUsbStateIdle; // Stop executing script
                     bad_usb->hid->release_all(bad_usb->hid_inst);
+                    ducky_restore_keyboard_layout(bad_usb);
                 } else if(flags & WorkerEvtDisconnect) {
                     worker_state = BadUsbStateNotConnected; // Disconnected
                     bad_usb->hid->release_all(bad_usb->hid_inst);
+                    ducky_restore_keyboard_layout(bad_usb);
                 } else if(flags & WorkerEvtPauseResume) {
                     pause_state = BadUsbStateRunning;
                     worker_state = BadUsbStatePaused; // Pause
@@ -595,11 +626,13 @@ static int32_t bad_usb_worker(void* context) {
                     worker_state = BadUsbStateScriptError;
                     bad_usb->st.state = worker_state;
                     bad_usb->hid->release_all(bad_usb->hid_inst);
+                    ducky_restore_keyboard_layout(bad_usb);
                 } else if(delay_val == SCRIPT_STATE_END) { // End of script
                     delay_val = 0;
                     worker_state = BadUsbStateIdle;
                     bad_usb->st.state = BadUsbStateDone;
                     bad_usb->hid->release_all(bad_usb->hid_inst);
+                    ducky_restore_keyboard_layout(bad_usb);
                     bad_usb->st.elapsed += (furi_get_tick() - start);
                     continue;
                 } else if(delay_val == SCRIPT_STATE_STRING_START) { // Start printing string with delays
@@ -632,6 +665,7 @@ static int32_t bad_usb_worker(void* context) {
                 } else if(flags & WorkerEvtDisconnect) {
                     worker_state = BadUsbStateNotConnected; // Disconnected
                     bad_usb->hid->release_all(bad_usb->hid_inst);
+                    ducky_restore_keyboard_layout(bad_usb);
                 }
                 bad_usb->st.state = worker_state;
                 continue;
@@ -650,10 +684,12 @@ static int32_t bad_usb_worker(void* context) {
                     worker_state = BadUsbStateIdle; // Stop executing script
                     bad_usb->st.state = worker_state;
                     bad_usb->hid->release_all(bad_usb->hid_inst);
+                    ducky_restore_keyboard_layout(bad_usb);
                 } else if(flags & WorkerEvtDisconnect) {
                     worker_state = BadUsbStateNotConnected; // Disconnected
                     bad_usb->st.state = worker_state;
                     bad_usb->hid->release_all(bad_usb->hid_inst);
+                    ducky_restore_keyboard_layout(bad_usb);
                 } else if(flags & WorkerEvtPauseResume) {
                     if(pause_state == BadUsbStateRunning) {
                         if(delay_val > 0) {
@@ -686,9 +722,11 @@ static int32_t bad_usb_worker(void* context) {
                 } else if(flags & WorkerEvtStartStop) {
                     worker_state = BadUsbStateIdle; // Stop executing script
                     bad_usb->hid->release_all(bad_usb->hid_inst);
+                    ducky_restore_keyboard_layout(bad_usb);
                 } else if(flags & WorkerEvtDisconnect) {
                     worker_state = BadUsbStateNotConnected; // Disconnected
                     bad_usb->hid->release_all(bad_usb->hid_inst);
+                    ducky_restore_keyboard_layout(bad_usb);
                 } else if(flags & WorkerEvtPauseResume) {
                     pause_state = BadUsbStateStringDelay;
                     worker_state = BadUsbStatePaused; // Pause
@@ -743,6 +781,102 @@ static void bad_usb_script_set_default_keyboard_layout(BadUsbScript* bad_usb) {
     furi_assert(bad_usb);
     memset(bad_usb->layout, HID_KEYBOARD_NONE, sizeof(bad_usb->layout));
     memcpy(bad_usb->layout, hid_asciimap, MIN(sizeof(hid_asciimap), sizeof(bad_usb->layout)));
+    memcpy(bad_usb->layout_default, bad_usb->layout, sizeof(bad_usb->layout_default));
+}
+
+void ducky_restore_keyboard_layout(BadUsbScript* bad_usb) {
+    furi_assert(bad_usb);
+    memcpy(bad_usb->layout, bad_usb->layout_default, sizeof(bad_usb->layout));
+}
+
+static bool bad_usb_script_load_keyboard_layout(BadUsbScript* bad_usb, const char* layout_path) {
+    furi_assert(bad_usb);
+    furi_assert(layout_path);
+
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* layout_file = storage_file_alloc(storage);
+    bool loaded = false;
+
+    if(storage_file_open(layout_file, layout_path, FSAM_READ, FSOM_OPEN_EXISTING)) {
+        uint16_t layout[128];
+        if(storage_file_read(layout_file, layout, sizeof(layout)) == sizeof(layout)) {
+            memcpy(bad_usb->layout, layout, sizeof(layout));
+            loaded = true;
+        }
+        storage_file_close(layout_file);
+    }
+
+    storage_file_free(layout_file);
+    furi_record_close(RECORD_STORAGE);
+    return loaded;
+}
+
+static bool ducky_is_valid_layout_name(const char* name) {
+    if((name == NULL) || (name[0] == '\0') || (name[0] == '.')) {
+        return false;
+    }
+
+    for(size_t i = 0; name[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)name[i];
+        if((c < 0x20) || (c >= 0x7f) || (c == '/') || (c == '\\')) {
+            return false;
+        }
+        if((c == '.') && (name[i + 1] == '.')) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool ducky_set_keyboard_layout(BadUsbScript* bad_usb, const char* lang) {
+    furi_assert(bad_usb);
+
+    if(!ducky_is_valid_layout_name(lang)) {
+        return false;
+    }
+
+    const char* resolved = NULL;
+    for(size_t i = 0; i < COUNT_OF(ducky_layout_aliases); i++) {
+        if(strcasecmp(lang, ducky_layout_aliases[i].alias) == 0) {
+            resolved = ducky_layout_aliases[i].layout;
+            break;
+        }
+    }
+
+    FuriString* layout_path = furi_string_alloc();
+    if(resolved != NULL) {
+        furi_string_printf(
+            layout_path,
+            "%s/%s%s",
+            BAD_USB_APP_PATH_LAYOUT_FOLDER,
+            resolved,
+            BAD_USB_APP_LAYOUT_EXTENSION);
+    } else {
+        size_t lang_len = strlen(lang);
+        size_t ext_len = strlen(BAD_USB_APP_LAYOUT_EXTENSION);
+        if((lang_len > ext_len) &&
+           (strcasecmp(lang + lang_len - ext_len, BAD_USB_APP_LAYOUT_EXTENSION) == 0)) {
+            furi_string_printf(
+                layout_path,
+                "%s/%.*s%s",
+                BAD_USB_APP_PATH_LAYOUT_FOLDER,
+                (int)(lang_len - ext_len),
+                lang,
+                BAD_USB_APP_LAYOUT_EXTENSION);
+        } else {
+            furi_string_printf(
+                layout_path,
+                "%s/%s%s",
+                BAD_USB_APP_PATH_LAYOUT_FOLDER,
+                lang,
+                BAD_USB_APP_LAYOUT_EXTENSION);
+        }
+    }
+
+    bool loaded = bad_usb_script_load_keyboard_layout(bad_usb, furi_string_get_cstr(layout_path));
+    furi_string_free(layout_path);
+    return loaded;
 }
 
 BadUsbScript* bad_usb_script_open(
@@ -786,20 +920,12 @@ void bad_usb_script_set_keyboard_layout(BadUsbScript* bad_usb, FuriString* layou
         return;
     }
 
-    File* layout_file = storage_file_alloc(furi_record_open(RECORD_STORAGE));
     if(!furi_string_empty(layout_path)) { //-V1051
-        if(storage_file_open(
-               layout_file, furi_string_get_cstr(layout_path), FSAM_READ, FSOM_OPEN_EXISTING)) {
-            uint16_t layout[128];
-            if(storage_file_read(layout_file, layout, sizeof(layout)) == sizeof(layout)) {
-                memcpy(bad_usb->layout, layout, sizeof(layout));
-            }
-        }
-        storage_file_close(layout_file);
+        bad_usb_script_load_keyboard_layout(bad_usb, furi_string_get_cstr(layout_path));
     } else {
         bad_usb_script_set_default_keyboard_layout(bad_usb);
     }
-    storage_file_free(layout_file);
+    memcpy(bad_usb->layout_default, bad_usb->layout, sizeof(bad_usb->layout_default));
 }
 
 void bad_usb_script_start_stop(BadUsbScript* bad_usb) {

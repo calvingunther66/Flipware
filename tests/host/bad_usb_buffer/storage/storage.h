@@ -3,7 +3,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define RECORD_STORAGE "storage"
+#define RECORD_STORAGE          "storage"
+#define STORAGE_EXT_PATH_PREFIX "/ext"
+#define EXT_PATH(path)          STORAGE_EXT_PATH_PREFIX "/" path
 
 typedef struct Storage Storage;
 typedef struct File File;

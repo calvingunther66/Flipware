@@ -257,11 +257,28 @@ static int32_t ducky_fnc_mouse_move(BadUsbScript* bad_usb, const char* line, int
     return 0;
 }
 
+static int32_t ducky_fnc_language(BadUsbScript* bad_usb, const char* line, int32_t param) {
+    UNUSED(param);
+
+    uint32_t cmd_len = ducky_get_command_len(line);
+    const char* arg = (cmd_len > 0) ? &line[cmd_len + 1] : "";
+    while((*arg == ' ') || (*arg == '\t')) {
+        arg++;
+    }
+
+    if(!ducky_set_keyboard_layout(bad_usb, arg)) {
+        return ducky_error(bad_usb, "Invalid layout %s", arg);
+    }
+
+    return 0;
+}
+
 static const DuckyCmd ducky_commands[] = {
     {"REM", NULL, -1},
     {"ID", NULL, -1},
     {"BT_ID", NULL, -1},
     {"BLE_ID", NULL, -1},
+    {"DUCKY_LANG", ducky_fnc_language, -1},
     {"DELAY", ducky_fnc_delay, -1},
     {"STRING", ducky_fnc_string, 0},
     {"STRINGLN", ducky_fnc_string, 1},

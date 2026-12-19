@@ -9,6 +9,7 @@ ${CC:-gcc} -std=gnu17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=
     -Wall -Wextra -Werror -Wno-format \
     '-D_ATTRIBUTE(x)=__attribute__(x)' \
     '-DM_ASSERT(x)=((void)0)' \
+    "-DFW_ROOT=\"$R\"" \
     -I "$HERE" \
     -I "$HERE/../shim" \
     -I "$R" \

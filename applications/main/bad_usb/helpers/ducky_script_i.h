@@ -6,8 +6,19 @@ extern "C" {
 
 #include <furi.h>
 #include <furi_hal.h>
+#include <storage/storage.h>
 #include "ducky_script.h"
 #include "bad_usb_hid.h"
+
+#ifndef BAD_USB_APP_BASE_FOLDER
+#define BAD_USB_APP_BASE_FOLDER EXT_PATH("badusb")
+#endif
+#ifndef BAD_USB_APP_PATH_LAYOUT_FOLDER
+#define BAD_USB_APP_PATH_LAYOUT_FOLDER BAD_USB_APP_BASE_FOLDER "/assets/layouts"
+#endif
+#ifndef BAD_USB_APP_LAYOUT_EXTENSION
+#define BAD_USB_APP_LAYOUT_EXTENSION ".kl"
+#endif
 
 #define SCRIPT_STATE_ERROR        (-1)
 #define SCRIPT_STATE_END          (-2)
@@ -40,6 +51,7 @@ struct BadUsbScript {
     uint32_t stringdelay;
     uint32_t defstringdelay;
     uint16_t layout[128];
+    uint16_t layout_default[128];
 
     FuriString* line;
     FuriString* line_prev;
@@ -81,6 +93,10 @@ bool ducky_string(BadUsbScript* bad_usb, const char* param);
 int32_t ducky_execute_cmd(BadUsbScript* bad_usb, const char* line);
 
 int32_t ducky_error(BadUsbScript* bad_usb, const char* text, ...);
+
+bool ducky_set_keyboard_layout(BadUsbScript* bad_usb, const char* lang);
+
+void ducky_restore_keyboard_layout(BadUsbScript* bad_usb);
 
 #ifdef __cplusplus
 }
