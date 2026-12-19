@@ -2865,6 +2865,138 @@ test("/apps/ ERROR_APP_SYSTEM_LOCKED renders Open Live Screen recovery button in
   assert.equal(document.activeElement, document.getElementById("app-detail-close"), "focus moves safely to detail close button on disconnect");
 });
 
+test("/apps/ blocks install pre-write on low sdFree and renders /files/ link in row, modal, and assertive announcement", async (t) => {
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+      freeSpace: 16 * 1024, // Below 32 KiB FAT cluster margin + .fap size
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+  assert.match(document.getElementById("device-summary").textContent, /SD card 16 KB free/);
+
+  flipper.received.length = 0;
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] .app-error'), "no-free-space row error");
+
+  const writeRpcs = flipper.received.filter((m) => m.content === "storageWriteRequest");
+  assert.equal(writeRpcs.length, 0, "storageWriteRequest must not be sent when sdFree is insufficient");
+
+  const rowErr = document.querySelector('[data-app-id="nfc_magic"] .app-error');
+  assert.match(rowErr.textContent, /Not enough free space/i);
+  const rowLink = rowErr.querySelector('a[href="/files/"]');
+  assert.ok(rowLink, "row error must render inline /files/ link");
+  assert.equal(rowLink.textContent, "Open Files to free space");
+
+  const assertive = document.getElementById("a11y-announce-assertive");
+  assert.match(assertive.textContent, /NFC Magic:.*Not enough free space/i);
+
+  // Open detail modal and verify #app-detail-error also renders the message and /files/ link
+  document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger').click();
+  const modalErr = document.getElementById("app-detail-error");
+  assert.equal(modalErr.hidden, false);
+  assert.match(modalErr.textContent, /Not enough free space/i);
+  const modalLink = modalErr.querySelector('a[href="/files/"]');
+  assert.ok(modalLink, "modal error must render inline /files/ link");
+  assert.equal(modalLink.textContent, "Open Files to free space");
+});
+
+test("/apps/ translates ERROR_STORAGE_INTERNAL and ERROR_STORAGE_NOT_READY with appropriate /files/ recovery link", async (t) => {
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+      failWritePath: `${APPS_DIR}/NFC/nfc_magic.fap`,
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Trigger ERROR_STORAGE_INTERNAL while detail modal is open
+  document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger').click();
+  const dialog = document.getElementById("app-detail-dialog");
+  dialog.querySelector('#app-detail-actions [data-action="install"]').click();
+
+  const modalErr = document.getElementById("app-detail-error");
+  await until(
+    () => !modalErr.hidden && /internal storage error/i.test(modalErr.textContent),
+    "translated ERROR_STORAGE_INTERNAL in modal",
+  );
+  assert.match(modalErr.textContent, /SD card has free space/i);
+  assert.equal(modalErr.querySelector('a[href="/files/"]')?.textContent, "Open Files to free space");
+
+  const rowErr = document.querySelector('[data-app-id="nfc_magic"] .app-error');
+  assert.match(rowErr.textContent, /internal storage error/i);
+  assert.equal(rowErr.querySelector('a[href="/files/"]')?.textContent, "Open Files to free space");
+
+  // Close modal, simulate SD card removal (ERROR_STORAGE_NOT_READY) on another app install
+  document.getElementById("app-detail-close").click();
+  flipper.opts.sd = false;
+  document.querySelector('[data-app-id="uart_terminal"] [data-action="install"]').click();
+
+  await until(
+    () => /Storage is not ready/i.test(document.querySelector('[data-app-id="uart_terminal"] .app-error')?.textContent || ""),
+    "translated ERROR_STORAGE_NOT_READY in row",
+  );
+  const notReadyErr = document.querySelector('[data-app-id="uart_terminal"] .app-error');
+  assert.match(notReadyErr.textContent, /Make sure an SD card is inserted and mounted/i);
+  assert.equal(notReadyErr.querySelector('a[href="/files/"]'), null, "ERROR_STORAGE_NOT_READY must not show /files/ link");
+
+  // Post-operation storageInfo("/ext") also detected SD card removal gracefully without unhandled rejection
+  assert.match(document.getElementById("device-summary").textContent, /No SD card/);
+});
+
+test("/apps/ refreshes sdFree in device bar after install and uninstall", async (t) => {
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+      freeSpace: 10 * 1024 * 1024, // 10.0 MB
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+  assert.match(document.getElementById("device-summary").textContent, /SD card 10\.0 MB free/);
+
+  // Simulate SD free space decreasing after install
+  flipper.opts.freeSpace = 8 * 1024 * 1024;
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(
+    () => document.querySelector('[data-app-id="nfc_magic"] .app-badge-installed')?.textContent === "Installed",
+    "nfc_magic installed",
+  );
+  assert.match(
+    document.getElementById("device-summary").textContent,
+    /SD card 8\.0 MB free/,
+    "device bar must refresh sdFree after install",
+  );
+
+  // Simulate SD free space increasing after uninstall
+  flipper.opts.freeSpace = 9 * 1024 * 1024;
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]').click();
+  await until(
+    () => document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]'),
+    "nfc_magic uninstalled",
+  );
+  assert.match(
+    document.getElementById("device-summary").textContent,
+    /SD card 9\.0 MB free/,
+    "device bar must refresh sdFree after uninstall",
+  );
+});
+
 test("/apps/ restores focus on Escape for deep-linked ?app= modal on load and popstate (visible row and filtered-out fallback)", async (t) => {
   // 1. Initial load with /apps/?app=nfc_magic (row visible): Escape returns focus to matching .app-detail-trigger
   const { window, document } = await openPage(t, {

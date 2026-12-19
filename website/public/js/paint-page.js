@@ -38,6 +38,8 @@ import { announcePolite } from "./a11y-announce.js";
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 8;
 const DEFAULT_ZOOM = 4;
+const DEFAULT_STAGE_PADDING_X = 24;
+const DEFAULT_BEZEL_PADDING_X = 24;
 const DEFAULT_CURSOR_ANNOUNCE_DEBOUNCE_MS = 120;
 
 const TOOL_LABELS = {
@@ -47,6 +49,30 @@ const TOOL_LABELS = {
   rect: "Rectangle",
   fill: "Fill",
 };
+
+function getHorizontalPadding(el, win, fallback) {
+  if (!el) return 0;
+  if (!win || typeof win.getComputedStyle !== "function") return fallback;
+  const style = win.getComputedStyle(el);
+  const left = Number.parseFloat(style?.paddingLeft);
+  const right = Number.parseFloat(style?.paddingRight);
+  if (!Number.isFinite(left) && !Number.isFinite(right)) return fallback;
+  return (Number.isFinite(left) ? left : 0) + (Number.isFinite(right) ? right : 0);
+}
+
+function computeInitialZoom(canvas, win) {
+  const stage = canvas.closest?.(".paint-stage");
+  const stageWidth = stage?.clientWidth ?? 0;
+  if (!Number.isFinite(stageWidth) || stageWidth <= 0) {
+    return DEFAULT_ZOOM;
+  }
+  const bezel = canvas.closest?.(".paint-bezel");
+  const stagePaddingX = getHorizontalPadding(stage, win, DEFAULT_STAGE_PADDING_X);
+  const bezelPaddingX = getHorizontalPadding(bezel, win, DEFAULT_BEZEL_PADDING_X);
+  const availableWidth = stageWidth - stagePaddingX - bezelPaddingX;
+  const fitZoom = Math.floor(availableWidth / PAINT_WIDTH);
+  return Math.max(MIN_ZOOM, Math.min(DEFAULT_ZOOM, fitZoom));
+}
 
 function exportTimestamp() {
   return new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -165,11 +191,14 @@ export function initPaintPage(root = document, opts = {}) {
   let zoom = DEFAULT_ZOOM;
   let kbdCursor = { x: 0, y: 0, active: false };
 
-  // Pointer drag state
+  // Pointer drag & two-point anchor state
   let drawing = false;
   let activePointerId = null;
   let startPt = null;
   let lastPt = null;
+  let anchorPt = null;
+  let pointerDragged = false;
+  let completingAnchor = false;
   let previewBuffer = null;
 
   // Dither dialog state
@@ -211,7 +240,32 @@ export function initPaintPage(root = document, opts = {}) {
     if (zoomInBtn) zoomInBtn.disabled = zoom >= MAX_ZOOM;
   }
 
+  function renderShapePreview(fromPt, toPt) {
+    previewBuffer = clonePixelBuffer(pixels);
+    if (activeTool === "line") {
+      drawLine(previewBuffer, fromPt.x, fromPt.y, toPt.x, toPt.y, 1, { checkerboard });
+    } else if (activeTool === "rect") {
+      drawRect(previewBuffer, fromPt.x, fromPt.y, toPt.x, toPt.y, 1, { checkerboard });
+    }
+    render(previewBuffer);
+    scheduleVirtualDisplayFrame(previewBuffer, { immediate: false });
+  }
+
+  function clearAnchor({ rerender = true, syncDisplay = true } = {}) {
+    const hadPreview = Boolean(anchorPt || previewBuffer);
+    anchorPt = null;
+    completingAnchor = false;
+    previewBuffer = null;
+    if (hadPreview && rerender) {
+      render(pixels);
+      if (syncDisplay) {
+        scheduleVirtualDisplayFrame(pixels, { immediate: true });
+      }
+    }
+  }
+
   function setTool(tool, { announce = false } = {}) {
+    clearAnchor();
     activeTool = tool;
     for (const btn of toolBtns) {
       const active = btn.dataset.tool === tool;
@@ -230,6 +284,10 @@ export function initPaintPage(root = document, opts = {}) {
       checkerBtn.classList.toggle("is-active", checkerboard);
       checkerBtn.setAttribute("aria-pressed", String(checkerboard));
     }
+    if (anchorPt && (activeTool === "line" || activeTool === "rect")) {
+      const targetPt = kbdCursor.active ? kbdCursor : lastPt || anchorPt;
+      renderShapePreview(anchorPt, targetPt);
+    }
     if (announce) {
       announcePolite(`Checkerboard pattern ${checkerboard ? "on" : "off"}`, { force: true });
     }
@@ -238,11 +296,11 @@ export function initPaintPage(root = document, opts = {}) {
   function render(buf = pixels) {
     renderPixelsToCanvas(canvas, buf);
     if (kbdCursor.active) {
-      drawKeyboardCursor();
+      drawKeyboardCursor(buf);
     }
   }
 
-  function drawKeyboardCursor() {
+  function drawKeyboardCursor(buf = pixels) {
     let ctx = null;
     try {
       ctx = canvas.getContext && canvas.getContext("2d");
@@ -250,7 +308,7 @@ export function initPaintPage(root = document, opts = {}) {
       ctx = null;
     }
     if (!ctx || typeof ctx.fillRect !== "function") return;
-    const isInk = getPixel(pixels, kbdCursor.x, kbdCursor.y);
+    const isInk = getPixel(buf, kbdCursor.x, kbdCursor.y);
     ctx.fillStyle = isInk ? "#6f9bff" : "#1d4ed8";
     ctx.fillRect(kbdCursor.x, kbdCursor.y, 1, 1);
   }
@@ -419,6 +477,17 @@ export function initPaintPage(root = document, opts = {}) {
     scheduleVirtualDisplayFrame(pixels, { immediate: immediateFrame });
   }
 
+  function releaseActivePointerCapture() {
+    if (typeof canvas.releasePointerCapture === "function" && activePointerId !== null) {
+      try {
+        canvas.releasePointerCapture(activePointerId);
+      } catch {
+        // Ignore release errors.
+      }
+    }
+    activePointerId = null;
+  }
+
   function onPointerDown(e) {
     if (e.button !== undefined && e.button !== 0) return;
     e.preventDefault();
@@ -434,7 +503,7 @@ export function initPaintPage(root = document, opts = {}) {
 
     drawing = true;
     activePointerId = e.pointerId ?? null;
-    startPt = pt;
+    pointerDragged = false;
     lastPt = pt;
     if (typeof canvas.setPointerCapture === "function" && activePointerId !== null) {
       try {
@@ -445,26 +514,39 @@ export function initPaintPage(root = document, opts = {}) {
     }
 
     if (activeTool === "pencil" || activeTool === "eraser") {
+      completingAnchor = false;
+      startPt = pt;
       const val = activeTool === "pencil" ? 1 : 0;
       setPixel(pixels, pt.x, pt.y, val, { checkerboard: activeTool === "pencil" && checkerboard });
       render(pixels);
       scheduleVirtualDisplayFrame(pixels, { immediate: false });
     } else if (activeTool === "line" || activeTool === "rect") {
-      previewBuffer = clonePixelBuffer(pixels);
-      if (activeTool === "line") {
-        drawLine(previewBuffer, pt.x, pt.y, pt.x, pt.y, 1, { checkerboard });
+      if (anchorPt) {
+        completingAnchor = true;
+        startPt = anchorPt;
+        renderShapePreview(anchorPt, pt);
       } else {
-        drawRect(previewBuffer, pt.x, pt.y, pt.x, pt.y, 1, { checkerboard });
+        completingAnchor = false;
+        startPt = pt;
+        renderShapePreview(pt, pt);
       }
-      render(previewBuffer);
-      scheduleVirtualDisplayFrame(previewBuffer, { immediate: false });
     }
   }
 
   function onPointerMove(e) {
     const pt = eventToPixel(e);
     updateCoords(pt.x, pt.y);
-    if (!drawing) return;
+    if (!drawing) {
+      if (anchorPt && (activeTool === "line" || activeTool === "rect")) {
+        lastPt = pt;
+        renderShapePreview(anchorPt, pt);
+      }
+      return;
+    }
+
+    if (startPt && (pt.x !== startPt.x || pt.y !== startPt.y)) {
+      pointerDragged = true;
+    }
 
     if (activeTool === "pencil" || activeTool === "eraser") {
       const val = activeTool === "pencil" ? 1 : 0;
@@ -473,28 +555,15 @@ export function initPaintPage(root = document, opts = {}) {
       render(pixels);
       scheduleVirtualDisplayFrame(pixels, { immediate: false });
     } else if (activeTool === "line" || activeTool === "rect") {
-      previewBuffer = clonePixelBuffer(pixels);
-      if (activeTool === "line") {
-        drawLine(previewBuffer, startPt.x, startPt.y, pt.x, pt.y, 1, { checkerboard });
-      } else {
-        drawRect(previewBuffer, startPt.x, startPt.y, pt.x, pt.y, 1, { checkerboard });
-      }
-      render(previewBuffer);
-      scheduleVirtualDisplayFrame(previewBuffer, { immediate: false });
+      lastPt = pt;
+      renderShapePreview(startPt, pt);
     }
   }
 
   function finishStroke(commit = true) {
     if (!drawing) return;
     drawing = false;
-    if (typeof canvas.releasePointerCapture === "function" && activePointerId !== null) {
-      try {
-        canvas.releasePointerCapture(activePointerId);
-      } catch {
-        // Ignore release errors.
-      }
-    }
-    activePointerId = null;
+    releaseActivePointerCapture();
 
     if (previewBuffer) {
       if (commit) {
@@ -502,16 +571,39 @@ export function initPaintPage(root = document, opts = {}) {
       }
       previewBuffer = null;
     }
+    anchorPt = null;
+    completingAnchor = false;
+    pointerDragged = false;
     startPt = null;
     lastPt = null;
     if (commit) {
       commitMutation({ pushToHistory: true, immediateFrame: true });
     } else {
       render(pixels);
+      scheduleVirtualDisplayFrame(pixels, { immediate: true });
     }
   }
 
-  function onPointerUp() {
+  function onPointerUp(e) {
+    if (!drawing) return;
+    if (e && Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
+      const pt = eventToPixel(e);
+      if (startPt && (pt.x !== startPt.x || pt.y !== startPt.y)) {
+        pointerDragged = true;
+        lastPt = pt;
+        if (activeTool === "line" || activeTool === "rect") {
+          renderShapePreview(startPt, pt);
+        }
+      }
+    }
+    if ((activeTool === "line" || activeTool === "rect") && !completingAnchor && !pointerDragged) {
+      drawing = false;
+      releaseActivePointerCapture();
+      anchorPt = startPt;
+      lastPt = startPt;
+      startPt = null;
+      return;
+    }
     finishStroke(true);
   }
 
@@ -528,13 +620,18 @@ export function initPaintPage(root = document, opts = {}) {
   function onCanvasFocus() {
     kbdCursor.active = true;
     updateCoords(kbdCursor.x, kbdCursor.y);
-    render(pixels);
+    render(previewBuffer || pixels);
   }
 
   function onCanvasBlur() {
     kbdCursor.active = false;
+    const hadPreview = Boolean(anchorPt || previewBuffer);
+    clearAnchor({ rerender: false, syncDisplay: false });
     updateCoords(null, null);
     render(pixels);
+    if (hadPreview) {
+      scheduleVirtualDisplayFrame(pixels, { immediate: true });
+    }
   }
 
   function announceCursorPosition() {
@@ -551,29 +648,51 @@ export function initPaintPage(root = document, opts = {}) {
       kbdCursor.x = Math.max(0, kbdCursor.x - 1);
       kbdCursor.active = true;
       updateCoords(kbdCursor.x, kbdCursor.y);
-      render(pixels);
+      if (anchorPt && (activeTool === "line" || activeTool === "rect")) {
+        renderShapePreview(anchorPt, kbdCursor);
+      } else {
+        render(pixels);
+      }
       announceCursorPosition();
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
       kbdCursor.x = Math.min(PAINT_WIDTH - 1, kbdCursor.x + 1);
       kbdCursor.active = true;
       updateCoords(kbdCursor.x, kbdCursor.y);
-      render(pixels);
+      if (anchorPt && (activeTool === "line" || activeTool === "rect")) {
+        renderShapePreview(anchorPt, kbdCursor);
+      } else {
+        render(pixels);
+      }
       announceCursorPosition();
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       kbdCursor.y = Math.max(0, kbdCursor.y - 1);
       kbdCursor.active = true;
       updateCoords(kbdCursor.x, kbdCursor.y);
-      render(pixels);
+      if (anchorPt && (activeTool === "line" || activeTool === "rect")) {
+        renderShapePreview(anchorPt, kbdCursor);
+      } else {
+        render(pixels);
+      }
       announceCursorPosition();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
       kbdCursor.y = Math.min(PAINT_HEIGHT - 1, kbdCursor.y + 1);
       kbdCursor.active = true;
       updateCoords(kbdCursor.x, kbdCursor.y);
-      render(pixels);
+      if (anchorPt && (activeTool === "line" || activeTool === "rect")) {
+        renderShapePreview(anchorPt, kbdCursor);
+      } else {
+        render(pixels);
+      }
       announceCursorPosition();
+    } else if (e.key === "Escape") {
+      if (anchorPt) {
+        e.preventDefault();
+        clearAnchor();
+        announcePolite(`${TOOL_LABELS[activeTool] || "Shape"} cancelled`, { force: true });
+      }
     } else if (e.key === " " || e.key === "Enter") {
       e.preventDefault();
       kbdCursor.active = true;
@@ -582,14 +701,67 @@ export function initPaintPage(root = document, opts = {}) {
           commitMutation({ pushToHistory: true, immediateFrame: true });
           announcePolite(`Filled area at ${kbdCursor.x}, ${kbdCursor.y}`, { force: true });
         }
+      } else if (activeTool === "line" || activeTool === "rect") {
+        if (!anchorPt) {
+          anchorPt = { x: kbdCursor.x, y: kbdCursor.y };
+          renderShapePreview(anchorPt, kbdCursor);
+          announcePolite(`${TOOL_LABELS[activeTool]} start set at ${anchorPt.x}, ${anchorPt.y}`, {
+            force: true,
+          });
+        } else {
+          if (activeTool === "line") {
+            drawLine(pixels, anchorPt.x, anchorPt.y, kbdCursor.x, kbdCursor.y, 1, { checkerboard });
+          } else {
+            drawRect(pixels, anchorPt.x, anchorPt.y, kbdCursor.x, kbdCursor.y, 1, { checkerboard });
+          }
+          clearAnchor({ rerender: false, syncDisplay: false });
+          commitMutation({ pushToHistory: true, immediateFrame: true });
+          announcePolite(`${TOOL_LABELS[activeTool]} drawn`, { force: true });
+        }
       } else {
         const current = getPixel(pixels, kbdCursor.x, kbdCursor.y);
         const nextVal = activeTool === "eraser" ? 0 : current ? 0 : 1;
-        setPixel(pixels, kbdCursor.x, kbdCursor.y, nextVal, { checkerboard: false });
-        commitMutation({ pushToHistory: true, immediateFrame: true });
-        announcePolite(`Pixel ${kbdCursor.x}, ${kbdCursor.y} ${nextVal ? "drawn" : "erased"}`, {
-          force: true,
+        const applyChecker = activeTool === "pencil" && nextVal === 1 && checkerboard;
+        const changed = setPixel(pixels, kbdCursor.x, kbdCursor.y, nextVal, {
+          checkerboard: applyChecker,
         });
+        if (changed) {
+          commitMutation({ pushToHistory: true, immediateFrame: true });
+        }
+        if (changed || !applyChecker) {
+          announcePolite(`Pixel ${kbdCursor.x}, ${kbdCursor.y} ${nextVal ? "drawn" : "erased"}`, {
+            force: true,
+          });
+        }
+      }
+    } else {
+      switch (e.key.toLowerCase()) {
+        case "p":
+          e.preventDefault();
+          setTool("pencil", { announce: true });
+          break;
+        case "e":
+          e.preventDefault();
+          setTool("eraser", { announce: true });
+          break;
+        case "l":
+          e.preventDefault();
+          setTool("line", { announce: true });
+          break;
+        case "r":
+          e.preventDefault();
+          setTool("rect", { announce: true });
+          break;
+        case "f":
+          e.preventDefault();
+          setTool("fill", { announce: true });
+          break;
+        case "c":
+          e.preventDefault();
+          setCheckerboard(!checkerboard, { announce: true });
+          break;
+        default:
+          break;
       }
     }
   }
@@ -598,6 +770,13 @@ export function initPaintPage(root = document, opts = {}) {
     if (ditherDialog && (ditherDialog.open || ditherDialog.hasAttribute("open"))) return;
     const tag = e.target?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+    if (e.key === "Escape" && anchorPt) {
+      e.preventDefault();
+      clearAnchor();
+      announcePolite(`${TOOL_LABELS[activeTool] || "Shape"} cancelled`, { force: true });
+      return;
+    }
 
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const k = e.key.toLowerCase();
@@ -608,31 +787,6 @@ export function initPaintPage(root = document, opts = {}) {
         e.preventDefault();
         doRedo();
       }
-      return;
-    }
-
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    switch (e.key.toLowerCase()) {
-      case "p":
-        setTool("pencil", { announce: true });
-        break;
-      case "e":
-        setTool("eraser", { announce: true });
-        break;
-      case "l":
-        setTool("line", { announce: true });
-        break;
-      case "r":
-        setTool("rect", { announce: true });
-        break;
-      case "f":
-        setTool("fill", { announce: true });
-        break;
-      case "c":
-        setCheckerboard(!checkerboard, { announce: true });
-        break;
-      default:
-        break;
     }
   }
 
@@ -640,7 +794,11 @@ export function initPaintPage(root = document, opts = {}) {
 
   function doUndo() {
     const prev = history.undo();
-    if (!prev) return;
+    if (!prev) {
+      clearAnchor();
+      return;
+    }
+    clearAnchor({ rerender: false, syncDisplay: false });
     pixels = prev;
     updateHistoryButtons();
     render(pixels);
@@ -650,7 +808,11 @@ export function initPaintPage(root = document, opts = {}) {
 
   function doRedo() {
     const next = history.redo();
-    if (!next) return;
+    if (!next) {
+      clearAnchor();
+      return;
+    }
+    clearAnchor({ rerender: false, syncDisplay: false });
     pixels = next;
     updateHistoryButtons();
     render(pixels);
@@ -659,6 +821,7 @@ export function initPaintPage(root = document, opts = {}) {
   }
 
   function doClear() {
+    clearAnchor({ rerender: false, syncDisplay: false });
     clearPixelBuffer(pixels);
     commitMutation({ pushToHistory: true, immediateFrame: true });
     announcePolite("Canvas cleared");
@@ -693,6 +856,7 @@ export function initPaintPage(root = document, opts = {}) {
   }
 
   function openDitherWithRgba(rgba) {
+    clearAnchor();
     ditherGray = rgbaToGrayscale(rgba, PAINT_WIDTH, PAINT_HEIGHT);
     if (ditherThresholdInput) ditherThresholdInput.value = "128";
     if (ditherInvertInput) ditherInvertInput.checked = false;
@@ -832,7 +996,7 @@ export function initPaintPage(root = document, opts = {}) {
   });
 
   // Initial render
-  applyZoom(DEFAULT_ZOOM);
+  applyZoom(computeInitialZoom(canvas, win));
   updateHistoryButtons();
   updateDeviceControls();
   render(pixels);
@@ -846,6 +1010,7 @@ export function initPaintPage(root = document, opts = {}) {
   return {
     getPixels: () => clonePixelBuffer(pixels),
     setPixels: (next) => {
+      clearAnchor({ rerender: false, syncDisplay: false });
       pixels = clonePixelBuffer(next);
       commitMutation({ pushToHistory: true, immediateFrame: true });
     },

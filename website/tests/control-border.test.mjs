@@ -60,6 +60,32 @@ test("--control-border meets WCAG 2.2 SC 1.4.11 (>= 3:1) against --surface and -
   assert.ok(contrastRatio(dark["--control-border"], dark["--bg"]) >= 3);
 });
 
+test("--wave-border meets WCAG 2.2 SC 1.4.11 (>= 3:1) against --wave-bg and --surface in both themes", () => {
+  const lightMatch = css.match(/^:root\s*\{([^}]*)\}/m);
+  const darkMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  assert.ok(lightMatch, "Light :root block should exist");
+  assert.ok(darkMatch, "Dark :root block should exist");
+
+  const light = extractVars(lightMatch[1]);
+  const dark = extractVars(darkMatch[1]);
+
+  for (const [themeName, vars] of [
+    ["light", light],
+    ["dark", dark],
+  ]) {
+    const vsWaveBg = contrastRatio(vars["--wave-border"], vars["--wave-bg"]);
+    const vsSurface = contrastRatio(vars["--wave-border"], vars["--surface"]);
+    assert.ok(
+      vsWaveBg >= 3,
+      `Expected ${themeName} --wave-border (${vars["--wave-border"]}) on --wave-bg (${vars["--wave-bg"]}) >= 3:1, got ${vsWaveBg.toFixed(2)}:1`,
+    );
+    assert.ok(
+      vsSurface >= 3,
+      `Expected ${themeName} --wave-border (${vars["--wave-border"]}) on --surface (${vars["--surface"]}) >= 3:1, got ${vsSurface.toFixed(2)}:1`,
+    );
+  }
+});
+
 test("interactive controls use 1px solid var(--control-border) and define :focus-visible outline", () => {
   const copyRule = css.match(/\.copy\s*\{([^}]*)\}/);
   const formRule = css.match(/select,\s*input\[type="file"\]\s*\{([^}]*)\}/);
@@ -477,4 +503,64 @@ test(".overlay start button overrides button.btn.primary and meets WCAG fill, te
     disabledFocusContrast >= 3,
     `Expected aria-disabled .overlay .btn:focus-visible (${outlineMatch[2]} at opacity ${disabledOpacity}) against composited overlay >= 3:1, got ${disabledFocusContrast.toFixed(2)}:1`,
   );
+});
+
+test("centralized @media (forced-colors: active) styles progress bars, indicator dots, pressed descendants, and focus outlines with system colors", () => {
+  const forcedBlocks = [...css.matchAll(/@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1]);
+  assert.ok(forcedBlocks.length >= 2, "Expected centralized @media (forced-colors: active) block");
+  const block = forcedBlocks[1];
+
+  // No hard-coded hex or rgb/rgba values inside forced-colors rules.
+  assert.doesNotMatch(block, /#[0-9a-f]{3,8}\b/i, "forced-colors rules must not use hard-coded hex colors");
+  assert.doesNotMatch(block, /\brgba?\s*\(/i, "forced-colors rules must not use hard-coded rgb/rgba colors");
+
+  // Progress bar tracks and fills (.progress and .pack-progress).
+  const trackRule = block.match(/\.progress\s+\.bar,\s*\.pack-progress\s+\.bar\s*\{([^}]*)\}/);
+  assert.ok(trackRule, "forced-colors should style .progress .bar and .pack-progress .bar tracks");
+  assert.match(trackRule[1], /background-color:\s*Canvas;/);
+  assert.match(trackRule[1], /border(?:-color)?:\s*(?:[^;]*\b)?(?:ButtonBorder|CanvasText);/);
+
+  const fillRule = block.match(/\.progress\s+\.bar\s+span,\s*\.pack-progress\s+\.bar\s+span\s*\{([^}]*)\}/);
+  assert.ok(fillRule, "forced-colors should style .progress .bar span and .pack-progress .bar span fills");
+  assert.match(fillRule[1], /forced-color-adjust:\s*none;/);
+  assert.match(fillRule[1], /background-color:\s*(?:Highlight|SelectedItem);/);
+
+  // Asset pack slide dots.
+  const dotRule = block.match(/\.pack-dot::after\s*\{([^}]*)\}/);
+  assert.ok(dotRule, "forced-colors should style inactive .pack-dot::after");
+  assert.match(dotRule[1], /border:\s*1px solid ButtonText;/);
+  assert.match(dotRule[1], /background-color:\s*Canvas;/);
+
+  const activeDotRule = block.match(/\.pack-dot\.active::after\s*\{([^}]*)\}/);
+  assert.ok(activeDotRule, "forced-colors should style active .pack-dot.active::after");
+  assert.match(activeDotRule[1], /forced-color-adjust:\s*none;/);
+  assert.match(activeDotRule[1], /background-color:\s*SelectedItem;/);
+  assert.match(activeDotRule[1], /border-color:\s*SelectedItem;/);
+
+  // Waveform polarity tooltip dots.
+  const waveDotRule = block.match(/\.waveform-tooltip-dot\s*\{([^}]*)\}/);
+  assert.ok(waveDotRule, "forced-colors should style .waveform-tooltip-dot");
+  assert.match(waveDotRule[1], /border:\s*1px solid CanvasText;/);
+
+  const waveHighRule = block.match(/\.waveform-tooltip-dot\.is-high\s*\{([^}]*)\}/);
+  assert.ok(waveHighRule, "forced-colors should style .waveform-tooltip-dot.is-high");
+  assert.match(waveHighRule[1], /forced-color-adjust:\s*none;/);
+  assert.match(waveHighRule[1], /background-color:\s*Highlight;/);
+
+  const waveLowRule = block.match(/\.waveform-tooltip-dot\.is-low\s*\{([^}]*)\}/);
+  assert.ok(waveLowRule, "forced-colors should style .waveform-tooltip-dot.is-low");
+  assert.match(waveLowRule[1], /background-color:\s*Canvas;/);
+  assert.match(waveLowRule[1], /border:\s*2px solid CanvasText;/);
+
+  // Pressed toggle button text descendants (preserving <canvas> rendering).
+  const pressedDescRule = block.match(/button\[aria-pressed="true"\]\s+\*:not\(canvas\)[^\{]*\{([^}]*)\}/);
+  assert.ok(pressedDescRule, 'forced-colors should propagate SelectedItemText to button[aria-pressed="true"] *:not(canvas)');
+  assert.match(pressedDescRule[1], /color:\s*SelectedItemText\s*!important;/);
+  assert.doesNotMatch(pressedDescRule[1], /background/i, "descendant rule must not override child backgrounds");
+
+  // Visible focus outlines on pressed controls and pack dots.
+  const focusRule = block.match(/button\[aria-pressed\]:focus-visible[\s\S]*?\.pack-dot:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(focusRule, "forced-colors should preserve Highlight focus outline on button[aria-pressed] and .pack-dot");
+  assert.match(focusRule[1], /outline:\s*2px solid Highlight\s*!important;/);
+  assert.match(focusRule[1], /outline-offset:\s*2px\s*!important;/);
 });

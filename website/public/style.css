@@ -13,6 +13,7 @@
   --mark-fg: var(--ink);
   --lcd: #e9ecdf;
   --lcd-focus: #1d4ed8;
+  --paint-bezel-focus: #fff7ec;
   --danger: #b3261e;
   --danger-fill: #b3261e;
   --danger-on-fill: #ffffff;
@@ -22,7 +23,7 @@
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --consent-clearance: 0px;
   --wave-bg: #f1f5f2;
-  --wave-border: #d5e0d7;
+  --wave-border: #728778;
   --wave-stroke: #2f6f4e;
   --wave-grid: rgba(47, 111, 78, 0.14);
   --wave-marker: rgba(20, 20, 19, 0.35);
@@ -63,7 +64,7 @@
     --danger-border: #cc5e56;
     --danger-hover-bg: rgba(255, 138, 128, 0.1);
     --wave-bg: #121c17;
-    --wave-border: #274033;
+    --wave-border: #557a66;
     --wave-stroke: #5cc48b;
     --wave-grid: rgba(92, 196, 139, 0.16);
     --wave-marker: rgba(242, 242, 238, 0.4);
@@ -913,8 +914,8 @@ input[type="file"]:focus-visible {
 .save-png:disabled { opacity: 0.4; cursor: not-allowed; text-decoration: none; }
 
 dialog.modal.live-screen-modal {
-  width: min(600px, calc(100% - 32px));
-  max-width: 600px;
+  width: min(608px, calc(100% - 32px));
+  max-width: 608px;
   padding: 22px 24px;
   border-radius: 12px;
 }
@@ -942,19 +943,27 @@ dialog.modal.live-screen-modal {
   border-radius: 12px;
 }
 
-.live-modal-screen {
+.lcd-screen.live-modal-screen {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  aspect-ratio: auto;
   padding: 6px;
   background: var(--lcd-bg);
   border: 1px solid var(--lcd-border);
   border-radius: 4px;
-  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.lcd-screen.live-modal-screen:has(.live-modal-canvas[data-orientation="vertical"]) {
+  width: fit-content;
 }
 
 .live-modal-screen .live-modal-canvas {
   display: block;
-  width: 512px;
-  height: 256px;
-  max-width: 100%;
+  width: 100%;
+  max-width: 512px;
+  height: auto;
   aspect-ratio: 2 / 1;
   image-rendering: -moz-crisp-edges;
   image-rendering: -webkit-crisp-edges;
@@ -963,9 +972,9 @@ dialog.modal.live-screen-modal {
 }
 
 .live-modal-screen .live-modal-canvas[data-orientation="vertical"] {
-  width: 256px;
-  height: 512px;
+  width: min(256px, 30vh);
   max-width: 100%;
+  height: auto;
   max-height: 60vh;
   aspect-ratio: 1 / 2;
   margin: 0 auto;
@@ -1059,17 +1068,15 @@ dialog.modal.live-screen-modal {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  flex-shrink: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 @media (max-width: 600px) {
-  .live-modal-canvas {
-    width: 100%;
-    height: auto;
-  }
-  .live-modal-canvas[data-orientation="vertical"] {
-    width: auto;
-    height: min(384px, 55vh);
+  .live-modal-screen .live-modal-canvas[data-orientation="vertical"] {
+    width: min(192px, 27.5vh);
+    max-height: 55vh;
   }
 }
 
@@ -3332,6 +3339,14 @@ dialog.modal.app-detail-modal {
     border-color: SelectedItem !important;
   }
 
+  button[aria-pressed="true"] *:not(canvas),
+  .filter-btn.active *:not(canvas),
+  .category-btn.active *:not(canvas),
+  .status-filter-btn.active *:not(canvas) {
+    color: HighlightText !important;
+    color: SelectedItemText !important;
+  }
+
   button[aria-pressed="true"]:hover:not(:disabled),
   .filter-btn.active:hover:not(:disabled),
   .category-btn.active:hover:not(:disabled),
@@ -3342,9 +3357,50 @@ dialog.modal.app-detail-modal {
   button[aria-pressed]:focus-visible,
   .filter-btn:focus-visible,
   .category-btn:focus-visible,
-  .status-filter-btn:focus-visible {
+  .status-filter-btn:focus-visible,
+  .pack-dot:focus-visible {
     outline: 2px solid Highlight !important;
     outline-offset: 2px !important;
+  }
+
+  .progress .bar,
+  .pack-progress .bar {
+    background-color: Canvas;
+    border-color: ButtonBorder;
+  }
+
+  .progress .bar span,
+  .pack-progress .bar span {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+
+  .pack-dot::after {
+    border: 1px solid ButtonText;
+    background-color: Canvas;
+  }
+
+  .pack-dot.active::after {
+    forced-color-adjust: none;
+    background-color: Highlight;
+    background-color: SelectedItem;
+    border-color: Highlight;
+    border-color: SelectedItem;
+  }
+
+  .waveform-tooltip-dot {
+    border: 1px solid CanvasText;
+    background-color: Canvas;
+  }
+
+  .waveform-tooltip-dot.is-high {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+
+  .waveform-tooltip-dot.is-low {
+    background-color: Canvas;
+    border: 2px solid CanvasText;
   }
 }
 
@@ -4482,7 +4538,7 @@ dialog.modal.app-detail-modal {
 
 .paint-stage {
   display: flex;
-  justify-content: center;
+  justify-content: safe center;
   align-items: center;
   padding: 20px 12px;
   background: var(--bg);
@@ -4493,6 +4549,7 @@ dialog.modal.app-detail-modal {
 
 .paint-bezel {
   display: inline-flex;
+  margin: 0 auto;
   padding: 12px;
   border-radius: 10px;
   background: #232629;
@@ -4510,7 +4567,7 @@ dialog.modal.app-detail-modal {
 }
 
 #paint-canvas:focus-visible {
-  outline: 2px solid var(--lcd-focus);
+  outline: 2px solid var(--paint-bezel-focus);
   outline-offset: 3px;
 }
 
