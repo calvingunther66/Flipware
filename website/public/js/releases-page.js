@@ -22,19 +22,19 @@ const HOSTAUTH_PLATFORMS = [
   {
     key: "macos",
     title: "macOS (Universal)",
-    desc: "Touch ID, watch, and timed grant",
+    desc: "Touch ID, background LaunchAgent, and timed grant",
     match: /^flipware-auth-macos(?:-[A-Za-z0-9._-]+)?\.tar\.gz$/,
   },
   {
     key: "windows",
     title: "Windows (64-bit)",
-    desc: "Windows Hello, watch, and timed grant",
+    desc: "Windows Hello, background logon service, and timed grant",
     match: /^flipware-auth-windows(?:-[A-Za-z0-9._-]+)?\.zip$/,
   },
   {
     key: "linux",
     title: "Linux (x86_64)",
-    desc: "FIDO2 USB key, watch, and udev rules",
+    desc: "FIDO2 USB key, systemd user service, and udev rules",
     match: /^flipware-auth-linux(?:-[A-Za-z0-9._-]+)?\.tar\.gz$/,
   },
 ];
@@ -50,7 +50,7 @@ function rank(name) {
   return i < 0 ? 99 : i;
 }
 
-const HOSTAUTH_CMD = "flipware-auth enroll && flipware-auth watch";
+const HOSTAUTH_CMD = "flipware-auth setup";
 
 function releaseLabel(release) {
   const name = typeof release?.name === "string" ? release.name.trim() : "";
