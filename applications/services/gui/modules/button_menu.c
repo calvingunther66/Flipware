@@ -1,16 +1,18 @@
 #include "button_menu.h"
 
 #include <gui/canvas.h>
+#include <gui/canvas_i.h>
 #include <gui/elements.h>
+#include <gui/view_i.h>
 #include <input/input.h>
 
 #include <furi.h>
 #include <assets_icons.h>
 
+#include <stddef.h>
 #include <stdint.h>
 #include <m-array.h>
 
-#define SCROLL_INTERVAL    (333)
 #define ITEM_FIRST_OFFSET  17
 #define ITEM_NEXT_OFFSET   4
 #define ITEM_HEIGHT        14
@@ -29,6 +31,7 @@ ARRAY_DEF(ButtonMenuItemArray, ButtonMenuItem, M_POD_OPLIST); //-V658
 
 struct ButtonMenu {
     View* view;
+    ViewScrollTimer scroll;
     bool freeze_input;
 };
 
@@ -37,7 +40,7 @@ typedef struct {
     size_t position;
     const char* header;
     size_t scroll_counter;
-    FuriTimer* scroll_timer;
+    bool scroll_needed;
 } ButtonMenuModel;
 
 static void button_menu_draw_text(
@@ -131,6 +134,7 @@ static void button_menu_view_draw_callback(Canvas* canvas, void* _model) {
     furi_assert(_model);
 
     ButtonMenuModel* model = (ButtonMenuModel*)_model;
+    canvas_reset_scroll_overflow(canvas);
     canvas_set_font(canvas, FontSecondary);
 
     const size_t active_screen = model->position / BUTTONS_PER_SCREEN;
@@ -185,6 +189,8 @@ static void button_menu_view_draw_callback(Canvas* canvas, void* _model) {
             }
         }
     }
+
+    model->scroll_needed = canvas_has_scroll_overflow(canvas);
 }
 
 static void button_menu_process_up(ButtonMenu* button_menu) {
@@ -319,25 +325,33 @@ static bool button_menu_view_input_callback(InputEvent* event, void* context) {
 
     if(!button_menu->freeze_input &&
        ((event->type == InputTypeRepeat) || (event->type == InputTypeShort))) {
+        bool navigated = false;
         switch(event->key) {
         case InputKeyUp:
             consumed = true;
+            navigated = true;
             button_menu_process_up(button_menu);
             break;
         case InputKeyDown:
             consumed = true;
+            navigated = true;
             button_menu_process_down(button_menu);
             break;
         case InputKeyRight:
             consumed = true;
+            navigated = true;
             button_menu_process_right(button_menu);
             break;
         case InputKeyLeft:
             consumed = true;
+            navigated = true;
             button_menu_process_left(button_menu);
             break;
         default:
             break;
+        }
+        if(navigated) {
+            view_scroll_timer_arm(&button_menu->scroll);
         }
     }
 
@@ -360,6 +374,7 @@ void button_menu_reset(ButtonMenu* button_menu) {
             model->position = 0;
             model->header = NULL;
             model->scroll_counter = 0;
+            model->scroll_needed = false;
         },
         true);
 }
@@ -368,6 +383,7 @@ void button_menu_set_header(ButtonMenu* button_menu, const char* header) {
     furi_check(button_menu);
 
     with_view_model(button_menu->view, ButtonMenuModel * model, { model->header = header; }, true);
+    view_scroll_timer_arm(&button_menu->scroll);
 }
 
 ButtonMenuItem* button_menu_add_item(
@@ -394,13 +410,20 @@ ButtonMenuItem* button_menu_add_item(
         },
         true);
 
+    view_scroll_timer_arm(&button_menu->scroll);
     return item;
 }
 
-static void button_menu_process_timer_callback(void* context) {
+static void button_menu_enter_callback(void* context) {
+    furi_assert(context);
     ButtonMenu* button_menu = context;
-    with_view_model(
-        button_menu->view, ButtonMenuModel * model, { model->scroll_counter++; }, true);
+    view_scroll_timer_enter(&button_menu->scroll);
+}
+
+static void button_menu_exit_callback(void* context) {
+    furi_assert(context);
+    ButtonMenu* button_menu = context;
+    view_scroll_timer_exit(&button_menu->scroll);
 }
 
 ButtonMenu* button_menu_alloc(void) {
@@ -411,6 +434,8 @@ ButtonMenu* button_menu_alloc(void) {
     view_allocate_model(button_menu->view, ViewModelTypeLocking, sizeof(ButtonMenuModel));
     view_set_draw_callback(button_menu->view, button_menu_view_draw_callback);
     view_set_input_callback(button_menu->view, button_menu_view_input_callback);
+    view_set_enter_callback(button_menu->view, button_menu_enter_callback);
+    view_set_exit_callback(button_menu->view, button_menu_exit_callback);
 
     with_view_model(
         button_menu->view,
@@ -420,11 +445,15 @@ ButtonMenu* button_menu_alloc(void) {
             model->position = 0;
             model->header = NULL;
             model->scroll_counter = 0;
-            model->scroll_timer = furi_timer_alloc(
-                button_menu_process_timer_callback, FuriTimerTypePeriodic, button_menu);
-            furi_timer_start(model->scroll_timer, SCROLL_INTERVAL);
+            model->scroll_needed = false;
         },
         true);
+
+    view_scroll_timer_init(
+        &button_menu->scroll,
+        button_menu->view,
+        offsetof(ButtonMenuModel, scroll_counter),
+        offsetof(ButtonMenuModel, scroll_needed));
 
     button_menu->freeze_input = false;
     return button_menu;
@@ -433,15 +462,12 @@ ButtonMenu* button_menu_alloc(void) {
 void button_menu_free(ButtonMenu* button_menu) {
     furi_check(button_menu);
 
+    view_scroll_timer_deinit(&button_menu->scroll);
     with_view_model(
         button_menu->view,
         ButtonMenuModel * model,
-        {
-            ButtonMenuItemArray_clear(model->items);
-            furi_timer_stop(model->scroll_timer);
-            furi_timer_free(model->scroll_timer);
-        },
-        true);
+        { ButtonMenuItemArray_clear(model->items); },
+        false);
     view_free(button_menu->view);
     free(button_menu);
 }
@@ -459,9 +485,11 @@ void button_menu_set_selected_item(ButtonMenu* button_menu, uint32_t index) {
                 ButtonMenuItemArray_next(it), ++item_position) {
                 if((uint32_t)ButtonMenuItemArray_cref(it)->index == index) {
                     model->position = item_position;
+                    model->scroll_counter = 0;
                     break;
                 }
             }
         },
         true);
+    view_scroll_timer_arm(&button_menu->scroll);
 }

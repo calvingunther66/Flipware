@@ -1,6 +1,7 @@
 #pragma once
 
 #include "subghz_types.h"
+#include "subghz_plugins.h"
 
 #include <lib/subghz/subghz_worker.h>
 #include <lib/subghz/subghz_setting.h>
@@ -243,6 +244,56 @@ void subghz_txrx_set_plugins_follow_preset(SubGhzTxRx* instance, bool follow);
  * @param protocol_name Name of protocol
  */
 void subghz_txrx_ensure_protocol(SubGhzTxRx* instance, const char* protocol_name);
+
+size_t subghz_txrx_plugins_get_bundle_count(SubGhzTxRx* instance);
+const char* subghz_txrx_plugins_get_bundle_id(SubGhzTxRx* instance, size_t index);
+SubGhzProtocolFlag subghz_txrx_plugins_get_bundle_modulation(SubGhzTxRx* instance, size_t index);
+bool subghz_txrx_plugins_is_bundle_disabled(SubGhzTxRx* instance, size_t index);
+SubGhzPluginStatus subghz_txrx_plugins_get_bundle_status(SubGhzTxRx* instance, size_t index);
+size_t subghz_txrx_plugins_get_loaded_count(SubGhzTxRx* instance);
+size_t subghz_txrx_plugins_get_skipped_count(SubGhzTxRx* instance);
+uint32_t subghz_txrx_plugins_get_disabled_mask(SubGhzTxRx* instance);
+
+/**
+ * Update a protocol plugin bundle's disabled flag in memory without writing to SD or reloading.
+ *
+ * @param instance Pointer to a SubGhzTxRx
+ * @param index Bundle index
+ * @param disabled True to disable the bundle, false to enable it
+ */
+void subghz_txrx_plugins_set_bundle_disabled_deferred(
+    SubGhzTxRx* instance,
+    size_t index,
+    bool disabled);
+
+/**
+ * Commit deferred bundle disable changes compared against initial_disabled_mask.
+ * Persists disabled_plugins.txt once if any bundle changed, and reloads active plugins once
+ * only if at least one changed bundle matches the active preset modulation or is currently loaded.
+ *
+ * @param instance Pointer to a SubGhzTxRx
+ * @param initial_disabled_mask Disabled bitmask recorded before deferred edits began
+ * @return True if no write was needed or disabled_plugins.txt was saved successfully
+ */
+bool subghz_txrx_plugins_commit_disabled(SubGhzTxRx* instance, uint32_t initial_disabled_mask);
+
+/**
+ * Toggle a protocol plugin bundle, persist disabled_plugins.txt, and reload active bundles when idle.
+ *
+ * @param instance Pointer to a SubGhzTxRx
+ * @param index Bundle index
+ * @param disabled True to disable the bundle, false to enable it
+ * @return True if disabled_plugins.txt was saved successfully
+ */
+bool subghz_txrx_plugins_set_bundle_disabled(SubGhzTxRx* instance, size_t index, bool disabled);
+
+/**
+ * Reload protocol plugins for the current preset modulation when the radio is idle.
+ *
+ * @param instance Pointer to a SubGhzTxRx
+ * @return True if plugins were reloaded immediately, false if deferred until radio is idle
+ */
+bool subghz_txrx_plugins_reload(SubGhzTxRx* instance);
 
 /**
  * load decoder by name protocol

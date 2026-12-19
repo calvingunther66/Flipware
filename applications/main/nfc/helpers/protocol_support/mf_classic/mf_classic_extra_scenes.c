@@ -217,27 +217,38 @@ static void nfc_dict_attack_dict_attack_result_callback(DictAttackEvent event, v
     }
 }
 
+static void mf_classic_scene_dict_attack_apply_state(NfcApp* instance, const char* header) {
+    NfcMfClassicDictAttackContext* mfc_dict = &instance->nfc_dict_context;
+    const DictAttackMfClassicState state = {
+        .header = header,
+        .sectors_total = mfc_dict->sectors_total,
+        .sectors_read = mfc_dict->sectors_read,
+        .keys_found = mfc_dict->keys_found,
+        .current_sector = mfc_dict->current_sector,
+        .dict_keys_total = mfc_dict->dict_keys_total,
+        .dict_keys_current = mfc_dict->dict_keys_current,
+        .nested_phase = mfc_dict->nested_phase,
+        .prng_type = mfc_dict->prng_type,
+        .backdoor = mfc_dict->backdoor,
+        .nested_target_key = mfc_dict->nested_target_key,
+        .msb_count = mfc_dict->msb_count,
+    };
+
+    dict_attack_update_mf_classic(instance->dict_attack, &state);
+}
+
 static void mf_classic_scene_dict_attack_update_view(NfcApp* instance) {
     NfcMfClassicDictAttackContext* mfc_dict = &instance->nfc_dict_context;
 
     if(mfc_dict->is_key_attack) {
         dict_attack_set_key_attack(instance->dict_attack, mfc_dict->key_attack_current_sector);
     } else {
-        dict_attack_reset_key_attack(instance->dict_attack);
-        dict_attack_set_sectors_total(instance->dict_attack, mfc_dict->sectors_total);
-        dict_attack_set_sectors_read(instance->dict_attack, mfc_dict->sectors_read);
-        dict_attack_set_keys_found(instance->dict_attack, mfc_dict->keys_found);
-        dict_attack_set_current_dict_key(instance->dict_attack, mfc_dict->dict_keys_current);
-        dict_attack_set_current_sector(instance->dict_attack, mfc_dict->current_sector);
-        dict_attack_set_nested_phase(instance->dict_attack, mfc_dict->nested_phase);
-        dict_attack_set_prng_type(instance->dict_attack, mfc_dict->prng_type);
-        dict_attack_set_backdoor(instance->dict_attack, mfc_dict->backdoor);
-        dict_attack_set_nested_target_key(instance->dict_attack, mfc_dict->nested_target_key);
-        dict_attack_set_msb_count(instance->dict_attack, mfc_dict->msb_count);
+        mf_classic_scene_dict_attack_apply_state(instance, NULL);
     }
 }
 
 static void mf_classic_scene_dict_attack_prepare_view(NfcApp* instance) {
+    const char* header = NULL;
     uint32_t state =
         scene_manager_get_scene_state(instance->scene_manager, NfcSceneMfClassicDictAttack);
     if(state == DictAttackStateCUIDDictInProgress) {
@@ -297,7 +308,7 @@ static void mf_classic_scene_dict_attack_prepare_view(NfcApp* instance) {
             }
 
             instance->nfc_dict_context.dict = dict;
-            dict_attack_set_header(instance->dict_attack, "MF Classic CUID Dictionary");
+            header = "MF Classic CUID Dictionary";
             instance->nfc_dict_context.current_key_idx = 0; // Initialize key index for CUID mode
         } while(false);
 
@@ -321,24 +332,23 @@ static void mf_classic_scene_dict_attack_prepare_view(NfcApp* instance) {
                 break;
             }
 
-            dict_attack_set_header(instance->dict_attack, "MF Classic User Dictionary");
+            header = "MF Classic User Dictionary";
         } while(false);
     }
     if(state == DictAttackStateSystemDictInProgress) {
         instance->nfc_dict_context.dict = keys_dict_alloc(
             NFC_APP_MF_CLASSIC_DICT_SYSTEM_PATH, KeysDictModeOpenExisting, sizeof(MfClassicKey));
-        dict_attack_set_header(instance->dict_attack, "MF Classic System Dictionary");
+        header = "MF Classic System Dictionary";
     }
 
     instance->nfc_dict_context.dict_keys_total =
         keys_dict_get_total_keys(instance->nfc_dict_context.dict);
-    dict_attack_set_total_dict_keys(
-        instance->dict_attack, instance->nfc_dict_context.dict_keys_total);
     instance->nfc_dict_context.dict_keys_current = 0;
+    instance->nfc_dict_context.is_key_attack = false;
 
     dict_attack_set_callback(
         instance->dict_attack, nfc_dict_attack_dict_attack_result_callback, instance);
-    mf_classic_scene_dict_attack_update_view(instance);
+    mf_classic_scene_dict_attack_apply_state(instance, header);
 
     scene_manager_set_scene_state(instance->scene_manager, NfcSceneMfClassicDictAttack, state);
 }
@@ -717,7 +727,7 @@ static void mf_classic_scene_mfkey_complete_on_enter(NfcApp* instance) {
             AlignCenter,
             AlignTop,
             FontSecondary,
-            "Now use Mfkey32 to extract \nkeys: r.flipper.net/nfc-tools");
+            "Now use Mfkey32 to extract \nkeys: flipware-fw.dev/nfc/");
         widget_add_icon_element(instance->widget, 50, 39, &I_MFKey_qr_25x25);
         widget_add_button_element(
             instance->widget,

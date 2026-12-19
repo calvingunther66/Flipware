@@ -10,6 +10,7 @@ import {
   createDialogFocus,
   preserveFocus,
 } from "../public/js/flipper/focus.js";
+import { announcePolite, announceAssertive } from "../public/js/a11y-announce.js";
 
 function makeDom(bodyHtml) {
   const dom = new JSDOM(`<!doctype html><html><body>${bodyHtml}</body></html>`, {
@@ -257,4 +258,68 @@ test("preserveFocus restores focus by key or fallback across async rebuilds and 
     /boom/,
   );
   assert.equal(doc.activeElement, primary);
+});
+
+test("createDialogFocus mounts modal live regions on open and pops on close event and programmatic close", () => {
+  const dom = new JSDOM(
+    `<!doctype html><html><body>
+      <button id="open-btn">Open</button>
+      <dialog id="dlg"><button id="dlg-close">Close</button></dialog>
+    </body></html>`,
+    { url: "https://flipware-fw.dev/" },
+  );
+  const { window } = dom;
+  const doc = window.document;
+  const prev = { window: globalThis.window, document: globalThis.document };
+  Object.assign(globalThis, { window, document: doc });
+
+  try {
+    const openBtn = doc.getElementById("open-btn");
+    const dlg = doc.getElementById("dlg");
+    const dlgClose = doc.getElementById("dlg-close");
+    const dialogFocus = createDialogFocus();
+
+    // Before opening, announcements go to document.body
+    announcePolite("Page ready");
+    const bodyPolite = doc.getElementById("a11y-announce-polite");
+    assert.equal(bodyPolite.textContent, "Page ready");
+
+    // Opening dialog immediately mounts polite and assertive live regions inside dialog
+    openBtn.focus();
+    dialogFocus.open(dlg);
+    const modalPolite = dlg.querySelector('[role="status"][aria-live="polite"]');
+    const modalAssertive = dlg.querySelector('[role="alert"][aria-live="assertive"]');
+    assert.ok(modalPolite, "polite live region mounted on dialog open");
+    assert.ok(modalAssertive, "assertive live region mounted on dialog open");
+
+    announcePolite("Transferring 50%");
+    announceAssertive("Storage full");
+    assert.equal(modalPolite.textContent, "Transferring 50%");
+    assert.equal(modalAssertive.textContent, "Storage full");
+    assert.equal(bodyPolite.textContent, "Page ready", "body region untouched while modal open");
+
+    // Programmatic close pops modal host and restores routing to document.body
+    dlgClose.focus();
+    dialogFocus.close(dlg);
+    assert.equal(dlg.querySelector('[role="status"]'), null);
+    assert.equal(dlg.querySelector('[role="alert"]'), null);
+    assert.equal(doc.activeElement, openBtn);
+
+    announcePolite("Transfer complete");
+    assert.equal(bodyPolite.textContent, "Transfer complete");
+
+    // Reopen and simulate native Escape dismissal (fires native 'close' event without calling dialogFocus.close)
+    dialogFocus.open(dlg);
+    assert.ok(dlg.querySelector('[role="status"][aria-live="polite"]'));
+    dlg.removeAttribute("open");
+    dlg.dispatchEvent(new window.Event("close"));
+    assert.equal(dlg.querySelector('[role="status"]'), null, "native close event cleans up modal live regions");
+
+    announcePolite("After native Escape");
+    assert.equal(bodyPolite.textContent, "After native Escape");
+  } finally {
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    window.close();
+  }
 });

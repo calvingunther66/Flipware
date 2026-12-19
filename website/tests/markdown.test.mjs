@@ -73,18 +73,80 @@ test("renders normal @username mentions, inline code, emphasis, and rejects unsa
   );
 });
 
-test("renders fenced code blocks as keyboard-focusable Code block regions", () => {
-  const html = render("```sh\necho <ok> & \"done\"\n```");
+test("renders fenced code blocks as keyboard-focusable group elements with unique labels", () => {
+  const html = render("```sh\necho <ok> & \"done\"\n```\n\n```\nplain 1\n```\n\n```\nplain 2\n```");
   assert.equal(
     html,
-    '<pre tabindex="0" role="region" aria-label="Code block"><code>echo &lt;ok&gt; &amp; &quot;done&quot;</code></pre>',
+    [
+      '<pre tabindex="0" role="group" aria-label="sh code block"><code>echo &lt;ok&gt; &amp; &quot;done&quot;</code></pre>',
+      '<pre tabindex="0" role="group" aria-label="Code block"><code>plain 1</code></pre>',
+      '<pre tabindex="0" role="group" aria-label="Code block 2"><code>plain 2</code></pre>',
+    ].join("\n"),
   );
 });
 
-test("renders tables inside keyboard-focusable Table regions", () => {
-  const html = render("| Name | Link |\n| --- | --- |\n| Guide | [docs](https://example.com/docs) |");
+test("renders tables inside keyboard-focusable group wrappers with unique fallback labels", () => {
+  const html = render(
+    [
+      "| Name | Link |",
+      "| --- | --- |",
+      "| Guide | [docs](https://example.com/docs) |",
+      "",
+      "| Col |",
+      "| --- |",
+      "| Val |",
+    ].join("\n"),
+  );
   assert.equal(
     html,
-    '<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th>Name</th><th>Link</th></tr></thead><tbody><tr><td>Guide</td><td><a href="https://example.com/docs">docs</a></td></tr></tbody></table></div>',
+    [
+      '<div class="table" tabindex="0" role="group" aria-label="Table"><table><thead><tr><th>Name</th><th>Link</th></tr></thead><tbody><tr><td>Guide</td><td><a href="https://example.com/docs">docs</a></td></tr></tbody></table></div>',
+      '<div class="table" tabindex="0" role="group" aria-label="Table 2"><table><thead><tr><th>Col</th></tr></thead><tbody><tr><td>Val</td></tr></tbody></table></div>',
+    ].join("\n"),
   );
+});
+
+test("derives unique heading-based labels and data-copy-label for repeated tables and code blocks", () => {
+  const md = [
+    "# Expansion Modules",
+    "",
+    "## Pinout & `UART`",
+    "",
+    "| Pin | Signal |",
+    "| --- | --- |",
+    "| 1 | TX |",
+    "",
+    "| Pin | Signal |",
+    "| --- | --- |",
+    "| 2 | RX |",
+    "",
+    "```python",
+    "print(1)",
+    "```",
+    "",
+    "```python",
+    "print(2)",
+    "```",
+    "",
+    "```",
+    "raw",
+    "```",
+  ].join("\n");
+
+  const html = render(md, { headingIds: true, stripFirstH1: true, codeCopyButtons: true });
+  assert.match(html, /<div class="table" tabindex="0" role="group" aria-label="Pinout &amp; UART table">/);
+  assert.match(html, /<div class="table" tabindex="0" role="group" aria-label="Pinout &amp; UART table 2">/);
+  assert.match(
+    html,
+    /<button class="copy doc-copy-btn" type="button" data-copy="doc-code-1" data-copy-label="Pinout &amp; UART python code block">Copy<\/button><\/div><pre tabindex="0" role="group" aria-label="Pinout &amp; UART python code block">/,
+  );
+  assert.match(
+    html,
+    /<button class="copy doc-copy-btn" type="button" data-copy="doc-code-2" data-copy-label="Pinout &amp; UART python code block 2">Copy<\/button><\/div><pre tabindex="0" role="group" aria-label="Pinout &amp; UART python code block 2">/,
+  );
+  assert.match(
+    html,
+    /<button class="copy doc-copy-btn" type="button" data-copy="doc-code-3" data-copy-label="Pinout &amp; UART code block">Copy<\/button><\/div><pre tabindex="0" role="group" aria-label="Pinout &amp; UART code block">/,
+  );
+  assert.doesNotMatch(html, /role="region"/);
 });

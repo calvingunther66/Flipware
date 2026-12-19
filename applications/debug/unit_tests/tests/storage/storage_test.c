@@ -176,10 +176,78 @@ MU_TEST(storage_file_read_write_64k) {
     furi_record_close(RECORD_STORAGE);
 }
 
+typedef struct {
+    FuriSemaphore* locked;
+    FuriSemaphore* next;
+    size_t iterations;
+} StorageRapidLockCtx;
+
+static int32_t storage_file_rapid_locker(void* ctx) {
+    StorageRapidLockCtx* lock_ctx = ctx;
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+
+    for(size_t i = 0; i < lock_ctx->iterations; i++) {
+        furi_check(
+            storage_file_open(file, STORAGE_LOCKED_FILE, FSAM_READ_WRITE, FSOM_OPEN_EXISTING));
+        furi_semaphore_release(lock_ctx->locked);
+        furi_check(storage_file_close(file));
+        furi_semaphore_acquire(lock_ctx->next, FuriWaitForever);
+    }
+
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+    return 0;
+}
+
+MU_TEST(storage_file_open_not_exist) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+
+    mu_check(!storage_file_open(
+        file, UNIT_TESTS_PATH("does_not_exist.test"), FSAM_READ, FSOM_OPEN_EXISTING));
+    mu_assert_int_eq(FSE_NOT_EXIST, storage_file_get_error(file));
+
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+}
+
+MU_TEST(storage_file_open_rapid_unlock) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+    StorageRapidLockCtx lock_ctx = {
+        .locked = furi_semaphore_alloc(1, 0),
+        .next = furi_semaphore_alloc(1, 0),
+        .iterations = 20,
+    };
+
+    FuriThread* locker_thread =
+        furi_thread_alloc_ex("StorageFileRapidLocker", 2048, storage_file_rapid_locker, &lock_ctx);
+    furi_thread_start(locker_thread);
+
+    for(size_t i = 0; i < lock_ctx.iterations; i++) {
+        furi_semaphore_acquire(lock_ctx.locked, FuriWaitForever);
+        bool result =
+            storage_file_open(file, STORAGE_LOCKED_FILE, FSAM_READ_WRITE, FSOM_OPEN_EXISTING);
+        mu_assert(result, "cannot open rapidly unlocked file");
+        mu_check(storage_file_close(file));
+        furi_semaphore_release(lock_ctx.next);
+    }
+
+    mu_check(furi_thread_join(locker_thread));
+    furi_thread_free(locker_thread);
+    furi_semaphore_free(lock_ctx.locked);
+    furi_semaphore_free(lock_ctx.next);
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+}
+
 MU_TEST_SUITE(storage_file) {
     storage_file_open_lock_setup();
     MU_RUN_TEST(storage_file_open_close);
     MU_RUN_TEST(storage_file_open_lock);
+    MU_RUN_TEST(storage_file_open_not_exist);
+    MU_RUN_TEST(storage_file_open_rapid_unlock);
     storage_file_open_lock_teardown();
 }
 
@@ -361,9 +429,68 @@ MU_TEST(storage_dir_tell_seek) {
     furi_record_close(RECORD_STORAGE);
 }
 
+static int32_t storage_dir_rapid_locker(void* ctx) {
+    StorageRapidLockCtx* lock_ctx = ctx;
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+
+    for(size_t i = 0; i < lock_ctx->iterations; i++) {
+        furi_check(storage_dir_open(file, STORAGE_LOCKED_DIR));
+        furi_semaphore_release(lock_ctx->locked);
+        furi_check(storage_dir_close(file));
+        furi_semaphore_acquire(lock_ctx->next, FuriWaitForever);
+    }
+
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+    return 0;
+}
+
+MU_TEST(storage_dir_open_not_exist) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+
+    mu_check(!storage_dir_open(file, UNIT_TESTS_PATH("does_not_exist_dir")));
+    mu_assert_int_eq(FSE_NOT_EXIST, storage_file_get_error(file));
+
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+}
+
+MU_TEST(storage_dir_open_rapid_unlock) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* file = storage_file_alloc(storage);
+    StorageRapidLockCtx lock_ctx = {
+        .locked = furi_semaphore_alloc(1, 0),
+        .next = furi_semaphore_alloc(1, 0),
+        .iterations = 20,
+    };
+
+    FuriThread* locker_thread =
+        furi_thread_alloc_ex("StorageDirRapidLocker", 2048, storage_dir_rapid_locker, &lock_ctx);
+    furi_thread_start(locker_thread);
+
+    for(size_t i = 0; i < lock_ctx.iterations; i++) {
+        furi_semaphore_acquire(lock_ctx.locked, FuriWaitForever);
+        bool result = storage_dir_open(file, STORAGE_LOCKED_DIR);
+        mu_assert(result, "cannot open rapidly unlocked dir");
+        mu_check(storage_dir_close(file));
+        furi_semaphore_release(lock_ctx.next);
+    }
+
+    mu_check(furi_thread_join(locker_thread));
+    furi_thread_free(locker_thread);
+    furi_semaphore_free(lock_ctx.locked);
+    furi_semaphore_free(lock_ctx.next);
+    storage_file_free(file);
+    furi_record_close(RECORD_STORAGE);
+}
+
 MU_TEST_SUITE(storage_dir) {
     MU_RUN_TEST(storage_dir_open_close);
     MU_RUN_TEST(storage_dir_open_lock);
+    MU_RUN_TEST(storage_dir_open_not_exist);
+    MU_RUN_TEST(storage_dir_open_rapid_unlock);
     MU_RUN_TEST(storage_dir_exists_test);
     MU_RUN_TEST(storage_dir_tell_seek);
 }
@@ -836,6 +963,162 @@ MU_TEST(test_md5_calc) {
     furi_record_close(RECORD_STORAGE);
 }
 
+#define STORAGE_NEXT_FILENAME_DIR UNIT_TESTS_PATH("next_filename_test")
+
+static void storage_next_filename_setup(void) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    storage_simply_remove_recursive(storage, STORAGE_NEXT_FILENAME_DIR);
+    mu_check(storage_simply_mkdir(storage, STORAGE_NEXT_FILENAME_DIR));
+    furi_record_close(RECORD_STORAGE);
+}
+
+static void storage_next_filename_teardown(void) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    storage_simply_remove_recursive(storage, STORAGE_NEXT_FILENAME_DIR);
+    furi_record_close(RECORD_STORAGE);
+}
+
+MU_TEST(test_storage_get_next_filename_empty) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    FuriString* next = furi_string_alloc();
+
+    storage_get_next_filename(storage, STORAGE_NEXT_FILENAME_DIR, "capture", ".sub", next, 255);
+    mu_assert_string_eq("capture", furi_string_get_cstr(next));
+
+    furi_string_free(next);
+    furi_record_close(RECORD_STORAGE);
+}
+
+MU_TEST(test_storage_get_next_filename_contiguous) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    FuriString* next = furi_string_alloc();
+
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/capture.sub", "0"));
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/capture1.sub", "1"));
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/capture2.sub", "2"));
+
+    storage_get_next_filename(storage, STORAGE_NEXT_FILENAME_DIR, "capture", ".sub", next, 255);
+    mu_assert_string_eq("capture3", furi_string_get_cstr(next));
+
+    // Also verify empty extension
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/plain", "0"));
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/plain1", "1"));
+    storage_get_next_filename(storage, STORAGE_NEXT_FILENAME_DIR, "plain", "", next, 255);
+    mu_assert_string_eq("plain2", furi_string_get_cstr(next));
+
+    furi_string_free(next);
+    furi_record_close(RECORD_STORAGE);
+}
+
+MU_TEST(test_storage_get_next_filename_holes) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    FuriString* next = furi_string_alloc();
+
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/hole.sub", "0"));
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/hole1.sub", "1"));
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/hole3.sub", "3"));
+
+    storage_get_next_filename(storage, STORAGE_NEXT_FILENAME_DIR, "hole", ".sub", next, 255);
+    mu_assert_string_eq("hole2", furi_string_get_cstr(next));
+
+    // Missing base name with numbered entry present should return base name
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/only1.sub", "1"));
+    storage_get_next_filename(storage, STORAGE_NEXT_FILENAME_DIR, "only", ".sub", next, 255);
+    mu_assert_string_eq("only", furi_string_get_cstr(next));
+
+    furi_string_free(next);
+    furi_record_close(RECORD_STORAGE);
+}
+
+MU_TEST(test_storage_get_next_filename_case_insensitive) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    FuriString* next = furi_string_alloc();
+
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/CASE.SUB", "0"));
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/Case1.Sub", "1"));
+
+    storage_get_next_filename(storage, STORAGE_NEXT_FILENAME_DIR, "case", ".sub", next, 255);
+    mu_assert_string_eq("case2", furi_string_get_cstr(next));
+
+    furi_string_free(next);
+    furi_record_close(RECORD_STORAGE);
+}
+
+MU_TEST(test_storage_get_next_filename_leading_zeros) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    FuriString* next = furi_string_alloc();
+
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/zero.sub", "0"));
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/zero0.sub", "z0"));
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/zero01.sub", "z01"));
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/zero02.sub", "z02"));
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/zero1a.sub", "z1a"));
+
+    storage_get_next_filename(storage, STORAGE_NEXT_FILENAME_DIR, "zero", ".sub", next, 255);
+    mu_assert_string_eq("zero1", furi_string_get_cstr(next));
+
+    furi_string_free(next);
+    furi_record_close(RECORD_STORAGE);
+}
+
+MU_TEST(test_storage_get_next_filename_max_len) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    FuriString* next = furi_string_alloc();
+
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/limit.sub", "0"));
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/limit1.sub", "1"));
+
+    // max_len <= strlen(filename) returns original filename
+    storage_get_next_filename(storage, STORAGE_NEXT_FILENAME_DIR, "limit", ".sub", next, 5);
+    mu_assert_string_eq("limit", furi_string_get_cstr(next));
+
+    storage_get_next_filename(storage, STORAGE_NEXT_FILENAME_DIR, "limit", ".sub", next, 3);
+    mu_assert_string_eq("limit", furi_string_get_cstr(next));
+
+    // max_len > strlen(filename) returns numbered filename
+    storage_get_next_filename(storage, STORAGE_NEXT_FILENAME_DIR, "limit", ".sub", next, 6);
+    mu_assert_string_eq("limit2", furi_string_get_cstr(next));
+
+    furi_string_free(next);
+    furi_record_close(RECORD_STORAGE);
+}
+
+MU_TEST(test_storage_get_next_filename_missing_dir) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    FuriString* next = furi_string_alloc();
+    const char* missing_dir = UNIT_TESTS_PATH("next_filename_missing_dir");
+
+    storage_simply_remove_recursive(storage, missing_dir);
+    storage_get_next_filename(storage, missing_dir, "missing", ".sub", next, 255);
+    mu_assert_string_eq("missing", furi_string_get_cstr(next));
+
+    furi_string_free(next);
+    furi_record_close(RECORD_STORAGE);
+}
+
+MU_TEST(test_storage_get_next_filename_benchmark) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    FuriString* path = furi_string_alloc();
+    FuriString* next = furi_string_alloc();
+
+    mu_check(storage_file_create(storage, STORAGE_NEXT_FILENAME_DIR "/bench.sub", "0"));
+    for(uint32_t i = 1; i < 100u; i++) {
+        furi_string_printf(path, "%s/bench%lu.sub", STORAGE_NEXT_FILENAME_DIR, (unsigned long)i);
+        mu_check(storage_file_create(storage, furi_string_get_cstr(path), "x"));
+    }
+
+    const uint32_t start_tick = furi_get_tick();
+    storage_get_next_filename(storage, STORAGE_NEXT_FILENAME_DIR, "bench", ".sub", next, 255);
+    const uint32_t elapsed_ticks = furi_get_tick() - start_tick;
+
+    mu_assert_string_eq("bench100", furi_string_get_cstr(next));
+    mu_check(elapsed_ticks < furi_ms_to_ticks(1000));
+
+    furi_string_free(next);
+    furi_string_free(path);
+    furi_record_close(RECORD_STORAGE);
+}
+
 MU_TEST_SUITE(test_data_path) {
     MU_RUN_TEST(test_storage_data_path);
     MU_RUN_TEST(test_storage_data_path_apps);
@@ -843,6 +1126,18 @@ MU_TEST_SUITE(test_data_path) {
 
 MU_TEST_SUITE(test_storage_common) {
     MU_RUN_TEST(test_storage_common_migrate);
+}
+
+MU_TEST_SUITE(test_storage_get_next_filename) {
+    MU_SUITE_CONFIGURE(&storage_next_filename_setup, &storage_next_filename_teardown);
+    MU_RUN_TEST(test_storage_get_next_filename_empty);
+    MU_RUN_TEST(test_storage_get_next_filename_contiguous);
+    MU_RUN_TEST(test_storage_get_next_filename_holes);
+    MU_RUN_TEST(test_storage_get_next_filename_case_insensitive);
+    MU_RUN_TEST(test_storage_get_next_filename_leading_zeros);
+    MU_RUN_TEST(test_storage_get_next_filename_max_len);
+    MU_RUN_TEST(test_storage_get_next_filename_missing_dir);
+    MU_RUN_TEST(test_storage_get_next_filename_benchmark);
 }
 
 MU_TEST_SUITE(test_md5_calc_suite) {
@@ -856,6 +1151,7 @@ int run_minunit_test_storage(void) {
     MU_RUN_SUITE(storage_rename);
     MU_RUN_SUITE(test_data_path);
     MU_RUN_SUITE(test_storage_common);
+    MU_RUN_SUITE(test_storage_get_next_filename);
     MU_RUN_SUITE(test_md5_calc_suite);
     return MU_EXIT_CODE;
 }

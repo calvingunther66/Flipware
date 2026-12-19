@@ -14,6 +14,8 @@ import { samplePackage } from "./package-fixture.mjs";
 import { REGION_API_URL, REGION_FILE_PATH } from "../public/js/flipper/region.js";
 import { WebSerialTransport, USB_FILTER } from "../public/js/flipper/rpc.js";
 import { MANUAL_DISCONNECT_KEY } from "../public/js/flipper/connection.js";
+import { tar, untar, gzip, gunzip } from "../public/js/flipper/tar.js";
+import { INT_BACKUP_TEMP, INT_RESTORE_TEMP } from "../public/js/flipper/backup.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, "../public/update/index.html"), "utf8");
@@ -93,6 +95,7 @@ async function openPage({
   query = "",
   releases = null,
   fullReleases = null,
+  notesHandler = null,
   savedRelease = null,
   brokenStorage = false,
   regionResponse = null,
@@ -168,6 +171,29 @@ async function openPage({
   const fetchMock = async (reqUrl) => {
     fetches.push(String(reqUrl));
     const parsedUrl = new URL(String(reqUrl), "https://flipware-fw.dev");
+    const notesMatch = /^\/api\/releases\/([^/]+)\/notes$/.exec(String(reqUrl));
+    if (notesMatch) {
+      const tag = decodeURIComponent(notesMatch[1]);
+      if (notesHandler) {
+        const handled = await notesHandler(String(reqUrl), tag);
+        if (handled) return handled;
+      }
+      const found = fullReleaseList.find((r) => r.tag === tag);
+      if (!found) return Response.json({ error: `Release '${tag}' not found.` }, { status: 404 });
+      return Response.json({ tag: found.tag, url: found.url || "", notes: found.notes ?? "" });
+    }
+    const ghTagMatch =
+      parsedUrl.hostname === "api.github.com" && /^\/repos\/[^/]+\/[^/]+\/releases\/tags\/([^/]+)$/.exec(parsedUrl.pathname);
+    if (ghTagMatch) {
+      const tag = decodeURIComponent(ghTagMatch[1]);
+      if (notesHandler) {
+        const handled = await notesHandler(String(reqUrl), tag);
+        if (handled) return handled;
+      }
+      const found = fullReleaseList.find((r) => r.tag === tag);
+      if (!found) return new Response("{}", { status: 404 });
+      return Response.json({ tag_name: found.tag, html_url: found.url || "", body: found.notes ?? "", draft: false });
+    }
     if (reqUrl === "/api/releases?view=installer" || parsedUrl.hostname === "api.github.com") {
       if (releaseFailLeft > 0) {
         releaseFailLeft--;
@@ -790,8 +816,12 @@ test("corrupt radio stack and missing Manifest show warnings in device diagnosti
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   assert.match($("d-radio").textContent, /Corrupt/);
   assert.equal($("d-radio").className, "bad");
+  assert.equal($("radio-hint").hidden, false);
+  assert.equal($("radio-hint").querySelector("a")?.getAttribute("href"), "/faq/#stuck");
   assert.equal($("d-db").textContent, "Missing");
   assert.equal($("d-db").className, "warn");
+  assert.equal($("db-hint").hidden, false);
+  assert.equal($("db-hint").querySelector("a")?.getAttribute("href"), "/faq/#sd-card");
   assert.equal($("install").disabled, false);
 });
 
@@ -802,6 +832,8 @@ test("older firmware without powerInfo or radio_alive shows Unavailable and does
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   assert.equal($("d-battery").textContent, "Unavailable");
   assert.equal($("d-radio").textContent, "Unavailable");
+  assert.equal($("radio-hint").hidden, true);
+  assert.equal($("db-hint").hidden, true);
   assert.equal($("install").disabled, false);
   $("install").click();
   await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
@@ -860,6 +892,9 @@ test("Re-check SD re-probes storageInfo without reconnecting", async () => {
   assert.equal($("d-sd").textContent, "none found");
   assert.equal($("d-db").textContent, "Unavailable");
   assert.equal($("sd-hint").hidden, false);
+  assert.equal($("sd-hint").querySelector("a")?.getAttribute("href"), "/faq/#sd-card");
+  assert.equal($("db-hint").hidden, true);
+  assert.equal($("radio-hint").hidden, true);
   assert.equal($("install").disabled, true);
 
   // User inserts SD card and clicks Re-check SD.
@@ -869,6 +904,7 @@ test("Re-check SD re-probes storageInfo without reconnecting", async () => {
   assert.equal($("d-sd").textContent, "14.0 GB / 16.0 GB (2.0 GB free)");
   assert.equal($("d-db").textContent, "Present");
   assert.equal($("sd-hint").hidden, true);
+  assert.equal($("db-hint").hidden, true);
   assert.equal($("install").disabled, false);
 });
 
@@ -928,6 +964,12 @@ test("Copy log and Download log work with and without navigator.clipboard", asyn
   $("copy-log").click();
   await until(() => $("log-status").textContent === "Copied.", "copied status");
   assert.equal(copiedText, "[12:00:00] info: test line\n");
+  assert.equal(
+    $("report-issue").getAttribute("href"),
+    "https://github.com/calvingunther66/Flipware/issues/new?template=01_bug_report.yml",
+  );
+  assert.equal($("report-issue").getAttribute("target"), "_blank");
+  assert.equal($("report-issue").getAttribute("rel"), "noopener");
 
   // Download log creates a blob URL and clicks an anchor with flipware-installer-log.txt.
   let createdBlob = null;
@@ -1156,7 +1198,7 @@ test("Save PNG: disabled until first frame, then exports 4x scaled PNG with opaq
   }
 
   assert.ok(downloaded, "Save PNG should trigger download");
-  assert.equal(downloaded.download, "flipper-screen.png");
+  assert.match(downloaded.download, /^flipper-screen-\d{8}-\d{6}\.png$/);
   assert.match(downloaded.href, /^data:image\/png;base64,/);
   assert.ok(canvasOps.fillRect.some((r) => r.w === 512 && r.h === 256), "fills 4x background before drawImage");
   assert.ok(canvasOps.drawImage.some((d) => d.w === 512 && d.h === 256), "scales 128x64 canvas by 4x");
@@ -1201,7 +1243,7 @@ test("Expand button opens 4x live screen modal with rotation, PNG export, and ke
     window.HTMLAnchorElement.prototype.click = origClick;
   }
   assert.ok(downloaded);
-  assert.equal(downloaded.download, "flipper-screen.png");
+  assert.match(downloaded.download, /^flipper-screen-\d{8}-\d{6}\.png$/);
   assert.ok(canvasOps.drawImage.some((d) => d.w === 256 && d.h === 512), "exports rotated 4x PNG");
 
   // Closing the modal on /update/ keeps the inline stream active and restores focus.
@@ -1495,7 +1537,7 @@ test("requests /api/releases?view=installer and preserves empty-state message wh
   assert.deepEqual(fetches, ["/api/releases?view=installer"]);
 });
 
-test("slim view=installer payload constructs View on GitHub link and lazily loads release notes on expand", async () => {
+test("slim view=installer payload constructs View on GitHub link and lazily loads per-tag release notes on expand", async () => {
   const slim = makeReleases().map(({ tag, name, prerelease, date, package: pkg }) => ({
     tag,
     name,
@@ -1520,13 +1562,129 @@ test("slim view=installer payload constructs View on GitHub link and lazily load
   notesBox.open = true;
   notesBox.dispatchEvent(new window.Event("toggle"));
   await until(() => $("release-notes-body").querySelector("code")?.textContent === "Sub-GHz", "lazy notes rendered");
-  assert.deepEqual(fetches, ["/api/releases?view=installer", "/api/releases"]);
+  assert.deepEqual(fetches, ["/api/releases?view=installer", "/api/releases/flpw-002/notes"]);
+  assert.ok(!fetches.includes("/api/releases"), "must never fetch full /api/releases");
 
-  // Switching releases reuses the already-fetched notes without refetching /api/releases.
+  // Switching to flpw-001 fetches only flpw-001 notes and renders empty state without refetching on re-expand.
   $("release").value = "flpw-001";
   $("release").dispatchEvent(new window.Event("change"));
+  await until(() => $("release-notes-body").textContent.trim() === "No release notes provided.", "flpw-001 empty notes rendered");
+  assert.deepEqual(fetches, [
+    "/api/releases?view=installer",
+    "/api/releases/flpw-002/notes",
+    "/api/releases/flpw-001/notes",
+  ]);
+
+  // Collapsing and re-expanding empty notes does not refetch.
+  notesBox.open = false;
+  notesBox.dispatchEvent(new window.Event("toggle"));
+  notesBox.open = true;
+  notesBox.dispatchEvent(new window.Event("toggle"));
   assert.equal($("release-notes-body").textContent.trim(), "No release notes provided.");
-  assert.deepEqual(fetches, ["/api/releases?view=installer", "/api/releases"]);
+  assert.equal(fetches.length, 3);
+
+  // Switching back to flpw-002 uses cached notes with zero additional network requests.
+  $("release").value = "flpw-002";
+  $("release").dispatchEvent(new window.Event("change"));
+  assert.equal($("release-notes-body").querySelector("code")?.textContent, "Sub-GHz");
+  assert.equal(fetches.length, 3);
+});
+
+test("switching releases while notes fetch is in flight discards stale response and deduplicates concurrent loads", async () => {
+  const full = [
+    { ...makeReleases()[0], tag: "flpw-002", name: "flpw-002", notes: "Notes for **release A**." },
+    { ...makeReleases()[1], tag: "flpw-001", name: "flpw-001", notes: "Notes for **release B**." },
+  ];
+  const slim = full.map(({ tag, name, prerelease, date, package: pkg }) => ({
+    tag,
+    name,
+    prerelease,
+    date,
+    package: pkg,
+    hasSums: true,
+  }));
+
+  let resolveA;
+  const gateA = new Promise((r) => {
+    resolveA = r;
+  });
+  const { window, $, fetches } = await openPage({
+    query: "?tag=flpw-002",
+    releases: slim,
+    fullReleases: full,
+    notesHandler: async (url, tag) => {
+      if (tag === "flpw-002") {
+        await gateA;
+        return Response.json({ tag: "flpw-002", url: full[0].url, notes: full[0].notes });
+      }
+      if (tag === "flpw-001") {
+        return Response.json({ tag: "flpw-001", url: full[1].url, notes: full[1].notes });
+      }
+      return null;
+    },
+  });
+  await until(() => $("release").value === "flpw-002", "flpw-002 selected");
+
+  const notesBox = $("release-notes");
+  notesBox.open = true;
+  notesBox.dispatchEvent(new window.Event("toggle"));
+  // Fire a second toggle while A is still pending to verify per-tag deduplication.
+  notesBox.dispatchEvent(new window.Event("toggle"));
+  await until(() => fetches.includes("/api/releases/flpw-002/notes"), "A notes requested");
+  assert.equal(fetches.filter((u) => u === "/api/releases/flpw-002/notes").length, 1);
+
+  // Switch to release B while A is still pending.
+  $("release").value = "flpw-001";
+  $("release").dispatchEvent(new window.Event("change"));
+  await until(() => $("release-notes-body").textContent.includes("release B"), "B notes rendered");
+
+  // Resolve A now; B's rendered notes must NOT be overwritten.
+  resolveA();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.ok($("release-notes-body").textContent.includes("release B"), "stale A response must not overwrite B");
+  assert.ok(!$("release-notes-body").textContent.includes("release A"));
+
+  // Switching back to A uses the cached notes that arrived while B was active (0 new fetches).
+  const fetchCountBefore = fetches.length;
+  $("release").value = "flpw-002";
+  $("release").dispatchEvent(new window.Event("change"));
+  assert.ok($("release-notes-body").textContent.includes("release A"));
+  assert.equal(fetches.length, fetchCountBefore);
+});
+
+test("falls back to GitHub single-release tag endpoint when /api/releases/<tag>/notes returns HTTP 502", async () => {
+  const full = makeReleases();
+  const slim = full.map(({ tag, name, prerelease, date, package: pkg }) => ({
+    tag,
+    name,
+    prerelease,
+    date,
+    package: pkg,
+    hasSums: true,
+  }));
+  const { window, $, fetches } = await openPage({
+    query: "?tag=flpw-002",
+    releases: slim,
+    fullReleases: full,
+    notesHandler: async (url) => {
+      if (url === "/api/releases/flpw-002/notes") {
+        return Response.json({ error: "Upstream 502" }, { status: 502 });
+      }
+      return null;
+    },
+  });
+  await until(() => $("release").value === "flpw-002", "flpw-002 selected");
+
+  const notesBox = $("release-notes");
+  notesBox.open = true;
+  notesBox.dispatchEvent(new window.Event("toggle"));
+  await until(() => $("release-notes-body").querySelector("code")?.textContent === "Sub-GHz", "fallback notes rendered");
+  assert.deepEqual(fetches, [
+    "/api/releases?view=installer",
+    "/api/releases/flpw-002/notes",
+    "https://api.github.com/repos/calvingunther66/flipware/releases/tags/flpw-002",
+  ]);
+  assert.ok(!fetches.includes("/api/releases"), "must not fall back to full /api/releases");
 });
 
 test("unparseable firmware tag not in the release list shows neutral status instead of Update available", async () => {
@@ -2402,3 +2560,383 @@ test("coalesces download status and install progress per animation frame, dedupl
     else delete globalThis.cancelAnimationFrame;
   }
 });
+
+test("post-flash next-steps card shows after reconnect with all four links, persists on disconnect, and hides on new install", async () => {
+  const proto = await loadProto();
+  const initialFlipper = new MockFlipper(proto, { firmwareOrigin: "Momentum", firmwareVersion: "mntm-012" });
+  const updatedFlipper = new MockFlipper(proto, { firmwareOrigin: "Flipware", firmwareVersion: "flpw-test" });
+  const secondFlipper = new MockFlipper(proto, { firmwareOrigin: "Flipware", firmwareVersion: "flpw-test" });
+  const origSecondHandle = secondFlipper._handle.bind(secondFlipper);
+  secondFlipper._handle = (m) => {
+    if (m.content === "storageWriteRequest") {
+      secondFlipper._reply(m.commandId, undefined, { status: 6 }); // ERROR_STORAGE_INTERNAL
+      return;
+    }
+    return origSecondHandle(m);
+  };
+  let connectCount = 0;
+  let pollAttempts = 0;
+
+  const { $ } = await openPage({
+    requestPort: () => fakePort(connectCount++ === 0 ? initialFlipper : secondFlipper),
+    getPorts: () => {
+      if (initialFlipper.rebooted === null) return [];
+      pollAttempts++;
+      if (pollAttempts < 2) return [];
+      return [fakePort(updatedFlipper)];
+    },
+    pollConfig: { intervalMs: 20, timeoutMs: 5000 },
+  });
+
+  const card = $("post-flash-next-steps");
+  assert.ok(card, "#post-flash-next-steps exists");
+  assert.equal(card.hidden, true, "card starts hidden");
+
+  await until(() => $("release").value === "flpw-test", "the release list");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal(card.hidden, true, "card stays hidden before install");
+
+  $("install").click();
+  await until(() => /Reconnected\./.test($("install-status").textContent), "post-reboot reconnection", 15000);
+  assert.equal(card.hidden, false, "card becomes visible after post-reboot reconnection");
+
+  const hrefs = [...card.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+  assert.deepEqual(hrefs, ["/apps/", "/asset-packs/", "/vgm/", "/releases/"]);
+
+  // Manual disconnect keeps the handoff card visible so users can still click the links.
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Disconnected.", "manual disconnect");
+  assert.equal(card.hidden, false, "card remains visible after manual disconnect");
+
+  // Reconnecting and starting a new install hides the card immediately and keeps it hidden on failure.
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "reconnect for second install");
+  assert.equal(card.hidden, false, "card still visible before second install starts");
+
+  $("install").click();
+  await until(() => $("install-status").classList.contains("bad"), "second install failure");
+  assert.equal(card.hidden, true, "card hides when a new install starts and stays hidden on failure");
+});
+
+test("post-flash next-steps card stays hidden on polling timeout, Stop waiting, and install failure", async () => {
+  const proto = await loadProto();
+
+  // 1. Polling timeout keeps card hidden
+  const timeoutFlipper = new MockFlipper(proto);
+  const { $: $to } = await openPage({
+    requestPort: () => fakePort(timeoutFlipper),
+    getPorts: () => [],
+    pollConfig: { intervalMs: 20, timeoutMs: 60 },
+  });
+  await until(() => $to("release").value === "flpw-test", "timeout release list");
+  $to("connect").click();
+  await until(() => $to("connect-status").textContent === "Connected.", "timeout connect");
+  $to("install").click();
+  await until(() => /Check the Flipper's screen and click Connect/.test($to("install-status").textContent), "poll timeout", 5000);
+  assert.equal($to("post-flash-next-steps").hidden, true, "card stays hidden on timeout");
+
+  // 2. Stop waiting (cancelPolling) keeps card hidden
+  const cancelFlipper = new MockFlipper(proto);
+  const { $: $can } = await openPage({
+    requestPort: () => fakePort(cancelFlipper),
+    getPorts: () => [],
+    pollConfig: { intervalMs: 25, timeoutMs: 5000 },
+  });
+  await until(() => $can("release").value === "flpw-test", "cancel release list");
+  $can("connect").click();
+  await until(() => $can("connect-status").textContent === "Connected.", "cancel connect");
+  $can("install").click();
+  await until(() => $can("stop-wait").hidden === false, "cancel waiting state");
+  $can("stop-wait").click();
+  assert.equal($can("post-flash-next-steps").hidden, true, "card stays hidden on Stop waiting");
+
+  // 3. Install failure keeps card hidden
+  const { $: $err, flipper: errFlipper } = await openPage({
+    pollConfig: { intervalMs: 20, timeoutMs: 5000 },
+  });
+  const origErrHandle = errFlipper._handle.bind(errFlipper);
+  errFlipper._handle = (m) => {
+    if (m.content === "storageWriteRequest") {
+      errFlipper._reply(m.commandId, undefined, { status: 6 }); // ERROR_STORAGE_INTERNAL
+      return;
+    }
+    return origErrHandle(m);
+  };
+  await until(() => $err("release").value === "flpw-test", "err release list");
+  $err("connect").click();
+  await until(() => $err("connect-status").textContent === "Connected.", "err connect");
+  $err("install").click();
+  await until(() => $err("install-status").classList.contains("bad"), "err install failure");
+  assert.equal($err("post-flash-next-steps").hidden, true, "card stays hidden on install failure");
+});
+
+test("pre-flash backup checkbox: defaults checked on Dev with opt-out, downloads valid .tgz before install, and aborts on failure", async () => {
+  const tgz = samplePackage();
+  const releases = [
+    {
+      tag: "flpw-dev",
+      name: "flpw-dev-1234abcd",
+      prerelease: true,
+      channel: "dev",
+      date: "2026-12-15T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-dev-1234abcd.tgz", size: tgz.length },
+      hasSums: true,
+    },
+    {
+      tag: "flpw-002",
+      name: "flpw-002",
+      prerelease: false,
+      channel: "release",
+      date: "2026-12-07T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-002.tgz", size: tgz.length },
+      hasSums: true,
+    },
+  ];
+  const { window, $, flipper } = await openPage({ releases });
+  await until(() => $("release").value === "flpw-002", "releases loaded");
+
+  // Unchecked on Release, auto-checked on Dev, user can opt out.
+  assert.equal($("backup-before-install").checked, false);
+  $("channel-dev").click();
+  assert.equal($("backup-before-install").checked, true);
+  $("backup-before-install").checked = false;
+  $("backup-before-install").dispatchEvent(new window.Event("change", { bubbles: true }));
+  $("channel-release").click();
+  $("channel-dev").click();
+  assert.equal($("backup-before-install").checked, false, "user opt-out persists across channel switches");
+
+  // Re-check and run install: downloads valid .tgz before installPackage runs.
+  flipper.files.set("/int/.bt.settings", new TextEncoder().encode("pairings-data"));
+  $("backup-before-install").checked = true;
+  $("backup-before-install").dispatchEvent(new window.Event("change", { bubbles: true }));
+
+  const downloads = [];
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  const origAnchorClick = window.HTMLAnchorElement.prototype.click;
+  let lastBlob = null;
+  URL.createObjectURL = (b) => {
+    lastBlob = b;
+    return "blob:preflash-backup";
+  };
+  URL.revokeObjectURL = () => {};
+  window.HTMLAnchorElement.prototype.click = function () {
+    downloads.push({ filename: this.download, blob: lastBlob });
+  };
+  try {
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "connected");
+    $("install").click();
+    await until(() => /restarted into its updater/.test($("install-status").textContent), "install finished", 30000);
+
+    assert.equal(downloads.length, 1);
+    assert.match(downloads[0].filename, /^Testy-int-backup-\d{4}-\d{2}-\d{2}\.tgz$/);
+    const gzBytes = new Uint8Array(await downloads[0].blob.arrayBuffer());
+    const entries = untar(await gunzip(gzBytes));
+    assert.ok(entries.some((e) => e.name === ".bt.settings" && new TextDecoder().decode(e.data) === "pairings-data"));
+    assert.equal(flipper.files.has(INT_BACKUP_TEMP), false, "temp backup cleaned up");
+
+    const backupIdx = flipper.received.findIndex((m) => m.content === "storageBackupCreateRequest");
+    const updateIdx = flipper.received.findIndex((m) => m.content === "systemUpdateRequest");
+    assert.ok(backupIdx >= 0 && updateIdx > backupIdx, "backupCreate ran before systemUpdateRequest");
+    assert.equal(flipper.rebooted, 2);
+  } finally {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+    window.HTMLAnchorElement.prototype.click = origAnchorClick;
+  }
+
+  // Backup failure aborts install before installPackage and resumes live screen.
+  const { $: $fail, flipper: failFlipper } = await openPage({
+    flipperOpts: { backupCreateError: "ERROR_STORAGE_INTERNAL" },
+  });
+  await until(() => $fail("release").value === "flpw-test", "fail releases loaded");
+  $fail("backup-before-install").checked = true;
+  $fail("connect").click();
+  await until(() => $fail("connect-status").textContent === "Connected.", "fail connected");
+  await until(() => failFlipper.streaming === true, "live screen streaming");
+
+  $fail("install").click();
+  await until(() => $fail("install-status").classList.contains("bad"), "backup error reported");
+  assert.match($fail("install-status").textContent, /Pre-flash internal storage backup failed/i);
+  assert.equal(failFlipper.updateRequested, null, "installPackage did not run");
+  assert.equal(failFlipper.rebooted, null, "device did not reboot");
+  await until(() => failFlipper.streaming === true, "live screen resumed after backup failure");
+});
+
+test("Device Maintenance drawer: gates controls by connection/SD state, backs up and restores /int, and cleans temp files", async () => {
+  // Without SD card: Backup /int, Restore /int, and pre-flash backup are disabled; reboot/reset stay enabled.
+  const { $: $noSd } = await openPage({ flipperOpts: { sd: false } });
+  await until(() => $noSd("release").value === "flpw-test", "no-sd releases loaded");
+  $noSd("connect").click();
+  await until(() => $noSd("connect-status").textContent === "Connected.", "no-sd connected");
+  assert.equal($noSd("maint-backup").disabled, true);
+  assert.equal($noSd("maint-restore").disabled, true);
+  assert.equal($noSd("backup-before-install").disabled, true);
+  assert.equal($noSd("maint-sd-note").hidden, false);
+  assert.equal($noSd("maint-reboot-os").disabled, false);
+  assert.equal($noSd("maint-reboot-dfu").disabled, false);
+  assert.equal($noSd("maint-factory-reset").disabled, false);
+
+  // With SD card: all 5 enabled when connected, disabled when disconnected.
+  const { window, $, flipper } = await openPage();
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+  assert.equal($("maint-backup").disabled, true);
+  assert.equal($("maint-reboot-os").disabled, true);
+
+  flipper.files.set("/int/.bt.settings", new TextEncoder().encode("original-bt"));
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+  await until(() => flipper.streaming === true, "streaming started");
+
+  $("maintenance-drawer").open = true;
+  assert.equal($("maint-backup").disabled, false);
+  assert.equal($("maint-restore").disabled, false);
+  assert.equal($("maint-reboot-os").disabled, false);
+  assert.equal($("maint-reboot-dfu").disabled, false);
+  assert.equal($("maint-factory-reset").disabled, false);
+  assert.equal($("maint-sd-note").hidden, true);
+
+  // Backup /int from drawer
+  const downloads = [];
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  const origAnchorClick = window.HTMLAnchorElement.prototype.click;
+  let lastBlob = null;
+  URL.createObjectURL = (b) => {
+    lastBlob = b;
+    return "blob:maint-backup";
+  };
+  URL.revokeObjectURL = () => {};
+  window.HTMLAnchorElement.prototype.click = function () {
+    downloads.push({ filename: this.download, blob: lastBlob });
+  };
+  try {
+    $("maint-backup").click();
+    await until(() => $("maint-status").classList.contains("ok"), "maint backup complete");
+    assert.equal(downloads.length, 1);
+    assert.match(downloads[0].filename, /^Testy-int-backup-\d{4}-\d{2}-\d{2}\.tgz$/);
+    assert.equal(flipper.files.has(INT_BACKUP_TEMP), false, "maint backup temp cleaned");
+    await until(() => flipper.streaming === true, "live screen resumed after backup");
+  } finally {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+    window.HTMLAnchorElement.prototype.click = origAnchorClick;
+  }
+
+  // Restore /int: rejects unsafe archive before writing bytes
+  $("maint-restore").focus();
+  $("maint-restore").click();
+  assert.equal($("maint-restore-dialog").hasAttribute("open"), true);
+
+  const badTar = tar([{ name: "../escape.txt", type: "file", data: new Uint8Array([1, 2]) }]);
+  const badFile = { name: "bad.tar", async arrayBuffer() { return badTar.buffer.slice(badTar.byteOffset, badTar.byteOffset + badTar.byteLength); } };
+  Object.defineProperty($("maint-restore-input"), "files", { value: [badFile], configurable: true });
+  $("maint-restore-input").dispatchEvent(new window.Event("change", { bubbles: true }));
+  await until(() => /unsafe path/i.test($("maint-restore-error").textContent), "unsafe archive rejected");
+  assert.equal($("maint-restore-start").disabled, true);
+  assert.equal($("maint-restore-input").getAttribute("aria-invalid"), "true");
+
+  // Valid .tgz archive -> cancel confirmation sends no restore RPC
+  const restoreTgz = await gzip(tar([{ name: ".bt.settings", type: "file", data: new TextEncoder().encode("restored-bt") }]));
+  const goodFile = { name: "good-backup.tgz", async arrayBuffer() { return restoreTgz.buffer.slice(restoreTgz.byteOffset, restoreTgz.byteOffset + restoreTgz.byteLength); } };
+  Object.defineProperty($("maint-restore-input"), "files", { value: [goodFile], configurable: true });
+  $("maint-restore-input").dispatchEvent(new window.Event("change", { bubbles: true }));
+  await until(() => $("maint-restore-start").disabled === false, "valid archive enabled restore");
+  assert.match($("maint-restore-summary").textContent, /1 file/);
+
+  $("maint-restore-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(() => $("maint-confirm-dialog").hasAttribute("open"), "restore confirm opened");
+  $("maint-confirm-cancel").click();
+  assert.equal(flipper.received.some((m) => m.content === "storageBackupRestoreRequest"), false, "cancel sent no restore RPC");
+
+  // Confirm restore -> overwrites /int, cleans temp file, resumes live screen
+  $("maint-restore").click();
+  Object.defineProperty($("maint-restore-input"), "files", { value: [goodFile], configurable: true });
+  $("maint-restore-input").dispatchEvent(new window.Event("change", { bubbles: true }));
+  await until(() => $("maint-restore-start").disabled === false, "valid archive enabled restore 2");
+  $("maint-restore-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(() => $("maint-confirm-dialog").hasAttribute("open"), "restore confirm opened 2");
+  $("maint-confirm-ok").click();
+
+  await until(() => /Restored internal storage from good-backup\.tgz/.test($("maint-status").textContent), "maint restore done");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/int/.bt.settings")), "restored-bt");
+  assert.equal(flipper.files.has(INT_RESTORE_TEMP), false, "restore temp cleaned up");
+  await until(() => flipper.streaming === true, "live screen resumed after restore");
+});
+
+test("Device Maintenance drawer: Reboot OS and Factory Reset reconnect via polling; Reboot DFU disconnects with guidance", async () => {
+  // 1. Reboot OS -> sends mode 0 and reconnects via post-reboot polling
+  let returnedPorts = [];
+  const { $: $os, flipper: osFlipper, proto: osProto } = await openPage({
+    pollConfig: { intervalMs: 20, timeoutMs: 3000 },
+    getPorts: () => returnedPorts,
+  });
+  await until(() => $os("release").value === "flpw-test", "os releases loaded");
+  $os("connect").click();
+  await until(() => $os("connect-status").textContent === "Connected.", "os connected");
+
+  $os("maint-reboot-os").click();
+  await until(() => osFlipper.rebooted === 0, "OS reboot sent");
+  await until(() => !$os("stop-wait").hidden, "post-reboot polling active after OS reboot");
+  assert.match($os("install-status").textContent, /rebooting into OS/i);
+
+  const freshOsFlipper = new MockFlipper(osProto, { firmwareVersion: "flpw-002" });
+  returnedPorts = [fakePort(freshOsFlipper)];
+  await until(() => /Reconnected after reboot/.test($os("install-status").textContent), "reconnected after OS reboot");
+  assert.equal($os("device").hidden, false);
+
+  // 2. Reboot DFU -> requires confirmation, sends mode 1, disconnects without polling, shows DFU guidance
+  const { $: $dfu, flipper: dfuFlipper, window: dfuWin } = await openPage({
+    pollConfig: { intervalMs: 20, timeoutMs: 3000 },
+  });
+  await until(() => $dfu("release").value === "flpw-test", "dfu releases loaded");
+  $dfu("connect").click();
+  await until(() => $dfu("connect-status").textContent === "Connected.", "dfu connected");
+
+  $dfu("maintenance-drawer").open = true;
+  $dfu("maint-reboot-dfu").focus();
+  $dfu("maint-reboot-dfu").click();
+  await until(() => $dfu("maint-confirm-dialog").hasAttribute("open"), "DFU confirm opened");
+  $dfu("maint-confirm-cancel").click();
+  assert.equal(dfuFlipper.rebooted, null, "cancelling DFU dialog does not reboot");
+  assert.equal(dfuWin.document.activeElement, $dfu("maint-reboot-dfu"), "focus restored to DFU trigger on cancel");
+
+  $dfu("maint-reboot-dfu").click();
+  await until(() => $dfu("maint-confirm-dialog").hasAttribute("open"), "DFU confirm opened 2");
+  $dfu("maint-confirm-ok").click();
+  await until(() => dfuFlipper.rebooted === 1, "DFU reboot sent");
+  await until(() => /DFU mode/.test($dfu("connect-status").textContent), "DFU guidance shown");
+  assert.equal($dfu("stop-wait").hidden, true, "DFU reboot does not start post-reboot polling");
+  assert.equal($dfu("device").hidden, true);
+  assert.ok($dfu("connect-status").querySelector('a[href="/faq/#stuck"]'), "DFU guidance links to Recovery FAQ");
+
+  // 3. Factory Reset -> requires confirmation, sends PB_Main field 34, starts post-reboot polling and reconnects
+  let resetReturnedPorts = [];
+  const { $: $rst, flipper: rstFlipper, proto: rstProto } = await openPage({
+    pollConfig: { intervalMs: 20, timeoutMs: 3000 },
+    getPorts: () => resetReturnedPorts,
+  });
+  await until(() => $rst("release").value === "flpw-test", "reset releases loaded");
+  $rst("connect").click();
+  await until(() => $rst("connect-status").textContent === "Connected.", "reset connected");
+
+  $rst("maint-factory-reset").click();
+  await until(() => $rst("maint-confirm-dialog").hasAttribute("open"), "factory reset confirm opened");
+  $rst("maint-confirm-cancel").click();
+  assert.equal(rstFlipper.factoryResetRequested, false, "cancelling factory reset sends no RPC");
+
+  $rst("maint-factory-reset").click();
+  await until(() => $rst("maint-confirm-dialog").hasAttribute("open"), "factory reset confirm opened 2");
+  $rst("maint-confirm-ok").click();
+  await until(() => rstFlipper.factoryResetRequested === true, "factory reset RPC field 34 sent");
+  await until(() => !$rst("stop-wait").hidden, "post-reboot polling active after factory reset");
+  assert.match($rst("install-status").textContent, /Factory reset started/i);
+
+  const freshResetFlipper = new MockFlipper(rstProto, { firmwareVersion: "flpw-002" });
+  resetReturnedPorts = [fakePort(freshResetFlipper)];
+  await until(() => /Reconnected after factory reset/.test($rst("install-status").textContent), "reconnected after factory reset");
+  assert.equal($rst("device").hidden, false);
+});
+

@@ -752,6 +752,29 @@ test("/cli/ history disclosure uses region role without menu/menuitem and define
   assert.doesNotMatch(focusRule[1], /outline:\s*none/);
 });
 
+test("/cli/ anchors history menu to .cli-toolbar on narrow viewports to prevent reflow clipping", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  const toolbarRule = css.match(/\.cli-toolbar\s*\{([^}]*)\}/);
+  assert.ok(toolbarRule, "expected .cli-toolbar rule in style.css");
+  assert.match(toolbarRule[1], /position:\s*relative\b/);
+
+  const mediaBlocks = [...css.matchAll(/@media\s*\(max-width:\s*720px\)\s*\{((?:[^{}]|\{[^}]*\})*)\}/g)];
+  const cliMedia = mediaBlocks.find((m) => m[1].includes(".cli-history-wrap") && m[1].includes(".cli-history-menu"));
+  assert.ok(cliMedia, "expected @media (max-width: 720px) block for .cli-history-wrap and .cli-history-menu");
+
+  const wrapRule = cliMedia[1].match(/\.cli-history-wrap\s*\{([^}]*)\}/);
+  const menuRule = cliMedia[1].match(/\.cli-history-menu\s*\{([^}]*)\}/);
+  assert.ok(wrapRule, "expected .cli-history-wrap rule inside @media (max-width: 720px)");
+  assert.ok(menuRule, "expected .cli-history-menu rule inside @media (max-width: 720px)");
+  assert.match(wrapRule[1], /position:\s*static\b/);
+  assert.match(menuRule[1], /left:\s*12px\b/);
+  assert.match(menuRule[1], /right:\s*12px\b/);
+  assert.match(menuRule[1], /top:\s*calc\(100%\s*\+\s*6px\)/);
+  assert.match(menuRule[1], /min-width:\s*0\b/);
+  assert.match(menuRule[1], /max-width:\s*none\b/);
+});
+
 test("/cli/ transfers focus on history clear, history close, disconnect, and Ctrl+C disable without stealing unrelated focus", async () => {
   const port = createFakeSerialPort((bytes, p) => {
     if (bytes.length === 1 && bytes[0] === 0x01) {
@@ -1016,3 +1039,56 @@ test("/cli/ restores previous session from cli-dump, announces politely, preserv
   assert.doesNotThrow(() => mod.saveFontSize(16, quotaStorage));
   assert.equal(mod.loadFontSize(quotaStorage), mod.DEFAULT_FONT_SIZE);
 });
+
+test("/cli/ transfers focus between #btn-font-dec and #btn-font-inc at font limits and announces politely", async () => {
+  // Start one step above MIN_FONT_SIZE (11 -> 10)
+  const { window, $ } = await openCliPage({ initialFontSize: 11 });
+  const decBtn = $("btn-font-dec");
+  const incBtn = $("btn-font-inc");
+  const clearBtn = $("btn-clear");
+
+  decBtn.focus();
+  assert.equal(window.document.activeElement, decBtn);
+
+  decBtn.click();
+  assert.equal(decBtn.disabled, true, "#btn-font-dec disabled at MIN_FONT_SIZE");
+  assert.equal(incBtn.disabled, false, "#btn-font-inc remains enabled");
+  assert.equal(
+    window.document.activeElement,
+    incBtn,
+    "hitting MIN_FONT_SIZE while focused on #btn-font-dec transfers focus to #btn-font-inc",
+  );
+  assert.match($("a11y-announce-polite").textContent, /10 pixels.*minimum/i);
+
+  // Start one step below MAX_FONT_SIZE (23 -> 24)
+  const high = await openCliPage({ initialFontSize: 23 });
+  const highDec = high.$("btn-font-dec");
+  const highInc = high.$("btn-font-inc");
+
+  highInc.focus();
+  assert.equal(high.window.document.activeElement, highInc);
+
+  highInc.click();
+  assert.equal(highInc.disabled, true, "#btn-font-inc disabled at MAX_FONT_SIZE");
+  assert.equal(highDec.disabled, false, "#btn-font-dec remains enabled");
+  assert.equal(
+    high.window.document.activeElement,
+    highDec,
+    "hitting MAX_FONT_SIZE while focused on #btn-font-inc transfers focus to #btn-font-dec",
+  );
+  assert.match(high.$("a11y-announce-polite").textContent, /24 pixels.*maximum/i);
+
+  // External focus is not stolen when font button hits a boundary
+  const other = await openCliPage({ initialFontSize: 11 });
+  const otherClear = other.$("btn-clear");
+  otherClear.focus();
+  other.$("btn-font-dec").click();
+  assert.equal(other.$("btn-font-dec").disabled, true);
+  assert.equal(
+    other.window.document.activeElement,
+    otherClear,
+    "disabling #btn-font-dec must not steal focus from unrelated toolbar controls",
+  );
+  assert.notEqual(clearBtn, null);
+});
+

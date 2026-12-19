@@ -16,6 +16,8 @@ typedef enum {
     SubGhzCustomEventSceneReceiverInfoTxStop,
     SubGhzCustomEventSceneReceiverInfoSave,
     SubGhzCustomEventSceneReceiverInfoSats,
+    SubGhzCustomEventSceneReceiverInfoPrev,
+    SubGhzCustomEventSceneReceiverInfoNext,
     SubGhzCustomEventSceneSaveName,
     SubGhzCustomEventSceneSignalSettings,
     SubGhzCustomEventSceneSaveSuccess,
@@ -29,6 +31,9 @@ typedef enum {
     SubGhzCustomEventSceneSettingRemoveDuplicates,
     SubGhzCustomEventSceneSettingLock,
     SubGhzCustomEventSceneSettingResetToDefault,
+    SubGhzCustomEventScenePlugins,
+    SubGhzCustomEventScenePluginsChanged,
+    SubGhzCustomEventScenePluginsToggle,
 
     SubGhzCustomEventSceneExit,
     SubGhzCustomEventSceneStay,

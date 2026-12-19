@@ -19,7 +19,9 @@
       <a href="/apps/" aria-current="page">Apps</a>
       <a href="/files/">Files</a>
       <a href="/cli/">CLI</a>
+      <a href="/nfc/">NFC</a>
       <a href="/asset-packs/">Asset Packs</a>
+      <a href="/paint/">Paint</a>
       <a href="/demo/">Demo</a>
       <a href="/vgm/">VGM Viewer</a>
       <a href="/#features">Features</a>
@@ -113,6 +115,12 @@
 
     <details class="log">
       <summary>Details for bug reports</summary>
+      <div class="log-actions">
+        <span id="log-status" class="small" role="status" aria-live="polite"></span>
+        <button type="button" class="btn-inline" id="copy-log">Copy log</button>
+        <button type="button" class="btn-inline" id="download-log">Download log</button>
+        <a class="btn-inline" id="report-issue" href="https://github.com/calvingunther66/Flipware/issues/new?template=01_bug_report.yml" target="_blank" rel="noopener">Report issue</a>
+      </div>
       <pre id="log" tabindex="0" role="region" aria-label="Bug report log"></pre>
     </details>
   </main>
@@ -138,8 +146,8 @@
         </div>
       </div>
       <div id="app-detail-screenshots" class="app-detail-screenshots" hidden></div>
-      <div id="app-detail-desc" class="app-detail-desc"></div>
-      <p id="app-detail-error" class="status bad app-error" hidden></p>
+      <div id="app-detail-desc" class="app-detail-desc" tabindex="0" role="region" aria-label="App description"></div>
+      <p id="app-detail-error" class="status bad app-error" role="alert" hidden></p>
       <div id="app-detail-links" class="app-detail-links" hidden></div>
       <div id="app-detail-actions" class="app-detail-actions"></div>
     </div>

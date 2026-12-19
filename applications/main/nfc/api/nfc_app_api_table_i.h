@@ -49,6 +49,7 @@ static constexpr auto nfc_app_api_table = sort(create_array_t<sym_entry>(
     API_METHOD(dict_attack_set_keys_found, void, (DictAttack*, uint8_t)),
     API_METHOD(dict_attack_set_current_sector, void, (DictAttack*, uint8_t)),
     // Nested-attack progress, MIFARE Classic only.
+    API_METHOD(dict_attack_update_mf_classic, void, (DictAttack*, const DictAttackMfClassicState*)),
     API_METHOD(dict_attack_set_key_attack, void, (DictAttack*, uint8_t)),
     API_METHOD(dict_attack_reset_key_attack, void, (DictAttack*)),
     API_METHOD(dict_attack_set_nested_phase, void, (DictAttack*, MfClassicNestedPhase)),

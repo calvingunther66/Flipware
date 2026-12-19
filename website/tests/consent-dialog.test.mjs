@@ -70,7 +70,7 @@ function installDialogShim(window, dialog) {
 async function loadPage(
   t,
   relPath,
-  { storedChoice = null, nativeDialog = true, dialogRect = null, resizeObserver = null } = {},
+  { storedChoice = null, nativeDialog = true, dialogRect = null, resizeObserver = null, initialFocusSelector = null } = {},
 ) {
   const html = fs.readFileSync(path.join(publicDir, relPath), "utf8");
   const dom = new JSDOM(html, {
@@ -103,6 +103,12 @@ async function loadPage(
     dialog.showModal = undefined;
     dialog.show = undefined;
     dialog.close = undefined;
+  }
+
+  if (initialFocusSelector) {
+    const initialEl = window.document.querySelector(initialFocusSelector);
+    assert.ok(initialEl, `initialFocusSelector matched ${initialFocusSelector}`);
+    initialEl.focus();
   }
 
   const ready =
@@ -404,4 +410,212 @@ test("focusin scrolls obscured focused elements above dialog.consent and stops w
   reopen.click();
   obscuredLink.dispatchEvent(new window.FocusEvent("focusin", { bubbles: true }));
   assert.deepEqual(scrollCalls, [[0, 54]]);
+});
+
+test("non-modal dismiss via Allow, No thanks, Close, and Escape restores last focused external control", async (t) => {
+  const actions = [
+    {
+      name: "Allow",
+      run: ({ allowBtn }) => {
+        allowBtn.focus();
+        allowBtn.click();
+      },
+    },
+    {
+      name: "No thanks",
+      run: ({ denyBtn }) => {
+        denyBtn.focus();
+        denyBtn.click();
+      },
+    },
+    {
+      name: "Close",
+      run: ({ closeBtn }) => {
+        closeBtn.focus();
+        closeBtn.click();
+      },
+    },
+    {
+      name: "Escape",
+      run: ({ window, closeBtn }) => {
+        closeBtn.focus();
+        window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      },
+    },
+  ];
+
+  for (const action of actions) {
+    const ctx = await loadPage(t, "index.html");
+    const { window, dialog } = ctx;
+    // Simulate native browser behavior where dialog.close() resets focus to body before firing close
+    const origClose = dialog.close;
+    dialog.close = function () {
+      if (dialog.contains(window.document.activeElement) && typeof window.document.activeElement.blur === "function") {
+        window.document.activeElement.blur();
+      }
+      return origClose.call(this);
+    };
+
+    const navLink = window.document.querySelector("header nav a");
+    navLink.focus();
+    navLink.dispatchEvent(new window.FocusEvent("focusin", { bubbles: true }));
+
+    // Focusing body or elements inside #consent must not overwrite the tracked external control
+    window.document.body.dispatchEvent(new window.FocusEvent("focusin", { bubbles: true }));
+    ctx.allowBtn.focus();
+    ctx.allowBtn.dispatchEvent(new window.FocusEvent("focusin", { bubbles: true }));
+
+    action.run(ctx);
+    assert.equal(dialog.open, false, `${action.name}: dialog closes`);
+    assert.equal(
+      window.document.activeElement,
+      navLink,
+      `${action.name}: focus returns to last focused external control`,
+    );
+  }
+});
+
+test("openNonModal captures initial external activeElement at load time and restores it on dismiss", async (t) => {
+  const { window, dialog, closeBtn } = await loadPage(t, "index.html", {
+    initialFocusSelector: "header nav a",
+  });
+  const navLink = window.document.querySelector("header nav a");
+  assert.equal(window.document.activeElement, navLink);
+
+  closeBtn.focus();
+  closeBtn.click();
+  assert.equal(dialog.open, false);
+  assert.equal(window.document.activeElement, navLink);
+});
+
+test("non-modal dismiss falls back to #consent-open when no prior external control exists or tracked target is unusable", async (t) => {
+  // No prior external control focused before dismissing from inside #consent
+  {
+    const { window, dialog, allowBtn, reopen } = await loadPage(t, "index.html");
+    allowBtn.focus();
+    allowBtn.click();
+    assert.equal(dialog.open, false);
+    assert.equal(window.document.activeElement, reopen);
+  }
+
+  // Tracked external control detached from DOM
+  {
+    const { window, dialog, closeBtn, reopen } = await loadPage(t, "index.html");
+    const externalBtn = window.document.createElement("button");
+    externalBtn.textContent = "Temp";
+    window.document.querySelector("main").appendChild(externalBtn);
+    externalBtn.focus();
+    externalBtn.dispatchEvent(new window.FocusEvent("focusin", { bubbles: true }));
+    externalBtn.remove();
+
+    closeBtn.focus();
+    closeBtn.click();
+    assert.equal(dialog.open, false);
+    assert.equal(window.document.activeElement, reopen);
+  }
+
+  // Tracked external control disabled
+  {
+    const { window, dialog, closeBtn, reopen } = await loadPage(t, "index.html");
+    const externalBtn = window.document.createElement("button");
+    externalBtn.textContent = "Temp";
+    window.document.querySelector("main").appendChild(externalBtn);
+    externalBtn.focus();
+    externalBtn.dispatchEvent(new window.FocusEvent("focusin", { bubbles: true }));
+    externalBtn.disabled = true;
+
+    closeBtn.focus();
+    closeBtn.click();
+    assert.equal(dialog.open, false);
+    assert.equal(window.document.activeElement, reopen);
+  }
+
+  // Tracked external control hidden via display: none
+  {
+    const { window, dialog, closeBtn, reopen } = await loadPage(t, "index.html");
+    const navLink = window.document.querySelector("header nav a");
+    navLink.focus();
+    navLink.dispatchEvent(new window.FocusEvent("focusin", { bubbles: true }));
+    navLink.style.display = "none";
+
+    closeBtn.focus();
+    closeBtn.click();
+    assert.equal(dialog.open, false);
+    assert.equal(window.document.activeElement, reopen);
+  }
+});
+
+test("non-modal dismiss falls back to #main when #consent-open is missing or hidden", async (t) => {
+  // #consent-open removed
+  {
+    const { window, dialog, closeBtn, reopen } = await loadPage(t, "index.html");
+    const main = window.document.getElementById("main");
+    reopen.remove();
+
+    closeBtn.focus();
+    closeBtn.click();
+    assert.equal(dialog.open, false);
+    assert.equal(window.document.activeElement, main);
+  }
+
+  // #consent-open hidden
+  {
+    const { window, dialog, denyBtn, reopen } = await loadPage(t, "index.html");
+    const main = window.document.getElementById("main");
+    reopen.hidden = true;
+
+    denyBtn.focus();
+    denyBtn.click();
+    assert.equal(dialog.open, false);
+    assert.equal(window.document.activeElement, main);
+  }
+});
+
+test("Escape while focused on an external control closes non-modal banner without moving focus or scrolling", async (t) => {
+  const { window, dialog, scrollCalls } = await loadPage(t, "index.html", {
+    dialogRect: { top: 612, bottom: 784, height: 172 },
+  });
+  const navLink = window.document.querySelector("header nav a");
+  navLink.getBoundingClientRect = () => ({ top: 100, bottom: 124, height: 24 });
+  navLink.focus();
+  navLink.dispatchEvent(new window.FocusEvent("focusin", { bubbles: true }));
+
+  let focusCalls = 0;
+  const origFocus = navLink.focus.bind(navLink);
+  navLink.focus = function (...args) {
+    focusCalls += 1;
+    return origFocus(...args);
+  };
+
+  window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(dialog.open, false);
+  assert.equal(window.document.activeElement, navLink);
+  assert.equal(focusCalls, 0);
+  assert.deepEqual(scrollCalls, []);
+});
+
+test("legacy non-dialog fallback restores prior external focus or #consent-open on non-modal dismiss", async (t) => {
+  // Prior external control restored
+  {
+    const { window, dialog, closeBtn } = await loadPage(t, "index.html", { nativeDialog: false });
+    const navLink = window.document.querySelector("header nav a");
+    navLink.focus();
+    navLink.dispatchEvent(new window.FocusEvent("focusin", { bubbles: true }));
+
+    closeBtn.focus();
+    closeBtn.click();
+    assert.equal(dialog.hasAttribute("open"), false);
+    assert.equal(dialog.hidden, true);
+    assert.equal(window.document.activeElement, navLink);
+  }
+
+  // Fallback to #consent-open when no prior external control exists
+  {
+    const { window, dialog, allowBtn, reopen } = await loadPage(t, "index.html", { nativeDialog: false });
+    allowBtn.focus();
+    window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    assert.equal(dialog.hasAttribute("open"), false);
+    assert.equal(dialog.hidden, true);
+    assert.equal(window.document.activeElement, reopen);
+  }
 });

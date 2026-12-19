@@ -406,6 +406,42 @@ export class RpcSession {
     await this.request("guiSendInputEventRequest", { key: k, type: t });
   }
 
+  async startVirtualDisplay({ firstFrame = null, sendInput = false } = {}) {
+    const args = { sendInput: !!sendInput };
+    if (firstFrame) {
+      const frame =
+        firstFrame instanceof Uint8Array
+          ? { data: firstFrame, orientation: SCREEN_ORIENTATION.HORIZONTAL }
+          : { data: firstFrame.data, orientation: firstFrame.orientation ?? SCREEN_ORIENTATION.HORIZONTAL };
+      if (!(frame.data instanceof Uint8Array) || frame.data.length !== 1024) {
+        throw new Error(`Virtual Display frame must be 1024 bytes (got ${frame.data ? frame.data.length : 0})`);
+      }
+      args.firstFrame = frame;
+    }
+    await this.request("guiStartVirtualDisplayRequest", args);
+  }
+
+  // Send a 1024-byte XBM frame to an active Virtual Display without waiting
+  // for a reply (firmware rpc_system_gui_virtual_display_frame_process does not
+  // respond to incoming guiScreenFrame packets).
+  async sendVirtualDisplayFrame(data, orientation = SCREEN_ORIENTATION.HORIZONTAL) {
+    if (this.closed) throw new Error("The connection is closed");
+    if (!(data instanceof Uint8Array) || data.length !== 1024) {
+      throw new Error(`Virtual Display frame must be 1024 bytes (got ${data ? data.length : 0})`);
+    }
+    await this.t.write(encodeMain({ commandId: 0, type: "guiScreenFrame", args: { data, orientation } }));
+  }
+
+  async stopVirtualDisplay() {
+    if (this.closed) return;
+    try {
+      await this.request("guiStopVirtualDisplayRequest", {}, { timeout: 3000 });
+    } catch (e) {
+      if (e instanceof RpcError && e.status === "ERROR_VIRTUAL_DISPLAY_NOT_STARTED") return;
+      throw e;
+    }
+  }
+
   async startApp(name, args = "") {
     if (!name || typeof name !== "string") {
       throw new Error("App name or path is required");
@@ -481,10 +517,31 @@ export class RpcSession {
     return UPDATE_RESULT[code] || "code " + code;
   }
 
-  // Restart into the updater. The Flipper drops off USB without answering.
-  async rebootToUpdate() {
+  // Restart into the updater, OS, or DFU. The Flipper drops off USB without answering.
+  async _sendReboot(mode) {
+    if (this.closed) throw new Error("The connection is closed");
     const commandId = this.nextId++;
-    await this.t.write(encodeMain({ commandId, type: "systemRebootRequest", args: { mode: REBOOT_MODE.UPDATE } }));
+    await this.t.write(encodeMain({ commandId, type: "systemRebootRequest", args: { mode } }));
+    this.closed = true;
+  }
+
+  async rebootToUpdate() {
+    await this._sendReboot(REBOOT_MODE.UPDATE);
+  }
+
+  async rebootToOs() {
+    await this._sendReboot(REBOOT_MODE.OS);
+  }
+
+  async rebootToDfu() {
+    await this._sendReboot(REBOOT_MODE.DFU);
+  }
+
+  // Wipe internal storage and restart into the OS. The Flipper drops off USB without answering.
+  async factoryReset() {
+    if (this.closed) throw new Error("The connection is closed");
+    const commandId = this.nextId++;
+    await this.t.write(encodeMain({ commandId, type: "systemFactoryResetRequest" }));
     this.closed = true;
   }
 

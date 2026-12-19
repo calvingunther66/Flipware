@@ -22,6 +22,23 @@ typedef enum {
     SubGhzPluginsModulationFM,
 } SubGhzPluginsModulation;
 
+/** Why a plugin bundle was skipped on the last load attempt. */
+typedef enum {
+    SubGhzPluginSkipReasonNone,
+    SubGhzPluginSkipReasonDisabled,
+    SubGhzPluginSkipReasonMissing,
+    SubGhzPluginSkipReasonLowHeap,
+} SubGhzPluginSkipReason;
+
+/** Current display status of a plugin bundle. */
+typedef enum {
+    SubGhzPluginStatusIdle,
+    SubGhzPluginStatusLoaded,
+    SubGhzPluginStatusDisabled,
+    SubGhzPluginStatusLowHeap,
+    SubGhzPluginStatusMissing,
+} SubGhzPluginStatus;
+
 /**
  * @brief Allocate the plugin set. Nothing is loaded yet.
  * @param base Registry of the protocols built into the firmware; its entries come first
@@ -71,8 +88,39 @@ const SubGhzProtocolRegistry* subghz_plugins_get_registry(SubGhzPlugins* instanc
 /** @brief Number of plugin bundles loaded now. */
 size_t subghz_plugins_loaded_count(SubGhzPlugins* instance);
 
-/** @brief Number of bundles that were wanted but skipped (disabled, missing file, low memory). */
+/** @brief Number of wanted bundles skipped at runtime (missing/broken file or low memory, excluding user-disabled). */
 size_t subghz_plugins_skipped_count(SubGhzPlugins* instance);
+
+/** @brief Total number of known plugin bundles. */
+size_t subghz_plugins_bundle_count(void);
+
+/** @brief Bundle ID (e.g. "remotes1", "ws1") for the given bundle index. */
+const char* subghz_plugins_get_bundle_id(size_t index);
+
+/** @brief Modulation flags (AM, FM, or AM | FM) for the given bundle index. */
+SubGhzProtocolFlag subghz_plugins_get_bundle_modulation(size_t index);
+
+/** @brief Whether the given bundle is marked disabled by the user. */
+bool subghz_plugins_is_bundle_disabled(SubGhzPlugins* instance, size_t index);
+
+/** @brief Mark the given bundle enabled or disabled in memory. */
+void subghz_plugins_set_bundle_disabled(SubGhzPlugins* instance, size_t index, bool disabled);
+
+/** @brief Bitmask of currently disabled bundles (bit i corresponds to bundle index i). */
+uint32_t subghz_plugins_get_disabled_mask(SubGhzPlugins* instance);
+
+/** @brief Reconcile cached skip reasons after committing disabled-mask changes. */
+void subghz_plugins_apply_disabled_changes(SubGhzPlugins* instance, uint32_t changed_mask);
+
+/** @brief Why the given bundle was skipped on the last load attempt. */
+SubGhzPluginSkipReason
+    subghz_plugins_get_bundle_skip_reason(SubGhzPlugins* instance, size_t index);
+
+/** @brief Current status of the given bundle (Loaded, Off, Low RAM, Missing, or Idle). */
+SubGhzPluginStatus subghz_plugins_get_bundle_status(SubGhzPlugins* instance, size_t index);
+
+/** @brief Persist the disabled bundle list to /ext/subghz/assets/disabled_plugins.txt (or delete it if none disabled). */
+bool subghz_plugins_save_disabled(SubGhzPlugins* instance);
 
 #ifdef __cplusplus
 }

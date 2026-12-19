@@ -244,13 +244,32 @@ static const NfcSupportedCardsPlugin* nfc_supported_cards_get_plugin(
     return plugin;
 }
 
+#define NFC_SUPPORTED_CARDS_INDEX_MIN_SIZE \
+    (sizeof(NfcSupportedCardsIndexHeader) + sizeof(uint32_t))
+#define NFC_SUPPORTED_CARDS_INDEX_MAX_SIZE                            \
+    (sizeof(NfcSupportedCardsIndexHeader) +                           \
+     (size_t)NFC_SUPPORTED_CARDS_INDEX_MAX_ENTRIES *                  \
+         (sizeof(NfcSupportedCardsIndexRecord) + (size_t)UINT8_MAX) + \
+     sizeof(uint32_t))
+#define NFC_SUPPORTED_CARDS_MALLOC_OVERHEAD 64U
+
+static void* nfc_supported_cards_try_malloc(size_t size) {
+    // Guard against pvPortMalloc's furi_check("out of memory") crash on STM32WB55.
+    if(size == 0 ||
+       memmgr_heap_get_max_free_block() < size + NFC_SUPPORTED_CARDS_MALLOC_OVERHEAD) {
+        return NULL;
+    }
+    return malloc(size);
+}
+
 static bool
     nfc_supported_cards_index_read(Storage* storage, NfcSupportedCardsPluginCache_t out_arr) {
     furi_assert(storage);
 
     File* file = storage_file_alloc(storage);
-    bool success = false;
-    char name_buf[256];
+    uint8_t* buf = NULL;
+    size_t total_size = 0;
+    bool read_ok = false;
 
     do {
         if(!storage_file_open(
@@ -258,80 +277,110 @@ static bool
             break;
         }
 
-        NfcSupportedCardsIndexHeader header;
-        if(storage_file_read(file, &header, sizeof(header)) != sizeof(header)) break;
-
-        if(header.magic != NFC_SUPPORTED_CARDS_INDEX_MAGIC) break;
-        if(header.version != NFC_SUPPORTED_CARDS_INDEX_VERSION) break;
-        if(header.api_version != NFC_SUPPORTED_CARD_PLUGIN_API_VERSION) break;
-        if(header.protocol_num != NfcProtocolNum) break;
-        if(header.entry_count > NFC_SUPPORTED_CARDS_INDEX_MAX_ENTRIES) break;
-
-        uint32_t hash = nfc_supported_cards_fnv1a_update(
-            NFC_SUPPORTED_CARDS_FNV1A_OFFSET, &header, sizeof(header));
-
-        bool records_ok = true;
-        for(uint16_t i = 0; i < header.entry_count; i++) {
-            NfcSupportedCardsIndexRecord rec;
-            if(storage_file_read(file, &rec, sizeof(rec)) != sizeof(rec)) {
-                records_ok = false;
-                break;
-            }
-            if(rec.name_len == 0) {
-                records_ok = false;
-                break;
-            }
-            if(rec.protocol >= NfcProtocolNum) {
-                records_ok = false;
-                break;
-            }
-            if((rec.feature & ~NFC_SUPPORTED_CARDS_FEATURE_ALL) != 0) {
-                records_ok = false;
-                break;
-            }
-            if(storage_file_read(file, name_buf, rec.name_len) != rec.name_len) {
-                records_ok = false;
-                break;
-            }
-
-            bool name_valid = true;
-            for(uint8_t j = 0; j < rec.name_len; j++) {
-                if(name_buf[j] == '\0' || name_buf[j] == '/') {
-                    name_valid = false;
-                    break;
-                }
-            }
-            if(!name_valid) {
-                records_ok = false;
-                break;
-            }
-            name_buf[rec.name_len] = '\0';
-
-            hash = nfc_supported_cards_fnv1a_update(hash, &rec, sizeof(rec));
-            hash = nfc_supported_cards_fnv1a_update(hash, name_buf, rec.name_len);
-
-            NfcSupportedCardsPluginCache entry = {
-                .name = furi_string_alloc_set(name_buf),
-                .protocol = (NfcProtocol)rec.protocol,
-                .feature = (NfcSupportedCardsPluginFeature)rec.feature,
-                .file_size = rec.file_size,
-                .timestamp = rec.timestamp,
-            };
-            NfcSupportedCardsPluginCache_push_back(out_arr, entry);
-        }
-        if(!records_ok) break;
-
-        uint32_t stored_hash = 0;
-        if(storage_file_read(file, &stored_hash, sizeof(stored_hash)) != sizeof(stored_hash))
+        uint64_t file_size = storage_file_size(file);
+        if(file_size < NFC_SUPPORTED_CARDS_INDEX_MIN_SIZE ||
+           file_size > NFC_SUPPORTED_CARDS_INDEX_MAX_SIZE) {
             break;
-        if(stored_hash != hash) break;
-        if(!storage_file_eof(file)) break;
+        }
 
-        success = true;
+        total_size = (size_t)file_size;
+        buf = nfc_supported_cards_try_malloc(total_size);
+        if(!buf) break;
+
+        if(storage_file_read(file, buf, total_size) != total_size) break;
+
+        read_ok = true;
     } while(false);
 
     storage_file_close(file);
     storage_file_free(file);
+
+    bool success = false;
+    char name_buf[256];
+
+    if(read_ok) {
+        do {
+            const size_t payload_end = total_size - sizeof(uint32_t);
+            size_t offset = 0;
+
+            NfcSupportedCardsIndexHeader header;
+            memcpy(&header, buf + offset, sizeof(header));
+            offset += sizeof(header);
+
+            if(header.magic != NFC_SUPPORTED_CARDS_INDEX_MAGIC) break;
+            if(header.version != NFC_SUPPORTED_CARDS_INDEX_VERSION) break;
+            if(header.api_version != NFC_SUPPORTED_CARD_PLUGIN_API_VERSION) break;
+            if(header.protocol_num != NfcProtocolNum) break;
+            if(header.entry_count > NFC_SUPPORTED_CARDS_INDEX_MAX_ENTRIES) break;
+
+            uint32_t stored_hash = 0;
+            memcpy(&stored_hash, buf + payload_end, sizeof(stored_hash));
+            uint32_t hash = nfc_supported_cards_fnv1a_update(
+                NFC_SUPPORTED_CARDS_FNV1A_OFFSET, buf, payload_end);
+            if(stored_hash != hash) break;
+
+            bool records_ok = true;
+            for(uint16_t i = 0; i < header.entry_count; i++) {
+                if(offset + sizeof(NfcSupportedCardsIndexRecord) > payload_end) {
+                    records_ok = false;
+                    break;
+                }
+
+                NfcSupportedCardsIndexRecord rec;
+                memcpy(&rec, buf + offset, sizeof(rec));
+                offset += sizeof(rec);
+
+                if(rec.name_len == 0) {
+                    records_ok = false;
+                    break;
+                }
+                if(rec.protocol >= NfcProtocolNum) {
+                    records_ok = false;
+                    break;
+                }
+                if((rec.feature & ~NFC_SUPPORTED_CARDS_FEATURE_ALL) != 0) {
+                    records_ok = false;
+                    break;
+                }
+                if(offset + rec.name_len > payload_end) {
+                    records_ok = false;
+                    break;
+                }
+
+                const uint8_t* name_ptr = buf + offset;
+                bool name_valid = true;
+                for(uint8_t j = 0; j < rec.name_len; j++) {
+                    if(name_ptr[j] == '\0' || name_ptr[j] == '/') {
+                        name_valid = false;
+                        break;
+                    }
+                }
+                if(!name_valid) {
+                    records_ok = false;
+                    break;
+                }
+
+                memcpy(name_buf, name_ptr, rec.name_len);
+                name_buf[rec.name_len] = '\0';
+                offset += rec.name_len;
+
+                NfcSupportedCardsPluginCache entry = {
+                    .name = furi_string_alloc_set(name_buf),
+                    .protocol = (NfcProtocol)rec.protocol,
+                    .feature = (NfcSupportedCardsPluginFeature)rec.feature,
+                    .file_size = rec.file_size,
+                    .timestamp = rec.timestamp,
+                };
+                NfcSupportedCardsPluginCache_push_back(out_arr, entry);
+            }
+            if(!records_ok) break;
+            if(offset != payload_end) break;
+
+            success = true;
+        } while(false);
+    }
+
+    free(buf);
 
     if(!success) {
         nfc_supported_cards_cache_arr_clear(out_arr);
@@ -350,65 +399,68 @@ static bool
         return false;
     }
 
+    size_t total_size = sizeof(NfcSupportedCardsIndexHeader) + sizeof(uint32_t);
+    for(size_t i = 0; i < count; i++) {
+        const NfcSupportedCardsPluginCache* entry = NfcSupportedCardsPluginCache_get(arr, i);
+        size_t name_len = furi_string_size(entry->name);
+        if(name_len == 0 || name_len > UINT8_MAX) {
+            return false;
+        }
+        total_size += sizeof(NfcSupportedCardsIndexRecord) + name_len;
+    }
+
+    uint8_t* buf = nfc_supported_cards_try_malloc(total_size);
+    if(!buf) {
+        storage_common_remove(storage, NFC_SUPPORTED_CARDS_INDEX_TMP);
+        FURI_LOG_W(TAG, "Failed to persist plugin index");
+        return false;
+    }
+
+    size_t offset = 0;
+    NfcSupportedCardsIndexHeader header = {
+        .magic = NFC_SUPPORTED_CARDS_INDEX_MAGIC,
+        .version = NFC_SUPPORTED_CARDS_INDEX_VERSION,
+        .api_version = NFC_SUPPORTED_CARD_PLUGIN_API_VERSION,
+        .protocol_num = NfcProtocolNum,
+        .entry_count = (uint16_t)count,
+    };
+    memcpy(buf + offset, &header, sizeof(header));
+    offset += sizeof(header);
+
+    for(size_t i = 0; i < count; i++) {
+        const NfcSupportedCardsPluginCache* entry = NfcSupportedCardsPluginCache_get(arr, i);
+        const char* name_cstr = furi_string_get_cstr(entry->name);
+        size_t name_len = furi_string_size(entry->name);
+
+        NfcSupportedCardsIndexRecord rec = {
+            .file_size = entry->file_size,
+            .timestamp = entry->timestamp,
+            .protocol = (uint16_t)entry->protocol,
+            .feature = (uint8_t)entry->feature,
+            .name_len = (uint8_t)name_len,
+        };
+        memcpy(buf + offset, &rec, sizeof(rec));
+        offset += sizeof(rec);
+        memcpy(buf + offset, name_cstr, name_len);
+        offset += name_len;
+    }
+
+    uint32_t hash =
+        nfc_supported_cards_fnv1a_update(NFC_SUPPORTED_CARDS_FNV1A_OFFSET, buf, offset);
+    memcpy(buf + offset, &hash, sizeof(hash));
+    offset += sizeof(hash);
+    furi_assert(offset == total_size);
+
     File* file = storage_file_alloc(storage);
     bool write_ok = false;
 
-    do {
-        if(!storage_file_open(
-               file, NFC_SUPPORTED_CARDS_INDEX_TMP, FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
-            break;
-        }
-
-        NfcSupportedCardsIndexHeader header = {
-            .magic = NFC_SUPPORTED_CARDS_INDEX_MAGIC,
-            .version = NFC_SUPPORTED_CARDS_INDEX_VERSION,
-            .api_version = NFC_SUPPORTED_CARD_PLUGIN_API_VERSION,
-            .protocol_num = NfcProtocolNum,
-            .entry_count = (uint16_t)count,
-        };
-        if(storage_file_write(file, &header, sizeof(header)) != sizeof(header)) break;
-
-        uint32_t hash = nfc_supported_cards_fnv1a_update(
-            NFC_SUPPORTED_CARDS_FNV1A_OFFSET, &header, sizeof(header));
-
-        bool records_ok = true;
-        for(size_t i = 0; i < count; i++) {
-            const NfcSupportedCardsPluginCache* entry = NfcSupportedCardsPluginCache_get(arr, i);
-            const char* name_cstr = furi_string_get_cstr(entry->name);
-            size_t name_len = strlen(name_cstr);
-            if(name_len == 0 || name_len > UINT8_MAX) {
-                records_ok = false;
-                break;
-            }
-
-            NfcSupportedCardsIndexRecord rec = {
-                .file_size = entry->file_size,
-                .timestamp = entry->timestamp,
-                .protocol = (uint16_t)entry->protocol,
-                .feature = (uint8_t)entry->feature,
-                .name_len = (uint8_t)name_len,
-            };
-            if(storage_file_write(file, &rec, sizeof(rec)) != sizeof(rec)) {
-                records_ok = false;
-                break;
-            }
-            if(storage_file_write(file, name_cstr, name_len) != name_len) {
-                records_ok = false;
-                break;
-            }
-
-            hash = nfc_supported_cards_fnv1a_update(hash, &rec, sizeof(rec));
-            hash = nfc_supported_cards_fnv1a_update(hash, name_cstr, name_len);
-        }
-        if(!records_ok) break;
-
-        if(storage_file_write(file, &hash, sizeof(hash)) != sizeof(hash)) break;
-
-        write_ok = true;
-    } while(false);
+    if(storage_file_open(file, NFC_SUPPORTED_CARDS_INDEX_TMP, FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
+        write_ok = (storage_file_write(file, buf, total_size) == total_size);
+    }
 
     storage_file_close(file);
     storage_file_free(file);
+    free(buf);
 
     if(write_ok) {
         if(storage_common_rename(
@@ -422,13 +474,114 @@ static bool
     return false;
 }
 
+typedef struct {
+    const char* name;
+    size_t saved_idx;
+} NfcSupportedCardsSavedLookupEntry;
+
+typedef struct {
+    const NfcSupportedCardsPluginCache_t* saved_arr;
+    NfcSupportedCardsSavedLookupEntry* sorted;
+    size_t count;
+    bool sorted_attempted;
+} NfcSupportedCardsSavedLookup;
+
+static void nfc_supported_cards_saved_lookup_sift_down(
+    NfcSupportedCardsSavedLookupEntry* arr,
+    size_t start,
+    size_t count) {
+    size_t root = start;
+    while(true) {
+        size_t left = 2 * root + 1;
+        if(left >= count) break;
+
+        size_t largest = root;
+        if(strcmp(arr[left].name, arr[largest].name) > 0) {
+            largest = left;
+        }
+        size_t right = left + 1;
+        if(right < count && strcmp(arr[right].name, arr[largest].name) > 0) {
+            largest = right;
+        }
+        if(largest == root) break;
+
+        NfcSupportedCardsSavedLookupEntry tmp = arr[root];
+        arr[root] = arr[largest];
+        arr[largest] = tmp;
+        root = largest;
+    }
+}
+
+static void
+    nfc_supported_cards_saved_lookup_sort(NfcSupportedCardsSavedLookupEntry* arr, size_t count) {
+    if(count < 2) return;
+
+    for(size_t i = count / 2; i > 0; i--) {
+        nfc_supported_cards_saved_lookup_sift_down(arr, i - 1, count);
+    }
+    for(size_t end = count - 1; end > 0; end--) {
+        NfcSupportedCardsSavedLookupEntry tmp = arr[0];
+        arr[0] = arr[end];
+        arr[end] = tmp;
+        nfc_supported_cards_saved_lookup_sift_down(arr, 0, end);
+    }
+}
+
 static bool nfc_supported_cards_find_saved_entry(
-    const NfcSupportedCardsPluginCache_t saved_arr,
+    NfcSupportedCardsSavedLookup* lookup,
     const char* name,
+    size_t hint_idx,
     size_t* out_idx) {
-    size_t count = NfcSupportedCardsPluginCache_size(saved_arr);
-    for(size_t i = 0; i < count; i++) {
-        const NfcSupportedCardsPluginCache* entry = NfcSupportedCardsPluginCache_get(saved_arr, i);
+    if(lookup->count == 0) return false;
+
+    // Fast path: warm in-order hits take a single strcmp with no extra allocation.
+    if(hint_idx < lookup->count) {
+        const NfcSupportedCardsPluginCache* hint =
+            NfcSupportedCardsPluginCache_get(*lookup->saved_arr, hint_idx);
+        if(strcmp(furi_string_get_cstr(hint->name), name) == 0) {
+            *out_idx = hint_idx;
+            return true;
+        }
+    }
+
+    // Slow path: lazily build a sorted index table on first out-of-order / missing hit.
+    if(!lookup->sorted_attempted) {
+        lookup->sorted_attempted = true;
+        lookup->sorted = nfc_supported_cards_try_malloc(
+            lookup->count * sizeof(NfcSupportedCardsSavedLookupEntry));
+        if(lookup->sorted) {
+            for(size_t i = 0; i < lookup->count; i++) {
+                const NfcSupportedCardsPluginCache* entry =
+                    NfcSupportedCardsPluginCache_get(*lookup->saved_arr, i);
+                lookup->sorted[i].name = furi_string_get_cstr(entry->name);
+                lookup->sorted[i].saved_idx = i;
+            }
+            nfc_supported_cards_saved_lookup_sort(lookup->sorted, lookup->count);
+        }
+    }
+
+    if(lookup->sorted) {
+        size_t lo = 0;
+        size_t hi = lookup->count;
+        while(lo < hi) {
+            size_t mid = lo + (hi - lo) / 2;
+            int cmp = strcmp(lookup->sorted[mid].name, name);
+            if(cmp == 0) {
+                *out_idx = lookup->sorted[mid].saved_idx;
+                return true;
+            } else if(cmp < 0) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return false;
+    }
+
+    // OOM fallback: linear scan if the small sorted table could not be allocated.
+    for(size_t i = 0; i < lookup->count; i++) {
+        const NfcSupportedCardsPluginCache* entry =
+            NfcSupportedCardsPluginCache_get(*lookup->saved_arr, i);
         if(strcmp(furi_string_get_cstr(entry->name), name) == 0) {
             *out_idx = i;
             return true;
@@ -473,13 +626,23 @@ void nfc_supported_cards_load_cache(NfcSupportedCards* instance) {
     bool index_dirty = !index_loaded;
     size_t matched_saved_count = 0;
 
+    NfcSupportedCardsSavedLookup saved_lookup = {
+        .saved_arr = &saved_index,
+        .sorted = NULL,
+        .count = NfcSupportedCardsPluginCache_size(saved_index),
+        .sorted_attempted = false,
+    };
+
     File* directory = storage_file_alloc(instance->storage);
     char file_name[256];
     const size_t suffix_len = strlen(NFC_SUPPORTED_CARDS_PLUGIN_SUFFIX);
 
     if(storage_dir_open(directory, NFC_SUPPORTED_CARDS_PLUGINS_PATH)) {
         FileInfo dir_info;
-        FuriString* plugin_path = furi_string_alloc();
+        uint32_t timestamp = 0;
+        bool timestamp_ok =
+            (storage_common_timestamp(
+                 instance->storage, NFC_SUPPORTED_CARDS_PLUGINS_PATH, &timestamp) == FSE_OK);
 
         while(storage_dir_read(directory, &dir_info, file_name, sizeof(file_name))) {
             if(file_info_is_dir(&dir_info)) continue;
@@ -494,32 +657,18 @@ void nfc_supported_cards_load_cache(NfcSupportedCards* instance) {
                 continue;
             }
 
-            furi_string_printf(plugin_path, "%s/%s", NFC_SUPPORTED_CARDS_PLUGINS_PATH, file_name);
-            const char* plugin_path_cstr = furi_string_get_cstr(plugin_path);
-
-            FileInfo stat_info;
-            if(storage_common_stat(instance->storage, plugin_path_cstr, &stat_info) != FSE_OK) {
-                continue;
-            }
-            if(file_info_is_dir(&stat_info)) continue;
-
-            uint32_t timestamp = 0;
-            bool timestamp_ok =
-                (storage_common_timestamp(instance->storage, plugin_path_cstr, &timestamp) ==
-                 FSE_OK);
-
             // Trim suffix from file_name to save memory. The suffix will be concatenated on plugin load.
             file_name[suffix_start_pos] = '\0';
 
+            size_t current_pos = NfcSupportedCardsPluginCache_size(instance->plugins_cache_arr);
             size_t saved_idx = 0;
             bool cache_hit = false;
             if(index_loaded && timestamp_ok &&
-               nfc_supported_cards_find_saved_entry(saved_index, file_name, &saved_idx)) {
+               nfc_supported_cards_find_saved_entry(
+                   &saved_lookup, file_name, current_pos, &saved_idx)) {
                 const NfcSupportedCardsPluginCache* saved =
                     NfcSupportedCardsPluginCache_get(saved_index, saved_idx);
-                if(saved->file_size == stat_info.size && saved->timestamp == timestamp) {
-                    size_t current_pos =
-                        NfcSupportedCardsPluginCache_size(instance->plugins_cache_arr);
+                if(saved->file_size == dir_info.size && saved->timestamp == timestamp) {
                     if(saved_idx != current_pos) {
                         index_dirty = true;
                     }
@@ -527,7 +676,7 @@ void nfc_supported_cards_load_cache(NfcSupportedCards* instance) {
                         .name = furi_string_alloc_set(file_name),
                         .protocol = saved->protocol,
                         .feature = saved->feature,
-                        .file_size = stat_info.size,
+                        .file_size = dir_info.size,
                         .timestamp = timestamp,
                     };
                     NfcSupportedCardsPluginCache_push_back(instance->plugins_cache_arr, entry);
@@ -548,7 +697,7 @@ void nfc_supported_cards_load_cache(NfcSupportedCards* instance) {
                         .name = furi_string_alloc_set(file_name),
                         .protocol = plugin->protocol,
                         .feature = 0,
-                        .file_size = stat_info.size,
+                        .file_size = dir_info.size,
                         .timestamp = timestamp,
                     };
                     if(plugin->verify) {
@@ -566,14 +715,13 @@ void nfc_supported_cards_load_cache(NfcSupportedCards* instance) {
                 }
             }
         }
-
-        furi_string_free(plugin_path);
     } else {
         FURI_LOG_D(TAG, "Failed to open directory: %s", NFC_SUPPORTED_CARDS_PLUGINS_PATH);
     }
 
     storage_dir_close(directory);
     storage_file_free(directory);
+    free(saved_lookup.sorted);
 
     if(index_loaded && matched_saved_count != NfcSupportedCardsPluginCache_size(saved_index)) {
         index_dirty = true;

@@ -356,3 +356,125 @@ test("shared --lcd-focus token meets WCAG 2.2 SC 1.4.11 (>= 3:1) against --lcd i
     `Expected --lcd-focus (${light["--lcd-focus"]}) on dark --lcd (${dark["--lcd"]}) >= 3:1`,
   );
 });
+
+test(".category-count inherits full-opacity semantic tokens and meets WCAG 2.2 SC 1.4.3 (>= 4.5:1) in both themes", () => {
+  const lightMatch = css.match(/^:root\s*\{([^}]*)\}/m);
+  const darkMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  assert.ok(lightMatch, "Light :root block should exist");
+  assert.ok(darkMatch, "Dark :root block should exist");
+
+  const light = extractVars(lightMatch[1]);
+  const dark = extractVars(darkMatch[1]);
+
+  const countRule = css.match(/\.category-count\s*\{([^}]*)\}/);
+  assert.ok(countRule, ".category-count rule should exist");
+  assert.match(countRule[1], /font-size:\s*11px;/);
+  assert.doesNotMatch(
+    countRule[1],
+    /\bopacity\s*:/i,
+    ".category-count must not apply opacity dimming that reduces contrast below WCAG AA",
+  );
+  assert.match(css, /\.category-count:empty\s*\{\s*display:\s*none;\s*\}/);
+
+  const btnRule = css.match(/\.category-btn,\s*\.status-filter-btn\s*\{([^}]*)\}/);
+  const hoverRule = css.match(/\.category-btn:hover,\s*\.status-filter-btn:hover\s*\{([^}]*)\}/);
+  const activeRule = css.match(/\.category-btn\.active,\s*\.status-filter-btn\.active\s*\{([^}]*)\}/);
+  assert.ok(btnRule, ".category-btn base rule should exist");
+  assert.ok(hoverRule, ".category-btn:hover rule should exist");
+  assert.ok(activeRule, ".category-btn.active rule should exist");
+
+  assert.match(btnRule[1], /background:\s*var\(--surface\);/);
+  assert.match(btnRule[1], /color:\s*var\(--muted\);/);
+  assert.match(hoverRule[1], /color:\s*var\(--ink\);/);
+  assert.match(activeRule[1], /background:\s*var\(--ink\);/);
+  assert.match(activeRule[1], /color:\s*var\(--bg\);/);
+
+  for (const [themeName, vars] of [
+    ["light", light],
+    ["dark", dark],
+  ]) {
+    const unselected = contrastRatio(vars["--muted"], vars["--surface"]);
+    const hover = contrastRatio(vars["--ink"], vars["--surface"]);
+    const active = contrastRatio(vars["--bg"], vars["--ink"]);
+
+    assert.ok(
+      unselected >= 4.5,
+      `Expected ${themeName} unselected .category-count (${vars["--muted"]} on ${vars["--surface"]}) >= 4.5:1, got ${unselected.toFixed(2)}:1`,
+    );
+    assert.ok(
+      hover >= 4.5,
+      `Expected ${themeName} hover .category-count (${vars["--ink"]} on ${vars["--surface"]}) >= 4.5:1, got ${hover.toFixed(2)}:1`,
+    );
+    assert.ok(
+      active >= 4.5,
+      `Expected ${themeName} active .category-count (${vars["--bg"]} on ${vars["--ink"]}) >= 4.5:1, got ${active.toFixed(2)}:1`,
+    );
+  }
+});
+
+test(".overlay start button overrides button.btn.primary and meets WCAG fill, text, and focus contrast", () => {
+  const canvasRule = css.match(/\.flipper-screen\s+canvas\s*\{([^}]*)\}/);
+  const overlayRule = css.match(/(?:^|\n)\.overlay\s*\{([^}]*)\}/);
+  const disabledRule = css.match(/button\.btn:disabled,\s*button\.btn\[aria-disabled="true"\]\s*\{([^}]*)\}/);
+  assert.ok(canvasRule, ".flipper-screen canvas rule should exist");
+  assert.ok(overlayRule, ".overlay rule should exist");
+  assert.ok(disabledRule, 'button.btn[aria-disabled="true"] rule should exist');
+
+  const canvasBgMatch = canvasRule[1].match(/background:\s*(#[0-9a-f]{6});/i);
+  const overlayBgMatch = overlayRule[1].match(
+    /background:\s*rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\);/i,
+  );
+  const disabledOpacityMatch = disabledRule[1].match(/opacity:\s*([0-9.]+);/);
+  assert.ok(canvasBgMatch, ".flipper-screen canvas should define an explicit hex background");
+  assert.ok(overlayBgMatch, ".overlay should define an rgba() background");
+  assert.ok(disabledOpacityMatch, 'button.btn[aria-disabled="true"] should define opacity');
+
+  const canvasRgb = parseHex(canvasBgMatch[1]);
+  const overlayRgb = [Number(overlayBgMatch[1]), Number(overlayBgMatch[2]), Number(overlayBgMatch[3])];
+  const overlayAlpha = Number(overlayBgMatch[4]);
+  const compositedOverlayRgb = compositeOver(overlayRgb, overlayAlpha, canvasRgb);
+
+  const btnRule = css.match(/\.overlay\s+\.btn,\s*\.overlay\s+button\.btn\.primary\s*\{([^}]*)\}/);
+  assert.ok(
+    btnRule,
+    ".overlay .btn, .overlay button.btn.primary rule should exist to beat button.btn.primary (0,2,1) specificity",
+  );
+  const fillMatch = btnRule[1].match(/background:\s*(#[0-9a-f]{6});/i);
+  const textMatch = btnRule[1].match(/color:\s*(#[0-9a-f]{6});/i);
+  const borderMatch = btnRule[1].match(/border-color:\s*(#[0-9a-f]{6});/i);
+  assert.ok(fillMatch && textMatch && borderMatch, ".overlay button rule should define explicit hex fill, text, and border");
+
+  const fillContrast = contrastRatioRgb(parseHex(fillMatch[1]), compositedOverlayRgb);
+  assert.ok(
+    fillContrast >= 3,
+    `Expected .overlay button fill (${fillMatch[1]}) against composited overlay >= 3:1, got ${fillContrast.toFixed(2)}:1`,
+  );
+
+  const textContrast = contrastRatio(textMatch[1], fillMatch[1]);
+  assert.ok(
+    textContrast >= 4.5,
+    `Expected .overlay button text (${textMatch[1]}) on fill (${fillMatch[1]}) >= 4.5:1, got ${textContrast.toFixed(2)}:1`,
+  );
+
+  const focusRule = css.match(/\.overlay\s+\.btn:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(focusRule, ".overlay .btn:focus-visible rule should exist");
+  const outlineMatch = focusRule[1].match(/outline:\s*(\d+)px\s+solid\s+(#[0-9a-f]{6});/i);
+  assert.ok(outlineMatch, ".overlay .btn:focus-visible should define an explicit solid hex outline");
+  assert.ok(Number(outlineMatch[1]) >= 2, `Expected focus outline width >= 2px, got ${outlineMatch[1]}px`);
+  assert.match(focusRule[1], /outline-offset:\s*3px;/);
+
+  const outlineRgb = parseHex(outlineMatch[2]);
+  const activeFocusContrast = contrastRatioRgb(outlineRgb, compositedOverlayRgb);
+  assert.ok(
+    activeFocusContrast >= 3,
+    `Expected active .overlay .btn:focus-visible (${outlineMatch[2]}) against composited overlay >= 3:1, got ${activeFocusContrast.toFixed(2)}:1`,
+  );
+
+  const disabledOpacity = Number(disabledOpacityMatch[1]);
+  const disabledOutlineRgb = compositeOver(outlineRgb, disabledOpacity, compositedOverlayRgb);
+  const disabledFocusContrast = contrastRatioRgb(disabledOutlineRgb, compositedOverlayRgb);
+  assert.ok(
+    disabledFocusContrast >= 3,
+    `Expected aria-disabled .overlay .btn:focus-visible (${outlineMatch[2]} at opacity ${disabledOpacity}) against composited overlay >= 3:1, got ${disabledFocusContrast.toFixed(2)}:1`,
+  );
+});

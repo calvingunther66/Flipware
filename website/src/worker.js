@@ -8,6 +8,8 @@
 //                                  trimmed list of GitHub releases (full view
 //                                  includes assets; installer view includes
 //                                  only what /update/ needs, plus hasSums)
+//   GET /api/releases/<tag>/notes  single release { tag, url, notes } derived
+//                                  from cached fullReleases()
 //   GET /api/download/<tag>/<file> the update package (.tgz/.zip/.dfu), SDK
 //                                  archive (.zip), or SHA256SUMS of a release,
 //                                  fetched from GitHub
@@ -401,6 +403,21 @@ async function releases(request, env, ctx) {
   });
 }
 
+async function releaseNotes(request, env, ctx, tag) {
+  if (!TAG_RE.test(tag) || tag === "." || tag === "..") {
+    return json({ error: "Invalid release tag." }, 400);
+  }
+  const url = new URL(request.url);
+  return cached(`${url.origin}/api/releases/${encodeURIComponent(tag)}/notes`, ctx, LIST_TTL, async () => {
+    const full = await fullReleases(url.origin, env, ctx);
+    if (full.status !== 200) return full;
+    const data = await full.json();
+    const rel = (data.releases || []).find((r) => r.tag === tag);
+    if (!rel) return json({ error: `Release '${tag}' not found.` }, 404);
+    return json({ tag: rel.tag, url: rel.url || "", notes: rel.notes ?? "" });
+  });
+}
+
 async function download(request, env, ctx, tag, file) {
   const contentType = downloadContentType(file);
   if (!TAG_RE.test(tag) || !contentType) {
@@ -653,8 +670,7 @@ async function fetchFlipperCatalog(target, { accept } = {}) {
   }
 }
 
-async function fetchUpstreamCatalog() {
-  const qs = `target=${encodeURIComponent(FLIPPER_CATALOG_TARGET)}&api=${encodeURIComponent(FLIPPER_CATALOG_API)}`;
+async function fetchUpstreamCategories(qs) {
   const catRes = await fetchFlipperCatalog(`${FLIPPER_CATALOG_ORIGIN}/api/v0/category?${qs}`, {
     accept: "application/json",
   });
@@ -665,30 +681,76 @@ async function fetchUpstreamCatalog() {
   if (!Array.isArray(rawCategories)) {
     throw new Error("Flipper Lab category API returned unexpected format");
   }
+  return rawCategories;
+}
+
+async function fetchUpstreamAppsPage(qs, page) {
+  const offset = page * UPSTREAM_PAGE_LIMIT;
+  const appRes = await fetchFlipperCatalog(
+    `${FLIPPER_CATALOG_ORIGIN}/api/v0/0/application?limit=${UPSTREAM_PAGE_LIMIT}&offset=${offset}&${qs}`,
+    { accept: "application/json" },
+  );
+  if (!appRes || !appRes.ok) {
+    throw new Error(`Flipper Lab application API answered ${appRes ? appRes.status : "invalid redirect"}`);
+  }
+  const batch = await appRes.json();
+  if (!Array.isArray(batch)) {
+    throw new Error("Flipper Lab application API returned unexpected format");
+  }
+  return batch;
+}
+
+async function fetchUpstreamCatalog() {
+  const qs = `target=${encodeURIComponent(FLIPPER_CATALOG_TARGET)}&api=${encodeURIComponent(FLIPPER_CATALOG_API)}`;
+  const categoriesPromise = fetchUpstreamCategories(qs);
+  const page0Promise = fetchUpstreamAppsPage(qs, 0);
+  page0Promise.catch(() => {});
+  const pagePromises = [page0Promise];
+
+  let rawCategories;
+  try {
+    rawCategories = await categoriesPromise;
+  } catch (err) {
+    await Promise.allSettled(pagePromises);
+    throw err;
+  }
 
   const categoryById = new Map();
+  let expectedAppCount = 0;
   for (const cat of rawCategories) {
-    if (cat && typeof cat._id === "string" && typeof cat.name === "string" && FLIPPER_CATEGORY_SET.has(cat.name)) {
+    if (!cat || typeof cat !== "object") continue;
+    if (typeof cat._id === "string" && typeof cat.name === "string" && FLIPPER_CATEGORY_SET.has(cat.name)) {
       categoryById.set(cat._id, cat.name);
+    }
+    if (typeof cat.applications === "number" && Number.isFinite(cat.applications) && cat.applications > 0) {
+      expectedAppCount += cat.applications;
     }
   }
 
+  const expectedPages = Math.min(
+    UPSTREAM_MAX_PAGES,
+    Math.max(1, Math.ceil(expectedAppCount / UPSTREAM_PAGE_LIMIT)),
+  );
+  for (let page = 1; page < expectedPages; page++) {
+    const pagePromise = fetchUpstreamAppsPage(qs, page);
+    pagePromise.catch(() => {});
+    pagePromises.push(pagePromise);
+  }
+
+  const pageResults = await Promise.allSettled(pagePromises);
   const rawApps = [];
-  for (let page = 0; page < UPSTREAM_MAX_PAGES; page++) {
-    const offset = page * UPSTREAM_PAGE_LIMIT;
-    const appRes = await fetchFlipperCatalog(
-      `${FLIPPER_CATALOG_ORIGIN}/api/v0/0/application?limit=${UPSTREAM_PAGE_LIMIT}&offset=${offset}&${qs}`,
-      { accept: "application/json" },
-    );
-    if (!appRes || !appRes.ok) {
-      throw new Error(`Flipper Lab application API answered ${appRes ? appRes.status : "invalid redirect"}`);
+  let lastBatch = [];
+  for (const result of pageResults) {
+    if (result.status === "rejected") {
+      throw result.reason;
     }
-    const batch = await appRes.json();
-    if (!Array.isArray(batch)) {
-      throw new Error("Flipper Lab application API returned unexpected format");
-    }
-    rawApps.push(...batch);
-    if (batch.length < UPSTREAM_PAGE_LIMIT) break;
+    lastBatch = result.value;
+    rawApps.push(...lastBatch);
+  }
+
+  for (let page = pagePromises.length; lastBatch.length === UPSTREAM_PAGE_LIMIT && page < UPSTREAM_MAX_PAGES; page++) {
+    lastBatch = await fetchUpstreamAppsPage(qs, page);
+    rawApps.push(...lastBatch);
   }
 
   const apps = [];
@@ -708,31 +770,23 @@ async function fetchUpstreamCatalog() {
     if (!isValidSha256(fapHash)) continue;
 
     const uid = typeof item._id === "string" && OBJECT_ID_RE.test(item._id) ? item._id : null;
-    const screenshots = Array.isArray(cv.screenshots)
-      ? cv.screenshots.map(safeCatalogAssetUrl).filter(Boolean)
-      : [];
 
     apps.push({
       id: alias,
       alias,
       uid,
-      version_id: versionId,
       name: typeof cv.name === "string" && cv.name.trim() ? cv.name.trim() : alias,
       category,
-      sd_category: category,
       version: typeof cv.version === "string" ? cv.version : "",
       api_version: typeof cv.current_build?.sdk?.api === "string" ? cv.current_build.sdk.api : FLIPPER_CATALOG_API,
       description: typeof cv.short_description === "string" ? cv.short_description : "",
       author: typeof item.author === "string" ? item.author : "",
       downloads: Number(item.downloads) || 0,
       updated_at: Number(item.updated_at) || 0,
-      created_at: Number(item.created_at) || 0,
       file,
       size: Number(cv.current_build?.metadata?.length) || 0,
       sha256: fapHash.toLowerCase(),
-      md5: null,
       icon_uri: safeCatalogAssetUrl(cv.icon_uri),
-      screenshots,
       source: "flipper-lab",
       curated: false,
       download_path: `/api/apps/upstream/${encodeURIComponent(versionId)}/${encodeURIComponent(file)}`,
@@ -759,16 +813,18 @@ export function mergeCatalogApps(curatedApps, upstreamApps) {
     const match = key ? upstreamByAlias.get(key) : null;
     if (key) seenAliases.add(key);
 
+    const { screenshots: rawScreenshots, ...rest } = raw;
+    const screenshots = Array.isArray(rawScreenshots)
+      ? rawScreenshots.map(safeCatalogAssetUrl).filter(Boolean)
+      : [];
+
     merged.push({
-      ...raw,
+      ...rest,
       alias: alias || raw.id,
       source: "flipware",
       curated: true,
       icon_uri: safeCatalogAssetUrl(raw.icon_uri) || match?.icon_uri || null,
-      screenshots:
-        Array.isArray(raw.screenshots) && raw.screenshots.length
-          ? raw.screenshots.map(safeCatalogAssetUrl).filter(Boolean)
-          : match?.screenshots || [],
+      ...(screenshots.length ? { screenshots } : {}),
       author: raw.author || match?.author || "Flipware",
       downloads: Number(raw.downloads) || match?.downloads || 0,
       updated_at: Number(raw.updated_at) || match?.updated_at || 0,
@@ -820,6 +876,43 @@ async function fetchReleaseCatalog(rel) {
   return catalog;
 }
 
+async function fetchLatestReleaseCatalog(origin, env, ctx) {
+  let full;
+  try {
+    full = await fullReleases(origin, env, ctx);
+  } catch (err) {
+    return {
+      releaseList: [],
+      rel: null,
+      curatedCatalog: null,
+      githubError: err?.message || "Couldn't load releases.",
+    };
+  }
+
+  if (full.status !== 200) {
+    const errBody = await full.json().catch(() => ({}));
+    return {
+      releaseList: [],
+      rel: null,
+      curatedCatalog: null,
+      githubError: errBody.error || "Couldn't load releases.",
+    };
+  }
+
+  const data = await full.json();
+  const releaseList = Array.isArray(data.releases) ? data.releases : [];
+  const rel = releaseList.find((r) => Array.isArray(r.assets) && r.assets.some((a) => a.name === "catalog.json")) || null;
+  let curatedCatalog = null;
+  if (rel) {
+    try {
+      curatedCatalog = await fetchReleaseCatalog(rel);
+    } catch {
+      curatedCatalog = null;
+    }
+  }
+  return { releaseList, rel, curatedCatalog, githubError: null };
+}
+
 async function appsCatalog(request, env, ctx) {
   const url = new URL(request.url);
   const requestedTag = url.searchParams.get("tag");
@@ -861,32 +954,20 @@ async function appsCatalog(request, env, ctx) {
       );
     }
 
-    const [releasesResult, upstreamResult] = await Promise.allSettled([
-      fullReleases(url.origin, env, ctx),
+    const [githubResult, upstreamResult] = await Promise.allSettled([
+      fetchLatestReleaseCatalog(url.origin, env, ctx),
       fetchUpstreamCatalog(),
     ]);
 
-    let releaseList = [];
-    let githubError = null;
-    if (releasesResult.status === "fulfilled" && releasesResult.value.status === 200) {
-      const data = await releasesResult.value.json();
-      releaseList = Array.isArray(data.releases) ? data.releases : [];
-    } else {
-      githubError =
-        releasesResult.status === "rejected"
-          ? releasesResult.reason?.message || "Couldn't load releases."
-          : (await releasesResult.value.json().catch(() => ({}))).error || "Couldn't load releases.";
-    }
-
-    let rel = releaseList.find((r) => Array.isArray(r.assets) && r.assets.some((a) => a.name === "catalog.json")) || null;
-    let curatedCatalog = null;
-    if (rel) {
-      try {
-        curatedCatalog = await fetchReleaseCatalog(rel);
-      } catch {
-        curatedCatalog = null;
-      }
-    }
+    const { releaseList, rel, curatedCatalog, githubError } =
+      githubResult.status === "fulfilled"
+        ? githubResult.value
+        : {
+            releaseList: [],
+            rel: null,
+            curatedCatalog: null,
+            githubError: githubResult.reason?.message || "Couldn't load releases.",
+          };
 
     const latest = rel || releaseList[0] || null;
     const sdk = selectAsset(latest?.assets, SDK_RE);
@@ -992,6 +1073,9 @@ async function appDetail(request, env, ctx, uid) {
       return json({ error: "Flipper Lab catalog returned invalid JSON." }, 502, CORS_HEADERS);
     }
     const cv = data?.current_version || {};
+    const screenshots = Array.isArray(cv.screenshots)
+      ? cv.screenshots.map(safeCatalogAssetUrl).filter(Boolean)
+      : [];
     return json(
       {
         uid,
@@ -999,6 +1083,7 @@ async function appDetail(request, env, ctx, uid) {
         changelog: typeof cv.changelog === "string" ? cv.changelog : "",
         source_url: safeHttpUrl(cv.links?.source_code?.uri) || safeHttpUrl(cv.links?.manifest_uri) || null,
         size: Number(cv.current_build?.metadata?.length) || 0,
+        screenshots,
       },
       200,
       CORS_HEADERS,
@@ -1057,6 +1142,16 @@ export async function handleApi(request, env, ctx) {
   }
   if (isDirectoryPath(url.pathname)) return firmwareDirectory(request, env, ctx);
   if (url.pathname === "/api/releases") return releases(request, env, ctx);
+  const notesMatch = /^\/api\/releases\/([^/]+)\/notes$/.exec(url.pathname);
+  if (notesMatch) {
+    let tag;
+    try {
+      tag = decodeURIComponent(notesMatch[1]);
+    } catch {
+      return json({ error: "Invalid release tag." }, 400);
+    }
+    return releaseNotes(request, env, ctx, tag);
+  }
   if (url.pathname === "/api/apps") return appsCatalog(request, env, ctx);
   const appDl = /^\/api\/apps\/download\/([^/]+)\/([^/]+)$/.exec(url.pathname);
   if (appDl) return downloadApp(request, env, ctx, decodeURIComponent(appDl[1]), decodeURIComponent(appDl[2]));

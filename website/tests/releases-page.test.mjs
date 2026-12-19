@@ -188,8 +188,8 @@ test("groups flipware-auth macOS, Windows, and Linux binaries into the desktop C
   const hostauthCode = panels[0].querySelector(".hostauth-cmd code");
   assert.equal(hostauthCode.textContent, "flipware-auth enroll && flipware-auth watch");
   assert.equal(hostauthCode.getAttribute("tabindex"), "0");
-  assert.equal(hostauthCode.getAttribute("role"), "region");
-  assert.ok((hostauthCode.getAttribute("aria-label") || "").trim().length > 0);
+  assert.equal(hostauthCode.getAttribute("role"), "group");
+  assert.equal(hostauthCode.getAttribute("aria-label"), "Host sign-in CLI command for flpw-003");
 
   // Ensure flipware-auth-windows.zip is not duplicated in the firmware asset buttons
   const firmwareBtns = [...$("releases").querySelector("article.release .assets").querySelectorAll("a")].map(
@@ -346,5 +346,114 @@ test("HostAuth Copy button announces confirmation on repeated clicks and fallbac
     () => polite.textContent === "Copy failed. Select and copy the command manually.",
     "missing clipboard announcement",
   );
+});
+
+test("qualifies repeated release action links, Copy buttons, and command code groups across multiple releases", async () => {
+  const rel1 = {
+    ...sampleRelease("flpw-005"),
+    name: "Flipware 0.5",
+  };
+  rel1.assets.push(
+    {
+      name: "SHA256SUMS",
+      size: 512,
+      url: "https://github.com/calvingunther66/flipware/releases/download/flpw-005/SHA256SUMS",
+    },
+    {
+      name: "flipware-auth-linux.tar.gz",
+      size: 1048576,
+      url: "https://github.com/calvingunther66/flipware/releases/download/flpw-005/flipware-auth-linux.tar.gz",
+    },
+  );
+
+  // Whitespace-only name should fall back to tag so labels never end with a dangling preposition
+  const rel2 = {
+    ...sampleRelease("flpw-004"),
+    name: "   ",
+  };
+  rel2.assets.push(
+    {
+      name: "SHA256SUMS",
+      size: 512,
+      url: "https://github.com/calvingunther66/flipware/releases/download/flpw-004/SHA256SUMS",
+    },
+    {
+      name: "flipware-auth-linux.tar.gz",
+      size: 1048576,
+      url: "https://github.com/calvingunther66/flipware/releases/download/flpw-004/flipware-auth-linux.tar.gz",
+    },
+  );
+
+  const { $ } = await openPage(async (url) => {
+    if (url === "/api/releases") {
+      return Response.json({ releases: [rel1, rel2] });
+    }
+    return new Response("{}", { status: 404 });
+  });
+  await until(() => $("releases").getAttribute("aria-busy") === null, "multi-release load");
+
+  const articles = [...$("releases").querySelectorAll("article.release")];
+  assert.equal(articles.length, 2);
+
+  const expectedLabels = ["Flipware 0.5", "flpw-004"];
+  const expectedTags = ["flpw-005", "flpw-004"];
+  const seenLinkLabels = new Set();
+
+  for (let i = 0; i < articles.length; i++) {
+    const label = expectedLabels[i];
+    const tag = expectedTags[i];
+    const assets = articles[i].querySelector(".assets");
+    const links = [...assets.querySelectorAll("a")];
+
+    const install = assets.querySelector('a[data-cta="release_install"]');
+    assert.equal(install.textContent, "Install in browser");
+    assert.equal(install.getAttribute("aria-label"), `Install in browser for ${label}`);
+
+    const mobile = assets.querySelector('a[data-cta="release_install_mobile"]');
+    assert.equal(mobile.textContent, "Install on Mobile (Bluetooth)");
+    assert.equal(mobile.getAttribute("aria-label"), `Install on Mobile (Bluetooth) for ${label}`);
+
+    const sha = links.find((a) => a.textContent === "SHA256SUMS");
+    assert.ok(sha, `SHA256SUMS link rendered for ${tag}`);
+    assert.equal(sha.getAttribute("aria-label"), `SHA256SUMS for ${label}`);
+
+    const github = links.find((a) => a.textContent === "On GitHub");
+    assert.ok(github, `On GitHub link rendered for ${tag}`);
+    assert.equal(github.getAttribute("aria-label"), `On GitHub for ${label}`);
+
+    // Tagged asset link already includes the release tag in its filename, so aria-label is omitted
+    const tgz = links.find((a) => a.textContent.includes(`flipper-z-f7-update-${tag}.tgz`));
+    assert.ok(tgz, `tagged .tgz asset link rendered for ${tag}`);
+    assert.equal(tgz.getAttribute("aria-label"), null);
+
+    for (const link of [install, mobile, sha, github]) {
+      const ariaLabel = link.getAttribute("aria-label");
+      assert.ok(ariaLabel.startsWith(link.textContent), `aria-label starts with visible text: ${ariaLabel}`);
+      assert.equal(seenLinkLabels.has(ariaLabel), false, `unique aria-label: ${ariaLabel}`);
+      seenLinkLabels.add(ariaLabel);
+    }
+  }
+  assert.equal(seenLinkLabels.size, 8);
+
+  const panels = [...$("releases").querySelectorAll("section.hostauth-panel")];
+  assert.equal(panels.length, 2);
+  assert.equal(panels[0].getAttribute("aria-label"), "Host sign-in desktop CLI for Flipware 0.5");
+  assert.equal(panels[1].getAttribute("aria-label"), "Host sign-in desktop CLI for flpw-004");
+
+  const codes = [...$("releases").querySelectorAll(".hostauth-cmd code")];
+  assert.equal(codes.length, 2);
+  for (let i = 0; i < codes.length; i++) {
+    assert.equal(codes[i].getAttribute("role"), "group");
+    assert.equal(codes[i].getAttribute("tabindex"), "0");
+    assert.equal(codes[i].getAttribute("aria-label"), `Host sign-in CLI command for ${expectedLabels[i]}`);
+  }
+  assert.equal($("releases").querySelectorAll('.hostauth-cmd code[role="region"]').length, 0);
+
+  const copyBtns = [...$("releases").querySelectorAll(".hostauth-cmd .copy-inline")];
+  assert.equal(copyBtns.length, 2);
+  for (let i = 0; i < copyBtns.length; i++) {
+    assert.equal(copyBtns[i].textContent, "Copy");
+    assert.equal(copyBtns[i].getAttribute("aria-label"), `Copy host sign-in CLI command for ${expectedLabels[i]}`);
+  }
 });
 

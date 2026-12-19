@@ -48,11 +48,25 @@ export const WEB_TOOLS = [
     keywords: "terminal console shell serial usb commands cli",
   },
   {
+    id: "tool-nfc",
+    title: "NFC Mfkey32",
+    url: "/nfc/",
+    summary: "Recover MIFARE Classic keys from Flipper Zero reader nonces over USB or offline in your browser.",
+    keywords: "nfc mfkey32 mifare classic key recovery dictionary nonces",
+  },
+  {
     id: "tool-asset-packs",
     title: "Asset packs",
     url: "/asset-packs/",
     summary: "Browse community animations, icons, and fonts and install, update, or remove them over USB or ZIP.",
     keywords: "animations icons fonts themes graphics packs",
+  },
+  {
+    id: "tool-paint",
+    title: "Paint",
+    url: "/paint/",
+    summary: "Draw 128x64 monochrome graphics, dither images, export PNG, XBM, and BM files, and preview live via Virtual Display.",
+    keywords: "paint pixel editor dither floyd steinberg atkinson xbm bm virtual display",
   },
   {
     id: "tool-demo",
@@ -336,7 +350,9 @@ function renderHeader() {
       <a href="/apps/">Apps</a>
       <a href="/files/">Files</a>
       <a href="/cli/">CLI</a>
+      <a href="/nfc/">NFC</a>
       <a href="/asset-packs/">Asset Packs</a>
+      <a href="/paint/">Paint</a>
       <a href="/demo/">Demo</a>
       <a href="/vgm/">VGM Viewer</a>
       <a href="/#features">Features</a>
@@ -612,7 +628,7 @@ ${guideLinks}
             to its <code>application.fam</code>.</p>
           <div class="code">
             <button class="copy" type="button" data-copy="rebuild-fap-cmd">Copy</button>
-<pre tabindex="0" role="region" aria-label="Rebuild .fap commands"><code id="rebuild-fap-cmd">pip install --upgrade ufbt
+<pre tabindex="0" role="group" aria-label="Rebuild .fap commands"><code id="rebuild-fap-cmd">pip install --upgrade ufbt
 ufbt update --url=https://github.com/calvingunther66/Flipware/releases/download/&lt;tag&gt;/flipper-z-f7-sdk-&lt;tag&gt;.zip
 cd /path/to/your-app
 ufbt</code></pre>

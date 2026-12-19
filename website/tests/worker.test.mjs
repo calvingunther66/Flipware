@@ -359,6 +359,120 @@ test("/api/releases?view=installer reduces uncompressed payload size by >95% on 
   );
 });
 
+test("/api/releases/<tag>/notes returns { tag, url, notes } for GET/HEAD, truncates at 20,000 chars, and rejects invalid/unknown/draft tags", async () => {
+  const longBody = "x".repeat(25000);
+  const fixture = [
+    { ...RELEASES[0], body: longBody },
+    RELEASES[1], // draft: "secret"
+    RELEASES[2], // v1.0.0 with empty body
+  ];
+  await withFetch(
+    (url) => {
+      if (url.startsWith("https://api.github.com/")) return Response.json(fixture);
+      return new Response("unexpected fetch", { status: 500 });
+    },
+    async (seen) => {
+      // Invalid tags return 400 without calling GitHub.
+      for (const badPath of [
+        "/api/releases/bad%20tag/notes",
+        "/api/releases/" + "a".repeat(65) + "/notes",
+        "/api/releases/bad$tag/notes",
+        "/api/releases/a%2Fb/notes",
+        "/api/releases/%E0%A4%A/notes",
+      ]) {
+        const res = await call(badPath);
+        assert.equal(res.status, 400, badPath);
+        const body = await res.json();
+        assert.equal(typeof body.error, "string");
+      }
+      assert.equal(seen.length, 0, "invalid tags must not hit GitHub");
+
+      // Known non-draft tag returns 200 with { tag, url, notes } truncated to 20,000 chars.
+      const res = await call("/api/releases/flpw-002/notes");
+      assert.equal(res.status, 200);
+      const data = await res.json();
+      assert.deepEqual(Object.keys(data).sort(), ["notes", "tag", "url"]);
+      assert.equal(data.tag, "flpw-002");
+      assert.equal(data.url, `https://github.com/${REPO}/releases/tag/flpw-002`);
+      assert.equal(data.notes.length, 20000);
+
+      // HEAD is supported.
+      const head = await call("/api/releases/flpw-002/notes", { method: "HEAD" });
+      assert.equal(head.status, 200);
+
+      // Empty notes still return 200 with empty string.
+      const empty = await call("/api/releases/v1.0.0/notes");
+      assert.equal(empty.status, 200);
+      assert.deepEqual(await empty.json(), { tag: "v1.0.0", url: "x", notes: "" });
+
+      // Draft and unknown tags return 404.
+      const draftRes = await call("/api/releases/secret/notes");
+      assert.equal(draftRes.status, 404);
+      const missingRes = await call("/api/releases/does-not-exist/notes");
+      assert.equal(missingRes.status, 404);
+    },
+  );
+});
+
+test("/api/releases?view=installer followed by /api/releases/<tag>/notes makes at most 1 upstream GitHub call and caches per-tag notes", async () => {
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        if (url.startsWith("https://api.github.com/")) return Response.json(RELEASES);
+        return new Response("unexpected fetch", { status: 500 });
+      },
+      async (seen) => {
+        const r1 = await callCached("/api/releases?view=installer");
+        assert.equal(r1.status, 200);
+        const r2 = await callCached("/api/releases/flpw-002/notes");
+        assert.equal(r2.status, 200);
+        assert.deepEqual(await r2.json(), {
+          tag: "flpw-002",
+          url: `https://github.com/${REPO}/releases/tag/flpw-002`,
+          notes: "Notes",
+        });
+        const r3 = await callCached("/api/releases/flpw-002/notes?utm_source=test");
+        assert.equal(r3.status, 200);
+        const r4 = await callCached("/api/releases/v1.0.0/notes");
+        assert.equal(r4.status, 200);
+
+        const ghCalls = seen.filter((u) => u.startsWith("https://api.github.com/"));
+        assert.equal(ghCalls.length, 1, "warm fullReleases cache should avoid extra GitHub calls");
+        assert.deepEqual([...store.keys()].sort(), [
+          "https://flipware-fw.dev/api/releases",
+          "https://flipware-fw.dev/api/releases/flpw-002/notes",
+          "https://flipware-fw.dev/api/releases/v1.0.0/notes",
+          "https://flipware-fw.dev/api/releases?view=installer",
+        ]);
+      },
+    );
+  });
+});
+
+test("/api/releases/<tag>/notes transfers only one release's notes instead of the full catalog (regression)", async () => {
+  const manyReleases = Array.from({ length: 10 }, (_, i) => {
+    const tag = `flpw-${String(10 - i).padStart(3, "0")}`;
+    return {
+      ...RELEASES[0],
+      tag_name: tag,
+      name: tag,
+      html_url: `https://github.com/${REPO}/releases/tag/${tag}`,
+      body: `Changelog for ${tag}.\n`.repeat(300),
+    };
+  });
+  await withFetch(
+    (url) => {
+      if (url.startsWith("https://api.github.com/")) return Response.json(manyReleases);
+      return new Response("unexpected fetch", { status: 500 });
+    },
+    async () => {
+      const fullBytes = Buffer.byteLength(await (await call("/api/releases")).text(), "utf8");
+      const oneBytes = Buffer.byteLength(await (await call("/api/releases/flpw-010/notes")).text(), "utf8");
+      assert.ok(oneBytes < fullBytes / 5, `expected single-tag notes (${oneBytes} B) << full catalog (${fullBytes} B)`);
+    },
+  );
+});
+
 const SAMPLE_CATALOG = {
   packs: [
     {
@@ -1834,7 +1948,7 @@ test("/api/apps merges Flipper Lab API 88.3 catalog with Flipware curated apps, 
         assert.equal(sub.source, "flipware");
         assert.equal(sub.sha256, curatedSha, "curated binary hash takes precedence over upstream");
         assert.equal(sub.icon_uri, `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/${verSub}`);
-        assert.equal(sub.screenshots.length, 1);
+        assert.equal("screenshots" in sub, false, "curated app without inline screenshots omits screenshots");
         assert.equal(sub.downloads, 4200);
 
         const game = body.apps.find((a) => a.alias === "pokemon");
@@ -1843,7 +1957,11 @@ test("/api/apps merges Flipper Lab API 88.3 catalog with Flipware curated apps, 
         assert.equal(game.category, "Games");
         assert.equal(game.sha256, upstreamGameSha);
         assert.equal(game.download_path, `/api/apps/upstream/${verGame}/pokemon.fap`);
-        assert.deepEqual(game.screenshots, [`${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/66705c5ab4ce289ac47422ac`]);
+        assert.equal("screenshots" in game, false, "upstream catalog item omits screenshots");
+        assert.equal("version_id" in game, false, "upstream catalog item omits version_id");
+        assert.equal("created_at" in game, false, "upstream catalog item omits created_at");
+        assert.equal("sd_category" in game, false, "upstream catalog item omits duplicate sd_category");
+        assert.equal("md5" in game, false, "upstream catalog item omits null md5");
 
         const countAfterFirst = seen.length;
         const cachedRes = await callCached("/api/apps");
@@ -1958,6 +2076,7 @@ test("/api/apps/upstream proxies allowlisted catalog.flipperzero.one .fap builds
 
 test("/api/apps/detail proxies sanitized Flipper Lab app details and rejects invalid ids", async () => {
   const uid = "64971d4d577d519190ede5c6";
+  const validShot = `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/66705c5ab4ce289ac47422ac`;
   await withFetch(
     (url) => {
       if (url === `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/${uid}?target=f7&api=88.3`) {
@@ -1970,6 +2089,7 @@ test("/api/apps/detail proxies sanitized Flipper Lab app details and rejects inv
               source_code: { uri: "https://github.com/kbembedded/Flipper-Zero-Game-Boy-Pokemon-Trading" },
             },
             current_build: { metadata: { length: 189452 } },
+            screenshots: [validShot, "https://evil.example/not-allowed.png"],
           },
         });
       }
@@ -1982,6 +2102,7 @@ test("/api/apps/detail proxies sanitized Flipper Lab app details and rejects inv
       assert.equal(body.description, "Full description for Pokemon Trade Tool.");
       assert.equal(body.source_url, "https://github.com/kbembedded/Flipper-Zero-Game-Boy-Pokemon-Trading");
       assert.equal(body.size, 189452);
+      assert.deepEqual(body.screenshots, [validShot]);
 
       const bad = await call("/api/apps/detail/invalid-id");
       assert.equal(bad.status, 400);
@@ -1989,18 +2110,420 @@ test("/api/apps/detail proxies sanitized Flipper Lab app details and rejects inv
   );
 });
 
-test("mergeCatalogApps deduplicates case-insensitively by alias", () => {
+test("mergeCatalogApps deduplicates case-insensitively by alias and preserves only explicit sanitized curated screenshots", () => {
+  const validShot = `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/678790efd9b4ee25ba4f1065`;
   const merged = mergeCatalogApps(
-    [{ id: "subghz_remote", alias: "SubGHz_Remote", name: "Curated", sha256: "a".repeat(64) }],
     [
-      { id: "subghz_remote", alias: "subghz_remote", name: "Upstream", sha256: "b".repeat(64), downloads: 50 },
+      {
+        id: "subghz_remote",
+        alias: "SubGHz_Remote",
+        name: "Curated",
+        sha256: "a".repeat(64),
+        screenshots: [validShot, "https://evil.example/bad.png"],
+      },
+      {
+        id: "nfc_magic",
+        alias: "nfc_magic",
+        name: "NFC Magic",
+        sha256: "d".repeat(64),
+        screenshots: [],
+      },
+    ],
+    [
+      {
+        id: "subghz_remote",
+        alias: "subghz_remote",
+        name: "Upstream",
+        sha256: "b".repeat(64),
+        downloads: 50,
+        screenshots: [`${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/66705c5ab4ce289ac47422ac`],
+      },
       { id: "snake", alias: "snake", name: "Snake", sha256: "c".repeat(64), downloads: 100 },
     ],
   );
-  assert.equal(merged.length, 2);
+  assert.equal(merged.length, 3);
   assert.equal(merged[0].name, "Curated");
   assert.equal(merged[0].downloads, 50);
-  assert.equal(merged[1].id, "snake");
+  assert.deepEqual(merged[0].screenshots, [validShot]);
+  assert.equal("screenshots" in merged[1], false, "empty curated screenshots array must be omitted");
+  assert.equal(merged[2].id, "snake");
+});
+
+function makeUpstreamApp(index, categoryId) {
+  return {
+    _id: (index + 1).toString(16).padStart(24, "0"),
+    created_at: 1700000000 + index,
+    updated_at: 1720000000 + index,
+    category_id: categoryId,
+    alias: `app_${String(index).padStart(4, "0")}`,
+    author: "FlipperDev",
+    downloads: index,
+    current_version: {
+      _id: (index + 100000).toString(16).padStart(24, "0"),
+      status: "READY",
+      name: `App ${index}`,
+      version: "1.0",
+      short_description: `Description ${index}`,
+      current_build: { sdk: { target: "f7", api: "88.3" }, fap_hash: SHA },
+    },
+  };
+}
+
+function makeCatalogRelease(tag = "flpw-dev") {
+  return [
+    {
+      tag_name: tag,
+      name: tag,
+      prerelease: true,
+      draft: false,
+      published_at: "2026-12-12T00:00:00Z",
+      html_url: `https://github.com/${REPO}/releases/tag/${tag}`,
+      body: "Dev build",
+      assets: [
+        {
+          name: "catalog.json",
+          size: 512,
+          browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/catalog.json`,
+        },
+      ],
+    },
+  ];
+}
+
+test("/api/apps overlaps Flipper Lab category, page 0, page 1, and GitHub catalog.json in flight", async () => {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const catId = "64971d0f6617ba37a4bc79b3";
+  const page0 = Array.from({ length: 500 }, (_, i) => makeUpstreamApp(i, catId));
+  const page1 = Array.from({ length: 68 }, (_, i) => makeUpstreamApp(500 + i, catId));
+  const releases = makeCatalogRelease();
+  const curatedCatalog = {
+    schema_version: 1,
+    tag: "flpw-dev",
+    api_version: "88.3",
+    apps: [
+      {
+        id: "curated_tool",
+        alias: "curated_tool",
+        name: "Curated Tool",
+        category: "Tools",
+        sd_category: "Tools",
+        file: "curated_tool.fap",
+        sha256: SHA,
+      },
+    ],
+  };
+
+  const active = new Set();
+  const overlaps = {
+    page0WithCategory: false,
+    page1WithPage0: false,
+    catalogWithFlipperLab: false,
+  };
+
+  async function track(label, delayMs, responseFactory) {
+    if (label === "page0" && active.has("category")) overlaps.page0WithCategory = true;
+    if (label === "category" && active.has("page0")) overlaps.page0WithCategory = true;
+    if (label === "page1" && active.has("page0")) overlaps.page1WithPage0 = true;
+    if (label === "catalog" && (active.has("category") || active.has("page0") || active.has("page1"))) {
+      overlaps.catalogWithFlipperLab = true;
+    }
+    active.add(label);
+    try {
+      await sleep(delayMs);
+      return responseFactory();
+    } finally {
+      active.delete(label);
+    }
+  }
+
+  await withFetch(
+    (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") {
+        return track("releases", 25, () => Response.json(releases));
+      }
+      if (url === `https://github.com/${REPO}/releases/download/flpw-dev/catalog.json`) {
+        return track("catalog", 30, () => Response.json(curatedCatalog));
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
+        return track("category", 20, () => Response.json([{ _id: catId, name: "Sub-GHz", applications: 568 }]));
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+        const offset = Number(parsed.searchParams.get("offset"));
+        if (offset === 0) return track("page0", 90, () => Response.json(page0));
+        if (offset === 500) return track("page1", 25, () => Response.json(page1));
+        return Response.json([]);
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.upstream_degraded, false);
+      assert.equal(body.apps.length, 569);
+      assert.equal(body.apps[0].alias, "curated_tool");
+      assert.equal(body.apps[1].alias, "app_0000");
+      assert.equal(body.apps[500].alias, "app_0499");
+      assert.equal(body.apps[501].alias, "app_0500");
+      assert.equal(body.apps[568].alias, "app_0567");
+      assert.equal(overlaps.page0WithCategory, true, "page 0 should start concurrently with /api/v0/category");
+      assert.equal(overlaps.page1WithPage0, true, "page 1 should start while page 0 is still in flight");
+      assert.equal(overlaps.catalogWithFlipperLab, true, "catalog.json should overlap with Flipper Lab fetches");
+    },
+  );
+});
+
+test("/api/apps handles missing, undercounted, and overcounted category applications totals", async () => {
+  const catId = "64971d0f6617ba37a4bc79b3";
+  const page0 = Array.from({ length: 500 }, (_, i) => makeUpstreamApp(i, catId));
+  const page1 = Array.from({ length: 500 }, (_, i) => makeUpstreamApp(500 + i, catId));
+  const page2 = Array.from({ length: 25 }, (_, i) => makeUpstreamApp(1000 + i, catId));
+
+  // Case 1: missing applications count -> falls back sequentially after page 0
+  await withFetch(
+    (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") return Response.json(RELEASES);
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
+        return Response.json([{ _id: catId, name: "Sub-GHz" }]);
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+        const offset = Number(parsed.searchParams.get("offset"));
+        if (offset === 0) return Response.json(page0);
+        if (offset === 500) return Response.json(page2);
+        return Response.json([]);
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async (seen) => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.upstream_degraded, false);
+      assert.equal(body.apps.length, 525);
+      assert.equal(body.apps[0].alias, "app_0000");
+      assert.equal(body.apps[500].alias, "app_1000");
+      const appOffsets = seen
+        .filter((u) => u.includes("/api/v0/0/application"))
+        .map((u) => Number(new URL(u).searchParams.get("offset")));
+      assert.deepEqual(appOffsets, [0, 500]);
+    },
+  );
+
+  // Case 2: undercounted total (568 reported, 1025 actual) -> pages 0 & 1 parallel, page 2 sequential fallback
+  await withFetch(
+    (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") return Response.json(RELEASES);
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
+        return Response.json([{ _id: catId, name: "Sub-GHz", applications: 568 }]);
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+        const offset = Number(parsed.searchParams.get("offset"));
+        if (offset === 0) return Response.json(page0);
+        if (offset === 500) return Response.json(page1);
+        if (offset === 1000) return Response.json(page2);
+        return Response.json([]);
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async (seen) => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.upstream_degraded, false);
+      assert.equal(body.apps.length, 1025);
+      assert.equal(body.apps[0].alias, "app_0000");
+      assert.equal(body.apps[500].alias, "app_0500");
+      assert.equal(body.apps[1000].alias, "app_1000");
+      assert.equal(body.apps[1024].alias, "app_1024");
+      const appOffsets = seen
+        .filter((u) => u.includes("/api/v0/0/application"))
+        .map((u) => Number(new URL(u).searchParams.get("offset")));
+      assert.deepEqual(appOffsets, [0, 500, 1000]);
+    },
+  );
+
+  // Case 3: overcounted total (1200 reported, 25 actual) -> extra empty pages handled cleanly
+  await withFetch(
+    (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") return Response.json(RELEASES);
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
+        return Response.json([{ _id: catId, name: "Sub-GHz", applications: 1200 }]);
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+        const offset = Number(parsed.searchParams.get("offset"));
+        if (offset === 0) return Response.json(page2);
+        return Response.json([]);
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async (seen) => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.upstream_degraded, false);
+      assert.equal(body.apps.length, 25);
+      const appOffsets = seen
+        .filter((u) => u.includes("/api/v0/0/application"))
+        .map((u) => Number(new URL(u).searchParams.get("offset")));
+      assert.deepEqual(appOffsets, [0, 500, 1000]);
+    },
+  );
+});
+
+test("/api/apps handles partial page failures, category failure with in-flight page 0, and catalog.json fallback without 502", async () => {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const catId = "64971d0f6617ba37a4bc79b3";
+  const page0 = Array.from({ length: 500 }, (_, i) => makeUpstreamApp(i, catId));
+  const releases = makeCatalogRelease();
+  const curatedCatalog = {
+    schema_version: 1,
+    tag: "flpw-dev",
+    api_version: "88.3",
+    apps: [{ id: "nfc_magic", alias: "nfc_magic", name: "NFC Magic", category: "NFC", file: "nfc_magic.fap", sha256: SHA }],
+  };
+
+  // Partial page failure (page 0 ok, page 1 500) -> degraded 200 with curated apps and 60s TTL
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        const parsed = new URL(url);
+        if (parsed.hostname === "api.github.com") return Response.json(releases);
+        if (url.endsWith("/catalog.json")) return Response.json(curatedCatalog);
+        if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
+          return Response.json([{ _id: catId, name: "Sub-GHz", applications: 568 }]);
+        }
+        if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+          const offset = Number(parsed.searchParams.get("offset"));
+          if (offset === 0) return Response.json(page0);
+          return new Response("upstream error", { status: 500 });
+        }
+        return new Response("unexpected", { status: 500 });
+      },
+      async () => {
+        const res = await callCached("/api/apps");
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.upstream_degraded, true);
+        assert.match(body.upstream_notice, /Showing Flipware-curated apps/);
+        assert.equal(body.apps.length, 1);
+        assert.equal(body.apps[0].id, "nfc_magic");
+        assert.equal(store.get("https://flipware-fw.dev/api/apps").headers.get("cache-control"), "public, max-age=60");
+      },
+    );
+  });
+
+  // Category fails immediately while page 0 is still running and later rejects -> settles cleanly without unhandledRejection
+  let page0Settled = false;
+  await withFetch(
+    async (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") return Response.json(releases);
+      if (url.endsWith("/catalog.json")) return Response.json(curatedCatalog);
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
+        return new Response("category down", { status: 503 });
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+        await sleep(30);
+        page0Settled = true;
+        throw new Error("delayed page 0 rejection");
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 200);
+      assert.equal(page0Settled, true, "in-flight page 0 must settle before fetchUpstreamCatalog rejects");
+      const body = await res.json();
+      assert.equal(body.upstream_degraded, true);
+      assert.equal(body.apps.length, 1);
+    },
+  );
+
+  // GitHub catalog.json failure falls back to curatedCatalog = null without triggering HTTP 502 (even if Flipper Lab also fails)
+  await withFetch(
+    (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") return Response.json(releases);
+      if (url.endsWith("/catalog.json")) return new Response("not found", { status: 500 });
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN) return new Response("down", { status: 503 });
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.upstream_degraded, true);
+      assert.equal(body.upstream_notice, "Official Flipper Lab catalog is temporarily unavailable.");
+      assert.deepEqual(body.apps, []);
+    },
+  );
+
+  // Both GitHub releases API and Flipper Lab fail -> HTTP 502
+  await withFetch(
+    (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") return new Response("rate limited", { status: 503 });
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN) return new Response("down", { status: 503 });
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      const res = await call("/api/apps");
+      assert.equal(res.status, 502);
+    },
+  );
+});
+
+test("/api/apps benchmark: parallel Flipper Lab and GitHub fetches complete near slowest single branch", async () => {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const catId = "64971d0f6617ba37a4bc79b3";
+  const page0 = Array.from({ length: 500 }, (_, i) => makeUpstreamApp(i, catId));
+  const page1 = Array.from({ length: 68 }, (_, i) => makeUpstreamApp(500 + i, catId));
+  const releases = makeCatalogRelease();
+
+  await withFetch(
+    async (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "api.github.com") {
+        await sleep(175);
+        return Response.json(releases);
+      }
+      if (url.endsWith("/catalog.json")) {
+        await sleep(175);
+        return Response.json({ schema_version: 1, tag: "flpw-dev", api_version: "88.3", apps: [] });
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
+        await sleep(129);
+        return Response.json([{ _id: catId, name: "Sub-GHz", applications: 568 }]);
+      }
+      if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+        const offset = Number(parsed.searchParams.get("offset"));
+        if (offset === 0) {
+          await sleep(399);
+          return Response.json(page0);
+        }
+        if (offset === 500) {
+          await sleep(160);
+          return Response.json(page1);
+        }
+        return Response.json([]);
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      const start = performance.now();
+      const res = await call("/api/apps");
+      const elapsedMs = performance.now() - start;
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.apps.length, 568);
+      // Sequential waterfall would take 129 + 399 + 160 + 175 = 863ms; parallel critical path is max(399, 129+160, 175+175) = 399ms.
+      assert.ok(elapsedMs < 600, `expected parallel /api/apps to finish well under sequential 863ms, got ${Math.round(elapsedMs)}ms`);
+    },
+  );
 });
 
 

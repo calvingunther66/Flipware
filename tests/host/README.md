@@ -32,6 +32,8 @@ and runs one test; a non-zero exit means it failed.
 | `abi_superset` | `targets/f7/api_symbols.csv` and `targets/f18/api_symbols.csv` Official 88.2 symbol exports and `scripts/check_abi_superset.py` validator |
 | `tar_archive_extract` | Negative `mtar_read_data` error rejection, short `storage_file_write` failure, zero-byte and multi-block extraction, compressed stream errors, and >`UINT16_MAX` read/write non-truncation in `tar_archive.c` (ASan and UBSan) |
 | `compress_icon` | Direct in-memory heatshrink icon decompression in `lib/toolbox/compress.c`: byte-identical parity, exact-fit/overflow/truncation checks, zero `malloc`/`calloc`/`free` calls via linker wrapping, and before/after throughput benchmark (ASan and UBSan) |
+| `storage_lazy_open` | Lazy `FuriEventFlag` allocation and `FuriPubSub` subscription on `FSE_ALREADY_OPEN` contention in `storage_file_open` and `storage_dir_open`: zero-allocation uncontended fast path, non-contention error preservation, subscribe-window release without lost wakeup, spurious close retries, and 100k open/close benchmark (ASan and UBSan) |
+| `animation_storage` | `animation_storage_load_frames` in `animation_storage.c`: valid/boundary, missing, directory, empty (0-byte), oversized, and short-read frame handling with zero handle/memory leaks and zero per-frame `storage_common_stat` (`f_stat`) calls on `L1_Sad_song_128x64` (63 frames) (ASan and UBSan) |
 
 Run them all with `./fbt test_host` (`ARGS="host_auth"` for one) or
 `tests/host/run.sh [name...]`. Needs `gcc`, Python 3 with `cryptography`

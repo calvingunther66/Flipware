@@ -6,7 +6,6 @@ import importlib.util
 import json
 import tempfile
 import unittest
-from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -67,38 +66,46 @@ class TestBuildCatalog(unittest.TestCase):
                 self.assertEqual(item["alias"], item["id"])
                 self.assertEqual(item["source"], "flipware")
 
-    def test_sdk_update_names_hw_target(self):
-        # ufbt refuses a direct SDK URL without a target ("HW target must be
-        # specified when using direct SDK URL"), which broke the dev-release job.
-        manifest = json.loads(
-            (ROOT / ".github" / "workflow_data" / "catalog_apps.json").read_text(encoding="utf-8")
-        )["apps"]
-
-        class Stop(Exception):
-            pass
-
-        calls = []
-
-        def fake_run(args, **kwargs):
-            calls.append(args)
-            raise Stop()
-
+    def test_ufbt_update_passes_hw_target_with_sdk_url(self):
+        # uFBT exits with "HW target must be specified when using direct SDK
+        # URL" unless --hw-target is given alongside --url.
         with tempfile.TemporaryDirectory() as tmp:
-            sdk = Path(tmp) / "flipper-z-f7-sdk-flpw-003.zip"
-            sdk.write_bytes(b"PK")
-            with mock.patch.object(build_catalog.subprocess, "run", side_effect=fake_run):
-                with self.assertRaises(Stop):
-                    build_catalog.generate_catalog(
-                        tag="flpw-003",
-                        api_version="88.3",
-                        manifest_apps=manifest,
-                        out_dir=Path(tmp) / "out",
-                        sdk_path=sdk,
-                    )
+            sdk = Path(tmp) / "flipper-z-f7-sdk-flpw-dev-test.zip"
+            cmd = build_catalog.ufbt_update_command(sdk)
+        self.assertEqual(cmd[:2], ["ufbt", "update"])
+        self.assertIn("--hw-target=f7", cmd)
+        self.assertIn(f"--url={sdk.resolve().as_uri()}", cmd)
 
-        self.assertEqual(calls[0][:2], ["ufbt", "update"])
-        self.assertIn("--hw-target=f7", calls[0])
-        self.assertIn(f"--url={sdk.resolve().as_uri()}", calls[0])
+    def test_missing_app_dir_is_a_partial_build_warning(self):
+        # A manifest entry whose app folder no longer exists upstream must not
+        # crash the whole catalog step when --allow-partial is set.
+        entry = {
+            "id": "gone_app",
+            "name": "Gone App",
+            "category": "Tools",
+            "sd_category": "Tools",
+            "version": "1.0",
+            "description": "Folder was removed upstream.",
+            "repo": "https://example.invalid/repo.git",
+            "ref": "main",
+            "app_dir": "gone_app",
+            "fap_name": "gone_app.fap",
+        }
+
+        def fake_run(cmd, **kwargs):
+            if cmd[:2] == ["git", "clone"]:
+                Path(cmd[-1]).mkdir(parents=True)
+                return None
+            raise AssertionError(f"unexpected command {cmd}")
+
+        real_run = build_catalog.subprocess.run
+        build_catalog.subprocess.run = fake_run
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(RuntimeError):
+                    build_catalog.build_fap_with_ufbt(entry, Path(tmp))
+        finally:
+            build_catalog.subprocess.run = real_run
 
     def test_all_eleven_categories_are_allowed(self):
         expected = {

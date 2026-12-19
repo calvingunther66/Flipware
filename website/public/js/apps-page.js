@@ -20,9 +20,10 @@ import {
   installApp,
   uninstallApp,
 } from "./flipper/apps.js";
-import { transferFocus } from "./flipper/focus.js";
+import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable, createDialogFocus } from "./flipper/focus.js";
 import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
+import { initLogToolbar } from "./log-toolbar.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -58,9 +59,32 @@ const state = {
   errors: new Map(), // app.id -> string
   launching: new Set(), // app.id currently launching
   detailAppId: null,
-  detailTriggerEl: null,
   detailCache: new Map(), // uid -> detail payload
 };
+
+const rowCache = new Map(); // appId -> article.app-row
+const SEARCH_DEBOUNCE_MS = 100;
+const SEARCH_ANNOUNCE_DEBOUNCE_MS = 200;
+let searchDebounceTimer = null;
+
+function cancelPendingSearchRender() {
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+}
+
+function scheduleSearchRender() {
+  cancelPendingSearchRender();
+  searchDebounceTimer = setTimeout(() => {
+    searchDebounceTimer = null;
+    if (typeof document === "undefined") return;
+    renderApps({ updateChrome: false, announceDebounceMs: SEARCH_ANNOUNCE_DEBOUNCE_MS });
+  }, SEARCH_DEBOUNCE_MS);
+  if (searchDebounceTimer && typeof searchDebounceTimer === "object" && typeof searchDebounceTimer.unref === "function") {
+    searchDebounceTimer.unref();
+  }
+}
 
 const prevQueueState = new Map();
 function onQueueChange() {
@@ -243,18 +267,20 @@ function buildAppIcon(app) {
 
 function renderCategoryFilters() {
   const counts = new Map(CATEGORIES.map((c) => [c, 0]));
-  const baseApps = filterApps(state.apps, {
-    query: "",
-    category: "All",
-    status: state.statusFilter,
-    installedMap: state.installed,
-  });
-  counts.set("All", baseApps.length);
-  for (const app of baseApps) {
+  const st = state.statusFilter || "all";
+  let total = 0;
+  for (const app of state.apps) {
+    if (st === "installed" || st === "updates") {
+      const appStatus = getAppStatus(app, state.installed);
+      if (st === "installed" && appStatus === "available") continue;
+      if (st === "updates" && appStatus !== "outdated") continue;
+    }
+    total++;
     if (counts.has(app.category)) {
       counts.set(app.category, counts.get(app.category) + 1);
     }
   }
+  counts.set("All", total);
   const buttons = [...document.querySelectorAll(".category-btn")];
   for (const btn of buttons) {
     const cat = btn.dataset.category || "All";
@@ -287,17 +313,22 @@ function formatFallbackAppName(fileName) {
 function getStatusCounts() {
   let installed = 0;
   let updates = 0;
+  let hasUnqueuedOutdated = false;
   for (const app of state.apps) {
     const st = getAppStatus(app, state.installed);
     if (st !== "available") installed++;
-    if (st === "outdated") updates++;
+    if (st === "outdated") {
+      updates++;
+      if (!hasUnqueuedOutdated && !queue.has(app.id)) {
+        hasUnqueuedOutdated = true;
+      }
+    }
   }
-  return { total: state.apps.length, installed, updates };
+  return { total: state.apps.length, installed, updates, hasUnqueuedOutdated };
 }
 
-function syncStatusFilterButtons() {
+function syncStatusFilterButtons(counts = getStatusCounts()) {
   const buttons = [...document.querySelectorAll(".status-filter-btn")];
-  const counts = getStatusCounts();
   const labels = {
     all: `All (${counts.total})`,
     installed: `Installed (${counts.installed})`,
@@ -332,12 +363,10 @@ function renderStatusBar() {
   }
 
   bar.hidden = false;
-  syncStatusFilterButtons();
+  const counts = getStatusCounts();
+  syncStatusFilterButtons(counts);
 
   if (!updateAllBtn) return;
-  const counts = getStatusCounts();
-  const outdatedApps = state.apps.filter((app) => getAppStatus(app, state.installed) === "outdated");
-  const hasUnqueuedOutdated = outdatedApps.some((app) => !queue.has(app.id));
   const shouldShow = Boolean(state.device?.sdPresent) && (counts.updates > 0 || state.updatingAll);
 
   if (!shouldShow) {
@@ -350,7 +379,8 @@ function renderStatusBar() {
   }
 
   updateAllBtn.hidden = false;
-  const shouldDisable = state.updatingAll || !state.device?.sdPresent || counts.updates === 0 || !hasUnqueuedOutdated;
+  const shouldDisable =
+    state.updatingAll || !state.device?.sdPresent || counts.updates === 0 || !counts.hasUnqueuedOutdated;
   if (shouldDisable && document.activeElement === updateAllBtn) {
     const activeFilter = document.querySelector(".status-filter-btn.active") || $("app-search");
     transferFocus(updateAllBtn, activeFilter);
@@ -528,8 +558,7 @@ const connection = new FlipperConnection({
     setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
     track("apps_connect", { result: "ok", api: device.api || "unknown" });
     renderDeviceBar();
-    renderStatusBar();
-    renderApps();
+    renderApps({ patchMounted: true });
   },
   onBeforeDisconnect: async () => {
     queue.clearPending(new Error("The Flipper was disconnected."));
@@ -544,8 +573,7 @@ const connection = new FlipperConnection({
       setStatus("connect-status", "");
     }
     renderDeviceBar();
-    renderStatusBar();
-    renderApps();
+    renderApps({ patchMounted: true });
   },
 });
 
@@ -570,8 +598,7 @@ async function refreshInstalled() {
   } catch (e) {
     log("warn", "Could not scan installed apps: " + e.message);
   }
-  renderStatusBar();
-  renderApps();
+  renderApps({ patchMounted: true });
 }
 
 async function connect() {
@@ -603,8 +630,7 @@ async function connect() {
     }
   }
   renderDeviceBar();
-  renderStatusBar();
-  renderApps();
+  renderApps({ patchMounted: true });
 }
 
 // ---- Install / Update / Uninstall Actions --------------------------------
@@ -699,7 +725,9 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
     .catch((e) => {
       log("error", `${action === "update" ? "Update" : "Install"} ${app.file}: ${e.message}`);
       state.errors.set(app.id, e.message);
-      announceAssertive(app.name ? `${app.name}: ${e.message}` : e.message);
+      if (!isDetailModalOpenFor(app.id)) {
+        announceAssertive(app.name ? `${app.name}: ${e.message}` : e.message);
+      }
       track(action === "update" ? "apps_update" : "apps_install", {
         app: app.id,
         category: app.category,
@@ -755,7 +783,9 @@ function enqueueUninstall(app) {
     .catch((e) => {
       log("error", `Uninstall ${app.file}: ${e.message}`);
       state.errors.set(app.id, e.message);
-      announceAssertive(app.name ? `${app.name}: ${e.message}` : e.message);
+      if (!isDetailModalOpenFor(app.id)) {
+        announceAssertive(app.name ? `${app.name}: ${e.message}` : e.message);
+      }
       track("apps_uninstall", { app: app.id, category: app.category, result: "error" });
       return { ok: false, error: e };
     })
@@ -819,7 +849,9 @@ async function launchApp(app) {
     }
     log("error", `Open ${app.file}: ${msg}`);
     state.errors.set(app.id, msg);
-    announceAssertive(app.name ? `${app.name}: ${msg}` : msg);
+    if (!isDetailModalOpenFor(app.id)) {
+      announceAssertive(app.name ? `${app.name}: ${msg}` : msg);
+    }
     track("apps_launch", { app: app.id, category: app.category, result: "error" });
   } finally {
     state.launching.delete(app.id);
@@ -904,6 +936,7 @@ function buildInstallButton(app) {
     uninstallBtn.type = "button";
     uninstallBtn.className = "btn btn-sm app-uninstall-btn";
     uninstallBtn.dataset.action = "uninstall";
+    uninstallBtn.dataset.focusKey = `app:${app.id}:uninstall`;
     uninstallBtn.textContent = "Uninstall";
     if (appName) uninstallBtn.setAttribute("aria-label", `Uninstall ${appName}`);
     uninstallBtn.disabled = !state.device?.sdPresent;
@@ -913,6 +946,7 @@ function buildInstallButton(app) {
     updateBtn.type = "button";
     updateBtn.className = "btn primary btn-sm app-install-btn";
     updateBtn.dataset.action = "update";
+    updateBtn.dataset.focusKey = `app:${app.id}:update`;
     updateBtn.textContent = "Update";
     if (appName) updateBtn.setAttribute("aria-label", `Update ${appName}`);
     updateBtn.disabled = !state.device?.sdPresent;
@@ -926,6 +960,7 @@ function buildInstallButton(app) {
     uninstallBtn.type = "button";
     uninstallBtn.className = "btn btn-sm app-uninstall-btn";
     uninstallBtn.dataset.action = "uninstall";
+    uninstallBtn.dataset.focusKey = `app:${app.id}:uninstall`;
     uninstallBtn.textContent = "Uninstall";
     if (appName) uninstallBtn.setAttribute("aria-label", `Uninstall ${appName}`);
     uninstallBtn.disabled = !state.device?.sdPresent || state.launching.has(app.id);
@@ -935,6 +970,7 @@ function buildInstallButton(app) {
     openBtn.type = "button";
     openBtn.className = "btn primary btn-sm app-open-btn";
     openBtn.dataset.action = "open";
+    openBtn.dataset.focusKey = `app:${app.id}:open`;
     openBtn.textContent = state.launching.has(app.id) ? "Opening…" : "Open on Flipper";
     if (appName) openBtn.setAttribute("aria-label", `Open ${appName} on Flipper`);
     openBtn.disabled = !state.device?.sdPresent || state.launching.has(app.id);
@@ -947,7 +983,9 @@ function buildInstallButton(app) {
   btn.type = "button";
   btn.className = "btn primary btn-sm app-install-btn";
   btn.dataset.action = "install";
+  btn.dataset.focusKey = `app:${app.id}:install`;
   btn.textContent = "Install to SD";
+  if (appName) btn.setAttribute("aria-label", `Install to SD: ${appName}`);
   const ready = Boolean(state.session && state.device?.sdPresent && !state.catalogFallback);
   btn.disabled = !ready;
   if (state.catalogFallback) {
@@ -964,6 +1002,8 @@ function buildInstallButton(app) {
 function findAppRow(appId) {
   const list = $("app-list");
   if (!list) return null;
+  const cached = rowCache.get(appId);
+  if (cached) return cached.parentNode === list ? cached : null;
   for (const el of list.children) {
     if (el.dataset?.appId === appId) return el;
   }
@@ -1021,6 +1061,7 @@ function renderAppRow(app) {
   const detailBtn = document.createElement("button");
   detailBtn.type = "button";
   detailBtn.className = "app-detail-trigger";
+  detailBtn.dataset.focusKey = `app:${app.id}:detail`;
   detailBtn.textContent = app.name;
   detailBtn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -1067,6 +1108,7 @@ function renderAppRow(app) {
 
   const dl = document.createElement("a");
   dl.className = "app-download";
+  dl.dataset.focusKey = `app:${app.id}:download`;
   dl.href = downloadUrlFor(app);
   dl.download = app.file || "";
   dl.textContent = "Download .fap";
@@ -1086,9 +1128,9 @@ function renderAppRow(app) {
   return row;
 }
 
-function patchAppRow(appId) {
+function patchAppRow(appId, appObj = null) {
   const row = findAppRow(appId);
-  const app = state.apps.find((a) => a.id === appId);
+  const app = appObj || state.apps.find((a) => a.id === appId);
   if (!row || !app) {
     renderDetailModalIfOpen(appId);
     return;
@@ -1135,8 +1177,21 @@ function patchAppRow(appId) {
 
 // ---- App Detail Modal ----------------------------------------------------
 
+const detailDialogFocus = createDialogFocus({
+  container: () => $("app-list"),
+  fallback: () => appToolbarFallbacks(),
+});
+
 function isDialogOpen(dialog) {
   return Boolean(dialog && (dialog.open || dialog.hasAttribute("open")));
+}
+
+function isDetailModalOpenFor(appId) {
+  return (
+    state.detailAppId === appId &&
+    isDialogOpen($("app-detail-dialog")) &&
+    Boolean($("app-detail-error"))
+  );
 }
 
 function renderDetailModalActions(app) {
@@ -1153,24 +1208,33 @@ function renderDetailModalActions(app) {
     }
   }
   if (!actionsEl) return;
-  actionsEl.textContent = "";
+
+  const active = document.activeElement;
+  const hadActionFocus = Boolean(active && actionsEl.contains(active));
+  const prevKey = hadActionFocus ? captureFocusKey(actionsEl) : null;
 
   const dl = document.createElement("a");
   dl.className = "btn btn-sm app-detail-download";
+  dl.dataset.focusKey = `detail:${app.id}:download`;
   dl.href = downloadUrlFor(app);
   dl.download = app.file || "";
   dl.textContent = "Download .fap";
   const appName = app.name || app.id || app.file;
   if (appName) dl.setAttribute("aria-label", `Download .fap for ${appName}`);
   dl.addEventListener("click", () => track("apps_download", { app: app.id, category: app.category }));
-  actionsEl.append(dl);
 
   const right = document.createElement("div");
   right.className = "app-detail-actions-right";
-  if (isWebSerialAvailable()) {
-    right.append(...buildInstallButton(app));
+  const newBtns = isWebSerialAvailable() ? buildInstallButton(app) : [];
+  right.append(...newBtns);
+
+  actionsEl.textContent = "";
+  actionsEl.append(dl, right);
+
+  if (hadActionFocus) {
+    const firstEnabled = newBtns.find((b) => isFocusable(b)) || null;
+    restoreFocusKey(actionsEl, prevKey, [firstEnabled, dl, $("app-detail-close")]);
   }
-  actionsEl.append(right);
 }
 
 function renderDetailModalIfOpen(appId) {
@@ -1181,11 +1245,39 @@ function renderDetailModalIfOpen(appId) {
   if (app) renderDetailModalActions(app);
 }
 
+function renderDetailScreenshots(app, screenshots) {
+  const shotsEl = $("app-detail-screenshots");
+  if (!shotsEl) return;
+  shotsEl.textContent = "";
+  const shots = Array.isArray(screenshots) ? screenshots.map(safeHttpUrl).filter(Boolean).slice(0, 6) : [];
+  if (shots.length) {
+    shots.forEach((url, idx) => {
+      const frame = document.createElement("div");
+      frame.className = "lcd-screen";
+      const img = document.createElement("img");
+      img.className = "app-screenshot";
+      img.src = url;
+      img.alt = `${app.name || app.id} screenshot ${idx + 1}`;
+      img.loading = "lazy";
+      img.decoding = "async";
+      frame.append(img);
+      shotsEl.append(frame);
+    });
+    shotsEl.hidden = false;
+  } else {
+    shotsEl.hidden = true;
+  }
+}
+
 function applyDetailEnrichment(app, detail) {
   if (!detail || state.detailAppId !== app.id) return;
   const descEl = $("app-detail-desc");
   if (descEl && detail.description) {
     descEl.textContent = detail.description;
+  }
+  const detailShots = Array.isArray(detail.screenshots) ? detail.screenshots.map(safeHttpUrl).filter(Boolean) : [];
+  if (detailShots.length) {
+    renderDetailScreenshots(app, detailShots);
   }
   const linksEl = $("app-detail-links");
   const sourceUrl = safeHttpUrl(detail.source_url) || safeHttpUrl(app.source_url);
@@ -1206,7 +1298,6 @@ async function openAppDetail(app, triggerEl = null) {
   if (!dialog || !app) return;
 
   state.detailAppId = app.id;
-  state.detailTriggerEl = triggerEl || document.activeElement;
 
   const iconBox = $("app-detail-icon");
   if (iconBox) {
@@ -1234,28 +1325,7 @@ async function openAppDetail(app, triggerEl = null) {
     metaEl.textContent = metaParts.join(" · ");
   }
 
-  const shotsEl = $("app-detail-screenshots");
-  if (shotsEl) {
-    shotsEl.textContent = "";
-    const shots = Array.isArray(app.screenshots) ? app.screenshots.map(safeHttpUrl).filter(Boolean).slice(0, 6) : [];
-    if (shots.length) {
-      shots.forEach((url, idx) => {
-        const frame = document.createElement("div");
-        frame.className = "lcd-screen";
-        const img = document.createElement("img");
-        img.className = "app-screenshot";
-        img.src = url;
-        img.alt = `${app.name || app.id} screenshot ${idx + 1}`;
-        img.loading = "lazy";
-        img.decoding = "async";
-        frame.append(img);
-        shotsEl.append(frame);
-      });
-      shotsEl.hidden = false;
-    } else {
-      shotsEl.hidden = true;
-    }
-  }
+  renderDetailScreenshots(app, app.screenshots);
 
   const descEl = $("app-detail-desc");
   if (descEl) {
@@ -1282,15 +1352,8 @@ async function openAppDetail(app, triggerEl = null) {
   renderDetailModalActions(app);
 
   if (!isDialogOpen(dialog)) {
-    if (typeof dialog.showModal === "function") {
-      try {
-        dialog.showModal();
-      } catch {
-        dialog.setAttribute("open", "");
-      }
-    } else {
-      dialog.setAttribute("open", "");
-    }
+    dialog.hidden = false;
+    detailDialogFocus.open(dialog, { trigger: triggerEl });
   }
 
   const closeBtn = $("app-detail-close");
@@ -1318,21 +1381,8 @@ async function openAppDetail(app, triggerEl = null) {
 function closeAppDetail() {
   const dialog = $("app-detail-dialog");
   if (!dialog || !isDialogOpen(dialog)) return;
-  if (typeof dialog.close === "function") {
-    try {
-      dialog.close();
-    } catch {
-      dialog.removeAttribute("open");
-    }
-  } else {
-    dialog.removeAttribute("open");
-  }
-  const trigger = state.detailTriggerEl;
   state.detailAppId = null;
-  state.detailTriggerEl = null;
-  if (trigger && typeof trigger.focus === "function" && trigger.isConnected) {
-    trigger.focus();
-  }
+  detailDialogFocus.close(dialog);
 }
 
 function setupDetailDialog() {
@@ -1346,6 +1396,9 @@ function setupDetailDialog() {
   dialog.addEventListener("cancel", (e) => {
     e.preventDefault();
     closeAppDetail();
+  });
+  dialog.addEventListener("close", () => {
+    state.detailAppId = null;
   });
   dialog.addEventListener("click", (e) => {
     if (e.target === dialog) closeAppDetail();
@@ -1368,16 +1421,51 @@ function renderEmptyStatus() {
   }
 }
 
-function renderApps() {
+function nearestAppRowControl(list, rowIndex) {
+  if (!list) return null;
+  const rows = [...list.querySelectorAll(".app-row")];
+  if (!rows.length) return null;
+  const startIdx = rowIndex >= 0 ? Math.min(rowIndex, rows.length - 1) : 0;
+  for (let offset = 0; offset < rows.length; offset++) {
+    const indices = offset === 0 ? [startIdx] : [startIdx + offset, startIdx - offset];
+    for (const idx of indices) {
+      if (idx < 0 || idx >= rows.length) continue;
+      for (const el of rows[idx].querySelectorAll("button, a[href]")) {
+        if (isFocusable(el)) return el;
+      }
+    }
+  }
+  return null;
+}
+
+function appToolbarFallbacks() {
+  return [document.querySelector(".status-filter-btn.active"), $("app-search")];
+}
+
+function renderApps({ patchMounted = false, updateChrome = true, announceDebounceMs = 300 } = {}) {
+  cancelPendingSearchRender();
   const list = $("app-list");
   if (!list) return;
-  list.textContent = "";
-  if (!state.catalogLoaded) return;
+  const active = document.activeElement;
+  const hadListFocus = Boolean(active && list.contains(active));
+  const prevKey = hadListFocus ? captureFocusKey(list) : null;
+  const prevRow = hadListFocus ? active.closest(".app-row") : null;
+  const prevAppId = prevRow?.dataset?.appId || null;
+  const prevRowIdx = prevRow ? [...list.querySelectorAll(".app-row")].indexOf(prevRow) : -1;
 
-  renderStatusBar();
-  renderCategoryFilters();
+  if (!state.catalogLoaded) {
+    if (list.children.length) list.replaceChildren();
+    if (hadListFocus) restoreFocusKey(null, null, appToolbarFallbacks());
+    return;
+  }
+
+  if (updateChrome) {
+    renderStatusBar();
+    renderCategoryFilters();
+  }
 
   if (!state.apps.length) {
+    if (list.children.length) list.replaceChildren();
     announcePolite("");
     if (state.catalogFallback && state.catalogNotice) {
       setStatus("catalog-status", state.catalogNotice, "warn");
@@ -1389,6 +1477,7 @@ function renderApps() {
         "No release app catalog is published yet. Use the SDK rebuild panel below to compile any .fap for Flipware.",
       );
     }
+    if (hadListFocus) restoreFocusKey(null, null, appToolbarFallbacks());
     return;
   }
 
@@ -1400,8 +1489,10 @@ function renderApps() {
   });
   const visible = sortApps(filtered, state.sortBy);
   if (!visible.length) {
+    if (list.children.length) list.replaceChildren();
     announcePolite("");
     renderEmptyStatus();
+    if (hadListFocus) restoreFocusKey(null, null, appToolbarFallbacks());
     return;
   }
 
@@ -1413,9 +1504,59 @@ function renderApps() {
     setStatus("catalog-status", "");
   }
 
-  const frag = document.createDocumentFragment();
-  for (const app of visible) frag.append(renderAppRow(app));
-  list.append(frag);
+  const desiredNodes = [];
+  const desiredSet = new Set();
+  const needsPatch = [];
+
+  for (const app of visible) {
+    let row = rowCache.get(app.id);
+    let isNew = false;
+    if (!row) {
+      row = renderAppRow(app);
+      rowCache.set(app.id, row);
+      isNew = true;
+    }
+    const wasMounted = row.parentNode === list;
+    desiredNodes.push(row);
+    desiredSet.add(row);
+    if (!isNew && (patchMounted || !wasMounted)) {
+      needsPatch.push(app);
+    }
+  }
+
+  for (const child of [...list.children]) {
+    if (!desiredSet.has(child)) {
+      child.remove();
+    }
+  }
+
+  if (list.children.length === 0) {
+    const frag = document.createDocumentFragment();
+    for (const row of desiredNodes) frag.append(row);
+    list.append(frag);
+  } else {
+    let cursor = list.firstElementChild;
+    for (const row of desiredNodes) {
+      if (row === cursor) {
+        cursor = cursor.nextElementSibling;
+      } else {
+        list.insertBefore(row, cursor);
+      }
+    }
+  }
+
+  for (const app of needsPatch) {
+    patchAppRow(app.id, app);
+  }
+
+  if (hadListFocus) {
+    const sameRow = prevAppId ? findAppRow(prevAppId) : null;
+    restoreFocusKey(list, prevKey, [
+      sameRow?.querySelector(".app-download") || null,
+      nearestAppRowControl(list, prevRowIdx),
+      ...appToolbarFallbacks(),
+    ]);
+  }
 
   const noun = visible.length === 1 ? "app" : "apps";
   const parts = [`Showing ${visible.length} ${noun}`];
@@ -1424,7 +1565,7 @@ function renderApps() {
   if (state.category && state.category !== "All") parts.push(`in ${state.category}`);
   const q = state.query.trim();
   if (q) parts.push(`matching "${q}"`);
-  announcePolite(parts.join(" "), { debounceMs: 300 });
+  announcePolite(parts.join(" "), { debounceMs: announceDebounceMs });
 }
 
 // ---- Catalog Loading -----------------------------------------------------
@@ -1484,6 +1625,7 @@ async function loadCatalog() {
     state.apiVersion = data.api_version || "88.3";
     state.sdkAsset = data.sdk_asset || null;
     state.sdkUrl = data.sdk_url || null;
+    rowCache.clear();
     state.apps = Array.isArray(data.apps) ? data.apps : [];
     state.catalogFallback = false;
     state.catalogNotice = "";
@@ -1493,7 +1635,6 @@ async function loadCatalog() {
     log("info", `Loaded ${state.apps.length} catalog app(s) for ${state.tag || "untagged"} (API ${state.apiVersion})`);
     renderSdkPanel();
     renderDeviceBar();
-    renderStatusBar();
     renderApps();
     if (state.session && state.device?.sdPresent) {
       await refreshInstalled();
@@ -1510,6 +1651,7 @@ async function loadCatalog() {
     state.apiVersion = fallback.api_version || "88.3";
     state.sdkAsset = fallback.sdk_asset;
     state.sdkUrl = fallback.sdk_url;
+    rowCache.clear();
     state.apps = fallback.apps;
     state.catalogFallback = true;
     state.catalogNotice = fallback.tag
@@ -1519,7 +1661,6 @@ async function loadCatalog() {
     log("info", `Loaded ${state.apps.length} fallback .fap asset(s) from GitHub release ${state.tag || "unknown"}`);
     renderSdkPanel();
     renderDeviceBar();
-    renderStatusBar();
     renderApps();
   } catch (ghErr) {
     log("error", `Loading catalog: ${siteError.message}; GitHub fallback: ${ghErr.message}`);
@@ -1570,7 +1711,7 @@ function init() {
   if (searchInput) {
     searchInput.addEventListener("input", (e) => {
       state.query = e.target.value;
-      renderApps();
+      scheduleSearchRender();
     });
   }
 
@@ -1578,7 +1719,7 @@ function init() {
   if (sortSelect) {
     sortSelect.addEventListener("change", (e) => {
       state.sortBy = e.target.value || "popular";
-      renderApps();
+      renderApps({ updateChrome: false });
     });
   }
 
@@ -1586,7 +1727,6 @@ function init() {
   for (const btn of filterButtons) {
     btn.addEventListener("click", () => {
       state.category = btn.dataset.category || "All";
-      renderCategoryFilters();
       renderApps();
     });
   }
@@ -1595,7 +1735,6 @@ function init() {
   for (const btn of statusButtons) {
     btn.addEventListener("click", () => {
       state.statusFilter = btn.dataset.status || "all";
-      syncStatusFilterButtons();
       renderApps();
     });
   }
@@ -1607,6 +1746,7 @@ function init() {
 
   setupDetailDialog();
   setupSdkCopy();
+  initLogToolbar({ filename: "flipware-apps-log.txt" });
   renderSdkPanel();
   renderDeviceBar();
   renderStatusBar();

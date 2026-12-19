@@ -109,6 +109,8 @@ static void subghz_scene_receiver_update_statusbar(void* context) {
 
     subghz_view_receiver_set_radio_device_type(
         subghz->subghz_receiver, subghz_txrx_radio_device_get(subghz->txrx));
+    subghz_view_receiver_set_plugins_skipped(
+        subghz->subghz_receiver, subghz_txrx_plugins_get_skipped_count(subghz->txrx));
 }
 
 void subghz_scene_receiver_callback(SubGhzCustomEvent event, void* context) {
@@ -277,6 +279,12 @@ void subghz_scene_receiver_on_enter(void* context) {
         subghz_history_reset(history);
         subghz_rx_key_state_set(subghz, SubGhzRxKeyStateStart);
         subghz->idx_menu_chosen = 0;
+    } else {
+        subghz_txrx_set_preset_internal(
+            subghz->txrx,
+            subghz->last_settings->frequency,
+            subghz->last_settings->preset_index,
+            subghz->last_settings->tx_power);
     }
 
     subghz_view_receiver_set_mode(subghz->subghz_receiver, SubGhzViewReceiverModeLive);

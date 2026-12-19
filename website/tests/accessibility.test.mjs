@@ -183,7 +183,9 @@ test("update, files, and asset-packs pages share consistent primary navigation l
     ["Apps", "/apps/"],
     ["Files", "/files/"],
     ["CLI", "/cli/"],
+    ["NFC", "/nfc/"],
     ["Asset Packs", "/asset-packs/"],
+    ["Paint", "/paint/"],
     ["Demo", "/demo/"],
     ["VGM Viewer", "/vgm/"],
     ["Features", "/#features"],
@@ -221,8 +223,12 @@ test("faq #stuck lists inline DFU recovery steps, qFlipper Repair, and recovery 
     "#stuck links to Official Firmware recovery guide",
   );
   assert.ok(
-    hrefs.some((h) => /documentation\/KeyCombo\.md$/.test(h || "")),
-    "#stuck links to documentation/KeyCombo.md",
+    hrefs.some((h) => h === "/docs/key-combo/"),
+    "#stuck links to /docs/key-combo/",
+  );
+  assert.ok(
+    hrefs.some((h) => h === "/docs/install/#if-it-goes-wrong"),
+    "#stuck links to /docs/install/#if-it-goes-wrong",
   );
 });
 
@@ -254,6 +260,7 @@ test("faq #bug and /docs/ link to the issue chooser and never to the disabled Gi
 test("scrollable tool regions are keyboard-focusable with named region landmarks and focus-visible styles", () => {
   const scrollableRegions = [
     { file: "apps/index.html", url: "https://flipware-fw.dev/apps/", selector: "#sdk-command" },
+    { file: "apps/index.html", url: "https://flipware-fw.dev/apps/", selector: "#app-detail-desc" },
     { file: "files/index.html", url: "https://flipware-fw.dev/files/", selector: ".file-table-wrap" },
   ];
 
@@ -290,6 +297,11 @@ test("scrollable tool regions are keyboard-focusable with named region landmarks
     css,
     /\.hostauth-cmd code:focus-visible,\s*\.file-table-wrap:focus-visible,\s*\.table:focus-visible,\s*pre:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*2px;/,
     "style.css applies shared accent focus-visible outline to pre, .hostauth-cmd code, .file-table-wrap, and .table",
+  );
+  assert.match(
+    css,
+    /\.app-detail-desc:focus-visible\b[^{]*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*2px;/,
+    "style.css applies accent focus-visible outline to .app-detail-desc",
   );
 });
 
@@ -549,4 +561,157 @@ test("docs search result marks meet WCAG 4.5:1 contrast in both themes and focus
   const lastResultMatch = css.match(/\.docs-result-item:last-child\s+\.docs-result-link\s*\{([^}]*)\}/);
   assert.ok(lastResultMatch, "style.css rounds bottom corners on .docs-result-item:last-child .docs-result-link");
   assert.match(lastResultMatch[1], /\bborder-radius\s*:\s*0 0 9px 9px\s*;/);
+});
+
+test("asset-packs uses Flipware menu path and onboarding pages link to on-site /docs/ pages", () => {
+  const packsDoc = loadPage(pages.find((p) => p.file === "asset-packs/index.html"));
+  const packsText = packsDoc.querySelector(".small-print")?.textContent || "";
+  assert.match(packsText, /Flipware\s*>\s*Interface\s*>\s*Graphics\s*>\s*Asset Pack/);
+  assert.doesNotMatch(packsText, /Momentum\s*>\s*Interface\s*>\s*Asset Pack/);
+
+  const homeDoc = loadPage(pages.find((p) => p.file === "index.html"));
+  const homeGuide = homeDoc.querySelector('a[data-cta="install_guide"]');
+  assert.equal(homeGuide?.getAttribute("href"), "/docs/install/");
+
+  const faqDoc = loadPage(pages.find((p) => p.file === "faq/index.html"));
+  const faqHrefs = [...faqDoc.querySelectorAll(".faq a")].map((a) => a.getAttribute("href"));
+  assert.ok(faqHrefs.includes("/docs/install/"), "faq links to /docs/install/");
+  assert.ok(faqHrefs.includes("/docs/passkeys/"), "faq links to /docs/passkeys/");
+  assert.ok(faqHrefs.includes("/docs/key-combo/"), "faq links to /docs/key-combo/");
+  assert.ok(faqHrefs.includes("/docs/install/#if-it-goes-wrong"), "faq links to /docs/install/#if-it-goes-wrong");
+  assert.ok(
+    !faqHrefs.some((h) => /github\.com\/calvingunther66\/flipware\/blob\/dev\/documentation\//i.test(h || "")),
+    "faq has no GitHub blob/dev/documentation links",
+  );
+
+  const vgmDoc = loadPage(pages.find((p) => p.file === "vgm/index.html"));
+  assert.equal(
+    vgmDoc.getElementById("vgm-update-guide")?.getAttribute("href"),
+    "/docs/install/#install-video-game-module-firmware",
+  );
+});
+
+test("docs code blocks use inset focus outlines and sticky nav containers pad focus rings", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  const docCodePreMatch = css.match(/(?:^|\n)\.doc-code\s+pre\s*\{([^}]*)\}/);
+  assert.ok(docCodePreMatch, "style.css defines .doc-code pre");
+  assert.match(docCodePreMatch[1], /\bborder-radius\s*:\s*0 0 9px 9px\s*;/);
+
+  const docCodeFocusMatch = css.match(/(?:^|\n)\.doc-code\s+pre:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(docCodeFocusMatch, "style.css defines .doc-code pre:focus-visible");
+  assert.match(docCodeFocusMatch[1], /\boutline\s*:\s*2px solid var\(--accent\)\s*;/);
+  assert.match(docCodeFocusMatch[1], /\boutline-offset\s*:\s*-2px\s*;/);
+
+  const navLinkFocusMatch = css.match(
+    /\.docs-nav-overview a:focus-visible,\s*\.docs-nav-list li a:focus-visible,\s*\.docs-toc nav a:focus-visible\s*\{([^}]*)\}/,
+  );
+  assert.ok(navLinkFocusMatch, "style.css defines consistent :focus-visible outline for docs sidebar and TOC links");
+  assert.match(navLinkFocusMatch[1], /\boutline\s*:\s*2px solid var\(--accent\)\s*;/);
+  assert.match(navLinkFocusMatch[1], /\boutline-offset\s*:\s*2px\s*;/);
+
+  const desktopSidebarMatch = css.match(
+    /@media\s*\(min-width:\s*900px\)\s*\{[\s\S]*?\.docs-sidebar\s*\{([^}]*)\}/,
+  );
+  assert.ok(desktopSidebarMatch, "style.css defines desktop .docs-sidebar rule");
+  const sidebarPadMatch = desktopSidebarMatch[1].match(/\bpadding\s*:\s*(\d+)px\s*;/);
+  assert.ok(
+    sidebarPadMatch && Number(sidebarPadMatch[1]) >= 4,
+    "desktop .docs-sidebar sets at least 4px padding so focus outlines are not clipped",
+  );
+
+  const desktopTocMatch = css.match(
+    /@media\s*\(min-width:\s*1120px\)\s*\{[\s\S]*?\.docs-toc\s*\{([^}]*)\}/,
+  );
+  assert.ok(desktopTocMatch, "style.css defines desktop .docs-toc rule");
+  const tocPadMatch = desktopTocMatch[1].match(/\bpadding\s*:\s*(\d+)px\s*;/);
+  assert.ok(
+    tocPadMatch && Number(tocPadMatch[1]) >= 4,
+    "desktop .docs-toc sets at least 4px padding so focus outlines are not clipped",
+  );
+
+  const expectedCodePages = [
+    "docs/app-manifests/index.html",
+    "docs/expansion-modules/index.html",
+    "docs/host-auth/index.html",
+    "docs/install/index.html",
+    "docs/ota/index.html",
+    "docs/vgm-usb-display/index.html",
+  ];
+  let totalDocCodePre = 0;
+  for (const file of expectedCodePages) {
+    const doc = loadPage(pages.find((p) => p.file === file));
+    const blocks = doc.querySelectorAll('.doc-code pre[tabindex="0"]');
+    assert.ok(blocks.length > 0, `${file}: contains focusable .doc-code pre[tabindex="0"]`);
+    totalDocCodePre += blocks.length;
+  }
+  assert.equal(totalDocCodePre, 9, "expected 9 focusable .doc-code pre blocks across the 6 docs pages");
+});
+
+test("editor dialog title, waveform flex controls, and pulse tooltip reflow at 320px without clipping", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  const editorTitleMatch = css.match(/\.editor-header\s+\.modal-title\s*\{([^}]*)\}/);
+  assert.ok(editorTitleMatch, "style.css defines .editor-header .modal-title");
+  assert.match(editorTitleMatch[1], /\bmin-width\s*:\s*0\b/, ".editor-header .modal-title sets min-width: 0");
+  assert.match(editorTitleMatch[1], /\bmax-width\s*:\s*100%(?:\s|;|$)/, ".editor-header .modal-title sets max-width: 100%");
+  assert.match(
+    editorTitleMatch[1],
+    /\boverflow-wrap\s*:\s*anywhere\b/,
+    ".editor-header .modal-title wraps long unbroken filenames",
+  );
+
+  for (const [selector, pattern] of [
+    [".waveform-panel", /(?:^|\n)\.waveform-panel\s*\{([^}]*)\}/],
+    [".waveform-title-group", /(?:^|\n)\.waveform-title-group\s*\{([^}]*)\}/],
+    [".waveform-controls", /(?:^|\n)\.waveform-controls\s*\{([^}]*)\}/],
+    [".waveform-select", /(?:^|\n)\.waveform-select\s*\{([^}]*)\}/],
+  ]) {
+    const match = css.match(pattern);
+    assert.ok(match, `style.css defines ${selector}`);
+    assert.match(match[1], /\bmin-width\s*:\s*0\b/, `${selector} sets min-width: 0 for flex shrinking`);
+  }
+
+  const waveformSelectMatch = css.match(/(?:^|\n)\.waveform-select\s*\{([^}]*)\}/);
+  assert.ok(waveformSelectMatch, "style.css defines .waveform-select");
+  assert.match(waveformSelectMatch[1], /\bmax-width\s*:\s*100%(?:\s|;|$)/, ".waveform-select bounds width to 100%");
+  assert.match(waveformSelectMatch[1], /\bmargin\s*:\s*0\b/, ".waveform-select resets extra global select margin");
+
+  const waveformMetaMatch = css.match(/(?:^|\n)\.waveform-meta\s*\{([^}]*)\}/);
+  assert.ok(waveformMetaMatch, "style.css defines .waveform-meta");
+  assert.match(
+    waveformMetaMatch[1],
+    /\boverflow-wrap\s*:\s*anywhere\b/,
+    ".waveform-meta wraps long signal metadata",
+  );
+
+  const tooltipMatch = css.match(/(?:^|\n)\.waveform-tooltip\s*\{([^}]*)\}/);
+  assert.ok(tooltipMatch, "style.css defines .waveform-tooltip");
+  assert.doesNotMatch(
+    tooltipMatch[1],
+    /\bwhite-space\s*:\s*nowrap\b/,
+    ".waveform-tooltip must not force single-line nowrap",
+  );
+  assert.doesNotMatch(
+    tooltipMatch[1],
+    /\boverflow\s*:\s*hidden\b/,
+    ".waveform-tooltip must not clip pulse readouts with overflow: hidden",
+  );
+  assert.doesNotMatch(
+    tooltipMatch[1],
+    /\btext-overflow\s*:\s*ellipsis\b/,
+    ".waveform-tooltip must not truncate pulse readouts with ellipsis",
+  );
+  assert.match(tooltipMatch[1], /\bwhite-space\s*:\s*normal\b/, ".waveform-tooltip allows multi-line wrapping");
+  assert.match(tooltipMatch[1], /\boverflow-wrap\s*:\s*anywhere\b/, ".waveform-tooltip wraps long tokens");
+  assert.match(tooltipMatch[1], /\bmin-width\s*:\s*0\b/, ".waveform-tooltip sets min-width: 0");
+
+  const tooltipTextMatch = css.match(/(?:^|\n)#waveform-tooltip-text\s*\{([^}]*)\}/);
+  assert.ok(tooltipTextMatch, "style.css defines #waveform-tooltip-text");
+  assert.match(tooltipTextMatch[1], /\bmin-width\s*:\s*0\b/, "#waveform-tooltip-text sets min-width: 0");
+  assert.match(
+    tooltipTextMatch[1],
+    /\boverflow-wrap\s*:\s*anywhere\b/,
+    "#waveform-tooltip-text wraps cleanly inside flex container",
+  );
 });

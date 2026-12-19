@@ -52,6 +52,12 @@ function rank(name) {
 
 const HOSTAUTH_CMD = "flipware-auth enroll && flipware-auth watch";
 
+function releaseLabel(release) {
+  const name = typeof release?.name === "string" ? release.name.trim() : "";
+  if (name) return name;
+  return typeof release?.tag === "string" ? release.tag.trim() : "";
+}
+
 function buildHostAuthPanel(release) {
   const matched = HOSTAUTH_PLATFORMS.map((p) => ({
     platform: p,
@@ -60,6 +66,7 @@ function buildHostAuthPanel(release) {
 
   if (!matched.length) return null;
 
+  const relLabel = releaseLabel(release);
   const grid = el("div", { class: "hostauth-grid" });
   for (const { platform, asset } of matched) {
     const label = asset.name;
@@ -86,7 +93,15 @@ function buildHostAuthPanel(release) {
     );
   }
 
-  const copyBtn = el("button", { type: "button", class: "copy-inline" }, "Copy");
+  const copyBtn = el(
+    "button",
+    {
+      type: "button",
+      class: "copy-inline",
+      "aria-label": relLabel ? `Copy host sign-in CLI command for ${relLabel}` : "Copy host sign-in CLI command",
+    },
+    "Copy",
+  );
   copyBtn.addEventListener("click", () => {
     const clip = globalThis.navigator?.clipboard;
     if (clip && typeof clip.writeText === "function") {
@@ -110,13 +125,24 @@ function buildHostAuthPanel(release) {
   const cmdBox = el(
     "div",
     { class: "hostauth-cmd" },
-    el("code", { tabindex: "0", role: "region", "aria-label": "Host sign-in CLI command" }, HOSTAUTH_CMD),
+    el(
+      "code",
+      {
+        tabindex: "0",
+        role: "group",
+        "aria-label": relLabel ? `Host sign-in CLI command for ${relLabel}` : "Host sign-in CLI command",
+      },
+      HOSTAUTH_CMD,
+    ),
     copyBtn,
   );
 
   return el(
     "section",
-    { class: "hostauth-panel", "aria-label": `Host sign-in desktop CLI for ${release.name}` },
+    {
+      class: "hostauth-panel",
+      "aria-label": relLabel ? `Host sign-in desktop CLI for ${relLabel}` : "Host sign-in desktop CLI",
+    },
     el("h3", { class: "hostauth-title" }, "Host sign-in desktop CLI (flipware-auth)"),
     el(
       "p",
@@ -152,9 +178,22 @@ function show(releases) {
     const notes = el("div", { class: "notes" });
     // render() escapes everything and keeps only http(s) links.
     notes.innerHTML = r.notes ? render(r.notes, { headingOffset: 1 }) : "<p>No notes.</p>";
+    const label = releaseLabel(r);
+    const qualify = (text) => (label ? `${text} for ${label}` : text);
     const assets = el("div", { class: "assets" });
     if (r.package) {
-      assets.append(el("a", { class: "btn primary", href: "/update/?tag=" + encodeURIComponent(r.tag), "data-cta": "release_install" }, "Install in browser"));
+      assets.append(
+        el(
+          "a",
+          {
+            class: "btn primary",
+            href: "/update/?tag=" + encodeURIComponent(r.tag),
+            "data-cta": "release_install",
+            ...(label ? { "aria-label": qualify("Install in browser") } : {}),
+          },
+          "Install in browser",
+        ),
+      );
       const mobileUrl = buildMobileInstallUrl(r, window.location?.origin);
       if (mobileUrl) {
         assets.append(
@@ -166,6 +205,7 @@ function show(releases) {
               target: "_blank",
               rel: "noopener",
               "data-cta": "release_install_mobile",
+              ...(label ? { "aria-label": qualify("Install on Mobile (Bluetooth)") } : {}),
             },
             "Install on Mobile (Bluetooth)",
           ),
@@ -177,9 +217,24 @@ function show(releases) {
       assets.append(el("a", { class: "btn", href: "/vgm/", "data-cta": "release_vgm_viewer" }, "Open VGM Viewer"));
     }
     for (const a of [...(r.assets || [])].filter((a) => rank(a.name) < 99).sort((x, y) => rank(x.name) - rank(y.name))) {
-      assets.append(el("a", { class: "btn", href: a.url }, `${a.name}${a.size && a.size >= 104858 ? ` (${mb(a.size)})` : ""}`));
+      const assetText = `${a.name}${a.size && a.size >= 104858 ? ` (${mb(a.size)})` : ""}`;
+      const assetAttrs = { class: "btn", href: a.url };
+      if (label && (!r.tag || !a.name.includes(r.tag))) {
+        assetAttrs["aria-label"] = qualify(assetText);
+      }
+      assets.append(el("a", assetAttrs, assetText));
     }
-    assets.append(el("a", { class: "btn", href: r.url }, "On GitHub"));
+    assets.append(
+      el(
+        "a",
+        {
+          class: "btn",
+          href: r.url,
+          ...(label ? { "aria-label": qualify("On GitHub") } : {}),
+        },
+        "On GitHub",
+      ),
+    );
     const firmwareBlock = el(
       "div",
       { class: "firmware-packages" },

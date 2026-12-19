@@ -96,9 +96,32 @@ void ibutton_worker_read_start(iButtonWorker* worker, iButtonKey* key) {
         furi_message_queue_put(worker->messages, &message, FuriWaitForever) == FuriStatusOk);
 }
 
+static bool ibutton_worker_can_write(
+    iButtonWorker* worker,
+    const iButtonKey* key,
+    iButtonProtocolFeature feature) {
+    const iButtonProtocolId id = ibutton_key_get_protocol_id(key);
+    if(id == iButtonProtocolIdInvalid) {
+        return false;
+    }
+
+    if(!(ibutton_protocols_get_features(worker->protocols, id) & feature)) {
+        return false;
+    }
+
+    return ibutton_protocols_is_valid(worker->protocols, key);
+}
+
 void ibutton_worker_write_id_start(iButtonWorker* worker, iButtonKey* key) {
     furi_check(worker);
     furi_check(key);
+
+    if(!ibutton_worker_can_write(worker, key, iButtonProtocolFeatureWriteId)) {
+        if(worker->write_cb) {
+            worker->write_cb(worker->cb_ctx, iButtonWorkerWriteCannotWrite);
+        }
+        return;
+    }
 
     iButtonMessage message = {.type = iButtonMessageWriteId, .data.key = key};
 
@@ -109,6 +132,13 @@ void ibutton_worker_write_id_start(iButtonWorker* worker, iButtonKey* key) {
 void ibutton_worker_write_copy_start(iButtonWorker* worker, iButtonKey* key) {
     furi_check(worker);
     furi_check(key);
+
+    if(!ibutton_worker_can_write(worker, key, iButtonProtocolFeatureWriteCopy)) {
+        if(worker->write_cb) {
+            worker->write_cb(worker->cb_ctx, iButtonWorkerWriteCannotWrite);
+        }
+        return;
+    }
 
     iButtonMessage message = {.type = iButtonMessageWriteCopy, .data.key = key};
 

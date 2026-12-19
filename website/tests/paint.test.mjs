@@ -1,0 +1,444 @@
+// Tests for /paint/ pixel editor: XBM/BM encoding, dithering algorithms,
+// drawing tools & history, Virtual Display protobuf + RpcSession against
+// MockFlipper (verified with assets/protobuf), and /paint/ page DOM flows.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { JSDOM } from "jsdom";
+
+import {
+  SCREEN_WIDTH,
+  SCREEN_HEIGHT,
+  FRAME_BYTES,
+  encodePixelsToXbm,
+  encodeImageDataToXbm,
+  formatXbmFile,
+  encodeXbmToBm,
+} from "../public/js/flipper/screen.js";
+import {
+  createPixelBuffer,
+  setPixel,
+  getPixel,
+  drawLine,
+  drawRect,
+  floodFill,
+  createHistory,
+  rgbaToGrayscale,
+  ditherThreshold,
+  ditherFloydSteinberg,
+  ditherAtkinson,
+  createFrameThrottler,
+} from "../public/js/flipper/paint.js";
+import { RpcSession, RpcError } from "../public/js/flipper/rpc.js";
+import { initPaintPage } from "../public/js/paint-page.js";
+import { loadProto, MockFlipper } from "./mock-flipper.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const paintHtml = fs.readFileSync(path.join(here, "../public/paint/index.html"), "utf8");
+
+// ---- 1. XBM & BM encoding -----------------------------------------------
+
+test("encodePixelsToXbm packs 128x64 pixels in horizontal LSB-first 1024-byte layout", () => {
+  const pixels = createPixelBuffer();
+  // Row 0: x=0 (bit 0 -> 0x01), x=7 (bit 7 -> 0x80), x=8 (byte 1, bit 0 -> 0x01)
+  setPixel(pixels, 0, 0, 1);
+  setPixel(pixels, 7, 0, 1);
+  setPixel(pixels, 8, 0, 1);
+  // Row 1: x=15 (byte 16 + 1 = 17, bit 7 -> 0x80)
+  setPixel(pixels, 15, 1, 1);
+  // Bottom-right corner: x=127, y=63 -> byte 63*16 + 15 = 1023, bit 7 -> 0x80
+  setPixel(pixels, 127, 63, 1);
+
+  const xbm = encodePixelsToXbm(pixels);
+  assert.equal(xbm.length, FRAME_BYTES);
+  assert.equal(xbm[0], 0x81);
+  assert.equal(xbm[1], 0x01);
+  assert.equal(xbm[17], 0x80);
+  assert.equal(xbm[1023], 0x80);
+
+  // formatXbmFile produces valid C header with 1024 hex bytes
+  const text = formatXbmFile(xbm, "test_art");
+  assert.match(text, /^#define test_art_width 128\n#define test_art_height 64\n/);
+  assert.match(text, /static unsigned char test_art_bits\[\] = \{/);
+  const hexMatches = text.match(/0x[0-9a-f]{2}/g);
+  assert.equal(hexMatches.length, 1024);
+  assert.equal(hexMatches[0], "0x81");
+  assert.equal(hexMatches[1023], "0x80");
+
+  // encodeXbmToBm prepends 0x00 uncompressed marker byte -> 1025 bytes
+  const bm = encodeXbmToBm(xbm);
+  assert.equal(bm.length, 1025);
+  assert.equal(bm[0], 0x00);
+  assert.deepEqual(bm.subarray(1), xbm);
+});
+
+test("encodeImageDataToXbm converts opaque dark RGBA pixels to bit 1 and ignores transparent", () => {
+  const rgba = new Uint8ClampedArray(SCREEN_WIDTH * SCREEN_HEIGHT * 4);
+  // Pixel (0, 0): opaque black -> ink (1)
+  rgba[0] = 0;
+  rgba[1] = 0;
+  rgba[2] = 0;
+  rgba[3] = 255;
+  // Pixel (1, 0): transparent black -> off (0)
+  rgba[4] = 0;
+  rgba[5] = 0;
+  rgba[6] = 0;
+  rgba[7] = 0;
+  // Pixel (2, 0): opaque white -> off (0)
+  rgba[8] = 255;
+  rgba[9] = 255;
+  rgba[10] = 255;
+  rgba[11] = 255;
+
+  const xbm = encodeImageDataToXbm({ data: rgba, width: SCREEN_WIDTH, height: SCREEN_HEIGHT });
+  assert.equal(xbm.length, 1024);
+  assert.equal(xbm[0], 0x01);
+});
+
+// ---- 2. Dithering algorithms --------------------------------------------
+
+test("dithering modes produce 128x64 monochrome bitmaps and respond to threshold & invert", () => {
+  // Horizontal gradient from black (0) on left to white (255) on right
+  const rgba = new Uint8ClampedArray(SCREEN_WIDTH * SCREEN_HEIGHT * 4);
+  for (let y = 0; y < SCREEN_HEIGHT; y++) {
+    for (let x = 0; x < SCREEN_WIDTH; x++) {
+      const v = Math.round((x / (SCREEN_WIDTH - 1)) * 255);
+      const off = (y * SCREEN_WIDTH + x) * 4;
+      rgba[off] = v;
+      rgba[off + 1] = v;
+      rgba[off + 2] = v;
+      rgba[off + 3] = 255;
+    }
+  }
+
+  const gray = rgbaToGrayscale(rgba);
+  assert.equal(gray.length, SCREEN_WIDTH * SCREEN_HEIGHT);
+
+  const countInk = (buf) => buf.reduce((s, v) => s + v, 0);
+
+  const thLow = ditherThreshold(gray, SCREEN_WIDTH, SCREEN_HEIGHT, 64);
+  const thHigh = ditherThreshold(gray, SCREEN_WIDTH, SCREEN_HEIGHT, 192);
+  assert.ok(countInk(thHigh) > countInk(thLow), "higher threshold produces more dark ink pixels");
+
+  const thInv = ditherThreshold(gray, SCREEN_WIDTH, SCREEN_HEIGHT, 128, { invert: true });
+  const thNorm = ditherThreshold(gray, SCREEN_WIDTH, SCREEN_HEIGHT, 128, { invert: false });
+  assert.equal(countInk(thInv) + countInk(thNorm), SCREEN_WIDTH * SCREEN_HEIGHT);
+
+  const fsMid = ditherFloydSteinberg(gray, SCREEN_WIDTH, SCREEN_HEIGHT, 128);
+  const atkMid = ditherAtkinson(gray, SCREEN_WIDTH, SCREEN_HEIGHT, 128);
+  assert.equal(fsMid.length, SCREEN_WIDTH * SCREEN_HEIGHT);
+  assert.equal(atkMid.length, SCREEN_WIDTH * SCREEN_HEIGHT);
+
+  // Mid-gray region in error-diffusion dithers should contain mixed 0/1 pixels,
+  // unlike hard threshold which has a strict vertical edge.
+  let fsTransitions = 0;
+  let atkTransitions = 0;
+  for (let x = 40; x < 88; x++) {
+    if (fsMid[32 * SCREEN_WIDTH + x] !== fsMid[32 * SCREEN_WIDTH + x - 1]) fsTransitions++;
+    if (atkMid[32 * SCREEN_WIDTH + x] !== atkMid[32 * SCREEN_WIDTH + x - 1]) atkTransitions++;
+  }
+  assert.ok(fsTransitions > 10, `expected Floyd-Steinberg error diffusion transitions, got ${fsTransitions}`);
+  assert.ok(atkTransitions > 10, `expected Atkinson error diffusion transitions, got ${atkTransitions}`);
+});
+
+// ---- 3. Drawing tools, history & throttler ------------------------------
+
+test("drawing primitives (line, rect, floodFill, checkerboard) and undo/redo history work accurately", () => {
+  const buf = createPixelBuffer();
+  const hist = createHistory(buf, { limit: 10 });
+
+  drawLine(buf, 0, 0, 4, 0, 1);
+  for (let x = 0; x <= 4; x++) assert.equal(getPixel(buf, x, 0), 1);
+  hist.push(buf);
+
+  drawRect(buf, 10, 10, 14, 14, 1);
+  assert.equal(getPixel(buf, 10, 10), 1);
+  assert.equal(getPixel(buf, 14, 14), 1);
+  assert.equal(getPixel(buf, 12, 12), 0, "outline rect leaves interior empty");
+  hist.push(buf);
+
+  // Flood fill interior of the 5x5 rectangle with checkerboard enabled
+  const filled = floodFill(buf, 12, 12, 1, { checkerboard: true });
+  assert.equal(filled, true);
+  assert.equal(getPixel(buf, 12, 12), 1); // (12+12)%2 === 0
+  assert.equal(getPixel(buf, 11, 12), 0); // (11+12)%2 === 1
+  assert.equal(getPixel(buf, 0, 12), 0, "flood fill stays inside rectangle");
+  hist.push(buf);
+
+  assert.equal(hist.canUndo(), true);
+  const back1 = hist.undo();
+  assert.equal(getPixel(back1, 12, 12), 0);
+  const back2 = hist.undo();
+  assert.equal(getPixel(back2, 10, 10), 0);
+  assert.equal(getPixel(back2, 0, 0), 1);
+
+  assert.equal(hist.canRedo(), true);
+  const fwd = hist.redo();
+  assert.equal(getPixel(fwd, 10, 10), 1);
+});
+
+test("createFrameThrottler coalesces rapid drags and guarantees final frame delivery", async () => {
+  let now = 1000;
+  const timers = new Map();
+  let nextId = 1;
+  const sent = [];
+
+  const throttler = createFrameThrottler(
+    async (frame) => {
+      sent.push(frame);
+    },
+    50,
+    {
+      now: () => now,
+      setTimer: (fn, ms) => {
+        const id = nextId++;
+        timers.set(id, { fn, due: now + ms });
+        return id;
+      },
+      clearTimer: (id) => timers.delete(id),
+    },
+  );
+
+  throttler.schedule("f1");
+  await Promise.resolve();
+  assert.deepEqual(sent, ["f1"]);
+
+  now += 10;
+  throttler.schedule("f2");
+  now += 10;
+  throttler.schedule("f3");
+  now += 10;
+  throttler.schedule("f4");
+  assert.deepEqual(sent, ["f1"], "intermediate frames are coalesced during interval");
+
+  // Advance past throttle window and fire trailing timer
+  now += 30;
+  for (const [id, t] of [...timers]) {
+    if (t.due <= now) {
+      timers.delete(id);
+      t.fn();
+    }
+  }
+  await Promise.resolve();
+  assert.deepEqual(sent, ["f1", "f4"], "trailing frame f4 is delivered");
+});
+
+// ---- 4. Virtual Display RPC against MockFlipper (.proto verified) -------
+
+test("RpcSession Virtual Display lifecycle encodes valid protobufs and sends frames without waiting for reply", async () => {
+  const root = await loadProto();
+  const mock = new MockFlipper(root);
+  const session = new RpcSession(mock, { timeout: 2000 });
+  await session.start();
+
+  const frame1 = new Uint8Array(1024).fill(0xaa);
+  const frame2 = new Uint8Array(1024).fill(0x55);
+
+  await session.startVirtualDisplay({ firstFrame: frame1 });
+  assert.equal(mock.virtualDisplayActive, true);
+  assert.equal(mock.virtualDisplayFrames.length, 1);
+  assert.deepEqual(mock.virtualDisplayFrames[0], frame1);
+
+  // Starting twice surfaces ERROR_VIRTUAL_DISPLAY_ALREADY_STARTED without wedging session
+  await assert.rejects(
+    () => session.startVirtualDisplay(),
+    (err) => err instanceof RpcError && err.status === "ERROR_VIRTUAL_DISPLAY_ALREADY_STARTED",
+  );
+
+  // Invalid frame length is rejected client-side before writing
+  await assert.rejects(() => session.sendVirtualDisplayFrame(new Uint8Array(512)), /1024 bytes/);
+
+  // Outbound guiScreenFrame does not wait for a reply (MockFlipper sends none)
+  await session.sendVirtualDisplayFrame(frame2);
+  assert.equal(session.pending.size, 0, "sendVirtualDisplayFrame must not leave pending RPC entries");
+  assert.equal(mock.virtualDisplayFrames.length, 2);
+  assert.deepEqual(mock.virtualDisplayFrames[1], frame2);
+
+  // Clean stop
+  await session.stopVirtualDisplay();
+  assert.equal(mock.virtualDisplayActive, false);
+
+  // Stopping when not started handles ERROR_VIRTUAL_DISPLAY_NOT_STARTED gracefully
+  await session.stopVirtualDisplay();
+  assert.equal(mock.virtualDisplayActive, false);
+
+  await session.stop();
+});
+
+// ---- 5. /paint/ page DOM interactions & offline/live flows --------------
+
+function setupPaintDom({ serialSupported = false, mockFlipper = null } = {}) {
+  const dom = new JSDOM(paintHtml, { url: "https://flipware-fw.dev/paint/" });
+  const { window } = dom;
+  window.HTMLCanvasElement.prototype.getContext = () => null;
+  const downloads = [];
+
+  class FakeTransport {
+    static supported() {
+      return serialSupported;
+    }
+    static async request() {
+      return new FakeTransport();
+    }
+    static async findKnown() {
+      return [];
+    }
+    async open() {}
+    onData(cb) {
+      mockFlipper?.onData(cb);
+    }
+    onClose() {}
+    async write(data) {
+      return mockFlipper?.write(data);
+    }
+    async close() {}
+  }
+
+  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+
+  const ctrl = initPaintPage(window.document, {
+    win: window,
+    nav: window.navigator,
+    transportClass: FakeTransport,
+    throttleMs: 0,
+    downloadDataUrl: (dataUrl, filename) => downloads.push({ type: "dataUrl", dataUrl, filename }),
+    downloadBlob: (blob, filename) => downloads.push({ type: "blob", blob, filename }),
+  });
+
+  const cleanup = () => {
+    ctrl?.destroy();
+    window.close();
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.HTMLElement = prev.HTMLElement;
+  };
+
+  return { window, document: window.document, ctrl, downloads, cleanup };
+}
+
+test("/paint/ works offline when Web Serial is unsupported: tools, zoom, keyboard, dither, and exports", async () => {
+  const { window, document, ctrl, downloads, cleanup } = setupPaintDom({ serialSupported: false });
+  try {
+    // Offline notice is visible; Connect & Live Preview disabled
+    assert.equal(document.getElementById("paint-serial-note").hidden, false);
+    assert.equal(document.getElementById("paint-connect").disabled, true);
+    assert.equal(document.getElementById("paint-live-toggle").disabled, true);
+
+    // Zoom 1x..8x
+    assert.equal(ctrl.getZoom(), 4);
+    document.getElementById("paint-zoom-in").click();
+    assert.equal(ctrl.getZoom(), 5);
+    assert.equal(document.getElementById("paint-zoom-label").textContent, "5×");
+    for (let i = 0; i < 10; i++) document.getElementById("paint-zoom-out").click();
+    assert.equal(ctrl.getZoom(), 1);
+    assert.equal(document.getElementById("paint-zoom-out").disabled, true);
+
+    // Keyboard drawing on focused canvas
+    const canvas = document.getElementById("paint-canvas");
+    canvas.focus();
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    assert.equal(getPixel(ctrl.getPixels(), 1, 1), 1, "Space drew pixel at (1, 1)");
+    assert.equal(document.getElementById("paint-undo").disabled, false);
+
+    // Undo & Redo
+    document.getElementById("paint-undo").click();
+    assert.equal(getPixel(ctrl.getPixels(), 1, 1), 0);
+    assert.equal(document.getElementById("paint-redo").disabled, false);
+    document.getElementById("paint-redo").click();
+    assert.equal(getPixel(ctrl.getPixels(), 1, 1), 1);
+
+    // Dither dialog flow: open with dark RGBA image, choose threshold, apply
+    const darkRgba = new Uint8ClampedArray(SCREEN_WIDTH * SCREEN_HEIGHT * 4);
+    for (let i = 0; i < darkRgba.length; i += 4) {
+      darkRgba[i] = 20;
+      darkRgba[i + 1] = 20;
+      darkRgba[i + 2] = 20;
+      darkRgba[i + 3] = 255;
+    }
+    ctrl.openDitherWithRgba(darkRgba);
+    const dialog = document.getElementById("dither-dialog");
+    assert.ok(dialog.hasAttribute("open"), "dither dialog opens");
+
+    const thresholdCard = document.querySelector('.paint-dither-card[data-dither="threshold"]');
+    thresholdCard.click();
+    assert.equal(thresholdCard.getAttribute("aria-pressed"), "true");
+
+    document.getElementById("dither-apply").click();
+    assert.equal(dialog.hasAttribute("open"), false, "dither dialog closes after apply");
+    assert.equal(getPixel(ctrl.getPixels(), 64, 32), 1, "dithered image loaded onto canvas");
+
+    // Exports: XBM and BM
+    const xbmText = ctrl.exportXbm();
+    assert.match(xbmText, /#define flipware_paint_width 128/);
+    const bmBytes = ctrl.exportBm();
+    assert.equal(bmBytes.length, 1025);
+    assert.equal(bmBytes[0], 0x00);
+    assert.equal(bmBytes[1], 0xff);
+    assert.ok(downloads.some((d) => d.filename.endsWith(".xbm")));
+    assert.ok(downloads.some((d) => d.filename.endsWith(".bm")));
+
+    // Clear canvas
+    document.getElementById("paint-clear").click();
+    assert.equal(getPixel(ctrl.getPixels(), 64, 32), 0);
+  } finally {
+    cleanup();
+  }
+});
+
+test("/paint/ connects to MockFlipper, starts Virtual Display, streams edits, and stops cleanly on disconnect", async () => {
+  const root = await loadProto();
+  const mock = new MockFlipper(root);
+  const { window, document, ctrl, cleanup } = setupPaintDom({ serialSupported: true, mockFlipper: mock });
+
+  try {
+    document.getElementById("paint-connect").click();
+    // Wait for async connect + startVirtualDisplay
+    for (let i = 0; i < 30 && !ctrl.isVirtualDisplayActive(); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    assert.equal(ctrl.isVirtualDisplayActive(), true);
+    assert.equal(mock.virtualDisplayActive, true);
+    assert.equal(mock.virtualDisplayFrames.length, 1);
+
+    // Draw a pixel via keyboard and confirm live frame is pushed
+    const canvas = document.getElementById("paint-canvas");
+    canvas.focus();
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.ok(mock.virtualDisplayFrames.length >= 2, "edit streamed to Virtual Display");
+    const lastFrame = mock.virtualDisplayFrames.at(-1);
+    assert.equal(lastFrame[0] & 1, 1, "pixel (0, 0) reflected in streamed XBM frame");
+
+    // Toggle live preview off
+    document.getElementById("paint-live-toggle").click();
+    for (let i = 0; i < 20 && mock.virtualDisplayActive; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(ctrl.isVirtualDisplayActive(), false);
+    assert.equal(mock.virtualDisplayActive, false);
+
+    // Toggle live preview back on, then disconnect -> stops Virtual Display cleanly
+    document.getElementById("paint-live-toggle").click();
+    for (let i = 0; i < 30 && !ctrl.isVirtualDisplayActive(); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(mock.virtualDisplayActive, true);
+    assert.equal(ctrl.isVirtualDisplayActive(), true);
+
+    document.getElementById("paint-disconnect").click();
+    for (let i = 0; i < 20 && mock.virtualDisplayActive; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(mock.virtualDisplayActive, false);
+    assert.equal(ctrl.isVirtualDisplayActive(), false);
+  } finally {
+    cleanup();
+  }
+});

@@ -14,6 +14,7 @@ import {
 } from "./flipper/connection.js";
 import { transferFocus } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
+import { initLogToolbar } from "./log-toolbar.js";
 import { Terminal } from "../vendor/xterm/xterm.mjs";
 import { FitAddon } from "../vendor/xterm/addon-fit.mjs";
 import { SerializeAddon } from "../vendor/xterm/addon-serialize.mjs";
@@ -349,8 +350,20 @@ export function initCliPage(overrides = {}) {
     }
 
     ctrlCBtn.disabled = !connected || state.busy;
-    $("btn-font-dec").disabled = state.fontSize <= MIN_FONT_SIZE;
-    $("btn-font-inc").disabled = state.fontSize >= MAX_FONT_SIZE;
+    const decBtn = $("btn-font-dec");
+    const incBtn = $("btn-font-inc");
+    const atMinFont = state.fontSize <= MIN_FONT_SIZE;
+    const atMaxFont = state.fontSize >= MAX_FONT_SIZE;
+    if (atMinFont) {
+      if (incBtn) incBtn.disabled = false;
+      transferFocus(decBtn, incBtn);
+    }
+    if (atMaxFont) {
+      if (decBtn) decBtn.disabled = false;
+      transferFocus(incBtn, decBtn);
+    }
+    if (decBtn) decBtn.disabled = atMinFont;
+    if (incBtn) incBtn.disabled = atMaxFont;
     renderHistoryMenu();
     renderDiagnosticLog();
   }
@@ -434,6 +447,8 @@ export function initCliPage(overrides = {}) {
       }
     }
   }
+
+  initLogToolbar({ filename: "flipware-cli-log.txt" });
 
   if (!deps.WebSerialTransport.supported() || !window.isSecureContext) {
     $("unsupported").hidden = false;
@@ -644,6 +659,13 @@ export function initCliPage(overrides = {}) {
     term.options.fontSize = next;
     fitTerminal();
     refreshControls();
+    if (next <= MIN_FONT_SIZE) {
+      announcePolite(`Terminal font size ${next} pixels, minimum reached.`);
+    } else if (next >= MAX_FONT_SIZE) {
+      announcePolite(`Terminal font size ${next} pixels, maximum reached.`);
+    } else {
+      announcePolite(`Terminal font size ${next} pixels.`);
+    }
   }
 
   function restorePreviousSession() {

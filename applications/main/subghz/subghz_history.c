@@ -229,7 +229,7 @@ void subghz_history_get_text_item_menu(SubGhzHistory* instance, FuriString* outp
 void subghz_history_get_time_item_menu(SubGhzHistory* instance, FuriString* output, uint16_t idx) {
     SubGhzHistoryItem* item = SubGhzHistoryItemArray_get(instance->history->data, idx);
     DateTime* t = &item->datetime;
-    furi_string_printf(output, "%.2d:%.2d:%.2d ", t->hour, t->minute, t->second);
+    furi_string_printf(output, "%u. %.2d:%.2d:%.2d ", idx + 1U, t->hour, t->minute, t->second);
 }
 
 bool subghz_history_add_to_history(

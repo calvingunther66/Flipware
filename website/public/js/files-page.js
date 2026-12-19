@@ -4,7 +4,14 @@
 
 import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
 import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
-import { gunzip, untar, gzip, createTgz } from "./flipper/tar.js";
+import { createTgz } from "./flipper/tar.js";
+import {
+  isAsciiPath,
+  readRestoreArchive,
+  triggerDownload,
+  backupInternalStorage,
+  restoreInternalStorage,
+} from "./flipper/backup.js";
 import { inspectDevice } from "./flipper/installer.js";
 import { supportsTarExtract } from "./flipper/packs.js";
 import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable, createDialogFocus, preserveFocus } from "./flipper/focus.js";
@@ -13,19 +20,20 @@ import { isInspectableSignalFile, parseSignalFile, createWaveformViewer } from "
 import { isSyntaxHighlightedFile, renderHighlightedHtml } from "./flipper/syntax-highlight.js";
 import { announcePolite } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
+import { initLogToolbar } from "./log-toolbar.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
   if (window.gtag) window.gtag("event", name, params || {});
 };
 
-const INT_BACKUP_TEMP = "/ext/.flipware-int-backup.tar";
-const INT_RESTORE_TEMP = "/ext/.flipware-int-restore.tar";
 const EXT_RESTORE_TEMP_TGZ = "/ext/.flipware-ext-restore.tgz";
 const EXT_RESTORE_TEMP_TAR = "/ext/.flipware-ext-restore.tar";
 const EXT_UPLOAD_TEMP_TGZ = "/ext/.flipware-ext-upload.tgz";
 const TAR_UPLOAD_MIN_ITEMS = 4;
 export const MAX_EDITOR_BYTES = 512 * 1024;
+const EDITOR_UPDATE_DEBOUNCE_MS = 150;
+const textEncoder = new TextEncoder();
 export const EDITABLE_EXTENSIONS = new Set([
   ".sub", ".ir", ".nfc", ".rfid", ".ibtn",
   ".txt", ".js", ".json", ".md", ".log", ".cfg", ".ini",
@@ -49,17 +57,15 @@ const state = {
 
 let remote = null;
 let waveformViewer = null;
+let editorUpdateTimer = null;
+let lastEditorGutterLineCount = -1;
 
 // ---- Helpers -------------------------------------------------------------
 
-export { isInspectableSignalFile, isSyntaxHighlightedFile };
+export { isInspectableSignalFile, isSyntaxHighlightedFile, isAsciiPath };
 
 export function isFapFile(name) {
   return typeof name === "string" && name.length > 4 && name.toLowerCase().endsWith(".fap");
-}
-
-export function isAsciiPath(p) {
-  return typeof p === "string" && p.length > 0 && /^[\x20-\x7e]+$/.test(p);
 }
 
 export function validateEntryName(name) {
@@ -316,18 +322,6 @@ function confirmAction({ title, message, confirmText = "Confirm" }) {
     dialog.addEventListener("cancel", onCancel);
     openDialog(dialog);
   });
-}
-
-function triggerDownload(bytes, filename, mime = "application/octet-stream") {
-  const blob = new Blob([bytes], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // ---- UI Rendering --------------------------------------------------------
@@ -675,6 +669,7 @@ function clearSessionState() {
   state.selected.clear();
   if (remote) remote.detachSession();
   if (state.editor) {
+    cancelPendingEditorUpdate();
     state.editor = null;
     const editorDialog = $("editor-dialog");
     if (editorDialog) closeDialog(editorDialog);
@@ -1298,6 +1293,27 @@ function syncEditorHighlightScroll() {
   }
 }
 
+function clearEditorHighlightPending() {
+  const wrap = $("editor-code-wrap");
+  if (wrap) delete wrap.dataset.highlightPending;
+}
+
+function cancelPendingEditorUpdate({ clearPending = true } = {}) {
+  if (editorUpdateTimer !== null) {
+    clearTimeout(editorUpdateTimer);
+    editorUpdateTimer = null;
+  }
+  if (clearPending) clearEditorHighlightPending();
+}
+
+function countLines(text) {
+  let count = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) count++;
+  }
+  return count;
+}
+
 function renderEditorHighlight(text, filename, highlighted) {
   const wrap = $("editor-code-wrap");
   const pre = $("editor-highlight");
@@ -1306,25 +1322,34 @@ function renderEditorHighlight(text, filename, highlighted) {
   if (!wrap || !pre || !code || !gutter) return;
 
   wrap.dataset.highlighted = highlighted ? "true" : "false";
+  delete wrap.dataset.highlightPending;
   pre.hidden = !highlighted;
   gutter.hidden = !highlighted;
   if (!highlighted) {
     code.textContent = "";
     gutter.textContent = "";
+    lastEditorGutterLineCount = -1;
     return;
   }
 
   code.innerHTML = renderHighlightedHtml(text, filename);
-  const lineCount = text.split("\n").length;
-  let nums = "";
-  for (let i = 1; i <= lineCount; i++) {
-    nums += i === lineCount ? String(i) : `${i}\n`;
+  const lineCount = countLines(text);
+  if (lineCount !== lastEditorGutterLineCount || gutter.textContent === "") {
+    let nums = "";
+    for (let i = 1; i <= lineCount; i++) {
+      nums += i === lineCount ? String(i) : `${i}\n`;
+    }
+    gutter.textContent = nums;
+    lastEditorGutterLineCount = lineCount;
   }
-  gutter.textContent = nums;
   syncEditorHighlightScroll();
 }
 
-function updateEditorWaveform(text, filename, { forceShow = false, emptyMessage = "" } = {}) {
+function updateEditorWaveform(
+  text,
+  filename,
+  { forceShow = false, emptyMessage = "", preserveView = false } = {},
+) {
   const section = $("editor-waveform-section");
   if (!section || !waveformViewer) return;
   const inspectable = isInspectableSignalFile(filename);
@@ -1335,9 +1360,29 @@ function updateEditorWaveform(text, filename, { forceShow = false, emptyMessage 
   const parsed = parseSignalFile(text, filename);
   if (parsed.hasWaveform || forceShow) {
     section.hidden = false;
-    waveformViewer.setParsed(parsed, { emptyMessage });
+    waveformViewer.setParsed(parsed, { emptyMessage, preserveView });
   } else {
     section.hidden = true;
+  }
+}
+
+function flushEditorUi() {
+  editorUpdateTimer = null;
+  if (!state.editor) {
+    clearEditorHighlightPending();
+    return;
+  }
+  const text = $("editor-textarea").value;
+  const byteLen = textEncoder.encode(text).length;
+  $("editor-meta").textContent = `${formatBytes(byteLen)} · UTF-8`;
+  if (state.editor.highlighted) {
+    renderEditorHighlight(text, state.editor.entry.name, true);
+  }
+  if (state.editor.inspectable) {
+    updateEditorWaveform(text, state.editor.entry.name, {
+      forceShow: state.editor.inspectMode,
+      preserveView: true,
+    });
   }
 }
 
@@ -1347,14 +1392,14 @@ function updateEditorUi() {
   const dirty = state.editor.editable && text !== state.editor.originalText;
   state.editor.dirty = dirty;
   $("editor-dirty").hidden = !dirty;
-  const byteLen = new TextEncoder().encode(text).length;
-  $("editor-meta").textContent = `${formatBytes(byteLen)} · UTF-8`;
   if (state.editor.highlighted) {
-    renderEditorHighlight(text, state.editor.entry.name, true);
+    const wrap = $("editor-code-wrap");
+    if (wrap) wrap.dataset.highlightPending = "true";
   }
-  if (state.editor.inspectable) {
-    updateEditorWaveform(text, state.editor.entry.name, { forceShow: state.editor.inspectMode });
+  if (editorUpdateTimer !== null) {
+    clearTimeout(editorUpdateTimer);
   }
+  editorUpdateTimer = setTimeout(flushEditorUi, EDITOR_UPDATE_DEBOUNCE_MS);
 }
 
 async function openEditor(entry, { focusWaveform = false } = {}) {
@@ -1410,6 +1455,8 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
 
   if (loadedText === null) return;
 
+  cancelPendingEditorUpdate();
+  lastEditorGutterLineCount = -1;
   const canEdit = editable && !isBinary;
   state.editor = {
     entry,
@@ -1468,17 +1515,32 @@ async function requestCloseEditor() {
       return;
     }
   }
+  cancelPendingEditorUpdate();
   state.editor = null;
   closeDialog($("editor-dialog"));
 }
 
 async function saveEditor() {
   if (!state.editor || !state.session || state.busy) return;
+  const hadPendingUpdate =
+    editorUpdateTimer !== null || $("editor-code-wrap")?.dataset.highlightPending === "true";
+  cancelPendingEditorUpdate({ clearPending: false });
+  const flushPendingIfNeeded = () => {
+    if (
+      hadPendingUpdate ||
+      editorUpdateTimer !== null ||
+      $("editor-code-wrap")?.dataset.highlightPending === "true"
+    ) {
+      cancelPendingEditorUpdate({ clearPending: false });
+      flushEditorUi();
+    }
+  };
   setStatus("editor-error", "");
   const text = $("editor-textarea").value;
-  const bytes = new TextEncoder().encode(text);
+  const bytes = textEncoder.encode(text);
   if (bytes.length > MAX_EDITOR_BYTES) {
     setStatus("editor-error", `File exceeds the 512 KB editor limit (${formatBytes(bytes.length)}).`, "bad");
+    flushPendingIfNeeded();
     return;
   }
 
@@ -1489,7 +1551,10 @@ async function saveEditor() {
       message: `Save edits to "${fullPath}"? Modifying internal storage can affect Flipper system settings or keys.`,
       confirmText: "Save to /int",
     });
-    if (!ok) return;
+    if (!ok) {
+      flushPendingIfNeeded();
+      return;
+    }
   }
 
   let saved = false;
@@ -1510,13 +1575,17 @@ async function saveEditor() {
   });
 
   if (saved) {
+    cancelPendingEditorUpdate();
     state.editor = null;
     closeDialog($("editor-dialog"));
     setStatus("files-status", `Saved ${entry.name} (${formatBytes(bytes.length)}).`, "ok");
     track("files_editor_save", { bytes: bytes.length });
-  } else if (!document.activeElement || document.activeElement === document.body) {
-    const target = isFocusable($("editor-save")) ? $("editor-save") : $("editor-textarea");
-    if (isFocusable(target)) target.focus();
+  } else {
+    flushPendingIfNeeded();
+    if (!document.activeElement || document.activeElement === document.body) {
+      const target = isFocusable($("editor-save")) ? $("editor-save") : $("editor-textarea");
+      if (isFocusable(target)) target.focus();
+    }
   }
 }
 
@@ -1588,27 +1657,15 @@ async function submitBackup(e) {
 
   if (state.root === "/int") {
     await runBusy(async () => {
-      setProgress(10, "Creating internal storage backup on Flipper…");
-      await state.session.backupCreate(INT_BACKUP_TEMP);
-      try {
-        setProgress(35, "Downloading internal backup archive…");
-        const tarBytes = await state.session.readFile(INT_BACKUP_TEMP, (got) => {
-          setProgress(35, `Downloading internal backup (${formatBytes(got)})…`);
-        });
-        setProgress(85, "Compressing backup (.tgz)…");
-        const tgz = await gzip(tarBytes);
-        const filename = `${devName}-int-backup-${stamp}.tgz`;
-        triggerDownload(tgz, filename, "application/gzip");
-        setProgress(100, "Backup complete");
-        setStatus("files-status", `Saved internal storage backup as ${filename} (${formatBytes(tgz.length)}).`, "ok");
-        track("files_backup", { scope: "int" });
-      } finally {
-        try {
-          await state.session.delete(INT_BACKUP_TEMP, false);
-        } catch (err) {
-          log("warn", `cleanup ${INT_BACKUP_TEMP}: ${err.message}`);
-        }
-      }
+      const { tgz, filename } = await backupInternalStorage(state.session, {
+        deviceName: state.device && state.device.name ? state.device.name : "flipper",
+        onProgress: (pct, stage) => setProgress(pct, stage),
+        onLog: log,
+      });
+      triggerDownload(tgz, filename, "application/gzip");
+      setProgress(100, "Backup complete");
+      setStatus("files-status", `Saved internal storage backup as ${filename} (${formatBytes(tgz.length)}).`, "ok");
+      track("files_backup", { scope: "int" });
     });
     return;
   }
@@ -1646,29 +1703,6 @@ async function submitBackup(e) {
   });
 }
 
-function isGzip(bytes) {
-  return bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
-}
-
-function parseRestoreEntries(entries) {
-  const dirs = [];
-  const files = [];
-  for (const e of entries) {
-    const clean = e.name.replace(/^\.\//, "").replace(/^\/+/, "").replace(/\/+$/, "");
-    if (!clean) continue;
-    const parts = clean.split("/");
-    if (parts.some((p) => p === "" || p === "." || p === "..")) {
-      throw new Error("The archive contains an unsafe path: " + e.name);
-    }
-    if (!isAsciiPath(clean)) {
-      throw new Error("The archive contains a non-ASCII path the Flipper cannot store: " + clean);
-    }
-    if (e.type === "dir") dirs.push(clean);
-    else if (e.type === "file") files.push({ name: clean, data: e.data });
-  }
-  return { dirs, files };
-}
-
 function openRestoreDialog() {
   if (!state.session || state.busy) return;
   state.pendingRestore = null;
@@ -1696,12 +1730,9 @@ async function onRestoreFileChange() {
   if (!file) return;
   try {
     const rawBytes = new Uint8Array(await file.arrayBuffer());
-    const compressed = isGzip(rawBytes);
-    const tarBytes = compressed ? await gunzip(rawBytes) : rawBytes;
-    const parsed = parseRestoreEntries(untar(tarBytes));
-    const total = parsed.files.reduce((s, f) => s + f.data.length, 0);
-    state.pendingRestore = { fileName: file.name, rawBytes, compressed, tarBytes, ...parsed };
-    const summary = `Ready: ${parsed.files.length} file${parsed.files.length === 1 ? "" : "s"}, ${parsed.dirs.length} folder${parsed.dirs.length === 1 ? "" : "s"} (${formatBytes(total)}).`;
+    const parsed = await readRestoreArchive(rawBytes);
+    state.pendingRestore = { fileName: file.name, ...parsed };
+    const summary = `Ready: ${parsed.files.length} file${parsed.files.length === 1 ? "" : "s"}, ${parsed.dirs.length} folder${parsed.dirs.length === 1 ? "" : "s"} (${formatBytes(parsed.totalBytes)}).`;
     $("restore-summary").textContent = summary;
     announcePolite(summary);
     $("restore-start").disabled = false;
@@ -1774,20 +1805,10 @@ async function submitRestore(e) {
 
   await runBusy(async () => {
     if (isInt) {
-      setProgress(0, "Uploading internal backup archive to Flipper…");
-      await state.session.writeFile(INT_RESTORE_TEMP, pending.tarBytes, (sent, total) => {
-        setProgress(total > 0 ? (sent / total) * 80 : 50, `Uploading archive (${formatBytes(sent)} / ${formatBytes(total)})`);
+      await restoreInternalStorage(state.session, pending.tarBytes, {
+        onProgress: (pct, stage) => setProgress(pct, stage),
+        onLog: log,
       });
-      try {
-        setProgress(85, "Restoring internal storage on Flipper…");
-        await state.session.backupRestore(INT_RESTORE_TEMP);
-      } finally {
-        try {
-          await state.session.delete(INT_RESTORE_TEMP, false);
-        } catch (err) {
-          log("warn", `cleanup ${INT_RESTORE_TEMP}: ${err.message}`);
-        }
-      }
       await loadDirectory(state.path, { refreshStorage: true });
       setProgress(100, "Restore complete");
       setStatus("files-status", `Restored internal storage from ${pending.fileName}.`, "ok");
@@ -1849,6 +1870,8 @@ async function submitRestore(e) {
 // ---- Page Setup ----------------------------------------------------------
 
 function init() {
+  initLogToolbar({ filename: "flipware-files-log.txt" });
+
   if (!WebSerialTransport.supported() || !window.isSecureContext) {
     $("unsupported").hidden = false;
     $("file-manager").hidden = true;
@@ -1928,9 +1951,13 @@ function init() {
     metaEl: $("waveform-meta"),
     emptyEl: $("waveform-empty"),
     signalSelect: $("waveform-signal-select"),
+    panLeftBtn: $("waveform-pan-left"),
+    panRightBtn: $("waveform-pan-right"),
     zoomInBtn: $("waveform-zoom-in"),
     zoomOutBtn: $("waveform-zoom-out"),
     resetBtn: $("waveform-reset"),
+    statusEl: $("waveform-status"),
+    onAnnounce: (msg) => announcePolite(msg, { debounceMs: 120 }),
   });
   window.addEventListener("resize", () => {
     if (state.editor && waveformViewer && !$("editor-waveform-section").hidden) {

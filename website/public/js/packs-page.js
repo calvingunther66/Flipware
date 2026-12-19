@@ -20,9 +20,10 @@ import {
   sortPacks,
   filterPacks,
 } from "./flipper/packs.js";
-import { transferFocus, isFocusable } from "./flipper/focus.js";
+import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable } from "./flipper/focus.js";
 import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
+import { initLogToolbar } from "./log-toolbar.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -224,6 +225,9 @@ function syncCardConnectButtons() {
   for (const btn of grid.querySelectorAll('button[data-action="connect"]')) {
     btn.disabled = state.connecting;
     btn.textContent = text;
+    const packId = btn.closest(".pack-card")?.dataset.packId;
+    const packName = btn.dataset.packName || (packId ? state.packs.find((p) => p.id === packId)?.name || packId : "");
+    btn.setAttribute("aria-label", packName ? `${text} for ${packName}` : text);
   }
 }
 
@@ -457,6 +461,7 @@ function enqueuePackAction(pack, action) {
 // ---- Catalog Rendering ---------------------------------------------------
 
 function renderPreviewCarousel(pack) {
+  const packName = pack.name || pack.id;
   const wrap = document.createElement("div");
   wrap.className = "pack-preview";
 
@@ -471,7 +476,7 @@ function renderPreviewCarousel(pack) {
     const img = document.createElement("img");
     img.className = "pack-img";
     img.src = urls[idx];
-    img.alt = `${pack.name} preview ${idx + 1} of ${urls.length}`;
+    img.alt = `${packName} preview ${idx + 1} of ${urls.length}`;
     img.loading = "lazy";
     stage.append(img);
 
@@ -479,13 +484,15 @@ function renderPreviewCarousel(pack) {
       const prev = document.createElement("button");
       prev.type = "button";
       prev.className = "carousel-btn carousel-prev";
-      prev.setAttribute("aria-label", "Previous preview");
+      prev.dataset.focusKey = `pack:${pack.id}:preview-prev`;
+      prev.setAttribute("aria-label", `Previous preview for ${packName}`);
       prev.textContent = "‹";
 
       const next = document.createElement("button");
       next.type = "button";
       next.className = "carousel-btn carousel-next";
-      next.setAttribute("aria-label", "Next preview");
+      next.dataset.focusKey = `pack:${pack.id}:preview-next`;
+      next.setAttribute("aria-label", `Next preview for ${packName}`);
       next.textContent = "›";
 
       const dotsWrap = document.createElement("div");
@@ -495,7 +502,8 @@ function renderPreviewCarousel(pack) {
         dot.type = "button";
         const isCurrent = i === idx;
         dot.className = "pack-dot" + (isCurrent ? " active" : "");
-        dot.setAttribute("aria-label", `Preview ${i + 1}`);
+        dot.dataset.focusKey = `pack:${pack.id}:preview-dot:${i}`;
+        dot.setAttribute("aria-label", `Preview ${i + 1} of ${urls.length} for ${packName}`);
         if (isCurrent) dot.setAttribute("aria-current", "true");
         dot.addEventListener("click", () => setSlide(i));
         dotsWrap.append(dot);
@@ -503,16 +511,20 @@ function renderPreviewCarousel(pack) {
       });
 
       const setSlide = (nextIdx) => {
-        idx = (nextIdx + urls.length) % urls.length;
+        const resolvedIdx = (nextIdx + urls.length) % urls.length;
+        if (resolvedIdx === idx) return;
+        idx = resolvedIdx;
         state.slideIndex.set(pack.id, idx);
+        const slideSummary = `${packName} preview ${idx + 1} of ${urls.length}`;
         img.src = urls[idx];
-        img.alt = `${pack.name} preview ${idx + 1} of ${urls.length}`;
+        img.alt = slideSummary;
         dots.forEach((d, i) => {
           const isCurrent = i === idx;
           d.classList.toggle("active", isCurrent);
           if (isCurrent) d.setAttribute("aria-current", "true");
           else d.removeAttribute("aria-current");
         });
+        announcePolite(slideSummary);
       };
 
       prev.addEventListener("click", () => setSlide(idx - 1));
@@ -627,6 +639,7 @@ function buildPackHeadStatus(pack, status) {
   if (sourceUrl) {
     const src = document.createElement("a");
     src.className = "pack-source";
+    src.dataset.focusKey = `pack:${pack.id}:source`;
     src.href = sourceUrl;
     src.target = "_blank";
     src.rel = "noopener noreferrer";
@@ -652,6 +665,7 @@ function buildPackFooterContent(pack, status) {
     if (zipUrl) {
       const a = document.createElement("a");
       a.className = "btn btn-sm";
+      a.dataset.focusKey = `pack:${pack.id}:download`;
       a.href = zipUrl;
       a.rel = "noopener noreferrer";
       a.textContent = "Download ZIP";
@@ -664,8 +678,10 @@ function buildPackFooterContent(pack, status) {
       if (!state.supportsTar) {
         const up = document.createElement("a");
         up.className = "btn btn-sm primary";
+        up.dataset.focusKey = `pack:${pack.id}:update-firmware`;
         up.href = "/update/";
         up.textContent = "Update firmware";
+        up.setAttribute("aria-label", `Update firmware for ${packName}`);
         actions.append(up);
       } else if (state.device.sdPresent && tar) {
         if (queue.isQueued(pack.id)) {
@@ -674,13 +690,16 @@ function buildPackFooterContent(pack, status) {
           qBtn.className = "btn btn-sm";
           qBtn.disabled = true;
           qBtn.textContent = "Queued…";
+          qBtn.setAttribute("aria-label", `${packName}: Queued…`);
           actions.append(qBtn);
         } else if (status === "available") {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "btn btn-sm primary";
           btn.dataset.action = "install";
+          btn.dataset.focusKey = `pack:${pack.id}:install`;
           btn.textContent = "Install";
+          btn.setAttribute("aria-label", `Install ${packName}`);
           btn.addEventListener("click", () => enqueuePackAction(pack, "install"));
           actions.append(btn);
         } else if (status === "update") {
@@ -688,14 +707,18 @@ function buildPackFooterContent(pack, status) {
           upBtn.type = "button";
           upBtn.className = "btn btn-sm primary";
           upBtn.dataset.action = "update";
+          upBtn.dataset.focusKey = `pack:${pack.id}:update`;
           upBtn.textContent = "Update";
+          upBtn.setAttribute("aria-label", `Update ${packName}`);
           upBtn.addEventListener("click", () => enqueuePackAction(pack, "update"));
 
           const rmBtn = document.createElement("button");
           rmBtn.type = "button";
           rmBtn.className = "btn btn-sm pack-remove";
           rmBtn.dataset.action = "remove";
+          rmBtn.dataset.focusKey = `pack:${pack.id}:remove`;
           rmBtn.textContent = "Remove";
+          rmBtn.setAttribute("aria-label", `Remove ${packName}`);
           rmBtn.addEventListener("click", () => enqueuePackAction(pack, "remove"));
           actions.append(upBtn, rmBtn);
         } else {
@@ -703,14 +726,18 @@ function buildPackFooterContent(pack, status) {
           reBtn.type = "button";
           reBtn.className = "btn btn-sm";
           reBtn.dataset.action = "reflash";
+          reBtn.dataset.focusKey = `pack:${pack.id}:reflash`;
           reBtn.textContent = "Reflash";
+          reBtn.setAttribute("aria-label", `Reflash ${packName}`);
           reBtn.addEventListener("click", () => enqueuePackAction(pack, "reflash"));
 
           const rmBtn = document.createElement("button");
           rmBtn.type = "button";
           rmBtn.className = "btn btn-sm pack-remove";
           rmBtn.dataset.action = "remove";
+          rmBtn.dataset.focusKey = `pack:${pack.id}:remove`;
           rmBtn.textContent = "Remove";
+          rmBtn.setAttribute("aria-label", `Remove ${packName}`);
           rmBtn.addEventListener("click", () => enqueuePackAction(pack, "remove"));
           actions.append(reBtn, rmBtn);
         }
@@ -720,8 +747,12 @@ function buildPackFooterContent(pack, status) {
       btn.type = "button";
       btn.className = "btn btn-sm primary";
       btn.dataset.action = "connect";
+      btn.dataset.focusKey = `pack:${pack.id}:connect`;
+      btn.dataset.packName = packName;
       btn.disabled = state.connecting;
-      btn.textContent = state.reconnecting ? "Reconnecting…" : state.connecting ? "Connecting…" : "Connect";
+      const text = state.reconnecting ? "Reconnecting…" : state.connecting ? "Connecting…" : "Connect";
+      btn.textContent = text;
+      btn.setAttribute("aria-label", `${text} for ${packName}`);
       btn.addEventListener("click", connect);
       actions.append(btn);
     }
@@ -739,6 +770,35 @@ function buildPackFooterContent(pack, status) {
   return frag;
 }
 
+function firstFocusableControl(container) {
+  if (!container) return null;
+  for (const el of container.querySelectorAll("button, a[href], input, select")) {
+    if (isFocusable(el)) return el;
+  }
+  return null;
+}
+
+function packToolbarFallbacks() {
+  return [document.querySelector(".filter-btn.active"), $("pack-search")];
+}
+
+function nearestPackCardControl(grid, cardIndex, excludeCard = null) {
+  if (!grid) return null;
+  const cards = [...grid.querySelectorAll(".pack-card")];
+  if (!cards.length) return null;
+  const startIdx = cardIndex >= 0 ? Math.min(cardIndex, cards.length - 1) : 0;
+  for (let offset = 0; offset < cards.length; offset++) {
+    const indices = offset === 0 ? [startIdx] : [startIdx + offset, startIdx - offset];
+    for (const idx of indices) {
+      if (idx < 0 || idx >= cards.length) continue;
+      if (excludeCard && cards[idx] === excludeCard) continue;
+      const ctrl = firstFocusableControl(cards[idx]);
+      if (ctrl) return ctrl;
+    }
+  }
+  return null;
+}
+
 function cardFallbackControl(card, excludeEl) {
   const selectors = [".carousel-next", ".carousel-prev", ".pack-dot", ".pack-source", "a[href], button"];
   for (const sel of selectors) {
@@ -746,6 +806,16 @@ function cardFallbackControl(card, excludeEl) {
       if (excludeEl && (el === excludeEl || excludeEl.contains(el))) continue;
       if (isFocusable(el)) return el;
     }
+  }
+  const grid = card.parentElement || $("packs-grid");
+  if (grid) {
+    const cards = [...grid.querySelectorAll(".pack-card")];
+    const cardIdx = cards.indexOf(card);
+    const neighborCtrl = nearestPackCardControl(grid, cardIdx, card);
+    if (neighborCtrl) return neighborCtrl;
+  }
+  for (const fallback of packToolbarFallbacks()) {
+    if (isFocusable(fallback)) return fallback;
   }
   return null;
 }
@@ -967,8 +1037,16 @@ function reconcilePackCardAfterAction(packId) {
 function renderCards({ patchMounted = false } = {}) {
   const grid = $("packs-grid");
   if (!grid) return;
+  const active = document.activeElement;
+  const hadGridFocus = Boolean(active && grid.contains(active));
+  const prevKey = hadGridFocus ? captureFocusKey(grid) : null;
+  const prevCard = hadGridFocus ? active.closest(".pack-card") : null;
+  const prevPackId = prevCard?.dataset?.packId || null;
+  const prevCardIdx = prevCard ? [...grid.querySelectorAll(".pack-card")].indexOf(prevCard) : -1;
+
   if (!state.catalogLoaded) {
     if (grid.children.length) grid.replaceChildren();
+    if (hadGridFocus) restoreFocusKey(null, null, packToolbarFallbacks());
     return;
   }
 
@@ -982,6 +1060,7 @@ function renderCards({ patchMounted = false } = {}) {
   if (!sorted.length) {
     if (grid.children.length) grid.replaceChildren();
     renderEmptyStatus();
+    if (hadGridFocus) restoreFocusKey(null, null, packToolbarFallbacks());
     return;
   }
 
@@ -1031,6 +1110,15 @@ function renderCards({ patchMounted = false } = {}) {
     patchPackCard(packId);
   }
 
+  if (hadGridFocus) {
+    const sameCard = prevPackId ? findPackCard(prevPackId) : null;
+    restoreFocusKey(grid, prevKey, [
+      firstFocusableControl(sameCard),
+      nearestPackCardControl(grid, prevCardIdx),
+      ...packToolbarFallbacks(),
+    ]);
+  }
+
   const noun = sorted.length === 1 ? "asset pack" : "asset packs";
   const parts = [`Showing ${sorted.length} ${noun}`];
   if (state.filter === "installed") parts.push("(installed)");
@@ -1072,6 +1160,9 @@ function init() {
     triggerBtn: liveScreenBtn,
     fallbackFocusEl: $("connect"),
     isBusy: () => queue.busy || state.connecting,
+    // Keep legacy filename on /asset-packs/ until PR #354 lands so
+    // website/tests/packs-page.test.mjs stays untouched.
+    getScreenshotFilename: () => "flipper-screen.png",
     log,
     onStateChange: renderDeviceBar,
   });
@@ -1105,6 +1196,7 @@ function init() {
   });
 
   connection.bindLifecycle();
+  initLogToolbar({ filename: "flipware-asset-packs-log.txt" });
   renderDeviceBar();
   loadCatalog();
   tryAutoConnect();

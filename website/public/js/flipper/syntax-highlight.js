@@ -48,20 +48,19 @@ function isHexBlockKey(keyLower) {
   return HEX_VALUE_KEYS.has(keyLower) || /^(?:page|block|sector)\s+\d+$/i.test(keyLower);
 }
 
+const PURE_HEX_BYTE_LIST_RE = /^(?:[0-9a-fA-F]{2}|\?\?)(?:\s+(?:[0-9a-fA-F]{2}|\?\?))*$/;
+const PURE_NUMERIC_LIST_RE = /^[+-]?\d+(?:\.\d+)?(?:\s+[+-]?\d+(?:\.\d+)?)*$/;
+
 function isPureHexByteList(val) {
   const trimmed = val.trim();
   if (!trimmed) return false;
-  const parts = trimmed.split(/\s+/);
-  if (!parts.length) return false;
-  return parts.every((p) => /^(?:[0-9a-fA-F]{2}|\?\?)$/.test(p));
+  return PURE_HEX_BYTE_LIST_RE.test(trimmed);
 }
 
 function isPureNumericList(val) {
   const trimmed = val.trim();
   if (!trimmed) return false;
-  const parts = trimmed.split(/\s+/);
-  if (!parts.length) return false;
-  return parts.every((p) => /^[+-]?\d+(?:\.\d+)?$/.test(p));
+  return PURE_NUMERIC_LIST_RE.test(trimmed);
 }
 
 function tokenizeValue(rawValue, keyLower, ext) {
