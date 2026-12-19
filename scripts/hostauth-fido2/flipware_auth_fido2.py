@@ -9,6 +9,7 @@ checks the parts that need no authenticator.
 
 Needs: pip install "fido2>=2.0" pyserial
 """
+
 import argparse
 import base64
 import datetime
@@ -423,9 +424,7 @@ def _notify_desktop(title: str, body: str) -> bool:
 
 
 def _unescape_assuan(value: str) -> str:
-    return re.sub(
-        r"%([0-9A-Fa-f]{2})", lambda m: chr(int(m.group(1), 16)), value
-    )
+    return re.sub(r"%([0-9A-Fa-f]{2})", lambda m: chr(int(m.group(1), 16)), value)
 
 
 def _request_pin_pinentry(pinentry_bin: str) -> str:
@@ -1459,7 +1458,9 @@ def render_systemd_unit(exec_args: list[str]) -> str:
     )
 
 
-def _run_service_cmd(cmd: list[str], timeout: float = 30.0) -> subprocess.CompletedProcess:
+def _run_service_cmd(
+    cmd: list[str], timeout: float = 30.0
+) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
             cmd,
@@ -1741,8 +1742,7 @@ def windows_service_status() -> dict:
     )
     if query_res.returncode == 0:
         task_running = any(
-            line.strip().lower().startswith("status:")
-            and "running" in line.lower()
+            line.strip().lower().startswith("status:") and "running" in line.lower()
             for line in (query_res.stdout or "").splitlines()
         )
         state = "active" if (task_running or pid is not None) else "stopped"
@@ -1862,7 +1862,9 @@ def cmd_setup(args):
             from fido2.client.windows import WindowsClient
 
             if WindowsClient.is_available():
-                print("Windows WebAuthn API (Windows Hello / security keys) is available.")
+                print(
+                    "Windows WebAuthn API (Windows Hello / security keys) is available."
+                )
             else:
                 print(
                     "Note: Windows WebAuthn API is unavailable; will use a USB FIDO2 security key."
@@ -2228,7 +2230,9 @@ def main():
         "setup",
         help="guided setup: run selftest, check prerequisites, enroll if needed, and install background service",
     )
-    stp.add_argument("--label", help="computer label shown on the Flipper during enrollment")
+    stp.add_argument(
+        "--label", help="computer label shown on the Flipper during enrollment"
+    )
     stp.add_argument(
         "--require-uv",
         action="store_true",
@@ -2252,7 +2256,9 @@ def main():
         action="store_true",
         help="configure the background watcher to ignore active grants",
     )
-    svc_sub.add_parser("status", help="show background watcher service status and paths")
+    svc_sub.add_parser(
+        "status", help="show background watcher service status and paths"
+    )
     svc_sub.add_parser(
         "uninstall", help="stop and remove the per-user background watcher service"
     )

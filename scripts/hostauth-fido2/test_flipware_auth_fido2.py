@@ -447,9 +447,7 @@ class TestHeadlessLinuxPrompt(unittest.TestCase):
         prompt = self._make_prompt()
         with mock.patch.object(
             fa.platform, "system", return_value="Linux"
-        ), mock.patch.object(
-            fa, "_is_tty", return_value=False
-        ), mock.patch.object(
+        ), mock.patch.object(fa, "_is_tty", return_value=False), mock.patch.object(
             fa, "_notify_desktop", return_value=True
         ) as notify_mock:
             prompt.prompt_up()
@@ -465,12 +463,12 @@ class TestHeadlessLinuxPrompt(unittest.TestCase):
         )
         with mock.patch.dict(
             os.environ, {"DISPLAY": ":0"}, clear=False
-        ), mock.patch.object(
-            fa, "_is_tty", return_value=False
-        ), mock.patch.object(
+        ), mock.patch.object(fa, "_is_tty", return_value=False), mock.patch.object(
             fa.shutil,
             "which",
-            side_effect=lambda name: "/usr/bin/pinentry" if name == "pinentry" else None,
+            side_effect=lambda name: (
+                "/usr/bin/pinentry" if name == "pinentry" else None
+            ),
         ), mock.patch.object(
             fa.subprocess, "run", return_value=fake_res
         ) as run_mock, mock.patch(
@@ -485,9 +483,7 @@ class TestHeadlessLinuxPrompt(unittest.TestCase):
         fake_res = types.SimpleNamespace(returncode=0, stdout="secretpin\n", stderr="")
         with mock.patch.dict(
             os.environ, {"WAYLAND_DISPLAY": "wayland-0"}, clear=False
-        ), mock.patch.object(
-            fa, "_is_tty", return_value=False
-        ), mock.patch.object(
+        ), mock.patch.object(fa, "_is_tty", return_value=False), mock.patch.object(
             fa.shutil,
             "which",
             side_effect=lambda name: "/usr/bin/zenity" if name == "zenity" else None,
@@ -501,9 +497,7 @@ class TestHeadlessLinuxPrompt(unittest.TestCase):
         prompt = self._make_prompt()
         with mock.patch.dict(
             os.environ, {"DISPLAY": ":0", "SSH_ASKPASS": ""}, clear=False
-        ), mock.patch.object(
-            fa, "_is_tty", return_value=False
-        ), mock.patch.object(
+        ), mock.patch.object(fa, "_is_tty", return_value=False), mock.patch.object(
             fa.shutil, "which", return_value=None
         ), mock.patch(
             "getpass.getpass", side_effect=AssertionError("getpass must not be called")
@@ -514,9 +508,9 @@ class TestHeadlessLinuxPrompt(unittest.TestCase):
 
     def test_tty_request_pin_uses_getpass(self):
         prompt = self._make_prompt()
-        with mock.patch.object(
-            fa, "_is_tty", return_value=True
-        ), mock.patch("getpass.getpass", return_value="9876") as gp:
+        with mock.patch.object(fa, "_is_tty", return_value=True), mock.patch(
+            "getpass.getpass", return_value="9876"
+        ) as gp:
             pin = prompt.request_pin(None, fa.RP_ID)
         self.assertEqual(pin, "9876")
         gp.assert_called_once()
@@ -531,9 +525,13 @@ class TestLinuxServiceLifecycle(unittest.TestCase):
             def fake_run(cmd, timeout=30.0):
                 recorded.append(cmd)
                 if "is-active" in cmd:
-                    return types.SimpleNamespace(returncode=0, stdout="active\n", stderr="")
+                    return types.SimpleNamespace(
+                        returncode=0, stdout="active\n", stderr=""
+                    )
                 if "MainPID" in cmd:
-                    return types.SimpleNamespace(returncode=0, stdout="4321\n", stderr="")
+                    return types.SimpleNamespace(
+                        returncode=0, stdout="4321\n", stderr=""
+                    )
                 return types.SimpleNamespace(returncode=0, stdout="", stderr="")
 
             args = types.SimpleNamespace(port=None, no_grant=False)
@@ -615,13 +613,17 @@ class TestWindowsServiceLifecycle(unittest.TestCase):
                 recorded.append(cmd)
                 if cmd[:2] == ["schtasks", "/Create"]:
                     task_present[0] = True
-                    return types.SimpleNamespace(returncode=0, stdout="SUCCESS\n", stderr="")
+                    return types.SimpleNamespace(
+                        returncode=0, stdout="SUCCESS\n", stderr=""
+                    )
                 if cmd[:2] == ["schtasks", "/Query"]:
                     if task_present[0]:
                         return types.SimpleNamespace(
                             returncode=0, stdout="Status: Running\n", stderr=""
                         )
-                    return types.SimpleNamespace(returncode=1, stdout="", stderr="ERROR")
+                    return types.SimpleNamespace(
+                        returncode=1, stdout="", stderr="ERROR"
+                    )
                 if cmd[:2] == ["schtasks", "/Delete"]:
                     task_present[0] = False
                     return types.SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -694,6 +696,7 @@ class TestGuidedSetup(unittest.TestCase):
     def test_setup_skips_enroll_when_key_exists_and_installs_service(self):
         uid = "0123456789abcdef"
         with tempfile.TemporaryDirectory() as tmp:
+
             class FakeFlipper:
                 def __init__(self, _port=None):
                     pass
@@ -705,7 +708,13 @@ class TestGuidedSetup(unittest.TestCase):
                     return False
 
                 def info(self):
-                    return {"uid": uid, "locked": "0", "pin": "1", "keys": "1", "fps": []}
+                    return {
+                        "uid": uid,
+                        "locked": "0",
+                        "pin": "1",
+                        "keys": "1",
+                        "fps": [],
+                    }
 
             args = types.SimpleNamespace(
                 port=None, label="Test", require_uv=False, no_grant=False
@@ -733,6 +742,7 @@ class TestGuidedSetup(unittest.TestCase):
     def test_setup_enrolls_when_key_missing_and_installs_service(self):
         uid = "0123456789abcdef"
         with tempfile.TemporaryDirectory() as tmp:
+
             class FakeFlipper:
                 def __init__(self, _port=None):
                     pass
@@ -744,7 +754,13 @@ class TestGuidedSetup(unittest.TestCase):
                     return False
 
                 def info(self):
-                    return {"uid": uid, "locked": "0", "pin": "1", "keys": "0", "fps": []}
+                    return {
+                        "uid": uid,
+                        "locked": "0",
+                        "pin": "1",
+                        "keys": "0",
+                        "fps": [],
+                    }
 
             args = types.SimpleNamespace(
                 port=None, label="Test", require_uv=False, no_grant=False
