@@ -105,6 +105,10 @@ void furi_hal_flash_write_dword(size_t address, uint64_t data);
 /** Write aligned page data (up to page size)
  *
  * @warning locking operation with critical section, stalls execution
+ * @warning uses fast (row) programming: only call this from code running in
+ *          SRAM (FURI_RAM_EXEC builds such as the updater). Code running from
+ *          internal flash must erase the page and use
+ *          furi_hal_flash_write_dword() instead.
  *
  * @param      address  destination address, must be page aligned.
  * @param      data     data to write
