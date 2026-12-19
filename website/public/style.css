@@ -1343,6 +1343,11 @@ th { background: var(--surface); font-family: var(--mono); }
 
 .explorer-actions .btn-sm { border-color: var(--control-border); }
 .explorer-actions .btn-sm:hover:not(:disabled) { border-color: var(--ink); }
+.explorer-actions .btn-sm[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
+}
 .explorer-actions .btn-sm.btn-danger {
   color: var(--danger);
   border-color: var(--danger-border);
