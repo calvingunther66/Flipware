@@ -505,6 +505,7 @@ function renderChannel() {
   if ($("release-controls")) $("release-controls").hidden = isDev;
   if ($("release-info")) $("release-info").hidden = isDev;
   if ($("release-notes") && isDev) $("release-notes").hidden = true;
+  if (isDev) $("release-notes-body")?.removeAttribute("aria-busy");
   if ($("dev-summary")) $("dev-summary").hidden = !isDev;
   if ($("dev-warning")) $("dev-warning").hidden = !isDev;
   if (isDev) showDevSummary();
@@ -523,6 +524,16 @@ function setChannel(channel, { persist = true } = {}) {
 }
 
 const notesPromises = new Map();
+function beginReleaseNotesLoad(release) {
+  const notesBody = $("release-notes-body");
+  if (notesBody) {
+    notesBody.setAttribute("aria-busy", "true");
+    notesBody.innerHTML = "<p>Loading release notes…</p>";
+  }
+  announcePolite("Loading release notes…");
+  return loadReleaseNotes(release);
+}
+
 async function loadReleaseNotes(release = selectedRelease()) {
   if (!release?.tag) return;
   const tag = release.tag;
@@ -538,13 +549,22 @@ async function loadReleaseNotes(release = selectedRelease()) {
         if (data?.url) release.url = data.url;
         if (state.channel !== "dev" && selectedRelease()?.tag === tag) {
           showReleaseInfo();
+          if ($("release-notes")?.open) {
+            announcePolite(release.notes.trim() ? "Release notes loaded." : "No release notes provided.");
+          }
         }
       })
       .catch((e) => {
         log("error", "Loading release notes: " + e.message);
         if (state.channel !== "dev" && selectedRelease()?.tag === tag) {
           const notesBody = $("release-notes-body");
-          if (notesBody) notesBody.innerHTML = "<p>Couldn't load release notes.</p>";
+          if (notesBody) {
+            notesBody.removeAttribute("aria-busy");
+            notesBody.innerHTML = "<p>Couldn't load release notes.</p>";
+          }
+          if ($("release-notes")?.open) {
+            announcePolite("Couldn't load release notes.");
+          }
         }
       })
       .finally(() => {
@@ -564,7 +584,10 @@ function showReleaseInfo() {
   info.textContent = "";
   if (!r) {
     if (notesBox) notesBox.hidden = true;
-    if (notesBody) notesBody.textContent = "";
+    if (notesBody) {
+      notesBody.removeAttribute("aria-busy");
+      notesBody.textContent = "";
+    }
     updateBluetoothLinks();
     return;
   }
@@ -582,11 +605,12 @@ function showReleaseInfo() {
   if (notesBox && notesBody) {
     notesBox.hidden = false;
     if (typeof r.notes === "string") {
-      notesBody.innerHTML = r.notes.trim() ? render(r.notes, { headingOffset: 2 }) : "<p>No release notes provided.</p>";
+      notesBody.removeAttribute("aria-busy");
+      notesBody.innerHTML = r.notes.trim() ? render(r.notes, { headingOffset: 1 }) : "<p>No release notes provided.</p>";
     } else if (notesBox.open) {
-      notesBody.innerHTML = "<p>Loading release notes…</p>";
-      loadReleaseNotes(r);
+      beginReleaseNotesLoad(r);
     } else {
+      notesBody.removeAttribute("aria-busy");
       notesBody.textContent = "";
     }
   }
@@ -1715,11 +1739,14 @@ function init() {
   const notesBox = $("release-notes");
   if (notesBox) {
     notesBox.addEventListener("toggle", () => {
-      if (!notesBox.open) return;
+      if (!notesBox.open) {
+        $("release-notes-body")?.removeAttribute("aria-busy");
+        return;
+      }
+      if (state.channel === "dev") return;
       const r = selectedRelease();
       if (r && typeof r.notes !== "string") {
-        $("release-notes-body").innerHTML = "<p>Loading release notes…</p>";
-        loadReleaseNotes(r);
+        beginReleaseNotesLoad(r);
       }
     });
   }
