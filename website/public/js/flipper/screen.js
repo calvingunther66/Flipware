@@ -267,3 +267,135 @@ export function encodeXbmToBm(xbmBytes) {
   out.set(xbmBytes, 1);
   return out;
 }
+
+// Decode a row-major LSB-first XBM byte buffer into a monochrome pixel array
+// (1 byte per pixel: 1 = ink/on, 0 = off), inverse of encodePixelsToXbm.
+export function decodeXbmToPixels(xbmBytes, width = SCREEN_WIDTH, height = SCREEN_HEIGHT) {
+  const bytes = xbmBytes instanceof Uint8Array ? xbmBytes : new Uint8Array(xbmBytes || 0);
+  const bytesPerRow = Math.ceil(width / 8);
+  const expectedBytes = bytesPerRow * height;
+  if (bytes.length < expectedBytes) {
+    throw new Error(`Expected at least ${expectedBytes} XBM bytes (got ${bytes.length})`);
+  }
+  const pixels = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const inRow = y * bytesPerRow;
+    const outRow = y * width;
+    for (let x = 0; x < width; x++) {
+      if ((bytes[inRow + (x >> 3)] & (1 << (x & 7))) !== 0) {
+        pixels[outRow + x] = 1;
+      }
+    }
+  }
+  return pixels;
+}
+
+// Parse a standard C-header .xbm text file (matching formatXbmFile) into a
+// validated XBM byte buffer and unpacked monochrome pixel array.
+export function parseXbmFile(text, { expectedWidth = SCREEN_WIDTH, expectedHeight = SCREEN_HEIGHT } = {}) {
+  if (typeof text !== "string" || !text.trim()) {
+    throw new Error("Invalid XBM file: file is empty.");
+  }
+
+  // Strip C block comments and C++ line comments before parsing defines and bytes.
+  const stripped = text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\r\n]*/g, " ");
+
+  const widthMatch = stripped.match(/#\s*define\s+[a-zA-Z0-9_]+_width\s+(\d+)/);
+  const heightMatch = stripped.match(/#\s*define\s+[a-zA-Z0-9_]+_height\s+(\d+)/);
+  if (!widthMatch || !heightMatch) {
+    throw new Error("Invalid XBM file: missing _width or _height #define.");
+  }
+
+  const width = Number.parseInt(widthMatch[1], 10);
+  const height = Number.parseInt(heightMatch[1], 10);
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+    throw new Error("Invalid XBM file: width and height must be positive integers.");
+  }
+  if (
+    (expectedWidth !== null && width !== expectedWidth) ||
+    (expectedHeight !== null && height !== expectedHeight)
+  ) {
+    throw new Error(
+      `Unsupported XBM dimensions (${width}×${height}); expected ${expectedWidth}×${expectedHeight}.`,
+    );
+  }
+
+  const braceMatch = stripped.match(/\{([\s\S]*?)\}/);
+  if (!braceMatch) {
+    throw new Error("Invalid XBM file: missing bitmap byte array.");
+  }
+
+  const body = braceMatch[1].trim();
+  const tokens = body ? body.split(",").map((t) => t.trim()).filter(Boolean) : [];
+  const expectedBytes = Math.ceil(width / 8) * height;
+  if (tokens.length !== expectedBytes) {
+    throw new Error(`Invalid XBM file: expected ${expectedBytes} bytes, got ${tokens.length}.`);
+  }
+
+  const xbmBytes = new Uint8Array(expectedBytes);
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    let val;
+    if (/^0[xX][0-9a-fA-F]+$/.test(tok)) {
+      val = Number.parseInt(tok.slice(2), 16);
+    } else if (/^\d+$/.test(tok)) {
+      val = Number.parseInt(tok, 10);
+    } else {
+      throw new Error(`Invalid XBM byte value "${tok}" at index ${i}.`);
+    }
+    if (!Number.isInteger(val) || val < 0 || val > 255) {
+      throw new Error(`XBM byte value out of range (${tok}) at index ${i}.`);
+    }
+    xbmBytes[i] = val;
+  }
+
+  return {
+    width,
+    height,
+    xbmBytes,
+    pixels: decodeXbmToPixels(xbmBytes, width, height),
+  };
+}
+
+// Decode an uncompressed Flipper .bm binary frame (leading 0x00 uncompressed
+// marker + 1024-byte XBM payload, matching encodeXbmToBm) into pixels.
+export function decodeBmToPixels(bmInput, { width = SCREEN_WIDTH, height = SCREEN_HEIGHT } = {}) {
+  const bytes =
+    bmInput instanceof Uint8Array
+      ? bmInput
+      : bmInput instanceof ArrayBuffer
+        ? new Uint8Array(bmInput)
+        : ArrayBuffer.isView(bmInput)
+          ? new Uint8Array(bmInput.buffer, bmInput.byteOffset, bmInput.byteLength)
+          : null;
+
+  if (!bytes || bytes.length === 0) {
+    throw new Error("Invalid BM file: file is empty.");
+  }
+
+  if (bytes[0] === 0x01) {
+    throw new Error(
+      "Compressed .bm files (0x01 Heatshrink) are not supported; export or convert to uncompressed .bm or .xbm.",
+    );
+  }
+  if (bytes[0] !== 0x00) {
+    const hex = "0x" + bytes[0].toString(16).padStart(2, "0");
+    throw new Error(`Unsupported BM header byte ${hex}; expected uncompressed 0x00.`);
+  }
+
+  const expectedPayload = Math.ceil(width / 8) * height;
+  const expectedTotal = 1 + expectedPayload;
+  if (bytes.length !== expectedTotal) {
+    throw new Error(
+      `Invalid BM file size (${bytes.length} bytes); expected ${expectedTotal} bytes for ${width}×${height}.`,
+    );
+  }
+
+  const xbmBytes = Uint8Array.from(bytes.subarray(1));
+  return {
+    width,
+    height,
+    xbmBytes,
+    pixels: decodeXbmToPixels(xbmBytes, width, height),
+  };
+}

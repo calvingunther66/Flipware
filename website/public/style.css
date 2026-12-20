@@ -4728,6 +4728,25 @@ dialog.modal.app-detail-modal {
   font-size: 14px;
 }
 
+.paint-draft-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.paint-draft-banner[hidden] {
+  display: none;
+}
+
+.paint-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .paint-panel {
   display: flex;
   flex-direction: column;

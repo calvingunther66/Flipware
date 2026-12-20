@@ -9,10 +9,14 @@ import { WebSerialTransport, RpcSession, RpcError } from "./flipper/rpc.js";
 import {
   SCREEN_WIDTH,
   SCREEN_HEIGHT,
+  FRAME_BYTES,
   exportScaledPngDataUrl,
   encodePixelsToXbm,
+  decodeXbmToPixels,
   formatXbmFile,
+  parseXbmFile,
   encodeXbmToBm,
+  decodeBmToPixels,
 } from "./flipper/screen.js";
 import {
   PAINT_WIDTH,
@@ -32,7 +36,7 @@ import {
   applyDither,
   createFrameThrottler,
 } from "./flipper/paint.js";
-import { createDialogFocus } from "./flipper/focus.js";
+import { createDialogFocus, transferFocus } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
 
 const MIN_ZOOM = 1;
@@ -41,6 +45,98 @@ const DEFAULT_ZOOM = 4;
 const DEFAULT_STAGE_PADDING_X = 24;
 const DEFAULT_BEZEL_PADDING_X = 24;
 const DEFAULT_CURSOR_ANNOUNCE_DEBOUNCE_MS = 120;
+const DEFAULT_AUTOSAVE_DEBOUNCE_MS = 400;
+const DRAFT_SCHEMA_VERSION = 1;
+export const PAINT_DRAFT_STORAGE_KEY = "flipware_paint_draft_v1";
+
+function isPixelBufferEmpty(buf) {
+  if (!buf) return true;
+  for (let i = 0; i < buf.length; i++) {
+    if (buf[i]) return false;
+  }
+  return true;
+}
+
+function bytesToBase64(bytes, win) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  const encode = win?.btoa || globalThis.btoa;
+  return encode(binary);
+}
+
+function base64ToBytes(b64, win) {
+  const decode = win?.atob || globalThis.atob;
+  const binary = decode(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function serializeDraft(buf, win, savedAt = Date.now()) {
+  const xbm = encodePixelsToXbm(buf, PAINT_WIDTH, PAINT_HEIGHT);
+  return JSON.stringify({
+    v: DRAFT_SCHEMA_VERSION,
+    width: PAINT_WIDTH,
+    height: PAINT_HEIGHT,
+    savedAt,
+    xbm: bytesToBase64(xbm, win),
+  });
+}
+
+function parseDraft(raw, win) {
+  if (typeof raw !== "string" || !raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    if (parsed.v !== DRAFT_SCHEMA_VERSION) return null;
+    if (parsed.width !== PAINT_WIDTH || parsed.height !== PAINT_HEIGHT) return null;
+    if (typeof parsed.xbm !== "string" || !parsed.xbm) return null;
+    const xbmBytes = base64ToBytes(parsed.xbm, win);
+    if (xbmBytes.length !== FRAME_BYTES) return null;
+    const pixels = decodeXbmToPixels(xbmBytes, PAINT_WIDTH, PAINT_HEIGHT);
+    if (isPixelBufferEmpty(pixels)) return null;
+    const savedAt = Number.isFinite(parsed.savedAt) ? parsed.savedAt : null;
+    return { pixels, savedAt };
+  } catch {
+    return null;
+  }
+}
+
+function getSafeLocalStorage(win) {
+  try {
+    return win?.localStorage || null;
+  } catch {
+    return null;
+  }
+}
+
+async function readFileAsText(file) {
+  if (typeof file.text === "function") {
+    return file.text();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("Could not read the selected file."));
+    reader.readAsText(file);
+  });
+}
+
+async function readFileAsBytes(file) {
+  if (typeof file.arrayBuffer === "function") {
+    return new Uint8Array(await file.arrayBuffer());
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result));
+    reader.onerror = () => reject(new Error("Could not read the selected file."));
+    reader.readAsArrayBuffer(file);
+  });
+}
 
 const TOOL_LABELS = {
   pencil: "Pencil",
@@ -146,11 +242,22 @@ export function initPaintPage(root = document, opts = {}) {
   const loadImageToRgba = opts.loadImageToRgba || ((file) => defaultLoadImageToRgba(file, doc));
   const throttleMs = opts.throttleMs ?? 40;
   const cursorAnnounceDebounceMs = opts.cursorAnnounceDebounceMs ?? DEFAULT_CURSOR_ANNOUNCE_DEBOUNCE_MS;
+  const autosaveDebounceMs = opts.autosaveDebounceMs ?? DEFAULT_AUTOSAVE_DEBOUNCE_MS;
+  const draftStorage =
+    opts.draftStorage !== undefined
+      ? opts.draftStorage
+      : opts.storage !== undefined
+        ? opts.storage
+        : getSafeLocalStorage(win);
 
   const canvas = doc.getElementById("paint-canvas");
   if (!canvas) return null;
 
   const serialNote = doc.getElementById("paint-serial-note");
+  const draftBanner = doc.getElementById("paint-draft-banner");
+  const draftMessage = doc.getElementById("paint-draft-message");
+  const draftRestoreBtn = doc.getElementById("paint-draft-restore");
+  const draftDiscardBtn = doc.getElementById("paint-draft-discard");
   const statusEl = doc.getElementById("paint-device-status");
   const coordsEl = doc.getElementById("paint-coords");
   const connectBtn = doc.getElementById("paint-connect");
@@ -210,7 +317,151 @@ export function initPaintPage(root = document, opts = {}) {
   let virtualDisplayActive = false;
   let livePreviewWanted = false;
 
+  // Draft autosave & unload guard state
+  let isDirty = false;
+  let beforeUnloadBound = false;
+  let autosaveTimer = null;
+  let hasLocalEdits = false;
+  let pendingDraft = null;
+
   const serialSupported = Boolean(transportClass && typeof transportClass.supported === "function" && transportClass.supported());
+
+  function onBeforeUnload(e) {
+    if (!isDirty) return;
+    e.preventDefault();
+    e.returnValue = "";
+  }
+
+  function setDirty(nextDirty) {
+    isDirty = Boolean(nextDirty);
+    if (!win || typeof win.addEventListener !== "function") return;
+    if (isDirty && !beforeUnloadBound) {
+      win.addEventListener("beforeunload", onBeforeUnload);
+      beforeUnloadBound = true;
+    } else if (!isDirty && beforeUnloadBound) {
+      win.removeEventListener("beforeunload", onBeforeUnload);
+      beforeUnloadBound = false;
+    }
+  }
+
+  function clearAutosaveTimer() {
+    if (autosaveTimer !== null) {
+      clearTimeout(autosaveTimer);
+      autosaveTimer = null;
+    }
+  }
+
+  function readSavedDraft() {
+    if (!draftStorage) return null;
+    try {
+      const raw = draftStorage.getItem(PAINT_DRAFT_STORAGE_KEY);
+      return parseDraft(raw, win);
+    } catch {
+      return null;
+    }
+  }
+
+  function clearSavedDraft() {
+    if (!draftStorage) return;
+    try {
+      draftStorage.removeItem(PAINT_DRAFT_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors (private browsing, quota, security restrictions).
+    }
+  }
+
+  function writeSavedDraft(buf) {
+    if (!draftStorage) return;
+    try {
+      draftStorage.setItem(PAINT_DRAFT_STORAGE_KEY, serializeDraft(buf, win));
+    } catch {
+      // Ignore storage errors (private browsing, quota, security restrictions).
+    }
+  }
+
+  function showDraftBanner(draft) {
+    if (!draftBanner || !draft) return;
+    if (draftMessage) {
+      if (draft.savedAt) {
+        try {
+          const formatted = new Date(draft.savedAt).toLocaleString();
+          draftMessage.textContent = `Unsaved draft found from ${formatted}.`;
+        } catch {
+          draftMessage.textContent = "Unsaved draft found from your previous session.";
+        }
+      } else {
+        draftMessage.textContent = "Unsaved draft found from your previous session.";
+      }
+    }
+    draftBanner.hidden = false;
+  }
+
+  function dismissDraftBanner({ focus = false } = {}) {
+    pendingDraft = null;
+    if (!draftBanner || draftBanner.hidden) return;
+    if (focus) {
+      transferFocus(draftBanner, canvas);
+    }
+    draftBanner.hidden = true;
+  }
+
+  function flushAutosave() {
+    clearAutosaveTimer();
+    if (!hasLocalEdits) return;
+    if (isPixelBufferEmpty(pixels)) {
+      clearSavedDraft();
+    } else {
+      writeSavedDraft(pixels);
+    }
+  }
+
+  function scheduleAutosave() {
+    hasLocalEdits = true;
+    if (pendingDraft) {
+      dismissDraftBanner({ focus: false });
+    }
+    clearAutosaveTimer();
+    if (autosaveDebounceMs <= 0) {
+      flushAutosave();
+      return;
+    }
+    autosaveTimer = setTimeout(() => {
+      autosaveTimer = null;
+      flushAutosave();
+    }, autosaveDebounceMs);
+    if (autosaveTimer && typeof autosaveTimer === "object" && typeof autosaveTimer.unref === "function") {
+      autosaveTimer.unref();
+    }
+  }
+
+  function restoreSavedDraft() {
+    if (!pendingDraft) return;
+    const restored = clonePixelBuffer(pendingDraft.pixels);
+    dismissDraftBanner({ focus: true });
+    clearAnchor({ rerender: false, syncDisplay: false });
+    pixels = restored;
+    commitMutation({ pushToHistory: true, immediateFrame: true });
+    announcePolite("Draft restored onto canvas", { force: true });
+  }
+
+  function discardSavedDraft() {
+    dismissDraftBanner({ focus: true });
+    clearSavedDraft();
+    if (isPixelBufferEmpty(pixels)) {
+      setDirty(false);
+    }
+    announcePolite("Saved draft discarded", { force: true });
+  }
+
+  function onPageHide() {
+    flushAutosave();
+  }
+
+  function onVisibilityChange() {
+    if (doc.visibilityState === "hidden") {
+      flushAutosave();
+    }
+  }
 
   function setStatus(msg) {
     if (statusEl) statusEl.textContent = msg;
@@ -468,13 +719,15 @@ export function initPaintPage(root = document, opts = {}) {
     };
   }
 
-  function commitMutation({ pushToHistory = true, immediateFrame = true } = {}) {
+  function commitMutation({ pushToHistory = true, immediateFrame = true, dirty = !isPixelBufferEmpty(pixels) } = {}) {
     if (pushToHistory) {
       history.push(pixels);
       updateHistoryButtons();
     }
     render(pixels);
     scheduleVirtualDisplayFrame(pixels, { immediate: immediateFrame });
+    setDirty(dirty);
+    scheduleAutosave();
   }
 
   function releaseActivePointerCapture() {
@@ -803,6 +1056,8 @@ export function initPaintPage(root = document, opts = {}) {
     updateHistoryButtons();
     render(pixels);
     scheduleVirtualDisplayFrame(pixels, { immediate: true });
+    setDirty(!isPixelBufferEmpty(pixels));
+    scheduleAutosave();
     announcePolite("Undid last edit");
   }
 
@@ -817,13 +1072,15 @@ export function initPaintPage(root = document, opts = {}) {
     updateHistoryButtons();
     render(pixels);
     scheduleVirtualDisplayFrame(pixels, { immediate: true });
+    setDirty(!isPixelBufferEmpty(pixels));
+    scheduleAutosave();
     announcePolite("Redid edit");
   }
 
   function doClear() {
     clearAnchor({ rerender: false, syncDisplay: false });
     clearPixelBuffer(pixels);
-    commitMutation({ pushToHistory: true, immediateFrame: true });
+    commitMutation({ pushToHistory: true, immediateFrame: true, dirty: false });
     announcePolite("Canvas cleared");
   }
 
@@ -894,6 +1151,7 @@ export function initPaintPage(root = document, opts = {}) {
     const dataUrl = exportScaledPngDataUrl(tmp, scale, { bg });
     if (dataUrl) {
       downloadDataUrl(dataUrl, `Paint_${exportTimestamp()}_${scale}x.png`);
+      setDirty(false);
       announcePolite(`Exported ${scale}x PNG`);
     }
     return dataUrl;
@@ -904,6 +1162,7 @@ export function initPaintPage(root = document, opts = {}) {
     const text = formatXbmFile(xbmBytes, "flipware_paint", PAINT_WIDTH, PAINT_HEIGHT);
     const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
     downloadBlob(blob, `Paint_${exportTimestamp()}.xbm`);
+    setDirty(false);
     announcePolite("Exported XBM file");
     return text;
   }
@@ -913,6 +1172,7 @@ export function initPaintPage(root = document, opts = {}) {
     const bmBytes = encodeXbmToBm(xbmBytes);
     const blob = new Blob([bmBytes], { type: "application/octet-stream" });
     downloadBlob(blob, `Paint_${exportTimestamp()}.bm`);
+    setDirty(false);
     announcePolite("Exported BM file");
     return bmBytes;
   }
@@ -944,13 +1204,39 @@ export function initPaintPage(root = document, opts = {}) {
     const file = uploadInput.files?.[0];
     uploadInput.value = "";
     if (!file) return;
+    const lowerName = String(file.name || "").toLowerCase();
     try {
+      if (lowerName.endsWith(".xbm")) {
+        const text = await readFileAsText(file);
+        const decoded = parseXbmFile(text, { expectedWidth: PAINT_WIDTH, expectedHeight: PAINT_HEIGHT });
+        clearAnchor({ rerender: false, syncDisplay: false });
+        pixels = clonePixelBuffer(decoded.pixels);
+        commitMutation({ pushToHistory: true, immediateFrame: true });
+        setStatus(`Imported ${file.name} (${PAINT_WIDTH}×${PAINT_HEIGHT})`);
+        announcePolite(`Imported ${file.name} onto canvas`, { force: true });
+        return;
+      }
+      if (lowerName.endsWith(".bm")) {
+        const bytes = await readFileAsBytes(file);
+        const decoded = decodeBmToPixels(bytes, { width: PAINT_WIDTH, height: PAINT_HEIGHT });
+        clearAnchor({ rerender: false, syncDisplay: false });
+        pixels = clonePixelBuffer(decoded.pixels);
+        commitMutation({ pushToHistory: true, immediateFrame: true });
+        setStatus(`Imported ${file.name} (${PAINT_WIDTH}×${PAINT_HEIGHT})`);
+        announcePolite(`Imported ${file.name} onto canvas`, { force: true });
+        return;
+      }
       const rgba = await loadImageToRgba(file);
       openDitherWithRgba(rgba);
     } catch (e) {
-      setStatus(`Image import failed: ${e.message}`);
+      setStatus(`Import failed: ${e.message}`);
     }
   });
+
+  draftRestoreBtn?.addEventListener("click", restoreSavedDraft);
+  draftDiscardBtn?.addEventListener("click", discardSavedDraft);
+  win?.addEventListener("pagehide", onPageHide);
+  doc.addEventListener("visibilitychange", onVisibilityChange);
 
   for (const card of ditherCards) {
     card.addEventListener("click", () => selectDitherMode(card.dataset.dither));
@@ -989,13 +1275,21 @@ export function initPaintPage(root = document, opts = {}) {
     await connection.disconnect({ manual: true });
   });
 
-  // Initial render
+  // Initial render & draft recovery check
   applyZoom(computeInitialZoom(canvas, win));
   updateHistoryButtons();
   updateDeviceControls();
   render(pixels);
+  pendingDraft = readSavedDraft();
+  if (pendingDraft) {
+    showDraftBanner(pendingDraft);
+  }
 
   function destroy() {
+    clearAutosaveTimer();
+    setDirty(false);
+    win?.removeEventListener("pagehide", onPageHide);
+    doc.removeEventListener("visibilitychange", onVisibilityChange);
     throttler.cancel();
     unbindLifecycle();
     doc.removeEventListener("keydown", onDocumentKeyDown);
@@ -1010,6 +1304,8 @@ export function initPaintPage(root = document, opts = {}) {
     },
     getZoom: () => zoom,
     getTool: () => activeTool,
+    isDirty: () => isDirty,
+    flushAutosave,
     isVirtualDisplayActive: () => virtualDisplayActive,
     openDitherWithRgba,
     exportPng,

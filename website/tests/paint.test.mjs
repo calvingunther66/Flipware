@@ -16,6 +16,9 @@ import {
   encodeImageDataToXbm,
   formatXbmFile,
   encodeXbmToBm,
+  decodeXbmToPixels,
+  parseXbmFile,
+  decodeBmToPixels,
 } from "../public/js/flipper/screen.js";
 import {
   createPixelBuffer,
@@ -32,7 +35,7 @@ import {
   createFrameThrottler,
 } from "../public/js/flipper/paint.js";
 import { RpcSession, RpcError } from "../public/js/flipper/rpc.js";
-import { initPaintPage } from "../public/js/paint-page.js";
+import { initPaintPage, PAINT_DRAFT_STORAGE_KEY } from "../public/js/paint-page.js";
 import { loadProto, MockFlipper } from "./mock-flipper.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -269,10 +272,22 @@ test("RpcSession Virtual Display lifecycle encodes valid protobufs and sends fra
 
 // ---- 5. /paint/ page DOM interactions & offline/live flows --------------
 
-function setupPaintDom({ serialSupported = false, mockFlipper = null, stageWidth = null, requestImpl = null } = {}) {
+function setupPaintDom({
+  serialSupported = false,
+  mockFlipper = null,
+  stageWidth = null,
+  requestImpl = null,
+  draftStorage = undefined,
+  autosaveDebounceMs = undefined,
+  loadImageToRgba = undefined,
+  initialDraft = undefined,
+} = {}) {
   const dom = new JSDOM(paintHtml, { url: "https://flipware-fw.dev/paint/" });
   const { window } = dom;
   window.HTMLCanvasElement.prototype.getContext = () => null;
+  if (initialDraft !== undefined) {
+    window.localStorage.setItem(PAINT_DRAFT_STORAGE_KEY, initialDraft);
+  }
   if (stageWidth !== null) {
     const stage = window.document.querySelector(".paint-stage");
     if (stage) {
@@ -314,6 +329,9 @@ function setupPaintDom({ serialSupported = false, mockFlipper = null, stageWidth
     nav: window.navigator,
     transportClass: FakeTransport,
     throttleMs: 0,
+    draftStorage,
+    autosaveDebounceMs,
+    loadImageToRgba,
     downloadDataUrl: (dataUrl, filename) => downloads.push({ type: "dataUrl", dataUrl, filename }),
     downloadBlob: (blob, filename) => downloads.push({ type: "blob", blob, filename }),
   });
@@ -958,5 +976,402 @@ test("/paint/ reports USB picker failure and full PIN/Bad USB/U2F guidance on No
     } finally {
       cleanup();
     }
+  }
+});
+
+// ---- 6. Native XBM & BM decoding ----------------------------------------
+
+test("decodeXbmToPixels, parseXbmFile, and decodeBmToPixels roundtrip 128x64 bitmaps losslessly and reject invalid inputs", () => {
+  const pixels = createPixelBuffer();
+  drawLine(pixels, 0, 0, 127, 63, 1);
+  drawRect(pixels, 12, 8, 50, 30, 1);
+  setPixel(pixels, 127, 0, 1);
+  setPixel(pixels, 0, 63, 1);
+
+  const xbmBytes = encodePixelsToXbm(pixels);
+  assert.deepEqual(decodeXbmToPixels(xbmBytes), pixels, "decodeXbmToPixels is exact inverse of encodePixelsToXbm");
+
+  // XBM C-header roundtrip (with comments and trailing comma)
+  const xbmText = `/* Flipper bitmap */\n${formatXbmFile(xbmBytes, "icon_test")}`;
+  const parsedXbm = parseXbmFile(xbmText);
+  assert.equal(parsedXbm.width, 128);
+  assert.equal(parsedXbm.height, 64);
+  assert.deepEqual(parsedXbm.xbmBytes, xbmBytes);
+  assert.deepEqual(parsedXbm.pixels, pixels);
+
+  // Uncompressed .bm binary roundtrip
+  const bmBytes = encodeXbmToBm(xbmBytes);
+  const parsedBm = decodeBmToPixels(bmBytes);
+  assert.equal(parsedBm.width, 128);
+  assert.equal(parsedBm.height, 64);
+  assert.deepEqual(parsedBm.xbmBytes, xbmBytes);
+  assert.deepEqual(parsedBm.pixels, pixels);
+
+  // Malformed XBM errors
+  assert.throws(() => parseXbmFile(""), /empty/i);
+  assert.throws(() => parseXbmFile("static unsigned char a_bits[] = { 0x00 };"), /_width|_height/i);
+  assert.throws(
+    () => parseXbmFile("#define a_width 64\n#define a_height 32\nstatic unsigned char a_bits[] = { 0x00 };"),
+    /Unsupported XBM dimensions \(64×32\)/,
+  );
+  assert.throws(
+    () => parseXbmFile("#define a_width 128\n#define a_height 64\nstatic unsigned char a_bits[] = { 0x01, 0x02 };"),
+    /expected 1024 bytes, got 2/i,
+  );
+  assert.throws(
+    () => parseXbmFile("#define a_width 128\n#define a_height 64\nno braces here"),
+    /missing bitmap byte array/i,
+  );
+
+  // Invalid / compressed BM errors
+  assert.throws(() => decodeBmToPixels(new Uint8Array(0)), /empty/i);
+  const compressedBm = new Uint8Array(1025);
+  compressedBm[0] = 0x01;
+  assert.throws(() => decodeBmToPixels(compressedBm), /Heatshrink|Compressed/i);
+  const unknownHeaderBm = new Uint8Array(1025);
+  unknownHeaderBm[0] = 0x02;
+  assert.throws(() => decodeBmToPixels(unknownHeaderBm), /0x02/);
+  assert.throws(() => decodeBmToPixels(new Uint8Array(500)), /Invalid BM file size \(500 bytes\)/);
+  assert.throws(() => decodeBmToPixels(new Uint8Array(1026)), /Invalid BM file size \(1026 bytes\)/);
+});
+
+// ---- 7. Draft autosave, recovery banner, and unload guard ---------------
+
+test("/paint/ autosaves drafts after debounce, flushes on pagehide/visibilitychange, and survives storage errors", async () => {
+  // 1. Debounced autosave & compact schema (< 2 KB)
+  {
+    const { window, document, ctrl, cleanup } = setupPaintDom({ autosaveDebounceMs: 30 });
+    try {
+      const canvas = document.getElementById("paint-canvas");
+      canvas.focus();
+      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+      assert.equal(window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY), null, "not saved synchronously before debounce");
+
+      await new Promise((r) => setTimeout(r, 60));
+      const raw = window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY);
+      assert.ok(raw, "draft saved to localStorage after debounce");
+      assert.ok(raw.length < 2048, `serialized draft stays under 2 KB (got ${raw.length} bytes)`);
+      const parsed = JSON.parse(raw);
+      assert.equal(parsed.v, 1);
+      assert.equal(parsed.width, 128);
+      assert.equal(parsed.height, 64);
+      assert.equal(typeof parsed.savedAt, "number");
+      assert.equal(typeof parsed.xbm, "string");
+
+      // Undo back to empty clears draft after debounce
+      document.getElementById("paint-undo").click();
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY), null, "empty canvas clears stored draft");
+
+      // Redo re-saves draft
+      document.getElementById("paint-redo").click();
+      await new Promise((r) => setTimeout(r, 60));
+      assert.ok(window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY), "redo persists draft again");
+      assert.equal(getPixel(ctrl.getPixels(), 0, 0), 1);
+    } finally {
+      cleanup();
+    }
+  }
+
+  // 2. Immediate flush on pagehide and hidden visibilitychange
+  {
+    const { window, document, cleanup } = setupPaintDom({ autosaveDebounceMs: 5000 });
+    try {
+      const canvas = document.getElementById("paint-canvas");
+      canvas.focus();
+      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+      assert.equal(window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY), null);
+
+      window.dispatchEvent(new window.Event("pagehide"));
+      const afterPageHide = window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY);
+      assert.ok(afterPageHide, "pagehide flushes draft immediately");
+
+      // Draw another pixel and flush via hidden visibilitychange
+      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      document.dispatchEvent(new window.Event("visibilitychange"));
+      const afterVis = window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY);
+      assert.notEqual(afterVis, afterPageHide, "hidden visibilitychange flushes latest draft immediately");
+    } finally {
+      cleanup();
+    }
+  }
+
+  // 3. Throwing localStorage never breaks drawing or exporting
+  {
+    const brokenStorage = {
+      getItem() {
+        throw new Error("SecurityError");
+      },
+      setItem() {
+        throw new Error("QuotaExceededError");
+      },
+      removeItem() {
+        throw new Error("SecurityError");
+      },
+    };
+    const { window, document, ctrl, downloads, cleanup } = setupPaintDom({
+      draftStorage: brokenStorage,
+      autosaveDebounceMs: 0,
+    });
+    try {
+      const canvas = document.getElementById("paint-canvas");
+      canvas.focus();
+      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+      assert.equal(getPixel(ctrl.getPixels(), 0, 0), 1);
+      ctrl.exportXbm();
+      assert.ok(downloads.some((d) => d.filename.endsWith(".xbm")));
+    } finally {
+      cleanup();
+    }
+  }
+});
+
+test("/paint/ shows draft recovery banner on reload, restores with undo history, and discards cleanly", async () => {
+  // Produce a real saved draft from session 1
+  let savedRaw = null;
+  const expectedPixels = createPixelBuffer();
+  drawRect(expectedPixels, 4, 4, 20, 12, 1);
+  {
+    const { window, ctrl, cleanup } = setupPaintDom({ autosaveDebounceMs: 0 });
+    try {
+      ctrl.setPixels(expectedPixels);
+      savedRaw = window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY);
+      assert.ok(savedRaw);
+    } finally {
+      cleanup();
+    }
+  }
+
+  // Session 2: banner appears without auto-overwriting blank canvas; pagehide before restore preserves draft
+  {
+    const { window, document, ctrl, cleanup } = setupPaintDom({ initialDraft: savedRaw, autosaveDebounceMs: 0 });
+    try {
+      const banner = document.getElementById("paint-draft-banner");
+      assert.equal(banner.hidden, false, "recovery banner is visible when a valid draft exists");
+      assert.equal(getPixel(ctrl.getPixels(), 4, 4), 0, "canvas stays blank until user restores");
+      assert.equal(ctrl.isDirty(), false, "fresh canvas is not dirty before restore");
+
+      window.dispatchEvent(new window.Event("pagehide"));
+      assert.equal(
+        window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+        savedRaw,
+        "pagehide before user edits does not clobber stored draft",
+      );
+
+      // Click Restore draft
+      const restoreBtn = document.getElementById("paint-draft-restore");
+      restoreBtn.focus();
+      restoreBtn.click();
+      assert.equal(banner.hidden, true, "banner hides after restoring");
+      assert.deepEqual(ctrl.getPixels(), expectedPixels, "exact 128x64 pixels restored");
+      assert.equal(document.getElementById("paint-undo").disabled, false, "restore pushes an undoable history entry");
+      assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Draft restored onto canvas");
+
+      // Undo reverts the restore cleanly
+      document.getElementById("paint-undo").click();
+      assert.equal(getPixel(ctrl.getPixels(), 4, 4), 0, "undo reverts restored draft");
+    } finally {
+      cleanup();
+    }
+  }
+
+  // Session 3: Discard clears stored draft and hides banner
+  {
+    const { window, document, ctrl, cleanup } = setupPaintDom({ initialDraft: savedRaw, autosaveDebounceMs: 0 });
+    try {
+      const banner = document.getElementById("paint-draft-banner");
+      assert.equal(banner.hidden, false);
+      document.getElementById("paint-draft-discard").click();
+      assert.equal(banner.hidden, true, "banner hides after discard");
+      assert.equal(window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY), null, "stored draft removed");
+      assert.equal(ctrl.isDirty(), false);
+      assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Saved draft discarded");
+    } finally {
+      cleanup();
+    }
+  }
+
+  // Corrupt draft is ignored without showing banner
+  {
+    const { document, cleanup } = setupPaintDom({ initialDraft: "{not-valid-json", autosaveDebounceMs: 0 });
+    try {
+      assert.equal(document.getElementById("paint-draft-banner").hidden, true);
+    } finally {
+      cleanup();
+    }
+  }
+});
+
+test("/paint/ guards navigation with beforeunload when dirty and clears on export, clear, or destroy", () => {
+  const { window, document, ctrl, cleanup } = setupPaintDom({ autosaveDebounceMs: 5000 });
+  try {
+    // Stub toDataURL so exportPng(1) and exportPng(4) succeed in JSDOM
+    window.HTMLCanvasElement.prototype.toDataURL = () => "data:image/png;base64,AA==";
+
+    const fireBeforeUnload = () => {
+      const ev = new window.Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+
+    assert.equal(ctrl.isDirty(), false);
+    assert.equal(fireBeforeUnload(), false, "unmodified canvas does not trigger beforeunload");
+
+    // Draw a pixel -> dirty
+    const canvas = document.getElementById("paint-canvas");
+    canvas.focus();
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    assert.equal(ctrl.isDirty(), true);
+    assert.equal(fireBeforeUnload(), true, "dirty canvas triggers beforeunload warning");
+
+    // Exporting XBM clears dirty flag
+    ctrl.exportXbm();
+    assert.equal(ctrl.isDirty(), false);
+    assert.equal(fireBeforeUnload(), false, "no beforeunload after XBM export");
+
+    // Draw again -> export BM clears dirty flag
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    assert.equal(ctrl.isDirty(), true);
+    ctrl.exportBm();
+    assert.equal(ctrl.isDirty(), false);
+    assert.equal(fireBeforeUnload(), false, "no beforeunload after BM export");
+
+    // Draw again -> export PNG 1x and 4x clear dirty flag
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    assert.equal(ctrl.isDirty(), true);
+    ctrl.exportPng(1);
+    assert.equal(ctrl.isDirty(), false);
+
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    assert.equal(ctrl.isDirty(), true);
+    ctrl.exportPng(4);
+    assert.equal(ctrl.isDirty(), false);
+
+    // Draw again -> Clear clears dirty flag; Undo restores dirty flag
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    assert.equal(ctrl.isDirty(), true);
+    document.getElementById("paint-clear").click();
+    assert.equal(ctrl.isDirty(), false);
+    assert.equal(fireBeforeUnload(), false, "clearing canvas resets dirty flag");
+
+    document.getElementById("paint-undo").click();
+    assert.equal(ctrl.isDirty(), true, "undoing clear restores dirty state");
+    assert.equal(fireBeforeUnload(), true);
+
+    // destroy() removes beforeunload listener and cancels timers cleanly
+    ctrl.destroy();
+    assert.equal(fireBeforeUnload(), false, "destroy removes beforeunload listener");
+  } finally {
+    cleanup();
+  }
+});
+
+// ---- 8. Native .xbm and .bm file upload routing -------------------------
+
+function triggerFileUpload(window, input, file) {
+  Object.defineProperty(input, "files", { value: [file], configurable: true });
+  input.dispatchEvent(new window.Event("change", { bubbles: true }));
+}
+
+test("/paint/ imports exported .xbm and .bm files 1:1 without dither dialog, routes rasters to dither, and reports errors safely", async () => {
+  const root = await loadProto();
+  const mock = new MockFlipper(root);
+  let rasterLoaded = false;
+  const { window, document, ctrl, cleanup } = setupPaintDom({
+    serialSupported: true,
+    mockFlipper: mock,
+    autosaveDebounceMs: 0,
+    loadImageToRgba: async () => {
+      rasterLoaded = true;
+      return new Uint8ClampedArray(SCREEN_WIDTH * SCREEN_HEIGHT * 4);
+    },
+  });
+
+  try {
+    const uploadInput = document.getElementById("paint-upload-input");
+    const uploadBtn = document.getElementById("paint-upload-btn");
+    const ditherDialog = document.getElementById("dither-dialog");
+    const statusEl = document.getElementById("paint-device-status");
+
+    assert.ok(uploadInput.accept.includes(".xbm"), "file input accepts .xbm");
+    assert.ok(uploadInput.accept.includes(".bm"), "file input accepts .bm");
+    assert.match(uploadBtn.textContent, /XBM|BM/i, "upload button label reflects bitmap import");
+
+    // Connect MockFlipper to verify Live Preview sync on import
+    document.getElementById("paint-connect").click();
+    for (let i = 0; i < 30 && !ctrl.isVirtualDisplayActive(); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(ctrl.isVirtualDisplayActive(), true);
+
+    // Draw a pattern and export XBM + BM
+    const pattern = createPixelBuffer();
+    drawLine(pattern, 2, 2, 120, 60, 1);
+    drawRect(pattern, 10, 10, 30, 25, 1);
+    ctrl.setPixels(pattern);
+    const xbmText = ctrl.exportXbm();
+    const bmBytes = ctrl.exportBm();
+
+    // Clear canvas, then re-import .xbm
+    document.getElementById("paint-clear").click();
+    assert.equal(getPixel(ctrl.getPixels(), 10, 10), 0);
+
+    const framesBeforeXbm = mock.virtualDisplayFrames.length;
+    const xbmFile = { name: "icon.xbm", text: async () => xbmText };
+    triggerFileUpload(window, uploadInput, xbmFile);
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(ditherDialog.hasAttribute("open"), false, ".xbm import bypasses dither dialog");
+    assert.deepEqual(ctrl.getPixels(), pattern, ".xbm import restores exact 128x64 pixels");
+    assert.equal(document.getElementById("paint-undo").disabled, false, ".xbm import pushes undo step");
+    assert.ok(mock.virtualDisplayFrames.length > framesBeforeXbm, ".xbm import updates Live Preview");
+
+    // Clear canvas, then re-import .bm
+    document.getElementById("paint-clear").click();
+    assert.equal(getPixel(ctrl.getPixels(), 10, 10), 0);
+
+    const bmFile = { name: "frame.bm", arrayBuffer: async () => bmBytes.buffer.slice(bmBytes.byteOffset, bmBytes.byteOffset + bmBytes.byteLength) };
+    triggerFileUpload(window, uploadInput, bmFile);
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(ditherDialog.hasAttribute("open"), false, ".bm import bypasses dither dialog");
+    assert.deepEqual(ctrl.getPixels(), pattern, ".bm import restores exact 128x64 pixels");
+
+    // Error cases preserve existing canvas and display actionable error in #paint-device-status
+    const malformedXbm = { name: "broken.xbm", text: async () => "#define bad_width 128\nnot valid" };
+    triggerFileUpload(window, uploadInput, malformedXbm);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(ctrl.getPixels(), pattern, "malformed .xbm preserves existing canvas");
+    assert.match(statusEl.textContent, /Import failed:.*Invalid XBM/i);
+
+    const truncatedBm = { name: "short.bm", arrayBuffer: async () => new Uint8Array(100).buffer };
+    triggerFileUpload(window, uploadInput, truncatedBm);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(ctrl.getPixels(), pattern, "truncated .bm preserves existing canvas");
+    assert.match(statusEl.textContent, /Import failed:.*100 bytes/i);
+
+    const compressedBytes = new Uint8Array(1025);
+    compressedBytes[0] = 0x01;
+    const compressedBm = { name: "compressed.bm", arrayBuffer: async () => compressedBytes.buffer };
+    triggerFileUpload(window, uploadInput, compressedBm);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(ctrl.getPixels(), pattern, "compressed 0x01 .bm preserves existing canvas");
+    assert.match(statusEl.textContent, /Import failed:.*Heatshrink|Compressed/i);
+
+    // Raster PNG still opens the dither dialog
+    const pngFile = { name: "photo.png", type: "image/png" };
+    triggerFileUpload(window, uploadInput, pngFile);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(rasterLoaded, true, "raster PNG routes to loadImageToRgba");
+    assert.equal(ditherDialog.hasAttribute("open"), true, "raster PNG opens dither dialog");
+    document.getElementById("dither-cancel").click();
+  } finally {
+    cleanup();
   }
 });
