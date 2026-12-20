@@ -4,10 +4,14 @@
 // firmware update directory feeds:
 //   GET /firmware/directory.json   qFlipper / Flipper Lab update channel feed
 //   GET /directory.json            alias for /firmware/directory.json
-//   GET /api/releases[?view=installer]
+//   GET /api/releases[?view=full|installer|releases|vgm]
 //                                  trimmed list of GitHub releases (full view
-//                                  includes assets; installer view includes
-//                                  only what /update/ needs, plus hasSums)
+//                                  includes all assets; installer view includes
+//                                  only what /update/ needs, plus hasSums;
+//                                  releases view excludes flpw-dev and keeps
+//                                  only downloadable firmware/hostauth assets;
+//                                  vgm view returns at most one release with
+//                                  the latest .uf2 asset)
 //   GET /api/releases/<tag>/notes  single release { tag, url, notes } derived
 //                                  from cached fullReleases()
 //   GET /api/download/<tag>/<file> the update package (.tgz/.zip/.dfu), SDK
@@ -225,11 +229,134 @@ function json(data, status = 200, extra = {}) {
   });
 }
 
+<<<<<<< HEAD
+=======
+/** Parse a SHA256SUMS file ("<hex>  <name>" per line) into a map. */
+export function parseSums(text) {
+  const out = {};
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$/.exec(line);
+    if (m) out[m[2]] = m[1].toLowerCase();
+  }
+  return out;
+}
+
+/** Classify a release into "dev", "rc", or "release". */
+export function classifyChannel(r) {
+  const tag = r?.tag_name ?? r?.tag ?? "";
+  if (tag === "flpw-dev") return "dev";
+  if (r?.prerelease || /-rc\d+$/.test(tag)) return "rc";
+  return "release";
+}
+
+/** Keep what the site needs from one GitHub release. */
+export function trimRelease(r) {
+  const assets = r.assets || [];
+  const pkg = selectAsset(assets, PACKAGE_RE);
+  return {
+    tag: r.tag_name,
+    name: r.name || r.tag_name,
+    prerelease: !!r.prerelease,
+    channel: classifyChannel(r),
+    date: r.published_at || r.created_at,
+    url: r.html_url,
+    notes: (r.body || "").slice(0, 20000),
+    package: pkg ? { name: pkg.name, size: pkg.size } : null,
+    assets: assets.map((a) => {
+      const sha256 = parseAssetDigest(a.digest);
+      return {
+        name: a.name,
+        size: a.size,
+        url: a.browser_download_url,
+        ...(sha256 ? { sha256 } : {}),
+        ...(a.updated_at ? { updated_at: a.updated_at } : {}),
+        ...(a.created_at ? { created_at: a.created_at } : {}),
+      };
+    }),
+  };
+}
+
+const RELEASE_VIEWS = new Set(["full", "installer", "releases", "vgm"]);
+const RELEASES_PAGE_ASSET_RES = [
+  /\.tgz$/,
+  /\.zip$/,
+  /\.uf2$/i,
+  /\.dfu$/,
+  /^SHA256SUMS$/,
+  /^flipware-auth-macos(?:-[A-Za-z0-9._-]+)?\.tar\.gz$/,
+  /^flipware-auth-windows(?:-[A-Za-z0-9._-]+)?\.zip$/,
+  /^flipware-auth-linux(?:-[A-Za-z0-9._-]+)?\.tar\.gz$/,
+];
+
+function isReleasesPageAsset(name) {
+  return typeof name === "string" && RELEASES_PAGE_ASSET_RES.some((re) => re.test(name));
+}
+
+/** Keep only what the /update/ web installer reads from a trimmed release. */
+export function toInstallerRelease(r) {
+  return {
+    tag: r.tag,
+    name: r.name,
+    prerelease: r.prerelease,
+    channel: r.channel || classifyChannel(r),
+    date: r.date,
+    package: r.package,
+    hasSums: Array.isArray(r.assets) ? r.assets.some((a) => a.name === "SHA256SUMS") : !!r.hasSums,
+  };
+}
+
+/** Keep only tagged releases and downloadable firmware/hostauth assets for /releases/. */
+export function toReleasesPageRelease(r) {
+  const channel = r?.channel || classifyChannel(r);
+  if (channel === "dev") return null;
+  const assets = Array.isArray(r?.assets)
+    ? r.assets
+        .filter((a) => a && isReleasesPageAsset(a.name))
+        .map((a) => ({ name: a.name, size: a.size, url: a.url }))
+    : [];
+  return {
+    tag: r.tag,
+    name: r.name,
+    prerelease: r.prerelease,
+    channel,
+    date: r.date,
+    url: r.url,
+    notes: r.notes,
+    package: r.package,
+    assets,
+  };
+}
+
+/** Keep only the first .uf2 asset link from a trimmed release for /vgm/, or null if absent. */
+export function toVgmRelease(r) {
+  const uf2 = (r?.assets || []).find(
+    (a) => a && typeof a.name === "string" && /\.uf2$/i.test(a.name) && typeof a.url === "string" && a.url.length > 0,
+  );
+  if (!uf2) return null;
+  return {
+    tag: r.tag,
+    name: r.name,
+    assets: [{ name: uf2.name, url: uf2.url }],
+  };
+}
+
+function toVgmReleases(list) {
+  for (const r of list || []) {
+    const vgm = toVgmRelease(r);
+    if (vgm) return [vgm];
+  }
+  return [];
+}
+
+>>>>>>> origin/stitch/add-vgm-and-releases-api-views-jm1-8d3535fc-4f6c-41ee-8548-1e95ec2c882e
 function canonicalCacheUrl(requestOrUrl) {
   const u = new URL(typeof requestOrUrl === "string" ? requestOrUrl : requestOrUrl.url);
   const clean = new URL(u.pathname, u.origin);
-  if (u.pathname === "/api/releases" && u.searchParams.get("view") === "installer") {
-    clean.searchParams.set("view", "installer");
+  if (u.pathname === "/api/releases") {
+    const view = u.searchParams.get("view");
+    if (view && view !== "full" && RELEASE_VIEWS.has(view)) {
+      clean.searchParams.set("view", view);
+    }
   } else if (u.pathname === "/api/apps" && u.searchParams.has("tag")) {
     clean.searchParams.set("tag", u.searchParams.get("tag"));
   } else if (u.pathname === "/api/asset-packs/download" && u.searchParams.has("url")) {
@@ -306,18 +433,24 @@ async function releases(request, env, ctx) {
   const url = new URL(request.url);
   const views = url.searchParams.getAll("view");
   if (views.length > 1) {
-    return json({ error: "Unsupported view parameter. Use 'full' or 'installer'." }, 400);
+    return json({ error: "Unsupported view parameter. Use 'full', 'installer', 'releases', or 'vgm'." }, 400);
   }
   const view = views.length === 0 ? "full" : views[0];
-  if (view !== "full" && view !== "installer") {
-    return json({ error: "Unsupported view parameter. Use 'full' or 'installer'." }, 400);
+  if (!RELEASE_VIEWS.has(view)) {
+    return json({ error: "Unsupported view parameter. Use 'full', 'installer', 'releases', or 'vgm'." }, 400);
   }
   if (view === "full") return fullReleases(url.origin, env, ctx);
-  return cached(`${url.origin}/api/releases?view=installer`, ctx, LIST_TTL, async () => {
+  return cached(`${url.origin}/api/releases?view=${view}`, ctx, LIST_TTL, async () => {
     const full = await fullReleases(url.origin, env, ctx);
     if (full.status !== 200) return full;
     const data = await full.json();
-    return json({ repo: data.repo, releases: data.releases.map(toInstallerRelease) });
+    if (view === "installer") {
+      return json({ repo: data.repo, releases: data.releases.map(toInstallerRelease) });
+    }
+    if (view === "releases") {
+      return json({ repo: data.repo, releases: data.releases.map(toReleasesPageRelease).filter(Boolean) });
+    }
+    return json({ repo: data.repo, releases: toVgmReleases(data.releases) });
   });
 }
 

@@ -559,7 +559,7 @@ function setUf2Status(message) {
 async function resolveLatestUf2Link() {
   if (!downloadUf2Link) return;
   try {
-    const { releases } = await loadReleases();
+    const { releases } = await loadReleases({ view: "vgm" });
     for (const rel of releases || []) {
       const uf2 = (rel.assets || []).find((a) => /\.uf2$/i.test(a.name));
       if (uf2?.url) {

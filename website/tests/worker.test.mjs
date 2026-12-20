@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import worker, {
   parseSums,
   trimRelease,
+  toReleasesPageRelease,
+  toVgmRelease,
   classifyChannel,
   buildDirectory,
   mergeCatalogApps,
@@ -355,6 +357,344 @@ test("/api/releases?view=installer reduces uncompressed payload size by >95% on 
       assert.ok(slimBytes < 500, `expected slim payload < 500 B, got ${slimBytes} B`);
       const reduction = 1 - slimBytes / fullBytes;
       assert.ok(reduction >= 0.95, `expected >=95% reduction, got ${(reduction * 100).toFixed(2)}%`);
+    },
+  );
+});
+
+test("/api/releases?view=vgm returns at most one release with only the first .uf2 asset, or empty when absent, for GET and HEAD", async () => {
+  const withUf2 = [
+    RELEASES[0],
+    {
+      ...RELEASES[0],
+      tag_name: "flpw-003",
+      name: "Flipware 0.3",
+      assets: [
+        ...RELEASES[0].assets,
+        {
+          name: "flipware-vgm-flpw-003.uf2",
+          size: 524288,
+          digest: `sha256:${SHA}`,
+          created_at: "2026-12-10T00:00:00Z",
+          updated_at: "2026-12-10T00:00:00Z",
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/flipware-vgm-flpw-003.uf2`,
+        },
+      ],
+    },
+    {
+      ...RELEASES[0],
+      tag_name: "flpw-001",
+      name: "Flipware 0.1",
+      assets: [
+        {
+          name: "flipware-vgm-flpw-001.uf2",
+          size: 500000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-001/flipware-vgm-flpw-001.uf2`,
+        },
+      ],
+    },
+  ];
+  await withFetch(
+    (url) => {
+      if (url.startsWith("https://api.github.com/")) return Response.json(withUf2);
+      return new Response("unexpected fetch", { status: 500 });
+    },
+    async (seen) => {
+      const res = await call("/api/releases?view=vgm");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.deepEqual(body, {
+        repo: REPO,
+        releases: [
+          {
+            tag: "flpw-003",
+            name: "Flipware 0.3",
+            assets: [
+              {
+                name: "flipware-vgm-flpw-003.uf2",
+                url: `https://github.com/${REPO}/releases/download/flpw-003/flipware-vgm-flpw-003.uf2`,
+              },
+            ],
+          },
+        ],
+      });
+      assert.equal(seen.length, 1);
+
+      const head = await call("/api/releases?view=vgm", { method: "HEAD" });
+      assert.equal(head.status, 200);
+    },
+  );
+
+  // When no .uf2 asset exists in any release, returns an empty releases array.
+  await withFetch(
+    (url) => {
+      if (url.startsWith("https://api.github.com/")) return Response.json(RELEASES);
+      return new Response("unexpected fetch", { status: 500 });
+    },
+    async () => {
+      const res = await call("/api/releases?view=vgm");
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { repo: REPO, releases: [] });
+    },
+  );
+
+  assert.equal(toVgmRelease({ tag: "x", name: "x", assets: [{ name: "broken.uf2", url: "" }] }), null);
+});
+
+test("/api/releases?view=releases excludes flpw-dev, keeps firmware and flipware-auth assets with only {name, size, url}, for GET and HEAD", async () => {
+  const fixture = [
+    {
+      tag_name: "flpw-dev",
+      name: "flpw-dev-deadbeef",
+      prerelease: true,
+      draft: false,
+      published_at: "2026-12-19T00:00:00Z",
+      html_url: `https://github.com/${REPO}/releases/tag/flpw-dev`,
+      body: "Dev build notes",
+      assets: [
+        {
+          name: "flipper-z-f7-update-flpw-dev-deadbeef.tgz",
+          size: 13000000,
+          digest: `sha256:${SHA}`,
+          created_at: "2026-12-19T00:00:00Z",
+          updated_at: "2026-12-19T00:00:00Z",
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-update-flpw-dev-deadbeef.tgz`,
+        },
+      ],
+    },
+    {
+      tag_name: "flpw-003",
+      name: "Flipware 0.3",
+      prerelease: false,
+      draft: false,
+      published_at: "2026-12-15T00:00:00Z",
+      html_url: `https://github.com/${REPO}/releases/tag/flpw-003`,
+      body: "## Highlights\n- New features",
+      assets: [
+        {
+          name: "flipper-z-f7-update-flpw-003.tgz",
+          size: 13000000,
+          digest: `sha256:${SHA}`,
+          created_at: "2026-12-15T00:00:00Z",
+          updated_at: "2026-12-15T00:00:00Z",
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/flipper-z-f7-update-flpw-003.tgz`,
+        },
+        {
+          name: "flipper-z-f7-update-flpw-003.zip",
+          size: 13500000,
+          digest: `sha256:${SHA}`,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/flipper-z-f7-update-flpw-003.zip`,
+        },
+        {
+          name: "flipper-z-f7-full-flpw-003.dfu",
+          size: 900000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/flipper-z-f7-full-flpw-003.dfu`,
+        },
+        {
+          name: "flipware-vgm-flpw-003.uf2",
+          size: 524288,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/flipware-vgm-flpw-003.uf2`,
+        },
+        {
+          name: "SHA256SUMS",
+          size: 512,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/SHA256SUMS`,
+        },
+        {
+          name: "flipware-auth-macos-universal.tar.gz",
+          size: 1048576,
+          digest: `sha256:${SHA}`,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/flipware-auth-macos-universal.tar.gz`,
+        },
+        {
+          name: "flipware-auth-windows-x64.zip",
+          size: 2048576,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/flipware-auth-windows-x64.zip`,
+        },
+        {
+          name: "flipware-auth-linux-x86_64.tar.gz",
+          size: 1548576,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/flipware-auth-linux-x86_64.tar.gz`,
+        },
+        {
+          name: "catalog.json",
+          size: 4096,
+          digest: `sha256:${SHA}`,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/catalog.json`,
+        },
+        {
+          name: "some_app.fap",
+          size: 20480,
+          digest: `sha256:${SHA}`,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/some_app.fap`,
+        },
+      ],
+    },
+  ];
+  await withFetch(
+    (url) => {
+      if (url.startsWith("https://api.github.com/")) return Response.json(fixture);
+      return new Response("unexpected fetch", { status: 500 });
+    },
+    async () => {
+      const res = await call("/api/releases?view=releases");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.repo, REPO);
+      assert.equal(body.releases.length, 1);
+      const rel = body.releases[0];
+      assert.deepEqual(
+        Object.keys(rel).sort(),
+        ["assets", "channel", "date", "name", "notes", "package", "prerelease", "tag", "url"],
+      );
+      assert.equal(rel.tag, "flpw-003");
+      assert.equal(rel.channel, "release");
+      assert.deepEqual(
+        rel.assets.map((a) => a.name),
+        [
+          "flipper-z-f7-update-flpw-003.tgz",
+          "flipper-z-f7-update-flpw-003.zip",
+          "flipper-z-f7-full-flpw-003.dfu",
+          "flipware-vgm-flpw-003.uf2",
+          "SHA256SUMS",
+          "flipware-auth-macos-universal.tar.gz",
+          "flipware-auth-windows-x64.zip",
+          "flipware-auth-linux-x86_64.tar.gz",
+        ],
+      );
+      for (const asset of rel.assets) {
+        assert.deepEqual(Object.keys(asset).sort(), ["name", "size", "url"]);
+      }
+
+      const head = await call("/api/releases?view=releases", { method: "HEAD" });
+      assert.equal(head.status, 200);
+    },
+  );
+
+  assert.equal(toReleasesPageRelease({ tag: "flpw-dev", channel: "dev", assets: [] }), null);
+});
+
+test("/api/releases serves full, installer, releases, and vgm from 1 upstream GitHub fetch and 4 canonical cache entries", async () => {
+  await withCache(async (callCached, store) => {
+    await withFetch(
+      (url) => {
+        if (url.startsWith("https://api.github.com/")) return Response.json(RELEASES);
+        return new Response("unexpected fetch", { status: 500 });
+      },
+      async (seen) => {
+        for (const path of [
+          "/api/releases?view=vgm",
+          "/api/releases?view=vgm&cachebust=1",
+          "/api/releases?view=releases",
+          "/api/releases?view=releases&utm_source=test",
+          "/api/releases?view=installer",
+          "/api/releases?view=installer&cachebust=2",
+          "/api/releases",
+          "/api/releases?view=full&utm_source=test",
+        ]) {
+          const res = await callCached(path);
+          assert.equal(res.status, 200, path);
+        }
+
+        const ghCalls = seen.filter((u) => u.startsWith("https://api.github.com/"));
+        assert.equal(ghCalls.length, 1, "all four views must share one upstream GitHub fetch");
+        assert.deepEqual([...store.keys()].sort(), [
+          "https://flipware-fw.dev/api/releases",
+          "https://flipware-fw.dev/api/releases?view=installer",
+          "https://flipware-fw.dev/api/releases?view=releases",
+          "https://flipware-fw.dev/api/releases?view=vgm",
+        ]);
+      },
+    );
+  });
+});
+
+test("/api/releases?view=vgm (>95%, <300 B) and view=releases (>=40%) shrink payload on realistic multi-release fixture (regression)", async () => {
+  const mkAsset = (tag, name, size) => ({
+    name,
+    size,
+    digest: `sha256:${SHA}`,
+    created_at: "2026-12-19T01:02:03Z",
+    updated_at: "2026-12-19T01:02:03Z",
+    browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/${name}`,
+  });
+  const mkFaps = (tag, count) =>
+    Array.from({ length: count }, (_, i) => mkAsset(tag, `flipware_app_${String(i + 1).padStart(2, "0")}.fap`, 25000 + i));
+
+  const fixture = [
+    {
+      tag_name: "flpw-dev",
+      name: "flpw-dev-1fb7d83f",
+      prerelease: true,
+      draft: false,
+      published_at: "2026-12-19T00:00:00Z",
+      html_url: `https://github.com/${REPO}/releases/tag/flpw-dev`,
+      body: "Rolling dev build changelog entry.\n".repeat(40),
+      assets: [
+        mkAsset("flpw-dev", "flipper-z-f7-update-flpw-dev-1fb7d83f.tgz", 13000000),
+        mkAsset("flpw-dev", "flipper-z-f7-update-flpw-dev-1fb7d83f.zip", 13500000),
+        mkAsset("flpw-dev", "flipper-z-f7-full-flpw-dev-1fb7d83f.dfu", 900000),
+        mkAsset("flpw-dev", "SHA256SUMS", 1200),
+        mkAsset("flpw-dev", "catalog.json", 4096),
+        ...mkFaps("flpw-dev", 16),
+      ],
+    },
+    {
+      tag_name: "flpw-002",
+      name: "flpw-002",
+      prerelease: false,
+      draft: false,
+      published_at: "2026-12-10T00:00:00Z",
+      html_url: `https://github.com/${REPO}/releases/tag/flpw-002`,
+      body: "Tagged release flpw-002 notes.\n".repeat(30),
+      assets: [
+        mkAsset("flpw-002", "flipper-z-f7-update-flpw-002.tgz", 13000000),
+        mkAsset("flpw-002", "flipper-z-f7-update-flpw-002.zip", 13500000),
+        mkAsset("flpw-002", "flipware-vgm-flpw-002.uf2", 524288),
+        mkAsset("flpw-002", "SHA256SUMS", 1200),
+        mkAsset("flpw-002", "catalog.json", 4096),
+        ...mkFaps("flpw-002", 14),
+      ],
+    },
+    {
+      tag_name: "flpw-001",
+      name: "flpw-001",
+      prerelease: false,
+      draft: false,
+      published_at: "2026-11-20T00:00:00Z",
+      html_url: `https://github.com/${REPO}/releases/tag/flpw-001`,
+      body: "Tagged release flpw-001 notes.\n".repeat(30),
+      assets: [
+        mkAsset("flpw-001", "flipper-z-f7-update-flpw-001.tgz", 12800000),
+        mkAsset("flpw-001", "SHA256SUMS", 1000),
+        mkAsset("flpw-001", "catalog.json", 4096),
+        ...mkFaps("flpw-001", 12),
+      ],
+    },
+  ];
+
+  await withFetch(
+    (url) => {
+      if (url.startsWith("https://api.github.com/")) return Response.json(fixture);
+      return new Response("unexpected fetch", { status: 500 });
+    },
+    async () => {
+      const fullText = await (await call("/api/releases")).text();
+      const fullViewText = await (await call("/api/releases?view=full")).text();
+      assert.equal(fullViewText, fullText, "default /api/releases and ?view=full must be byte-identical");
+
+      const fullBytes = Buffer.byteLength(fullText, "utf8");
+      const releasesBytes = Buffer.byteLength(await (await call("/api/releases?view=releases")).text(), "utf8");
+      const vgmBytes = Buffer.byteLength(await (await call("/api/releases?view=vgm")).text(), "utf8");
+
+      const releasesReduction = 1 - releasesBytes / fullBytes;
+      const vgmReduction = 1 - vgmBytes / fullBytes;
+
+      assert.ok(vgmBytes < 300, `expected view=vgm < 300 B, got ${vgmBytes} B`);
+      assert.ok(vgmReduction >= 0.95, `expected view=vgm >= 95% reduction, got ${(vgmReduction * 100).toFixed(2)}%`);
+      assert.ok(
+        releasesReduction >= 0.4,
+        `expected view=releases >= 40% reduction, got ${(releasesReduction * 100).toFixed(2)}%`,
+      );
     },
   );
 });
@@ -2560,6 +2900,8 @@ test("LIST_TTL JSON endpoints return and cache public, max-age=300", async () =>
         const paths = [
           "/api/releases",
           "/api/releases?view=installer",
+          "/api/releases?view=releases",
+          "/api/releases?view=vgm",
           "/api/asset-packs",
           "/api/apps?tag=flpw-dev",
           `/api/apps/detail/${uid}`,

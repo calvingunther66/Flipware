@@ -62,13 +62,16 @@ test("initial markup has polite live status region and busy releases container",
 });
 
 test("renders multiple releases and announces plural count", async () => {
+  const seen = [];
   const { $ } = await openPage(async (url) => {
-    if (url === "/api/releases") {
+    seen.push(String(url));
+    if (url === "/api/releases?view=releases") {
       return Response.json({ releases: [sampleRelease("flpw-002"), sampleRelease("flpw-001")] });
     }
     return new Response("{}", { status: 404 });
   });
   await until(() => $("releases").getAttribute("aria-busy") === null, "releases load");
+  assert.deepEqual(seen, ["/api/releases?view=releases"]);
   assert.equal($("releases-status").textContent, "Loaded 2 releases.");
   assert.equal($("releases-status").classList.contains("bad"), false);
   const cards = $("releases").querySelectorAll("article.release");
@@ -96,7 +99,7 @@ test("renders multiple releases and announces plural count", async () => {
 
 test("announces singular count when one release is loaded", async () => {
   const { $ } = await openPage(async (url) => {
-    if (url === "/api/releases") {
+    if (url === "/api/releases?view=releases") {
       return Response.json({ releases: [sampleRelease("flpw-001")] });
     }
     return new Response("{}", { status: 404 });
@@ -108,7 +111,7 @@ test("announces singular count when one release is loaded", async () => {
 
 test("announces empty state when no releases are returned", async () => {
   const { $ } = await openPage(async (url) => {
-    if (url === "/api/releases") {
+    if (url === "/api/releases?view=releases") {
       return Response.json({ releases: [] });
     }
     return new Response("{}", { status: 404 });
@@ -159,7 +162,7 @@ test("groups flipware-auth macOS, Windows, and Linux binaries into the desktop C
     },
   );
   const { $ } = await openPage(async (url) => {
-    if (url === "/api/releases") {
+    if (url === "/api/releases?view=releases") {
       return Response.json({ releases: [rel, sampleRelease("flpw-002")] });
     }
     return new Response("{}", { status: 404 });
@@ -208,7 +211,7 @@ test("surfaces VGM .uf2 download and links to /vgm/ when a release includes a .u
     url: "https://github.com/calvingunther66/flipware/releases/download/flpw-003/flipware-vgm-flpw-003.uf2",
   });
   const { $ } = await openPage(async (url) => {
-    if (url === "/api/releases") {
+    if (url === "/api/releases?view=releases") {
       return Response.json({ releases: [rel] });
     }
     return new Response("{}", { status: 404 });
@@ -243,7 +246,7 @@ test("filters channel === 'dev' rolling builds out of the tagged release list", 
     channel: "release",
   };
   const { $ } = await openPage(async (url) => {
-    if (url === "/api/releases") {
+    if (url === "/api/releases?view=releases") {
       return Response.json({ releases: [devRel, rcRel, stableRel] });
     }
     return new Response("{}", { status: 404 });
@@ -263,7 +266,7 @@ test("HostAuth Copy button announces confirmation on repeated clicks and fallbac
   });
 
   const { window, $ } = await openPage(async (url) => {
-    if (url === "/api/releases") {
+    if (url === "/api/releases?view=releases") {
       return Response.json({ releases: [rel] });
     }
     return new Response("{}", { status: 404 });
@@ -385,7 +388,7 @@ test("qualifies repeated release action links, Copy buttons, and command code gr
   );
 
   const { $ } = await openPage(async (url) => {
-    if (url === "/api/releases") {
+    if (url === "/api/releases?view=releases") {
       return Response.json({ releases: [rel1, rel2] });
     }
     return new Response("{}", { status: 404 });

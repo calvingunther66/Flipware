@@ -44,6 +44,64 @@ export function buildMobileInstallUrl(release, origin = SITE_ORIGIN) {
   return `https://lab.flipper.net/?url=${encodeURIComponent(downloadUrl)}&channel=${encodeURIComponent(channel)}&version=${encodeURIComponent(release.tag)}`;
 }
 
+const SITE_VIEWS = new Set(["installer", "releases", "vgm"]);
+const RELEASES_PAGE_ASSET_RES = [
+  /\.tgz$/,
+  /\.zip$/,
+  /\.uf2$/i,
+  /\.dfu$/,
+  /^SHA256SUMS$/,
+  /^flipware-auth-macos(?:-[A-Za-z0-9._-]+)?\.tar\.gz$/,
+  /^flipware-auth-windows(?:-[A-Za-z0-9._-]+)?\.zip$/,
+  /^flipware-auth-linux(?:-[A-Za-z0-9._-]+)?\.tar\.gz$/,
+];
+
+function isReleasesPageAsset(name) {
+  return typeof name === "string" && RELEASES_PAGE_ASSET_RES.some((re) => re.test(name));
+}
+
+/** Release shape used by /releases/ (matches /api/releases?view=releases). */
+export function toReleasesPageRelease(r) {
+  const channel = r?.channel || classifyChannel(r);
+  if (channel === "dev") return null;
+  const assets = Array.isArray(r?.assets)
+    ? r.assets
+        .filter((a) => a && isReleasesPageAsset(a.name))
+        .map((a) => ({ name: a.name, size: a.size, url: a.url }))
+    : [];
+  return {
+    tag: r.tag,
+    name: r.name,
+    prerelease: r.prerelease,
+    channel,
+    date: r.date,
+    url: r.url,
+    notes: r.notes,
+    package: r.package,
+    assets,
+  };
+}
+
+/** Slim release shape used by /vgm/ (matches /api/releases?view=vgm), or null if no .uf2 asset exists. */
+export function toVgmRelease(r) {
+  const uf2 = (r?.assets || []).find(
+    (a) => a && typeof a.name === "string" && /\.uf2$/i.test(a.name) && typeof a.url === "string" && a.url.length > 0,
+  );
+  if (!uf2) return null;
+  return {
+    tag: r.tag,
+    name: r.name,
+    assets: [{ name: uf2.name, url: uf2.url }],
+  };
+}
+
+function toVgmReleases(list) {
+  for (const r of list || []) {
+    const vgm = toVgmRelease(r);
+    if (vgm) return [vgm];
+  }
+  return [];
+}
 /** Whether the release is known to include a SHA256SUMS asset (or null if unknown). */
 export function releaseHasSums(release) {
   if (typeof release?.hasSums === "boolean") return release.hasSums;
@@ -52,7 +110,7 @@ export function releaseHasSums(release) {
 }
 
 async function fromSite(fetchFn, view) {
-  const url = view === "installer" ? "/api/releases?view=installer" : "/api/releases";
+  const url = SITE_VIEWS.has(view) ? `/api/releases?view=${view}` : "/api/releases";
   const res = await fetchFn(url);
   if (!res.ok) {
     const why = (await res.json().catch(() => ({}))).error;
@@ -67,7 +125,10 @@ async function fromGitHub(fetchFn, view) {
   });
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   const out = (await res.json()).filter((r) => !r.draft).map(trimRelease);
-  return view === "installer" ? out.map(toInstallerRelease) : out;
+  if (view === "installer") return out.map(toInstallerRelease);
+  if (view === "releases") return out.map(toReleasesPageRelease).filter(Boolean);
+  if (view === "vgm") return toVgmReleases(out);
+  return out;
 }
 
 /**
