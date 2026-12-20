@@ -75,19 +75,69 @@ void compress_icon_decode(CompressIcon* instance, const uint8_t* icon_data, uint
         CompressHeader header;
         memcpy(&header, icon_data, sizeof(header));
         size_t decoded_size = 0;
-        /* If decompression fails - check that decode_buf_size is large enough */
-        furi_check(compress_decode_internal(
-            instance->decoder,
-            icon_data,
-            /* Decoder will check/process headers again - need to pass them */
-            sizeof(CompressHeader) + header.compressed_buff_size,
-            instance->buffer,
-            instance->buffer_size,
-            &decoded_size));
+        if(!compress_decode_internal(
+               instance->decoder,
+               icon_data,
+               /* Decoder will check/process headers again - need to pass them */
+               sizeof(CompressHeader) + header.compressed_buff_size,
+               instance->buffer,
+               instance->buffer_size,
+               &decoded_size)) {
+            FURI_LOG_E(TAG, "Icon decompression failed");
+            memset(instance->buffer, 0, instance->buffer_size);
+            *output = NULL;
+            return;
+        }
         *output = instance->buffer;
     } else {
         *output = (uint8_t*)&icon_data[1];
     }
+}
+
+bool compress_icon_validate(
+    CompressIcon* instance,
+    const uint8_t* frame,
+    size_t frame_size,
+    uint16_t width,
+    uint16_t height,
+    size_t max_decoded_size) {
+    if(!instance || !frame || frame_size == 0 || width == 0 || height == 0 ||
+       max_decoded_size == 0 || max_decoded_size > instance->buffer_size) {
+        return false;
+    }
+
+    const size_t row_bytes = ((size_t)width + 7u) / 8u;
+    const size_t expected_bitmap_bytes = row_bytes * (size_t)height;
+    if(expected_bitmap_bytes == 0 || expected_bitmap_bytes > max_decoded_size) {
+        return false;
+    }
+
+    if(frame[0] == 0) {
+        return (frame_size - 1u) >= expected_bitmap_bytes;
+    }
+
+    if(frame_size < sizeof(CompressHeader)) {
+        return false;
+    }
+
+    CompressHeader header;
+    memcpy(&header, frame, sizeof(header));
+    if(header.compressed_buff_size > (frame_size - sizeof(CompressHeader))) {
+        return false;
+    }
+
+    size_t decoded_size = 0;
+    if(!compress_decode_internal(
+           instance->decoder,
+           frame,
+           frame_size,
+           instance->buffer,
+           max_decoded_size,
+           &decoded_size)) {
+        return false;
+    }
+
+    return (decoded_size >= expected_bitmap_bytes) && (decoded_size <= max_decoded_size);
 }
 
 struct Compress {

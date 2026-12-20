@@ -5,6 +5,7 @@
 #include <core/dangerous_defines.h>
 #include <storage/storage.h>
 #include <gui/icon_i.h>
+#include <toolbox/compress.h>
 
 #include "animation_manager.h"
 #include "animation_storage.h"
@@ -319,6 +320,7 @@ static bool animation_storage_load_frames(
 
     bool frames_ok = false;
     File* file = storage_file_alloc(storage);
+    CompressIcon* icon_decoder = compress_icon_alloc(COMPRESS_ICON_MAX_DECODED_SIZE);
     uint64_t file_size = 0;
     FuriString* filename;
     filename = furi_string_alloc();
@@ -355,6 +357,16 @@ static bool animation_storage_load_frames(
             break;
         }
         storage_file_close(file);
+        if(!compress_icon_validate(
+               icon_decoder,
+               icon->frames[i],
+               (size_t)file_size,
+               width,
+               height,
+               COMPRESS_ICON_MAX_DECODED_SIZE)) {
+            FURI_LOG_E(TAG, "Invalid frame: \'%s\'", furi_string_get_cstr(filename));
+            break;
+        }
         frames_ok = true;
     }
 
@@ -374,6 +386,9 @@ static bool animation_storage_load_frames(
         }
     }
 
+    if(icon_decoder) {
+        compress_icon_free(icon_decoder);
+    }
     storage_file_free(file);
     furi_string_free(filename);
 

@@ -11,6 +11,10 @@ if [ ! -f "$R/lib/mlib/m-list.h" ]; then
     echo "lib/mlib is not checked out: git submodule update --init lib/mlib" >&2
     exit 2
 fi
+if [ ! -f "$R/lib/heatshrink/heatshrink_decoder.c" ]; then
+    echo "lib/heatshrink is not checked out: git submodule update --init lib/heatshrink" >&2
+    exit 2
+fi
 
 ${CC:-gcc} -std=gnu17 -O0 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -Wno-incompatible-pointer-types \
@@ -21,9 +25,13 @@ ${CC:-gcc} -std=gnu17 -O0 -g -fsanitize=address,undefined -fno-sanitize-recover=
 ${CC:-gcc} -std=gnu17 -O0 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -Wall -Wextra -Werror \
     '-D_ATTRIBUTE(x)=__attribute__(x)' -DFURI_DEPRECATED= \
-    -I "$HERE/stub" -I "$HERE/../shim" -I "$R/furi" \
+    -I "$HERE/stub" -I "$R/tests/host/compress_icon/stubs" -I "$HERE/../shim" -I "$R/furi" \
     -I "$R/applications/services" -I "$R/lib" -I "$R/lib/mlib" -I "$R" \
-    "$HERE/test_asset_packs.c" "$R/lib/momentum/asset_packs.c" "$STR_OBJ" \
+    "$HERE/test_asset_packs.c" "$R/lib/momentum/asset_packs.c" \
+    "$R/lib/toolbox/compress.c" \
+    "$R/lib/heatshrink/heatshrink_encoder.c" \
+    "$R/lib/heatshrink/heatshrink_decoder.c" \
+    "$STR_OBJ" \
     -o "$OUT"
 
 "$OUT"

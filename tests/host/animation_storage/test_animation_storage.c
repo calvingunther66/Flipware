@@ -279,6 +279,35 @@ FS_Error storage_sd_status(Storage* storage) {
 
 /* ---------- Test cases ---------- */
 
+static size_t make_valid_compressed_frame(
+    uint8_t width,
+    uint8_t height,
+    uint8_t seed,
+    uint8_t* out,
+    size_t out_cap) {
+    size_t bitmap_bytes = ROUND_UP_TO(width, 8) * (size_t)height;
+    uint8_t raw[COMPRESS_ICON_MAX_DECODED_SIZE];
+    assert(bitmap_bytes <= sizeof(raw));
+    for(size_t i = 0; i < bitmap_bytes; ++i) {
+        raw[i] = (uint8_t)((i % 16 < 8) ? seed : (uint8_t)(seed ^ 0xFFu));
+    }
+
+    Compress* comp = compress_alloc(CompressTypeHeatshrink, &compress_config_heatshrink_default);
+    assert(comp != NULL);
+    size_t encoded_size = 0;
+    bool ok = compress_encode(comp, raw, bitmap_bytes, out, out_cap, &encoded_size);
+    compress_free(comp);
+    assert(ok && encoded_size > 0);
+    return encoded_size;
+}
+
+static MockFile* mock_fs_add_valid_frame(const char* path, uint8_t width, uint8_t height, uint8_t seed) {
+    uint8_t encoded[COMPRESS_ICON_MAX_DECODED_SIZE + 64];
+    size_t encoded_size =
+        make_valid_compressed_frame(width, height, seed, encoded, sizeof(encoded));
+    return mock_fs_add(path, encoded, encoded_size);
+}
+
 static void test_valid_frames_and_exact_boundary(void) {
     mock_fs_reset();
     snprintf(ANIMATION_DIR, sizeof(ANIMATION_DIR), "/ext/dolphin");
@@ -287,16 +316,17 @@ static void test_valid_frames_and_exact_boundary(void) {
     const uint8_t height = 64;
     const size_t max_filesize = ROUND_UP_TO(width, 8) * height + 1; /* 1025 */
 
-    uint8_t frame0[16];
-    uint8_t frame1[256];
+    uint8_t frame0[COMPRESS_ICON_MAX_DECODED_SIZE + 64];
+    size_t frame0_size = make_valid_compressed_frame(width, height, 0x10u, frame0, sizeof(frame0));
+    uint8_t frame1[COMPRESS_ICON_MAX_DECODED_SIZE + 64];
+    size_t frame1_size = make_valid_compressed_frame(width, height, 0xA0u, frame1, sizeof(frame1));
     uint8_t* frame2 = malloc(max_filesize);
     assert(frame2 != NULL);
-    for(size_t i = 0; i < sizeof(frame0); ++i) frame0[i] = (uint8_t)(0x10u + i);
-    for(size_t i = 0; i < sizeof(frame1); ++i) frame1[i] = (uint8_t)(0xA0u ^ i);
-    for(size_t i = 0; i < max_filesize; ++i) frame2[i] = (uint8_t)(i & 0xFFu);
+    frame2[0] = 0x00; /* uncompressed */
+    for(size_t i = 1; i < max_filesize; ++i) frame2[i] = (uint8_t)(i & 0xFFu);
 
-    mock_fs_add("/ext/dolphin/TestValid/frame_0.bm", frame0, sizeof(frame0));
-    mock_fs_add("/ext/dolphin/TestValid/frame_1.bm", frame1, sizeof(frame1));
+    mock_fs_add("/ext/dolphin/TestValid/frame_0.bm", frame0, frame0_size);
+    mock_fs_add("/ext/dolphin/TestValid/frame_1.bm", frame1, frame1_size);
     mock_fs_add("/ext/dolphin/TestValid/frame_2.bm", frame2, max_filesize);
 
     BubbleAnimation anim;
@@ -310,8 +340,8 @@ static void test_valid_frames_and_exact_boundary(void) {
     assert(anim.icon_animation.frame_count == 3);
     assert(anim.icon_animation.width == width);
     assert(anim.icon_animation.height == height);
-    assert(memcmp(anim.icon_animation.frames[0], frame0, sizeof(frame0)) == 0);
-    assert(memcmp(anim.icon_animation.frames[1], frame1, sizeof(frame1)) == 0);
+    assert(memcmp(anim.icon_animation.frames[0], frame0, frame0_size) == 0);
+    assert(memcmp(anim.icon_animation.frames[1], frame1, frame1_size) == 0);
     assert(memcmp(anim.icon_animation.frames[2], frame2, max_filesize) == 0);
 
     assert(g_stats.stat_calls == 0);
@@ -350,10 +380,10 @@ static void test_missing_frame_first_and_middle(void) {
 
     /* Case 2: missing middle frame after frame_0 and frame_1 succeeded */
     mock_fs_reset();
-    mock_fs_add("/ext/dolphin/Missing2/frame_0.bm", NULL, 64);
-    mock_fs_add("/ext/dolphin/Missing2/frame_1.bm", NULL, 64);
+    mock_fs_add_valid_frame("/ext/dolphin/Missing2/frame_0.bm", 128, 64, 1);
+    mock_fs_add_valid_frame("/ext/dolphin/Missing2/frame_1.bm", 128, 64, 2);
     /* frame_2.bm intentionally omitted */
-    mock_fs_add("/ext/dolphin/Missing2/frame_3.bm", NULL, 64);
+    mock_fs_add_valid_frame("/ext/dolphin/Missing2/frame_3.bm", 128, 64, 3);
 
     memset(&anim, 0, sizeof(anim));
     anim.passive_frames = 4;
@@ -393,7 +423,7 @@ static void test_empty_frame_rejected(void) {
     mock_fs_reset();
     snprintf(ANIMATION_DIR, sizeof(ANIMATION_DIR), "/ext/dolphin");
 
-    mock_fs_add("/ext/dolphin/Empty1/frame_0.bm", NULL, 32);
+    mock_fs_add_valid_frame("/ext/dolphin/Empty1/frame_0.bm", 128, 64, 1);
     mock_fs_add("/ext/dolphin/Empty1/frame_1.bm", NULL, 0);
 
     BubbleAnimation anim;
@@ -423,7 +453,7 @@ static void test_oversized_frame_rejected(void) {
     const uint8_t height = 64;
     const size_t max_filesize = ROUND_UP_TO(width, 8) * height + 1; /* 1025 */
 
-    mock_fs_add("/ext/dolphin/Oversized/frame_0.bm", NULL, 64);
+    mock_fs_add_valid_frame("/ext/dolphin/Oversized/frame_0.bm", width, height, 1);
     mock_fs_add("/ext/dolphin/Oversized/frame_1.bm", NULL, max_filesize + 1);
 
     BubbleAnimation anim;
@@ -449,10 +479,10 @@ static void test_short_read_closes_and_cleans_up(void) {
     mock_fs_reset();
     snprintf(ANIMATION_DIR, sizeof(ANIMATION_DIR), "/ext/dolphin");
 
-    mock_fs_add("/ext/dolphin/ShortRead/frame_0.bm", NULL, 64);
-    MockFile* f1 = mock_fs_add("/ext/dolphin/ShortRead/frame_1.bm", NULL, 64);
+    mock_fs_add_valid_frame("/ext/dolphin/ShortRead/frame_0.bm", 128, 64, 1);
+    MockFile* f1 = mock_fs_add_valid_frame("/ext/dolphin/ShortRead/frame_1.bm", 128, 64, 2);
     f1->short_read = true;
-    f1->short_read_len = 16;
+    f1->short_read_len = 8;
 
     BubbleAnimation anim;
     memset(&anim, 0, sizeof(anim));
@@ -473,6 +503,68 @@ static void test_short_read_closes_and_cleans_up(void) {
     printf("PASS: test_short_read_closes_and_cleans_up\n");
 }
 
+static void test_malformed_frames_rejected(void) {
+    snprintf(ANIMATION_DIR, sizeof(ANIMATION_DIR), "/ext/dolphin");
+
+    /* Oversized compressed_buff_size (65535), truncated 3-byte header, 1-byte uncompressed */
+    const struct {
+        const uint8_t* data;
+        size_t size;
+    } bad_frames[] = {
+        {(const uint8_t[]){0x01, 0x00, 0xFF, 0xFF}, 4},
+        {(const uint8_t[]){0x01, 0x00, 0x00}, 3},
+        {(const uint8_t[]){0x00}, 1},
+        {(const uint8_t[]){0x01, 0x00, 0x00, 0x00}, 4},
+    };
+
+    for(size_t c = 0; c < sizeof(bad_frames) / sizeof(bad_frames[0]); ++c) {
+        mock_fs_reset();
+        mock_fs_add_valid_frame("/ext/dolphin/Malformed/frame_0.bm", 128, 64, 1);
+        mock_fs_add(
+            "/ext/dolphin/Malformed/frame_1.bm", bad_frames[c].data, bad_frames[c].size);
+
+        BubbleAnimation anim;
+        memset(&anim, 0, sizeof(anim));
+        anim.passive_frames = 2;
+        anim.active_frames = 0;
+        uint32_t order[2] = {0, 1};
+
+        bool ok = animation_storage_load_frames(&g_storage, "Malformed", &anim, order, 128, 64);
+        assert(!ok);
+        assert(g_stats.stat_calls == 0);
+        assert(g_stats.open_calls == 2);
+        assert(g_stats.close_calls == 2);
+        assert(g_stats.open_handles == 0);
+        assert(g_stats.alloc_calls == g_stats.free_calls);
+    }
+
+    /* Oversized decompressed payload (valid heatshrink stream decoding to 2048 > 1024 bytes) */
+    uint8_t raw_2048[2048];
+    memset(raw_2048, 0xAA, sizeof(raw_2048));
+    uint8_t enc_2048[256];
+    Compress* comp = compress_alloc(CompressTypeHeatshrink, &compress_config_heatshrink_default);
+    size_t enc_2048_size = 0;
+    assert(compress_encode(comp, raw_2048, sizeof(raw_2048), enc_2048, sizeof(enc_2048), &enc_2048_size));
+    compress_free(comp);
+
+    mock_fs_reset();
+    mock_fs_add_valid_frame("/ext/dolphin/ZipBomb/frame_0.bm", 128, 64, 1);
+    mock_fs_add("/ext/dolphin/ZipBomb/frame_1.bm", enc_2048, enc_2048_size);
+
+    BubbleAnimation anim;
+    memset(&anim, 0, sizeof(anim));
+    anim.passive_frames = 2;
+    anim.active_frames = 0;
+    uint32_t order[2] = {0, 1};
+
+    bool ok = animation_storage_load_frames(&g_storage, "ZipBomb", &anim, order, 128, 64);
+    assert(!ok);
+    assert(g_stats.open_handles == 0);
+    assert(g_stats.alloc_calls == g_stats.free_calls);
+
+    printf("PASS: test_malformed_frames_rejected\n");
+}
+
 static void benchmark_sad_song_63_frames(void) {
     mock_fs_reset();
     snprintf(ANIMATION_DIR, sizeof(ANIMATION_DIR), "/ext/dolphin");
@@ -483,8 +575,7 @@ static void benchmark_sad_song_63_frames(void) {
     uint32_t order[63];
     for(size_t i = 0; i < num_frames; ++i) {
         snprintf(path, sizeof(path), "/ext/dolphin/L1_Sad_song_128x64/frame_%zu.bm", i);
-        /* Typical compressed .bm frame size ~500 bytes */
-        mock_fs_add(path, NULL, 480 + (i % 120));
+        mock_fs_add_valid_frame(path, 128, 64, (uint8_t)(i + 1));
         order[i] = (uint32_t)i;
     }
 
@@ -533,6 +624,7 @@ int main(void) {
     test_empty_frame_rejected();
     test_oversized_frame_rejected();
     test_short_read_closes_and_cleans_up();
+    test_malformed_frames_rejected();
     benchmark_sad_song_63_frames();
     mock_fs_reset();
     printf("All animation_storage host tests passed.\n");
