@@ -2522,3 +2522,248 @@ test("supports scoped ArrowUp, ArrowDown, Enter, and Backspace table navigation 
   rootFirstCb.dispatchEvent(rootBackEvt);
   assert.equal(rootBackEvt.defaultPrevented, false, "Backspace at root is a no-op");
 });
+
+test("select-all toggles update checkboxes and row-selected in place without rebuilding rows", async () => {
+  const { window, $ } = await openFilesPage({ seed: seedSampleSd });
+  const doc = window.document;
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Navigate into /ext/subghz so a parent ".." row (without checkbox) is present
+  const subghzBtn = [...doc.querySelectorAll(".entry-link")].find((b) => b.textContent === "subghz/");
+  subghzBtn.click();
+  await until(() => $("dropzone").textContent.endsWith("to /ext/subghz"), "navigated to /ext/subghz");
+
+  const initialRows = [...$("file-list").querySelectorAll("tr")];
+  const initialCbs = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
+  assert.equal(initialRows.length, 4, "parent .. row + 3 entries");
+  assert.equal(initialCbs.length, 3, "3 entry checkboxes (parent row has none)");
+  assert.equal(initialRows[0].querySelector('input[type="checkbox"]'), null);
+
+  // Select all
+  $("select-all").checked = true;
+  $("select-all").dispatchEvent(new window.Event("change"));
+
+  const rowsAfterSelect = [...$("file-list").querySelectorAll("tr")];
+  const cbsAfterSelect = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
+  assert.equal(rowsAfterSelect.length, initialRows.length);
+  for (let i = 0; i < initialRows.length; i++) {
+    assert.strictEqual(rowsAfterSelect[i], initialRows[i], `row ${i} element reference preserved on select-all`);
+  }
+  for (let i = 0; i < initialCbs.length; i++) {
+    assert.strictEqual(cbsAfterSelect[i], initialCbs[i], `checkbox ${i} element reference preserved on select-all`);
+    assert.equal(cbsAfterSelect[i].checked, true);
+    assert.equal(cbsAfterSelect[i].closest("tr").classList.contains("row-selected"), true);
+  }
+  assert.equal(initialRows[0].classList.contains("row-selected"), false, "parent .. row is skipped");
+  assert.equal($("delete-selected-btn").hidden, false);
+  assert.equal($("delete-selected-btn").textContent, "Delete selected (3)");
+
+  // Deselect all
+  $("select-all").checked = false;
+  $("select-all").dispatchEvent(new window.Event("change"));
+
+  const rowsAfterDeselect = [...$("file-list").querySelectorAll("tr")];
+  const cbsAfterDeselect = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
+  for (let i = 0; i < initialRows.length; i++) {
+    assert.strictEqual(rowsAfterDeselect[i], initialRows[i], `row ${i} element reference preserved on deselect-all`);
+  }
+  for (let i = 0; i < initialCbs.length; i++) {
+    assert.strictEqual(cbsAfterDeselect[i], initialCbs[i], `checkbox ${i} element reference preserved on deselect-all`);
+    assert.equal(cbsAfterDeselect[i].checked, false);
+    assert.equal(cbsAfterDeselect[i].closest("tr").classList.contains("row-selected"), false);
+  }
+  assert.equal($("delete-selected-btn").hidden, true);
+});
+
+test("read-only runBusy download disables controls in place and preserves row element references", async () => {
+  const { window, $, flipper, downloads } = await openFilesPage({ seed: seedSampleSd });
+  const doc = window.document;
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const initialRows = [...$("file-list").querySelectorAll("tr")];
+  const initialCbs = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
+  const dlBtn = doc.querySelector('[data-focus-key="entry:/ext/readme.txt:download"]');
+  assert.ok(dlBtn);
+
+  // Hold storageReadRequest to inspect DOM mid-flight while busy
+  const origHandle = flipper._handle.bind(flipper);
+  let releaseRead = null;
+  flipper._handle = (m) => {
+    if (m.content === "storageReadRequest" && !releaseRead) {
+      releaseRead = () => origHandle(m);
+      return;
+    }
+    return origHandle(m);
+  };
+
+  dlBtn.focus();
+  dlBtn.click();
+  await until(() => releaseRead !== null, "storageReadRequest intercepted");
+
+  // While busy: same row/input references, all controls disabled in place
+  const busyRows = [...$("file-list").querySelectorAll("tr")];
+  const busyCbs = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
+  assert.equal(busyRows.length, initialRows.length);
+  for (let i = 0; i < initialRows.length; i++) {
+    assert.strictEqual(busyRows[i], initialRows[i], `row ${i} preserved while download is busy`);
+  }
+  for (let i = 0; i < initialCbs.length; i++) {
+    assert.strictEqual(busyCbs[i], initialCbs[i], `checkbox ${i} preserved while download is busy`);
+  }
+  for (const el of $("file-list").querySelectorAll("button, input")) {
+    assert.equal(el.disabled, true, "row controls disabled while busy");
+  }
+  assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true);
+
+  // Release download and verify completion preserves exact references and focus
+  releaseRead();
+  await until(() => downloads.length === 1 && !dlBtn.disabled, "download finished");
+
+  const afterRows = [...$("file-list").querySelectorAll("tr")];
+  const afterCbs = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
+  for (let i = 0; i < initialRows.length; i++) {
+    assert.strictEqual(afterRows[i], initialRows[i], `row ${i} preserved after read-only download`);
+  }
+  for (let i = 0; i < initialCbs.length; i++) {
+    assert.strictEqual(afterCbs[i], initialCbs[i], `checkbox ${i} preserved after read-only download`);
+  }
+  for (const el of $("file-list").querySelectorAll("button, input")) {
+    assert.equal(el.disabled, false, "row controls re-enabled after download");
+  }
+  assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true, "current breadcrumb stays disabled");
+  assert.strictEqual(doc.activeElement, dlBtn, "focus restored to exact same download button node");
+});
+
+test("navigateTo and switchRoot disable controls in place while busy, rebuild once on success, and recover in place on error", async () => {
+  const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
+  const doc = window.document;
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Navigate into /ext/subghz first so we have both ancestor and current breadcrumbs
+  const subghzBtn = [...doc.querySelectorAll(".entry-link")].find((b) => b.textContent === "subghz/");
+  subghzBtn.click();
+  await until(() => $("dropzone").textContent.endsWith("to /ext/subghz"), "in /ext/subghz");
+
+  const origHandle = flipper._handle.bind(flipper);
+  let mode = "passthrough";
+  let releasePending = null;
+  let listBuildCount = 0;
+  const origReplaceChildren = window.Element.prototype.replaceChildren;
+  $("file-list").replaceChildren = function (...args) {
+    listBuildCount++;
+    return origReplaceChildren.apply(this, args);
+  };
+
+  flipper._handle = (m) => {
+    if (m.content === "storageListRequest") {
+      if (mode === "hold") {
+        releasePending = () => origHandle(m);
+        return;
+      }
+      if (mode === "fail") {
+        flipper._reply(m.commandId, { empty: {} }, { status: 1 });
+        return;
+      }
+    }
+    return origHandle(m);
+  };
+
+  // 1. navigateTo success: disables in place while loading, rebuilds exactly once after loadDirectory resolves
+  const rowsBeforeNav = [...$("file-list").querySelectorAll("tr")];
+  const extCrumb = doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext"]');
+  const subghzCrumb = doc.querySelector('.crumb-btn[aria-current="location"]');
+  assert.equal(extCrumb.disabled, false);
+  assert.equal(subghzCrumb.disabled, true);
+
+  listBuildCount = 0;
+  mode = "hold";
+  releasePending = null;
+  const capturedBtn = [...doc.querySelectorAll(".entry-link")].find((b) => b.textContent === "captured/");
+  capturedBtn.click();
+  await until(() => releasePending !== null, "navigateTo list request held");
+
+  assert.equal(listBuildCount, 0, "navigateTo does not rebuild table while busy");
+  const rowsWhileNavBusy = [...$("file-list").querySelectorAll("tr")];
+  assert.equal(rowsWhileNavBusy.length, rowsBeforeNav.length);
+  for (let i = 0; i < rowsBeforeNav.length; i++) {
+    assert.strictEqual(rowsWhileNavBusy[i], rowsBeforeNav[i], `row ${i} preserved while navigateTo is busy`);
+  }
+  assert.equal(extCrumb.disabled, true, "ancestor breadcrumb disabled while navigateTo is busy");
+  assert.equal(subghzCrumb.disabled, true, "current breadcrumb stays disabled while busy");
+  for (const el of $("file-list").querySelectorAll("button, input")) {
+    assert.equal(el.disabled, true, "row controls disabled while navigateTo is busy");
+  }
+
+  mode = "passthrough";
+  releasePending();
+  await until(() => $("dropzone").textContent.endsWith("to /ext/subghz/captured") && !$("refresh-btn").disabled, "navigated to /ext/subghz/captured");
+  assert.equal(listBuildCount, 1, "navigateTo rebuilds table exactly once after loadDirectory resolves");
+  assert.equal(doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext"]').disabled, false);
+  assert.equal(doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext/subghz"]').disabled, false);
+  assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true);
+
+  // 2. navigateTo error: re-enables existing controls in place without rebuilding table
+  const rowsBeforeNavErr = [...$("file-list").querySelectorAll("tr")];
+  listBuildCount = 0;
+  mode = "fail";
+  doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext/subghz"]').click();
+  await until(() => $("files-status").classList.contains("bad") && !$("refresh-btn").disabled, "navigateTo error handled");
+
+  assert.equal(listBuildCount, 0, "failed navigateTo does not rebuild table");
+  const rowsAfterNavErr = [...$("file-list").querySelectorAll("tr")];
+  for (let i = 0; i < rowsBeforeNavErr.length; i++) {
+    assert.strictEqual(rowsAfterNavErr[i], rowsBeforeNavErr[i], `row ${i} preserved after failed navigateTo`);
+  }
+  assert.equal(doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext/subghz"]').disabled, false, "ancestor breadcrumb re-enabled after failed navigateTo");
+  assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true, "current breadcrumb stays disabled after failed navigateTo");
+  for (const el of $("file-list").querySelectorAll("button, input")) {
+    assert.equal(el.disabled, false, "row controls re-enabled after failed navigateTo");
+  }
+
+  // 3. switchRoot error: restores state.root and re-enables controls in place without rebuilding table
+  listBuildCount = 0;
+  mode = "fail";
+  $("root-int").click();
+  await until(() => $("files-status").classList.contains("bad") && !$("root-ext").disabled, "switchRoot error handled");
+
+  assert.equal(listBuildCount, 0, "failed switchRoot does not rebuild table");
+  assert.equal($("root-ext").getAttribute("aria-pressed"), "true", "root restored to /ext after failed switchRoot");
+  assert.equal($("root-int").getAttribute("aria-pressed"), "false");
+  const rowsAfterRootErr = [...$("file-list").querySelectorAll("tr")];
+  for (let i = 0; i < rowsBeforeNavErr.length; i++) {
+    assert.strictEqual(rowsAfterRootErr[i], rowsBeforeNavErr[i], `row ${i} preserved after failed switchRoot`);
+  }
+  assert.equal(doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext"]').disabled, false, "ancestor breadcrumb re-enabled after failed switchRoot");
+  assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true, "current breadcrumb stays disabled after failed switchRoot");
+
+  // 4. switchRoot success: disables controls in place while busy, then rebuilds once
+  listBuildCount = 0;
+  mode = "hold";
+  releasePending = null;
+  $("root-int").click();
+  await until(() => releasePending !== null, "switchRoot list request held");
+
+  assert.equal(listBuildCount, 0, "switchRoot does not rebuild table while busy");
+  for (let i = 0; i < rowsBeforeNavErr.length; i++) {
+    assert.strictEqual($("file-list").querySelectorAll("tr")[i], rowsBeforeNavErr[i], `row ${i} preserved while switchRoot is busy`);
+  }
+  assert.equal(doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext"]').disabled, true);
+  assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true);
+  for (const el of $("file-list").querySelectorAll("button, input")) {
+    assert.equal(el.disabled, true, "row controls disabled while switchRoot is busy");
+  }
+
+  mode = "passthrough";
+  releasePending();
+  await until(() => $("dropzone").textContent.endsWith("to /int") && !$("refresh-btn").disabled, "switched to /int");
+  assert.equal(listBuildCount, 1, "switchRoot rebuilds table exactly once after loadDirectory resolves");
+  assert.equal($("root-int").getAttribute("aria-pressed"), "true");
+  assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true);
+});
+
