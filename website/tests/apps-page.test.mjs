@@ -1879,6 +1879,12 @@ test("/apps/ #app-detail-dialog mounts modal live regions, announces modal actio
 
   const errEl = document.getElementById("app-detail-error");
   assert.equal(errEl.getAttribute("role"), "alert", "#app-detail-error must carry role=alert");
+  assert.equal(errEl.getAttribute("aria-atomic"), "true", "#app-detail-error must carry aria-atomic=true");
+  assert.equal(errEl.hasAttribute("hidden"), false, "#app-detail-error must remain mounted without hidden attribute");
+  assert.equal(errEl.textContent, "", "#app-detail-error starts empty");
+  const errActionsEl = document.getElementById("app-detail-error-actions");
+  assert.ok(errActionsEl, "#app-detail-error-actions sibling container exists");
+  assert.equal(errActionsEl.hidden, true, "#app-detail-error-actions starts hidden when empty");
 
   // Open detail modal for installed app
   const trigger = document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger');
@@ -1916,7 +1922,12 @@ test("/apps/ #app-detail-dialog mounts modal live regions, announces modal actio
   // Trigger launch failure while modal is open -> rendered in #app-detail-error (role="alert") ONLY, not duplicated in modalAssertive
   flipper.opts.appStartError = "ERROR_APP_SYSTEM_LOCKED";
   dialog.querySelector('#app-detail-actions [data-action="open"]').click();
-  await until(() => !errEl.hidden && /Another app is already running/i.test(errEl.textContent), "modal error shown");
+  await until(() => !errEl.hasAttribute("hidden") && /Another app is already running/i.test(errEl.textContent), "modal error shown");
+  assert.equal(errEl.querySelector("a, button"), null, "#app-detail-error must contain only plain text, no interactive controls");
+  assert.equal(errActionsEl.hidden, false, "#app-detail-error-actions shown for locked recovery control");
+  const modalLiveBtn = errActionsEl.querySelector("button");
+  assert.ok(modalLiveBtn, "#app-detail-error-actions renders Open Live Screen button");
+  assert.equal(modalLiveBtn.dataset.focusKey, "detail:subghz_remote:error-live-screen");
   assert.equal(
     modalAssertive.textContent,
     "",
@@ -2826,6 +2837,7 @@ test("/apps/ ERROR_APP_SYSTEM_LOCKED renders Open Live Screen recovery button in
     "row locked error recovery button rendered",
   );
   const rowRecoveryBtn = document.querySelector('[data-app-id="subghz_remote"] .app-error button');
+  assert.equal(rowRecoveryBtn.dataset.focusKey, "app:subghz_remote:error-live-screen");
   assert.equal(rowRecoveryBtn.textContent, "Open Live Screen");
   assert.equal(document.getElementById("live-screen-dialog"), null, "live screen modal does not auto-open on launch error");
 
@@ -2842,13 +2854,15 @@ test("/apps/ ERROR_APP_SYSTEM_LOCKED renders Open Live Screen recovery button in
   await until(() => !flipper.streaming && !liveDialog.hasAttribute("open"), "live screen closed");
   assert.equal(document.activeElement, rowRecoveryBtn, "focus returns to row recovery button on close");
 
-  // Open detail modal -> #app-detail-error also shows Open Live Screen recovery button
+  // Open detail modal -> #app-detail-error shows plain text and #app-detail-error-actions shows Open Live Screen recovery button
   document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger').click();
   const detailDialog = document.getElementById("app-detail-dialog");
   assert.equal(detailDialog.hasAttribute("open"), true);
-  const modalRecoveryBtn = document.querySelector("#app-detail-error button");
-  assert.ok(modalRecoveryBtn, "detail modal error should render Open Live Screen button");
+  assert.equal(document.querySelector("#app-detail-error a, #app-detail-error button"), null, "#app-detail-error must not nest interactive controls");
+  const modalRecoveryBtn = document.querySelector("#app-detail-error-actions button");
+  assert.ok(modalRecoveryBtn, "detail modal error actions should render Open Live Screen button");
   assert.equal(modalRecoveryBtn.textContent, "Open Live Screen");
+  assert.equal(modalRecoveryBtn.dataset.focusKey, "detail:subghz_remote:error-live-screen");
 
   modalRecoveryBtn.focus();
   modalRecoveryBtn.click();
@@ -2861,7 +2875,8 @@ test("/apps/ ERROR_APP_SYSTEM_LOCKED renders Open Live Screen recovery button in
   document.getElementById("disconnect").click();
   await until(() => document.getElementById("connect").hidden === false, "disconnected");
   assert.equal(document.querySelector('[data-app-id="subghz_remote"] .app-error button'), null, "row recovery button hidden after disconnect");
-  assert.equal(document.querySelector("#app-detail-error button"), null, "detail modal recovery button hidden after disconnect");
+  assert.equal(document.querySelector("#app-detail-error-actions button"), null, "detail modal recovery button hidden after disconnect");
+  assert.equal(document.getElementById("app-detail-error-actions").hidden, true, "#app-detail-error-actions hidden after disconnect");
   assert.equal(document.activeElement, document.getElementById("app-detail-close"), "focus moves safely to detail close button on disconnect");
 });
 
@@ -2893,18 +2908,23 @@ test("/apps/ blocks install pre-write on low sdFree and renders /files/ link in 
   const rowLink = rowErr.querySelector('a[href="/files/"]');
   assert.ok(rowLink, "row error must render inline /files/ link");
   assert.equal(rowLink.textContent, "Open Files to free space");
+  assert.equal(rowLink.dataset.focusKey, "app:nfc_magic:error-files");
 
   const assertive = document.getElementById("a11y-announce-assertive");
   assert.match(assertive.textContent, /NFC Magic:.*Not enough free space/i);
 
-  // Open detail modal and verify #app-detail-error also renders the message and /files/ link
+  // Open detail modal and verify #app-detail-error renders plain text and #app-detail-error-actions renders /files/ link
   document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger').click();
   const modalErr = document.getElementById("app-detail-error");
-  assert.equal(modalErr.hidden, false);
+  assert.equal(modalErr.hasAttribute("hidden"), false);
   assert.match(modalErr.textContent, /Not enough free space/i);
-  const modalLink = modalErr.querySelector('a[href="/files/"]');
-  assert.ok(modalLink, "modal error must render inline /files/ link");
+  assert.equal(modalErr.querySelector("a, button"), null, "#app-detail-error must not contain interactive links or buttons");
+  const modalErrActions = document.getElementById("app-detail-error-actions");
+  assert.equal(modalErrActions.hidden, false);
+  const modalLink = modalErrActions.querySelector('a[href="/files/"]');
+  assert.ok(modalLink, "modal error actions must render /files/ link");
   assert.equal(modalLink.textContent, "Open Files to free space");
+  assert.equal(modalLink.dataset.focusKey, "detail:nfc_magic:error-files");
 });
 
 test("/apps/ translates ERROR_STORAGE_INTERNAL and ERROR_STORAGE_NOT_READY with appropriate /files/ recovery link", async (t) => {
@@ -2928,11 +2948,16 @@ test("/apps/ translates ERROR_STORAGE_INTERNAL and ERROR_STORAGE_NOT_READY with 
 
   const modalErr = document.getElementById("app-detail-error");
   await until(
-    () => !modalErr.hidden && /internal storage error/i.test(modalErr.textContent),
+    () => !modalErr.hasAttribute("hidden") && /internal storage error/i.test(modalErr.textContent),
     "translated ERROR_STORAGE_INTERNAL in modal",
   );
   assert.match(modalErr.textContent, /SD card has free space/i);
-  assert.equal(modalErr.querySelector('a[href="/files/"]')?.textContent, "Open Files to free space");
+  assert.equal(modalErr.querySelector("a, button"), null, "#app-detail-error must contain only plain text");
+  const modalErrActions = document.getElementById("app-detail-error-actions");
+  assert.equal(modalErrActions.hidden, false);
+  const modalFilesLink = modalErrActions.querySelector('a[href="/files/"]');
+  assert.equal(modalFilesLink?.textContent, "Open Files to free space");
+  assert.equal(modalFilesLink?.dataset.focusKey, "detail:nfc_magic:error-files");
 
   const rowErr = document.querySelector('[data-app-id="nfc_magic"] .app-error');
   assert.match(rowErr.textContent, /internal storage error/i);
@@ -3073,4 +3098,200 @@ test("/apps/ restores focus on Escape for deep-linked ?app= modal on load and po
     "Escape after popstate to filtered-out app must fall back to #app-search",
   );
 });
+
+test("/apps/ repeated modal errors clear and re-apply #app-detail-error via rAF without duplicating modalAssertive across install, update, uninstall, and launch", async (t) => {
+  const rafQueue = [];
+  let nextRafId = 1;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextRafId++;
+    rafQueue.push({ id, cb });
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    const idx = rafQueue.findIndex((item) => item.id === id);
+    if (idx !== -1) rafQueue.splice(idx, 1);
+  };
+  t.after(() => {
+    if (prevRaf !== undefined) globalThis.requestAnimationFrame = prevRaf;
+    else delete globalThis.requestAnimationFrame;
+    if (prevCaf !== undefined) globalThis.cancelAnimationFrame = prevCaf;
+    else delete globalThis.cancelAnimationFrame;
+  });
+  const flushRaf = () => {
+    const batch = rafQueue.splice(0, rafQueue.length);
+    for (const item of batch) item.cb(Date.now());
+  };
+
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+      freeSpace: 16 * 1024, // Triggers low-space install/update failure
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.dirs.add(`${APPS_DIR}/GPIO`);
+      // Outdated bytes so Update and Uninstall are both available
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, new Uint8Array([1, 2, 3, 4]));
+      // Installed matching bytes so Open on Flipper is available
+      f.files.set(`${APPS_DIR}/GPIO/uart_terminal.fap`, s.bytes.get("uart_terminal.fap"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const dialog = document.getElementById("app-detail-dialog");
+  const errEl = document.getElementById("app-detail-error");
+  const errActionsEl = document.getElementById("app-detail-error-actions");
+
+  // 1. Open modal for nfc_magic and trigger repeated low-space install error
+  document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger').click();
+  const modalAssertive = dialog.querySelector('[data-a11y-announce="assertive"]');
+  assert.ok(modalAssertive, "modal assertive live region exists");
+
+  dialog.querySelector('#app-detail-actions [data-action="install"]').click();
+  await until(() => /Not enough free space/i.test(errEl.textContent), "initial install error shown");
+  assert.equal(errEl.querySelector("a, button"), null);
+  assert.equal(errActionsEl.hidden, false);
+  assert.equal(errActionsEl.querySelector('a[href="/files/"]')?.dataset.focusKey, "detail:nfc_magic:error-files");
+  assert.equal(modalAssertive.textContent, "", "install error not duplicated into modalAssertive");
+
+  // Retry same failing install -> #app-detail-error clears synchronously and re-applies on rAF
+  dialog.querySelector('#app-detail-actions [data-action="install"]').click();
+  await until(
+    () => errActionsEl.hidden === false && errEl.textContent === "" && rafQueue.length > 0,
+    "repeated install error settled with recovery actions mounted and rAF queued",
+  );
+  assert.equal(errEl.textContent, "", "repeated identical alert clears text before animation frame");
+  assert.equal(errActionsEl.hidden, false, "recovery actions stay mounted while alert text re-announces");
+  flushRaf();
+  assert.match(errEl.textContent, /Not enough free space/i, "repeated install error re-applied on rAF");
+  assert.equal(modalAssertive.textContent, "", "repeated install error not duplicated into modalAssertive");
+
+  // 2. Switch to uart_terminal (installed) -> test first + repeated launch error
+  document.getElementById("app-detail-close").click();
+  flipper.opts.appStartError = "ERROR_APP_SYSTEM_LOCKED";
+  document.querySelector('[data-app-id="uart_terminal"] .app-detail-trigger').click();
+  const uartAssertive = dialog.querySelector('[data-a11y-announce="assertive"]');
+
+  // First launch error
+  dialog.querySelector('#app-detail-actions [data-action="open"]').click();
+  await until(() => /Another app is already running/i.test(errEl.textContent), "first launch error shown");
+  assert.equal(errEl.querySelector("a, button"), null);
+  assert.equal(uartAssertive.textContent, "", "launch error not duplicated into modalAssertive");
+
+  // Repeated launch error -> clears and re-applies via rAF
+  dialog.querySelector('#app-detail-actions [data-action="open"]').click();
+  await until(
+    () => errActionsEl.hidden === false && errEl.textContent === "" && rafQueue.length > 0,
+    "repeated launch error settled with rAF queued",
+  );
+  assert.equal(errEl.textContent, "", "repeated launch alert clears text before animation frame");
+  flushRaf();
+  assert.match(errEl.textContent, /Another app is already running/i, "repeated launch error re-applied on rAF");
+  assert.equal(uartAssertive.textContent, "", "repeated launch error not duplicated into modalAssertive");
+
+  // 3. Switch to subghz_remote (outdated) -> test update error and uninstall error
+  document.getElementById("app-detail-close").click();
+  document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger').click();
+  const subAssertive = dialog.querySelector('[data-a11y-announce="assertive"]');
+
+  // Update error (low sdFree)
+  dialog.querySelector('#app-detail-actions [data-action="update"]').click();
+  await until(() => /Not enough free space/i.test(errEl.textContent), "update error shown in modal");
+  assert.equal(errEl.querySelector("a, button"), null);
+  assert.equal(subAssertive.textContent, "", "update error not duplicated into modalAssertive");
+
+  // Uninstall error (SD card not ready)
+  flipper.opts.sd = false;
+  dialog.querySelector('#app-detail-actions [data-action="uninstall"]').click();
+  await until(() => /Storage is not ready/i.test(errEl.textContent), "uninstall error shown in modal");
+  assert.equal(errEl.querySelector("a, button"), null);
+  assert.doesNotMatch(
+    subAssertive.textContent,
+    /Storage is not ready/i,
+    "uninstall error not duplicated into modalAssertive",
+  );
+});
+
+test("/apps/ closing live screen modal after background detail modal re-render restores focus to Open Live Screen by data-focus-key", async (t) => {
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+      appStartError: "ERROR_APP_SYSTEM_LOCKED",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Open detail modal and trigger locked launch error
+  document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger').click();
+  const detailDialog = document.getElementById("app-detail-dialog");
+  detailDialog.querySelector('#app-detail-actions [data-action="open"]').click();
+
+  await until(
+    () => document.querySelector("#app-detail-error-actions button"),
+    "Open Live Screen recovery button rendered in #app-detail-error-actions",
+  );
+
+  const originalBtn = document.querySelector("#app-detail-error-actions button");
+  assert.equal(originalBtn.dataset.focusKey, "detail:subghz_remote:error-live-screen");
+
+  // Focus and click Open Live Screen -> opens #live-screen-dialog
+  originalBtn.focus();
+  originalBtn.click();
+  const liveDialog = document.getElementById("live-screen-dialog");
+  await until(() => flipper.streaming && liveDialog.hasAttribute("open"), "live screen modal opened");
+
+  // Trigger a background re-render of #app-detail-dialog while #live-screen-dialog stays open and holds focus
+  detailDialog.querySelector('#app-detail-actions [data-action="open"]').click();
+  await until(
+    () => {
+      const currentBtn = document.querySelector("#app-detail-error-actions button");
+      return Boolean(currentBtn && currentBtn !== originalBtn && !currentBtn.disabled);
+    },
+    "background re-render replaced original recovery button with enabled replacement",
+  );
+
+  const replacementBtn = document.querySelector("#app-detail-error-actions button");
+  assert.ok(replacementBtn, "replacement recovery button exists");
+  assert.notEqual(replacementBtn, originalBtn, "background re-render replaced the original recovery button node");
+  assert.equal(originalBtn.isConnected, false, "original recovery button is detached");
+  assert.equal(replacementBtn.dataset.focusKey, "detail:subghz_remote:error-live-screen");
+
+  // Close live screen modal -> createDialogFocus().close() restores focus to replacementBtn by data-focus-key
+  liveDialog.querySelector(".live-modal-close").click();
+  await until(() => !flipper.streaming && !liveDialog.hasAttribute("open"), "live screen modal closed");
+  assert.equal(
+    document.activeElement,
+    replacementBtn,
+    "closing live screen modal after background re-render must restore focus to Open Live Screen by data-focus-key",
+  );
+
+  // Disconnect while focused on replacementBtn -> focus moves safely to #app-detail-close
+  document.getElementById("disconnect").click();
+  await until(() => document.getElementById("connect").hidden === false, "disconnected");
+  assert.equal(document.getElementById("app-detail-error-actions").hidden, true);
+  assert.equal(
+    document.activeElement,
+    document.getElementById("app-detail-close"),
+    "disconnecting while focused on recovery control must fall back to #app-detail-close",
+  );
+});
+
 

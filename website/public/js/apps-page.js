@@ -62,6 +62,7 @@ const state = {
   installed: new Map(), // app.id -> { path, md5, status }
   progress: new Map(), // app.id -> { stage, percent }
   errors: new Map(), // app.id -> string | { message, showFilesLink, locked }
+  errorRevisions: new Map(), // app.id -> monotonic revision number
   launching: new Set(), // app.id currently launching
   detailAppId: null,
   pendingAppId: null,
@@ -70,6 +71,81 @@ const state = {
 
 let remote = null;
 let detailCopyTimer = null;
+let errorSeq = 0;
+let detailAlertRaf = null;
+let detailAlertRafUsesTimeout = false;
+let lastModalAlertAppId = null;
+let lastModalAlertMessage = "";
+let lastModalAlertRev = 0;
+
+function setAppError(appId, err) {
+  state.errors.set(appId, err);
+  state.errorRevisions.set(appId, ++errorSeq);
+}
+
+function clearAppError(appId, { resetModalAlert = false } = {}) {
+  state.errors.delete(appId);
+  state.errorRevisions.delete(appId);
+  if (resetModalAlert && lastModalAlertAppId === appId) {
+    lastModalAlertMessage = "";
+    lastModalAlertRev = 0;
+  }
+}
+
+function resetModalAlertTracking() {
+  cancelDetailAlertFrame();
+  lastModalAlertAppId = null;
+  lastModalAlertMessage = "";
+  lastModalAlertRev = 0;
+}
+
+function clearAllAppErrors() {
+  state.errors.clear();
+  state.errorRevisions.clear();
+  resetModalAlertTracking();
+}
+
+function cancelDetailAlertFrame() {
+  if (detailAlertRaf === null) return;
+  const id = detailAlertRaf;
+  const usedTimeout = detailAlertRafUsesTimeout;
+  detailAlertRaf = null;
+  detailAlertRafUsesTimeout = false;
+  if (usedTimeout) {
+    clearTimeout(id);
+  } else if (typeof globalThis.cancelAnimationFrame === "function") {
+    globalThis.cancelAnimationFrame(id);
+  } else if (typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+    window.cancelAnimationFrame(id);
+  }
+}
+
+function scheduleDetailAlertFrame(cb) {
+  cancelDetailAlertFrame();
+  const raf =
+    typeof globalThis.requestAnimationFrame === "function"
+      ? (fn) => globalThis.requestAnimationFrame(fn)
+      : typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+        ? (fn) => window.requestAnimationFrame(fn)
+        : null;
+  if (raf) {
+    detailAlertRafUsesTimeout = false;
+    detailAlertRaf = raf(() => {
+      detailAlertRaf = null;
+      detailAlertRafUsesTimeout = false;
+      cb();
+    });
+  } else {
+    detailAlertRafUsesTimeout = true;
+    const timer = setTimeout(() => {
+      detailAlertRaf = null;
+      detailAlertRafUsesTimeout = false;
+      cb();
+    }, 0);
+    if (timer && typeof timer.unref === "function") timer.unref();
+    detailAlertRaf = timer;
+  }
+}
 
 function isDeviceConnected() {
   return Boolean(state.session && state.device && !state.catalogFallback);
@@ -697,7 +773,7 @@ const connection = new FlipperConnection({
     state.device = device;
     if (remote) await remote.attachSession(session);
     state.installed = installed;
-    state.errors.clear();
+    clearAllAppErrors();
 
     if (state.pendingStatusFilter && !state.catalogFallback) {
       state.statusFilter = state.pendingStatusFilter;
@@ -884,30 +960,57 @@ function normalizeAppError(err) {
   };
 }
 
-function renderErrorContent(el, err) {
-  const normalized = normalizeAppError(err);
-  el.textContent = "";
-  if (!normalized || !normalized.message) return false;
-  el.append(document.createTextNode(normalized.message));
+function buildErrorRecoveryControls(normalized, { focusKeyPrefix = "" } = {}) {
+  const controls = [];
   if (normalized.showFilesLink) {
-    el.append(document.createTextNode(" "));
     const link = document.createElement("a");
     link.href = "/files/";
     link.className = "app-error-link";
+    if (focusKeyPrefix) link.dataset.focusKey = `${focusKeyPrefix}:error-files`;
     link.textContent = "Open Files to free space";
-    el.append(link);
+    controls.push(link);
   }
   if (normalized.locked && state.session) {
-    el.append(document.createTextNode(" "));
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "btn btn-sm app-error-live-screen";
+    if (focusKeyPrefix) btn.dataset.focusKey = `${focusKeyPrefix}:error-live-screen`;
     btn.textContent = "Open Live Screen";
     btn.disabled = queue.busy || state.connecting || state.launching.size > 0;
     btn.addEventListener("click", () => {
       if (remote) remote.openModal(btn);
     });
-    el.append(btn);
+    controls.push(btn);
+  }
+  return controls;
+}
+
+function renderErrorContent(el, err, { actionsEl = null, focusKeyPrefix = "", updateAlertText = true } = {}) {
+  const normalized = normalizeAppError(err);
+  if (!normalized || !normalized.message) {
+    if (el && updateAlertText) el.textContent = "";
+    if (actionsEl) {
+      actionsEl.textContent = "";
+      actionsEl.hidden = true;
+    }
+    return false;
+  }
+
+  const controls = buildErrorRecoveryControls(normalized, { focusKeyPrefix });
+  if (actionsEl) {
+    if (el && updateAlertText) {
+      el.textContent = normalized.message;
+    }
+    actionsEl.textContent = "";
+    actionsEl.append(...controls);
+    actionsEl.hidden = controls.length === 0;
+    return true;
+  }
+
+  el.textContent = "";
+  el.append(document.createTextNode(normalized.message));
+  for (const control of controls) {
+    el.append(document.createTextNode(" "), control);
   }
   return true;
 }
@@ -919,7 +1022,7 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
   if (queue.has(app.id)) {
     return Promise.resolve({ ok: false, skipped: true });
   }
-  state.errors.delete(app.id);
+  clearAppError(app.id);
   const label = app.name || app.file || app.id;
   if (queue.busy && announce) {
     announcePolite(`${label} queued for ${action === "update" ? "update" : "install"}`);
@@ -952,6 +1055,7 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
           log,
         });
         state.installed.set(app.id, { path: result.path, md5: result.md5, status: "installed" });
+        clearAppError(app.id, { resetModalAlert: true });
         ok = true;
         if (announce) {
           const verb = action === "update" ? "updated" : "installed";
@@ -971,7 +1075,7 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
     .catch((e) => {
       const formatted = formatAppStorageError(e);
       log("error", `${action === "update" ? "Update" : "Install"} ${app.file}: ${formatted.message}`);
-      state.errors.set(app.id, formatted);
+      setAppError(app.id, formatted);
       if (!isDetailModalOpenFor(app.id)) {
         announceAssertive(app.name ? `${app.name}: ${formatted.message}` : formatted.message);
       }
@@ -998,7 +1102,7 @@ function enqueueUninstall(app) {
   if (queue.has(app.id)) {
     return Promise.resolve({ ok: false, skipped: true });
   }
-  state.errors.delete(app.id);
+  clearAppError(app.id);
   const label = app.name || app.file || app.id;
   if (queue.busy) {
     announcePolite(`${label} queued for uninstall`);
@@ -1022,6 +1126,7 @@ function enqueueUninstall(app) {
           log,
         });
         state.installed.delete(app.id);
+        clearAppError(app.id, { resetModalAlert: true });
         ok = true;
         announcePolite(`${app.name || app.file} uninstalled.`, { force: true });
         track("apps_uninstall", { app: app.id, category: app.category, result: "ok" });
@@ -1034,7 +1139,7 @@ function enqueueUninstall(app) {
     .catch((e) => {
       const formatted = formatAppStorageError(e);
       log("error", `Uninstall ${app.file}: ${formatted.message}`);
-      state.errors.set(app.id, formatted);
+      setAppError(app.id, formatted);
       if (!isDetailModalOpenFor(app.id)) {
         announceAssertive(app.name ? `${app.name}: ${formatted.message}` : formatted.message);
       }
@@ -1080,7 +1185,7 @@ async function enqueueUpdateAll() {
 async function launchApp(app) {
   if (!state.session || !state.device?.sdPresent || state.catalogFallback) return;
   if (state.launching.has(app.id)) return;
-  state.errors.delete(app.id);
+  clearAppError(app.id);
   state.launching.add(app.id);
   renderDeviceBar();
   patchAppRow(app.id);
@@ -1094,6 +1199,7 @@ async function launchApp(app) {
     }
     const path = appSdPath(app);
     await state.session.startApp(path, "");
+    clearAppError(app.id, { resetModalAlert: true });
     launched = true;
     log("info", `${app.file}: launched on Flipper (${path})`);
     announcePolite(`Opened ${label} on Flipper.`, { force: true });
@@ -1108,7 +1214,7 @@ async function launchApp(app) {
       msg = "Flipper couldn't start this app. Check that it is installed on the SD card.";
     }
     log("error", `Open ${app.file}: ${msg}`);
-    state.errors.set(app.id, locked ? { message: msg, locked: true } : msg);
+    setAppError(app.id, locked ? { message: msg, locked: true } : msg);
     if (!isDetailModalOpenFor(app.id)) {
       announceAssertive(app.name ? `${app.name}: ${msg}` : msg);
     }
@@ -1137,13 +1243,14 @@ function syncAppRowError(info, app) {
   const err = state.errors.get(app.id);
   let errEl = info.querySelector(".app-error");
   const hadErrFocus = Boolean(errEl && document.activeElement && errEl.contains(document.activeElement));
+  const prevErrKey = hadErrFocus ? captureFocusKey(errEl) : null;
   if (err) {
     if (!errEl) {
       errEl = document.createElement("p");
       errEl.className = "status bad app-error";
       info.append(errEl);
     }
-    if (!renderErrorContent(errEl, err)) {
+    if (!renderErrorContent(errEl, err, { focusKeyPrefix: `app:${app.id}` })) {
       errEl.remove();
       errEl = null;
     }
@@ -1151,11 +1258,11 @@ function syncAppRowError(info, app) {
     errEl.remove();
   }
   if (hadErrFocus && (!errEl || !errEl.contains(document.activeElement))) {
-    const target =
-      errEl?.querySelector("button:not(:disabled)") ||
-      info.querySelector(".app-detail-trigger") ||
-      $("connect");
-    if (isFocusable(target)) target.focus();
+    restoreFocusKey(errEl, prevErrKey, [
+      errEl?.querySelector("button:not(:disabled), a[href]"),
+      info.querySelector(".app-detail-trigger"),
+      $("connect"),
+    ]);
   }
 }
 
@@ -1484,18 +1591,82 @@ function isDetailModalOpenFor(appId) {
 function renderDetailModalActions(app) {
   const actionsEl = $("app-detail-actions");
   const errEl = $("app-detail-error");
+  const errActionsEl = $("app-detail-error-actions");
   if (errEl) {
-    const hadErrFocus = Boolean(document.activeElement && errEl.contains(document.activeElement));
-    const err = state.errors.get(app.id);
-    if (err && renderErrorContent(errEl, err)) {
-      errEl.hidden = false;
+    const hadErrActionFocus = Boolean(
+      errActionsEl && document.activeElement && errActionsEl.contains(document.activeElement),
+    );
+    const prevErrActionKey = hadErrActionFocus ? captureFocusKey(errActionsEl) : null;
+    const normalized = normalizeAppError(state.errors.get(app.id));
+    const rev = state.errorRevisions.get(app.id) || 0;
+
+    if (normalized && normalized.message) {
+      const isSameActiveAlert =
+        lastModalAlertAppId === app.id &&
+        lastModalAlertMessage === normalized.message &&
+        lastModalAlertRev === rev;
+      const isRepeatedSameMessage =
+        lastModalAlertAppId === app.id &&
+        lastModalAlertMessage === normalized.message &&
+        lastModalAlertRev !== rev;
+      const pendingSameAlertRaf = isSameActiveAlert && detailAlertRaf !== null;
+
+      renderErrorContent(errEl, normalized, {
+        actionsEl: errActionsEl,
+        focusKeyPrefix: `detail:${app.id}`,
+        updateAlertText: !isRepeatedSameMessage && !pendingSameAlertRaf && !(isSameActiveAlert && errEl.textContent === normalized.message),
+      });
+
+      if (isRepeatedSameMessage) {
+        errEl.textContent = "";
+        const targetAppId = app.id;
+        const targetMessage = normalized.message;
+        const targetRev = rev;
+        lastModalAlertAppId = targetAppId;
+        lastModalAlertMessage = targetMessage;
+        lastModalAlertRev = targetRev;
+        scheduleDetailAlertFrame(() => {
+          if (
+            isDetailModalOpenFor(targetAppId) &&
+            (state.errorRevisions.get(targetAppId) || 0) === targetRev
+          ) {
+            const current = normalizeAppError(state.errors.get(targetAppId));
+            if (current && current.message === targetMessage) {
+              errEl.textContent = targetMessage;
+            }
+          }
+        });
+      } else {
+        if (
+          lastModalAlertAppId !== app.id ||
+          lastModalAlertMessage !== normalized.message ||
+          lastModalAlertRev !== rev
+        ) {
+          cancelDetailAlertFrame();
+        }
+        lastModalAlertAppId = app.id;
+        lastModalAlertMessage = normalized.message;
+        lastModalAlertRev = rev;
+      }
     } else {
+      cancelDetailAlertFrame();
       errEl.textContent = "";
-      errEl.hidden = true;
+      if (errActionsEl) {
+        errActionsEl.textContent = "";
+        errActionsEl.hidden = true;
+      }
+      if (lastModalAlertAppId !== app.id) {
+        lastModalAlertAppId = null;
+        lastModalAlertMessage = "";
+        lastModalAlertRev = 0;
+      }
     }
-    if (hadErrFocus && !errEl.contains(document.activeElement)) {
-      const target = errEl.querySelector("button:not(:disabled)") || $("app-detail-close");
-      if (isFocusable(target)) target.focus();
+
+    if (hadErrActionFocus && errActionsEl && !errActionsEl.contains(document.activeElement)) {
+      restoreFocusKey(errActionsEl, prevErrActionKey, [
+        errActionsEl.querySelector("button:not(:disabled), a[href]"),
+        $("app-detail-close"),
+      ]);
     }
   }
   if (!actionsEl) return;
@@ -1628,6 +1799,9 @@ async function openAppDetail(app, triggerEl = null, { syncUrl = true, focusKey =
   const copyLive = $("app-detail-copy-status");
   if (copyLive) copyLive.textContent = "";
 
+  if (state.detailAppId !== app.id) {
+    resetModalAlertTracking();
+  }
   state.detailAppId = app.id;
   if (syncUrl) syncUrlFromState();
 
@@ -1722,6 +1896,14 @@ function closeAppDetail({ syncUrl = true } = {}) {
   }
   const copyLive = $("app-detail-copy-status");
   if (copyLive) copyLive.textContent = "";
+  resetModalAlertTracking();
+  const errEl = $("app-detail-error");
+  if (errEl) errEl.textContent = "";
+  const errActionsEl = $("app-detail-error-actions");
+  if (errActionsEl) {
+    errActionsEl.textContent = "";
+    errActionsEl.hidden = true;
+  }
   state.detailAppId = null;
   if (syncUrl) syncUrlFromState();
   detailDialogFocus.close(dialog);
