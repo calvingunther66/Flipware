@@ -397,3 +397,46 @@ test("loadReleaseNotes throws naming both causes when both site and GitHub fail"
   });
   await assert.rejects(loadReleaseNotes({ tag: "flpw-test" }, fn), /Worker 502.*asking GitHub directly: GitHub answered 403/);
 });
+
+test("GitHub fallback trimRelease parses valid sha256 asset.digest into lowercase asset.sha256", async () => {
+  const upper = "ABCDEF01".repeat(8);
+  const lower = upper.toLowerCase();
+  const ghWithDigest = {
+    ...ghRelease,
+    tag_name: "flpw-digest",
+    name: "flpw-digest",
+    assets: [
+      {
+        name: PKG,
+        size: 123,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-digest/${PKG}`,
+        digest: `sha256:${upper}`,
+      },
+      {
+        name: "flipper-z-f7-update-flpw-digest.zip",
+        size: 150,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-digest/flipper-z-f7-update-flpw-digest.zip`,
+        digest: "sha512:not-sha256",
+      },
+      {
+        name: "SHA256SUMS",
+        size: 99,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-digest/SHA256SUMS`,
+        digest: "sha256:short",
+      },
+    ],
+  };
+  const { fn } = mock({
+    "/api/releases": () => Response.json({ error: "rate limited" }, { status: 502 }),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json([ghWithDigest]),
+  });
+
+  const got = await loadReleases(fn);
+  assert.equal(got.source, "github");
+  assert.equal(got.releases.length, 1);
+  assert.deepEqual(got.releases[0], trimRelease(ghWithDigest));
+  assert.equal(got.releases[0].assets[0].sha256, lower);
+  assert.equal("sha256" in got.releases[0].assets[1], false);
+  assert.equal("sha256" in got.releases[0].assets[2], false);
+});
+

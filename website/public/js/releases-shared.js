@@ -1,0 +1,101 @@
+// Shared Flipware release-shaping helpers and constants.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Pure ES module with no browser-only or Cloudflare Worker-only globals so
+// browsers, Node unit tests, and Wrangler can all load it directly.
+
+export const REPO = "calvingunther66/flipware";
+export const PACKAGE_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.tgz$/;
+export const SHA256_DIGEST_RE = /^sha256:([0-9a-fA-F]{64})$/;
+
+/** Parse a GitHub release asset digest ("sha256:<64 hex>") into lowercase hex. */
+export function parseAssetDigest(digest) {
+  if (typeof digest !== "string") return null;
+  const m = SHA256_DIGEST_RE.exec(digest);
+  return m ? m[1].toLowerCase() : null;
+}
+
+export function assetTimestamp(asset) {
+  const raw = asset?.updated_at || asset?.created_at || "";
+  const ts = raw ? Date.parse(raw) : NaN;
+  return Number.isFinite(ts) ? ts : -Infinity;
+}
+
+/** Deterministically pick a matching asset: prefer one listed in sums, else newest by timestamp. */
+export function selectAsset(assets, re, sums = null) {
+  if (!Array.isArray(assets)) return null;
+  const matches = assets.filter((a) => a && typeof a.name === "string" && re.test(a.name));
+  if (!matches.length) return null;
+  const checksummed = sums
+    ? matches.filter((a) => Object.prototype.hasOwnProperty.call(sums, a.name) && Boolean(sums[a.name]))
+    : [];
+  const candidates = checksummed.length ? checksummed : matches;
+  let best = candidates[0];
+  let bestTs = assetTimestamp(best);
+  for (let i = 1; i < candidates.length; i++) {
+    const ts = assetTimestamp(candidates[i]);
+    if (ts > bestTs) {
+      best = candidates[i];
+      bestTs = ts;
+    }
+  }
+  return best;
+}
+
+/** Parse a SHA256SUMS file ("<hex>  <name>" per line) into a map. */
+export function parseSums(text) {
+  const out = {};
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$/.exec(line);
+    if (m) out[m[2]] = m[1].toLowerCase();
+  }
+  return out;
+}
+
+/** Classify a release into "dev", "rc", or "release". */
+export function classifyChannel(r) {
+  const tag = r?.tag_name ?? r?.tag ?? "";
+  if (tag === "flpw-dev") return "dev";
+  if (r?.prerelease || /-rc\d+$/.test(tag)) return "rc";
+  return "release";
+}
+
+/** Keep what the site needs from one GitHub release. */
+export function trimRelease(r) {
+  const assets = r.assets || [];
+  const pkg = selectAsset(assets, PACKAGE_RE);
+  return {
+    tag: r.tag_name,
+    name: r.name || r.tag_name,
+    prerelease: !!r.prerelease,
+    channel: classifyChannel(r),
+    date: r.published_at || r.created_at,
+    url: r.html_url,
+    notes: (r.body || "").slice(0, 20000),
+    package: pkg ? { name: pkg.name, size: pkg.size } : null,
+    assets: assets.map((a) => {
+      const sha256 = parseAssetDigest(a.digest);
+      return {
+        name: a.name,
+        size: a.size,
+        url: a.browser_download_url,
+        ...(sha256 ? { sha256 } : {}),
+        ...(a.updated_at ? { updated_at: a.updated_at } : {}),
+        ...(a.created_at ? { created_at: a.created_at } : {}),
+      };
+    }),
+  };
+}
+
+/** Keep only what the /update/ web installer reads from a trimmed release. */
+export function toInstallerRelease(r) {
+  return {
+    tag: r.tag,
+    name: r.name,
+    prerelease: r.prerelease,
+    channel: r.channel || classifyChannel(r),
+    date: r.date,
+    package: r.package,
+    hasSums: Array.isArray(r.assets) ? r.assets.some((a) => a.name === "SHA256SUMS") : !!r.hasSums,
+  };
+}
