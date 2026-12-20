@@ -104,6 +104,7 @@ async function openPage({
   pollConfig = null,
   savedChannel = null,
   customTgz = null,
+  customFetchHandler = null,
   downloadChunkSize = null,
   onDownloadChunk = null,
 } = {}) {
@@ -238,6 +239,10 @@ async function openPage({
       return new Response(lines.join("\n") + "\n");
     }
     if (reqUrl === REGION_API_URL && regionResponse) return regionResponse();
+    if (customFetchHandler) {
+      const handled = await customFetchHandler(String(reqUrl), parsedUrl);
+      if (handled !== undefined && handled !== null) return handled;
+    }
     return new Response("{}", { status: 404 });
   };
   Object.defineProperty(window, "isSecureContext", { value: isSecureContext });
@@ -3105,5 +3110,213 @@ test("release notes stay silent for stale tag, closed details, and dev channel r
   await new Promise((r) => setTimeout(r, 30));
   assert.equal($("a11y-announce-polite").textContent, "Dev sentinel", "dev channel must suppress stale release notes announcement");
 });
+
+test("?channel=dev and ?channel=release override localStorage without overwriting it until a channel button is clicked", async () => {
+  const tgz = samplePackage();
+  const releases = [
+    {
+      tag: "flpw-dev",
+      name: "flpw-dev-abc1234",
+      prerelease: true,
+      channel: "dev",
+      date: "2026-12-12T12:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-dev-abc1234.tgz", size: tgz.length },
+      hasSums: true,
+    },
+    {
+      tag: "flpw-002",
+      name: "flpw-002",
+      prerelease: false,
+      channel: "release",
+      date: "2026-12-07T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-002.tgz", size: tgz.length },
+      hasSums: true,
+    },
+    {
+      tag: "flpw-001",
+      name: "flpw-001",
+      prerelease: false,
+      channel: "release",
+      date: "2026-11-18T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-001.tgz", size: tgz.length },
+      hasSums: true,
+    },
+  ];
+
+  // ?channel=DEV (case-insensitive) overrides saved "release" channel without persisting to localStorage.
+  const devPage = await openPage({ query: "?channel=DEV", savedChannel: "release", releases });
+  await until(() => /flpw-dev-abc1234/.test(devPage.$("dev-build-title").textContent), "dev channel active");
+  assert.equal(devPage.$("channel-dev").getAttribute("aria-pressed"), "true");
+  assert.equal(devPage.$("channel-release").getAttribute("aria-pressed"), "false");
+  assert.equal(devPage.window.localStorage.getItem("flipware-channel"), "release");
+
+  // ?channel=release overrides saved "dev" channel without persisting to localStorage.
+  const relPage = await openPage({ query: "?channel=release", savedChannel: "dev", releases });
+  await until(() => relPage.$("release").value === "flpw-002", "release channel active");
+  assert.equal(relPage.$("channel-release").getAttribute("aria-pressed"), "true");
+  assert.equal(relPage.$("channel-dev").getAttribute("aria-pressed"), "false");
+  assert.equal(relPage.window.localStorage.getItem("flipware-channel"), "dev");
+
+  // Clicking Dev button persists to localStorage and syncs ?channel=dev while clearing tag/url.
+  relPage.$("channel-dev").click();
+  assert.equal(relPage.window.localStorage.getItem("flipware-channel"), "dev");
+  const devParams = new URLSearchParams(relPage.window.location.search);
+  assert.equal(devParams.get("channel"), "dev");
+  assert.equal(devParams.get("tag"), null);
+  assert.equal(devParams.get("url"), null);
+
+  // Clicking Release button persists to localStorage and syncs channel=release + selected tag.
+  relPage.$("channel-release").click();
+  assert.equal(relPage.window.localStorage.getItem("flipware-channel"), "release");
+  const relParams = new URLSearchParams(relPage.window.location.search);
+  assert.equal(relParams.get("channel"), "release");
+  assert.equal(relParams.get("tag"), "flpw-002");
+  assert.equal(relParams.get("url"), null);
+
+  // Selecting a release tag sets ?tag=<tag> and clears channel/url.
+  relPage.$("release").value = "flpw-001";
+  relPage.$("release").dispatchEvent(new relPage.window.Event("change"));
+  const tagParams = new URLSearchParams(relPage.window.location.search);
+  assert.equal(tagParams.get("tag"), "flpw-001");
+  assert.equal(tagParams.get("channel"), null);
+  assert.equal(tagParams.get("url"), null);
+});
+
+test("?channel= combined with ?tag= honors matching release tag, and unknown ?channel= reports a warning", async () => {
+  const tgz = samplePackage();
+  const releases = [
+    {
+      tag: "flpw-dev",
+      name: "flpw-dev-abc1234",
+      prerelease: true,
+      channel: "dev",
+      date: "2026-12-12T12:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-dev-abc1234.tgz", size: tgz.length },
+      hasSums: true,
+    },
+    {
+      tag: "flpw-002",
+      name: "flpw-002",
+      prerelease: false,
+      channel: "release",
+      date: "2026-12-07T00:00:00Z",
+      package: { name: "flipper-z-f7-update-flpw-002.tgz", size: tgz.length },
+      hasSums: true,
+    },
+  ];
+
+  // Both ?channel=dev and ?tag=flpw-002 -> matching release tag wins on release channel.
+  const both = await openPage({ query: "?channel=dev&tag=flpw-002", releases });
+  await until(() => both.$("release").value === "flpw-002", "matching release tag selected");
+  assert.equal(both.$("channel-release").getAttribute("aria-pressed"), "true");
+  assert.equal(both.$("channel-dev").getAttribute("aria-pressed"), "false");
+
+  // Unknown ?channel=nightly falls back to saved channel and shows a warning in #package-status.
+  const unknown = await openPage({ query: "?channel=nightly", savedChannel: "release", releases });
+  await until(() => unknown.$("release").value === "flpw-002", "fallback release loaded");
+  assert.equal(unknown.$("channel-release").getAttribute("aria-pressed"), "true");
+  assert.ok(unknown.$("package-status").className.includes("warn"));
+  assert.match(unknown.$("package-status").textContent, /Unknown channel "nightly" ignored/);
+});
+
+test("valid HTTPS ?url= downloads and unpacks custom .tgz with unverified warning, installs it, and clears ?url= on channel switch", async () => {
+  const tgz = samplePackage();
+  const customUrl = "https://builds.example.com/firmware/flipper-z-f7-update-custom.tgz";
+  const { window, $, flipper, fetches } = await openPage({
+    query: `?url=${encodeURIComponent(customUrl)}`,
+    customFetchHandler: async (reqUrl) => {
+      if (reqUrl === customUrl) {
+        return new Response(tgz, { headers: { "content-length": String(tgz.length) } });
+      }
+      return null;
+    },
+  });
+
+  await until(
+    () => $("package-status").className.includes("warn") && $("package-status").textContent.includes(customUrl),
+    "custom URL package prepared",
+  );
+  assert.ok(fetches.includes(customUrl), "fetches the custom bundle URL");
+  assert.ok(!fetches.some((u) => u.startsWith("/api/download/")), "does not fetch official release downloads");
+  assert.match($("package-status").textContent, /Unverified source/);
+  assert.match($("package-status").textContent, /flipper-z-f7-update-custom\.tgz/);
+
+  // Connect and install the custom URL bundle.
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connect");
+  assert.equal($("version-status").hidden, true, "official version comparison stays hidden for custom URL");
+  assert.equal($("install").disabled, false);
+
+  $("install").click();
+  await until(() => /restarted into its updater/.test($("install-status").textContent), "custom URL install", 30000);
+  assert.equal(flipper.rebooted, 2);
+  assert.equal(flipper.updateRequested, "/ext/update/f7-update-test/update.fuf");
+  assert.ok(!fetches.some((u) => u.startsWith("/api/download/")), "install uses custom URL bundle instead of official release");
+
+  // Switching to Dev channel clears ?url= and sets ?channel=dev.
+  const devSwitch = await openPage({
+    query: `?url=${encodeURIComponent(customUrl)}`,
+    customFetchHandler: async (reqUrl) => (reqUrl === customUrl ? new Response(tgz) : null),
+  });
+  await until(() => devSwitch.$("package-status").textContent.includes(customUrl), "custom URL ready before switch");
+  devSwitch.$("channel-dev").click();
+  const paramsAfterDev = new URLSearchParams(devSwitch.window.location.search);
+  assert.equal(paramsAfterDev.get("channel"), "dev");
+  assert.equal(paramsAfterDev.get("url"), null);
+
+  // http://localhost is also permitted for local testing.
+  const localUrl = "http://localhost:8787/local-test.tgz";
+  const localPage = await openPage({
+    query: `?url=${encodeURIComponent(localUrl)}`,
+    customFetchHandler: async (reqUrl) => (reqUrl === localUrl ? new Response(tgz) : null),
+  });
+  await until(
+    () => localPage.$("package-status").className.includes("warn") && localPage.$("package-status").textContent.includes(localUrl),
+    "localhost http custom URL prepared",
+  );
+  assert.ok(localPage.fetches.includes(localUrl));
+});
+
+test("invalid ?url= schemes are rejected without fetching, and CORS or HTTP errors surface actionable guidance", async () => {
+  for (const badUrl of [
+    "javascript:alert(1)",
+    "data:application/gzip;base64,H4sIAAAAAAAA",
+    "http://example.com/firmware.tgz",
+    "not-a-valid-url",
+  ]) {
+    const { $, fetches } = await openPage({ query: `?url=${encodeURIComponent(badUrl)}` });
+    await until(() => $("package-status").className.includes("bad"), `rejected ${badUrl}`);
+    assert.ok(!fetches.includes(badUrl), `must not fetch invalid URL ${badUrl}`);
+    assert.match($("package-status").textContent, /HTTPS|invalid/i);
+    assert.match($("package-status").textContent, /local \.tgz file/i);
+  }
+
+  // CORS / network failure (TypeError from fetch).
+  const corsUrl = "https://blocked.example.com/firmware.tgz";
+  const corsPage = await openPage({
+    query: `?url=${encodeURIComponent(corsUrl)}`,
+    customFetchHandler: async (reqUrl) => {
+      if (reqUrl === corsUrl) throw new TypeError("Failed to fetch");
+      return null;
+    },
+  });
+  await until(() => corsPage.$("package-status").className.includes("bad"), "CORS error shown");
+  assert.match(corsPage.$("package-status").textContent, /CORS|network error/i);
+  assert.match(corsPage.$("package-status").textContent, /local package/i);
+
+  // Non-200 HTTP response from custom URL.
+  const missingUrl = "https://cdn.example.com/missing.tgz";
+  const httpErrPage = await openPage({
+    query: `?url=${encodeURIComponent(missingUrl)}`,
+    customFetchHandler: async (reqUrl) => {
+      if (reqUrl === missingUrl) return new Response("Not Found", { status: 404 });
+      return null;
+    },
+  });
+  await until(() => httpErrPage.$("package-status").className.includes("bad"), "HTTP 404 error shown");
+  assert.match(httpErrPage.$("package-status").textContent, /HTTP 404/);
+  assert.match(httpErrPage.$("package-status").textContent, /local package/i);
+});
+
 
 
