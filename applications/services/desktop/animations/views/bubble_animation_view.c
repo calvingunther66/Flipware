@@ -73,6 +73,9 @@ static void bubble_animation_draw_callback(Canvas* canvas, void* model_) {
     furi_assert(model->current_frame < 255);
 
     uint8_t index = bubble_animation_get_frame_index(model);
+    if((index >= animation->icon_animation.frame_count) || (!animation->icon_animation.frames)) {
+        return;
+    }
     uint8_t width = icon_get_width(&animation->icon_animation);
     uint8_t height = icon_get_height(&animation->icon_animation);
     uint8_t y_offset = canvas_height(canvas) - height;

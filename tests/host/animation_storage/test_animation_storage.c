@@ -42,63 +42,6 @@ void furi_record_close(const char* name) {
     UNUSED(name);
 }
 
-FlipperFormat* flipper_format_buffered_file_alloc(Storage* storage) {
-    UNUSED(storage);
-    return NULL;
-}
-void flipper_format_free(FlipperFormat* ff) {
-    UNUSED(ff);
-}
-void flipper_format_set_strict_mode(FlipperFormat* ff, bool strict) {
-    UNUSED(ff);
-    UNUSED(strict);
-}
-bool flipper_format_buffered_file_open_existing(FlipperFormat* ff, const char* path) {
-    UNUSED(ff);
-    UNUSED(path);
-    return false;
-}
-bool flipper_format_read_header(FlipperFormat* ff, FuriString* filetype, uint32_t* version) {
-    UNUSED(ff);
-    UNUSED(filetype);
-    UNUSED(version);
-    return false;
-}
-bool flipper_format_read_string(FlipperFormat* ff, const char* key, FuriString* data) {
-    UNUSED(ff);
-    UNUSED(key);
-    UNUSED(data);
-    return false;
-}
-bool flipper_format_read_uint32(
-    FlipperFormat* ff,
-    const char* key,
-    uint32_t* data,
-    const uint32_t data_size) {
-    UNUSED(ff);
-    UNUSED(key);
-    UNUSED(data);
-    UNUSED(data_size);
-    return false;
-}
-bool flipper_format_read_int32(
-    FlipperFormat* ff,
-    const char* key,
-    int32_t* data,
-    const uint32_t data_size) {
-    UNUSED(ff);
-    UNUSED(key);
-    UNUSED(data);
-    UNUSED(data_size);
-    return false;
-}
-bool flipper_format_get_value_count(FlipperFormat* ff, const char* key, uint32_t* count) {
-    UNUSED(ff);
-    UNUSED(key);
-    UNUSED(count);
-    return false;
-}
-
 /* ---------- Instrumented in-memory FatFs/Storage mock ---------- */
 
 #define MAX_MOCK_FILES 128
@@ -275,6 +218,234 @@ FS_Error storage_common_stat(Storage* storage, const char* path, FileInfo* filei
 FS_Error storage_sd_status(Storage* storage) {
     UNUSED(storage);
     return FSE_OK;
+}
+
+/* ---------- Minimal in-memory FlipperFormat reader backed by mock_fs ---------- */
+
+struct FlipperFormat {
+    const char* data;
+    size_t size;
+    size_t pos;
+    bool strict;
+};
+
+FlipperFormat* flipper_format_buffered_file_alloc(Storage* storage) {
+    UNUSED(storage);
+    FlipperFormat* ff = calloc(1, sizeof(FlipperFormat));
+    assert(ff != NULL);
+    return ff;
+}
+
+void flipper_format_free(FlipperFormat* ff) {
+    free(ff);
+}
+
+void flipper_format_set_strict_mode(FlipperFormat* ff, bool strict) {
+    assert(ff != NULL);
+    ff->strict = strict;
+}
+
+bool flipper_format_buffered_file_open_existing(FlipperFormat* ff, const char* path) {
+    assert(ff != NULL);
+    MockFile* entry = mock_fs_lookup(path);
+    if(!entry || entry->is_dir) {
+        return false;
+    }
+    ff->data = (const char*)entry->data;
+    ff->size = entry->size;
+    ff->pos = 0;
+    return true;
+}
+
+static bool ff_next_key_value(
+    FlipperFormat* ff,
+    const char* key,
+    bool consume,
+    const char** val_start,
+    size_t* val_len) {
+    assert(ff != NULL);
+    if(!ff->data) return false;
+
+    size_t saved_pos = ff->pos;
+    size_t key_len = strlen(key);
+
+    while(ff->pos < ff->size) {
+        size_t line_start = ff->pos;
+        size_t line_end = line_start;
+        while(line_end < ff->size && ff->data[line_end] != '\n') {
+            line_end++;
+        }
+        size_t next_pos = (line_end < ff->size) ? (line_end + 1) : line_end;
+        while(line_end > line_start && ff->data[line_end - 1] == '\r') {
+            line_end--;
+        }
+
+        size_t len = line_end - line_start;
+        if(len == 0 || ff->data[line_start] == '#') {
+            ff->pos = next_pos;
+            continue;
+        }
+
+        const char* line = ff->data + line_start;
+        const char* colon = memchr(line, ':', len);
+        if(colon && (size_t)(colon - line) == key_len && memcmp(line, key, key_len) == 0) {
+            const char* v = colon + 1;
+            const char* end = line + len;
+            while(v < end && (*v == ' ' || *v == '\t')) {
+                v++;
+            }
+            *val_start = v;
+            *val_len = (size_t)(end - v);
+            ff->pos = consume ? next_pos : saved_pos;
+            return true;
+        }
+
+        if(ff->strict) {
+            ff->pos = saved_pos;
+            return false;
+        }
+        ff->pos = next_pos;
+    }
+
+    ff->pos = saved_pos;
+    return false;
+}
+
+bool flipper_format_read_header(FlipperFormat* ff, FuriString* filetype, uint32_t* version) {
+    if(!flipper_format_read_string(ff, "Filetype", filetype)) return false;
+    if(!flipper_format_read_uint32(ff, "Version", version, 1)) return false;
+    return true;
+}
+
+bool flipper_format_read_string(FlipperFormat* ff, const char* key, FuriString* data) {
+    const char* v = NULL;
+    size_t len = 0;
+    if(!ff_next_key_value(ff, key, true, &v, &len)) return false;
+    char* buf = malloc(len + 1);
+    assert(buf != NULL);
+    memcpy(buf, v, len);
+    buf[len] = '\0';
+    furi_string_set_str(data, buf);
+    free(buf);
+    return true;
+}
+
+bool flipper_format_read_uint32(
+    FlipperFormat* ff,
+    const char* key,
+    uint32_t* data,
+    const uint32_t data_size) {
+    const char* v = NULL;
+    size_t len = 0;
+    if(!ff_next_key_value(ff, key, true, &v, &len)) return false;
+
+    char* buf = malloc(len + 1);
+    assert(buf != NULL);
+    memcpy(buf, v, len);
+    buf[len] = '\0';
+
+    char* p = buf;
+    bool ok = true;
+    for(uint32_t i = 0; i < data_size; ++i) {
+        while(*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if(*p == '\0' || *p == '-') {
+            ok = false;
+            break;
+        }
+        char* endp = NULL;
+        unsigned long val = strtoul(p, &endp, 10);
+        if(endp == p) {
+            ok = false;
+            break;
+        }
+        data[i] = (uint32_t)val;
+        p = endp;
+    }
+    free(buf);
+    return ok;
+}
+
+bool flipper_format_read_int32(
+    FlipperFormat* ff,
+    const char* key,
+    int32_t* data,
+    const uint32_t data_size) {
+    const char* v = NULL;
+    size_t len = 0;
+    if(!ff_next_key_value(ff, key, true, &v, &len)) return false;
+
+    char* buf = malloc(len + 1);
+    assert(buf != NULL);
+    memcpy(buf, v, len);
+    buf[len] = '\0';
+
+    char* p = buf;
+    bool ok = true;
+    for(uint32_t i = 0; i < data_size; ++i) {
+        while(*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if(*p == '\0') {
+            ok = false;
+            break;
+        }
+        char* endp = NULL;
+        long val = strtol(p, &endp, 10);
+        if(endp == p) {
+            ok = false;
+            break;
+        }
+        data[i] = (int32_t)val;
+        p = endp;
+    }
+    free(buf);
+    return ok;
+}
+
+bool flipper_format_get_value_count(FlipperFormat* ff, const char* key, uint32_t* count) {
+    const char* v = NULL;
+    size_t len = 0;
+    if(!ff_next_key_value(ff, key, false, &v, &len)) return false;
+
+    uint32_t n = 0;
+    size_t i = 0;
+    while(i < len) {
+        while(i < len && (v[i] == ' ' || v[i] == '\t')) {
+            i++;
+        }
+        if(i < len) {
+            n++;
+            while(i < len && v[i] != ' ' && v[i] != '\t') {
+                i++;
+            }
+        }
+    }
+    *count = n;
+    return true;
+}
+
+static void mock_fs_add_str(const char* path, const char* text) {
+    mock_fs_add(path, (const uint8_t*)text, strlen(text));
+}
+
+static void mock_fs_add_manifest(const char* anim_name) {
+    char manifest[512];
+    snprintf(
+        manifest,
+        sizeof(manifest),
+        "Filetype: Flipper Animation Manifest\n"
+        "Version: 1\n"
+        "\n"
+        "Name: %s\n"
+        "Min butthurt: 0\n"
+        "Max butthurt: 14\n"
+        "Min level: 1\n"
+        "Max level: 30\n"
+        "Weight: 8\n",
+        anim_name);
+    mock_fs_add_str("/ext/dolphin/manifest.txt", manifest);
 }
 
 /* ---------- Test cases ---------- */
@@ -527,12 +698,255 @@ static void benchmark_sad_song_63_frames(void) {
         g_stats.dir_scan_steps / iters);
 }
 
+static void test_find_animation_valid_with_bubbles(void) {
+    mock_fs_reset();
+    mock_fs_add_manifest("GoodAnim");
+    mock_fs_add_str(
+        "/ext/dolphin/GoodAnim/meta.txt",
+        "Filetype: Flipper Animation\n"
+        "Version: 1\n"
+        "Width: 128\n"
+        "Height: 64\n"
+        "Passive frames: 1\n"
+        "Active frames: 1\n"
+        "Frames order: 0 1\n"
+        "Active cycles: 1\n"
+        "Frame rate: 2\n"
+        "Duration: 3600\n"
+        "Active cooldown: 10\n"
+        "Bubble slots: 1\n"
+        "Slot: 0\n"
+        "X: 10\n"
+        "Y: 20\n"
+        "Text: Hello\n"
+        "AlignH: Left\n"
+        "AlignV: Top\n"
+        "StartFrame: 0\n"
+        "EndFrame: 1\n");
+    mock_fs_add("/ext/dolphin/GoodAnim/frame_0.bm", NULL, 16);
+    mock_fs_add("/ext/dolphin/GoodAnim/frame_1.bm", NULL, 16);
+
+    StorageAnimation* anim = animation_storage_find_animation("GoodAnim");
+    assert(anim != NULL);
+    const BubbleAnimation* ba = animation_storage_get_bubble_animation(anim);
+    assert(ba != NULL);
+    assert(ba->passive_frames == 1);
+    assert(ba->active_frames == 1);
+    assert(ba->icon_animation.frame_count == 2);
+    assert(ba->frame_bubble_sequences_count == 1);
+    animation_storage_free_storage_animation(&anim);
+    assert(anim == NULL);
+
+    printf("PASS: test_find_animation_valid_with_bubbles\n");
+}
+
+static void test_frame_count_truncation_rejected(void) {
+    /* Case 1a: Passive frames (200) + Active frames (60) = 260 truncates to uint8_t (4) */
+    mock_fs_reset();
+    mock_fs_add_manifest("TruncAnim");
+    mock_fs_add_str(
+        "/ext/dolphin/TruncAnim/meta.txt",
+        "Filetype: Flipper Animation\n"
+        "Version: 1\n"
+        "Width: 128\n"
+        "Height: 64\n"
+        "Passive frames: 200\n"
+        "Active frames: 60\n"
+        "Frames order: 0 1 2 3\n"
+        "Active cycles: 1\n"
+        "Frame rate: 2\n"
+        "Duration: 3600\n"
+        "Active cooldown: 10\n"
+        "Bubble slots: 0\n");
+
+    StorageAnimation* anim = animation_storage_find_animation("TruncAnim");
+    assert(anim == NULL);
+
+    /* Case 1b: Passive frames (200) + Active frames (56) = 256 wraps uint8_t to 0 */
+    mock_fs_reset();
+    mock_fs_add_manifest("Wrap256Anim");
+    mock_fs_add_str(
+        "/ext/dolphin/Wrap256Anim/meta.txt",
+        "Filetype: Flipper Animation\n"
+        "Version: 1\n"
+        "Width: 128\n"
+        "Height: 64\n"
+        "Passive frames: 200\n"
+        "Active frames: 56\n"
+        "Frames order:\n"
+        "Active cycles: 1\n"
+        "Frame rate: 2\n"
+        "Duration: 3600\n"
+        "Active cooldown: 10\n"
+        "Bubble slots: 0\n");
+
+    anim = animation_storage_find_animation("Wrap256Anim");
+    assert(anim == NULL);
+
+    /* Case 1c: Passive frames > 255 (257 truncates to 1) */
+    mock_fs_reset();
+    mock_fs_add_manifest("OverflowPassive");
+    mock_fs_add_str(
+        "/ext/dolphin/OverflowPassive/meta.txt",
+        "Filetype: Flipper Animation\n"
+        "Version: 1\n"
+        "Width: 128\n"
+        "Height: 64\n"
+        "Passive frames: 257\n"
+        "Active frames: 0\n"
+        "Frames order: 0\n"
+        "Active cycles: 1\n"
+        "Frame rate: 2\n"
+        "Duration: 3600\n"
+        "Active cooldown: 10\n"
+        "Bubble slots: 0\n");
+    mock_fs_add("/ext/dolphin/OverflowPassive/frame_0.bm", NULL, 16);
+
+    anim = animation_storage_find_animation("OverflowPassive");
+    assert(anim == NULL);
+
+    /* Case 1d: Passive frames == 0 && Active frames == 0 */
+    mock_fs_reset();
+    mock_fs_add_manifest("ZeroFrames");
+    mock_fs_add_str(
+        "/ext/dolphin/ZeroFrames/meta.txt",
+        "Filetype: Flipper Animation\n"
+        "Version: 1\n"
+        "Width: 128\n"
+        "Height: 64\n"
+        "Passive frames: 0\n"
+        "Active frames: 0\n"
+        "Frames order:\n"
+        "Active cycles: 1\n"
+        "Frame rate: 2\n"
+        "Duration: 3600\n"
+        "Active cooldown: 10\n"
+        "Bubble slots: 0\n");
+
+    anim = animation_storage_find_animation("ZeroFrames");
+    assert(anim == NULL);
+
+    printf("PASS: test_frame_count_truncation_rejected\n");
+}
+
+static void test_max_frame_count_255_and_load_frames_bounds(void) {
+    mock_fs_reset();
+    snprintf(ANIMATION_DIR, sizeof(ANIMATION_DIR), "/ext/dolphin");
+
+    /* Direct test: frame_order_count == 0 rejected */
+    BubbleAnimation anim;
+    memset(&anim, 0, sizeof(anim));
+    anim.passive_frames = 0;
+    anim.active_frames = 0;
+    uint32_t dummy_order[1] = {0};
+    assert(!animation_storage_load_frames(&g_storage, "Zero", &anim, dummy_order, 128, 64));
+
+    /* Direct test: frame_order_count > UINT8_MAX (260) rejected before reading frame_order */
+    memset(&anim, 0, sizeof(anim));
+    anim.passive_frames = 200;
+    anim.active_frames = 60;
+    uint32_t small_order[4] = {0, 1, 2, 3};
+    assert(!animation_storage_load_frames(&g_storage, "Over255", &anim, small_order, 128, 64));
+
+    /* Direct test: max_frame_count == 255 rejected (would wrap uint8_t frame_count to 0) */
+    memset(&anim, 0, sizeof(anim));
+    anim.passive_frames = 255;
+    anim.active_frames = 0;
+    uint32_t order255[255];
+    for(size_t i = 0; i < 255; ++i) {
+        order255[i] = (uint32_t)i;
+    }
+    order255[254] = 255;
+    assert(!animation_storage_load_frames(&g_storage, "Max255", &anim, order255, 128, 64));
+    assert(anim.icon_animation.frame_count == 0);
+    assert(anim.icon_animation.frames == NULL);
+
+    printf("PASS: test_max_frame_count_255_and_load_frames_bounds\n");
+}
+
+static void test_extra_bubble_slot_rejected(void) {
+    /* Case 2: Extra ascending Slot exceeds Bubble slots: 1 */
+    mock_fs_reset();
+    mock_fs_add_manifest("BubbleAnim");
+    mock_fs_add_str(
+        "/ext/dolphin/BubbleAnim/meta.txt",
+        "Filetype: Flipper Animation\n"
+        "Version: 1\n"
+        "Width: 128\n"
+        "Height: 64\n"
+        "Passive frames: 1\n"
+        "Active frames: 0\n"
+        "Frames order: 0\n"
+        "Active cycles: 1\n"
+        "Frame rate: 2\n"
+        "Duration: 3600\n"
+        "Active cooldown: 10\n"
+        "Bubble slots: 1\n"
+        "Slot: 0\n"
+        "X: 10\n"
+        "Y: 20\n"
+        "Text: First\n"
+        "AlignH: Left\n"
+        "AlignV: Top\n"
+        "StartFrame: 0\n"
+        "EndFrame: 0\n"
+        "Slot: 1\n"
+        "X: 10\n"
+        "Y: 20\n"
+        "Text: Extra\n"
+        "AlignH: Left\n"
+        "AlignV: Top\n"
+        "StartFrame: 0\n"
+        "EndFrame: 0\n");
+    mock_fs_add("/ext/dolphin/BubbleAnim/frame_0.bm", NULL, 16);
+
+    StorageAnimation* anim = animation_storage_find_animation("BubbleAnim");
+    assert(anim == NULL);
+
+    /* Also test non-ascending extra Slot: 5 after valid Slot: 0 */
+    mock_fs_reset();
+    mock_fs_add_manifest("BubbleSkipAnim");
+    mock_fs_add_str(
+        "/ext/dolphin/BubbleSkipAnim/meta.txt",
+        "Filetype: Flipper Animation\n"
+        "Version: 1\n"
+        "Width: 128\n"
+        "Height: 64\n"
+        "Passive frames: 1\n"
+        "Active frames: 0\n"
+        "Frames order: 0\n"
+        "Active cycles: 1\n"
+        "Frame rate: 2\n"
+        "Duration: 3600\n"
+        "Active cooldown: 10\n"
+        "Bubble slots: 1\n"
+        "Slot: 0\n"
+        "X: 10\n"
+        "Y: 20\n"
+        "Text: First\n"
+        "AlignH: Left\n"
+        "AlignV: Top\n"
+        "StartFrame: 0\n"
+        "EndFrame: 0\n"
+        "Slot: 5\n");
+    mock_fs_add("/ext/dolphin/BubbleSkipAnim/frame_0.bm", NULL, 16);
+
+    anim = animation_storage_find_animation("BubbleSkipAnim");
+    assert(anim == NULL);
+
+    printf("PASS: test_extra_bubble_slot_rejected\n");
+}
+
 int main(void) {
     test_valid_frames_and_exact_boundary();
     test_missing_frame_first_and_middle();
     test_empty_frame_rejected();
     test_oversized_frame_rejected();
     test_short_read_closes_and_cleans_up();
+    test_find_animation_valid_with_bubbles();
+    test_frame_count_truncation_rejected();
+    test_max_frame_count_255_and_load_frames_bounds();
+    test_extra_bubble_slot_rejected();
     benchmark_sad_song_63_frames();
     mock_fs_reset();
     printf("All animation_storage host tests passed.\n");
