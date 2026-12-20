@@ -51,6 +51,7 @@ ADD_SCENE(nfc, key_dict_list, KeyDictList)
 ADD_SCENE(nfc, key_dict_delete, KeyDictDelete)
 ADD_SCENE(nfc, key_dict_add, KeyDictAdd)
 ADD_SCENE(nfc, key_dict_warn_duplicate, KeyDictWarnDuplicate)
+ADD_SCENE(nfc, key_dict_import, KeyDictImport)
 
 ADD_SCENE(nfc, update_initial_success, UpdateInitialSuccess)
 ADD_SCENE(nfc, update_initial_wrong_card, UpdateInitialWrongCard)
