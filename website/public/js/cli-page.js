@@ -707,6 +707,7 @@ export function initCliPage(overrides = {}) {
     state.history = [];
     saveHistory(state.history);
     renderHistoryMenu();
+    announcePolite("Command history cleared.", { force: true });
   });
   document.addEventListener("click", (e) => {
     if (!state.historyOpen) return;
@@ -730,13 +731,19 @@ export function initCliPage(overrides = {}) {
   $("btn-clear").addEventListener("click", () => {
     term.clear();
     term.focus();
+    announcePolite("Terminal cleared.", { force: true });
   });
 
   $("btn-download").addEventListener("click", () => {
     const serialized = serializeAddon.serialize({ excludeModes: true, excludeAltBuffer: true });
     const plain = stripAnsi(serialized);
+    if (plain.trim().length === 0) {
+      announcePolite("No terminal output to download.", { force: true });
+      return;
+    }
     triggerTextDownload(plain, "cli-dump.txt");
     track("cli_download_log", { bytes: plain.length });
+    announcePolite("Downloaded cli-dump.txt.", { force: true });
   });
 
   const unbindLifecycle = connection.bindLifecycle(window, navigator);

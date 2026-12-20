@@ -1092,3 +1092,62 @@ test("/cli/ transfers focus between #btn-font-dec and #btn-font-inc at font limi
   assert.notEqual(clearBtn, null);
 });
 
+test("/cli/ announces history clear, terminal clear, and log download outcomes via polite live region", async () => {
+  const { $, fakeDeps, downloads } = await openCliPage({
+    initialHistory: ["device_info", "uptime"],
+  });
+  // Allow tryAutoConnect() microtasks to settle so the welcome banner is not written mid-test.
+  await new Promise((r) => setTimeout(r, 10));
+
+  const term = fakeDeps.instances[0];
+  const polite = () => $("a11y-announce-polite");
+
+  // 1. Clear command history
+  $("btn-history").click();
+  $("btn-history-clear").click();
+  assert.equal(polite().textContent, "Command history cleared.");
+
+  // 2. Download non-empty transcript and repeat click re-announces after microtask tick
+  term.write("hardware_model : Flipper Zero\r\n");
+  $("btn-download").click();
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].filename, "cli-dump.txt");
+  assert.equal(polite().textContent, "Downloaded cli-dump.txt.");
+
+  $("btn-download").click();
+  assert.equal(downloads.length, 2);
+  assert.equal(polite().textContent, "", "repeat click clears live region before microtask re-insert");
+  await Promise.resolve();
+  assert.equal(polite().textContent, "Downloaded cli-dump.txt.");
+
+  // 3. Clear terminal and repeat click re-announces after microtask tick
+  $("btn-clear").click();
+  assert.equal(term.buffer.length, 0);
+  assert.equal(polite().textContent, "Terminal cleared.");
+
+  $("btn-clear").click();
+  assert.equal(polite().textContent, "", "repeat clear resets live region before microtask re-insert");
+  await Promise.resolve();
+  assert.equal(polite().textContent, "Terminal cleared.");
+
+  // 4. Download empty transcript skips file creation and announces empty state
+  $("btn-download").click();
+  assert.equal(downloads.length, 2, "empty transcript must not trigger a download");
+  assert.equal(polite().textContent, "No terminal output to download.");
+
+  $("btn-download").click();
+  assert.equal(downloads.length, 2, "repeat empty download still skips file creation");
+  assert.equal(polite().textContent, "", "repeat empty download resets live region before microtask re-insert");
+  await Promise.resolve();
+  assert.equal(polite().textContent, "No terminal output to download.");
+
+  // 5. Whitespace-only transcript is also treated as empty
+  term.write("   \r\n\t  ");
+  $("btn-download").click();
+  assert.equal(downloads.length, 2, "whitespace-only transcript must not trigger a download");
+  assert.equal(polite().textContent, "", "whitespace-only download resets live region before microtask re-insert");
+  await Promise.resolve();
+  assert.equal(polite().textContent, "No terminal output to download.");
+});
+
+
