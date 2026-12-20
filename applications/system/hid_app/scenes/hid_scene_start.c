@@ -130,12 +130,15 @@ bool hid_scene_start_on_event(void* context, SceneManagerEvent event) {
                 break;
             case HidSubmenuIndexMedia:
                 view_id = HidViewMedia;
+                hid_media_set_mode(app->hid_media, HidMediaModeDefault);
                 break;
             case HidSubmenuIndexMusicMacOs:
-                view_id = HidViewMusicMacOs;
+                view_id = HidViewMedia;
+                hid_media_set_mode(app->hid_media, HidMediaModeMusicMacos);
                 break;
             case HidSubmenuIndexMovie:
-                view_id = HidViewMovie;
+                view_id = HidViewMedia;
+                hid_media_set_mode(app->hid_media, HidMediaModeMovie);
                 break;
             case HidSubmenuIndexTikTok:
                 view_id = BtHidViewTikTok;

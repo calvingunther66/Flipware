@@ -14,6 +14,65 @@ struct HidMedia {
     Hid* hid;
 };
 
+typedef enum {
+    HidMediaKeyTypeConsumer,
+    HidMediaKeyTypeKeyboard,
+    HidMediaKeyTypeKeyboardTap,
+} HidMediaKeyType;
+
+typedef struct {
+    HidMediaKeyType type;
+    uint16_t code;
+} HidMediaKeyAction;
+
+typedef enum {
+    HidMediaSeekStyleTrack,
+    HidMediaSeekStyleSeek,
+} HidMediaSeekStyle;
+
+typedef struct {
+    const char* title;
+    HidMediaSeekStyle seek_style;
+    HidMediaKeyAction up;
+    HidMediaKeyAction down;
+    HidMediaKeyAction left;
+    HidMediaKeyAction right;
+    HidMediaKeyAction ok;
+} HidMediaModeConfig;
+
+static const HidMediaModeConfig hid_media_mode_configs[HidMediaModeCount] = {
+    [HidMediaModeDefault] =
+        {
+            .title = "Media",
+            .seek_style = HidMediaSeekStyleTrack,
+            .up = {HidMediaKeyTypeConsumer, HID_CONSUMER_VOLUME_INCREMENT},
+            .down = {HidMediaKeyTypeConsumer, HID_CONSUMER_VOLUME_DECREMENT},
+            .left = {HidMediaKeyTypeConsumer, HID_CONSUMER_SCAN_PREVIOUS_TRACK},
+            .right = {HidMediaKeyTypeConsumer, HID_CONSUMER_SCAN_NEXT_TRACK},
+            .ok = {HidMediaKeyTypeConsumer, HID_CONSUMER_PLAY_PAUSE},
+        },
+    [HidMediaModeMusicMacos] =
+        {
+            .title = "Music",
+            .seek_style = HidMediaSeekStyleTrack,
+            .up = {HidMediaKeyTypeKeyboardTap, KEY_MOD_LEFT_GUI | HID_KEYBOARD_UP_ARROW},
+            .down = {HidMediaKeyTypeKeyboardTap, KEY_MOD_LEFT_GUI | HID_KEYBOARD_DOWN_ARROW},
+            .left = {HidMediaKeyTypeConsumer, HID_CONSUMER_SCAN_PREVIOUS_TRACK},
+            .right = {HidMediaKeyTypeConsumer, HID_CONSUMER_SCAN_NEXT_TRACK},
+            .ok = {HidMediaKeyTypeConsumer, HID_CONSUMER_PLAY_PAUSE},
+        },
+    [HidMediaModeMovie] =
+        {
+            .title = "Movie",
+            .seek_style = HidMediaSeekStyleSeek,
+            .up = {HidMediaKeyTypeConsumer, HID_CONSUMER_VOLUME_INCREMENT},
+            .down = {HidMediaKeyTypeConsumer, HID_CONSUMER_VOLUME_DECREMENT},
+            .left = {HidMediaKeyTypeKeyboard, HID_KEYBOARD_LEFT_ARROW},
+            .right = {HidMediaKeyTypeKeyboard, HID_KEYBOARD_RIGHT_ARROW},
+            .ok = {HidMediaKeyTypeConsumer, HID_CONSUMER_PLAY_PAUSE},
+        },
+};
+
 typedef struct {
     bool left_pressed;
     bool up_pressed;
@@ -22,7 +81,36 @@ typedef struct {
     bool ok_pressed;
     bool connected;
     bool back_pressed;
+    HidMediaMode mode;
 } HidMediaModel;
+
+static void hid_media_send_press(Hid* hid, HidMediaKeyAction action) {
+    switch(action.type) {
+    case HidMediaKeyTypeConsumer:
+        hid_hal_consumer_key_press(hid, action.code);
+        break;
+    case HidMediaKeyTypeKeyboard:
+        hid_hal_keyboard_press(hid, action.code);
+        break;
+    case HidMediaKeyTypeKeyboardTap:
+        hid_hal_keyboard_press(hid, action.code);
+        hid_hal_keyboard_release(hid, action.code);
+        break;
+    }
+}
+
+static void hid_media_send_release(Hid* hid, HidMediaKeyAction action) {
+    switch(action.type) {
+    case HidMediaKeyTypeConsumer:
+        hid_hal_consumer_key_release(hid, action.code);
+        break;
+    case HidMediaKeyTypeKeyboard:
+        hid_hal_keyboard_release(hid, action.code);
+        break;
+    case HidMediaKeyTypeKeyboardTap:
+        break;
+    }
+}
 
 static void hid_media_draw_arrow(Canvas* canvas, uint8_t x, uint8_t y, CanvasDirection dir) {
     canvas_draw_triangle(canvas, x, y, 5, 3, dir);
@@ -40,6 +128,8 @@ static void hid_media_draw_arrow(Canvas* canvas, uint8_t x, uint8_t y, CanvasDir
 static void hid_media_draw_callback(Canvas* canvas, void* context) {
     furi_assert(context);
     HidMediaModel* model = context;
+    furi_assert(model->mode < HidMediaModeCount);
+    const HidMediaModeConfig* config = &hid_media_mode_configs[model->mode];
 
     // Header
 #ifdef HID_TRANSPORT_BLE
@@ -51,7 +141,7 @@ static void hid_media_draw_callback(Canvas* canvas, void* context) {
 #endif
 
     canvas_set_font(canvas, FontPrimary);
-    elements_multiline_text_aligned(canvas, 17, 3, AlignLeft, AlignTop, "Media");
+    elements_multiline_text_aligned(canvas, 17, 3, AlignLeft, AlignTop, config->title);
     canvas_set_font(canvas, FontSecondary);
 
     // Keypad circles
@@ -84,9 +174,14 @@ static void hid_media_draw_callback(Canvas* canvas, void* context) {
         canvas_set_bitmap_mode(canvas, false);
         canvas_set_color(canvas, ColorWhite);
     }
-    hid_media_draw_arrow(canvas, 67, 28, CanvasDirectionRightToLeft);
-    hid_media_draw_arrow(canvas, 70, 28, CanvasDirectionRightToLeft);
-    canvas_draw_line(canvas, 64, 26, 64, 30);
+    if(config->seek_style == HidMediaSeekStyleSeek) {
+        hid_media_draw_arrow(canvas, 65, 28, CanvasDirectionRightToLeft);
+        hid_media_draw_arrow(canvas, 70, 28, CanvasDirectionRightToLeft);
+    } else {
+        hid_media_draw_arrow(canvas, 67, 28, CanvasDirectionRightToLeft);
+        hid_media_draw_arrow(canvas, 70, 28, CanvasDirectionRightToLeft);
+        canvas_draw_line(canvas, 64, 26, 64, 30);
+    }
     canvas_set_color(canvas, ColorBlack);
 
     // Right
@@ -96,9 +191,14 @@ static void hid_media_draw_callback(Canvas* canvas, void* context) {
         canvas_set_bitmap_mode(canvas, false);
         canvas_set_color(canvas, ColorWhite);
     }
-    hid_media_draw_arrow(canvas, 96, 28, CanvasDirectionLeftToRight);
-    hid_media_draw_arrow(canvas, 99, 28, CanvasDirectionLeftToRight);
-    canvas_draw_line(canvas, 102, 26, 102, 30);
+    if(config->seek_style == HidMediaSeekStyleSeek) {
+        hid_media_draw_arrow(canvas, 96, 28, CanvasDirectionLeftToRight);
+        hid_media_draw_arrow(canvas, 101, 28, CanvasDirectionLeftToRight);
+    } else {
+        hid_media_draw_arrow(canvas, 96, 28, CanvasDirectionLeftToRight);
+        hid_media_draw_arrow(canvas, 99, 28, CanvasDirectionLeftToRight);
+        canvas_draw_line(canvas, 102, 26, 102, 30);
+    }
     canvas_set_color(canvas, ColorBlack);
 
     // Ok
@@ -133,21 +233,23 @@ static void hid_media_process_press(HidMedia* hid_media, InputEvent* event) {
         hid_media->view,
         HidMediaModel * model,
         {
+            furi_assert(model->mode < HidMediaModeCount);
+            const HidMediaModeConfig* config = &hid_media_mode_configs[model->mode];
             if(event->key == InputKeyUp) {
                 model->up_pressed = true;
-                hid_hal_consumer_key_press(hid_media->hid, HID_CONSUMER_VOLUME_INCREMENT);
+                hid_media_send_press(hid_media->hid, config->up);
             } else if(event->key == InputKeyDown) {
                 model->down_pressed = true;
-                hid_hal_consumer_key_press(hid_media->hid, HID_CONSUMER_VOLUME_DECREMENT);
+                hid_media_send_press(hid_media->hid, config->down);
             } else if(event->key == InputKeyLeft) {
                 model->left_pressed = true;
-                hid_hal_consumer_key_press(hid_media->hid, HID_CONSUMER_SCAN_PREVIOUS_TRACK);
+                hid_media_send_press(hid_media->hid, config->left);
             } else if(event->key == InputKeyRight) {
                 model->right_pressed = true;
-                hid_hal_consumer_key_press(hid_media->hid, HID_CONSUMER_SCAN_NEXT_TRACK);
+                hid_media_send_press(hid_media->hid, config->right);
             } else if(event->key == InputKeyOk) {
                 model->ok_pressed = true;
-                hid_hal_consumer_key_press(hid_media->hid, HID_CONSUMER_PLAY_PAUSE);
+                hid_media_send_press(hid_media->hid, config->ok);
             } else if(event->key == InputKeyBack) {
                 model->back_pressed = true;
             }
@@ -160,21 +262,23 @@ static void hid_media_process_release(HidMedia* hid_media, InputEvent* event) {
         hid_media->view,
         HidMediaModel * model,
         {
+            furi_assert(model->mode < HidMediaModeCount);
+            const HidMediaModeConfig* config = &hid_media_mode_configs[model->mode];
             if(event->key == InputKeyUp) {
                 model->up_pressed = false;
-                hid_hal_consumer_key_release(hid_media->hid, HID_CONSUMER_VOLUME_INCREMENT);
+                hid_media_send_release(hid_media->hid, config->up);
             } else if(event->key == InputKeyDown) {
                 model->down_pressed = false;
-                hid_hal_consumer_key_release(hid_media->hid, HID_CONSUMER_VOLUME_DECREMENT);
+                hid_media_send_release(hid_media->hid, config->down);
             } else if(event->key == InputKeyLeft) {
                 model->left_pressed = false;
-                hid_hal_consumer_key_release(hid_media->hid, HID_CONSUMER_SCAN_PREVIOUS_TRACK);
+                hid_media_send_release(hid_media->hid, config->left);
             } else if(event->key == InputKeyRight) {
                 model->right_pressed = false;
-                hid_hal_consumer_key_release(hid_media->hid, HID_CONSUMER_SCAN_NEXT_TRACK);
+                hid_media_send_release(hid_media->hid, config->right);
             } else if(event->key == InputKeyOk) {
                 model->ok_pressed = false;
-                hid_hal_consumer_key_release(hid_media->hid, HID_CONSUMER_PLAY_PAUSE);
+                hid_media_send_release(hid_media->hid, config->ok);
             } else if(event->key == InputKeyBack) {
                 model->back_pressed = false;
             }
@@ -227,4 +331,22 @@ void hid_media_set_connected_status(HidMedia* hid_media, bool connected) {
     furi_assert(hid_media);
     with_view_model(
         hid_media->view, HidMediaModel * model, { model->connected = connected; }, true);
+}
+
+void hid_media_set_mode(HidMedia* hid_media, HidMediaMode mode) {
+    furi_assert(hid_media);
+    furi_assert(mode < HidMediaModeCount);
+    with_view_model(
+        hid_media->view,
+        HidMediaModel * model,
+        {
+            model->mode = mode;
+            model->left_pressed = false;
+            model->up_pressed = false;
+            model->right_pressed = false;
+            model->down_pressed = false;
+            model->ok_pressed = false;
+            model->back_pressed = false;
+        },
+        true);
 }
