@@ -14,6 +14,7 @@
 #include <desktop/desktop_settings.h>
 #include <desktop/desktop_keybinds.h>
 #include <desktop/desktop_keybinds_filename.h>
+#include <desktop/helpers/host_auth.h>
 #include <desktop/views/desktop_view_pin_input.h>
 #include "views/desktop_settings_view_pin_setup_howto.h"
 #include "views/desktop_settings_view_pin_setup_howto2.h"
@@ -59,6 +60,10 @@ typedef struct {
     bool pincode_buffer_filled;
 
     uint32_t pin_menu_idx;
+
+    HostAuthHostInfo enrolled_hosts[HOST_AUTH_MAX_HOSTS];
+    size_t enrolled_hosts_count;
+    HostAuthStatus enrolled_hosts_status;
 
     bool save_keybinds;
 } DesktopSettingsApp;

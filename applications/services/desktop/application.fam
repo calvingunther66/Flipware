@@ -11,6 +11,7 @@ App(
         "input",
     ],
     provides=["desktop_settings"],
+    sdk_headers=["helpers/host_auth.h"],
     conflicts=["updater"],
     stack_size=2 * 1024,
     order=60,

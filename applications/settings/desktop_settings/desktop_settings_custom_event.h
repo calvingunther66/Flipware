@@ -16,7 +16,9 @@ typedef enum {
     DesktopSettingsCustomEventSetPin,
     DesktopSettingsCustomEventChangePin,
     DesktopSettingsCustomEventDisablePin,
-    DesktopSettingsCustomEventForgetHosts,
+    DesktopSettingsCustomEventEnrolledHosts,
+    DesktopSettingsCustomEventForgetAllHosts,
+    DesktopSettingsCustomEventHostLoadError,
 } DesktopSettingsCustomEvent;
 
 #ifdef __cplusplus
