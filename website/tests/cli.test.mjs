@@ -530,6 +530,8 @@ test("/cli/ auto-connects to previously granted Flipper port via WebSerialTransp
   assert.match($("connect-status").textContent, /Auto-connected/);
   assert.equal(ctrl.state.keyboardCaptured, false, "auto-connect must not trap keyboard focus");
   assert.equal($("btn-capture-keys").getAttribute("aria-pressed"), "false");
+  assert.equal($("cli-capture-badge").dataset.state, "uncaptured");
+  assert.equal($("cli-capture-badge").classList.contains("is-captured"), false);
 });
 
 test("/cli/ keeps Tab/Shift+Tab/Escape unblocked before capture, toggles capture via Enter/Space/click/button, releases on Alt+Shift+E/blur/disconnect, and announces changes", async () => {
@@ -655,16 +657,112 @@ test("/cli/ keeps Tab/Shift+Tab/Escape unblocked before capture, toggles capture
   btnCapture.click();
   assert.equal(ctrl.state.keyboardCaptured, false);
 
-  // Connect, enable capture, then disconnect: capture resets to false
+  // Manual Connect enables capture automatically, and disconnect resets capture to false
   $("connect").click();
   await until(() => !$("connected-bar").hidden, "connected");
-  btnCapture.click();
   assert.equal(ctrl.state.keyboardCaptured, true);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "true");
+  assert.equal(mount.classList.contains("is-captured"), true);
+  assert.equal($("cli-capture-badge").dataset.state, "captured");
+  assert.equal($("cli-capture-badge").classList.contains("is-captured"), true);
   $("disconnect").click();
   await until(() => $("connected-bar").hidden, "disconnected");
   assert.equal(ctrl.state.keyboardCaptured, false);
   assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
   assert.equal(mount.classList.contains("is-captured"), false);
+  assert.equal($("cli-capture-badge").dataset.state, "uncaptured");
+  assert.equal($("cli-capture-badge").classList.contains("is-captured"), false);
+});
+
+test("/cli/ enables keyboard capture and focuses terminal after manual Connect, Clear, Send Ctrl+C, and History click", async () => {
+  const port = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit(">: "), 5);
+      return;
+    }
+    const str = new TextDecoder().decode(bytes);
+    if (str.includes("\r")) {
+      setTimeout(() => p.emit("ok\r\n>: "), 5);
+    }
+  });
+
+  const { window, $, ctrl, fakeDeps } = await openCliPage({
+    requestPortFn: async () => port,
+    initialHistory: ["uptime"],
+  });
+
+  const term = fakeDeps.instances[0];
+  const mount = $("terminal-mount");
+  const badge = $("cli-capture-badge");
+  const btnCapture = $("btn-capture-keys");
+
+  const assertCaptured = (actionLabel) => {
+    assert.equal(ctrl.state.keyboardCaptured, true, `${actionLabel}: keyboardCaptured should be true`);
+    assert.equal(term.focused, true, `${actionLabel}: terminal should be focused`);
+    assert.equal(btnCapture.getAttribute("aria-pressed"), "true", `${actionLabel}: aria-pressed should be true`);
+    assert.equal(mount.classList.contains("is-captured"), true, `${actionLabel}: mount should have .is-captured`);
+    assert.equal(badge.dataset.state, "captured", `${actionLabel}: badge data-state should be captured`);
+    assert.equal(badge.classList.contains("is-captured"), true, `${actionLabel}: badge should have .is-captured`);
+    const keyEvt = new window.KeyboardEvent("keydown", { key: "a", cancelable: true });
+    assert.equal(
+      term.customKeyEventHandler(keyEvt),
+      true,
+      `${actionLabel}: printable keys must pass through to xterm`,
+    );
+  };
+
+  // 1. Manual Connect activates capture so typing works immediately
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden, "manual connect completed");
+  assertCaptured("manual Connect");
+
+  // Simulate blur when clicking toolbar buttons
+  const blurTerminal = () => {
+    term.focused = false;
+    term.textarea.dispatchEvent(new window.FocusEvent("blur"));
+    assert.equal(ctrl.state.keyboardCaptured, false);
+  };
+
+  // 2. Clear activates capture and focuses terminal
+  blurTerminal();
+  $("btn-clear").click();
+  assertCaptured("Clear");
+
+  // 3. Send Ctrl+C activates capture and focuses terminal
+  blurTerminal();
+  $("btn-ctrl-c").click();
+  await until(
+    () => port.writes.some((w) => w.length === 1 && w[0] === 0x03),
+    "Ctrl+C sent",
+  );
+  assertCaptured("Send Ctrl+C");
+
+  // 4. Selecting a History item activates capture and focuses terminal
+  blurTerminal();
+  $("btn-history").click();
+  const histItem = $("history-list").querySelector(".cli-history-item");
+  assert.ok(histItem, "history item rendered");
+  histItem.click();
+  await until(
+    () => port.writes.some((w) => new TextDecoder().decode(w).includes("uptime\r")),
+    "history command written",
+  );
+  assertCaptured("History click");
+});
+
+test("/cli/ distinguishes #btn-download label from #download-log while exporting cli-dump.txt", async () => {
+  const { $, downloads, fakeDeps } = await openCliPage();
+  const terminalDownloadBtn = $("btn-download");
+  const bugLogDownloadBtn = $("download-log");
+
+  assert.equal(terminalDownloadBtn.textContent.trim(), "Download terminal output");
+  assert.equal(bugLogDownloadBtn.textContent.trim(), "Download log");
+  assert.notEqual(terminalDownloadBtn.textContent.trim(), bugLogDownloadBtn.textContent.trim());
+
+  fakeDeps.instances[0].write("sample output\r\n");
+  terminalDownloadBtn.click();
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].filename, "cli-dump.txt");
 });
 
 test("/cli/ CSS defines :focus-within ring, forced-colors fallback, active button, and footer hint styles", () => {
@@ -677,7 +775,10 @@ test("/cli/ CSS defines :focus-within ring, forced-colors fallback, active butto
     css,
     /@media\s*\(forced-colors:\s*active\)\s*\{[^}]*\.cli-terminal-mount:focus-within\s*\{[^}]*outline:\s*2px solid Highlight;/s,
   );
+  assert.match(css, /\.cli-terminal-mount:focus-within:not\(\.is-captured\)\s*\{/);
   assert.match(css, /\.cli-terminal-mount\.is-captured\s*\{/);
+  assert.match(css, /\.cli-capture-badge\s*\{/);
+  assert.match(css, /\.cli-capture-badge\.is-captured\s*\{/);
   assert.match(css, /\.cli-tool-btn\.is-active/);
   assert.match(css, /\.cli-footer-bar\s*\{[^}]*border-top:\s*1px solid var\(--line\);/s);
   assert.match(css, /\.cli-hint\s*\{/);
