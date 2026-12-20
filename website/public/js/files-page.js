@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
-import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
+import { FlipperConnection, describeConnectError, clearStaleReconnectStatus } from "./flipper/connection.js";
 import { createTgz } from "./flipper/tar.js";
 import {
   isAsciiPath,
@@ -808,9 +808,7 @@ async function disconnect({ quiet = false, manual = true } = {}) {
 
 async function tryAutoConnect() {
   const res = await connection.tryAutoReconnect();
-  if (!res.ok && !connection.connected && $("connect-status").textContent === "Reconnecting to Flipper…") {
-    setStatus("connect-status", "");
-  }
+  clearStaleReconnectStatus(res, connection, $("connect-status"), () => setStatus("connect-status", ""));
   renderAll();
   return res.ok;
 }
@@ -824,15 +822,11 @@ async function connect() {
     renderAll();
     return;
   }
-  const e = res.error;
-  if (res.stage === "request") {
-    setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad");
-  } else if (res.stage === "open") {
-    setStatus("connect-status", describePortOpenError(e), "bad");
-  } else {
-    clearSessionState();
-    setStatus("connect-status", formatRpcError(e), "bad");
-    track("files_connect", { result: e instanceof NoCliError ? "no_answer" : "error" });
+  const isSessionError = res.stage !== "request" && res.stage !== "open";
+  if (isSessionError) clearSessionState();
+  setStatus("connect-status", describeConnectError(res, { formatError: formatRpcError }), "bad");
+  if (isSessionError) {
+    track("files_connect", { result: res.error instanceof NoCliError ? "no_answer" : "error" });
   }
   renderAll();
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
-import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
+import { FlipperConnection, describeConnectError } from "./flipper/connection.js";
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
 import { inspectDevice, checkFit, installPackage, InstallError, MIN_BATTERY_LEVEL, describeStatus, removeUpdateFolder } from "./flipper/installer.js";
 import { createLiveScreenController } from "./flipper/remote.js";
@@ -875,34 +875,12 @@ async function connect() {
         refresh();
         return;
       }
-      const e = res.error;
-      if (res.stage === "request") {
-        setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad", {
-          actions: [{ label: "Retry", onClick: connect }],
-          link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
-        });
-      } else if (res.stage === "open") {
-        setStatus("connect-status", describePortOpenError(e), "bad", {
-          actions: [{ label: "Retry", onClick: connect }],
-          link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
-        });
-      } else if (e instanceof NoCliError) {
-        setStatus(
-          "connect-status",
-          "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.",
-          "bad",
-          {
-            actions: [{ label: "Retry", onClick: connect }],
-            link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
-          },
-        );
-        track("installer_connect", { result: "no_answer" });
-      } else {
-        setStatus("connect-status", "Connecting failed: " + e.message, "bad", {
-          actions: [{ label: "Retry", onClick: connect }],
-          link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
-        });
-        track("installer_connect", { result: "error" });
+      setStatus("connect-status", describeConnectError(res), "bad", {
+        actions: [{ label: "Retry", onClick: connect }],
+        link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
+      });
+      if (res.stage !== "request" && res.stage !== "open") {
+        track("installer_connect", { result: res.error instanceof NoCliError ? "no_answer" : "error" });
       }
       refresh();
     },

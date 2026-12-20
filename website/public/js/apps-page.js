@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
-import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
+import { FlipperConnection, describeConnectError, clearStaleReconnectStatus } from "./flipper/connection.js";
 import { inspectDevice } from "./flipper/installer.js";
 import { PackQueue } from "./flipper/packs.js";
 import { safeHttpUrl } from "./url.js";
@@ -739,9 +739,7 @@ async function disconnect({ manual = true } = {}) {
 
 async function tryAutoConnect() {
   const res = await connection.tryAutoReconnect();
-  if (!res.ok && !connection.connected && $("connect-status")?.textContent === "Reconnecting to Flipper…") {
-    setStatus("connect-status", "");
-  }
+  clearStaleReconnectStatus(res, connection, $("connect-status"), () => setStatus("connect-status", ""));
   renderDeviceBar();
   renderStatusBar();
   return res.ok;
@@ -766,24 +764,11 @@ async function connect() {
     renderStatusBar();
     return;
   }
-  const e = res.error;
-  if (res.stage === "request") {
-    setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad");
-  } else if (res.stage === "open") {
-    setStatus("connect-status", describePortOpenError(e), "bad");
-  } else {
-    clearSessionState();
-    if (e instanceof NoCliError) {
-      setStatus(
-        "connect-status",
-        "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.",
-        "bad",
-      );
-      track("apps_connect", { result: "no_answer" });
-    } else {
-      setStatus("connect-status", "Connecting failed: " + e.message, "bad");
-      track("apps_connect", { result: "error" });
-    }
+  const isSessionError = res.stage !== "request" && res.stage !== "open";
+  if (isSessionError) clearSessionState();
+  setStatus("connect-status", describeConnectError(res), "bad");
+  if (isSessionError) {
+    track("apps_connect", { result: res.error instanceof NoCliError ? "no_answer" : "error" });
   }
   renderDeviceBar();
   renderApps({ patchMounted: true });

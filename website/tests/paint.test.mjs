@@ -269,7 +269,7 @@ test("RpcSession Virtual Display lifecycle encodes valid protobufs and sends fra
 
 // ---- 5. /paint/ page DOM interactions & offline/live flows --------------
 
-function setupPaintDom({ serialSupported = false, mockFlipper = null, stageWidth = null } = {}) {
+function setupPaintDom({ serialSupported = false, mockFlipper = null, stageWidth = null, requestImpl = null } = {}) {
   const dom = new JSDOM(paintHtml, { url: "https://flipware-fw.dev/paint/" });
   const { window } = dom;
   window.HTMLCanvasElement.prototype.getContext = () => null;
@@ -289,6 +289,7 @@ function setupPaintDom({ serialSupported = false, mockFlipper = null, stageWidth
       return serialSupported;
     }
     static async request() {
+      if (requestImpl) return requestImpl();
       return new FakeTransport();
     }
     static async findKnown() {
@@ -913,5 +914,49 @@ test("/paint/ honors checkerboard in keyboard pencil and line drawing without pu
     assert.equal(getPixel(ctrl.getPixels(), 10, 2), 1);
   } finally {
     cleanup();
+  }
+});
+
+test("/paint/ reports USB picker failure and full PIN/Bad USB/U2F guidance on NoCliError", async () => {
+  {
+    const { document, cleanup } = setupPaintDom({
+      serialSupported: true,
+      requestImpl: async () => {
+        throw new Error("Picker blocked");
+      },
+    });
+    try {
+      document.getElementById("paint-connect").click();
+      for (let i = 0; i < 30 && !document.getElementById("paint-device-status").textContent.includes("USB devices"); i++) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.equal(
+        document.getElementById("paint-device-status").textContent,
+        "Couldn't open the list of USB devices: Picker blocked",
+      );
+    } finally {
+      cleanup();
+    }
+  }
+
+  {
+    const root = await loadProto();
+    const lockedMock = new MockFlipper(root, { locked: true });
+    const { document, cleanup } = setupPaintDom({
+      serialSupported: true,
+      mockFlipper: lockedMock,
+    });
+    try {
+      document.getElementById("paint-connect").click();
+      const deadline = Date.now() + 15000;
+      while (Date.now() < deadline && !document.getElementById("paint-device-status").textContent.includes("PIN")) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const statusText = document.getElementById("paint-device-status").textContent;
+      assert.match(statusText, /If it has a PIN, unlock it/);
+      assert.match(statusText, /Bad USB or U2F/);
+    } finally {
+      cleanup();
+    }
   }
 });
