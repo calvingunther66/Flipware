@@ -39,8 +39,32 @@ size_t stream_cache_pos(StreamCache* cache) {
 
 size_t stream_cache_fill(StreamCache* cache, Stream* stream) {
     const size_t size_read = stream_read(stream, cache->data, STREAM_CACHE_MAX_SIZE);
-    cache->data_size = size_read;
-    cache->position = 0;
+    if(size_read > 0) {
+        cache->data_size = size_read;
+        cache->position = 0;
+    }
+    return size_read;
+}
+
+size_t stream_cache_fill_sliding(StreamCache* cache, Stream* stream) {
+    furi_assert(cache->data_size >= cache->position);
+    furi_assert(cache->position == cache->data_size);
+
+    const size_t overlap = MIN(cache->data_size, STREAM_CACHE_OVERLAP_SIZE);
+    uint8_t tail[STREAM_CACHE_OVERLAP_SIZE];
+    if(overlap > 0) {
+        memcpy(tail, cache->data + (cache->data_size - overlap), overlap);
+    }
+
+    const size_t size_read =
+        stream_read(stream, cache->data + overlap, STREAM_CACHE_MAX_SIZE - overlap);
+    if(size_read > 0) {
+        if(overlap > 0) {
+            memcpy(cache->data, tail, overlap);
+        }
+        cache->data_size = overlap + size_read;
+        cache->position = overlap;
+    }
     return size_read;
 }
 
