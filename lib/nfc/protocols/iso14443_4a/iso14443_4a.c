@@ -19,6 +19,8 @@ typedef enum {
     Iso14443_4aInterfaceByteTC1,
 } Iso14443_4aInterfaceByte;
 
+static bool iso14443_4a_device_load(Iso14443_4aData* data, FlipperFormat* ff, uint32_t version);
+
 const NfcDeviceBase nfc_device_iso14443_4a = {
     .protocol_name = ISO14443_4A_PROTOCOL_NAME,
     .alloc = (NfcDeviceAlloc)iso14443_4a_alloc,
@@ -26,7 +28,7 @@ const NfcDeviceBase nfc_device_iso14443_4a = {
     .reset = (NfcDeviceReset)iso14443_4a_reset,
     .copy = (NfcDeviceCopy)iso14443_4a_copy,
     .verify = (NfcDeviceVerify)iso14443_4a_verify,
-    .load = (NfcDeviceLoad)iso14443_4a_load,
+    .load = (NfcDeviceLoad)iso14443_4a_device_load,
     .save = (NfcDeviceSave)iso14443_4a_save,
     .is_equal = (NfcDeviceEqual)iso14443_4a_is_equal,
     .get_name = (NfcDeviceGetName)iso14443_4a_get_device_name,
@@ -90,59 +92,121 @@ bool iso14443_4a_verify(Iso14443_4aData* data, const FuriString* device_type) {
     return false;
 }
 
-bool iso14443_4a_load(Iso14443_4aData* data, FlipperFormat* ff, uint32_t version) {
+static void iso14443_4a_reset_preserving_uid(Iso14443_4aData* data) {
+    uint8_t uid[ISO14443_3A_MAX_UID_SIZE];
+    const size_t uid_len = data->iso14443_3a_data->uid_len;
+    memcpy(uid, data->iso14443_3a_data->uid, sizeof(uid));
+
+    iso14443_4a_reset(data);
+
+    memcpy(data->iso14443_3a_data->uid, uid, sizeof(uid));
+    data->iso14443_3a_data->uid_len = uid_len;
+}
+
+bool iso14443_4a_load_internal(Iso14443_4aData* data, const NfcFfLoader* loader, uint32_t version) {
     furi_check(data);
-    furi_check(ff);
+    furi_check(loader);
+    furi_check(loader->ff);
 
     bool parsed = false;
 
     do {
-        if(!iso14443_3a_load(data->iso14443_3a_data, ff, version)) break;
+        if(loader->fast_mode) {
+            flipper_format_set_strict_mode(loader->ff, true);
+            const bool base_ok = iso14443_3a_load(data->iso14443_3a_data, loader->ff, version);
+            flipper_format_set_strict_mode(loader->ff, false);
+            if(!base_ok) break;
+        } else {
+            flipper_format_set_strict_mode(loader->ff, false);
+            if(!flipper_format_seek(
+                   loader->ff, (int32_t)loader->start_pos, FlipperFormatOffsetFromStart))
+                break;
+            if(!iso14443_3a_load(data->iso14443_3a_data, loader->ff, version)) break;
+        }
 
         Iso14443_4aAtsData* ats_data = &data->ats_data;
 
         ats_data->tl = 1;
+        ats_data->t0 = 0;
 
-        if(flipper_format_key_exist(ff, ISO14443_4A_T0_KEY)) {
-            if(!flipper_format_read_hex(ff, ISO14443_4A_T0_KEY, &ats_data->t0, 1)) break;
+        const NfcFfOptionalStatus t0_status =
+            nfc_ff_loader_optional_read_hex(loader, ISO14443_4A_T0_KEY, &ats_data->t0, 1);
+        if(t0_status == NfcFfOptionalError) break;
+        if(t0_status == NfcFfOptionalLoaded) {
             ++ats_data->tl;
         }
 
         if(ats_data->t0 & ISO14443_4A_ATS_T0_TA1) {
-            if(!flipper_format_key_exist(ff, ISO14443_4A_TA1_KEY)) break;
-            if(!flipper_format_read_hex(ff, ISO14443_4A_TA1_KEY, &ats_data->ta_1, 1)) break;
+            if(!nfc_ff_loader_read_hex(loader, ISO14443_4A_TA1_KEY, &ats_data->ta_1, 1)) break;
             ++ats_data->tl;
         }
         if(ats_data->t0 & ISO14443_4A_ATS_T0_TB1) {
-            if(!flipper_format_key_exist(ff, ISO14443_4A_TB1_KEY)) break;
-            if(!flipper_format_read_hex(ff, ISO14443_4A_TB1_KEY, &ats_data->tb_1, 1)) break;
+            if(!nfc_ff_loader_read_hex(loader, ISO14443_4A_TB1_KEY, &ats_data->tb_1, 1)) break;
             ++ats_data->tl;
         }
         if(ats_data->t0 & ISO14443_4A_ATS_T0_TC1) {
-            if(!flipper_format_key_exist(ff, ISO14443_4A_TC1_KEY)) break;
-            if(!flipper_format_read_hex(ff, ISO14443_4A_TC1_KEY, &ats_data->tc_1, 1)) break;
+            if(!nfc_ff_loader_read_hex(loader, ISO14443_4A_TC1_KEY, &ats_data->tc_1, 1)) break;
             ++ats_data->tl;
         }
 
-        if(flipper_format_key_exist(ff, ISO14443_4A_T1_TK_KEY)) {
-            uint32_t t1_tk_size;
-            if(!flipper_format_get_value_count(ff, ISO14443_4A_T1_TK_KEY, &t1_tk_size)) break;
-
-            if(t1_tk_size > 0) {
-                simple_array_init(ats_data->t1_tk, t1_tk_size);
-                if(!flipper_format_read_hex(
-                       ff,
-                       ISO14443_4A_T1_TK_KEY,
-                       simple_array_get_data(ats_data->t1_tk),
-                       t1_tk_size))
-                    break;
-                ats_data->tl += t1_tk_size;
-            }
+        uint32_t t1_tk_size = 0;
+        const NfcFfOptionalStatus t1_tk_status =
+            nfc_ff_loader_optional_get_value_count(loader, ISO14443_4A_T1_TK_KEY, &t1_tk_size);
+        if(t1_tk_status == NfcFfOptionalError) break;
+        if(t1_tk_status == NfcFfOptionalLoaded && t1_tk_size > 0) {
+            simple_array_init(ats_data->t1_tk, t1_tk_size);
+            if(!nfc_ff_loader_read_hex(
+                   loader,
+                   ISO14443_4A_T1_TK_KEY,
+                   simple_array_get_data(ats_data->t1_tk),
+                   t1_tk_size))
+                break;
+            ats_data->tl += t1_tk_size;
         }
         parsed = true;
     } while(false);
 
     return parsed;
+}
+
+static bool iso14443_4a_load_with_eof_check(
+    Iso14443_4aData* data,
+    FlipperFormat* ff,
+    uint32_t version,
+    bool check_eof) {
+    furi_check(data);
+    furi_check(ff);
+
+    const size_t start_pos = flipper_format_tell(ff);
+    NfcFfLoader loader = {
+        .ff = ff,
+        .start_pos = start_pos,
+        .fast_mode = true,
+    };
+
+    bool parsed = iso14443_4a_load_internal(data, &loader, version);
+    if(parsed && check_eof && nfc_ff_has_unconsumed_keys(ff)) {
+        parsed = false;
+    }
+
+    if(!parsed) {
+        iso14443_4a_reset_preserving_uid(data);
+        if(flipper_format_seek(ff, (int32_t)start_pos, FlipperFormatOffsetFromStart)) {
+            loader.fast_mode = false;
+            parsed = iso14443_4a_load_internal(data, &loader, version);
+        }
+    }
+
+    flipper_format_set_strict_mode(ff, false);
+    return parsed;
+}
+
+static bool iso14443_4a_device_load(Iso14443_4aData* data, FlipperFormat* ff, uint32_t version) {
+    return iso14443_4a_load_with_eof_check(data, ff, version, true);
+}
+
+bool iso14443_4a_load(Iso14443_4aData* data, FlipperFormat* ff, uint32_t version) {
+    return iso14443_4a_load_with_eof_check(data, ff, version, false);
 }
 
 bool iso14443_4a_save(const Iso14443_4aData* data, FlipperFormat* ff) {

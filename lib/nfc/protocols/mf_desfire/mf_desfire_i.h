@@ -2,6 +2,7 @@
 
 #include "mf_desfire.h"
 
+#include <nfc/helpers/nfc_ff_optional_i.h>
 #include <nfc/helpers/nxp_native_command.h>
 
 #define MF_DESFIRE_FFF_PICC_PREFIX "PICC"
@@ -59,44 +60,50 @@ void mf_desfire_application_copy(MfDesfireApplication* data, const MfDesfireAppl
 
 // Load internal MfDesfire structures
 
-bool mf_desfire_version_load(MfDesfireVersion* data, FlipperFormat* ff);
+bool mf_desfire_version_load(MfDesfireVersion* data, const NfcFfLoader* loader);
 
-bool mf_desfire_free_memory_load(MfDesfireFreeMemory* data, FlipperFormat* ff);
+bool mf_desfire_free_memory_load(MfDesfireFreeMemory* data, const NfcFfLoader* loader);
 
 bool mf_desfire_key_settings_load(
     MfDesfireKeySettings* data,
     const char* prefix,
-    FlipperFormat* ff);
+    const NfcFfLoader* loader);
 
 bool mf_desfire_key_version_load(
     MfDesfireKeyVersion* data,
     const char* prefix,
     uint32_t index,
-    FlipperFormat* ff);
+    const NfcFfLoader* loader);
 
-bool mf_desfire_file_count_load(uint32_t* data, const char* prefix, FlipperFormat* ff);
+bool mf_desfire_file_count_load(uint32_t* data, const char* prefix, const NfcFfLoader* loader);
 
 bool mf_desfire_file_ids_load(
     MfDesfireFileId* data,
     uint32_t count,
     const char* prefix,
-    FlipperFormat* ff);
+    const NfcFfLoader* loader);
 
 bool mf_desfire_file_settings_load(
     MfDesfireFileSettings* data,
     const char* prefix,
-    FlipperFormat* ff);
+    const NfcFfLoader* loader);
 
-bool mf_desfire_file_data_load(MfDesfireFileData* data, const char* prefix, FlipperFormat* ff);
+bool mf_desfire_file_data_load(
+    MfDesfireFileData* data,
+    const char* prefix,
+    const NfcFfLoader* loader);
 
-bool mf_desfire_application_count_load(uint32_t* data, FlipperFormat* ff);
+bool mf_desfire_application_count_load(uint32_t* data, const NfcFfLoader* loader);
 
 bool mf_desfire_application_ids_load(
     MfDesfireApplicationId* data,
     uint32_t count,
-    FlipperFormat* ff);
+    const NfcFfLoader* loader);
 
-bool mf_desfire_application_load(MfDesfireApplication* data, const char* prefix, FlipperFormat* ff);
+bool mf_desfire_application_load(
+    MfDesfireApplication* data,
+    const char* prefix,
+    const NfcFfLoader* loader);
 
 // Save internal MFDesfire structures
 
