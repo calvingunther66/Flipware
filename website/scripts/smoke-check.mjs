@@ -96,16 +96,13 @@ export async function runSmokeCheck({
   };
 }
 
-const isMain =
-  process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 
 if (isMain) {
   const baseUrl = process.env.SMOKE_BASE_URL || DEFAULT_BASE_URL;
   const result = await runSmokeCheck({ baseUrl });
   if (!result.ok) {
-    console.error(
-      `Smoke check failed for ${result.failures.length}/${result.checked} route(s).`,
-    );
+    console.error(`Smoke check failed for ${result.failures.length}/${result.checked} route(s).`);
     process.exit(1);
   }
   console.log(`Smoke check passed for all ${result.checked} route(s) on ${baseUrl}.`);

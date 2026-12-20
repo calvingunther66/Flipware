@@ -147,9 +147,18 @@ test("isSyntaxHighlightedFile covers .sub, .ir, .nfc, .rfid, .ibtn only", () => 
 
 test("tokenizeFlipperText preserves exact character-for-character text across all Flipper formats", () => {
   const samples = [
-    [".sub", "# comment\nFiletype: Flipper SubGhz RAW File\nFrequency: 433920000\nPreset: FuriHalSubGhzPresetOok650Async\nProtocol: RAW\nRAW_Data: 512 -504 1024\n"],
-    [".ir", "Filetype: IR signals file\nname: Power\ntype: raw\nfrequency: 38000\ndata: 9000 4500 560\naddress: 04 00 00 00\n"],
-    [".nfc", "Filetype: Flipper NFC device\nDevice type: Mifare Classic\nUID: 04 1A 2B 3C\nBlock 0: FF FF FF FF ?? ??\n"],
+    [
+      ".sub",
+      "# comment\nFiletype: Flipper SubGhz RAW File\nFrequency: 433920000\nPreset: FuriHalSubGhzPresetOok650Async\nProtocol: RAW\nRAW_Data: 512 -504 1024\n",
+    ],
+    [
+      ".ir",
+      "Filetype: IR signals file\nname: Power\ntype: raw\nfrequency: 38000\ndata: 9000 4500 560\naddress: 04 00 00 00\n",
+    ],
+    [
+      ".nfc",
+      "Filetype: Flipper NFC device\nDevice type: Mifare Classic\nUID: 04 1A 2B 3C\nBlock 0: FF FF FF FF ?? ??\n",
+    ],
     [".rfid", "Filetype: Flipper RFID key\nKey type: EM4100\nData: 01 02 03 04 05\n"],
     [".ibtn", "Filetype: Flipper iButton key\nKey type: Dallas\nData: 01 1A 2B 3C 4D 5E 6F 70\n"],
   ];
@@ -311,7 +320,9 @@ test("createWaveformViewer preserves zoom and clamps panUs and activeIndex when 
 
     // Empty parsed result hides stage and shows emptyEl even when preserveView is true
     viewer.setZoom(2);
-    viewer.setParsed(parseSignalFile("Filetype: IR signals file\nVersion: 1\n", "remote.ir"), { preserveView: true });
+    viewer.setParsed(parseSignalFile("Filetype: IR signals file\nVersion: 1\n", "remote.ir"), {
+      preserveView: true,
+    });
     assert.equal(stage.hidden, true);
     assert.equal(emptyEl.hidden, false);
     assert.equal(viewer.getState().zoom, 1);
@@ -483,9 +494,27 @@ function createViewerHarness({
   const tooltipText = { textContent: "" };
   const metaEl = { textContent: "" };
   const emptyEl = { hidden: true, textContent: "" };
-  const zoomInBtn = { disabled: false, listeners: {}, addEventListener(e, fn) { this.listeners[e] = fn; } };
-  const zoomOutBtn = { disabled: false, listeners: {}, addEventListener(e, fn) { this.listeners[e] = fn; } };
-  const resetBtn = { disabled: false, listeners: {}, addEventListener(e, fn) { this.listeners[e] = fn; } };
+  const zoomInBtn = {
+    disabled: false,
+    listeners: {},
+    addEventListener(e, fn) {
+      this.listeners[e] = fn;
+    },
+  };
+  const zoomOutBtn = {
+    disabled: false,
+    listeners: {},
+    addEventListener(e, fn) {
+      this.listeners[e] = fn;
+    },
+  };
+  const resetBtn = {
+    disabled: false,
+    listeners: {},
+    addEventListener(e, fn) {
+      this.listeners[e] = fn;
+    },
+  };
 
   const rafQueue = [];
   let nextRafId = 1;
@@ -644,7 +673,10 @@ test("createWaveformViewer caches base layer, decimates 50,000 pulses to O(plotW
     h.viewer.setParsed(makeLargeParsedSub(50000));
     const plotW = 600 - 24; // PAD_X = 12 on both sides
     assert.ok(h.stats.baseLineTo > 0, "base layer should render decimated waveform");
-    assert.ok(h.stats.baseLineTo <= plotW * 3 + 3, `expected O(plotW) lineTo calls, got ${h.stats.baseLineTo}`);
+    assert.ok(
+      h.stats.baseLineTo <= plotW * 3 + 3,
+      `expected O(plotW) lineTo calls, got ${h.stats.baseLineTo}`,
+    );
     assert.equal(h.stats.drawImage, 1);
     assert.equal(h.stats.getRect, 1);
     assert.equal(h.stats.getStyle, 1);
@@ -667,10 +699,19 @@ test("createWaveformViewer caches base layer, decimates 50,000 pulses to O(plotW
     // Wheel zoom redraw on 50,000 pulses: decimated to O(plotW), 0 layout/style reads
     h.resetStats();
     let prevented = false;
-    h.dispatch("wheel", { clientX: 300, deltaY: -100, preventDefault() { prevented = true; } });
+    h.dispatch("wheel", {
+      clientX: 300,
+      deltaY: -100,
+      preventDefault() {
+        prevented = true;
+      },
+    });
     assert.equal(prevented, true, "wheel must call preventDefault() synchronously");
     h.flushRaf();
-    assert.ok(h.stats.baseLineTo <= plotW * 3 + 3, `expected O(plotW) wheel lineTo calls, got ${h.stats.baseLineTo}`);
+    assert.ok(
+      h.stats.baseLineTo <= plotW * 3 + 3,
+      `expected O(plotW) wheel lineTo calls, got ${h.stats.baseLineTo}`,
+    );
     assert.equal(h.stats.getRect, 0);
     assert.equal(h.stats.getStyle, 0);
     assert.equal(h.viewer.getState().zoom, 1.5);
@@ -681,7 +722,11 @@ test("createWaveformViewer caches base layer, decimates 50,000 pulses to O(plotW
 
 test("createWaveformViewer keeps exact step drawing for sparse pulses and falls back when offscreen canvas is unavailable", () => {
   const sparse = parseSignalFile("RAW_Data: 512 -504 1024 -512 512 -1016 508 -512\n", "sparse.sub");
-  const h = createViewerHarness({ supportOffscreen: false, supportDrawImage: false, supportRaf: false });
+  const h = createViewerHarness({
+    supportOffscreen: false,
+    supportDrawImage: false,
+    supportRaf: false,
+  });
   try {
     h.viewer.setParsed(sparse);
     // 3 horizontal grid lines + (2 * 8 - 1) = 15 exact waveform lineTo calls = 18
@@ -719,7 +764,13 @@ test("createWaveformViewer coalesces rapid pointermove and wheel events and canc
     h.resetStats();
     let preventCount = 0;
     for (let i = 0; i < 3; i++) {
-      h.dispatch("wheel", { clientX: 300, deltaY: -100, preventDefault() { preventCount++; } });
+      h.dispatch("wheel", {
+        clientX: 300,
+        deltaY: -100,
+        preventDefault() {
+          preventCount++;
+        },
+      });
     }
     assert.equal(preventCount, 3);
     assert.equal(h.stats.rafScheduled, 1);
@@ -827,7 +878,10 @@ test("createWaveformViewer does not lock zero-sized bounds while modal is hidden
     h.resetStats();
     h.triggerThemeChange();
     assert.equal(h.stats.getStyle, 1);
-    assert.ok(h.stats.baseStrokeStyles.includes("#63c08c"), "base layer should re-render with dark-mode stroke");
+    assert.ok(
+      h.stats.baseStrokeStyles.includes("#63c08c"),
+      "base layer should re-render with dark-mode stroke",
+    );
     assert.equal(h.stats.drawImage, 1);
   } finally {
     h.cleanup();
@@ -961,9 +1015,17 @@ test("createWaveformViewer supports pan button states, keyboard pulse stepping, 
     // Pointer hover + leave while keyboard pulse is active does not spam announcements or trap Escape
     const countBeforeHover = announcements.length;
     canvas.dispatchEvent(new window.MouseEvent("pointermove", { clientX: 300, bubbles: true }));
-    assert.equal(announcements.length, countBeforeHover, "pointer hover must not trigger live announcements");
+    assert.equal(
+      announcements.length,
+      countBeforeHover,
+      "pointer hover must not trigger live announcements",
+    );
     canvas.dispatchEvent(new window.MouseEvent("pointerleave", { bubbles: true }));
-    assert.equal($("tooltip").hidden, false, "keyboard pulse readout remains visible after pointer leaves");
+    assert.equal(
+      $("tooltip").hidden,
+      false,
+      "keyboard pulse readout remains visible after pointer leaves",
+    );
 
     // First Escape consumes event and stops propagation; second Escape bubbles
     let parentEscCount = 0;
@@ -997,7 +1059,9 @@ test("createWaveformViewer handles zero-pulse files and multi-signal IR selectio
     assert.equal($("pan-left").disabled, true);
     assert.equal($("pan-right").disabled, true);
     assert.equal($("zoom-in").disabled, true);
-    $("canvas").dispatchEvent(new window.KeyboardEvent("keydown", { key: "]", bubbles: true, cancelable: true }));
+    $("canvas").dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "]", bubbles: true, cancelable: true }),
+    );
     assert.equal($("tooltip").hidden, true);
     assert.equal(announcements.length, 0);
 

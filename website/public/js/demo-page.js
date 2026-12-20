@@ -109,7 +109,9 @@ export function setupDemo(doc = document, loc = location, WS = globalThis.WebSoc
   }
   function setLive(on) {
     live = on;
-    keyButtons.forEach((b) => (b.disabled = !on));
+    keyButtons.forEach((b) => {
+      b.disabled = !on;
+    });
     doc.getElementById("demo").dataset.state = on ? "live" : "idle";
   }
   function send(text) {
@@ -237,12 +239,12 @@ export function setupDemo(doc = document, loc = location, WS = globalThis.WebSoc
       b.setPointerCapture?.(e.pointerId);
       press(key);
     });
-    ["pointerup", "pointercancel", "lostpointercapture"].forEach((t) =>
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach((t) => {
       b.addEventListener(t, () => {
         release(key);
         clearPointer();
-      }),
-    );
+      });
+    });
     b.addEventListener("keydown", (e) => {
       if (!isActivateKey(e.key) || e.ctrlKey || e.metaKey || e.altKey || !live) return;
       e.preventDefault();
@@ -276,7 +278,8 @@ export function setupDemo(doc = document, loc = location, WS = globalThis.WebSoc
     if (!key || !live || e.ctrlKey || e.metaKey || e.altKey) return;
     // other controls keep their own keys; the Flipper's own buttons pass them on
     const t = e.target;
-    if (/^(input|select|textarea|a|button)$/i.test(t?.tagName || "") && !t.closest?.(".pad")) return;
+    if (/^(input|select|textarea|a|button)$/i.test(t?.tagName || "") && !t.closest?.(".pad"))
+      return;
     e.preventDefault();
     if (!e.repeat) press(key);
   });
@@ -290,7 +293,14 @@ export function setupDemo(doc = document, loc = location, WS = globalThis.WebSoc
   });
 
   setLive(false);
-  return { start, press, release, get live() { return live; } };
+  return {
+    start,
+    press,
+    release,
+    get live() {
+      return live;
+    },
+  };
 }
 
 if (typeof document !== "undefined" && document.getElementById("screen")) setupDemo();

@@ -116,7 +116,7 @@ export interface Subscription {
  * Opaque event source identifier
  * @version Added in JS SDK 0.1
  */
-export type Contract<Item = undefined> = symbol & { "__tag__": "contract" };
+export type Contract<Item = undefined> = symbol & { "__tag__": "contract"; "__item__"?: Item };
 // introducing a nominal type in a hacky way; the `__tag__` property doesn't really exist.
 
 /**

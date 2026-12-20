@@ -145,12 +145,16 @@ export async function inspectDevice(
     if (Number.isFinite(parsed)) batteryLevel = parsed;
   }
 
-  const radioAlive = info.radio_alive === "true" ? true : info.radio_alive === "false" ? false : null;
+  const radioAlive =
+    info.radio_alive === "true" ? true : info.radio_alive === "false" ? false : null;
   const radioVersion =
     radioAlive === true && info.radio_stack_major !== undefined && info.radio_stack_major !== ""
       ? `${info.radio_stack_major}.${info.radio_stack_minor ?? 0}.${info.radio_stack_sub ?? 0}`
       : "";
-  const radioTypeNum = info.radio_stack_type !== undefined && info.radio_stack_type !== "" ? Number(info.radio_stack_type) : null;
+  const radioTypeNum =
+    info.radio_stack_type !== undefined && info.radio_stack_type !== ""
+      ? Number(info.radio_stack_type)
+      : null;
   const radioStackType =
     radioAlive === true && radioTypeNum !== null && Number.isFinite(radioTypeNum)
       ? RADIO_STACK_TYPES[radioTypeNum] || ""
@@ -165,10 +169,14 @@ export async function inspectDevice(
     name,
     target: info.hardware_target || "",
     region: info.hardware_region || "",
-    firmware: [info.firmware_origin_fork, info.firmware_version].filter(Boolean).join(" ") || "unknown firmware",
+    firmware:
+      [info.firmware_origin_fork, info.firmware_version].filter(Boolean).join(" ") ||
+      "unknown firmware",
     firmwareBuildDate: info.firmware_build_date || "",
     branch: info.firmware_branch_name || "",
-    api: info.firmware_api_major ? `${info.firmware_api_major}.${info.firmware_api_minor || 0}` : "",
+    api: info.firmware_api_major
+      ? `${info.firmware_api_major}.${info.firmware_api_minor || 0}`
+      : "",
     batteryLevel,
     chargeState: power && power.charge_state ? power.charge_state : "",
     radioAlive,
@@ -200,24 +208,38 @@ export function roomNeeded(pkg) {
 export function checkFit(device, pkg = null) {
   const problems = [];
   if (Number.isFinite(device.batteryLevel) && device.batteryLevel < MIN_BATTERY_LEVEL) {
-    problems.push(`Battery is at ${device.batteryLevel}%. Charge the Flipper to at least ${MIN_BATTERY_LEVEL}% before updating.`);
+    problems.push(
+      `Battery is at ${device.batteryLevel}%. Charge the Flipper to at least ${MIN_BATTERY_LEVEL}% before updating.`,
+    );
   }
   if (device.protobufMajor === null) {
-    problems.push("This Flipper's firmware is too old for the web installer (could not read RPC version). Update it once with qFlipper first.");
-  } else if (typeof device.protobufMajor === "number" && device.protobufMajor === 0 && (device.protobufMinor ?? 0) < 6) {
+    problems.push(
+      "This Flipper's firmware is too old for the web installer (could not read RPC version). Update it once with qFlipper first.",
+    );
+  } else if (
+    typeof device.protobufMajor === "number" &&
+    device.protobufMajor === 0 &&
+    (device.protobufMinor ?? 0) < 6
+  ) {
     problems.push(
       `This Flipper's firmware is too old for the web installer (RPC v${device.protobufMajor}.${device.protobufMinor ?? 0}; needs 0.6 or newer). Update it once with qFlipper first.`,
     );
   }
   const target = pkg && pkg.manifest ? pkg.manifest.Target : null;
   if (target && device.target && String(target) !== String(device.target)) {
-    problems.push(`This package is for hardware target f${target}, and this Flipper is f${device.target}.`);
+    problems.push(
+      `This package is for hardware target f${target}, and this Flipper is f${device.target}.`,
+    );
   }
   if (!device.sdPresent) {
-    problems.push("The Flipper has no SD card (or it is not ready). The update is copied to the card, so it needs one.");
+    problems.push(
+      "The Flipper has no SD card (or it is not ready). The update is copied to the card, so it needs one.",
+    );
   } else if (pkg && device.sdFree < roomNeeded(pkg)) {
     const mb = (n) => (n / 1048576).toFixed(0) + " MB";
-    problems.push(`The SD card has ${mb(device.sdFree)} free; the update needs about ${mb(roomNeeded(pkg))}.`);
+    problems.push(
+      `The SD card has ${mb(device.sdFree)} free; the update needs about ${mb(roomNeeded(pkg))}.`,
+    );
   }
   return problems;
 }
@@ -231,7 +253,10 @@ async function provisionRegion(session, { onStage, onLog, fetchRegionsFn }) {
   } catch (err) {
     const existing = await session.stat(REGION_FILE_PATH);
     if (existing && existing.type === "FILE" && existing.size > 0) {
-      onLog("warn", `Could not refresh Sub-GHz region data (${err.message}); keeping existing ${REGION_FILE_PATH}.`);
+      onLog(
+        "warn",
+        `Could not refresh Sub-GHz region data (${err.message}); keeping existing ${REGION_FILE_PATH}.`,
+      );
       return;
     }
     throw new InstallError(
@@ -243,7 +268,9 @@ async function provisionRegion(session, { onStage, onLog, fetchRegionsFn }) {
   try {
     await session.writeFile(REGION_FILE_PATH, encoded);
   } catch (err) {
-    throw new InstallError(`Could not write ${REGION_FILE_PATH} (${err.message}). Nothing was flashed; try again.`);
+    throw new InstallError(
+      `Could not write ${REGION_FILE_PATH} (${err.message}). Nothing was flashed; try again.`,
+    );
   }
 }
 

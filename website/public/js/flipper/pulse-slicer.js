@@ -44,8 +44,7 @@ function clusterDurations(durations, ratioThreshold = 1.45) {
     if (isEnd || (prev > 0 && curr / prev > ratioThreshold)) {
       const count = i - start;
       const mid = start + (count >> 1);
-      const median =
-        count % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+      const median = count % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
       clusters.push({
         median: Math.round(median),
         min: Math.round(sorted[start]),
@@ -467,7 +466,9 @@ export function bitsToHex(bits) {
   const padded = clean + "0".repeat(padLen);
   let hex = "";
   for (let i = 0; i < padded.length; i += 4) {
-    hex += parseInt(padded.slice(i, i + 4), 2).toString(16).toUpperCase();
+    hex += parseInt(padded.slice(i, i + 4), 2)
+      .toString(16)
+      .toUpperCase();
   }
   // Group into bytes (2 hex chars) separated by spaces for readability
   const bytes = [];

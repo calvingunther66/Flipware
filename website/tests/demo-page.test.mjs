@@ -20,15 +20,25 @@ class FakeSocket {
     this.sent = [];
     FakeSocket.all.push(this);
   }
-  send(t) { this.sent.push(t); }
-  open() { this.readyState = 1; this.onopen?.(); }
-  json(o) { this.onmessage?.({ data: JSON.stringify(o) }); }
+  send(t) {
+    this.sent.push(t);
+  }
+  open() {
+    this.readyState = 1;
+    this.onopen?.();
+  }
+  json(o) {
+    this.onmessage?.({ data: JSON.stringify(o) });
+  }
   frame(fill, tag = FRAME) {
     const b = new Uint8Array(1 + LCD).fill(fill, 1);
     b[0] = tag;
     this.onmessage?.({ data: b.buffer });
   }
-  close(code = 1000) { this.readyState = 3; this.onclose?.({ code }); }
+  close(code = 1000) {
+    this.readyState = 3;
+    this.onclose?.({ code });
+  }
 }
 
 function page(url = "https://flipware-fw.dev/demo/") {
@@ -46,7 +56,9 @@ function page(url = "https://flipware-fw.dev/demo/") {
 }
 const text = (d, id) => d.getElementById(id).textContent;
 const key = (window, type, k, extra = {}) =>
-  window.document.dispatchEvent(new window.KeyboardEvent(type, { key: k, bubbles: true, cancelable: true, ...extra }));
+  window.document.dispatchEvent(
+    new window.KeyboardEvent(type, { key: k, bubbles: true, cancelable: true, ...extra }),
+  );
 
 test("a dark pixel and a lit one, leftmost pixel in the top bit", () => {
   const bytes = new Uint8Array(LCD);
@@ -57,7 +69,10 @@ test("a dark pixel and a lit one, leftmost pixel in the top bit", () => {
   assert.deepEqual([...px.slice(4, 8)], [0xff, 0x8c, 0x1a, 255]);
   const i = (3 * W + 15) * 4;
   assert.deepEqual([...px.slice(i, i + 3)], [0x1a, 0x0e, 0x04]);
-  assert.deepEqual([...frameToRgba(bytes, 0).slice(4, 7)], [Math.round(0xff * 0.18), Math.round(0x8c * 0.18), Math.round(0x1a * 0.18)]);
+  assert.deepEqual(
+    [...frameToRgba(bytes, 0).slice(4, 7)],
+    [Math.round(0xff * 0.18), Math.round(0x8c * 0.18), Math.round(0x1a * 0.18)],
+  );
 });
 
 test("the clock", () => {
@@ -69,9 +84,13 @@ test("the clock", () => {
 test("the endpoint comes from the page, and only localhost may change it", () => {
   const { document, window } = page();
   assert.equal(endpoint(document, window.location), "wss://demo.flipware-fw.dev/session");
-  const evil = new JSDOM(html, { url: "https://flipware-fw.dev/demo/?endpoint=wss://evil.example/s" }).window;
+  const evil = new JSDOM(html, {
+    url: "https://flipware-fw.dev/demo/?endpoint=wss://evil.example/s",
+  }).window;
   assert.equal(endpoint(evil.document, evil.location), "wss://demo.flipware-fw.dev/session");
-  const local = new JSDOM(html, { url: "http://localhost:8787/demo/?endpoint=ws://localhost:8080/ws" }).window;
+  const local = new JSDOM(html, {
+    url: "http://localhost:8787/demo/?endpoint=ws://localhost:8080/ws",
+  }).window;
   assert.equal(endpoint(local.document, local.location), "ws://localhost:8080/ws");
 });
 
@@ -116,7 +135,15 @@ test("a session: pictures are drawn, buttons and keys are sent, time is shown", 
   key(window, "keydown", "Escape");
   key(window, "keydown", "a"); // nothing
   key(window, "keydown", "Enter", { ctrlKey: true }); // not ours
-  assert.deepEqual(s.sent, ["press ok", "release ok", "press up", "release up", "press back", "release back", "press back"]);
+  assert.deepEqual(s.sent, [
+    "press ok",
+    "release ok",
+    "press up",
+    "release up",
+    "press back",
+    "release back",
+    "press back",
+  ]);
   // a key still down when the page loses focus is let go
   window.dispatchEvent(new window.Event("blur"));
   assert.equal(s.sent.at(-1), "release back");
@@ -200,7 +227,11 @@ test("focus stays on #start while connecting, moves to OK pad button when runnin
   startBtn.focus();
   startBtn.click();
   assert.equal(startBtn.disabled, false, "#start is not disabled while connecting");
-  assert.equal(startBtn.getAttribute("aria-disabled"), "true", "#start has aria-disabled=true while connecting");
+  assert.equal(
+    startBtn.getAttribute("aria-disabled"),
+    "true",
+    "#start has aria-disabled=true while connecting",
+  );
   assert.equal(document.activeElement, startBtn, "focus stays on #start while connecting");
 
   // Second click while connecting is ignored by early-return guard
@@ -212,7 +243,11 @@ test("focus stays on #start while connecting, moves to OK pad button when runnin
   s.open();
   s.json({ t: "state", state: "running" });
   assert.equal(document.getElementById("overlay").hidden, true);
-  assert.equal(document.activeElement, okBtn, "focus moves to OK button when session starts running");
+  assert.equal(
+    document.activeElement,
+    okBtn,
+    "focus moves to OK button when session starts running",
+  );
 
   // Finish while a pad key is focused returns focus to #start
   upBtn.focus();
@@ -228,9 +263,17 @@ test("focus stays on #start while connecting, moves to OK pad button when runnin
   const s2 = socket();
   s2.open();
   s2.json({ t: "state", state: "running" });
-  assert.equal(document.activeElement, otherLink, "does not steal focus on running when outside #overlay");
+  assert.equal(
+    document.activeElement,
+    otherLink,
+    "does not steal focus on running when outside #overlay",
+  );
   s2.close(1000);
-  assert.equal(document.activeElement, otherLink, "does not steal focus on finish when outside .pad");
+  assert.equal(
+    document.activeElement,
+    otherLink,
+    "does not steal focus on finish when outside .pad",
+  );
 });
 
 test("keypad buttons activate with Space and Enter without triggering ok", () => {
@@ -243,7 +286,9 @@ test("keypad buttons activate with Space and Enter without triggering ok", () =>
   const up = document.querySelector('[data-key="up"]');
   const back = document.querySelector('[data-key="back"]');
   const dispatch = (el, type, k, extra = {}) =>
-    el.dispatchEvent(new window.KeyboardEvent(type, { key: k, bubbles: true, cancelable: true, ...extra }));
+    el.dispatchEvent(
+      new window.KeyboardEvent(type, { key: k, bubbles: true, cancelable: true, ...extra }),
+    );
 
   dispatch(up, "keydown", " ");
   dispatch(up, "keydown", " ", { repeat: true });
@@ -268,7 +313,9 @@ test("blur releases a held keypad button and global Enter still triggers ok", ()
   s.json({ t: "state", state: "running" });
 
   const left = document.querySelector('[data-key="left"]');
-  left.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+  left.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+  );
   left.dispatchEvent(new window.Event("blur"));
   key(window, "keydown", "Enter");
   key(window, "keyup", "Enter");
@@ -312,5 +359,8 @@ test("demo markup exposes flipper region role, controls table headers, and high-
   assert.equal(document.querySelectorAll("table.keys tbody tr").length, 3);
 
   const css = fs.readFileSync(path.join(here, "../public/style.css"), "utf8");
-  assert.match(css, /\.key:focus-visible\s*\{[^}]*outline:\s*3px\s+solid\s+#17110a;[^}]*outline-offset:\s*2px;/);
+  assert.match(
+    css,
+    /\.key:focus-visible\s*\{[^}]*outline:\s*3px\s+solid\s+#17110a;[^}]*outline-offset:\s*2px;/,
+  );
 });

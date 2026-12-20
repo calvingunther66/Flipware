@@ -48,7 +48,13 @@ export function getPixel(buf, x, y, width = PAINT_WIDTH, height = PAINT_HEIGHT) 
   return buf[y * width + x] ? 1 : 0;
 }
 
-export function setPixel(buf, x, y, value, { checkerboard = false, width = PAINT_WIDTH, height = PAINT_HEIGHT } = {}) {
+export function setPixel(
+  buf,
+  x,
+  y,
+  value,
+  { checkerboard = false, width = PAINT_WIDTH, height = PAINT_HEIGHT } = {},
+) {
   if (x < 0 || y < 0 || x >= width || y >= height) return false;
   if (checkerboard && value && ((x + y) & 1) !== 0) return false;
   const v = value ? 1 : 0;
@@ -266,7 +272,13 @@ export function rgbaToGrayscale(rgba, width = PAINT_WIDTH, height = PAINT_HEIGHT
 }
 
 // Returns 1 for dark ink pixel, 0 for bright background pixel.
-export function ditherThreshold(gray, width = PAINT_WIDTH, height = PAINT_HEIGHT, threshold = 128, { invert = false } = {}) {
+export function ditherThreshold(
+  gray,
+  width = PAINT_WIDTH,
+  height = PAINT_HEIGHT,
+  threshold = 128,
+  { invert = false } = {},
+) {
   const out = new Uint8Array(width * height);
   for (let i = 0; i < out.length; i++) {
     const dark = gray[i] < threshold ? 1 : 0;
@@ -464,7 +476,14 @@ export function ditherBayer(
   return out;
 }
 
-export function applyDither(mode, gray, width = PAINT_WIDTH, height = PAINT_HEIGHT, threshold = 128, opts = {}) {
+export function applyDither(
+  mode,
+  gray,
+  width = PAINT_WIDTH,
+  height = PAINT_HEIGHT,
+  threshold = 128,
+  opts = {},
+) {
   switch (mode) {
     case "floyd-steinberg":
       return ditherFloydSteinberg(gray, width, height, threshold, opts);
@@ -491,7 +510,11 @@ export function applyDither(mode, gray, width = PAINT_WIDTH, height = PAINT_HEIG
 
 // Trailing-edge throttler that rate-limits Virtual Display frame writes during
 // pointer drags while guaranteeing the most recent frame is always sent.
-export function createFrameThrottler(sendFn, intervalMs = 40, { now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+export function createFrameThrottler(
+  sendFn,
+  intervalMs = 40,
+  { now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout } = {},
+) {
   let lastSentAt = 0;
   let timer = null;
   let pending = null;

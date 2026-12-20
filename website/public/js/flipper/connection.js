@@ -138,7 +138,9 @@ export class FlipperConnection {
     this._storage = storage;
     this.transportClass = transportClass;
     this.sessionClass = sessionClass;
-    this.retryDelaysMs = Array.isArray(retryDelaysMs) ? retryDelaysMs : DEFAULT_AUTO_RECONNECT_RETRY_DELAYS;
+    this.retryDelaysMs = Array.isArray(retryDelaysMs)
+      ? retryDelaysMs
+      : DEFAULT_AUTO_RECONNECT_RETRY_DELAYS;
     this.maxRetryMs = maxRetryMs;
     this.onSessionCreated = onSessionCreated;
     this.onConnected = onConnected;
@@ -288,7 +290,12 @@ export class FlipperConnection {
     if (!known.length) {
       return { ok: false, skipped: "no-ports" };
     }
-    if ((!ignoreManualFlag && isManualDisconnect(this.storage)) || this.session || this.connecting || !this.canAutoReconnect()) {
+    if (
+      (!ignoreManualFlag && isManualDisconnect(this.storage)) ||
+      this.session ||
+      this.connecting ||
+      !this.canAutoReconnect()
+    ) {
       return { ok: false, skipped: "busy" };
     }
 
@@ -328,8 +335,16 @@ export class FlipperConnection {
 
       const elapsed = Date.now() - startedAt;
       const hasMoreAttempts = attempt + 1 < maxAttempts;
-      if (lastResult.stage === "open" && isPortBusyError(lastResult.error) && hasMoreAttempts && elapsed < this.maxRetryMs) {
-        const waitMs = Math.min(this.retryDelaysMs[attempt], Math.max(0, this.maxRetryMs - elapsed));
+      if (
+        lastResult.stage === "open" &&
+        isPortBusyError(lastResult.error) &&
+        hasMoreAttempts &&
+        elapsed < this.maxRetryMs
+      ) {
+        const waitMs = Math.min(
+          this.retryDelaysMs[attempt],
+          Math.max(0, this.maxRetryMs - elapsed),
+        );
         if (waitMs > 0) await sleep(waitMs);
         continue;
       }

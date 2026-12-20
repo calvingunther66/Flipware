@@ -44,7 +44,9 @@ function extractVars(block) {
 
 test("--control-border meets WCAG 2.2 SC 1.4.11 (>= 3:1) against --surface and --bg in both themes", () => {
   const lightMatch = css.match(/^:root\s*\{([^}]*)\}/m);
-  const darkMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  const darkMatch = css.match(
+    /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/,
+  );
   assert.ok(lightMatch, "Light :root block should exist");
   assert.ok(darkMatch, "Dark :root block should exist");
 
@@ -62,7 +64,9 @@ test("--control-border meets WCAG 2.2 SC 1.4.11 (>= 3:1) against --surface and -
 
 test("--wave-border meets WCAG 2.2 SC 1.4.11 (>= 3:1) against --wave-bg and --surface in both themes", () => {
   const lightMatch = css.match(/^:root\s*\{([^}]*)\}/m);
-  const darkMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  const darkMatch = css.match(
+    /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/,
+  );
   assert.ok(lightMatch, "Light :root block should exist");
   assert.ok(darkMatch, "Dark :root block should exist");
 
@@ -96,9 +100,12 @@ test("interactive controls use 1px solid var(--control-border) and define :focus
   assert.match(formRule[1], /border:\s*1px solid var\(--control-border\);/);
 
   const focusRule = css.match(
-    /\.copy:focus-visible,\s*select:focus-visible,\s*input\[type="file"\]:focus-visible\s*\{([^}]*)\}/
+    /\.copy:focus-visible,\s*select:focus-visible,\s*input\[type="file"\]:focus-visible\s*\{([^}]*)\}/,
   );
-  assert.ok(focusRule, ":focus-visible rule for .copy, select, and input[type=\"file\"] should exist");
+  assert.ok(
+    focusRule,
+    ':focus-visible rule for .copy, select, and input[type="file"] should exist',
+  );
   assert.match(focusRule[1], /outline:\s*2px solid var\(--accent\);/);
   assert.match(focusRule[1], /outline-offset:\s*2px;/);
 });
@@ -149,7 +156,11 @@ test("shared interactive control borders reuse var(--control-border)", () => {
     /\.app-installed-btn\s*\{[^}]*border-color:\s*var\(--control-border\);/,
   ];
   for (const pattern of controlSelectors) {
-    assert.match(css, pattern, `Expected interactive control border to use var(--control-border): ${pattern}`);
+    assert.match(
+      css,
+      pattern,
+      `Expected interactive control border to use var(--control-border): ${pattern}`,
+    );
   }
 });
 
@@ -173,7 +184,9 @@ test(".channel-toggle allows unclipped outer focus outline on .channel-btn with 
   assert.match(focusRule[1], /z-index:\s*1;/);
 
   const light = extractVars(css.match(/^:root\s*\{([^}]*)\}/m)[1]);
-  const dark = extractVars(css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/)[1]);
+  const dark = extractVars(
+    css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/)[1],
+  );
   assert.ok(contrastRatio(light["--accent"], light["--surface"]) >= 3);
   assert.ok(contrastRatio(dark["--accent"], dark["--surface"]) >= 3);
 });
@@ -197,13 +210,17 @@ test(".pack-dot provides a 24x24px target with high-contrast ::after indicator a
   assert.match(afterRule[1], /width:\s*8px;/);
   assert.match(afterRule[1], /height:\s*8px;/);
   assert.match(afterRule[1], /border-radius:\s*50%;/);
-  const rgbaMatch = afterRule[1].match(/background:\s*rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\);/);
+  const rgbaMatch = afterRule[1].match(
+    /background:\s*rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\);/,
+  );
   assert.ok(rgbaMatch, ".pack-dot::after should define rgba() inactive fill");
   const fgRgb = [Number(rgbaMatch[1]), Number(rgbaMatch[2]), Number(rgbaMatch[3])];
   const alpha = Number(rgbaMatch[4]);
 
   const light = extractVars(css.match(/^:root\s*\{([^}]*)\}/m)[1]);
-  const dark = extractVars(css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/)[1]);
+  const dark = extractVars(
+    css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/)[1],
+  );
   const lightLcd = parseHex(light["--lcd"]);
   const darkLcd = parseHex(dark["--lcd"]);
   assert.ok(
@@ -237,7 +254,11 @@ test(".crumb-btn maintains at least 24px target height for wrapped breadcrumbs",
 test("VGM scale group and screen wrap do not clip focus outlines", () => {
   const scaleGroupRule = css.match(/\.vgm-scale-group\s*\{([^}]*)\}/);
   assert.ok(scaleGroupRule, ".vgm-scale-group rule should exist");
-  assert.doesNotMatch(scaleGroupRule[1], /overflow:\s*hidden/, ".vgm-scale-group must not clip focus rings");
+  assert.doesNotMatch(
+    scaleGroupRule[1],
+    /overflow:\s*hidden/,
+    ".vgm-scale-group must not clip focus rings",
+  );
 
   const firstScaleBtn = css.match(/\.scale-btn:first-child\s*\{([^}]*)\}/);
   const lastScaleBtn = css.match(/\.scale-btn:last-child\s*\{([^}]*)\}/);
@@ -259,7 +280,9 @@ test("VGM scale group and screen wrap do not clip focus outlines", () => {
 
 test("#vgm-canvas:focus-visible meets WCAG 2.2 SC 1.4.11 (>= 3:1) in light, dark, and fullscreen modes", () => {
   const lightMatch = css.match(/^:root\s*\{([^}]*)\}/m);
-  const darkMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  const darkMatch = css.match(
+    /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/,
+  );
   assert.ok(lightMatch && darkMatch, "Light and dark :root blocks should exist");
 
   const light = extractVars(lightMatch[1]);
@@ -282,14 +305,23 @@ test("#vgm-canvas:focus-visible meets WCAG 2.2 SC 1.4.11 (>= 3:1) in light, dark
   );
 
   const fsBezelRule = css.match(/\.vgm-bezel:fullscreen\s*\{([^}]*)\}/);
-  const fsCanvasFocusRule = css.match(/\.vgm-bezel:fullscreen\s+#vgm-canvas:focus-visible\s*\{([^}]*)\}/);
+  const fsCanvasFocusRule = css.match(
+    /\.vgm-bezel:fullscreen\s+#vgm-canvas:focus-visible\s*\{([^}]*)\}/,
+  );
   assert.ok(fsBezelRule, ".vgm-bezel:fullscreen rule should exist");
   assert.ok(fsCanvasFocusRule, ".vgm-bezel:fullscreen #vgm-canvas:focus-visible rule should exist");
 
   const fsBgMatch = fsBezelRule[1].match(/background:\s*(#[0-9a-f]{6});/i);
   const fsOutlineMatch = fsCanvasFocusRule[1].match(/outline:\s*2px solid (#[0-9a-f]{6});/i);
-  assert.ok(fsBgMatch && fsOutlineMatch, "Fullscreen bezel background and focus outline colors should be explicit hex");
-  assert.match(fsCanvasFocusRule[1], /outline-offset:\s*-\d+px;/, "Fullscreen canvas focus ring should be inset");
+  assert.ok(
+    fsBgMatch && fsOutlineMatch,
+    "Fullscreen bezel background and focus outline colors should be explicit hex",
+  );
+  assert.match(
+    fsCanvasFocusRule[1],
+    /outline-offset:\s*-\d+px;/,
+    "Fullscreen canvas focus ring should be inset",
+  );
   assert.ok(
     contrastRatio(fsOutlineMatch[1], fsBgMatch[1]) >= 3,
     `Expected ${fsOutlineMatch[1]} on fullscreen background (${fsBgMatch[1]}) >= 3:1`,
@@ -298,7 +330,9 @@ test("#vgm-canvas:focus-visible meets WCAG 2.2 SC 1.4.11 (>= 3:1) in light, dark
 
 test("semantic --danger-border and --danger tokens meet WCAG contrast in both themes", () => {
   const lightMatch = css.match(/^:root\s*\{([^}]*)\}/m);
-  const darkMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  const darkMatch = css.match(
+    /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/,
+  );
   assert.ok(lightMatch, "Light :root block should exist");
   assert.ok(darkMatch, "Dark :root block should exist");
 
@@ -348,10 +382,15 @@ test("semantic --danger-border and --danger tokens meet WCAG contrast in both th
   );
 
   const dangerBtnRule = css.match(/\.explorer-actions\s+\.btn-sm\.btn-danger\s*\{([^}]*)\}/);
-  const dangerBtnHoverRule = css.match(/\.explorer-actions\s+\.btn-sm\.btn-danger:hover:not\(:disabled\)\s*\{([^}]*)\}/);
+  const dangerBtnHoverRule = css.match(
+    /\.explorer-actions\s+\.btn-sm\.btn-danger:hover:not\(:disabled\)\s*\{([^}]*)\}/,
+  );
   const statusBadRule = css.match(/\.status\.bad\s*\{([^}]*)\}/);
   assert.ok(dangerBtnRule, ".explorer-actions .btn-sm.btn-danger rule should exist");
-  assert.ok(dangerBtnHoverRule, ".explorer-actions .btn-sm.btn-danger:hover:not(:disabled) rule should exist");
+  assert.ok(
+    dangerBtnHoverRule,
+    ".explorer-actions .btn-sm.btn-danger:hover:not(:disabled) rule should exist",
+  );
   assert.ok(statusBadRule, ".status.bad rule should exist");
 
   assert.match(dangerBtnRule[1], /color:\s*var\(--danger\);/);
@@ -363,7 +402,9 @@ test("semantic --danger-border and --danger tokens meet WCAG contrast in both th
 
 test("shared --lcd-focus token meets WCAG 2.2 SC 1.4.11 (>= 3:1) against --lcd in both themes", () => {
   const lightMatch = css.match(/^:root\s*\{([^}]*)\}/m);
-  const darkMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  const darkMatch = css.match(
+    /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/,
+  );
   assert.ok(lightMatch, "Light :root block should exist");
   assert.ok(darkMatch, "Dark :root block should exist");
 
@@ -371,7 +412,11 @@ test("shared --lcd-focus token meets WCAG 2.2 SC 1.4.11 (>= 3:1) against --lcd i
   const dark = extractVars(darkMatch[1]);
 
   assert.equal(light["--lcd-focus"], "#1d4ed8");
-  assert.equal(dark["--lcd-focus"], undefined, "--lcd-focus should stay constant across themes on always-light --lcd");
+  assert.equal(
+    dark["--lcd-focus"],
+    undefined,
+    "--lcd-focus should stay constant across themes on always-light --lcd",
+  );
 
   assert.ok(
     contrastRatio(light["--lcd-focus"], light["--lcd"]) >= 3,
@@ -385,7 +430,9 @@ test("shared --lcd-focus token meets WCAG 2.2 SC 1.4.11 (>= 3:1) against --lcd i
 
 test(".category-count inherits full-opacity semantic tokens and meets WCAG 2.2 SC 1.4.3 (>= 4.5:1) in both themes", () => {
   const lightMatch = css.match(/^:root\s*\{([^}]*)\}/m);
-  const darkMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  const darkMatch = css.match(
+    /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/,
+  );
   assert.ok(lightMatch, "Light :root block should exist");
   assert.ok(darkMatch, "Dark :root block should exist");
 
@@ -404,7 +451,9 @@ test(".category-count inherits full-opacity semantic tokens and meets WCAG 2.2 S
 
   const btnRule = css.match(/\.category-btn,\s*\.status-filter-btn\s*\{([^}]*)\}/);
   const hoverRule = css.match(/\.category-btn:hover,\s*\.status-filter-btn:hover\s*\{([^}]*)\}/);
-  const activeRule = css.match(/\.category-btn\.active,\s*\.status-filter-btn\.active\s*\{([^}]*)\}/);
+  const activeRule = css.match(
+    /\.category-btn\.active,\s*\.status-filter-btn\.active\s*\{([^}]*)\}/,
+  );
   assert.ok(btnRule, ".category-btn base rule should exist");
   assert.ok(hoverRule, ".category-btn:hover rule should exist");
   assert.ok(activeRule, ".category-btn.active rule should exist");
@@ -441,7 +490,9 @@ test(".category-count inherits full-opacity semantic tokens and meets WCAG 2.2 S
 test(".overlay start button overrides button.btn.primary and meets WCAG fill, text, and focus contrast", () => {
   const canvasRule = css.match(/\.flipper-screen\s+canvas\s*\{([^}]*)\}/);
   const overlayRule = css.match(/(?:^|\n)\.overlay\s*\{([^}]*)\}/);
-  const disabledRule = css.match(/button\.btn:disabled,\s*button\.btn\[aria-disabled="true"\]\s*\{([^}]*)\}/);
+  const disabledRule = css.match(
+    /button\.btn:disabled,\s*button\.btn\[aria-disabled="true"\]\s*\{([^}]*)\}/,
+  );
   assert.ok(canvasRule, ".flipper-screen canvas rule should exist");
   assert.ok(overlayRule, ".overlay rule should exist");
   assert.ok(disabledRule, 'button.btn[aria-disabled="true"] rule should exist');
@@ -456,7 +507,11 @@ test(".overlay start button overrides button.btn.primary and meets WCAG fill, te
   assert.ok(disabledOpacityMatch, 'button.btn[aria-disabled="true"] should define opacity');
 
   const canvasRgb = parseHex(canvasBgMatch[1]);
-  const overlayRgb = [Number(overlayBgMatch[1]), Number(overlayBgMatch[2]), Number(overlayBgMatch[3])];
+  const overlayRgb = [
+    Number(overlayBgMatch[1]),
+    Number(overlayBgMatch[2]),
+    Number(overlayBgMatch[3]),
+  ];
   const overlayAlpha = Number(overlayBgMatch[4]);
   const compositedOverlayRgb = compositeOver(overlayRgb, overlayAlpha, canvasRgb);
 
@@ -468,7 +523,10 @@ test(".overlay start button overrides button.btn.primary and meets WCAG fill, te
   const fillMatch = btnRule[1].match(/background:\s*(#[0-9a-f]{6});/i);
   const textMatch = btnRule[1].match(/color:\s*(#[0-9a-f]{6});/i);
   const borderMatch = btnRule[1].match(/border-color:\s*(#[0-9a-f]{6});/i);
-  assert.ok(fillMatch && textMatch && borderMatch, ".overlay button rule should define explicit hex fill, text, and border");
+  assert.ok(
+    fillMatch && textMatch && borderMatch,
+    ".overlay button rule should define explicit hex fill, text, and border",
+  );
 
   const fillContrast = contrastRatioRgb(parseHex(fillMatch[1]), compositedOverlayRgb);
   assert.ok(
@@ -485,8 +543,14 @@ test(".overlay start button overrides button.btn.primary and meets WCAG fill, te
   const focusRule = css.match(/\.overlay\s+\.btn:focus-visible\s*\{([^}]*)\}/);
   assert.ok(focusRule, ".overlay .btn:focus-visible rule should exist");
   const outlineMatch = focusRule[1].match(/outline:\s*(\d+)px\s+solid\s+(#[0-9a-f]{6});/i);
-  assert.ok(outlineMatch, ".overlay .btn:focus-visible should define an explicit solid hex outline");
-  assert.ok(Number(outlineMatch[1]) >= 2, `Expected focus outline width >= 2px, got ${outlineMatch[1]}px`);
+  assert.ok(
+    outlineMatch,
+    ".overlay .btn:focus-visible should define an explicit solid hex outline",
+  );
+  assert.ok(
+    Number(outlineMatch[1]) >= 2,
+    `Expected focus outline width >= 2px, got ${outlineMatch[1]}px`,
+  );
   assert.match(focusRule[1], /outline-offset:\s*3px;/);
 
   const outlineRgb = parseHex(outlineMatch[2]);
@@ -506,13 +570,23 @@ test(".overlay start button overrides button.btn.primary and meets WCAG fill, te
 });
 
 test("centralized @media (forced-colors: active) styles progress bars, indicator dots, pressed descendants, and focus outlines with system colors", () => {
-  const forcedBlocks = [...css.matchAll(/@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1]);
+  const forcedBlocks = [
+    ...css.matchAll(/@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*?)\n\}/g),
+  ].map((m) => m[1]);
   assert.ok(forcedBlocks.length >= 2, "Expected centralized @media (forced-colors: active) block");
   const block = forcedBlocks[1];
 
   // No hard-coded hex or rgb/rgba values inside forced-colors rules.
-  assert.doesNotMatch(block, /#[0-9a-f]{3,8}\b/i, "forced-colors rules must not use hard-coded hex colors");
-  assert.doesNotMatch(block, /\brgba?\s*\(/i, "forced-colors rules must not use hard-coded rgb/rgba colors");
+  assert.doesNotMatch(
+    block,
+    /#[0-9a-f]{3,8}\b/i,
+    "forced-colors rules must not use hard-coded hex colors",
+  );
+  assert.doesNotMatch(
+    block,
+    /\brgba?\s*\(/i,
+    "forced-colors rules must not use hard-coded rgb/rgba colors",
+  );
 
   // Progress bar tracks and fills (.progress and .pack-progress).
   const trackRule = block.match(/\.progress\s+\.bar,\s*\.pack-progress\s+\.bar\s*\{([^}]*)\}/);
@@ -520,8 +594,13 @@ test("centralized @media (forced-colors: active) styles progress bars, indicator
   assert.match(trackRule[1], /background-color:\s*Canvas;/);
   assert.match(trackRule[1], /border(?:-color)?:\s*(?:[^;]*\b)?(?:ButtonBorder|CanvasText);/);
 
-  const fillRule = block.match(/\.progress\s+\.bar\s+span,\s*\.pack-progress\s+\.bar\s+span\s*\{([^}]*)\}/);
-  assert.ok(fillRule, "forced-colors should style .progress .bar span and .pack-progress .bar span fills");
+  const fillRule = block.match(
+    /\.progress\s+\.bar\s+span,\s*\.pack-progress\s+\.bar\s+span\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    fillRule,
+    "forced-colors should style .progress .bar span and .pack-progress .bar span fills",
+  );
   assert.match(fillRule[1], /forced-color-adjust:\s*none;/);
   assert.match(fillRule[1], /background-color:\s*(?:Highlight|SelectedItem);/);
 
@@ -553,14 +632,28 @@ test("centralized @media (forced-colors: active) styles progress bars, indicator
   assert.match(waveLowRule[1], /border:\s*2px solid CanvasText;/);
 
   // Pressed toggle button text descendants (preserving <canvas> rendering).
-  const pressedDescRule = block.match(/button\[aria-pressed="true"\]\s+\*:not\(canvas\)[^\{]*\{([^}]*)\}/);
-  assert.ok(pressedDescRule, 'forced-colors should propagate SelectedItemText to button[aria-pressed="true"] *:not(canvas)');
+  const pressedDescRule = block.match(
+    /button\[aria-pressed="true"\]\s+\*:not\(canvas\)[^\{]*\{([^}]*)\}/,
+  );
+  assert.ok(
+    pressedDescRule,
+    'forced-colors should propagate SelectedItemText to button[aria-pressed="true"] *:not(canvas)',
+  );
   assert.match(pressedDescRule[1], /color:\s*SelectedItemText\s*!important;/);
-  assert.doesNotMatch(pressedDescRule[1], /background/i, "descendant rule must not override child backgrounds");
+  assert.doesNotMatch(
+    pressedDescRule[1],
+    /background/i,
+    "descendant rule must not override child backgrounds",
+  );
 
   // Visible focus outlines on pressed controls and pack dots.
-  const focusRule = block.match(/button\[aria-pressed\]:focus-visible[\s\S]*?\.pack-dot:focus-visible\s*\{([^}]*)\}/);
-  assert.ok(focusRule, "forced-colors should preserve Highlight focus outline on button[aria-pressed] and .pack-dot");
+  const focusRule = block.match(
+    /button\[aria-pressed\]:focus-visible[\s\S]*?\.pack-dot:focus-visible\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    focusRule,
+    "forced-colors should preserve Highlight focus outline on button[aria-pressed] and .pack-dot",
+  );
   assert.match(focusRule[1], /outline:\s*2px solid Highlight\s*!important;/);
   assert.match(focusRule[1], /outline-offset:\s*2px\s*!important;/);
 });

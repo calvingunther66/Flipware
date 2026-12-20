@@ -136,7 +136,7 @@ test("copy button announces success asynchronously, tracks analytics, and resets
   assert.equal(status.textContent, "Build commands copied to clipboard");
 
   const copyEvents = window.dataLayer.filter(
-    (args) => args[0] === "event" && args[1] === "copy_command"
+    (args) => args[0] === "event" && args[1] === "copy_command",
   );
   assert.equal(copyEvents.length, 1);
   assert.equal(copyEvents[0][2].command, "build-cmd");

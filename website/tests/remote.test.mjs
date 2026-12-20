@@ -182,8 +182,17 @@ test("window blur and visibilitychange cancel active holds and send RELEASE", as
   await remote.attachSession(fakeSession);
 
   // Start keyboard hold via W key, ignore e.repeat, then blur window.
-  window.document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "w", bubbles: true, cancelable: true }));
-  window.document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "w", repeat: true, bubbles: true, cancelable: true }));
+  window.document.body.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "w", bubbles: true, cancelable: true }),
+  );
+  window.document.body.dispatchEvent(
+    new window.KeyboardEvent("keydown", {
+      key: "w",
+      repeat: true,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
   assert.equal(remote.input.isHolding(), true);
 
   window.dispatchEvent(new window.Event("blur"));
@@ -197,7 +206,9 @@ test("window blur and visibilitychange cancel active holds and send RELEASE", as
 
   // Start another hold via Space, then hide document (visibilitychange).
   sent.length = 0;
-  window.document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+  window.document.body.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+  );
   assert.equal(remote.input.isHolding(), true);
   Object.defineProperty(window.document, "hidden", { value: true, configurable: true });
   window.document.dispatchEvent(new window.Event("visibilitychange"));
@@ -233,10 +244,19 @@ test("mapKeyboardEventToKey maps Arrow keys, WASD, Enter, Space, and Backspace",
 test("rotateOrientation cycles 90 degrees clockwise across all four orientations", () => {
   assert.equal(rotateOrientation(SCREEN_ORIENTATION.HORIZONTAL, 0), SCREEN_ORIENTATION.HORIZONTAL);
   assert.equal(rotateOrientation(SCREEN_ORIENTATION.HORIZONTAL, 1), SCREEN_ORIENTATION.VERTICAL);
-  assert.equal(rotateOrientation(SCREEN_ORIENTATION.HORIZONTAL, 2), SCREEN_ORIENTATION.HORIZONTAL_FLIP);
-  assert.equal(rotateOrientation(SCREEN_ORIENTATION.HORIZONTAL, 3), SCREEN_ORIENTATION.VERTICAL_FLIP);
+  assert.equal(
+    rotateOrientation(SCREEN_ORIENTATION.HORIZONTAL, 2),
+    SCREEN_ORIENTATION.HORIZONTAL_FLIP,
+  );
+  assert.equal(
+    rotateOrientation(SCREEN_ORIENTATION.HORIZONTAL, 3),
+    SCREEN_ORIENTATION.VERTICAL_FLIP,
+  );
   assert.equal(rotateOrientation(SCREEN_ORIENTATION.HORIZONTAL, 4), SCREEN_ORIENTATION.HORIZONTAL);
-  assert.equal(rotateOrientation(SCREEN_ORIENTATION.VERTICAL, 1), SCREEN_ORIENTATION.HORIZONTAL_FLIP);
+  assert.equal(
+    rotateOrientation(SCREEN_ORIENTATION.VERTICAL, 1),
+    SCREEN_ORIENTATION.HORIZONTAL_FLIP,
+  );
 });
 
 test("bindRemoteButton: holding Enter or Space for 650ms sends PRESS, LONG, REPEAT, REPEAT, RELEASE without duplicate click tap", async () => {
@@ -254,9 +274,17 @@ test("bindRemoteButton: holding Enter or Space for 650ms sends PRESS, LONG, REPE
 
   for (const keyName of ["Enter", " "]) {
     sent.length = 0;
-    const kd = new window.KeyboardEvent("keydown", { key: keyName, bubbles: true, cancelable: true });
+    const kd = new window.KeyboardEvent("keydown", {
+      key: keyName,
+      bubbles: true,
+      cancelable: true,
+    });
     btn.dispatchEvent(kd);
-    assert.equal(kd.defaultPrevented, true, `${JSON.stringify(keyName)} keydown should preventDefault`);
+    assert.equal(
+      kd.defaultPrevented,
+      true,
+      `${JSON.stringify(keyName)} keydown should preventDefault`,
+    );
     // Repeated keydowns while held must be ignored and still preventDefault.
     const repeatKd = new window.KeyboardEvent("keydown", {
       key: keyName,
@@ -286,7 +314,9 @@ test("bindRemoteButton: holding Enter or Space for 650ms sends PRESS, LONG, REPE
 
   // Blur during a keyboard hold cancels timers and sends RELEASE.
   sent.length = 0;
-  btn.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  btn.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+  );
   clock.advance(150);
   assert.equal(ctrl.isHolding(), true);
   btn.dispatchEvent(new window.Event("blur"));
@@ -301,7 +331,12 @@ test("bindRemoteButton: holding Enter or Space for 650ms sends PRESS, LONG, REPE
 
   // Modifier combos (Ctrl+Enter) are ignored.
   sent.length = 0;
-  const modKd = new window.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true });
+  const modKd = new window.KeyboardEvent("keydown", {
+    key: "Enter",
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
   btn.dispatchEvent(modKd);
   assert.equal(modKd.defaultPrevented, false);
   assert.equal(ctrl.isHolding(), false);
@@ -311,9 +346,12 @@ test("bindRemoteButton: holding Enter or Space for 650ms sends PRESS, LONG, REPE
 });
 
 test("live modal: holding Enter or Space on .live-modal-btn[data-key='OK'] and .live-modal-bezel sends hold+repeat; Close/Rotate/Save stay native", async () => {
-  const dom = new JSDOM(`<!doctype html><body><button id="open">Open</button><button id="connect">Connect</button></body>`, {
-    url: "https://flipware-fw.dev/update/",
-  });
+  const dom = new JSDOM(
+    `<!doctype html><body><button id="open">Open</button><button id="connect">Connect</button></body>`,
+    {
+      url: "https://flipware-fw.dev/update/",
+    },
+  );
   const { window } = dom;
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
 
@@ -342,14 +380,20 @@ test("live modal: holding Enter or Space on .live-modal-btn[data-key='OK'] and .
   assert.equal(bezel.getAttribute("tabindex"), "0");
   assert.equal(bezel.getAttribute("role"), "group");
   assert.equal(bezel.getAttribute("aria-label"), "Flipper Zero live screen");
-  assert.equal(window.document.activeElement, dialog.querySelector(".live-modal-close"), "initial modal focus stays on Close");
+  assert.equal(
+    window.document.activeElement,
+    dialog.querySelector(".live-modal-close"),
+    "initial modal focus stays on Close",
+  );
 
   const okBtn = dialog.querySelector('.live-modal-btn[data-key="OK"]');
   for (const target of [okBtn, bezel]) {
     for (const keyName of ["Enter", " "]) {
       sent.length = 0;
       target.focus();
-      target.dispatchEvent(new window.KeyboardEvent("keydown", { key: keyName, bubbles: true, cancelable: true }));
+      target.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: keyName, bubbles: true, cancelable: true }),
+      );
       await new Promise((r) => setTimeout(r, 650));
       target.dispatchEvent(new window.KeyboardEvent("keyup", { key: keyName, bubbles: true }));
       if (target === okBtn) {
@@ -378,9 +422,17 @@ test("live modal: holding Enter or Space on .live-modal-btn[data-key='OK'] and .
     control.disabled = false;
     control.focus();
     for (const keyName of ["Enter", " "]) {
-      const kd = new window.KeyboardEvent("keydown", { key: keyName, bubbles: true, cancelable: true });
+      const kd = new window.KeyboardEvent("keydown", {
+        key: keyName,
+        bubbles: true,
+        cancelable: true,
+      });
       control.dispatchEvent(kd);
-      assert.equal(kd.defaultPrevented, false, `${selector} should keep native ${JSON.stringify(keyName)}`);
+      assert.equal(
+        kd.defaultPrevented,
+        false,
+        `${selector} should keep native ${JSON.stringify(keyName)}`,
+      );
       control.dispatchEvent(new window.KeyboardEvent("keyup", { key: keyName, bubbles: true }));
     }
   }
@@ -392,11 +444,18 @@ test("live modal: holding Enter or Space on .live-modal-btn[data-key='OK'] and .
 });
 
 test("live modal: scopes WASD and Arrow keyboard capture to focused .live-modal-bezel and links aria-describedby hint", async () => {
-  const dom = new JSDOM(`<!doctype html><body><button id="open">Open</button><button id="connect">Connect</button></body>`, {
-    url: "https://flipware-fw.dev/update/",
-  });
+  const dom = new JSDOM(
+    `<!doctype html><body><button id="open">Open</button><button id="connect">Connect</button></body>`,
+    {
+      url: "https://flipware-fw.dev/update/",
+    },
+  );
   const { window } = dom;
-  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
 
   const sent = [];
@@ -447,19 +506,40 @@ test("live modal: scopes WASD and Arrow keyboard capture to focused .live-modal-
     // WASD and Arrow keys dispatched on modal buttons or dialog must not preventDefault or send input.
     rotateBtn.disabled = false;
     saveBtn.disabled = false;
-    const blockedKeys = ["w", "W", "a", "A", "s", "S", "d", "D", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+    const blockedKeys = [
+      "w",
+      "W",
+      "a",
+      "A",
+      "s",
+      "S",
+      "d",
+      "D",
+      "ArrowUp",
+      "ArrowDown",
+      "ArrowLeft",
+      "ArrowRight",
+    ];
     const nonBezelTargets = [closeBtn, rotateBtn, saveBtn, ...dpadBtns, dialog];
     for (const target of nonBezelTargets) {
       if (typeof target.focus === "function") target.focus();
       for (const key of blockedKeys) {
         const kd = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
         target.dispatchEvent(kd);
-        assert.equal(kd.defaultPrevented, false, `${key} on ${target.className || target.tagName} must not preventDefault`);
+        assert.equal(
+          kd.defaultPrevented,
+          false,
+          `${key} on ${target.className || target.tagName} must not preventDefault`,
+        );
         target.dispatchEvent(new window.KeyboardEvent("keyup", { key, bubbles: true }));
       }
     }
     await remote.input.flush();
-    assert.deepEqual(sent, [], "No Flipper inputs should fire when focus is outside .live-modal-bezel");
+    assert.deepEqual(
+      sent,
+      [],
+      "No Flipper inputs should fire when focus is outside .live-modal-bezel",
+    );
 
     // Focusing .live-modal-bezel captures WASD, Arrow keys, Enter, Space, and Backspace.
     bezel.focus();
@@ -496,9 +576,17 @@ test("live modal: scopes WASD and Arrow keyboard capture to focused .live-modal-
 
     // Events originating from a descendant of .live-modal-bezel (such as .live-modal-canvas) are also captured.
     sent.length = 0;
-    const canvasKd = new window.KeyboardEvent("keydown", { key: "w", bubbles: true, cancelable: true });
+    const canvasKd = new window.KeyboardEvent("keydown", {
+      key: "w",
+      bubbles: true,
+      cancelable: true,
+    });
     canvas.dispatchEvent(canvasKd);
-    assert.equal(canvasKd.defaultPrevented, true, "descendant of .live-modal-bezel should allow capture");
+    assert.equal(
+      canvasKd.defaultPrevented,
+      true,
+      "descendant of .live-modal-bezel should allow capture",
+    );
     canvas.dispatchEvent(new window.KeyboardEvent("keyup", { key: "w", bubbles: true }));
     await remote.input.flush();
     assert.deepEqual(sent, [
@@ -510,7 +598,11 @@ test("live modal: scopes WASD and Arrow keyboard capture to focused .live-modal-
     // Moving focus away from .live-modal-bezel cancels an active hold and stops character-key capture.
     sent.length = 0;
     bezel.focus();
-    const holdKd = new window.KeyboardEvent("keydown", { key: "w", bubbles: true, cancelable: true });
+    const holdKd = new window.KeyboardEvent("keydown", {
+      key: "w",
+      bubbles: true,
+      cancelable: true,
+    });
     bezel.dispatchEvent(holdKd);
     assert.equal(holdKd.defaultPrevented, true);
     assert.equal(remote.input.isHolding(), true);
@@ -525,11 +617,19 @@ test("live modal: scopes WASD and Arrow keyboard capture to focused .live-modal-
     ]);
 
     sent.length = 0;
-    const afterBlurKd = new window.KeyboardEvent("keydown", { key: "d", bubbles: true, cancelable: true });
+    const afterBlurKd = new window.KeyboardEvent("keydown", {
+      key: "d",
+      bubbles: true,
+      cancelable: true,
+    });
     closeBtn.dispatchEvent(afterBlurKd);
     assert.equal(afterBlurKd.defaultPrevented, false);
     await remote.input.flush();
-    assert.deepEqual(sent, [], "character-key capture must stay inactive after leaving .live-modal-bezel");
+    assert.deepEqual(
+      sent,
+      [],
+      "character-key capture must stay inactive after leaving .live-modal-bezel",
+    );
   } finally {
     remote.destroy();
     window.close();
@@ -659,7 +759,9 @@ test("inline keyboard capture allows open non-modal #consent and blocks true mod
 
   // 1. Default JSDOM (dialog:modal throws SyntaxError): must not throw and must allow inline capture.
   screenWrap.focus();
-  screenWrap.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+  screenWrap.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }),
+  );
   screenWrap.dispatchEvent(new window.KeyboardEvent("keyup", { key: "ArrowUp", bubbles: true }));
   await remote.input.flush();
   assert.deepEqual(sent, [
@@ -678,7 +780,9 @@ test("inline keyboard capture allows open non-modal #consent and blocks true mod
 
   // Non-modal open: allowed.
   sent.length = 0;
-  screenWrap.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  screenWrap.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+  );
   screenWrap.dispatchEvent(new window.KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
   await remote.input.flush();
   assert.equal(sent.length, 3, "non-modal #consent must not block inline keyboard capture");
@@ -686,7 +790,9 @@ test("inline keyboard capture allows open non-modal #consent and blocks true mod
   // Modal open (showModal): blocked.
   sent.length = 0;
   modalDialog = consent;
-  screenWrap.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  screenWrap.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+  );
   screenWrap.dispatchEvent(new window.KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
   await remote.input.flush();
   assert.equal(sent.length, 0, "true modal dialog must block inline keyboard capture");
@@ -765,13 +871,21 @@ test("closeModal closes native dialog before restoring focus, guards re-entrant 
   await remote.detachSession();
   assert.equal(remote.modalOpen, false);
   assert.equal(openBtn.disabled, true);
-  assert.equal(window.document.activeElement, connectBtn, "detachSession moves focus to #connect fallback");
+  assert.equal(
+    window.document.activeElement,
+    connectBtn,
+    "detachSession moves focus to #connect fallback",
+  );
 
   // Re-attach and detach while modal is closed and focus is on #other -> must not steal focus.
   await remote.attachSession(fakeSession);
   otherBtn.focus();
   await remote.detachSession();
-  assert.equal(window.document.activeElement, otherBtn, "detachSession must not steal unrelated focus");
+  assert.equal(
+    window.document.activeElement,
+    otherBtn,
+    "detachSession must not steal unrelated focus",
+  );
 
   remote.destroy();
   window.close();
@@ -783,7 +897,11 @@ test("setOverlay routes through shared announcePolite in both modal and inline m
     { url: "https://flipware-fw.dev/files/" },
   );
   const { window } = dom;
-  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
 
   const fakeSession = {
@@ -818,7 +936,11 @@ test("setOverlay routes through shared announcePolite in both modal and inline m
     await remote.openModal(window.document.getElementById("open"));
     const dialog = window.document.getElementById("live-screen-dialog");
     assert.ok(dialog, "live screen dialog should be created");
-    assert.equal(dialog.querySelector(".live-modal-status"), null, "local .live-modal-status workaround must be removed");
+    assert.equal(
+      dialog.querySelector(".live-modal-status"),
+      null,
+      "local .live-modal-status workaround must be removed",
+    );
     const modalStatus = dialog.querySelector('[role="status"]');
     assert.ok(modalStatus, "shared modal role=status element should exist inside dialog");
     assert.equal(modalStatus.getAttribute("aria-live"), "polite");
@@ -864,7 +986,11 @@ function installMockCanvas(window, { fillCalls = [], blobPayload = "png-bytes" }
       this.__mockCtx = {
         fillStyle: "",
         imageSmoothingEnabled: true,
-        createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+        createImageData: (w, h) => ({
+          width: w,
+          height: h,
+          data: new Uint8ClampedArray(w * h * 4),
+        }),
         putImageData: (img) => {
           this.__lastImageData = img;
         },
@@ -894,7 +1020,12 @@ function installMockCanvas(window, { fillCalls = [], blobPayload = "png-bytes" }
 }
 
 test("LCD_THEMES, custom ink decoding, and exportScaledPngBlob produce theme-accurate output", async () => {
-  assert.deepEqual(Object.keys(LCD_THEMES).sort(), ["high-contrast", "monochrome", "orange", "white"]);
+  assert.deepEqual(Object.keys(LCD_THEMES).sort(), [
+    "high-contrast",
+    "monochrome",
+    "orange",
+    "white",
+  ]);
   assert.equal(LCD_THEMES.orange.bg, "#ff8c29");
   assert.equal(LCD_THEMES.monochrome.bg, "#c5d1be");
   assert.equal(LCD_THEMES.white.bg, "#ffffff");
@@ -903,22 +1034,42 @@ test("LCD_THEMES, custom ink decoding, and exportScaledPngBlob produce theme-acc
 
   const frame = new Uint8Array(FRAME_BYTES);
   frame[0] = 0x01; // pixel (0, 0) active
-  const hc = decodeFrameToRgba(frame, SCREEN_ORIENTATION.HORIZONTAL, null, LCD_THEMES["high-contrast"].ink);
+  const hc = decodeFrameToRgba(
+    frame,
+    SCREEN_ORIENTATION.HORIZONTAL,
+    null,
+    LCD_THEMES["high-contrast"].ink,
+  );
   assert.deepEqual([...hc.rgba.slice(0, 4)], [255, 255, 255, 255]);
   assert.deepEqual([...hc.rgba.slice(4, 8)], [0, 0, 0, 0]);
 
-  const dom = new JSDOM(`<!doctype html><body><canvas id="c" width="128" height="64"></canvas></body>`, {
-    url: "https://flipware-fw.dev/update/",
-  });
+  const dom = new JSDOM(
+    `<!doctype html><body><canvas id="c" width="128" height="64"></canvas></body>`,
+    {
+      url: "https://flipware-fw.dev/update/",
+    },
+  );
   const { window } = dom;
-  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
   const fillCalls = [];
   const restoreCanvas = installMockCanvas(window, { fillCalls });
 
   try {
     const canvas = window.document.getElementById("c");
-    assert.equal(renderScreenFrame(canvas, frame, SCREEN_ORIENTATION.HORIZONTAL, LCD_THEMES["high-contrast"].ink), true);
+    assert.equal(
+      renderScreenFrame(
+        canvas,
+        frame,
+        SCREEN_ORIENTATION.HORIZONTAL,
+        LCD_THEMES["high-contrast"].ink,
+      ),
+      true,
+    );
     assert.deepEqual([...canvas.__lastImageData.data.slice(0, 4)], [255, 255, 255, 255]);
 
     const blob = await exportScaledPngBlob(canvas, 4, { bg: LCD_THEMES.orange.bg });
@@ -960,7 +1111,11 @@ test("formatScreenshotFilename generates flipper-screen-YYYYMMDD-HHMMSS.png and 
     { url: "https://flipware-fw.dev/update/" },
   );
   const { window } = dom;
-  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
   const fillCalls = [];
   const restoreCanvas = installMockCanvas(window, { fillCalls });
@@ -1019,7 +1174,11 @@ test("savePng respects custom getScreenshotFilename override", async () => {
     { url: "https://flipware-fw.dev/asset-packs/" },
   );
   const { window } = dom;
-  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
   const restoreCanvas = installMockCanvas(window);
 
@@ -1113,7 +1272,11 @@ test("copyPng writes PNG Blob via ClipboardItem, announces status, and handles u
     },
   };
   Object.defineProperty(globalThis, "navigator", {
-    value: { get clipboard() { return clipboardImpl; } },
+    value: {
+      get clipboard() {
+        return clipboardImpl;
+      },
+    },
     configurable: true,
   });
   globalThis.ClipboardItem = FakeClipboardItem;
@@ -1140,7 +1303,10 @@ test("copyPng writes PNG Blob via ClipboardItem, announces status, and handles u
     assert.equal(writtenItems.length, 1);
     assert.ok(writtenItems[0] instanceof FakeClipboardItem);
     assert.ok(writtenItems[0].items["image/png"] instanceof Blob);
-    assert.equal(window.document.getElementById("a11y-announce-polite")?.textContent, "Screenshot copied to clipboard.");
+    assert.equal(
+      window.document.getElementById("a11y-announce-polite")?.textContent,
+      "Screenshot copied to clipboard.",
+    );
 
     // 2. Modal copy success announces via shared modal polite live region
     await remote.openModal(openBtn);
@@ -1246,7 +1412,12 @@ test("modal Ctrl+C and Cmd+C copy screenshot unless text is selected, focus is o
     screenCb({ data: new Uint8Array(FRAME_BYTES), orientation: SCREEN_ORIENTATION.HORIZONTAL });
 
     // Modal closed: Ctrl+C is not intercepted
-    const closedEv = new window.KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true });
+    const closedEv = new window.KeyboardEvent("keydown", {
+      key: "c",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
     window.document.body.dispatchEvent(closedEv);
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(closedEv.defaultPrevented, false);
@@ -1258,13 +1429,23 @@ test("modal Ctrl+C and Cmd+C copy screenshot unless text is selected, focus is o
     const bezel = dialog.querySelector(".live-modal-bezel");
     bezel.focus();
 
-    const ctrlEv = new window.KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true });
+    const ctrlEv = new window.KeyboardEvent("keydown", {
+      key: "c",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
     bezel.dispatchEvent(ctrlEv);
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(ctrlEv.defaultPrevented, true);
     assert.equal(writeCount, 1);
 
-    const cmdEv = new window.KeyboardEvent("keydown", { key: "C", metaKey: true, bubbles: true, cancelable: true });
+    const cmdEv = new window.KeyboardEvent("keydown", {
+      key: "C",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
     bezel.dispatchEvent(cmdEv);
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(cmdEv.defaultPrevented, true);
@@ -1273,7 +1454,12 @@ test("modal Ctrl+C and Cmd+C copy screenshot unless text is selected, focus is o
     // Focused form control (<select>): Ctrl+C is not intercepted
     const themeSelect = dialog.querySelector(".live-modal-theme");
     themeSelect.focus();
-    const selectEv = new window.KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true });
+    const selectEv = new window.KeyboardEvent("keydown", {
+      key: "c",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
     themeSelect.dispatchEvent(selectEv);
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(selectEv.defaultPrevented, false);
@@ -1283,7 +1469,12 @@ test("modal Ctrl+C and Cmd+C copy screenshot unless text is selected, focus is o
     bezel.focus();
     const origGetSelection = window.getSelection;
     window.getSelection = () => ({ toString: () => "selected text" });
-    const selEv = new window.KeyboardEvent("keydown", { key: "c", metaKey: true, bubbles: true, cancelable: true });
+    const selEv = new window.KeyboardEvent("keydown", {
+      key: "c",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
     bezel.dispatchEvent(selEv);
     await new Promise((r) => setTimeout(r, 10));
     window.getSelection = origGetSelection;
@@ -1316,7 +1507,11 @@ test("LCD theme persists in localStorage under flipware_lcd_theme and falls back
     { url: "https://flipware-fw.dev/update/" },
   );
   const { window } = dom;
-  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
   const restoreCanvas = installMockCanvas(window);
 

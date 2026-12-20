@@ -49,7 +49,11 @@ export async function handle(request, env) {
 
   if (url.pathname === "/") {
     return json(
-      { name: "flipware-demo", enabled: env?.DEMO_DISABLED !== "1" && !!env?.EMULATOR, seconds: Number(env?.SESSION_SECONDS) || 180 },
+      {
+        name: "flipware-demo",
+        enabled: env?.DEMO_DISABLED !== "1" && !!env?.EMULATOR,
+        seconds: Number(env?.SESSION_SECONDS) || 180,
+      },
       200,
       cors(request, env),
     );
@@ -70,7 +74,10 @@ export async function handle(request, env) {
   if (env.RATE_LIMIT) {
     const key = request.headers.get("cf-connecting-ip") || "unknown";
     const { success } = await env.RATE_LIMIT.limit({ key });
-    if (!success) return json({ error: "Too many sessions from here, try again in a minute" }, 429, { "retry-after": "60" });
+    if (!success)
+      return json({ error: "Too many sessions from here, try again in a minute" }, 429, {
+        "retry-after": "60",
+      });
   }
 
   try {
@@ -80,6 +87,8 @@ export async function handle(request, env) {
     return await stub.fetch(new Request(inner, request));
   } catch (e) {
     // no instance left (max_instances), or the container would not start
-    return json({ error: "All demo Flippers are busy, try again in a minute" }, 503, { "retry-after": "30" });
+    return json({ error: "All demo Flippers are busy, try again in a minute" }, 503, {
+      "retry-after": "30",
+    });
   }
 }

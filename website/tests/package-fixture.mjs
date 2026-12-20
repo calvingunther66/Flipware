@@ -23,7 +23,11 @@ export function makeTar(entries) {
   for (const [name, data] of entries) {
     if (data === null) parts.push(tarHeader(name, 0, "5"));
     else {
-      parts.push(tarHeader(name, data.length, "0"), data, Buffer.alloc((512 - (data.length % 512)) % 512));
+      parts.push(
+        tarHeader(name, data.length, "0"),
+        data,
+        Buffer.alloc((512 - (data.length % 512)) % 512),
+      );
     }
   }
   parts.push(Buffer.alloc(1024));
@@ -46,8 +50,13 @@ export function samplePackage() {
       ["f7-update-test/radio.bin", rnd(4096, 2)], // a multiple of 512
       ["f7-update-test/resources.tar.gz", rnd(150001, 3)],
       ["f7-update-test/splash.bin", rnd(279, 4)],
-      ["f7-update-test/update.fuf", Buffer.from("Filetype: Flipper firmware upgrade configuration\nVersion: 2\nInfo: test\nTarget: 7\nLoader: updater.bin\n")],
+      [
+        "f7-update-test/update.fuf",
+        Buffer.from(
+          "Filetype: Flipper firmware upgrade configuration\nVersion: 2\nInfo: test\nTarget: 7\nLoader: updater.bin\n",
+        ),
+      ],
       ["f7-update-test/updater.bin", rnd(12000, 5)],
-    ])
+    ]),
   );
 }

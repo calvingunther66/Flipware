@@ -17,7 +17,8 @@ function emulator(log = []) {
 const ws = (origin = "https://flipware-fw.dev", extra = {}) => ({
   headers: { upgrade: "websocket", ...(origin ? { origin } : {}), ...extra },
 });
-const call = (path, init, env) => handle(new Request(`https://demo.flipware-fw.dev${path}`, init), env);
+const call = (path, init, env) =>
+  handle(new Request(`https://demo.flipware-fw.dev${path}`, init), env);
 
 test("a visitor from the site gets a session in its own Durable Object", async () => {
   const log = [];
@@ -43,28 +44,51 @@ test("only the site's pages may open one", async () => {
 
 test("not a WebSocket, wrong method, wrong path", async () => {
   const env = { EMULATOR: emulator() };
-  assert.equal((await call("/session", { headers: { origin: "https://flipware-fw.dev" } }, env)).status, 426);
+  assert.equal(
+    (await call("/session", { headers: { origin: "https://flipware-fw.dev" } }, env)).status,
+    426,
+  );
   assert.equal((await call("/session", { method: "POST" }, env)).status, 405);
   assert.equal((await call("/nope", {}, env)).status, 404);
 });
 
 test("the kill switch and a missing binding turn it off", async () => {
-  assert.equal((await call("/session", ws(), { EMULATOR: emulator(), DEMO_DISABLED: "1" })).status, 503);
+  assert.equal(
+    (await call("/session", ws(), { EMULATOR: emulator(), DEMO_DISABLED: "1" })).status,
+    503,
+  );
   assert.equal((await call("/session", ws(), {})).status, 503);
   const info = await (await call("/", {}, { EMULATOR: emulator(), DEMO_DISABLED: "1" })).json();
   assert.equal(info.enabled, false);
 });
 
 test("info for the page", async () => {
-  const res = await call("/", { headers: { origin: "https://flipware-fw.dev" } }, { EMULATOR: emulator(), SESSION_SECONDS: "120" });
+  const res = await call(
+    "/",
+    { headers: { origin: "https://flipware-fw.dev" } },
+    { EMULATOR: emulator(), SESSION_SECONDS: "120" },
+  );
   assert.equal(res.headers.get("access-control-allow-origin"), "https://flipware-fw.dev");
   assert.deepEqual(await res.json(), { name: "flipware-demo", enabled: true, seconds: 120 });
-  const other = await call("/", { headers: { origin: "https://evil.example" } }, { EMULATOR: emulator() });
+  const other = await call(
+    "/",
+    { headers: { origin: "https://evil.example" } },
+    { EMULATOR: emulator() },
+  );
   assert.equal(other.headers.get("access-control-allow-origin"), null);
 });
 
 test("no container left is a 503 the page can show", async () => {
-  const env = { EMULATOR: { idFromName: () => ({}), get: () => ({ fetch: async () => { throw new Error("max instances"); } }) } };
+  const env = {
+    EMULATOR: {
+      idFromName: () => ({}),
+      get: () => ({
+        fetch: async () => {
+          throw new Error("max instances");
+        },
+      }),
+    },
+  };
   const res = await call("/session", ws(), env);
   assert.equal(res.status, 503);
   assert.match((await res.json()).error, /busy/);
@@ -72,14 +96,31 @@ test("no container left is a 503 the page can show", async () => {
 
 test("the rate limit turns a visitor away before a container starts", async () => {
   const log = [];
-  const env = { EMULATOR: emulator(log), RATE_LIMIT: { limit: async ({ key }) => ({ success: key !== "1.2.3.4" }) } };
-  const res = await call("/session", ws("https://flipware-fw.dev", { "cf-connecting-ip": "1.2.3.4" }), env);
+  const env = {
+    EMULATOR: emulator(log),
+    RATE_LIMIT: { limit: async ({ key }) => ({ success: key !== "1.2.3.4" }) },
+  };
+  const res = await call(
+    "/session",
+    ws("https://flipware-fw.dev", { "cf-connecting-ip": "1.2.3.4" }),
+    env,
+  );
   assert.equal(res.status, 429);
   assert.equal(log.length, 0);
-  assert.equal((await call("/session", ws("https://flipware-fw.dev", { "cf-connecting-ip": "5.6.7.8" }), env)).status, 200);
+  assert.equal(
+    (await call("/session", ws("https://flipware-fw.dev", { "cf-connecting-ip": "5.6.7.8" }), env))
+      .status,
+    200,
+  );
 });
 
 test("origin helpers", () => {
   assert.deepEqual(allowedOrigins({}), ["https://flipware-fw.dev", "https://www.flipware-fw.dev"]);
-  assert.equal(originAllowed(new Request("https://x/", { headers: { origin: "https://flipware-fw.dev" } }), {}), true);
+  assert.equal(
+    originAllowed(
+      new Request("https://x/", { headers: { origin: "https://flipware-fw.dev" } }),
+      {},
+    ),
+    true,
+  );
 });

@@ -147,8 +147,14 @@ test("dithering modes produce 128x64 monochrome bitmaps and respond to threshold
     if (fsMid[32 * SCREEN_WIDTH + x] !== fsMid[32 * SCREEN_WIDTH + x - 1]) fsTransitions++;
     if (atkMid[32 * SCREEN_WIDTH + x] !== atkMid[32 * SCREEN_WIDTH + x - 1]) atkTransitions++;
   }
-  assert.ok(fsTransitions > 10, `expected Floyd-Steinberg error diffusion transitions, got ${fsTransitions}`);
-  assert.ok(atkTransitions > 10, `expected Atkinson error diffusion transitions, got ${atkTransitions}`);
+  assert.ok(
+    fsTransitions > 10,
+    `expected Floyd-Steinberg error diffusion transitions, got ${fsTransitions}`,
+  );
+  assert.ok(
+    atkTransitions > 10,
+    `expected Atkinson error diffusion transitions, got ${atkTransitions}`,
+  );
 });
 
 test("applyDither covers all DITHER_MODES on solid black, solid white, mid-gray, gradients, threshold extremes, and invert", () => {
@@ -387,7 +393,11 @@ test("RpcSession Virtual Display lifecycle encodes valid protobufs and sends fra
 
   // Outbound guiScreenFrame does not wait for a reply (MockFlipper sends none)
   await session.sendVirtualDisplayFrame(frame2);
-  assert.equal(session.pending.size, 0, "sendVirtualDisplayFrame must not leave pending RPC entries");
+  assert.equal(
+    session.pending.size,
+    0,
+    "sendVirtualDisplayFrame must not leave pending RPC entries",
+  );
   assert.equal(mock.virtualDisplayFrames.length, 2);
   assert.deepEqual(mock.virtualDisplayFrames[1], frame2);
 
@@ -453,7 +463,11 @@ function setupPaintDom({
     async close() {}
   }
 
-  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
 
   const ctrl = initPaintPage(window.document, {
@@ -499,9 +513,15 @@ test("/paint/ works offline when Web Serial is unsupported: tools, zoom, keyboar
     // Keyboard drawing on focused canvas
     const canvas = document.getElementById("paint-canvas");
     canvas.focus();
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 1, 1), 1, "Space drew pixel at (1, 1)");
     assert.equal(document.getElementById("paint-undo").disabled, false);
 
@@ -553,7 +573,10 @@ test("/paint/ works offline when Web Serial is unsupported: tools, zoom, keyboar
 test("/paint/ connects to MockFlipper, starts Virtual Display, streams edits, and stops cleanly on disconnect", async () => {
   const root = await loadProto();
   const mock = new MockFlipper(root);
-  const { window, document, ctrl, cleanup } = setupPaintDom({ serialSupported: true, mockFlipper: mock });
+  const { window, document, ctrl, cleanup } = setupPaintDom({
+    serialSupported: true,
+    mockFlipper: mock,
+  });
 
   try {
     document.getElementById("paint-connect").click();
@@ -569,7 +592,9 @@ test("/paint/ connects to MockFlipper, starts Virtual Display, streams edits, an
     // Draw a pixel via keyboard and confirm live frame is pushed
     const canvas = document.getElementById("paint-canvas");
     canvas.focus();
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
     await new Promise((r) => setTimeout(r, 20));
 
     assert.ok(mock.virtualDisplayFrames.length >= 2, "edit streamed to Virtual Display");
@@ -642,7 +667,11 @@ test("/paint/ selects responsive initial zoom for narrow stages while keeping 4x
   ]) {
     const { ctrl, cleanup } = setupPaintDom({ stageWidth });
     try {
-      assert.equal(ctrl.getZoom(), expectedZoom, `stageWidth ${stageWidth}px should initialize at ${expectedZoom}x`);
+      assert.equal(
+        ctrl.getZoom(),
+        expectedZoom,
+        `stageWidth ${stageWidth}px should initialize at ${expectedZoom}x`,
+      );
     } finally {
       cleanup();
     }
@@ -682,7 +711,11 @@ test("/paint/ routes dither import confirmation to #a11y-announce-polite after c
     const dialog = document.getElementById("dither-dialog");
     dialog.setAttribute("open", "");
     document.getElementById("dither-apply").click();
-    assert.equal(dialog.hasAttribute("open"), false, "dialog closes even when no preview is loaded");
+    assert.equal(
+      dialog.hasAttribute("open"),
+      false,
+      "dialog closes even when no preview is loaded",
+    );
     assert.equal(politeEl.textContent, "Canvas cleared", "no false import confirmation emitted");
 
     // Open dither dialog with an image, choose threshold, and apply.
@@ -718,9 +751,15 @@ test("/paint/ announces keyboard canvas navigation, edits, and tool shortcuts wi
 
     // Rapid arrow moves debounce into a single polite cursor announcement.
     canvas.focus();
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
 
     const politeEl = document.getElementById("a11y-announce-polite");
     assert.ok(politeEl, "polite live region mounted before debounce fires");
@@ -730,11 +769,15 @@ test("/paint/ announces keyboard canvas navigation, edits, and tool shortcuts wi
     assert.equal(politeEl.textContent, "Cursor 2, 1, blank");
 
     // Space draws and Enter erases immediately.
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 2, 1), 1);
     assert.equal(politeEl.textContent, "Pixel 2, 1 drawn");
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 2, 1), 0);
     assert.equal(politeEl.textContent, "Pixel 2, 1 erased");
 
@@ -749,22 +792,42 @@ test("/paint/ announces keyboard canvas navigation, edits, and tool shortcuts wi
       ["c", "Checkerboard pattern off"],
     ];
     for (const [key, expected] of shortcutCases) {
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
       assert.equal(politeEl.textContent, expected);
     }
 
     // Repeated identical edit with eraser still re-announces via force: true.
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "e", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "e", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(politeEl.textContent, "Pixel 2, 1 erased");
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
-    assert.equal(politeEl.textContent, "", "force: true clears identical text synchronously before re-writing");
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
+    assert.equal(
+      politeEl.textContent,
+      "",
+      "force: true clears identical text synchronously before re-writing",
+    );
     await Promise.resolve();
-    assert.equal(politeEl.textContent, "Pixel 2, 1 erased", "force: true re-emits repeated identical edit");
+    assert.equal(
+      politeEl.textContent,
+      "Pixel 2, 1 erased",
+      "force: true re-emits repeated identical edit",
+    );
 
     // Flood fill commit via keyboard announces politely.
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "f", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "f", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(politeEl.textContent, "Filled area at 2, 1");
 
     // Toolbar button clicks update aria-pressed without emitting duplicate live announcements.
@@ -772,18 +835,32 @@ test("/paint/ announces keyboard canvas navigation, edits, and tool shortcuts wi
     const checkerBtn = document.getElementById("paint-checkerboard");
     eraserBtn.click();
     assert.equal(eraserBtn.getAttribute("aria-pressed"), "true");
-    assert.equal(politeEl.textContent, "Filled area at 2, 1", "toolbar tool click does not duplicate speech");
+    assert.equal(
+      politeEl.textContent,
+      "Filled area at 2, 1",
+      "toolbar tool click does not duplicate speech",
+    );
 
     checkerBtn.click();
     assert.equal(checkerBtn.getAttribute("aria-pressed"), "true");
-    assert.equal(politeEl.textContent, "Filled area at 2, 1", "checkerboard click does not duplicate speech");
+    assert.equal(
+      politeEl.textContent,
+      "Filled area at 2, 1",
+      "checkerboard click does not duplicate speech",
+    );
 
     // Pointer hover updates #paint-coords visually without writing to #a11y-announce-polite.
     canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 512, height: 256 });
-    canvas.dispatchEvent(new window.MouseEvent("pointermove", { clientX: 40, clientY: 20, bubbles: true }));
+    canvas.dispatchEvent(
+      new window.MouseEvent("pointermove", { clientX: 40, clientY: 20, bubbles: true }),
+    );
     assert.equal(coords.textContent, "10, 5 · 128×64");
     await new Promise((r) => setTimeout(r, 160));
-    assert.equal(politeEl.textContent, "Filled area at 2, 1", "pointer hover emits no live announcement");
+    assert.equal(
+      politeEl.textContent,
+      "Filled area at 2, 1",
+      "pointer hover emits no live announcement",
+    );
   } finally {
     cleanup();
   }
@@ -791,9 +868,18 @@ test("/paint/ announces keyboard canvas navigation, edits, and tool shortcuts wi
 
 function attachMockCanvas2d(canvas) {
   let lastImageData = null;
-  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: SCREEN_WIDTH, height: SCREEN_HEIGHT });
+  canvas.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    width: SCREEN_WIDTH,
+    height: SCREEN_HEIGHT,
+  });
   canvas.getContext = () => ({
-    createImageData: (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
+    createImageData: (width, height) => ({
+      width,
+      height,
+      data: new Uint8ClampedArray(width * height * 4),
+    }),
     putImageData: (img) => {
       lastImageData = img;
     },
@@ -830,57 +916,130 @@ test("/paint/ scopes single-character shortcuts to #paint-canvas focus and annou
     // Focus on header navigation link: unmodified single-key shortcuts must not switch tools or checkerboard
     docsLink.focus();
     for (const key of ["e", "l", "r", "f", "c"]) {
-      docsLink.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      docsLink.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
     }
-    assert.equal(ctrl.getTool(), "pencil", "header link focus must ignore single-character tool shortcuts");
-    assert.equal(checkerBtn.getAttribute("aria-pressed"), "false", "header link focus must ignore C shortcut");
+    assert.equal(
+      ctrl.getTool(),
+      "pencil",
+      "header link focus must ignore single-character tool shortcuts",
+    );
+    assert.equal(
+      checkerBtn.getAttribute("aria-pressed"),
+      "false",
+      "header link focus must ignore C shortcut",
+    );
 
     // Focus on toolbar button: unmodified single-key shortcuts must not activate
     checkerBtn.focus();
-    checkerBtn.dispatchEvent(new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }));
-    checkerBtn.dispatchEvent(new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }));
-    assert.equal(ctrl.getTool(), "pencil", "toolbar button focus must ignore single-character tool shortcuts");
-    assert.equal(checkerBtn.getAttribute("aria-pressed"), "false", "toolbar button focus must ignore C shortcut");
+    checkerBtn.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }),
+    );
+    checkerBtn.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }),
+    );
+    assert.equal(
+      ctrl.getTool(),
+      "pencil",
+      "toolbar button focus must ignore single-character tool shortcuts",
+    );
+    assert.equal(
+      checkerBtn.getAttribute("aria-pressed"),
+      "false",
+      "toolbar button focus must ignore C shortcut",
+    );
 
     // Focus on #paint-canvas: single-key shortcuts work and announce via polite live region
     canvas.focus();
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.getTool(), "line");
-    assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Line tool selected");
+    assert.equal(
+      document.getElementById("a11y-announce-polite")?.textContent,
+      "Line tool selected",
+    );
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "r", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "r", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.getTool(), "rect");
-    assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Rectangle tool selected");
+    assert.equal(
+      document.getElementById("a11y-announce-polite")?.textContent,
+      "Rectangle tool selected",
+    );
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "e", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "e", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.getTool(), "eraser");
-    assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Eraser tool selected");
+    assert.equal(
+      document.getElementById("a11y-announce-polite")?.textContent,
+      "Eraser tool selected",
+    );
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "f", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "f", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.getTool(), "fill");
-    assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Fill tool selected");
+    assert.equal(
+      document.getElementById("a11y-announce-polite")?.textContent,
+      "Fill tool selected",
+    );
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "p", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "p", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.getTool(), "pencil");
-    assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Pencil tool selected");
+    assert.equal(
+      document.getElementById("a11y-announce-polite")?.textContent,
+      "Pencil tool selected",
+    );
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }),
+    );
     assert.equal(checkerBtn.getAttribute("aria-pressed"), "true");
-    assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Checkerboard pattern on");
+    assert.equal(
+      document.getElementById("a11y-announce-polite")?.textContent,
+      "Checkerboard pattern on",
+    );
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }),
+    );
     assert.equal(checkerBtn.getAttribute("aria-pressed"), "false");
-    assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Checkerboard pattern off");
+    assert.equal(
+      document.getElementById("a11y-announce-polite")?.textContent,
+      "Checkerboard pattern off",
+    );
 
     // Draw a pixel, blur to header link, and verify global Ctrl+Z / Ctrl+Y still work
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 0, 0), 1);
 
     docsLink.focus();
-    docsLink.dispatchEvent(new window.KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    docsLink.dispatchEvent(
+      new window.KeyboardEvent("keydown", {
+        key: "z",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 0, 0), 0, "Ctrl+Z undo remains active globally");
 
-    docsLink.dispatchEvent(new window.KeyboardEvent("keydown", { key: "y", ctrlKey: true, bubbles: true, cancelable: true }));
+    docsLink.dispatchEvent(
+      new window.KeyboardEvent("keydown", {
+        key: "y",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 0, 0), 1, "Ctrl+Y redo remains active globally");
   } finally {
     cleanup();
@@ -895,63 +1054,121 @@ test("/paint/ supports keyboard two-point line & rect drawing with live preview 
     canvas.focus();
 
     // Line tool via keyboard: (0,0) -> (5,0)
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.getTool(), "line");
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
-    assert.equal(getPixel(ctrl.getPixels(), 0, 0), 0, "first Space sets anchor without committing yet");
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
+    assert.equal(
+      getPixel(ctrl.getPixels(), 0, 0),
+      0,
+      "first Space sets anchor without committing yet",
+    );
     assert.equal(mock2d.getRenderedPixel(0, 0), 1, "anchor preview is rendered");
 
     for (let i = 0; i < 5; i++) {
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
     }
     assert.equal(mock2d.getRenderedPixel(3, 0), 1, "live line preview updates as arrow keys move");
-    assert.equal(getPixel(ctrl.getPixels(), 3, 0), 0, "preview is not committed before second Space");
+    assert.equal(
+      getPixel(ctrl.getPixels(), 3, 0),
+      0,
+      "preview is not committed before second Space",
+    );
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     for (let x = 0; x <= 5; x++) {
       assert.equal(getPixel(ctrl.getPixels(), x, 0), 1, `committed line pixel (${x}, 0)`);
     }
 
     // Rectangle tool via keyboard: (5,2) -> (8,5)
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "r", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "r", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
     for (let i = 0; i < 3; i++) {
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+      );
     }
-    assert.equal(mock2d.getRenderedPixel(8, 5), 1, "live rectangle preview updates as arrow keys move");
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    assert.equal(
+      mock2d.getRenderedPixel(8, 5),
+      1,
+      "live rectangle preview updates as arrow keys move",
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 5, 2), 1);
     assert.equal(getPixel(ctrl.getPixels(), 8, 5), 1);
     assert.equal(getPixel(ctrl.getPixels(), 6, 3), 0, "rectangle interior remains empty");
 
     // Escape cancels active anchor and clears preview
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })); // anchor at (8, 6)
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); // (10, 6)
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    ); // anchor at (8, 6)
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    ); // (10, 6)
     assert.equal(mock2d.getRenderedPixel(10, 6), 1, "preview visible before Escape");
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
     assert.equal(mock2d.getRenderedPixel(10, 6), 0, "Escape clears preview");
     assert.equal(getPixel(ctrl.getPixels(), 10, 6), 0, "Escape does not commit pixels");
 
     // Blur cancels active anchor
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })); // anchor at (10, 6)
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); // (11, 6)
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    ); // anchor at (10, 6)
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    ); // (11, 6)
     assert.equal(mock2d.getRenderedPixel(11, 6), 1);
     canvas.blur();
     assert.equal(mock2d.getRenderedPixel(11, 6), 0, "blur clears active anchor preview");
 
     // Opening dither dialog cancels active anchor
     canvas.focus();
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })); // anchor at (11, 6)
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); // (12, 6)
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    ); // anchor at (11, 6)
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    ); // (12, 6)
     assert.equal(mock2d.getRenderedPixel(12, 6), 1);
     ctrl.openDitherWithRgba(new Uint8ClampedArray(SCREEN_WIDTH * SCREEN_HEIGHT * 4));
-    assert.equal(mock2d.getRenderedPixel(12, 6), 0, "opening dither dialog clears active anchor preview");
+    assert.equal(
+      mock2d.getRenderedPixel(12, 6),
+      0,
+      "opening dither dialog clears active anchor preview",
+    );
     document.getElementById("dither-cancel").click();
   } finally {
     cleanup();
@@ -980,7 +1197,11 @@ test("/paint/ supports single-pointer two-point line & rect drawing while preser
     dispatchPointer(window, canvas, "pointerdown", 6, 2);
     dispatchPointer(window, canvas, "pointerup", 6, 2);
     for (let x = 2; x <= 6; x++) {
-      assert.equal(getPixel(ctrl.getPixels(), x, 2), 1, `two-point click committed line pixel (${x}, 2)`);
+      assert.equal(
+        getPixel(ctrl.getPixels(), x, 2),
+        1,
+        `two-point click committed line pixel (${x}, 2)`,
+      );
     }
 
     // Same-pixel double-click commits a 1-pixel point and clears anchorPt
@@ -988,16 +1209,30 @@ test("/paint/ supports single-pointer two-point line & rect drawing while preser
     dispatchPointer(window, canvas, "pointerup", 20, 20);
     dispatchPointer(window, canvas, "pointerdown", 20, 20);
     dispatchPointer(window, canvas, "pointerup", 20, 20);
-    assert.equal(getPixel(ctrl.getPixels(), 20, 20), 1, "same-pixel double-click commits 1-pixel point");
+    assert.equal(
+      getPixel(ctrl.getPixels(), 20, 20),
+      1,
+      "same-pixel double-click commits 1-pixel point",
+    );
 
     // Next click at (25, 20) starts a fresh anchor (does not draw from (20, 20)), and Escape cancels it
     dispatchPointer(window, canvas, "pointerdown", 25, 20);
     dispatchPointer(window, canvas, "pointerup", 25, 20);
-    assert.equal(getPixel(ctrl.getPixels(), 22, 20), 0, "previous anchor was cleared after double-click");
+    assert.equal(
+      getPixel(ctrl.getPixels(), 22, 20),
+      0,
+      "previous anchor was cleared after double-click",
+    );
     dispatchPointer(window, canvas, "pointermove", 28, 20);
     assert.equal(mock2d.getRenderedPixel(27, 20), 1, "new anchor preview active");
-    document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    assert.equal(mock2d.getRenderedPixel(27, 20), 0, "Escape cancels pointer anchor preview even without canvas focus");
+    document.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    assert.equal(
+      mock2d.getRenderedPixel(27, 20),
+      0,
+      "Escape cancels pointer anchor preview even without canvas focus",
+    );
 
     // Preserved press-drag-release drawing for Rectangle
     document.querySelector('.paint-tool[data-tool="rect"]').click();
@@ -1031,32 +1266,65 @@ test("/paint/ honors checkerboard in keyboard pencil and line drawing without pu
     canvas.focus();
 
     // Enable checkerboard via canvas-focused C shortcut
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }));
-    assert.equal(document.getElementById("paint-checkerboard").getAttribute("aria-pressed"), "true");
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }),
+    );
+    assert.equal(
+      document.getElementById("paint-checkerboard").getAttribute("aria-pressed"),
+      "true",
+    );
 
     // Move to odd-parity pixel (7, 0) and press Space -> skipped, no history pushed
     for (let i = 0; i < 7; i++) {
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
     }
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
-    assert.equal(getPixel(ctrl.getPixels(), 7, 0), 0, "odd-parity pixel skipped when checkerboard is enabled");
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
+    assert.equal(
+      getPixel(ctrl.getPixels(), 7, 0),
+      0,
+      "odd-parity pixel skipped when checkerboard is enabled",
+    );
     assert.equal(undoBtn.disabled, true, "skipped pixel does not push empty snapshot to history");
 
     // Move to even-parity pixel (6, 0) and press Space -> drawn, history pushed
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
-    assert.equal(getPixel(ctrl.getPixels(), 6, 0), 1, "even-parity pixel drawn when checkerboard is enabled");
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
+    assert.equal(
+      getPixel(ctrl.getPixels(), 6, 0),
+      1,
+      "even-parity pixel drawn when checkerboard is enabled",
+    );
     assert.equal(undoBtn.disabled, false, "drawn pixel pushes snapshot to history");
 
     // Keyboard line with checkerboard enabled draws only even-parity pixels along (6, 2)..(10, 2)
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     for (let i = 0; i < 4; i++) {
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
     }
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 6, 2), 1);
     assert.equal(getPixel(ctrl.getPixels(), 7, 2), 0);
     assert.equal(getPixel(ctrl.getPixels(), 8, 2), 1);

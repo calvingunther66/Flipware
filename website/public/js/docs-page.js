@@ -186,7 +186,8 @@ export function initDocsPage(doc = document, opts = {}) {
   const sidebarToggle = doc.getElementById("docs-sidebar-toggle");
   const sidebar = doc.getElementById("docs-sidebar");
 
-  const nav = opts.navigator ?? win?.navigator ?? (typeof navigator !== "undefined" ? navigator : null);
+  const nav =
+    opts.navigator ?? win?.navigator ?? (typeof navigator !== "undefined" ? navigator : null);
   if (kbd && isMacPlatform(nav)) {
     kbd.textContent = "⌘K";
   }

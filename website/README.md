@@ -62,7 +62,11 @@ definitions and is GPL-3.0 like the rest of the repository.
 
 ```bash
 cd website
-npm ci                 # test and deploy dependencies (including pinned wrangler)
+npm ci                 # test, lint, typecheck, and deploy dependencies (including pinned wrangler)
+npm run lint           # lint authored JS, MJS, CSS, and JSON files in website/ and website/demo/
+npm run format:check   # verify formatting with Biome without modifying files
+npm run format         # auto-format authored files in website/ and website/demo/ with Biome
+npm run typecheck      # typecheck JS SDK examples and unit tests against root tsconfig.json
 npm test
 npm run dev            # local preview with the Worker, at http://localhost:8787
 ```

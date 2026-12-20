@@ -33,7 +33,8 @@ export function transferFocus(fromEl, toEl) {
   const doc = getDoc(fromEl) || getDoc(toEl);
   const active = doc?.activeElement;
   if (!active) return false;
-  const withinFrom = active === fromEl || (typeof fromEl.contains === "function" && fromEl.contains(active));
+  const withinFrom =
+    active === fromEl || (typeof fromEl.contains === "function" && fromEl.contains(active));
   if (!withinFrom) return false;
   if (!isFocusable(toEl)) return false;
   toEl.focus();
@@ -92,7 +93,9 @@ export function captureFocusKey(container) {
   const doc = getDoc(container);
   const active = doc?.activeElement;
   if (!active) return null;
-  const within = active === container || (typeof container.contains === "function" && container.contains(active));
+  const within =
+    active === container ||
+    (typeof container.contains === "function" && container.contains(active));
   if (!within) return null;
   if (active.dataset?.focusKey) return active.dataset.focusKey;
   if (typeof active.getAttribute === "function") {
@@ -217,7 +220,10 @@ export function createDialogFocus({ container = null, fallback = null } = {}) {
     dialog.addEventListener("close", onClose, { once: true });
   }
 
-  function capture(dialog, { container: overrideContainer = null, trigger = null, focusKey: explicitFocusKey = null } = {}) {
+  function capture(
+    dialog,
+    { container: overrideContainer = null, trigger = null, focusKey: explicitFocusKey = null } = {},
+  ) {
     if (!dialog) return null;
     const doc = getDoc(dialog);
     const preferredContainer = resolveTarget(overrideContainer ?? container);
@@ -271,7 +277,10 @@ export function createDialogFocus({ container = null, fallback = null } = {}) {
     const doc = getDoc(dialog);
     const active = doc?.activeElement || null;
     const focusInDialog =
-      !active || active === doc?.body || active === doc?.documentElement || isWithin(dialog, active);
+      !active ||
+      active === doc?.body ||
+      active === doc?.documentElement ||
+      isWithin(dialog, active);
 
     detachCloseListener(dialog);
 

@@ -24,8 +24,16 @@ const ghRelease = {
   html_url: `https://github.com/${REPO}/releases/tag/flpw-test`,
   body: "Notes",
   assets: [
-    { name: PKG, size: 123, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-test/${PKG}` },
-    { name: "SHA256SUMS", size: 99, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-test/SHA256SUMS` },
+    {
+      name: PKG,
+      size: 123,
+      browser_download_url: `https://github.com/${REPO}/releases/download/flpw-test/${PKG}`,
+    },
+    {
+      name: "SHA256SUMS",
+      size: 99,
+      browser_download_url: `https://github.com/${REPO}/releases/download/flpw-test/SHA256SUMS`,
+    },
   ],
 };
 const draft = { ...ghRelease, tag_name: "draft-one", draft: true };
@@ -51,8 +59,10 @@ test("uses the site's /api/releases when it works, and asks GitHub nothing", asy
 
 test("falls back to GitHub's API when the site's copy fails, without eager SHA256SUMS fetches", async () => {
   const { fn, calls } = mock({
-    "/api/releases": () => Response.json({ error: "Couldn't reach GitHub: GitHub answered 403" }, { status: 502 }),
-    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json([ghRelease, draft]),
+    "/api/releases": () =>
+      Response.json({ error: "Couldn't reach GitHub: GitHub answered 403" }, { status: 502 }),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () =>
+      Response.json([ghRelease, draft]),
   });
   const got = await loadReleases(fn);
   assert.equal(got.source, "github");
@@ -63,7 +73,10 @@ test("falls back to GitHub's API when the site's copy fails, without eager SHA25
   assert.equal(r.assets.length, 2);
   assert.ok(r.assets.some((a) => a.name === "SHA256SUMS"));
   assert.ok(!("hasSums" in r));
-  assert.deepEqual(calls, ["/api/releases", `https://api.github.com/repos/${REPO}/releases?per_page=30`]);
+  assert.deepEqual(calls, [
+    "/api/releases",
+    `https://api.github.com/repos/${REPO}/releases?per_page=30`,
+  ]);
   assert.ok(!calls.some((u) => u.includes("SHA256SUMS")));
 });
 
@@ -76,8 +89,16 @@ test("GitHub fallback makes 0 SHA256SUMS requests even with 30 releases (regress
       tag_name: tag,
       name: tag,
       assets: [
-        { name: pkg, size: 123, browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/${pkg}` },
-        { name: "SHA256SUMS", size: 99, browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/SHA256SUMS` },
+        {
+          name: pkg,
+          size: 123,
+          browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/${pkg}`,
+        },
+        {
+          name: "SHA256SUMS",
+          size: 99,
+          browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/SHA256SUMS`,
+        },
       ],
     };
   });
@@ -94,15 +115,21 @@ test("GitHub fallback makes 0 SHA256SUMS requests even with 30 releases (regress
 
 test("when both fail, the error names both causes", async () => {
   const { fn } = mock({
-    "/api/releases": () => Response.json({ error: "Couldn't reach GitHub: GitHub answered 403" }, { status: 502 }),
-    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => new Response("{}", { status: 403 }),
+    "/api/releases": () =>
+      Response.json({ error: "Couldn't reach GitHub: GitHub answered 403" }, { status: 502 }),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () =>
+      new Response("{}", { status: 403 }),
   });
-  await assert.rejects(loadReleases(fn), /GitHub answered 403.*asking GitHub directly: GitHub answered 403/);
+  await assert.rejects(
+    loadReleases(fn),
+    /GitHub answered 403.*asking GitHub directly: GitHub answered 403/,
+  );
 });
 
 test("loadPackageSha256 resolves and caches checksum on demand", async () => {
   const { fn, calls } = mock({
-    "/api/download/flpw-test/SHA256SUMS": () => new Response(`${SUM}  ${PKG}\n${"b".repeat(64)}  other.zip\n`),
+    "/api/download/flpw-test/SHA256SUMS": () =>
+      new Response(`${SUM}  ${PKG}\n${"b".repeat(64)}  other.zip\n`),
   });
   const release = {
     tag: "flpw-test",
@@ -134,7 +161,8 @@ test("loadPackageSha256 skips fetch when SHA256SUMS asset is absent", async () =
 
 test("loadPackageSha256 throws on HTTP error or network failure when SHA256SUMS is listed", async () => {
   const { fn } = mock({
-    "/api/download/flpw-test/SHA256SUMS": () => Response.json({ error: "GitHub answered 502 for SHA256SUMS" }, { status: 502 }),
+    "/api/download/flpw-test/SHA256SUMS": () =>
+      Response.json({ error: "GitHub answered 502 for SHA256SUMS" }, { status: 502 }),
   });
   const release = {
     tag: "flpw-test",
@@ -152,8 +180,19 @@ test("loadPackageSha256 throws on HTTP error or network failure when SHA256SUMS 
 });
 
 test("view=installer requests /api/releases?view=installer", async () => {
-  const slim = [{ tag: "flpw-test", name: "flpw-test", prerelease: false, date: "2026-12-07T00:00:00Z", package: { name: PKG, size: 123 }, hasSums: true }];
-  const { fn, calls } = mock({ "/api/releases?view=installer": () => Response.json({ releases: slim }) });
+  const slim = [
+    {
+      tag: "flpw-test",
+      name: "flpw-test",
+      prerelease: false,
+      date: "2026-12-07T00:00:00Z",
+      package: { name: PKG, size: 123 },
+      hasSums: true,
+    },
+  ];
+  const { fn, calls } = mock({
+    "/api/releases?view=installer": () => Response.json({ releases: slim }),
+  });
   const got = await loadReleases(fn, { view: "installer" });
   assert.equal(got.source, "site");
   assert.deepEqual(got.releases, slim);
@@ -168,8 +207,10 @@ test("view=installer requests /api/releases?view=installer", async () => {
 test("view=installer falls back to GitHub and trims to installer fields without eager SHA256SUMS fetches", async () => {
   const noPkg = { ...ghRelease, tag_name: "flpw-empty", name: "flpw-empty", assets: [] };
   const { fn, calls } = mock({
-    "/api/releases?view=installer": () => Response.json({ error: "Couldn't reach GitHub: GitHub answered 403" }, { status: 502 }),
-    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json([ghRelease, draft, noPkg]),
+    "/api/releases?view=installer": () =>
+      Response.json({ error: "Couldn't reach GitHub: GitHub answered 403" }, { status: 502 }),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () =>
+      Response.json([ghRelease, draft, noPkg]),
   });
   const got = await loadReleases(fn, { view: "installer" });
   assert.equal(got.source, "github");
@@ -193,7 +234,10 @@ test("view=installer falls back to GitHub and trims to installer fields without 
       hasSums: false,
     },
   ]);
-  assert.deepEqual(calls, ["/api/releases?view=installer", `https://api.github.com/repos/${REPO}/releases?per_page=30`]);
+  assert.deepEqual(calls, [
+    "/api/releases?view=installer",
+    `https://api.github.com/repos/${REPO}/releases?per_page=30`,
+  ]);
   assert.ok(!calls.some((u) => u.includes("SHA256SUMS")));
 });
 
@@ -223,8 +267,16 @@ test("GitHub fallback classifies dev, rc, and release channels and resolves flpw
     html_url: `https://github.com/${REPO}/releases/tag/flpw-dev`,
     body: "Unreleased notes",
     assets: [
-      { name: devPkg, size: 456, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/${devPkg}` },
-      { name: "SHA256SUMS", size: 99, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/SHA256SUMS` },
+      {
+        name: devPkg,
+        size: 456,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/${devPkg}`,
+      },
+      {
+        name: "SHA256SUMS",
+        size: 99,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/SHA256SUMS`,
+      },
     ],
   };
   const rcGh = {
@@ -235,7 +287,8 @@ test("GitHub fallback classifies dev, rc, and release channels and resolves flpw
   };
   const { fn } = mock({
     "/api/releases?view=installer": () => Response.json({ error: "rate limited" }, { status: 502 }),
-    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json([devGh, rcGh, ghRelease]),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () =>
+      Response.json([devGh, rcGh, ghRelease]),
     "/api/download/flpw-dev/SHA256SUMS": () => new Response(`${devSum}  ${devPkg}\n`),
   });
   const got = await loadReleases(fn, { view: "installer" });
@@ -371,7 +424,8 @@ test("loadReleaseNotes fetches /api/releases/<tag>/notes, caches notes and url o
 test("loadReleaseNotes falls back to GitHub single-release tag endpoint on HTTP 502 and truncates to 20,000 chars", async () => {
   const longBody = "A".repeat(25000);
   const { fn, calls } = mock({
-    "/api/releases/flpw-test/notes": () => Response.json({ error: "Couldn't reach GitHub" }, { status: 502 }),
+    "/api/releases/flpw-test/notes": () =>
+      Response.json({ error: "Couldn't reach GitHub" }, { status: 502 }),
     [`https://api.github.com/repos/${REPO}/releases/tags/flpw-test`]: () =>
       Response.json({ ...ghRelease, body: longBody }),
   });
@@ -393,9 +447,13 @@ test("loadReleaseNotes falls back to GitHub single-release tag endpoint on HTTP 
 test("loadReleaseNotes throws naming both causes when both site and GitHub fail", async () => {
   const { fn } = mock({
     "/api/releases/flpw-test/notes": () => Response.json({ error: "Worker 502" }, { status: 502 }),
-    [`https://api.github.com/repos/${REPO}/releases/tags/flpw-test`]: () => new Response("{}", { status: 403 }),
+    [`https://api.github.com/repos/${REPO}/releases/tags/flpw-test`]: () =>
+      new Response("{}", { status: 403 }),
   });
-  await assert.rejects(loadReleaseNotes({ tag: "flpw-test" }, fn), /Worker 502.*asking GitHub directly: GitHub answered 403/);
+  await assert.rejects(
+    loadReleaseNotes({ tag: "flpw-test" }, fn),
+    /Worker 502.*asking GitHub directly: GitHub answered 403/,
+  );
 });
 
 test("GitHub fallback trimRelease parses valid sha256 asset.digest into lowercase asset.sha256", async () => {

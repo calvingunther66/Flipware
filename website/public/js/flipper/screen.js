@@ -46,16 +46,24 @@ export const LCD_THEMES = Object.freeze({
 });
 
 export function isVerticalOrientation(orientation) {
-  return orientation === SCREEN_ORIENTATION.VERTICAL || orientation === SCREEN_ORIENTATION.VERTICAL_FLIP;
+  return (
+    orientation === SCREEN_ORIENTATION.VERTICAL || orientation === SCREEN_ORIENTATION.VERTICAL_FLIP
+  );
 }
 
 // Decode a 1024-byte Flipper framebuffer into an RGBA Uint8ClampedArray with
 // the oriented width and height.
-export function decodeFrameToRgba(data, orientation = SCREEN_ORIENTATION.HORIZONTAL, out = null, ink = INK) {
+export function decodeFrameToRgba(
+  data,
+  orientation = SCREEN_ORIENTATION.HORIZONTAL,
+  out = null,
+  ink = INK,
+) {
   const vertical = isVerticalOrientation(orientation);
   const width = vertical ? SCREEN_HEIGHT : SCREEN_WIDTH;
   const height = vertical ? SCREEN_WIDTH : SCREEN_HEIGHT;
-  const rgba = out && out.length === width * height * 4 ? out : new Uint8ClampedArray(width * height * 4);
+  const rgba =
+    out && out.length === width * height * 4 ? out : new Uint8ClampedArray(width * height * 4);
   const pixelInk = ink && ink.length >= 4 ? ink : INK;
   rgba.fill(0);
 
@@ -96,7 +104,12 @@ export function decodeFrameToRgba(data, orientation = SCREEN_ORIENTATION.HORIZON
 
 const imageDataCache = new WeakMap();
 
-export function renderScreenFrame(canvas, data, orientation = SCREEN_ORIENTATION.HORIZONTAL, ink = INK) {
+export function renderScreenFrame(
+  canvas,
+  data,
+  orientation = SCREEN_ORIENTATION.HORIZONTAL,
+  ink = INK,
+) {
   if (!canvas || !data || data.length < FRAME_BYTES) return false;
   const vertical = isVerticalOrientation(orientation);
   const width = vertical ? SCREEN_HEIGHT : SCREEN_WIDTH;
@@ -114,7 +127,8 @@ export function renderScreenFrame(canvas, data, orientation = SCREEN_ORIENTATION
     cached = { width, height, imageData: ctx.createImageData(width, height) };
     imageDataCache.set(canvas, cached);
   }
-  const pixelInk = ink && !Array.isArray(ink) && !ArrayBuffer.isView(ink) && ink.ink ? ink.ink : ink;
+  const pixelInk =
+    ink && !Array.isArray(ink) && !ArrayBuffer.isView(ink) && ink.ink ? ink.ink : ink;
   decodeFrameToRgba(data, orientation, cached.imageData.data, pixelInk);
   ctx.putImageData(cached.imageData, 0, 0);
   return true;
@@ -201,7 +215,9 @@ export function exportScaledPngBlob(canvas, scale = 4, { bg = "#c5d1be" } = {}) 
 // matching canvas_draw_xbm in applications/services/rpc/rpc_gui.c.
 export function encodePixelsToXbm(pixels, width = SCREEN_WIDTH, height = SCREEN_HEIGHT) {
   if (!pixels || pixels.length < width * height) {
-    throw new Error(`Expected at least ${width * height} pixels (got ${pixels ? pixels.length : 0})`);
+    throw new Error(
+      `Expected at least ${width * height} pixels (got ${pixels ? pixels.length : 0})`,
+    );
   }
   const bytesPerRow = Math.ceil(width / 8);
   const out = new Uint8Array(bytesPerRow * height);
@@ -237,8 +253,14 @@ export function encodeImageDataToXbm(imageData, threshold = 128) {
 }
 
 // Format a raw XBM byte buffer as a standard C-header .xbm text file.
-export function formatXbmFile(xbmBytes, name = "flipware_paint", width = SCREEN_WIDTH, height = SCREEN_HEIGHT) {
-  const safeName = String(name || "flipware_paint").replace(/[^a-zA-Z0-9_]/g, "_") || "flipware_paint";
+export function formatXbmFile(
+  xbmBytes,
+  name = "flipware_paint",
+  width = SCREEN_WIDTH,
+  height = SCREEN_HEIGHT,
+) {
+  const safeName =
+    String(name || "flipware_paint").replace(/[^a-zA-Z0-9_]/g, "_") || "flipware_paint";
   const lines = [
     `#define ${safeName}_width ${width}`,
     `#define ${safeName}_height ${height}`,
@@ -260,7 +282,9 @@ export function formatXbmFile(xbmBytes, name = "flipware_paint", width = SCREEN_
 // scripts/asset_packer.py).
 export function encodeXbmToBm(xbmBytes) {
   if (!(xbmBytes instanceof Uint8Array) || xbmBytes.length !== FRAME_BYTES) {
-    throw new Error(`Expected ${FRAME_BYTES}-byte XBM buffer (got ${xbmBytes ? xbmBytes.length : 0})`);
+    throw new Error(
+      `Expected ${FRAME_BYTES}-byte XBM buffer (got ${xbmBytes ? xbmBytes.length : 0})`,
+    );
   }
   const out = new Uint8Array(1 + FRAME_BYTES);
   out[0] = 0x00;
