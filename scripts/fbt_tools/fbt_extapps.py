@@ -3,7 +3,6 @@ import os
 import pathlib
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
 
 import SCons.Warnings
 from ansi.color import fg
@@ -24,9 +23,9 @@ _FAP_FILEASSETS_SECTION = ".fapassets"
 @dataclass
 class FlipperExternalAppInfo:
     app: FlipperApplication
-    compact: Optional[File] = None
-    debug: Optional[File] = None
-    validator: Optional[Entry] = None
+    compact: File | None = None
+    debug: File | None = None
+    validator: Entry | None = None
     # List of tuples (dist_to_sd, path)
     dist_entries: list[tuple[bool, str]] = field(default_factory=list)
 
@@ -567,8 +566,8 @@ def generate_embed_app_metadata_actions(source, target, env, for_signature):
 
 @dataclass
 class AppDeploymentComponents:
-    deploy_sources: Dict[str, object] = field(default_factory=dict)
-    validators: List[object] = field(default_factory=list)
+    deploy_sources: dict[str, object] = field(default_factory=dict)
+    validators: list[object] = field(default_factory=list)
     extra_launch_args: str = ""
 
     def add_app(self, app_artifacts):

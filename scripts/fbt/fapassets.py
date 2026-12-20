@@ -1,7 +1,7 @@
 import hashlib
 import os
 import struct
-from typing import TypedDict, List
+from typing import TypedDict
 
 
 class File(TypedDict):
@@ -32,7 +32,7 @@ class FileBundler:
       u8[] file_content
     """
 
-    def __init__(self, assets_dirs: List[object]):
+    def __init__(self, assets_dirs: list[object]):
         self.src_dirs = list(assets_dirs)
 
     def _gather(self, directory_path: str):

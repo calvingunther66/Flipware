@@ -1,5 +1,4 @@
 from dataclasses import dataclass, field
-from typing import Dict, Optional
 
 import gdb
 
@@ -27,7 +26,7 @@ class VersionData:
     firmware_origin: str = ""
     git_origin: str = ""
     # More fields may be added in the future
-    extra: Optional[Dict[str, str]] = field(default_factory=dict)
+    extra: dict[str, str] | None = field(default_factory=dict)
 
 
 class VersionLoader:
@@ -89,7 +88,7 @@ class FlipperFwVersion(gdb.Command):
     """Print the version of Flipper's firmware."""
 
     def __init__(self):
-        super(FlipperFwVersion, self).__init__("fw-version", gdb.COMMAND_USER)
+        super().__init__("fw-version", gdb.COMMAND_USER)
 
     def invoke(self, arg, from_tty):
         void_ptr_type = gdb.lookup_type("void").pointer().pointer()

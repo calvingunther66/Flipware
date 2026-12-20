@@ -3,7 +3,7 @@
 import json
 import os
 import subprocess
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 from flipper.app import App
 
@@ -44,8 +44,8 @@ class GitVersion:
         version = tag or "flpw-dev"
 
         if "SOURCE_DATE_EPOCH" in os.environ:
-            commit_date = datetime.utcfromtimestamp(
-                int(os.environ["SOURCE_DATE_EPOCH"])
+            commit_date = datetime.fromtimestamp(
+                int(os.environ["SOURCE_DATE_EPOCH"]), tz=timezone.utc
             )
         else:
             commit_date = datetime.strptime(
@@ -158,7 +158,7 @@ class Main(App):
         try:
             with open(version_header_name, "r") as file:
                 current_version_info = file.read()
-        except EnvironmentError as e:
+        except OSError as e:
             if self.args.debug:
                 print(e)
 

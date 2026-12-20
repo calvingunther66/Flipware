@@ -6,7 +6,6 @@ import os
 import posixpath
 import sys
 import time
-from typing import Optional
 
 import serial
 
@@ -235,7 +234,7 @@ class FlipperStorage:
         self,
         filename_from: str,
         filename_to: str,
-        exists: Optional[bool] = None,
+        exists: bool | None = None,
     ):
         """Send file from local device to Flipper"""
         if exists is None:
@@ -438,7 +437,7 @@ class FlipperStorageOperations:
             self.storage.send_file(local_file_path, flipper_file_path, exists=exists)
 
     # make directory with exist check
-    def mkpath(self, flipper_dir_path: str, verified_dirs: Optional[set[str]] = None):
+    def mkpath(self, flipper_dir_path: str, verified_dirs: set[str] | None = None):
         normalized_path = flipper_dir_path.rstrip("/") or (
             "/" if flipper_dir_path.startswith("/") else ""
         )

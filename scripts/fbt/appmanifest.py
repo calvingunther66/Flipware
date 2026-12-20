@@ -1,8 +1,9 @@
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Callable, ClassVar, List, Optional, Tuple, Union
+from typing import ClassVar, Optional
 
 try:
     from fbt.util import resolve_real_dir_node
@@ -44,52 +45,52 @@ class FlipperApplication:
     @dataclass
     class Library:
         name: str
-        fap_include_paths: List[str] = field(default_factory=lambda: ["."])
-        sources: List[str] = field(default_factory=lambda: ["*.c*"])
-        cflags: List[str] = field(default_factory=list)
-        cdefines: List[str] = field(default_factory=list)
-        cincludes: List[str] = field(default_factory=list)
+        fap_include_paths: list[str] = field(default_factory=lambda: ["."])
+        sources: list[str] = field(default_factory=lambda: ["*.c*"])
+        cflags: list[str] = field(default_factory=list)
+        cdefines: list[str] = field(default_factory=list)
+        cincludes: list[str] = field(default_factory=list)
 
     appid: str
     apptype: FlipperAppType
-    name: Optional[str] = ""
-    entry_point: Optional[str] = None
-    flags: List[str] = field(default_factory=lambda: ["Default"])
-    cdefines: List[str] = field(default_factory=list)
-    requires: List[str] = field(default_factory=list)
-    conflicts: List[str] = field(default_factory=list)
-    provides: List[str] = field(default_factory=list)
+    name: str | None = ""
+    entry_point: str | None = None
+    flags: list[str] = field(default_factory=lambda: ["Default"])
+    cdefines: list[str] = field(default_factory=list)
+    requires: list[str] = field(default_factory=list)
+    conflicts: list[str] = field(default_factory=list)
+    provides: list[str] = field(default_factory=list)
     stack_size: int = 2048
-    icon: Optional[str] = None
+    icon: str | None = None
     order: int = 0
-    sdk_headers: List[str] = field(default_factory=list)
-    targets: List[str] = field(default_factory=lambda: ["all"])
-    resources: Optional[str] = None
+    sdk_headers: list[str] = field(default_factory=list)
+    targets: list[str] = field(default_factory=lambda: ["all"])
+    resources: str | None = None
 
     # .fap-specific
-    sources: List[str] = field(default_factory=lambda: ["*.c*"])
-    cflags: List[str] = field(default_factory=list)
-    fap_version: Union[str, Tuple[int]] = "0.1"
-    fap_icon: Optional[str] = None
-    fap_libs: List[str] = field(default_factory=list)
+    sources: list[str] = field(default_factory=lambda: ["*.c*"])
+    cflags: list[str] = field(default_factory=list)
+    fap_version: str | tuple[int] = "0.1"
+    fap_icon: str | None = None
+    fap_libs: list[str] = field(default_factory=list)
     fap_category: str = ""
     fap_description: str = ""
     fap_author: str = ""
     fap_weburl: str = ""
-    fap_icon_assets: Optional[str] = None
-    fap_icon_assets_symbol: Optional[str] = None
-    fap_extbuild: List[ExternallyBuiltFile] = field(default_factory=list)
-    fap_private_libs: List[Library] = field(default_factory=list)
-    fap_file_assets: Optional[str] = None
+    fap_icon_assets: str | None = None
+    fap_icon_assets_symbol: str | None = None
+    fap_extbuild: list[ExternallyBuiltFile] = field(default_factory=list)
+    fap_private_libs: list[Library] = field(default_factory=list)
+    fap_file_assets: str | None = None
     fal_embedded: bool = False
     # Internally used by fbt
     _appmanager: Optional["AppManager"] = None
-    _appdir: Optional[object] = None
-    _apppath: Optional[str] = None
-    _plugins: List["FlipperApplication"] = field(default_factory=list)
-    _assets_dirs: List[object] = field(default_factory=list)
-    _section_fapmeta: Optional[object] = None
-    _section_fapfileassets: Optional[object] = None
+    _appdir: object | None = None
+    _apppath: str | None = None
+    _plugins: list["FlipperApplication"] = field(default_factory=list)
+    _assets_dirs: list[object] = field(default_factory=list)
+    _section_fapmeta: object | None = None
+    _section_fapfileassets: object | None = None
 
     @property
     def embeds_plugins(self):
@@ -226,8 +227,8 @@ class AppManager:
     def filter_apps(
         self,
         *,
-        applist: List[str],
-        ext_applist: List[str],
+        applist: list[str],
+        ext_applist: list[str],
         hw_target: str,
         skip_external: bool = False,
     ):
@@ -276,9 +277,9 @@ class AppBuildset:
         self,
         appmgr: AppManager,
         hw_target: str,
-        appnames: List[str],
+        appnames: list[str],
         *,
-        extra_ext_appnames: List[str],
+        extra_ext_appnames: list[str],
         skip_external: bool = False,
         message_writer: Callable | None = None,
     ):
@@ -311,7 +312,7 @@ class AppBuildset:
     def _check_if_app_target_supported(self, app_name: str):
         return self.appmgr.get(app_name).supports_hardware_target(self.hw_target)
 
-    def _get_app_depends(self, app_name: str) -> List[str]:
+    def _get_app_depends(self, app_name: str) -> list[str]:
         app_def = self.appmgr.get(app_name)
 
         # Skip app if its target is not supported by the target we are building for

@@ -5,7 +5,6 @@ import re
 import socket
 import subprocess
 import time
-import typing
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
@@ -60,14 +59,14 @@ class OpenOCDInterface:
     name: str
     config_file: str
     serial_cmd: str
-    additional_args: typing.Optional[list[str]] = field(default_factory=list)
+    additional_args: list[str] | None = field(default_factory=list)
 
 
 class OpenOCDProgrammer(Programmer):
     def __init__(self, interface: OpenOCDInterface):
         self.interface = interface
         self.logger = self.root_logger.getChild("OpenOCD")
-        self.serial: typing.Optional[str] = None
+        self.serial: str | None = None
 
     def _add_file(self, params: list[str], file: str):
         params += ["-f", file]
@@ -242,7 +241,7 @@ class BlackmagicProgrammer(Programmer):
         self.port_resolver = port_resolver
         self.name = name
         self.logger = self.root_logger.getChild(f"Blackmagic{name}")
-        self.port: typing.Optional[str] = None
+        self.port: str | None = None
 
     def _add_command(self, params: list[str], command: str):
         params.append("-ex")

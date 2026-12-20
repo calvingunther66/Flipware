@@ -1,6 +1,5 @@
 import logging
 import os
-import typing
 from enum import Enum
 
 from flipper.utils.programmer import Programmer
@@ -21,8 +20,8 @@ class OpenOCDProgrammer(Programmer):
     def __init__(
         self,
         interface: str = "interface/cmsis-dap.cfg",
-        port_base: typing.Union[int, None] = None,
-        serial: typing.Union[str, None] = None,
+        port_base: int | None = None,
+        serial: str | None = None,
     ):
         super().__init__()
 

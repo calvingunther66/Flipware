@@ -3,7 +3,6 @@
 
 from enum import Enum
 from dataclasses import dataclass
-from typing import Tuple
 from array import array
 
 
@@ -14,7 +13,7 @@ class OBException(ValueError):
 @dataclass
 class OBParams:
     word_idx: int
-    bits: Tuple[int, int]
+    bits: tuple[int, int]
     name: str
 
 
