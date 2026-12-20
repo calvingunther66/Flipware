@@ -185,6 +185,80 @@ static uint8_t menu_helper_dolphin_level(void) {
     return level;
 }
 
+static void menu_helper_input_horizontal(MenuModel* model, InputKey key) {
+    size_t count = MenuItemArray_size(model->items);
+    if(count == 0) return;
+
+    size_t position = model->position;
+    size_t vertical_offset = model->vertical_offset;
+
+    switch(key) {
+    case InputKeyLeft:
+        if(position > 0) {
+            position--;
+            if(vertical_offset && vertical_offset == position) {
+                vertical_offset--;
+            }
+        } else {
+            position = count - 1;
+            vertical_offset = count - 8;
+        }
+        model->vertical_offset = vertical_offset;
+        break;
+    case InputKeyRight:
+        if(position < count - 1) {
+            position++;
+            if(vertical_offset < count - 8 && vertical_offset == position - 7) {
+                vertical_offset++;
+            }
+        } else {
+            position = 0;
+            vertical_offset = 0;
+        }
+        model->vertical_offset = vertical_offset;
+        break;
+    default:
+        break;
+    }
+
+    menu_model_set_position(model, position);
+}
+
+static void menu_helper_input_two_column(MenuModel* model, InputKey key, size_t column_height) {
+    size_t count = MenuItemArray_size(model->items);
+    if(count == 0 || column_height == 0) return;
+
+    size_t position = model->position;
+    switch(key) {
+    case InputKeyUp:
+        if(position > 0) {
+            position--;
+        } else {
+            position = count - 1;
+        }
+        break;
+    case InputKeyDown:
+        if(position < count - 1) {
+            position++;
+        } else {
+            position = 0;
+        }
+        break;
+    case InputKeyLeft:
+    case InputKeyRight:
+        if((position % (column_height * 2)) < column_height) {
+            position = position + column_height;
+        } else {
+            position = position - column_height;
+        }
+        break;
+    default:
+        break;
+    }
+
+    menu_model_set_position(model, position);
+}
+
 static const MenuStyleHelpers menu_style_helpers = {
     .items_count = menu_helper_items_count,
     .get_item = menu_helper_get_item,
@@ -198,6 +272,8 @@ static const MenuStyleHelpers menu_style_helpers = {
     .centered_icon_scaled = menu_centered_icon_scaled,
     .set_orientation = canvas_set_orientation,
     .dolphin_level = menu_helper_dolphin_level,
+    .input_horizontal = menu_helper_input_horizontal,
+    .input_two_column = menu_helper_input_two_column,
 };
 
 static MenuStyle menu_normalize_style(MenuStyle style) {

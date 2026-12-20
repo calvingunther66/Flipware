@@ -12,7 +12,7 @@ extern "C" {
 #endif
 
 #define MENU_STYLE_PLUGIN_APP_ID      "gui"
-#define MENU_STYLE_PLUGIN_API_VERSION 1
+#define MENU_STYLE_PLUGIN_API_VERSION 2
 
 typedef struct MenuModel MenuModel;
 typedef struct MenuItem MenuItem;
@@ -44,6 +44,8 @@ typedef struct {
         size_t height_scale);
     void (*set_orientation)(Canvas* canvas, CanvasOrientation orientation);
     uint8_t (*dolphin_level)(void);
+    void (*input_horizontal)(MenuModel* model, InputKey key);
+    void (*input_two_column)(MenuModel* model, InputKey key, size_t column_height);
 } MenuStyleHelpers;
 
 typedef struct {

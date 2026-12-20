@@ -709,11 +709,203 @@ static void test_rapid_open_close_stress(void) {
     printf("ok: test_rapid_open_close_stress (40 iterations)\n");
 }
 
+static void test_helper_input_horizontal(void) {
+    momentum_settings.menu_style = MenuStyleList;
+
+    /* Empty list must be a safe no-op */
+    Menu* menu = menu_alloc();
+    View* view = menu_get_view(menu);
+    with_view_model(
+        view,
+        MenuModel * model,
+        {
+            menu_style_helpers.input_horizontal(model, InputKeyLeft);
+            assert(model->position == 0);
+            assert(model->vertical_offset == 0);
+            menu_style_helpers.input_horizontal(model, InputKeyRight);
+            assert(model->position == 0);
+            assert(model->vertical_offset == 0);
+        },
+        false);
+
+    /* Populate 10 items to exercise wrap-around and vertical_offset tracking */
+    for(uint32_t i = 0; i < 10; i++) {
+        menu_add_item(menu, "Item", NULL, i, NULL, NULL);
+    }
+
+    with_view_model(
+        view,
+        MenuModel * model,
+        {
+            /* Wrap-around Left from 0 -> count - 1 (9), vertical_offset -> count - 8 (2) */
+            menu_style_helpers.input_horizontal(model, InputKeyLeft);
+            assert(model->position == 9);
+            assert(model->vertical_offset == 2);
+
+            /* Wrap-around Right from 9 -> 0, vertical_offset -> 0 */
+            menu_style_helpers.input_horizontal(model, InputKeyRight);
+            assert(model->position == 0);
+            assert(model->vertical_offset == 0);
+
+            /* Unhandled keys leave state unchanged */
+            menu_style_helpers.input_horizontal(model, InputKeyUp);
+            menu_style_helpers.input_horizontal(model, InputKeyDown);
+            assert(model->position == 0);
+            assert(model->vertical_offset == 0);
+
+            /* Step Right 0 -> 9 and verify vertical_offset increments at 7 and 8 */
+            for(size_t step = 1; step <= 6; step++) {
+                menu_style_helpers.input_horizontal(model, InputKeyRight);
+                assert(model->position == step);
+                assert(model->vertical_offset == 0);
+            }
+            menu_style_helpers.input_horizontal(model, InputKeyRight);
+            assert(model->position == 7);
+            assert(model->vertical_offset == 1);
+
+            menu_style_helpers.input_horizontal(model, InputKeyRight);
+            assert(model->position == 8);
+            assert(model->vertical_offset == 2);
+
+            menu_style_helpers.input_horizontal(model, InputKeyRight);
+            assert(model->position == 9);
+            assert(model->vertical_offset == 2);
+
+            /* Step Left 9 -> 0 and verify vertical_offset decrements at 2 and 1 */
+            for(size_t expected = 8; expected >= 3; expected--) {
+                menu_style_helpers.input_horizontal(model, InputKeyLeft);
+                assert(model->position == expected);
+                assert(model->vertical_offset == 2);
+            }
+            menu_style_helpers.input_horizontal(model, InputKeyLeft);
+            assert(model->position == 2);
+            assert(model->vertical_offset == 1);
+
+            menu_style_helpers.input_horizontal(model, InputKeyLeft);
+            assert(model->position == 1);
+            assert(model->vertical_offset == 0);
+
+            menu_style_helpers.input_horizontal(model, InputKeyLeft);
+            assert(model->position == 0);
+            assert(model->vertical_offset == 0);
+        },
+        false);
+
+    menu_free(menu);
+    printf("ok: test_helper_input_horizontal\n");
+}
+
+static void test_helper_input_two_column(void) {
+    momentum_settings.menu_style = MenuStyleList;
+
+    /* Empty list must be a safe no-op for all heights including 0 */
+    Menu* menu = menu_alloc();
+    View* view = menu_get_view(menu);
+    with_view_model(
+        view,
+        MenuModel * model,
+        {
+            menu_style_helpers.input_two_column(model, InputKeyUp, 8);
+            menu_style_helpers.input_two_column(model, InputKeyDown, 8);
+            menu_style_helpers.input_two_column(model, InputKeyLeft, 8);
+            menu_style_helpers.input_two_column(model, InputKeyRight, 5);
+            menu_style_helpers.input_two_column(model, InputKeyRight, 0);
+            assert(model->position == 0);
+        },
+        false);
+
+    /* Column height 8 (Compact) with 20 items: complete page 0 (0..15), incomplete page 1 (16..19) */
+    for(uint32_t i = 0; i < 20; i++) {
+        menu_add_item(menu, "Item", NULL, i, NULL, NULL);
+    }
+
+    with_view_model(
+        view,
+        MenuModel * model,
+        {
+            /* Zero column height guard on non-empty list */
+            menu_style_helpers.input_two_column(model, InputKeyLeft, 0);
+            menu_style_helpers.input_two_column(model, InputKeyRight, 0);
+            menu_style_helpers.input_two_column(model, InputKeyDown, 0);
+            menu_style_helpers.input_two_column(model, InputKeyUp, 0);
+            assert(model->position == 0);
+
+            /* Up/Down wrap-around */
+            menu_style_helpers.input_two_column(model, InputKeyUp, 8);
+            assert(model->position == 19);
+            menu_style_helpers.input_two_column(model, InputKeyDown, 8);
+            assert(model->position == 0);
+            menu_style_helpers.input_two_column(model, InputKeyDown, 8);
+            assert(model->position == 1);
+            menu_style_helpers.input_two_column(model, InputKeyUp, 8);
+            assert(model->position == 0);
+
+            /* Column toggle on complete page (height 8) */
+            menu_model_set_position(model, 2);
+            menu_style_helpers.input_two_column(model, InputKeyRight, 8);
+            assert(model->position == 10);
+            menu_style_helpers.input_two_column(model, InputKeyLeft, 8);
+            assert(model->position == 2);
+            menu_style_helpers.input_two_column(model, InputKeyLeft, 8);
+            assert(model->position == 10);
+            menu_style_helpers.input_two_column(model, InputKeyRight, 8);
+            assert(model->position == 2);
+
+            /* Incomplete right column (17 + 8 = 25 >= 20 -> stays at 17) */
+            menu_model_set_position(model, 17);
+            menu_style_helpers.input_two_column(model, InputKeyRight, 8);
+            assert(model->position == 17);
+            menu_style_helpers.input_two_column(model, InputKeyLeft, 8);
+            assert(model->position == 17);
+        },
+        false);
+
+    menu_free(menu);
+
+    /* Column height 5 (C64) with 12 items: complete page 0 (0..9), incomplete page 1 (10..11) */
+    menu = menu_alloc();
+    view = menu_get_view(menu);
+    for(uint32_t i = 0; i < 12; i++) {
+        menu_add_item(menu, "Item", NULL, i, NULL, NULL);
+    }
+
+    with_view_model(
+        view,
+        MenuModel * model,
+        {
+            /* Up/Down wrap-around */
+            menu_style_helpers.input_two_column(model, InputKeyUp, 5);
+            assert(model->position == 11);
+            menu_style_helpers.input_two_column(model, InputKeyDown, 5);
+            assert(model->position == 0);
+
+            /* Column toggle on complete page (height 5) */
+            menu_model_set_position(model, 2);
+            menu_style_helpers.input_two_column(model, InputKeyRight, 5);
+            assert(model->position == 7);
+            menu_style_helpers.input_two_column(model, InputKeyLeft, 5);
+            assert(model->position == 2);
+
+            /* Incomplete right column (11 + 5 = 16 >= 12 -> stays at 11) */
+            menu_model_set_position(model, 11);
+            menu_style_helpers.input_two_column(model, InputKeyRight, 5);
+            assert(model->position == 11);
+            menu_style_helpers.input_two_column(model, InputKeyLeft, 5);
+            assert(model->position == 11);
+        },
+        false);
+
+    menu_free(menu);
+    printf("ok: test_helper_input_two_column\n");
+}
+
 int main(void) {
     g_main_thread = pthread_self();
     test_enter_non_blocking_and_async_load();
     test_input_style_switches();
     test_missing_plugin_fallback_and_single_retry();
     test_rapid_open_close_stress();
+    test_helper_input_horizontal();
+    test_helper_input_two_column();
     return 0;
 }
