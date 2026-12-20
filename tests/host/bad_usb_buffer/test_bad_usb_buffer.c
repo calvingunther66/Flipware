@@ -651,17 +651,29 @@ static void test_ducky_lang_aliases_and_direct_names(void) {
     assert(r.keys_pressed == 1);
     assert(g_hid.keys[0] == HID_KEYBOARD_O);
 
+    const char* s_jp = "DUCKY_LANG jp\nSTRING \\_|@\n";
+    r = run_script((const uint8_t*)s_jp, strlen(s_jp), false, NULL, false, 0);
+    assert(!r.hit_error);
+    assert(r.keys_pressed == 4);
+    assert(g_hid.keys[0] == 0x0087); /* HID_KEYBOARD_INTERNATIONAL_1 (\) */
+    assert(g_hid.keys[1] == (KEY_MOD_LEFT_SHIFT | 0x0087)); /* Shift + INTL_1 (_) */
+    assert(g_hid.keys[2] == (KEY_MOD_LEFT_SHIFT | 0x0089)); /* Shift + INTL_3 (|) */
+    assert(g_hid.keys[3] == 0x002f); /* HID_KEYBOARD_OPEN_BRACKET (@ on JIS layout) */
+
+    const char* s_ja_jp = "DUCKY_LANG ja-JP\nSTRING \\|\n";
+    r = run_script((const uint8_t*)s_ja_jp, strlen(s_ja_jp), false, NULL, false, 0);
+    assert(!r.hit_error);
+    assert(r.keys_pressed == 2);
+    assert(g_hid.keys[0] == 0x0087);
+    assert(g_hid.keys[1] == (KEY_MOD_LEFT_SHIFT | 0x0089));
+
     /* Verify every bundled alias in ducky_layout_aliases[] loads a real 256-byte .kl file */
     BadUsbScript* bad_usb = calloc(1, sizeof(BadUsbScript));
     assert(bad_usb != NULL);
     bad_usb_script_set_default_keyboard_layout(bad_usb);
     for(size_t i = 0; i < COUNT_OF(ducky_layout_aliases); i++) {
         bool ok = ducky_set_keyboard_layout(bad_usb, ducky_layout_aliases[i].alias);
-        if(strcmp(ducky_layout_aliases[i].alias, "jp") == 0) {
-            assert(!ok);
-        } else {
-            assert(ok);
-        }
+        assert(ok);
     }
     free(bad_usb);
 }
@@ -669,7 +681,6 @@ static void test_ducky_lang_aliases_and_direct_names(void) {
 static void test_ducky_lang_errors_and_security(void) {
     const char* cases[] = {
         "DUCKY_LANG nonexistent\nSTRING abc\n",
-        "DUCKY_LANG jp\nSTRING abc\n",
         "DUCKY_LANG\nSTRING abc\n",
         "DUCKY_LANG   \nSTRING abc\n",
         "DUCKY_LANG ../en-US\nSTRING abc\n",

@@ -41,7 +41,7 @@ static const DuckyLayoutAlias ducky_layout_aliases[] = {
     {"fi", "fi-FI"}, {"no", "nb-NO"}, {"nb", "nb-NO"},    {"da", "da-DA"}, {"dk", "da-DA"},
     {"cz", "cz_CS"}, {"cs", "cz_CS"}, {"cz-cs", "cz_CS"}, {"sk", "sk-SK"}, {"hu", "hu-HU"},
     {"tr", "tr-TR"}, {"hr", "hr-HR"}, {"si", "si-SI"},    {"sl", "si-SI"}, {"ba", "ba-BA"},
-    {"ca", "fr-CA"}, {"la", "es-LA"}, {"jp", "jp-JP"},
+    {"ca", "fr-CA"}, {"la", "es-LA"}, {"jp", "jp-JP"},    {"ja", "jp-JP"}, {"ja-jp", "jp-JP"},
 };
 
 static const uint8_t numpad_keys[10] = {
