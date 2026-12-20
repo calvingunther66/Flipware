@@ -514,6 +514,49 @@ function visibleEntries() {
   return state.showHidden ? state.entries : state.entries.filter((entry) => !isHiddenEntry(entry));
 }
 
+function formatEmptyDirectoryMessage() {
+  const hiddenCount = state.entries.length;
+  if (!state.showHidden && hiddenCount > 0) {
+    return `No visible items (${hiddenCount} hidden item${hiddenCount === 1 ? "" : "s"}). Enable Hidden files to view them.`;
+  }
+  return "This folder is empty.";
+}
+
+function formatDirectorySummary() {
+  const visibleCount = visibleEntries().length;
+  if (visibleCount === 0) {
+    return formatEmptyDirectoryMessage();
+  }
+  return `${visibleCount} item${visibleCount === 1 ? "" : "s"}.`;
+}
+
+function formatStorageRootLabel(root = state.root) {
+  return root === "/int" ? "Internal (/int)" : "SD card (/ext)";
+}
+
+function announceDirectoryStatus(action, { deselectedCount = 0 } = {}) {
+  const summary = formatDirectorySummary();
+  if (action === "refresh") {
+    announcePolite(`Refreshed ${state.path}. ${summary}`, { force: true });
+    return;
+  }
+  if (action === "toggleHidden") {
+    const toggleLabel = state.showHidden ? "Hidden files shown." : "Hidden files hidden.";
+    const deselectedSuffix = deselectedCount > 0
+      ? ` ${deselectedCount} hidden item${deselectedCount === 1 ? "" : "s"} deselected.`
+      : "";
+    announcePolite(`${toggleLabel} ${summary}${deselectedSuffix}`);
+    return;
+  }
+  if (action === "navigate") {
+    announcePolite(`Opened ${state.path}. ${summary}`);
+    return;
+  }
+  if (action === "switchRoot") {
+    announcePolite(`Switched to ${formatStorageRootLabel(state.root)}. ${summary}`);
+  }
+}
+
 function sortedEntries() {
   const dir = state.sortDir === "asc" ? 1 : -1;
   return [...visibleEntries()].sort((a, b) => {
@@ -570,12 +613,7 @@ function renderTable() {
     tr.className = "empty-row";
     const td = document.createElement("td");
     td.colSpan = 5;
-    const hiddenCount = state.entries.length;
-    if (!state.showHidden && hiddenCount > 0) {
-      td.textContent = `No visible items (${hiddenCount} hidden item${hiddenCount === 1 ? "" : "s"}). Enable Hidden files to view them.`;
-    } else {
-      td.textContent = "This folder is empty.";
-    }
+    td.textContent = formatEmptyDirectoryMessage();
     tr.append(td);
     tbody.append(tr);
   }
@@ -861,25 +899,32 @@ async function loadDirectory(targetPath, { refreshStorage = false } = {}) {
 
 async function refreshCurrentDirectory() {
   if (!state.session || state.busy) return;
+  let refreshed = false;
   await runBusy(async () => {
     await loadDirectory(state.path, { refreshStorage: true });
+    refreshed = true;
   });
+  if (refreshed && state.session) {
+    announceDirectoryStatus("refresh");
+  }
 }
 
 function toggleHiddenFiles() {
   if (!state.session || state.busy) return;
   state.showHidden = !state.showHidden;
   writeStorageItem(HIDDEN_FILES_STORAGE_KEY, String(state.showHidden));
+  let deselectedCount = 0;
   if (!state.showHidden) {
     for (const entry of state.entries) {
-      if (isHiddenEntry(entry)) {
-        state.selected.delete(joinPath(state.path, entry.name));
+      if (isHiddenEntry(entry) && state.selected.delete(joinPath(state.path, entry.name))) {
+        deselectedCount++;
       }
     }
   }
   const btn = $("toggle-hidden-btn");
   if (btn) btn.setAttribute("aria-pressed", String(state.showHidden));
   renderTable();
+  announceDirectoryStatus("toggleHidden", { deselectedCount });
 }
 
 async function navigateTo(targetPath) {
@@ -894,8 +939,10 @@ async function navigateTo(targetPath) {
   if (remote && (remote.streaming || remote.input.isHolding())) {
     await remote.pauseForBusy("Paused during transfer…");
   }
+  let loaded = false;
   try {
     await loadDirectory(targetPath);
+    loaded = true;
   } catch (e) {
     log("error", `list(${targetPath}): ${e.message}`);
     setStatus("files-status", formatRpcError(e), "bad");
@@ -904,6 +951,9 @@ async function navigateTo(targetPath) {
   renderAll();
   if (hadExplorerFocus) {
     restoreFocusKey(null, null, [firstInteractiveRowControl(), activeRootButton()]);
+  }
+  if (loaded && state.session) {
+    announceDirectoryStatus("navigate");
   }
   if (remote && remote.modalOpen) await remote.resumeAfterBusy();
 }
@@ -922,8 +972,10 @@ async function switchRoot(root) {
   if (remote && (remote.streaming || remote.input.isHolding())) {
     await remote.pauseForBusy("Paused during transfer…");
   }
+  let switched = false;
   try {
     await loadDirectory(root, { refreshStorage: true });
+    switched = true;
   } catch (e) {
     log("error", `switchRoot(${root}): ${e.message}`);
     state.root = prevRoot;
@@ -933,6 +985,9 @@ async function switchRoot(root) {
   renderAll();
   if (hadExplorerFocus) {
     restoreFocusKey(null, null, [firstInteractiveRowControl(), activeRootButton()]);
+  }
+  if (switched && state.session) {
+    announceDirectoryStatus("switchRoot");
   }
   if (remote && remote.modalOpen) await remote.resumeAfterBusy();
 }
