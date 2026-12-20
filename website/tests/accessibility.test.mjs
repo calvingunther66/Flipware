@@ -1010,3 +1010,55 @@ test("static code copy buttons stay in normal flow inside .doc-code-bar before p
     }
   }
 });
+
+test("style.css defines non-color left borders and forced-colors Highlight rules for active docs nav links", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  const overviewActiveMatch = css.match(/(?:^|\n)\.docs-nav-overview\s+a\.active\s*\{([^}]*)\}/);
+  assert.ok(overviewActiveMatch, "style.css defines .docs-nav-overview a.active");
+  assert.match(overviewActiveMatch[1], /\bborder-left\s*:\s*2px solid var\(--ink\)\s*;/);
+  assert.match(overviewActiveMatch[1], /\bpadding-left\s*:\s*10px\s*;/);
+
+  const tocActiveMatch = css.match(/(?:^|\n)\.docs-toc\s+nav\s+a\.active\s*\{([^}]*)\}/);
+  assert.ok(tocActiveMatch, "style.css defines .docs-toc nav a.active");
+  assert.match(tocActiveMatch[1], /\bborder-left\s*:\s*2px solid var\(--accent\)\s*;/);
+  assert.match(tocActiveMatch[1], /\bmargin-left\s*:\s*-13px\s*;/);
+  assert.match(tocActiveMatch[1], /\bpadding-left\s*:\s*11px\s*;/);
+  assert.doesNotMatch(
+    tocActiveMatch[1],
+    /\bpadding(?:-top|-bottom)?\s*:/,
+    ".docs-toc nav a.active must not override vertical padding inherited from .docs-toc nav a",
+  );
+
+  const tocSubActiveMatch = css.match(/(?:^|\n)\.docs-toc\s+nav\s+a\.toc-sub\.active\s*\{([^}]*)\}/);
+  assert.ok(tocSubActiveMatch, "style.css defines .docs-toc nav a.toc-sub.active");
+  assert.match(tocSubActiveMatch[1], /\bpadding-left\s*:\s*21px\s*;/);
+  assert.doesNotMatch(
+    tocSubActiveMatch[1],
+    /\bpadding(?:-top|-bottom)?\s*:/,
+    ".docs-toc nav a.toc-sub.active must not override vertical padding inherited from .docs-toc nav a",
+  );
+
+  const forcedBlocks = [...css.matchAll(/@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1]);
+  assert.ok(forcedBlocks.length >= 2, "style.css defines centralized @media (forced-colors: active) block");
+  const forcedBlock = forcedBlocks[1];
+
+  assert.doesNotMatch(forcedBlock, /#[0-9a-f]{3,8}\b/i, "forced-colors block must not contain hex colors");
+  assert.doesNotMatch(forcedBlock, /\brgba?\s*\(/i, "forced-colors block must not contain rgb/rgba colors");
+
+  const forcedDocsActiveMatch = forcedBlock.match(
+    /\.docs-nav-overview\s+a\.active,\s*\.docs-nav-list\s+li\s+a\.active,\s*\.docs-toc\s+nav\s+a\.active\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    forcedDocsActiveMatch,
+    "forced-colors block styles .docs-nav-overview a.active, .docs-nav-list li a.active, and .docs-toc nav a.active",
+  );
+  assert.match(forcedDocsActiveMatch[1], /\bborder-left\s*:\s*2px solid Highlight\b/);
+  assert.match(forcedDocsActiveMatch[1], /\bcolor\s*:\s*(?:Highlight|HighlightText)\b/);
+
+  const forcedDocsFocusMatch = forcedBlock.match(
+    /\.docs-sidebar\s+a:focus-visible,\s*\.docs-toc\s+nav\s+a:focus-visible\s*\{([^}]*)\}/,
+  );
+  assert.ok(forcedDocsFocusMatch, "forced-colors block preserves Highlight focus outline on docs nav links");
+  assert.match(forcedDocsFocusMatch[1], /\boutline\s*:\s*2px solid Highlight\b/);
+});

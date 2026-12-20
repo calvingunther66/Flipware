@@ -503,13 +503,13 @@ function renderToc(title, headings) {
     return `      <aside class="docs-toc" aria-label="On this page">
         <h2 class="docs-toc-heading">On this page</h2>
         <nav aria-label="Table of contents">
-          <a href="#overview" class="active">Overview</a>
+          <a href="#overview" class="active" aria-current="location">Overview</a>
         </nav>
       </aside>`;
   }
 
   const links = [
-    `          <a href="#overview" class="active">Overview</a>`,
+    `          <a href="#overview" class="active" aria-current="location">Overview</a>`,
     ...tocItems.map((h) => {
       const cls = h.level === 3 ? ' class="toc-sub"' : "";
       return `          <a href="#${escHtml(h.id)}"${cls}>${escHtml(h.text)}</a>`;
