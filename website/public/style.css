@@ -4603,18 +4603,57 @@ dialog.modal.app-detail-modal {
   margin-top: 14px;
 }
 
+.nfc-solver-controls {
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
 .nfc-timeout-label {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   color: var(--muted);
-  margin-left: auto;
 }
 
 .nfc-timeout-input {
   width: 76px;
   font-family: var(--mono);
   text-align: right;
+}
+
+.nfc-file-upload {
+  margin-bottom: 16px;
+}
+
+.nfc-dropzone {
+  padding: 18px 16px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.nfc-dropzone.is-disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.nfc-drop-title {
+  margin: 0;
+  font-family: var(--sans, inherit);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.nfc-dropzone .note {
+  margin: 0;
+  font-family: var(--sans, inherit);
+}
+
+.nfc-drop-actions {
+  margin-top: 6px;
 }
 
 .nfc-path-note {
