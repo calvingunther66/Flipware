@@ -17,6 +17,7 @@ enum {
     SubmenuIndexCrackNonces,
     SubmenuIndexUpdate,
     SubmenuIndexShowKeys,
+    SubmenuIndexSaveKeysToDict,
 };
 
 static void nfc_scene_info_on_enter_mf_classic(NfcApp* instance) {
@@ -148,6 +149,13 @@ static void nfc_scene_read_menu_on_enter_mf_classic(NfcApp* instance) {
         SubmenuIndexShowKeys,
         nfc_protocol_support_common_submenu_callback,
         instance);
+
+    submenu_add_item(
+        submenu,
+        "Save Keys to Dictionary",
+        SubmenuIndexSaveKeysToDict,
+        nfc_protocol_support_common_submenu_callback,
+        instance);
 }
 
 static void nfc_scene_read_success_on_enter_mf_classic(NfcApp* instance) { //-V524
@@ -202,6 +210,13 @@ static void nfc_scene_saved_menu_on_enter_mf_classic(NfcApp* instance) {
         SubmenuIndexShowKeys,
         nfc_protocol_support_common_submenu_callback,
         instance);
+
+    submenu_add_item(
+        submenu,
+        "Save Keys to Dictionary",
+        SubmenuIndexSaveKeysToDict,
+        nfc_protocol_support_common_submenu_callback,
+        instance);
 }
 
 static void nfc_scene_emulate_on_enter_mf_classic(NfcApp* instance) {
@@ -237,6 +252,9 @@ static bool nfc_scene_read_menu_on_event_mf_classic(NfcApp* instance, SceneManag
         } else if(event.event == SubmenuIndexShowKeys) {
             scene_manager_next_scene(instance->scene_manager, NfcSceneMfClassicShowKeys);
             consumed = true;
+        } else if(event.event == SubmenuIndexSaveKeysToDict) {
+            scene_manager_next_scene(instance->scene_manager, NfcSceneKeyDictImport);
+            consumed = true;
         }
     }
 
@@ -261,6 +279,9 @@ static bool nfc_scene_saved_menu_on_event_mf_classic(NfcApp* instance, SceneMana
             consumed = true;
         } else if(event.event == SubmenuIndexShowKeys) {
             scene_manager_next_scene(instance->scene_manager, NfcSceneMfClassicShowKeys);
+            consumed = true;
+        } else if(event.event == SubmenuIndexSaveKeysToDict) {
+            scene_manager_next_scene(instance->scene_manager, NfcSceneKeyDictImport);
             consumed = true;
         }
     }
