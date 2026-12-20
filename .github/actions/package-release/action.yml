@@ -1,5 +1,5 @@
 name: "Package Flipware release"
-description: "Validate tag, render release notes, stage build/hostauth/VGM assets, build the curated .fap catalog, and generate verified SHA256SUMS."
+description: "Validate tag, render release notes, stage verified build/hostauth/catalog/VGM assets, and generate verified SHA256SUMS."
 
 inputs:
   tag:
@@ -57,19 +57,25 @@ runs:
         fi
         python3 .github/workflow_data/release.py notes "${notes_args[@]}"
 
-    - name: "Download and stage build and hostauth assets"
+    - name: "Download and stage build, hostauth, and catalog assets"
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.gh_token }}
+        TAG: ${{ inputs.tag }}
         ARTIFACT_SUFFIX: ${{ inputs.artifact_suffix }}
       run: |
         set -e
+        shopt -s nullglob
         gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
           --name "flipper-z-f7-$ARTIFACT_SUFFIX" --dir packages
         for os_name in macos windows linux ; do
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
             --name "flipware-auth-$os_name" --dir "packages/hostauth-$os_name"
         done
+        gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+          --name "flipware-catalog-$ARTIFACT_SUFFIX" --dir packages/catalog
+        python3 .github/workflow_data/release.py verify-catalog \
+          --dir packages/catalog --tag "$TAG"
         # Gather the files in one flat folder, whatever folders the artifact kept.
         mkdir -p release-files
         files=(
@@ -92,6 +98,10 @@ runs:
             exit 1
           fi
           cp "$found" "release-files/$file"
+        done
+        cp packages/catalog/catalog.json release-files/catalog.json
+        for fap in packages/catalog/*.fap ; do
+          cp "$fap" "release-files/$(basename "$fap")"
         done
 
     - name: "Download and stage VGM firmware"
@@ -144,22 +154,6 @@ runs:
           exit 1
         fi
         cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"
-
-    - name: "Build curated .fap catalog"
-      shell: bash
-      env:
-        TAG: ${{ inputs.tag }}
-        ARTIFACT_SUFFIX: ${{ inputs.artifact_suffix }}
-      run: |
-        set -e
-        python3 -m pip install --quiet --upgrade ufbt
-        python3 .github/workflow_data/build_catalog.py \
-          --tag "$TAG" \
-          --api-csv targets/f7/api_symbols.csv \
-          --manifest .github/workflow_data/catalog_apps.json \
-          --sdk "release-files/flipper-z-f7-sdk-$ARTIFACT_SUFFIX.zip" \
-          --out-dir release-files \
-          --allow-partial
 
     - name: "Generate SHA256SUMS"
       shell: bash

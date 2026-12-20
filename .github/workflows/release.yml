@@ -50,7 +50,6 @@ jobs:
       attestations: write # publish GitHub Artifact Attestations
     runs-on: ubuntu-latest
     env:
-      GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
       VGM_REPO: ${{ inputs.vgm_repo || 'calvingunther66/video-game-module' }}
       VGM_TAG: ${{ inputs.vgm_tag }}
@@ -78,6 +77,8 @@ jobs:
           subject-path: "release-files/*"
 
       - name: "Publish the release"
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -e
           prerelease_flag=--prerelease=false

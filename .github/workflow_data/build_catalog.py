@@ -20,6 +20,7 @@ from pathlib import Path
 
 FAP_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.fap$")
 SAFE_SEG_RE = re.compile(r"^[A-Za-z0-9 _-]+$")
+COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 ALLOWED_CATEGORIES = {
     "Sub-GHz",
     "RFID",
@@ -58,7 +59,17 @@ def file_hashes(path: Path) -> tuple[int, str, str]:
 
 
 def validate_manifest_app(entry: dict) -> None:
-    required = ("id", "name", "category", "sd_category", "version", "description", "repo", "fap_name")
+    required = (
+        "id",
+        "name",
+        "category",
+        "sd_category",
+        "version",
+        "description",
+        "repo",
+        "ref",
+        "fap_name",
+    )
     for key in required:
         if not entry.get(key) or not isinstance(entry[key], str):
             raise ValueError(f"Catalog app entry missing required string field {key!r}: {entry!r}")
@@ -70,6 +81,10 @@ def validate_manifest_app(entry: dict) -> None:
         raise ValueError(f"Unsupported category {entry['category']!r}")
     if not entry["repo"].startswith("https://github.com/"):
         raise ValueError(f"Only open-source GitHub repositories are allowed: {entry['repo']!r}")
+    if not COMMIT_SHA_RE.fullmatch(entry["ref"]):
+        raise ValueError(
+            f"Catalog app ref must be a 40-character lowercase hex commit SHA: {entry['ref']!r}"
+        )
 
 
 # uFBT refuses a direct SDK URL without a hardware target ("HW target must be
@@ -84,11 +99,16 @@ def ufbt_update_command(sdk_zip: Path) -> list[str]:
 
 def build_fap_with_ufbt(entry: dict, work_dir: Path) -> Path:
     repo_dir = work_dir / entry["id"]
-    ref = entry.get("ref") or "main"
-    subprocess.run(
-        ["git", "clone", "--depth", "1", "--branch", ref, entry["repo"], str(repo_dir)],
-        check=True,
-    )
+    ref = entry.get("ref")
+    if not isinstance(ref, str) or not COMMIT_SHA_RE.fullmatch(ref):
+        raise ValueError(
+            f"Catalog app ref must be a 40-character lowercase hex commit SHA: {ref!r}"
+        )
+    repo_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init"], cwd=repo_dir, check=True)
+    subprocess.run(["git", "remote", "add", "origin", entry["repo"]], cwd=repo_dir, check=True)
+    subprocess.run(["git", "fetch", "--depth", "1", "origin", ref], cwd=repo_dir, check=True)
+    subprocess.run(["git", "checkout", "FETCH_HEAD"], cwd=repo_dir, check=True)
     app_dir = repo_dir / (entry.get("app_dir") or ".")
     if not app_dir.is_dir():
         # Raise RuntimeError (not FileNotFoundError from subprocess) so that
@@ -193,6 +213,11 @@ def generate_catalog(
                         "license": entry.get("license") or "GPL-3.0",
                     }
                 )
+
+    if not catalog_apps:
+        raise RuntimeError(
+            f"Catalog build for {tag} produced zero apps; refusing to emit an empty catalog.json"
+        )
 
     sdk_asset_name = sdk_path.name if sdk_path is not None else f"flipper-z-f7-sdk-{tag}.zip"
     catalog = {
