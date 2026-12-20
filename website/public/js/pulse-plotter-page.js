@@ -10,6 +10,7 @@ import {
 import {
   PLOTTER_HANDOFF_KEY,
   MAX_PLOTTER_BYTES,
+  getSlicerConfig,
   hasNulByte,
   autoDetectPulseSettings,
   slicePulses,
@@ -122,9 +123,27 @@ function init() {
     }
   }
 
+  function updateSlicerFieldLabels(modulation) {
+    const cfg = getSlicerConfig(modulation);
+    const shortLabel = $("slicer-short-label");
+    const longLabel = $("slicer-long-label");
+    const syncLabel = $("slicer-sync-label");
+    const gapLabel = $("slicer-gap-label");
+    const longInput = $("slicer-long");
+    const hintEl = $("slicer-modulation-hint");
+
+    if (shortLabel) shortLabel.textContent = cfg.params.shortLabel;
+    if (longLabel) longLabel.textContent = cfg.params.longLabel;
+    if (syncLabel) syncLabel.textContent = cfg.params.syncLabel;
+    if (gapLabel) gapLabel.textContent = cfg.params.gapLabel;
+    if (longInput) longInput.required = Boolean(cfg.params.longRequired);
+    if (hintEl) hintEl.textContent = cfg.params.hint;
+  }
+
   function applyDetectedDefaults(pulses) {
     const detected = autoDetectPulseSettings(pulses);
     $("slicer-modulation").value = detected.modulation;
+    updateSlicerFieldLabels(detected.modulation);
     $("slicer-short").value = String(detected.shortUs || 0);
     $("slicer-long").value = String(detected.longUs || 0);
     $("slicer-sync").value = String(detected.syncUs || 0);
@@ -399,6 +418,10 @@ function init() {
   }
 
   // Slicer controls
+  $("slicer-modulation").addEventListener("change", () => {
+    updateSlicerFieldLabels($("slicer-modulation").value);
+  });
+
   $("slicer-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const modulation = $("slicer-modulation").value;
@@ -447,6 +470,7 @@ function init() {
     }
   });
 
+  updateSlicerFieldLabels($("slicer-modulation").value);
   tryLoadSessionHandoff();
 }
 

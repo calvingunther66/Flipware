@@ -1,10 +1,13 @@
 // Unit tests for zero-build pulse timing estimation, modulation auto-detection,
-// and protocol slicing across OOK/PWM, PPM, Manchester, and Differential Manchester.
+// and protocol slicing across all eight modulations:
+// OOK/PWM, PPM, Manchester, Differential Manchester, PCM, NRZI, CMI, and PIWM.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
   MODULATIONS,
+  SLICER_REGISTRY,
+  getSlicerConfig,
   hasNulByte,
   estimateTimings,
   detectModulation,
@@ -72,6 +75,92 @@ function encodeDiffManchester(bits, tUs = 400) {
     }
   }
   return pulses;
+}
+
+// Build synthetic PCM (clocked NRZ): '1' = +T, '0' = -T merged into runs
+function encodePcm(bits, tUs = 500) {
+  const pulses = [];
+  let i = 0;
+  while (i < bits.length) {
+    const ch = bits[i];
+    let run = 1;
+    while (i + run < bits.length && bits[i + run] === ch) run++;
+    pulses.push((ch === "1" ? 1 : -1) * run * tUs);
+    i += run;
+  }
+  return pulses;
+}
+
+// Build synthetic NRZI-M: '1' = toggle level, '0' = hold level (starting from idle low)
+function encodeNrzi(bits, tUs = 500) {
+  const levels = [];
+  let level = -1;
+  for (const ch of bits) {
+    if (ch === "1") level = -level;
+    levels.push(level);
+  }
+  const pulses = [];
+  let i = 0;
+  while (i < levels.length) {
+    const lv = levels[i];
+    let run = 1;
+    while (i + run < levels.length && levels[i + run] === lv) run++;
+    pulses.push(lv * run * tUs);
+    i += run;
+  }
+  return pulses;
+}
+
+// Build synthetic CMI (Coded Mark Inversion):
+// '0' = (0, 1); '1' = alternating (1, 1) and (0, 0)
+function encodeCmi(bits, tUs = 500) {
+  const halves = [];
+  let nextOneLevel = 1;
+  for (const ch of bits) {
+    if (ch === "0") {
+      halves.push(0, 1);
+    } else {
+      halves.push(nextOneLevel, nextOneLevel);
+      nextOneLevel = nextOneLevel === 1 ? 0 : 1;
+    }
+  }
+  const pulses = [];
+  let i = 0;
+  while (i < halves.length) {
+    const lv = halves[i];
+    let run = 1;
+    while (i + run < halves.length && halves[i + run] === lv) run++;
+    pulses.push((lv === 1 ? 1 : -1) * run * tUs);
+    i += run;
+  }
+  return pulses;
+}
+
+// Build synthetic PIWM: alternating mark/space where each pulse width encodes 1 bit
+// '0' = shortUs, '1' = longUs
+function encodePiwm(bits, shortUs = 400, longUs = 1100) {
+  const pulses = [];
+  let sign = 1;
+  for (const ch of bits) {
+    pulses.push(sign * (ch === "1" ? longUs : shortUs));
+    sign = -sign;
+  }
+  return pulses;
+}
+
+function assertNonOverlappingSpans(bitSpans, expectedBits) {
+  assert.equal(bitSpans.length, expectedBits.length);
+  for (let i = 0; i < bitSpans.length; i++) {
+    const s = bitSpans[i];
+    assert.equal(s.bit, expectedBits[i]);
+    assert.ok(s.endUs > s.startUs, `span ${i} must have positive width`);
+    if (i > 0) {
+      assert.ok(
+        s.startUs >= bitSpans[i - 1].endUs - 1e-6,
+        `span ${i} (${s.startUs}) overlaps previous span end (${bitSpans[i - 1].endUs})`,
+      );
+    }
+  }
 }
 
 test("hasNulByte detects NUL bytes and accepts valid UTF-8 text buffers", () => {
@@ -151,26 +240,151 @@ test("autoDetectPulseSettings and slicePulses detect and decode Manchester captu
   assert.equal(sliced.overlay.bitSpans.length, bits.length);
 });
 
-test("slicePulses decodes Differential Manchester (Biphase) captures", () => {
+test("autoDetectPulseSettings and slicePulses detect and decode Differential Manchester captures", () => {
   const bits = "1011001001101001"; // B2 69
   const pulses = encodeDiffManchester(bits, 400);
 
-  const sliced = slicePulses(pulses, {
-    modulation: "Differential Manchester",
-    shortUs: 400,
-    longUs: 800,
-    syncUs: 0,
-    gapUs: 0,
-  });
+  const detected = autoDetectPulseSettings(pulses);
+  assert.equal(detected.modulation, "Differential Manchester");
+  assert.equal(detected.shortUs, 400);
+  assert.equal(detected.longUs, 800);
+
+  const sliced = slicePulses(pulses, detected);
   assert.equal(sliced.packets.length, 1);
   assert.equal(sliced.packets[0].bits, bits);
   assert.equal(sliced.packets[0].hex, "B2 69");
   assert.equal(sliced.totalBits, 16);
+  assertNonOverlappingSpans(sliced.overlay.bitSpans, bits);
+});
+
+test("autoDetectPulseSettings and slicePulses detect and decode PCM captures with multi-packet gaps", () => {
+  const pkt1 = "1110011000111100"; // E6 3C
+  const pkt2 = "1100101110001100"; // CB 8C
+  const pulses = [
+    ...encodePcm(pkt1, 500),
+    -12000,
+    ...encodePcm(pkt2, 500),
+  ];
+
+  const detected = autoDetectPulseSettings(pulses);
+  assert.equal(detected.modulation, "PCM");
+  assert.equal(detected.shortUs, 500);
+  assert.equal(detected.syncUs, 0);
+  assert.ok(detected.gapUs > 0 && detected.gapUs <= 12000, `gapUs=${detected.gapUs}`);
+
+  const sliced = slicePulses(pulses, detected);
+  assert.equal(sliced.packets.length, 2);
+  assert.equal(sliced.packets[0].bits, pkt1);
+  assert.equal(sliced.packets[0].hex, "E6 3C");
+  assert.equal(sliced.packets[1].bits, pkt2);
+  assert.equal(sliced.packets[1].hex, "CB 8C");
+  assert.equal(sliced.totalBits, 32);
+  assertNonOverlappingSpans(sliced.packets[0].bitSpans, pkt1);
+  assertNonOverlappingSpans(sliced.packets[1].bitSpans, pkt2);
+});
+
+test("autoDetectPulseSettings and slicePulses detect and decode NRZI captures (including leading zero)", () => {
+  const bits = "1111011100111011"; // F7 3B
+  const pulses = encodeNrzi(bits, 500);
+
+  const detected = autoDetectPulseSettings(pulses);
+  assert.equal(detected.modulation, "NRZI");
+  assert.equal(detected.shortUs, 500);
+
+  const sliced = slicePulses(pulses, detected);
+  assert.equal(sliced.packets.length, 1);
+  assert.equal(sliced.packets[0].bits, bits);
+  assert.equal(sliced.packets[0].hex, "F7 3B");
+  assertNonOverlappingSpans(sliced.overlay.bitSpans, bits);
+
+  // Explicit NRZI decode when packet starts with a '0' bit (idle low -> low pulse)
+  const leadingZeroBits = "01011001"; // 59
+  const lzPulses = encodeNrzi(leadingZeroBits, 400);
+  const lzSliced = slicePulses(lzPulses, { modulation: "NRZI", shortUs: 400, longUs: 800 });
+  assert.equal(lzSliced.packets[0].bits, leadingZeroBits);
+  assert.equal(lzSliced.packets[0].hex, "59");
+  assertNonOverlappingSpans(lzSliced.overlay.bitSpans, leadingZeroBits);
+});
+
+test("autoDetectPulseSettings and slicePulses detect and decode CMI captures", () => {
+  const bits = "1011001010011100"; // B2 9C
+  const pulses = encodeCmi(bits, 500);
+
+  const detected = autoDetectPulseSettings(pulses);
+  assert.equal(detected.modulation, "CMI");
+  assert.equal(detected.shortUs, 500);
+  assert.equal(detected.longUs, 1000);
+
+  const sliced = slicePulses(pulses, detected);
+  assert.equal(sliced.packets.length, 1);
+  assert.equal(sliced.packets[0].bits, bits);
+  assert.equal(sliced.packets[0].hex, "B2 9C");
+  assertNonOverlappingSpans(sliced.overlay.bitSpans, bits);
+
+  // Jittered captured-style CMI signal still decodes accurately
+  const jittered = pulses.map((p, idx) => p + (idx % 2 === 0 ? 15 : -15));
+  const jitterDetected = autoDetectPulseSettings(jittered);
+  assert.equal(jitterDetected.modulation, "CMI");
+  const jitterSliced = slicePulses(jittered, jitterDetected);
+  assert.equal(jitterSliced.packets[0].bits, bits);
+  assert.equal(jitterSliced.packets[0].hex, "B2 9C");
+});
+
+test("autoDetectPulseSettings and slicePulses detect and decode PIWM captures", () => {
+  const bits = "0110100111000101"; // 69 C5
+  const pulses = encodePiwm(bits, 400, 1100);
+
+  const detected = autoDetectPulseSettings(pulses);
+  assert.equal(detected.modulation, "PIWM");
+  assert.ok(detected.shortUs >= 360 && detected.shortUs <= 440, `shortUs=${detected.shortUs}`);
+  assert.ok(detected.longUs >= 1000 && detected.longUs <= 1200, `longUs=${detected.longUs}`);
+
+  const sliced = slicePulses(pulses, detected);
+  assert.equal(sliced.packets.length, 1);
+  assert.equal(sliced.packets[0].bits, bits);
+  assert.equal(sliced.packets[0].hex, "69 C5");
+  assertNonOverlappingSpans(sliced.overlay.bitSpans, bits);
+});
+
+test("SLICER_REGISTRY exports metadata and decoders for all 8 modulations and stays fast on large captures", () => {
+  assert.deepEqual(MODULATIONS, [
+    "OOK/PWM",
+    "PPM",
+    "Manchester",
+    "Differential Manchester",
+    "PCM",
+    "NRZI",
+    "CMI",
+    "PIWM",
+  ]);
+  for (const mod of MODULATIONS) {
+    const cfg = getSlicerConfig(mod);
+    assert.equal(cfg, SLICER_REGISTRY[mod]);
+    assert.equal(cfg.id, mod);
+    assert.equal(typeof cfg.decode, "function");
+    assert.ok(cfg.kind === "clock" || cfg.kind === "pulse-width");
+    assert.ok(cfg.params.shortLabel.length > 0);
+    assert.ok(cfg.params.longLabel.length > 0);
+    assert.ok(cfg.params.hint.length > 0);
+  }
+  assert.equal(getSlicerConfig("Unknown").id, "OOK/PWM");
+
+  // Responsive latency check on a 64k-pulse capture
+  const largePulses = [];
+  const pattern = encodePiwm("0110100111000101", 400, 1100);
+  for (let i = 0; i < 4000; i++) {
+    for (let j = 0; j < pattern.length; j++) largePulses.push(pattern[j]);
+  }
+  const t0 = performance.now();
+  const det = autoDetectPulseSettings(largePulses);
+  const res = slicePulses(largePulses, det);
+  const elapsedMs = performance.now() - t0;
+  assert.equal(det.modulation, "PIWM");
+  assert.equal(res.totalBits, 64000);
+  assert.ok(elapsedMs < 1500, `Large capture slicing took ${elapsedMs.toFixed(1)}ms`);
 });
 
 test("edge cases: empty, single-pulse, and inverted timing thresholds do not throw", () => {
-  assert.deepEqual(MODULATIONS, ["OOK/PWM", "PPM", "Manchester", "Differential Manchester"]);
-
   const emptyEst = estimateTimings([]);
   assert.deepEqual(emptyEst, { shortUs: 0, longUs: 0, syncUs: 0, gapUs: 0 });
   assert.equal(detectModulation([]), "OOK/PWM");
