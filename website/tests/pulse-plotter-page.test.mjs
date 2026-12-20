@@ -398,3 +398,102 @@ test("/pulse-plotter/ dropzone avoids nested interactive semantics and preserves
     dom.window.close();
   }
 });
+
+test("/pulse-plotter/ renders once per file load and signal switch and updates overlay on toggle", async () => {
+  const { dom, window, $ } = await openPlotterPage();
+  try {
+    const counts = { mainRenders: 0, drawImage: 0, baseFillText: 0, mainFillText: 0 };
+    const makeCtx = (isBase) => ({
+      strokeStyle: "",
+      fillStyle: "",
+      lineWidth: 1,
+      lineJoin: "miter",
+      font: "",
+      textAlign: "",
+      textBaseline: "",
+      setTransform() {},
+      clearRect() {
+        if (!isBase) counts.mainRenders++;
+      },
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      stroke() {},
+      setLineDash() {},
+      fillRect() {},
+      fillText() {
+        if (isBase) counts.baseFillText++;
+        else counts.mainFillText++;
+      },
+      ...(isBase
+        ? {}
+        : {
+            drawImage() {
+              counts.drawImage++;
+            },
+          }),
+    });
+
+    const mainCanvas = $("waveform-canvas");
+    const mainCtx = makeCtx(false);
+    mainCanvas.getContext = (kind) => (kind === "2d" ? mainCtx : null);
+    mainCanvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 108 });
+
+    const origCreateElement = window.document.createElement.bind(window.document);
+    window.document.createElement = (tag, ...args) => {
+      const el = origCreateElement(tag, ...args);
+      if (String(tag).toLowerCase() === "canvas") {
+        const baseCtx = makeCtx(true);
+        el.getContext = (kind) => (kind === "2d" ? baseCtx : null);
+      }
+      return el;
+    };
+
+    const resetCounts = () => {
+      counts.mainRenders = 0;
+      counts.drawImage = 0;
+      counts.baseFillText = 0;
+      counts.mainFillText = 0;
+    };
+
+    // Loading a .sub file should execute exactly 1 synchronous render with overlay cached in baseCanvas
+    const fileInput = $("plotter-file-input");
+    Object.defineProperty(fileInput, "files", { value: [makeFakeFile("garage.sub", SAMPLE_SUB)], configurable: true });
+    fileInput.dispatchEvent(new window.Event("change"));
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(counts.mainRenders, 1, "initial .sub load should render exactly once");
+    assert.equal(counts.drawImage, 1);
+    assert.ok(counts.baseFillText > 0, "slice overlay bit labels should render into baseCanvas");
+    assert.equal(counts.mainFillText, 0, "slice overlay bit labels should not draw on main canvas");
+
+    // Toggling overlay off and back on renders once each time
+    resetCounts();
+    const toggle = $("plotter-overlay-toggle");
+    toggle.checked = false;
+    toggle.dispatchEvent(new window.Event("change"));
+    assert.equal(counts.mainRenders, 1);
+    assert.equal(counts.baseFillText, 0);
+
+    resetCounts();
+    toggle.checked = true;
+    toggle.dispatchEvent(new window.Event("change"));
+    assert.equal(counts.mainRenders, 1);
+    assert.ok(counts.baseFillText > 0);
+
+    // Loading a multi-signal .ir file renders once, and switching signals renders once
+    resetCounts();
+    const dropEvent = new window.Event("drop", { bubbles: true, cancelable: true });
+    dropEvent.dataTransfer = { files: [makeFakeFile("tv.ir", SAMPLE_IR)] };
+    $("plotter-dropzone").dispatchEvent(dropEvent);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(counts.mainRenders, 1, "multi-signal .ir load should render exactly once");
+
+    resetCounts();
+    $("waveform-signal-select").value = "1";
+    $("waveform-signal-select").dispatchEvent(new window.Event("change"));
+    assert.equal(counts.mainRenders, 1, "switching IR signal should render exactly once");
+  } finally {
+    dom.window.close();
+  }
+});

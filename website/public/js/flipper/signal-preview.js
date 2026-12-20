@@ -337,6 +337,8 @@ export function createWaveformViewer({
   let pulseIndex = buildPulseIndex([]);
   let sliceOverlay = null;
   let dataVersion = 0;
+  let overlayVersion = 0;
+  let suppressOverlayRender = false;
   let zoom = 1;
   let panUs = 0; // left edge of viewport in microseconds
   let hover = null; // { x, pulseIdx }
@@ -657,6 +659,84 @@ export function createWaveformViewer({
     targetCtx.stroke();
   }
 
+  function lowerBound(arr, target, getValue) {
+    let lo = 0;
+    let hi = arr.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (getValue(arr[mid]) < target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  function drawSliceOverlay(targetCtx, h, highY, lowY, plotW, viewStartUs, viewEndUs, spanUs, colors) {
+    const { gapSpans = [], packetBoundariesUs = [], bitSpans = [] } = sliceOverlay;
+    const canFillRect = typeof targetCtx.fillRect === "function";
+    const canFillText = typeof targetCtx.fillText === "function";
+    const canSetLineDash = typeof targetCtx.setLineDash === "function";
+
+    if (gapSpans.length && canFillRect) {
+      const startIdx = lowerBound(gapSpans, viewStartUs, (g) => g.endUs);
+      if (startIdx < gapSpans.length && gapSpans[startIdx].startUs <= viewEndUs) {
+        targetCtx.fillStyle = colors.overlayGap;
+        for (let i = startIdx; i < gapSpans.length; i++) {
+          const g = gapSpans[i];
+          if (g.startUs > viewEndUs) break;
+          if (g.endUs < viewStartUs) continue;
+          const x0 = PAD_X + ((Math.max(viewStartUs, g.startUs) - viewStartUs) / spanUs) * plotW;
+          const x1 = PAD_X + ((Math.min(viewEndUs, g.endUs) - viewStartUs) / spanUs) * plotW;
+          if (x1 > x0) targetCtx.fillRect(x0, 0, x1 - x0, h);
+        }
+      }
+    }
+
+    if (packetBoundariesUs.length) {
+      const startIdx = lowerBound(packetBoundariesUs, viewStartUs, (t) => t);
+      if (startIdx < packetBoundariesUs.length && packetBoundariesUs[startIdx] <= viewEndUs) {
+        targetCtx.strokeStyle = colors.overlayDivider;
+        targetCtx.lineWidth = 1;
+        if (canSetLineDash) targetCtx.setLineDash([4, 3]);
+        for (let i = startIdx; i < packetBoundariesUs.length; i++) {
+          const tUs = packetBoundariesUs[i];
+          if (tUs > viewEndUs) break;
+          const x = PAD_X + ((tUs - viewStartUs) / spanUs) * plotW;
+          targetCtx.beginPath();
+          targetCtx.moveTo(x, 0);
+          targetCtx.lineTo(x, h);
+          targetCtx.stroke();
+        }
+        if (canSetLineDash) targetCtx.setLineDash([]);
+      }
+    }
+
+    if (bitSpans.length && (canFillRect || canFillText)) {
+      const startIdx = lowerBound(bitSpans, viewStartUs, (b) => b.endUs);
+      if (startIdx < bitSpans.length && bitSpans[startIdx].startUs <= viewEndUs) {
+        targetCtx.font = '600 10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+        targetCtx.textAlign = "center";
+        targetCtx.textBaseline = "top";
+        for (let i = startIdx; i < bitSpans.length; i++) {
+          const b = bitSpans[i];
+          if (b.startUs > viewEndUs) break;
+          if (b.endUs < viewStartUs) continue;
+          const x0 = PAD_X + ((Math.max(viewStartUs, b.startUs) - viewStartUs) / spanUs) * plotW;
+          const x1 = PAD_X + ((Math.min(viewEndUs, b.endUs) - viewStartUs) / spanUs) * plotW;
+          const bw = x1 - x0;
+          if (bw < 12) continue;
+          if (i % 2 === 1 && canFillRect) {
+            targetCtx.fillStyle = colors.overlayBitBg;
+            targetCtx.fillRect(x0, highY - 4, bw, lowY - highY + 8);
+          }
+          if (canFillText) {
+            targetCtx.fillStyle = colors.overlayBit;
+            targetCtx.fillText(b.bit, (x0 + x1) / 2, 6);
+          }
+        }
+      }
+    }
+  }
+
   function drawBaseLayer(targetCtx, w, h, dpr, colors) {
     targetCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     targetCtx.clearRect(0, 0, w, h);
@@ -685,6 +765,11 @@ export function createWaveformViewer({
     targetCtx.lineWidth = 1.75;
     targetCtx.lineJoin = "miter";
     drawWaveformPath(targetCtx, plotW, dpr, highY, lowY, viewStartUs, viewEndUs, spanUs);
+
+    // Optional slice overlay (gap shading, packet boundaries, and bit labels when legible)
+    if (sliceOverlay && spanUs > 0) {
+      drawSliceOverlay(targetCtx, h, highY, lowY, plotW, viewStartUs, viewEndUs, spanUs, colors);
+    }
   }
 
   function render(rect = getCanvasRect()) {
@@ -711,7 +796,7 @@ export function createWaveformViewer({
     const colors = getThemeColors();
     const canCacheBase = typeof ctx.drawImage === "function" && ensureBaseCanvas(targetW, targetH);
     if (canCacheBase) {
-      const nextKey = `${dataVersion}|${zoom}|${panUs}|${w}|${h}|${dpr}|${colors.wave}|${colors.grid}`;
+      const nextKey = `${dataVersion}|${overlayVersion}|${zoom}|${panUs}|${w}|${h}|${dpr}|${colors.wave}|${colors.grid}|${colors.overlayGap}|${colors.overlayDivider}|${colors.overlayBit}|${colors.overlayBitBg}`;
       if (baseCacheKey !== nextKey) {
         drawBaseLayer(baseCtx, w, h, dpr, colors);
         baseCacheKey = nextKey;
@@ -725,77 +810,18 @@ export function createWaveformViewer({
 
     if (!pulses.length || pulseIndex.totalUs <= 0) return;
 
-    // Optional slice overlay (gap shading, packet boundaries, and bit labels when legible)
-    if (sliceOverlay) {
-      const highY = 24;
-      const lowY = h - 20;
-      const plotW = Math.max(1, w - PAD_X * 2);
-      const spanUs = visibleSpanUs();
-      const viewStartUs = panUs;
-      const viewEndUs = panUs + spanUs;
-
-      if (spanUs > 0) {
-        const { gapSpans = [], packetBoundariesUs = [], bitSpans = [] } = sliceOverlay;
-
-        if (gapSpans.length) {
-          ctx.fillStyle = colors.overlayGap;
-          for (let i = 0; i < gapSpans.length; i++) {
-            const g = gapSpans[i];
-            if (g.endUs < viewStartUs || g.startUs > viewEndUs) continue;
-            const x0 = PAD_X + ((Math.max(viewStartUs, g.startUs) - viewStartUs) / spanUs) * plotW;
-            const x1 = PAD_X + ((Math.min(viewEndUs, g.endUs) - viewStartUs) / spanUs) * plotW;
-            if (x1 > x0) ctx.fillRect(x0, 0, x1 - x0, h);
-          }
-        }
-
-        if (packetBoundariesUs.length) {
-          ctx.strokeStyle = colors.overlayDivider;
-          ctx.lineWidth = 1;
-          ctx.setLineDash([4, 3]);
-          for (let i = 0; i < packetBoundariesUs.length; i++) {
-            const tUs = packetBoundariesUs[i];
-            if (tUs < viewStartUs || tUs > viewEndUs) continue;
-            const x = PAD_X + ((tUs - viewStartUs) / spanUs) * plotW;
-            ctx.beginPath();
-            ctx.moveTo(x, 0);
-            ctx.lineTo(x, h);
-            ctx.stroke();
-          }
-          ctx.setLineDash([]);
-        }
-
-        if (bitSpans.length) {
-          ctx.font = '600 10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
-          ctx.textAlign = "center";
-          ctx.textBaseline = "top";
-          for (let i = 0; i < bitSpans.length; i++) {
-            const b = bitSpans[i];
-            if (b.endUs < viewStartUs || b.startUs > viewEndUs) continue;
-            const x0 = PAD_X + ((Math.max(viewStartUs, b.startUs) - viewStartUs) / spanUs) * plotW;
-            const x1 = PAD_X + ((Math.min(viewEndUs, b.endUs) - viewStartUs) / spanUs) * plotW;
-            const bw = x1 - x0;
-            if (bw < 12) continue;
-            if (i % 2 === 1) {
-              ctx.fillStyle = colors.overlayBitBg;
-              ctx.fillRect(x0, highY - 4, bw, lowY - highY + 8);
-            }
-            ctx.fillStyle = colors.overlayBit;
-            ctx.fillText(b.bit, (x0 + x1) / 2, 6);
-          }
-        }
-      }
-    }
     // Active pulse marker line (pointer hover or keyboard selection)
     const markerX = getActiveMarkerX(w);
     if (markerX !== null && markerX >= PAD_X && markerX <= w - PAD_X) {
       ctx.strokeStyle = colors.marker;
       ctx.lineWidth = 1;
-      ctx.setLineDash([3, 3]);
+      const canSetLineDash = typeof ctx.setLineDash === "function";
+      if (canSetLineDash) ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(markerX, 0);
       ctx.lineTo(markerX, h);
       ctx.stroke();
-      ctx.setLineDash([]);
+      if (canSetLineDash) ctx.setLineDash([]);
     }
   }
 
@@ -899,14 +925,24 @@ export function createWaveformViewer({
       );
     }
     if (typeof onSignalChange === "function") {
-      onSignalChange(sig, activeIndex);
+      suppressOverlayRender = true;
+      try {
+        onSignalChange(sig, activeIndex);
+      } finally {
+        suppressOverlayRender = false;
+      }
     }
     render();
   }
 
   function setSliceOverlay(overlay) {
-    sliceOverlay = overlay || null;
-    render();
+    const nextOverlay = overlay || null;
+    if (nextOverlay === sliceOverlay) return;
+    sliceOverlay = nextOverlay;
+    overlayVersion++;
+    if (!suppressOverlayRender) {
+      render();
+    }
   }
 
   function setParsed(parsed, { emptyMessage = "", preserveView = false } = {}) {
