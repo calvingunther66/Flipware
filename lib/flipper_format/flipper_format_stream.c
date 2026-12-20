@@ -1,4 +1,8 @@
 #include <inttypes.h>
+#include <string.h>
+#ifndef FLIPPER_STREAM_LITE
+#include <stdio.h>
+#endif
 #include <toolbox/hex.h>
 #include <toolbox/strint.h>
 #include <core/check.h>
@@ -266,78 +270,176 @@ static bool flipper_format_stream_seek_to_next_line(Stream* stream) {
     return result;
 }
 
-bool flipper_format_stream_write_value_line(Stream* stream, FlipperStreamWriteData* write_data) {
-    bool result = false;
+#define FLIPPER_FORMAT_STREAM_WRITE_BUF_SIZE 128U
+#define FLIPPER_FORMAT_STREAM_FLOAT_RESERVE  64U
 
-    if(write_data->type == FlipperStreamValueIgnore) {
-        result = true;
-    } else {
-        FuriString* value;
-        value = furi_string_alloc();
+static const char flipper_format_hex_digits[] = "0123456789ABCDEF";
 
-        do {
-            if(!flipper_format_stream_write_key(stream, write_data->key)) break;
+static size_t flipper_format_stream_format_uint32(char* out, uint32_t value) {
+    char tmp[10];
+    size_t len = 0;
 
-            if(write_data->type == FlipperStreamValueStr) write_data->data_size = 1;
+    do {
+        tmp[len++] = (char)('0' + (value % 10U));
+        value /= 10U;
+    } while(value != 0U);
 
-            bool cycle_error = false;
-            for(uint16_t i = 0; i < write_data->data_size; i++) {
-                switch(write_data->type) {
-                case FlipperStreamValueStr: {
-                    const char* data = write_data->data;
-                    furi_string_printf(value, "%s", data);
-                }; break;
-                case FlipperStreamValueHex: {
-                    const uint8_t* data = write_data->data;
-                    furi_string_printf(value, "%02X", data[i]);
-                }; break;
-#ifndef FLIPPER_STREAM_LITE
-                case FlipperStreamValueFloat: {
-                    const float* data = write_data->data;
-                    furi_string_printf(value, "%f", (double)data[i]);
-                }; break;
-#endif
-                case FlipperStreamValueInt32: {
-                    const int32_t* data = write_data->data;
-                    furi_string_printf(value, "%" PRIi32, data[i]);
-                }; break;
-                case FlipperStreamValueUint32: {
-                    const uint32_t* data = write_data->data;
-                    furi_string_printf(value, "%" PRIu32, data[i]);
-                }; break;
-                case FlipperStreamValueHexUint64: {
-                    const uint64_t* data = write_data->data;
-                    furi_string_printf(
-                        value, "%08lX%08lX", (uint32_t)(data[i] >> 32), (uint32_t)data[i]);
-                }; break;
-                case FlipperStreamValueBool: {
-                    const bool* data = write_data->data;
-                    furi_string_printf(value, data[i] ? "true" : "false");
-                }; break;
-                default:
-                    furi_crash("Unknown FF type");
-                }
-
-                if(((size_t)i + 1) < write_data->data_size) {
-                    furi_string_cat(value, " ");
-                }
-
-                if(!flipper_format_stream_write(
-                       stream, furi_string_get_cstr(value), furi_string_size(value))) {
-                    cycle_error = true;
-                    break;
-                }
-            }
-            if(cycle_error) break;
-
-            if(!flipper_format_stream_write_eol(stream)) break;
-            result = true;
-        } while(false);
-
-        furi_string_free(value);
+    for(size_t i = 0; i < len; i++) {
+        out[i] = tmp[len - 1U - i];
     }
 
-    return result;
+    return len;
+}
+
+static size_t flipper_format_stream_format_int32(char* out, int32_t value) {
+    uint32_t magnitude;
+    size_t pos = 0;
+
+    if(value < 0) {
+        out[pos++] = '-';
+        magnitude = (uint32_t)0 - (uint32_t)value;
+    } else {
+        magnitude = (uint32_t)value;
+    }
+
+    return pos + flipper_format_stream_format_uint32(out + pos, magnitude);
+}
+
+static size_t flipper_format_stream_format_hex_u8(char* out, uint8_t value) {
+    out[0] = flipper_format_hex_digits[value >> 4];
+    out[1] = flipper_format_hex_digits[value & 0x0FU];
+    return 2U;
+}
+
+static size_t flipper_format_stream_format_hex_u64(char* out, uint64_t value) {
+    for(size_t i = 0; i < 16U; i++) {
+        out[15U - i] = flipper_format_hex_digits[value & 0x0FU];
+        value >>= 4;
+    }
+    return 16U;
+}
+
+static size_t flipper_format_stream_format_bool(char* out, bool value) {
+    if(value) {
+        memcpy(out, "true", 4U);
+        return 4U;
+    } else {
+        memcpy(out, "false", 5U);
+        return 5U;
+    }
+}
+
+static size_t flipper_format_stream_max_token_size(FlipperStreamValue type) {
+    switch(type) {
+    case FlipperStreamValueHex:
+        return 2U;
+#ifndef FLIPPER_STREAM_LITE
+    case FlipperStreamValueFloat:
+        return FLIPPER_FORMAT_STREAM_FLOAT_RESERVE;
+#endif
+    case FlipperStreamValueInt32:
+        return 11U;
+    case FlipperStreamValueUint32:
+        return 10U;
+    case FlipperStreamValueHexUint64:
+        return 16U;
+    case FlipperStreamValueBool:
+        return 5U;
+    default:
+        furi_crash("Unknown FF type");
+    }
+}
+
+static bool flipper_format_stream_flush_buf(Stream* stream, char* buf, size_t* buf_len) {
+    if(*buf_len == 0U) {
+        return true;
+    }
+    bool ok = flipper_format_stream_write(stream, buf, *buf_len);
+    *buf_len = 0U;
+    return ok;
+}
+
+bool flipper_format_stream_write_value_line(Stream* stream, FlipperStreamWriteData* write_data) {
+    if(write_data->type == FlipperStreamValueIgnore) {
+        return true;
+    }
+
+    if(!flipper_format_stream_write_key(stream, write_data->key)) {
+        return false;
+    }
+
+    if(write_data->type == FlipperStreamValueStr) {
+        const char* data = write_data->data;
+        const size_t len = strlen(data);
+        if(len > 0U && !flipper_format_stream_write(stream, data, len)) {
+            return false;
+        }
+        return flipper_format_stream_write_eol(stream);
+    }
+
+    char buf[FLIPPER_FORMAT_STREAM_WRITE_BUF_SIZE];
+    size_t buf_len = 0U;
+
+    if(write_data->data_size > 0U) {
+        const size_t reserve = flipper_format_stream_max_token_size(write_data->type) + 1U;
+
+        for(size_t i = 0; i < write_data->data_size; i++) {
+            if((sizeof(buf) - buf_len) < reserve) {
+                if(!flipper_format_stream_flush_buf(stream, buf, &buf_len)) {
+                    return false;
+                }
+            }
+
+            switch(write_data->type) {
+            case FlipperStreamValueHex: {
+                const uint8_t* data = write_data->data;
+                buf_len += flipper_format_stream_format_hex_u8(buf + buf_len, data[i]);
+            } break;
+#ifndef FLIPPER_STREAM_LITE
+            case FlipperStreamValueFloat: {
+                const float* data = write_data->data;
+                const size_t avail = sizeof(buf) - buf_len - 1U;
+                const int written = snprintf(buf + buf_len, avail, "%f", (double)data[i]);
+                if(written < 0 || (size_t)written >= avail) {
+                    return false;
+                }
+                buf_len += (size_t)written;
+            } break;
+#endif
+            case FlipperStreamValueInt32: {
+                const int32_t* data = write_data->data;
+                buf_len += flipper_format_stream_format_int32(buf + buf_len, data[i]);
+            } break;
+            case FlipperStreamValueUint32: {
+                const uint32_t* data = write_data->data;
+                buf_len += flipper_format_stream_format_uint32(buf + buf_len, data[i]);
+            } break;
+            case FlipperStreamValueHexUint64: {
+                const uint64_t* data = write_data->data;
+                buf_len += flipper_format_stream_format_hex_u64(buf + buf_len, data[i]);
+            } break;
+            case FlipperStreamValueBool: {
+                const bool* data = write_data->data;
+                buf_len += flipper_format_stream_format_bool(buf + buf_len, data[i]);
+            } break;
+            default:
+                furi_crash("Unknown FF type");
+            }
+
+            if((i + 1U) < write_data->data_size) {
+                buf[buf_len++] = ' ';
+            }
+        }
+    }
+
+    if(buf_len == sizeof(buf)) {
+        if(!flipper_format_stream_flush_buf(stream, buf, &buf_len)) {
+            return false;
+        }
+    }
+    buf[buf_len++] = flipper_format_eoln;
+
+    return flipper_format_stream_flush_buf(stream, buf, &buf_len);
 }
 
 bool flipper_format_stream_read_value_line(
