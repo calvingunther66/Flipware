@@ -101,6 +101,7 @@ struct U2fApp {
     /* UI sub-scene state */
     uint16_t selected_passkey;
     char pin_input_buf[68];
+    char pin_confirm_buf[68];
     uint8_t pin_stage;
     U2fResetMode reset_mode;
     uint8_t reset_confirm_step;
