@@ -359,6 +359,7 @@ class BuildWorkflow(unittest.TestCase):
         self.assertIn("release-files/flipper-z-any-*", action)
         self.assertIn("release-files/flipware-auth-*", action)
         self.assertIn("(cd release-files && sha256sum --check SHA256SUMS)", action)
+        self.assertIn("Files in release-files/ missing from SHA256SUMS:", action)
 
     def test_hostauth_macos_signing_notarization_and_cleanup(self):
         hostauth_idx = self.build_yml.index("\n  hostauth:\n")

@@ -151,4 +151,12 @@ runs:
           release-files/catalog.json \
           release-files/*.fap
         (cd release-files && sha256sum --check SHA256SUMS)
+        missing=$(LC_ALL=C comm -23 \
+          <(find release-files -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort) \
+          <(sed 's/^[^ ]*  //' release-files/SHA256SUMS | LC_ALL=C sort))
+        if [ -n "$missing" ] ; then
+          echo "::error::Files in release-files/ missing from SHA256SUMS:"
+          printf '%s\n' "$missing"
+          exit 1
+        fi
         cat release-files/SHA256SUMS
