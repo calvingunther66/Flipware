@@ -45,3 +45,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/check_support_links.py
+
+      - name: "Set up Node"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: "Install JS typecheck dependencies"
+        working-directory: website
+        run: npm ci
+
+      - name: "Typecheck JS SDK scripts"
+        run: ./website/node_modules/.bin/tsc --noEmit -p tsconfig.json
