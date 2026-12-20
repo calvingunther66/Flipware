@@ -42,7 +42,7 @@
           </svg>
           <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
             aria-label="Search docs, tools, and guides"
-            placeholder="Search docs, tools, and guides... (Ctrl+K)">
+            placeholder="Search docs, tools, and guides...">
           <kbd class="docs-search-kbd" aria-hidden="true">Ctrl+K</kbd>
         </div>
         <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
@@ -53,6 +53,7 @@
         <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
         <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
         <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Contributor" aria-pressed="false">Contributor</button>
         <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
       </div>
       <div id="docs-search-results" class="docs-search-results" hidden></div>
@@ -71,6 +72,7 @@
             <li><a href="/update/">Install</a></li>
             <li><a href="/apps/">Apps catalog</a></li>
             <li><a href="/files/">File manager</a></li>
+            <li><a href="/pulse-plotter/">Pulse Plotter</a></li>
             <li><a href="/cli/">Serial CLI</a></li>
             <li><a href="/nfc/">NFC Mfkey32</a></li>
             <li><a href="/asset-packs/">Asset packs</a></li>
@@ -95,17 +97,24 @@
           <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
             <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
           </button>
-          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
-            <li><a href="/docs/passkey-security/">PasskeySecurity.md</a></li>
-            <li><a href="/docs/ota/">OTA.md</a></li>
-            <li><a href="/docs/expansion-modules/">ExpansionModules.md</a></li>
-            <li><a href="/docs/app-manifests/">AppManifests.md</a></li>
-            <li><a href="/docs/apps-on-sd-card/">AppsOnSDCard.md</a></li>
-            <li><a href="/docs/fbt/" aria-current="page" class="active">fbt.md</a></li>
-            <li><a href="/docs/subghz-supported-systems/">SubGHzSupportedSystems.md</a></li>
-            <li><a href="/docs/module-slots/">ModuleSlots.md</a></li>
-            <li><a href="/docs/firmware-bug-triage/">FirmwareBugTriage.md</a></li>
-            <li><a href="/docs/upstream-sync/">UpstreamSync.md</a></li>
+          <ul id="group-reference" class="docs-nav-list">
+            <li><a href="/docs/passkey-security/">Passkey security</a></li>
+            <li><a href="/docs/ota/">OTA updates</a></li>
+            <li><a href="/docs/expansion-modules/">Expansion modules</a></li>
+            <li><a href="/docs/app-manifests/">App manifests (FAM)</a></li>
+            <li><a href="/docs/apps-on-sd-card/">Apps on SD card (FAP)</a></li>
+            <li><a href="/docs/fbt/" aria-current="page" class="active">Flipper Build Tool (fbt)</a></li>
+            <li><a href="/docs/subghz-supported-systems/">Sub-GHz supported systems</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="contributor" aria-expanded="false" aria-controls="group-contributor">
+            <span>Contributor</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-contributor" class="docs-nav-list" hidden>
+            <li><a href="/docs/module-slots/">Module slots</a></li>
+            <li><a href="/docs/firmware-bug-triage/">Firmware bug triage</a></li>
+            <li><a href="/docs/upstream-sync/">Upstream sync</a></li>
           </ul>
         </div>
       </aside>

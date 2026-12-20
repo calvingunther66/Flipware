@@ -141,9 +141,17 @@ test("generated docs pages, hub, and search-index.json meet all requirements and
   const hubDoc = new JSDOM(hubHtml, { url: "https://flipware-fw.dev/docs/" }).window.document;
   const hubSearchInput = hubDoc.getElementById("docs-search-input");
   assert.ok(hubSearchInput, "/docs/ has search input");
-  assert.match(hubSearchInput.getAttribute("placeholder") || "", /\(Ctrl\+K\)/, "/docs/ placeholder advertises Ctrl+K");
+  assert.equal(
+    hubSearchInput.getAttribute("placeholder"),
+    "Search docs, tools, and guides...",
+    "/docs/ placeholder omits redundant (Ctrl+K) suffix",
+  );
   assert.doesNotMatch(hubHtml, /Press \//, "/docs/ does not advertise bare / shortcut");
   assert.equal(hubDoc.querySelector(".docs-search-kbd")?.textContent.trim(), "Ctrl+K", "/docs/ kbd badge shows Ctrl+K");
+  assert.ok(
+    hubDoc.querySelector('[data-docs-category="Contributor"]'),
+    "/docs/ has Contributor category filter button",
+  );
 
   const webToolsSection = hubDoc.getElementById("web-tools");
   assert.ok(webToolsSection, "/docs/ has #web-tools section");
@@ -151,6 +159,49 @@ test("generated docs pages, hub, and search-index.json meet all requirements and
   for (const tool of WEB_TOOLS) {
     assert.ok(toolHrefs.includes(tool.url), `/docs/ #web-tools includes ${tool.url}`);
   }
+  const sidebarToolHrefs = [...hubDoc.querySelectorAll("#group-web-tools a")].map((a) => a.getAttribute("href"));
+  assert.deepEqual(
+    toolHrefs,
+    WEB_TOOLS.map((t) => t.url),
+    "/docs/ #web-tools matches WEB_TOOLS order",
+  );
+  assert.deepEqual(
+    sidebarToolHrefs,
+    WEB_TOOLS.map((t) => t.url),
+    "/docs/ #group-web-tools matches WEB_TOOLS order",
+  );
+  assert.equal(
+    toolHrefs.indexOf("/pulse-plotter/"),
+    toolHrefs.indexOf("/files/") + 1,
+    "Pulse Plotter appears directly after File manager",
+  );
+
+  // Reference and Contributor sidebar groups and hub sections
+  const refSidebar = hubDoc.getElementById("group-reference");
+  assert.ok(refSidebar, "/docs/ has #group-reference");
+  assert.equal(refSidebar.classList.contains("docs-nav-mono"), false, "#group-reference omits docs-nav-mono");
+  const refSidebarLabels = [...refSidebar.querySelectorAll("a")].map((a) => a.textContent.trim());
+  assert.equal(refSidebarLabels.length, 7, "#group-reference lists 7 user-facing Reference docs");
+  for (const label of refSidebarLabels) {
+    assert.doesNotMatch(label, /\.md$/i, `Reference sidebar label "${label}" does not end with .md`);
+  }
+
+  const refHubLinks = [...hubDoc.querySelectorAll("#reference a[href^='/docs/']")].map((a) => a.textContent.trim());
+  assert.equal(refHubLinks.length, 7, "#reference hub section lists 7 user-facing Reference docs");
+  for (const label of refHubLinks) {
+    assert.doesNotMatch(label, /\.md$/i, `Reference hub label "${label}" does not end with .md`);
+  }
+
+  const contributorToggle = hubDoc.querySelector('[data-toggle-group="contributor"]');
+  const contributorSidebar = hubDoc.getElementById("group-contributor");
+  assert.ok(contributorToggle && contributorSidebar, "/docs/ has collapsible Contributor sidebar group");
+  assert.equal(contributorToggle.getAttribute("aria-expanded"), "false", "Contributor group starts collapsed on /docs/");
+  assert.equal(contributorSidebar.hidden, true, "#group-contributor starts hidden on /docs/");
+  const contributorSidebarLabels = [...contributorSidebar.querySelectorAll("a")].map((a) => a.textContent.trim());
+  assert.deepEqual(contributorSidebarLabels, ["Module slots", "Firmware bug triage", "Upstream sync"]);
+
+  const contributorHubLabels = [...hubDoc.querySelectorAll("#contributor a")].map((a) => a.textContent.trim());
+  assert.deepEqual(contributorHubLabels, ["Module slots", "Firmware bug triage", "Upstream sync"]);
 
   // Check all 15 generated doc pages
   for (const doc of DOCS) {
@@ -164,16 +215,29 @@ test("generated docs pages, hub, and search-index.json meet all requirements and
     assert.ok(editLink, `${doc.slug}: has Edit on GitHub link`);
     assert.match(editLink.getAttribute("href"), new RegExp(`documentation/${doc.file.replace(".", "\\.")}$`));
     assert.doesNotMatch(dom.querySelector("h1").textContent, /\{#/, `${doc.slug}: h1 has no raw {#anchor}`);
-    assert.match(
-      dom.getElementById("docs-search-input")?.getAttribute("placeholder") || "",
-      /\(Ctrl\+K\)/,
-      `${doc.slug}: search placeholder advertises Ctrl+K`,
+    assert.equal(
+      dom.getElementById("docs-search-input")?.getAttribute("placeholder"),
+      "Search docs, tools, and guides...",
+      `${doc.slug}: search placeholder omits redundant (Ctrl+K) suffix`,
     );
     assert.doesNotMatch(html, /Press \//, `${doc.slug}: does not advertise bare / shortcut`);
     assert.equal(
       dom.querySelector(".docs-search-kbd")?.textContent.trim(),
       "Ctrl+K",
       `${doc.slug}: kbd badge shows Ctrl+K`,
+    );
+    const pageContributorToggle = dom.querySelector('[data-toggle-group="contributor"]');
+    const pageContributorList = dom.getElementById("group-contributor");
+    const expectExpanded = doc.category === "Contributor";
+    assert.equal(
+      pageContributorToggle?.getAttribute("aria-expanded"),
+      String(expectExpanded),
+      `${doc.slug}: Contributor group aria-expanded is ${expectExpanded}`,
+    );
+    assert.equal(
+      pageContributorList?.hidden,
+      !expectExpanded,
+      `${doc.slug}: #group-contributor hidden is ${!expectExpanded}`,
     );
   }
 
@@ -224,6 +288,36 @@ test("searchDocs returns fast ranked matches for passkey, DFU, VGM, and rebuild"
   const toolOnly = searchDocs(entries, "VGM", { category: "Web tools" });
   assert.ok(toolOnly.length > 0);
   assert.ok(toolOnly.every((r) => r.entry.category === "Web tools"));
+
+  // Pulse Plotter discoverability under Web tools
+  for (const q of ["pulse", "sub-ghz"]) {
+    const toolHits = searchDocs(entries, q, { category: "Web tools" });
+    assert.ok(
+      toolHits.some((r) => r.entry.url === "/pulse-plotter/" && r.entry.title === "Pulse Plotter"),
+      `search for "${q}" under Web tools returns Pulse Plotter`,
+    );
+  }
+
+  // Contributor category filter and exact .md filename searchability
+  const contributorAll = searchDocs(entries, "", { category: "Contributor" });
+  assert.equal(contributorAll.length, 3);
+  assert.ok(contributorAll.every((r) => r.entry.category === "Contributor"));
+  assert.ok(
+    searchDocs(entries, "OTA.md").some((r) => r.entry.url === "/docs/ota/"),
+    "searching by raw filename OTA.md still matches /docs/ota/",
+  );
+  assert.ok(
+    searchDocs(entries, "ModuleSlots.md").some((r) => r.entry.url === "/docs/module-slots/"),
+    "searching by raw filename ModuleSlots.md still matches /docs/module-slots/",
+  );
+
+  // Mobile / coarse-pointer CSS hides .docs-search-kbd and reduces input right padding
+  const styleCss = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+  assert.match(
+    styleCss,
+    /@media\s*\(max-width:\s*640px\),\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\.docs-search-kbd\s*\{[\s\S]*?display:\s*none;[\s\S]*?#docs-search-input\s*\{[\s\S]*?padding-right:\s*14px;/,
+    "style.css hides .docs-search-kbd and sets #docs-search-input padding-right: 14px on mobile/coarse-pointer",
+  );
 
   // Snippet extraction
   const snippet = buildSnippet("Prefix ".repeat(30) + "passkey enclave vault" + " suffix".repeat(30), ["passkey"]);
