@@ -724,3 +724,138 @@ test("/pulse-plotter/ renders once per file load and signal switch and updates o
     dom.window.close();
   }
 });
+
+test("/pulse-plotter/ exposes all 8 modulations, adapts field labels/hints, and slices PCM, NRZI, CMI, and PIWM", async () => {
+  const PCM_SUB = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    // PCM for 1100101110001100 (CB 8C) at T = 500 us
+    "RAW_Data: 1000 -1000 500 -500 1500 -1500 1000 -1000",
+  ].join("\n");
+
+  const PIWM_SUB = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    // PIWM for 0110100111000101 (69 C5) at 400/1100 us
+    "RAW_Data: 400 -1100 1100 -400 1100 -400 400 -1100 1100 -1100 400 -400 400 -1100 400 -1100",
+  ].join("\n");
+
+  const CMI_SUB = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    // CMI for 10110010 (B2) at T = 500 us
+    "RAW_Data: 1000 -500 500 -1000 1000 -500 500 -500 500 -1500 500",
+  ].join("\n");
+
+  const NRZI_SUB = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    // NRZI for 1111011100111011 (F7 3B) at T = 500 us
+    "RAW_Data: 500 -500 500 -1000 500 -500 1500 -500 500 -1000 500 -500",
+  ].join("\n");
+
+  const { dom, window, $, nav } = await openPlotterPage({
+    handoff: {
+      filename: "pcm.sub",
+      text: PCM_SUB,
+      source: "files",
+    },
+  });
+
+  try {
+    const modSelect = $("slicer-modulation");
+    const optionValues = Array.from(modSelect.options).map((o) => o.value);
+    assert.deepEqual(optionValues, [
+      "OOK/PWM",
+      "PPM",
+      "Manchester",
+      "Differential Manchester",
+      "PCM",
+      "NRZI",
+      "CMI",
+      "PIWM",
+    ]);
+
+    // Auto-detected PCM capture updates labels, hint, and outputs
+    assert.equal(modSelect.value, "PCM");
+    assert.equal($("slicer-detected-badge").textContent, "Auto-detected: PCM");
+    assert.equal($("slicer-short-label").textContent, "Bit period T (µs)");
+    assert.equal($("slicer-long-label").textContent, "2T reference (µs)");
+    assert.equal($("slicer-long").required, false);
+    assert.match($("slicer-modulation-hint").textContent, /Clocked NRZ/i);
+    assert.equal($("slicer-binary").querySelector("code").textContent, "1100101110001100");
+    assert.equal($("slicer-hex").querySelector("code").textContent, "CB 8C");
+
+    // Copy hex works for PCM output
+    $("copy-hex-btn").click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(nav.clipboard.lastWritten, "CB 8C");
+    assert.equal($("copy-hex-status").textContent, "Copied");
+
+    // Switching modulation dropdown adapts labels immediately
+    modSelect.value = "PIWM";
+    modSelect.dispatchEvent(new window.Event("change"));
+    assert.equal($("slicer-short-label").textContent, "Short (µs)");
+    assert.equal($("slicer-long-label").textContent, "Long (µs)");
+    assert.equal($("slicer-long").required, true);
+    assert.match($("slicer-modulation-hint").textContent, /Pulse interval/i);
+
+    modSelect.value = "CMI";
+    modSelect.dispatchEvent(new window.Event("change"));
+    assert.equal($("slicer-short-label").textContent, "Half-bit T (µs)");
+    assert.equal($("slicer-long-label").textContent, "Full-bit 2T (µs)");
+    assert.match($("slicer-modulation-hint").textContent, /Coded Mark Inversion/i);
+
+    modSelect.value = "NRZI";
+    modSelect.dispatchEvent(new window.Event("change"));
+    assert.equal($("slicer-short-label").textContent, "Bit period T (µs)");
+    assert.match($("slicer-modulation-hint").textContent, /non-return-to-zero inverted/i);
+
+    const loadViaDrop = async (name, text) => {
+      const ev = new window.Event("drop", { bubbles: true, cancelable: true });
+      ev.dataTransfer = { files: [makeFakeFile(name, text)] };
+      $("plotter-dropzone").dispatchEvent(ev);
+      await new Promise((r) => setTimeout(r, 20));
+    };
+
+    // Load PIWM capture -> auto-detects PIWM and decodes
+    await loadViaDrop("piwm.sub", PIWM_SUB);
+    assert.equal(modSelect.value, "PIWM");
+    assert.equal($("slicer-binary").querySelector("code").textContent, "0110100111000101");
+    assert.equal($("slicer-hex").querySelector("code").textContent, "69 C5");
+
+    // Load CMI capture -> auto-detects CMI and decodes
+    await loadViaDrop("cmi.sub", CMI_SUB);
+    assert.equal(modSelect.value, "CMI");
+    assert.equal($("slicer-binary").querySelector("code").textContent, "10110010");
+    assert.equal($("slicer-hex").querySelector("code").textContent, "B2");
+
+    // Load NRZI capture -> auto-detects NRZI, manual re-slice announces bit count
+    await loadViaDrop("nrzi.sub", NRZI_SUB);
+    assert.equal(modSelect.value, "NRZI");
+    assert.equal($("slicer-binary").querySelector("code").textContent, "1111011100111011");
+    assert.equal($("slicer-hex").querySelector("code").textContent, "F7 3B");
+
+    $("slicer-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    const politeRegion = window.document.getElementById("a11y-announce-polite");
+    assert.ok(politeRegion);
+    assert.equal(
+      politeRegion.textContent,
+      "Sliced with NRZI: 1 packet, 16 decoded bits.",
+    );
+  } finally {
+    dom.window.close();
+  }
+});

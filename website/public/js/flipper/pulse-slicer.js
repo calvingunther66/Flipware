@@ -6,13 +6,8 @@ import { buildPulseIndex } from "./signal-preview.js";
 
 export const PLOTTER_HANDOFF_KEY = "flipware:pulse-plotter-handoff";
 export const MAX_PLOTTER_BYTES = 2 * 1024 * 1024; // 2 MiB local safety limit
-
-export const MODULATIONS = Object.freeze([
-  "OOK/PWM",
-  "PPM",
-  "Manchester",
-  "Differential Manchester",
-]);
+const MAX_RUN_BITS = 1024;
+const DETECT_SAMPLE_LIMIT = 2048;
 
 export function hasNulByte(bytes) {
   if (!bytes || !bytes.length) return false;
@@ -151,16 +146,37 @@ export function estimateTimings(pulses) {
     gapUs = Math.round(minGap * 0.8);
   }
 
-  // Detect Sync: long positive (mark) pulses clearly larger than data pulses.
+  // Detect Sync: long positive (mark) pulses clearly larger than data pulses
+  // that appear at packet boundaries (index 0 or right after a gap space),
+  // avoiding misclassification of 4T+ data runs inside PCM/NRZI packets.
   let syncUs = 0;
   const syncFloor = Math.max(longUs * 1.8, shortUs * 3.5);
-  const longMarks = marks.filter((d) => d >= syncFloor);
-  if (longMarks.length > 0 && longMarks.length <= Math.max(4, Math.floor(marks.length * 0.25))) {
-    let minSync = longMarks[0];
-    for (let i = 1; i < longMarks.length; i++) {
-      if (longMarks[i] < minSync) minSync = longMarks[i];
+  const longMarks = [];
+  const boundaryLongMarks = [];
+  for (let i = 0; i < pulses.length; i++) {
+    const p = pulses[i];
+    if (!Number.isFinite(p) || p <= 0 || p < syncFloor) continue;
+    longMarks.push(p);
+    const prev = i > 0 ? pulses[i - 1] : 0;
+    const isBoundary = i === 0 || (prev < 0 && -prev >= gapFloor);
+    if (isBoundary) boundaryLongMarks.push(p);
+  }
+  const hasClockLadder =
+    dominant.length >= 3 &&
+    Math.abs(dominant[1].median / Math.max(1, dominant[0].median) - 2) <= 0.35 &&
+    Math.abs(dominant[2].median / Math.max(1, dominant[0].median) - 3) <= 0.45;
+  if (
+    boundaryLongMarks.length > 0 &&
+    boundaryLongMarks.length >= longMarks.length * 0.5 &&
+    longMarks.length <= Math.max(4, Math.floor(marks.length * 0.25))
+  ) {
+    let minSync = boundaryLongMarks[0];
+    for (let i = 1; i < boundaryLongMarks.length; i++) {
+      if (boundaryLongMarks[i] < minSync) minSync = boundaryLongMarks[i];
     }
-    syncUs = Math.round(minSync * 0.85);
+    if (!hasClockLadder || minSync >= shortUs * 4.5) {
+      syncUs = Math.round(minSync * 0.85);
+    }
   }
 
   return {
@@ -171,14 +187,111 @@ export function estimateTimings(pulses) {
   };
 }
 
+function evaluateManchesterValidity(dataPulses, midUs) {
+  const halves = [];
+  const limit = Math.min(dataPulses.length, DETECT_SAMPLE_LIMIT);
+  for (let i = 0; i < limit; i++) {
+    const p = dataPulses[i];
+    const level = p > 0 ? 1 : 0;
+    const d = Math.abs(p);
+    halves.push(level);
+    if (d >= midUs) halves.push(level);
+  }
+  if (halves.length < 4) return 0;
+  let valid = 0;
+  let total = 0;
+  for (let h = 0; h + 1 < halves.length; h += 2) {
+    total++;
+    if (halves[h] !== halves[h + 1]) valid++;
+  }
+  return total > 0 ? valid / total : 0;
+}
+
+function evaluateDiffManchesterValidity(dataPulses, midUs) {
+  const limit = Math.min(dataPulses.length, DETECT_SAMPLE_LIMIT);
+  let shortRuns = 0;
+  let evenShortRuns = 0;
+  let curShortRun = 0;
+  let shortCount = 0;
+  let longCount = 0;
+  for (let i = 0; i < limit; i++) {
+    const d = Math.abs(dataPulses[i]);
+    if (d < midUs) {
+      shortCount++;
+      curShortRun++;
+    } else {
+      longCount++;
+      if (curShortRun > 0) {
+        shortRuns++;
+        if (curShortRun % 2 === 0) evenShortRuns++;
+        curShortRun = 0;
+      }
+    }
+  }
+  if (curShortRun > 0) {
+    shortRuns++;
+    if (curShortRun % 2 === 0) evenShortRuns++;
+  }
+  if (shortCount === 0 || longCount === 0 || shortRuns === 0) return 0;
+  return evenShortRuns / shortRuns;
+}
+
+function evaluateCmiValidity(dataPulses, unitUs) {
+  const halves = [];
+  const limit = Math.min(dataPulses.length, DETECT_SAMPLE_LIMIT);
+  for (let i = 0; i < limit; i++) {
+    const p = dataPulses[i];
+    const level = p > 0 ? 1 : 0;
+    const d = Math.abs(p);
+    const mult = Math.max(1, Math.min(8, Math.round(d / unitUs)));
+    for (let k = 0; k < mult; k++) halves.push(level);
+  }
+  if (halves.length < 6) return { valid: false, score: 0 };
+
+  let totalPairs = 0;
+  let forbiddenPairs = 0;
+  let zeroCount = 0;
+  let oneCount = 0;
+  let altChecks = 0;
+  let altMatches = 0;
+  let lastOneLevel = -1;
+
+  for (let h = 0; h + 1 < halves.length; h += 2) {
+    const a = halves[h];
+    const b = halves[h + 1];
+    totalPairs++;
+    if (a === 1 && b === 0) {
+      forbiddenPairs++;
+    } else if (a === 0 && b === 1) {
+      zeroCount++;
+    } else {
+      oneCount++;
+      if (lastOneLevel !== -1) {
+        altChecks++;
+        if (a !== lastOneLevel) altMatches++;
+      }
+      lastOneLevel = a;
+    }
+  }
+
+  if (totalPairs < 3 || zeroCount === 0 || oneCount === 0) {
+    return { valid: false, score: 0 };
+  }
+  const forbiddenRatio = forbiddenPairs / totalPairs;
+  const altRatio = altChecks > 0 ? altMatches / altChecks : 1;
+  const valid = forbiddenRatio <= 0.05 && altRatio >= 0.85;
+  return { valid, score: valid ? (1 - forbiddenRatio) * altRatio : 0 };
+}
+
 export function detectModulation(pulses, timings = null) {
   if (!Array.isArray(pulses) || pulses.length < 4) return "OOK/PWM";
   const t = timings || estimateTimings(pulses);
   const shortUs = Math.max(1, t.shortUs || 1);
   const longUs = Math.max(shortUs + 1, t.longUs || shortUs * 2);
   const midUs = (shortUs + longUs) / 2;
-  const maxDataUs = longUs * 1.75;
+  const maxTwoLevelUs = longUs * 1.4;
 
+  const dataPulses = [];
   let markShort = 0;
   let markLong = 0;
   let spaceShort = 0;
@@ -186,61 +299,152 @@ export function detectModulation(pulses, timings = null) {
 
   let complementaryPairs = 0;
   let shortShortPairs = 0;
+  let longLongPairs = 0;
   let totalPairs = 0;
+
+  let twoLevelCount = 0;
+  let onGridCount = 0;
+  let unitOneCount = 0;
+  let markOneCount = 0;
+  let spaceOneCount = 0;
+  let totalMarkData = 0;
+  let totalSpaceData = 0;
+  let fourPlusCount = 0;
+  const seenMultiples = new Set();
 
   for (let i = 0; i < pulses.length; i++) {
     const p = pulses[i];
+    if (!Number.isFinite(p) || p === 0) continue;
     const d = Math.abs(p);
-    if (d > maxDataUs) continue;
     if (t.gapUs > 0 && p < 0 && d >= t.gapUs) continue;
     if (t.syncUs > 0 && p > 0 && d >= t.syncUs) continue;
+    // Skip sync trailing space immediately after a sync mark (e.g. NEC 9000/-4500)
+    if (
+      t.syncUs > 0 &&
+      i > 0 &&
+      pulses[i - 1] > 0 &&
+      pulses[i - 1] >= t.syncUs &&
+      p < 0 &&
+      d > longUs * 1.5
+    ) {
+      continue;
+    }
+
+    dataPulses.push(p);
+
+    const nearShort = Math.abs(d - shortUs) / shortUs <= 0.28;
+    const nearLong = Math.abs(d - longUs) / longUs <= 0.28;
+    if (nearShort || nearLong) twoLevelCount++;
+
+    const mult = Math.round(d / shortUs);
+    const gridErr = mult >= 1 ? Math.abs(d - mult * shortUs) / shortUs : 1;
+    if (mult >= 1 && gridErr <= 0.28) {
+      onGridCount++;
+      seenMultiples.add(mult);
+      if (mult === 1) {
+        unitOneCount++;
+        if (p > 0) markOneCount++;
+        else spaceOneCount++;
+      } else if (mult >= 4) {
+        fourPlusCount++;
+      }
+    }
 
     if (p > 0) {
+      totalMarkData++;
       if (d < midUs) markShort++;
       else markLong++;
     } else {
+      totalSpaceData++;
       if (d < midUs) spaceShort++;
       else spaceLong++;
     }
 
-    if (i + 1 < pulses.length && p > 0 && pulses[i + 1] < 0) {
+    if (d <= maxTwoLevelUs && i + 1 < pulses.length && p > 0 && pulses[i + 1] < 0) {
       const nextD = Math.abs(pulses[i + 1]);
-      if (nextD <= maxDataUs && !(t.gapUs > 0 && nextD >= t.gapUs)) {
+      if (nextD <= maxTwoLevelUs && !(t.gapUs > 0 && nextD >= t.gapUs)) {
         const mLong = d >= midUs;
         const sLong = nextD >= midUs;
         totalPairs++;
         if (mLong !== sLong) complementaryPairs++;
         else if (!mLong && !sLong) shortShortPairs++;
+        else longLongPairs++;
       }
     }
   }
 
+  const totalData = dataPulses.length;
+  if (totalData < 4 || totalMarkData === 0 || totalSpaceData === 0) return "OOK/PWM";
+
+  const twoLevelRatio = twoLevelCount / totalData;
+  const onGridRatio = onGridCount / totalData;
+  const unitOneRatio = unitOneCount / totalData;
+
   const totalMarks = markShort + markLong;
   const totalSpaces = spaceShort + spaceLong;
-  if (totalMarks === 0 || totalSpaces === 0) return "OOK/PWM";
+  const isTwoLevel = twoLevelRatio >= 0.95;
 
-  const markShortRatio = markShort / totalMarks;
-  const spaceShortRatio = spaceShort / totalSpaces;
-  const spaceLongRatio = spaceLong / totalSpaces;
+  // Multi-level clock-grid signals (3+ distinct integer multiples of T): CMI, NRZI, or PCM.
+  if (!isTwoLevel && onGridRatio >= 0.85 && seenMultiples.size >= 3) {
+    const fourPlusRatio = fourPlusCount / totalData;
+    if (fourPlusRatio <= 0.05) {
+      const cmi = evaluateCmiValidity(dataPulses, shortUs);
+      if (cmi.valid) return "CMI";
+    }
 
-  // PPM: marks are overwhelmingly uniform short pulses while spaces are bimodal.
-  if (markShortRatio >= 0.82 && spaceShortRatio >= 0.1 && spaceLongRatio >= 0.1) {
-    return "PPM";
+    const markOneRatio = markOneCount / totalMarkData;
+    const spaceOneRatio = spaceOneCount / totalSpaceData;
+    const isPolarBalanced = Math.abs(markOneRatio - spaceOneRatio) <= 0.35;
+
+    if (isPolarBalanced && unitOneRatio >= 0.58) {
+      return "NRZI";
+    }
+    return "PCM";
   }
 
-  // OOK/PWM vs Manchester: both marks and spaces have short & long durations.
+  if (totalMarks > 0 && totalSpaces > 0) {
+    const markShortRatio = markShort / totalMarks;
+    const spaceShortRatio = spaceShort / totalSpaces;
+    const spaceLongRatio = spaceLong / totalSpaces;
+
+    // PPM: marks are overwhelmingly uniform short pulses while spaces are bimodal (2-level).
+    if (
+      twoLevelRatio >= 0.85 &&
+      markShortRatio >= 0.82 &&
+      spaceShortRatio >= 0.1 &&
+      spaceLongRatio >= 0.1
+    ) {
+      return "PPM";
+    }
+  }
+
   const ratio = longUs / shortUs;
-  if (totalPairs >= 4) {
-    const compRatio = complementaryPairs / totalPairs;
-    const ssRatio = shortShortPairs / totalPairs;
-    // Manchester has ~2:1 timing ratio and frequent consecutive short-short pairs
-    // (which complementary PWM does not have).
-    if (ratio >= 1.65 && ratio <= 2.35 && ssRatio >= 0.2 && compRatio < 0.75) {
+  const compRatio = totalPairs > 0 ? complementaryPairs / totalPairs : 0;
+  const ssRatio = totalPairs > 0 ? shortShortPairs / totalPairs : 0;
+  const llRatio = totalPairs > 0 ? longLongPairs / totalPairs : 0;
+
+  // Two-level signals (shortUs & longUs): OOK/PWM, Manchester, Differential Manchester, PIWM.
+  if (totalPairs >= 4 && (compRatio >= 0.85 || (compRatio >= 0.72 && llRatio < 0.08 && ssRatio < 0.08))) {
+    return "OOK/PWM";
+  }
+
+  if (ratio >= 1.65 && ratio <= 2.35 && twoLevelRatio >= 0.85) {
+    const manchesterValidity = evaluateManchesterValidity(dataPulses, midUs);
+    if (manchesterValidity >= 0.9 && ssRatio >= 0.15 && compRatio < 0.75) {
       return "Manchester";
     }
-    if (compRatio >= 0.7) {
-      return "OOK/PWM";
+
+    const diffValidity = evaluateDiffManchesterValidity(dataPulses, midUs);
+    if (diffValidity >= 0.9 && compRatio < 0.75) {
+      return "Differential Manchester";
     }
+
+    const cmi = evaluateCmiValidity(dataPulses, shortUs);
+    if (cmi.valid) return "CMI";
+  }
+
+  if (totalPairs >= 4 && compRatio < 0.85 && (llRatio >= 0.08 || ssRatio >= 0.12)) {
+    return "PIWM";
   }
 
   return "OOK/PWM";
@@ -273,7 +477,7 @@ export function bitsToHex(bits) {
   return bytes.join(" ");
 }
 
-function decodeOokPwm(pulses, startIdx, endIdx, index, midUs) {
+function decodeOokPwm(pulses, startIdx, endIdx, index, { midUs }) {
   const bitSpans = [];
   let bits = "";
   let i = startIdx;
@@ -307,7 +511,7 @@ function decodeOokPwm(pulses, startIdx, endIdx, index, midUs) {
   return { bits, bitSpans };
 }
 
-function decodePpm(pulses, startIdx, endIdx, index, midUs) {
+function decodePpm(pulses, startIdx, endIdx, index, { midUs }) {
   const bitSpans = [];
   let bits = "";
   let i = startIdx;
@@ -335,7 +539,7 @@ function decodePpm(pulses, startIdx, endIdx, index, midUs) {
   return { bits, bitSpans };
 }
 
-function decodeManchester(pulses, startIdx, endIdx, index, midUs) {
+function decodeManchester(pulses, startIdx, endIdx, index, { midUs }) {
   // Expand each pulse into 1 or 2 half-bit symbols with microsecond spans
   const halves = [];
   for (let i = startIdx; i <= endIdx; i++) {
@@ -377,7 +581,7 @@ function decodeManchester(pulses, startIdx, endIdx, index, midUs) {
   return { bits, bitSpans };
 }
 
-function decodeDifferentialManchester(pulses, startIdx, endIdx, index, midUs) {
+function decodeDifferentialManchester(pulses, startIdx, endIdx, index, { midUs }) {
   // Biphase / Differential Manchester:
   // A 2T pulse (no mid-bit transition) decodes as '0';
   // Two consecutive 1T pulses (mid-bit transition) decode as '1'.
@@ -412,6 +616,259 @@ function decodeDifferentialManchester(pulses, startIdx, endIdx, index, midUs) {
     }
   }
   return { bits, bitSpans };
+}
+
+function decodePcm(pulses, startIdx, endIdx, index, { shortUs }) {
+  // Clocked NRZ level sampling: high level = '1', low level = '0' per bit period T = shortUs.
+  const bitUs = Math.max(1, shortUs);
+  const bitSpans = [];
+  let bits = "";
+  for (let i = startIdx; i <= endIdx; i++) {
+    const p = pulses[i];
+    const dur = Math.abs(p);
+    if (!dur) continue;
+    const bit = p > 0 ? "1" : "0";
+    const count = Math.max(1, Math.min(MAX_RUN_BITS, Math.round(dur / bitUs)));
+    const pStart = index.starts[i];
+    const pEnd = index.ends[i];
+    const span = pEnd - pStart;
+    for (let k = 0; k < count; k++) {
+      const sStart = pStart + (span * k) / count;
+      const sEnd = k === count - 1 ? pEnd : pStart + (span * (k + 1)) / count;
+      bits += bit;
+      bitSpans.push({
+        bit,
+        startUs: sStart,
+        endUs: sEnd,
+        pulseStartIdx: i,
+        pulseEndIdx: i,
+      });
+    }
+  }
+  return { bits, bitSpans };
+}
+
+function decodeNrzi(pulses, startIdx, endIdx, index, { shortUs }) {
+  // Clocked NRZI-M: a level transition at the bit boundary = '1', steady level = '0'.
+  const bitUs = Math.max(1, shortUs);
+  const bitSpans = [];
+  let bits = "";
+  let prevLevel = 0; // Assume idle-low before packet start
+  for (let i = startIdx; i <= endIdx; i++) {
+    const p = pulses[i];
+    const dur = Math.abs(p);
+    if (!dur) continue;
+    const level = p > 0 ? 1 : 0;
+    const count = Math.max(1, Math.min(MAX_RUN_BITS, Math.round(dur / bitUs)));
+    const pStart = index.starts[i];
+    const pEnd = index.ends[i];
+    const span = pEnd - pStart;
+    const transitioned = level !== prevLevel;
+    for (let k = 0; k < count; k++) {
+      const bit = k === 0 && transitioned ? "1" : "0";
+      const sStart = pStart + (span * k) / count;
+      const sEnd = k === count - 1 ? pEnd : pStart + (span * (k + 1)) / count;
+      bits += bit;
+      bitSpans.push({
+        bit,
+        startUs: sStart,
+        endUs: sEnd,
+        pulseStartIdx: i,
+        pulseEndIdx: i,
+      });
+    }
+    prevLevel = level;
+  }
+  return { bits, bitSpans };
+}
+
+function decodeCmi(pulses, startIdx, endIdx, index, { shortUs }) {
+  // Coded Mark Inversion (CMI): half-bit cell T = shortUs.
+  // (0, 1) -> '0'; (1, 1) or (0, 0) -> '1'; (1, 0) -> phase slip resync.
+  const cellUs = Math.max(1, shortUs);
+  const halves = [];
+  for (let i = startIdx; i <= endIdx; i++) {
+    const p = pulses[i];
+    const dur = Math.abs(p);
+    if (!dur) continue;
+    const level = p > 0 ? 1 : 0;
+    const count = Math.max(1, Math.min(MAX_RUN_BITS, Math.round(dur / cellUs)));
+    const pStart = index.starts[i];
+    const pEnd = index.ends[i];
+    const span = pEnd - pStart;
+    for (let k = 0; k < count; k++) {
+      const sStart = pStart + (span * k) / count;
+      const sEnd = k === count - 1 ? pEnd : pStart + (span * (k + 1)) / count;
+      halves.push({ level, startUs: sStart, endUs: sEnd, pulseIdx: i });
+    }
+  }
+
+  const bitSpans = [];
+  let bits = "";
+  let h = 0;
+  while (h + 1 < halves.length) {
+    const a = halves[h];
+    const b = halves[h + 1];
+    if (a.level === 1 && b.level === 0) {
+      // Invalid CMI symbol; advance by one half-bit to resync
+      h += 1;
+      continue;
+    }
+    const bit = a.level === b.level ? "1" : "0";
+    bits += bit;
+    bitSpans.push({
+      bit,
+      startUs: a.startUs,
+      endUs: b.endUs,
+      pulseStartIdx: a.pulseIdx,
+      pulseEndIdx: b.pulseIdx,
+    });
+    h += 2;
+  }
+  return { bits, bitSpans };
+}
+
+function decodePiwm(pulses, startIdx, endIdx, index, { midUs }) {
+  // Pulse Interval and Width Modulation: every mark and space encodes 1 bit (short = '0', long = '1').
+  const bitSpans = [];
+  let bits = "";
+  for (let i = startIdx; i <= endIdx; i++) {
+    const dur = Math.abs(pulses[i]);
+    if (!dur) continue;
+    const bit = dur >= midUs ? "1" : "0";
+    bits += bit;
+    bitSpans.push({
+      bit,
+      startUs: index.starts[i],
+      endUs: index.ends[i],
+      pulseStartIdx: i,
+      pulseEndIdx: i,
+    });
+  }
+  return { bits, bitSpans };
+}
+
+export const SLICER_REGISTRY = Object.freeze({
+  "OOK/PWM": Object.freeze({
+    id: "OOK/PWM",
+    label: "OOK/PWM",
+    kind: "pulse-width",
+    decode: decodeOokPwm,
+    params: Object.freeze({
+      shortLabel: "Short (µs)",
+      longLabel: "Long (µs)",
+      syncLabel: "Sync (µs)",
+      gapLabel: "Gap (µs)",
+      longRequired: true,
+      hint: "Pulse-width modulation: short mark + long space = 0, long mark + short space = 1.",
+    }),
+  }),
+  PPM: Object.freeze({
+    id: "PPM",
+    label: "PPM",
+    kind: "pulse-width",
+    decode: decodePpm,
+    params: Object.freeze({
+      shortLabel: "Short (µs)",
+      longLabel: "Long (µs)",
+      syncLabel: "Sync (µs)",
+      gapLabel: "Gap (µs)",
+      longRequired: true,
+      hint: "Pulse-position modulation: fixed short mark with short space = 0, long space = 1.",
+    }),
+  }),
+  Manchester: Object.freeze({
+    id: "Manchester",
+    label: "Manchester",
+    kind: "clock",
+    decode: decodeManchester,
+    params: Object.freeze({
+      shortLabel: "Half-bit T (µs)",
+      longLabel: "Full-bit 2T (µs)",
+      syncLabel: "Sync (µs)",
+      gapLabel: "Gap (µs)",
+      longRequired: true,
+      hint: "Clocked biphase (IEEE): low-to-high transition = 1, high-to-low transition = 0.",
+    }),
+  }),
+  "Differential Manchester": Object.freeze({
+    id: "Differential Manchester",
+    label: "Differential Manchester",
+    kind: "clock",
+    decode: decodeDifferentialManchester,
+    params: Object.freeze({
+      shortLabel: "Half-bit T (µs)",
+      longLabel: "Full-bit 2T (µs)",
+      syncLabel: "Sync (µs)",
+      gapLabel: "Gap (µs)",
+      longRequired: true,
+      hint: "Clocked biphase: mid-bit transition (two T pulses) = 1, no mid-bit transition (2T pulse) = 0.",
+    }),
+  }),
+  PCM: Object.freeze({
+    id: "PCM",
+    label: "PCM",
+    kind: "clock",
+    decode: decodePcm,
+    params: Object.freeze({
+      shortLabel: "Bit period T (µs)",
+      longLabel: "2T reference (µs)",
+      syncLabel: "Sync (µs)",
+      gapLabel: "Gap (µs)",
+      longRequired: false,
+      hint: "Clocked NRZ level sampling: high = 1, low = 0, quantized to Bit period T.",
+    }),
+  }),
+  NRZI: Object.freeze({
+    id: "NRZI",
+    label: "NRZI",
+    kind: "clock",
+    decode: decodeNrzi,
+    params: Object.freeze({
+      shortLabel: "Bit period T (µs)",
+      longLabel: "2T reference (µs)",
+      syncLabel: "Sync (µs)",
+      gapLabel: "Gap (µs)",
+      longRequired: false,
+      hint: "Clocked non-return-to-zero inverted: transition = 1, steady level = 0 per Bit period T.",
+    }),
+  }),
+  CMI: Object.freeze({
+    id: "CMI",
+    label: "CMI",
+    kind: "clock",
+    decode: decodeCmi,
+    params: Object.freeze({
+      shortLabel: "Half-bit T (µs)",
+      longLabel: "Full-bit 2T (µs)",
+      syncLabel: "Sync (µs)",
+      gapLabel: "Gap (µs)",
+      longRequired: true,
+      hint: "Coded Mark Inversion: low-to-high (0,1) = 0; alternating steady 2T high/low = 1.",
+    }),
+  }),
+  PIWM: Object.freeze({
+    id: "PIWM",
+    label: "PIWM",
+    kind: "pulse-width",
+    decode: decodePiwm,
+    params: Object.freeze({
+      shortLabel: "Short (µs)",
+      longLabel: "Long (µs)",
+      syncLabel: "Sync (µs)",
+      gapLabel: "Gap (µs)",
+      longRequired: true,
+      hint: "Pulse interval & width modulation: every mark and space encodes 1 bit (short = 0, long = 1).",
+    }),
+  }),
+});
+
+export const MODULATIONS = Object.freeze(Object.keys(SLICER_REGISTRY));
+
+export function getSlicerConfig(modulation) {
+  return Object.prototype.hasOwnProperty.call(SLICER_REGISTRY, modulation)
+    ? SLICER_REGISTRY[modulation]
+    : SLICER_REGISTRY["OOK/PWM"];
 }
 
 export function slicePulses(pulses, options = {}) {
@@ -518,16 +975,12 @@ export function slicePulses(pulses, options = {}) {
     }
     if (dataStart > seg.endIdx) continue;
 
-    let decoded;
-    if (modulation === "PPM") {
-      decoded = decodePpm(safePulses, dataStart, seg.endIdx, index, midUs);
-    } else if (modulation === "Manchester") {
-      decoded = decodeManchester(safePulses, dataStart, seg.endIdx, index, midUs);
-    } else if (modulation === "Differential Manchester") {
-      decoded = decodeDifferentialManchester(safePulses, dataStart, seg.endIdx, index, midUs);
-    } else {
-      decoded = decodeOokPwm(safePulses, dataStart, seg.endIdx, index, midUs);
-    }
+    const slicer = getSlicerConfig(modulation);
+    const decoded = slicer.decode(safePulses, dataStart, seg.endIdx, index, {
+      shortUs,
+      longUs,
+      midUs,
+    });
 
     if (!decoded.bits.length) continue;
 

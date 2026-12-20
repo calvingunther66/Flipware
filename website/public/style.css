@@ -4491,6 +4491,10 @@ dialog.modal.app-detail-modal {
   gap: 8px;
 }
 
+.slicer-hint {
+  margin: 0;
+}
+
 .slicer-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));

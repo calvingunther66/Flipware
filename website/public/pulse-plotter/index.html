@@ -109,30 +109,35 @@
           <div class="slicer-fields">
             <div class="slicer-field">
               <label for="slicer-modulation">Modulation</label>
-              <select id="slicer-modulation" name="modulation" class="slicer-input">
+              <select id="slicer-modulation" name="modulation" class="slicer-input" aria-describedby="slicer-modulation-hint">
                 <option value="OOK/PWM">OOK/PWM</option>
                 <option value="PPM">PPM</option>
                 <option value="Manchester">Manchester</option>
                 <option value="Differential Manchester">Differential Manchester</option>
+                <option value="PCM">PCM</option>
+                <option value="NRZI">NRZI</option>
+                <option value="CMI">CMI</option>
+                <option value="PIWM">PIWM</option>
               </select>
             </div>
             <div class="slicer-field">
-              <label for="slicer-short">Short (µs)</label>
+              <label id="slicer-short-label" for="slicer-short">Short (µs)</label>
               <input type="number" id="slicer-short" name="shortUs" class="slicer-input" min="1" step="1" required>
             </div>
             <div class="slicer-field">
-              <label for="slicer-long">Long (µs)</label>
+              <label id="slicer-long-label" for="slicer-long">Long (µs)</label>
               <input type="number" id="slicer-long" name="longUs" class="slicer-input" min="1" step="1" required>
             </div>
             <div class="slicer-field">
-              <label for="slicer-sync">Sync (µs)</label>
+              <label id="slicer-sync-label" for="slicer-sync">Sync (µs)</label>
               <input type="number" id="slicer-sync" name="syncUs" class="slicer-input" min="0" step="1" value="0">
             </div>
             <div class="slicer-field">
-              <label for="slicer-gap">Gap (µs)</label>
+              <label id="slicer-gap-label" for="slicer-gap">Gap (µs)</label>
               <input type="number" id="slicer-gap" name="gapUs" class="slicer-input" min="0" step="1" value="0">
             </div>
           </div>
+          <p id="slicer-modulation-hint" class="note small slicer-hint"></p>
           <div class="slicer-actions">
             <button type="submit" class="btn primary btn-sm" id="slicer-run">Slice</button>
             <button type="button" class="btn btn-sm" id="slicer-auto">Auto-detect</button>
