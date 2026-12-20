@@ -546,7 +546,7 @@ function renderTable() {
   const tbody = $("file-list");
   const prevKey = !state.busy ? captureFocusKey(tbody) : null;
   const prevRowIdx = prevKey ? focusedRowIndex() : -1;
-  tbody.innerHTML = "";
+  const frag = document.createDocumentFragment();
   updateSortHeaders();
 
   if (state.path !== state.root) {
@@ -561,7 +561,7 @@ function renderTable() {
     btn.disabled = state.busy;
     btn.addEventListener("click", () => navigateTo(parentPath(state.path, state.root)));
     tr.children[1].append(btn);
-    tbody.append(tr);
+    frag.append(tr);
   }
 
   const list = sortedEntries();
@@ -577,7 +577,7 @@ function renderTable() {
       td.textContent = "This folder is empty.";
     }
     tr.append(td);
-    tbody.append(tr);
+    frag.append(tr);
   }
 
   for (const entry of list) {
@@ -591,6 +591,7 @@ function renderTable() {
     const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.dataset.focusKey = `entry:${fullPath}:select`;
+    cb.dataset.entryPath = fullPath;
     cb.checked = state.selected.has(fullPath);
     if (cb.checked) tr.classList.add("row-selected");
     cb.disabled = state.busy;
@@ -689,11 +690,41 @@ function renderTable() {
       addAction("Delete", () => deleteEntry(entry), true);
     }
     tr.append(tdAct);
-    tbody.append(tr);
+    frag.append(tr);
   }
+  tbody.replaceChildren(frag);
   syncSelectAll();
   if (prevKey) {
     restoreFocusKey(tbody, prevKey, [nearestRowControl(prevRowIdx), firstInteractiveRowControl(), $("mkdir-btn")]);
+  }
+}
+
+function syncRowSelection() {
+  const tbody = $("file-list");
+  if (tbody) {
+    for (const cb of tbody.querySelectorAll('input[type="checkbox"]')) {
+      const selected = state.selected.has(cb.dataset.entryPath);
+      cb.checked = selected;
+      cb.closest("tr")?.classList.toggle("row-selected", selected);
+    }
+  }
+  syncSelectAll();
+}
+
+function syncBusyState() {
+  refreshControls();
+  if (!state.session) return;
+  const nav = $("breadcrumbs");
+  if (nav) {
+    for (const btn of nav.querySelectorAll('.crumb-btn:not([aria-current="location"])')) {
+      btn.disabled = state.busy;
+    }
+  }
+  const tbody = $("file-list");
+  if (tbody) {
+    for (const el of tbody.querySelectorAll("button, input")) {
+      el.disabled = state.busy;
+    }
   }
 }
 
@@ -882,9 +913,11 @@ async function navigateTo(targetPath) {
   const hadExplorerFocus = Boolean(
     explorer && document.activeElement && (document.activeElement === explorer || explorer.contains(document.activeElement)),
   );
+  const prevEntries = state.entries;
+  const prevPath = state.path;
   state.busy = true;
   setStatus("files-status", "");
-  renderAll();
+  syncBusyState();
   if (remote && (remote.streaming || remote.input.isHolding())) {
     await remote.pauseForBusy("Paused during transfer…");
   }
@@ -895,7 +928,11 @@ async function navigateTo(targetPath) {
     setStatus("files-status", formatRpcError(e), "bad");
   }
   state.busy = false;
-  renderAll();
+  if (state.entries !== prevEntries || state.path !== prevPath) {
+    renderAll();
+  } else {
+    syncBusyState();
+  }
   if (hadExplorerFocus) {
     restoreFocusKey(null, null, [firstInteractiveRowControl(), activeRootButton()]);
   }
@@ -908,11 +945,13 @@ async function switchRoot(root) {
   const hadExplorerFocus = Boolean(
     explorer && document.activeElement && (document.activeElement === explorer || explorer.contains(document.activeElement)),
   );
+  const prevEntries = state.entries;
+  const prevPath = state.path;
   state.busy = true;
   setStatus("files-status", "");
   const prevRoot = state.root;
   state.root = root;
-  renderAll();
+  syncBusyState();
   if (remote && (remote.streaming || remote.input.isHolding())) {
     await remote.pauseForBusy("Paused during transfer…");
   }
@@ -924,7 +963,11 @@ async function switchRoot(root) {
     setStatus("files-status", formatRpcError(e), "bad");
   }
   state.busy = false;
-  renderAll();
+  if (state.entries !== prevEntries || state.path !== prevPath) {
+    renderAll();
+  } else {
+    syncBusyState();
+  }
   if (hadExplorerFocus) {
     restoreFocusKey(null, null, [firstInteractiveRowControl(), activeRootButton()]);
   }
@@ -940,9 +983,11 @@ async function runBusy(fn) {
   await preserveFocus(
     explorer,
     async () => {
+      const prevEntries = state.entries;
+      const prevPath = state.path;
       state.busy = true;
       setStatus("files-status", "");
-      renderAll();
+      syncBusyState();
       if (remote && (remote.streaming || remote.input.isHolding())) {
         await remote.pauseForBusy("Paused during transfer…");
       }
@@ -954,7 +999,11 @@ async function runBusy(fn) {
       } finally {
         setProgress(null);
         state.busy = false;
-        renderAll();
+        if (state.entries !== prevEntries || state.path !== prevPath) {
+          renderAll();
+        } else {
+          syncBusyState();
+        }
       }
     },
     { fallback: () => [nearestRowControl(rowIndex), firstInteractiveRowControl(), $("mkdir-btn")] },
@@ -2189,7 +2238,7 @@ function init() {
     if (checked) {
       for (const e of visibleEntries()) state.selected.add(joinPath(state.path, e.name));
     }
-    renderTable();
+    syncRowSelection();
   });
 
   const fileTable = $("file-explorer-table");
