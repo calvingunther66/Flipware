@@ -6,6 +6,7 @@ SHA256SUMS lists the release files.
 
 import importlib.util
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -331,7 +332,7 @@ class BuildWorkflow(unittest.TestCase):
     def test_dev_release_includes_hostauth(self):
         dev_idx = self.build_yml.index("\n  dev-release:\n")
         dev_job = self.build_yml[dev_idx:]
-        self.assertIn("needs: [build, hostauth, emulator]", dev_job)
+        self.assertIn("needs: [build, hostauth, emulator, catalog-build]", dev_job)
         self.assertIn('--name "flipware-auth-$os_name"', dev_job)
         for archive in (
             "flipware-auth-macos.tar.gz",
@@ -484,6 +485,75 @@ class VgmTagPin(unittest.TestCase):
         with open(template_path, "r") as f:
             template = f.read()
         self.assertIn("flipware-vgm-{VERSION_TAG}.uf2", template)
+
+
+class VerifyCatalog(unittest.TestCase):
+    def _write_valid_catalog(self, directory, tag="flpw-003", payload=b"\x7fELF-demo"):
+        fap_path = os.path.join(directory, "demo.fap")
+        with open(fap_path, "wb") as f:
+            f.write(payload)
+        catalog = {
+            "schema_version": 1,
+            "tag": tag,
+            "api_version": "88.3",
+            "sdk_asset": f"flipper-z-f7-sdk-{tag}.zip",
+            "apps": [
+                {
+                    "id": "demo",
+                    "file": "demo.fap",
+                    "size": len(payload),
+                    "sha256": hashlib.sha256(payload).hexdigest(),
+                    "md5": hashlib.md5(payload).hexdigest(),
+                }
+            ],
+        }
+        with open(os.path.join(directory, "catalog.json"), "w", encoding="utf-8") as f:
+            json.dump(catalog, f)
+        return catalog
+
+    def test_verify_catalog_succeeds_for_valid_artifact(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._write_valid_catalog(d, tag="flpw-003")
+            verified = release.verify_catalog(d, expected_tag="flpw-003")
+            self.assertEqual(len(verified["apps"]), 1)
+
+            script = os.path.join(ROOT, ".github", "workflow_data", "release.py")
+            res = subprocess.run(
+                [sys.executable, "-I", script, "verify-catalog", "--dir", d, "--tag", "flpw-003"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("Verified catalog.json (1 app(s))", res.stdout)
+
+    def test_verify_catalog_rejects_tampered_or_empty_catalog(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError):
+                release.verify_catalog(d)
+
+            self._write_valid_catalog(d, tag="flpw-003")
+            with self.assertRaises(ValueError):
+                release.verify_catalog(d, expected_tag="flpw-004")
+
+            # Tamper with .fap bytes
+            with open(os.path.join(d, "demo.fap"), "wb") as f:
+                f.write(b"\x7fELF-tampered")
+            with self.assertRaises(ValueError):
+                release.verify_catalog(d, expected_tag="flpw-003")
+
+        with tempfile.TemporaryDirectory() as d:
+            self._write_valid_catalog(d, tag="flpw-dev")
+            # Add an unlisted .fap file
+            with open(os.path.join(d, "extra.fap"), "wb") as f:
+                f.write(b"\x7fELF-extra")
+            with self.assertRaises(ValueError):
+                release.verify_catalog(d, expected_tag="flpw-dev")
+
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "catalog.json"), "w", encoding="utf-8") as f:
+                json.dump({"schema_version": 1, "tag": "flpw-dev", "apps": []}, f)
+            with self.assertRaises(ValueError):
+                release.verify_catalog(d, expected_tag="flpw-dev")
 
 
 if __name__ == "__main__":

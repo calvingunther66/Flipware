@@ -384,6 +384,71 @@ jobs:
             gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$file"
           fi
 
+  # Compiles curated external .fap apps in an isolated read-only job so no
+  # third-party code or ufbt process ever runs with write permissions or a
+  # write-scoped token. Runs only on dev pushes and flpw-* tags (excluding
+  # flpw-dev), leaving pull request checks unchanged.
+  catalog-build:
+    needs: build
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/dev' ||
+       (startsWith(github.ref, 'refs/tags/flpw-') && github.ref != 'refs/tags/flpw-dev'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SUFFIX: ${{ needs.build.outputs.suffix }}
+    steps:
+      - name: "Checkout code"
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          ref: ${{ github.sha }}
+
+      - name: "Download SDK artifact"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "flipper-z-f7-$SUFFIX" --dir packages
+
+      - name: "Build curated .fap catalog"
+        run: |
+          set -euo pipefail
+          sdk_zip=$(find packages -type f -name "flipper-z-f7-sdk-$SUFFIX.zip" | head -n1)
+          if [ -z "$sdk_zip" ] ; then
+            echo "::error::The Build artifact for $SUFFIX is missing flipper-z-f7-sdk-$SUFFIX.zip"
+            find packages -type f
+            exit 1
+          fi
+          python3 -m venv "$RUNNER_TEMP/catalog-venv"
+          "$RUNNER_TEMP/catalog-venv/bin/pip" install --quiet --require-hashes \
+            -r .github/workflow_data/catalog-requirements.txt
+          export PATH="$RUNNER_TEMP/catalog-venv/bin:$PATH"
+          extra_args=()
+          if [ "$GITHUB_REF" = "refs/heads/dev" ] ; then
+            catalog_tag="flpw-dev"
+            extra_args+=(--allow-partial)
+          else
+            catalog_tag="$GITHUB_REF_NAME"
+          fi
+          python3 .github/workflow_data/build_catalog.py \
+            --tag "$catalog_tag" \
+            --api-csv targets/f7/api_symbols.csv \
+            --manifest .github/workflow_data/catalog_apps.json \
+            --sdk "$sdk_zip" \
+            --out-dir catalog-out \
+            "${extra_args[@]}"
+
+      - name: "Upload catalog artifact"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: flipware-catalog-${{ needs.build.outputs.suffix }}
+          path: catalog-out/
+
   # Builds standalone flipware-auth desktop binaries for macOS, Windows, and Linux.
   # On pushes to dev and flpw-* tags, macOS and Windows binaries are signed (and
   # notarized on macOS) using repository secrets. Missing credentials fail tagged
@@ -663,7 +728,7 @@ jobs:
           path: dist/hostauth/${{ matrix.archive }}
 
   release:
-    needs: [build, hostauth]
+    needs: [build, hostauth, catalog-build]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/flpw-') && github.ref != 'refs/tags/flpw-dev'
     permissions:
       contents: write
@@ -687,16 +752,15 @@ jobs:
     uses: ./.github/workflows/emulator.yml
 
   # Maintains the rolling flpw-dev pre-release on GitHub after build, hostauth,
-  # and emulator checks pass on a push to dev.
+  # emulator, and catalog-build checks pass on a push to dev.
   dev-release:
-    needs: [build, hostauth, emulator]
+    needs: [build, hostauth, emulator, catalog-build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     permissions:
       contents: write
       actions: read
     env:
-      GH_TOKEN: ${{ github.token }}
       TAG: flpw-dev
       SUFFIX: ${{ needs.build.outputs.suffix }}
     steps:
@@ -706,9 +770,12 @@ jobs:
           fetch-depth: 1
           ref: ${{ github.sha }}
 
-      - name: "Download dev assets"
+      - name: "Download and verify dev assets"
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -e
+          shopt -s nullglob
           python3 .github/workflow_data/release.py check-tag "$TAG"
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
             --name "flipper-z-f7-$SUFFIX" --dir packages
@@ -716,6 +783,10 @@ jobs:
             gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
               --name "flipware-auth-$os_name" --dir "packages/hostauth-$os_name"
           done
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "flipware-catalog-$SUFFIX" --dir packages/catalog
+          python3 .github/workflow_data/release.py verify-catalog \
+            --dir packages/catalog --tag "$TAG"
           mkdir -p release-files
           files=(
             "flipper-z-f7-update-$SUFFIX.tgz"
@@ -740,31 +811,15 @@ jobs:
             cp "$found" "release-files/$file"
             sum_inputs+=("release-files/$file")
           done
+          cp packages/catalog/catalog.json release-files/catalog.json
+          sum_inputs+=("release-files/catalog.json")
+          for fap in packages/catalog/*.fap ; do
+            base=$(basename "$fap")
+            cp "$fap" "release-files/$base"
+            sum_inputs+=("release-files/$base")
+          done
           python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
             "${sum_inputs[@]}"
-          (cd release-files && sha256sum --check SHA256SUMS)
-          cat release-files/SHA256SUMS
-
-      - name: "Build curated .fap catalog"
-        run: |
-          set -e
-          python3 -m pip install --quiet --upgrade ufbt
-          python3 .github/workflow_data/build_catalog.py \
-            --tag "$TAG" \
-            --api-csv targets/f7/api_symbols.csv \
-            --manifest .github/workflow_data/catalog_apps.json \
-            --sdk "release-files/flipper-z-f7-sdk-$SUFFIX.zip" \
-            --out-dir release-files \
-            --allow-partial
-
-      - name: "Add the curated catalog to SHA256SUMS"
-        run: |
-          set -e
-          shopt -s nullglob
-          python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
-            release-files/flipper-z-f7-* \
-            release-files/flipware-auth-* \
-            release-files/catalog.json release-files/*.fap
           (cd release-files && sha256sum --check SHA256SUMS)
           cat release-files/SHA256SUMS
 
@@ -777,6 +832,8 @@ jobs:
             --out release-notes.md
 
       - name: "Publish rolling flpw-dev pre-release"
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -e
           git tag -f "$TAG" "$GITHUB_SHA"

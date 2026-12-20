@@ -6,6 +6,7 @@
   release.py check-tag TAG        (exit 1 if TAG is not a release tag)
   release.py is-prerelease TAG    (prints "true" or "false")
   release.py vgm-tag --file FILE  (prints the pinned VGM release tag)
+  release.py verify-catalog --dir DIR [--tag TAG]  (verify catalog.json and .fap digests)
 
 Release tags look like `flpw-001`; release candidates add `-rcN`, for example
 `flpw-001-rc1`, and are published as pre-releases. The rolling `flpw-dev` tag
@@ -14,12 +15,16 @@ is also published as a pre-release from `dev` pushes using `## Unreleased`.
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import sys
 
 DEV_TAG = "flpw-dev"
 TAG_RE = re.compile(r"flpw-(?P<number>[0-9]+)(?P<rc>-rc[0-9]+)?")
+FAP_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.fap$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+MD5_RE = re.compile(r"^[0-9a-f]{32}$")
 
 
 def parse_tag(tag):
@@ -210,6 +215,91 @@ def cmd_is_prerelease(args):
     print("true" if is_prerelease(args.tag) else "false")
 
 
+def verify_catalog(catalog_dir, expected_tag=None):
+    """Verify catalog.json and every listed .fap file's SHA-256 digest in `catalog_dir`."""
+    catalog_path = os.path.join(catalog_dir, "catalog.json")
+    if not os.path.isfile(catalog_path):
+        raise ValueError(f"Missing catalog.json in '{catalog_dir}'.")
+    try:
+        with open(catalog_path, "r", encoding="utf-8") as f:
+            catalog = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Failed to parse '{catalog_path}': {exc}") from exc
+
+    if not isinstance(catalog, dict):
+        raise ValueError(f"'{catalog_path}' must contain a JSON object.")
+    if catalog.get("schema_version") != 1:
+        raise ValueError(f"Unsupported catalog schema_version: {catalog.get('schema_version')!r}")
+    if expected_tag is not None and catalog.get("tag") != expected_tag:
+        raise ValueError(
+            f"Catalog tag mismatch: expected {expected_tag!r}, got {catalog.get('tag')!r}"
+        )
+
+    apps = catalog.get("apps")
+    if not isinstance(apps, list) or not apps:
+        raise ValueError(f"Catalog '{catalog_path}' contains zero apps.")
+
+    expected_files = set()
+    for entry in apps:
+        if not isinstance(entry, dict):
+            raise ValueError(f"Invalid catalog app entry: {entry!r}")
+        filename = entry.get("file")
+        if not isinstance(filename, str) or not FAP_NAME_RE.fullmatch(filename):
+            raise ValueError(f"Invalid catalog .fap filename: {filename!r}")
+        if filename in expected_files:
+            raise ValueError(f"Duplicate catalog .fap filename: {filename!r}")
+        expected_files.add(filename)
+
+        expected_sha256 = entry.get("sha256")
+        if not isinstance(expected_sha256, str) or not SHA256_RE.fullmatch(expected_sha256):
+            raise ValueError(f"Invalid sha256 digest for {filename!r}: {expected_sha256!r}")
+
+        fap_path = os.path.join(catalog_dir, filename)
+        if not os.path.isfile(fap_path):
+            raise ValueError(f"Catalog lists missing .fap file: {filename!r}")
+
+        sha = hashlib.sha256()
+        md5 = hashlib.md5()
+        size = 0
+        with open(fap_path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                size += len(chunk)
+                sha.update(chunk)
+                md5.update(chunk)
+
+        actual_sha256 = sha.hexdigest()
+        if actual_sha256 != expected_sha256:
+            raise ValueError(
+                f"SHA-256 mismatch for {filename}: expected {expected_sha256}, got {actual_sha256}"
+            )
+        if "size" in entry and entry["size"] != size:
+            raise ValueError(f"Size mismatch for {filename}: expected {entry['size']}, got {size}")
+        if "md5" in entry:
+            expected_md5 = entry["md5"]
+            if not isinstance(expected_md5, str) or not MD5_RE.fullmatch(expected_md5):
+                raise ValueError(f"Invalid md5 digest for {filename!r}: {expected_md5!r}")
+            actual_md5 = md5.hexdigest()
+            if actual_md5 != expected_md5:
+                raise ValueError(
+                    f"MD5 mismatch for {filename}: expected {expected_md5}, got {actual_md5}"
+                )
+
+    actual_faps = {name for name in os.listdir(catalog_dir) if name.endswith(".fap")}
+    unexpected = sorted(actual_faps - expected_files)
+    if unexpected:
+        raise ValueError(f"Unexpected unlisted .fap file(s) in '{catalog_dir}': {unexpected}")
+
+    return catalog
+
+
+def cmd_verify_catalog(args):
+    try:
+        catalog = verify_catalog(args.dir, expected_tag=args.tag)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    print(f"Verified catalog.json ({len(catalog['apps'])} app(s)) in {args.dir}")
+
+
 def cmd_vgm_tag(args):
     try:
         print(read_vgm_tag(args.file))
@@ -245,6 +335,11 @@ def main():
     p = sub.add_parser("vgm-tag")
     p.add_argument("--file", required=True)
     p.set_defaults(func=cmd_vgm_tag)
+
+    p = sub.add_parser("verify-catalog")
+    p.add_argument("--dir", required=True)
+    p.add_argument("--tag", default=None)
+    p.set_defaults(func=cmd_verify_catalog)
 
     args = parser.parse_args()
     args.func(args)

@@ -43,7 +43,6 @@ jobs:
       actions: read # download the packages Build uploaded in this run
     runs-on: ubuntu-latest
     env:
-      GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
       VGM_REPO: ${{ inputs.vgm_repo || 'calvingunther66/video-game-module' }}
       VGM_TAG: ${{ inputs.vgm_tag }}
@@ -68,14 +67,21 @@ jobs:
             --out release-notes.md
 
       - name: "Download packages from this run"
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -e
+          shopt -s nullglob
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
             --name "flipper-z-f7-$TAG" --dir packages
           for os_name in macos windows linux ; do
             gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
               --name "flipware-auth-$os_name" --dir packages/hostauth-$os_name
           done
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "flipware-catalog-$TAG" --dir packages/catalog
+          python3 .github/workflow_data/release.py verify-catalog \
+            --dir packages/catalog --tag "$TAG"
           # Download the pinned Flipware VGM .uf2 firmware release. Tagged
           # Flipware releases require a matching .uf2 binary and fail fast if
           # the pinned VGM release tag or its .uf2 asset is missing.
@@ -114,18 +120,8 @@ jobs:
             cp "$found" release-files/
           done
           cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"
-
-      - name: "Build curated .fap catalog"
-        run: |
-          set -e
-          python3 -m pip install --quiet --upgrade ufbt
-          python3 .github/workflow_data/build_catalog.py \
-            --tag "$TAG" \
-            --api-csv targets/f7/api_symbols.csv \
-            --manifest .github/workflow_data/catalog_apps.json \
-            --sdk "release-files/flipper-z-f7-sdk-$TAG.zip" \
-            --out-dir release-files \
-            --allow-partial
+          cp packages/catalog/catalog.json release-files/catalog.json
+          cp packages/catalog/*.fap release-files/
 
       - name: "Generate SHA256SUMS"
         run: |
@@ -140,6 +136,8 @@ jobs:
           cat release-files/SHA256SUMS
 
       - name: "Publish the release"
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -e
           prerelease_flag=--prerelease=false
