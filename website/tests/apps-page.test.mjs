@@ -2857,12 +2857,19 @@ test("/apps/ ERROR_APP_SYSTEM_LOCKED renders Open Live Screen recovery button in
   await until(() => !flipper.streaming && !liveDialog.hasAttribute("open"), "live screen closed");
   assert.equal(document.activeElement, modalRecoveryBtn, "focus returns to detail modal recovery button");
 
-  // Disconnect -> removes Open Live Screen button from row and detail modal without stranding focus
+  // Disconnect -> removes Open Live Screen and Retry buttons from row and detail modal while keeping Dismiss
   document.getElementById("disconnect").click();
   await until(() => document.getElementById("connect").hidden === false, "disconnected");
-  assert.equal(document.querySelector('[data-app-id="subghz_remote"] .app-error button'), null, "row recovery button hidden after disconnect");
-  assert.equal(document.querySelector("#app-detail-error button"), null, "detail modal recovery button hidden after disconnect");
-  assert.equal(document.activeElement, document.getElementById("app-detail-close"), "focus moves safely to detail close button on disconnect");
+  assert.equal(document.querySelector('[data-app-id="subghz_remote"] .app-error .app-error-live-screen'), null, "row Open Live Screen button hidden after disconnect");
+  assert.equal(document.querySelector("#app-detail-error .app-error-live-screen"), null, "detail modal Open Live Screen button hidden after disconnect");
+  assert.equal(document.querySelector('[data-app-id="subghz_remote"] .app-error [data-focus-key$=":retry"]'), null, "row Retry button hidden after disconnect");
+  assert.equal(document.querySelector('#app-detail-error [data-focus-key$=":retry"]'), null, "detail modal Retry button hidden after disconnect");
+  const modalDismissAfterDisconnect = document.querySelector('#app-detail-error [data-focus-key$=":dismiss"]');
+  assert.ok(modalDismissAfterDisconnect, "Dismiss button stays available after disconnect");
+  assert.equal(document.activeElement, modalDismissAfterDisconnect, "focus moves safely to remaining Dismiss button on disconnect");
+  modalDismissAfterDisconnect.click();
+  assert.equal(document.getElementById("app-detail-error").hidden, true, "Dismiss hides detail modal error");
+  assert.equal(document.activeElement, document.getElementById("app-detail-close"), "focus moves safely to detail close button after Dismiss");
 });
 
 test("/apps/ blocks install pre-write on low sdFree and renders /files/ link in row, modal, and assertive announcement", async (t) => {
@@ -3073,4 +3080,143 @@ test("/apps/ restores focus on Escape for deep-linked ?app= modal on load and po
     "Escape after popstate to filtered-out app must fall back to #app-search",
   );
 });
+
+test("/apps/ catalog failure renders inline Retry button that re-fetches /api/apps without dropping USB session", async (t) => {
+  let failCatalog = true;
+  const { document, window } = await openPage(t, {
+    waitForApps: false,
+    fetchOverride: async (url, init, { defaultFetch }) => {
+      if (failCatalog && (String(url) === "/api/apps" || String(url).includes("api.github.com"))) {
+        return new Response("{}", { status: 503 });
+      }
+      return defaultFetch(url, init);
+    },
+  });
+
+  await until(() => document.getElementById("catalog-status").classList.contains("bad"), "catalog error rendered");
+  const retryBtn = document.getElementById("catalog-status").querySelector("button.btn-inline");
+  assert.ok(retryBtn, "catalog error renders inline Retry button");
+  assert.equal(retryBtn.textContent, "Retry");
+  assert.equal(retryBtn.dataset.focusKey, "status:catalog-status:retry");
+
+  // Connect Flipper while catalog is failed, then click Retry -> catalog loads and USB stays connected
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected before retry");
+
+  failCatalog = false;
+  retryBtn.focus();
+  retryBtn.click();
+  await until(
+    () =>
+      document.querySelectorAll(".app-row").length === 3 &&
+      window.document.activeElement === document.getElementById("app-search"),
+    "catalog loaded and focus restored on Retry",
+  );
+  assert.equal(document.getElementById("catalog-status").textContent, "");
+  assert.ok(document.getElementById("device-summary").textContent.includes("Connected:"), "USB session preserved across catalog retry");
+});
+
+test("/apps/ USB connect failure renders inline Retry and Troubleshooting FAQ link and recovers on Retry", async (t) => {
+  let attempt = 0;
+  const unlockedFlipper = new MockFlipper(await loadProto(), {
+    firmwareOrigin: "Flipware",
+    firmwareVersion: "flpw-003",
+    firmwareApiMajor: "88",
+    firmwareApiMinor: "3",
+  });
+  const { document } = await openPage(t, {
+    requestPortImpl: async () => {
+      attempt++;
+      if (attempt === 1) {
+        throw new DOMException("Access denied", "SecurityError");
+      }
+      if (attempt === 2) {
+        const port = fakePort(unlockedFlipper);
+        port.open = async () => {
+          throw new DOMException("Port busy", "InvalidStateError");
+        };
+        return port;
+      }
+      return fakePort(unlockedFlipper);
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("connect-status").classList.contains("bad"), "request error rendered");
+  const statusEl = document.getElementById("connect-status");
+  assert.match(statusEl.textContent, /Couldn't open the list of USB devices:/);
+  assert.equal(statusEl.querySelector("button.btn-inline")?.textContent, "Retry");
+  assert.equal(statusEl.querySelector('a.status-link[href="/faq/#no-answer"]')?.textContent, "Troubleshooting FAQ");
+
+  statusEl.querySelector("button.btn-inline").focus();
+  statusEl.querySelector("button.btn-inline").click();
+  await until(() => /already in use|another app|tab/i.test(statusEl.textContent), "port open error rendered");
+  assert.equal(statusEl.querySelector("button.btn-inline")?.textContent, "Retry");
+  assert.equal(statusEl.querySelector('a.status-link[href="/faq/#no-answer"]')?.textContent, "Troubleshooting FAQ");
+
+  statusEl.querySelector("button.btn-inline").focus();
+  statusEl.querySelector("button.btn-inline").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected on Retry");
+  assert.equal(document.getElementById("connect-status").textContent, "Connected.");
+  assert.equal(document.activeElement, document.getElementById("disconnect"));
+});
+
+test("/apps/ per-item install and launch errors render Retry and Dismiss in row and detail modal with focus restoration", async (t) => {
+  let failDownload = true;
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    fetchOverride: async (url, init, { defaultFetch }) => {
+      if (failDownload && String(url).includes("nfc_magic.fap")) {
+        return new Response(JSON.stringify({ error: "Upstream 502" }), { status: 502 });
+      }
+      return defaultFetch(url, init);
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Trigger install failure on nfc_magic
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] .app-error'), "install error rendered");
+
+  const rowErr = document.querySelector('[data-app-id="nfc_magic"] .app-error');
+  const rowRetry = rowErr.querySelector('[data-focus-key="row:nfc_magic:error:retry"]');
+  const rowDismiss = rowErr.querySelector('[data-focus-key="row:nfc_magic:error:dismiss"]');
+  assert.ok(rowRetry, "row error has Retry button");
+  assert.equal(rowRetry.textContent, "Retry");
+  assert.ok(rowDismiss, "row error has Dismiss button");
+  assert.equal(rowDismiss.textContent, "Dismiss");
+
+  // Dismiss from row -> removes error and moves focus to a valid control in the row
+  rowDismiss.focus();
+  rowDismiss.click();
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"] .app-error'), null, "row error cleared on Dismiss");
+  const nfcRow = document.querySelector('[data-app-id="nfc_magic"]');
+  assert.ok(nfcRow.contains(document.activeElement), "focus moved to a valid control inside the app row");
+
+  // Trigger install failure again, open detail modal, and click Retry in modal -> succeeds
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] .app-error'), "second install error");
+  document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger').click();
+  const modalErr = document.getElementById("app-detail-error");
+  assert.equal(modalErr.hidden, false);
+  const modalRetry = modalErr.querySelector('[data-focus-key="detail:nfc_magic:error:retry"]');
+  assert.ok(modalRetry, "detail modal error has Retry button");
+
+  failDownload = false;
+  modalRetry.focus();
+  modalRetry.click();
+  await until(
+    () => flipper.files.has(`${APPS_DIR}/NFC/nfc_magic.fap`) && modalErr.hidden,
+    "nfc_magic installed on modal Retry",
+  );
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"] .app-error'), null);
+});
+
 

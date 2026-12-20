@@ -1719,3 +1719,95 @@ test("cached card re-entering #packs-grid mid-transfer preserves node identity a
   releaseThirdChunk();
   await until(() => restoredCard.querySelector('[data-action="reflash"]'), "alpha installed");
 });
+
+test("catalog load failure renders inline Retry button that re-fetches /api/asset-packs without dropping USB session", async () => {
+  let failCatalog = true;
+  const { window, $ } = await openPage({
+    fetchHook: async (url) => {
+      if (failCatalog && url === "/api/asset-packs") {
+        return new Response(JSON.stringify({ error: "Catalog upstream unavailable" }), { status: 503 });
+      }
+      return null;
+    },
+  });
+
+  await until(() => $("catalog-status").classList.contains("bad"), "catalog error rendered");
+  const retryBtn = $("catalog-status").querySelector("button.btn-inline");
+  assert.ok(retryBtn, "inline Retry button rendered");
+  assert.equal(retryBtn.textContent, "Retry");
+  assert.equal(retryBtn.dataset.focusKey, "status:catalog-status:retry");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected before catalog retry");
+
+  failCatalog = false;
+  retryBtn.focus();
+  retryBtn.click();
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "packs loaded on Retry");
+  assert.equal($("catalog-status").textContent, "");
+  assert.equal($("connect-status").textContent, "Connected.");
+  assert.notEqual(window.document.activeElement, window.document.body);
+});
+
+test("USB connect failure on /asset-packs/ renders inline Retry and Troubleshooting FAQ link", async () => {
+  const { window, $, flipper } = await openPage({ flipperOpts: { locked: true } });
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog loaded");
+
+  $("connect").click();
+  await until(() => $("connect-status").classList.contains("bad"), "NoCliError rendered", 15000);
+  assert.match($("connect-status").textContent, /If it has a PIN, unlock it/);
+  const retryBtn = $("connect-status").querySelector("button.btn-inline");
+  assert.ok(retryBtn, "inline Retry button rendered");
+  assert.equal(retryBtn.textContent, "Retry");
+  const faqLink = $("connect-status").querySelector('a.status-link[href="/faq/#no-answer"]');
+  assert.ok(faqLink, "Troubleshooting FAQ link rendered");
+  assert.equal(faqLink.textContent, "Troubleshooting FAQ");
+
+  flipper.opts.locked = false;
+  retryBtn.focus();
+  retryBtn.click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected via Retry");
+  assert.equal(window.document.activeElement, $("disconnect"));
+});
+
+test("per-item pack transfer error renders Retry and Dismiss buttons with action re-run and focus restoration", async () => {
+  let failDownload = true;
+  const { window, $ } = await openPage({
+    fetchHook: async (url) => {
+      if (failDownload && url.startsWith("/api/asset-packs/download?")) {
+        return new Response(JSON.stringify({ error: "Temporary archive error" }), { status: 502 });
+      }
+      return null;
+    },
+  });
+
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog loaded");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  const alphaCard = window.document.querySelector('[data-pack-id="alpha"]');
+  alphaCard.querySelector('[data-action="install"]').click();
+  await until(() => alphaCard.querySelector(".pack-error"), "pack error rendered");
+
+  const retryBtn = alphaCard.querySelector('[data-focus-key="pack:alpha:error:retry"]');
+  const dismissBtn = alphaCard.querySelector('[data-focus-key="pack:alpha:error:dismiss"]');
+  assert.ok(retryBtn, "pack error has Retry button");
+  assert.equal(retryBtn.textContent, "Retry");
+  assert.ok(dismissBtn, "pack error has Dismiss button");
+  assert.equal(dismissBtn.textContent, "Dismiss");
+
+  // Dismiss clears the error and moves focus to a valid control in the card
+  dismissBtn.focus();
+  dismissBtn.click();
+  assert.equal(alphaCard.querySelector(".pack-error"), null, "pack error cleared on Dismiss");
+  assert.ok(alphaCard.contains(window.document.activeElement), "focus moved to a valid control inside pack card");
+
+  // Trigger failure again, then click Retry -> installs cleanly
+  alphaCard.querySelector('[data-action="install"]').click();
+  await until(() => alphaCard.querySelector(".pack-error"), "second pack error rendered");
+  failDownload = false;
+  alphaCard.querySelector('[data-focus-key="pack:alpha:error:retry"]').click();
+  await until(() => alphaCard.querySelector('[data-action="reflash"]'), "alpha installed on Retry");
+  assert.equal(alphaCard.querySelector(".pack-error"), null);
+});
+

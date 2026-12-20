@@ -2,6 +2,8 @@
 import { render } from "./markdown.js";
 import { loadReleases, buildMobileInstallUrl } from "./releases-api.js";
 import { announcePolite } from "./a11y-announce.js";
+import { preserveFocus } from "./flipper/focus.js";
+import { setStatus } from "./status-banner.js";
 
 const box = document.getElementById("releases");
 const status = document.getElementById("releases-status");
@@ -161,10 +163,9 @@ function isDevRelease(r) {
 function show(releases) {
   box.removeAttribute("aria-busy");
   box.textContent = "";
-  status?.classList.remove("bad");
   const tagged = releases.filter((r) => !isDevRelease(r));
   if (!tagged.length) {
-    if (status) status.textContent = "No releases yet.";
+    setStatus(status, "No releases yet.", "", { extraClass: "note" });
     return;
   }
   for (const r of tagged) {
@@ -249,21 +250,47 @@ function show(releases) {
       box.append(el("div", { class: "release-entry" }, article));
     }
   }
-  if (status) status.textContent = `Loaded ${tagged.length} ${tagged.length === 1 ? "release" : "releases"}.`;
+  setStatus(status, `Loaded ${tagged.length} ${tagged.length === 1 ? "release" : "releases"}.`, "", {
+    extraClass: "note",
+  });
   if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
 }
 
-loadReleases()
-  .then((data) => show(data.releases))
-  .catch(() => {
-    box.removeAttribute("aria-busy");
-    box.textContent = "";
-    if (status) {
-      status.classList.add("bad");
-      status.textContent = "Couldn't load the releases right now.";
-    }
-    box.append(
-      el("p", { class: "note" },
-        el("a", { href: "https://github.com/calvingunther66/flipware/releases" }, "See them on GitHub"), "."),
-    );
-  });
+let loadingReleases = false;
+
+function fetchReleases() {
+  if (loadingReleases) return Promise.resolve();
+  loadingReleases = true;
+  const main = document.getElementById("main") || document.body;
+  return preserveFocus(
+    main,
+    async () => {
+      box.setAttribute("aria-busy", "true");
+      setStatus(status, "Loading releases…", "", { extraClass: "note" });
+      try {
+        const data = await loadReleases();
+        show(data.releases);
+      } catch {
+        box.removeAttribute("aria-busy");
+        box.textContent = "";
+        setStatus(status, "Couldn't load the releases right now.", "bad", {
+          extraClass: "note",
+          actions: [{ label: "Retry", onClick: () => fetchReleases() }],
+        });
+        box.append(
+          el(
+            "p",
+            { class: "note" },
+            el("a", { href: "https://github.com/calvingunther66/flipware/releases" }, "See them on GitHub"),
+            ".",
+          ),
+        );
+      } finally {
+        loadingReleases = false;
+      }
+    },
+    { fallback: () => [box.querySelector("a[href]"), document.getElementById("main")] },
+  );
+}
+
+fetchReleases();

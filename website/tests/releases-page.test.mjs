@@ -119,11 +119,15 @@ test("announces empty state when no releases are returned", async () => {
   assert.equal($("releases").textContent, "");
 });
 
-test("announces error with bad class and keeps GitHub fallback link on failure", async () => {
+test("announces error with bad class, inline Retry button, and GitHub fallback link on failure", async () => {
   const { $ } = await openPage(async () => new Response("{}", { status: 503 }));
   await until(() => $("releases").getAttribute("aria-busy") === null, "releases failure");
   assert.equal($("releases-status").classList.contains("bad"), true);
-  assert.equal($("releases-status").textContent, "Couldn't load the releases right now.");
+  assert.match($("releases-status").textContent, /Couldn't load the releases right now\./);
+  const retryBtn = $("releases-status").querySelector("button.btn-inline");
+  assert.ok(retryBtn, "inline Retry button rendered");
+  assert.equal(retryBtn.textContent, "Retry");
+  assert.equal(retryBtn.dataset.focusKey, "status:releases-status:retry");
   const link = $("releases").querySelector("a");
   assert.ok(link);
   assert.equal(link.getAttribute("href"), "https://github.com/calvingunther66/flipware/releases");
@@ -456,4 +460,43 @@ test("qualifies repeated release action links, Copy buttons, and command code gr
     assert.equal(copyBtns[i].getAttribute("aria-label"), `Copy host sign-in CLI command for ${expectedLabels[i]}`);
   }
 });
+
+test("inline Retry button re-fetches releases without reload, guards concurrent requests, and preserves focus", async () => {
+  let attempt = 0;
+  let releaseSecondFetch;
+  const secondGate = new Promise((r) => (releaseSecondFetch = r));
+  let apiCalls = 0;
+
+  const { window, $ } = await openPage(async (url) => {
+    if (url === "/api/releases") {
+      apiCalls++;
+      attempt++;
+      if (attempt === 1) return new Response("{}", { status: 503 });
+      await secondGate;
+      return Response.json({ releases: [sampleRelease("flpw-010")] });
+    }
+    return new Response("{}", { status: 503 });
+  });
+
+  await until(() => $("releases-status").querySelector("button.btn-inline"), "Retry button rendered");
+  const retryBtn = $("releases-status").querySelector("button.btn-inline");
+  retryBtn.focus();
+  assert.equal(window.document.activeElement, retryBtn);
+
+  // Double-clicking Retry only triggers one in-flight reload
+  retryBtn.click();
+  retryBtn.click();
+  assert.equal($("releases").getAttribute("aria-busy"), "true");
+  assert.equal(apiCalls, 2);
+
+  releaseSecondFetch();
+  await until(() => $("releases").querySelectorAll("article.release").length === 1, "releases loaded on retry");
+  assert.equal($("releases-status").textContent, "Loaded 1 release.");
+  assert.equal($("releases-status").classList.contains("bad"), false);
+  assert.equal($("releases-status").querySelector("button"), null);
+  // Focus moved cleanly to a valid control inside #releases (not lost to body)
+  assert.notEqual(window.document.activeElement, window.document.body);
+  assert.ok($("releases").contains(window.document.activeElement) || window.document.activeElement === $("main"));
+});
+
 

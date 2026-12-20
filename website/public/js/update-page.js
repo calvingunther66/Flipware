@@ -1,8 +1,8 @@
 // The /update/ page: wires the installer (js/flipper/*) to the page.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
-import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
+import { WebSerialTransport, RpcSession, RpcError } from "./flipper/rpc.js";
+import { FlipperConnection } from "./flipper/connection.js";
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
 import { inspectDevice, checkFit, installPackage, InstallError, MIN_BATTERY_LEVEL, describeStatus, removeUpdateFolder } from "./flipper/installer.js";
 import { createLiveScreenController } from "./flipper/remote.js";
@@ -27,6 +27,7 @@ import { render } from "./markdown.js";
 import { announcePolite } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 import { initLogToolbar } from "./log-toolbar.js";
+import { setStatus, renderConnectError } from "./status-banner.js";
 
 const STORAGE_KEY = "flipware_selected_release";
 
@@ -181,42 +182,6 @@ function formatBytes(n) {
 function log(level, msg) {
   const line = `[${new Date().toISOString().slice(11, 19)}] ${level}: ${msg}\n`;
   $("log").textContent += line;
-}
-
-function setStatus(id, text, kind = "", options = {}) {
-  const el = $(id);
-  el.textContent = "";
-  el.className = "status" + (kind ? " " + kind : "");
-  const actions = options.actions || [];
-  const link = options.link || null;
-  if (!text && !actions.length && !link) return;
-  if (text) el.append(document.createTextNode(text));
-  if (actions.length || link) {
-    const wrap = document.createElement("span");
-    wrap.className = "status-actions" + (options.blockActions ? " status-actions-row" : "");
-    for (const act of actions) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "btn-inline";
-      const slug = String(act.label || "action")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "");
-      btn.dataset.focusKey = act.focusKey || `status:${id}:${slug || "action"}`;
-      btn.textContent = act.label;
-      if (act.disabled) btn.disabled = true;
-      btn.addEventListener("click", act.onClick);
-      wrap.append(btn);
-    }
-    if (link) {
-      const a = document.createElement("a");
-      a.className = "status-link";
-      a.href = link.href;
-      a.textContent = link.text;
-      wrap.append(a);
-    }
-    el.append(wrap);
-  }
 }
 
 function applyInstallProgress(percent) {
@@ -525,13 +490,21 @@ function setChannel(channel, { persist = true } = {}) {
 
 const notesPromises = new Map();
 function beginReleaseNotesLoad(release) {
-  const notesBody = $("release-notes-body");
-  if (notesBody) {
-    notesBody.setAttribute("aria-busy", "true");
-    notesBody.innerHTML = "<p>Loading release notes…</p>";
-  }
-  announcePolite("Loading release notes…");
-  return loadReleaseNotes(release);
+  if (!release?.tag) return Promise.resolve();
+  if (notesPromises.has(release.tag)) return notesPromises.get(release.tag);
+  return preserveFocus(
+    $("release-notes"),
+    () => {
+      const notesBody = $("release-notes-body");
+      if (notesBody) {
+        notesBody.setAttribute("aria-busy", "true");
+        notesBody.innerHTML = "<p>Loading release notes…</p>";
+      }
+      announcePolite("Loading release notes…");
+      return loadReleaseNotes(release);
+    },
+    { fallback: () => [$("release-notes")?.querySelector("summary"), $("release")] },
+  );
 }
 
 async function loadReleaseNotes(release = selectedRelease()) {
@@ -560,7 +533,13 @@ async function loadReleaseNotes(release = selectedRelease()) {
           const notesBody = $("release-notes-body");
           if (notesBody) {
             notesBody.removeAttribute("aria-busy");
-            notesBody.innerHTML = "<p>Couldn't load release notes.</p>";
+            notesBody.textContent = "";
+            const p = document.createElement("p");
+            setStatus(p, "Couldn't load release notes.", "bad", {
+              focusKeyPrefix: "status:release-notes",
+              actions: [{ label: "Retry", onClick: () => beginReleaseNotesLoad(release) }],
+            });
+            notesBody.append(p);
           }
           if ($("release-notes")?.open) {
             announcePolite("Couldn't load release notes.");
@@ -617,8 +596,10 @@ function showReleaseInfo() {
   updateBluetoothLinks();
 }
 
+let releasesPromise = null;
 async function loadReleases() {
-  return preserveFocus(
+  if (releasesPromise) return releasesPromise;
+  const run = preserveFocus(
     $("step-firmware"),
     async () => {
       state.releasesError = false;
@@ -643,7 +624,11 @@ async function loadReleases() {
       }
     },
     { fallback: () => [state.channel === "dev" ? $("channel-dev") : $("release"), $("channel-release"), $("file")] },
-  );
+  ).finally(() => {
+    if (releasesPromise === run) releasesPromise = null;
+  });
+  releasesPromise = run;
+  return run;
 }
 
 async function sha256(bytes) {
@@ -863,6 +848,7 @@ async function manualDisconnect() {
 }
 
 async function connect() {
+  if (state.busy || connection.connecting) return;
   return preserveFocus(
     $("step-connect"),
     async () => {
@@ -875,34 +861,9 @@ async function connect() {
         refresh();
         return;
       }
-      const e = res.error;
-      if (res.stage === "request") {
-        setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad", {
-          actions: [{ label: "Retry", onClick: connect }],
-          link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
-        });
-      } else if (res.stage === "open") {
-        setStatus("connect-status", describePortOpenError(e), "bad", {
-          actions: [{ label: "Retry", onClick: connect }],
-          link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
-        });
-      } else if (e instanceof NoCliError) {
-        setStatus(
-          "connect-status",
-          "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.",
-          "bad",
-          {
-            actions: [{ label: "Retry", onClick: connect }],
-            link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
-          },
-        );
-        track("installer_connect", { result: "no_answer" });
-      } else {
-        setStatus("connect-status", "Connecting failed: " + e.message, "bad", {
-          actions: [{ label: "Retry", onClick: connect }],
-          link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
-        });
-        track("installer_connect", { result: "error" });
+      const { reason } = renderConnectError("connect-status", res, { onRetry: connect });
+      if (reason === "no_answer" || reason === "error") {
+        track("installer_connect", { result: reason });
       }
       refresh();
     },
