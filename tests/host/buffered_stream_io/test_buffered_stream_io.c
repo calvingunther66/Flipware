@@ -1734,6 +1734,307 @@ static void test_emv_transactions_batch_lookup_and_render(void) {
     printf("PASS test_emv_transactions_batch_lookup_and_render\n");
 }
 
+static size_t storage_total_ipcs(const StorageCounters* c) {
+    return c->read_calls + c->seek_calls + c->tell_calls + c->size_calls + c->eof_calls;
+}
+
+static void test_stream_cache_sliding_overlap_and_eof(void) {
+    Storage* storage = mock_storage_alloc();
+
+    /* 1. 32-byte read-and-rewind loop across 1024-byte boundaries and EOF */
+    const size_t total_size = 4100;
+    char* payload = malloc(total_size + 1);
+    assert(payload != NULL);
+    for(size_t i = 0; i < total_size; i++) {
+        payload[i] = (char)('A' + ((i * 7 + (i / 256)) % 26));
+    }
+    payload[total_size] = '\0';
+    mock_storage_seed(storage, "/sliding_4k.bin", payload);
+
+    Stream* stream = buffered_file_stream_alloc(storage);
+    assert(buffered_file_stream_open(stream, "/sliding_4k.bin", FSAM_READ, FSOM_OPEN_EXISTING));
+    mock_storage_reset_counters(storage);
+
+    uint8_t buf[32];
+    size_t pos = 0;
+    while(pos < total_size) {
+        const size_t got = stream_read(stream, buf, sizeof(buf));
+        const size_t expected_got = (total_size - pos < sizeof(buf)) ? (total_size - pos) :
+                                                                       sizeof(buf);
+        assert(got == expected_got);
+        assert(memcmp(buf, payload + pos, got) == 0);
+
+        const size_t step = (got < 3) ? got : 3;
+        const int32_t rewind = -((int32_t)(got - step));
+        if(rewind != 0) {
+            assert(stream_seek(stream, rewind, StreamOffsetFromCurrent));
+        }
+        pos += step;
+    }
+
+    StorageCounters c = storage->counters;
+    printf(
+        "Sliding 32B read-and-rewind (4100 B): reads=%zu, seeks=%zu, tells=%zu, sizes=%zu, eofs=%zu\n",
+        c.read_calls,
+        c.seek_calls,
+        c.tell_calls,
+        c.size_calls,
+        c.eof_calls);
+    assert(c.seek_calls == 0);
+    assert(c.tell_calls == 0);
+    assert(c.size_calls == 0);
+    /* Ideal ceil(4100/1024)=5; sliding 1+ceil((4100-1024)/960)=5 (+1 EOF read = 6) */
+    assert(c.read_calls <= 6);
+
+    /* 2. Extra read at EOF must preserve cache for backward seeks within 32B of EOF */
+    mock_storage_reset_counters(storage);
+    assert(stream_read(stream, buf, sizeof(buf)) == 0);
+    assert(stream_eof(stream));
+    assert(stream_seek(stream, -32, StreamOffsetFromCurrent));
+    assert(!stream_eof(stream));
+    assert(stream_read(stream, buf, 32) == 32);
+    assert(memcmp(buf, payload + total_size - 32, 32) == 0);
+    assert(stream_eof(stream));
+    assert(storage->counters.seek_calls == 0);
+    assert(storage->counters.read_calls == 0); /* read_eof already set; zero redundant EOF reads */
+
+    assert(buffered_file_stream_close(stream));
+    stream_free(stream);
+
+    /* 3. Boundary file sizes: 50 (<64), 1024 (exact block), 1025 (block+1), 1040 (block+16) */
+    const size_t edge_sizes[] = {50, 1024, 1025, 1040};
+    for(size_t s = 0; s < sizeof(edge_sizes) / sizeof(edge_sizes[0]); s++) {
+        const size_t sz = edge_sizes[s];
+        char* edge = malloc(sz + 1);
+        for(size_t i = 0; i < sz; i++) {
+            edge[i] = (char)('0' + (i % 10));
+        }
+        edge[sz] = '\0';
+        mock_storage_seed(storage, "/sliding_edge.bin", edge);
+
+        stream = buffered_file_stream_alloc(storage);
+        assert(
+            buffered_file_stream_open(stream, "/sliding_edge.bin", FSAM_READ, FSOM_OPEN_EXISTING));
+        mock_storage_reset_counters(storage);
+
+        size_t p = 0;
+        while(p < sz) {
+            size_t got = stream_read(stream, buf, 32);
+            size_t exp = (sz - p < 32) ? (sz - p) : 32;
+            assert(got == exp);
+            assert(memcmp(buf, edge + p, got) == 0);
+            size_t step = (got < 5) ? got : 5;
+            int32_t rev = -((int32_t)(got - step));
+            if(rev != 0) assert(stream_seek(stream, rev, StreamOffsetFromCurrent));
+            p += step;
+        }
+        assert(storage->counters.seek_calls == 0);
+        assert(stream_read(stream, buf, 32) == 0);
+        assert(stream_eof(stream));
+
+        const int32_t back = (sz >= 32) ? 32 : (int32_t)sz;
+        mock_storage_reset_counters(storage);
+        assert(stream_seek(stream, -back, StreamOffsetFromCurrent));
+        assert(!stream_eof(stream));
+        assert(stream_read(stream, buf, (size_t)back) == (size_t)back);
+        assert(memcmp(buf, edge + sz - (size_t)back, (size_t)back) == 0);
+        assert(storage->counters.seek_calls == 0);
+        assert(storage->counters.read_calls == 0);
+
+        assert(buffered_file_stream_close(stream));
+        stream_free(stream);
+        free(edge);
+    }
+
+    /* 4. Exact 64-byte backward seek after sliding refill hits RAM; 65-byte triggers reload */
+    stream = buffered_file_stream_alloc(storage);
+    assert(buffered_file_stream_open(stream, "/sliding_4k.bin", FSAM_READ, FSOM_OPEN_EXISTING));
+    uint8_t chunk[1040];
+    assert(stream_read(stream, chunk, 1025) == 1025); /* triggers sliding refill at 1024; pos=65 */
+    mock_storage_reset_counters(storage);
+    assert(
+        stream_seek(stream, -65, StreamOffsetFromCurrent)); /* lands at cache pos 0 (offset 960) */
+    assert(stream_read(stream, buf, 16) == 16);
+    assert(memcmp(buf, payload + 960, 16) == 0);
+    assert(storage->counters.seek_calls == 0);
+    assert(storage->counters.read_calls == 0);
+
+    /* Seek 1 byte before cache window (offset 959) -> falls back to has_backward_target */
+    assert(stream_seek(stream, -17, StreamOffsetFromCurrent));
+    assert(stream_read(stream, buf, 16) == 16);
+    assert(memcmp(buf, payload + 959, 16) == 0);
+    assert(storage->counters.seek_calls == 1);
+    assert(storage->counters.read_calls == 1);
+
+    assert(buffered_file_stream_close(stream));
+    stream_free(stream);
+
+    /* 5. Write and delete_and_insert after sliding read preserve exact offsets */
+    mock_storage_seed(storage, "/sliding_rw.bin", payload);
+    stream = buffered_file_stream_alloc(storage);
+    assert(
+        buffered_file_stream_open(stream, "/sliding_rw.bin", FSAM_READ_WRITE, FSOM_OPEN_EXISTING));
+    assert(stream_read(stream, chunk, 1040) == 1040);
+    assert(stream_seek(stream, -16, StreamOffsetFromCurrent));
+    assert(stream_tell(stream) == 1024);
+    assert(stream_write(stream, (const uint8_t*)"PATCH123", 8) == 8);
+    assert(buffered_file_stream_sync(stream));
+    assert(stream_seek(stream, 1020, StreamOffsetFromStart));
+    assert(stream_read(stream, buf, 16) == 16);
+    assert(memcmp(buf, payload + 1020, 4) == 0);
+    assert(memcmp(buf + 4, "PATCH123", 8) == 0);
+    assert(memcmp(buf + 12, payload + 1032, 4) == 0);
+    assert(buffered_file_stream_close(stream));
+    stream_free(stream);
+
+    free(payload);
+    mock_storage_free(storage);
+    printf("PASS test_stream_cache_sliding_overlap_and_eof\n");
+}
+
+static void test_sliding_overlap_benchmarks(void) {
+    Storage* storage = mock_storage_alloc();
+
+    /* Benchmark 1: 8,190-byte FlipperFormat hex line (2,730 hex bytes) */
+    const size_t hex_count = 2730;
+    uint8_t* expected_hex = malloc(hex_count);
+    uint8_t* actual_hex = malloc(hex_count);
+    FuriString* hex_file =
+        furi_string_alloc_set("Filetype: Flipper NFC device\nVersion: 4\nData:");
+    for(size_t i = 0; i < hex_count; i++) {
+        expected_hex[i] = (uint8_t)((i * 37 + 11) & 0xFF);
+        furi_string_cat_printf(hex_file, " %02X", expected_hex[i]);
+    }
+    furi_string_push_back(hex_file, '\n');
+    mock_storage_seed(storage, "/hex_8k.nfc", furi_string_get_cstr(hex_file));
+
+    /* Single-pass read_hex */
+    FlipperFormat* ff = flipper_format_file_alloc(storage);
+    assert(flipper_format_file_open_existing(ff, "/hex_8k.nfc"));
+    mock_storage_reset_counters(storage);
+    memset(actual_hex, 0, hex_count);
+    assert(flipper_format_read_hex(ff, "Data", actual_hex, hex_count));
+    StorageCounters c_hex1 = storage->counters;
+    assert(memcmp(actual_hex, expected_hex, hex_count) == 0);
+    flipper_format_free(ff);
+
+    printf(
+        "Benchmark Hex 8,190B (1-pass): reads=%zu, seeks=%zu, tells=%zu, sizes=%zu, eofs=%zu, total_ipcs=%zu\n",
+        c_hex1.read_calls,
+        c_hex1.seek_calls,
+        c_hex1.tell_calls,
+        c_hex1.size_calls,
+        c_hex1.eof_calls,
+        storage_total_ipcs(&c_hex1));
+    fflush(stdout);
+    assert(c_hex1.read_calls <= 9);
+    assert(c_hex1.seek_calls == 0);
+    assert(c_hex1.tell_calls == 0);
+    assert(c_hex1.size_calls == 0);
+    assert(storage_total_ipcs(&c_hex1) <= 10); /* 9 reads + 1 initial key-search eof check */
+
+    /* Two-pass get_value_count + read_hex (NFC DESFire pattern) */
+    ff = flipper_format_file_alloc(storage);
+    assert(flipper_format_file_open_existing(ff, "/hex_8k.nfc"));
+    mock_storage_reset_counters(storage);
+    uint32_t counted = 0;
+    assert(flipper_format_get_value_count(ff, "Data", &counted));
+    assert(counted == hex_count);
+    memset(actual_hex, 0, hex_count);
+    assert(flipper_format_read_hex(ff, "Data", actual_hex, hex_count));
+    StorageCounters c_hex2 = storage->counters;
+    assert(memcmp(actual_hex, expected_hex, hex_count) == 0);
+    flipper_format_free(ff);
+
+    printf(
+        "Benchmark Hex 8,190B (2-pass): reads=%zu, seeks=%zu, tells=%zu, sizes=%zu, eofs=%zu, total_ipcs=%zu\n",
+        c_hex2.read_calls,
+        c_hex2.seek_calls,
+        c_hex2.tell_calls,
+        c_hex2.size_calls,
+        c_hex2.eof_calls,
+        storage_total_ipcs(&c_hex2));
+    assert(c_hex2.read_calls <= 18);
+
+    furi_string_free(hex_file);
+    free(expected_hex);
+    free(actual_hex);
+
+    /* Benchmark 2: 512-timing Infrared raw payload (two-pass count + read_uint32) */
+    const size_t ir_count = 512;
+    uint32_t expected_ir[512];
+    uint32_t actual_ir[512];
+    FuriString* ir_file = furi_string_alloc_set(
+        "Filetype: IR signals file\nVersion: 1\nname: Power\ntype: raw\nfrequency: 38000\nduty_cycle: 0.330000\ndata:");
+    for(size_t i = 0; i < ir_count; i++) {
+        expected_ir[i] = 450U + (uint32_t)((i * 113U) % 4500U);
+        furi_string_cat_printf(ir_file, " %lu", (unsigned long)expected_ir[i]);
+    }
+    furi_string_push_back(ir_file, '\n');
+    mock_storage_seed(storage, "/ir_512.ir", furi_string_get_cstr(ir_file));
+
+    ff = flipper_format_file_alloc(storage);
+    assert(flipper_format_file_open_existing(ff, "/ir_512.ir"));
+    mock_storage_reset_counters(storage);
+    uint32_t ir_counted = 0;
+    assert(flipper_format_get_value_count(ff, "data", &ir_counted));
+    assert(ir_counted == ir_count);
+    memset(actual_ir, 0, sizeof(actual_ir));
+    assert(flipper_format_read_uint32(ff, "data", actual_ir, ir_count));
+    StorageCounters c_ir = storage->counters;
+    assert(memcmp(actual_ir, expected_ir, sizeof(expected_ir)) == 0);
+    flipper_format_free(ff);
+
+    printf(
+        "Benchmark IR 512-timing (2-pass): reads=%zu, seeks=%zu, tells=%zu, sizes=%zu, eofs=%zu, total_ipcs=%zu\n",
+        c_ir.read_calls,
+        c_ir.seek_calls,
+        c_ir.tell_calls,
+        c_ir.size_calls,
+        c_ir.eof_calls,
+        storage_total_ipcs(&c_ir));
+    assert(c_ir.read_calls <= 6);
+    furi_string_free(ir_file);
+
+    /* Benchmark 3: Bundled mf_classic_dict.nfc (45,110 bytes, 3,217 lines) */
+    mock_storage_seed_from_host_file(
+        storage,
+        "/mf_classic_dict.nfc",
+        FLIPWARE_ROOT "/applications/main/nfc/resources/nfc/assets/mf_classic_dict.nfc");
+
+    Stream* dict_stream = buffered_file_stream_alloc(storage);
+    assert(buffered_file_stream_open(
+        dict_stream, "/mf_classic_dict.nfc", FSAM_READ, FSOM_OPEN_EXISTING));
+    mock_storage_reset_counters(storage);
+
+    FuriString* line = furi_string_alloc();
+    size_t line_count = 0;
+    while(stream_read_line(dict_stream, line)) {
+        line_count++;
+    }
+    StorageCounters c_dict = storage->counters;
+    furi_string_free(line);
+    assert(buffered_file_stream_close(dict_stream));
+    stream_free(dict_stream);
+
+    printf(
+        "Benchmark mf_classic_dict.nfc (%zu lines): reads=%zu, seeks=%zu, tells=%zu, sizes=%zu, eofs=%zu, total_ipcs=%zu\n",
+        line_count,
+        c_dict.read_calls,
+        c_dict.seek_calls,
+        c_dict.tell_calls,
+        c_dict.size_calls,
+        c_dict.eof_calls,
+        storage_total_ipcs(&c_dict));
+    assert(line_count == 3217);
+    assert(c_dict.read_calls <= 48);
+    assert(c_dict.seek_calls == 0);
+    assert(storage_total_ipcs(&c_dict) <= 48);
+
+    mock_storage_free(storage);
+    printf("PASS test_sliding_overlap_benchmarks\n");
+}
+
 int main(void) {
     test_buffered_append_cases();
     test_subghz_raw_write_and_playback_ipc();
@@ -1747,5 +2048,7 @@ int main(void) {
     test_file_stream_tail_fast_path_regressions();
     test_buffered_file_stream_eof_short_circuit();
     test_emv_transactions_batch_lookup_and_render();
+    test_stream_cache_sliding_overlap_and_eof();
+    test_sliding_overlap_benchmarks();
     return 0;
 }

@@ -602,6 +602,74 @@ MU_TEST(stream_buffered_backward_seek_test) {
     furi_string_free(actual_line);
 }
 
+MU_TEST(stream_buffered_sliding_overlap_test) {
+    const size_t total_size = 4100;
+    uint8_t* payload = malloc(total_size);
+    for(size_t i = 0; i < total_size; ++i) {
+        payload[i] = (uint8_t)('A' + ((i * 7 + (i / 256)) % 26));
+    }
+
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    Stream* stream = buffered_file_stream_alloc(storage);
+    mu_check(
+        buffered_file_stream_open(stream, FILESTREAM_PATH, FSAM_READ_WRITE, FSOM_CREATE_ALWAYS));
+    mu_assert_int_eq(total_size, stream_write(stream, payload, total_size));
+    mu_check(buffered_file_stream_sync(stream));
+
+    // 32-byte read-and-rewind loop crossing multiple 1024-byte boundaries and EOF
+    mu_check(stream_rewind(stream));
+    uint8_t buf[32];
+    size_t pos = 0;
+    while(pos < total_size) {
+        const size_t got = stream_read(stream, buf, sizeof(buf));
+        const size_t expected_got = MIN(sizeof(buf), total_size - pos);
+        mu_assert_int_eq(expected_got, got);
+        mu_check(memcmp(buf, payload + pos, got) == 0);
+
+        const size_t step = MIN((size_t)3, got);
+        const int32_t rewind = -((int32_t)(got - step));
+        if(rewind != 0) {
+            mu_check(stream_seek(stream, rewind, StreamOffsetFromCurrent));
+        }
+        pos += step;
+        mu_assert_int_eq(pos, stream_tell(stream));
+    }
+    mu_check(stream_eof(stream));
+
+    // Extra read at EOF must preserve trailing cached bytes for backward seeks
+    mu_assert_int_eq(0, stream_read(stream, buf, sizeof(buf)));
+    mu_check(stream_eof(stream));
+    mu_assert_int_eq(total_size, stream_tell(stream));
+
+    mu_check(stream_seek(stream, -32, StreamOffsetFromCurrent));
+    mu_check(!stream_eof(stream));
+    mu_assert_int_eq(total_size - 32, stream_tell(stream));
+    mu_assert_int_eq(32, stream_read(stream, buf, 32));
+    mu_check(memcmp(buf, payload + total_size - 32, 32) == 0);
+    mu_check(stream_eof(stream));
+
+    // Transition from sliding read mode to write mode after crossing a boundary
+    mu_check(stream_rewind(stream));
+    for(size_t off = 0; off < 1056; off += 32) {
+        mu_assert_int_eq(32, stream_read(stream, buf, 32));
+    }
+    mu_check(stream_seek(stream, -16, StreamOffsetFromCurrent));
+    mu_assert_int_eq(1040, stream_tell(stream));
+    const uint8_t patch[8] = {'0', '1', '2', '3', '4', '5', '6', '7'};
+    mu_assert_int_eq(sizeof(patch), stream_write(stream, patch, sizeof(patch)));
+    mu_check(buffered_file_stream_sync(stream));
+
+    mu_check(stream_seek(stream, 1036, StreamOffsetFromStart));
+    mu_assert_int_eq(16, stream_read(stream, buf, 16));
+    mu_check(memcmp(buf, payload + 1036, 4) == 0);
+    mu_check(memcmp(buf + 4, patch, sizeof(patch)) == 0);
+    mu_check(memcmp(buf + 12, payload + 1048, 4) == 0);
+
+    stream_free(stream);
+    furi_record_close(RECORD_STORAGE);
+    free(payload);
+}
+
 MU_TEST_SUITE(stream_suite) {
     MU_RUN_TEST(stream_write_read_save_load_test);
     MU_RUN_TEST(stream_composite_test);
@@ -609,6 +677,7 @@ MU_TEST_SUITE(stream_suite) {
     MU_RUN_TEST(stream_buffered_write_after_read_test);
     MU_RUN_TEST(stream_buffered_large_file_test);
     MU_RUN_TEST(stream_buffered_backward_seek_test);
+    MU_RUN_TEST(stream_buffered_sliding_overlap_test);
 }
 
 int run_minunit_test_stream(void) {

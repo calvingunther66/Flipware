@@ -9,6 +9,7 @@ typedef struct {
     Stream* file_stream;
     StreamCache* cache;
     bool sync_pending;
+    bool read_eof;
 } BufferedFileStream;
 
 static void buffered_file_stream_free(BufferedFileStream* stream);
@@ -48,6 +49,7 @@ Stream* buffered_file_stream_alloc(Storage* storage) {
     stream->file_stream = file_stream_alloc(storage);
     stream->cache = stream_cache_alloc();
     stream->sync_pending = false;
+    stream->read_eof = false;
 
     stream->stream_base.vtable = &buffered_file_stream_vtable;
     return (Stream*)stream;
@@ -63,6 +65,7 @@ bool buffered_file_stream_open(
     furi_check(stream->stream_base.vtable == &buffered_file_stream_vtable);
     stream_cache_drop(stream->cache);
     stream->sync_pending = false;
+    stream->read_eof = false;
     return file_stream_open(stream->file_stream, path, access_mode, open_mode);
 }
 
@@ -107,7 +110,7 @@ static bool buffered_file_stream_eof(BufferedFileStream* stream) {
     bool ret;
     const bool cache_at_end = stream_cache_at_end(stream->cache);
     if(!stream->sync_pending) {
-        ret = cache_at_end && stream_eof(stream->file_stream);
+        ret = cache_at_end && (stream->read_eof || stream_eof(stream->file_stream));
     } else {
         const size_t remaining_size =
             stream_size(stream->file_stream) - stream_tell(stream->file_stream);
@@ -120,6 +123,7 @@ static bool buffered_file_stream_eof(BufferedFileStream* stream) {
 static void buffered_file_stream_clean(BufferedFileStream* stream) {
     // Not syncing because data will be deleted anyway
     stream->sync_pending = false;
+    stream->read_eof = false;
     stream_cache_drop(stream->cache);
     stream_clean(stream->file_stream);
 }
@@ -185,8 +189,9 @@ static bool buffered_file_stream_seek(
 
             if(has_backward_target) {
                 const size_t block_start = target - (target % STREAM_CACHE_MAX_SIZE);
+                stream_cache_drop(stream->cache);
+                stream->read_eof = false;
                 if(!stream_seek(stream->file_stream, (int32_t)block_start, StreamOffsetFromStart)) {
-                    stream_cache_drop(stream->cache);
                     return false;
                 }
                 const size_t filled = stream_cache_fill(stream->cache, stream->file_stream);
@@ -213,6 +218,7 @@ static bool buffered_file_stream_seek(
             success = buffered_file_stream_sync((Stream*)stream);
         } else {
             stream_cache_drop(stream->cache);
+            stream->read_eof = false;
         }
         if(success) {
             success = stream_seek(stream->file_stream, new_offset, offset_type);
@@ -270,8 +276,22 @@ static size_t buffered_file_stream_read(BufferedFileStream* stream, uint8_t* dat
         if(need_to_read) {
             if(stream->sync_pending) {
                 if(!buffered_file_stream_flush(stream)) break;
+                if(!stream_cache_fill(stream->cache, stream->file_stream)) {
+                    stream->read_eof = true;
+                    break;
+                }
+            } else {
+                if(stream->read_eof) break;
+                const size_t filled =
+                    stream_cache_fill_sliding(stream->cache, stream->file_stream);
+                if(stream_cache_size(stream->cache) < STREAM_CACHE_MAX_SIZE) {
+                    stream->read_eof = true;
+                }
+                if(!filled) {
+                    stream->read_eof = true;
+                    break;
+                }
             }
-            if(!stream_cache_fill(stream->cache, stream->file_stream)) break;
         }
     }
     return size - need_to_read;
@@ -305,12 +325,14 @@ static bool buffered_file_stream_flush(BufferedFileStream* stream) {
         success = true;
     } while(false);
     stream->sync_pending = false;
+    stream->read_eof = false;
     return success;
 }
 
 // Drop read cache and adjust the underlying stream seek position
 static bool buffered_file_stream_unread(BufferedFileStream* stream) {
     bool success = true;
+    stream->read_eof = false;
     const size_t cache_size = stream_cache_size(stream->cache);
     if(cache_size > 0) {
         const size_t cache_pos = stream_cache_pos(stream->cache);
