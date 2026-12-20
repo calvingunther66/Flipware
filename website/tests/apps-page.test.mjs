@@ -3086,7 +3086,8 @@ test("/apps/ catalog failure renders inline Retry button that re-fetches /api/ap
   const { document, window } = await openPage(t, {
     waitForApps: false,
     fetchOverride: async (url, init, { defaultFetch }) => {
-      if (failCatalog && (String(url) === "/api/apps" || String(url).includes("api.github.com"))) {
+      const parsed = new URL(String(url), "https://flipware-fw.dev");
+      if (failCatalog && (parsed.pathname === "/api/apps" || parsed.hostname === "api.github.com")) {
         return new Response("{}", { status: 503 });
       }
       return defaultFetch(url, init);
