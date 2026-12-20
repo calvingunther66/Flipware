@@ -421,7 +421,8 @@ test("generated docs pages expose unique landmarks, role=group code/table wrappe
       seenGroupLabels.add(key);
     }
 
-    // 2. Generated doc copy buttons declare data-copy-label matching their sibling <pre>'s aria-label.
+    // 2. Generated doc copy buttons declare unique Copy aria-labels and data-copy-label matching their sibling <pre>'s aria-label.
+    const seenCopyButtonLabels = new Set();
     for (const btn of doc.querySelectorAll(".doc-copy-btn")) {
       const copyLabel = (btn.getAttribute("data-copy-label") || "").trim();
       assert.ok(copyLabel.length > 0, `${page.name}: .doc-copy-btn has non-empty data-copy-label`);
@@ -431,6 +432,25 @@ test("generated docs pages expose unique landmarks, role=group code/table wrappe
         copyLabel,
         pre.getAttribute("aria-label"),
         `${page.name}: data-copy-label matches sibling <pre> aria-label`,
+      );
+      const ariaLabel = (btn.getAttribute("aria-label") || "").trim();
+      assert.equal(
+        ariaLabel,
+        `Copy ${copyLabel}`,
+        `${page.name}: .doc-copy-btn aria-label starts with "Copy " and matches data-copy-label`,
+      );
+      const key = ariaLabel.toLowerCase();
+      assert.ok(!seenCopyButtonLabels.has(key), `${page.name}: duplicate .doc-copy-btn aria-label "${ariaLabel}"`);
+      seenCopyButtonLabels.add(key);
+    }
+
+    if (page.name === "docs/index.html") {
+      const rebuildCopyBtn = doc.querySelector('[data-copy="rebuild-fap-cmd"]');
+      assert.ok(rebuildCopyBtn, `${page.name}: [data-copy="rebuild-fap-cmd"] exists`);
+      assert.equal(
+        rebuildCopyBtn.getAttribute("aria-label"),
+        "Copy rebuild .fap commands",
+        `${page.name}: [data-copy="rebuild-fap-cmd"] has contextual aria-label`,
       );
     }
 

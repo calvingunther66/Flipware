@@ -106,7 +106,7 @@ test("renders tables inside keyboard-focusable group wrappers with unique fallba
   );
 });
 
-test("derives unique heading-based labels and data-copy-label for repeated tables and code blocks", () => {
+test("derives unique heading-based labels, data-copy-label, and aria-label for repeated tables and code blocks", () => {
   const md = [
     "# Expansion Modules",
     "",
@@ -138,15 +138,15 @@ test("derives unique heading-based labels and data-copy-label for repeated table
   assert.match(html, /<div class="table" tabindex="0" role="group" aria-label="Pinout &amp; UART table 2">/);
   assert.match(
     html,
-    /<button class="copy doc-copy-btn" type="button" data-copy="doc-code-1" data-copy-label="Pinout &amp; UART python code block">Copy<\/button><\/div><pre tabindex="0" role="group" aria-label="Pinout &amp; UART python code block">/,
+    /<button class="copy doc-copy-btn" type="button" data-copy="doc-code-1" data-copy-label="Pinout &amp; UART python code block" aria-label="Copy Pinout &amp; UART python code block">Copy<\/button><\/div><pre tabindex="0" role="group" aria-label="Pinout &amp; UART python code block">/,
   );
   assert.match(
     html,
-    /<button class="copy doc-copy-btn" type="button" data-copy="doc-code-2" data-copy-label="Pinout &amp; UART python code block 2">Copy<\/button><\/div><pre tabindex="0" role="group" aria-label="Pinout &amp; UART python code block 2">/,
+    /<button class="copy doc-copy-btn" type="button" data-copy="doc-code-2" data-copy-label="Pinout &amp; UART python code block 2" aria-label="Copy Pinout &amp; UART python code block 2">Copy<\/button><\/div><pre tabindex="0" role="group" aria-label="Pinout &amp; UART python code block 2">/,
   );
   assert.match(
     html,
-    /<button class="copy doc-copy-btn" type="button" data-copy="doc-code-3" data-copy-label="Pinout &amp; UART code block">Copy<\/button><\/div><pre tabindex="0" role="group" aria-label="Pinout &amp; UART code block">/,
+    /<button class="copy doc-copy-btn" type="button" data-copy="doc-code-3" data-copy-label="Pinout &amp; UART code block" aria-label="Copy Pinout &amp; UART code block">Copy<\/button><\/div><pre tabindex="0" role="group" aria-label="Pinout &amp; UART code block">/,
   );
   assert.doesNotMatch(html, /role="region"/);
 });
