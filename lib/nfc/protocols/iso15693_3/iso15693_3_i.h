@@ -2,6 +2,7 @@
 
 #include "iso15693_3.h"
 
+#include <nfc/helpers/nfc_ff_optional_i.h>
 #include <toolbox/bit_buffer.h>
 
 #ifdef __cplusplus
@@ -54,6 +55,8 @@ void iso15693_3_append_block_security(
 
 // NOTE: the uid parameter has reversed byte order with respect to data
 bool iso15693_3_is_equal_uid(const Iso15693_3Data* data, const uint8_t* uid);
+
+bool iso15693_3_load_internal(Iso15693_3Data* data, const NfcFfLoader* loader, uint32_t version);
 
 #ifdef __cplusplus
 }

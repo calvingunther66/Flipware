@@ -3,6 +3,7 @@
 
 #include <furi.h>
 #include <nfc/nfc_common.h>
+#include <nfc/protocols/iso15693_3/iso15693_3_i.h>
 
 #define SLIX_PROTOCOL_NAME "SLIX"
 #define SLIX_DEVICE_NAME   "SLIX"
@@ -146,16 +147,25 @@ bool slix_verify(SlixData* data, const FuriString* device_type) {
     return false;
 }
 
-static bool slix_load_capabilities(SlixData* data, FlipperFormat* ff) {
+static void slix_reset_preserving_uid(SlixData* data) {
+    uint8_t uid[ISO15693_3_UID_SIZE];
+    memcpy(uid, data->iso15693_3_data->uid, sizeof(uid));
+
+    slix_reset(data);
+
+    memcpy(data->iso15693_3_data->uid, uid, sizeof(uid));
+}
+
+static bool slix_load_capabilities(SlixData* data, const NfcFfLoader* loader) {
     bool capabilities_loaded = false;
     FuriString* capabilities_str = furi_string_alloc();
 
-    if(!flipper_format_read_string(ff, SLIX_CAPABILITIES_KEY, capabilities_str)) {
-        if(flipper_format_rewind(ff)) {
-            data->capabilities = SlixCapabilitiesDefault;
-            capabilities_loaded = true;
-        }
-    } else {
+    const NfcFfOptionalStatus status =
+        nfc_ff_loader_optional_read_string(loader, SLIX_CAPABILITIES_KEY, capabilities_str);
+    if(status == NfcFfOptionalNotFound) {
+        data->capabilities = SlixCapabilitiesDefault;
+        capabilities_loaded = true;
+    } else if(status == NfcFfOptionalLoaded) {
         for(size_t i = 0; i < COUNT_OF(slix_capabilities_names); i++) {
             if(furi_string_cmp_str(capabilities_str, slix_capabilities_names[i]) == 0) {
                 data->capabilities = i;
@@ -170,19 +180,19 @@ static bool slix_load_capabilities(SlixData* data, FlipperFormat* ff) {
     return capabilities_loaded;
 }
 
-static bool slix_load_passwords(SlixPassword* passwords, SlixType slix_type, FlipperFormat* ff) {
+static bool
+    slix_load_passwords(SlixPassword* passwords, SlixType slix_type, const NfcFfLoader* loader) {
     bool ret = true;
 
     for(uint32_t i = 0; i < COUNT_OF(slix_password_configs); ++i) {
         const SlixPasswordConfig* password_config = &slix_password_configs[i];
 
         if(!slix_type_has_features(slix_type, password_config->feature_flag)) continue;
-        if(!flipper_format_key_exist(ff, password_config->key)) {
+        const NfcFfOptionalStatus status = nfc_ff_loader_optional_read_hex(
+            loader, password_config->key, (uint8_t*)&passwords[i], sizeof(SlixPassword));
+        if(status == NfcFfOptionalNotFound) {
             passwords[i] = password_config->default_value;
-            continue;
-        }
-        if(!flipper_format_read_hex(
-               ff, password_config->key, (uint8_t*)&passwords[i], sizeof(SlixPassword))) {
+        } else if(status == NfcFfOptionalError) {
             ret = false;
             break;
         }
@@ -191,65 +201,93 @@ static bool slix_load_passwords(SlixPassword* passwords, SlixType slix_type, Fli
     return ret;
 }
 
-bool slix_load(SlixData* data, FlipperFormat* ff, uint32_t version) {
-    furi_check(data);
-    furi_check(ff);
-
+static bool slix_load_internal(SlixData* data, const NfcFfLoader* loader, uint32_t version) {
     bool loaded = false;
     do {
-        if(!iso15693_3_load(data->iso15693_3_data, ff, version)) break;
+        if(!iso15693_3_load_internal(data->iso15693_3_data, loader, version)) break;
 
         const SlixType slix_type = slix_get_type(data);
         if(slix_type >= SlixTypeCount) break;
 
-        if(!slix_load_capabilities(data, ff)) break;
+        if(!slix_load_capabilities(data, loader)) break;
 
-        if(!slix_load_passwords(data->passwords, slix_type, ff)) break;
+        if(!slix_load_passwords(data->passwords, slix_type, loader)) break;
 
         if(slix_type_has_features(slix_type, SLIX_TYPE_FEATURE_SIGNATURE)) {
-            if(flipper_format_key_exist(ff, SLIX_SIGNATURE_KEY)) {
-                if(!flipper_format_read_hex(
-                       ff, SLIX_SIGNATURE_KEY, data->signature, SLIX_SIGNATURE_SIZE))
-                    break;
-            }
+            const NfcFfOptionalStatus status = nfc_ff_loader_optional_read_hex(
+                loader, SLIX_SIGNATURE_KEY, data->signature, SLIX_SIGNATURE_SIZE);
+            if(status == NfcFfOptionalError) break;
         }
 
         if(slix_type_has_features(slix_type, SLIX_TYPE_FEATURE_PRIVACY)) {
-            if(flipper_format_key_exist(ff, SLIX_PRIVACY_MODE_KEY)) {
-                if(!flipper_format_read_bool(ff, SLIX_PRIVACY_MODE_KEY, &data->privacy, 1)) break;
-            }
+            const NfcFfOptionalStatus status =
+                nfc_ff_loader_optional_read_bool(loader, SLIX_PRIVACY_MODE_KEY, &data->privacy, 1);
+            if(status == NfcFfOptionalError) break;
         }
 
         if(slix_type_has_features(slix_type, SLIX_TYPE_FEATURE_PROTECTION)) {
             SlixProtection* protection = &data->system_info.protection;
-            if(flipper_format_key_exist(ff, SLIX_PROTECTION_POINTER_KEY) &&
-               flipper_format_key_exist(ff, SLIX_PROTECTION_CONDITION_KEY)) {
-                if(!flipper_format_read_hex(
-                       ff, SLIX_PROTECTION_POINTER_KEY, &protection->pointer, 1))
-                    break;
-                if(!flipper_format_read_hex(
-                       ff, SLIX_PROTECTION_CONDITION_KEY, &protection->condition, 1))
-                    break;
+            uint8_t pointer = 0;
+            uint8_t condition = 0;
+            NfcFfOptionalStatus status =
+                nfc_ff_loader_optional_read_hex(loader, SLIX_PROTECTION_POINTER_KEY, &pointer, 1);
+            if(status == NfcFfOptionalError) break;
+            if(status == NfcFfOptionalLoaded) {
+                status = nfc_ff_loader_optional_read_hex(
+                    loader, SLIX_PROTECTION_CONDITION_KEY, &condition, 1);
+                if(status == NfcFfOptionalError) break;
+                if(status == NfcFfOptionalLoaded) {
+                    protection->pointer = pointer;
+                    protection->condition = condition;
+                }
             }
         }
 
         if(slix_type_has_features(slix_type, SLIX_TYPE_FEATURE_EAS)) {
-            if(flipper_format_key_exist(ff, SLIX_LOCK_EAS_KEY)) {
-                SlixLockBits* lock_bits = &data->system_info.lock_bits;
-                if(!flipper_format_read_bool(ff, SLIX_LOCK_EAS_KEY, &lock_bits->eas, 1)) break;
-            }
+            SlixLockBits* lock_bits = &data->system_info.lock_bits;
+            const NfcFfOptionalStatus status =
+                nfc_ff_loader_optional_read_bool(loader, SLIX_LOCK_EAS_KEY, &lock_bits->eas, 1);
+            if(status == NfcFfOptionalError) break;
         }
 
         if(slix_type_has_features(slix_type, SLIX_TYPE_FEATURE_PROTECTION)) {
-            if(flipper_format_key_exist(ff, SLIX_LOCK_PPL_KEY)) {
-                SlixLockBits* lock_bits = &data->system_info.lock_bits;
-                if(!flipper_format_read_bool(ff, SLIX_LOCK_PPL_KEY, &lock_bits->ppl, 1)) break;
-            }
+            SlixLockBits* lock_bits = &data->system_info.lock_bits;
+            const NfcFfOptionalStatus status =
+                nfc_ff_loader_optional_read_bool(loader, SLIX_LOCK_PPL_KEY, &lock_bits->ppl, 1);
+            if(status == NfcFfOptionalError) break;
         }
 
         loaded = true;
     } while(false);
 
+    return loaded;
+}
+
+bool slix_load(SlixData* data, FlipperFormat* ff, uint32_t version) {
+    furi_check(data);
+    furi_check(ff);
+
+    const size_t start_pos = flipper_format_tell(ff);
+    NfcFfLoader loader = {
+        .ff = ff,
+        .start_pos = start_pos,
+        .fast_mode = true,
+    };
+
+    bool loaded = slix_load_internal(data, &loader, version);
+    if(loaded && nfc_ff_has_unconsumed_keys(ff)) {
+        loaded = false;
+    }
+
+    if(!loaded) {
+        slix_reset_preserving_uid(data);
+        if(flipper_format_seek(ff, (int32_t)start_pos, FlipperFormatOffsetFromStart)) {
+            loader.fast_mode = false;
+            loaded = slix_load_internal(data, &loader, version);
+        }
+    }
+
+    flipper_format_set_strict_mode(ff, false);
     return loaded;
 }
 

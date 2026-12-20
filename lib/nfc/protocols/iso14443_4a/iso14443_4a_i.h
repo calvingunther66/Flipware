@@ -2,6 +2,8 @@
 
 #include "iso14443_4a.h"
 
+#include <nfc/helpers/nfc_ff_optional_i.h>
+
 #define ISO14443_4A_CMD_READ_ATS      (0xE0)
 #define ISO14443_4A_READ_ATS_CID_MASK (0x0F)
 
@@ -25,3 +27,5 @@
 bool iso14443_4a_ats_parse(Iso14443_4aAtsData* data, const BitBuffer* buf);
 
 Iso14443_4aError iso14443_4a_process_error(Iso14443_3aError error);
+
+bool iso14443_4a_load_internal(Iso14443_4aData* data, const NfcFfLoader* loader, uint32_t version);

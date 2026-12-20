@@ -1,5 +1,6 @@
 #include "mf_desfire_i.h"
 
+#include <nfc/protocols/iso14443_4a/iso14443_4a_i.h>
 #include <furi.h>
 
 #define MF_DESFIRE_PROTOCOL_NAME "Mifare DESFire"
@@ -117,21 +118,31 @@ bool mf_desfire_verify(MfDesfireData* data, const FuriString* device_type) {
     return furi_string_equal_str(device_type, MF_DESFIRE_PROTOCOL_NAME);
 }
 
-bool mf_desfire_load(MfDesfireData* data, FlipperFormat* ff, uint32_t version) {
-    furi_check(data);
-    furi_check(ff);
+static void mf_desfire_reset_preserving_uid(MfDesfireData* data) {
+    uint8_t uid[ISO14443_3A_MAX_UID_SIZE];
+    const size_t uid_len = data->iso14443_4a_data->iso14443_3a_data->uid_len;
+    memcpy(uid, data->iso14443_4a_data->iso14443_3a_data->uid, sizeof(uid));
 
+    mf_desfire_reset(data);
+    memset(&data->master_key_settings, 0, sizeof(MfDesfireKeySettings));
+
+    memcpy(data->iso14443_4a_data->iso14443_3a_data->uid, uid, sizeof(uid));
+    data->iso14443_4a_data->iso14443_3a_data->uid_len = uid_len;
+}
+
+static bool
+    mf_desfire_load_internal(MfDesfireData* data, const NfcFfLoader* loader, uint32_t version) {
     FuriString* prefix = furi_string_alloc();
 
     bool success = false;
 
     do {
-        if(!iso14443_4a_load(data->iso14443_4a_data, ff, version)) break;
+        if(!iso14443_4a_load_internal(data->iso14443_4a_data, loader, version)) break;
 
-        if(!mf_desfire_version_load(&data->version, ff)) break;
-        if(!mf_desfire_free_memory_load(&data->free_memory, ff)) break;
+        if(!mf_desfire_version_load(&data->version, loader)) break;
+        if(!mf_desfire_free_memory_load(&data->free_memory, loader)) break;
         if(!mf_desfire_key_settings_load(
-               &data->master_key_settings, MF_DESFIRE_FFF_PICC_PREFIX, ff))
+               &data->master_key_settings, MF_DESFIRE_FFF_PICC_PREFIX, loader))
             break;
 
         const uint32_t master_key_version_count = data->master_key_settings.max_keys;
@@ -143,19 +154,19 @@ bool mf_desfire_load(MfDesfireData* data, FlipperFormat* ff, uint32_t version) {
                    simple_array_get(data->master_key_versions, i),
                    MF_DESFIRE_FFF_PICC_PREFIX,
                    i,
-                   ff))
+                   loader))
                 break;
         }
 
         if(i != master_key_version_count) break;
 
         uint32_t application_count;
-        if(!mf_desfire_application_count_load(&application_count, ff)) break;
+        if(!mf_desfire_application_count_load(&application_count, loader)) break;
 
         if(application_count > 0) {
             simple_array_init(data->application_ids, application_count);
             if(!mf_desfire_application_ids_load(
-                   simple_array_get_data(data->application_ids), application_count, ff))
+                   simple_array_get_data(data->application_ids), application_count, loader))
                 break;
 
             simple_array_init(data->applications, application_count);
@@ -170,7 +181,9 @@ bool mf_desfire_load(MfDesfireData* data, FlipperFormat* ff, uint32_t version) {
                     app_id->data[2]);
 
                 if(!mf_desfire_application_load(
-                       simple_array_get(data->applications, i), furi_string_get_cstr(prefix), ff))
+                       simple_array_get(data->applications, i),
+                       furi_string_get_cstr(prefix),
+                       loader))
                     break;
             }
 
@@ -181,6 +194,34 @@ bool mf_desfire_load(MfDesfireData* data, FlipperFormat* ff, uint32_t version) {
     } while(false);
 
     furi_string_free(prefix);
+    return success;
+}
+
+bool mf_desfire_load(MfDesfireData* data, FlipperFormat* ff, uint32_t version) {
+    furi_check(data);
+    furi_check(ff);
+
+    const size_t start_pos = flipper_format_tell(ff);
+    NfcFfLoader loader = {
+        .ff = ff,
+        .start_pos = start_pos,
+        .fast_mode = true,
+    };
+
+    bool success = mf_desfire_load_internal(data, &loader, version);
+    if(success && nfc_ff_has_unconsumed_keys(ff)) {
+        success = false;
+    }
+
+    if(!success) {
+        mf_desfire_reset_preserving_uid(data);
+        if(flipper_format_seek(ff, (int32_t)start_pos, FlipperFormatOffsetFromStart)) {
+            loader.fast_mode = false;
+            success = mf_desfire_load_internal(data, &loader, version);
+        }
+    }
+
+    flipper_format_set_strict_mode(ff, false);
     return success;
 }
 

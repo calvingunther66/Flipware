@@ -26,3 +26,14 @@
     do {                     \
     } while(0)
 #endif
+#ifndef FURI_BIT
+#define FURI_BIT(x, n) (((x) >> (n)) & 1)
+#endif
+#ifndef FURI_SWAP
+#define FURI_SWAP(x, y)       \
+    do {                      \
+        __typeof__(x) _t = x; \
+        x = y;                \
+        y = _t;               \
+    } while(0)
+#endif
