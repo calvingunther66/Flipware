@@ -1,4 +1,5 @@
 #include "subghz_history.h"
+#include "helpers/subghz_receiver_row.h"
 #include <lib/subghz/receiver.h>
 #include <rpc/rpc.h>
 
@@ -326,24 +327,8 @@ bool subghz_history_add_to_history(
         for(uint8_t i = 0; i < sizeof(uint64_t); i++) {
             data = (data << 8) | key_data[i];
         }
-        if(data != 0) {
-            if(!(uint32_t)(data >> 32)) {
-                furi_string_printf(
-                    item->item_str,
-                    "%s %lX",
-                    furi_string_get_cstr(instance->tmp_string),
-                    (uint32_t)(data & 0xFFFFFFFF));
-            } else {
-                furi_string_printf(
-                    item->item_str,
-                    "%s %lX%08lX",
-                    furi_string_get_cstr(instance->tmp_string),
-                    (uint32_t)(data >> 32),
-                    (uint32_t)(data & 0xFFFFFFFF));
-            }
-        } else {
-            furi_string_printf(item->item_str, "%s", furi_string_get_cstr(instance->tmp_string));
-        }
+        subghz_receiver_row_format_item(
+            item->item_str, furi_string_get_cstr(instance->tmp_string), data);
 
     } while(false);
 

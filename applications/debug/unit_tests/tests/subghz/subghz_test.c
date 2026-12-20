@@ -12,6 +12,10 @@
 #include <lib/subghz/devices/cc1101_configs.h>
 #include <flipper_application/plugins/plugin_manager.h>
 #include <loader/firmware_api/firmware_api.h>
+#include <gui/gui.h>
+#include <gui/canvas.h>
+#include <gui/elements.h>
+#include <applications/main/subghz/helpers/subghz_receiver_row.c>
 #include <string.h>
 
 #define TAG "SubGhzTest"
@@ -1287,6 +1291,109 @@ MU_TEST(subghz_custom_btn_remap_test) {
     subghz_custom_btns_reset();
 }
 
+static bool subghz_test_str_ends_with(const char* str, const char* suffix) {
+    size_t str_len = strlen(str);
+    size_t suffix_len = strlen(suffix);
+    if(suffix_len > str_len) {
+        return false;
+    }
+    return strcmp(str + (str_len - suffix_len), suffix) == 0;
+}
+
+MU_TEST(subghz_receiver_row_display_test) {
+    Gui* gui = furi_record_open(RECORD_GUI);
+    Canvas* canvas = gui_direct_draw_acquire(gui);
+    canvas_set_font(canvas, FontSecondary);
+
+    FuriString* formatted = furi_string_alloc();
+    FuriString* fitted = furi_string_alloc();
+
+    // Compact label formatting for long protocol names with 32-bit and 64-bit keys
+    subghz_receiver_row_format_item(formatted, "KingGates Stylo4k", 0x1A2B3C4DULL);
+    mu_assert_string_eq("Stylo4k 1A2B3C4D", furi_string_get_cstr(formatted));
+
+    subghz_receiver_row_format_item(formatted, "Security+ 2.0", 0x123456789ABCDEF0ULL);
+    mu_assert_string_eq("Sec+2 123456789ABCDEF0", furi_string_get_cstr(formatted));
+
+    // Signals without a Key field (data == 0) preserve the full protocol name
+    subghz_receiver_row_format_item(formatted, "Allstar Firefly", 0);
+    mu_assert_string_eq("Allstar Firefly", furi_string_get_cstr(formatted));
+
+    static const size_t widths[] = {104, 111};
+    for(size_t w = 0; w < COUNT_OF(widths); w++) {
+        const size_t max_w = widths[w];
+
+        // Long protocol name + 32-bit hex key preserves full trailing key
+        subghz_receiver_row_fit(canvas, fitted, "VeryLongProtocolName 1A2B3C4D", 0, max_w);
+        mu_assert(
+            canvas_string_width(canvas, furi_string_get_cstr(fitted)) <= max_w,
+            "Long protocol + 32-bit key overflowed");
+        mu_assert(
+            subghz_test_str_ends_with(furi_string_get_cstr(fitted), "1A2B3C4D"),
+            "32-bit key suffix was clipped");
+
+        // Long protocol name + 64-bit hex key without repeats preserves trailing key digits
+        subghz_receiver_row_format_item(formatted, "KingGates Stylo4k", 0x123456789ABCDEF0ULL);
+        subghz_receiver_row_fit(canvas, fitted, furi_string_get_cstr(formatted), 0, max_w);
+        mu_assert(
+            canvas_string_width(canvas, furi_string_get_cstr(fitted)) <= max_w,
+            "64-bit key row overflowed");
+        mu_assert(
+            subghz_test_str_ends_with(furi_string_get_cstr(fitted), "9ABCDEF0"),
+            "64-bit key trailing digits were clipped");
+
+        // Long protocol name + 64-bit hex key + repeat counter preserves repeat prefix and trailing key
+        subghz_receiver_row_fit(canvas, fitted, furi_string_get_cstr(formatted), 11, max_w);
+        mu_assert(
+            canvas_string_width(canvas, furi_string_get_cstr(fitted)) <= max_w,
+            "64-bit key row with repeats overflowed");
+        mu_assert(
+            strncmp(furi_string_get_cstr(fitted), "x12: ", 5) == 0, "Repeat prefix was lost");
+        mu_assert(
+            subghz_test_str_ends_with(furi_string_get_cstr(fitted), "9ABCDEF0"),
+            "64-bit key trailing digits with repeats were clipped");
+
+        // Unshortened long protocol + 64-bit key + repeat counter
+        subghz_receiver_row_fit(
+            canvas, fitted, "CustomVeryLongProtocolName 123456789ABCDEF0", 3, max_w);
+        mu_assert(
+            canvas_string_width(canvas, furi_string_get_cstr(fitted)) <= max_w,
+            "Unshortened long protocol + 64-bit key overflowed");
+        mu_assert(
+            strncmp(furi_string_get_cstr(fitted), "x4: ", 4) == 0,
+            "Repeat prefix was lost on unshortened protocol");
+        mu_assert(
+            subghz_test_str_ends_with(furi_string_get_cstr(fitted), "9ABCDEF0"),
+            "Trailing key digits lost on unshortened protocol");
+
+        // get_string_brief formats (Hormann BiSecur) render without overflow
+        subghz_receiver_row_fit(canvas, fitted, "HBS 1C84A55B:A1B2", 2, max_w);
+        mu_assert(
+            canvas_string_width(canvas, furi_string_get_cstr(fitted)) <= max_w,
+            "HBS brief row overflowed");
+        mu_assert(
+            subghz_test_str_ends_with(furi_string_get_cstr(fitted), "A1B2"),
+            "HBS brief trailing ID was clipped");
+
+        subghz_receiver_row_fit(canvas, fitted, "HBS Bad checksum", 2, max_w);
+        mu_assert(
+            canvas_string_width(canvas, furi_string_get_cstr(fitted)) <= max_w,
+            "HBS bad checksum row overflowed");
+
+        // Signal without Key field uses standard right-side fitting
+        subghz_receiver_row_fit(canvas, fitted, "Allstar Firefly", 0, max_w);
+        mu_assert(
+            canvas_string_width(canvas, furi_string_get_cstr(fitted)) <= max_w,
+            "No-key row overflowed");
+        mu_assert_string_eq("Allstar Firefly", furi_string_get_cstr(fitted));
+    }
+
+    furi_string_free(fitted);
+    furi_string_free(formatted);
+    gui_direct_draw_release(gui);
+    furi_record_close(RECORD_GUI);
+}
+
 MU_TEST(subghz_random_test) {
     mu_assert(subghz_decode_random_test(TEST_RANDOM_DIR_NAME), "Random test error\r\n");
 }
@@ -1382,6 +1489,7 @@ MU_TEST_SUITE(subghz) {
     MU_RUN_TEST(subghz_encoder_reversrb2_test);
     MU_RUN_TEST(subghz_encoder_legrand_test);
 
+    MU_RUN_TEST(subghz_receiver_row_display_test);
     MU_RUN_TEST(subghz_random_test);
     subghz_test_deinit();
     // Run after subghz_test_deinit so plugins are not loaded twice in RAM simultaneously
