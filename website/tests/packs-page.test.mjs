@@ -1830,3 +1830,114 @@ test("per-item pack transfer error renders Retry and Dismiss buttons with action
   assert.equal(alphaCard.querySelector(".pack-error"), null);
 });
 
+test("/asset-packs/ cancels queued and active downloads cleanly and supports batch Cancel queue", async () => {
+  let activeFetchSignal = null;
+  let abortedCount = 0;
+
+  const { window, $ } = await openPage({
+    fetchHook: async (url, _cat, init = {}) => {
+      if (String(url).endsWith(".tar.gz")) {
+        activeFetchSignal = init.signal || null;
+        return new Promise((_resolve, reject) => {
+          const onAbort = () => {
+            abortedCount++;
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            reject(err);
+          };
+          if (init.signal?.aborted) return onAbort();
+          init.signal?.addEventListener("abort", onAbort, { once: true });
+        });
+      }
+      return null;
+    },
+  });
+
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  // Enqueue alpha (active) and beta (queued)
+  window.document.querySelector('[data-pack-id="alpha"] [data-action="install"]').click();
+  await until(() => window.document.querySelector('[data-pack-id="alpha"] [data-action="cancel"]'), "alpha cancel button");
+  window.document.querySelector('[data-pack-id="beta"] [data-action="install"]').click();
+  await until(() => window.document.querySelector('[data-pack-id="beta"] [data-action="cancel"]'), "beta queued cancel button");
+
+  const cancelQueueBtn = $("cancel-queue-btn");
+  assert.equal(cancelQueueBtn.hidden, false, "#cancel-queue-btn visible for multi-job queue");
+
+  // 1. Cancel queued beta -> alpha fetch stays active
+  window.document.querySelector('[data-pack-id="beta"] [data-action="cancel"]').click();
+  await until(() => window.document.querySelector('[data-pack-id="beta"] [data-action="install"]'), "beta restored to Install");
+  assert.equal(activeFetchSignal?.aborted, false, "cancelling queued pack must not abort active download");
+
+  // 2. Cancel active alpha -> aborts fetch immediately with neutral status (no .bad)
+  window.document.querySelector('[data-pack-id="alpha"] [data-action="cancel"]').click();
+  await until(() => window.document.querySelector('[data-pack-id="alpha"] [data-action="install"]'), "alpha restored to Install");
+  assert.equal(abortedCount, 1);
+  assert.equal($("connect-status").classList.contains("bad"), false, "cancelled pack must not show red error banner");
+
+  // 3. Batch Cancel queue clears active + queued packs
+  window.document.querySelector('[data-pack-id="alpha"] [data-action="install"]').click();
+  await until(() => window.document.querySelector('[data-pack-id="alpha"] [data-action="cancel"]'), "alpha active again");
+  window.document.querySelector('[data-pack-id="beta"] [data-action="install"]').click();
+  await until(() => !cancelQueueBtn.hidden, "cancel-queue-btn visible again");
+  cancelQueueBtn.click();
+  await until(
+    () =>
+      cancelQueueBtn.hidden &&
+      window.document.querySelector('[data-pack-id="alpha"] [data-action="install"]') &&
+      window.document.querySelector('[data-pack-id="beta"] [data-action="install"]'),
+    "batch cancel cleared all pack jobs",
+  );
+  assert.equal($("connect-status").classList.contains("bad"), false);
+});
+
+test("/asset-packs/ Remove opens accessible #confirm-dialog, supports Cancel/Escape, and deletes only on confirm", async () => {
+  const { window, $, flipper } = await openPage({
+    seedFlipper: (f, cat) => {
+      f.dirs.add(PACKS_DIR);
+      f.dirs.add(MANIFESTS_DIR);
+      f.dirs.add(`${PACKS_DIR}/Beta`);
+      f.files.set(
+        `${MANIFESTS_DIR}/beta.pack`,
+        enc.encode(JSON.stringify({ sha256: cat.shaB, folders: ["Beta"] })),
+      );
+    },
+  });
+
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  const dialog = $("confirm-dialog");
+  const cancelBtn = $("confirm-cancel");
+  const okBtn = $("confirm-ok");
+  const removeBtn = window.document.querySelector('[data-pack-id="beta"] [data-action="remove"]');
+
+  // 1. Click Remove -> opens modal naming pack, focuses Cancel, does not delete yet
+  removeBtn.focus();
+  removeBtn.click();
+  assert.equal(dialog.hasAttribute("open"), true);
+  assert.match($("confirm-title").textContent, /Remove Beta Pack/i);
+  assert.equal(window.document.activeElement, cancelBtn);
+  assert.equal(flipper.dirs.has(`${PACKS_DIR}/Beta`), true);
+
+  // Cancel closes without deleting and restores focus
+  cancelBtn.click();
+  assert.equal(dialog.hasAttribute("open"), false);
+  assert.equal(flipper.dirs.has(`${PACKS_DIR}/Beta`), true);
+  assert.equal(window.document.activeElement, removeBtn);
+
+  // 2. Escape closes without deleting and restores focus
+  removeBtn.click();
+  dialog.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  assert.equal(dialog.hasAttribute("open"), false);
+  assert.equal(flipper.dirs.has(`${PACKS_DIR}/Beta`), true);
+  assert.equal(window.document.activeElement, removeBtn);
+
+  // 3. Confirming deletes the pack
+  removeBtn.click();
+  okBtn.click();
+  await until(() => !flipper.dirs.has(`${PACKS_DIR}/Beta`), "beta pack deleted after confirm");
+});

@@ -5021,4 +5021,132 @@ test("/apps/ per-item install and launch errors render Retry and Dismiss in row 
   assert.equal(document.querySelector('[data-app-id="nfc_magic"] .app-error'), null);
 });
 
+test("/apps/ cancels queued and active installs cleanly and supports batch Cancel queue", async (t) => {
+  let activeFetchSignal = null;
+  const abortedUrls = [];
+
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    fetchOverride: async (url, init = {}, { defaultFetch }) => {
+      if (String(url).endsWith(".fap")) {
+        activeFetchSignal = init.signal || null;
+        return new Promise((_resolve, reject) => {
+          const onAbort = () => {
+            abortedUrls.push(String(url));
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            reject(err);
+          };
+          if (init.signal?.aborted) return onAbort();
+          init.signal?.addEventListener("abort", onAbort, { once: true });
+        });
+      }
+      return defaultFetch(url, init);
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Enqueue two installs: first becomes active (blocked in fetch), second is queued
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] [data-action="cancel"]'), "nfc_magic active cancel button");
+  document.querySelector('[data-app-id="subghz_remote"] [data-action="install"]').click();
+  await until(() => document.querySelector('[data-app-id="subghz_remote"] [data-action="cancel"]'), "subghz_remote queued cancel button");
+
+  // Batch Cancel queue button is visible when multiple jobs are active/queued
+  const cancelQueueBtn = document.getElementById("cancel-queue-btn");
+  assert.equal(cancelQueueBtn.hidden, false, "#cancel-queue-btn visible for multi-job queue");
+
+  // 1. Cancel only the queued item -> active fetch keeps running
+  document.querySelector('[data-app-id="subghz_remote"] [data-action="cancel"]').click();
+  await until(() => document.querySelector('[data-app-id="subghz_remote"] [data-action="install"]'), "queued app restored to Install");
+  assert.equal(activeFetchSignal?.aborted, false, "cancelling queued item must not abort active download");
+
+  // 2. Cancel the active item -> aborts fetch immediately with no red error banner
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="cancel"]').click();
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]'), "active app restored to Install");
+  assert.equal(abortedUrls.length, 1);
+  assert.equal(document.getElementById("connect-status").classList.contains("bad"), false, "cancelled install must not show red error banner");
+  assert.equal(document.querySelector(".app-error:not([hidden])"), null, "cancelled install must not show row error");
+  assert.equal(flipper.files.has(`${APPS_DIR}/NFC/nfc_magic.fap`), false);
+
+  // 3. Batch Cancel queue clears active + queued jobs together
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] [data-action="cancel"]'), "nfc_magic active again");
+  document.querySelector('[data-app-id="subghz_remote"] [data-action="install"]').click();
+  await until(() => !cancelQueueBtn.hidden, "cancel-queue-btn visible again");
+  cancelQueueBtn.click();
+  await until(
+    () =>
+      cancelQueueBtn.hidden &&
+      document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]') &&
+      document.querySelector('[data-app-id="subghz_remote"] [data-action="install"]'),
+    "batch cancel cleared all jobs",
+  );
+  assert.equal(document.getElementById("connect-status").classList.contains("bad"), false);
+  assert.equal(document.querySelector(".app-error:not([hidden])"), null);
+});
+
+test("/apps/ Uninstall opens accessible #confirm-dialog, supports Cancel/Escape/focus-trap, and deletes only on confirm", async (t) => {
+  const { window, document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/GPIO`);
+      f.files.set(`${APPS_DIR}/GPIO/uart_terminal.fap`, s.bytes.get("uart_terminal.fap"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const dialog = document.getElementById("confirm-dialog");
+  const cancelBtn = document.getElementById("confirm-cancel");
+  const okBtn = document.getElementById("confirm-ok");
+  const uninstallBtn = document.querySelector('[data-app-id="uart_terminal"] [data-action="uninstall"]');
+
+  // 1. Click Uninstall -> opens modal naming app, focuses Cancel, does not delete yet
+  uninstallBtn.focus();
+  uninstallBtn.click();
+  assert.equal(dialog.hasAttribute("open"), true);
+  assert.match(document.getElementById("confirm-title").textContent, /Uninstall UART Terminal/i);
+  assert.equal(document.activeElement, cancelBtn, "safe Cancel button receives initial focus");
+  assert.equal(flipper.files.has(`${APPS_DIR}/GPIO/uart_terminal.fap`), true);
+
+  // Focus trap: Shift+Tab from first button wraps to okBtn
+  const shiftTab = new window.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+  dialog.dispatchEvent(shiftTab);
+  assert.equal(shiftTab.defaultPrevented, true);
+  assert.equal(document.activeElement, okBtn);
+
+  // Click Cancel -> closes without deleting and restores focus to trigger
+  cancelBtn.click();
+  assert.equal(dialog.hasAttribute("open"), false);
+  assert.equal(flipper.files.has(`${APPS_DIR}/GPIO/uart_terminal.fap`), true);
+  assert.equal(document.activeElement, uninstallBtn);
+
+  // 2. Escape cancels without deleting and restores focus
+  uninstallBtn.click();
+  assert.equal(dialog.hasAttribute("open"), true);
+  dialog.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  assert.equal(dialog.hasAttribute("open"), false);
+  assert.equal(flipper.files.has(`${APPS_DIR}/GPIO/uart_terminal.fap`), true);
+  assert.equal(document.activeElement, uninstallBtn);
+
+  // 3. Confirming deletes the .fap
+  uninstallBtn.click();
+  okBtn.click();
+  await until(() => !flipper.files.has(`${APPS_DIR}/GPIO/uart_terminal.fap`), "app deleted after confirm");
+});
 

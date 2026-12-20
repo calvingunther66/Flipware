@@ -15,6 +15,26 @@ export const MIN_PROTOBUF = { major: 0, minor: 23 };
 
 export class PackError extends Error {}
 
+export function createAbortError(message = "Operation cancelled.") {
+  if (typeof DOMException === "function") {
+    return new DOMException(message, "AbortError");
+  }
+  const err = new Error(message);
+  err.name = "AbortError";
+  return err;
+}
+
+export function isAbortError(err) {
+  return Boolean(err && err.name === "AbortError");
+}
+
+export function throwIfAborted(signal) {
+  if (!signal?.aborted) return;
+  const reason = signal.reason;
+  if (isAbortError(reason)) throw reason;
+  throw createAbortError();
+}
+
 const utf8Enc = new TextEncoder();
 const utf8Dec = new TextDecoder();
 
@@ -126,6 +146,7 @@ export async function installPack(
     installedManifest = null,
     onStage = () => {},
     onProgress = () => {},
+    signal = null,
   } = {},
 ) {
   if (!pack || !isSafeSegment(pack.id)) {
@@ -139,15 +160,22 @@ export async function installPack(
     throw new PackError("No archive fetcher configured.");
   }
 
+  throwIfAborted(signal);
   onStage("Downloading archive…", 0);
-  const bytes = await fetchArchive(tarFile.url, (got, total) => {
-    const pct = total ? Math.min(100, Math.round((got / total) * 100)) : 0;
-    onProgress("download", got, total, pct);
-  });
+  const bytes = await fetchArchive(
+    tarFile.url,
+    (got, total) => {
+      const pct = total ? Math.min(100, Math.round((got / total) * 100)) : 0;
+      onProgress("download", got, total, pct);
+    },
+    signal,
+  );
+  throwIfAborted(signal);
 
   if (tarFile.sha256) {
     onStage("Verifying checksum…", 0);
     const gotSha = await sha256Hex(bytes);
+    throwIfAborted(signal);
     const expectedSha = tarFile.sha256.toLowerCase();
     if (gotSha !== expectedSha) {
       throw new PackError(
@@ -156,7 +184,9 @@ export async function installPack(
     }
   }
 
+  throwIfAborted(signal);
   await ensureDirs(session);
+  throwIfAborted(signal);
   const tmpPath = `${TMP_DIR}/${pack.id}.tar.gz`;
   const stageDir = `${TMP_DIR}/${pack.id}.stage`;
   const backupDir = `${TMP_DIR}/${pack.id}.bak`;
@@ -170,10 +200,13 @@ export async function installPack(
       onProgress("upload", sent, total, pct);
     });
     uploaded = true;
+    throwIfAborted(signal);
 
     await session.deletePath(stageDir, { recursive: true });
+    throwIfAborted(signal);
     await session.mkdir(stageDir);
     stageCreated = true;
+    throwIfAborted(signal);
 
     onStage("Extracting on Flipper…", 100);
     await session.tarExtract(tmpPath, stageDir);
@@ -181,8 +214,10 @@ export async function installPack(
     // Free SD space immediately once extraction completes.
     await session.deletePath(tmpPath);
     uploaded = false;
+    throwIfAborted(signal);
 
     const stagedEntries = (await session.listDir(stageDir)) || [];
+    throwIfAborted(signal);
     const stagedNames = stagedEntries.map((e) => e.name).filter(isSafeSegment);
 
     const toReplace = [];
@@ -270,10 +305,11 @@ export async function installPack(
 /**
  * Remove an installed asset pack's folders and manifest from the Flipper.
  */
-export async function removePack(session, pack, { installedManifest = null, onStage = () => {} } = {}) {
+export async function removePack(session, pack, { installedManifest = null, onStage = () => {}, signal = null } = {}) {
   if (!pack || !isSafeSegment(pack.id)) {
     throw new PackError("Invalid asset pack identifier.");
   }
+  throwIfAborted(signal);
   onStage("Removing pack…", 0);
   const folders = installedManifest?.folders?.length ? installedManifest.folders : pack.stats?.folders || [];
   await deletePackFolders(session, folders);
@@ -286,13 +322,17 @@ export async function removePack(session, pack, { installedManifest = null, onSt
 export class PackQueue {
   constructor({ onChange = () => {} } = {}) {
     this.onChange = onChange;
-    this.active = null; // { packId, action }
+    this.active = null; // { packId, action, controller, cancelling }
     this.pending = []; // [{ packId, action, run, resolve, reject }]
     this.running = false;
   }
 
   isActive(packId) {
     return !!this.active && this.active.packId === packId;
+  }
+
+  isCancelling(packId) {
+    return !!this.active && this.active.packId === packId && Boolean(this.active.cancelling);
   }
 
   isQueued(packId) {
@@ -307,6 +347,10 @@ export class PackQueue {
     return this.running;
   }
 
+  get totalCount() {
+    return (this.active ? 1 : 0) + this.pending.length;
+  }
+
   enqueue(packId, action, run) {
     if (this.has(packId)) return Promise.resolve();
     return new Promise((resolve, reject) => {
@@ -314,6 +358,40 @@ export class PackQueue {
       this.onChange();
       this._drain();
     });
+  }
+
+  cancel(packId, reason = createAbortError()) {
+    const idx = this.pending.findIndex((j) => j.packId === packId);
+    if (idx !== -1) {
+      const [dropped] = this.pending.splice(idx, 1);
+      dropped.reject(reason);
+      this.onChange();
+      return true;
+    }
+    if (this.active && this.active.packId === packId) {
+      if (!this.active.cancelling) {
+        this.active.cancelling = true;
+        this.active.controller.abort(reason);
+        this.onChange();
+      }
+      return true;
+    }
+    return false;
+  }
+
+  cancelAll(reason = createAbortError()) {
+    const dropped = this.pending.splice(0, this.pending.length);
+    for (const j of dropped) j.reject(reason);
+    let abortedActive = false;
+    if (this.active && !this.active.cancelling) {
+      this.active.cancelling = true;
+      this.active.controller.abort(reason);
+      abortedActive = true;
+    }
+    if (dropped.length || abortedActive) {
+      this.onChange();
+    }
+    return dropped.length + (abortedActive ? 1 : 0);
   }
 
   clearPending(reason = new Error("Queue cleared")) {
@@ -327,10 +405,11 @@ export class PackQueue {
     this.running = true;
     while (this.pending.length) {
       const job = this.pending.shift();
-      this.active = { packId: job.packId, action: job.action };
+      const controller = new AbortController();
+      this.active = { packId: job.packId, action: job.action, controller, cancelling: false };
       this.onChange();
       try {
-        const res = await job.run();
+        const res = await job.run(controller.signal);
         job.resolve(res);
       } catch (e) {
         job.reject(e);

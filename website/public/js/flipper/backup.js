@@ -5,6 +5,7 @@
 
 import { RpcError } from "./rpc.js";
 import { gzip, gunzip, untar } from "./tar.js";
+import { throwIfAborted } from "./packs.js";
 
 export const INT_BACKUP_TEMP = "/ext/.flipware-int-backup.tar";
 export const INT_RESTORE_TEMP = "/ext/.flipware-int-restore.tar";
@@ -74,21 +75,27 @@ export function triggerDownload(bytes, filename, mime = "application/octet-strea
 
 export async function backupInternalStorage(
   session,
-  { deviceName = "flipper", date = new Date(), onProgress = () => {}, onLog = () => {} } = {},
+  { deviceName = "flipper", date = new Date(), onProgress = () => {}, onLog = () => {}, signal = null } = {},
 ) {
+  let created = false;
   try {
+    throwIfAborted(signal);
     onProgress(10, "Creating internal storage backup on Flipper…");
     await session.backupCreate(INT_BACKUP_TEMP);
+    created = true;
+    throwIfAborted(signal);
     onProgress(35, "Downloading internal backup archive…");
     const tarBytes = await session.readFile(INT_BACKUP_TEMP, (got) => {
       onProgress(35, `Downloading internal backup (${formatBytes(got)})…`, got);
     });
+    throwIfAborted(signal);
     onProgress(85, "Compressing backup (.tgz)…");
     const tgz = await gzip(tarBytes);
+    throwIfAborted(signal);
     const filename = buildIntBackupFilename(deviceName, date);
     return { tgz, tarBytes, filename };
   } finally {
-    if (!session.closed) {
+    if (created && !session.closed) {
       try {
         await session.delete(INT_BACKUP_TEMP, false);
       } catch (err) {
@@ -100,8 +107,14 @@ export async function backupInternalStorage(
   }
 }
 
-export async function restoreInternalStorage(session, tarBytes, { onProgress = () => {}, onLog = () => {} } = {}) {
+export async function restoreInternalStorage(
+  session,
+  tarBytes,
+  { onProgress = () => {}, onLog = () => {}, signal = null } = {},
+) {
+  let uploaded = false;
   try {
+    throwIfAborted(signal);
     onProgress(0, "Uploading internal backup archive to Flipper…");
     await session.writeFile(INT_RESTORE_TEMP, tarBytes, (sent, total) => {
       onProgress(
@@ -111,10 +124,12 @@ export async function restoreInternalStorage(session, tarBytes, { onProgress = (
         total,
       );
     });
+    uploaded = true;
+    throwIfAborted(signal);
     onProgress(85, "Restoring internal storage on Flipper…");
     await session.backupRestore(INT_RESTORE_TEMP);
   } finally {
-    if (!session.closed) {
+    if (uploaded && !session.closed) {
       try {
         await session.delete(INT_RESTORE_TEMP, false);
       } catch (err) {

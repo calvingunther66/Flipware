@@ -5,7 +5,8 @@
 import { WebSerialTransport, RpcError } from "./flipper/rpc.js";
 import { FlipperConnection, clearStaleReconnectStatus } from "./flipper/connection.js";
 import { inspectDevice } from "./flipper/installer.js";
-import { PackQueue } from "./flipper/packs.js";
+import { PackQueue, isAbortError, throwIfAborted } from "./flipper/packs.js";
+import { createConfirmModal } from "./flipper/confirm-modal.js";
 import { safeHttpUrl } from "./url.js";
 import { REPO } from "./releases-api.js";
 import {
@@ -224,7 +225,9 @@ function scheduleSearchRender() {
 const prevQueueState = new Map();
 function onQueueChange() {
   const next = new Map();
-  if (queue.active?.packId) next.set(queue.active.packId, "active");
+  if (queue.active?.packId) {
+    next.set(queue.active.packId, queue.active.cancelling ? "cancelling" : "active");
+  }
   for (const job of queue.pending) next.set(job.packId, "queued");
   const affected = new Set([...prevQueueState.keys(), ...next.keys()]);
   for (const id of affected) {
@@ -475,6 +478,7 @@ function syncStatusFilterButtons(counts = getStatusCounts()) {
 function renderStatusBar() {
   const bar = $("apps-status-bar");
   const updateAllBtn = $("update-all-btn");
+  const cancelQueueBtn = $("cancel-queue-btn");
   if (!bar) return;
 
   const connected = Boolean(state.session && state.device && state.catalogLoaded && !state.catalogFallback);
@@ -488,6 +492,7 @@ function renderStatusBar() {
       bar.hidden = true;
     }
     if (updateAllBtn) updateAllBtn.hidden = true;
+    if (cancelQueueBtn) cancelQueueBtn.hidden = true;
     return;
   }
 
@@ -495,27 +500,45 @@ function renderStatusBar() {
   const counts = getStatusCounts();
   syncStatusFilterButtons(counts);
 
-  if (!updateAllBtn) return;
-  const shouldShow = Boolean(state.device?.sdPresent) && (counts.updates > 0 || state.updatingAll);
-
-  if (!shouldShow) {
-    if (!updateAllBtn.hidden) {
-      const activeFilter = document.querySelector(".status-filter-btn.active") || $("app-search");
-      transferFocus(updateAllBtn, activeFilter);
-      updateAllBtn.hidden = true;
+  if (updateAllBtn) {
+    const shouldShow = Boolean(state.device?.sdPresent) && (counts.updates > 0 || state.updatingAll);
+    if (!shouldShow) {
+      if (!updateAllBtn.hidden) {
+        const activeFilter = document.querySelector(".status-filter-btn.active") || $("app-search");
+        transferFocus(updateAllBtn, activeFilter);
+        updateAllBtn.hidden = true;
+      }
+    } else {
+      updateAllBtn.hidden = false;
+      const shouldDisable =
+        state.updatingAll || !state.device?.sdPresent || counts.updates === 0 || !counts.hasUnqueuedOutdated;
+      if (shouldDisable && document.activeElement === updateAllBtn) {
+        const activeFilter = document.querySelector(".status-filter-btn.active") || $("app-search");
+        transferFocus(updateAllBtn, activeFilter);
+      }
+      updateAllBtn.disabled = shouldDisable;
+      updateAllBtn.textContent = state.updatingAll ? "Updating…" : `Update all (${counts.updates})`;
     }
-    return;
   }
 
-  updateAllBtn.hidden = false;
-  const shouldDisable =
-    state.updatingAll || !state.device?.sdPresent || counts.updates === 0 || !counts.hasUnqueuedOutdated;
-  if (shouldDisable && document.activeElement === updateAllBtn) {
-    const activeFilter = document.querySelector(".status-filter-btn.active") || $("app-search");
-    transferFocus(updateAllBtn, activeFilter);
+  if (cancelQueueBtn) {
+    const showCancelQueue = Boolean(state.updatingAll || queue.totalCount > 1);
+    if (!showCancelQueue) {
+      if (!cancelQueueBtn.hidden) {
+        const fallback =
+          (updateAllBtn && isFocusable(updateAllBtn) ? updateAllBtn : null) ||
+          document.querySelector(".status-filter-btn.active") ||
+          $("app-search");
+        transferFocus(cancelQueueBtn, fallback);
+        cancelQueueBtn.hidden = true;
+      }
+    } else {
+      cancelQueueBtn.hidden = false;
+      const allCancelling = Boolean(queue.active?.cancelling && queue.pending.length === 0);
+      cancelQueueBtn.disabled = allCancelling;
+      cancelQueueBtn.textContent = allCancelling ? "Cancelling…" : "Cancel queue";
+    }
   }
-  updateAllBtn.disabled = shouldDisable;
-  updateAllBtn.textContent = state.updatingAll ? "Updating…" : `Update all (${counts.updates})`;
 }
 
 // ---- SDK Rebuild Panel ---------------------------------------------------
@@ -939,6 +962,44 @@ function renderErrorContent(el, err, app, { context = "row" } = {}) {
   return true;
 }
 
+function cancelAppJob(app) {
+  if (!app || !queue.has(app.id)) return;
+  const wasQueued = queue.isQueued(app.id);
+  const label = app.name || app.file || app.id;
+  if (queue.cancel(app.id) && !wasQueued) {
+    announcePolite(`Cancelling ${label}…`, { force: true });
+  }
+}
+
+function cancelAllAppJobs() {
+  if (!queue.busy && queue.pending.length === 0) return;
+  const hadActive = Boolean(queue.active);
+  const count = queue.cancelAll();
+  if (count > 0 && hadActive) {
+    announcePolite("Cancelling queued app operations…", { force: true });
+  }
+}
+
+function confirmUninstall(app, trigger = null) {
+  if (!app || !state.session || !state.device?.sdPresent || state.catalogFallback) return;
+  if (queue.has(app.id)) return;
+  const appName = app.name || app.file || app.id;
+  const inDetail = isDetailModalOpenFor(app.id);
+  const container = inDetail ? $("app-detail-actions") : $("app-list");
+  confirmAction({
+    title: `Uninstall ${appName}?`,
+    message: `Remove "${appName}" (${app.file}) from your Flipper's SD card? User data in /ext/apps_data/ will not be deleted.`,
+    confirmText: "Uninstall",
+    danger: true,
+    trigger,
+    focusKey: trigger?.dataset?.focusKey || `app:${app.id}:uninstall`,
+    container,
+    fallback: () => (inDetail ? [$("app-detail-close")] : appToolbarFallbacks()),
+  }).then((ok) => {
+    if (ok) enqueueUninstall(app);
+  });
+}
+
 function enqueueInstall(app, { action = "install", announce = true } = {}) {
   if (!state.session || !state.device?.sdPresent || state.catalogFallback) {
     return Promise.resolve({ ok: false, skipped: true });
@@ -953,23 +1014,29 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
   }
   let ok = false;
   return queue
-    .enqueue(app.id, action, async () => {
+    .enqueue(app.id, action, async (signal) => {
+      throwIfAborted(signal);
       if (remote && (remote.streaming || remote.modalOpen || remote.input.isHolding())) {
         await remote.pauseForBusy("Paused during transfer…");
       }
+      throwIfAborted(signal);
       renderDeviceBar();
       try {
         const result = await installApp(state.session, app, {
           sdFree: state.device?.sdFree,
-          fetchBinary: async (item) => {
-            const res = await fetch(downloadUrlFor(item));
+          signal,
+          fetchBinary: async (item, fetchSignal) => {
+            const res = await fetch(downloadUrlFor(item), fetchSignal ? { signal: fetchSignal } : undefined);
             if (!res.ok) {
               const why = (await res.json().catch(() => ({}))).error;
               throw new Error(why || `Download failed (HTTP ${res.status})`);
             }
-            return new Uint8Array(await res.arrayBuffer());
+            const buf = new Uint8Array(await res.arrayBuffer());
+            throwIfAborted(fetchSignal);
+            return buf;
           },
           onProgress: (p) => {
+            if (queue.isCancelling(app.id)) return;
             state.progress.set(app.id, p);
             progressScheduler.schedule(app.id, p);
             if (p?.stage) {
@@ -996,6 +1063,13 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
     })
     .then(() => ({ ok }))
     .catch((e) => {
+      if (isAbortError(e)) {
+        log("info", `Cancelled ${action} for ${app.file || app.id}`);
+        if (announce) {
+          announcePolite(`${label} cancelled.`, { force: true });
+        }
+        return { ok: false, cancelled: true };
+      }
       const formatted = formatAppStorageError(e);
       log("error", `${action === "update" ? "Update" : "Install"} ${app.file}: ${formatted.message}`);
       state.errors.set(app.id, { ...formatted, action });
@@ -1032,14 +1106,18 @@ function enqueueUninstall(app) {
   }
   let ok = false;
   return queue
-    .enqueue(app.id, "uninstall", async () => {
+    .enqueue(app.id, "uninstall", async (signal) => {
+      throwIfAborted(signal);
       if (remote && (remote.streaming || remote.modalOpen || remote.input.isHolding())) {
         await remote.pauseForBusy("Paused during transfer…");
       }
+      throwIfAborted(signal);
       renderDeviceBar();
       try {
         await uninstallApp(state.session, app, {
+          signal,
           onProgress: (p) => {
+            if (queue.isCancelling(app.id)) return;
             state.progress.set(app.id, p);
             progressScheduler.schedule(app.id, p);
             if (p?.stage) {
@@ -1059,6 +1137,11 @@ function enqueueUninstall(app) {
     })
     .then(() => ({ ok }))
     .catch((e) => {
+      if (isAbortError(e)) {
+        log("info", `Cancelled uninstall for ${app.file || app.id}`);
+        announcePolite(`${label} cancelled.`, { force: true });
+        return { ok: false, cancelled: true };
+      }
       const formatted = formatAppStorageError(e);
       log("error", `Uninstall ${app.file}: ${formatted.message}`);
       state.errors.set(app.id, { ...formatted, action: "uninstall" });
@@ -1095,10 +1178,17 @@ async function enqueueUpdateAll() {
   renderStatusBar();
 
   const okCount = results.filter((r) => r?.ok).length;
-  const failCount = targets.length - okCount;
-  if (failCount === 0) {
+  const cancelledCount = results.filter((r) => r?.cancelled).length;
+  const failCount = targets.length - okCount - cancelledCount;
+  if (failCount === 0 && cancelledCount === 0) {
     const noun = okCount === 1 ? "app" : "apps";
     announcePolite(`Updated ${okCount} ${noun}.`, { force: true });
+  } else if (failCount === 0 && cancelledCount > 0) {
+    const msg =
+      okCount > 0
+        ? `Updated ${okCount} of ${targets.length} apps; ${cancelledCount} cancelled.`
+        : "Update queue cancelled.";
+    announcePolite(msg, { force: true });
   } else {
     announceAssertive(`Updated ${okCount} of ${targets.length} apps; ${failCount} failed.`);
   }
@@ -1222,28 +1312,41 @@ function buildInstallButton(app) {
   const status = getAppStatus(app, state.installed);
   const appName = app.name || app.id || app.file;
 
-  if (queue.isActive(app.id) && prog) {
+  if (state.session && queue.isActive(app.id)) {
+    const cancelling = queue.isCancelling(app.id);
+    const stageText = cancelling ? "Cancelling…" : prog?.stage || (queue.active?.action === "uninstall" ? "Uninstalling…" : "Working…");
     const btn = document.createElement("button");
     btn.type = "button";
     const btnClass = queue.active?.action === "uninstall" ? "app-uninstall-btn" : "app-install-btn";
     btn.className = `btn btn-sm ${btnClass}`;
     btn.disabled = true;
     btn.setAttribute("aria-busy", "true");
-    btn.textContent = prog.stage;
-    btn.setAttribute("aria-label", appName ? `${appName}: ${prog.stage}` : prog.stage);
-    return [btn];
+    btn.textContent = stageText;
+    btn.setAttribute("aria-label", appName ? `${appName}: ${stageText}` : stageText);
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-sm app-cancel-btn";
+    cancelBtn.dataset.action = "cancel";
+    cancelBtn.dataset.focusKey = `app:${app.id}:cancel`;
+    cancelBtn.disabled = cancelling;
+    cancelBtn.textContent = cancelling ? "Cancelling…" : "Cancel";
+    cancelBtn.setAttribute("aria-label", appName ? `Cancel ${appName}` : "Cancel");
+    cancelBtn.addEventListener("click", () => cancelAppJob(app));
+
+    return [btn, cancelBtn];
   }
 
-  if (queue.isQueued(app.id)) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    const queuedJob = queue.pending.find((j) => j.packId === app.id);
-    const btnClass = queuedJob?.action === "uninstall" ? "app-uninstall-btn" : "app-install-btn";
-    btn.className = `btn btn-sm ${btnClass}`;
-    btn.disabled = true;
-    btn.textContent = "Queued…";
-    btn.setAttribute("aria-label", appName ? `${appName}: Queued…` : "Queued…");
-    return [btn];
+  if (state.session && queue.isQueued(app.id)) {
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-sm app-cancel-btn";
+    cancelBtn.dataset.action = "cancel";
+    cancelBtn.dataset.focusKey = `app:${app.id}:cancel`;
+    cancelBtn.textContent = "Cancel";
+    cancelBtn.setAttribute("aria-label", appName ? `Cancel queued ${appName}` : "Cancel queued");
+    cancelBtn.addEventListener("click", () => cancelAppJob(app));
+    return [cancelBtn];
   }
 
   if (state.session && state.device && !state.catalogFallback && status === "outdated") {
@@ -1255,7 +1358,7 @@ function buildInstallButton(app) {
     uninstallBtn.textContent = "Uninstall";
     if (appName) uninstallBtn.setAttribute("aria-label", `Uninstall ${appName}`);
     uninstallBtn.disabled = !state.device?.sdPresent;
-    uninstallBtn.addEventListener("click", () => enqueueUninstall(app));
+    uninstallBtn.addEventListener("click", () => confirmUninstall(app, uninstallBtn));
 
     const updateBtn = document.createElement("button");
     updateBtn.type = "button";
@@ -1279,7 +1382,7 @@ function buildInstallButton(app) {
     uninstallBtn.textContent = "Uninstall";
     if (appName) uninstallBtn.setAttribute("aria-label", `Uninstall ${appName}`);
     uninstallBtn.disabled = !state.device?.sdPresent || state.launching.has(app.id);
-    uninstallBtn.addEventListener("click", () => enqueueUninstall(app));
+    uninstallBtn.addEventListener("click", () => confirmUninstall(app, uninstallBtn));
 
     const openBtn = document.createElement("button");
     openBtn.type = "button";
@@ -1334,25 +1437,39 @@ function updateAppProgress(appId, action = queue.active?.action) {
   const prog = state.progress.get(appId);
   if (!queue.isActive(appId) || !prog) return;
   const row = findAppRow(appId);
-  if (!row) return;
+  if (!row) {
+    renderDetailModalIfOpen(appId);
+    return;
+  }
   const isUninstall = action === "uninstall";
   const btnClass = isUninstall ? "app-uninstall-btn" : "app-install-btn";
   const btn = row.querySelector(`.${btnClass}`);
   if (!btn) return;
+  const cancelling = queue.isCancelling(appId);
+  const stageText = cancelling ? "Cancelling…" : prog.stage;
   const actions = row.querySelector(".app-actions");
   const dl = row.querySelector(".app-download");
   const buttons = actions ? [...actions.querySelectorAll("button")] : [btn];
   for (const rowBtn of buttons) {
+    if (rowBtn.dataset.action === "cancel") {
+      if (cancelling) {
+        transferFocus(rowBtn, dl);
+        rowBtn.disabled = true;
+        rowBtn.textContent = "Cancelling…";
+      }
+      continue;
+    }
     transferFocus(rowBtn, dl);
     rowBtn.disabled = true;
   }
   btn.className = `btn btn-sm ${btnClass}`;
   btn.setAttribute("aria-busy", "true");
   if (btn.dataset.action) delete btn.dataset.action;
-  btn.textContent = prog.stage;
+  btn.textContent = stageText;
   const app = state.apps.find((a) => a.id === appId);
   const appName = app?.name || app?.id || app?.file;
-  btn.setAttribute("aria-label", appName ? `${appName}: ${prog.stage}` : prog.stage);
+  btn.setAttribute("aria-label", appName ? `${appName}: ${stageText}` : stageText);
+  renderDetailModalIfOpen(appId);
 }
 
 function renderAppRow(app) {
@@ -1501,6 +1618,13 @@ const detailDialogFocus = createDialogFocus({
   container: () => $("app-list"),
   fallback: () => appToolbarFallbacks(),
 });
+
+const confirmDialogFocus = createDialogFocus({
+  container: () => $("app-list"),
+  fallback: () => appToolbarFallbacks(),
+});
+
+let confirmAction = () => Promise.resolve(false);
 
 function isDialogOpen(dialog) {
   return Boolean(dialog && (dialog.open || dialog.hasAttribute("open")));
@@ -2185,6 +2309,20 @@ function init() {
   if (updateAllBtn) {
     updateAllBtn.addEventListener("click", enqueueUpdateAll);
   }
+
+  const cancelQueueBtn = $("cancel-queue-btn");
+  if (cancelQueueBtn) {
+    cancelQueueBtn.addEventListener("click", cancelAllAppJobs);
+  }
+
+  confirmAction = createConfirmModal({
+    dialog: $("confirm-dialog"),
+    titleEl: $("confirm-title"),
+    messageEl: $("confirm-message"),
+    cancelBtn: $("confirm-cancel"),
+    okBtn: $("confirm-ok"),
+    dialogFocus: confirmDialogFocus,
+  });
 
   applyUrlStateFromLocation({ render: false });
   window.addEventListener("popstate", () => {

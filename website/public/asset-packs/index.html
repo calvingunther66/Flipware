@@ -114,10 +114,13 @@
           </select>
         </div>
       </div>
-      <div class="filter-group" role="group" aria-label="Filter packs">
-        <button type="button" class="filter-btn active" data-filter="all" aria-pressed="true">All packs</button>
-        <button type="button" class="filter-btn" data-filter="installed" aria-pressed="false">Installed</button>
-        <button type="button" class="filter-btn" data-filter="updates" aria-pressed="false">Updates available</button>
+      <div class="packs-toolbar-footer">
+        <div class="filter-group" role="group" aria-label="Filter packs">
+          <button type="button" class="filter-btn active" data-filter="all" aria-pressed="true">All packs</button>
+          <button type="button" class="filter-btn" data-filter="installed" aria-pressed="false">Installed</button>
+          <button type="button" class="filter-btn" data-filter="updates" aria-pressed="false">Updates available</button>
+        </div>
+        <button type="button" class="btn btn-sm" id="cancel-queue-btn" hidden>Cancel queue</button>
       </div>
     </section>
 
@@ -151,6 +154,15 @@
     <p>This site uses Google Analytics to count visits and see which parts people read, so we know
       what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
   </footer>
+
+  <dialog id="confirm-dialog" class="modal" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <h2 id="confirm-title" class="modal-title">Confirm</h2>
+    <p id="confirm-message" class="modal-body"></p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-sm" id="confirm-cancel">Cancel</button>
+      <button type="button" class="btn primary btn-sm" id="confirm-ok">Confirm</button>
+    </div>
+  </dialog>
 
   <dialog id="consent" class="consent" aria-label="Analytics consent">
     <h2 class="consent-title">Analytics consent</h2>

@@ -1574,6 +1574,8 @@ dialog.modal.live-screen-modal {
 .release-notes .notes li { margin-bottom: 4px; }
 
 .progress { margin-top: 16px; }
+.progress-row { display: flex; align-items: center; gap: 10px; }
+.progress-row .bar { flex: 1; }
 .progress .bar { height: 14px; border: 2px solid var(--ink); border-radius: 8px; overflow: hidden; }
 .progress .bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 #stage { margin: 8px 0 0; color: var(--muted); font-family: var(--mono); }
@@ -2611,6 +2613,23 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
 }
 .pack-remove {
   margin-left: auto;
+}
+.packs-toolbar-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pack-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.pack-progress-head .pack-progress-label {
+  margin: 0;
 }
 .pack-progress-label {
   margin: 0 0 8px;

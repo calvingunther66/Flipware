@@ -114,6 +114,7 @@
               <button type="button" class="status-filter-btn" data-status="updates" aria-pressed="false">Updates</button>
             </div>
             <button type="button" class="btn primary btn-sm" id="update-all-btn" hidden>Update all</button>
+            <button type="button" class="btn btn-sm" id="cancel-queue-btn" hidden>Cancel queue</button>
           </div>
         </div>
       </div>
@@ -190,6 +191,15 @@
       <div id="app-detail-links" class="app-detail-links" hidden></div>
       <div id="app-detail-actions" class="app-detail-actions"></div>
       <span id="app-detail-copy-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
+    </div>
+  </dialog>
+
+  <dialog id="confirm-dialog" class="modal" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <h2 id="confirm-title" class="modal-title">Confirm</h2>
+    <p id="confirm-message" class="modal-body"></p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-sm" id="confirm-cancel">Cancel</button>
+      <button type="button" class="btn primary btn-sm" id="confirm-ok">Confirm</button>
     </div>
   </dialog>
 
