@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import io
+import posixpath
 import re
 import sys
 import tempfile
@@ -26,7 +27,11 @@ except ModuleNotFoundError:
     serial_stub.Serial = _DummySerial
     sys.modules["serial"] = serial_stub
 
-from flipper.storage import FlipperStorage, FlipperStorageOperations
+from flipper.storage import (
+    FlipperStorage,
+    FlipperStorageException,
+    FlipperStorageOperations,
+)
 
 
 class _MockPort:
@@ -90,6 +95,15 @@ class CountingMockStorage(FlipperStorage):
         self.counts["exist_file"] += 1
         return path in self.files
 
+    def list_dir_files(self, path: str) -> dict[str, int]:
+        self.counts["list_dir_files"] += 1
+        normalized = path.replace("//", "/").rstrip("/") or "/"
+        result: dict[str, int] = {}
+        for file_path, payload in self.files.items():
+            if posixpath.dirname(file_path) == normalized:
+                result[posixpath.basename(file_path)] = len(payload)
+        return result
+
     def mkdir(self, path: str) -> None:
         self.counts["mkdir"] += 1
         self.dirs.add(path)
@@ -141,8 +155,9 @@ class TestStorageSyncRpcReduction(unittest.TestCase):
 
             ops.recursive_send("/ext/deploy", str(root), force=False)
 
-            # 1 exist_file per file (no duplicate exist_file in send_file)
-            self.assertEqual(storage.counts["exist_file"], 50)
+            # Newly created directories skip exist_file and list_dir_files entirely
+            self.assertEqual(storage.counts["exist_file"], 0)
+            self.assertEqual(storage.counts["list_dir_files"], 0)
             # 2 for /ext/deploy (/ext/deploy -> /ext) + 1 per each of 16 subdirs
             self.assertEqual(storage.counts["exist_dir"], 18)
             self.assertEqual(storage.counts["mkdir"], 17)
@@ -165,7 +180,8 @@ class TestStorageSyncRpcReduction(unittest.TestCase):
             storage.reset_counts()
             ops.recursive_send("/ext/deploy", str(root), force=False)
 
-            self.assertEqual(storage.counts["exist_file"], 50)
+            self.assertEqual(storage.counts["exist_file"], 0)
+            self.assertEqual(storage.counts["list_dir_files"], 16)
             self.assertEqual(storage.counts["exist_dir"], 17)
             self.assertEqual(storage.counts["mkdir"], 0)
             self.assertEqual(storage.counts["hash_local"], 50)
@@ -181,7 +197,7 @@ class TestStorageSyncRpcReduction(unittest.TestCase):
             ops = FlipperStorageOperations(storage)
             ops.recursive_send("/ext/deploy", str(root), force=False)
 
-            # Modify 10 files
+            # Modify 10 files with the same byte size (requires MD5 to detect change)
             for idx in range(10):
                 local_path, _ = created[idx]
                 local_path.write_bytes(b"UPDATED-" + bytes([idx]) * 4088)
@@ -189,11 +205,44 @@ class TestStorageSyncRpcReduction(unittest.TestCase):
             storage.reset_counts()
             ops.recursive_send("/ext/deploy", str(root), force=False)
 
-            self.assertEqual(storage.counts["exist_file"], 50)
+            self.assertEqual(storage.counts["exist_file"], 0)
+            self.assertEqual(storage.counts["list_dir_files"], 16)
             self.assertEqual(storage.counts["exist_dir"], 17)
             self.assertEqual(storage.counts["mkdir"], 0)
             self.assertEqual(storage.counts["hash_local"], 50)
             self.assertEqual(storage.counts["hash_flipper"], 50)
+            self.assertEqual(storage.counts["remove"], 10)
+            self.assertEqual(storage.counts["send_file"], 10)
+
+            for local_path, remote_path in created:
+                self.assertEqual(storage.files[remote_path], local_path.read_bytes())
+
+    def test_size_changed_sync_skips_md5(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            created = _create_tree(root)
+            storage = CountingMockStorage()
+            ops = FlipperStorageOperations(storage)
+            ops.recursive_send("/ext/deploy", str(root), force=False)
+
+            # Modify 10 files with different byte sizes (both shorter and longer)
+            for idx in range(10):
+                local_path, _ = created[idx]
+                if idx == 0:
+                    local_path.write_bytes(b"SHORT")
+                else:
+                    local_path.write_bytes(b"RESIZED-" + bytes([idx]) * (4100 + idx))
+
+            storage.reset_counts()
+            ops.recursive_send("/ext/deploy", str(root), force=False)
+
+            self.assertEqual(storage.counts["exist_file"], 0)
+            self.assertEqual(storage.counts["list_dir_files"], 16)
+            self.assertEqual(storage.counts["exist_dir"], 17)
+            self.assertEqual(storage.counts["mkdir"], 0)
+            # Only the 40 unchanged-size files need MD5 verification
+            self.assertEqual(storage.counts["hash_local"], 40)
+            self.assertEqual(storage.counts["hash_flipper"], 40)
             self.assertEqual(storage.counts["remove"], 10)
             self.assertEqual(storage.counts["send_file"], 10)
 
@@ -211,7 +260,8 @@ class TestStorageSyncRpcReduction(unittest.TestCase):
             storage.reset_counts()
             ops.recursive_send("/ext/deploy", str(root), force=True)
 
-            self.assertEqual(storage.counts["exist_file"], 50)
+            self.assertEqual(storage.counts["exist_file"], 0)
+            self.assertEqual(storage.counts["list_dir_files"], 16)
             self.assertEqual(storage.counts["exist_dir"], 17)
             self.assertEqual(storage.counts["mkdir"], 0)
             self.assertEqual(storage.counts["hash_local"], 0)
@@ -312,7 +362,8 @@ class TestStorageSyncRpcReduction(unittest.TestCase):
             ops = FlipperStorageOperations(storage)
 
             ops.recursive_send("/ext/apps/Tools/app.fap", str(local_file), force=False)
-            self.assertEqual(storage.counts["exist_file"], 1)
+            self.assertEqual(storage.counts["exist_file"], 0)
+            self.assertEqual(storage.counts["list_dir_files"], 0)
             self.assertEqual(storage.counts["exist_dir"], 3)
             self.assertEqual(storage.counts["mkdir"], 2)
             self.assertEqual(storage.counts["hash_local"], 0)
@@ -320,17 +371,154 @@ class TestStorageSyncRpcReduction(unittest.TestCase):
             self.assertEqual(storage.counts["remove"], 0)
             self.assertEqual(storage.files["/ext/apps/Tools/app.fap"], b"fap-bytes")
 
-            # Forced single-file overwrite skips MD5 and duplicate exist_file
+            # Forced single-file overwrite into existing dir falls back to exist_file
             local_file.write_bytes(b"fap-bytes-v2")
             storage.reset_counts()
             ops.recursive_send("/ext/apps/Tools/app.fap", str(local_file), force=True)
             self.assertEqual(storage.counts["exist_file"], 1)
+            self.assertEqual(storage.counts["list_dir_files"], 0)
             self.assertEqual(storage.counts["exist_dir"], 1)
             self.assertEqual(storage.counts["mkdir"], 0)
             self.assertEqual(storage.counts["hash_local"], 0)
             self.assertEqual(storage.counts["hash_flipper"], 0)
             self.assertEqual(storage.counts["remove"], 1)
             self.assertEqual(storage.files["/ext/apps/Tools/app.fap"], b"fap-bytes-v2")
+
+    def test_mkpath_tracks_created_dirs(self):
+        storage = CountingMockStorage()
+        ops = FlipperStorageOperations(storage)
+        verified_dirs: set[str] = set()
+        created_dirs: set[str] = set()
+
+        ops.mkpath("/ext/a/b/", verified_dirs=verified_dirs, created_dirs=created_dirs)
+        self.assertEqual(verified_dirs, {"/ext", "/ext/a", "/ext/a/b"})
+        self.assertEqual(created_dirs, {"/ext/a", "/ext/a/b"})
+
+        # Calling mkpath on already-existing directory does not add it to created_dirs
+        created_dirs_existing: set[str] = set()
+        ops.mkpath("/ext/a/b", created_dirs=created_dirs_existing)
+        self.assertEqual(created_dirs_existing, set())
+
+    def test_direct_send_file_to_storage_fallback(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            local_file = Path(tmpdir) / "direct.bin"
+            local_file.write_bytes(b"initial-data")
+            storage = CountingMockStorage()
+            ops = FlipperStorageOperations(storage)
+
+            # New file without remote_files uses exist_file
+            ops.send_file_to_storage("/ext/direct.bin", str(local_file), force=False)
+            self.assertEqual(storage.counts["exist_file"], 1)
+            self.assertEqual(storage.counts["list_dir_files"], 0)
+            self.assertEqual(storage.counts["hash_flipper"], 0)
+            self.assertEqual(storage.counts["send_file"], 1)
+
+            # Unchanged file without remote_files uses exist_file + hash_flipper
+            storage.reset_counts()
+            ops.send_file_to_storage("/ext/direct.bin", str(local_file), force=False)
+            self.assertEqual(storage.counts["exist_file"], 1)
+            self.assertEqual(storage.counts["hash_local"], 1)
+            self.assertEqual(storage.counts["hash_flipper"], 1)
+            self.assertEqual(storage.counts["send_file"], 0)
+
+            # Size-changed file without remote_files still uses exist_file + hash_flipper
+            local_file.write_bytes(b"longer-updated-data")
+            storage.reset_counts()
+            ops.send_file_to_storage("/ext/direct.bin", str(local_file), force=False)
+            self.assertEqual(storage.counts["exist_file"], 1)
+            self.assertEqual(storage.counts["hash_local"], 1)
+            self.assertEqual(storage.counts["hash_flipper"], 1)
+            self.assertEqual(storage.counts["remove"], 1)
+            self.assertEqual(storage.counts["send_file"], 1)
+            self.assertEqual(storage.files["/ext/direct.bin"], b"longer-updated-data")
+
+    def test_recursive_send_filenames_with_spaces(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            spaced_file = root / "my file with spaces.txt"
+            spaced_file.write_bytes(b"hello world")
+            storage = CountingMockStorage()
+            ops = FlipperStorageOperations(storage)
+
+            # Fresh deploy
+            ops.recursive_send("/ext/spaced", str(root), force=False)
+            self.assertEqual(storage.counts["exist_file"], 0)
+            self.assertEqual(storage.counts["list_dir_files"], 0)
+            self.assertEqual(
+                storage.files["/ext/spaced/my file with spaces.txt"], b"hello world"
+            )
+
+            # Unchanged sync
+            storage.reset_counts()
+            ops.recursive_send("/ext/spaced", str(root), force=False)
+            self.assertEqual(storage.counts["exist_file"], 0)
+            self.assertEqual(storage.counts["list_dir_files"], 1)
+            self.assertEqual(storage.counts["hash_flipper"], 1)
+            self.assertEqual(storage.counts["send_file"], 0)
+
+            # Size-changed sync skips MD5
+            spaced_file.write_bytes(b"hello wider world!")
+            storage.reset_counts()
+            ops.recursive_send("/ext/spaced", str(root), force=False)
+            self.assertEqual(storage.counts["exist_file"], 0)
+            self.assertEqual(storage.counts["list_dir_files"], 1)
+            self.assertEqual(storage.counts["hash_local"], 0)
+            self.assertEqual(storage.counts["hash_flipper"], 0)
+            self.assertEqual(storage.counts["remove"], 1)
+            self.assertEqual(storage.counts["send_file"], 1)
+            self.assertEqual(
+                storage.files["/ext/spaced/my file with spaces.txt"],
+                b"hello wider world!",
+            )
+
+    def test_list_dir_files_wire_parsing(self):
+        class _StubRead:
+            def __init__(self, payload: bytes):
+                self.payload = payload
+
+            def until(self, eol: str = "\n", cut_eol: bool = True) -> bytes:
+                return self.payload
+
+        def _make_storage(response: bytes) -> tuple[FlipperStorage, list[str]]:
+            sent: list[str] = []
+            storage = FlipperStorage.__new__(FlipperStorage)
+            storage.read = _StubRead(response)
+            storage.send_and_wait_eol = lambda line: sent.append(line) or b""
+            return storage, sent
+
+        # Mixed files (including spaces and 0b), dirs, malformed, and non-ASCII lines
+        raw = (
+            b"\t[D] subdir\r\n"
+            b"\t[F] simple.bin 4096b\r\n"
+            b"\t[F] my file name.txt 123b\r\n"
+            b"\t[F] zero.dat 0b\r\n"
+            b"\t[F] \xff\xfe.bin 10b\r\n"
+            b"\t[F] missing_size\r\n"
+            b"\t[F] wrong_unit 42\r\n"
+            b"\t[F] bad_int abcb\r\n"
+            b"\tmalformed_line\r\n"
+            b"\r\n"
+        )
+        storage, sent = _make_storage(raw)
+        result = storage.list_dir_files("/ext//dolphin")
+        self.assertEqual(sent, ['storage list "/ext/dolphin"\r'])
+        self.assertEqual(
+            result,
+            {
+                "simple.bin": 4096,
+                "my file name.txt": 123,
+                "zero.dat": 0,
+            },
+        )
+
+        # Empty directory
+        storage_empty, _ = _make_storage(b"\tEmpty\r\n")
+        self.assertEqual(storage_empty.list_dir_files("/ext/empty"), {})
+
+        # Storage error raises FlipperStorageException
+        storage_err, _ = _make_storage(b"Storage error: file/dir not exist\r\n")
+        with self.assertRaises(FlipperStorageException):
+            storage_err.list_dir_files("/ext/missing")
 
 
 if __name__ == "__main__":

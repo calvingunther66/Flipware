@@ -231,6 +231,50 @@ class FlipperStorage:
         for new_path in walk_dirs:
             yield from self.walk(new_path)
 
+    def list_dir_files(self, path: str) -> dict[str, int]:
+        """List files and their byte sizes in a single Flipper directory"""
+        path = path.replace("//", "/")
+        self.send_and_wait_eol(f'storage list "{path}"\r')
+        data = self.read.until(self.CLI_PROMPT)
+        lines = data.split(b"\r\n")
+
+        files: dict[str, int] = {}
+        for raw_line in lines:
+            try:
+                # TODO FL-3539: better decoding, considering non-ascii characters
+                line = raw_line.decode("ascii")
+            except Exception:
+                continue
+
+            line = line.strip()
+
+            if len(line) == 0:
+                continue
+
+            self._check_no_error(line.encode("ascii"), path)
+
+            if line == "Empty":
+                continue
+
+            parts = line.split(" ", 1)
+            if len(parts) != 2:
+                continue
+
+            entry_type, info = parts
+            if entry_type == "[F]":
+                file_parts = info.rsplit(" ", 1)
+                if len(file_parts) != 2:
+                    continue
+                name, size_str = file_parts
+                if not size_str.endswith("b"):
+                    continue
+                try:
+                    files[name] = int(size_str[:-1])
+                except ValueError:
+                    continue
+
+        return files
+
     def send_file(
         self,
         filename_from: str,
@@ -420,25 +464,54 @@ class FlipperStorageOperations:
         self.logger = logging.getLogger("FStorageOps")
 
     def send_file_to_storage(
-        self, flipper_file_path: str, local_file_path: str, force: bool = False
+        self,
+        flipper_file_path: str,
+        local_file_path: str,
+        force: bool = False,
+        remote_files: Optional[dict[str, int]] = None,
     ):
         self.logger.debug(
             f"* send_file_to_storage:  {local_file_path}->{flipper_file_path}, {force=}"
         )
-        exists = self.storage.exist_file(flipper_file_path)
+        remote_size: Optional[int] = None
+        if remote_files is not None:
+            filename = posixpath.basename(flipper_file_path)
+            if filename in remote_files:
+                exists = True
+                remote_size = remote_files[filename]
+            else:
+                exists = False
+        else:
+            exists = self.storage.exist_file(flipper_file_path)
+
         do_upload = force or not exists
         if not do_upload:
-            hash_local = self.storage.hash_local(local_file_path)
-            hash_flipper = self.storage.hash_flipper(flipper_file_path)
-            self.logger.debug(f"hash check: local {hash_local}, flipper {hash_flipper}")
-            do_upload = hash_local != hash_flipper
+            if remote_size is not None:
+                local_size = os.path.getsize(local_file_path)
+                if local_size != remote_size:
+                    self.logger.debug(
+                        f"size check: local {local_size}, flipper {remote_size}"
+                    )
+                    do_upload = True
+            if not do_upload:
+                hash_local = self.storage.hash_local(local_file_path)
+                hash_flipper = self.storage.hash_flipper(flipper_file_path)
+                self.logger.debug(
+                    f"hash check: local {hash_local}, flipper {hash_flipper}"
+                )
+                do_upload = hash_local != hash_flipper
 
         if do_upload:
             self.logger.info(f'Sending "{local_file_path}" to "{flipper_file_path}"')
             self.storage.send_file(local_file_path, flipper_file_path, exists=exists)
 
     # make directory with exist check
-    def mkpath(self, flipper_dir_path: str, verified_dirs: Optional[set[str]] = None):
+    def mkpath(
+        self,
+        flipper_dir_path: str,
+        verified_dirs: Optional[set[str]] = None,
+        created_dirs: Optional[set[str]] = None,
+    ):
         normalized_path = flipper_dir_path.rstrip("/") or (
             "/" if flipper_dir_path.startswith("/") else ""
         )
@@ -459,6 +532,8 @@ class FlipperStorageOperations:
             self.storage.mkdir(created_path)
             if verified_dirs is not None:
                 verified_dirs.add(created_path)
+            if created_dirs is not None:
+                created_dirs.add(created_path)
 
     # send file or folder recursively
     def recursive_send(self, flipper_path: str, local_path: str, force: bool = False):
@@ -466,9 +541,14 @@ class FlipperStorageOperations:
             raise FlipperStorageException(f'"{local_path}" does not exist')
 
         verified_dirs: set[str] = set()
+        created_dirs: set[str] = set()
         if os.path.isdir(local_path):
             # create parent dir
-            self.mkpath(flipper_path, verified_dirs=verified_dirs)
+            self.mkpath(
+                flipper_path,
+                verified_dirs=verified_dirs,
+                created_dirs=created_dirs,
+            )
 
             for dirpath, dirnames, filenames in os.walk(local_path):
                 self.logger.debug(f'Processing directory "{os.path.normpath(dirpath)}"')
@@ -482,19 +562,55 @@ class FlipperStorageOperations:
                     flipper_dir_path = os.path.normpath(flipper_dir_path).replace(
                         os.sep, "/"
                     )
-                    self.mkpath(flipper_dir_path, verified_dirs=verified_dirs)
+                    self.mkpath(
+                        flipper_dir_path,
+                        verified_dirs=verified_dirs,
+                        created_dirs=created_dirs,
+                    )
 
                 # send files
-                for filename in filenames:
-                    flipper_file_path = os.path.join(flipper_path, rel_path, filename)
-                    flipper_file_path = os.path.normpath(flipper_file_path).replace(
-                        os.sep, "/"
-                    )
-                    local_file_path = os.path.normpath(os.path.join(dirpath, filename))
-                    self.send_file_to_storage(flipper_file_path, local_file_path, force)
+                if filenames:
+                    flipper_current_dir = os.path.normpath(
+                        os.path.join(flipper_path, rel_path)
+                    ).replace(os.sep, "/")
+                    if flipper_current_dir in created_dirs:
+                        remote_files: dict[str, int] = {}
+                    else:
+                        remote_files = self.storage.list_dir_files(flipper_current_dir)
+
+                    for filename in filenames:
+                        flipper_file_path = os.path.join(
+                            flipper_path, rel_path, filename
+                        )
+                        flipper_file_path = os.path.normpath(flipper_file_path).replace(
+                            os.sep, "/"
+                        )
+                        local_file_path = os.path.normpath(
+                            os.path.join(dirpath, filename)
+                        )
+                        self.send_file_to_storage(
+                            flipper_file_path,
+                            local_file_path,
+                            force,
+                            remote_files=remote_files,
+                        )
         else:
-            self.mkpath(posixpath.dirname(flipper_path), verified_dirs=verified_dirs)
-            self.send_file_to_storage(flipper_path, local_path, force)
+            parent_dir = posixpath.dirname(flipper_path)
+            normalized_parent = parent_dir.rstrip("/") or (
+                "/" if parent_dir.startswith("/") else ""
+            )
+            self.mkpath(
+                parent_dir,
+                verified_dirs=verified_dirs,
+                created_dirs=created_dirs,
+            )
+            remote_files = {} if normalized_parent in created_dirs else None
+            self.send_file_to_storage(
+                flipper_path,
+                local_path,
+                force,
+                remote_files=remote_files,
+            )
 
     def recursive_receive(self, flipper_path: str, local_path: str):
         if self.storage.exist_dir(flipper_path):
