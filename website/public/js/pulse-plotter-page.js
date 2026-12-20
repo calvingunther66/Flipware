@@ -374,6 +374,7 @@ function init() {
   fileInput.addEventListener("change", () => {
     const file = fileInput.files && fileInput.files[0];
     if (file) loadLocalFile(file);
+    fileInput.value = "";
   });
 
   const loaderEl = document.querySelector(".plotter-loader");
