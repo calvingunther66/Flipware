@@ -6,6 +6,7 @@
 #include <lib/subghz/subghz_keystore.h>
 #include <lib/subghz/subghz_file_encoder_worker.h>
 #include <lib/subghz/protocols/protocol_items.h>
+#include <lib/subghz/blocks/custom_btn_i.h>
 #include <flipper_format/flipper_format_i.h>
 #include <lib/subghz/devices/devices.h>
 #include <lib/subghz/devices/cc1101_configs.h>
@@ -1092,6 +1093,200 @@ MU_TEST(subghz_plugins_decoders_test) {
     subghz_test_plugin_set_free(set);
 }
 
+static void subghz_test_assert_btn_table(
+    const SubGhzCustomBtnMap* table,
+    size_t count,
+    bool use_inline,
+    uint8_t orig,
+    uint8_t exp_up,
+    uint8_t exp_down,
+    uint8_t exp_left,
+    uint8_t exp_right) {
+    const uint8_t expected[5] = {orig, exp_up, exp_down, exp_left, exp_right};
+    subghz_custom_btns_reset();
+    subghz_custom_btn_set_max(4);
+    subghz_custom_btn_set_original(orig);
+
+    for(uint8_t btn_id = SUBGHZ_CUSTOM_BTN_OK; btn_id <= SUBGHZ_CUSTOM_BTN_RIGHT; btn_id++) {
+        subghz_custom_btn_set(btn_id);
+        uint8_t actual = use_inline ? subghz_custom_btn_remap_inline(table, count) :
+                                      subghz_custom_btn_remap(table, count);
+        mu_assert_int_eq(expected[btn_id], actual);
+    }
+}
+
+MU_TEST(subghz_custom_btn_remap_test) {
+    // Shared {0x1, 0x2, 0x4, 0x8} table (Jarolift, Somfy Telis)
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8),
+        false,
+        0x1,
+        0x2,
+        0x4,
+        0x8,
+        0x1);
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8),
+        false,
+        0x2,
+        0x1,
+        0x4,
+        0x8,
+        0x2);
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8),
+        false,
+        0x4,
+        0x1,
+        0x2,
+        0x8,
+        0x4);
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8),
+        false,
+        0x8,
+        0x1,
+        0x4,
+        0x2,
+        0x8);
+    // Unmatched code falls back to original
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8),
+        false,
+        0x99,
+        0x99,
+        0x99,
+        0x99,
+        0x99);
+
+    // Shared {0x1, 0x2, 0x4, 0x8, 0x3} table (Nice Flor-S, Phoenix V2)
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8_3,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8_3),
+        false,
+        0x1,
+        0x2,
+        0x4,
+        0x8,
+        0x3);
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8_3,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8_3),
+        false,
+        0x3,
+        0x1,
+        0x4,
+        0x8,
+        0x2);
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8_3,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8_3),
+        false,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00);
+
+    // 0x00 as valid original and mapped button code (Beninca ARC)
+    static const SubGhzCustomBtnMap beninca_table[] = {
+        {0x02, {0x04, 0x00, 0x02, 0x02}},
+        {0x04, {0x02, 0x00, 0x04, 0x04}},
+        {0x00, {0x04, 0x02, 0x00, 0x00}},
+    };
+    subghz_test_assert_btn_table(
+        beninca_table, COUNT_OF(beninca_table), false, 0x00, 0x04, 0x02, 0x00, 0x00);
+    subghz_test_assert_btn_table(
+        beninca_table, COUNT_OF(beninca_table), false, 0x02, 0x04, 0x00, 0x02, 0x02);
+    subghz_test_assert_btn_table(
+        beninca_table, COUNT_OF(beninca_table), false, 0x04, 0x02, 0x00, 0x04, 0x04);
+
+    // 0xFF as valid original and mapped button code (Alutech AT-4N)
+    static const SubGhzCustomBtnMap alutech_table[] = {
+        {0x11, {0x22, 0x44, 0x33, 0xFF}},
+        {0xFF, {0x11, 0x44, 0x33, 0x22}},
+    };
+    subghz_test_assert_btn_table(
+        alutech_table, COUNT_OF(alutech_table), false, 0x11, 0x22, 0x44, 0x33, 0xFF);
+    subghz_test_assert_btn_table(
+        alutech_table, COUNT_OF(alutech_table), false, 0xFF, 0x11, 0x44, 0x33, 0x22);
+
+    // Extended helper with per-direction fallback and dynamic code substitution (KeeLoq)
+    static const SubGhzCustomBtnMap keeloq_table[] = {
+        {0x1, {0x2, 0x4, 0x8, 0xFF}},
+        {0x4, {0x1, 0xFF, 0x8, 0x2}},
+        {0x9, {0x2, 0x4, 0x6, 0xFF}},
+    };
+    static const uint8_t keeloq_fallback[4] = {0x1, 0x4, 0x8, 0xFF};
+
+    subghz_custom_btns_reset();
+    subghz_custom_btn_set_max(4);
+    subghz_custom_btn_set_original(0x4);
+    subghz_custom_btn_set(SUBGHZ_CUSTOM_BTN_OK);
+    mu_assert_int_eq(
+        0x4,
+        subghz_custom_btn_remap_ext(
+            keeloq_table, COUNT_OF(keeloq_table), keeloq_fallback, 0xFF, 0xF));
+    subghz_custom_btn_set(SUBGHZ_CUSTOM_BTN_DOWN);
+    mu_assert_int_eq(
+        0xF,
+        subghz_custom_btn_remap_ext(
+            keeloq_table, COUNT_OF(keeloq_table), keeloq_fallback, 0xFF, 0xF));
+    subghz_custom_btn_set(SUBGHZ_CUSTOM_BTN_RIGHT);
+    mu_assert_int_eq(
+        0x2,
+        subghz_custom_btn_remap_ext(
+            keeloq_table, COUNT_OF(keeloq_table), keeloq_fallback, 0xFF, 0xF));
+
+    // KeeLoq unmatched original hits per-direction fallback including dynamic RIGHT
+    subghz_custom_btn_set_original(0x5);
+    subghz_custom_btn_set(SUBGHZ_CUSTOM_BTN_UP);
+    mu_assert_int_eq(
+        0x1,
+        subghz_custom_btn_remap_ext(
+            keeloq_table, COUNT_OF(keeloq_table), keeloq_fallback, 0xFF, 0xB));
+    subghz_custom_btn_set(SUBGHZ_CUSTOM_BTN_DOWN);
+    mu_assert_int_eq(
+        0x4,
+        subghz_custom_btn_remap_ext(
+            keeloq_table, COUNT_OF(keeloq_table), keeloq_fallback, 0xFF, 0xB));
+    subghz_custom_btn_set(SUBGHZ_CUSTOM_BTN_LEFT);
+    mu_assert_int_eq(
+        0x8,
+        subghz_custom_btn_remap_ext(
+            keeloq_table, COUNT_OF(keeloq_table), keeloq_fallback, 0xFF, 0xB));
+    subghz_custom_btn_set(SUBGHZ_CUSTOM_BTN_RIGHT);
+    mu_assert_int_eq(
+        0xB,
+        subghz_custom_btn_remap_ext(
+            keeloq_table, COUNT_OF(keeloq_table), keeloq_fallback, 0xFF, 0xB));
+
+    // Inline helper for SD plugins: Princeton dual encoding groups
+    static const SubGhzCustomBtnMap princeton_table[] = {
+        {0x1, {0x2, 0x4, 0x8, 0xF}},
+        {0xF, {0x2, 0x1, 0x4, 0x8}},
+        {0x30, {0xC0, 0xF3, 0xFC, 0x30}},
+        {0xFC, {0xC0, 0xF3, 0x30, 0xFC}},
+    };
+    subghz_test_assert_btn_table(
+        princeton_table, COUNT_OF(princeton_table), true, 0x1, 0x2, 0x4, 0x8, 0xF);
+    subghz_test_assert_btn_table(
+        princeton_table, COUNT_OF(princeton_table), true, 0xF, 0x2, 0x1, 0x4, 0x8);
+    subghz_test_assert_btn_table(
+        princeton_table, COUNT_OF(princeton_table), true, 0x30, 0xC0, 0xF3, 0xFC, 0x30);
+    subghz_test_assert_btn_table(
+        princeton_table, COUNT_OF(princeton_table), true, 0xFC, 0xC0, 0xF3, 0x30, 0xFC);
+    subghz_test_assert_btn_table(
+        princeton_table, COUNT_OF(princeton_table), true, 0x77, 0x77, 0x77, 0x77, 0x77);
+
+    subghz_custom_btns_reset();
+}
+
 MU_TEST(subghz_random_test) {
     mu_assert(subghz_decode_random_test(TEST_RANDOM_DIR_NAME), "Random test error\r\n");
 }
@@ -1099,6 +1294,7 @@ MU_TEST(subghz_random_test) {
 MU_TEST_SUITE(subghz) {
     subghz_test_init();
     MU_RUN_TEST(subghz_keystore_test);
+    MU_RUN_TEST(subghz_custom_btn_remap_test);
 
     MU_RUN_TEST(subghz_hal_async_tx_test);
 

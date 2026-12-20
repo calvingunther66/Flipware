@@ -612,102 +612,16 @@ bool subghz_protocol_ditec_gol4_create_data(
            subghz_block_generic_serialize(&instance->generic, flipper_format, preset);
 }
 
+static const SubGhzCustomBtnMap ditec_gol4_btn_map[] = {
+    {0x1, {0x2, 0x4, 0x8, 0x0}},
+    {0x2, {0x1, 0x4, 0x8, 0x0}},
+    {0x4, {0x1, 0x2, 0x8, 0x0}},
+    {0x8, {0x1, 0x4, 0x2, 0x0}},
+    {0x0, {0x1, 0x4, 0x2, 0x8}},
+};
+
 static uint8_t subghz_protocol_ditec_gol4_get_btn_code(void) {
-    uint8_t custom_btn_id = subghz_custom_btn_get();
-    uint8_t original_btn_code = subghz_custom_btn_get_original();
-    uint8_t btn = original_btn_code;
-
-    // Set custom button
-    if((custom_btn_id == SUBGHZ_CUSTOM_BTN_OK) && (original_btn_code != 0)) {
-        // Restore original button code
-        btn = original_btn_code;
-    } else if(custom_btn_id == SUBGHZ_CUSTOM_BTN_UP) {
-        switch(original_btn_code) {
-        case 0x1:
-            btn = 0x2;
-            break;
-        case 0x2:
-            btn = 0x1;
-            break;
-        case 0x4:
-            btn = 0x1;
-            break;
-        case 0x8:
-            btn = 0x1;
-            break;
-        case 0x0:
-            btn = 0x1;
-            break;
-
-        default:
-            break;
-        }
-    } else if(custom_btn_id == SUBGHZ_CUSTOM_BTN_DOWN) {
-        switch(original_btn_code) {
-        case 0x1:
-            btn = 0x4;
-            break;
-        case 0x2:
-            btn = 0x4;
-            break;
-        case 0x4:
-            btn = 0x2;
-            break;
-        case 0x8:
-            btn = 0x4;
-            break;
-        case 0x0:
-            btn = 0x4;
-            break;
-
-        default:
-            break;
-        }
-    } else if(custom_btn_id == SUBGHZ_CUSTOM_BTN_LEFT) {
-        switch(original_btn_code) {
-        case 0x1:
-            btn = 0x8;
-            break;
-        case 0x2:
-            btn = 0x8;
-            break;
-        case 0x4:
-            btn = 0x8;
-            break;
-        case 0x8:
-            btn = 0x2;
-            break;
-        case 0x0:
-            btn = 0x2;
-            break;
-
-        default:
-            break;
-        }
-    } else if(custom_btn_id == SUBGHZ_CUSTOM_BTN_RIGHT) {
-        switch(original_btn_code) {
-        case 0x1:
-            btn = 0x0;
-            break;
-        case 0x2:
-            btn = 0x0;
-            break;
-        case 0x4:
-            btn = 0x0;
-            break;
-        case 0x8:
-            btn = 0x0;
-            break;
-        case 0x0:
-            btn = 0x8;
-            break;
-
-        default:
-            break;
-        }
-    }
-
-    return btn;
+    return subghz_custom_btn_remap(ditec_gol4_btn_map, COUNT_OF(ditec_gol4_btn_map));
 }
 
 void subghz_protocol_decoder_ditec_gol4_get_string(void* context, FuriString* output) {

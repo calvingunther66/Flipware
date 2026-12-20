@@ -1505,147 +1505,33 @@ SubGhzProtocolStatus
     return res;
 }
 
-static uint8_t subghz_protocol_keeloq_get_btn_code(uint8_t last_btn_code) {
-    uint8_t custom_btn_id = subghz_custom_btn_get();
-    uint8_t original_btn_code = subghz_custom_btn_get_original();
-    uint8_t btn = original_btn_code;
+#define KEELOQ_BTN_LAST (0xFFU)
 
+// Basic set | 0x1 | 0x2 | 0x4 | 0x8 | 0xA or Special Learning Code |
+static const SubGhzCustomBtnMap keeloq_btn_map[] = {
+    {0x1, {0x2, 0x4, 0x8, KEELOQ_BTN_LAST}},
+    {0x2, {0x1, 0x4, 0x8, KEELOQ_BTN_LAST}},
+    {0xA, {0x1, 0x4, 0x8, 0x2}},
+    {0x4, {0x1, KEELOQ_BTN_LAST, 0x8, 0x2}},
+    {0x8, {0x1, 0x4, 0x2, KEELOQ_BTN_LAST}},
+    {0xF, {0x1, 0x4, 0x8, 0x2}},
+    {0x9, {0x2, 0x4, 0x6, KEELOQ_BTN_LAST}},
+    {0x6, {0x2, 0x4, 0x9, KEELOQ_BTN_LAST}},
+};
+
+static const uint8_t keeloq_btn_fallback[4] = {0x1, 0x4, 0x8, KEELOQ_BTN_LAST};
+
+static uint8_t subghz_protocol_keeloq_get_btn_code(uint8_t last_btn_code) {
     if(last_btn_code == 0) {
         last_btn_code = 0xA;
     }
 
-    // Set custom button
-    // Basic set | 0x1 | 0x2 | 0x4 | 0x8 | 0xA or Special Learning Code |
-    if((custom_btn_id == SUBGHZ_CUSTOM_BTN_OK) && (original_btn_code != 0)) {
-        // Restore original button code
-        btn = original_btn_code;
-    } else if(custom_btn_id == SUBGHZ_CUSTOM_BTN_UP) {
-        switch(original_btn_code) {
-        case 0x1:
-            btn = 0x2;
-            break;
-        case 0x2:
-            btn = 0x1;
-            break;
-        case 0xA:
-            btn = 0x1;
-            break;
-        case 0x4:
-            btn = 0x1;
-            break;
-        case 0x8:
-            btn = 0x1;
-            break;
-        case 0xF:
-            btn = 0x1;
-            break;
-        case 0x9:
-            btn = 0x2;
-            break;
-        case 0x6:
-            btn = 0x2;
-            break;
-
-        default:
-            btn = 0x1;
-            break;
-        }
-    } else if(custom_btn_id == SUBGHZ_CUSTOM_BTN_DOWN) {
-        switch(original_btn_code) {
-        case 0x1:
-            btn = 0x4;
-            break;
-        case 0x2:
-            btn = 0x4;
-            break;
-        case 0xA:
-            btn = 0x4;
-            break;
-        case 0x4:
-            btn = last_btn_code;
-            break;
-        case 0x8:
-            btn = 0x4;
-            break;
-        case 0xF:
-            btn = 0x4;
-            break;
-        case 0x9:
-            btn = 0x4;
-            break;
-        case 0x6:
-            btn = 0x4;
-            break;
-
-        default:
-            btn = 0x4;
-            break;
-        }
-    } else if(custom_btn_id == SUBGHZ_CUSTOM_BTN_LEFT) {
-        switch(original_btn_code) {
-        case 0x1:
-            btn = 0x8;
-            break;
-        case 0x2:
-            btn = 0x8;
-            break;
-        case 0xA:
-            btn = 0x8;
-            break;
-        case 0x4:
-            btn = 0x8;
-            break;
-        case 0x8:
-            btn = 0x2;
-            break;
-        case 0xF:
-            btn = 0x8;
-            break;
-        case 0x9:
-            btn = 0x6;
-            break;
-        case 0x6:
-            btn = 0x9;
-            break;
-
-        default:
-            btn = 0x8;
-            break;
-        }
-    } else if(custom_btn_id == SUBGHZ_CUSTOM_BTN_RIGHT) {
-        switch(original_btn_code) {
-        case 0x1:
-            btn = last_btn_code;
-            break;
-        case 0x2:
-            btn = last_btn_code;
-            break;
-        case 0xA:
-            btn = 0x2;
-            break;
-        case 0x4:
-            btn = 0x2;
-            break;
-        case 0x8:
-            btn = last_btn_code;
-            break;
-        case 0xF:
-            btn = 0x2;
-            break;
-        case 0x9:
-            btn = last_btn_code;
-            break;
-        case 0x6:
-            btn = last_btn_code;
-            break;
-
-        default:
-            btn = last_btn_code;
-            break;
-        }
-    }
-
-    return btn;
+    return subghz_custom_btn_remap_ext(
+        keeloq_btn_map,
+        COUNT_OF(keeloq_btn_map),
+        keeloq_btn_fallback,
+        KEELOQ_BTN_LAST,
+        last_btn_code);
 }
 
 void subghz_protocol_decoder_keeloq_get_string(void* context, FuriString* output) {
