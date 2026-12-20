@@ -88,8 +88,8 @@ test("copyLog uses navigator.clipboard.writeText and handles empty logs cleanly"
   }
 });
 
-test("copyLog falls back to document.execCommand when clipboard is missing or rejects", async () => {
-  const { doc, cleanup } = createDom(
+test("copyLog reports unavailable when clipboard is missing or writeText rejects", async () => {
+  const rejectedDom = createDom(
     `<details class="log"><summary>Details</summary><pre id="log">line 1\n</pre></details>`,
     {
       clipboard: {
@@ -100,32 +100,32 @@ test("copyLog falls back to document.execCommand when clipboard is missing or re
     },
   );
   try {
-    let execCalls = 0;
-    doc.execCommand = (cmd) => {
-      execCalls += 1;
-      assert.equal(cmd, "copy");
-      return true;
-    };
-    const api = initLogToolbar({ filename: "test.txt", doc });
+    const api = initLogToolbar({ filename: "test.txt", doc: rejectedDom.doc });
     const ok = await api.copyLog();
-    assert.equal(ok, true);
-    assert.equal(execCalls, 1);
-    assert.equal(doc.getElementById("log-status").textContent, "Copied.");
-    assert.equal(doc.querySelectorAll("textarea").length, 0, "removes temporary textarea");
-
-    // When execCommand returns false, shows fallback message.
-    doc.execCommand = () => false;
-    const failed = await api.copyLog();
-    assert.equal(failed, false);
-    assert.equal(doc.getElementById("log-status").textContent, "Copy unavailable — use Download log.");
-
-    // When execCommand is missing, shows fallback message without throwing.
-    delete doc.execCommand;
-    const missing = await api.copyLog();
-    assert.equal(missing, false);
-    assert.equal(doc.getElementById("log-status").textContent, "Copy unavailable — use Download log.");
+    assert.equal(ok, false);
+    assert.equal(
+      rejectedDom.doc.getElementById("log-status").textContent,
+      "Copy unavailable — use Download log.",
+    );
+    assert.equal(rejectedDom.doc.querySelectorAll("textarea").length, 0, "creates no temporary textarea");
   } finally {
-    cleanup();
+    rejectedDom.cleanup();
+  }
+
+  const missingDom = createDom(
+    `<details class="log"><summary>Details</summary><pre id="log">line 2\n</pre></details>`,
+  );
+  try {
+    const api = initLogToolbar({ filename: "test.txt", doc: missingDom.doc });
+    const ok = await api.copyLog();
+    assert.equal(ok, false);
+    assert.equal(
+      missingDom.doc.getElementById("log-status").textContent,
+      "Copy unavailable — use Download log.",
+    );
+    assert.equal(missingDom.doc.querySelectorAll("textarea").length, 0, "creates no temporary textarea");
+  } finally {
+    missingDom.cleanup();
   }
 });
 

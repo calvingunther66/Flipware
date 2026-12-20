@@ -57,20 +57,12 @@ function setMessage(id, text, cls = "") {
 async function copyText(text, statusId) {
   const statusEl = $(statusId);
   if (!text) return;
+  if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+    if (statusEl) statusEl.textContent = "Copy failed";
+    return;
+  }
   try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      await navigator.clipboard.writeText(text);
-    } else {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.append(ta);
-      ta.select();
-      document.execCommand("copy");
-      ta.remove();
-    }
+    await navigator.clipboard.writeText(text);
     if (statusEl) statusEl.textContent = "Copied";
   } catch {
     if (statusEl) statusEl.textContent = "Copy failed";

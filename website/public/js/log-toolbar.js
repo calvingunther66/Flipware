@@ -104,28 +104,12 @@ export function initLogToolbar({ filename = "flipware-log.txt", doc = document }
         await nav.clipboard.writeText(text);
         if (status) status.textContent = "Copied.";
         return true;
-      } catch (e) {
-        // Fall through to execCommand fallback below.
+      } catch {
+        // Fall through to unavailable status below.
       }
     }
-    let copied = false;
-    if (typeof doc.execCommand === "function") {
-      const ta = doc.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      doc.body.append(ta);
-      ta.select();
-      try {
-        copied = Boolean(doc.execCommand("copy"));
-      } catch (e) {
-        copied = false;
-      }
-      ta.remove();
-    }
-    if (status) status.textContent = copied ? "Copied." : "Copy unavailable — use Download log.";
-    return copied;
+    if (status) status.textContent = "Copy unavailable — use Download log.";
+    return false;
   }
 
   function downloadLog() {
