@@ -110,6 +110,7 @@ let remote = null;
 let waveformViewer = null;
 let editorUpdateTimer = null;
 let lastEditorGutterLineCount = -1;
+let allowDirtyUnload = false;
 
 // ---- Helpers -------------------------------------------------------------
 
@@ -332,7 +333,7 @@ function setProgress(percent, stageText = "") {
 
 const dialogFocus = createDialogFocus({
   container: () => $("explorer"),
-  fallback: () => [firstInteractiveRowControl(), $("mkdir-btn")],
+  fallback: () => [firstInteractiveRowControl(), $("mkdir-btn"), $("connect")],
 });
 
 function openDialog(dialog, options) {
@@ -433,16 +434,19 @@ function refreshControls() {
   $("backup-btn").disabled = state.busy || !connected;
   $("restore-btn").disabled = state.busy || !connected;
 
+  const editorDialog = $("editor-dialog");
+  const editorOpen = Boolean(state.editor && editorDialog && (editorDialog.open || editorDialog.hasAttribute("open")));
+
   if (connected) {
     connectedBar.hidden = false;
     explorer.hidden = false;
-    transferFocus(connectBar, disconnectBtn);
+    if (!editorOpen) transferFocus(connectBar, disconnectBtn);
     connectBar.hidden = true;
     $("empty-state").hidden = true;
   } else {
     connectBar.hidden = false;
     $("empty-state").hidden = false;
-    transferFocus(connectedBar, connectBtn) || transferFocus(explorer, connectBtn);
+    if (!editorOpen) transferFocus(connectedBar, connectBtn) || transferFocus(explorer, connectBtn);
     connectedBar.hidden = true;
     explorer.hidden = true;
   }
@@ -450,8 +454,50 @@ function refreshControls() {
   if (remote) remote.syncDisabled();
   const editorSave = $("editor-save");
   const editorClose = $("editor-close");
-  if (editorSave) editorSave.disabled = state.busy || !connected;
+  const editorDisconnectBanner = $("editor-disconnect-banner");
+  const editorDownloadCopy = $("editor-download-copy");
+  const editorCopyText = $("editor-copy-text");
+  const editorReconnect = $("editor-reconnect");
+  const plotterSaveOpen = $("waveform-plotter-save-open");
+  const plotterOpenUnsaved = $("waveform-plotter-open-unsaved");
+  const plotterCancel = $("waveform-plotter-cancel");
+  const showDisconnectBanner = Boolean(state.editor && !connected);
+
+  if (editorSave) {
+    const saveDisabled = state.busy || !connected;
+    if (saveDisabled && document.activeElement === editorSave) {
+      const target =
+        (showDisconnectBanner && isFocusable(editorReconnect) && editorReconnect) ||
+        (isFocusable($("editor-textarea")) && $("editor-textarea")) ||
+        editorClose;
+      if (isFocusable(target)) target.focus();
+    }
+    editorSave.disabled = saveDisabled;
+  }
   if (editorClose) editorClose.disabled = state.busy;
+  if (editorDownloadCopy) editorDownloadCopy.disabled = state.busy;
+  if (editorCopyText) editorCopyText.disabled = state.busy;
+  if (editorReconnect) {
+    editorReconnect.disabled = false;
+    if (connectBlocked) editorReconnect.setAttribute("aria-disabled", "true");
+    else editorReconnect.removeAttribute("aria-disabled");
+    editorReconnect.textContent = connection.reconnecting
+      ? "Reconnecting…"
+      : connection.connecting
+        ? "Connecting…"
+        : "Reconnect";
+  }
+  if (editorDisconnectBanner) {
+    if (!showDisconnectBanner && !editorDisconnectBanner.hidden) {
+      transferFocus(editorDisconnectBanner, editorSave) ||
+        transferFocus(editorDisconnectBanner, $("editor-textarea")) ||
+        transferFocus(editorDisconnectBanner, editorClose);
+    }
+    editorDisconnectBanner.hidden = !showDisconnectBanner;
+  }
+  if (plotterSaveOpen) plotterSaveOpen.disabled = state.busy || !connected;
+  if (plotterOpenUnsaved) plotterOpenUnsaved.disabled = state.busy;
+  if (plotterCancel) plotterCancel.disabled = state.busy;
 
   $("root-ext").setAttribute("aria-pressed", String(state.root === "/ext"));
   $("root-int").setAttribute("aria-pressed", String(state.root === "/int"));
@@ -796,8 +842,9 @@ function clearSessionState() {
   state.entries = [];
   state.selected.clear();
   if (remote) remote.detachSession();
-  if (state.editor) {
+  if (state.editor && !state.editor.dirty) {
     cancelPendingEditorUpdate();
+    hidePlotterPrompt();
     state.editor = null;
     const editorDialog = $("editor-dialog");
     if (editorDialog) closeDialog(editorDialog);
@@ -848,7 +895,21 @@ const connection = new FlipperConnection({
       await loadDirectory("/ext", { refreshStorage: true });
     }
     setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
+    if (state.editor) {
+      setStatus("editor-error", "");
+      setStatus("editor-status", "Reconnected. You can now save your changes.", "ok");
+    }
     renderAll();
+    const editorDialog = $("editor-dialog");
+    if (state.editor && editorDialog && (editorDialog.open || editorDialog.hasAttribute("open"))) {
+      if (!editorDialog.contains(document.activeElement)) {
+        const target =
+          (isFocusable($("editor-save")) && $("editor-save")) ||
+          (isFocusable($("editor-textarea")) && $("editor-textarea")) ||
+          $("editor-close");
+        if (isFocusable(target)) target.focus();
+      }
+    }
   },
   onBeforeDisconnect: async () => {
     if (remote) await remote.detachSession();
@@ -898,6 +959,10 @@ async function connect() {
       });
       if (reason === "no_answer" || reason === "error") {
         track("files_connect", { result: reason });
+      }
+      if (state.editor) {
+        const errMsg = $("connect-status")?.textContent || "";
+        if (errMsg) setStatus("editor-error", errMsg, "bad");
       }
       renderAll();
     },
@@ -1577,7 +1642,81 @@ function updateEditorWaveform(
   }
 }
 
-function handoffToPulsePlotter({ filename, path, text }) {
+function hidePlotterPrompt({ restoreFocus = false } = {}) {
+  const prompt = $("waveform-plotter-prompt");
+  if (!prompt || prompt.hidden) return;
+  if (restoreFocus) {
+    transferFocus(prompt, $("waveform-open-plotter")) || transferFocus(prompt, $("editor-textarea"));
+  }
+  prompt.hidden = true;
+}
+
+function showPlotterPrompt() {
+  const prompt = $("waveform-plotter-prompt");
+  if (!prompt) return;
+  prompt.hidden = false;
+  const saveOpenBtn = $("waveform-plotter-save-open");
+  const openUnsavedBtn = $("waveform-plotter-open-unsaved");
+  const cancelBtn = $("waveform-plotter-cancel");
+  if (saveOpenBtn) saveOpenBtn.disabled = state.busy || !state.session;
+  if (openUnsavedBtn) openUnsavedBtn.disabled = state.busy;
+  if (cancelBtn) cancelBtn.disabled = state.busy;
+  const target =
+    (isFocusable(saveOpenBtn) && saveOpenBtn) ||
+    (isFocusable(openUnsavedBtn) && openUnsavedBtn) ||
+    cancelBtn;
+  if (isFocusable(target)) target.focus();
+}
+
+function downloadEditorCopy() {
+  if (!state.editor || state.busy) return;
+  const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
+  const bytes = textEncoder.encode(text);
+  triggerDownload(bytes, state.editor.entry.name, "text/plain;charset=utf-8");
+  setStatus("editor-error", "");
+  setStatus("editor-status", `Downloaded local copy as ${state.editor.entry.name}.`, "ok");
+}
+
+async function copyEditorText() {
+  if (!state.editor || state.busy) return;
+  const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
+  setStatus("editor-error", "");
+  const nav = typeof navigator !== "undefined" ? navigator : null;
+  if (nav && nav.clipboard && typeof nav.clipboard.writeText === "function") {
+    try {
+      await nav.clipboard.writeText(text);
+      setStatus("editor-status", "Copied editor text to clipboard.", "ok");
+      return true;
+    } catch {
+      // Fall through to execCommand fallback below.
+    }
+  }
+  let copied = false;
+  if (typeof document.execCommand === "function") {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.append(ta);
+    ta.select();
+    try {
+      copied = Boolean(document.execCommand("copy"));
+    } catch {
+      copied = false;
+    }
+    ta.remove();
+  }
+  if (copied) {
+    setStatus("editor-status", "Copied editor text to clipboard.", "ok");
+    return true;
+  }
+  setStatus("editor-status", "");
+  setStatus("editor-error", "Could not copy text to clipboard. Use Download copy instead.", "bad");
+  return false;
+}
+
+function handoffToPulsePlotter({ filename, path, text, bypassUnloadGuard = false }) {
   try {
     window.sessionStorage.setItem(
       PLOTTER_HANDOFF_KEY,
@@ -1590,6 +1729,9 @@ function handoffToPulsePlotter({ filename, path, text }) {
       "bad",
     );
     return false;
+  }
+  if (bypassUnloadGuard) {
+    allowDirtyUnload = true;
   }
   track("files_open_pulse_plotter", {});
   if (typeof window.__navigateToPlotter === "function") {
@@ -1665,10 +1807,12 @@ function flushEditorUi() {
 
 function updateEditorUi() {
   if (!state.editor) return;
+  allowDirtyUnload = false;
   const text = $("editor-textarea").value;
   const dirty = state.editor.editable && text !== state.editor.originalText;
   state.editor.dirty = dirty;
   $("editor-dirty").hidden = !dirty;
+  if (!dirty) hidePlotterPrompt();
   if (state.editor.highlighted) {
     const wrap = $("editor-code-wrap");
     if (wrap) wrap.dataset.highlightPending = "true";
@@ -1733,6 +1877,7 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
   if (loadedText === null) return;
 
   cancelPendingEditorUpdate();
+  allowDirtyUnload = false;
   lastEditorGutterLineCount = -1;
   const canEdit = editable && !isBinary;
   state.editor = {
@@ -1750,7 +1895,10 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
   $("editor-path").textContent = fullPath;
   $("editor-textarea").value = loadedText;
   $("editor-dirty").hidden = true;
+  setStatus("editor-status", "");
   setStatus("editor-error", "");
+  hidePlotterPrompt();
+  if ($("editor-disconnect-banner")) $("editor-disconnect-banner").hidden = Boolean(state.session);
   $("editor-meta").textContent = isBinary
     ? `${formatBytes(loadedBytesLen)} · Binary`
     : `${formatBytes(loadedBytesLen)} · UTF-8`;
@@ -1798,12 +1946,17 @@ async function requestCloseEditor() {
     }
   }
   cancelPendingEditorUpdate();
+  allowDirtyUnload = false;
+  hidePlotterPrompt();
+  setStatus("editor-status", "");
+  setStatus("editor-error", "");
   state.editor = null;
+  if ($("editor-disconnect-banner")) $("editor-disconnect-banner").hidden = true;
   closeDialog($("editor-dialog"));
 }
 
-async function saveEditor() {
-  if (!state.editor || !state.session || state.busy) return;
+async function saveEditor({ closeOnSuccess = true } = {}) {
+  if (!state.editor || !state.session || state.busy) return false;
   const hadPendingUpdate =
     editorUpdateTimer !== null || $("editor-code-wrap")?.dataset.highlightPending === "true";
   cancelPendingEditorUpdate({ clearPending: false });
@@ -1817,13 +1970,14 @@ async function saveEditor() {
       flushEditorUi();
     }
   };
+  setStatus("editor-status", "");
   setStatus("editor-error", "");
   const text = $("editor-textarea").value;
   const bytes = textEncoder.encode(text);
   if (bytes.length > MAX_EDITOR_BYTES) {
     setStatus("editor-error", `File exceeds the 512 KB editor limit (${formatBytes(bytes.length)}).`, "bad");
     flushPendingIfNeeded();
-    return;
+    return false;
   }
 
   const { entry, fullPath } = state.editor;
@@ -1835,7 +1989,7 @@ async function saveEditor() {
     });
     if (!ok) {
       flushPendingIfNeeded();
-      return;
+      return false;
     }
   }
 
@@ -1858,16 +2012,26 @@ async function saveEditor() {
 
   if (saved) {
     cancelPendingEditorUpdate();
-    state.editor = null;
-    closeDialog($("editor-dialog"));
+    hidePlotterPrompt();
+    if (closeOnSuccess) {
+      state.editor = null;
+      if ($("editor-disconnect-banner")) $("editor-disconnect-banner").hidden = true;
+      closeDialog($("editor-dialog"));
+    } else if (state.editor) {
+      state.editor.originalText = text;
+      state.editor.dirty = false;
+      $("editor-dirty").hidden = true;
+    }
     setStatus("files-status", `Saved ${entry.name} (${formatBytes(bytes.length)}).`, "ok");
     track("files_editor_save", { bytes: bytes.length });
+    return true;
   } else {
     flushPendingIfNeeded();
     if (!document.activeElement || document.activeElement === document.body) {
       const target = isFocusable($("editor-save")) ? $("editor-save") : $("editor-textarea");
       if (isFocusable(target)) target.focus();
     }
+    return false;
   }
 }
 
@@ -2259,18 +2423,57 @@ function init() {
       if (state.editor && state.editor.editable) saveEditor();
     }
   });
-  $("editor-save").addEventListener("click", saveEditor);
+  $("editor-save").addEventListener("click", () => saveEditor());
   $("editor-close").addEventListener("click", requestCloseEditor);
+  if ($("editor-download-copy")) $("editor-download-copy").addEventListener("click", downloadEditorCopy);
+  if ($("editor-copy-text")) $("editor-copy-text").addEventListener("click", copyEditorText);
+  if ($("editor-reconnect")) $("editor-reconnect").addEventListener("click", connect);
   const openPlotterBtn = $("waveform-open-plotter");
   if (openPlotterBtn) {
     openPlotterBtn.addEventListener("click", () => {
       if (!state.editor || state.editor.isBinary) return;
+      if (state.editor.dirty) {
+        showPlotterPrompt();
+        return;
+      }
       const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
       handoffToPulsePlotter({
         filename: state.editor.entry.name,
         path: state.editor.fullPath,
         text,
       });
+    });
+  }
+  if ($("waveform-plotter-save-open")) {
+    $("waveform-plotter-save-open").addEventListener("click", async () => {
+      if (!state.editor || state.editor.isBinary || state.busy) return;
+      const { entry, fullPath, editable } = state.editor;
+      const text = editable ? $("editor-textarea").value : state.editor.originalText;
+      const saved = await saveEditor({ closeOnSuccess: false });
+      if (!saved) return;
+      handoffToPulsePlotter({
+        filename: entry.name,
+        path: fullPath,
+        text,
+      });
+    });
+  }
+  if ($("waveform-plotter-open-unsaved")) {
+    $("waveform-plotter-open-unsaved").addEventListener("click", () => {
+      if (!state.editor || state.editor.isBinary || state.busy) return;
+      const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
+      hidePlotterPrompt();
+      handoffToPulsePlotter({
+        filename: state.editor.entry.name,
+        path: state.editor.fullPath,
+        text,
+        bypassUnloadGuard: true,
+      });
+    });
+  }
+  if ($("waveform-plotter-cancel")) {
+    $("waveform-plotter-cancel").addEventListener("click", () => {
+      hidePlotterPrompt({ restoreFocus: true });
     });
   }
   $("editor-dialog").addEventListener("cancel", (e) => {
@@ -2394,6 +2597,7 @@ function init() {
   }
 
   window.addEventListener("beforeunload", (e) => {
+    if (allowDirtyUnload) return;
     if (state.busy || (state.editor && state.editor.dirty)) e.preventDefault();
   });
 

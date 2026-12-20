@@ -1986,6 +1986,57 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
   flex-direction: column;
   gap: 14px;
 }
+.editor-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  min-width: 0;
+}
+.editor-banner[hidden] { display: none; }
+.editor-banner-warn {
+  background: var(--editor-badge-bg);
+  border-color: var(--editor-badge-border);
+  color: var(--editor-badge-ink);
+}
+.editor-banner-prompt {
+  margin-bottom: 10px;
+  background: var(--bg);
+  border-color: var(--control-border);
+}
+.editor-banner-copy {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.editor-banner-title {
+  margin: 0 0 2px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.editor-banner-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.editor-banner-warn .editor-banner-text {
+  color: var(--editor-badge-ink);
+}
+.editor-banner-prompt .editor-banner-text {
+  flex: 1 1 240px;
+  color: var(--ink);
+}
+.editor-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .waveform-panel {
   min-width: 0;
   border: 1px solid var(--line);
