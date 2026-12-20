@@ -2,10 +2,14 @@
 
 #include <furi_hal_rfid.h>
 #include <furi_hal_ibutton.h>
+#include <furi_hal_resources.h>
 
+#include <one_wire/one_wire_host.h>
 #include <toolbox/protocols/protocol_dict.h>
 
 #include "protocol_group_misc_defs.h"
+
+#include "../../ibutton_write_targets.h"
 
 #define IBUTTON_MISC_READ_TIMEOUT 100
 
@@ -14,18 +18,21 @@
 typedef struct {
     ProtocolDict* dict;
     ProtocolId emulate_id;
+    OneWireHost* host;
 } iButtonProtocolGroupMisc;
 
 static iButtonProtocolGroupMisc* ibutton_protocol_group_misc_alloc(void) {
     iButtonProtocolGroupMisc* group = malloc(sizeof(iButtonProtocolGroupMisc));
 
-    group->dict = protocol_dict_alloc(ibutton_protocols_misc, iButtonProtocolMiscMax);
+    group->dict = protocol_dict_alloc(ibutton_protocols_misc_dict, iButtonProtocolMiscMax);
     group->emulate_id = PROTOCOL_NO;
+    group->host = onewire_host_alloc(&gpio_ibutton);
 
     return group;
 }
 
 static void ibutton_protocol_group_misc_free(iButtonProtocolGroupMisc* group) {
+    onewire_host_free(group->host);
     protocol_dict_free(group->dict);
     free(group);
 }
@@ -51,8 +58,9 @@ static uint32_t ibutton_protocol_group_misc_get_features(
     iButtonProtocolGroupMisc* group,
     iButtonProtocolLocalId id) {
     UNUSED(group);
-    UNUSED(id);
-    return 0;
+    furi_assert(id < iButtonProtocolMiscMax);
+
+    return ibutton_protocols_misc[id]->write_id ? iButtonProtocolFeatureWriteId : 0;
 }
 
 static const char* ibutton_protocol_group_misc_get_manufacturer(
@@ -140,6 +148,73 @@ static bool ibutton_protocol_group_misc_read(
     furi_stream_buffer_free(read_context.stream);
 
     return result;
+}
+
+static iButtonWriteTargetMask ibutton_protocol_group_misc_get_write_targets(
+    iButtonProtocolGroupMisc* group,
+    iButtonProtocolLocalId id) {
+    UNUSED(group);
+    furi_assert(id < iButtonProtocolMiscMax);
+
+    return ibutton_protocols_misc[id]->write_id ?
+               IBUTTON_WRITE_TARGET_BIT(iButtonWriteTargetTM01x) :
+               0;
+}
+
+static bool ibutton_protocol_group_misc_write_id(
+    iButtonProtocolGroupMisc* group,
+    iButtonProtocolData* data,
+    iButtonProtocolLocalId id,
+    const iButtonWriteTargetContext* write_ctx) {
+    furi_assert(id < iButtonProtocolMiscMax);
+    furi_assert(write_ctx);
+
+    const iButtonProtocolMiscBase* protocol = ibutton_protocols_misc[id];
+    furi_check(protocol->write_id);
+
+    const iButtonWriteTargetMask mask = ibutton_protocol_group_misc_get_write_targets(group, id) &
+                                        write_ctx->mask;
+    if(!(mask & IBUTTON_WRITE_TARGET_BIT(iButtonWriteTargetTM01x))) return false;
+
+    if(protocol->is_valid && !protocol->is_valid(data)) return false;
+
+    // Announced outside the critical section, which masks the scheduler: the callback
+    // may block to let a listener repaint before the attempt starts.
+    if(write_ctx->target_cb) {
+        write_ctx->target_cb(iButtonWriteTargetTM01x, write_ctx->context);
+    }
+
+    OneWireHost* host = group->host;
+
+    onewire_host_start(host);
+    furi_delay_ms(100);
+
+    FURI_CRITICAL_ENTER();
+
+    const bool programmed = protocol->write_id(host, data);
+    onewire_host_stop(host);
+
+    FURI_CRITICAL_EXIT();
+
+    furi_hal_ibutton_pin_reset();
+    furi_hal_rfid_pins_reset();
+
+    if(!programmed) return false;
+
+    // Finalizing switches TM01x out of Dallas 1-Wire mode, so verify the written key
+    // over the analog comparator rather than using Dallas READ_ROM.
+    const size_t max_data_size = ibutton_protocol_group_misc_get_max_data_size(group);
+    const size_t data_size = protocol_dict_get_data_size(group->dict, id);
+    uint8_t* readback_data = malloc(max_data_size);
+    iButtonProtocolLocalId readback_id = iButtonProtocolIdInvalid;
+
+    bool verified = false;
+    if(ibutton_protocol_group_misc_read(group, readback_data, &readback_id)) {
+        verified = (readback_id == id) && (memcmp(readback_data, data, data_size) == 0);
+    }
+
+    free(readback_data);
+    return verified;
 }
 
 static void ibutton_protocol_group_misc_emulate_callback(void* context) {
@@ -236,9 +311,10 @@ static void ibutton_protocol_group_misc_render_error(
     iButtonProtocolLocalId id,
     FuriString* result) {
     UNUSED(group);
-    UNUSED(data);
-    UNUSED(id);
-    UNUSED(result);
+    furi_assert(id < iButtonProtocolMiscMax);
+
+    const iButtonProtocolMiscBase* protocol = ibutton_protocols_misc[id];
+    if(protocol->render_error) protocol->render_error(result, data);
 }
 
 static bool ibutton_protocol_group_misc_is_valid(
@@ -246,9 +322,10 @@ static bool ibutton_protocol_group_misc_is_valid(
     const iButtonProtocolData* data,
     iButtonProtocolLocalId id) {
     UNUSED(group);
-    UNUSED(data);
-    UNUSED(id);
-    return true;
+    furi_assert(id < iButtonProtocolMiscMax);
+
+    const iButtonProtocolMiscBase* protocol = ibutton_protocols_misc[id];
+    return protocol->is_valid ? protocol->is_valid(data) : true;
 }
 
 static void ibutton_protocol_group_misc_get_editable_data(
@@ -284,8 +361,9 @@ const iButtonProtocolGroupBase ibutton_protocol_group_misc = {
     .get_name = (iButtonProtocolGroupGetStringFunc)ibutton_protocol_group_misc_get_name,
 
     .read = (iButtonProtocolGroupReadFunc)ibutton_protocol_group_misc_read,
-    .get_write_targets = NULL,
-    .write_id = NULL,
+    .get_write_targets =
+        (iButtonProtocolGroupGetTargetsFunc)ibutton_protocol_group_misc_get_write_targets,
+    .write_id = (iButtonProtocolGroupWriteIdFunc)ibutton_protocol_group_misc_write_id,
     .write_copy = NULL,
 
     .emulate_start = (iButtonProtocolGroupApplyFunc)ibutton_protocol_group_misc_emulate_start,
