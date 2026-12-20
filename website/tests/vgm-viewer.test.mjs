@@ -163,6 +163,7 @@ async function openVgmPage({ serial, releases = [], fetchImpl } = {}) {
     configurable: true,
     writable: true,
   });
+  const fetchCalls = [];
   Object.assign(globalThis, {
     window,
     document: window.document,
@@ -170,14 +171,15 @@ async function openVgmPage({ serial, releases = [], fetchImpl } = {}) {
     fetch:
       fetchImpl ||
       (async (url) => {
-        if (url === "/api/releases") return Response.json({ releases });
+        fetchCalls.push(String(url));
+        if (url === "/api/releases?view=vgm") return Response.json({ releases });
         return new Response("{}", { status: 404 });
       }),
   });
 
   await import(`../public/js/vgm-page.js?${Math.random()}`);
   const $ = (id) => window.document.getElementById(id);
-  return { window, $, putImageCalls, imageDataCopySizes };
+  return { window, $, putImageCalls, imageDataCopySizes, fetchCalls };
 }
 
 test("/vgm/ shows compatibility warning without throwing in browsers lacking Web Serial", async () => {
@@ -235,7 +237,7 @@ test("/vgm/ connects via Web Serial, renders frames, and forwards CLICK, WHEEL, 
     addEventListener() {},
   };
 
-  const { window, $, putImageCalls } = await openVgmPage({
+  const { window, $, putImageCalls, fetchCalls } = await openVgmPage({
     serial: mockSerial,
     releases: [
       {
@@ -315,7 +317,8 @@ test("/vgm/ connects via Web Serial, renders frames, and forwards CLICK, WHEEL, 
   assert.equal(canvas.style.width, "960px");
   assert.equal(canvas.style.aspectRatio, "320 / 240");
 
-  // UF2 download link resolved to latest release asset
+  // UF2 download link resolved to latest release asset via ?view=vgm
+  assert.deepEqual(fetchCalls, ["/api/releases?view=vgm"]);
   assert.equal(
     $("vgm-download-uf2").getAttribute("href"),
     "https://github.com/calvingunther66/Flipware/releases/download/flpw-003/flipware-vgm-flpw-003.uf2",

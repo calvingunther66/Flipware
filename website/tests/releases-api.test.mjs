@@ -397,3 +397,153 @@ test("loadReleaseNotes throws naming both causes when both site and GitHub fail"
   });
   await assert.rejects(loadReleaseNotes({ tag: "flpw-test" }, fn), /Worker 502.*asking GitHub directly: GitHub answered 403/);
 });
+
+test("view=vgm requests /api/releases?view=vgm and applies matching projection on GitHub fallback", async () => {
+  const vgmSlim = [
+    {
+      tag: "flpw-003",
+      name: "Flipware 0.3",
+      assets: [
+        {
+          name: "flipware-vgm-flpw-003.uf2",
+          url: `https://github.com/${REPO}/releases/download/flpw-003/flipware-vgm-flpw-003.uf2`,
+        },
+      ],
+    },
+  ];
+  const { fn: siteFn, calls: siteCalls } = mock({
+    "/api/releases?view=vgm": () => Response.json({ releases: vgmSlim }),
+  });
+  const gotSite = await loadReleases({ view: "vgm", fetchFn: siteFn });
+  assert.equal(gotSite.source, "site");
+  assert.deepEqual(gotSite.releases, vgmSlim);
+  assert.deepEqual(siteCalls, ["/api/releases?view=vgm"]);
+
+  // GitHub fallback finds the first .uf2 release and returns only { tag, name, assets: [{ name, url }] }
+  const withUf2 = {
+    ...ghRelease,
+    tag_name: "flpw-003",
+    name: "Flipware 0.3",
+    assets: [
+      ...ghRelease.assets,
+      {
+        name: "flipware-vgm-flpw-003.uf2",
+        size: 524288,
+        updated_at: "2026-12-10T00:00:00Z",
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/flipware-vgm-flpw-003.uf2`,
+      },
+    ],
+  };
+  const olderUf2 = {
+    ...ghRelease,
+    tag_name: "flpw-001",
+    name: "Flipware 0.1",
+    assets: [
+      {
+        name: "flipware-vgm-flpw-001.uf2",
+        size: 500000,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-001/flipware-vgm-flpw-001.uf2`,
+      },
+    ],
+  };
+  const { fn: fbFn, calls: fbCalls } = mock({
+    "/api/releases?view=vgm": () => Response.json({ error: "rate limited" }, { status: 502 }),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json([ghRelease, withUf2, olderUf2]),
+  });
+  const gotFb = await loadReleases(fbFn, { view: "vgm" });
+  assert.equal(gotFb.source, "github");
+  assert.deepEqual(gotFb.releases, vgmSlim);
+  assert.deepEqual(fbCalls, ["/api/releases?view=vgm", `https://api.github.com/repos/${REPO}/releases?per_page=30`]);
+
+  // GitHub fallback returns empty array when no .uf2 asset exists
+  const { fn: emptyFn } = mock({
+    "/api/releases?view=vgm": () => Response.json({ error: "rate limited" }, { status: 502 }),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json([ghRelease]),
+  });
+  const gotEmpty = await loadReleases(emptyFn, { view: "vgm" });
+  assert.equal(gotEmpty.source, "github");
+  assert.deepEqual(gotEmpty.releases, []);
+});
+
+test("view=releases requests /api/releases?view=releases and applies matching projection on GitHub fallback", async () => {
+  const siteList = [
+    {
+      tag: "flpw-test",
+      name: "flpw-test",
+      prerelease: false,
+      channel: "release",
+      date: "2026-12-07T00:00:00Z",
+      url: `https://github.com/${REPO}/releases/tag/flpw-test`,
+      notes: "Notes",
+      package: { name: PKG, size: 123 },
+      assets: [{ name: PKG, size: 123, url: `https://github.com/${REPO}/releases/download/flpw-test/${PKG}` }],
+    },
+  ];
+  const { fn: siteFn, calls: siteCalls } = mock({
+    "/api/releases?view=releases": () => Response.json({ releases: siteList }),
+  });
+  const gotSite = await loadReleases({ view: "releases", fetchFn: siteFn });
+  assert.equal(gotSite.source, "site");
+  assert.deepEqual(gotSite.releases, siteList);
+  assert.deepEqual(siteCalls, ["/api/releases?view=releases"]);
+
+  // GitHub fallback drops flpw-dev, .fap, catalog.json, and extra asset timestamps
+  const devGh = {
+    ...ghRelease,
+    tag_name: "flpw-dev",
+    name: "flpw-dev-1234",
+    prerelease: true,
+  };
+  const taggedGh = {
+    ...ghRelease,
+    assets: [
+      {
+        name: PKG,
+        size: 123,
+        created_at: "2026-12-07T00:00:00Z",
+        updated_at: "2026-12-07T00:00:00Z",
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-test/${PKG}`,
+      },
+      {
+        name: "SHA256SUMS",
+        size: 99,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-test/SHA256SUMS`,
+      },
+      {
+        name: "flipware-auth-macos.tar.gz",
+        size: 1000,
+        updated_at: "2026-12-07T00:00:00Z",
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-test/flipware-auth-macos.tar.gz`,
+      },
+      {
+        name: "catalog.json",
+        size: 500,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-test/catalog.json`,
+      },
+      {
+        name: "demo.fap",
+        size: 2048,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-test/demo.fap`,
+      },
+    ],
+  };
+  const { fn: fbFn, calls: fbCalls } = mock({
+    "/api/releases?view=releases": () => Response.json({ error: "rate limited" }, { status: 502 }),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json([devGh, draft, taggedGh]),
+  });
+  const gotFb = await loadReleases(fbFn, { view: "releases" });
+  assert.equal(gotFb.source, "github");
+  assert.equal(gotFb.releases.length, 1);
+  assert.equal(gotFb.releases[0].tag, "flpw-test");
+  assert.deepEqual(
+    gotFb.releases[0].assets.map((a) => a.name),
+    [PKG, "SHA256SUMS", "flipware-auth-macos.tar.gz"],
+  );
+  for (const a of gotFb.releases[0].assets) {
+    assert.deepEqual(Object.keys(a).sort(), ["name", "size", "url"]);
+  }
+  assert.deepEqual(fbCalls, [
+    "/api/releases?view=releases",
+    `https://api.github.com/repos/${REPO}/releases?per_page=30`,
+  ]);
+});

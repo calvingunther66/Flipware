@@ -253,7 +253,7 @@ function show(releases) {
   if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
 }
 
-loadReleases()
+loadReleases({ view: "releases" })
   .then((data) => show(data.releases))
   .catch(() => {
     box.removeAttribute("aria-busy");
