@@ -12,6 +12,7 @@
 #include <lib/momentum/asset_packs_i.h>
 #include <lib/momentum/settings.h>
 #include <storage/storage.h>
+#include <toolbox/compress.h>
 
 /* --------------------------------------------------------------------------
  * Globals required by lib/momentum/asset_packs.c
@@ -28,7 +29,7 @@ size_t test_icon_paths_count = 0;
 #define MOCK_MAX_NODES 512
 #define MOCK_MAX_NAME  128
 #define MOCK_MAX_PATH  256
-#define MOCK_MAX_DATA  128
+#define MOCK_MAX_DATA  1280
 
 typedef struct {
     char path[MOCK_MAX_PATH];
@@ -155,17 +156,51 @@ static void mock_set_reported_size(Storage* s, const char* path, uint64_t report
     s->nodes[idx].reported_size = reported_size;
 }
 
+static size_t mock_encode_valid_frame(
+    int32_t w,
+    int32_t h,
+    uint8_t tag,
+    uint8_t* out,
+    size_t out_cap) {
+    if(w <= 0 || h <= 0 || w > UINT16_MAX || h > UINT16_MAX) {
+        assert(out_cap >= 4);
+        out[0] = tag;
+        out[1] = (uint8_t)(tag + 1);
+        out[2] = (uint8_t)(tag + 2);
+        out[3] = (uint8_t)(tag + 3);
+        return 4;
+    }
+
+    size_t bitmap_bytes = (((size_t)w + 7u) / 8u) * (size_t)h;
+    if(bitmap_bytes == 0 || bitmap_bytes > COMPRESS_ICON_MAX_DECODED_SIZE) {
+        assert(out_cap >= 4);
+        out[0] = tag;
+        out[1] = (uint8_t)(tag + 1);
+        out[2] = (uint8_t)(tag + 2);
+        out[3] = (uint8_t)(tag + 3);
+        return 4;
+    }
+
+    uint8_t raw[COMPRESS_ICON_MAX_DECODED_SIZE];
+    memset(raw, tag, bitmap_bytes);
+
+    Compress* comp = compress_alloc(CompressTypeHeatshrink, &compress_config_heatshrink_default);
+    assert(comp != NULL);
+    size_t encoded_size = 0;
+    bool ok = compress_encode(comp, raw, bitmap_bytes, out, out_cap, &encoded_size);
+    compress_free(comp);
+    assert(ok && encoded_size > 0);
+    return encoded_size;
+}
+
 static void mock_add_bmx(Storage* s, const char* path, int32_t w, int32_t h, uint8_t tag) {
-    struct {
-        int32_t width;
-        int32_t height;
-        uint8_t frame[4];
-    } __attribute__((packed)) payload = {
-        .width = w,
-        .height = h,
-        .frame = {tag, (uint8_t)(tag + 1), (uint8_t)(tag + 2), (uint8_t)(tag + 3)},
-    };
-    mock_add_node(s, path, false, &payload, sizeof(payload), false);
+    uint8_t payload[8 + COMPRESS_ICON_MAX_DECODED_SIZE + 64];
+    memcpy(payload, &w, sizeof(w));
+    memcpy(payload + 4, &h, sizeof(h));
+    size_t frame_size =
+        mock_encode_valid_frame(w, h, tag, payload + 8, sizeof(payload) - 8);
+    assert(8 + frame_size <= MOCK_MAX_DATA);
+    mock_add_node(s, path, false, payload, 8 + frame_size, false);
 }
 
 static void mock_add_font(
@@ -209,9 +244,12 @@ static void mock_add_animated_icon(
     mock_add_node(s, p, false, &meta, sizeof(meta), false);
 
     for(int32_t i = 0; i < actual_frames; i++) {
-        uint8_t frame_bytes[4] = {(uint8_t)(0xA0 + i), 0x11, 0x22, 0x33};
+        uint8_t frame_bytes[COMPRESS_ICON_MAX_DECODED_SIZE + 64];
+        size_t frame_size = mock_encode_valid_frame(
+            w, h, (uint8_t)(0xA0 + i), frame_bytes, sizeof(frame_bytes));
+        assert(frame_size <= MOCK_MAX_DATA);
         snprintf(p, sizeof(p), "%s/frame_%02d.bm", dir_path, i);
-        mock_add_node(s, p, false, frame_bytes, sizeof(frame_bytes), false);
+        mock_add_node(s, p, false, frame_bytes, frame_size, false);
     }
 }
 
@@ -661,8 +699,13 @@ static void test_animated_icons_and_close_pairing(void) {
     assert(swapped->height == 14);
     assert(swapped->frame_count == 3);
     assert(swapped->frame_rate == 6);
-    assert(swapped->frames[0][0] == 0xA0);
-    assert(swapped->frames[2][0] == 0xA2);
+    CompressIcon* dec = compress_icon_alloc(COMPRESS_ICON_MAX_DECODED_SIZE);
+    uint8_t* decoded = NULL;
+    compress_icon_decode(dec, swapped->frames[0], &decoded);
+    assert(decoded != NULL && decoded[0] == 0xA0);
+    compress_icon_decode(dec, swapped->frames[2], &decoded);
+    assert(decoded != NULL && decoded[0] == 0xA2);
+    compress_icon_free(dec);
 
     /* Loading_24 lacked meta, so not swapped, and its 1 failed open paired with 1 close */
     assert(asset_packs_swap_icon(&A_Loading_24) == &A_Loading_24);
@@ -895,8 +938,8 @@ static void test_animated_icon_meta_bounds(void) {
     mock_add_animated_icon(
         &g_storage,
         "/ext/asset_packs/MaxAnimPack/Icons/MainMenu/NFC_14",
-        UINT16_MAX,
-        UINT16_MAX,
+        128,
+        64,
         UINT8_MAX,
         UINT8_MAX,
         UINT8_MAX);
@@ -906,12 +949,36 @@ static void test_animated_icon_meta_bounds(void) {
     assert_storage_clean();
     const Icon* swapped = asset_packs_swap_icon(&A_NFC_14);
     assert(swapped != &A_NFC_14);
-    assert(swapped->width == UINT16_MAX);
-    assert(swapped->height == UINT16_MAX);
+    assert(swapped->width == 128);
+    assert(swapped->height == 64);
     assert(swapped->frame_rate == UINT8_MAX);
     assert(swapped->frame_count == UINT8_MAX);
-    assert(swapped->frames[0][0] == 0xA0);
-    assert(swapped->frames[254][0] == (uint8_t)(0xA0 + 254));
+    CompressIcon* dec = compress_icon_alloc(COMPRESS_ICON_MAX_DECODED_SIZE);
+    uint8_t* decoded = NULL;
+    compress_icon_decode(dec, swapped->frames[0], &decoded);
+    assert(decoded != NULL && decoded[0] == 0xA0);
+    compress_icon_decode(dec, swapped->frames[254], &decoded);
+    assert(decoded != NULL && decoded[0] == (uint8_t)(0xA0 + 254));
+    compress_icon_free(dec);
+    asset_packs_free();
+
+    /* Oversized decoded bitmap dimensions (UINT16_MAX x UINT16_MAX) rejected by frame validator */
+    mock_reset();
+    init_full_icon_paths();
+    snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "HugeAnimDims");
+    mock_add_animated_icon(
+        &g_storage,
+        "/ext/asset_packs/HugeAnimDims/Icons/MainMenu/NFC_14",
+        UINT16_MAX,
+        UINT16_MAX,
+        6,
+        2,
+        2);
+
+    asset_packs_init();
+    assert(asset_packs != NULL);
+    assert_storage_clean();
+    assert(asset_packs_swap_icon(&A_NFC_14) == &A_NFC_14);
     asset_packs_free();
 
     printf("  [PASS] animated icon metadata bounds (including 0x40000000, 256, and valid 255)\n");
@@ -1096,6 +1163,144 @@ static void test_font_size_bounds(void) {
     printf("  [PASS] font file size bounds\n");
 }
 
+static void test_malformed_icon_frames_rejected(void) {
+    /* Case 1: 12-byte malformed .bmx (width=16, height=16, compressed_buff_size=65535) */
+    static const uint8_t malformed_bmx[] = {
+        0x10, 0x00, 0x00, 0x00, /* width = 16 */
+        0x10, 0x00, 0x00, 0x00, /* height = 16 */
+        0x01, 0x00, 0xFF, 0xFF, /* is_compressed=1, compressed_buff_size=65535 */
+    };
+    mock_reset();
+    init_full_icon_paths();
+    snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "MalformedBmxPack");
+    mock_mkdir_p(&g_storage, "/ext/asset_packs/MalformedBmxPack/Icons/Dolphin");
+    mock_add_node(
+        &g_storage,
+        "/ext/asset_packs/MalformedBmxPack/Icons/Dolphin/DolphinSuccess_91x55.bmx",
+        false,
+        malformed_bmx,
+        sizeof(malformed_bmx),
+        false);
+
+    asset_packs_init();
+    assert(asset_packs != NULL);
+    assert_storage_clean();
+    assert(asset_packs_swap_icon(&I_DolphinSuccess_91x55) == &I_DolphinSuccess_91x55);
+    asset_packs_free();
+
+    /* Case 2: 9-byte malformed uncompressed .bmx (width=128, height=64, 1-byte frame {0x00}) */
+    static const uint8_t trunc_uncomp_bmx[] = {
+        0x80, 0x00, 0x00, 0x00, /* width = 128 */
+        0x40, 0x00, 0x00, 0x00, /* height = 64 */
+        0x00,                   /* is_compressed=0, 0 bitmap bytes */
+    };
+    mock_reset();
+    init_full_icon_paths();
+    snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "TruncUncompBmx");
+    mock_mkdir_p(&g_storage, "/ext/asset_packs/TruncUncompBmx/Icons/Passport");
+    mock_add_node(
+        &g_storage,
+        "/ext/asset_packs/TruncUncompBmx/Icons/Passport/passport_128x64.bmx",
+        false,
+        trunc_uncomp_bmx,
+        sizeof(trunc_uncomp_bmx),
+        false);
+
+    asset_packs_init();
+    assert(asset_packs != NULL);
+    assert_storage_clean();
+    assert(asset_packs_swap_icon(&I_passport_128x64) == &I_passport_128x64);
+    asset_packs_free();
+
+    /* Case 3: 11-byte truncated compressed .bmx (3-byte frame {0x01, 0x00, 0x00}) */
+    static const uint8_t trunc_comp_bmx[] = {
+        0x10, 0x00, 0x00, 0x00, /* width = 16 */
+        0x10, 0x00, 0x00, 0x00, /* height = 16 */
+        0x01, 0x00, 0x00,       /* truncated CompressHeader */
+    };
+    mock_reset();
+    init_full_icon_paths();
+    snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "TruncCompBmx");
+    mock_mkdir_p(&g_storage, "/ext/asset_packs/TruncCompBmx/Icons/Dolphin");
+    mock_add_node(
+        &g_storage,
+        "/ext/asset_packs/TruncCompBmx/Icons/Dolphin/DolphinSuccess_91x55.bmx",
+        false,
+        trunc_comp_bmx,
+        sizeof(trunc_comp_bmx),
+        false);
+
+    asset_packs_init();
+    assert(asset_packs != NULL);
+    assert_storage_clean();
+    assert(asset_packs_swap_icon(&I_DolphinSuccess_91x55) == &I_DolphinSuccess_91x55);
+    asset_packs_free();
+
+    /* Case 4: Oversized decompressed payload in .bmx (decodes to 2048 > 1024 bytes) */
+    uint8_t raw_2048[2048];
+    memset(raw_2048, 0xAA, sizeof(raw_2048));
+    uint8_t oversized_bmx[8 + 256];
+    int32_t w128 = 128;
+    int32_t h64 = 64;
+    memcpy(oversized_bmx, &w128, 4);
+    memcpy(oversized_bmx + 4, &h64, 4);
+    Compress* comp = compress_alloc(CompressTypeHeatshrink, &compress_config_heatshrink_default);
+    size_t enc_size = 0;
+    assert(compress_encode(
+        comp, raw_2048, sizeof(raw_2048), oversized_bmx + 8, sizeof(oversized_bmx) - 8, &enc_size));
+    compress_free(comp);
+
+    mock_reset();
+    init_full_icon_paths();
+    snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "ZipBombBmx");
+    mock_mkdir_p(&g_storage, "/ext/asset_packs/ZipBombBmx/Icons/Passport");
+    mock_add_node(
+        &g_storage,
+        "/ext/asset_packs/ZipBombBmx/Icons/Passport/passport_128x64.bmx",
+        false,
+        oversized_bmx,
+        8 + enc_size,
+        false);
+
+    asset_packs_init();
+    assert(asset_packs != NULL);
+    assert_storage_clean();
+    assert(asset_packs_swap_icon(&I_passport_128x64) == &I_passport_128x64);
+    asset_packs_free();
+
+    /* Case 5: Malformed animated .bm frames (after a valid frame_00.bm) */
+    const struct {
+        const uint8_t* data;
+        size_t size;
+    } bad_anim_frames[] = {
+        {(const uint8_t[]){0x01, 0x00, 0xFF, 0xFF}, 4},
+        {(const uint8_t[]){0x01, 0x00, 0x00}, 3},
+        {(const uint8_t[]){0x00}, 1},
+    };
+    for(size_t i = 0; i < sizeof(bad_anim_frames) / sizeof(bad_anim_frames[0]); i++) {
+        mock_reset();
+        init_full_icon_paths();
+        snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "MalformedAnim");
+        mock_add_animated_icon(
+            &g_storage, "/ext/asset_packs/MalformedAnim/Icons/MainMenu/NFC_14", 14, 14, 6, 2, 1);
+        mock_add_node(
+            &g_storage,
+            "/ext/asset_packs/MalformedAnim/Icons/MainMenu/NFC_14/frame_01.bm",
+            false,
+            bad_anim_frames[i].data,
+            bad_anim_frames[i].size,
+            false);
+
+        asset_packs_init();
+        assert(asset_packs != NULL);
+        assert_storage_clean();
+        assert(asset_packs_swap_icon(&A_NFC_14) == &A_NFC_14);
+        asset_packs_free();
+    }
+
+    printf("  [PASS] malformed static .bmx and animated .bm frames rejected without over-read\n");
+}
+
 int main(void) {
     printf("Running asset_packs host tests:\n");
     test_empty_pack();
@@ -1110,6 +1315,7 @@ int main(void) {
     test_animated_icon_frame_size_bounds();
     test_static_icon_bounds();
     test_font_size_bounds();
+    test_malformed_icon_frames_rejected();
     printf("All asset_packs host tests passed!\n");
     return 0;
 }

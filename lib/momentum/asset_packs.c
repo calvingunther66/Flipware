@@ -8,6 +8,7 @@
 #include <gui/icon_i.h>
 #include <storage/storage.h>
 #include <strings.h>
+#include <toolbox/compress.h>
 
 #define TAG "AssetPacks"
 
@@ -31,7 +32,11 @@ typedef struct {
     int32_t frame_count;
 } FURI_PACKED AnimatedIconMetaFile;
 
-static void load_icon_animated(const Icon* original, FuriString* path, File* file) {
+static void load_icon_animated(
+    const Icon* original,
+    FuriString* path,
+    File* file,
+    CompressIcon* icon_decoder) {
     size_t base_len = furi_string_size(path);
     furi_string_cat_str(path, "/meta");
     if(storage_file_open(file, furi_string_get_cstr(path), FSAM_READ, FSOM_OPEN_EXISTING)) {
@@ -58,7 +63,13 @@ static void load_icon_animated(const Icon* original, FuriString* path, File* fil
                         if(frame) {
                             ok = storage_file_read(file, frame, (size_t)frame_size) == frame_size;
                             storage_file_close(file);
-                            if(ok) {
+                            if(ok && compress_icon_validate(
+                                         icon_decoder,
+                                         frame,
+                                         (size_t)frame_size,
+                                         (uint16_t)meta.width,
+                                         (uint16_t)meta.height,
+                                         COMPRESS_ICON_MAX_DECODED_SIZE)) {
                                 swap->frames[loaded++] = frame;
                                 continue;
                             }
@@ -109,7 +120,11 @@ typedef struct {
     int32_t height;
 } FURI_PACKED StaticIconBmxHeader;
 
-static void load_icon_static(const Icon* original, FuriString* path, File* file) {
+static void load_icon_static(
+    const Icon* original,
+    FuriString* path,
+    File* file,
+    CompressIcon* icon_decoder) {
     if(storage_file_open(file, furi_string_get_cstr(path), FSAM_READ, FSOM_OPEN_EXISTING)) {
         StaticIconBmxHeader header;
         uint64_t file_size = storage_file_size(file);
@@ -122,7 +137,14 @@ static void load_icon_static(const Icon* original, FuriString* path, File* file)
             StaticIconSwap* swap = malloc(sizeof(StaticIconSwap) + frame_size);
 
             if(swap) {
-                if(storage_file_read(file, swap->frame, frame_size) == frame_size) {
+                if(storage_file_read(file, swap->frame, frame_size) == frame_size &&
+                   compress_icon_validate(
+                       icon_decoder,
+                       swap->frame,
+                       frame_size,
+                       (uint16_t)header.width,
+                       (uint16_t)header.height,
+                       COMPRESS_ICON_MAX_DECODED_SIZE)) {
                     FURI_CONST_ASSIGN(swap->icon.width, header.width);
                     FURI_CONST_ASSIGN(swap->icon.height, header.height);
                     FURI_CONST_ASSIGN(swap->icon.frame_count, 1);
@@ -220,6 +242,7 @@ static void load_icon_dir(
     FuriString* path,
     size_t icons_len,
     char* name_buf,
+    CompressIcon* icon_decoder,
     uint8_t depth) {
     File* dir = storage_file_alloc(storage);
     if(storage_dir_open(dir, furi_string_get_cstr(path))) {
@@ -236,14 +259,15 @@ static void load_icon_dir(
             if(info.flags & FSF_DIRECTORY) {
                 const Icon* icon = find_icon_path(rel, len, '\0', true);
                 if(icon) {
-                    load_icon_animated(icon, path, file);
+                    load_icon_animated(icon, path, file, icon_decoder);
                 } else if(depth < ASSET_PACKS_MAX_ICON_DEPTH && find_icon_path(rel, len, '/', false)) {
-                    load_icon_dir(storage, file, path, icons_len, name_buf, depth + 1);
+                    load_icon_dir(
+                        storage, file, path, icons_len, name_buf, icon_decoder, depth + 1);
                 }
             } else if(len > 4 && strcasecmp(rel + len - 4, ".bmx") == 0) {
                 const Icon* icon = find_icon_path(rel, len - 4, '\0', false);
                 if(icon) {
-                    load_icon_static(icon, path, file);
+                    load_icon_static(icon, path, file, icon_decoder);
                 }
             }
 
@@ -304,9 +328,15 @@ void asset_packs_init(void) {
                 size_t pack_len = furi_string_size(p);
 
                 if(ICON_PATHS_COUNT > 0) {
-                    furi_string_cat_str(p, "/Icons");
-                    load_icon_dir(storage, f, p, furi_string_size(p), name_buf, 0);
-                    furi_string_left(p, pack_len);
+                    CompressIcon* icon_decoder =
+                        compress_icon_alloc(COMPRESS_ICON_MAX_DECODED_SIZE);
+                    if(icon_decoder) {
+                        furi_string_cat_str(p, "/Icons");
+                        load_icon_dir(
+                            storage, f, p, furi_string_size(p), name_buf, icon_decoder, 0);
+                        furi_string_left(p, pack_len);
+                        compress_icon_free(icon_decoder);
+                    }
                 }
 
                 furi_string_cat_str(p, "/Fonts");

@@ -940,6 +940,7 @@ Function,+,compress_free,void,Compress*
 Function,+,compress_icon_alloc,CompressIcon*,size_t
 Function,+,compress_icon_decode,void,"CompressIcon*, const uint8_t*, uint8_t**"
 Function,+,compress_icon_free,void,CompressIcon*
+Function,+,compress_icon_validate,_Bool,"CompressIcon*, const uint8_t*, size_t, uint16_t, uint16_t, size_t"
 Function,+,compress_stream_decoder_alloc,CompressStreamDecoder*,"CompressType, const void*, CompressIoCallback, void*"
 Function,+,compress_stream_decoder_free,void,CompressStreamDecoder*
 Function,+,compress_stream_decoder_read,_Bool,"CompressStreamDecoder*, uint8_t*, size_t"

@@ -138,10 +138,10 @@ class _SdkCacheSnapshot:
 
 
 _SDK_CACHE_LOCK = threading.Lock()
-_SDK_CACHE: Dict[tuple[str, int, int, bool], _SdkCacheSnapshot] = {}
+_SDK_CACHE: dict[tuple[str, int, int, bool], _SdkCacheSnapshot] = {}
 
 _APP_API_TABLE_SYMS_LOCK = threading.Lock()
-_APP_API_TABLE_SYMS_CACHE: Dict[tuple[str, int, int], tuple[str, ...]] = {}
+_APP_API_TABLE_SYMS_CACHE: dict[tuple[str, int, int], tuple[str, ...]] = {}
 
 
 def _matched_known_api_key(source_path: str):
