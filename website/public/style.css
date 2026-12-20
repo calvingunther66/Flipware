@@ -3148,9 +3148,52 @@ dialog.modal.app-detail-modal {
   border-bottom: 1px solid var(--line);
 }
 
+.cli-toolbar-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .cli-toolbar-title {
   font: 600 14px var(--mono);
   color: var(--ink);
+}
+
+.cli-capture-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px dashed var(--control-border);
+  background: var(--bg);
+  color: var(--muted);
+  font: 500 12px/1.4 var(--sans);
+  white-space: nowrap;
+}
+
+.cli-capture-badge::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--control-border);
+  background: transparent;
+  flex-shrink: 0;
+}
+
+.cli-capture-badge.is-captured {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-fill);
+  color: var(--accent-on-fill);
+  font-weight: 600;
+}
+
+.cli-capture-badge.is-captured::before {
+  border-color: var(--accent-on-fill);
+  background: var(--accent-on-fill);
 }
 
 .cli-toolbar-actions {
@@ -3299,6 +3342,7 @@ dialog.modal.app-detail-modal {
   width: 100%;
   padding: 12px 14px;
   background: #1c1d1b;
+  border: 2px solid transparent;
   border-radius: 8px;
   overflow: hidden;
 }
@@ -3308,14 +3352,57 @@ dialog.modal.app-detail-modal {
   outline-offset: 2px;
 }
 
+.cli-terminal-mount:focus-within:not(.is-captured) {
+  outline: 2px dashed var(--control-border);
+  outline-offset: 2px;
+}
+
 .cli-terminal-mount.is-captured {
-  box-shadow: inset 0 0 0 1px var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--mark-bg), inset 0 0 0 1px var(--accent);
 }
 
 @media (forced-colors: active) {
   .cli-terminal-mount:focus-within {
     outline: 2px solid Highlight;
     outline-offset: 2px;
+  }
+
+  .cli-terminal-mount:focus-within:not(.is-captured) {
+    outline: 2px dashed Highlight;
+    outline-offset: 2px;
+  }
+
+  .cli-terminal-mount.is-captured {
+    border: 2px solid Highlight;
+  }
+
+  .cli-capture-badge {
+    background-color: Canvas;
+    color: CanvasText;
+    border: 1px dashed ButtonBorder;
+  }
+
+  .cli-capture-badge::before {
+    border-color: CanvasText;
+    background-color: Canvas;
+  }
+
+  .cli-capture-badge.is-captured {
+    forced-color-adjust: none;
+    background-color: Highlight;
+    background-color: SelectedItem;
+    color: HighlightText;
+    color: SelectedItemText;
+    border: 1px solid Highlight;
+    border-color: SelectedItem;
+  }
+
+  .cli-capture-badge.is-captured::before {
+    border-color: HighlightText;
+    border-color: SelectedItemText;
+    background-color: HighlightText;
+    background-color: SelectedItemText;
   }
 }
 
@@ -3407,7 +3494,11 @@ dialog.modal.app-detail-modal {
 @media (prefers-color-scheme: dark) {
   .cli-terminal-mount {
     background: #0e0f10;
-    border: 1px solid var(--line);
+    border: 2px solid var(--line);
+  }
+
+  .cli-terminal-mount.is-captured {
+    border-color: var(--accent);
   }
 }
 

@@ -294,6 +294,14 @@ export function initCliPage(overrides = {}) {
 
   function updateInputHint({ announce = false } = {}) {
     const hintEl = $("cli-input-hint");
+    const badgeEl = $("cli-capture-badge");
+    if (badgeEl) {
+      badgeEl.textContent = state.keyboardCaptured
+        ? "Capturing keys · Alt+Shift+E to release"
+        : "Not capturing · Click or Enter to type";
+      badgeEl.classList.toggle("is-captured", state.keyboardCaptured);
+      badgeEl.dataset.state = state.keyboardCaptured ? "captured" : "uncaptured";
+    }
     if (!hintEl) return;
     const hintText = state.keyboardCaptured
       ? "Keyboard captured: keys including Tab and Esc go to the Flipper CLI. Press Alt+Shift+E to release keyboard capture."
@@ -316,6 +324,11 @@ export function initCliPage(overrides = {}) {
       mount.classList.toggle("is-captured", state.keyboardCaptured);
     }
     updateInputHint({ announce: announce && changed });
+  }
+
+  function focusTerminal({ capture = false, announce = false } = {}) {
+    setKeyboardCaptured(capture, { announce });
+    if (state.term) state.term.focus();
   }
 
   function fitTerminal() {
@@ -410,7 +423,7 @@ export function initCliPage(overrides = {}) {
         state.lineBuffer = "";
         recordCommand(cmd);
         state.session.write(cmd + "\r").catch((e) => log("error", e.message));
-        if (state.term) state.term.focus();
+        focusTerminal({ capture: true, announce: true });
       });
       listEl.append(item);
     }
@@ -511,8 +524,7 @@ export function initCliPage(overrides = {}) {
     });
   }
   terminalMount?.addEventListener("click", () => {
-    setKeyboardCaptured(true, { announce: true });
-    term.focus();
+    focusTerminal({ capture: true, announce: true });
   });
   term.textarea?.addEventListener("blur", (event) => {
     if (event.relatedTarget === $("btn-capture-keys")) return;
@@ -585,7 +597,7 @@ export function initCliPage(overrides = {}) {
       state.busy = false;
       refreshControls();
       fitTerminal();
-      term.focus();
+      focusTerminal({ capture: !auto, announce: !auto });
     },
     onBeforeDisconnect: () => {
       persistScrollback();
@@ -693,8 +705,11 @@ export function initCliPage(overrides = {}) {
   $("disconnect").addEventListener("click", () => disconnect({ manual: true }));
   $("btn-capture-keys")?.addEventListener("click", () => {
     const next = !state.keyboardCaptured;
-    setKeyboardCaptured(next, { announce: true });
-    if (next) term.focus();
+    if (next) {
+      focusTerminal({ capture: true, announce: true });
+    } else {
+      setKeyboardCaptured(false, { announce: true });
+    }
   });
   $("btn-font-dec").addEventListener("click", () => changeFontSize(-1));
   $("btn-font-inc").addEventListener("click", () => changeFontSize(1));
@@ -724,12 +739,12 @@ export function initCliPage(overrides = {}) {
     if (!state.session) return;
     state.lineBuffer = "";
     state.session.sendCtrlC().catch((e) => log("error", "Send Ctrl+C failed: " + e.message));
-    term.focus();
+    focusTerminal({ capture: true, announce: true });
   });
 
   $("btn-clear").addEventListener("click", () => {
     term.clear();
-    term.focus();
+    focusTerminal({ capture: true, announce: true });
   });
 
   $("btn-download").addEventListener("click", () => {
@@ -768,6 +783,7 @@ export function initCliPage(overrides = {}) {
     tryAutoConnect,
     changeFontSize,
     fitTerminal,
+    focusTerminal,
     setKeyboardCaptured,
     restorePreviousSession,
     persistScrollback,
