@@ -46,7 +46,9 @@ test("header has 6 top-level entries, 3 labeled tool groups, and preserves all d
 
   const groups = Array.from(nav.querySelectorAll(".nav-tools-group")).map((group) => ({
     heading: group.querySelector(".nav-tools-heading")?.textContent.trim(),
-    tools: Array.from(group.querySelectorAll(".nav-tools-list a")).map((el) => el.textContent.trim()),
+    tools: Array.from(group.querySelectorAll(".nav-tools-list a")).map((el) =>
+      el.textContent.trim(),
+    ),
   }));
   assert.deepEqual(groups, [
     { heading: "Device & Files", tools: ["Apps", "Files", "CLI", "Asset Packs"] },
@@ -54,7 +56,9 @@ test("header has 6 top-level entries, 3 labeled tool groups, and preserves all d
     { heading: "Creative & Sandbox", tools: ["Paint", "Demo"] },
   ]);
 
-  const ctas = Array.from(nav.querySelectorAll("a[data-cta]")).map((a) => a.getAttribute("data-cta"));
+  const ctas = Array.from(nav.querySelectorAll("a[data-cta]")).map((a) =>
+    a.getAttribute("data-cta"),
+  );
   assert.deepEqual(ctas, [
     "nav_install",
     "nav_apps",
@@ -158,7 +162,10 @@ test("style.css unifies .top max-width to 1120px while preserving page-specific 
   assert.doesNotMatch(css, /\.cli-page\s+\.top\b/, "removes .cli-page .top override");
   assert.doesNotMatch(css, /\.docs-page\s+\.top\b/, "removes .docs-page .top override");
 
-  assert.match(css, /\.update-page\s+main,\s*\.update-page\s+footer\s*\{\s*max-width:\s*1120px;\s*\}/);
+  assert.match(
+    css,
+    /\.update-page\s+main,\s*\.update-page\s+footer\s*\{\s*max-width:\s*1120px;\s*\}/,
+  );
   assert.match(css, /\.cli-page\s+main,\s*\.cli-page\s+footer\s*\{\s*max-width:\s*1120px;\s*\}/);
   assert.match(css, /\.docs-page\s+main,\s*\.docs-page\s+footer\s*\{\s*max-width:\s*1180px;\s*\}/);
   assert.match(css, /@media\s*\(max-width:\s*767px\)\s*\{/);

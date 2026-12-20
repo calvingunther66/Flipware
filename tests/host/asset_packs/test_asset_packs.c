@@ -156,12 +156,8 @@ static void mock_set_reported_size(Storage* s, const char* path, uint64_t report
     s->nodes[idx].reported_size = reported_size;
 }
 
-static size_t mock_encode_valid_frame(
-    int32_t w,
-    int32_t h,
-    uint8_t tag,
-    uint8_t* out,
-    size_t out_cap) {
+static size_t
+    mock_encode_valid_frame(int32_t w, int32_t h, uint8_t tag, uint8_t* out, size_t out_cap) {
     if(w <= 0 || h <= 0 || w > UINT16_MAX || h > UINT16_MAX) {
         assert(out_cap >= 4);
         out[0] = tag;
@@ -197,8 +193,7 @@ static void mock_add_bmx(Storage* s, const char* path, int32_t w, int32_t h, uin
     uint8_t payload[8 + COMPRESS_ICON_MAX_DECODED_SIZE + 64];
     memcpy(payload, &w, sizeof(w));
     memcpy(payload + 4, &h, sizeof(h));
-    size_t frame_size =
-        mock_encode_valid_frame(w, h, tag, payload + 8, sizeof(payload) - 8);
+    size_t frame_size = mock_encode_valid_frame(w, h, tag, payload + 8, sizeof(payload) - 8);
     assert(8 + frame_size <= MOCK_MAX_DATA);
     mock_add_node(s, path, false, payload, 8 + frame_size, false);
 }
@@ -245,8 +240,8 @@ static void mock_add_animated_icon(
 
     for(int32_t i = 0; i < actual_frames; i++) {
         uint8_t frame_bytes[COMPRESS_ICON_MAX_DECODED_SIZE + 64];
-        size_t frame_size = mock_encode_valid_frame(
-            w, h, (uint8_t)(0xA0 + i), frame_bytes, sizeof(frame_bytes));
+        size_t frame_size =
+            mock_encode_valid_frame(w, h, (uint8_t)(0xA0 + i), frame_bytes, sizeof(frame_bytes));
         assert(frame_size <= MOCK_MAX_DATA);
         snprintf(p, sizeof(p), "%s/frame_%02d.bm", dir_path, i);
         mock_add_node(s, p, false, frame_bytes, frame_size, false);
@@ -1166,9 +1161,18 @@ static void test_font_size_bounds(void) {
 static void test_malformed_icon_frames_rejected(void) {
     /* Case 1: 12-byte malformed .bmx (width=16, height=16, compressed_buff_size=65535) */
     static const uint8_t malformed_bmx[] = {
-        0x10, 0x00, 0x00, 0x00, /* width = 16 */
-        0x10, 0x00, 0x00, 0x00, /* height = 16 */
-        0x01, 0x00, 0xFF, 0xFF, /* is_compressed=1, compressed_buff_size=65535 */
+        0x10,
+        0x00,
+        0x00,
+        0x00, /* width = 16 */
+        0x10,
+        0x00,
+        0x00,
+        0x00, /* height = 16 */
+        0x01,
+        0x00,
+        0xFF,
+        0xFF, /* is_compressed=1, compressed_buff_size=65535 */
     };
     mock_reset();
     init_full_icon_paths();
@@ -1190,9 +1194,15 @@ static void test_malformed_icon_frames_rejected(void) {
 
     /* Case 2: 9-byte malformed uncompressed .bmx (width=128, height=64, 1-byte frame {0x00}) */
     static const uint8_t trunc_uncomp_bmx[] = {
-        0x80, 0x00, 0x00, 0x00, /* width = 128 */
-        0x40, 0x00, 0x00, 0x00, /* height = 64 */
-        0x00,                   /* is_compressed=0, 0 bitmap bytes */
+        0x80,
+        0x00,
+        0x00,
+        0x00, /* width = 128 */
+        0x40,
+        0x00,
+        0x00,
+        0x00, /* height = 64 */
+        0x00, /* is_compressed=0, 0 bitmap bytes */
     };
     mock_reset();
     init_full_icon_paths();
@@ -1214,9 +1224,17 @@ static void test_malformed_icon_frames_rejected(void) {
 
     /* Case 3: 11-byte truncated compressed .bmx (3-byte frame {0x01, 0x00, 0x00}) */
     static const uint8_t trunc_comp_bmx[] = {
-        0x10, 0x00, 0x00, 0x00, /* width = 16 */
-        0x10, 0x00, 0x00, 0x00, /* height = 16 */
-        0x01, 0x00, 0x00,       /* truncated CompressHeader */
+        0x10,
+        0x00,
+        0x00,
+        0x00, /* width = 16 */
+        0x10,
+        0x00,
+        0x00,
+        0x00, /* height = 16 */
+        0x01,
+        0x00,
+        0x00, /* truncated CompressHeader */
     };
     mock_reset();
     init_full_icon_paths();

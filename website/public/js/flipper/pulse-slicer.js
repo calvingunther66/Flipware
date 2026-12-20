@@ -423,7 +423,10 @@ export function detectModulation(pulses, timings = null) {
   const llRatio = totalPairs > 0 ? longLongPairs / totalPairs : 0;
 
   // Two-level signals (shortUs & longUs): OOK/PWM, Manchester, Differential Manchester, PIWM.
-  if (totalPairs >= 4 && (compRatio >= 0.85 || (compRatio >= 0.72 && llRatio < 0.08 && ssRatio < 0.08))) {
+  if (
+    totalPairs >= 4 &&
+    (compRatio >= 0.85 || (compRatio >= 0.72 && llRatio < 0.08 && ssRatio < 0.08))
+  ) {
     return "OOK/PWM";
   }
 

@@ -91,9 +91,9 @@ test("#build code block has keyboard focus attributes and live status region", (
   assert.ok(codeBlock, "#build uses .doc-code.code wrapper");
   const headerBar = codeBlock.querySelector(":scope > .doc-code-bar");
   assert.ok(headerBar, "#build .doc-code.code has a direct .doc-code-bar header");
-  const copyBtn = headerBar.querySelector('button.copy.doc-copy-btn[data-copy="build-cmd"]');
-  assert.ok(copyBtn, "#build .doc-code-bar contains button.copy.doc-copy-btn");
-  assert.equal(copyBtn.getAttribute("data-copy-label"), "Build commands");
+  const headerCopyBtn = headerBar.querySelector('button.copy.doc-copy-btn[data-copy="build-cmd"]');
+  assert.ok(headerCopyBtn, "#build .doc-code-bar contains button.copy.doc-copy-btn");
+  assert.equal(headerCopyBtn.getAttribute("data-copy-label"), "Build commands");
   assert.ok(
     Boolean(headerBar.compareDocumentPosition(pre) & 4),
     "#build .doc-code-bar precedes <pre> in document order",
@@ -274,7 +274,7 @@ test("setupCopy uses data-copy-label, falls back to Code, and supports custom fa
 test("home page Browser tools directory links to and describes all 10 browser utilities", () => {
   const { document } = openHomePage();
   const section = document.querySelector("section#tools");
-  assert.ok(section, "index.html has <section id=\"tools\">");
+  assert.ok(section, 'index.html has <section id="tools">');
   assert.equal(section.querySelector("h2")?.textContent.trim(), "Browser tools");
 
   const expected = [

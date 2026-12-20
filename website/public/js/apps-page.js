@@ -22,7 +22,14 @@ import {
   installApp,
   uninstallApp,
 } from "./flipper/apps.js";
-import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable, createDialogFocus, preserveFocus } from "./flipper/focus.js";
+import {
+  transferFocus,
+  captureFocusKey,
+  restoreFocusKey,
+  isFocusable,
+  createDialogFocus,
+  preserveFocus,
+} from "./flipper/focus.js";
 import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 import { createLiveScreenController } from "./flipper/remote.js";
@@ -158,8 +165,7 @@ function parseCatalogUrlParams(search = window.location.search) {
   const params = new URLSearchParams(search);
   const rawQuery = params.get("q") || "";
   const rawCategory = (params.get("category") || "").trim();
-  const category =
-    CATEGORIES.find((c) => c.toLowerCase() === rawCategory.toLowerCase()) || "All";
+  const category = CATEGORIES.find((c) => c.toLowerCase() === rawCategory.toLowerCase()) || "All";
   const rawSort = (params.get("sort") || "").trim().toLowerCase();
   const sortBy = VALID_SORTS.has(rawSort) ? rawSort : "popular";
   const rawStatus = (params.get("status") || "").trim().toLowerCase();
@@ -175,7 +181,8 @@ function syncUrlFromState() {
     if (q) url.searchParams.set("q", q);
     else url.searchParams.delete("q");
 
-    if (state.category && state.category !== "All") url.searchParams.set("category", state.category);
+    if (state.category && state.category !== "All")
+      url.searchParams.set("category", state.category);
     else url.searchParams.delete("category");
 
     if (state.sortBy && state.sortBy !== "popular") url.searchParams.set("sort", state.sortBy);
@@ -293,7 +300,11 @@ function scheduleSearchRender() {
     if (typeof document === "undefined") return;
     renderApps({ updateChrome: false, announceDebounceMs: SEARCH_ANNOUNCE_DEBOUNCE_MS });
   }, SEARCH_DEBOUNCE_MS);
-  if (searchDebounceTimer && typeof searchDebounceTimer === "object" && typeof searchDebounceTimer.unref === "function") {
+  if (
+    searchDebounceTimer &&
+    typeof searchDebounceTimer === "object" &&
+    typeof searchDebounceTimer.unref === "function"
+  ) {
     searchDebounceTimer.unref();
   }
 }
@@ -506,8 +517,15 @@ function inferFallbackCategory(fileName) {
   const lower = String(fileName || "").toLowerCase();
   if (lower.includes("subghz") || lower.includes("sub_ghz")) return "Sub-GHz";
   if (lower.includes("nfc") || lower.includes("rfid")) return "NFC";
-  if (lower.includes("ir_") || lower.includes("infrared") || lower.includes("remote")) return "Infrared";
-  if (lower.includes("uart") || lower.includes("gpio") || lower.includes("esp") || lower.includes("i2c")) return "GPIO";
+  if (lower.includes("ir_") || lower.includes("infrared") || lower.includes("remote"))
+    return "Infrared";
+  if (
+    lower.includes("uart") ||
+    lower.includes("gpio") ||
+    lower.includes("esp") ||
+    lower.includes("i2c")
+  )
+    return "GPIO";
   return "Tools";
 }
 
@@ -557,7 +575,9 @@ function renderStatusBar() {
   const cancelQueueBtn = $("cancel-queue-btn");
   if (!bar) return;
 
-  const connected = Boolean(state.session && state.device && state.catalogLoaded && !state.catalogFallback);
+  const connected = Boolean(
+    state.session && state.device && state.catalogLoaded && !state.catalogFallback,
+  );
   if (!connected) {
     if (!bar.hidden) {
       const activeEl = document.activeElement;
@@ -577,7 +597,8 @@ function renderStatusBar() {
   syncStatusFilterButtons(counts);
 
   if (updateAllBtn) {
-    const shouldShow = Boolean(state.device?.sdPresent) && (counts.updates > 0 || state.updatingAll);
+    const shouldShow =
+      Boolean(state.device?.sdPresent) && (counts.updates > 0 || state.updatingAll);
     if (!shouldShow) {
       if (!updateAllBtn.hidden) {
         const activeFilter = document.querySelector(".status-filter-btn.active") || $("app-search");
@@ -587,7 +608,10 @@ function renderStatusBar() {
     } else {
       updateAllBtn.hidden = false;
       const shouldDisable =
-        state.updatingAll || !state.device?.sdPresent || counts.updates === 0 || !counts.hasUnqueuedOutdated;
+        state.updatingAll ||
+        !state.device?.sdPresent ||
+        counts.updates === 0 ||
+        !counts.hasUnqueuedOutdated;
       if (shouldDisable && document.activeElement === updateAllBtn) {
         const activeFilter = document.querySelector(".status-filter-btn.active") || $("app-search");
         transferFocus(updateAllBtn, activeFilter);
@@ -724,9 +748,14 @@ function renderDeviceBar() {
       connectBtn.setAttribute("aria-disabled", "true");
       connectBtn.textContent = "Reconnecting…";
     }
-    transferFocus(disconnectBtn, connectBtn) || (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
+    transferFocus(disconnectBtn, connectBtn) ||
+      (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
   } else {
-    summary.append("No Flipper connected", sep(), "Plug in over USB to install apps straight to your SD card");
+    summary.append(
+      "No Flipper connected",
+      sep(),
+      "Plug in over USB to install apps straight to your SD card",
+    );
     if (connectBtn) {
       connectBtn.hidden = false;
       connectBtn.disabled = false;
@@ -734,7 +763,8 @@ function renderDeviceBar() {
       else connectBtn.removeAttribute("aria-disabled");
       connectBtn.textContent = state.connecting ? "Connecting…" : "Connect";
     }
-    transferFocus(disconnectBtn, connectBtn) || (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
+    transferFocus(disconnectBtn, connectBtn) ||
+      (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
   }
   if (liveScreenBtn) {
     liveScreenBtn.hidden = true;
@@ -833,14 +863,17 @@ async function disconnect({ manual = true } = {}) {
 
 async function tryAutoConnect() {
   const res = await connection.tryAutoReconnect();
-  clearStaleReconnectStatus(res, connection, $("connect-status"), () => setStatus("connect-status", ""));
+  clearStaleReconnectStatus(res, connection, $("connect-status"), () =>
+    setStatus("connect-status", ""),
+  );
   renderDeviceBar();
   renderStatusBar();
   return res.ok;
 }
 
 async function refreshInstalled() {
-  if (!state.session || !state.device?.sdPresent || !state.apps.length || state.catalogFallback) return;
+  if (!state.session || !state.device?.sdPresent || !state.apps.length || state.catalogFallback)
+    return;
   try {
     state.installed = await scanInstalledApps(state.session, state.apps);
   } catch (e) {
@@ -944,13 +977,15 @@ function formatAppStorageError(err) {
   if (err instanceof RpcError) {
     if (err.status === "ERROR_STORAGE_INTERNAL") {
       return {
-        message: "The Flipper reported an internal storage error. Check that the SD card has free space and is seated properly.",
+        message:
+          "The Flipper reported an internal storage error. Check that the SD card has free space and is seated properly.",
         showFilesLink: true,
       };
     }
     if (err.status === "ERROR_STORAGE_NOT_READY") {
       return {
-        message: "Storage is not ready. Make sure an SD card is inserted and mounted, then try again.",
+        message:
+          "Storage is not ready. Make sure an SD card is inserted and mounted, then try again.",
         showFilesLink: false,
       };
     }
@@ -963,7 +998,8 @@ function formatAppStorageError(err) {
 
 function normalizeAppError(err) {
   if (!err) return null;
-  if (typeof err === "string") return { message: err, showFilesLink: false, locked: false, action: null };
+  if (typeof err === "string")
+    return { message: err, showFilesLink: false, locked: false, action: null };
   return {
     message: err.message || "",
     showFilesLink: Boolean(err.showFilesLink),
@@ -992,7 +1028,11 @@ function dismissAppError(appId) {
   renderDetailModalIfOpen(appId);
 }
 
-function buildErrorRecoveryControls(normalized, app, { context = "row", focusKeyPrefix = "" } = {}) {
+function buildErrorRecoveryControls(
+  normalized,
+  app,
+  { context = "row", focusKeyPrefix = "" } = {},
+) {
   const appId = app?.id || "app";
   const appName = app?.name || app?.file || app?.id || "";
   const prefix = focusKeyPrefix || `${context}:${appId}`;
@@ -1017,13 +1057,22 @@ function buildErrorRecoveryControls(normalized, app, { context = "row", focusKey
     });
     controls.push(btn);
   }
-  if (normalized.action && app && state.session && state.device?.sdPresent && !state.catalogFallback) {
+  if (
+    normalized.action &&
+    app &&
+    state.session &&
+    state.device?.sdPresent &&
+    !state.catalogFallback
+  ) {
     const retryBtn = document.createElement("button");
     retryBtn.type = "button";
     retryBtn.className = "btn btn-sm";
     retryBtn.dataset.focusKey = `${prefix}:error:retry`;
     retryBtn.textContent = "Retry";
-    retryBtn.setAttribute("aria-label", appName ? `Retry ${normalized.action} for ${appName}` : "Retry");
+    retryBtn.setAttribute(
+      "aria-label",
+      appName ? `Retry ${normalized.action} for ${appName}` : "Retry",
+    );
     retryBtn.disabled = queue.has(app.id) || state.launching.has(app.id);
     retryBtn.addEventListener("click", () => retryAppError(app, normalized.action));
     controls.push(retryBtn);
@@ -1034,14 +1083,22 @@ function buildErrorRecoveryControls(normalized, app, { context = "row", focusKey
     dismissBtn.className = "btn btn-sm";
     dismissBtn.dataset.focusKey = `${prefix}:error:dismiss`;
     dismissBtn.textContent = "Dismiss";
-    dismissBtn.setAttribute("aria-label", appName ? `Dismiss error for ${appName}` : "Dismiss error");
+    dismissBtn.setAttribute(
+      "aria-label",
+      appName ? `Dismiss error for ${appName}` : "Dismiss error",
+    );
     dismissBtn.addEventListener("click", () => dismissAppError(appId));
     controls.push(dismissBtn);
   }
   return controls;
 }
 
-function renderErrorContent(el, err, app, { actionsEl = null, context = "row", focusKeyPrefix = "", updateAlertText = true } = {}) {
+function renderErrorContent(
+  el,
+  err,
+  app,
+  { actionsEl = null, context = "row", focusKeyPrefix = "", updateAlertText = true } = {},
+) {
   const normalized = normalizeAppError(err);
   if (!normalized || !normalized.message) {
     if (el && updateAlertText) el.textContent = "";
@@ -1135,7 +1192,10 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
           sdFree: state.device?.sdFree,
           signal,
           fetchBinary: async (item, fetchSignal) => {
-            const res = await fetch(downloadUrlFor(item), fetchSignal ? { signal: fetchSignal } : undefined);
+            const res = await fetch(
+              downloadUrlFor(item),
+              fetchSignal ? { signal: fetchSignal } : undefined,
+            );
             if (!res.ok) {
               const why = (await res.json().catch(() => ({}))).error;
               throw new Error(why || `Download failed (HTTP ${res.status})`);
@@ -1181,7 +1241,10 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
         return { ok: false, cancelled: true };
       }
       const formatted = formatAppStorageError(e);
-      log("error", `${action === "update" ? "Update" : "Install"} ${app.file}: ${formatted.message}`);
+      log(
+        "error",
+        `${action === "update" ? "Update" : "Install"} ${app.file}: ${formatted.message}`,
+      );
       setAppError(app.id, { ...formatted, action });
       if (!isDetailModalOpenFor(app.id)) {
         announceAssertive(app.name ? `${app.name}: ${formatted.message}` : formatted.message);
@@ -1272,7 +1335,8 @@ function enqueueUninstall(app) {
 }
 
 async function enqueueUpdateAll() {
-  if (state.updatingAll || !state.session || !state.device?.sdPresent || state.catalogFallback) return;
+  if (state.updatingAll || !state.session || !state.device?.sdPresent || state.catalogFallback)
+    return;
   const targets = state.apps.filter(
     (app) => getAppStatus(app, state.installed) === "outdated" && !queue.has(app.id),
   );
@@ -1365,7 +1429,9 @@ async function launchApp(app) {
 function syncAppRowError(info, app) {
   const err = state.errors.get(app.id);
   let errEl = info.querySelector(".app-error");
-  const hadErrFocus = Boolean(errEl && document.activeElement && errEl.contains(document.activeElement));
+  const hadErrFocus = Boolean(
+    errEl && document.activeElement && errEl.contains(document.activeElement),
+  );
   const prevErrKey = hadErrFocus ? captureFocusKey(errEl) : null;
   if (err) {
     if (!errEl) {
@@ -1373,7 +1439,7 @@ function syncAppRowError(info, app) {
       errEl.className = "status bad app-error";
       info.append(errEl);
     }
-    if (!renderErrorContent(errEl, err, app, { context: "row", focusKeyPrefix: `app:${app.id}` })) {
+    if (!renderErrorContent(errEl, err, app, { context: "row" })) {
       errEl.remove();
       errEl = null;
     }
@@ -1425,7 +1491,9 @@ function buildInstallButton(app) {
 
   if (state.session && queue.isActive(app.id)) {
     const cancelling = queue.isCancelling(app.id);
-    const stageText = cancelling ? "Cancelling…" : prog?.stage || (queue.active?.action === "uninstall" ? "Uninstalling…" : "Working…");
+    const stageText = cancelling
+      ? "Cancelling…"
+      : prog?.stage || (queue.active?.action === "uninstall" ? "Uninstalling…" : "Working…");
     const btn = document.createElement("button");
     btn.type = "button";
     const btnClass = queue.active?.action === "uninstall" ? "app-uninstall-btn" : "app-install-btn";
@@ -1662,7 +1730,9 @@ function renderAppRow(app) {
   dl.textContent = "Download .fap";
   const appName = app.name || app.id || app.file;
   if (appName) dl.setAttribute("aria-label", `Download .fap for ${appName}`);
-  dl.addEventListener("click", () => track("apps_download", { app: app.id, category: app.category }));
+  dl.addEventListener("click", () =>
+    track("apps_download", { app: app.id, category: app.category }),
+  );
   actions.append(dl);
 
   const actionBtns = document.createElement("div");
@@ -1776,7 +1846,10 @@ function renderDetailModalActions(app) {
         actionsEl: errActionsEl,
         context: "detail",
         focusKeyPrefix: `detail:${app.id}`,
-        updateAlertText: !isRepeatedSameMessage && !pendingSameAlertRaf && !(isSameActiveAlert && errEl.textContent === normalized.message),
+        updateAlertText:
+          !isRepeatedSameMessage &&
+          !pendingSameAlertRaf &&
+          !(isSameActiveAlert && errEl.textContent === normalized.message),
       });
 
       if (isRepeatedSameMessage) {
@@ -1844,7 +1917,9 @@ function renderDetailModalActions(app) {
   dl.textContent = "Download .fap";
   const appName = app.name || app.id || app.file;
   if (appName) dl.setAttribute("aria-label", `Download .fap for ${appName}`);
-  dl.addEventListener("click", () => track("apps_download", { app: app.id, category: app.category }));
+  dl.addEventListener("click", () =>
+    track("apps_download", { app: app.id, category: app.category }),
+  );
 
   const copyBtn = document.createElement("button");
   copyBtn.type = "button";
@@ -1864,7 +1939,9 @@ function renderDetailModalActions(app) {
       await navigator.clipboard.writeText(shareUrl);
       if (copyBtn.isConnected) copyBtn.textContent = "Copied";
       if (live) {
-        live.textContent = appName ? `Link to ${appName} copied to clipboard` : "App link copied to clipboard";
+        live.textContent = appName
+          ? `Link to ${appName} copied to clipboard`
+          : "App link copied to clipboard";
       }
       track("apps_copy_link", { app: app.id, category: app.category });
       if (detailCopyTimer) clearTimeout(detailCopyTimer);
@@ -1905,7 +1982,9 @@ function renderDetailScreenshots(app, screenshots) {
   const shotsEl = $("app-detail-screenshots");
   if (!shotsEl) return;
   shotsEl.textContent = "";
-  const shots = Array.isArray(screenshots) ? screenshots.map(safeHttpUrl).filter(Boolean).slice(0, 6) : [];
+  const shots = Array.isArray(screenshots)
+    ? screenshots.map(safeHttpUrl).filter(Boolean).slice(0, 6)
+    : [];
   if (shots.length) {
     shots.forEach((url, idx) => {
       const frame = document.createElement("div");
@@ -1972,7 +2051,9 @@ function applyDetailEnrichment(app, detail) {
   }
   const detailChangelog = typeof detail.changelog === "string" ? detail.changelog.trim() : "";
   renderDetailChangelog(detailChangelog || app.changelog);
-  const detailShots = Array.isArray(detail.screenshots) ? detail.screenshots.map(safeHttpUrl).filter(Boolean) : [];
+  const detailShots = Array.isArray(detail.screenshots)
+    ? detail.screenshots.map(safeHttpUrl).filter(Boolean)
+    : [];
   if (detailShots.length) {
     renderDetailScreenshots(app, detailShots);
   }
@@ -2295,13 +2376,18 @@ async function loadCatalogFromGitHub() {
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   const releases = (await res.json()).filter((r) => r && !r.draft);
   const rel =
-    releases.find((r) => Array.isArray(r.assets) && r.assets.some((a) => isValidFapFile(a?.name))) ||
-    releases.find((r) => Array.isArray(r.assets) && r.assets.some((a) => a?.name === "catalog.json")) ||
+    releases.find(
+      (r) => Array.isArray(r.assets) && r.assets.some((a) => isValidFapFile(a?.name)),
+    ) ||
+    releases.find(
+      (r) => Array.isArray(r.assets) && r.assets.some((a) => a?.name === "catalog.json"),
+    ) ||
     releases[0] ||
     null;
 
   const assets = Array.isArray(rel?.assets) ? rel.assets : [];
-  const sdk = assets.find((a) => a && typeof a.name === "string" && SDK_ASSET_RE.test(a.name)) || null;
+  const sdk =
+    assets.find((a) => a && typeof a.name === "string" && SDK_ASSET_RE.test(a.name)) || null;
   const fapAssets = assets.filter((a) => a && isValidFapFile(a.name));
   const tag = rel?.tag_name || null;
 
@@ -2312,7 +2398,9 @@ async function loadCatalogFromGitHub() {
     sd_category: "",
     version: "",
     api_version: "88.3",
-    description: tag ? `Direct release asset from ${tag} (${asset.name}).` : `Direct release asset (${asset.name}).`,
+    description: tag
+      ? `Direct release asset from ${tag} (${asset.name}).`
+      : `Direct release asset (${asset.name}).`,
     file: asset.name,
     size: Number(asset.size) || 0,
     download_url: safeHttpUrl(asset.browser_download_url),
@@ -2356,7 +2444,10 @@ async function loadCatalog() {
         state.upstreamDegraded = Boolean(data.upstream_degraded);
         state.upstreamNotice = typeof data.upstream_notice === "string" ? data.upstream_notice : "";
         state.catalogLoaded = true;
-        log("info", `Loaded ${state.apps.length} catalog app(s) for ${state.tag || "untagged"} (API ${state.apiVersion})`);
+        log(
+          "info",
+          `Loaded ${state.apps.length} catalog app(s) for ${state.tag || "untagged"} (API ${state.apiVersion})`,
+        );
         renderSdkPanel();
         renderDeviceBar();
         renderApps();
@@ -2383,7 +2474,10 @@ async function loadCatalog() {
           ? `Loaded release ${fallback.tag} directly from GitHub because /api/apps is unavailable. Direct .fap downloads work; USB install requires the /api/apps Worker proxy.`
           : "Loaded release info directly from GitHub because /api/apps is unavailable. USB install requires the /api/apps Worker proxy.";
         state.catalogLoaded = true;
-        log("info", `Loaded ${state.apps.length} fallback .fap asset(s) from GitHub release ${state.tag || "unknown"}`);
+        log(
+          "info",
+          `Loaded ${state.apps.length} fallback .fap asset(s) from GitHub release ${state.tag || "unknown"}`,
+        );
         renderSdkPanel();
         renderDeviceBar();
         renderApps();

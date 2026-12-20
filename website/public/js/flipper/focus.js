@@ -190,7 +190,10 @@ export function createDialogFocus({ container = null, fallback = null } = {}) {
     closeListeners.delete(dialog);
   }
 
-  function restoreDialogRecord(dialog, { focusInDialog, fallback: overrideFallback = null, restoreFocus = true } = {}) {
+  function restoreDialogRecord(
+    dialog,
+    { focusInDialog, fallback: overrideFallback = null, restoreFocus = true } = {},
+  ) {
     const doc = getDoc(dialog);
     const record = records.get(dialog);
     records.delete(dialog);
@@ -213,7 +216,10 @@ export function createDialogFocus({ container = null, fallback = null } = {}) {
       const doc = getDoc(dialog);
       const active = doc?.activeElement || null;
       const focusInDialog =
-        !active || active === doc?.body || active === doc?.documentElement || isWithin(dialog, active);
+        !active ||
+        active === doc?.body ||
+        active === doc?.documentElement ||
+        isWithin(dialog, active);
       restoreDialogRecord(dialog, { focusInDialog, restoreFocus: true });
     };
     closeListeners.set(dialog, onClose);

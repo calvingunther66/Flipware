@@ -336,14 +336,7 @@ const ERROR_DIFFUSION_KERNELS = {
   ],
 };
 
-function ditherErrorDiffusion(
-  gray,
-  width,
-  height,
-  threshold,
-  kernel,
-  { invert = false } = {},
-) {
+function ditherErrorDiffusion(gray, width, height, threshold, kernel, { invert = false } = {}) {
   const work = Float32Array.from(gray);
   const out = new Uint8Array(width * height);
   const tapCount = kernel.length;
@@ -378,7 +371,14 @@ export function ditherFloydSteinberg(
   threshold = 128,
   opts = {},
 ) {
-  return ditherErrorDiffusion(gray, width, height, threshold, ERROR_DIFFUSION_KERNELS["floyd-steinberg"], opts);
+  return ditherErrorDiffusion(
+    gray,
+    width,
+    height,
+    threshold,
+    ERROR_DIFFUSION_KERNELS["floyd-steinberg"],
+    opts,
+  );
 }
 
 export function ditherAtkinson(
@@ -388,7 +388,14 @@ export function ditherAtkinson(
   threshold = 128,
   opts = {},
 ) {
-  return ditherErrorDiffusion(gray, width, height, threshold, ERROR_DIFFUSION_KERNELS.atkinson, opts);
+  return ditherErrorDiffusion(
+    gray,
+    width,
+    height,
+    threshold,
+    ERROR_DIFFUSION_KERNELS.atkinson,
+    opts,
+  );
 }
 
 export function ditherJJN(

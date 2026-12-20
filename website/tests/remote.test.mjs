@@ -640,11 +640,18 @@ test("live modal: scopes WASD and Arrow keyboard capture to focused .live-modal-
 });
 
 test("live modal: syncDisabled toggles aria-disabled on .live-modal-bezel across busy, updating, pause/resume, and detach/reattach", async () => {
-  const dom = new JSDOM(`<!doctype html><body><button id="open">Open</button><button id="connect">Connect</button></body>`, {
-    url: "https://flipware-fw.dev/files/",
-  });
+  const dom = new JSDOM(
+    `<!doctype html><body><button id="open">Open</button><button id="connect">Connect</button></body>`,
+    {
+      url: "https://flipware-fw.dev/files/",
+    },
+  );
   const { window } = dom;
-  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
 
   let busy = false;

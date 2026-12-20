@@ -43,11 +43,12 @@ function fakePort(flipper, info = USB_FILTER) {
       const write = flipper.write.bind(flipper);
       flipper.write = async (d) => {
         await write(d);
-        if (flipper.rebooted !== null) setTimeout(() => {
-          try {
-            if (controller) controller.error(new Error("device lost"));
-          } catch (e) {}
-        }, 5);
+        if (flipper.rebooted !== null)
+          setTimeout(() => {
+            try {
+              if (controller) controller.error(new Error("device lost"));
+            } catch (e) {}
+          }, 5);
       };
     },
     async setSignals() {},
@@ -114,7 +115,9 @@ async function openPage({
   }
   const tgz = customTgz ?? samplePackage();
   const sum = sha ?? createHash("sha256").update(tgz).digest("hex");
-  const url = "https://flipware-fw.dev/update/" + (query ? (query.startsWith("?") ? query : "?" + query) : "");
+  const url =
+    "https://flipware-fw.dev/update/" +
+    (query ? (query.startsWith("?") ? query : "?" + query) : "");
   const dom = new JSDOM(html, { url });
   const { window } = dom;
   if (brokenStorage) {
@@ -135,7 +138,13 @@ async function openPage({
   const proto = await loadProto();
   let flipper = new MockFlipper(proto, flipperOpts);
   let currentPort = null;
-  const canvasOps = { createImageData: [], putImageData: [], clearRect: 0, drawImage: [], fillRect: [] };
+  const canvasOps = {
+    createImageData: [],
+    putImageData: [],
+    clearRect: 0,
+    drawImage: [],
+    fillRect: [],
+  };
   window.HTMLCanvasElement.prototype.getContext = function (kind) {
     if (kind !== "2d") return null;
     return {
@@ -144,7 +153,8 @@ async function openPage({
         canvasOps.createImageData.push(img);
         return img;
       },
-      putImageData: (img, x, y) => canvasOps.putImageData.push({ width: img.width, height: img.height, x, y, data: img.data }),
+      putImageData: (img, x, y) =>
+        canvasOps.putImageData.push({ width: img.width, height: img.height, x, y, data: img.data }),
       clearRect: () => {
         canvasOps.clearRect++;
       },
@@ -156,14 +166,17 @@ async function openPage({
     return "data:image/png;base64,iVBORw0KGgo=";
   };
   const fetches = [];
-  let releaseFailLeft = typeof failReleases === "number" ? failReleases : failReleases ? Infinity : 0;
+  let releaseFailLeft =
+    typeof failReleases === "number" ? failReleases : failReleases ? Infinity : 0;
   const pkgName = "flipper-z-f7-update-flpw-test.tgz";
   const defaultRelease = {
     tag: "flpw-test",
     name: "flpw-test",
     prerelease: false,
     date: "2026-12-07T00:00:00Z",
-    package: inlineSha ? { name: pkgName, size: tgz.length, sha256: sum } : { name: pkgName, size: tgz.length },
+    package: inlineSha
+      ? { name: pkgName, size: tgz.length, sha256: sum }
+      : { name: pkgName, size: tgz.length },
     hasSums,
   };
   const releaseList = releases ?? [defaultRelease];
@@ -184,7 +197,8 @@ async function openPage({
       return Response.json({ tag: found.tag, url: found.url || "", notes: found.notes ?? "" });
     }
     const ghTagMatch =
-      parsedUrl.hostname === "api.github.com" && /^\/repos\/[^/]+\/[^/]+\/releases\/tags\/([^/]+)$/.exec(parsedUrl.pathname);
+      parsedUrl.hostname === "api.github.com" &&
+      /^\/repos\/[^/]+\/[^/]+\/releases\/tags\/([^/]+)$/.exec(parsedUrl.pathname);
     if (ghTagMatch) {
       const tag = decodeURIComponent(ghTagMatch[1]);
       if (notesHandler) {
@@ -193,7 +207,12 @@ async function openPage({
       }
       const found = fullReleaseList.find((r) => r.tag === tag);
       if (!found) return new Response("{}", { status: 404 });
-      return Response.json({ tag_name: found.tag, html_url: found.url || "", body: found.notes ?? "", draft: false });
+      return Response.json({
+        tag_name: found.tag,
+        html_url: found.url || "",
+        body: found.notes ?? "",
+        draft: false,
+      });
     }
     if (reqUrl === "/api/releases?view=installer" || parsedUrl.hostname === "api.github.com") {
       if (releaseFailLeft > 0) {
@@ -204,11 +223,15 @@ async function openPage({
     }
     if (reqUrl === "/api/releases") return Response.json({ releases: fullReleaseList });
     const match = releaseList.find(
-      (r) => r.package && reqUrl === `/api/download/${encodeURIComponent(r.tag)}/${encodeURIComponent(r.package.name)}`,
+      (r) =>
+        r.package &&
+        reqUrl ===
+          `/api/download/${encodeURIComponent(r.tag)}/${encodeURIComponent(r.package.name)}`,
     );
     if (match) {
       tgzAttempts += 1;
-      if (failTgzOnce && tgzAttempts === 1) return Response.json({ error: "transient error" }, { status: 502 });
+      if (failTgzOnce && tgzAttempts === 1)
+        return Response.json({ error: "transient error" }, { status: 502 });
       if (downloadChunkSize) {
         let offset = 0;
         let chunkIdx = 0;
@@ -230,9 +253,14 @@ async function openPage({
       }
       return new Response(tgz, { headers: { "content-length": String(tgz.length) } });
     }
-    if ((reqUrl === "/api/download/flpw-test/SHA256SUMS" || reqUrl === "/api/download/flpw-dev/SHA256SUMS") && hasSums) {
+    if (
+      (reqUrl === "/api/download/flpw-test/SHA256SUMS" ||
+        reqUrl === "/api/download/flpw-dev/SHA256SUMS") &&
+      hasSums
+    ) {
       if (failSums === "network") throw new TypeError("Failed to fetch");
-      if (failSums) return Response.json({ error: "GitHub answered 502 for SHA256SUMS" }, { status: 502 });
+      if (failSums)
+        return Response.json({ error: "GitHub answered 502 for SHA256SUMS" }, { status: 502 });
       const devEntry = releaseList.find((r) => r.tag === "flpw-dev" && r.package);
       const lines = [`${sum}  ${pkgName}`];
       if (devEntry) lines.push(`${sum}  ${devEntry.package.name}`);
@@ -278,7 +306,12 @@ async function openPage({
   if (maxTouchPoints !== undefined) nav.maxTouchPoints = maxTouchPoints;
   if (userAgentData !== undefined) nav.userAgentData = userAgentData;
   // The page module reads these as globals.
-  Object.assign(globalThis, { window, document: window.document, fetch: fetchMock, HTMLElement: window.HTMLElement });
+  Object.assign(globalThis, {
+    window,
+    document: window.document,
+    fetch: fetchMock,
+    HTMLElement: window.HTMLElement,
+  });
   Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
   const events = [];
   window.gtag = (kind, name, params) => {
@@ -329,7 +362,8 @@ test("no Web Serial on mobile: loads releases, shows Bluetooth install panel, up
   ];
   const { $, window, events } = await openPage({
     serial: false,
-    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+    userAgent:
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
     releases,
     clipboard: {
       writeText: async (text) => {
@@ -349,12 +383,12 @@ test("no Web Serial on mobile: loads releases, shows Bluetooth install panel, up
   assert.equal($("step-desktop-fallback").hidden, true);
   assert.equal($("step-connect").hidden, true);
   assert.equal($("step-install").hidden, true);
-  assert.deepEqual(
-    events.find((e) => e.name === "installer_unsupported")?.params,
-    { client: "mobile" },
-  );
+  assert.deepEqual(events.find((e) => e.name === "installer_unsupported")?.params, {
+    client: "mobile",
+  });
 
-  const expectedDl002 = "https://flipware-fw.dev/api/download/flpw-002/flipper-z-f7-update-flpw-002.tgz";
+  const expectedDl002 =
+    "https://flipware-fw.dev/api/download/flpw-002/flipper-z-f7-update-flpw-002.tgz";
   assert.equal(
     $("mobile-install-link").getAttribute("href"),
     `https://lab.flipper.net/?url=${encodeURIComponent(expectedDl002)}&channel=release&version=flpw-002`,
@@ -368,7 +402,8 @@ test("no Web Serial on mobile: loads releases, shows Bluetooth install panel, up
   $("release").value = "flpw-003-rc1";
   $("release").dispatchEvent(new window.Event("change"));
 
-  const expectedDlRc = "https://flipware-fw.dev/api/download/flpw-003-rc1/flipper-z-f7-update-flpw-003-rc1.tgz";
+  const expectedDlRc =
+    "https://flipware-fw.dev/api/download/flpw-003-rc1/flipper-z-f7-update-flpw-003-rc1.tgz";
   assert.equal(
     $("mobile-install-link").getAttribute("href"),
     `https://lab.flipper.net/?url=${encodeURIComponent(expectedDlRc)}&channel=release-candidate&version=flpw-003-rc1`,
@@ -414,7 +449,8 @@ test("no Web Serial on desktop: shows Chromium banner and desktop fallback panel
   ];
   const { $, window, events } = await openPage({
     serial: false,
-    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:134.0) Gecko/20100101 Firefox/134.0",
+    userAgent:
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:134.0) Gecko/20100101 Firefox/134.0",
     platform: "MacIntel",
     maxTouchPoints: 0,
     releases,
@@ -439,18 +475,21 @@ test("no Web Serial on desktop: shows Chromium banner and desktop fallback panel
   assert.equal($("step-desktop-fallback").hidden, false);
   assert.equal($("step-connect").hidden, true);
   assert.equal($("step-install").hidden, true);
-  assert.deepEqual(
-    events.find((e) => e.name === "installer_unsupported")?.params,
-    { client: "desktop" },
-  );
+  assert.deepEqual(events.find((e) => e.name === "installer_unsupported")?.params, {
+    client: "desktop",
+  });
 
   const fallbackLinks = [...$("step-desktop-fallback").querySelectorAll("a")];
   assert.ok(fallbackLinks.some((a) => a.getAttribute("href") === "https://flipperzero.one/update"));
   assert.ok(fallbackLinks.some((a) => a.getAttribute("href") === "/#install"));
 
-  const expectedDl002 = "https://flipware-fw.dev/api/download/flpw-002/flipper-z-f7-update-flpw-002.tgz";
+  const expectedDl002 =
+    "https://flipware-fw.dev/api/download/flpw-002/flipper-z-f7-update-flpw-002.tgz";
   assert.equal($("desktop-download-link").getAttribute("href"), expectedDl002);
-  assert.equal($("desktop-download-link").getAttribute("download"), "flipper-z-f7-update-flpw-002.tgz");
+  assert.equal(
+    $("desktop-download-link").getAttribute("download"),
+    "flipper-z-f7-update-flpw-002.tgz",
+  );
   assert.equal($("desktop-channel-url").value, "https://flipware-fw.dev/firmware/directory.json");
 
   // Switching release updates #desktop-download-link.
@@ -458,17 +497,22 @@ test("no Web Serial on desktop: shows Chromium banner and desktop fallback panel
   $("show-pre").dispatchEvent(new window.Event("change"));
   $("release").value = "flpw-003-rc1";
   $("release").dispatchEvent(new window.Event("change"));
-  const expectedDlRc = "https://flipware-fw.dev/api/download/flpw-003-rc1/flipper-z-f7-update-flpw-003-rc1.tgz";
+  const expectedDlRc =
+    "https://flipware-fw.dev/api/download/flpw-003-rc1/flipper-z-f7-update-flpw-003-rc1.tgz";
   assert.equal($("desktop-download-link").getAttribute("href"), expectedDlRc);
 
   // Switching to Dev channel updates #desktop-download-link.
   $("channel-dev").click();
-  const expectedDlDev = "https://flipware-fw.dev/api/download/flpw-dev/flipper-z-f7-update-flpw-dev-abc1234.tgz";
+  const expectedDlDev =
+    "https://flipware-fw.dev/api/download/flpw-dev/flipper-z-f7-update-flpw-dev-abc1234.tgz";
   assert.equal($("desktop-download-link").getAttribute("href"), expectedDlDev);
 
   // Desktop Copy button copies directory.json URL and shows feedback.
   $("copy-desktop-channel-url").click();
-  await until(() => $("copy-desktop-channel-url").textContent === "Copied", "desktop channel url copied");
+  await until(
+    () => $("copy-desktop-channel-url").textContent === "Copied",
+    "desktop channel url copied",
+  );
   assert.deepEqual(copied, ["https://flipware-fw.dev/firmware/directory.json"]);
 });
 
@@ -476,7 +520,8 @@ test("insecure desktop context takes desktop fallback without mislabeling as a p
   const { $, events } = await openPage({
     serial: true,
     isSecureContext: false,
-    userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    userAgent:
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     maxTouchPoints: 0,
   });
 
@@ -485,16 +530,16 @@ test("insecure desktop context takes desktop fallback without mislabeling as a p
   assert.equal($("unsupported-desktop").hidden, false);
   assert.equal($("step-desktop-fallback").hidden, false);
   assert.equal($("step-bluetooth").hidden, true);
-  assert.deepEqual(
-    events.find((e) => e.name === "installer_unsupported")?.params,
-    { client: "desktop" },
-  );
+  assert.deepEqual(events.find((e) => e.name === "installer_unsupported")?.params, {
+    client: "desktop",
+  });
 });
 
 test("iPadOS desktop-mode user agent routes to mobile Bluetooth flow via maxTouchPoints", async () => {
   const { $, events } = await openPage({
     serial: false,
-    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+    userAgent:
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
     platform: "MacIntel",
     maxTouchPoints: 5,
   });
@@ -504,10 +549,9 @@ test("iPadOS desktop-mode user agent routes to mobile Bluetooth flow via maxTouc
   assert.equal($("unsupported-desktop").hidden, true);
   assert.equal($("step-bluetooth").hidden, false);
   assert.equal($("step-desktop-fallback").hidden, true);
-  assert.deepEqual(
-    events.find((e) => e.name === "installer_unsupported")?.params,
-    { client: "mobile" },
-  );
+  assert.deepEqual(events.find((e) => e.name === "installer_unsupported")?.params, {
+    client: "mobile",
+  });
 });
 
 test("semantic form labels, fieldset grouping, and ARIA progress/status attributes are wired", async () => {
@@ -558,8 +602,15 @@ test("pick the release, connect, install: the Flipper gets the package and resta
   assert.equal($("install").disabled, false);
 
   $("install").click();
-  await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
-  assert.ok(fetches.includes("/api/download/flpw-test/SHA256SUMS"), "fetches SHA256SUMS on demand during Install");
+  await until(
+    () => /restarted into its updater/.test($("install-status").textContent),
+    "the install",
+    30000,
+  );
+  assert.ok(
+    fetches.includes("/api/download/flpw-test/SHA256SUMS"),
+    "fetches SHA256SUMS on demand during Install",
+  );
   assert.match($("package-status").textContent, /Checksum matches/);
   assert.equal(flipper.rebooted, 2);
   assert.equal(flipper.updateRequested, "/ext/update/f7-update-test/update.fuf");
@@ -588,7 +639,11 @@ test("a release without SHA256SUMS warns and skips fetching SHA256SUMS", async (
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   $("install").click();
-  await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
+  await until(
+    () => /restarted into its updater/.test($("install-status").textContent),
+    "the install",
+    30000,
+  );
   assert.ok(!fetches.includes("/api/download/flpw-test/SHA256SUMS"));
   assert.match($("package-status").textContent, /has no checksum file/);
   assert.ok($("package-status").className.includes("warn"));
@@ -617,7 +672,11 @@ test("pre-populated package.sha256 is still honored without refetching SHA256SUM
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   $("install").click();
-  await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
+  await until(
+    () => /restarted into its updater/.test($("install-status").textContent),
+    "the install",
+    30000,
+  );
   assert.ok(!fetches.includes("/api/download/flpw-test/SHA256SUMS"));
   assert.match($("package-status").textContent, /Checksum matches/);
   assert.equal(flipper.rebooted, 2);
@@ -634,8 +693,16 @@ test("retrying Install after a download failure reuses the cached SHA256SUMS dig
   assert.equal(fetches.filter((u) => u === "/api/download/flpw-test/SHA256SUMS").length, 1);
 
   $("install").click();
-  await until(() => /restarted into its updater/.test($("install-status").textContent), "second install", 30000);
-  assert.equal(fetches.filter((u) => u === "/api/download/flpw-test/SHA256SUMS").length, 1, "SHA256SUMS not refetched");
+  await until(
+    () => /restarted into its updater/.test($("install-status").textContent),
+    "second install",
+    30000,
+  );
+  assert.equal(
+    fetches.filter((u) => u === "/api/download/flpw-test/SHA256SUMS").length,
+    1,
+    "SHA256SUMS not refetched",
+  );
   assert.match($("package-status").textContent, /Checksum matches/);
   assert.equal(flipper.rebooted, 2);
 });
@@ -704,7 +771,10 @@ test("?tag= preselects a release, renders inline markdown notes, and links View 
   const link = $("release-info").querySelector("a");
   assert.ok(link);
   assert.equal(link.textContent, "View on GitHub");
-  assert.equal(link.getAttribute("href"), "https://github.com/calvingunther66/flipware/releases/tag/flpw-002");
+  assert.equal(
+    link.getAttribute("href"),
+    "https://github.com/calvingunther66/flipware/releases/tag/flpw-002",
+  );
   assert.equal(link.getAttribute("target"), "_blank");
   assert.equal(link.getAttribute("rel"), "noopener");
 
@@ -812,11 +882,16 @@ test("low battery: highlights battery warning and disables Install immediately a
   assert.equal($("d-battery").className, "bad");
   assert.equal($("install").disabled, true);
   assert.ok($("install-status").className.includes("bad"));
-  assert.equal($("install-status").textContent, "Battery is at 38%. Charge the Flipper to at least 50% before updating.");
+  assert.equal(
+    $("install-status").textContent,
+    "Battery is at 38%. Charge the Flipper to at least 50% before updating.",
+  );
 });
 
 test("corrupt radio stack and missing Manifest show warnings in device diagnostics", async () => {
-  const { $ } = await openPage({ flipperOpts: { radioAlive: false, extFiles: [{ type: 1, name: "apps" }] } });
+  const { $ } = await openPage({
+    flipperOpts: { radioAlive: false, extFiles: [{ type: 1, name: "apps" }] },
+  });
   await until(() => $("release").value === "flpw-test", "the release list");
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
@@ -832,7 +907,9 @@ test("corrupt radio stack and missing Manifest show warnings in device diagnosti
 });
 
 test("older firmware without powerInfo or radio_alive shows Unavailable and does not block install", async () => {
-  const { $, flipper } = await openPage({ flipperOpts: { powerInfoNotImplemented: true, radioAlive: null } });
+  const { $, flipper } = await openPage({
+    flipperOpts: { powerInfoNotImplemented: true, radioAlive: null },
+  });
   await until(() => $("release").value === "flpw-test", "the release list");
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
@@ -842,7 +919,11 @@ test("older firmware without powerInfo or radio_alive shows Unavailable and does
   assert.equal($("db-hint").hidden, true);
   assert.equal($("install").disabled, false);
   $("install").click();
-  await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
+  await until(
+    () => /restarted into its updater/.test($("install-status").textContent),
+    "the install",
+    30000,
+  );
   assert.equal(flipper.rebooted, 2);
 });
 
@@ -927,7 +1008,9 @@ test("refused package shows Retry, Clean stale update, and /faq/#stuck link, and
   assert.equal($("install-status").querySelector("a")?.getAttribute("href"), "/faq/#stuck");
   assert.ok(flipper.dirs.has("/ext/update/f7-update-test"), "stale folder exists before cleanup");
 
-  const cleanBtn = [...$("install-status").querySelectorAll("button")].find((b) => b.textContent === "Clean stale update");
+  const cleanBtn = [...$("install-status").querySelectorAll("button")].find(
+    (b) => b.textContent === "Clean stale update",
+  );
   cleanBtn.click();
   await until(() => $("install-status").className.includes("ok"), "cleanup ok");
   assert.equal(flipper.dirs.has("/ext/update/f7-update-test"), false, "stale folder removed");
@@ -941,12 +1024,17 @@ test("Clean stale update after disconnect shows warning without RPC", async () =
   $("install").click();
   await until(() => $("install-status").className.includes("bad"), "install error", 20000);
 
-  const cleanBtn = [...$("install-status").querySelectorAll("button")].find((b) => b.textContent === "Clean stale update");
+  const cleanBtn = [...$("install-status").querySelectorAll("button")].find(
+    (b) => b.textContent === "Clean stale update",
+  );
   assert.ok(cleanBtn);
 
   // Unplug USB before clicking Clean stale update.
   getPort().disconnect();
-  await until(() => $("connect-status").textContent === "The Flipper was disconnected.", "disconnect");
+  await until(
+    () => $("connect-status").textContent === "The Flipper was disconnected.",
+    "disconnect",
+  );
 
   const receivedBefore = flipper.received.length;
   cleanBtn.click();
@@ -1001,11 +1089,14 @@ test("Copy log and Download log work with and without navigator.clipboard", asyn
   }
 
   // Without navigator.clipboard, Copy log falls back gracefully and doesn't throw.
-  const { $ : $2 } = await openPage({ clipboard: undefined });
+  const { $: $2 } = await openPage({ clipboard: undefined });
   await until(() => $2("release").value === "flpw-test", "the release list 2");
   $2("log").textContent = "fallback test\n";
   $2("copy-log").click();
-  await until(() => /Copy unavailable|Copied/.test($2("log-status").textContent), "fallback status");
+  await until(
+    () => /Copy unavailable|Copied/.test($2("log-status").textContent),
+    "fallback status",
+  );
 });
 
 test("live LCD mirror: connects, renders rotated frames, stops before install, and shows updating state", async () => {
@@ -1036,11 +1127,18 @@ test("live LCD mirror: connects, renders rotated frames, stops before install, a
   const origHandle = flipper._handle.bind(flipper);
   flipper._handle = (m) => {
     if (m.content === "storageMkdirRequest") {
-      if (!$("screen-overlay").hidden && /Updating firmware/.test($("screen-overlay-text").textContent)) {
+      if (
+        !$("screen-overlay").hidden &&
+        /Updating firmware/.test($("screen-overlay-text").textContent)
+      ) {
         sawUpdatingDuringInstall = true;
       }
       const remoteBtns = [...window.document.querySelectorAll(".remote-btn")];
-      if (remoteBtns.length === 6 && remoteBtns.every((b) => b.disabled) && $("save-png").disabled) {
+      if (
+        remoteBtns.length === 6 &&
+        remoteBtns.every((b) => b.disabled) &&
+        $("save-png").disabled
+      ) {
         sawRemoteLockedDuringInstall = true;
       }
     }
@@ -1048,10 +1146,22 @@ test("live LCD mirror: connects, renders rotated frames, stops before install, a
   };
 
   $("install").click();
-  await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
+  await until(
+    () => /restarted into its updater/.test($("install-status").textContent),
+    "the install",
+    30000,
+  );
 
-  assert.equal(sawUpdatingDuringInstall, true, "preview should show updating overlay during install");
-  assert.equal(sawRemoteLockedDuringInstall, true, "remote controls and Save PNG should be locked during install");
+  assert.equal(
+    sawUpdatingDuringInstall,
+    true,
+    "preview should show updating overlay during install",
+  );
+  assert.equal(
+    sawRemoteLockedDuringInstall,
+    true,
+    "remote controls and Save PNG should be locked during install",
+  );
   const types = flipper.received.map((m) => m.content);
   const stopIdx = types.indexOf("guiStopScreenStreamRequest");
   const mkdirIdx = types.indexOf("storageMkdirRequest");
@@ -1060,7 +1170,9 @@ test("live LCD mirror: connects, renders rotated frames, stops before install, a
 });
 
 test("live LCD mirror: RPC error on startScreenStream logs warning, keeps fields visible, and allows install", async () => {
-  const { $, flipper } = await openPage({ flipperOpts: { screenStreamError: 3 /* ERROR_NOT_IMPLEMENTED */ } });
+  const { $, flipper } = await openPage({
+    flipperOpts: { screenStreamError: 3 /* ERROR_NOT_IMPLEMENTED */ },
+  });
   await until(() => $("release").value === "flpw-test", "the release list");
 
   $("connect").click();
@@ -1074,7 +1186,11 @@ test("live LCD mirror: RPC error on startScreenStream logs warning, keeps fields
   assert.equal($("install").disabled, false);
 
   $("install").click();
-  await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
+  await until(
+    () => /restarted into its updater/.test($("install-status").textContent),
+    "the install",
+    30000,
+  );
   assert.equal(flipper.rebooted, 2);
 });
 
@@ -1087,7 +1203,11 @@ test("remote controls: button clicks and keyboard shortcuts scoped to #screen-wr
   assert.equal(screenWrap.getAttribute("role"), "group");
   assert.equal(screenWrap.getAttribute("aria-label"), "Flipper Zero live screen");
   assert.equal(screenWrap.getAttribute("aria-describedby"), "remote-hint");
-  assert.equal(screenWrap.getAttribute("aria-disabled"), "true", "screen-wrap marked aria-disabled before connect");
+  assert.equal(
+    screenWrap.getAttribute("aria-disabled"),
+    "true",
+    "screen-wrap marked aria-disabled before connect",
+  );
 
   const remoteHint = $("remote-hint");
   assert.ok(remoteHint && !remoteHint.hidden, "#remote-hint must be visible");
@@ -1097,7 +1217,11 @@ test("remote controls: button clicks and keyboard shortcuts scoped to #screen-wr
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   await until(() => canvasOps.putImageData.length >= 1, "initial frame");
-  assert.equal(screenWrap.getAttribute("aria-disabled"), null, "screen-wrap aria-disabled cleared when connected");
+  assert.equal(
+    screenWrap.getAttribute("aria-disabled"),
+    null,
+    "screen-wrap aria-disabled cleared when connected",
+  );
 
   const okBtn = window.document.querySelector('.remote-btn[data-key="OK"]');
   const backBtn = window.document.querySelector('.remote-btn[data-key="BACK"]');
@@ -1128,9 +1252,15 @@ test("remote controls: button clicks and keyboard shortcuts scoped to #screen-wr
   assert.equal(flipper.inputEvents.length, 6, "keydown on body or #log must not send input events");
 
   // Shortcuts inside form controls (#release, #show-pre) or Enter on a button must also be ignored.
-  $("release").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-  $("show-pre").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
-  $("connect").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  $("release").dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+  );
+  $("show-pre").dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }),
+  );
+  $("connect").dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+  );
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(flipper.inputEvents.length, 6, "form-focused shortcuts must not send input events");
 
@@ -1146,9 +1276,14 @@ test("remote controls: button clicks and keyboard shortcuts scoped to #screen-wr
     const ev = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
     screenWrap.dispatchEvent(ev);
     assert.equal(ev.defaultPrevented, true, `${key} on #screen-wrap must be prevented`);
-    screenWrap.dispatchEvent(new window.KeyboardEvent("keyup", { key, bubbles: true, cancelable: true }));
+    screenWrap.dispatchEvent(
+      new window.KeyboardEvent("keyup", { key, bubbles: true, cancelable: true }),
+    );
     expectedCount += 3;
-    await until(() => flipper.inputEvents.length === expectedCount, `keyboard ${key} on #screen-wrap`);
+    await until(
+      () => flipper.inputEvents.length === expectedCount,
+      `keyboard ${key} on #screen-wrap`,
+    );
     assert.deepEqual(flipper.inputEvents.slice(expectedCount - 3), [
       { key: code, type: 0 },
       { key: code, type: 2 },
@@ -1157,7 +1292,11 @@ test("remote controls: button clicks and keyboard shortcuts scoped to #screen-wr
   }
 
   // Tab on #screen-wrap must remain unprevented so keyboard users can leave freely (no keyboard trap).
-  const tabEv = new window.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+  const tabEv = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    bubbles: true,
+    cancelable: true,
+  });
   screenWrap.dispatchEvent(tabEv);
   assert.equal(tabEv.defaultPrevented, false, "Tab on #screen-wrap must not be prevented");
 
@@ -1165,24 +1304,47 @@ test("remote controls: button clicks and keyboard shortcuts scoped to #screen-wr
   const dialog = $("consent");
   dialog.setAttribute("open", "");
   const origQuerySelector = window.document.querySelector.bind(window.document);
-  window.document.querySelector = (sel) => (sel === "dialog:modal" ? dialog : origQuerySelector(sel));
-  const escOnScreen = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  window.document.querySelector = (sel) =>
+    sel === "dialog:modal" ? dialog : origQuerySelector(sel);
+  const escOnScreen = new window.KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  });
   screenWrap.dispatchEvent(escOnScreen);
-  assert.equal(escOnScreen.defaultPrevented, false, "Escape on #screen-wrap must not be prevented while a modal dialog is open");
+  assert.equal(
+    escOnScreen.defaultPrevented,
+    false,
+    "Escape on #screen-wrap must not be prevented while a modal dialog is open",
+  );
   window.document.querySelector = origQuerySelector;
-  const escInDialog = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  const escInDialog = new window.KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  });
   dialog.querySelector("[data-consent-close]").dispatchEvent(escInDialog);
   assert.equal(escInDialog.defaultPrevented, false, "Escape inside dialog must not be prevented");
-  const bsInDialog = new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
+  const bsInDialog = new window.KeyboardEvent("keydown", {
+    key: "Backspace",
+    bubbles: true,
+    cancelable: true,
+  });
   dialog.dispatchEvent(bsInDialog);
   assert.equal(bsInDialog.defaultPrevented, false, "Backspace inside dialog must not be prevented");
   dialog.removeAttribute("open");
   await new Promise((r) => setTimeout(r, 30));
-  assert.equal(flipper.inputEvents.length, expectedCount, "dialog-open and Tab events must not send input events");
+  assert.equal(
+    flipper.inputEvents.length,
+    expectedCount,
+    "dialog-open and Tab events must not send input events",
+  );
 });
 
 test("Save PNG: disabled until first frame, then exports 4x scaled PNG with opaque background", async () => {
-  const { window, $, flipper, canvasOps } = await openPage({ flipperOpts: { initialFrame: false } });
+  const { window, $, flipper, canvasOps } = await openPage({
+    flipperOpts: { initialFrame: false },
+  });
   await until(() => $("release").value === "flpw-test", "the release list");
 
   $("connect").click();
@@ -1206,8 +1368,14 @@ test("Save PNG: disabled until first frame, then exports 4x scaled PNG with opaq
   assert.ok(downloaded, "Save PNG should trigger download");
   assert.match(downloaded.download, /^flipper-screen-\d{8}-\d{6}\.png$/);
   assert.match(downloaded.href, /^data:image\/png;base64,/);
-  assert.ok(canvasOps.fillRect.some((r) => r.w === 512 && r.h === 256), "fills 4x background before drawImage");
-  assert.ok(canvasOps.drawImage.some((d) => d.w === 512 && d.h === 256), "scales 128x64 canvas by 4x");
+  assert.ok(
+    canvasOps.fillRect.some((r) => r.w === 512 && r.h === 256),
+    "fills 4x background before drawImage",
+  );
+  assert.ok(
+    canvasOps.drawImage.some((d) => d.w === 512 && d.h === 256),
+    "scales 128x64 canvas by 4x",
+  );
 });
 
 test("Expand button opens 4x live screen modal with rotation, PNG export, and keeps inline stream on close", async () => {
@@ -1250,7 +1418,10 @@ test("Expand button opens 4x live screen modal with rotation, PNG export, and ke
   }
   assert.ok(downloaded);
   assert.match(downloaded.download, /^flipper-screen-\d{8}-\d{6}\.png$/);
-  assert.ok(canvasOps.drawImage.some((d) => d.w === 256 && d.h === 512), "exports rotated 4x PNG");
+  assert.ok(
+    canvasOps.drawImage.some((d) => d.w === 256 && d.h === 512),
+    "exports rotated 4x PNG",
+  );
 
   // Closing the modal on /update/ keeps the inline stream active and restores focus.
   dialog.querySelector(".live-modal-close").click();
@@ -1270,7 +1441,10 @@ test("install failure while connected resumes live screen stream and unlocks rem
   const framesBefore = canvasOps.putImageData.length;
   $("install").click();
   await until(() => $("install-status").className.includes("bad"), "install error", 20000);
-  await until(() => canvasOps.putImageData.length > framesBefore, "resumed screen frame after install error");
+  await until(
+    () => canvasOps.putImageData.length > framesBefore,
+    "resumed screen frame after install error",
+  );
   assert.equal(flipper.streaming, true);
   assert.equal($("screen-overlay").hidden, true);
   assert.equal(window.document.querySelector('.remote-btn[data-key="OK"]').disabled, false);
@@ -1292,12 +1466,17 @@ test("live LCD mirror: disconnect hides device and clears canvas, reconnect star
   const framesBefore = canvasOps.putImageData.length;
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "reconnect");
-  await until(() => canvasOps.putImageData.length > framesBefore, "fresh stream frame after reconnect");
+  await until(
+    () => canvasOps.putImageData.length > framesBefore,
+    "fresh stream frame after reconnect",
+  );
   assert.equal(getFlipper().streaming, true);
 });
 
 test("live LCD mirror: subsequent frames skip refresh and createImageData while #save-png enables on first frame", async () => {
-  const { window, $, flipper, canvasOps } = await openPage({ flipperOpts: { initialFrame: false } });
+  const { window, $, flipper, canvasOps } = await openPage({
+    flipperOpts: { initialFrame: false },
+  });
   await until(() => $("release").value === "flpw-test", "the release list");
 
   $("connect").click();
@@ -1338,10 +1517,18 @@ test("live LCD mirror: subsequent frames skip refresh and createImageData while 
     flipper.sendScreenFrame(f, 0);
   }
   await until(() => canvasOps.putImageData.length === 11, "10 subsequent frames rendered");
-  assert.equal(canvasOps.createImageData.length, 1, "no new ImageData allocated for subsequent frames");
+  assert.equal(
+    canvasOps.createImageData.length,
+    1,
+    "no new ImageData allocated for subsequent frames",
+  );
   assert.equal(qsaCalls, 0, "subsequent frames must not trigger refresh() DOM sweeps");
   for (let i = 1; i < 11; i++) {
-    assert.equal(canvasOps.putImageData[i].data, firstBuf, `frame ${i} reuses cached ImageData buffer`);
+    assert.equal(
+      canvasOps.putImageData[i].data,
+      firstBuf,
+      `frame ${i} reuses cached ImageData buffer`,
+    );
   }
 
   // Orientation change reallocates ImageData once without triggering refresh().
@@ -1356,7 +1543,9 @@ test("live LCD mirror: subsequent frames skip refresh and createImageData while 
 });
 
 test("WebSerialTransport.findKnown() filters granted ports by USB_FILTER", async () => {
-  const flipperPort = { getInfo: () => ({ usbVendorId: USB_FILTER.usbVendorId, usbProductId: USB_FILTER.usbProductId }) };
+  const flipperPort = {
+    getInfo: () => ({ usbVendorId: USB_FILTER.usbVendorId, usbProductId: USB_FILTER.usbProductId }),
+  };
   const otherPort = { getInfo: () => ({ usbVendorId: 0x1234, usbProductId: 0x5678 }) };
   const noInfoPort = {};
   Object.defineProperty(globalThis, "navigator", {
@@ -1370,7 +1559,10 @@ test("WebSerialTransport.findKnown() filters granted ports by USB_FILTER", async
 
 test("granted Flipper port auto-connects on load without opening the port picker", async () => {
   const proto = await loadProto();
-  const knownFlipper = new MockFlipper(proto, { firmwareOrigin: "Flipware", firmwareVersion: "flpw-0.1.0" });
+  const knownFlipper = new MockFlipper(proto, {
+    firmwareOrigin: "Flipware",
+    firmwareVersion: "flpw-0.1.0",
+  });
   const port = fakePort(knownFlipper);
   const { $, getRequestCount } = await openPage({
     getPorts: () => [port],
@@ -1397,7 +1589,10 @@ test("clicking Disconnect stops the RPC session, closes the port, and resets Ste
   $("connect").click();
   await until(() => $("connect").textContent === "Connect", "disconnect");
   assert.equal(port.closed, true, "serial port should be closed");
-  assert.ok(knownFlipper.received.some((m) => m.content === "stopSession"), "session.stop() should send stopSession");
+  assert.ok(
+    knownFlipper.received.some((m) => m.content === "stopSession"),
+    "session.stop() should send stopSession",
+  );
   assert.equal($("device").hidden, true);
   assert.equal($("install").disabled, true);
   assert.equal($("connect-status").textContent, "Disconnected.");
@@ -1405,8 +1600,14 @@ test("clicking Disconnect stops the RPC session, closes the port, and resets Ste
 
 test("post-reboot polling reconnects when Flipper returns and reports its firmware", async () => {
   const proto = await loadProto();
-  const initialFlipper = new MockFlipper(proto, { firmwareOrigin: "Momentum", firmwareVersion: "mntm-012" });
-  const updatedFlipper = new MockFlipper(proto, { firmwareOrigin: "Flipware", firmwareVersion: "flpw-test" });
+  const initialFlipper = new MockFlipper(proto, {
+    firmwareOrigin: "Momentum",
+    firmwareVersion: "mntm-012",
+  });
+  const updatedFlipper = new MockFlipper(proto, {
+    firmwareOrigin: "Flipware",
+    firmwareVersion: "flpw-test",
+  });
   let pollAttempts = 0;
   let booted = false;
 
@@ -1428,14 +1629,21 @@ test("post-reboot polling reconnects when Flipper returns and reports its firmwa
   assert.equal($("d-firmware").textContent, "Momentum mntm-012 (2026-11-18)");
 
   $("install").click();
-  await until(() => /Reconnected\./.test($("install-status").textContent), "post-reboot reconnection", 15000);
+  await until(
+    () => /Reconnected\./.test($("install-status").textContent),
+    "post-reboot reconnection",
+    15000,
+  );
   assert.equal($("d-firmware").textContent, "Flipware flpw-test (2026-11-18)");
   assert.equal($("device").hidden, false);
   assert.equal($("connect").textContent, "Disconnect");
   assert.equal($("connect-status").textContent, "Auto-connected via USB.");
   assert.equal($("stop-wait").hidden, true);
   assert.equal($("stage").textContent, "Reconnected after reboot");
-  assert.equal($("install-status").textContent, "Reconnected. Testy now reports Flipware flpw-test.");
+  assert.equal(
+    $("install-status").textContent,
+    "Reconnected. Testy now reports Flipware flpw-test.",
+  );
   assert.ok(!/verified/i.test($("install-status").textContent));
   assert.ok($("install-status").className.includes("ok"));
 });
@@ -1484,15 +1692,25 @@ test("post-reboot polling times out and advises checking the Flipper screen and 
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   $("install").click();
-  await until(() => /Check the Flipper's screen and click Connect/.test($("install-status").textContent), "poll timeout", 5000);
+  await until(
+    () => /Check the Flipper's screen and click Connect/.test($("install-status").textContent),
+    "poll timeout",
+    5000,
+  );
   assert.equal($("stop-wait").hidden, true);
   assert.ok($("install-status").className.includes("warn"));
 });
 
 test("post-reboot polling reports unchanged firmware without claiming it is verified", async () => {
   const proto = await loadProto();
-  const initialFlipper = new MockFlipper(proto, { firmwareOrigin: "Momentum", firmwareVersion: "mntm-012" });
-  const unchangedFlipper = new MockFlipper(proto, { firmwareOrigin: "Momentum", firmwareVersion: "mntm-012" });
+  const initialFlipper = new MockFlipper(proto, {
+    firmwareOrigin: "Momentum",
+    firmwareVersion: "mntm-012",
+  });
+  const unchangedFlipper = new MockFlipper(proto, {
+    firmwareOrigin: "Momentum",
+    firmwareVersion: "mntm-012",
+  });
 
   const { $ } = await openPage({
     requestPort: () => fakePort(initialFlipper),
@@ -1504,7 +1722,11 @@ test("post-reboot polling reports unchanged firmware without claiming it is veri
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   $("install").click();
-  await until(() => /now reports Momentum mntm-012/.test($("install-status").textContent), "reconnection report", 15000);
+  await until(
+    () => /now reports Momentum mntm-012/.test($("install-status").textContent),
+    "reconnection report",
+    15000,
+  );
   assert.ok(!/verified/i.test($("install-status").textContent));
   assert.equal($("d-firmware").textContent, "Momentum mntm-012 (2026-11-18)");
   assert.equal($("stop-wait").hidden, true);
@@ -1513,7 +1735,10 @@ test("post-reboot polling reports unchanged firmware without claiming it is veri
 test("clicking Connect manually during post-reboot polling stops polling and connects", async () => {
   const proto = await loadProto();
   const initialFlipper = new MockFlipper(proto);
-  const manualFlipper = new MockFlipper(proto, { firmwareOrigin: "Flipware", firmwareVersion: "flpw-test" });
+  const manualFlipper = new MockFlipper(proto, {
+    firmwareOrigin: "Flipware",
+    firmwareVersion: "flpw-test",
+  });
   let reqIdx = 0;
 
   const { $ } = await openPage({
@@ -1537,9 +1762,21 @@ test("clicking Connect manually during post-reboot polling stops polling and con
 
 test("requests /api/releases?view=installer and preserves empty-state message when releases lack packages", async () => {
   const { $, fetches } = await openPage({
-    releases: [{ tag: "v1.0.0", name: "First", prerelease: false, date: "2026-11-01T00:00:00Z", package: null, hasSums: false }],
+    releases: [
+      {
+        tag: "v1.0.0",
+        name: "First",
+        prerelease: false,
+        date: "2026-11-01T00:00:00Z",
+        package: null,
+        hasSums: false,
+      },
+    ],
   });
-  await until(() => $("release").textContent.includes("No release with an update package yet"), "empty package message");
+  await until(
+    () => $("release").textContent.includes("No release with an update package yet"),
+    "empty package message",
+  );
   assert.deepEqual(fetches, ["/api/releases?view=installer"]);
 });
 
@@ -1561,20 +1798,29 @@ test("slim view=installer payload constructs View on GitHub link and lazily load
   assert.deepEqual(fetches, ["/api/releases?view=installer"]);
 
   const link = $("release-info").querySelector("a");
-  assert.equal(link?.getAttribute("href"), "https://github.com/calvingunther66/flipware/releases/tag/flpw-002");
+  assert.equal(
+    link?.getAttribute("href"),
+    "https://github.com/calvingunther66/flipware/releases/tag/flpw-002",
+  );
 
   const notesBox = $("release-notes");
   assert.equal(notesBox.hidden, false);
   notesBox.open = true;
   notesBox.dispatchEvent(new window.Event("toggle"));
-  await until(() => $("release-notes-body").querySelector("code")?.textContent === "Sub-GHz", "lazy notes rendered");
+  await until(
+    () => $("release-notes-body").querySelector("code")?.textContent === "Sub-GHz",
+    "lazy notes rendered",
+  );
   assert.deepEqual(fetches, ["/api/releases?view=installer", "/api/releases/flpw-002/notes"]);
   assert.ok(!fetches.includes("/api/releases"), "must never fetch full /api/releases");
 
   // Switching to flpw-001 fetches only flpw-001 notes and renders empty state without refetching on re-expand.
   $("release").value = "flpw-001";
   $("release").dispatchEvent(new window.Event("change"));
-  await until(() => $("release-notes-body").textContent.trim() === "No release notes provided.", "flpw-001 empty notes rendered");
+  await until(
+    () => $("release-notes-body").textContent.trim() === "No release notes provided.",
+    "flpw-001 empty notes rendered",
+  );
   assert.deepEqual(fetches, [
     "/api/releases?view=installer",
     "/api/releases/flpw-002/notes",
@@ -1647,7 +1893,10 @@ test("switching releases while notes fetch is in flight discards stale response 
   // Resolve A now; B's rendered notes must NOT be overwritten.
   resolveA();
   await new Promise((r) => setTimeout(r, 25));
-  assert.ok($("release-notes-body").textContent.includes("release B"), "stale A response must not overwrite B");
+  assert.ok(
+    $("release-notes-body").textContent.includes("release B"),
+    "stale A response must not overwrite B",
+  );
   assert.ok(!$("release-notes-body").textContent.includes("release A"));
 
   // Switching back to A uses the cached notes that arrived while B was active (0 new fetches).
@@ -1684,7 +1933,10 @@ test("falls back to GitHub single-release tag endpoint when /api/releases/<tag>/
   const notesBox = $("release-notes");
   notesBox.open = true;
   notesBox.dispatchEvent(new window.Event("toggle"));
-  await until(() => $("release-notes-body").querySelector("code")?.textContent === "Sub-GHz", "fallback notes rendered");
+  await until(
+    () => $("release-notes-body").querySelector("code")?.textContent === "Sub-GHz",
+    "fallback notes rendered",
+  );
   assert.deepEqual(fetches, [
     "/api/releases?view=installer",
     "/api/releases/flpw-002/notes",
@@ -1725,7 +1977,11 @@ test("non-zero hardware_region provisions /int/.region_data and logs stages", as
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   $("install").click();
-  await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
+  await until(
+    () => /restarted into its updater/.test($("install-status").textContent),
+    "the install",
+    30000,
+  );
   assert.ok(fetches.includes(REGION_API_URL));
   assert.ok(flipper.files.has(REGION_FILE_PATH));
   assert.match($("log").textContent, /Provisioning Sub-GHz region data/);
@@ -1760,7 +2016,11 @@ test("region API failure aborts when /int/.region_data is missing, and warns + c
     $("connect").click();
     await until(() => $("connect-status").textContent === "Connected.", "connect");
     $("install").click();
-    await until(() => /restarted into its updater/.test($("install-status").textContent), "the install", 30000);
+    await until(
+      () => /restarted into its updater/.test($("install-status").textContent),
+      "the install",
+      30000,
+    );
     assert.match($("log").textContent, /warn: Could not refresh Sub-GHz region data/);
     assert.equal(flipper.rebooted, 2);
   }
@@ -1774,12 +2034,20 @@ test("status and stage live regions remain exposed on initial load and after cle
   for (const id of [...statusIds, "stage"]) {
     const el = $(id);
     assert.ok(el, `#${id} exists`);
-    assert.equal(el.closest("[hidden]"), null, `#${id} must not have a [hidden] ancestor on initial load`);
+    assert.equal(
+      el.closest("[hidden]"),
+      null,
+      `#${id} must not have a [hidden] ancestor on initial load`,
+    );
   }
   for (const id of statusIds) {
     assert.equal($(id).getAttribute("role"), "status", `#${id} has stable role="status"`);
   }
-  assert.equal($("progress").hidden, true, "progress bar wrapper starts hidden until install starts");
+  assert.equal(
+    $("progress").hidden,
+    true,
+    "progress bar wrapper starts hidden until install starts",
+  );
 
   // Wait for initial release status, then switch to local file source to clear #package-status.
   await until(() => $("release").value === "flpw-test", "the release list");
@@ -1815,7 +2083,11 @@ test("style.css collapses empty status and stage live regions without hiding the
   assert.match(stageEmptyRule[1], /\bmargin\s*:\s*0\b/i);
   assert.match(stageEmptyRule[1], /\boverflow\s*:\s*hidden\b/i);
 
-  assert.doesNotMatch(styleCss, /#releases-status\s*\{[^}]*\bmargin\b/i, "#releases-status margin must not override .status:empty");
+  assert.doesNotMatch(
+    styleCss,
+    /#releases-status\s*\{[^}]*\bmargin\b/i,
+    "#releases-status margin must not override .status:empty",
+  );
 });
 
 test("channel switcher defaults to Release, switches to Dev with summary/warning/changelog, and installs with SHA-256 check", async () => {
@@ -1858,12 +2130,18 @@ test("channel switcher defaults to Release, switches to Dev with summary/warning
   assert.equal($("release-controls").hidden, false);
   assert.equal($("dev-summary").hidden, true);
   assert.equal($("dev-warning").hidden, true);
-  assert.deepEqual([...$("release").options].map((o) => o.value), ["flpw-002"]);
+  assert.deepEqual(
+    [...$("release").options].map((o) => o.value),
+    ["flpw-002"],
+  );
 
   // Show pre-releases reveals -rc1, still excluding flpw-dev.
   $("show-pre").checked = true;
   $("show-pre").dispatchEvent(new window.Event("change", { bubbles: true }));
-  assert.deepEqual([...$("release").options].map((o) => o.value), ["flpw-003-rc1", "flpw-002"]);
+  assert.deepEqual(
+    [...$("release").options].map((o) => o.value),
+    ["flpw-003-rc1", "flpw-002"],
+  );
 
   // Switch to Dev channel.
   $("channel-dev").click();
@@ -1877,7 +2155,10 @@ test("channel switcher defaults to Release, switches to Dev with summary/warning
   assert.match($("dev-build-meta").textContent, /flipper-z-f7-update-flpw-dev-a1b2c3d4\.tgz/);
   const link = $("dev-build-meta").querySelector("a");
   assert.ok(link);
-  assert.equal(link.getAttribute("href"), "https://github.com/calvingunther66/flipware/blob/dev/CHANGELOG.md#unreleased");
+  assert.equal(
+    link.getAttribute("href"),
+    "https://github.com/calvingunther66/flipware/blob/dev/CHANGELOG.md#unreleased",
+  );
   assert.match($("dev-warning").textContent, /Built from the latest dev commit/);
 
   // Connect and install the Dev build; verify SHA256SUMS + .tgz download and reboot.
@@ -1885,7 +2166,11 @@ test("channel switcher defaults to Release, switches to Dev with summary/warning
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   assert.equal($("install").disabled, false);
   $("install").click();
-  await until(() => /restarted into its updater/.test($("install-status").textContent), "dev install", 30000);
+  await until(
+    () => /restarted into its updater/.test($("install-status").textContent),
+    "dev install",
+    30000,
+  );
   assert.ok(fetches.includes("/api/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz"));
   assert.ok(fetches.includes("/api/download/flpw-dev/SHA256SUMS"));
   assert.match($("package-status").textContent, /Checksum matches the release/);
@@ -1915,7 +2200,10 @@ test("reloading /update/ restores Dev channel from localStorage without breaking
     },
   ];
   const { window, $ } = await openPage({ releases, savedChannel: "dev" });
-  await until(() => /flpw-dev-deadbeef/.test($("dev-build-title").textContent), "restored dev channel");
+  await until(
+    () => /flpw-dev-deadbeef/.test($("dev-build-title").textContent),
+    "restored dev channel",
+  );
   assert.equal($("channel-dev").getAttribute("aria-pressed"), "true");
   assert.equal($("dev-summary").hidden, false);
   assert.equal($("dev-warning").hidden, false);
@@ -1927,10 +2215,16 @@ test("reloading /update/ restores Dev channel from localStorage without breaking
   assert.equal($("release-pick").hidden, true);
   assert.equal($("file-pick").hidden, false);
 
-  const file = { name: "local-dev.tgz", arrayBuffer: async () => tgz.buffer.slice(tgz.byteOffset, tgz.byteOffset + tgz.byteLength) };
+  const file = {
+    name: "local-dev.tgz",
+    arrayBuffer: async () => tgz.buffer.slice(tgz.byteOffset, tgz.byteOffset + tgz.byteLength),
+  };
   Object.defineProperty($("file"), "files", { value: [file], configurable: true });
   $("file").dispatchEvent(new window.Event("change", { bubbles: true }));
-  await until(() => /local-dev\.tgz is ready/.test($("package-status").textContent), "local tgz unpacked");
+  await until(
+    () => /local-dev\.tgz is ready/.test($("package-status").textContent),
+    "local tgz unpacked",
+  );
 });
 
 test("pagehide stops screen stream, sends stopSession, and closes port without setting manual disconnect opt-out", async () => {
@@ -1946,7 +2240,10 @@ test("pagehide stops screen stream, sends stopSession, and closes port without s
   window.dispatchEvent(new window.Event("pagehide"));
   await until(() => port.closed === true, "pagehide port close");
   assert.equal(knownFlipper.streaming, false, "screen stream should stop before session stop");
-  assert.ok(knownFlipper.received.some((m) => m.content === "stopSession"), "pagehide should send stopSession");
+  assert.ok(
+    knownFlipper.received.some((m) => m.content === "stopSession"),
+    "pagehide should send stopSession",
+  );
   assert.equal(window.sessionStorage.getItem(MANUAL_DISCONNECT_KEY), null);
 });
 
@@ -1973,8 +2270,10 @@ test("/update/ connect() continues to run all 6 diagnostic RPCs via inspectDevic
   const rpcs = flipper.received
     .filter((m) => m.content !== "systemPingRequest")
     .map((m) => {
-      if (m.content === "storageInfoRequest") return `storageInfoRequest(${m.storageInfoRequest.path})`;
-      if (m.content === "storageListRequest") return `storageListRequest(${m.storageListRequest.path})`;
+      if (m.content === "storageInfoRequest")
+        return `storageInfoRequest(${m.storageInfoRequest.path})`;
+      if (m.content === "storageListRequest")
+        return `storageListRequest(${m.storageListRequest.path})`;
       return m.content;
     });
 
@@ -2002,7 +2301,11 @@ test("post-reboot polling timeout shows /faq/#stuck recovery link", async () => 
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
   $("install").click();
-  await until(() => /Check the Flipper's screen and click Connect/.test($("install-status").textContent), "poll timeout", 5000);
+  await until(
+    () => /Check the Flipper's screen and click Connect/.test($("install-status").textContent),
+    "poll timeout",
+    5000,
+  );
 
   const link = $("install-status").querySelector("a");
   assert.ok(link, "timeout warning includes a recovery link");
@@ -2032,10 +2335,16 @@ test("install failure and cleanup failure show LEFT + BACK DFU hint and /faq/#st
     return origHandle(m);
   };
 
-  const cleanBtn = [...$("install-status").querySelectorAll("button")].find((b) => b.textContent === "Clean stale update");
+  const cleanBtn = [...$("install-status").querySelectorAll("button")].find(
+    (b) => b.textContent === "Clean stale update",
+  );
   assert.ok(cleanBtn);
   cleanBtn.click();
-  await until(() => /Couldn't remove SD\/update\//.test($("install-status").textContent), "cleanup error", 10000);
+  await until(
+    () => /Couldn't remove SD\/update\//.test($("install-status").textContent),
+    "cleanup error",
+    10000,
+  );
   assert.match($("install-status").textContent, /LEFT \+ BACK/);
   const cleanupLink = $("install-status").querySelector("a");
   assert.equal(cleanupLink?.getAttribute("href"), "/faq/#stuck");
@@ -2083,9 +2392,14 @@ test("/update/ live modal closes native dialog before focus(), falls back to #co
   }
   const screenWrap = $("screen-wrap");
   screenWrap.focus();
-  screenWrap.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  screenWrap.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+  );
   screenWrap.dispatchEvent(new window.KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }));
-  await until(() => flipper.inputEvents.length >= 3, "inline keyboard input while non-modal #consent is open");
+  await until(
+    () => flipper.inputEvents.length >= 3,
+    "inline keyboard input while non-modal #consent is open",
+  );
 
   // Open modal and verify closeNativeDialog() runs before opener.focus().
   const expandBtn = $("expand-screen");
@@ -2118,8 +2432,15 @@ test("/update/ live modal closes native dialog before focus(), falls back to #co
   expandBtn.click();
   assert.equal(dialog.hasAttribute("open"), true);
   getPort().disconnect();
-  await until(() => !dialog.hasAttribute("open") && $("device").hidden === true, "modal closed on disconnect");
-  assert.equal(window.document.activeElement, $("connect"), "disconnect while modal open moves focus to #connect");
+  await until(
+    () => !dialog.hasAttribute("open") && $("device").hidden === true,
+    "modal closed on disconnect",
+  );
+  assert.equal(
+    window.document.activeElement,
+    $("connect"),
+    "disconnect while modal open moves focus to #connect",
+  );
 });
 
 test("/update/ preserves keyboard focus across Retry, Connect/Disconnect, Re-check SD, Stop waiting, and Clean stale update", async () => {
@@ -2131,13 +2452,20 @@ test("/update/ preserves keyboard focus across Retry, Connect/Disconnect, Re-che
     assert.equal($("install").dataset.focusKey, "update:install");
     assert.equal($("stop-wait").dataset.focusKey, "update:stop-wait");
     assert.equal($("recheck-sd").dataset.focusKey, "update:recheck-sd");
-    assert.equal(doc0.activeElement, doc0.body, "initial loadReleases does not steal focus from body");
+    assert.equal(
+      doc0.activeElement,
+      doc0.body,
+      "initial loadReleases does not steal focus from body",
+    );
   }
 
   {
     const { window, $ } = await openPage({ failReleases: true });
     const doc = window.document;
-    await until(() => $("package-status").className.includes("bad"), "initial release fetch failed");
+    await until(
+      () => $("package-status").className.includes("bad"),
+      "initial release fetch failed",
+    );
     assert.equal(doc.activeElement, doc.body, "initial failure does not steal focus");
 
     const retry1 = $("package-status").querySelector("button");
@@ -2152,7 +2480,11 @@ test("/update/ preserves keyboard focus across Retry, Connect/Disconnect, Re-che
       return btn && btn !== retry1;
     }, "retry recreated on second failure");
     const retry2 = $("package-status").querySelector("button");
-    assert.equal(doc.activeElement, retry2, "focus returns to recreated Retry button on repeated failure");
+    assert.equal(
+      doc.activeElement,
+      retry2,
+      "focus returns to recreated Retry button on repeated failure",
+    );
 
     // Subsequent success moves focus to #release
     const origFetch = globalThis.fetch;
@@ -2227,7 +2559,11 @@ test("/update/ preserves keyboard focus across Retry, Connect/Disconnect, Re-che
     retry2.focus();
     retry2.click();
     await until(() => $("connect-status").textContent === "Connected.", "connected via Retry");
-    assert.equal(doc.activeElement, $("connect"), "focus moves to #connect after connect Retry succeeds");
+    assert.equal(
+      doc.activeElement,
+      $("connect"),
+      "focus moves to #connect after connect Retry succeeds",
+    );
 
     // Re-check SD restores focus to #recheck-sd
     $("recheck-sd").focus();
@@ -2244,8 +2580,15 @@ test("/update/ preserves keyboard focus across Retry, Connect/Disconnect, Re-che
     // Clicking connect while focus is outside #step-connect does not steal focus
     $("release").focus();
     $("connect").click();
-    await until(() => $("connect-status").textContent === "Connected.", "reconnected with external focus");
-    assert.equal(doc.activeElement, $("release"), "does not steal focus when focus started outside #step-connect");
+    await until(
+      () => $("connect-status").textContent === "Connected.",
+      "reconnected with external focus",
+    );
+    assert.equal(
+      doc.activeElement,
+      $("release"),
+      "does not steal focus when focus started outside #step-connect",
+    );
   }
 
   // 3. Install failure -> Retry and Clean stale update focus restoration
@@ -2261,8 +2604,12 @@ test("/update/ preserves keyboard focus across Retry, Connect/Disconnect, Re-che
     await until(() => $("install-status").className.includes("bad"), "install failed");
     assert.equal(doc.activeElement, $("install"), "focus returns to #install after install error");
 
-    const retry1 = $("install-status").querySelector('[data-focus-key="status:install-status:retry"]');
-    const clean1 = $("install-status").querySelector('[data-focus-key="status:install-status:clean-stale-update"]');
+    const retry1 = $("install-status").querySelector(
+      '[data-focus-key="status:install-status:retry"]',
+    );
+    const clean1 = $("install-status").querySelector(
+      '[data-focus-key="status:install-status:clean-stale-update"]',
+    );
     assert.ok(retry1, "install status Retry has deterministic data-focus-key");
     assert.ok(clean1, "install status Clean stale update has deterministic data-focus-key");
 
@@ -2270,7 +2617,9 @@ test("/update/ preserves keyboard focus across Retry, Connect/Disconnect, Re-che
     retry1.focus();
     retry1.click();
     await until(() => {
-      const btn = $("install-status").querySelector('[data-focus-key="status:install-status:retry"]');
+      const btn = $("install-status").querySelector(
+        '[data-focus-key="status:install-status:retry"]',
+      );
       return btn && btn !== retry1;
     }, "install Retry recreated");
     assert.equal(
@@ -2289,22 +2638,39 @@ test("/update/ preserves keyboard focus across Retry, Connect/Disconnect, Re-che
       }
       return origHandle(m);
     };
-    const clean2 = $("install-status").querySelector('[data-focus-key="status:install-status:clean-stale-update"]');
+    const clean2 = $("install-status").querySelector(
+      '[data-focus-key="status:install-status:clean-stale-update"]',
+    );
     clean2.focus();
     clean2.click();
     await until(() => {
-      const btn = $("install-status").querySelector('[data-focus-key="status:install-status:clean-stale-update"]');
+      const btn = $("install-status").querySelector(
+        '[data-focus-key="status:install-status:clean-stale-update"]',
+      );
       return btn && btn !== clean2;
     }, "Clean stale update recreated on error");
-    const clean3 = $("install-status").querySelector('[data-focus-key="status:install-status:clean-stale-update"]');
-    assert.equal(doc.activeElement, clean3, "focus returns to recreated Clean stale update button on error");
+    const clean3 = $("install-status").querySelector(
+      '[data-focus-key="status:install-status:clean-stale-update"]',
+    );
+    assert.equal(
+      doc.activeElement,
+      clean3,
+      "focus returns to recreated Clean stale update button on error",
+    );
 
     // Clean stale update success moves focus to #install
     failDelete = false;
     clean3.focus();
     clean3.click();
-    await until(() => /Removed stale update folder/.test($("install-status").textContent), "stale folder removed");
-    assert.equal(doc.activeElement, $("install"), "focus moves to #install after Clean stale update succeeds");
+    await until(
+      () => /Removed stale update folder/.test($("install-status").textContent),
+      "stale folder removed",
+    );
+    assert.equal(
+      doc.activeElement,
+      $("install"),
+      "focus moves to #install after Clean stale update succeeds",
+    );
   }
 
   // 4. Stop waiting transfers focus from #stop-wait to #connect before hiding #stop-wait
@@ -2321,12 +2687,20 @@ test("/update/ preserves keyboard focus across Retry, Connect/Disconnect, Re-che
     $("install").focus();
     $("install").click();
     await until(() => !$("stop-wait").hidden, "post-reboot polling started");
-    assert.equal(doc.activeElement, $("stop-wait"), "focus moves to #stop-wait during post-reboot polling");
+    assert.equal(
+      doc.activeElement,
+      $("stop-wait"),
+      "focus moves to #stop-wait during post-reboot polling",
+    );
 
     $("stop-wait").focus();
     $("stop-wait").click();
     assert.equal($("stop-wait").hidden, true);
-    assert.equal(doc.activeElement, $("connect"), "cancelPolling transfers focus from #stop-wait to #connect");
+    assert.equal(
+      doc.activeElement,
+      $("connect"),
+      "cancelPolling transfers focus from #stop-wait to #connect",
+    );
   }
 });
 
@@ -2406,18 +2780,23 @@ test("coalesces download status and install progress per animation frame, dedupl
     const { createTgz } = await import("../public/js/flipper/tar.js");
     const bigFw = new Uint8Array(64 * 1024);
     bigFw.fill(0x42);
-    const manifest = [
-      "Filetype: Flipper firmware upgrade configuration",
-      "Version: 2",
-      "Info: flpw-test",
-      "Target: 7",
-      "Loader: loader.bin",
-      "Loader CRC: 00000000",
-      "Firmware: firmware.dfu",
-    ].join("\n") + "\n";
+    const manifest =
+      [
+        "Filetype: Flipper firmware upgrade configuration",
+        "Version: 2",
+        "Info: flpw-test",
+        "Target: 7",
+        "Loader: loader.bin",
+        "Loader CRC: 00000000",
+        "Firmware: firmware.dfu",
+      ].join("\n") + "\n";
     const bigTgz = await createTgz([
       { name: "f7-update-flpw-test", type: "dir" },
-      { name: "f7-update-flpw-test/update.fuf", type: "file", data: new TextEncoder().encode(manifest) },
+      {
+        name: "f7-update-flpw-test/update.fuf",
+        type: "file",
+        data: new TextEncoder().encode(manifest),
+      },
       { name: "f7-update-flpw-test/loader.bin", type: "file", data: new Uint8Array(128) },
       { name: "f7-update-flpw-test/firmware.dfu", type: "file", data: bigFw },
     ]);
@@ -2480,15 +2859,29 @@ test("coalesces download status and install progress per animation frame, dedupl
     await until(() => !$("stop-wait").hidden, "install finished");
 
     assert.ok(dlChunks >= 60, `expected >= 60 download chunks, got ${dlChunks}`);
-    assert.equal(downloadStatusWrites, 1, "80 download chunks with 1 frame tick should produce exactly 1 package-status write");
-    assert.match($("package-status").textContent, /flpw-test downloaded\./, "cancelled download frame did not overwrite final package-status");
+    assert.equal(
+      downloadStatusWrites,
+      1,
+      "80 download chunks with 1 frame tick should produce exactly 1 package-status write",
+    );
+    assert.match(
+      $("package-status").textContent,
+      /flpw-test downloaded\./,
+      "cancelled download frame did not overwrite final package-status",
+    );
     assert.ok(writeMsgCount >= 64, `expected >= 64 writeFile chunks, got ${writeMsgCount}`);
     // 1 mid-install frame flush + 1 immediate 100% completion flush = 2 writes
-    assert.ok(progressBarWrites <= 2, `expected <= 2 coalesced install progress writes, got ${progressBarWrites}`);
+    assert.ok(
+      progressBarWrites <= 2,
+      `expected <= 2 coalesced install progress writes, got ${progressBarWrites}`,
+    );
     assert.equal($("bar").style.width, "100%");
     assert.equal($("progress-bar").getAttribute("aria-valuenow"), "100");
     assert.equal(frames.size, 0, "no pending animation frame left after install completes");
-    assert.ok(rafCancels > cancelsBeforeInstall, "pending download/install frames were cancelled cleanly");
+    assert.ok(
+      rafCancels > cancelsBeforeInstall,
+      "pending download/install frames were cancelled cleanly",
+    );
     $("stop-wait").click();
 
     // Part 2b: Checksum fetch error mid-download cancels pending download frame cleanly
@@ -2532,7 +2925,11 @@ test("coalesces download status and install progress per animation frame, dedupl
     assert.ok(rafCancels > cancelsBeforeErr, "install catch block cancelled pending frame");
 
     // Part 4: Unexpected disconnect mid-install cancels pending install frame
-    const { $: $disc, flipper: discFlipper, getPort: getDiscPort } = await openPage({
+    const {
+      $: $disc,
+      flipper: discFlipper,
+      getPort: getDiscPort,
+    } = await openPage({
       customTgz: bigTgz,
       pollConfig: { intervalMs: 20, timeoutMs: 5000 },
     });
@@ -2569,9 +2966,18 @@ test("coalesces download status and install progress per animation frame, dedupl
 
 test("post-flash next-steps card shows after reconnect with all four links, persists on disconnect, and hides on new install", async () => {
   const proto = await loadProto();
-  const initialFlipper = new MockFlipper(proto, { firmwareOrigin: "Momentum", firmwareVersion: "mntm-012" });
-  const updatedFlipper = new MockFlipper(proto, { firmwareOrigin: "Flipware", firmwareVersion: "flpw-test" });
-  const secondFlipper = new MockFlipper(proto, { firmwareOrigin: "Flipware", firmwareVersion: "flpw-test" });
+  const initialFlipper = new MockFlipper(proto, {
+    firmwareOrigin: "Momentum",
+    firmwareVersion: "mntm-012",
+  });
+  const updatedFlipper = new MockFlipper(proto, {
+    firmwareOrigin: "Flipware",
+    firmwareVersion: "flpw-test",
+  });
+  const secondFlipper = new MockFlipper(proto, {
+    firmwareOrigin: "Flipware",
+    firmwareVersion: "flpw-test",
+  });
   const origSecondHandle = secondFlipper._handle.bind(secondFlipper);
   secondFlipper._handle = (m) => {
     if (m.content === "storageWriteRequest") {
@@ -2604,7 +3010,11 @@ test("post-flash next-steps card shows after reconnect with all four links, pers
   assert.equal(card.hidden, true, "card stays hidden before install");
 
   $("install").click();
-  await until(() => /Reconnected\./.test($("install-status").textContent), "post-reboot reconnection", 15000);
+  await until(
+    () => /Reconnected\./.test($("install-status").textContent),
+    "post-reboot reconnection",
+    15000,
+  );
   assert.equal(card.hidden, false, "card becomes visible after post-reboot reconnection");
 
   const hrefs = [...card.querySelectorAll("a")].map((a) => a.getAttribute("href"));
@@ -2617,12 +3027,19 @@ test("post-flash next-steps card shows after reconnect with all four links, pers
 
   // Reconnecting and starting a new install hides the card immediately and keeps it hidden on failure.
   $("connect").click();
-  await until(() => $("connect-status").textContent === "Connected.", "reconnect for second install");
+  await until(
+    () => $("connect-status").textContent === "Connected.",
+    "reconnect for second install",
+  );
   assert.equal(card.hidden, false, "card still visible before second install starts");
 
   $("install").click();
   await until(() => $("install-status").classList.contains("bad"), "second install failure");
-  assert.equal(card.hidden, true, "card hides when a new install starts and stays hidden on failure");
+  assert.equal(
+    card.hidden,
+    true,
+    "card hides when a new install starts and stays hidden on failure",
+  );
 });
 
 test("post-flash next-steps card stays hidden on polling timeout, Stop waiting, and install failure", async () => {
@@ -2639,7 +3056,11 @@ test("post-flash next-steps card stays hidden on polling timeout, Stop waiting, 
   $to("connect").click();
   await until(() => $to("connect-status").textContent === "Connected.", "timeout connect");
   $to("install").click();
-  await until(() => /Check the Flipper's screen and click Connect/.test($to("install-status").textContent), "poll timeout", 5000);
+  await until(
+    () => /Check the Flipper's screen and click Connect/.test($to("install-status").textContent),
+    "poll timeout",
+    5000,
+  );
   assert.equal($to("post-flash-next-steps").hidden, true, "card stays hidden on timeout");
 
   // 2. Stop waiting (cancelPolling) keeps card hidden
@@ -2710,7 +3131,11 @@ test("pre-flash backup checkbox: defaults checked on Dev with opt-out, downloads
   $("backup-before-install").dispatchEvent(new window.Event("change", { bubbles: true }));
   $("channel-release").click();
   $("channel-dev").click();
-  assert.equal($("backup-before-install").checked, false, "user opt-out persists across channel switches");
+  assert.equal(
+    $("backup-before-install").checked,
+    false,
+    "user opt-out persists across channel switches",
+  );
 
   // Re-check and run install: downloads valid .tgz before installPackage runs.
   flipper.files.set("/int/.bt.settings", new TextEncoder().encode("pairings-data"));
@@ -2734,18 +3159,29 @@ test("pre-flash backup checkbox: defaults checked on Dev with opt-out, downloads
     $("connect").click();
     await until(() => $("connect-status").textContent === "Connected.", "connected");
     $("install").click();
-    await until(() => /restarted into its updater/.test($("install-status").textContent), "install finished", 30000);
+    await until(
+      () => /restarted into its updater/.test($("install-status").textContent),
+      "install finished",
+      30000,
+    );
 
     assert.equal(downloads.length, 1);
     assert.match(downloads[0].filename, /^Testy-int-backup-\d{4}-\d{2}-\d{2}\.tgz$/);
     const gzBytes = new Uint8Array(await downloads[0].blob.arrayBuffer());
     const entries = untar(await gunzip(gzBytes));
-    assert.ok(entries.some((e) => e.name === ".bt.settings" && new TextDecoder().decode(e.data) === "pairings-data"));
+    assert.ok(
+      entries.some(
+        (e) => e.name === ".bt.settings" && new TextDecoder().decode(e.data) === "pairings-data",
+      ),
+    );
     assert.equal(flipper.files.has(INT_BACKUP_TEMP), false, "temp backup cleaned up");
 
     const backupIdx = flipper.received.findIndex((m) => m.content === "storageBackupCreateRequest");
     const updateIdx = flipper.received.findIndex((m) => m.content === "systemUpdateRequest");
-    assert.ok(backupIdx >= 0 && updateIdx > backupIdx, "backupCreate ran before systemUpdateRequest");
+    assert.ok(
+      backupIdx >= 0 && updateIdx > backupIdx,
+      "backupCreate ran before systemUpdateRequest",
+    );
     assert.equal(flipper.rebooted, 2);
   } finally {
     URL.createObjectURL = origCreate;
@@ -2837,36 +3273,74 @@ test("Device Maintenance drawer: gates controls by connection/SD state, backs up
   assert.equal($("maint-restore-dialog").hasAttribute("open"), true);
 
   const badTar = tar([{ name: "../escape.txt", type: "file", data: new Uint8Array([1, 2]) }]);
-  const badFile = { name: "bad.tar", async arrayBuffer() { return badTar.buffer.slice(badTar.byteOffset, badTar.byteOffset + badTar.byteLength); } };
-  Object.defineProperty($("maint-restore-input"), "files", { value: [badFile], configurable: true });
+  const badFile = {
+    name: "bad.tar",
+    async arrayBuffer() {
+      return badTar.buffer.slice(badTar.byteOffset, badTar.byteOffset + badTar.byteLength);
+    },
+  };
+  Object.defineProperty($("maint-restore-input"), "files", {
+    value: [badFile],
+    configurable: true,
+  });
   $("maint-restore-input").dispatchEvent(new window.Event("change", { bubbles: true }));
-  await until(() => /unsafe path/i.test($("maint-restore-error").textContent), "unsafe archive rejected");
+  await until(
+    () => /unsafe path/i.test($("maint-restore-error").textContent),
+    "unsafe archive rejected",
+  );
   assert.equal($("maint-restore-start").disabled, true);
   assert.equal($("maint-restore-input").getAttribute("aria-invalid"), "true");
 
   // Valid .tgz archive -> cancel confirmation sends no restore RPC
-  const restoreTgz = await gzip(tar([{ name: ".bt.settings", type: "file", data: new TextEncoder().encode("restored-bt") }]));
-  const goodFile = { name: "good-backup.tgz", async arrayBuffer() { return restoreTgz.buffer.slice(restoreTgz.byteOffset, restoreTgz.byteOffset + restoreTgz.byteLength); } };
-  Object.defineProperty($("maint-restore-input"), "files", { value: [goodFile], configurable: true });
+  const restoreTgz = await gzip(
+    tar([{ name: ".bt.settings", type: "file", data: new TextEncoder().encode("restored-bt") }]),
+  );
+  const goodFile = {
+    name: "good-backup.tgz",
+    async arrayBuffer() {
+      return restoreTgz.buffer.slice(
+        restoreTgz.byteOffset,
+        restoreTgz.byteOffset + restoreTgz.byteLength,
+      );
+    },
+  };
+  Object.defineProperty($("maint-restore-input"), "files", {
+    value: [goodFile],
+    configurable: true,
+  });
   $("maint-restore-input").dispatchEvent(new window.Event("change", { bubbles: true }));
   await until(() => $("maint-restore-start").disabled === false, "valid archive enabled restore");
   assert.match($("maint-restore-summary").textContent, /1 file/);
 
-  $("maint-restore-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  $("maint-restore-form").dispatchEvent(
+    new window.Event("submit", { bubbles: true, cancelable: true }),
+  );
   await until(() => $("maint-confirm-dialog").hasAttribute("open"), "restore confirm opened");
   $("maint-confirm-cancel").click();
-  assert.equal(flipper.received.some((m) => m.content === "storageBackupRestoreRequest"), false, "cancel sent no restore RPC");
+  assert.equal(
+    flipper.received.some((m) => m.content === "storageBackupRestoreRequest"),
+    false,
+    "cancel sent no restore RPC",
+  );
 
   // Confirm restore -> overwrites /int, cleans temp file, resumes live screen
   $("maint-restore").click();
-  Object.defineProperty($("maint-restore-input"), "files", { value: [goodFile], configurable: true });
+  Object.defineProperty($("maint-restore-input"), "files", {
+    value: [goodFile],
+    configurable: true,
+  });
   $("maint-restore-input").dispatchEvent(new window.Event("change", { bubbles: true }));
   await until(() => $("maint-restore-start").disabled === false, "valid archive enabled restore 2");
-  $("maint-restore-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  $("maint-restore-form").dispatchEvent(
+    new window.Event("submit", { bubbles: true, cancelable: true }),
+  );
   await until(() => $("maint-confirm-dialog").hasAttribute("open"), "restore confirm opened 2");
   $("maint-confirm-ok").click();
 
-  await until(() => /Restored internal storage from good-backup\.tgz/.test($("maint-status").textContent), "maint restore done");
+  await until(
+    () => /Restored internal storage from good-backup\.tgz/.test($("maint-status").textContent),
+    "maint restore done",
+  );
   assert.equal(new TextDecoder().decode(flipper.files.get("/int/.bt.settings")), "restored-bt");
   assert.equal(flipper.files.has(INT_RESTORE_TEMP), false, "restore temp cleaned up");
   await until(() => flipper.streaming === true, "live screen resumed after restore");
@@ -2875,7 +3349,11 @@ test("Device Maintenance drawer: gates controls by connection/SD state, backs up
 test("Device Maintenance drawer: Reboot OS and Factory Reset reconnect via polling; Reboot DFU disconnects with guidance", async () => {
   // 1. Reboot OS -> sends mode 0 and reconnects via post-reboot polling
   let returnedPorts = [];
-  const { $: $os, flipper: osFlipper, proto: osProto } = await openPage({
+  const {
+    $: $os,
+    flipper: osFlipper,
+    proto: osProto,
+  } = await openPage({
     pollConfig: { intervalMs: 20, timeoutMs: 3000 },
     getPorts: () => returnedPorts,
   });
@@ -2890,11 +3368,18 @@ test("Device Maintenance drawer: Reboot OS and Factory Reset reconnect via polli
 
   const freshOsFlipper = new MockFlipper(osProto, { firmwareVersion: "flpw-002" });
   returnedPorts = [fakePort(freshOsFlipper)];
-  await until(() => /Reconnected after reboot/.test($os("install-status").textContent), "reconnected after OS reboot");
+  await until(
+    () => /Reconnected after reboot/.test($os("install-status").textContent),
+    "reconnected after OS reboot",
+  );
   assert.equal($os("device").hidden, false);
 
   // 2. Reboot DFU -> requires confirmation, sends mode 1, disconnects without polling, shows DFU guidance
-  const { $: $dfu, flipper: dfuFlipper, window: dfuWin } = await openPage({
+  const {
+    $: $dfu,
+    flipper: dfuFlipper,
+    window: dfuWin,
+  } = await openPage({
     pollConfig: { intervalMs: 20, timeoutMs: 3000 },
   });
   await until(() => $dfu("release").value === "flpw-test", "dfu releases loaded");
@@ -2907,7 +3392,11 @@ test("Device Maintenance drawer: Reboot OS and Factory Reset reconnect via polli
   await until(() => $dfu("maint-confirm-dialog").hasAttribute("open"), "DFU confirm opened");
   $dfu("maint-confirm-cancel").click();
   assert.equal(dfuFlipper.rebooted, null, "cancelling DFU dialog does not reboot");
-  assert.equal(dfuWin.document.activeElement, $dfu("maint-reboot-dfu"), "focus restored to DFU trigger on cancel");
+  assert.equal(
+    dfuWin.document.activeElement,
+    $dfu("maint-reboot-dfu"),
+    "focus restored to DFU trigger on cancel",
+  );
 
   $dfu("maint-reboot-dfu").click();
   await until(() => $dfu("maint-confirm-dialog").hasAttribute("open"), "DFU confirm opened 2");
@@ -2916,11 +3405,18 @@ test("Device Maintenance drawer: Reboot OS and Factory Reset reconnect via polli
   await until(() => /DFU mode/.test($dfu("connect-status").textContent), "DFU guidance shown");
   assert.equal($dfu("stop-wait").hidden, true, "DFU reboot does not start post-reboot polling");
   assert.equal($dfu("device").hidden, true);
-  assert.ok($dfu("connect-status").querySelector('a[href="/faq/#stuck"]'), "DFU guidance links to Recovery FAQ");
+  assert.ok(
+    $dfu("connect-status").querySelector('a[href="/faq/#stuck"]'),
+    "DFU guidance links to Recovery FAQ",
+  );
 
   // 3. Factory Reset -> requires confirmation, sends PB_Main field 34, starts post-reboot polling and reconnects
   let resetReturnedPorts = [];
-  const { $: $rst, flipper: rstFlipper, proto: rstProto } = await openPage({
+  const {
+    $: $rst,
+    flipper: rstFlipper,
+    proto: rstProto,
+  } = await openPage({
     pollConfig: { intervalMs: 20, timeoutMs: 3000 },
     getPorts: () => resetReturnedPorts,
   });
@@ -2929,12 +3425,18 @@ test("Device Maintenance drawer: Reboot OS and Factory Reset reconnect via polli
   await until(() => $rst("connect-status").textContent === "Connected.", "reset connected");
 
   $rst("maint-factory-reset").click();
-  await until(() => $rst("maint-confirm-dialog").hasAttribute("open"), "factory reset confirm opened");
+  await until(
+    () => $rst("maint-confirm-dialog").hasAttribute("open"),
+    "factory reset confirm opened",
+  );
   $rst("maint-confirm-cancel").click();
   assert.equal(rstFlipper.factoryResetRequested, false, "cancelling factory reset sends no RPC");
 
   $rst("maint-factory-reset").click();
-  await until(() => $rst("maint-confirm-dialog").hasAttribute("open"), "factory reset confirm opened 2");
+  await until(
+    () => $rst("maint-confirm-dialog").hasAttribute("open"),
+    "factory reset confirm opened 2",
+  );
   $rst("maint-confirm-ok").click();
   await until(() => rstFlipper.factoryResetRequested === true, "factory reset RPC field 34 sent");
   await until(() => !$rst("stop-wait").hidden, "post-reboot polling active after factory reset");
@@ -2942,7 +3444,10 @@ test("Device Maintenance drawer: Reboot OS and Factory Reset reconnect via polli
 
   const freshResetFlipper = new MockFlipper(rstProto, { firmwareVersion: "flpw-002" });
   resetReturnedPorts = [fakePort(freshResetFlipper)];
-  await until(() => /Reconnected after factory reset/.test($rst("install-status").textContent), "reconnected after factory reset");
+  await until(
+    () => /Reconnected after factory reset/.test($rst("install-status").textContent),
+    "reconnected after factory reset",
+  );
   assert.equal($rst("device").hidden, false);
 });
 
@@ -3000,7 +3505,10 @@ test("release notes announce loading, loaded, empty, and HTTP 500 states with ar
 
   // 2. Successful load clears aria-busy, renders <h3> under step <h2>, and announces completion.
   resolveNotes();
-  await until(() => notesBody.querySelector("h3")?.textContent === "Highlights", "h3 heading rendered");
+  await until(
+    () => notesBody.querySelector("h3")?.textContent === "Highlights",
+    "h3 heading rendered",
+  );
   assert.equal(notesBody.getAttribute("aria-busy"), null);
   assert.equal(notesBody.querySelector("h4"), null);
   const stepHeading = $("step-firmware").querySelector("h2");
@@ -3012,7 +3520,10 @@ test("release notes announce loading, loaded, empty, and HTTP 500 states with ar
   $("release").dispatchEvent(new window.Event("change"));
   assert.equal(notesBody.getAttribute("aria-busy"), "true");
   assert.equal($("a11y-announce-polite")?.textContent, "Loading release notes…");
-  await until(() => notesBody.textContent.trim() === "No release notes provided.", "empty notes rendered");
+  await until(
+    () => notesBody.textContent.trim() === "No release notes provided.",
+    "empty notes rendered",
+  );
   assert.equal(notesBody.getAttribute("aria-busy"), null);
   assert.equal($("a11y-announce-polite")?.textContent, "No release notes provided.");
 
@@ -3024,7 +3535,10 @@ test("release notes announce loading, loaded, empty, and HTTP 500 states with ar
   $("release").dispatchEvent(new window.Event("change"));
   assert.equal(notesBody.getAttribute("aria-busy"), "true");
   assert.equal($("a11y-announce-polite")?.textContent, "Loading release notes…");
-  await until(() => notesBody.querySelector("button.btn-inline")?.textContent === "Retry", "error state rendered");
+  await until(
+    () => notesBody.querySelector("button.btn-inline")?.textContent === "Retry",
+    "error state rendered",
+  );
   assert.match(notesBody.textContent, /Couldn't load release notes\./);
   assert.equal(notesBody.getAttribute("aria-busy"), null);
   assert.equal($("a11y-announce-polite")?.textContent, "Couldn't load release notes.");
@@ -3109,7 +3623,11 @@ test("release notes stay silent for stale tag, closed details, and dev channel r
   $("a11y-announce-polite").textContent = "Sentinel";
   resolveA();
   await new Promise((r) => setTimeout(r, 30));
-  assert.equal($("a11y-announce-polite").textContent, "Sentinel", "closed details must not announce error");
+  assert.equal(
+    $("a11y-announce-polite").textContent,
+    "Sentinel",
+    "closed details must not announce error",
+  );
 
   // Reopen on flpw-001, then switch to dev channel before flpw-001 resolves.
   $("release").value = "flpw-001";
@@ -3124,7 +3642,11 @@ test("release notes stay silent for stale tag, closed details, and dev channel r
   $("a11y-announce-polite").textContent = "Dev sentinel";
   resolveB();
   await new Promise((r) => setTimeout(r, 30));
-  assert.equal($("a11y-announce-polite").textContent, "Dev sentinel", "dev channel must suppress stale release notes announcement");
+  assert.equal(
+    $("a11y-announce-polite").textContent,
+    "Dev sentinel",
+    "dev channel must suppress stale release notes announcement",
+  );
 });
 
 test("copy-channel-url focuses and selects URL when clipboard is missing or rejects", async () => {
@@ -3196,7 +3718,10 @@ test("?channel=dev and ?channel=release override localStorage without overwritin
 
   // ?channel=DEV (case-insensitive) overrides saved "release" channel without persisting to localStorage.
   const devPage = await openPage({ query: "?channel=DEV", savedChannel: "release", releases });
-  await until(() => /flpw-dev-abc1234/.test(devPage.$("dev-build-title").textContent), "dev channel active");
+  await until(
+    () => /flpw-dev-abc1234/.test(devPage.$("dev-build-title").textContent),
+    "dev channel active",
+  );
   assert.equal(devPage.$("channel-dev").getAttribute("aria-pressed"), "true");
   assert.equal(devPage.$("channel-release").getAttribute("aria-pressed"), "false");
   assert.equal(devPage.window.localStorage.getItem("flipware-channel"), "release");
@@ -3284,32 +3809,51 @@ test("valid HTTPS ?url= downloads and unpacks custom .tgz with unverified warnin
   });
 
   await until(
-    () => $("package-status").className.includes("warn") && $("package-status").textContent.includes(customUrl),
+    () =>
+      $("package-status").className.includes("warn") &&
+      $("package-status").textContent.includes(customUrl),
     "custom URL package prepared",
   );
   assert.ok(fetches.includes(customUrl), "fetches the custom bundle URL");
-  assert.ok(!fetches.some((u) => u.startsWith("/api/download/")), "does not fetch official release downloads");
+  assert.ok(
+    !fetches.some((u) => u.startsWith("/api/download/")),
+    "does not fetch official release downloads",
+  );
   assert.match($("package-status").textContent, /Unverified source/);
   assert.match($("package-status").textContent, /flipper-z-f7-update-custom\.tgz/);
 
   // Connect and install the custom URL bundle.
   $("connect").click();
   await until(() => $("connect-status").textContent === "Connected.", "connect");
-  assert.equal($("version-status").hidden, true, "official version comparison stays hidden for custom URL");
+  assert.equal(
+    $("version-status").hidden,
+    true,
+    "official version comparison stays hidden for custom URL",
+  );
   assert.equal($("install").disabled, false);
 
   $("install").click();
-  await until(() => /restarted into its updater/.test($("install-status").textContent), "custom URL install", 30000);
+  await until(
+    () => /restarted into its updater/.test($("install-status").textContent),
+    "custom URL install",
+    30000,
+  );
   assert.equal(flipper.rebooted, 2);
   assert.equal(flipper.updateRequested, "/ext/update/f7-update-test/update.fuf");
-  assert.ok(!fetches.some((u) => u.startsWith("/api/download/")), "install uses custom URL bundle instead of official release");
+  assert.ok(
+    !fetches.some((u) => u.startsWith("/api/download/")),
+    "install uses custom URL bundle instead of official release",
+  );
 
   // Switching to Dev channel clears ?url= and sets ?channel=dev.
   const devSwitch = await openPage({
     query: `?url=${encodeURIComponent(customUrl)}`,
     customFetchHandler: async (reqUrl) => (reqUrl === customUrl ? new Response(tgz) : null),
   });
-  await until(() => devSwitch.$("package-status").textContent.includes(customUrl), "custom URL ready before switch");
+  await until(
+    () => devSwitch.$("package-status").textContent.includes(customUrl),
+    "custom URL ready before switch",
+  );
   devSwitch.$("channel-dev").click();
   const paramsAfterDev = new URLSearchParams(devSwitch.window.location.search);
   assert.equal(paramsAfterDev.get("channel"), "dev");
@@ -3322,7 +3866,9 @@ test("valid HTTPS ?url= downloads and unpacks custom .tgz with unverified warnin
     customFetchHandler: async (reqUrl) => (reqUrl === localUrl ? new Response(tgz) : null),
   });
   await until(
-    () => localPage.$("package-status").className.includes("warn") && localPage.$("package-status").textContent.includes(localUrl),
+    () =>
+      localPage.$("package-status").className.includes("warn") &&
+      localPage.$("package-status").textContent.includes(localUrl),
     "localhost http custom URL prepared",
   );
   assert.ok(localPage.fetches.includes(localUrl));
@@ -3364,7 +3910,10 @@ test("invalid ?url= schemes are rejected without fetching, and CORS or HTTP erro
       return null;
     },
   });
-  await until(() => httpErrPage.$("package-status").className.includes("bad"), "HTTP 404 error shown");
+  await until(
+    () => httpErrPage.$("package-status").className.includes("bad"),
+    "HTTP 404 error shown",
+  );
   assert.match(httpErrPage.$("package-status").textContent, /HTTP 404/);
   assert.match(httpErrPage.$("package-status").textContent, /local package/i);
 });
@@ -3395,5 +3944,3 @@ test("/update/ hideDevice transfers focus from #device to #connect on unexpected
   await until(() => $("device").hidden === true, "device hidden on second disconnect");
   assert.equal(doc.activeElement, $("release"), "external focus outside #device is preserved");
 });
-
-

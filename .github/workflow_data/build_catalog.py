@@ -119,8 +119,12 @@ def build_fap_with_ufbt(entry: dict, work_dir: Path) -> Path:
         )
     repo_dir.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "init"], cwd=repo_dir, check=True)
-    subprocess.run(["git", "remote", "add", "origin", entry["repo"]], cwd=repo_dir, check=True)
-    subprocess.run(["git", "fetch", "--depth", "1", "origin", ref], cwd=repo_dir, check=True)
+    subprocess.run(
+        ["git", "remote", "add", "origin", entry["repo"]], cwd=repo_dir, check=True
+    )
+    subprocess.run(
+        ["git", "fetch", "--depth", "1", "origin", ref], cwd=repo_dir, check=True
+    )
     subprocess.run(["git", "checkout", "FETCH_HEAD"], cwd=repo_dir, check=True)
     app_dir = repo_dir / (entry.get("app_dir") or ".")
     if not app_dir.is_dir():

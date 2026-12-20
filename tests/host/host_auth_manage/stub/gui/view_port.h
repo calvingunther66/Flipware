@@ -3,8 +3,16 @@
 typedef struct Canvas Canvas;
 typedef struct ViewPort ViewPort;
 typedef struct InputEvent InputEvent;
-typedef enum { FontPrimary, FontSecondary, FontKeyboard } Font;
-typedef enum { AlignCenter, AlignTop, AlignBottom } Align;
+typedef enum {
+    FontPrimary,
+    FontSecondary,
+    FontKeyboard
+} Font;
+typedef enum {
+    AlignCenter,
+    AlignTop,
+    AlignBottom
+} Align;
 typedef void (*ViewPortDrawCallback)(Canvas* canvas, void* context);
 typedef void (*ViewPortInputCallback)(InputEvent* event, void* context);
 ViewPort* view_port_alloc(void);

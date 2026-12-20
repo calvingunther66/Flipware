@@ -400,7 +400,10 @@ test("PIN-locked Flipper shows actionable NoCliError message with inline Retry a
   flipper.opts.locked = false;
   retryBtn.focus();
   retryBtn.click();
-  await until(() => !$("explorer").hidden && $("connect-status").textContent === "Connected.", "connected via Retry");
+  await until(
+    () => !$("explorer").hidden && $("connect-status").textContent === "Connected.",
+    "connected via Retry",
+  );
   assert.equal(window.document.activeElement, $("disconnect"));
 });
 
@@ -425,17 +428,29 @@ test("USB request and port-open failures on /files/ render inline Retry and Trou
   await until(() => $("connect-status").className.includes("bad"), "request stage error");
   assert.match($("connect-status").textContent, /Couldn't open the list of USB devices:/);
   assert.equal($("connect-status").querySelector("button.btn-inline")?.textContent, "Retry");
-  assert.equal($("connect-status").querySelector('a.status-link[href="/faq/#no-answer"]')?.textContent, "Troubleshooting FAQ");
+  assert.equal(
+    $("connect-status").querySelector('a.status-link[href="/faq/#no-answer"]')?.textContent,
+    "Troubleshooting FAQ",
+  );
 
   mode = "open";
   $("connect-status").querySelector("button.btn-inline").click();
-  await until(() => /already in use|another app|tab/i.test($("connect-status").textContent), "open stage error");
+  await until(
+    () => /already in use|another app|tab/i.test($("connect-status").textContent),
+    "open stage error",
+  );
   assert.equal($("connect-status").querySelector("button.btn-inline")?.textContent, "Retry");
-  assert.equal($("connect-status").querySelector('a.status-link[href="/faq/#no-answer"]')?.textContent, "Troubleshooting FAQ");
+  assert.equal(
+    $("connect-status").querySelector('a.status-link[href="/faq/#no-answer"]')?.textContent,
+    "Troubleshooting FAQ",
+  );
 
   mode = "ok";
   $("connect-status").querySelector("button.btn-inline").click();
-  await until(() => !$("explorer").hidden && $("connect-status").textContent === "Connected.", "recovered on Retry");
+  await until(
+    () => !$("explorer").hidden && $("connect-status").textContent === "Connected.",
+    "recovered on Retry",
+  );
 });
 
 test("exposes accessible labels, hidden separators, select-all indeterminate state, and modal error semantics", async () => {
@@ -3397,9 +3412,14 @@ test("select-all toggles update checkboxes and row-selected in place without reb
   await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
 
   // Navigate into /ext/subghz so a parent ".." row (without checkbox) is present
-  const subghzBtn = [...doc.querySelectorAll(".entry-link")].find((b) => b.textContent === "subghz/");
+  const subghzBtn = [...doc.querySelectorAll(".entry-link")].find(
+    (b) => b.textContent === "subghz/",
+  );
   subghzBtn.click();
-  await until(() => $("dropzone").textContent.endsWith("to /ext/subghz"), "navigated to /ext/subghz");
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext/subghz"),
+    "navigated to /ext/subghz",
+  );
 
   const initialRows = [...$("file-list").querySelectorAll("tr")];
   const initialCbs = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
@@ -3415,14 +3435,26 @@ test("select-all toggles update checkboxes and row-selected in place without reb
   const cbsAfterSelect = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
   assert.equal(rowsAfterSelect.length, initialRows.length);
   for (let i = 0; i < initialRows.length; i++) {
-    assert.strictEqual(rowsAfterSelect[i], initialRows[i], `row ${i} element reference preserved on select-all`);
+    assert.strictEqual(
+      rowsAfterSelect[i],
+      initialRows[i],
+      `row ${i} element reference preserved on select-all`,
+    );
   }
   for (let i = 0; i < initialCbs.length; i++) {
-    assert.strictEqual(cbsAfterSelect[i], initialCbs[i], `checkbox ${i} element reference preserved on select-all`);
+    assert.strictEqual(
+      cbsAfterSelect[i],
+      initialCbs[i],
+      `checkbox ${i} element reference preserved on select-all`,
+    );
     assert.equal(cbsAfterSelect[i].checked, true);
     assert.equal(cbsAfterSelect[i].closest("tr").classList.contains("row-selected"), true);
   }
-  assert.equal(initialRows[0].classList.contains("row-selected"), false, "parent .. row is skipped");
+  assert.equal(
+    initialRows[0].classList.contains("row-selected"),
+    false,
+    "parent .. row is skipped",
+  );
   assert.equal($("delete-selected-btn").hidden, false);
   assert.equal($("delete-selected-btn").textContent, "Delete selected (3)");
 
@@ -3433,10 +3465,18 @@ test("select-all toggles update checkboxes and row-selected in place without reb
   const rowsAfterDeselect = [...$("file-list").querySelectorAll("tr")];
   const cbsAfterDeselect = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
   for (let i = 0; i < initialRows.length; i++) {
-    assert.strictEqual(rowsAfterDeselect[i], initialRows[i], `row ${i} element reference preserved on deselect-all`);
+    assert.strictEqual(
+      rowsAfterDeselect[i],
+      initialRows[i],
+      `row ${i} element reference preserved on deselect-all`,
+    );
   }
   for (let i = 0; i < initialCbs.length; i++) {
-    assert.strictEqual(cbsAfterDeselect[i], initialCbs[i], `checkbox ${i} element reference preserved on deselect-all`);
+    assert.strictEqual(
+      cbsAfterDeselect[i],
+      initialCbs[i],
+      `checkbox ${i} element reference preserved on deselect-all`,
+    );
     assert.equal(cbsAfterDeselect[i].checked, false);
     assert.equal(cbsAfterDeselect[i].closest("tr").classList.contains("row-selected"), false);
   }
@@ -3495,12 +3535,20 @@ test("read-only runBusy download disables controls in place and preserves row el
     assert.strictEqual(afterRows[i], initialRows[i], `row ${i} preserved after read-only download`);
   }
   for (let i = 0; i < initialCbs.length; i++) {
-    assert.strictEqual(afterCbs[i], initialCbs[i], `checkbox ${i} preserved after read-only download`);
+    assert.strictEqual(
+      afterCbs[i],
+      initialCbs[i],
+      `checkbox ${i} preserved after read-only download`,
+    );
   }
   for (const el of $("file-list").querySelectorAll("button, input")) {
     assert.equal(el.disabled, false, "row controls re-enabled after download");
   }
-  assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true, "current breadcrumb stays disabled");
+  assert.equal(
+    doc.querySelector('.crumb-btn[aria-current="location"]').disabled,
+    true,
+    "current breadcrumb stays disabled",
+  );
   assert.strictEqual(doc.activeElement, dlBtn, "focus restored to exact same download button node");
 });
 
@@ -3512,7 +3560,9 @@ test("navigateTo and switchRoot disable controls in place while busy, rebuild on
   await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
 
   // Navigate into /ext/subghz first so we have both ancestor and current breadcrumbs
-  const subghzBtn = [...doc.querySelectorAll(".entry-link")].find((b) => b.textContent === "subghz/");
+  const subghzBtn = [...doc.querySelectorAll(".entry-link")].find(
+    (b) => b.textContent === "subghz/",
+  );
   subghzBtn.click();
   await until(() => $("dropzone").textContent.endsWith("to /ext/subghz"), "in /ext/subghz");
 
@@ -3550,7 +3600,9 @@ test("navigateTo and switchRoot disable controls in place while busy, rebuild on
   listBuildCount = 0;
   mode = "hold";
   releasePending = null;
-  const capturedBtn = [...doc.querySelectorAll(".entry-link")].find((b) => b.textContent === "captured/");
+  const capturedBtn = [...doc.querySelectorAll(".entry-link")].find(
+    (b) => b.textContent === "captured/",
+  );
   capturedBtn.click();
   await until(() => releasePending !== null, "navigateTo list request held");
 
@@ -3558,7 +3610,11 @@ test("navigateTo and switchRoot disable controls in place while busy, rebuild on
   const rowsWhileNavBusy = [...$("file-list").querySelectorAll("tr")];
   assert.equal(rowsWhileNavBusy.length, rowsBeforeNav.length);
   for (let i = 0; i < rowsBeforeNav.length; i++) {
-    assert.strictEqual(rowsWhileNavBusy[i], rowsBeforeNav[i], `row ${i} preserved while navigateTo is busy`);
+    assert.strictEqual(
+      rowsWhileNavBusy[i],
+      rowsBeforeNav[i],
+      `row ${i} preserved while navigateTo is busy`,
+    );
   }
   assert.equal(extCrumb.disabled, true, "ancestor breadcrumb disabled while navigateTo is busy");
   assert.equal(subghzCrumb.disabled, true, "current breadcrumb stays disabled while busy");
@@ -3568,8 +3624,16 @@ test("navigateTo and switchRoot disable controls in place while busy, rebuild on
 
   mode = "passthrough";
   releasePending();
-  await until(() => $("dropzone").textContent.endsWith("to /ext/subghz/captured") && !$("refresh-btn").disabled, "navigated to /ext/subghz/captured");
-  assert.equal(listBuildCount, 1, "navigateTo rebuilds table exactly once after loadDirectory resolves");
+  await until(
+    () =>
+      $("dropzone").textContent.endsWith("to /ext/subghz/captured") && !$("refresh-btn").disabled,
+    "navigated to /ext/subghz/captured",
+  );
+  assert.equal(
+    listBuildCount,
+    1,
+    "navigateTo rebuilds table exactly once after loadDirectory resolves",
+  );
   assert.equal(doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext"]').disabled, false);
   assert.equal(doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext/subghz"]').disabled, false);
   assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true);
@@ -3579,15 +3643,30 @@ test("navigateTo and switchRoot disable controls in place while busy, rebuild on
   listBuildCount = 0;
   mode = "fail";
   doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext/subghz"]').click();
-  await until(() => $("files-status").classList.contains("bad") && !$("refresh-btn").disabled, "navigateTo error handled");
+  await until(
+    () => $("files-status").classList.contains("bad") && !$("refresh-btn").disabled,
+    "navigateTo error handled",
+  );
 
   assert.equal(listBuildCount, 0, "failed navigateTo does not rebuild table");
   const rowsAfterNavErr = [...$("file-list").querySelectorAll("tr")];
   for (let i = 0; i < rowsBeforeNavErr.length; i++) {
-    assert.strictEqual(rowsAfterNavErr[i], rowsBeforeNavErr[i], `row ${i} preserved after failed navigateTo`);
+    assert.strictEqual(
+      rowsAfterNavErr[i],
+      rowsBeforeNavErr[i],
+      `row ${i} preserved after failed navigateTo`,
+    );
   }
-  assert.equal(doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext/subghz"]').disabled, false, "ancestor breadcrumb re-enabled after failed navigateTo");
-  assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true, "current breadcrumb stays disabled after failed navigateTo");
+  assert.equal(
+    doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext/subghz"]').disabled,
+    false,
+    "ancestor breadcrumb re-enabled after failed navigateTo",
+  );
+  assert.equal(
+    doc.querySelector('.crumb-btn[aria-current="location"]').disabled,
+    true,
+    "current breadcrumb stays disabled after failed navigateTo",
+  );
   for (const el of $("file-list").querySelectorAll("button, input")) {
     assert.equal(el.disabled, false, "row controls re-enabled after failed navigateTo");
   }
@@ -3596,17 +3675,36 @@ test("navigateTo and switchRoot disable controls in place while busy, rebuild on
   listBuildCount = 0;
   mode = "fail";
   $("root-int").click();
-  await until(() => $("files-status").classList.contains("bad") && !$("root-ext").disabled, "switchRoot error handled");
+  await until(
+    () => $("files-status").classList.contains("bad") && !$("root-ext").disabled,
+    "switchRoot error handled",
+  );
 
   assert.equal(listBuildCount, 0, "failed switchRoot does not rebuild table");
-  assert.equal($("root-ext").getAttribute("aria-pressed"), "true", "root restored to /ext after failed switchRoot");
+  assert.equal(
+    $("root-ext").getAttribute("aria-pressed"),
+    "true",
+    "root restored to /ext after failed switchRoot",
+  );
   assert.equal($("root-int").getAttribute("aria-pressed"), "false");
   const rowsAfterRootErr = [...$("file-list").querySelectorAll("tr")];
   for (let i = 0; i < rowsBeforeNavErr.length; i++) {
-    assert.strictEqual(rowsAfterRootErr[i], rowsBeforeNavErr[i], `row ${i} preserved after failed switchRoot`);
+    assert.strictEqual(
+      rowsAfterRootErr[i],
+      rowsBeforeNavErr[i],
+      `row ${i} preserved after failed switchRoot`,
+    );
   }
-  assert.equal(doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext"]').disabled, false, "ancestor breadcrumb re-enabled after failed switchRoot");
-  assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true, "current breadcrumb stays disabled after failed switchRoot");
+  assert.equal(
+    doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext"]').disabled,
+    false,
+    "ancestor breadcrumb re-enabled after failed switchRoot",
+  );
+  assert.equal(
+    doc.querySelector('.crumb-btn[aria-current="location"]').disabled,
+    true,
+    "current breadcrumb stays disabled after failed switchRoot",
+  );
 
   // 4. switchRoot success: disables controls in place while busy, then rebuilds once
   listBuildCount = 0;
@@ -3617,7 +3715,11 @@ test("navigateTo and switchRoot disable controls in place while busy, rebuild on
 
   assert.equal(listBuildCount, 0, "switchRoot does not rebuild table while busy");
   for (let i = 0; i < rowsBeforeNavErr.length; i++) {
-    assert.strictEqual($("file-list").querySelectorAll("tr")[i], rowsBeforeNavErr[i], `row ${i} preserved while switchRoot is busy`);
+    assert.strictEqual(
+      $("file-list").querySelectorAll("tr")[i],
+      rowsBeforeNavErr[i],
+      `row ${i} preserved while switchRoot is busy`,
+    );
   }
   assert.equal(doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext"]').disabled, true);
   assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true);
@@ -3627,8 +3729,15 @@ test("navigateTo and switchRoot disable controls in place while busy, rebuild on
 
   mode = "passthrough";
   releasePending();
-  await until(() => $("dropzone").textContent.endsWith("to /int") && !$("refresh-btn").disabled, "switched to /int");
-  assert.equal(listBuildCount, 1, "switchRoot rebuilds table exactly once after loadDirectory resolves");
+  await until(
+    () => $("dropzone").textContent.endsWith("to /int") && !$("refresh-btn").disabled,
+    "switched to /int",
+  );
+  assert.equal(
+    listBuildCount,
+    1,
+    "switchRoot rebuilds table exactly once after loadDirectory resolves",
+  );
   assert.equal($("root-int").getAttribute("aria-pressed"), "true");
   assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true);
 });
@@ -3654,12 +3763,21 @@ test("announces polite directory status for refresh, repeated refresh, hidden to
 
   // Initial connection must not emit a polite directory announcement
   const initialPolite = $("a11y-announce-polite");
-  assert.equal(initialPolite ? initialPolite.textContent : "", "", "no polite directory announcement on initial connect");
+  assert.equal(
+    initialPolite ? initialPolite.textContent : "",
+    "",
+    "no polite directory announcement on initial connect",
+  );
 
   // 1. Refresh announces current path and visible item count while preserving focus
   $("refresh-btn").focus();
   $("refresh-btn").click();
-  await until(() => !$("refresh-btn").disabled && $("a11y-announce-polite")?.textContent === "Refreshed /ext. 5 items.", "first refresh announced");
+  await until(
+    () =>
+      !$("refresh-btn").disabled &&
+      $("a11y-announce-polite")?.textContent === "Refreshed /ext. 5 items.",
+    "first refresh announced",
+  );
   const politeEl = $("a11y-announce-polite");
   assert.equal(politeEl.getAttribute("role"), "status");
   assert.equal(politeEl.getAttribute("aria-live"), "polite");
@@ -3674,12 +3792,23 @@ test("announces polite directory status for refresh, repeated refresh, hidden to
   refreshObserver.observe(politeEl, { childList: true, characterData: true, subtree: true });
   $("refresh-btn").click();
   await until(
-    () => !$("refresh-btn").disabled && refreshMutations.includes("") && politeEl.textContent === "Refreshed /ext. 5 items.",
+    () =>
+      !$("refresh-btn").disabled &&
+      refreshMutations.includes("") &&
+      politeEl.textContent === "Refreshed /ext. 5 items.",
     "repeated refresh forced re-announcement",
   );
   refreshObserver.disconnect();
-  assert.deepEqual(refreshMutations.slice(-2), ["", "Refreshed /ext. 5 items."], "forced refresh clears then rewrites status text");
-  assert.equal(doc.activeElement, $("refresh-btn"), "focus remains on #refresh-btn after second refresh");
+  assert.deepEqual(
+    refreshMutations.slice(-2),
+    ["", "Refreshed /ext. 5 items."],
+    "forced refresh clears then rewrites status text",
+  );
+  assert.equal(
+    doc.activeElement,
+    $("refresh-btn"),
+    "focus remains on #refresh-btn after second refresh",
+  );
 
   // 2. Hidden files toggle announces shown/hidden state, visible count, and deselected hidden items
   $("toggle-hidden-btn").click();
@@ -3709,41 +3838,67 @@ test("announces polite directory status for refresh, repeated refresh, hidden to
 
   // 3. Navigating into a subfolder, pressing Backspace, opening singular/empty/hidden-only folders, and clicking breadcrumb
   doc.querySelector('[data-focus-key="entry:/ext/subghz:open"]').click();
-  await until(() => $("dropzone").textContent.endsWith("to /ext/subghz") && !$("refresh-btn").disabled, "opened /ext/subghz");
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext/subghz") && !$("refresh-btn").disabled,
+    "opened /ext/subghz",
+  );
   assert.equal(politeEl.textContent, "Opened /ext/subghz. 3 items.");
 
   // Backspace navigates back to parent folder and announces it
   const parentLink = doc.querySelector('[data-focus-key="entry:..:open"]');
   parentLink.focus();
-  parentLink.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
-  await until(() => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled, "Backspace to /ext");
+  parentLink.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }),
+  );
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled,
+    "Backspace to /ext",
+  );
   assert.equal(politeEl.textContent, "Opened /ext. 5 items.");
 
   // Single-item folder uses singular "1 item."
   doc.querySelector('[data-focus-key="entry:/ext/single_dir:open"]').click();
-  await until(() => $("dropzone").textContent.endsWith("to /ext/single_dir") && !$("refresh-btn").disabled, "opened /ext/single_dir");
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext/single_dir") && !$("refresh-btn").disabled,
+    "opened /ext/single_dir",
+  );
   assert.equal(politeEl.textContent, "Opened /ext/single_dir. 1 item.");
   doc.querySelector('[data-focus-key="entry:..:open"]').click();
-  await until(() => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled, "parent row from single_dir to /ext");
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled,
+    "parent row from single_dir to /ext",
+  );
   assert.equal(politeEl.textContent, "Opened /ext. 5 items.");
 
   // Empty folder announcement matches visible tr.empty-row text
   doc.querySelector('[data-focus-key="entry:/ext/empty_dir:open"]').click();
-  await until(() => $("dropzone").textContent.endsWith("to /ext/empty_dir") && !$("refresh-btn").disabled, "opened /ext/empty_dir");
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext/empty_dir") && !$("refresh-btn").disabled,
+    "opened /ext/empty_dir",
+  );
   const emptyRowText = $("file-list").querySelector("tr.empty-row").textContent;
   assert.equal(emptyRowText, "This folder is empty.");
   assert.equal(politeEl.textContent, `Opened /ext/empty_dir. ${emptyRowText}`);
 
   // Parent row ".." navigates back to /ext
   doc.querySelector('[data-focus-key="entry:..:open"]').click();
-  await until(() => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled, "parent row to /ext");
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled,
+    "parent row to /ext",
+  );
   assert.equal(politeEl.textContent, "Opened /ext. 5 items.");
 
   // Hidden-only folder announcement matches visible tr.empty-row text
   doc.querySelector('[data-focus-key="entry:/ext/hidden_only:open"]').click();
-  await until(() => $("dropzone").textContent.endsWith("to /ext/hidden_only") && !$("refresh-btn").disabled, "opened /ext/hidden_only");
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext/hidden_only") && !$("refresh-btn").disabled,
+    "opened /ext/hidden_only",
+  );
   const hiddenOnlyRowText = $("file-list").querySelector("tr.empty-row").textContent;
-  assert.equal(hiddenOnlyRowText, "No visible items (2 hidden items). Enable Hidden files to view them.");
+  assert.equal(
+    hiddenOnlyRowText,
+    "No visible items (2 hidden items). Enable Hidden files to view them.",
+  );
   assert.equal(politeEl.textContent, `Opened /ext/hidden_only. ${hiddenOnlyRowText}`);
 
   // Toggling hidden files inside hidden-only folder reveals items and then restores hidden hint
@@ -3754,19 +3909,28 @@ test("announces polite directory status for refresh, repeated refresh, hidden to
 
   // Breadcrumb click navigates to /ext and announces it
   doc.querySelector('[data-focus-key="crumb:/ext"]').click();
-  await until(() => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled, "breadcrumb to /ext");
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled,
+    "breadcrumb to /ext",
+  );
   assert.equal(politeEl.textContent, "Opened /ext. 5 items.");
 
   // 4. Switching storage roots announces root name and item summary
   $("root-int").click();
-  await until(() => $("root-int").getAttribute("aria-pressed") === "true" && !$("refresh-btn").disabled, "switched to /int");
+  await until(
+    () => $("root-int").getAttribute("aria-pressed") === "true" && !$("refresh-btn").disabled,
+    "switched to /int",
+  );
   assert.equal(
     politeEl.textContent,
     "Switched to Internal (/int). No visible items (1 hidden item). Enable Hidden files to view them.",
   );
 
   $("root-ext").click();
-  await until(() => $("root-ext").getAttribute("aria-pressed") === "true" && !$("refresh-btn").disabled, "switched back to /ext");
+  await until(
+    () => $("root-ext").getAttribute("aria-pressed") === "true" && !$("refresh-btn").disabled,
+    "switched back to /ext",
+  );
   assert.equal(politeEl.textContent, "Switched to SD card (/ext). 5 items.");
 });
 
@@ -3779,7 +3943,12 @@ test("does not emit polite success announcements when refresh, navigation, or ro
 
   // Perform one successful refresh to ensure #a11y-announce-polite is mounted
   $("refresh-btn").click();
-  await until(() => !$("refresh-btn").disabled && $("a11y-announce-polite")?.textContent === "Refreshed /ext. 2 items.", "baseline refresh");
+  await until(
+    () =>
+      !$("refresh-btn").disabled &&
+      $("a11y-announce-polite")?.textContent === "Refreshed /ext. 2 items.",
+    "baseline refresh",
+  );
   const politeEl = $("a11y-announce-polite");
 
   const errorPhaseMutations = [];
@@ -3800,19 +3969,44 @@ test("does not emit polite success announcements when refresh, navigation, or ro
 
   // 1. Refresh RPC error
   $("refresh-btn").click();
-  await until(() => !$("refresh-btn").disabled && $("files-status").classList.contains("bad"), "refresh error shown");
-  assert.equal(errorPhaseMutations.length, 0, "refresh error must not emit polite success announcement");
+  await until(
+    () => !$("refresh-btn").disabled && $("files-status").classList.contains("bad"),
+    "refresh error shown",
+  );
+  assert.equal(
+    errorPhaseMutations.length,
+    0,
+    "refresh error must not emit polite success announcement",
+  );
 
   // 2. Folder navigation RPC error
   doc.querySelector('[data-focus-key="entry:/ext/subghz:open"]').click();
-  await until(() => !$("refresh-btn").disabled && $("files-status").classList.contains("bad"), "navigate error shown");
-  assert.equal(errorPhaseMutations.length, 0, "navigate error must not emit polite success announcement");
+  await until(
+    () => !$("refresh-btn").disabled && $("files-status").classList.contains("bad"),
+    "navigate error shown",
+  );
+  assert.equal(
+    errorPhaseMutations.length,
+    0,
+    "navigate error must not emit polite success announcement",
+  );
 
   // 3. Storage root switch RPC error
   $("root-int").click();
-  await until(() => !$("refresh-btn").disabled && $("files-status").classList.contains("bad"), "switchRoot error shown");
-  assert.equal($("root-ext").getAttribute("aria-pressed"), "true", "root reverted to /ext after error");
-  assert.equal(errorPhaseMutations.length, 0, "switchRoot error must not emit polite success announcement");
+  await until(
+    () => !$("refresh-btn").disabled && $("files-status").classList.contains("bad"),
+    "switchRoot error shown",
+  );
+  assert.equal(
+    $("root-ext").getAttribute("aria-pressed"),
+    "true",
+    "root reverted to /ext after error",
+  );
+  assert.equal(
+    errorPhaseMutations.length,
+    0,
+    "switchRoot error must not emit polite success announcement",
+  );
 
   observer.disconnect();
 });
@@ -3830,7 +4024,9 @@ test("unexpected USB disconnect keeps dirty editor open with Download copy, Copy
   await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
 
   // Open /ext/readme.txt and make unsaved edits
-  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("readme.txt"));
+  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("readme.txt"),
+  );
   readmeRow.querySelector(".entry-file-link").click();
   await until(() => $("editor-dialog").hasAttribute("open"), "editor opened");
   assert.equal($("editor-disconnect-banner").hidden, true);
@@ -3844,18 +4040,29 @@ test("unexpected USB disconnect keeps dirty editor open with Download copy, Copy
   // Trigger unexpected USB disconnect (simulates USB cable loss / device reset to CLI mode)
   getPort().disconnect();
   flipper.mode = "text";
-  await until(() => !$("empty-state").hidden && !$("editor-disconnect-banner").hidden, "unexpected disconnect banner shown");
+  await until(
+    () => !$("empty-state").hidden && !$("editor-disconnect-banner").hidden,
+    "unexpected disconnect banner shown",
+  );
 
   // Editor stays open with unsaved text intact, Save disabled, and beforeunload guard still active
   assert.equal($("editor-dialog").hasAttribute("open"), true);
   assert.equal($("editor-textarea").value, editedText);
   assert.equal($("editor-save").disabled, true);
   assert.equal($("editor-close").disabled, false);
-  assert.equal($("editor-dialog").contains(window.document.activeElement), true, "focus stays inside editor dialog on disconnect");
+  assert.equal(
+    $("editor-dialog").contains(window.document.activeElement),
+    true,
+    "focus stays inside editor dialog on disconnect",
+  );
 
   const unloadEvt = new window.Event("beforeunload", { cancelable: true });
   window.dispatchEvent(unloadEvt);
-  assert.equal(unloadEvt.defaultPrevented, true, "beforeunload guard stays active while disconnected dirty editor is open");
+  assert.equal(
+    unloadEvt.defaultPrevented,
+    true,
+    "beforeunload guard stays active while disconnected dirty editor is open",
+  );
 
   // Download copy exports exact UTF-8 text using original filename
   $("editor-download-copy").click();
@@ -3873,14 +4080,26 @@ test("unexpected USB disconnect keeps dirty editor open with Download copy, Copy
   // Reconnect from banner keeps editor open, hides banner, re-enables Save, keeps focus inside dialog
   $("editor-reconnect").focus();
   $("editor-reconnect").click();
-  await until(() => $("editor-disconnect-banner").hidden && !$("editor-save").disabled, "reconnected from editor banner");
+  await until(
+    () => $("editor-disconnect-banner").hidden && !$("editor-save").disabled,
+    "reconnected from editor banner",
+  );
   assert.equal($("editor-dialog").hasAttribute("open"), true);
   assert.equal($("editor-textarea").value, editedText);
-  assert.equal($("editor-dialog").contains(window.document.activeElement), true, "focus remains inside editor dialog after reconnect");
+  assert.equal(
+    $("editor-dialog").contains(window.document.activeElement),
+    true,
+    "focus remains inside editor dialog after reconnect",
+  );
 
   // Save now writes directly to original fullPath (/ext/readme.txt)
   $("editor-save").click();
-  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved readme.txt"), "saved after reconnect");
+  await until(
+    () =>
+      !$("editor-dialog").hasAttribute("open") &&
+      $("files-status").textContent.includes("Saved readme.txt"),
+    "saved after reconnect",
+  );
   assert.equal(new TextDecoder().decode(flipper.files.get("/ext/readme.txt")), editedText);
 });
 
@@ -3895,35 +4114,52 @@ test("manual disconnect keeps dirty editor open and closes clean or read-only ed
   // 1. Clean editor closes on disconnect
   $("connect").click();
   await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected 1");
-  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("readme.txt"));
+  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("readme.txt"),
+  );
   readmeRow.querySelector(".entry-file-link").click();
   await until(() => $("editor-dialog").hasAttribute("open"), "clean editor opened");
   getPort().disconnect();
   flipper.mode = "text";
-  await until(() => !$("empty-state").hidden && !$("editor-dialog").hasAttribute("open"), "clean editor closed on disconnect");
+  await until(
+    () => !$("empty-state").hidden && !$("editor-dialog").hasAttribute("open"),
+    "clean editor closed on disconnect",
+  );
 
   // 2. Read-only binary signal inspector closes on disconnect
   $("connect").click();
   await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected 2");
-  const rawRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("raw.ask.raw"));
-  const inspectBtn = [...rawRow.querySelectorAll(".action-link")].find((b) => b.textContent === "Inspect");
+  const rawRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("raw.ask.raw"),
+  );
+  const inspectBtn = [...rawRow.querySelectorAll(".action-link")].find(
+    (b) => b.textContent === "Inspect",
+  );
   inspectBtn.click();
   await until(() => $("editor-dialog").hasAttribute("open"), "read-only inspector opened");
   getPort().disconnect();
   flipper.mode = "text";
-  await until(() => !$("empty-state").hidden && !$("editor-dialog").hasAttribute("open"), "read-only editor closed on disconnect");
+  await until(
+    () => !$("empty-state").hidden && !$("editor-dialog").hasAttribute("open"),
+    "read-only editor closed on disconnect",
+  );
 
   // 3. Manual disconnect keeps dirty editor open; discarding while disconnected restores focus to #connect
   $("connect").click();
   await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected 3");
-  const readmeRow2 = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("readme.txt"));
+  const readmeRow2 = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("readme.txt"),
+  );
   readmeRow2.querySelector(".entry-file-link").click();
   await until(() => $("editor-dialog").hasAttribute("open"), "dirty editor opened");
   $("editor-textarea").value = "unsaved manual disconnect edit";
   $("editor-textarea").dispatchEvent(new window.Event("input"));
 
   $("disconnect").click();
-  await until(() => !$("empty-state").hidden && !$("editor-disconnect-banner").hidden, "manual disconnect kept dirty editor open");
+  await until(
+    () => !$("empty-state").hidden && !$("editor-disconnect-banner").hidden,
+    "manual disconnect kept dirty editor open",
+  );
   assert.equal($("editor-dialog").hasAttribute("open"), true);
   assert.equal($("editor-textarea").value, "unsaved manual disconnect edit");
   assert.equal($("editor-save").disabled, true);
@@ -3933,7 +4169,11 @@ test("manual disconnect keeps dirty editor open and closes clean or read-only ed
   assert.equal($("confirm-dialog").hasAttribute("open"), true);
   $("confirm-ok").click();
   await until(() => !$("editor-dialog").hasAttribute("open"), "discarded disconnected editor");
-  assert.equal(window.document.activeElement, $("connect"), "focus falls back to #connect after closing disconnected editor");
+  assert.equal(
+    window.document.activeElement,
+    $("connect"),
+    "focus falls back to #connect after closing disconnected editor",
+  );
   assert.equal(new TextDecoder().decode(flipper.files.get("/ext/readme.txt")), "hello flipware");
 });
 
@@ -3961,13 +4201,20 @@ test("Open in Pulse Plotter from dirty editor prompts Save and open, Open withou
 
   $("connect").click();
   await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
-  const folderBtn = [...$("file-list").querySelectorAll("button.entry-link")].find((b) => b.textContent.includes("subghz"));
+  const folderBtn = [...$("file-list").querySelectorAll("button.entry-link")].find((b) =>
+    b.textContent.includes("subghz"),
+  );
   folderBtn.click();
   await until(() => $("file-list").textContent.includes("gate.sub"), "listed gate.sub");
 
-  const editBtn = [...$("file-list").querySelectorAll("button.action-link")].find((b) => b.textContent === "Edit");
+  const editBtn = [...$("file-list").querySelectorAll("button.action-link")].find(
+    (b) => b.textContent === "Edit",
+  );
   editBtn.click();
-  await until(() => $("editor-dialog").hasAttribute("open") && !$("waveform-open-plotter").hidden, "opened gate.sub editor");
+  await until(
+    () => $("editor-dialog").hasAttribute("open") && !$("waveform-open-plotter").hidden,
+    "opened gate.sub editor",
+  );
 
   // Make editor dirty
   $("editor-textarea").value = editedSub;
@@ -4008,7 +4255,11 @@ test("Open in Pulse Plotter from dirty editor prompts Save and open, Open withou
   assert.equal(savedPayload.text, editedSub);
   const afterSaveUnload = new window.Event("beforeunload", { cancelable: true });
   window.dispatchEvent(afterSaveUnload);
-  assert.equal(afterSaveUnload.defaultPrevented, false, "no beforeunload warning after Save and open");
+  assert.equal(
+    afterSaveUnload.defaultPrevented,
+    false,
+    "no beforeunload warning after Save and open",
+  );
 
   // 4. Open without saving clears beforeunload dirty block and hands off unsaved text without writing to Flipper
   $("editor-textarea").value = unsavedSub;
@@ -4019,12 +4270,20 @@ test("Open in Pulse Plotter from dirty editor prompts Save and open, Open withou
   $("waveform-plotter-open-unsaved").click();
   assert.equal(navigated.length, 2);
   assert.equal(navigated[1], "/pulse-plotter/");
-  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/subghz/gate.sub")), editedSub, "Flipper file unchanged on Open without saving");
+  assert.equal(
+    new TextDecoder().decode(flipper.files.get("/ext/subghz/gate.sub")),
+    editedSub,
+    "Flipper file unchanged on Open without saving",
+  );
   const unsavedPayload = JSON.parse(window.sessionStorage.getItem(PLOTTER_HANDOFF_KEY));
   assert.equal(unsavedPayload.text, unsavedSub);
   const afterBypassUnload = new window.Event("beforeunload", { cancelable: true });
   window.dispatchEvent(afterBypassUnload);
-  assert.equal(afterBypassUnload.defaultPrevented, false, "beforeunload cleared on explicit Open without saving");
+  assert.equal(
+    afterBypassUnload.defaultPrevented,
+    false,
+    "beforeunload cleared on explicit Open without saving",
+  );
 });
 
 test("cancelling a full SD backup via #cancel-transfer-btn waits for in-flight RPC, stops cleanly, and leaves session usable", async () => {
@@ -4056,7 +4315,10 @@ test("cancelling a full SD backup via #cancel-transfer-btn waits for in-flight R
   await until(() => $("backup-dialog").hasAttribute("open"), "backup dialog open");
   $("backup-dialog").querySelector("button[type='submit']").click();
 
-  await until(() => readPaused && !$("cancel-transfer-btn").hidden, "backup read paused with cancel button visible");
+  await until(
+    () => readPaused && !$("cancel-transfer-btn").hidden,
+    "backup read paused with cancel button visible",
+  );
   assert.equal($("cancel-transfer-btn").disabled, false);
   assert.equal($("disconnect").disabled, true, "Disconnect locked while transfer is active");
 
@@ -4066,20 +4328,36 @@ test("cancelling a full SD backup via #cancel-transfer-btn waits for in-flight R
   assert.equal($("cancel-transfer-btn").disabled, true);
   assert.equal($("cancel-transfer-btn").textContent, "Cancelling…");
   assert.match($("stage").textContent, /Cancelling/);
-  assert.equal($("disconnect").disabled, true, "Disconnect stays locked until in-flight RPC replies");
+  assert.equal(
+    $("disconnect").disabled,
+    true,
+    "Disconnect stays locked until in-flight RPC replies",
+  );
 
   // Release the in-flight RPC reply -> backup stops at next boundary without reading remaining files
   releaseRead();
-  await until(() => $("cancel-transfer-btn").hidden && !$("disconnect").disabled, "backup cancelled cleanly");
+  await until(
+    () => $("cancel-transfer-btn").hidden && !$("disconnect").disabled,
+    "backup cancelled cleanly",
+  );
 
   assert.equal(readCount, 1, "must stop after the in-flight RPC without reading additional files");
   assert.equal($("files-status").textContent, "Transfer cancelled.");
-  assert.equal($("files-status").classList.contains("bad"), false, "cancelled status must not be a red error banner");
+  assert.equal(
+    $("files-status").classList.contains("bad"),
+    false,
+    "cancelled status must not be a red error banner",
+  );
   assert.equal($("disconnect").disabled, false);
   assert.equal($("backup-btn").disabled, false);
 
   // Verify RPC session is still healthy by navigating into subghz/
-  const subghzBtn = [...window.document.querySelectorAll(".entry-link")].find((b) => b.textContent === "subghz/");
+  const subghzBtn = [...window.document.querySelectorAll(".entry-link")].find(
+    (b) => b.textContent === "subghz/",
+  );
   subghzBtn.click();
-  await until(() => $("dropzone").textContent.endsWith("to /ext/subghz"), "session remains usable after cancel");
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext/subghz"),
+    "session remains usable after cancel",
+  );
 });

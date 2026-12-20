@@ -36,7 +36,12 @@ import {
   applyDither,
   createFrameThrottler,
 } from "./flipper/paint.js";
-import { createDialogFocus, transferFocus, setDisabledWithFocus, setHiddenWithFocus } from "./flipper/focus.js";
+import {
+  createDialogFocus,
+  transferFocus,
+  setDisabledWithFocus,
+  setHiddenWithFocus,
+} from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
 
 const MIN_ZOOM = 1;
@@ -237,11 +242,13 @@ export function initPaintPage(root = document, opts = {}) {
   const nav = opts.nav || win?.navigator || (typeof navigator !== "undefined" ? navigator : null);
   const transportClass = opts.transportClass || WebSerialTransport;
   const sessionClass = opts.sessionClass || RpcSession;
-  const downloadDataUrl = opts.downloadDataUrl || ((dataUrl, name) => defaultDownloadDataUrl(doc, dataUrl, name));
+  const downloadDataUrl =
+    opts.downloadDataUrl || ((dataUrl, name) => defaultDownloadDataUrl(doc, dataUrl, name));
   const downloadBlob = opts.downloadBlob || ((blob, name) => defaultDownloadBlob(doc, blob, name));
   const loadImageToRgba = opts.loadImageToRgba || ((file) => defaultLoadImageToRgba(file, doc));
   const throttleMs = opts.throttleMs ?? 40;
-  const cursorAnnounceDebounceMs = opts.cursorAnnounceDebounceMs ?? DEFAULT_CURSOR_ANNOUNCE_DEBOUNCE_MS;
+  const cursorAnnounceDebounceMs =
+    opts.cursorAnnounceDebounceMs ?? DEFAULT_CURSOR_ANNOUNCE_DEBOUNCE_MS;
   const autosaveDebounceMs = opts.autosaveDebounceMs ?? DEFAULT_AUTOSAVE_DEBOUNCE_MS;
   const draftStorage =
     opts.draftStorage !== undefined
@@ -324,7 +331,9 @@ export function initPaintPage(root = document, opts = {}) {
   let hasLocalEdits = false;
   let pendingDraft = null;
 
-  const serialSupported = Boolean(transportClass && typeof transportClass.supported === "function" && transportClass.supported());
+  const serialSupported = Boolean(
+    transportClass && typeof transportClass.supported === "function" && transportClass.supported(),
+  );
 
   function onBeforeUnload(e) {
     if (!isDirty) return;
@@ -429,7 +438,11 @@ export function initPaintPage(root = document, opts = {}) {
       autosaveTimer = null;
       flushAutosave();
     }, autosaveDebounceMs);
-    if (autosaveTimer && typeof autosaveTimer === "object" && typeof autosaveTimer.unref === "function") {
+    if (
+      autosaveTimer &&
+      typeof autosaveTimer === "object" &&
+      typeof autosaveTimer.unref === "function"
+    ) {
       autosaveTimer.unref();
     }
   }
@@ -574,17 +587,14 @@ export function initPaintPage(root = document, opts = {}) {
 
   // ---- Virtual Display Streaming ----------------------------------------
 
-  const throttler = createFrameThrottler(
-    async (buf) => {
-      if (!virtualDisplayActive || !connection.connected || !connection.session) return;
-      try {
-        await connection.session.sendVirtualDisplayFrame(encodePixelsToXbm(buf));
-      } catch (e) {
-        setStatus(`Live preview error: ${e.message}`);
-      }
-    },
-    throttleMs,
-  );
+  const throttler = createFrameThrottler(async (buf) => {
+    if (!virtualDisplayActive || !connection.connected || !connection.session) return;
+    try {
+      await connection.session.sendVirtualDisplayFrame(encodePixelsToXbm(buf));
+    } catch (e) {
+      setStatus(`Live preview error: ${e.message}`);
+    }
+  }, throttleMs);
 
   function scheduleVirtualDisplayFrame(buf = pixels, { immediate = false } = {}) {
     if (!virtualDisplayActive || !connection.connected) return;
@@ -720,7 +730,11 @@ export function initPaintPage(root = document, opts = {}) {
       throttler.cancel();
       virtualDisplayActive = false;
       livePreviewWanted = false;
-      setStatus(manual ? "Disconnected — offline drawing still available" : "Flipper disconnected — offline drawing still available");
+      setStatus(
+        manual
+          ? "Disconnected — offline drawing still available"
+          : "Flipper disconnected — offline drawing still available",
+      );
       updateDeviceControls();
     },
     onStateChange: () => {
@@ -744,7 +758,11 @@ export function initPaintPage(root = document, opts = {}) {
     };
   }
 
-  function commitMutation({ pushToHistory = true, immediateFrame = true, dirty = !isPixelBufferEmpty(pixels) } = {}) {
+  function commitMutation({
+    pushToHistory = true,
+    immediateFrame = true,
+    dirty = !isPixelBufferEmpty(pixels),
+  } = {}) {
     if (pushToHistory) {
       history.push(pixels);
       updateHistoryButtons();
@@ -828,7 +846,9 @@ export function initPaintPage(root = document, opts = {}) {
 
     if (activeTool === "pencil" || activeTool === "eraser") {
       const val = activeTool === "pencil" ? 1 : 0;
-      drawLine(pixels, lastPt.x, lastPt.y, pt.x, pt.y, val, { checkerboard: activeTool === "pencil" && checkerboard });
+      drawLine(pixels, lastPt.x, lastPt.y, pt.x, pt.y, val, {
+        checkerboard: activeTool === "pencil" && checkerboard,
+      });
       lastPt = pt;
       render(pixels);
       scheduleVirtualDisplayFrame(pixels, { immediate: false });
@@ -1128,7 +1148,9 @@ export function initPaintPage(root = document, opts = {}) {
 
     ditherPreviews.clear();
     for (const mode of DITHER_MODES) {
-      const result = applyDither(mode, ditherGray, PAINT_WIDTH, PAINT_HEIGHT, threshold, { invert });
+      const result = applyDither(mode, ditherGray, PAINT_WIDTH, PAINT_HEIGHT, threshold, {
+        invert,
+      });
       ditherPreviews.set(mode, result);
       const previewCanvas = doc.querySelector(`[data-dither-canvas="${mode}"]`);
       if (previewCanvas) {
@@ -1233,7 +1255,10 @@ export function initPaintPage(root = document, opts = {}) {
     try {
       if (lowerName.endsWith(".xbm")) {
         const text = await readFileAsText(file);
-        const decoded = parseXbmFile(text, { expectedWidth: PAINT_WIDTH, expectedHeight: PAINT_HEIGHT });
+        const decoded = parseXbmFile(text, {
+          expectedWidth: PAINT_WIDTH,
+          expectedHeight: PAINT_HEIGHT,
+        });
         clearAnchor({ rerender: false, syncDisplay: false });
         pixels = clonePixelBuffer(decoded.pixels);
         commitMutation({ pushToHistory: true, immediateFrame: true });

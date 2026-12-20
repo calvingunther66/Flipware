@@ -707,7 +707,10 @@ test("/pulse-plotter/ renders once per file load and signal switch and updates o
 
     // Loading a .sub file should execute exactly 1 synchronous render with overlay cached in baseCanvas
     const fileInput = $("plotter-file-input");
-    Object.defineProperty(fileInput, "files", { value: [makeFakeFile("garage.sub", SAMPLE_SUB)], configurable: true });
+    Object.defineProperty(fileInput, "files", {
+      value: [makeFakeFile("garage.sub", SAMPLE_SUB)],
+      configurable: true,
+    });
     fileInput.dispatchEvent(new window.Event("change"));
     await new Promise((r) => setTimeout(r, 20));
 
@@ -873,10 +876,7 @@ test("/pulse-plotter/ exposes all 8 modulations, adapts field labels/hints, and 
     $("slicer-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
     const politeRegion = window.document.getElementById("a11y-announce-polite");
     assert.ok(politeRegion);
-    assert.equal(
-      politeRegion.textContent,
-      "Sliced with NRZI: 1 packet, 16 decoded bits.",
-    );
+    assert.equal(politeRegion.textContent, "Sliced with NRZI: 1 packet, 16 decoded bits.");
   } finally {
     dom.window.close();
   }

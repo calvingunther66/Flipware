@@ -369,12 +369,7 @@ static void test_validate_and_hardened_icon_decode(void) {
     size_t enc_128x64_size = 0;
     ASSERT_TRUE(
         compress_encode(
-            comp,
-            raw_128x64,
-            sizeof(raw_128x64),
-            enc_128x64,
-            sizeof(enc_128x64),
-            &enc_128x64_size),
+            comp, raw_128x64, sizeof(raw_128x64), enc_128x64, sizeof(enc_128x64), &enc_128x64_size),
         "encode 128x64 failed");
     ASSERT_TRUE(
         compress_icon_validate(
@@ -454,7 +449,8 @@ static void test_validate_and_hardened_icon_decode(void) {
     uint8_t enc_2048[2048 + 64];
     size_t enc_2048_size = 0;
     ASSERT_TRUE(
-        compress_encode(comp, raw_2048, sizeof(raw_2048), enc_2048, sizeof(enc_2048), &enc_2048_size),
+        compress_encode(
+            comp, raw_2048, sizeof(raw_2048), enc_2048, sizeof(enc_2048), &enc_2048_size),
         "encode 2048 failed");
     ASSERT_TRUE(enc_2048[0] == 0x01, "expected compressed 2048 payload");
     ASSERT_TRUE(

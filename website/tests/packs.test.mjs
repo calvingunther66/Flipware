@@ -361,7 +361,10 @@ test("PackQueue.cancel removes pending jobs or aborts active job and cancelAll c
 
   assert.equal(q.totalCount, 3);
   assert.equal(q.cancel("two"), true);
-  await assert.rejects(() => p2, (err) => isAbortError(err));
+  await assert.rejects(
+    () => p2,
+    (err) => isAbortError(err),
+  );
   assert.equal(ran2, false);
   assert.equal(q.isQueued("two"), false);
   assert.equal(q.isActive("one"), true);
@@ -372,8 +375,14 @@ test("PackQueue.cancel removes pending jobs or aborts active job and cancelAll c
   q.cancelAll();
   assert.equal(activeSignal.aborted, true);
   assert.equal(q.isCancelling("one"), true);
-  await assert.rejects(() => p3, (err) => isAbortError(err));
-  await assert.rejects(() => p1, (err) => isAbortError(err));
+  await assert.rejects(
+    () => p3,
+    (err) => isAbortError(err),
+  );
+  await assert.rejects(
+    () => p1,
+    (err) => isAbortError(err),
+  );
   assert.equal(ran3, false);
   assert.equal(q.busy, false);
   assert.equal(q.totalCount, 0);
@@ -386,7 +395,9 @@ test("installPack aborts during fetch or after upload and cleans up /ext/.tmp/fl
     id: "retro-pack",
     name: "Retro Pack",
     folders: ["Retro"],
-    files: [{ type: "pack_targz", url: "https://example.test/retro.tar.gz", sha256: sha(archiveBytes) }],
+    files: [
+      { type: "pack_targz", url: "https://example.test/retro.tar.gz", sha256: sha(archiveBytes) },
+    ],
   };
 
   // 1. Abort during fetchArchive -> zero SD writes
@@ -430,7 +441,11 @@ test("installPack aborts during fetch or after upload and cleans up /ext/.tmp/fl
       }),
     (err) => isAbortError(err),
   );
-  assert.equal(f2.files.has(`${TMP_DIR}/retro-pack.tar.gz`), false, "temp archive must be deleted in finally");
+  assert.equal(
+    f2.files.has(`${TMP_DIR}/retro-pack.tar.gz`),
+    false,
+    "temp archive must be deleted in finally",
+  );
   assert.equal(f2.dirs.has(`${PACKS_DIR}/Retro`), true, "existing pack folder must remain intact");
   assert.equal(dec.decode(f2.files.get(`${PACKS_DIR}/Retro/keep.txt`)), "existing");
 });

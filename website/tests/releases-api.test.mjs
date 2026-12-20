@@ -486,7 +486,8 @@ test("GitHub fallback trimRelease parses valid sha256 asset.digest into lowercas
   };
   const { fn } = mock({
     "/api/releases": () => Response.json({ error: "rate limited" }, { status: 502 }),
-    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json([ghWithDigest]),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () =>
+      Response.json([ghWithDigest]),
   });
 
   const got = await loadReleases(fn);
@@ -548,12 +549,16 @@ test("view=vgm requests /api/releases?view=vgm and applies matching projection o
   };
   const { fn: fbFn, calls: fbCalls } = mock({
     "/api/releases?view=vgm": () => Response.json({ error: "rate limited" }, { status: 502 }),
-    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json([ghRelease, withUf2, olderUf2]),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () =>
+      Response.json([ghRelease, withUf2, olderUf2]),
   });
   const gotFb = await loadReleases(fbFn, { view: "vgm" });
   assert.equal(gotFb.source, "github");
   assert.deepEqual(gotFb.releases, vgmSlim);
-  assert.deepEqual(fbCalls, ["/api/releases?view=vgm", `https://api.github.com/repos/${REPO}/releases?per_page=30`]);
+  assert.deepEqual(fbCalls, [
+    "/api/releases?view=vgm",
+    `https://api.github.com/repos/${REPO}/releases?per_page=30`,
+  ]);
 
   // GitHub fallback returns empty array when no .uf2 asset exists
   const { fn: emptyFn } = mock({
@@ -576,7 +581,13 @@ test("view=releases requests /api/releases?view=releases and applies matching pr
       url: `https://github.com/${REPO}/releases/tag/flpw-test`,
       notes: "Notes",
       package: { name: PKG, size: 123 },
-      assets: [{ name: PKG, size: 123, url: `https://github.com/${REPO}/releases/download/flpw-test/${PKG}` }],
+      assets: [
+        {
+          name: PKG,
+          size: 123,
+          url: `https://github.com/${REPO}/releases/download/flpw-test/${PKG}`,
+        },
+      ],
     },
   ];
   const { fn: siteFn, calls: siteCalls } = mock({
@@ -629,7 +640,8 @@ test("view=releases requests /api/releases?view=releases and applies matching pr
   };
   const { fn: fbFn, calls: fbCalls } = mock({
     "/api/releases?view=releases": () => Response.json({ error: "rate limited" }, { status: 502 }),
-    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json([devGh, draft, taggedGh]),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () =>
+      Response.json([devGh, draft, taggedGh]),
   });
   const gotFb = await loadReleases(fbFn, { view: "releases" });
   assert.equal(gotFb.source, "github");

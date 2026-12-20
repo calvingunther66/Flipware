@@ -509,7 +509,10 @@ test("/api/releases?view=vgm returns at most one release with only the first .uf
     },
   );
 
-  assert.equal(toVgmRelease({ tag: "x", name: "x", assets: [{ name: "broken.uf2", url: "" }] }), null);
+  assert.equal(
+    toVgmRelease({ tag: "x", name: "x", assets: [{ name: "broken.uf2", url: "" }] }),
+    null,
+  );
 });
 
 test("/api/releases?view=releases excludes flpw-dev, keeps firmware and flipware-auth assets with only {name, size, url}, for GET and HEAD", async () => {
@@ -614,10 +617,17 @@ test("/api/releases?view=releases excludes flpw-dev, keeps firmware and flipware
       assert.equal(body.repo, REPO);
       assert.equal(body.releases.length, 1);
       const rel = body.releases[0];
-      assert.deepEqual(
-        Object.keys(rel).sort(),
-        ["assets", "channel", "date", "name", "notes", "package", "prerelease", "tag", "url"],
-      );
+      assert.deepEqual(Object.keys(rel).sort(), [
+        "assets",
+        "channel",
+        "date",
+        "name",
+        "notes",
+        "package",
+        "prerelease",
+        "tag",
+        "url",
+      ]);
       assert.equal(rel.tag, "flpw-003");
       assert.equal(rel.channel, "release");
       assert.deepEqual(
@@ -690,7 +700,9 @@ test("/api/releases?view=vgm (>95%, <300 B) and view=releases (>=40%) shrink pay
     browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/${name}`,
   });
   const mkFaps = (tag, count) =>
-    Array.from({ length: count }, (_, i) => mkAsset(tag, `flipware_app_${String(i + 1).padStart(2, "0")}.fap`, 25000 + i));
+    Array.from({ length: count }, (_, i) =>
+      mkAsset(tag, `flipware_app_${String(i + 1).padStart(2, "0")}.fap`, 25000 + i),
+    );
 
   const fixture = [
     {
@@ -752,17 +764,30 @@ test("/api/releases?view=vgm (>95%, <300 B) and view=releases (>=40%) shrink pay
     async () => {
       const fullText = await (await call("/api/releases")).text();
       const fullViewText = await (await call("/api/releases?view=full")).text();
-      assert.equal(fullViewText, fullText, "default /api/releases and ?view=full must be byte-identical");
+      assert.equal(
+        fullViewText,
+        fullText,
+        "default /api/releases and ?view=full must be byte-identical",
+      );
 
       const fullBytes = Buffer.byteLength(fullText, "utf8");
-      const releasesBytes = Buffer.byteLength(await (await call("/api/releases?view=releases")).text(), "utf8");
-      const vgmBytes = Buffer.byteLength(await (await call("/api/releases?view=vgm")).text(), "utf8");
+      const releasesBytes = Buffer.byteLength(
+        await (await call("/api/releases?view=releases")).text(),
+        "utf8",
+      );
+      const vgmBytes = Buffer.byteLength(
+        await (await call("/api/releases?view=vgm")).text(),
+        "utf8",
+      );
 
       const releasesReduction = 1 - releasesBytes / fullBytes;
       const vgmReduction = 1 - vgmBytes / fullBytes;
 
       assert.ok(vgmBytes < 300, `expected view=vgm < 300 B, got ${vgmBytes} B`);
-      assert.ok(vgmReduction >= 0.95, `expected view=vgm >= 95% reduction, got ${(vgmReduction * 100).toFixed(2)}%`);
+      assert.ok(
+        vgmReduction >= 0.95,
+        `expected view=vgm >= 95% reduction, got ${(vgmReduction * 100).toFixed(2)}%`,
+      );
       assert.ok(
         releasesReduction >= 0.4,
         `expected view=releases >= 40% reduction, got ${(releasesReduction * 100).toFixed(2)}%`,

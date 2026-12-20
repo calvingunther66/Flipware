@@ -388,7 +388,10 @@ static void seed_record(const HostAuthRecord* rec) {
     host_auth_record_serialize(rec, buf);
     uint8_t enc[HOST_AUTH_RECORD_LEN];
     CHECK(furi_hal_crypto_encrypt(buf, enc, HOST_AUTH_RECORD_LEN));
-    memcpy(buf + HOST_AUTH_RECORD_LEN, enc + HOST_AUTH_RECORD_LEN - HOST_AUTH_MAC_LEN, HOST_AUTH_MAC_LEN);
+    memcpy(
+        buf + HOST_AUTH_RECORD_LEN,
+        enc + HOST_AUTH_RECORD_LEN - HOST_AUTH_MAC_LEN,
+        HOST_AUTH_MAC_LEN);
     g_main_file.exists = true;
     g_main_file.len = HOST_AUTH_FILE_LEN;
     memcpy(g_main_file.data, buf, HOST_AUTH_FILE_LEN);

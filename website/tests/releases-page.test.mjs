@@ -171,7 +171,10 @@ test("groups flipware-auth macOS, Windows, and Linux binaries into the desktop C
     }
     return new Response("{}", { status: 404 });
   });
-  await until(() => $("releases").getAttribute("aria-busy") === null, "releases with hostauth load");
+  await until(
+    () => $("releases").getAttribute("aria-busy") === null,
+    "releases with hostauth load",
+  );
 
   const panels = $("releases").querySelectorAll(".hostauth-panel");
   assert.equal(panels.length, 1);
@@ -199,12 +202,21 @@ test("groups flipware-auth macOS, Windows, and Linux binaries into the desktop C
   assert.equal(hostauthCode.getAttribute("aria-label"), "Host sign-in CLI command for flpw-003");
 
   // Ensure flipware-auth-windows.zip is not duplicated in the firmware asset buttons
-  const firmwareBtns = [...$("releases").querySelector("article.release .assets").querySelectorAll("a")].map(
-    (a) => a.textContent,
+  const firmwareBtns = [
+    ...$("releases").querySelector("article.release .assets").querySelectorAll("a"),
+  ].map((a) => a.textContent);
+  assert.equal(
+    firmwareBtns.some((t) => t.includes("flipware-auth-windows.zip")),
+    false,
   );
-  assert.equal(firmwareBtns.some((t) => t.includes("flipware-auth-windows.zip")), false);
-  assert.equal(firmwareBtns.some((t) => t.includes("flipper-z-f7-update-flpw-003.zip")), true);
-  assert.equal(firmwareBtns.some((t) => t.includes("SHA256SUMS")), true);
+  assert.equal(
+    firmwareBtns.some((t) => t.includes("flipper-z-f7-update-flpw-003.zip")),
+    true,
+  );
+  assert.equal(
+    firmwareBtns.some((t) => t.includes("SHA256SUMS")),
+    true,
+  );
 });
 
 test("surfaces VGM .uf2 download and links to /vgm/ when a release includes a .uf2 asset", async () => {
@@ -321,7 +333,13 @@ test("HostAuth Copy button announces confirmation on repeated clicks and fallbac
   t.after(() => observer.disconnect());
 
   copyBtn.click();
-  await until(() => copied.length === 2 && sawClear && polite.textContent === "Host sign-in command copied to clipboard", "repeated copy re-announcement");
+  await until(
+    () =>
+      copied.length === 2 &&
+      sawClear &&
+      polite.textContent === "Host sign-in command copied to clipboard",
+    "repeated copy re-announcement",
+  );
 
   // 2. Rejected writeText announces failure fallback
   Object.defineProperty(globalThis, "navigator", {
@@ -435,7 +453,10 @@ test("qualifies repeated release action links, Copy buttons, and command code gr
 
     for (const link of [install, mobile, sha, github]) {
       const ariaLabel = link.getAttribute("aria-label");
-      assert.ok(ariaLabel.startsWith(link.textContent), `aria-label starts with visible text: ${ariaLabel}`);
+      assert.ok(
+        ariaLabel.startsWith(link.textContent),
+        `aria-label starts with visible text: ${ariaLabel}`,
+      );
       assert.equal(seenLinkLabels.has(ariaLabel), false, `unique aria-label: ${ariaLabel}`);
       seenLinkLabels.add(ariaLabel);
     }
@@ -452,7 +473,10 @@ test("qualifies repeated release action links, Copy buttons, and command code gr
   for (let i = 0; i < codes.length; i++) {
     assert.equal(codes[i].getAttribute("role"), "group");
     assert.equal(codes[i].getAttribute("tabindex"), "0");
-    assert.equal(codes[i].getAttribute("aria-label"), `Host sign-in CLI command for ${expectedLabels[i]}`);
+    assert.equal(
+      codes[i].getAttribute("aria-label"),
+      `Host sign-in CLI command for ${expectedLabels[i]}`,
+    );
   }
   assert.equal($("releases").querySelectorAll('.hostauth-cmd code[role="region"]').length, 0);
 
@@ -460,7 +484,10 @@ test("qualifies repeated release action links, Copy buttons, and command code gr
   assert.equal(copyBtns.length, 2);
   for (let i = 0; i < copyBtns.length; i++) {
     assert.equal(copyBtns[i].textContent, "Copy");
-    assert.equal(copyBtns[i].getAttribute("aria-label"), `Copy host sign-in CLI command for ${expectedLabels[i]}`);
+    assert.equal(
+      copyBtns[i].getAttribute("aria-label"),
+      `Copy host sign-in CLI command for ${expectedLabels[i]}`,
+    );
   }
 });
 
@@ -471,7 +498,7 @@ test("inline Retry button re-fetches releases without reload, guards concurrent 
   let apiCalls = 0;
 
   const { window, $ } = await openPage(async (url) => {
-    if (url === "/api/releases") {
+    if (url === "/api/releases?view=releases" || url === "/api/releases") {
       apiCalls++;
       attempt++;
       if (attempt === 1) return new Response("{}", { status: 503 });
@@ -481,7 +508,10 @@ test("inline Retry button re-fetches releases without reload, guards concurrent 
     return new Response("{}", { status: 503 });
   });
 
-  await until(() => $("releases-status").querySelector("button.btn-inline"), "Retry button rendered");
+  await until(
+    () => $("releases-status").querySelector("button.btn-inline"),
+    "Retry button rendered",
+  );
   const retryBtn = $("releases-status").querySelector("button.btn-inline");
   retryBtn.focus();
   assert.equal(window.document.activeElement, retryBtn);
@@ -493,13 +523,17 @@ test("inline Retry button re-fetches releases without reload, guards concurrent 
   assert.equal(apiCalls, 2);
 
   releaseSecondFetch();
-  await until(() => $("releases").querySelectorAll("article.release").length === 1, "releases loaded on retry");
+  await until(
+    () => $("releases").querySelectorAll("article.release").length === 1,
+    "releases loaded on retry",
+  );
   assert.equal($("releases-status").textContent, "Loaded 1 release.");
   assert.equal($("releases-status").classList.contains("bad"), false);
   assert.equal($("releases-status").querySelector("button"), null);
   // Focus moved cleanly to a valid control inside #releases (not lost to body)
   assert.notEqual(window.document.activeElement, window.document.body);
-  assert.ok($("releases").contains(window.document.activeElement) || window.document.activeElement === $("main"));
+  assert.ok(
+    $("releases").contains(window.document.activeElement) ||
+      window.document.activeElement === $("main"),
+  );
 });
-
-

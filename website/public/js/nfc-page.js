@@ -5,13 +5,15 @@
 import { WebSerialTransport, RpcError } from "./flipper/rpc.js";
 import { FlipperConnection, describeConnectError } from "./flipper/connection.js";
 import { inspectDevice } from "./flipper/installer.js";
-import { createDialogFocus, transferFocus, captureFocusKey, restoreFocusKey, setHiddenWithFocus } from "./flipper/focus.js";
-import { announcePolite } from "./a11y-announce.js";
 import {
-  parseMfkey32Log,
-  validateManualNonces,
-  mergeUserDictionary,
-} from "./flipper/mfkey32.js";
+  createDialogFocus,
+  transferFocus,
+  captureFocusKey,
+  restoreFocusKey,
+  setHiddenWithFocus,
+} from "./flipper/focus.js";
+import { announcePolite } from "./a11y-announce.js";
+import { parseMfkey32Log, validateManualNonces, mergeUserDictionary } from "./flipper/mfkey32.js";
 
 export const MFKEY32_LOG_PATH = "/ext/nfc/.mfkey32.log";
 export const USER_DICT_DIR_ROOT = "/ext/nfc";
@@ -234,7 +236,9 @@ export function initNfcPage({
   function getTimeoutMs() {
     const input = $("timeout-sec");
     const parsed = Number.parseFloat(input ? input.value : String(DEFAULT_TIMEOUT_SEC));
-    const sec = Number.isFinite(parsed) ? Math.min(120, Math.max(1, Math.round(parsed))) : DEFAULT_TIMEOUT_SEC;
+    const sec = Number.isFinite(parsed)
+      ? Math.min(120, Math.max(1, Math.round(parsed)))
+      : DEFAULT_TIMEOUT_SEC;
     if (input) input.value = String(sec);
     return sec * 1000;
   }
@@ -504,9 +508,12 @@ export function initNfcPage({
     state.busy = true;
     updateControls();
     try {
-      const { addedCount, uniqueRecoveredCount, summaryMsg } = await saveKeysToFlipperDictionary(uniqueKeys, {
-        statusId: "results-status",
-      });
+      const { addedCount, uniqueRecoveredCount, summaryMsg } = await saveKeysToFlipperDictionary(
+        uniqueKeys,
+        {
+          statusId: "results-status",
+        },
+      );
       setStatus("results-status", summaryMsg, "ok");
       log("info", summaryMsg);
       track("nfc_results_save_flipper", { recovered: uniqueRecoveredCount, added: addedCount });
@@ -715,9 +722,12 @@ export function initNfcPage({
         return;
       }
 
-      const { addedCount, uniqueRecoveredCount, summaryMsg } = await saveKeysToFlipperDictionary(recoveredKeys, {
-        statusId: "recover-status",
-      });
+      const { addedCount, uniqueRecoveredCount, summaryMsg } = await saveKeysToFlipperDictionary(
+        recoveredKeys,
+        {
+          statusId: "recover-status",
+        },
+      );
       state.writeVerified = true;
 
       setStatus("recover-status", summaryMsg, "ok");
@@ -989,7 +999,8 @@ export function initNfcPage({
 
       if ($("d-name")) $("d-name").textContent = dev.name || "Flipper Zero";
       if ($("d-firmware")) {
-        $("d-firmware").textContent = [dev.firmwareOrigin, dev.firmwareVersion].filter(Boolean).join(" ") || "connected";
+        $("d-firmware").textContent =
+          [dev.firmwareOrigin, dev.firmwareVersion].filter(Boolean).join(" ") || "connected";
       }
       const connectBar = $("connect-bar");
       const connectedBar = $("connected-bar");

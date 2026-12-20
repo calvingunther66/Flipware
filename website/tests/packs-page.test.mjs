@@ -147,9 +147,9 @@ async function openPage({
   const flipper = new MockFlipper(await loadProto(), flipperOpts);
   if (seedFlipper) seedFlipper(flipper, cat);
 
-  const fetchMock = async (url) => {
+  const fetchMock = async (url, init) => {
     if (fetchHook) {
-      const custom = await fetchHook(String(url), cat);
+      const custom = await fetchHook(String(url), cat, init);
       if (custom) return custom;
     }
     const s = String(url);
@@ -271,6 +271,7 @@ test("connect detects installed/outdated packs and completes update, install, an
 
   // Click Remove on beta
   window.document.querySelector('[data-pack-id="beta"] [data-action="remove"]').click();
+  window.document.getElementById("confirm-ok").click();
   await until(
     () => window.document.querySelector('[data-pack-id="beta"] [data-action="install"]'),
     "beta removed",
@@ -421,12 +422,13 @@ test("exposes visible form labels, dot aria-current, contextual link names, pack
 
   betaUpdate.click();
   await until(
-    () => betaCard.querySelector("button:disabled")?.textContent === "Queued…",
-    "beta queued button rendered",
+    () => betaCard.querySelector('[data-action="cancel"]')?.textContent === "Cancel",
+    "beta queued cancel button rendered",
   );
-  const betaQueued = betaCard.querySelector("button:disabled");
-  assert.equal(betaQueued.textContent, "Queued…");
-  assert.equal(betaQueued.getAttribute("aria-label"), "Beta Pack: Queued…");
+  const betaQueued = betaCard.querySelector('[data-action="cancel"]');
+  assert.equal(betaQueued.disabled, false);
+  assert.equal(betaQueued.textContent, "Cancel");
+  assert.equal(betaQueued.getAttribute("aria-label"), "Cancel queued Beta Pack");
 
   const bar = window.document.querySelector('[data-pack-id="alpha"] .bar');
   assert.equal(bar.getAttribute("role"), "progressbar");
@@ -1466,6 +1468,8 @@ test("/asset-packs/ announces queued state, throttled progress, and completion f
       "beta remove button",
     );
     window.document.querySelector('[data-pack-id="beta"] [data-action="remove"]').click();
+    window.document.getElementById("confirm-ok").click();
+    searchInput.focus();
     await until(
       () => window.document.querySelector('[data-pack-id="beta"] [data-action="install"]'),
       "beta removed",
@@ -1560,11 +1564,10 @@ test("/asset-packs/ moves focus to neighbor card or toolbar when single-preview 
       window.document.body,
       "progress swap on single-preview installed card must not drop focus to document.body",
     );
-    assert.ok(
-      window.document
-        .querySelector('[data-pack-id="alpha"]')
-        .contains(window.document.activeElement),
-      "focus should move to neighboring alpha card control",
+    assert.equal(
+      window.document.activeElement,
+      window.document.querySelector('[data-pack-id="beta"] [data-action="cancel"]'),
+      "focus should move to the active card's enabled Cancel button",
     );
   } finally {
     releaseBeta();
@@ -1633,8 +1636,8 @@ test("/asset-packs/ moves focus to neighbor card or toolbar when single-preview 
     );
     assert.equal(
       solo.window.document.activeElement,
-      solo.window.document.querySelector(".filter-btn.active"),
-      "focus should fall back to active .filter-btn when no neighbor card exists",
+      solo.window.document.querySelector('[data-pack-id="beta"] [data-action="cancel"]'),
+      "focus should move to the solo card's enabled Cancel button",
     );
   } finally {
     releaseSolo();
@@ -1960,6 +1963,7 @@ test("filtered pack removal reconciles in place, preserves sibling nodes, and tr
     const alphaRemove = alphaCard.querySelector('[data-action="remove"]');
     alphaRemove.focus();
     alphaRemove.click();
+    window.document.getElementById("confirm-ok").click();
     await until(
       () => window.document.querySelector('[data-pack-id="alpha"]') === null,
       "alpha removed from installed grid",
@@ -1983,6 +1987,7 @@ test("filtered pack removal reconciles in place, preserves sibling nodes, and tr
     const betaRemove = betaCard.querySelector('[data-action="remove"]');
     betaRemove.focus();
     betaRemove.click();
+    window.document.getElementById("confirm-ok").click();
     await until(() => $("packs-grid").children.length === 0, "beta removed and grid empty");
 
     assert.match(
@@ -2081,116 +2086,6 @@ test("cached card re-entering #packs-grid mid-transfer preserves node identity a
   await until(() => restoredCard.querySelector('[data-action="reflash"]'), "alpha installed");
 });
 
-test("pack card Connect buttons use aria-disabled='true' and keep keyboard focus during connection", async () => {
-  let releaseOpen;
-  const openGate = new Promise((resolve) => {
-    releaseOpen = resolve;
-  });
-  let requestPortCalls = 0;
-
-  const cat = sampleCatalog();
-  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/asset-packs/" });
-  const { window } = dom;
-
-  const fetchMock = async (url) => {
-    if (String(url) === "/api/asset-packs") return Response.json(cat);
-    return new Response("{}", { status: 404 });
-  };
-
-  Object.defineProperty(window, "isSecureContext", { value: true });
-  const nav = {
-    serial: {
-      requestPort: async () => {
-        requestPortCalls++;
-        return {
-          getInfo: () => USB_FILTER,
-          async open() {
-            await openGate;
-            const err = new Error("Port open cancelled");
-            err.name = "SecurityError";
-            throw err;
-          },
-          async close() {},
-        };
-      },
-      getPorts: async () => [],
-    },
-  };
-  Object.assign(globalThis, { window, document: window.document, fetch: fetchMock, HTMLElement: window.HTMLElement });
-  Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
-  window.gtag = () => {};
-
-  await import(`../public/js/packs-page.js?${Math.random()}`);
-  const $ = (id) => window.document.getElementById(id);
-  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
-
-  const alphaConnect = window.document.querySelector('[data-pack-id="alpha"] [data-action="connect"]');
-  assert.ok(alphaConnect);
-  alphaConnect.focus();
-  assert.equal(window.document.activeElement, alphaConnect);
-
-  alphaConnect.click();
-  await until(() => alphaConnect.textContent === "Connecting…", "card connect enters Connecting…");
-  assert.equal(alphaConnect.disabled, false, "card Connect stays enabled to preserve focus");
-  assert.equal(alphaConnect.getAttribute("aria-disabled"), "true", "card Connect exposes aria-disabled='true'");
-  assert.equal(window.document.activeElement, alphaConnect, "focus remains on card Connect button");
-
-  // Re-activating while connecting is a no-op
-  alphaConnect.click();
-  assert.equal(requestPortCalls, 1, "aria-disabled card Connect ignores duplicate clicks");
-
-  releaseOpen();
-  await until(
-    () => window.document.querySelector('[data-pack-id="alpha"] [data-action="connect"]')?.textContent === "Connect",
-    "card connect returns to Connect",
-  );
-  const settledConnect = window.document.querySelector('[data-pack-id="alpha"] [data-action="connect"]');
-  assert.equal(settledConnect.disabled, false);
-  assert.equal(settledConnect.getAttribute("aria-disabled"), null, "aria-disabled cleared after connection settles");
-  assert.equal(window.document.activeElement, settledConnect, "focus stays on alpha card Connect button after settle");
-});
-
-test("per-item pack transfer error renders Retry and Dismiss buttons with action re-run and focus restoration", async () => {
-  let failDownload = true;
-  const { window, $ } = await openPage({
-    fetchHook: async (url) => {
-      if (failDownload && url.startsWith("/api/asset-packs/download?")) {
-        return new Response(JSON.stringify({ error: "Temporary archive error" }), { status: 502 });
-      }
-      return null;
-    },
-  });
-
-  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog loaded");
-  $("connect").click();
-  await until(() => $("connect-status").textContent === "Connected.", "connected");
-
-  const alphaCard = window.document.querySelector('[data-pack-id="alpha"]');
-  alphaCard.querySelector('[data-action="install"]').click();
-  await until(() => alphaCard.querySelector(".pack-error"), "pack error rendered");
-
-  const retryBtn = alphaCard.querySelector('[data-focus-key="pack:alpha:error:retry"]');
-  const dismissBtn = alphaCard.querySelector('[data-focus-key="pack:alpha:error:dismiss"]');
-  assert.ok(retryBtn, "pack error has Retry button");
-  assert.equal(retryBtn.textContent, "Retry");
-  assert.ok(dismissBtn, "pack error has Dismiss button");
-  assert.equal(dismissBtn.textContent, "Dismiss");
-
-  // Dismiss clears the error and moves focus to a valid control in the card
-  dismissBtn.focus();
-  dismissBtn.click();
-  assert.equal(alphaCard.querySelector(".pack-error"), null, "pack error cleared on Dismiss");
-  assert.ok(alphaCard.contains(window.document.activeElement), "focus moved to a valid control inside pack card");
-
-  // Trigger failure again, then click Retry -> installs cleanly
-  alphaCard.querySelector('[data-action="install"]').click();
-  await until(() => alphaCard.querySelector(".pack-error"), "second pack error rendered");
-  failDownload = false;
-  alphaCard.querySelector('[data-focus-key="pack:alpha:error:retry"]').click();
-  await until(() => alphaCard.querySelector('[data-action="reflash"]'), "alpha installed on Retry");
-  assert.equal(alphaCard.querySelector(".pack-error"), null);
-});
-
 test("/asset-packs/ cancels queued and active downloads cleanly and supports batch Cancel queue", async () => {
   let activeFetchSignal = null;
   let abortedCount = 0;
@@ -2220,27 +2115,50 @@ test("/asset-packs/ cancels queued and active downloads cleanly and supports bat
 
   // Enqueue alpha (active) and beta (queued)
   window.document.querySelector('[data-pack-id="alpha"] [data-action="install"]').click();
-  await until(() => window.document.querySelector('[data-pack-id="alpha"] [data-action="cancel"]'), "alpha cancel button");
+  await until(
+    () => window.document.querySelector('[data-pack-id="alpha"] [data-action="cancel"]'),
+    "alpha cancel button",
+  );
   window.document.querySelector('[data-pack-id="beta"] [data-action="install"]').click();
-  await until(() => window.document.querySelector('[data-pack-id="beta"] [data-action="cancel"]'), "beta queued cancel button");
+  await until(
+    () => window.document.querySelector('[data-pack-id="beta"] [data-action="cancel"]'),
+    "beta queued cancel button",
+  );
 
   const cancelQueueBtn = $("cancel-queue-btn");
   assert.equal(cancelQueueBtn.hidden, false, "#cancel-queue-btn visible for multi-job queue");
 
   // 1. Cancel queued beta -> alpha fetch stays active
   window.document.querySelector('[data-pack-id="beta"] [data-action="cancel"]').click();
-  await until(() => window.document.querySelector('[data-pack-id="beta"] [data-action="install"]'), "beta restored to Install");
-  assert.equal(activeFetchSignal?.aborted, false, "cancelling queued pack must not abort active download");
+  await until(
+    () => window.document.querySelector('[data-pack-id="beta"] [data-action="install"]'),
+    "beta restored to Install",
+  );
+  assert.equal(
+    activeFetchSignal?.aborted,
+    false,
+    "cancelling queued pack must not abort active download",
+  );
 
   // 2. Cancel active alpha -> aborts fetch immediately with neutral status (no .bad)
   window.document.querySelector('[data-pack-id="alpha"] [data-action="cancel"]').click();
-  await until(() => window.document.querySelector('[data-pack-id="alpha"] [data-action="install"]'), "alpha restored to Install");
+  await until(
+    () => window.document.querySelector('[data-pack-id="alpha"] [data-action="install"]'),
+    "alpha restored to Install",
+  );
   assert.equal(abortedCount, 1);
-  assert.equal($("connect-status").classList.contains("bad"), false, "cancelled pack must not show red error banner");
+  assert.equal(
+    $("connect-status").classList.contains("bad"),
+    false,
+    "cancelled pack must not show red error banner",
+  );
 
   // 3. Batch Cancel queue clears active + queued packs
   window.document.querySelector('[data-pack-id="alpha"] [data-action="install"]').click();
-  await until(() => window.document.querySelector('[data-pack-id="alpha"] [data-action="cancel"]'), "alpha active again");
+  await until(
+    () => window.document.querySelector('[data-pack-id="alpha"] [data-action="cancel"]'),
+    "alpha active again",
+  );
   window.document.querySelector('[data-pack-id="beta"] [data-action="install"]').click();
   await until(() => !cancelQueueBtn.hidden, "cancel-queue-btn visible again");
   cancelQueueBtn.click();
@@ -2292,7 +2210,9 @@ test("/asset-packs/ Remove opens accessible #confirm-dialog, supports Cancel/Esc
 
   // 2. Escape closes without deleting and restores focus
   removeBtn.click();
-  dialog.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  dialog.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
   assert.equal(dialog.hasAttribute("open"), false);
   assert.equal(flipper.dirs.has(`${PACKS_DIR}/Beta`), true);
   assert.equal(window.document.activeElement, removeBtn);
@@ -2301,4 +2221,198 @@ test("/asset-packs/ Remove opens accessible #confirm-dialog, supports Cancel/Esc
   removeBtn.click();
   okBtn.click();
   await until(() => !flipper.dirs.has(`${PACKS_DIR}/Beta`), "beta pack deleted after confirm");
+});
+
+test("pack card Connect buttons use aria-disabled='true' and keep keyboard focus during connection", async () => {
+  let releaseOpen;
+  const openGate = new Promise((resolve) => {
+    releaseOpen = resolve;
+  });
+  let requestPortCalls = 0;
+
+  const cat = sampleCatalog();
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/asset-packs/" });
+  const { window } = dom;
+
+  const fetchMock = async (url) => {
+    if (String(url) === "/api/asset-packs") return Response.json(cat);
+    return new Response("{}", { status: 404 });
+  };
+
+  Object.defineProperty(window, "isSecureContext", { value: true });
+  const nav = {
+    serial: {
+      requestPort: async () => {
+        requestPortCalls++;
+        return {
+          getInfo: () => USB_FILTER,
+          async open() {
+            await openGate;
+            const err = new Error("Port open cancelled");
+            err.name = "SecurityError";
+            throw err;
+          },
+          async close() {},
+        };
+      },
+      getPorts: async () => [],
+    },
+  };
+  Object.assign(globalThis, {
+    window,
+    document: window.document,
+    fetch: fetchMock,
+    HTMLElement: window.HTMLElement,
+  });
+  Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
+  window.gtag = () => {};
+
+  await import(`../public/js/packs-page.js?${Math.random()}`);
+  const $ = (id) => window.document.getElementById(id);
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+  const alphaConnect = window.document.querySelector(
+    '[data-pack-id="alpha"] [data-action="connect"]',
+  );
+  assert.ok(alphaConnect);
+  alphaConnect.focus();
+  assert.equal(window.document.activeElement, alphaConnect);
+
+  alphaConnect.click();
+  await until(() => alphaConnect.textContent === "Connecting…", "card connect enters Connecting…");
+  assert.equal(alphaConnect.disabled, false, "card Connect stays enabled to preserve focus");
+  assert.equal(
+    alphaConnect.getAttribute("aria-disabled"),
+    "true",
+    "card Connect exposes aria-disabled='true'",
+  );
+  assert.equal(window.document.activeElement, alphaConnect, "focus remains on card Connect button");
+
+  // Re-activating while connecting is a no-op
+  alphaConnect.click();
+  assert.equal(requestPortCalls, 1, "aria-disabled card Connect ignores duplicate clicks");
+
+  releaseOpen();
+  await until(
+    () =>
+      window.document.querySelector('[data-pack-id="alpha"] [data-action="connect"]')
+        ?.textContent === "Connect",
+    "card connect returns to Connect",
+  );
+  const settledConnect = window.document.querySelector(
+    '[data-pack-id="alpha"] [data-action="connect"]',
+  );
+  assert.equal(settledConnect.disabled, false);
+  assert.equal(
+    settledConnect.getAttribute("aria-disabled"),
+    null,
+    "aria-disabled cleared after connection settles",
+  );
+  assert.equal(
+    window.document.activeElement,
+    settledConnect,
+    "focus stays on alpha card Connect button after settle",
+  );
+});
+
+test("catalog load failure renders inline Retry button that re-fetches /api/asset-packs without dropping USB session", async () => {
+  let failCatalog = true;
+  const { window, $ } = await openPage({
+    fetchHook: async (url) => {
+      if (failCatalog && url === "/api/asset-packs") {
+        return new Response(JSON.stringify({ error: "Catalog upstream unavailable" }), {
+          status: 503,
+        });
+      }
+      return null;
+    },
+  });
+
+  await until(() => $("catalog-status").classList.contains("bad"), "catalog error rendered");
+  const retryBtn = $("catalog-status").querySelector("button.btn-inline");
+  assert.ok(retryBtn, "inline Retry button rendered");
+  assert.equal(retryBtn.textContent, "Retry");
+  assert.equal(retryBtn.dataset.focusKey, "status:catalog-status:retry");
+
+  $("connect").click();
+  await until(
+    () => $("connect-status").textContent === "Connected.",
+    "connected before catalog retry",
+  );
+
+  failCatalog = false;
+  retryBtn.focus();
+  retryBtn.click();
+  await until(
+    () => $("packs-grid").querySelectorAll(".pack-card").length === 2,
+    "packs loaded on Retry",
+  );
+  assert.equal($("catalog-status").textContent, "");
+  assert.equal($("connect-status").textContent, "Connected.");
+  assert.notEqual(window.document.activeElement, window.document.body);
+});
+
+test("USB connect failure on /asset-packs/ renders inline Retry and Troubleshooting FAQ link", async () => {
+  const { window, $, flipper } = await openPage({ flipperOpts: { locked: true } });
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog loaded");
+
+  $("connect").click();
+  await until(() => $("connect-status").classList.contains("bad"), "NoCliError rendered", 15000);
+  assert.match($("connect-status").textContent, /If it has a PIN, unlock it/);
+  const retryBtn = $("connect-status").querySelector("button.btn-inline");
+  assert.ok(retryBtn, "inline Retry button rendered");
+  assert.equal(retryBtn.textContent, "Retry");
+  const faqLink = $("connect-status").querySelector('a.status-link[href="/faq/#no-answer"]');
+  assert.ok(faqLink, "Troubleshooting FAQ link rendered");
+  assert.equal(faqLink.textContent, "Troubleshooting FAQ");
+
+  flipper.opts.locked = false;
+  retryBtn.focus();
+  retryBtn.click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected via Retry");
+  assert.equal(window.document.activeElement, $("disconnect"));
+});
+
+test("per-item pack transfer error renders Retry and Dismiss buttons with action re-run and focus restoration", async () => {
+  let failDownload = true;
+  const { window, $ } = await openPage({
+    fetchHook: async (url) => {
+      if (failDownload && url.startsWith("/api/asset-packs/download?")) {
+        return new Response(JSON.stringify({ error: "Temporary archive error" }), { status: 502 });
+      }
+      return null;
+    },
+  });
+
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog loaded");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  const alphaCard = window.document.querySelector('[data-pack-id="alpha"]');
+  alphaCard.querySelector('[data-action="install"]').click();
+  await until(() => alphaCard.querySelector(".pack-error"), "pack error rendered");
+
+  const retryBtn = alphaCard.querySelector('[data-focus-key="pack:alpha:error:retry"]');
+  const dismissBtn = alphaCard.querySelector('[data-focus-key="pack:alpha:error:dismiss"]');
+  assert.ok(retryBtn, "pack error has Retry button");
+  assert.equal(retryBtn.textContent, "Retry");
+  assert.ok(dismissBtn, "pack error has Dismiss button");
+  assert.equal(dismissBtn.textContent, "Dismiss");
+
+  // Dismiss clears the error and moves focus to a valid control in the card
+  dismissBtn.focus();
+  dismissBtn.click();
+  assert.equal(alphaCard.querySelector(".pack-error"), null, "pack error cleared on Dismiss");
+  assert.ok(
+    alphaCard.contains(window.document.activeElement),
+    "focus moved to a valid control inside pack card",
+  );
+
+  // Trigger failure again, then click Retry -> installs cleanly
+  alphaCard.querySelector('[data-action="install"]').click();
+  await until(() => alphaCard.querySelector(".pack-error"), "second pack error rendered");
+  failDownload = false;
+  alphaCard.querySelector('[data-focus-key="pack:alpha:error:retry"]').click();
+  await until(() => alphaCard.querySelector('[data-action="reflash"]'), "alpha installed on Retry");
+  assert.equal(alphaCard.querySelector(".pack-error"), null);
 });

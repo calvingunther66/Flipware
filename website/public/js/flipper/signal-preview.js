@@ -497,11 +497,41 @@ export function createWaveformViewer({
     if (zoomOutBtn && !disableZoomOut) zoomOutBtn.disabled = false;
     if (resetBtn && !disableReset) resetBtn.disabled = false;
 
-    setDisabledWithFocus(panLeftBtn, disablePanLeft, [panRightBtn, zoomInBtn, zoomOutBtn, resetBtn, canvas]);
-    setDisabledWithFocus(panRightBtn, disablePanRight, [panLeftBtn, zoomInBtn, zoomOutBtn, resetBtn, canvas]);
-    setDisabledWithFocus(zoomInBtn, disableZoomIn, [zoomOutBtn, resetBtn, panRightBtn, panLeftBtn, canvas]);
-    setDisabledWithFocus(zoomOutBtn, disableZoomOut, [zoomInBtn, resetBtn, panRightBtn, panLeftBtn, canvas]);
-    setDisabledWithFocus(resetBtn, disableReset, [zoomInBtn, zoomOutBtn, panRightBtn, panLeftBtn, canvas]);
+    setDisabledWithFocus(panLeftBtn, disablePanLeft, [
+      panRightBtn,
+      zoomInBtn,
+      zoomOutBtn,
+      resetBtn,
+      canvas,
+    ]);
+    setDisabledWithFocus(panRightBtn, disablePanRight, [
+      panLeftBtn,
+      zoomInBtn,
+      zoomOutBtn,
+      resetBtn,
+      canvas,
+    ]);
+    setDisabledWithFocus(zoomInBtn, disableZoomIn, [
+      zoomOutBtn,
+      resetBtn,
+      panRightBtn,
+      panLeftBtn,
+      canvas,
+    ]);
+    setDisabledWithFocus(zoomOutBtn, disableZoomOut, [
+      zoomInBtn,
+      resetBtn,
+      panRightBtn,
+      panLeftBtn,
+      canvas,
+    ]);
+    setDisabledWithFocus(resetBtn, disableReset, [
+      zoomInBtn,
+      zoomOutBtn,
+      panRightBtn,
+      panLeftBtn,
+      canvas,
+    ]);
     if (stage) {
       stage.classList.toggle("is-pannable", hasData && zoom > 1);
       stage.classList.toggle("is-dragging", dragging);
@@ -715,7 +745,17 @@ export function createWaveformViewer({
     return lo;
   }
 
-  function drawSliceOverlay(targetCtx, h, highY, lowY, plotW, viewStartUs, viewEndUs, spanUs, colors) {
+  function drawSliceOverlay(
+    targetCtx,
+    h,
+    highY,
+    lowY,
+    plotW,
+    viewStartUs,
+    viewEndUs,
+    spanUs,
+    colors,
+  ) {
     const { gapSpans = [], packetBoundariesUs = [], bitSpans = [] } = sliceOverlay;
     const canFillRect = typeof targetCtx.fillRect === "function";
     const canFillText = typeof targetCtx.fillText === "function";

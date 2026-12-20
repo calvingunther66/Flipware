@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define UNUSED(x)     ((void)(x))
+#define UNUSED(x)          ((void)(x))
 #define FURI_LOG_I(t, ...) ((void)(t))
 #define FURI_LOG_W(t, ...) ((void)(t))
 #define FURI_LOG_E(t, ...) ((void)(t))

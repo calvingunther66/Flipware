@@ -721,7 +721,16 @@ class VerifyCatalog(unittest.TestCase):
 
             script = os.path.join(ROOT, ".github", "workflow_data", "release.py")
             res = subprocess.run(
-                [sys.executable, "-I", script, "verify-catalog", "--dir", d, "--tag", "flpw-003"],
+                [
+                    sys.executable,
+                    "-I",
+                    script,
+                    "verify-catalog",
+                    "--dir",
+                    d,
+                    "--tag",
+                    "flpw-003",
+                ],
                 capture_output=True,
                 text=True,
                 check=True,

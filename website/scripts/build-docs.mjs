@@ -44,8 +44,10 @@ export const WEB_TOOLS = [
     id: "tool-pulse-plotter",
     title: "Pulse Plotter",
     url: "/pulse-plotter/",
-    summary: "Inspect and slice Flipper Zero Sub-GHz (.sub, .ask.raw, .psk.raw) and Infrared (.ir) signal captures offline in any browser.",
-    keywords: "pulse plotter sub-ghz subghz infrared ir raw waveform signal protocol slicer ask psk",
+    summary:
+      "Inspect and slice Flipper Zero Sub-GHz (.sub, .ask.raw, .psk.raw) and Infrared (.ir) signal captures offline in any browser.",
+    keywords:
+      "pulse plotter sub-ghz subghz infrared ir raw waveform signal protocol slicer ask psk",
   },
   {
     id: "tool-cli",
@@ -58,35 +60,40 @@ export const WEB_TOOLS = [
     id: "tool-nfc",
     title: "NFC Mfkey32",
     url: "/nfc/",
-    summary: "Recover MIFARE Classic keys from Flipper Zero reader nonces over USB or offline in your browser.",
+    summary:
+      "Recover MIFARE Classic keys from Flipper Zero reader nonces over USB or offline in your browser.",
     keywords: "nfc mfkey32 mifare classic key recovery dictionary nonces",
   },
   {
     id: "tool-asset-packs",
     title: "Asset packs",
     url: "/asset-packs/",
-    summary: "Browse community animations, icons, and fonts and install, update, or remove them over USB or ZIP.",
+    summary:
+      "Browse community animations, icons, and fonts and install, update, or remove them over USB or ZIP.",
     keywords: "animations icons fonts themes graphics packs",
   },
   {
     id: "tool-paint",
     title: "Paint",
     url: "/paint/",
-    summary: "Draw 128x64 monochrome graphics, dither images, export PNG, XBM, and BM files, and preview live via Virtual Display.",
+    summary:
+      "Draw 128x64 monochrome graphics, dither images, export PNG, XBM, and BM files, and preview live via Virtual Display.",
     keywords: "paint pixel editor dither floyd steinberg atkinson xbm bm virtual display",
   },
   {
     id: "tool-demo",
     title: "Browser demo",
     url: "/demo/",
-    summary: "Try Flipware in an emulated Flipper Zero streamed to your browser with no hardware required.",
+    summary:
+      "Try Flipware in an emulated Flipper Zero streamed to your browser with no hardware required.",
     keywords: "emulator flipperemu preview try online demo",
   },
   {
     id: "tool-vgm",
     title: "VGM USB Viewer",
     url: "/vgm/",
-    summary: "View and interact with the Video Game Module USB display stream in Chromium browsers.",
+    summary:
+      "View and interact with the Video Game Module USB display stream in Chromium browsers.",
     keywords: "video game module vgm usb display stream desktop hdmi rp2040",
   },
 ];
@@ -126,7 +133,8 @@ export const DOCS = [
     slug: "host-auth",
     category: "Guides",
     sidebarLabel: "Host sign-in",
-    summary: "Unlock the Flipper PIN lock from your computer with Touch ID, Windows Hello, or a security key.",
+    summary:
+      "Unlock the Flipper PIN lock from your computer with Touch ID, Windows Hello, or a security key.",
   },
   // Reference
   {
@@ -134,7 +142,8 @@ export const DOCS = [
     slug: "passkey-security",
     category: "Reference",
     sidebarLabel: "Passkey security",
-    summary: "Passkey store encryption, anti-rollback design, threat model, and backup recommendations.",
+    summary:
+      "Passkey store encryption, anti-rollback design, threat model, and backup recommendations.",
   },
   {
     file: "OTA.md",
@@ -205,7 +214,10 @@ export const DOCS = [
 const DOC_BY_FILENAME = new Map(DOCS.map((d) => [d.file.toLowerCase(), d]));
 
 const escHtml = (s) =>
-  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
 
 /**
  * Rewrite Markdown hrefs found inside documentation/*.md files.
@@ -235,7 +247,10 @@ export function rewriteDocHref(rawHref, docMap = DOC_BY_FILENAME) {
   }
 
   // Check if it points to a curated documentation/<File>.md
-  if (repoRel.startsWith("documentation/") && !repoRel.slice("documentation/".length).includes("/")) {
+  if (
+    repoRel.startsWith("documentation/") &&
+    !repoRel.slice("documentation/".length).includes("/")
+  ) {
     const filename = repoRel.slice("documentation/".length).toLowerCase();
     const match = docMap.get(filename);
     if (match) {
@@ -326,12 +341,15 @@ function stripHtmlTags(html) {
 export function parseFaqItems(faqHtml) {
   const items = [];
   const re = /<details\s+id="([^"]+)"[^>]*>([\s\S]*?)<\/details>/gi;
-  let m;
-  while ((m = re.exec(faqHtml))) {
+  let m = re.exec(faqHtml);
+  while (m) {
     const id = m[1];
     const body = m[2];
     const sumMatch = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(body);
-    if (!sumMatch) continue;
+    if (!sumMatch) {
+      m = re.exec(faqHtml);
+      continue;
+    }
     const title = stripHtmlTags(sumMatch[1]);
     const rest = body.slice(sumMatch.index + sumMatch[0].length);
     const plain = stripHtmlTags(rest);
@@ -345,6 +363,7 @@ export function parseFaqItems(faqHtml) {
       headings: [],
       excerpt,
     });
+    m = re.exec(faqHtml);
   }
   return items;
 }
@@ -700,7 +719,7 @@ ${guideLinks}
           <div class="doc-code code">
             <div class="doc-code-bar">
               <span class="doc-code-lang">shell</span>
-              <button class="copy doc-copy-btn" type="button" data-copy="rebuild-fap-cmd" data-copy-label="Rebuild .fap commands" aria-label="Copy rebuild .fap commands">Copy</button>
+              <button class="copy doc-copy-btn" type="button" data-copy="rebuild-fap-cmd" data-copy-label="Rebuild .fap commands" aria-label="Copy Rebuild .fap commands">Copy</button>
             </div>
 <pre tabindex="0" role="group" aria-label="Rebuild .fap commands"><code id="rebuild-fap-cmd">pip install --upgrade ufbt
 ufbt update --url=https://github.com/calvingunther66/Flipware/releases/download/&lt;tag&gt;/flipper-z-f7-sdk-&lt;tag&gt;.zip
@@ -834,7 +853,8 @@ export function buildDocs({
     title: "Rebuilding third-party .fap apps (API 88.3)",
     category: "Guides",
     url: "/docs/#rebuild-fap",
-    summary: "Rebuild Momentum 87.x or unlisted .fap apps locally using uFBT and the Flipware release SDK.",
+    summary:
+      "Rebuild Momentum 87.x or unlisted .fap apps locally using uFBT and the Flipware release SDK.",
     headings: [],
     excerpt:
       "Rebuild third-party .fap apps for Flipware API 88.3 with ufbt update and flipper-z-f7-sdk-<tag>.zip. Add fap_libs=['assets'] to application.fam if the app used the 94 Infrared button icons removed in API 88.0.",

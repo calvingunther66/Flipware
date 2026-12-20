@@ -35,7 +35,7 @@ const MONO_FONT = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 // ANSI escape sequence stripper for plain-text cli-dump.txt export.
 // Matches CSI, OSC, and 2-byte ESC sequences.
 const ANSI_RE =
-  // eslint-disable-next-line no-control-regex
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional ANSI escape sequence matching
   /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g;
 
 export function stripAnsi(text) {
@@ -79,7 +79,9 @@ export function loadHistory(storage = globalThis.localStorage) {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((item) => typeof item === "string" && item.trim().length > 0).slice(0, MAX_HISTORY);
+    return parsed
+      .filter((item) => typeof item === "string" && item.trim().length > 0)
+      .slice(0, MAX_HISTORY);
   } catch (e) {
     return [];
   }
@@ -184,7 +186,10 @@ const track = (name, params) => {
 };
 
 function prefersDarkMode() {
-  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  return (
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+  );
 }
 
 function triggerTextDownload(text, filename) {
@@ -242,7 +247,9 @@ export function initCliPage(overrides = {}) {
       `baud_rate: 230400`,
       `scrollback_limit: ${SCROLLBACK_LINES} lines`,
     ];
-    el.textContent = header.join("\n") + (state.logLines.length ? "\n\n" + state.logLines.join("\n") + "\n" : "\n");
+    el.textContent =
+      header.join("\n") +
+      (state.logLines.length ? "\n\n" + state.logLines.join("\n") + "\n" : "\n");
   }
 
   function log(level, msg) {
@@ -284,7 +291,10 @@ export function initCliPage(overrides = {}) {
   function persistScrollback() {
     if (!state.hasSessionOutput || !state.serializeAddon) return;
     try {
-      const serialized = state.serializeAddon.serialize({ excludeModes: true, excludeAltBuffer: true });
+      const serialized = state.serializeAddon.serialize({
+        excludeModes: true,
+        excludeAltBuffer: true,
+      });
       if (serialized && serialized.trim().length > 0) {
         saveSessionDump(serialized);
       }
@@ -513,7 +523,10 @@ export function initCliPage(overrides = {}) {
           !event.ctrlKey &&
           !event.metaKey &&
           !event.shiftKey &&
-          (event.key === "Enter" || event.key === " " || event.key === "Spacebar" || event.code === "Space");
+          (event.key === "Enter" ||
+            event.key === " " ||
+            event.key === "Spacebar" ||
+            event.code === "Space");
         if (isCaptureTrigger) {
           event.preventDefault?.();
           setKeyboardCaptured(true, { announce: true });

@@ -59,7 +59,9 @@ class TestBuildCatalog(unittest.TestCase):
                 entry.pop("ref")
             else:
                 entry["ref"] = bad_ref
-            with self.assertRaises(ValueError, msg=f"expected rejection for ref={bad_ref!r}"):
+            with self.assertRaises(
+                ValueError, msg=f"expected rejection for ref={bad_ref!r}"
+            ):
                 build_catalog.validate_manifest_app(entry)
 
     def test_generate_catalog_from_prebuilt_dir(self):
@@ -211,9 +213,13 @@ class TestBuildCatalog(unittest.TestCase):
         finally:
             build_catalog.subprocess.run = real_run
 
-    def test_generate_catalog_fails_when_zero_apps_succeed_even_with_allow_partial(self):
+    def test_generate_catalog_fails_when_zero_apps_succeed_even_with_allow_partial(
+        self,
+    ):
         manifest = json.loads(
-            (ROOT / ".github" / "workflow_data" / "catalog_apps.json").read_text(encoding="utf-8")
+            (ROOT / ".github" / "workflow_data" / "catalog_apps.json").read_text(
+                encoding="utf-8"
+            )
         )["apps"]
 
         # 1. Prebuilt mode with empty directory and allow_partial=True
@@ -279,11 +285,18 @@ class TestBuildCatalog(unittest.TestCase):
                 buf = ""
         self.assertGreaterEqual(len(logical_lines), 1)
         for line in logical_lines:
-            self.assertRegex(line, r"^[A-Za-z0-9_.-]+==[A-Za-z0-9.+-]+\s+.*--hash=sha256:[0-9a-f]{64}")
+            self.assertRegex(
+                line,
+                r"^[A-Za-z0-9_.-]+==[A-Za-z0-9.+-]+\s+.*--hash=sha256:[0-9a-f]{64}",
+            )
 
     def test_workflows_isolate_catalog_build(self):
-        build_yml = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
-        release_yml = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        build_yml = (ROOT / ".github" / "workflows" / "build.yml").read_text(
+            encoding="utf-8"
+        )
+        release_yml = (ROOT / ".github" / "workflows" / "release.yml").read_text(
+            encoding="utf-8"
+        )
 
         # catalog-build job exists in build.yml with read-only permissions and distinct artifact
         cb_idx = build_yml.index("\n  catalog-build:\n")
@@ -293,34 +306,48 @@ class TestBuildCatalog(unittest.TestCase):
         self.assertIn("contents: read", cb_job)
         self.assertIn("actions: read", cb_job)
         self.assertNotIn("contents: write", cb_job)
-        self.assertIn("pip\" install --quiet --require-hashes", cb_job)
+        self.assertIn('pip" install --quiet --require-hashes', cb_job)
         self.assertIn(".github/workflow_data/catalog-requirements.txt", cb_job)
-        self.assertIn("name: flipware-catalog-${{ needs.build.outputs.suffix }}", cb_job)
-        self.assertIn("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02", cb_job)
+        self.assertIn(
+            "name: flipware-catalog-${{ needs.build.outputs.suffix }}", cb_job
+        )
+        self.assertIn(
+            "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02", cb_job
+        )
 
         # release caller job depends on catalog-build
         rel_idx = build_yml.index("\n  release:\n")
         emu_idx = build_yml.index("\n  emulator:\n")
-        self.assertIn("needs: [build, hostauth, catalog-build]", build_yml[rel_idx:emu_idx])
+        self.assertIn(
+            "needs: [build, hostauth, catalog-build]", build_yml[rel_idx:emu_idx]
+        )
 
-        # dev-release has no pip install, no ufbt, no build_catalog.py, and no job-level GH_TOKEN
+        # dev-release and release.yml delegate packaging to action.yml with no pip install, ufbt, or job-level GH_TOKEN
+        action_yml = (
+            ROOT / ".github" / "actions" / "package-release" / "action.yml"
+        ).read_text(encoding="utf-8")
         dev_idx = build_yml.index("\n  dev-release:\n")
         dev_job = build_yml[dev_idx:]
         self.assertIn("needs: [build, hostauth, emulator, catalog-build]", dev_job)
+        self.assertIn("uses: ./.github/actions/package-release", dev_job)
         self.assertNotIn("pip install", dev_job)
         self.assertNotIn("ufbt", dev_job)
         self.assertNotIn("build_catalog.py", dev_job)
         self.assertNotIn("    env:\n      GH_TOKEN:", dev_job)
-        self.assertIn("flipware-catalog-$SUFFIX", dev_job)
-        self.assertIn("release.py verify-catalog", dev_job)
 
         # release.yml has no pip install, no ufbt, no build_catalog.py, and no job-level GH_TOKEN
+        self.assertIn("uses: ./.github/actions/package-release", release_yml)
         self.assertNotIn("pip install", release_yml)
         self.assertNotIn("ufbt", release_yml)
         self.assertNotIn("build_catalog.py", release_yml)
         self.assertNotIn("    env:\n      GH_TOKEN:", release_yml)
-        self.assertIn("flipware-catalog-$TAG", release_yml)
-        self.assertIn("release.py verify-catalog", release_yml)
+
+        # Shared composite action verifies the isolated catalog artifact without running pip/ufbt
+        self.assertNotIn("pip install", action_yml)
+        self.assertNotIn("ufbt", action_yml)
+        self.assertNotIn("build_catalog.py", action_yml)
+        self.assertIn("flipware-catalog-$ARTIFACT_SUFFIX", action_yml)
+        self.assertIn("release.py verify-catalog", action_yml)
 
     def test_all_eleven_categories_are_allowed(self):
         expected = {

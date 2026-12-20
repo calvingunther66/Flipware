@@ -316,7 +316,10 @@ export function decodeXbmToPixels(xbmBytes, width = SCREEN_WIDTH, height = SCREE
 
 // Parse a standard C-header .xbm text file (matching formatXbmFile) into a
 // validated XBM byte buffer and unpacked monochrome pixel array.
-export function parseXbmFile(text, { expectedWidth = SCREEN_WIDTH, expectedHeight = SCREEN_HEIGHT } = {}) {
+export function parseXbmFile(
+  text,
+  { expectedWidth = SCREEN_WIDTH, expectedHeight = SCREEN_HEIGHT } = {},
+) {
   if (typeof text !== "string" || !text.trim()) {
     throw new Error("Invalid XBM file: file is empty.");
   }
@@ -350,7 +353,12 @@ export function parseXbmFile(text, { expectedWidth = SCREEN_WIDTH, expectedHeigh
   }
 
   const body = braceMatch[1].trim();
-  const tokens = body ? body.split(",").map((t) => t.trim()).filter(Boolean) : [];
+  const tokens = body
+    ? body
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
   const expectedBytes = Math.ceil(width / 8) * height;
   if (tokens.length !== expectedBytes) {
     throw new Error(`Invalid XBM file: expected ${expectedBytes} bytes, got ${tokens.length}.`);

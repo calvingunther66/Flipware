@@ -226,7 +226,11 @@ export async function scanInstalledApps(session, apps) {
  * Remove a single catalog .fap file at /ext/apps/<sd_category>/<file> over RPC.
  * Never touches user data directories under /ext/apps_data/.
  */
-export async function uninstallApp(session, app, { onProgress = () => {}, log = () => {}, signal = null } = {}) {
+export async function uninstallApp(
+  session,
+  app,
+  { onProgress = () => {}, log = () => {}, signal = null } = {},
+) {
   const path = appSdPath(app);
   throwIfAborted(signal);
   onProgress({ stage: "Uninstalling…", percent: 50 });
@@ -243,7 +247,14 @@ export async function uninstallApp(session, app, { onProgress = () => {}, log = 
 export async function installApp(
   session,
   app,
-  { fetchBinary, sdFree = null, getFreeSpace = null, onProgress = () => {}, log = () => {}, signal = null } = {},
+  {
+    fetchBinary,
+    sdFree = null,
+    getFreeSpace = null,
+    onProgress = () => {},
+    log = () => {},
+    signal = null,
+  } = {},
 ) {
   const cat = appSdCategory(app);
   const path = appSdPath(app);

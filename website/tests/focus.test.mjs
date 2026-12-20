@@ -315,7 +315,11 @@ test("createDialogFocus mounts modal live regions on open and pops on close even
     assert.ok(dlg.querySelector('[role="status"][aria-live="polite"]'));
     dlg.removeAttribute("open");
     dlg.dispatchEvent(new window.Event("close"));
-    assert.equal(dlg.querySelector('[role="status"]'), null, "native close event cleans up modal live regions");
+    assert.equal(
+      dlg.querySelector('[role="status"]'),
+      null,
+      "native close event cleans up modal live regions",
+    );
 
     announcePolite("After native Escape");
     assert.equal(bodyPolite.textContent, "After native Escape");
@@ -496,4 +500,3 @@ test("createDialogFocus restores focus on native close event (Escape dismissal) 
 
   window.close();
 });
-

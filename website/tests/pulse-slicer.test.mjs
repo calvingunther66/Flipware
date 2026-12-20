@@ -260,11 +260,7 @@ test("autoDetectPulseSettings and slicePulses detect and decode Differential Man
 test("autoDetectPulseSettings and slicePulses detect and decode PCM captures with multi-packet gaps", () => {
   const pkt1 = "1110011000111100"; // E6 3C
   const pkt2 = "1100101110001100"; // CB 8C
-  const pulses = [
-    ...encodePcm(pkt1, 500),
-    -12000,
-    ...encodePcm(pkt2, 500),
-  ];
+  const pulses = [...encodePcm(pkt1, 500), -12000, ...encodePcm(pkt2, 500)];
 
   const detected = autoDetectPulseSettings(pulses);
   assert.equal(detected.modulation, "PCM");

@@ -76,17 +76,11 @@ void canvas_draw_icon(Canvas* canvas, int32_t x, int32_t y, const Icon* icon);
 #define with_view_model_cpp(view, model_type, model_var, code, update) \
     do {                                                               \
         model_type* model_var = view_get_model(view);                  \
-        {                                                              \
-            code                                                       \
-        }                                                              \
-        view_commit_model(view, update);                               \
+        {code} view_commit_model(view, update);                        \
     } while(0)
 
 #define with_view_model(view, model_decl, code, update) \
     do {                                                \
         model_decl = view_get_model(view);              \
-        {                                               \
-            code                                        \
-        }                                               \
-        view_commit_model(view, update);                \
+        {code} view_commit_model(view, update);         \
     } while(0)

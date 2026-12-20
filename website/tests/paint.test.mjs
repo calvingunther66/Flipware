@@ -192,11 +192,16 @@ test("applyDither covers all DITHER_MODES on solid black, solid white, mid-gray,
     // Threshold shift: higher threshold produces strictly more dark ink on gradient
     const low = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 64);
     const high = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 192);
-    assert.ok(countInk(high) > countInk(low), `${mode} threshold 192 has more ink than threshold 64`);
+    assert.ok(
+      countInk(high) > countInk(low),
+      `${mode} threshold 192 has more ink than threshold 64`,
+    );
 
     // Invert toggles every single pixel cleanly
     const normal = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 128, { invert: false });
-    const inverted = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 128, { invert: true });
+    const inverted = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 128, {
+      invert: true,
+    });
     for (let i = 0; i < len; i++) {
       assert.ok(normal[i] === 0 || normal[i] === 1, `${mode} pixel is binary`);
       assert.equal(normal[i] + inverted[i], 1, `${mode} invert flips pixel ${i}`);
@@ -205,10 +210,26 @@ test("applyDither covers all DITHER_MODES on solid black, solid white, mid-gray,
 
   // Ordered Bayer and threshold modes match ditherThreshold at extremes (0 -> all-white, 255 -> all-black)
   for (const mode of ["bayer-2x2", "bayer-4x4", "bayer-8x8", "threshold"]) {
-    assert.equal(countInk(applyDither(mode, midGray, SCREEN_WIDTH, SCREEN_HEIGHT, 0)), 0, `${mode} midGray@0 is all-white`);
-    assert.equal(countInk(applyDither(mode, midGray, SCREEN_WIDTH, SCREEN_HEIGHT, 255)), len, `${mode} midGray@255 is all-black`);
-    assert.equal(countInk(applyDither(mode, solidBlack, SCREEN_WIDTH, SCREEN_HEIGHT, 0)), 0, `${mode} black@0 is all-white`);
-    assert.equal(countInk(applyDither(mode, solidWhite, SCREEN_WIDTH, SCREEN_HEIGHT, 255)), 0, `${mode} white@255 matches ditherThreshold`);
+    assert.equal(
+      countInk(applyDither(mode, midGray, SCREEN_WIDTH, SCREEN_HEIGHT, 0)),
+      0,
+      `${mode} midGray@0 is all-white`,
+    );
+    assert.equal(
+      countInk(applyDither(mode, midGray, SCREEN_WIDTH, SCREEN_HEIGHT, 255)),
+      len,
+      `${mode} midGray@255 is all-black`,
+    );
+    assert.equal(
+      countInk(applyDither(mode, solidBlack, SCREEN_WIDTH, SCREEN_HEIGHT, 0)),
+      0,
+      `${mode} black@0 is all-white`,
+    );
+    assert.equal(
+      countInk(applyDither(mode, solidWhite, SCREEN_WIDTH, SCREEN_HEIGHT, 255)),
+      0,
+      `${mode} white@255 matches ditherThreshold`,
+    );
   }
 
   // Ordered Bayer patterns are deterministic and periodic with exact 50% density on mid-gray (128)
@@ -222,7 +243,11 @@ test("applyDither covers all DITHER_MODES on solid black, solid white, mid-gray,
     for (let y = 0; y < SCREEN_HEIGHT; y++) {
       for (let x = 0; x < SCREEN_WIDTH; x++) {
         const expected = out[(y % size) * SCREEN_WIDTH + (x % size)];
-        assert.equal(out[y * SCREEN_WIDTH + x], expected, `${mode} repeats cleanly every ${size}x${size}`);
+        assert.equal(
+          out[y * SCREEN_WIDTH + x],
+          expected,
+          `${mode} repeats cleanly every ${size}x${size}`,
+        );
       }
     }
   }
@@ -238,14 +263,21 @@ test("applyDither covers all DITHER_MODES on solid black, solid white, mid-gray,
   let stuckiTransitions = 0;
   for (let x = 40; x < 88; x++) {
     if (jjnMid[32 * SCREEN_WIDTH + x] !== jjnMid[32 * SCREEN_WIDTH + x - 1]) jjnTransitions++;
-    if (stuckiMid[32 * SCREEN_WIDTH + x] !== stuckiMid[32 * SCREEN_WIDTH + x - 1]) stuckiTransitions++;
+    if (stuckiMid[32 * SCREEN_WIDTH + x] !== stuckiMid[32 * SCREEN_WIDTH + x - 1])
+      stuckiTransitions++;
   }
   assert.ok(jjnTransitions > 10, `expected JJN error diffusion transitions, got ${jjnTransitions}`);
-  assert.ok(stuckiTransitions > 10, `expected Stucki error diffusion transitions, got ${stuckiTransitions}`);
+  assert.ok(
+    stuckiTransitions > 10,
+    `expected Stucki error diffusion transitions, got ${stuckiTransitions}`,
+  );
 
   // Unknown dither mode and unsupported Bayer size throw
   assert.throws(() => applyDither("unknown-mode", midGray), /Unknown dither mode/);
-  assert.throws(() => ditherBayer(midGray, 4, 4, 128, { size: 3 }), /Unsupported Bayer matrix size/);
+  assert.throws(
+    () => ditherBayer(midGray, 4, 4, 128, { size: 3 }),
+    /Unsupported Bayer matrix size/,
+  );
 });
 
 test("/paint/ dither modal renders a card and preview canvas for every mode in DITHER_MODES and applies newly added modes", () => {
@@ -1345,7 +1377,12 @@ test("/paint/ reports USB picker failure and full PIN/Bad USB/U2F guidance on No
     });
     try {
       document.getElementById("paint-connect").click();
-      for (let i = 0; i < 30 && !document.getElementById("paint-device-status").textContent.includes("USB devices"); i++) {
+      for (
+        let i = 0;
+        i < 30 &&
+        !document.getElementById("paint-device-status").textContent.includes("USB devices");
+        i++
+      ) {
         await new Promise((r) => setTimeout(r, 10));
       }
       assert.equal(
@@ -1367,7 +1404,10 @@ test("/paint/ reports USB picker failure and full PIN/Bad USB/U2F guidance on No
     try {
       document.getElementById("paint-connect").click();
       const deadline = Date.now() + 15000;
-      while (Date.now() < deadline && !document.getElementById("paint-device-status").textContent.includes("PIN")) {
+      while (
+        Date.now() < deadline &&
+        !document.getElementById("paint-device-status").textContent.includes("PIN")
+      ) {
         await new Promise((r) => setTimeout(r, 20));
       }
       const statusText = document.getElementById("paint-device-status").textContent;
@@ -1389,7 +1429,11 @@ test("decodeXbmToPixels, parseXbmFile, and decodeBmToPixels roundtrip 128x64 bit
   setPixel(pixels, 0, 63, 1);
 
   const xbmBytes = encodePixelsToXbm(pixels);
-  assert.deepEqual(decodeXbmToPixels(xbmBytes), pixels, "decodeXbmToPixels is exact inverse of encodePixelsToXbm");
+  assert.deepEqual(
+    decodeXbmToPixels(xbmBytes),
+    pixels,
+    "decodeXbmToPixels is exact inverse of encodePixelsToXbm",
+  );
 
   // XBM C-header roundtrip (with comments and trailing comma)
   const xbmText = `/* Flipper bitmap */\n${formatXbmFile(xbmBytes, "icon_test")}`;
@@ -1411,11 +1455,17 @@ test("decodeXbmToPixels, parseXbmFile, and decodeBmToPixels roundtrip 128x64 bit
   assert.throws(() => parseXbmFile(""), /empty/i);
   assert.throws(() => parseXbmFile("static unsigned char a_bits[] = { 0x00 };"), /_width|_height/i);
   assert.throws(
-    () => parseXbmFile("#define a_width 64\n#define a_height 32\nstatic unsigned char a_bits[] = { 0x00 };"),
+    () =>
+      parseXbmFile(
+        "#define a_width 64\n#define a_height 32\nstatic unsigned char a_bits[] = { 0x00 };",
+      ),
     /Unsupported XBM dimensions \(64×32\)/,
   );
   assert.throws(
-    () => parseXbmFile("#define a_width 128\n#define a_height 64\nstatic unsigned char a_bits[] = { 0x01, 0x02 };"),
+    () =>
+      parseXbmFile(
+        "#define a_width 128\n#define a_height 64\nstatic unsigned char a_bits[] = { 0x01, 0x02 };",
+      ),
     /expected 1024 bytes, got 2/i,
   );
   assert.throws(
@@ -1432,7 +1482,10 @@ test("decodeXbmToPixels, parseXbmFile, and decodeBmToPixels roundtrip 128x64 bit
   unknownHeaderBm[0] = 0x02;
   assert.throws(() => decodeBmToPixels(unknownHeaderBm), /0x02/);
   assert.throws(() => decodeBmToPixels(new Uint8Array(500)), /Invalid BM file size \(500 bytes\)/);
-  assert.throws(() => decodeBmToPixels(new Uint8Array(1026)), /Invalid BM file size \(1026 bytes\)/);
+  assert.throws(
+    () => decodeBmToPixels(new Uint8Array(1026)),
+    /Invalid BM file size \(1026 bytes\)/,
+  );
 });
 
 // ---- 7. Draft autosave, recovery banner, and unload guard ---------------
@@ -1444,8 +1497,14 @@ test("/paint/ autosaves drafts after debounce, flushes on pagehide/visibilitycha
     try {
       const canvas = document.getElementById("paint-canvas");
       canvas.focus();
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
-      assert.equal(window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY), null, "not saved synchronously before debounce");
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+      );
+      assert.equal(
+        window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+        null,
+        "not saved synchronously before debounce",
+      );
 
       await new Promise((r) => setTimeout(r, 60));
       const raw = window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY);
@@ -1461,7 +1520,11 @@ test("/paint/ autosaves drafts after debounce, flushes on pagehide/visibilitycha
       // Undo back to empty clears draft after debounce
       document.getElementById("paint-undo").click();
       await new Promise((r) => setTimeout(r, 60));
-      assert.equal(window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY), null, "empty canvas clears stored draft");
+      assert.equal(
+        window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+        null,
+        "empty canvas clears stored draft",
+      );
 
       // Redo re-saves draft
       document.getElementById("paint-redo").click();
@@ -1479,7 +1542,9 @@ test("/paint/ autosaves drafts after debounce, flushes on pagehide/visibilitycha
     try {
       const canvas = document.getElementById("paint-canvas");
       canvas.focus();
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+      );
       assert.equal(window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY), null);
 
       window.dispatchEvent(new window.Event("pagehide"));
@@ -1487,12 +1552,20 @@ test("/paint/ autosaves drafts after debounce, flushes on pagehide/visibilitycha
       assert.ok(afterPageHide, "pagehide flushes draft immediately");
 
       // Draw another pixel and flush via hidden visibilitychange
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+      );
       Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
       document.dispatchEvent(new window.Event("visibilitychange"));
       const afterVis = window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY);
-      assert.notEqual(afterVis, afterPageHide, "hidden visibilitychange flushes latest draft immediately");
+      assert.notEqual(
+        afterVis,
+        afterPageHide,
+        "hidden visibilitychange flushes latest draft immediately",
+      );
     } finally {
       cleanup();
     }
@@ -1518,7 +1591,9 @@ test("/paint/ autosaves drafts after debounce, flushes on pagehide/visibilitycha
     try {
       const canvas = document.getElementById("paint-canvas");
       canvas.focus();
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+      );
       assert.equal(getPixel(ctrl.getPixels(), 0, 0), 1);
       ctrl.exportXbm();
       assert.ok(downloads.some((d) => d.filename.endsWith(".xbm")));
@@ -1546,7 +1621,10 @@ test("/paint/ shows draft recovery banner on reload, restores with undo history,
 
   // Session 2: banner appears without auto-overwriting blank canvas; pagehide before restore preserves draft
   {
-    const { window, document, ctrl, cleanup } = setupPaintDom({ initialDraft: savedRaw, autosaveDebounceMs: 0 });
+    const { window, document, ctrl, cleanup } = setupPaintDom({
+      initialDraft: savedRaw,
+      autosaveDebounceMs: 0,
+    });
     try {
       const banner = document.getElementById("paint-draft-banner");
       assert.equal(banner.hidden, false, "recovery banner is visible when a valid draft exists");
@@ -1566,8 +1644,15 @@ test("/paint/ shows draft recovery banner on reload, restores with undo history,
       restoreBtn.click();
       assert.equal(banner.hidden, true, "banner hides after restoring");
       assert.deepEqual(ctrl.getPixels(), expectedPixels, "exact 128x64 pixels restored");
-      assert.equal(document.getElementById("paint-undo").disabled, false, "restore pushes an undoable history entry");
-      assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Draft restored onto canvas");
+      assert.equal(
+        document.getElementById("paint-undo").disabled,
+        false,
+        "restore pushes an undoable history entry",
+      );
+      assert.equal(
+        document.getElementById("a11y-announce-polite")?.textContent,
+        "Draft restored onto canvas",
+      );
 
       // Undo reverts the restore cleanly
       document.getElementById("paint-undo").click();
@@ -1579,15 +1664,25 @@ test("/paint/ shows draft recovery banner on reload, restores with undo history,
 
   // Session 3: Discard clears stored draft and hides banner
   {
-    const { window, document, ctrl, cleanup } = setupPaintDom({ initialDraft: savedRaw, autosaveDebounceMs: 0 });
+    const { window, document, ctrl, cleanup } = setupPaintDom({
+      initialDraft: savedRaw,
+      autosaveDebounceMs: 0,
+    });
     try {
       const banner = document.getElementById("paint-draft-banner");
       assert.equal(banner.hidden, false);
       document.getElementById("paint-draft-discard").click();
       assert.equal(banner.hidden, true, "banner hides after discard");
-      assert.equal(window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY), null, "stored draft removed");
+      assert.equal(
+        window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+        null,
+        "stored draft removed",
+      );
       assert.equal(ctrl.isDirty(), false);
-      assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Saved draft discarded");
+      assert.equal(
+        document.getElementById("a11y-announce-polite")?.textContent,
+        "Saved draft discarded",
+      );
     } finally {
       cleanup();
     }
@@ -1595,7 +1690,10 @@ test("/paint/ shows draft recovery banner on reload, restores with undo history,
 
   // Corrupt draft is ignored without showing banner
   {
-    const { document, cleanup } = setupPaintDom({ initialDraft: "{not-valid-json", autosaveDebounceMs: 0 });
+    const { document, cleanup } = setupPaintDom({
+      initialDraft: "{not-valid-json",
+      autosaveDebounceMs: 0,
+    });
     try {
       assert.equal(document.getElementById("paint-draft-banner").hidden, true);
     } finally {
@@ -1622,7 +1720,9 @@ test("/paint/ guards navigation with beforeunload when dirty and clears on expor
     // Draw a pixel -> dirty
     const canvas = document.getElementById("paint-canvas");
     canvas.focus();
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.isDirty(), true);
     assert.equal(fireBeforeUnload(), true, "dirty canvas triggers beforeunload warning");
 
@@ -1632,29 +1732,45 @@ test("/paint/ guards navigation with beforeunload when dirty and clears on expor
     assert.equal(fireBeforeUnload(), false, "no beforeunload after XBM export");
 
     // Draw again -> export BM clears dirty flag
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.isDirty(), true);
     ctrl.exportBm();
     assert.equal(ctrl.isDirty(), false);
     assert.equal(fireBeforeUnload(), false, "no beforeunload after BM export");
 
     // Draw again -> export PNG 1x and 4x clear dirty flag
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.isDirty(), true);
     ctrl.exportPng(1);
     assert.equal(ctrl.isDirty(), false);
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.isDirty(), true);
     ctrl.exportPng(4);
     assert.equal(ctrl.isDirty(), false);
 
     // Draw again -> Clear clears dirty flag; Undo restores dirty flag
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.isDirty(), true);
     document.getElementById("paint-clear").click();
     assert.equal(ctrl.isDirty(), false);
@@ -1729,14 +1845,25 @@ test("/paint/ imports exported .xbm and .bm files 1:1 without dither dialog, rou
 
     assert.equal(ditherDialog.hasAttribute("open"), false, ".xbm import bypasses dither dialog");
     assert.deepEqual(ctrl.getPixels(), pattern, ".xbm import restores exact 128x64 pixels");
-    assert.equal(document.getElementById("paint-undo").disabled, false, ".xbm import pushes undo step");
-    assert.ok(mock.virtualDisplayFrames.length > framesBeforeXbm, ".xbm import updates Live Preview");
+    assert.equal(
+      document.getElementById("paint-undo").disabled,
+      false,
+      ".xbm import pushes undo step",
+    );
+    assert.ok(
+      mock.virtualDisplayFrames.length > framesBeforeXbm,
+      ".xbm import updates Live Preview",
+    );
 
     // Clear canvas, then re-import .bm
     document.getElementById("paint-clear").click();
     assert.equal(getPixel(ctrl.getPixels(), 10, 10), 0);
 
-    const bmFile = { name: "frame.bm", arrayBuffer: async () => bmBytes.buffer.slice(bmBytes.byteOffset, bmBytes.byteOffset + bmBytes.byteLength) };
+    const bmFile = {
+      name: "frame.bm",
+      arrayBuffer: async () =>
+        bmBytes.buffer.slice(bmBytes.byteOffset, bmBytes.byteOffset + bmBytes.byteLength),
+    };
     triggerFileUpload(window, uploadInput, bmFile);
     await new Promise((r) => setTimeout(r, 20));
 
@@ -1744,7 +1871,10 @@ test("/paint/ imports exported .xbm and .bm files 1:1 without dither dialog, rou
     assert.deepEqual(ctrl.getPixels(), pattern, ".bm import restores exact 128x64 pixels");
 
     // Error cases preserve existing canvas and display actionable error in #paint-device-status
-    const malformedXbm = { name: "broken.xbm", text: async () => "#define bad_width 128\nnot valid" };
+    const malformedXbm = {
+      name: "broken.xbm",
+      text: async () => "#define bad_width 128\nnot valid",
+    };
     triggerFileUpload(window, uploadInput, malformedXbm);
     await new Promise((r) => setTimeout(r, 20));
     assert.deepEqual(ctrl.getPixels(), pattern, "malformed .xbm preserves existing canvas");
@@ -1779,7 +1909,10 @@ test("/paint/ imports exported .xbm and .bm files 1:1 without dither dialog, rou
 test("/paint/ preserves keyboard focus across zoom limits, undo/redo limits, disconnect, and dither dialog Escape", async () => {
   const root = await loadProto();
   const mock = new MockFlipper(root);
-  const { window, document, ctrl, cleanup } = setupPaintDom({ serialSupported: true, mockFlipper: mock });
+  const { window, document, ctrl, cleanup } = setupPaintDom({
+    serialSupported: true,
+    mockFlipper: mock,
+  });
   try {
     const zoomInBtn = document.getElementById("paint-zoom-in");
     const zoomOutBtn = document.getElementById("paint-zoom-out");
@@ -1829,7 +1962,11 @@ test("/paint/ preserves keyboard focus across zoom limits, undo/redo limits, dis
     connectBtn.click();
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(disconnectBtn.hidden, false);
-    assert.equal(document.activeElement, canvas, "focus moves to canvas instead of body while connecting");
+    assert.equal(
+      document.activeElement,
+      canvas,
+      "focus moves to canvas instead of body while connecting",
+    );
     disconnectBtn.focus();
     disconnectBtn.click();
     await new Promise((r) => setTimeout(r, 30));
@@ -1845,7 +1982,11 @@ test("/paint/ preserves keyboard focus across zoom limits, undo/redo limits, dis
     ditherDialog.dispatchEvent(cancelEv);
     assert.equal(cancelEv.defaultPrevented, true);
     assert.equal(ditherDialog.hasAttribute("open"), false);
-    assert.equal(document.activeElement, uploadBtn, "focus returns to upload trigger on dither dialog cancel");
+    assert.equal(
+      document.activeElement,
+      uploadBtn,
+      "focus returns to upload trigger on dither dialog cancel",
+    );
   } finally {
     cleanup();
   }

@@ -1108,7 +1108,10 @@ test("createWaveformViewer caches sliceOverlay in baseCanvas with zero main-canv
     },
   });
   try {
-    const parsed = parseSignalFile("RAW_Data: 500 -500 500 -500 500 -500 500 -500\n", "overlay.sub");
+    const parsed = parseSignalFile(
+      "RAW_Data: 500 -500 500 -500 500 -500 500 -500\n",
+      "overlay.sub",
+    );
     h.viewer.setParsed(parsed);
 
     const overlayA = {
@@ -1125,7 +1128,10 @@ test("createWaveformViewer caches sliceOverlay in baseCanvas with zero main-canv
     h.resetStats();
     h.viewer.setSliceOverlay(overlayA);
     assert.equal(h.stats.drawImage, 1, "setting overlay should rebuild and composite baseCanvas");
-    assert.ok(h.stats.baseFillRect > 0, "overlay gaps/bit backgrounds should render into baseCanvas");
+    assert.ok(
+      h.stats.baseFillRect > 0,
+      "overlay gaps/bit backgrounds should render into baseCanvas",
+    );
     assert.equal(h.stats.baseFillText, 4, "overlay bit labels should render into baseCanvas");
     assert.equal(h.stats.mainFillRect, 0, "overlay rects should not draw on main canvas");
     assert.equal(h.stats.mainFillText, 0, "overlay bit labels should not draw on main canvas");
@@ -1140,7 +1146,11 @@ test("createWaveformViewer caches sliceOverlay in baseCanvas with zero main-canv
     assert.equal(h.stats.mainFillText, 0, "hover frame must not draw overlay text on main canvas");
     assert.equal(h.stats.baseLineTo, 0, "hover frame must reuse cached baseCanvas");
     assert.equal(h.stats.baseFillRect, 0, "hover frame must not redraw overlay into baseCanvas");
-    assert.equal(h.stats.baseFillText, 0, "hover frame must not redraw overlay text into baseCanvas");
+    assert.equal(
+      h.stats.baseFillText,
+      0,
+      "hover frame must not redraw overlay text into baseCanvas",
+    );
 
     // Same overlay reference is a no-op
     h.resetStats();
@@ -1216,7 +1226,11 @@ test("createWaveformViewer binary-search culls off-screen sliceOverlay items on 
 
     // Alternating bit-bg shading uses original index i % 2 === 1 (indices 63 and 65 -> 2 bit-bg rects)
     const bitBgRects = h.stats.baseRects.filter((r) => r.y === 20);
-    assert.equal(bitBgRects.length, 2, "odd-indexed visible bits (63, 65) should receive alternating shading");
+    assert.equal(
+      bitBgRects.length,
+      2,
+      "odd-indexed visible bits (63, 65) should receive alternating shading",
+    );
     const gapRects = h.stats.baseRects.filter((r) => r.y === 0);
     assert.equal(gapRects.length, 4, "only visible gapSpans should be drawn");
 
@@ -1246,7 +1260,11 @@ test("createWaveformViewer deduplicates setSliceOverlay during onSignalChange to
   try {
     const parsed = parseSignalFile("RAW_Data: 500 -500 500 -500\n", "single.sub");
     h.viewer.setParsed(parsed);
-    assert.equal(h.stats.mainRenders, 1, "setParsed with synchronous setSliceOverlay must render only once");
+    assert.equal(
+      h.stats.mainRenders,
+      1,
+      "setParsed with synchronous setSliceOverlay must render only once",
+    );
     assert.equal(h.stats.drawImage, 1);
     assert.equal(h.stats.baseFillText, 1);
 
@@ -1257,7 +1275,11 @@ test("createWaveformViewer deduplicates setSliceOverlay during onSignalChange to
 
     h.resetStats();
     h.viewer.setSliceOverlay({ gapSpans: [], packetBoundariesUs: [], bitSpans: [] });
-    assert.equal(h.stats.mainRenders, 1, "subsequent setSliceOverlay should still render after thrown callback");
+    assert.equal(
+      h.stats.mainRenders,
+      1,
+      "subsequent setSliceOverlay should still render after thrown callback",
+    );
   } finally {
     h.cleanup();
   }
@@ -1274,14 +1296,25 @@ test("createWaveformViewer draws sliceOverlay directly when offscreen canvas is 
   };
   const parsed = parseSignalFile("RAW_Data: 500 -500 500 -500\n", "fallback.sub");
 
-  const fallback = createViewerHarness({ supportOffscreen: false, supportDrawImage: false, supportRaf: false });
+  const fallback = createViewerHarness({
+    supportOffscreen: false,
+    supportDrawImage: false,
+    supportRaf: false,
+  });
   try {
     fallback.viewer.setParsed(parsed);
     fallback.resetStats();
     fallback.viewer.setSliceOverlay(overlay);
     assert.equal(fallback.stats.drawImage, 0);
-    assert.ok(fallback.stats.mainFillRect > 0, "fallback mode should draw overlay rects on main context");
-    assert.equal(fallback.stats.mainFillText, 2, "fallback mode should draw bit labels on main context");
+    assert.ok(
+      fallback.stats.mainFillRect > 0,
+      "fallback mode should draw overlay rects on main context",
+    );
+    assert.equal(
+      fallback.stats.mainFillText,
+      2,
+      "fallback mode should draw bit labels on main context",
+    );
   } finally {
     fallback.cleanup();
   }
@@ -1361,7 +1394,11 @@ test("createWaveformViewer transfers focus to enabled sibling or canvas when con
     $("zoom-out").focus();
     $("zoom-out").click(); // back to 1x -> zoom-out disables, only canvas is focusable
     assert.equal($("zoom-out").disabled, true);
-    assert.equal(doc.activeElement, $("canvas"), "focus falls back to canvas when no sibling buttons are focusable");
+    assert.equal(
+      doc.activeElement,
+      $("canvas"),
+      "focus falls back to canvas when no sibling buttons are focusable",
+    );
     $("zoom-in").hidden = false;
     $("reset").hidden = false;
     $("pan-left").hidden = false;

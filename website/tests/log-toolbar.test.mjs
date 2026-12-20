@@ -107,7 +107,11 @@ test("copyLog reports unavailable when clipboard is missing or writeText rejects
       rejectedDom.doc.getElementById("log-status").textContent,
       "Copy unavailable — use Download log.",
     );
-    assert.equal(rejectedDom.doc.querySelectorAll("textarea").length, 0, "creates no temporary textarea");
+    assert.equal(
+      rejectedDom.doc.querySelectorAll("textarea").length,
+      0,
+      "creates no temporary textarea",
+    );
   } finally {
     rejectedDom.cleanup();
   }
@@ -123,7 +127,11 @@ test("copyLog reports unavailable when clipboard is missing or writeText rejects
       missingDom.doc.getElementById("log-status").textContent,
       "Copy unavailable — use Download log.",
     );
-    assert.equal(missingDom.doc.querySelectorAll("textarea").length, 0, "creates no temporary textarea");
+    assert.equal(
+      missingDom.doc.querySelectorAll("textarea").length,
+      0,
+      "creates no temporary textarea",
+    );
   } finally {
     missingDom.cleanup();
   }
@@ -201,7 +209,11 @@ test("all five web tool pages include the log toolbar and faq includes #sd-card"
     assert.ok(details.querySelector("#download-log"), `${rel}: has #download-log`);
     const report = details.querySelector("#report-issue");
     assert.ok(report, `${rel}: has #report-issue`);
-    assert.equal(report.getAttribute("href"), BUG_REPORT_URL, `${rel}: #report-issue points to bug report template`);
+    assert.equal(
+      report.getAttribute("href"),
+      BUG_REPORT_URL,
+      `${rel}: #report-issue points to bug report template`,
+    );
     assert.equal(report.getAttribute("target"), "_blank", `${rel}: #report-issue opens in new tab`);
     assert.equal(report.getAttribute("rel"), "noopener", `${rel}: #report-issue sets rel=noopener`);
     const logEl = details.querySelector("#log");

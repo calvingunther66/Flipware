@@ -39,11 +39,24 @@ const utf8Enc = new TextEncoder();
 const utf8Dec = new TextDecoder();
 
 function isSafeSegment(name) {
-  return typeof name === "string" && name.length > 0 && !name.includes("/") && !name.includes("\\") && name !== "." && name !== "..";
+  return (
+    typeof name === "string" &&
+    name.length > 0 &&
+    !name.includes("/") &&
+    !name.includes("\\") &&
+    name !== "." &&
+    name !== ".."
+  );
 }
 
 function isSafeFolderPath(folder) {
-  if (typeof folder !== "string" || !folder.length || folder.startsWith("/") || folder.includes("\\")) return false;
+  if (
+    typeof folder !== "string" ||
+    !folder.length ||
+    folder.startsWith("/") ||
+    folder.includes("\\")
+  )
+    return false;
   return folder.split("/").every((seg) => seg.length > 0 && seg !== "." && seg !== "..");
 }
 
@@ -52,7 +65,9 @@ export function supportsTarExtract(version) {
   if (!version) return false;
   const major = Number(version.major) || 0;
   const minor = Number(version.minor) || 0;
-  return major > MIN_PROTOBUF.major || (major === MIN_PROTOBUF.major && minor >= MIN_PROTOBUF.minor);
+  return (
+    major > MIN_PROTOBUF.major || (major === MIN_PROTOBUF.major && minor >= MIN_PROTOBUF.minor)
+  );
 }
 
 /** Lowercase hex SHA-256 digest of a Uint8Array. */
@@ -87,7 +102,9 @@ export async function readInstalledManifests(session) {
       if (parsed && typeof parsed.sha256 === "string") {
         installed.set(packId, {
           sha256: parsed.sha256.toLowerCase(),
-          folders: Array.isArray(parsed.folders) ? parsed.folders.filter((f) => typeof f === "string") : [],
+          folders: Array.isArray(parsed.folders)
+            ? parsed.folders.filter((f) => typeof f === "string")
+            : [],
         });
       }
     } catch {
@@ -154,7 +171,9 @@ export async function installPack(
   }
   const tarFile = getPackTarFile(pack);
   if (!tarFile) {
-    throw new PackError(`"${pack.name || pack.id}" has no .tar.gz archive available for USB install.`);
+    throw new PackError(
+      `"${pack.name || pack.id}" has no .tar.gz archive available for USB install.`,
+    );
   }
   if (typeof fetchArchive !== "function") {
     throw new PackError("No archive fetcher configured.");
@@ -305,13 +324,19 @@ export async function installPack(
 /**
  * Remove an installed asset pack's folders and manifest from the Flipper.
  */
-export async function removePack(session, pack, { installedManifest = null, onStage = () => {}, signal = null } = {}) {
+export async function removePack(
+  session,
+  pack,
+  { installedManifest = null, onStage = () => {}, signal = null } = {},
+) {
   if (!pack || !isSafeSegment(pack.id)) {
     throw new PackError("Invalid asset pack identifier.");
   }
   throwIfAborted(signal);
   onStage("Removing pack…", 0);
-  const folders = installedManifest?.folders?.length ? installedManifest.folders : pack.stats?.folders || [];
+  const folders = installedManifest?.folders?.length
+    ? installedManifest.folders
+    : pack.stats?.folders || [];
   await deletePackFolders(session, folders);
   await session.deletePath(`${MANIFESTS_DIR}/${pack.id}.pack`);
 }
@@ -432,7 +457,11 @@ export function sortPacks(packs, mode = "new-updates") {
   const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   switch (mode) {
     case "alphabetic":
-      return list.sort((a, b) => (a.name || a.id || "").localeCompare(b.name || b.id || "", undefined, { sensitivity: "base" }));
+      return list.sort((a, b) =>
+        (a.name || a.id || "").localeCompare(b.name || b.id || "", undefined, {
+          sensitivity: "base",
+        }),
+      );
     case "new-packs":
       return list.sort((a, b) => num(b.stats?.added) - num(a.stats?.added));
     case "old-updates":
@@ -457,7 +486,10 @@ export function filterPacks(packs, { query = "", filter = "all", installedMap = 
       if (filter === "updates" && status !== "update") return false;
     }
     if (!q) return true;
-    const hay = [pack.name, pack.author, pack.description, pack.id].filter(Boolean).join(" ").toLowerCase();
+    const hay = [pack.name, pack.author, pack.description, pack.id]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
     return hay.includes(q);
   });
 }

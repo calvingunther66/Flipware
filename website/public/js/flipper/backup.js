@@ -56,7 +56,8 @@ export async function readRestoreArchive(rawBytes) {
 
 export function buildIntBackupFilename(deviceName = "flipper", date = new Date()) {
   const stamp = date.toISOString().slice(0, 10);
-  const devName = (deviceName ? String(deviceName) : "flipper").replace(/[^A-Za-z0-9_-]+/g, "_") || "flipper";
+  const devName =
+    (deviceName ? String(deviceName) : "flipper").replace(/[^A-Za-z0-9_-]+/g, "_") || "flipper";
   return `${devName}-int-backup-${stamp}.tgz`;
 }
 
@@ -75,7 +76,13 @@ export function triggerDownload(bytes, filename, mime = "application/octet-strea
 
 export async function backupInternalStorage(
   session,
-  { deviceName = "flipper", date = new Date(), onProgress = () => {}, onLog = () => {}, signal = null } = {},
+  {
+    deviceName = "flipper",
+    date = new Date(),
+    onProgress = () => {},
+    onLog = () => {},
+    signal = null,
+  } = {},
 ) {
   let created = false;
   try {

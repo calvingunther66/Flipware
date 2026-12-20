@@ -85,7 +85,12 @@ export function toReleasesPageRelease(r) {
 /** Slim release shape used by /vgm/ (matches /api/releases?view=vgm), or null if no .uf2 asset exists. */
 export function toVgmRelease(r) {
   const uf2 = (r?.assets || []).find(
-    (a) => a && typeof a.name === "string" && /\.uf2$/i.test(a.name) && typeof a.url === "string" && a.url.length > 0,
+    (a) =>
+      a &&
+      typeof a.name === "string" &&
+      /\.uf2$/i.test(a.name) &&
+      typeof a.url === "string" &&
+      a.url.length > 0,
   );
   if (!uf2) return null;
   return {
@@ -167,9 +172,12 @@ async function releaseNotesFromSite(tag, fetchFn) {
 }
 
 async function releaseNotesFromGitHub(tag, fetchFn) {
-  const res = await fetchFn(`https://api.github.com/repos/${REPO}/releases/tags/${encodeURIComponent(tag)}`, {
-    headers: { accept: "application/vnd.github+json" },
-  });
+  const res = await fetchFn(
+    `https://api.github.com/repos/${REPO}/releases/tags/${encodeURIComponent(tag)}`,
+    {
+      headers: { accept: "application/vnd.github+json" },
+    },
+  );
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   const r = await res.json();
   if (r?.draft) throw new Error("GitHub answered 404");

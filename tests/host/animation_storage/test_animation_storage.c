@@ -472,7 +472,8 @@ static size_t make_valid_compressed_frame(
     return encoded_size;
 }
 
-static MockFile* mock_fs_add_valid_frame(const char* path, uint8_t width, uint8_t height, uint8_t seed) {
+static MockFile*
+    mock_fs_add_valid_frame(const char* path, uint8_t width, uint8_t height, uint8_t seed) {
     uint8_t encoded[COMPRESS_ICON_MAX_DECODED_SIZE + 64];
     size_t encoded_size =
         make_valid_compressed_frame(width, height, seed, encoded, sizeof(encoded));
@@ -692,8 +693,7 @@ static void test_malformed_frames_rejected(void) {
     for(size_t c = 0; c < sizeof(bad_frames) / sizeof(bad_frames[0]); ++c) {
         mock_fs_reset();
         mock_fs_add_valid_frame("/ext/dolphin/Malformed/frame_0.bm", 128, 64, 1);
-        mock_fs_add(
-            "/ext/dolphin/Malformed/frame_1.bm", bad_frames[c].data, bad_frames[c].size);
+        mock_fs_add("/ext/dolphin/Malformed/frame_1.bm", bad_frames[c].data, bad_frames[c].size);
 
         BubbleAnimation anim;
         memset(&anim, 0, sizeof(anim));
@@ -716,7 +716,8 @@ static void test_malformed_frames_rejected(void) {
     uint8_t enc_2048[256];
     Compress* comp = compress_alloc(CompressTypeHeatshrink, &compress_config_heatshrink_default);
     size_t enc_2048_size = 0;
-    assert(compress_encode(comp, raw_2048, sizeof(raw_2048), enc_2048, sizeof(enc_2048), &enc_2048_size));
+    assert(compress_encode(
+        comp, raw_2048, sizeof(raw_2048), enc_2048, sizeof(enc_2048), &enc_2048_size));
     compress_free(comp);
 
     mock_fs_reset();

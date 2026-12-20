@@ -286,7 +286,9 @@ def verify_catalog(catalog_dir, expected_tag=None):
     if not isinstance(catalog, dict):
         raise ValueError(f"'{catalog_path}' must contain a JSON object.")
     if catalog.get("schema_version") != 1:
-        raise ValueError(f"Unsupported catalog schema_version: {catalog.get('schema_version')!r}")
+        raise ValueError(
+            f"Unsupported catalog schema_version: {catalog.get('schema_version')!r}"
+        )
     if expected_tag is not None and catalog.get("tag") != expected_tag:
         raise ValueError(
             f"Catalog tag mismatch: expected {expected_tag!r}, got {catalog.get('tag')!r}"
@@ -308,8 +310,12 @@ def verify_catalog(catalog_dir, expected_tag=None):
         expected_files.add(filename)
 
         expected_sha256 = entry.get("sha256")
-        if not isinstance(expected_sha256, str) or not SHA256_RE.fullmatch(expected_sha256):
-            raise ValueError(f"Invalid sha256 digest for {filename!r}: {expected_sha256!r}")
+        if not isinstance(expected_sha256, str) or not SHA256_RE.fullmatch(
+            expected_sha256
+        ):
+            raise ValueError(
+                f"Invalid sha256 digest for {filename!r}: {expected_sha256!r}"
+            )
 
         fap_path = os.path.join(catalog_dir, filename)
         if not os.path.isfile(fap_path):
@@ -330,11 +336,15 @@ def verify_catalog(catalog_dir, expected_tag=None):
                 f"SHA-256 mismatch for {filename}: expected {expected_sha256}, got {actual_sha256}"
             )
         if "size" in entry and entry["size"] != size:
-            raise ValueError(f"Size mismatch for {filename}: expected {entry['size']}, got {size}")
+            raise ValueError(
+                f"Size mismatch for {filename}: expected {entry['size']}, got {size}"
+            )
         if "md5" in entry:
             expected_md5 = entry["md5"]
             if not isinstance(expected_md5, str) or not MD5_RE.fullmatch(expected_md5):
-                raise ValueError(f"Invalid md5 digest for {filename!r}: {expected_md5!r}")
+                raise ValueError(
+                    f"Invalid md5 digest for {filename!r}: {expected_md5!r}"
+                )
             actual_md5 = md5.hexdigest()
             if actual_md5 != expected_md5:
                 raise ValueError(
@@ -344,7 +354,9 @@ def verify_catalog(catalog_dir, expected_tag=None):
     actual_faps = {name for name in os.listdir(catalog_dir) if name.endswith(".fap")}
     unexpected = sorted(actual_faps - expected_files)
     if unexpected:
-        raise ValueError(f"Unexpected unlisted .fap file(s) in '{catalog_dir}': {unexpected}")
+        raise ValueError(
+            f"Unexpected unlisted .fap file(s) in '{catalog_dir}': {unexpected}"
+        )
 
     return catalog
 

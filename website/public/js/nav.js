@@ -24,14 +24,22 @@ export function initNav(doc = document, win = window) {
     return false;
   };
 
-  const getToolLinks = () =>
-    toolsPanel ? Array.from(toolsPanel.querySelectorAll("a[href]")) : [];
+  const getToolLinks = () => (toolsPanel ? Array.from(toolsPanel.querySelectorAll("a[href]")) : []);
 
   const isToolsOpen = () =>
-    Boolean(toolsBtn && toolsPanel && !toolsPanel.hidden && toolsBtn.getAttribute("aria-expanded") === "true");
+    Boolean(
+      toolsBtn &&
+        toolsPanel &&
+        !toolsPanel.hidden &&
+        toolsBtn.getAttribute("aria-expanded") === "true",
+    );
 
   const isDrawerOpen = () =>
-    Boolean(navToggle && nav.classList.contains("is-open") && navToggle.getAttribute("aria-expanded") === "true");
+    Boolean(
+      navToggle &&
+        nav.classList.contains("is-open") &&
+        navToggle.getAttribute("aria-expanded") === "true",
+    );
 
   const setToolsOpen = (open, { focusFirst = false, restoreFocus = false } = {}) => {
     if (!toolsBtn || !toolsPanel) return;
