@@ -25,6 +25,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      CCACHE_MAXSIZE: 500M
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPRESS: 1
     outputs:
       suffix: ${{ steps.names.outputs.suffix }}
       commit_sha: ${{ steps.names.outputs.commit_sha }}
@@ -102,11 +106,41 @@ jobs:
           path: toolchain
           key: fbt-toolchain-${{ runner.os }}-${{ hashFiles('scripts/toolchain/fbtenv.sh') }}
 
+      - name: "Install ccache"
+        run: |
+          if ! command -v ccache >/dev/null 2>&1 ; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ccache
+          fi
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+
+      - name: "Restore ccache"
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-${{ matrix.target }}-release-${{ hashFiles('scripts/toolchain/fbtenv.sh') }}-${{ github.event.pull_request.head.sha || github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-${{ matrix.target }}-release-${{ hashFiles('scripts/toolchain/fbtenv.sh') }}-
+
       - name: "Build the firmware and apps"
         id: build-fw
         run: |
+          ccache --zero-stats
           ./fbt TARGET_HW=$TARGET_HW $FBT_BUILD_TYPE copro_dist updater_package fap_dist
           echo "firmware_api=$(./fbt TARGET_HW=$TARGET_HW get_apiversion)" >> $GITHUB_OUTPUT
+
+      - name: "Show ccache statistics"
+        if: ${{ !cancelled() }}
+        run: |
+          command -v ccache >/dev/null 2>&1 || exit 0
+          stats="$(ccache -s)"
+          printf '%s\n' "$stats"
+          {
+            echo "#### ccache (${TARGET})"
+            echo '```'
+            printf '%s\n' "$stats"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: "Check for uncommitted changes"
         run: |

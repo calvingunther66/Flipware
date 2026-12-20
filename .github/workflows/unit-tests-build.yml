@@ -25,6 +25,10 @@ jobs:
   unit-tests-build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      CCACHE_MAXSIZE: 500M
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPRESS: 1
     steps:
       - name: "Checkout code"
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -38,8 +42,39 @@ jobs:
           path: toolchain
           key: fbt-toolchain-${{ runner.os }}-${{ hashFiles('scripts/toolchain/fbtenv.sh') }}
 
+      - name: "Install ccache"
+        run: |
+          if ! command -v ccache >/dev/null 2>&1 ; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ccache
+          fi
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+
+      - name: "Restore ccache"
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-f7-unit_tests-${{ hashFiles('scripts/toolchain/fbtenv.sh') }}-${{ github.event.pull_request.head.sha || github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-f7-unit_tests-${{ hashFiles('scripts/toolchain/fbtenv.sh') }}-
+
       - name: "Build the unit_tests firmware"
-        run: ./fbt TARGET_HW=7 FIRMWARE_APP_SET=unit_tests updater_package
+        run: |
+          ccache --zero-stats
+          ./fbt TARGET_HW=7 FIRMWARE_APP_SET=unit_tests updater_package
+
+      - name: "Show ccache statistics"
+        if: ${{ !cancelled() }}
+        run: |
+          command -v ccache >/dev/null 2>&1 || exit 0
+          stats="$(ccache -s)"
+          printf '%s\n' "$stats"
+          {
+            echo "#### ccache (f7 unit_tests)"
+            echo '```'
+            printf '%s\n' "$stats"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: "Upload the update package"
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
