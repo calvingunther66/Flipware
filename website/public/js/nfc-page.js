@@ -17,7 +17,9 @@ export const MFKEY32_LOG_PATH = "/ext/nfc/.mfkey32.log";
 export const USER_DICT_DIR_ROOT = "/ext/nfc";
 export const USER_DICT_DIR = "/ext/nfc/assets";
 export const USER_DICT_PATH = "/ext/nfc/assets/mf_classic_dict_user.nfc";
+export const USER_DICT_FILENAME = "mf_classic_dict_user.nfc";
 export const DEFAULT_TIMEOUT_SEC = 15;
+export const MAX_LOG_FILE_BYTES = 1024 * 1024; // 1 MiB safe cap for local log parsing
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -36,6 +38,39 @@ const MANUAL_FIELD_IDS = {
 
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
+
+function defaultDownloadBlob(blob, filename) {
+  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return;
+  const url = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.append(a);
+    a.click();
+    a.remove();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+async function readLocalTextFile(file) {
+  if (typeof file.text === "function") {
+    return await file.text();
+  }
+  if (typeof file.arrayBuffer === "function") {
+    return decoder.decode(await file.arrayBuffer());
+  }
+  if (typeof FileReader !== "undefined") {
+    return await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+      reader.onerror = () => reject(reader.error || new Error("Could not read file."));
+      reader.readAsText(file, "utf-8");
+    });
+  }
+  throw new Error("File reading is not supported in this browser.");
+}
 
 // ---- Worker runner with per-nonce timeout & cancellation -----------------
 
@@ -134,7 +169,10 @@ export function createSolverRunner({ createWorker = defaultCreateWorker } = {}) 
 
 // ---- Page controller -----------------------------------------------------
 
-export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
+export function initNfcPage({
+  createWorker = defaultCreateWorker,
+  downloadBlob = defaultDownloadBlob,
+} = {}) {
   const runner = createSolverRunner({ createWorker });
 
   const state = {
@@ -217,16 +255,38 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
     barWrap.setAttribute("aria-valuetext", `${pct}% (${done}/${total})`);
   }
 
+  function getUniqueRecoveredKeys() {
+    const uniqueKeys = [];
+    const seen = new Set();
+    for (const row of state.results) {
+      if (!row.key) continue;
+      const normalized = row.key.toUpperCase();
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        uniqueKeys.push(normalized);
+      }
+    }
+    return uniqueKeys;
+  }
+
   function updateControls() {
     const connected = Boolean(state.session && !state.session.closed);
+    const hasUniqueKeys = getUniqueRecoveredKeys().length > 0;
     if ($("recover-btn")) $("recover-btn").disabled = !connected || state.busy;
     if ($("manual-solve-btn")) $("manual-solve-btn").disabled = state.busy;
     if ($("paste-solve-btn")) $("paste-solve-btn").disabled = state.busy;
+    if ($("log-pick-btn")) $("log-pick-btn").disabled = state.busy;
+    if ($("log-file-input")) $("log-file-input").disabled = state.busy;
+    if ($("log-dropzone")) $("log-dropzone").classList.toggle("is-disabled", state.busy);
+    if ($("save-flipper-btn")) {
+      $("save-flipper-btn").disabled = !connected || state.busy || !hasUniqueKeys;
+    }
 
     const fallbacks = [
       $("recover-btn"),
       $("manual-solve-btn"),
       $("paste-solve-btn"),
+      $("log-pick-btn"),
       $("timeout-sec"),
       $("disconnect"),
       $("connect"),
@@ -272,12 +332,20 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
     const tbody = $("results-body");
     const summary = $("results-summary");
     const copyAllBtn = $("copy-all-btn");
+    const downloadDictBtn = $("download-dict-btn");
+    const saveFlipperBtn = $("save-flipper-btn");
     if (!panel || !tbody) return;
 
     if (state.results.length === 0) {
       panel.hidden = true;
       tbody.textContent = "";
       if (copyAllBtn) copyAllBtn.hidden = true;
+      if (downloadDictBtn) downloadDictBtn.hidden = true;
+      if (saveFlipperBtn) {
+        saveFlipperBtn.hidden = true;
+        saveFlipperBtn.disabled = true;
+      }
+      setStatus("results-status", "");
       return;
     }
 
@@ -288,9 +356,12 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
     const seen = new Set();
 
     for (const row of state.results) {
-      if (row.key && !seen.has(row.key)) {
-        seen.add(row.key);
-        uniqueKeys.push(row.key);
+      if (row.key) {
+        const normalized = row.key.toUpperCase();
+        if (!seen.has(normalized)) {
+          seen.add(normalized);
+          uniqueKeys.push(normalized);
+        }
       }
 
       const tr = document.createElement("tr");
@@ -339,12 +410,92 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
       tbody.append(tr);
     }
 
+    const hasUniqueKeys = uniqueKeys.length > 0;
     if (summary) {
       summary.textContent = `${uniqueKeys.length} unique key${uniqueKeys.length === 1 ? "" : "s"} recovered across ${state.results.length} row${state.results.length === 1 ? "" : "s"}.`;
     }
     if (copyAllBtn) {
-      copyAllBtn.hidden = uniqueKeys.length === 0;
+      copyAllBtn.hidden = !hasUniqueKeys;
       copyAllBtn.onclick = () => copyText(uniqueKeys.join("\n"), copyAllBtn);
+    }
+    if (downloadDictBtn) {
+      downloadDictBtn.hidden = !hasUniqueKeys;
+    }
+    if (saveFlipperBtn) {
+      const connected = Boolean(state.session && !state.session.closed);
+      saveFlipperBtn.hidden = !hasUniqueKeys;
+      saveFlipperBtn.disabled = !connected || state.busy || !hasUniqueKeys;
+    }
+  }
+
+  function downloadUserDictionary() {
+    const uniqueKeys = getUniqueRecoveredKeys();
+    if (uniqueKeys.length === 0) return;
+    const merged = mergeUserDictionary("", uniqueKeys);
+    if (!merged.text) return;
+    const blob = new Blob([merged.text], { type: "text/plain;charset=utf-8" });
+    downloadBlob(blob, USER_DICT_FILENAME);
+    announcePolite(`Downloaded ${USER_DICT_FILENAME}.`);
+    track("nfc_download_dict", { keys: merged.totalCount });
+  }
+
+  async function saveKeysToFlipperDictionary(keys, { statusId }) {
+    setStatus(statusId, `Reading ${USER_DICT_PATH}…`);
+    let existingDictText = "";
+    let dictExists = false;
+    try {
+      const dictBytes = await state.session.readFile(USER_DICT_PATH);
+      existingDictText = decoder.decode(dictBytes);
+      dictExists = true;
+    } catch (e) {
+      if (e instanceof RpcError && e.status === "ERROR_STORAGE_NOT_EXIST") {
+        log("info", `${USER_DICT_PATH} does not exist yet; will create it`);
+      } else {
+        throw e;
+      }
+    }
+
+    const merged = mergeUserDictionary(existingDictText, keys);
+
+    if (!dictExists) {
+      await state.session.mkdir(USER_DICT_DIR_ROOT);
+      await state.session.mkdir(USER_DICT_DIR);
+    }
+
+    setStatus(statusId, `Writing ${USER_DICT_PATH}…`);
+    await state.session.writeFile(USER_DICT_PATH, encoder.encode(merged.text));
+
+    const addedCount = merged.addedKeys.length;
+    const uniqueRecoveredCount = new Set(keys.map((k) => k.toUpperCase())).size;
+    const alreadyCount = uniqueRecoveredCount - addedCount;
+    const summaryMsg =
+      addedCount > 0
+        ? `Added ${addedCount} new key${addedCount === 1 ? "" : "s"} to ${USER_DICT_PATH} (${merged.totalCount} total${alreadyCount > 0 ? `, ${alreadyCount} already present` : ""}).`
+        : `All ${uniqueRecoveredCount} recovered key${uniqueRecoveredCount === 1 ? "" : "s"} were already in ${USER_DICT_PATH} (${merged.totalCount} total).`;
+
+    return { merged, addedCount, uniqueRecoveredCount, alreadyCount, summaryMsg };
+  }
+
+  async function saveResultsToFlipper() {
+    if (!state.session || state.session.closed || state.busy) return;
+    const uniqueKeys = getUniqueRecoveredKeys();
+    if (uniqueKeys.length === 0) return;
+
+    state.busy = true;
+    updateControls();
+    try {
+      const { addedCount, uniqueRecoveredCount, summaryMsg } = await saveKeysToFlipperDictionary(uniqueKeys, {
+        statusId: "results-status",
+      });
+      setStatus("results-status", summaryMsg, "ok");
+      log("info", summaryMsg);
+      track("nfc_results_save_flipper", { recovered: uniqueRecoveredCount, added: addedCount });
+    } catch (e) {
+      log("error", e.stack || e.message);
+      setStatus("results-status", `Could not save to Flipper: ${e.message}`, "bad");
+    } finally {
+      state.busy = false;
+      updateControls();
     }
   }
 
@@ -435,7 +586,9 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
       };
       state.results.push(row);
       renderResults();
-      setStatus(statusId, `Cracking nonce ${done + 1} of ${total} (${row.sectorLabel})…`);
+      const progressMsg = `Cracking nonce ${done + 1} of ${total} (${row.sectorLabel})…`;
+      setStatus(statusId, progressMsg);
+      setStatus("solver-status", progressMsg);
 
       try {
         const res = await runner.solve(
@@ -528,6 +681,7 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
 
       if (state.cancelled) {
         setStatus("recover-status", "Key recovery cancelled.", "warn");
+        setStatus("solver-status", "Key recovery cancelled.", "warn");
         return;
       }
 
@@ -537,49 +691,27 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
           "Finished scanning .mfkey32.log, but no keys were recovered.",
           "warn",
         );
+        setStatus("solver-status", "No keys recovered from .mfkey32.log.", "warn");
         return;
       }
 
-      // Read existing user dictionary if present; create /ext/nfc/assets if missing.
-      setStatus("recover-status", `Reading ${USER_DICT_PATH}…`);
-      let existingDictText = "";
-      let dictExists = false;
-      try {
-        const dictBytes = await state.session.readFile(USER_DICT_PATH);
-        existingDictText = decoder.decode(dictBytes);
-        dictExists = true;
-      } catch (e) {
-        if (e instanceof RpcError && e.status === "ERROR_STORAGE_NOT_EXIST") {
-          log("info", `${USER_DICT_PATH} does not exist yet; will create it`);
-        } else {
-          throw e;
-        }
-      }
-
-      const merged = mergeUserDictionary(existingDictText, recoveredKeys);
-
-      if (!dictExists) {
-        await state.session.mkdir(USER_DICT_DIR_ROOT);
-        await state.session.mkdir(USER_DICT_DIR);
-      }
-
-      setStatus("recover-status", `Writing ${USER_DICT_PATH}…`);
-      await state.session.writeFile(USER_DICT_PATH, encoder.encode(merged.text));
+      const { addedCount, uniqueRecoveredCount, summaryMsg } = await saveKeysToFlipperDictionary(recoveredKeys, {
+        statusId: "recover-status",
+      });
       state.writeVerified = true;
 
-      const addedCount = merged.addedKeys.length;
-      const uniqueRecoveredCount = new Set(recoveredKeys.map((k) => k.toUpperCase())).size;
-      const alreadyCount = uniqueRecoveredCount - addedCount;
-      const summaryMsg =
-        addedCount > 0
-          ? `Added ${addedCount} new key${addedCount === 1 ? "" : "s"} to ${USER_DICT_PATH} (${merged.totalCount} total${alreadyCount > 0 ? `, ${alreadyCount} already present` : ""}).`
-          : `All ${uniqueRecoveredCount} recovered key${uniqueRecoveredCount === 1 ? "" : "s"} were already in ${USER_DICT_PATH} (${merged.totalCount} total).`;
       setStatus("recover-status", summaryMsg, "ok");
+      setStatus(
+        "solver-status",
+        `Recovered ${uniqueRecoveredCount} unique key${uniqueRecoveredCount === 1 ? "" : "s"} from ${entries.length} line${entries.length === 1 ? "" : "s"}.`,
+        "ok",
+      );
       log("info", summaryMsg);
       track("nfc_usb_recover", { recovered: uniqueRecoveredCount, added: addedCount });
     } catch (e) {
       log("error", e.stack || e.message);
       setStatus("recover-status", `Recovery failed: ${e.message}`, "bad");
+      setStatus("solver-status", `Recovery failed: ${e.message}`, "bad");
     } finally {
       state.busy = false;
       updateControls();
@@ -661,6 +793,7 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
     state.results = [row];
     renderResults();
     setStatus("manual-status", "Cracking key in background worker…");
+    setStatus("solver-status", "Cracking key in background worker…");
 
     try {
       const timeoutMs = getTimeoutMs();
@@ -669,22 +802,26 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
         row.status = "Cancelled";
         row.statusKind = "warn";
         setStatus("manual-status", "Manual recovery cancelled.", "warn");
+        setStatus("solver-status", "Key recovery cancelled.", "warn");
       } else if (res.timedOut) {
         row.status = "Timed out";
         row.statusKind = "warn";
         row.detail = `Exceeded ${Math.round(timeoutMs / 1000)}s limit`;
         setStatus("manual-status", "Recovery timed out before finding a key.", "warn");
+        setStatus("solver-status", "Recovery timed out before finding a key.", "warn");
       } else if (res.key) {
         row.status = "Recovered";
         row.statusKind = "ok";
         row.key = res.key;
         setStatus("manual-status", `Recovered key: ${res.key}`, "ok");
+        setStatus("solver-status", `Recovered key: ${res.key}`, "ok");
         track("nfc_manual_recover", { found: 1 });
       } else {
         row.status = "Not found";
         row.statusKind = "bad";
         row.detail = "No matching key found for this nonce pair.";
         setStatus("manual-status", "No matching key found for the entered nonces.", "bad");
+        setStatus("solver-status", "No matching key found.", "bad");
       }
       setProgress(1, 1);
       renderResults();
@@ -694,6 +831,77 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
       row.detail = e instanceof Error ? e.message : String(e);
       renderResults();
       setStatus("manual-status", `Recovery failed: ${e.message}`, "bad");
+      setStatus("solver-status", `Recovery failed: ${e.message}`, "bad");
+    } finally {
+      state.busy = false;
+      updateControls();
+    }
+  }
+
+  async function runLogFileRecovery(file) {
+    if (!file || state.busy) return;
+
+    const fileName = file.name || ".mfkey32.log";
+    if (typeof file.size === "number" && file.size === 0) {
+      setStatus("file-status", `${fileName} is empty.`, "warn");
+      return;
+    }
+    if (typeof file.size === "number" && file.size > MAX_LOG_FILE_BYTES) {
+      setStatus(
+        "file-status",
+        `${fileName} is too large (max ${Math.round(MAX_LOG_FILE_BYTES / (1024 * 1024))} MB). Split the log into smaller files and try again.`,
+        "bad",
+      );
+      return;
+    }
+
+    let raw;
+    try {
+      raw = await readLocalTextFile(file);
+    } catch (e) {
+      setStatus("file-status", `Could not read ${fileName}: ${e.message}`, "bad");
+      return;
+    }
+
+    if (!raw || !raw.trim()) {
+      setStatus("file-status", `${fileName} is empty.`, "warn");
+      return;
+    }
+
+    if ($("paste-log")) {
+      $("paste-log").value = raw;
+    }
+    setStatus("paste-status", "");
+
+    const entries = parseMfkey32Log(raw);
+    if (entries.length === 0) {
+      setStatus("file-status", `No nonce entries found in ${fileName}.`, "warn");
+      return;
+    }
+
+    state.busy = true;
+    state.cancelled = false;
+    updateControls();
+
+    try {
+      const recovered = await solveEntries(entries, {
+        sourceLabel: fileName,
+        statusId: "file-status",
+      });
+      if (state.cancelled) {
+        setStatus("file-status", "Recovery cancelled.", "warn");
+        setStatus("solver-status", "Key recovery cancelled.", "warn");
+      } else if (recovered.length > 0) {
+        const unique = new Set(recovered.map((k) => k.toUpperCase())).size;
+        const msg = `Recovered ${unique} unique key${unique === 1 ? "" : "s"} from ${fileName} (${entries.length} line${entries.length === 1 ? "" : "s"}).`;
+        setStatus("file-status", msg, "ok");
+        setStatus("solver-status", msg, "ok");
+        track("nfc_file_recover", { lines: entries.length, unique });
+      } else {
+        const msg = `No keys recovered from ${fileName}.`;
+        setStatus("file-status", msg, "warn");
+        setStatus("solver-status", msg, "warn");
+      }
     } finally {
       state.busy = false;
       updateControls();
@@ -722,16 +930,16 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
       });
       if (state.cancelled) {
         setStatus("paste-status", "Recovery cancelled.", "warn");
+        setStatus("solver-status", "Key recovery cancelled.", "warn");
       } else if (recovered.length > 0) {
-        const unique = new Set(recovered).size;
-        setStatus(
-          "paste-status",
-          `Recovered ${unique} unique key${unique === 1 ? "" : "s"} from ${entries.length} line${entries.length === 1 ? "" : "s"}.`,
-          "ok",
-        );
+        const unique = new Set(recovered.map((k) => k.toUpperCase())).size;
+        const msg = `Recovered ${unique} unique key${unique === 1 ? "" : "s"} from ${entries.length} line${entries.length === 1 ? "" : "s"}.`;
+        setStatus("paste-status", msg, "ok");
+        setStatus("solver-status", msg, "ok");
         track("nfc_paste_recover", { lines: entries.length, unique });
       } else {
         setStatus("paste-status", "No keys recovered from pasted log lines.", "warn");
+        setStatus("solver-status", "No keys recovered from pasted log lines.", "warn");
       }
     } finally {
       state.busy = false;
@@ -855,7 +1063,56 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
     $("paste-clear-btn").addEventListener("click", () => {
       if ($("paste-log")) $("paste-log").value = "";
       setStatus("paste-status", "");
+      setStatus("file-status", "");
     });
+  }
+
+  const logFileInput = $("log-file-input");
+  const logPickBtn = $("log-pick-btn");
+  const logDropzone = $("log-dropzone");
+  if (logPickBtn && logFileInput) {
+    logPickBtn.addEventListener("click", () => {
+      if (!state.busy) logFileInput.click();
+    });
+  }
+  if (logFileInput) {
+    logFileInput.addEventListener("change", () => {
+      const file = logFileInput.files?.[0];
+      logFileInput.value = "";
+      if (file) runLogFileRecovery(file);
+    });
+  }
+  if (logDropzone) {
+    logDropzone.addEventListener("click", (e) => {
+      if (state.busy || !logFileInput) return;
+      if (e.target === logPickBtn || logPickBtn?.contains(e.target)) return;
+      logFileInput.click();
+    });
+    for (const type of ["dragenter", "dragover"]) {
+      logDropzone.addEventListener(type, (e) => {
+        e.preventDefault();
+        if (!state.busy) logDropzone.classList.add("drag-over");
+      });
+    }
+    for (const type of ["dragleave", "dragend"]) {
+      logDropzone.addEventListener(type, () => {
+        logDropzone.classList.remove("drag-over");
+      });
+    }
+    logDropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      logDropzone.classList.remove("drag-over");
+      if (state.busy) return;
+      const file = e.dataTransfer?.files?.[0];
+      if (file) runLogFileRecovery(file);
+    });
+  }
+
+  if ($("download-dict-btn")) {
+    $("download-dict-btn").addEventListener("click", downloadUserDictionary);
+  }
+  if ($("save-flipper-btn")) {
+    $("save-flipper-btn").addEventListener("click", saveResultsToFlipper);
   }
 
   window.addEventListener("pagehide", () => {
@@ -872,6 +1129,9 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
     clearDeviceLog,
     runManualRecovery,
     runPastedLogRecovery,
+    runLogFileRecovery,
+    downloadUserDictionary,
+    saveResultsToFlipper,
   };
 }
 
