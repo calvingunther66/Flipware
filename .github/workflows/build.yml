@@ -729,7 +729,6 @@ jobs:
             "flipware-auth-windows.zip"
             "flipware-auth-linux.tar.gz"
           )
-          sum_inputs=()
           for file in "${files[@]}" ; do
             found=$(find packages -type f -name "$file" | head -n1)
             if [ -z "$found" ] ; then
@@ -738,12 +737,7 @@ jobs:
               exit 1
             fi
             cp "$found" "release-files/$file"
-            sum_inputs+=("release-files/$file")
           done
-          python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
-            "${sum_inputs[@]}"
-          (cd release-files && sha256sum --check SHA256SUMS)
-          cat release-files/SHA256SUMS
 
       - name: "Build curated .fap catalog"
         run: |
@@ -757,15 +751,23 @@ jobs:
             --out-dir release-files \
             --allow-partial
 
-      - name: "Add the curated catalog to SHA256SUMS"
+      - name: "Generate SHA256SUMS"
         run: |
           set -e
           shopt -s nullglob
           python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
-            release-files/flipper-z-f7-* \
+            release-files/flipper-z-f7-* release-files/flipper-z-any-* \
             release-files/flipware-auth-* \
             release-files/catalog.json release-files/*.fap
           (cd release-files && sha256sum --check SHA256SUMS)
+          missing=$(LC_ALL=C comm -23 \
+            <(find release-files -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort) \
+            <(sed 's/^[^ ]*  //' release-files/SHA256SUMS | LC_ALL=C sort))
+          if [ -n "$missing" ] ; then
+            echo "::error::Files in release-files/ missing from SHA256SUMS:"
+            printf '%s\n' "$missing"
+            exit 1
+          fi
           cat release-files/SHA256SUMS
 
       - name: "Write dev release notes"
