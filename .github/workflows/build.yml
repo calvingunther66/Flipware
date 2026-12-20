@@ -706,75 +706,14 @@ jobs:
           fetch-depth: 1
           ref: ${{ github.sha }}
 
-      - name: "Download dev assets"
-        run: |
-          set -e
-          python3 .github/workflow_data/release.py check-tag "$TAG"
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
-            --name "flipper-z-f7-$SUFFIX" --dir packages
-          for os_name in macos windows linux ; do
-            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
-              --name "flipware-auth-$os_name" --dir "packages/hostauth-$os_name"
-          done
-          mkdir -p release-files
-          files=(
-            "flipper-z-f7-update-$SUFFIX.tgz"
-            "flipper-z-f7-update-$SUFFIX.zip"
-            "flipper-z-f7-full-$SUFFIX.dfu"
-            "flipper-z-f7-sdk-$SUFFIX.zip"
-            "flipper-z-any-core2_firmware-$SUFFIX.tgz"
-            "flipper-z-any-scripts-$SUFFIX.tgz"
-            "flipper-z-f7-resources-$SUFFIX.tgz"
-            "flipware-auth-macos.tar.gz"
-            "flipware-auth-windows.zip"
-            "flipware-auth-linux.tar.gz"
-          )
-          sum_inputs=()
-          for file in "${files[@]}" ; do
-            found=$(find packages -type f -name "$file" | head -n1)
-            if [ -z "$found" ] ; then
-              echo "::error::The Build artifact for $SUFFIX is missing $file"
-              find packages -type f
-              exit 1
-            fi
-            cp "$found" "release-files/$file"
-            sum_inputs+=("release-files/$file")
-          done
-          python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
-            "${sum_inputs[@]}"
-          (cd release-files && sha256sum --check SHA256SUMS)
-          cat release-files/SHA256SUMS
-
-      - name: "Build curated .fap catalog"
-        run: |
-          set -e
-          python3 -m pip install --quiet --upgrade ufbt
-          python3 .github/workflow_data/build_catalog.py \
-            --tag "$TAG" \
-            --api-csv targets/f7/api_symbols.csv \
-            --manifest .github/workflow_data/catalog_apps.json \
-            --sdk "release-files/flipper-z-f7-sdk-$SUFFIX.zip" \
-            --out-dir release-files \
-            --allow-partial
-
-      - name: "Add the curated catalog to SHA256SUMS"
-        run: |
-          set -e
-          shopt -s nullglob
-          python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
-            release-files/flipper-z-f7-* \
-            release-files/flipware-auth-* \
-            release-files/catalog.json release-files/*.fap
-          (cd release-files && sha256sum --check SHA256SUMS)
-          cat release-files/SHA256SUMS
-
-      - name: "Write dev release notes"
-        run: |
-          python3 .github/workflow_data/release.py notes --tag "$TAG" \
-            --commit "$GITHUB_SHA" \
-            --changelog CHANGELOG.md \
-            --template .github/workflow_data/release.md \
-            --out release-notes.md
+      - name: "Package dev release assets"
+        uses: ./.github/actions/package-release
+        with:
+          tag: flpw-dev
+          artifact_suffix: ${{ needs.build.outputs.suffix }}
+          commit: ${{ github.sha }}
+          include_vgm: "false"
+          gh_token: ${{ github.token }}
 
       - name: "Publish rolling flpw-dev pre-release"
         run: |
