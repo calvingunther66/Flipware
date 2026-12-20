@@ -21,7 +21,11 @@ inputs:
     required: false
     default: "calvingunther66/video-game-module"
   vgm_tag:
-    description: "Optional VGM release tag override (defaults to .github/workflow_data/vgm_tag.txt)"
+    description: "Optional VGM release tag override (defaults to .github/workflow_data/vgm_tag.txt; requires vgm_sha256)"
+    required: false
+    default: ""
+  vgm_sha256:
+    description: "Expected 64-character hex SHA-256 digest for the VGM .uf2 when vgm_tag is overridden"
     required: false
     default: ""
   gh_token:
@@ -98,15 +102,30 @@ runs:
         TAG: ${{ inputs.tag }}
         VGM_REPO: ${{ inputs.vgm_repo || 'calvingunther66/video-game-module' }}
         VGM_TAG: ${{ inputs.vgm_tag }}
+        VGM_SHA256: ${{ inputs.vgm_sha256 }}
       run: |
         set -e
-        # Download the pinned Flipware VGM .uf2 firmware release. Tagged
-        # Flipware releases require a matching .uf2 binary and fail fast if
-        # the pinned VGM release tag or its .uf2 asset is missing.
+        # Download the pinned Flipware VGM .uf2 firmware release and verify its
+        # SHA-256 digest. Tagged Flipware releases require a matching .uf2
+        # binary and fail fast if the pinned tag, digest, or asset is missing
+        # or mismatched.
         vgm_tag="$VGM_TAG"
-        if [ -z "$vgm_tag" ] ; then
+        vgm_sha256="$VGM_SHA256"
+        if [ -n "$vgm_tag" ] ; then
+          if [ -z "$vgm_sha256" ] ; then
+            echo "::error::vgm_sha256 input is required when vgm_tag override ('$vgm_tag') is specified."
+            exit 1
+          fi
+        elif [ -n "$vgm_sha256" ] ; then
+          echo "::error::vgm_sha256 input cannot be specified without vgm_tag."
+          exit 1
+        else
           if ! vgm_tag=$(python3 .github/workflow_data/release.py vgm-tag --file .github/workflow_data/vgm_tag.txt) ; then
             echo "::error::Failed to read pinned VGM release tag from .github/workflow_data/vgm_tag.txt"
+            exit 1
+          fi
+          if ! vgm_sha256=$(python3 .github/workflow_data/release.py vgm-sha256 --file .github/workflow_data/vgm_tag.txt) ; then
+            echo "::error::Failed to read pinned VGM SHA-256 digest from .github/workflow_data/vgm_tag.txt"
             exit 1
           fi
         fi
@@ -118,6 +137,10 @@ runs:
         vgm_uf2=$(find packages/vgm -type f -name '*.uf2' | sort | head -n1)
         if [ -z "$vgm_uf2" ] ; then
           echo "::error::No .uf2 firmware asset found in $VGM_REPO release '$vgm_tag'."
+          exit 1
+        fi
+        if ! python3 .github/workflow_data/release.py verify-sha256 --expected "$vgm_sha256" "$vgm_uf2" ; then
+          echo "::error::VGM firmware '$vgm_uf2' from $VGM_REPO release '$vgm_tag' failed SHA-256 verification against expected digest '$vgm_sha256'."
           exit 1
         fi
         cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"

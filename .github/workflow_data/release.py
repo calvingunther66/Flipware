@@ -6,6 +6,8 @@
   release.py check-tag TAG        (exit 1 if TAG is not a release tag)
   release.py is-prerelease TAG    (prints "true" or "false")
   release.py vgm-tag --file FILE  (prints the pinned VGM release tag)
+  release.py vgm-sha256 --file FILE (prints the pinned VGM .uf2 SHA-256 digest)
+  release.py verify-sha256 --expected HASH FILE (exit 1 on mismatch)
 
 Release tags look like `flpw-001`; release candidates add `-rcN`, for example
 `flpw-001-rc1`, and are published as pre-releases. The rolling `flpw-dev` tag
@@ -14,12 +16,15 @@ is also published as a pre-release from `dev` pushes using `## Unreleased`.
 
 import argparse
 import hashlib
+import hmac
 import os
 import re
 import sys
 
 DEV_TAG = "flpw-dev"
 TAG_RE = re.compile(r"flpw-(?P<number>[0-9]+)(?P<rc>-rc[0-9]+)?")
+VGM_TAG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
 def parse_tag(tag):
@@ -85,7 +90,9 @@ def release_notes_body(changelog, tag):
 def render_dev_notes(changelog_body, commit=None):
     short_sha = commit[:8] if commit else None
     suffix = f"{DEV_TAG}-{short_sha}" if short_sha else DEV_TAG
-    base_url = f"https://github.com/calvingunther66/Flipware/releases/download/{DEV_TAG}"
+    base_url = (
+        f"https://github.com/calvingunther66/Flipware/releases/download/{DEV_TAG}"
+    )
     commit_line = (
         f"Built from `dev` commit [`{short_sha}`](https://github.com/calvingunther66/Flipware/commit/{commit}). "
         if commit
@@ -114,7 +121,9 @@ def render_dev_notes(changelog_body, commit=None):
         "Linux x86_64 standalone executable + `70-flipware-hostauth.rules` udev rules "
         "(FIDO2 USB key, `watch`, timed `grant`)\n"
         f"- [`SHA256SUMS`]({base_url}/SHA256SUMS): checksums of all the files above. "
-        "Check a download with `sha256sum --check --ignore-missing SHA256SUMS`\n\n"
+        "Check integrity with `sha256sum --check --ignore-missing SHA256SUMS` "
+        "and verify official CI build provenance with "
+        "`gh attestation verify <file> --owner calvingunther66`\n\n"
         "See all unreleased changes in [`CHANGELOG.md`](https://github.com/calvingunther66/Flipware/blob/dev/CHANGELOG.md#unreleased). "
         "Questions or problems: [open an issue](https://github.com/calvingunther66/Flipware/issues/new/choose).\n\n"
         "## 🚀 Changelog\n"
@@ -183,27 +192,76 @@ def cmd_check_tag(args):
         )
 
 
-def read_vgm_tag(path):
-    """Return the pinned VGM release tag from `path`, ignoring comments and blank lines."""
+def validate_sha256(digest):
+    """Return lowercase 64-character hex SHA-256 digest or raise ValueError."""
+    if not isinstance(digest, str) or SHA256_RE.fullmatch(digest) is None:
+        raise ValueError(
+            f"Invalid SHA-256 digest '{digest}': expected 64 hexadecimal characters."
+        )
+    return digest.lower()
+
+
+def read_vgm_pin(path):
+    """Return (tag, sha256) from `path`, ignoring comments and blank lines."""
     try:
         with open(path, "r") as f:
             raw = f.read()
     except OSError as exc:
         raise ValueError(f"Could not read VGM tag file '{path}': {exc}") from exc
 
-    tags = []
+    entries = []
     for line in raw.splitlines():
         cleaned = line.split("#", 1)[0].strip()
         if cleaned:
-            tags.append(cleaned)
+            entries.append(cleaned)
 
-    if not tags:
-        raise ValueError(f"VGM tag file '{path}' does not specify a release tag.")
-    if len(tags) > 1 or any(ch.isspace() for ch in tags[0]):
+    if not entries:
         raise ValueError(
-            f"VGM tag file '{path}' must contain a single tag without whitespace."
+            f"VGM tag file '{path}' does not specify a release tag and SHA-256 digest."
         )
-    return tags[0]
+    if len(entries) > 1:
+        raise ValueError(
+            f"VGM tag file '{path}' must contain a single '<tag> <sha256>' entry."
+        )
+
+    parts = entries[0].split()
+    if len(parts) != 2:
+        raise ValueError(f"VGM tag file '{path}' must contain '<tag> <64-hex-sha256>'.")
+
+    tag, digest = parts
+    if VGM_TAG_RE.fullmatch(tag) is None:
+        raise ValueError(f"Invalid VGM release tag '{tag}' in '{path}'.")
+    return tag, validate_sha256(digest)
+
+
+def read_vgm_tag(path):
+    """Return the pinned VGM release tag from `path`, requiring a valid SHA-256 pin."""
+    return read_vgm_pin(path)[0]
+
+
+def read_vgm_sha256(path):
+    """Return the pinned VGM .uf2 SHA-256 digest from `path`."""
+    return read_vgm_pin(path)[1]
+
+
+def verify_sha256(path, expected_sha256):
+    """Verify `path` matches `expected_sha256` (64-char hex), raising ValueError on mismatch."""
+    expected = validate_sha256(expected_sha256)
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError as exc:
+        raise ValueError(
+            f"Could not read '{path}' for SHA-256 verification: {exc}"
+        ) from exc
+    actual = digest.hexdigest()
+    if not hmac.compare_digest(actual, expected):
+        raise ValueError(
+            f"SHA-256 mismatch for '{path}': expected {expected}, got {actual}."
+        )
+    return actual
 
 
 def cmd_is_prerelease(args):
@@ -213,6 +271,20 @@ def cmd_is_prerelease(args):
 def cmd_vgm_tag(args):
     try:
         print(read_vgm_tag(args.file))
+    except ValueError as exc:
+        sys.exit(str(exc))
+
+
+def cmd_vgm_sha256(args):
+    try:
+        print(read_vgm_sha256(args.file))
+    except ValueError as exc:
+        sys.exit(str(exc))
+
+
+def cmd_verify_sha256(args):
+    try:
+        verify_sha256(args.file, args.expected)
     except ValueError as exc:
         sys.exit(str(exc))
 
@@ -245,6 +317,15 @@ def main():
     p = sub.add_parser("vgm-tag")
     p.add_argument("--file", required=True)
     p.set_defaults(func=cmd_vgm_tag)
+
+    p = sub.add_parser("vgm-sha256")
+    p.add_argument("--file", required=True)
+    p.set_defaults(func=cmd_vgm_sha256)
+
+    p = sub.add_parser("verify-sha256")
+    p.add_argument("--expected", required=True)
+    p.add_argument("file")
+    p.set_defaults(func=cmd_verify_sha256)
 
     args = parser.parse_args()
     args.func(args)
