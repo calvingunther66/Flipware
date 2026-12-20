@@ -41,6 +41,13 @@ export const WEB_TOOLS = [
     keywords: "sd card storage explorer upload download backup files",
   },
   {
+    id: "tool-pulse-plotter",
+    title: "Pulse Plotter",
+    url: "/pulse-plotter/",
+    summary: "Inspect and slice Flipper Zero Sub-GHz (.sub, .ask.raw, .psk.raw) and Infrared (.ir) signal captures offline in any browser.",
+    keywords: "pulse plotter sub-ghz subghz infrared ir raw waveform signal protocol slicer ask psk",
+  },
+  {
     id: "tool-cli",
     title: "Serial CLI",
     url: "/cli/",
@@ -126,70 +133,71 @@ export const DOCS = [
     file: "PasskeySecurity.md",
     slug: "passkey-security",
     category: "Reference",
-    sidebarLabel: "PasskeySecurity.md",
+    sidebarLabel: "Passkey security",
     summary: "Passkey store encryption, anti-rollback design, threat model, and backup recommendations.",
   },
   {
     file: "OTA.md",
     slug: "ota",
     category: "Reference",
-    sidebarLabel: "OTA.md",
+    sidebarLabel: "OTA updates",
     summary: "How update packages, first-boot flags, and the on-device updater work.",
   },
   {
     file: "ExpansionModules.md",
     slug: "expansion-modules",
     category: "Reference",
-    sidebarLabel: "ExpansionModules.md",
+    sidebarLabel: "Expansion modules",
     summary: "Expansion module framing, RPC, and RP2040 coprocessor offload protocol.",
   },
   {
     file: "AppManifests.md",
     slug: "app-manifests",
     category: "Reference",
-    sidebarLabel: "AppManifests.md",
+    sidebarLabel: "App manifests (FAM)",
     summary: "FAM application.fam manifest format for writing Flipper apps.",
   },
   {
     file: "AppsOnSDCard.md",
     slug: "apps-on-sd-card",
     category: "Reference",
-    sidebarLabel: "AppsOnSDCard.md",
+    sidebarLabel: "Apps on SD card (FAP)",
     summary: "FAP external app packages, API versioning, and symbol tables.",
   },
   {
     file: "fbt.md",
     slug: "fbt",
     category: "Reference",
-    sidebarLabel: "fbt.md",
+    sidebarLabel: "Flipper Build Tool (fbt)",
     summary: "Flipper Build Tool targets, command-line options, and flashing from source.",
   },
   {
     file: "SubGHzSupportedSystems.md",
     slug: "subghz-supported-systems",
     category: "Reference",
-    sidebarLabel: "SubGHzSupportedSystems.md",
+    sidebarLabel: "Sub-GHz supported systems",
     summary: "Supported Sub-GHz protocols, rolling codes, and systems.",
   },
+  // Contributor
   {
     file: "ModuleSlots.md",
     slug: "module-slots",
-    category: "Reference",
-    sidebarLabel: "ModuleSlots.md",
+    category: "Contributor",
+    sidebarLabel: "Module slots",
     summary: "On-demand XIP flash module slots architecture and bundled-app import audit.",
   },
   {
     file: "FirmwareBugTriage.md",
     slug: "firmware-bug-triage",
-    category: "Reference",
-    sidebarLabel: "FirmwareBugTriage.md",
+    category: "Contributor",
+    sidebarLabel: "Firmware bug triage",
     summary: "Firmware bug burndown status, fixes, and deferred triage notes.",
   },
   {
     file: "UpstreamSync.md",
     slug: "upstream-sync",
-    category: "Reference",
-    sidebarLabel: "UpstreamSync.md",
+    category: "Contributor",
+    sidebarLabel: "Upstream sync",
     summary: "Flipware upstream independence note and manual fix porting workflow.",
   },
 ];
@@ -395,7 +403,7 @@ function renderSearchSection() {
           </svg>
           <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
             aria-label="Search docs, tools, and guides"
-            placeholder="Search docs, tools, and guides... (Ctrl+K)">
+            placeholder="Search docs, tools, and guides...">
           <kbd class="docs-search-kbd" aria-hidden="true">Ctrl+K</kbd>
         </div>
         <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
@@ -406,6 +414,7 @@ function renderSearchSection() {
         <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
         <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
         <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Contributor" aria-pressed="false">Contributor</button>
         <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
       </div>
       <div id="docs-search-results" class="docs-search-results" hidden></div>
@@ -415,6 +424,8 @@ function renderSearchSection() {
 function renderSidebar(activeSlug) {
   const guides = DOCS.filter((d) => d.category === "Guides");
   const reference = DOCS.filter((d) => d.category === "Reference");
+  const contributor = DOCS.filter((d) => d.category === "Contributor");
+  const contributorActive = contributor.some((d) => d.slug === activeSlug);
 
   const chevron = `<svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>`;
 
@@ -436,7 +447,16 @@ function renderSidebar(activeSlug) {
     })
     .join("\n");
 
+  const contributorItems = contributor
+    .map((d) => {
+      const current = activeSlug === d.slug ? ' aria-current="page" class="active"' : "";
+      return `            <li><a href="/docs/${escHtml(d.slug)}/"${current}>${escHtml(d.sidebarLabel)}</a></li>`;
+    })
+    .join("\n");
+
   const overviewCurrent = activeSlug === null ? ' aria-current="page" class="active"' : "";
+  const contributorExpanded = contributorActive ? "true" : "false";
+  const contributorHidden = contributorActive ? "" : " hidden";
 
   return `      <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
         <div class="docs-nav-overview">
@@ -462,8 +482,16 @@ ${guideItems}
           <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
             <span>Reference</span>${chevron}
           </button>
-          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
+          <ul id="group-reference" class="docs-nav-list">
 ${refItems}
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="contributor" aria-expanded="${contributorExpanded}" aria-controls="group-contributor">
+            <span>Contributor</span>${chevron}
+          </button>
+          <ul id="group-contributor" class="docs-nav-list"${contributorHidden}>
+${contributorItems}
           </ul>
         </div>
       </aside>`;
@@ -551,6 +579,7 @@ ${renderFooter()}
 function renderDocsHubPage(docEntries) {
   const guides = docEntries.filter((d) => d.category === "Guides");
   const reference = docEntries.filter((d) => d.category === "Reference");
+  const contributor = docEntries.filter((d) => d.category === "Contributor");
 
   const webToolCards = WEB_TOOLS.map(
     (t) =>
@@ -567,7 +596,14 @@ function renderDocsHubPage(docEntries) {
   const refLinks = reference
     .map(
       (d) =>
-        `            <li><a href="/docs/${escHtml(d.slug)}/">${escHtml(d.file)}</a> <span>${escHtml(d.summary)}</span></li>`,
+        `            <li><a href="/docs/${escHtml(d.slug)}/">${escHtml(d.sidebarLabel)}</a> <span>${escHtml(d.summary)}</span></li>`,
+    )
+    .join("\n");
+
+  const contributorLinks = contributor
+    .map(
+      (d) =>
+        `            <li><a href="/docs/${escHtml(d.slug)}/">${escHtml(d.sidebarLabel)}</a> <span>${escHtml(d.summary)}</span></li>`,
     )
     .join("\n");
 
@@ -646,6 +682,13 @@ ufbt</code></pre>
 ${refLinks}
             <li><a href="https://github.com/calvingunther66/flipware/tree/dev/documentation/js">JavaScript (GitHub)</a> <span>the JS engine and its modules</span></li>
             <li><a href="https://github.com/calvingunther66/flipware/tree/dev/documentation/file_formats">File formats (GitHub)</a> <span>.sub, .ir, .nfc, .rfid and friends</span></li>
+          </ul>
+        </section>
+
+        <section id="contributor">
+          <h2>Contributor</h2>
+          <ul class="links">
+${contributorLinks}
           </ul>
         </section>
 

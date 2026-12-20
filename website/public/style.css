@@ -3720,6 +3720,22 @@ dialog.modal.app-detail-modal {
   pointer-events: none;
 }
 
+@media (max-width: 640px), (pointer: coarse) {
+  .docs-search-kbd {
+    display: none;
+  }
+
+  .docs-search-icon {
+    left: 10px;
+  }
+
+  #docs-search-input {
+    padding-right: 14px;
+    padding-left: 34px;
+    font-size: 14px;
+  }
+}
+
 .docs-sidebar-toggle {
   display: inline-flex;
   align-items: center;
