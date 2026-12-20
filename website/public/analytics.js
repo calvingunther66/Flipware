@@ -22,6 +22,7 @@
 (function () {
   var GA_ID = "G-Y6HF4R88SX";
   var KEY = "flipware-analytics-consent";
+  var DISMISS_KEY = "flipware-analytics-consent-dismissed";
 
   window.dataLayer = window.dataLayer || [];
   function gtag() {
@@ -48,6 +49,23 @@
   function saveChoice(v) {
     try {
       localStorage.setItem(KEY, v);
+    } catch (e) {}
+  }
+  function readDismissed() {
+    try {
+      return sessionStorage.getItem(DISMISS_KEY) === "1";
+    } catch (e) {
+      return false;
+    }
+  }
+  function saveDismissed() {
+    try {
+      sessionStorage.setItem(DISMISS_KEY, "1");
+    } catch (e) {}
+  }
+  function clearDismissed() {
+    try {
+      sessionStorage.removeItem(DISMISS_KEY);
     } catch (e) {}
   }
 
@@ -281,12 +299,13 @@
       }
     }
 
-    if (!choice) openNonModal();
+    if (!choice && !readDismissed()) openNonModal();
 
     banner.addEventListener("click", function (e) {
       var target = e.target && e.target.closest ? e.target.closest("[data-consent], [data-consent-close]") : e.target;
       if (!target) return;
       if (target.hasAttribute("data-consent-close")) {
+        if (isNonModalOpen()) saveDismissed();
         closeBanner();
         return;
       }
@@ -294,6 +313,7 @@
       if (!v) return;
       choice = v;
       saveChoice(v);
+      clearDismissed();
       gtag("consent", "update", { analytics_storage: v });
       closeBanner();
     });
@@ -305,6 +325,7 @@
 
     document.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && isOpen() && (!isModalOpen || !hasDialogApi)) {
+        if (isNonModalOpen()) saveDismissed();
         closeBanner();
       }
     });
