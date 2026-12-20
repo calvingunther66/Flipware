@@ -205,6 +205,7 @@ class TestCheckSupportLinks(unittest.TestCase):
 
             for status_code in (503, 429):
                 with self.subTest(status_code=status_code):
+
                     def fake_opener(req, timeout=None, code=status_code):
                         raise _http_error(req.full_url, code)
 
@@ -235,7 +236,11 @@ class TestCheckSupportLinks(unittest.TestCase):
                 raise _http_error(req.full_url, 404)
 
             with (
-                mock.patch.object(check_support_links.urllib.request, "urlopen", side_effect=opener_404),
+                mock.patch.object(
+                    check_support_links.urllib.request,
+                    "urlopen",
+                    side_effect=opener_404,
+                ),
                 mock.patch.object(check_support_links.time, "sleep"),
             ):
                 exit_code = check_support_links.main(["--retries", "1", str(doc)])

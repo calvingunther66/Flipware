@@ -26,7 +26,9 @@ def fail(message):
 def parse_table():
     text = TABLE_C.read_text()
     names = {}
-    for match in re.finditer(r"static const char\* const (\w+)_names\[\] = \{(.*?)\};", text, re.S):
+    for match in re.finditer(
+        r"static const char\* const (\w+)_names\[\] = \{(.*?)\};", text, re.S
+    ):
         names[match.group(1)] = re.findall(r'"([^"]*)"', match.group(2))
     rows = []
     for match in re.finditer(
@@ -85,7 +87,7 @@ def main():
         appid = f"subghz_plugin_{bundle}"
         app = apps.get(appid)
         if not app:
-            fail(f"{bundle}: no App(appid=\"{appid}\") in application.fam")
+            fail(f'{bundle}: no App(appid="{appid}") in application.fam')
             continue
         if row["file"] != f"{appid}.fal":
             fail(f"{bundle}: table file {row['file']} is not {appid}.fal")
@@ -100,7 +102,8 @@ def main():
             fail(f"{bundle}: directory plugins/{bundle} is missing")
             continue
         defined = re.findall(
-            r"SUBGHZ_PROTOCOL_PLUGIN_DEFINE\(\s*(\w+)", "".join(p.read_text() for p in plugin_dir.glob("*.c"))
+            r"SUBGHZ_PROTOCOL_PLUGIN_DEFINE\(\s*(\w+)",
+            "".join(p.read_text() for p in plugin_dir.glob("*.c")),
         )
         if defined != [app["entry"]]:
             fail(f"{bundle}: entry point {app['entry']} vs defined {defined}")
@@ -109,7 +112,9 @@ def main():
         # minus the helpers' own (the generic headers define none)
         header_names = []
         for header in sorted(plugin_dir.glob("*.h")):
-            header_names += re.findall(r'#define\s+\w+_NAME\s+"([^"]+)"', header.read_text())
+            header_names += re.findall(
+                r'#define\s+\w+_NAME\s+"([^"]+)"', header.read_text()
+            )
         if sorted(header_names) != sorted(row["names"]):
             fail(
                 f"{bundle}: table has {sorted(row['names'])} but the headers define {sorted(header_names)}"
@@ -124,7 +129,9 @@ def main():
                 r"^const SubGhzProtocol (\w+) = \{", source.read_text(), re.M
             )
         if sorted(listed) != sorted(defined_protocols):
-            fail(f"{bundle}: entry point lists {sorted(listed)}, sources define {sorted(defined_protocols)}")
+            fail(
+                f"{bundle}: entry point lists {sorted(listed)}, sources define {sorted(defined_protocols)}"
+            )
 
         for name in row["names"]:
             if name in seen_names:
@@ -132,14 +139,22 @@ def main():
             seen_names[name] = bundle
 
     # No plugin protocol is also built into the firmware registry
-    for bundle_dir in sorted(p for p in PLUGINS.iterdir() if p.is_dir() and p.name != "ws_common"):
+    for bundle_dir in sorted(
+        p for p in PLUGINS.iterdir() if p.is_dir() and p.name != "ws_common"
+    ):
         for source in bundle_dir.glob("*.c"):
-            for symbol in re.findall(r"^const SubGhzProtocol (\w+) = \{", source.read_text(), re.M):
+            for symbol in re.findall(
+                r"^const SubGhzProtocol (\w+) = \{", source.read_text(), re.M
+            ):
                 if re.search(rf"^\s*&{symbol},", protocol_items, re.M):
-                    fail(f"{symbol} is in plugins/{bundle_dir.name} and in protocol_items.c")
+                    fail(
+                        f"{symbol} is in plugins/{bundle_dir.name} and in protocol_items.c"
+                    )
 
     # Every directory with a plugin source has a table row
-    for bundle_dir in sorted(p for p in PLUGINS.iterdir() if p.is_dir() and p.name != "ws_common"):
+    for bundle_dir in sorted(
+        p for p in PLUGINS.iterdir() if p.is_dir() and p.name != "ws_common"
+    ):
         if bundle_dir.name not in ids:
             fail(f"plugins/{bundle_dir.name} has no row in the table")
 
@@ -153,7 +168,11 @@ def main():
         ("Solight TE44", "Auriol HG06061"),
         ("Honeywell Sec", "Honeywell"),
     ):
-        if first not in flat or second not in flat or flat.index(first) > flat.index(second):
+        if (
+            first not in flat
+            or second not in flat
+            or flat.index(first) > flat.index(second)
+        ):
             fail(f"{first} has to come before {second} in the table")
 
     if errors:

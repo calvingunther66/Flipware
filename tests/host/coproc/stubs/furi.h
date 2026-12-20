@@ -7,21 +7,21 @@
 #include <string.h>
 
 #include <stdio.h>
-#define UNUSED(x) ((void)(x))
+#define UNUSED(x)        ((void)(x))
 #define furi_check(expr) assert(expr)
-#define FURI_LOG_I(tag, fmt, ...) \
-    do {                          \
-        (void)(tag);              \
+#define FURI_LOG_I(tag, fmt, ...)         \
+    do {                                  \
+        (void)(tag);                      \
         if(0) printf(fmt, ##__VA_ARGS__); \
     } while(0)
-#define FURI_LOG_W(tag, fmt, ...) \
-    do {                          \
-        (void)(tag);              \
+#define FURI_LOG_W(tag, fmt, ...)         \
+    do {                                  \
+        (void)(tag);                      \
         if(0) printf(fmt, ##__VA_ARGS__); \
     } while(0)
-#define FURI_LOG_D(tag, fmt, ...) \
-    do {                          \
-        (void)(tag);              \
+#define FURI_LOG_D(tag, fmt, ...)         \
+    do {                                  \
+        (void)(tag);                      \
         if(0) printf(fmt, ##__VA_ARGS__); \
     } while(0)
 

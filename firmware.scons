@@ -31,6 +31,8 @@ env = ENV.Clone(
     TARGETS_ROOT=Dir("#/targets"),
     LINT_SOURCES=[
         Dir("applications"),
+        Dir("applications_user"),
+        Dir("tests/host"),
         # Not C code
         Dir("!applications/system/js_app/packages"),
         # Avoid merge conflicts

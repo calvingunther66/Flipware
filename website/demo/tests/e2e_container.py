@@ -20,12 +20,18 @@ LCD = 1024
 
 def as_text(frame):
     """128x64 pixels -> 32 lines of ▀▄█ (two pixels a character)"""
+
     def px(x, y):
         return (frame[y * 16 + (x >> 3)] >> (7 - (x & 7))) & 1
+
     cells = " ▀▄█"
     lines = []
     for row in range(32):
-        lines.append("".join(cells[px(x, row * 2) + 2 * px(x, row * 2 + 1)] for x in range(128)).rstrip())
+        lines.append(
+            "".join(
+                cells[px(x, row * 2) + 2 * px(x, row * 2 + 1)] for x in range(128)
+            ).rstrip()
+        )
     return "\n".join(lines)
 
 
@@ -75,15 +81,18 @@ async def main(url, out):
         assert lit(desktop) > 50, "the screen is blank"
 
         await s.press("ok")
-        assert await s.until(lambda: s.frame != desktop and lit(s.frame) > 50, 15), \
-            "OK did nothing to the screen"
+        assert await s.until(
+            lambda: s.frame != desktop and lit(s.frame) > 50, 15
+        ), "OK did nothing to the screen"
         await asyncio.sleep(2)
         menu = s.frame
         (out / "menu.txt").write_text(as_text(menu))
         print(as_text(menu))
 
         await s.press("down")
-        assert await s.until(lambda: s.frame != menu, 15), "Down did nothing in the menu"
+        assert await s.until(
+            lambda: s.frame != menu, 15
+        ), "Down did nothing in the menu"
         await s.press("back")
         await asyncio.sleep(2)
         assert s.state == "running", f"the Flipper is {s.state}"

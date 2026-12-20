@@ -11,6 +11,7 @@ from flipper.app import App
 SOURCE_CODE_FILE_EXTENSIONS = [".h", ".c", ".cpp", ".cxx", ".hpp"]
 SOURCE_CODE_FILE_PATTERN = r"^[0-9A-Za-z_]+\.[a-z]+$"
 SOURCE_CODE_DIR_PATTERN = r"^[0-9A-Za-z_]+$"
+STUB_HEADER_EXEMPT_PATTERN = r"^(?:m-[0-9A-Za-z_]+\.h|[0-9A-Za-z_]+\.pb\.h)$"
 
 
 class Main(App):
@@ -45,7 +46,7 @@ class Main(App):
         for dirname in dirnames.copy():
             if dirname.startswith("."):
                 dirnames.remove(dirname)
-            if os.path.join(dirpath, dirname).startswith(excludes):
+            elif os.path.join(dirpath, dirname).startswith(excludes):
                 dirnames.remove(dirname)
 
     def _check_folders(self, folders: list, excludes: tuple[str]):
@@ -58,12 +59,14 @@ class Main(App):
                 for dirname in dirnames:
                     if not pattern.match(dirname):
                         to_fix = os.path.join(dirpath, dirname)
-                        self.logger.warning(f"Found incorrectly named folder {to_fix}")
+                        self.logger.error(f"Found incorrectly named folder {to_fix}")
                         show_message = True
         if show_message:
-            self.logger.warning(
+            self.logger.error(
                 "Folders are not renamed automatically, please fix it by yourself"
             )
+            return False
+        return True
 
     def _find_sources(self, folders: list, excludes: tuple[str]):
         output = []
@@ -115,14 +118,26 @@ class Main(App):
                 content = content.replace(old, new)
                 open(source, "wb").write(content)
 
+    @staticmethod
+    def _is_exempt_stub_header(source: str, stub_pattern: re.Pattern) -> bool:
+        parts = os.path.normpath(source).split(os.sep)
+        return (
+            len(parts) >= 2
+            and parts[-2] in ("stub", "stubs")
+            and bool(stub_pattern.match(parts[-1]))
+        )
+
     def _apply_file_naming_convention(self, sources: list, dry_run: bool = False):
         pattern = re.compile(SOURCE_CODE_FILE_PATTERN)
+        stub_pattern = re.compile(STUB_HEADER_EXEMPT_PATTERN)
         good = []
         bad = []
         # Check sources for invalid filenames
         for source in sources:
             basename = os.path.basename(source)
-            if not pattern.match(basename):
+            if not pattern.match(basename) and not self._is_exempt_stub_header(
+                source, stub_pattern
+            ):
                 new_basename = self._fix_filename(basename)
                 if not pattern.match(new_basename):
                     self.logger.error(f"Unable to fix name for {basename}")
@@ -185,7 +200,8 @@ class Main(App):
             result |= 0b010
         if not self._apply_file_permissions(sources, dry_run=dry_run):
             result |= 0b100
-        self._check_folders(self.args.input, excludes)
+        if not self._check_folders(self.args.input, excludes):
+            result |= 0b1000
         return result
 
     def check(self):

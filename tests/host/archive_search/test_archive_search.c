@@ -137,10 +137,7 @@ uint32_t scene_manager_get_scene_state(const SceneManager* scene_manager, uint32
     return scene_manager->search_state;
 }
 
-void scene_manager_set_scene_state(
-    SceneManager* scene_manager,
-    uint32_t scene_id,
-    uint32_t state) {
+void scene_manager_set_scene_state(SceneManager* scene_manager, uint32_t scene_id, uint32_t state) {
     assert(scene_manager == &g_scene_manager);
     assert(scene_id == ArchiveAppSceneSearch);
     scene_manager->search_state = state;
@@ -278,7 +275,10 @@ static void setup_search(
 
 static void test_throttled_populated_walk(void) {
     /* 200 matching .sub files + 20 non-matching + 5 dirs, 10 ms per entry */
-    enum { MATCH_COUNT = 200, TOTAL_ENTRIES = 225 };
+    enum {
+        MATCH_COUNT = 200,
+        TOTAL_ENTRIES = 225
+    };
     static char paths[TOTAL_ENTRIES][64];
     static MockDirEntry entries[TOTAL_ENTRIES];
 
@@ -430,8 +430,8 @@ static void test_dir_walk_open_failure(void) {
     assert(g_browser.item_count == 2);
     assert(
         strcmp(
-            furi_string_get_cstr(g_browser.items[1].path),
-            "/app:search/Error while searching!") == 0);
+            furi_string_get_cstr(g_browser.items[1].path), "/app:search/Error while searching!") ==
+        0);
     assert(g_browser.commit_count == 1);
     assert(g_browser.commits[0].count == 2);
     assert(g_browser.commits[0].search_active == false);

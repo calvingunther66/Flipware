@@ -50,10 +50,10 @@ class ApiSymbolMappingTests(unittest.TestCase):
         ext_dir = ROOT / "applications" / "external"
         if not any(ext_dir.glob("*/application.fam")):
             self.skipTest("applications/external submodule not checked out")
-        report = audit.audit_repo(
-            ROOT, ROOT / "targets" / "f7" / "api_symbols.csv"
-        )
-        multi_paths = {a["path"]: set(a["groups"]) for a in report["multi_library_apps"]}
+        report = audit.audit_repo(ROOT, ROOT / "targets" / "f7" / "api_symbols.csv")
+        multi_paths = {
+            a["path"]: set(a["groups"]) for a in report["multi_library_apps"]
+        }
         self.assertEqual(
             multi_paths.get("applications/external/quac"),
             {"lfrfid", "nfc", "subghz"},

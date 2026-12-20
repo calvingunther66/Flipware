@@ -146,13 +146,17 @@ class NotesBody(unittest.TestCase):
             "### Added\n- Not released yet",
         )
         self.assertEqual(
-            release.release_notes_body("## Unreleased\n\n## flpw-001 - d\n- a\n", "flpw-dev"),
+            release.release_notes_body(
+                "## Unreleased\n\n## flpw-001 - d\n- a\n", "flpw-dev"
+            ),
             "No unreleased changelog entries yet.",
         )
         with open(os.path.join(ROOT, ".github", "workflow_data", "release.md")) as f:
             template = f.read()
         sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
-        notes = release.render_notes(template, "flpw-dev", "### Added\n- Dev change", commit=sha)
+        notes = release.render_notes(
+            template, "flpw-dev", "### Added\n- Dev change", commit=sha
+        )
         self.assertTrue(notes.startswith("> **Development build.**"))
         self.assertIn("a1b2c3d4", notes)
         self.assertIn(f"commit/{sha}", notes)
@@ -350,7 +354,9 @@ class BuildWorkflow(unittest.TestCase):
         job = self.build_yml[hostauth_idx:release_idx]
 
         sign_idx = job.index('name: "Sign and notarize macOS flipware-auth"')
-        cleanup_idx = job.index('name: "Clean up macOS signing keychain and certificate"')
+        cleanup_idx = job.index(
+            'name: "Clean up macOS signing keychain and certificate"'
+        )
         smoke_idx = job.index('name: "Smoke test and package macOS flipware-auth"')
         self.assertLess(sign_idx, cleanup_idx)
         self.assertLess(cleanup_idx, smoke_idx)
@@ -374,7 +380,9 @@ class BuildWorkflow(unittest.TestCase):
         self.assertIn("if: always() && matrix.os_name == 'macos'", cleanup_step)
         self.assertIn("security delete-keychain", cleanup_step)
 
-        smoke_step = job[smoke_idx : job.index('name: "Build standalone Linux flipware-auth"')]
+        smoke_step = job[
+            smoke_idx : job.index('name: "Build standalone Linux flipware-auth"')
+        ]
         self.assertIn("dist/hostauth/bin/flipware-auth --help", smoke_step)
         self.assertIn("dist/hostauth/bin/flipware-auth selftest", smoke_step)
         self.assertIn("flipware-auth-macos.tar.gz", smoke_step)
@@ -397,8 +405,12 @@ class BuildWorkflow(unittest.TestCase):
         self.assertIn('if ($env:GITHUB_REF -like "refs/tags/flpw-*") {', sign_step)
         self.assertIn("::error::Missing required Windows signing secret(s):", sign_step)
         self.assertIn("::notice::Missing Windows signing secret(s)", sign_step)
-        self.assertIn("$signtool sign /fd SHA256 /tr $timestampUrl /td SHA256", sign_step)
-        self.assertIn("$signtool verify /pa /v dist\\hostauth\\bin\\flipware-auth.exe", sign_step)
+        self.assertIn(
+            "$signtool sign /fd SHA256 /tr $timestampUrl /td SHA256", sign_step
+        )
+        self.assertIn(
+            "$signtool verify /pa /v dist\\hostauth\\bin\\flipware-auth.exe", sign_step
+        )
 
         cleanup_step = job[cleanup_idx:smoke_idx]
         self.assertIn("if: always() && matrix.os_name == 'windows'", cleanup_step)

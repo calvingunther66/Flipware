@@ -4,6 +4,7 @@ FlipperEmu's docs/PANEL_LINK.md.  No QEMU needed.
 
     python3 -m unittest discover -s website/demo/tests -v
 """
+
 import asyncio
 import contextlib
 import json
@@ -89,11 +90,21 @@ class BridgeCase(unittest.IsolatedAsyncioTestCase):
         self.panel = FakePanel(home / "devices" / "demo" / "panel.sock")
         await self.panel.start()
         self.port = free_port()
-        env = dict(os.environ, FLIPPEREMU_HOME=str(home), PORT=str(self.port),
-                   FAKE_LOG=str(self.log), SESSION_SECONDS=self.seconds,
-                   IDLE_SECONDS="20", DEMO_FIRMWARE="/nonexistent.tgz")
-        self.proc = subprocess.Popen([sys.executable, str(BRIDGE)], env=env,
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        env = dict(
+            os.environ,
+            FLIPPEREMU_HOME=str(home),
+            PORT=str(self.port),
+            FAKE_LOG=str(self.log),
+            SESSION_SECONDS=self.seconds,
+            IDLE_SECONDS="20",
+            DEMO_FIRMWARE="/nonexistent.tgz",
+        )
+        self.proc = subprocess.Popen(
+            [sys.executable, str(BRIDGE)],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
         for _ in range(100):
             try:
                 socket.create_connection(("127.0.0.1", self.port), 0.2).close()
@@ -124,19 +135,35 @@ class BridgeCase(unittest.IsolatedAsyncioTestCase):
 
 class Pure(unittest.TestCase):
     def test_image_builds_the_emulator_ci_builds(self):
-        pin = (HERE.parents[2] / ".github" / "emulator" / "flipperemu.pin").read_text().strip()
+        pin = (
+            (HERE.parents[2] / ".github" / "emulator" / "flipperemu.pin")
+            .read_text()
+            .strip()
+        )
         dockerfile = (HERE.parent / "Dockerfile").read_text()
         self.assertIn(f"ARG FLIPPEREMU_REF={pin}\n", dockerfile)
 
     def test_input(self):
         self.assertEqual(bridge.parse_input("press ok"), ("press", "ok"))
         self.assertEqual(bridge.parse_input("release back"), ("release", "back"))
-        for bad in ("press power", "press", "press ok ok", "press ok; rm -rf /",
-                    "PRESS ok", "", "x" * 100, b"press ok", None, "hello me"):
+        for bad in (
+            "press power",
+            "press",
+            "press ok ok",
+            "press ok; rm -rf /",
+            "PRESS ok",
+            "",
+            "x" * 100,
+            b"press ok",
+            None,
+            "hello me",
+        ):
             self.assertIsNone(bridge.parse_input(bad), bad)
 
     def test_panel_lines(self):
-        self.assertEqual(bridge.parse_panel_line("lcd " + "ff" * 1024), ("lcd", b"\xff" * 1024))
+        self.assertEqual(
+            bridge.parse_panel_line("lcd " + "ff" * 1024), ("lcd", b"\xff" * 1024)
+        )
         self.assertIsNone(bridge.parse_panel_line("lcd ff"))
         self.assertIsNone(bridge.parse_panel_line("lcd zz"))
         self.assertEqual(bridge.parse_panel_line("backlight 300"), ("backlight", 255))
@@ -147,7 +174,9 @@ class Pure(unittest.TestCase):
 
     def test_rate(self):
         limit = bridge.RateLimit(3)
-        self.assertEqual([limit.allow(100.0) for _ in range(5)], [True] * 3 + [False] * 2)
+        self.assertEqual(
+            [limit.allow(100.0) for _ in range(5)], [True] * 3 + [False] * 2
+        )
         self.assertTrue(limit.allow(101.0))
 
 
@@ -160,22 +189,35 @@ class Stream(BridgeCase):
             texts = [json.loads(m) for m in got if isinstance(m, str)]
             self.assertIn({"t": "state", "state": "running"}, texts)
             await self.panel.lcd(7)
-            got = await self.messages(ws, lambda m: m == bytes([bridge.FRAME]) + picture(7))
+            got = await self.messages(
+                ws, lambda m: m == bytes([bridge.FRAME]) + picture(7)
+            )
             self.assertIsInstance(got[-1], bytes)
         args = self.log.read_text().splitlines()[0]
-        self.assertEqual(args, "-d demo snapshot load demo --headless --detach --audio none")
+        self.assertEqual(
+            args, "-d demo snapshot load demo --headless --detach --audio none"
+        )
 
     async def test_backlight(self):
         async with connect(self.url()) as ws:
-            got = await self.messages(ws, lambda m: m == json.dumps({"t": "backlight", "v": 200}))
+            got = await self.messages(
+                ws, lambda m: m == json.dumps({"t": "backlight", "v": 200})
+            )
             self.assertTrue(got)
 
     async def test_buttons(self):
         async with connect(self.url()) as ws:
             await self.messages(ws, lambda m: isinstance(m, bytes))
-            for text in ("press ok", "release ok", "press power", "press ok;ls",
-                         "hello me", "refresh", "watch /machine/soc/usb attached",
-                         "press up"):
+            for text in (
+                "press ok",
+                "release ok",
+                "press power",
+                "press ok;ls",
+                "hello me",
+                "refresh",
+                "watch /machine/soc/usb attached",
+                "press up",
+            ):
                 await ws.send(text)
             await asyncio.sleep(0.5)
         await asyncio.sleep(0.5)
@@ -218,7 +260,9 @@ class Stream(BridgeCase):
             await self.messages(ws, lambda m: isinstance(m, bytes))
             self.panel.writer.write(b"power 0\n")
             await self.panel.writer.drain()
-            got = await self.messages(ws, lambda m: m == json.dumps({"t": "state", "state": "off"}))
+            got = await self.messages(
+                ws, lambda m: m == json.dumps({"t": "state", "state": "off"})
+            )
             self.assertTrue(got)
 
     async def test_idle_frame_latency(self):
@@ -299,14 +343,14 @@ class SendPacing(unittest.IsolatedAsyncioTestCase):
         session = bridge.Session(emu, seconds=30)
         task = asyncio.create_task(session._send(ws, time.monotonic() + 30))
         try:
-            await self._wait_for(ws, lambda m: m == json.dumps({"t": "state", "state": "running"}))
+            await self._wait_for(
+                ws, lambda m: m == json.dumps({"t": "state", "state": "running"})
+            )
             for i in range(1, 21):
                 emu.frame = picture(i)
                 emu.changed.set()
                 await asyncio.sleep(0.005)
-            await self._wait_for(
-                ws, lambda m: m == bytes([bridge.FRAME]) + picture(20)
-            )
+            await self._wait_for(ws, lambda m: m == bytes([bridge.FRAME]) + picture(20))
             frames = [(t, m) for t, m in ws.sent if isinstance(m, bytes)]
             self.assertEqual(frames[-1][1], bytes([bridge.FRAME]) + picture(20))
             self.assertLess(len(frames), 10)
@@ -380,7 +424,10 @@ class TimeIsUp(BridgeCase):
     async def test_end(self):
         async with connect(self.url()) as ws:
             got = await self.messages(
-                ws, lambda m: m == json.dumps({"t": "state", "state": "ended", "reason": "time"}))
+                ws,
+                lambda m: m
+                == json.dumps({"t": "state", "state": "ended", "reason": "time"}),
+            )
             self.assertTrue(got)
             with self.assertRaises(ConnectionClosed):
                 await asyncio.wait_for(ws.recv(), 5)
@@ -393,7 +440,9 @@ class ColdBoot(BridgeCase):
         async with connect(self.url()) as ws:
             await self.messages(ws, lambda m: isinstance(m, bytes))
         first = self.log.read_text().splitlines()[0]
-        self.assertEqual(first, "-d demo run -f /nonexistent.tgz --headless --detach --audio none")
+        self.assertEqual(
+            first, "-d demo run -f /nonexistent.tgz --headless --detach --audio none"
+        )
 
 
 if __name__ == "__main__":

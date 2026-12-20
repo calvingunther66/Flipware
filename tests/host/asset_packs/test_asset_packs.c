@@ -371,22 +371,22 @@ static const uint8_t dummy_frame_0[] = {0x00};
 static const uint8_t* const dummy_static_frames[] = {dummy_frame_0};
 static const uint8_t* const dummy_anim_frames[] = {dummy_frame_0, dummy_frame_0, dummy_frame_0};
 
-#define DEFINE_STATIC_ICON(sym)               \
-    static const Icon sym = {                 \
-        .width = 10,                          \
-        .height = 10,                         \
-        .frame_count = 1,                     \
-        .frame_rate = 0,                      \
-        .frames = dummy_static_frames,        \
+#define DEFINE_STATIC_ICON(sym)        \
+    static const Icon sym = {          \
+        .width = 10,                   \
+        .height = 10,                  \
+        .frame_count = 1,              \
+        .frame_rate = 0,               \
+        .frames = dummy_static_frames, \
     }
 
-#define DEFINE_ANIM_ICON(sym)                 \
-    static const Icon sym = {                 \
-        .width = 14,                          \
-        .height = 14,                         \
-        .frame_count = 3,                     \
-        .frame_rate = 6,                      \
-        .frames = dummy_anim_frames,          \
+#define DEFINE_ANIM_ICON(sym)        \
+    static const Icon sym = {        \
+        .width = 14,                 \
+        .height = 14,                \
+        .frame_count = 3,            \
+        .frame_rate = 6,             \
+        .frames = dummy_anim_frames, \
     }
 
 /* WatchDogs 10 static icons */
@@ -517,16 +517,38 @@ static void test_watchdogs_equivalent_pack(void) {
     mock_mkdir_p(&g_storage, "/ext/asset_packs/WatchDogs/Icons/SubGhz");
     mock_mkdir_p(&g_storage, "/ext/asset_packs/WatchDogs/Fonts");
 
-    mock_add_bmx(&g_storage, "/ext/asset_packs/WatchDogs/Icons/Dolphin/DolphinSuccess_91x55.bmx", 91, 55, 1);
-    mock_add_bmx(&g_storage, "/ext/asset_packs/WatchDogs/Icons/NFC/NFC_dolphin_emulation_51x64.bmx", 51, 64, 2);
-    mock_add_bmx(&g_storage, "/ext/asset_packs/WatchDogs/Icons/Passport/passport_128x64.bmx", 128, 64, 3);
-    mock_add_bmx(&g_storage, "/ext/asset_packs/WatchDogs/Icons/Passport/passport_bad_46x49.bmx", 46, 49, 4);
-    mock_add_bmx(&g_storage, "/ext/asset_packs/WatchDogs/Icons/Passport/passport_happy_46x49.bmx", 46, 49, 5);
-    mock_add_bmx(&g_storage, "/ext/asset_packs/WatchDogs/Icons/Passport/passport_okay_46x49.bmx", 46, 49, 6);
-    mock_add_bmx(&g_storage, "/ext/asset_packs/WatchDogs/Icons/RFID/RFIDDolphinReceive_97x61.bmx", 97, 61, 7);
-    mock_add_bmx(&g_storage, "/ext/asset_packs/WatchDogs/Icons/RFID/RFIDDolphinSend_97x61.bmx", 97, 61, 8);
-    mock_add_bmx(&g_storage, "/ext/asset_packs/WatchDogs/Icons/SubGhz/Fishing_123x52.bmx", 123, 52, 9);
-    mock_add_bmx(&g_storage, "/ext/asset_packs/WatchDogs/Icons/SubGhz/Scanning_123x52.bmx", 123, 52, 10);
+    mock_add_bmx(
+        &g_storage, "/ext/asset_packs/WatchDogs/Icons/Dolphin/DolphinSuccess_91x55.bmx", 91, 55, 1);
+    mock_add_bmx(
+        &g_storage,
+        "/ext/asset_packs/WatchDogs/Icons/NFC/NFC_dolphin_emulation_51x64.bmx",
+        51,
+        64,
+        2);
+    mock_add_bmx(
+        &g_storage, "/ext/asset_packs/WatchDogs/Icons/Passport/passport_128x64.bmx", 128, 64, 3);
+    mock_add_bmx(
+        &g_storage, "/ext/asset_packs/WatchDogs/Icons/Passport/passport_bad_46x49.bmx", 46, 49, 4);
+    mock_add_bmx(
+        &g_storage,
+        "/ext/asset_packs/WatchDogs/Icons/Passport/passport_happy_46x49.bmx",
+        46,
+        49,
+        5);
+    mock_add_bmx(
+        &g_storage, "/ext/asset_packs/WatchDogs/Icons/Passport/passport_okay_46x49.bmx", 46, 49, 6);
+    mock_add_bmx(
+        &g_storage,
+        "/ext/asset_packs/WatchDogs/Icons/RFID/RFIDDolphinReceive_97x61.bmx",
+        97,
+        61,
+        7);
+    mock_add_bmx(
+        &g_storage, "/ext/asset_packs/WatchDogs/Icons/RFID/RFIDDolphinSend_97x61.bmx", 97, 61, 8);
+    mock_add_bmx(
+        &g_storage, "/ext/asset_packs/WatchDogs/Icons/SubGhz/Fishing_123x52.bmx", 123, 52, 9);
+    mock_add_bmx(
+        &g_storage, "/ext/asset_packs/WatchDogs/Icons/SubGhz/Scanning_123x52.bmx", 123, 52, 10);
 
     mock_add_font(&g_storage, "/ext/asset_packs/WatchDogs/Fonts/Primary.u8f", 10, 8, 2, false);
     mock_add_font(&g_storage, "/ext/asset_packs/WatchDogs/Fonts/Secondary.u8f", 9, 7, 1, false);
@@ -585,13 +607,23 @@ static void test_depth2_and_depth_limit(void) {
 
     mock_mkdir_p(&g_storage, "/ext/asset_packs/DepthPack/Icons/BLE/BLE_HID");
     mock_add_bmx(
-        &g_storage, "/ext/asset_packs/DepthPack/Icons/BLE/BLE_HID/Ble_connected_15x15.bmx", 15, 15, 0x20);
+        &g_storage,
+        "/ext/asset_packs/DepthPack/Icons/BLE/BLE_HID/Ble_connected_15x15.bmx",
+        15,
+        15,
+        0x20);
     mock_add_bmx(
-        &g_storage, "/ext/asset_packs/DepthPack/Icons/BLE/BLE_HID/Ble_disconnected_15x15.bmx", 15, 15, 0x21);
+        &g_storage,
+        "/ext/asset_packs/DepthPack/Icons/BLE/BLE_HID/Ble_disconnected_15x15.bmx",
+        15,
+        15,
+        0x21);
 
     mock_mkdir_p(&g_storage, "/ext/asset_packs/DepthPack/Icons/L1/L2/L3/L4");
-    mock_add_bmx(&g_storage, "/ext/asset_packs/DepthPack/Icons/L1/L2/L3/Deep3_8x8.bmx", 8, 8, 0x30);
-    mock_add_bmx(&g_storage, "/ext/asset_packs/DepthPack/Icons/L1/L2/L3/L4/TooDeep4_8x8.bmx", 8, 8, 0x40);
+    mock_add_bmx(
+        &g_storage, "/ext/asset_packs/DepthPack/Icons/L1/L2/L3/Deep3_8x8.bmx", 8, 8, 0x30);
+    mock_add_bmx(
+        &g_storage, "/ext/asset_packs/DepthPack/Icons/L1/L2/L3/L4/TooDeep4_8x8.bmx", 8, 8, 0x40);
 
     asset_packs_init();
     assert(asset_packs != NULL);
@@ -659,7 +691,8 @@ static void test_animated_icons_and_close_pairing(void) {
     assert(g_storage.file_close_calls == 4);
     assert(g_storage.file_open_failed_calls == 1);
 
-    printf("  [PASS] animated icons: 1-to-1 open/close on success, missing meta, and missing frame\n");
+    printf(
+        "  [PASS] animated icons: 1-to-1 open/close on success, missing meta, and missing frame\n");
     asset_packs_free();
 }
 
@@ -671,7 +704,11 @@ static void test_case_insensitive_and_duplicates(void) {
 
     mock_mkdir_p(&g_storage, "/ext/asset_packs/CasePack/Icons/dolphin");
     mock_add_bmx(
-        &g_storage, "/ext/asset_packs/CasePack/Icons/dolphin/dolphinsuccess_91x55.BMX", 91, 55, 0x55);
+        &g_storage,
+        "/ext/asset_packs/CasePack/Icons/dolphin/dolphinsuccess_91x55.BMX",
+        91,
+        55,
+        0x55);
     mock_add_animated_icon(
         &g_storage, "/ext/asset_packs/CasePack/Icons/mainmenu/nfc_14", 14, 14, 5, 2, 2);
     mock_mkdir_p(&g_storage, "/ext/asset_packs/CasePack/Fonts");
@@ -737,7 +774,11 @@ static void test_empty_icon_paths_ram_exec(void) {
 
     mock_mkdir_p(&g_storage, "/ext/asset_packs/RamExecPack/Icons/Dolphin");
     mock_add_bmx(
-        &g_storage, "/ext/asset_packs/RamExecPack/Icons/Dolphin/DolphinSuccess_91x55.bmx", 91, 55, 1);
+        &g_storage,
+        "/ext/asset_packs/RamExecPack/Icons/Dolphin/DolphinSuccess_91x55.bmx",
+        91,
+        55,
+        1);
     mock_mkdir_p(&g_storage, "/ext/asset_packs/RamExecPack/Fonts");
     mock_add_font(&g_storage, "/ext/asset_packs/RamExecPack/Fonts/Secondary.u8f", 9, 7, 1, false);
 
@@ -799,7 +840,8 @@ static void test_missing_directories(void) {
     assert(asset_packs_swap_icon(&I_DolphinSuccess_91x55) == &I_DolphinSuccess_91x55);
     asset_packs_free();
 
-    printf("  [PASS] missing pack, missing Fonts/, and missing Icons/ directories handled cleanly\n");
+    printf(
+        "  [PASS] missing pack, missing Fonts/, and missing Icons/ directories handled cleanly\n");
 }
 
 static void test_animated_icon_meta_bounds(void) {
@@ -809,18 +851,18 @@ static void test_animated_icon_meta_bounds(void) {
         int32_t fps;
         int32_t frame_count;
     } invalid_cases[] = {
-        {14, 14, 6, 0x40000000},      /* 32-bit multiplication overflow */
-        {14, 14, 6, UINT8_MAX + 1},   /* exceeds Icon.frame_count (uint8_t) */
-        {14, 14, 6, 0},               /* zero frames */
-        {14, 14, 6, -1},              /* negative frames */
-        {0, 14, 6, 2},                /* zero width */
-        {-1, 14, 6, 2},               /* negative width */
-        {UINT16_MAX + 1, 14, 6, 2},   /* width exceeds uint16_t */
-        {14, 0, 6, 2},                /* zero height */
-        {14, -1, 6, 2},               /* negative height */
-        {14, UINT16_MAX + 1, 6, 2},   /* height exceeds uint16_t */
-        {14, 14, -1, 2},              /* negative frame_rate */
-        {14, 14, UINT8_MAX + 1, 2},   /* frame_rate exceeds uint8_t */
+        {14, 14, 6, 0x40000000}, /* 32-bit multiplication overflow */
+        {14, 14, 6, UINT8_MAX + 1}, /* exceeds Icon.frame_count (uint8_t) */
+        {14, 14, 6, 0}, /* zero frames */
+        {14, 14, 6, -1}, /* negative frames */
+        {0, 14, 6, 2}, /* zero width */
+        {-1, 14, 6, 2}, /* negative width */
+        {UINT16_MAX + 1, 14, 6, 2}, /* width exceeds uint16_t */
+        {14, 0, 6, 2}, /* zero height */
+        {14, -1, 6, 2}, /* negative height */
+        {14, UINT16_MAX + 1, 6, 2}, /* height exceeds uint16_t */
+        {14, 14, -1, 2}, /* negative frame_rate */
+        {14, 14, UINT8_MAX + 1, 2}, /* frame_rate exceeds uint8_t */
     };
 
     for(size_t c = 0; c < sizeof(invalid_cases) / sizeof(invalid_cases[0]); c++) {
@@ -1014,7 +1056,12 @@ static void test_font_size_bounds(void) {
     uint8_t tiny[23];
     memset(tiny, 0x11, sizeof(tiny));
     mock_add_node(
-        &g_storage, "/ext/asset_packs/SmallFontPack/Fonts/Primary.u8f", false, tiny, sizeof(tiny), false);
+        &g_storage,
+        "/ext/asset_packs/SmallFontPack/Fonts/Primary.u8f",
+        false,
+        tiny,
+        sizeof(tiny),
+        false);
 
     asset_packs_init();
     assert(asset_packs != NULL);

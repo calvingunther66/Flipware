@@ -1077,7 +1077,8 @@ static void test_file_stream_tail_fast_path_benchmark(void) {
     mock_storage_seed(storage, "/tail_4k.fff", furi_string_get_cstr(ff_content));
 
     Stream* ff_stream = buffered_file_stream_alloc(storage);
-    assert(buffered_file_stream_open(ff_stream, "/tail_4k.fff", FSAM_READ_WRITE, FSOM_OPEN_EXISTING));
+    assert(
+        buffered_file_stream_open(ff_stream, "/tail_4k.fff", FSAM_READ_WRITE, FSOM_OPEN_EXISTING));
     const char* new_tail_val = "updated_tail_val";
     FlipperStreamWriteData write_data = {
         .key = "LastKey",
@@ -1432,7 +1433,8 @@ static void test_buffered_file_stream_eof_short_circuit(void) {
      *    - remaining_size == 0 calls storage_file_eof and preserves exact EOF result */
     mock_storage_seed(storage, "/eof_write.txt", "0123456789abcdef");
     stream = buffered_file_stream_alloc(storage);
-    assert(buffered_file_stream_open(stream, "/eof_write.txt", FSAM_READ_WRITE, FSOM_OPEN_EXISTING));
+    assert(
+        buffered_file_stream_open(stream, "/eof_write.txt", FSAM_READ_WRITE, FSOM_OPEN_EXISTING));
     /* Overwrite at start: remaining_size > 0, sync_pending == true */
     assert(stream_write(stream, (const uint8_t*)"AB", 2) == 2);
     mock_storage_reset_counters(storage);
@@ -1560,12 +1562,40 @@ static void test_emv_transactions_batch_lookup_and_render(void) {
     /* 1. Worst-case 16 distinct transactions spanning all 5 cache blocks across both files
      *    (reaches second-to-last lines 0x0012=DZD and 0x0887=YEM in the final cache blocks). */
     const uint16_t cur16[16] = {
-        0x0840, 0x0978, 0x0826, 0x0392, 0x0756, 0x0124, 0x0036, 0x0643,
-        0x0986, 0x0985, 0x0949, 0x0702, 0x0484, 0x0578, 0x0032, 0x0012,
+        0x0840,
+        0x0978,
+        0x0826,
+        0x0392,
+        0x0756,
+        0x0124,
+        0x0036,
+        0x0643,
+        0x0986,
+        0x0985,
+        0x0949,
+        0x0702,
+        0x0484,
+        0x0578,
+        0x0032,
+        0x0012,
     };
     const uint16_t ctry16[16] = {
-        0x0004, 0x0036, 0x0076, 0x0124, 0x0156, 0x0250, 0x0276, 0x0392,
-        0x0484, 0x0528, 0x0616, 0x0756, 0x0826, 0x0840, 0x0882, 0x0887,
+        0x0004,
+        0x0036,
+        0x0076,
+        0x0124,
+        0x0156,
+        0x0250,
+        0x0276,
+        0x0392,
+        0x0484,
+        0x0528,
+        0x0616,
+        0x0756,
+        0x0826,
+        0x0840,
+        0x0882,
+        0x0887,
     };
     EmvApplication apl;
     memset(&apl, 0, sizeof(apl));

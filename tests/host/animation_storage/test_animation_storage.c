@@ -291,9 +291,12 @@ static void test_valid_frames_and_exact_boundary(void) {
     uint8_t frame1[256];
     uint8_t* frame2 = malloc(max_filesize);
     assert(frame2 != NULL);
-    for(size_t i = 0; i < sizeof(frame0); ++i) frame0[i] = (uint8_t)(0x10u + i);
-    for(size_t i = 0; i < sizeof(frame1); ++i) frame1[i] = (uint8_t)(0xA0u ^ i);
-    for(size_t i = 0; i < max_filesize; ++i) frame2[i] = (uint8_t)(i & 0xFFu);
+    for(size_t i = 0; i < sizeof(frame0); ++i)
+        frame0[i] = (uint8_t)(0x10u + i);
+    for(size_t i = 0; i < sizeof(frame1); ++i)
+        frame1[i] = (uint8_t)(0xA0u ^ i);
+    for(size_t i = 0; i < max_filesize; ++i)
+        frame2[i] = (uint8_t)(i & 0xFFu);
 
     mock_fs_add("/ext/dolphin/TestValid/frame_0.bm", frame0, sizeof(frame0));
     mock_fs_add("/ext/dolphin/TestValid/frame_1.bm", frame1, sizeof(frame1));
@@ -498,16 +501,16 @@ static void benchmark_sad_song_63_frames(void) {
         anim.passive_frames = 31;
         anim.active_frames = 32;
 
-        bool ok = animation_storage_load_frames(
-            &g_storage, "L1_Sad_song_128x64", &anim, order, 128, 64);
+        bool ok =
+            animation_storage_load_frames(&g_storage, "L1_Sad_song_128x64", &anim, order, 128, 64);
         assert(ok);
         assert(anim.icon_animation.frame_count == num_frames);
         animation_storage_free_frames(&anim);
     }
 
     clock_gettime(CLOCK_MONOTONIC, &t1);
-    double elapsed_ms = ((double)(t1.tv_sec - t0.tv_sec) * 1e3) +
-                        ((double)(t1.tv_nsec - t0.tv_nsec) * 1e-6);
+    double elapsed_ms =
+        ((double)(t1.tv_sec - t0.tv_sec) * 1e3) + ((double)(t1.tv_nsec - t0.tv_nsec) * 1e-6);
 
     assert(g_stats.stat_calls == 0);
     assert(g_stats.open_calls == num_frames * iters);

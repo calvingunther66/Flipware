@@ -85,7 +85,9 @@ def release_notes_body(changelog, tag):
 def render_dev_notes(changelog_body, commit=None):
     short_sha = commit[:8] if commit else None
     suffix = f"{DEV_TAG}-{short_sha}" if short_sha else DEV_TAG
-    base_url = f"https://github.com/calvingunther66/Flipware/releases/download/{DEV_TAG}"
+    base_url = (
+        f"https://github.com/calvingunther66/Flipware/releases/download/{DEV_TAG}"
+    )
     commit_line = (
         f"Built from `dev` commit [`{short_sha}`](https://github.com/calvingunther66/Flipware/commit/{commit}). "
         if commit

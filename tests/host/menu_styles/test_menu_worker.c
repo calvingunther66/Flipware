@@ -568,8 +568,9 @@ static void test_enter_non_blocking_and_async_load(void) {
     menu_free(menu);
     assert(atomic_load(&g_live_plugin_managers) == 0);
     assert(atomic_load(&g_free_while_locked) == 0);
-    printf("ok: test_enter_non_blocking_and_async_load (menu_enter=%llu us)\n",
-           (unsigned long long)elapsed_us);
+    printf(
+        "ok: test_enter_non_blocking_and_async_load (menu_enter=%llu us)\n",
+        (unsigned long long)elapsed_us);
 }
 
 static void test_input_style_switches(void) {
