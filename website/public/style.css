@@ -3296,6 +3296,15 @@ table.keys td:first-child { font-family: var(--mono); color: var(--muted); white
   margin-top: 6px;
   font-size: 13px;
 }
+.app-error:empty {
+  height: 0;
+  min-height: 0;
+  margin: 0;
+  overflow: hidden;
+}
+.app-error:empty::before {
+  content: none;
+}
 
 .app-actions {
   display: flex;
@@ -3479,6 +3488,19 @@ dialog.modal.app-detail-modal {
   word-break: break-word;
 }
 
+.app-detail-shell .app-error:not(:empty) {
+  margin: 0 0 12px;
+}
+
+.app-detail-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 14px;
+  font-size: 13px;
+}
+.app-detail-error-actions[hidden] { display: none; }
 .app-detail-links {
   margin: 0 0 16px;
   font: 12px var(--mono);
