@@ -28,7 +28,12 @@ on:
         type: string
         default: "calvingunther66/video-game-module"
       vgm_tag:
-        description: "Optional VGM release tag override (defaults to .github/workflow_data/vgm_tag.txt)"
+        description: "Optional VGM release tag override (defaults to .github/workflow_data/vgm_tag.txt; requires vgm_sha256)"
+        required: false
+        type: string
+        default: ""
+      vgm_sha256:
+        description: "Expected 64-character hex SHA-256 digest for the VGM .uf2 when vgm_tag is overridden"
         required: false
         type: string
         default: ""
@@ -41,12 +46,15 @@ jobs:
     permissions:
       contents: write # create the release and upload its files
       actions: read # download the packages Build uploaded in this run
+      id-token: write # request OIDC token for build provenance attestations
+      attestations: write # publish GitHub Artifact Attestations
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
       VGM_REPO: ${{ inputs.vgm_repo || 'calvingunther66/video-game-module' }}
       VGM_TAG: ${{ inputs.vgm_tag }}
+      VGM_SHA256: ${{ inputs.vgm_sha256 }}
     steps:
       - name: "Checkout code"
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -76,13 +84,27 @@ jobs:
             gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
               --name "flipware-auth-$os_name" --dir packages/hostauth-$os_name
           done
-          # Download the pinned Flipware VGM .uf2 firmware release. Tagged
-          # Flipware releases require a matching .uf2 binary and fail fast if
-          # the pinned VGM release tag or its .uf2 asset is missing.
+          # Download the pinned Flipware VGM .uf2 firmware release and verify its
+          # SHA-256 digest. Tagged Flipware releases require a matching .uf2
+          # binary and fail fast if the pinned tag, digest, or asset is missing
+          # or mismatched.
           vgm_tag="$VGM_TAG"
-          if [ -z "$vgm_tag" ] ; then
+          vgm_sha256="$VGM_SHA256"
+          if [ -n "$vgm_tag" ] ; then
+            if [ -z "$vgm_sha256" ] ; then
+              echo "::error::vgm_sha256 input is required when vgm_tag override ('$vgm_tag') is specified."
+              exit 1
+            fi
+          elif [ -n "$vgm_sha256" ] ; then
+            echo "::error::vgm_sha256 input cannot be specified without vgm_tag."
+            exit 1
+          else
             if ! vgm_tag=$(python3 .github/workflow_data/release.py vgm-tag --file .github/workflow_data/vgm_tag.txt) ; then
               echo "::error::Failed to read pinned VGM release tag from .github/workflow_data/vgm_tag.txt"
+              exit 1
+            fi
+            if ! vgm_sha256=$(python3 .github/workflow_data/release.py vgm-sha256 --file .github/workflow_data/vgm_tag.txt) ; then
+              echo "::error::Failed to read pinned VGM SHA-256 digest from .github/workflow_data/vgm_tag.txt"
               exit 1
             fi
           fi
@@ -94,6 +116,10 @@ jobs:
           vgm_uf2=$(find packages/vgm -type f -name '*.uf2' | sort | head -n1)
           if [ -z "$vgm_uf2" ] ; then
             echo "::error::No .uf2 firmware asset found in $VGM_REPO release '$vgm_tag'."
+            exit 1
+          fi
+          if ! python3 .github/workflow_data/release.py verify-sha256 --expected "$vgm_sha256" "$vgm_uf2" ; then
+            echo "::error::VGM firmware '$vgm_uf2' from $VGM_REPO release '$vgm_tag' failed SHA-256 verification against expected digest '$vgm_sha256'."
             exit 1
           fi
           # Gather the files in one flat folder, whatever folders the artifact kept.
@@ -138,6 +164,11 @@ jobs:
             release-files/catalog.json release-files/*.fap
           (cd release-files && sha256sum --check SHA256SUMS)
           cat release-files/SHA256SUMS
+
+      - name: "Attest build provenance"
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "release-files/*"
 
       - name: "Publish the release"
         run: |
