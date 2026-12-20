@@ -65,72 +65,6 @@ uint16_t archive_favorites_count(void* context) {
     return lines;
 }
 
-static bool archive_favourites_rescan(void) {
-    FuriString* buffer = furi_string_alloc();
-    Storage* storage = furi_record_open(RECORD_STORAGE);
-    Stream* stream = buffered_file_stream_alloc(storage);
-
-    bool result =
-        buffered_file_stream_open(stream, ARCHIVE_FAV_PATH, FSAM_READ, FSOM_OPEN_EXISTING);
-    if(result) {
-        Stream* temp_stream = buffered_file_stream_alloc(storage);
-        bool temp_open = buffered_file_stream_open(
-            temp_stream, ARCHIVE_FAV_TEMP_PATH, FSAM_WRITE, FSOM_CREATE_ALWAYS);
-        bool write_ok = temp_open;
-
-        if(temp_open) {
-            while(archive_favorites_read_line(stream, buffer)) {
-                if(!furi_string_size(buffer)) {
-                    continue;
-                }
-
-                if(furi_string_search(buffer, "/app:") == 0) {
-                    if(archive_app_is_available(NULL, furi_string_get_cstr(buffer))) {
-                        if(!archive_favorites_write_line(
-                               temp_stream, furi_string_get_cstr(buffer))) {
-                            write_ok = false;
-                            break;
-                        }
-                    }
-                } else {
-                    if(storage_file_exists(storage, furi_string_get_cstr(buffer))) {
-                        if(!archive_favorites_write_line(
-                               temp_stream, furi_string_get_cstr(buffer))) {
-                            write_ok = false;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        bool read_ok = (buffered_file_stream_get_error(stream) == FSE_OK);
-        buffered_file_stream_close(stream);
-        bool temp_closed = archive_favorites_close_stream(temp_stream);
-
-        if(temp_open && read_ok && write_ok && temp_closed) {
-            storage_common_remove(storage, ARCHIVE_FAV_PATH);
-            storage_common_rename(storage, ARCHIVE_FAV_TEMP_PATH, ARCHIVE_FAV_PATH);
-            storage_common_remove(storage, ARCHIVE_FAV_TEMP_PATH);
-        } else {
-            if(temp_open) {
-                storage_common_remove(storage, ARCHIVE_FAV_TEMP_PATH);
-            }
-            result = false;
-        }
-
-        stream_free(temp_stream);
-    } else {
-        buffered_file_stream_close(stream);
-    }
-
-    furi_string_free(buffer);
-    stream_free(stream);
-    furi_record_close(RECORD_STORAGE);
-
-    return result;
-}
-
 bool archive_favorites_read(void* context) {
     furi_assert(context);
 
@@ -176,6 +110,7 @@ bool archive_favorites_read(void* context) {
             furi_string_reset(buffer);
         }
     }
+    bool read_ok = result && (buffered_file_stream_get_error(stream) == FSE_OK);
     buffered_file_stream_close(stream);
     furi_string_free(buffer);
     stream_free(stream);
@@ -183,8 +118,8 @@ bool archive_favorites_read(void* context) {
 
     archive_set_item_count(browser, file_count);
 
-    if(need_refresh) { //-V547
-        archive_favourites_rescan();
+    if(need_refresh && read_ok) {
+        archive_favorites_save(browser);
     }
 
     return result;

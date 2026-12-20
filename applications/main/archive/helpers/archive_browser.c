@@ -600,9 +600,18 @@ void archive_switch_tab(ArchiveBrowserView* browser, InputKey key) {
     bool tab_empty = true;
     bool is_app_tab = furi_string_start_with_str(browser->path, "/app:");
     if(tab == ArchiveTabFavorites) {
-        if(archive_favorites_count(browser) > 0) {
-            tab_empty = false;
-        }
+        with_view_model(
+            browser->view,
+            ArchiveBrowserViewModel * model,
+            {
+                model->item_idx = 0;
+                model->array_offset = 0;
+                model->is_app_tab = is_app_tab;
+                model->scroll_counter = 0;
+            },
+            false);
+        archive_favorites_read(browser);
+        tab_empty = (archive_file_get_array_size(browser) == 0);
     } else if(is_app_tab) {
         char* app_name = strchr(furi_string_get_cstr(browser->path), ':');
         if(app_name != NULL) {
@@ -639,17 +648,19 @@ void archive_switch_tab(ArchiveBrowserView* browser, InputKey key) {
        (tab != ArchiveTabDiskImage || !browser->disk_image)) {
         archive_switch_tab(browser, key);
     } else {
-        with_view_model(
-            browser->view,
-            ArchiveBrowserViewModel * model,
-            {
-                model->item_idx = 0;
-                model->array_offset = 0;
-                model->is_app_tab = is_app_tab;
-                model->scroll_counter = 0;
-            },
-            false);
-        archive_get_items(browser, furi_string_get_cstr(browser->path));
+        if(tab != ArchiveTabFavorites) {
+            with_view_model(
+                browser->view,
+                ArchiveBrowserViewModel * model,
+                {
+                    model->item_idx = 0;
+                    model->array_offset = 0;
+                    model->is_app_tab = is_app_tab;
+                    model->scroll_counter = 0;
+                },
+                false);
+            archive_get_items(browser, furi_string_get_cstr(browser->path));
+        }
         archive_update_offset(browser);
         view_scroll_timer_arm(&browser->scroll);
     }
