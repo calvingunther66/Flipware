@@ -1630,13 +1630,6 @@ async function copyChannelUrl({
   if (!copied && input) {
     input.focus();
     input.select();
-    if (typeof document.execCommand === "function") {
-      try {
-        copied = document.execCommand("copy");
-      } catch {
-        copied = false;
-      }
-    }
   }
   if (copied && btn) {
     btn.textContent = "Copied";

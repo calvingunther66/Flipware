@@ -3106,4 +3106,39 @@ test("release notes stay silent for stale tag, closed details, and dev channel r
   assert.equal($("a11y-announce-polite").textContent, "Dev sentinel", "dev channel must suppress stale release notes announcement");
 });
 
+test("copy-channel-url focuses and selects URL when clipboard is missing or rejects", async () => {
+  for (const clipboard of [
+    undefined,
+    {
+      writeText: async () => {
+        throw new Error("clipboard denied");
+      },
+    },
+  ]) {
+    const { window, $ } = await openPage({
+      serial: undefined,
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+      clipboard,
+    });
+    await until(() => $("release").value === "flpw-test", "the release list");
+
+    const input = $("channel-url");
+    let selected = false;
+    const origSelect = input.select.bind(input);
+    input.select = () => {
+      selected = true;
+      origSelect();
+    };
+
+    $("copy-channel-url").click();
+    await until(
+      () => $("channel-copy-status").textContent === "Select the update channel URL to copy.",
+      "manual copy status",
+    );
+    assert.equal(window.document.activeElement, input);
+    assert.equal(selected, true);
+    assert.equal($("copy-channel-url").textContent, "Copy");
+  }
+});
+
 

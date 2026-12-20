@@ -52,7 +52,15 @@ function makeFakeFile(name, content) {
   };
 }
 
-async function openPlotterPage({ handoff = null } = {}) {
+async function openPlotterPage({
+  handoff = null,
+  clipboard = {
+    lastWritten: "",
+    async writeText(text) {
+      this.lastWritten = text;
+    },
+  },
+} = {}) {
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/pulse-plotter/" });
   const { window } = dom;
   if (handoff !== null) {
@@ -63,14 +71,7 @@ async function openPlotterPage({ handoff = null } = {}) {
   }
 
   // Deliberately omit navigator.serial to verify zero Web Serial dependency
-  const nav = {
-    clipboard: {
-      lastWritten: "",
-      async writeText(text) {
-        this.lastWritten = text;
-      },
-    },
-  };
+  const nav = clipboard ? { clipboard } : {};
 
   Object.assign(globalThis, {
     window,
@@ -396,5 +397,37 @@ test("/pulse-plotter/ dropzone avoids nested interactive semantics and preserves
     assert.equal(window.document.activeElement, outsideLink);
   } finally {
     dom.window.close();
+  }
+});
+
+test("/pulse-plotter/ reports Copy failed without textarea when clipboard is missing or rejects", async () => {
+  for (const clipboard of [
+    null,
+    {
+      async writeText() {
+        throw new Error("clipboard denied");
+      },
+    },
+  ]) {
+    const { dom, window, $ } = await openPlotterPage({ clipboard });
+    try {
+      const fileInput = $("plotter-file-input");
+      const fakeFile = makeFakeFile("garage.sub", SAMPLE_SUB);
+      Object.defineProperty(fileInput, "files", { value: [fakeFile], configurable: true });
+      fileInput.dispatchEvent(new window.Event("change"));
+      await new Promise((r) => setTimeout(r, 20));
+
+      $("copy-binary-btn").click();
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal($("copy-binary-status").textContent, "Copy failed");
+      assert.equal(window.document.querySelectorAll("textarea").length, 0);
+
+      $("copy-hex-btn").click();
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal($("copy-hex-status").textContent, "Copy failed");
+      assert.equal(window.document.querySelectorAll("textarea").length, 0);
+    } finally {
+      dom.window.close();
+    }
   }
 });
