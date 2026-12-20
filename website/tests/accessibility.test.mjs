@@ -442,6 +442,43 @@ test("apps actions and docs prose enforce 320px reflow containment while preserv
     a.textContent.includes("upstream/MomentumChangelog.md"),
   );
   assert.ok(changelogLink, "/docs/upstream-sync/ contains upstream/MomentumChangelog.md inside .docs-content");
+
+  const linksMatch = css.match(/\.links\s*\{([^}]*)\}/);
+  assert.ok(linksMatch, "style.css defines .links");
+  assert.match(
+    linksMatch[1],
+    /\bgrid-template-columns\s*:\s*minmax\(\s*0\s*,\s*1fr\s*\)/,
+    ".links constrains grid track minimum to 0 so unbroken tokens cannot widen past 320px",
+  );
+
+  const linksItemMatch = css.match(/\.links\s+li\s*\{([^}]*)\}/);
+  assert.ok(linksItemMatch, "style.css defines .links li");
+  assert.match(
+    linksItemMatch[1],
+    /\bmin-width\s*:\s*0(?:\s|;|$)/,
+    ".links li allows grid items to shrink below min-content width",
+  );
+
+  const linksAnchorMatch = css.match(/\.links(?:\s+li)?\s+a\s*\{([^}]*)\}/);
+  assert.ok(linksAnchorMatch, "style.css defines .links a or .links li a");
+  assert.match(
+    linksAnchorMatch[1],
+    /\boverflow-wrap\s*:\s*anywhere\b/,
+    ".links anchors wrap long unbroken filenames inside narrow viewports",
+  );
+
+  const docsIndex = loadPage(pages.find((p) => p.file === "docs/index.html"));
+  const referenceLinks = [...docsIndex.querySelectorAll("#reference .links a")].map((a) =>
+    a.textContent.trim(),
+  );
+  assert.ok(
+    referenceLinks.includes("SubGHzSupportedSystems.md"),
+    "/docs/ renders unbroken SubGHzSupportedSystems.md inside #reference .links",
+  );
+  assert.ok(
+    referenceLinks.includes("PasskeySecurity.md"),
+    "/docs/ renders unbroken PasskeySecurity.md inside #reference .links",
+  );
 });
 
 test("docs search result marks meet WCAG 4.5:1 contrast in both themes and focus outline is inset", () => {

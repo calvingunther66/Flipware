@@ -1262,8 +1262,9 @@ th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; ver
 th { background: var(--surface); font-family: var(--mono); }
 
 /* Docs and FAQ */
-.links { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
-.links li a { font-weight: 600; }
+.links { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.links li { min-width: 0; }
+.links li a { font-weight: 600; overflow-wrap: anywhere; }
 .links li span { color: var(--muted); }
 
 .faq details {
