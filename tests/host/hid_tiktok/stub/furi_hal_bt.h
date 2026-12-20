@@ -1,0 +1,4 @@
+#pragma once
+#define FURI_HAL_BT_ADV_NAME_LENGTH 18
+typedef struct FuriHalBleProfileBase FuriHalBleProfileBase;
+typedef struct FuriHalBleProfileTemplate FuriHalBleProfileTemplate;
