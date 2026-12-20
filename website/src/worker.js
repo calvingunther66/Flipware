@@ -229,53 +229,6 @@ function json(data, status = 200, extra = {}) {
   });
 }
 
-<<<<<<< HEAD
-=======
-/** Parse a SHA256SUMS file ("<hex>  <name>" per line) into a map. */
-export function parseSums(text) {
-  const out = {};
-  for (const line of text.split(/\r?\n/)) {
-    const m = /^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$/.exec(line);
-    if (m) out[m[2]] = m[1].toLowerCase();
-  }
-  return out;
-}
-
-/** Classify a release into "dev", "rc", or "release". */
-export function classifyChannel(r) {
-  const tag = r?.tag_name ?? r?.tag ?? "";
-  if (tag === "flpw-dev") return "dev";
-  if (r?.prerelease || /-rc\d+$/.test(tag)) return "rc";
-  return "release";
-}
-
-/** Keep what the site needs from one GitHub release. */
-export function trimRelease(r) {
-  const assets = r.assets || [];
-  const pkg = selectAsset(assets, PACKAGE_RE);
-  return {
-    tag: r.tag_name,
-    name: r.name || r.tag_name,
-    prerelease: !!r.prerelease,
-    channel: classifyChannel(r),
-    date: r.published_at || r.created_at,
-    url: r.html_url,
-    notes: (r.body || "").slice(0, 20000),
-    package: pkg ? { name: pkg.name, size: pkg.size } : null,
-    assets: assets.map((a) => {
-      const sha256 = parseAssetDigest(a.digest);
-      return {
-        name: a.name,
-        size: a.size,
-        url: a.browser_download_url,
-        ...(sha256 ? { sha256 } : {}),
-        ...(a.updated_at ? { updated_at: a.updated_at } : {}),
-        ...(a.created_at ? { created_at: a.created_at } : {}),
-      };
-    }),
-  };
-}
-
 const RELEASE_VIEWS = new Set(["full", "installer", "releases", "vgm"]);
 const RELEASES_PAGE_ASSET_RES = [
   /\.tgz$/,
@@ -290,19 +243,6 @@ const RELEASES_PAGE_ASSET_RES = [
 
 function isReleasesPageAsset(name) {
   return typeof name === "string" && RELEASES_PAGE_ASSET_RES.some((re) => re.test(name));
-}
-
-/** Keep only what the /update/ web installer reads from a trimmed release. */
-export function toInstallerRelease(r) {
-  return {
-    tag: r.tag,
-    name: r.name,
-    prerelease: r.prerelease,
-    channel: r.channel || classifyChannel(r),
-    date: r.date,
-    package: r.package,
-    hasSums: Array.isArray(r.assets) ? r.assets.some((a) => a.name === "SHA256SUMS") : !!r.hasSums,
-  };
 }
 
 /** Keep only tagged releases and downloadable firmware/hostauth assets for /releases/. */
@@ -347,8 +287,6 @@ function toVgmReleases(list) {
   }
   return [];
 }
-
->>>>>>> origin/stitch/add-vgm-and-releases-api-views-jm1-8d3535fc-4f6c-41ee-8548-1e95ec2c882e
 function canonicalCacheUrl(requestOrUrl) {
   const u = new URL(typeof requestOrUrl === "string" ? requestOrUrl : requestOrUrl.url);
   const clean = new URL(u.pathname, u.origin);

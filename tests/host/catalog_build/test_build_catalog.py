@@ -64,9 +64,13 @@ class TestBuildCatalog(unittest.TestCase):
 
     def test_generate_catalog_from_prebuilt_dir(self):
         manifest = json.loads(
-            (ROOT / ".github" / "workflow_data" / "catalog_apps.json").read_text(encoding="utf-8")
+            (ROOT / ".github" / "workflow_data" / "catalog_apps.json").read_text(
+                encoding="utf-8"
+            )
         )["apps"]
-        api_version = build_catalog.read_api_version(ROOT / "targets" / "f7" / "api_symbols.csv")
+        api_version = build_catalog.read_api_version(
+            ROOT / "targets" / "f7" / "api_symbols.csv"
+        )
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

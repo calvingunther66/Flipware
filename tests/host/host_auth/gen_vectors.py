@@ -47,7 +47,13 @@ def b64url(data):
 
 
 def binding(action, uid, epoch, counter, nonce):
-    return TAG + bytes([action, len(uid)]) + uid + struct.pack(">II", epoch, counter) + nonce
+    return (
+        TAG
+        + bytes([action, len(uid)])
+        + uid
+        + struct.pack(">II", epoch, counter)
+        + nonce
+    )
 
 
 def client_data(challenge_b64):
@@ -64,7 +70,11 @@ def client_data(challenge_b64):
         from fido2.webauthn import CollectedClientData
     except ImportError:
         return data, False
-    ref = bytes(CollectedClientData.create(type="webauthn.get", challenge=challenge_b64, origin=ORIGIN))
+    ref = bytes(
+        CollectedClientData.create(
+            type="webauthn.get", challenge=challenge_b64, origin=ORIGIN
+        )
+    )
     assert ref == data, (ref, data)
     return data, True
 
@@ -136,9 +146,15 @@ def main(out_path):
         cd, checked = client_data(challenge)
         fido2_checked = fido2_checked or checked
         rp = RP_ID if rp_ok else "evil.example"
-        auth_data = hashlib.sha256(rp.encode()).digest() + bytes([flags]) + struct.pack(">I", count)
+        auth_data = (
+            hashlib.sha256(rp.encode()).digest()
+            + bytes([flags])
+            + struct.pack(">I", count)
+        )
         assert len(auth_data) == 37
-        der = key.sign(auth_data + hashlib.sha256(cd).digest(), ec.ECDSA(hashes.SHA256()))
+        der = key.sign(
+            auth_data + hashlib.sha256(cd).digest(), ec.ECDSA(hashes.SHA256())
+        )
         if high_s:
             r, s = decode_dss_signature(der)
             if s <= N // 2:
@@ -158,7 +174,10 @@ def main(out_path):
     lines.append(f"#define VEC_FIDO2_CHECKED {1 if fido2_checked else 0}\n")
     with open(out_path, "w") as f:
         f.writelines(lines)
-    print("client data checked against python-fido2:", "yes" if fido2_checked else "no (not installed)")
+    print(
+        "client data checked against python-fido2:",
+        "yes" if fido2_checked else "no (not installed)",
+    )
 
 
 if __name__ == "__main__":

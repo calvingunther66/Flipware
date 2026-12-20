@@ -233,9 +233,7 @@ static void test_hid_rejects_bad_parity(void) {
         uint8_t data[6];
         lfrfid_hid_format_encode(fmt, 0, 0, data);
         bit_lib_set_bit(
-            data,
-            data_bits[i].field_bit,
-            !bit_lib_get_bit(data, data_bits[i].field_bit));
+            data, data_bits[i].field_bit, !bit_lib_get_bit(data, data_bits[i].field_bit));
 
         furi_string_set(text, "unchanged");
         lfrfid_hid_format_render(data, text);
@@ -284,9 +282,7 @@ static void test_casi_rejects_invalid_frames(void) {
         lfrfid_casi_format_encode(LFRFID_CASI_CREDENTIAL_MIN, 0, data);
         for(uint8_t bit = 0; bit < LFRFID_CASI_FIELD_SIZE; bit++) {
             bit_lib_set_bit(
-                data,
-                2 + bit,
-                (invalid_credentials[i] >> (LFRFID_CASI_FIELD_SIZE - 1 - bit)) & 1);
+                data, 2 + bit, (invalid_credentials[i] >> (LFRFID_CASI_FIELD_SIZE - 1 - bit)) & 1);
         }
 
         furi_string_set(text, "unchanged");

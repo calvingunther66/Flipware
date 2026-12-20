@@ -41,7 +41,11 @@ def read_api_version(api_csv: Path) -> str:
     if len(lines) < 2:
         raise ValueError(f"{api_csv} has fewer than 2 lines")
     parts = [p.strip() for p in lines[1].split(",")]
-    if len(parts) < 3 or parts[0] != "Version" or not re.fullmatch(r"\d+\.\d+", parts[2]):
+    if (
+        len(parts) < 3
+        or parts[0] != "Version"
+        or not re.fullmatch(r"\d+\.\d+", parts[2])
+    ):
         raise ValueError(f"Unexpected API version line in {api_csv}:L2: {lines[1]!r}")
     return parts[2]
 
@@ -72,7 +76,9 @@ def validate_manifest_app(entry: dict) -> None:
     )
     for key in required:
         if not entry.get(key) or not isinstance(entry[key], str):
-            raise ValueError(f"Catalog app entry missing required string field {key!r}: {entry!r}")
+            raise ValueError(
+                f"Catalog app entry missing required string field {key!r}: {entry!r}"
+            )
     if not FAP_NAME_RE.fullmatch(entry["fap_name"]):
         raise ValueError(f"Invalid fap_name {entry['fap_name']!r}")
     if not SAFE_SEG_RE.fullmatch(entry["sd_category"]):
@@ -80,7 +86,9 @@ def validate_manifest_app(entry: dict) -> None:
     if entry["category"] not in ALLOWED_CATEGORIES:
         raise ValueError(f"Unsupported category {entry['category']!r}")
     if not entry["repo"].startswith("https://github.com/"):
-        raise ValueError(f"Only open-source GitHub repositories are allowed: {entry['repo']!r}")
+        raise ValueError(
+            f"Only open-source GitHub repositories are allowed: {entry['repo']!r}"
+        )
     if not COMMIT_SHA_RE.fullmatch(entry["ref"]):
         raise ValueError(
             f"Catalog app ref must be a 40-character lowercase hex commit SHA: {entry['ref']!r}"
@@ -94,7 +102,12 @@ SDK_HW_TARGET = "f7"
 
 def ufbt_update_command(sdk_zip: Path) -> list[str]:
     """Return the `ufbt update` command that deploys a local release SDK zip."""
-    return ["ufbt", "update", f"--hw-target={SDK_HW_TARGET}", f"--url={sdk_zip.resolve().as_uri()}"]
+    return [
+        "ufbt",
+        "update",
+        f"--hw-target={SDK_HW_TARGET}",
+        f"--url={sdk_zip.resolve().as_uri()}",
+    ]
 
 
 def build_fap_with_ufbt(entry: dict, work_dir: Path) -> Path:
@@ -150,9 +163,14 @@ def generate_catalog(
             src = prebuilt_dir / entry["fap_name"]
             if not src.is_file():
                 if allow_partial:
-                    print(f"warning: skipping {entry['id']}: {src} not found", file=sys.stderr)
+                    print(
+                        f"warning: skipping {entry['id']}: {src} not found",
+                        file=sys.stderr,
+                    )
                     continue
-                raise FileNotFoundError(f"Missing prebuilt .fap for {entry['id']}: {src}")
+                raise FileNotFoundError(
+                    f"Missing prebuilt .fap for {entry['id']}: {src}"
+                )
             dest = out_dir / entry["fap_name"]
             if src.resolve() != dest.resolve():
                 shutil.copy2(src, dest)
@@ -188,7 +206,10 @@ def generate_catalog(
                     built = build_fap_with_ufbt(entry, work_dir)
                 except (subprocess.CalledProcessError, RuntimeError) as exc:
                     if allow_partial:
-                        print(f"::warning::Failed to build {entry['id']}: {exc}", file=sys.stderr)
+                        print(
+                            f"::warning::Failed to build {entry['id']}: {exc}",
+                            file=sys.stderr,
+                        )
                         continue
                     raise
                 dest = out_dir / entry["fap_name"]
@@ -219,7 +240,9 @@ def generate_catalog(
             f"Catalog build for {tag} produced zero apps; refusing to emit an empty catalog.json"
         )
 
-    sdk_asset_name = sdk_path.name if sdk_path is not None else f"flipper-z-f7-sdk-{tag}.zip"
+    sdk_asset_name = (
+        sdk_path.name if sdk_path is not None else f"flipper-z-f7-sdk-{tag}.zip"
+    )
     catalog = {
         "schema_version": 1,
         "tag": tag,
@@ -239,12 +262,23 @@ def generate_catalog(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--tag", required=True, help="Release tag (e.g. flpw-003)")
-    parser.add_argument("--api-csv", type=Path, required=True, help="Path to targets/f7/api_symbols.csv")
-    parser.add_argument("--manifest", type=Path, required=True, help="Path to catalog_apps.json")
-    parser.add_argument("--out-dir", type=Path, required=True, help="Output directory for catalog.json and .fap files")
+    parser.add_argument(
+        "--api-csv", type=Path, required=True, help="Path to targets/f7/api_symbols.csv"
+    )
+    parser.add_argument(
+        "--manifest", type=Path, required=True, help="Path to catalog_apps.json"
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        required=True,
+        help="Output directory for catalog.json and .fap files",
+    )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--sdk", type=Path, help="Path to flipper-z-f7-sdk-<tag>.zip")
-    mode.add_argument("--prebuilt-dir", type=Path, help="Directory of prebuilt .fap files (for tests)")
+    mode.add_argument(
+        "--prebuilt-dir", type=Path, help="Directory of prebuilt .fap files (for tests)"
+    )
     parser.add_argument(
         "--allow-partial",
         action="store_true",
@@ -267,7 +301,9 @@ def main(argv: list[str] | None = None) -> int:
         prebuilt_dir=args.prebuilt_dir,
         allow_partial=args.allow_partial,
     )
-    print(f"Built catalog.json for {args.tag} (API {api_version}) with {len(catalog['apps'])} app(s)")
+    print(
+        f"Built catalog.json for {args.tag} (API {api_version}) with {len(catalog['apps'])} app(s)"
+    )
     return 0
 
 
