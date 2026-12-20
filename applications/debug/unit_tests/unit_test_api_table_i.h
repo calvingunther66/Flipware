@@ -9,6 +9,7 @@
 
 #include <rpc/rpc_i.h>
 #include <flipper.pb.h>
+#include <lib/subghz/blocks/custom_btn_i.h>
 
 static constexpr auto unit_tests_api_table = sort(create_array_t<sym_entry>(
     API_METHOD(resource_manifest_reader_alloc, ResourceManifestReader*, (Storage*)),
@@ -41,4 +42,11 @@ static constexpr auto unit_tests_api_table = sort(create_array_t<sym_entry>(
         xQueueGenericSend,
         BaseType_t,
         (QueueHandle_t, const void* const, TickType_t, const BaseType_t)),
-    API_VARIABLE(PB_Main_msg, PB_Main_msg_t)));
+    API_VARIABLE(PB_Main_msg, PB_Main_msg_t),
+    API_METHOD(subghz_custom_btn_remap, uint8_t, (const SubGhzCustomBtnMap*, size_t)),
+    API_METHOD(
+        subghz_custom_btn_remap_ext,
+        uint8_t,
+        (const SubGhzCustomBtnMap*, size_t, const uint8_t*, uint8_t, uint8_t)),
+    API_VARIABLE(subghz_custom_btn_map_1_2_4_8, SubGhzCustomBtnMap[4]),
+    API_VARIABLE(subghz_custom_btn_map_1_2_4_8_3, SubGhzCustomBtnMap[5])));

@@ -80,49 +80,15 @@ const SubGhzProtocol subghz_protocol_beninca_arc = {
     .encoder = &subghz_protocol_beninca_arc_encoder,
 };
 
+static const SubGhzCustomBtnMap beninca_arc_btn_map[] = {
+    {0x02, {0x04, 0x00, 0x02, 0x02}},
+    {0x04, {0x02, 0x00, 0x04, 0x04}},
+    {0x00, {0x04, 0x02, 0x00, 0x00}},
+};
+
 // Get custom button code
 static uint8_t subghz_protocol_beninca_arc_get_btn_code(void) {
-    uint8_t custom_btn_id = subghz_custom_btn_get();
-    uint8_t original_btn_code = subghz_custom_btn_get_original();
-    uint8_t btn = original_btn_code;
-
-    // Set custom button
-    if((custom_btn_id == SUBGHZ_CUSTOM_BTN_OK) && (original_btn_code != 0)) {
-        // Restore original button code
-        btn = original_btn_code;
-    } else if(custom_btn_id == SUBGHZ_CUSTOM_BTN_UP) {
-        switch(original_btn_code) {
-        case 0x02:
-            btn = 0x04;
-            break;
-        case 0x04:
-            btn = 0x02;
-            break;
-        case 0x00:
-            btn = 0x04;
-            break;
-
-        default:
-            break;
-        }
-    } else if(custom_btn_id == SUBGHZ_CUSTOM_BTN_DOWN) {
-        switch(original_btn_code) {
-        case 0x02:
-            btn = 0x00;
-            break;
-        case 0x04:
-            btn = 0x00;
-            break;
-        case 0x00:
-            btn = 0x02;
-            break;
-
-        default:
-            break;
-        }
-    }
-
-    return btn;
+    return subghz_custom_btn_remap(beninca_arc_btn_map, COUNT_OF(beninca_arc_btn_map));
 }
 
 static void get_subghz_protocol_beninca_arc_aes_key(SubGhzKeystore* keystore, uint8_t* aes_key) {
