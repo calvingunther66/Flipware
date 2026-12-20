@@ -13,7 +13,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   FBT_GIT_SUBMODULE_SHALLOW: 1
@@ -24,6 +24,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       CCACHE_MAXSIZE: 500M
       CCACHE_BASEDIR: ${{ github.workspace }}
@@ -395,6 +396,7 @@ jobs:
     needs: build
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       actions: read
       pull-requests: write
@@ -429,6 +431,7 @@ jobs:
   # Pull requests build and run selftest unsigned without accessing signing secrets.
   hostauth:
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     permissions:
       contents: read
     strategy:
@@ -726,6 +729,7 @@ jobs:
     needs: [build, hostauth, emulator]
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
       actions: read
@@ -817,17 +821,23 @@ jobs:
           git push -f origin "refs/tags/$TAG"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ; then
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release-files/*
-            keep_json=$(printf '%s\n' \
-              "flipper-z-f7-update-$SUFFIX.tgz" \
-              "flipper-z-f7-update-$SUFFIX.zip" \
-              "flipper-z-f7-full-$SUFFIX.dfu" \
-              "flipper-z-f7-sdk-$SUFFIX.zip" \
-              "flipper-z-any-core2_firmware-$SUFFIX.tgz" \
-              "flipper-z-any-scripts-$SUFFIX.tgz" \
-              "flipper-z-f7-resources-$SUFFIX.tgz" | jq -R . | jq -s .)
+            shopt -s nullglob
+            keep_names=(
+              "flipper-z-f7-update-$SUFFIX.tgz"
+              "flipper-z-f7-update-$SUFFIX.zip"
+              "flipper-z-f7-full-$SUFFIX.dfu"
+              "flipper-z-f7-sdk-$SUFFIX.zip"
+              "flipper-z-any-core2_firmware-$SUFFIX.tgz"
+              "flipper-z-any-scripts-$SUFFIX.tgz"
+              "flipper-z-f7-resources-$SUFFIX.tgz"
+            )
+            for fap in release-files/*.fap ; do
+              keep_names+=("$(basename "$fap")")
+            done
+            keep_json=$(printf '%s\n' "${keep_names[@]}" | jq -R . | jq -s .)
             old_assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
               | jq -r --argjson keep "$keep_json" \
-                '.assets[].name | select((startswith("flipper-z-f7-") or startswith("flipper-z-any-")) and (. as $name | $keep | index($name) | not))')
+                '.assets[].name | select((startswith("flipper-z-f7-") or startswith("flipper-z-any-") or endswith(".fap")) and (. as $name | $keep | index($name) | not))')
             while IFS= read -r asset ; do
               [ -n "$asset" ] || continue
               gh release delete-asset "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --yes
