@@ -488,6 +488,54 @@ test("#manual-form sets aria-invalid and aria-describedby, focuses first invalid
   }
 });
 
+test("#paste-form sets aria-invalid and aria-describedby, focuses textarea, and clears errors on input, clear, or valid submit", async () => {
+  const validLine = makeLogLine(0, "A", "A0A1A2A3A4A5", 0x11223344, 0x01020304, 0x11111111, 0x05060708, 0x22222222);
+  const { window, $ } = await openNfcPage({
+    serial: false,
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+
+  // Empty submission flags #paste-log, links #paste-status, and moves focus to #paste-log
+  $("paste-solve-btn").focus();
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.match($("paste-status").textContent, /Paste at least one line/);
+  assert.equal($("paste-log").getAttribute("aria-invalid"), "true");
+  assert.equal($("paste-log").getAttribute("aria-describedby"), "paste-status");
+  assert.equal(window.document.activeElement, $("paste-log"));
+
+  // Typing into #paste-log clears its error attributes
+  $("paste-log").value = "Sec 0";
+  $("paste-log").dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal($("paste-log").getAttribute("aria-invalid"), null);
+  assert.equal($("paste-log").getAttribute("aria-describedby"), null);
+
+  // Whitespace-only submission also flags #paste-log and moves focus back to #paste-log
+  $("paste-log").value = "   \n\t  ";
+  $("paste-solve-btn").focus();
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.match($("paste-status").textContent, /Paste at least one line/);
+  assert.equal($("paste-log").getAttribute("aria-invalid"), "true");
+  assert.equal($("paste-log").getAttribute("aria-describedby"), "paste-status");
+  assert.equal(window.document.activeElement, $("paste-log"));
+
+  // Clicking Clear resets textarea value, status text, and error attributes
+  $("paste-clear-btn").click();
+  assert.equal($("paste-log").value, "");
+  assert.equal($("paste-status").textContent, "");
+  assert.equal($("paste-log").getAttribute("aria-invalid"), null);
+  assert.equal($("paste-log").getAttribute("aria-describedby"), null);
+
+  // Valid submission clears lingering error attributes and recovers keys
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.equal($("paste-log").getAttribute("aria-invalid"), "true");
+  assert.equal($("paste-log").getAttribute("aria-describedby"), "paste-status");
+  $("paste-log").value = validLine;
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(() => $("paste-status").textContent.includes("Recovered 1 unique key"), "valid paste solve");
+  assert.equal($("paste-log").getAttribute("aria-invalid"), null);
+  assert.equal($("paste-log").getAttribute("aria-describedby"), null);
+});
+
 test("setStatus() does not duplicate role=status updates into #a11y-announce-polite, while clipboard copy still announces", async () => {
   const { window, $ } = await openNfcPage({
     serial: false,
