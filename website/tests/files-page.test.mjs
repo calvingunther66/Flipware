@@ -2767,3 +2767,186 @@ test("navigateTo and switchRoot disable controls in place while busy, rebuild on
   assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true);
 });
 
+test("announces polite directory status for refresh, repeated refresh, hidden toggle, navigation, Backspace, and root switches", async () => {
+  const seedDirectoryStates = (flipper) => {
+    seedSampleSd(flipper);
+    flipper.dirs.add("/ext/empty_dir");
+    flipper.dirs.add("/ext/single_dir");
+    flipper.files.set("/ext/single_dir/one.txt", new TextEncoder().encode("one"));
+    flipper.dirs.add("/ext/hidden_only");
+    flipper.files.set("/ext/hidden_only/.dot1", new TextEncoder().encode("1"));
+    flipper.files.set("/ext/hidden_only/.dot2", new TextEncoder().encode("2"));
+    flipper.files.set("/ext/.secret.txt", new TextEncoder().encode("hidden"));
+    flipper.dirs.add("/ext/.hidden_dir");
+  };
+
+  const { window, $ } = await openFilesPage({ seed: seedDirectoryStates });
+  const doc = window.document;
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Initial connection must not emit a polite directory announcement
+  const initialPolite = $("a11y-announce-polite");
+  assert.equal(initialPolite ? initialPolite.textContent : "", "", "no polite directory announcement on initial connect");
+
+  // 1. Refresh announces current path and visible item count while preserving focus
+  $("refresh-btn").focus();
+  $("refresh-btn").click();
+  await until(() => !$("refresh-btn").disabled && $("a11y-announce-polite")?.textContent === "Refreshed /ext. 5 items.", "first refresh announced");
+  const politeEl = $("a11y-announce-polite");
+  assert.equal(politeEl.getAttribute("role"), "status");
+  assert.equal(politeEl.getAttribute("aria-live"), "polite");
+  assert.equal(politeEl.getAttribute("aria-atomic"), "true");
+  assert.equal(doc.activeElement, $("refresh-btn"), "focus preserved on #refresh-btn");
+
+  // Repeated refresh with unchanged contents still forces a clear-and-rewrite announcement
+  const refreshMutations = [];
+  const refreshObserver = new window.MutationObserver(() => {
+    refreshMutations.push(politeEl.textContent);
+  });
+  refreshObserver.observe(politeEl, { childList: true, characterData: true, subtree: true });
+  $("refresh-btn").click();
+  await until(
+    () => !$("refresh-btn").disabled && refreshMutations.includes("") && politeEl.textContent === "Refreshed /ext. 5 items.",
+    "repeated refresh forced re-announcement",
+  );
+  refreshObserver.disconnect();
+  assert.deepEqual(refreshMutations.slice(-2), ["", "Refreshed /ext. 5 items."], "forced refresh clears then rewrites status text");
+  assert.equal(doc.activeElement, $("refresh-btn"), "focus remains on #refresh-btn after second refresh");
+
+  // 2. Hidden files toggle announces shown/hidden state, visible count, and deselected hidden items
+  $("toggle-hidden-btn").click();
+  assert.equal(politeEl.textContent, "Hidden files shown. 7 items.");
+
+  // Select 1 hidden item and hide hidden files -> singular deselected count
+  const secretCb = doc.querySelector('[data-focus-key="entry:/ext/.secret.txt:select"]');
+  secretCb.checked = true;
+  secretCb.dispatchEvent(new window.Event("change"));
+  $("toggle-hidden-btn").click();
+  assert.equal(politeEl.textContent, "Hidden files hidden. 5 items. 1 hidden item deselected.");
+
+  // Show hidden files again, select 2 hidden items + 1 visible item, then hide -> plural deselected count
+  $("toggle-hidden-btn").click();
+  assert.equal(politeEl.textContent, "Hidden files shown. 7 items.");
+  for (const key of [
+    "entry:/ext/.secret.txt:select",
+    "entry:/ext/.hidden_dir:select",
+    "entry:/ext/readme.txt:select",
+  ]) {
+    const cb = doc.querySelector(`[data-focus-key="${key}"]`);
+    cb.checked = true;
+    cb.dispatchEvent(new window.Event("change"));
+  }
+  $("toggle-hidden-btn").click();
+  assert.equal(politeEl.textContent, "Hidden files hidden. 5 items. 2 hidden items deselected.");
+
+  // 3. Navigating into a subfolder, pressing Backspace, opening singular/empty/hidden-only folders, and clicking breadcrumb
+  doc.querySelector('[data-focus-key="entry:/ext/subghz:open"]').click();
+  await until(() => $("dropzone").textContent.endsWith("to /ext/subghz") && !$("refresh-btn").disabled, "opened /ext/subghz");
+  assert.equal(politeEl.textContent, "Opened /ext/subghz. 3 items.");
+
+  // Backspace navigates back to parent folder and announces it
+  const parentLink = doc.querySelector('[data-focus-key="entry:..:open"]');
+  parentLink.focus();
+  parentLink.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
+  await until(() => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled, "Backspace to /ext");
+  assert.equal(politeEl.textContent, "Opened /ext. 5 items.");
+
+  // Single-item folder uses singular "1 item."
+  doc.querySelector('[data-focus-key="entry:/ext/single_dir:open"]').click();
+  await until(() => $("dropzone").textContent.endsWith("to /ext/single_dir") && !$("refresh-btn").disabled, "opened /ext/single_dir");
+  assert.equal(politeEl.textContent, "Opened /ext/single_dir. 1 item.");
+  doc.querySelector('[data-focus-key="entry:..:open"]').click();
+  await until(() => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled, "parent row from single_dir to /ext");
+  assert.equal(politeEl.textContent, "Opened /ext. 5 items.");
+
+  // Empty folder announcement matches visible tr.empty-row text
+  doc.querySelector('[data-focus-key="entry:/ext/empty_dir:open"]').click();
+  await until(() => $("dropzone").textContent.endsWith("to /ext/empty_dir") && !$("refresh-btn").disabled, "opened /ext/empty_dir");
+  const emptyRowText = $("file-list").querySelector("tr.empty-row").textContent;
+  assert.equal(emptyRowText, "This folder is empty.");
+  assert.equal(politeEl.textContent, `Opened /ext/empty_dir. ${emptyRowText}`);
+
+  // Parent row ".." navigates back to /ext
+  doc.querySelector('[data-focus-key="entry:..:open"]').click();
+  await until(() => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled, "parent row to /ext");
+  assert.equal(politeEl.textContent, "Opened /ext. 5 items.");
+
+  // Hidden-only folder announcement matches visible tr.empty-row text
+  doc.querySelector('[data-focus-key="entry:/ext/hidden_only:open"]').click();
+  await until(() => $("dropzone").textContent.endsWith("to /ext/hidden_only") && !$("refresh-btn").disabled, "opened /ext/hidden_only");
+  const hiddenOnlyRowText = $("file-list").querySelector("tr.empty-row").textContent;
+  assert.equal(hiddenOnlyRowText, "No visible items (2 hidden items). Enable Hidden files to view them.");
+  assert.equal(politeEl.textContent, `Opened /ext/hidden_only. ${hiddenOnlyRowText}`);
+
+  // Toggling hidden files inside hidden-only folder reveals items and then restores hidden hint
+  $("toggle-hidden-btn").click();
+  assert.equal(politeEl.textContent, "Hidden files shown. 2 items.");
+  $("toggle-hidden-btn").click();
+  assert.equal(politeEl.textContent, `Hidden files hidden. ${hiddenOnlyRowText}`);
+
+  // Breadcrumb click navigates to /ext and announces it
+  doc.querySelector('[data-focus-key="crumb:/ext"]').click();
+  await until(() => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled, "breadcrumb to /ext");
+  assert.equal(politeEl.textContent, "Opened /ext. 5 items.");
+
+  // 4. Switching storage roots announces root name and item summary
+  $("root-int").click();
+  await until(() => $("root-int").getAttribute("aria-pressed") === "true" && !$("refresh-btn").disabled, "switched to /int");
+  assert.equal(
+    politeEl.textContent,
+    "Switched to Internal (/int). No visible items (1 hidden item). Enable Hidden files to view them.",
+  );
+
+  $("root-ext").click();
+  await until(() => $("root-ext").getAttribute("aria-pressed") === "true" && !$("refresh-btn").disabled, "switched back to /ext");
+  assert.equal(politeEl.textContent, "Switched to SD card (/ext). 5 items.");
+});
+
+test("does not emit polite success announcements when refresh, navigation, or root switch fails with an RPC error", async () => {
+  const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
+  const doc = window.document;
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Perform one successful refresh to ensure #a11y-announce-polite is mounted
+  $("refresh-btn").click();
+  await until(() => !$("refresh-btn").disabled && $("a11y-announce-polite")?.textContent === "Refreshed /ext. 2 items.", "baseline refresh");
+  const politeEl = $("a11y-announce-polite");
+
+  const errorPhaseMutations = [];
+  const observer = new window.MutationObserver(() => {
+    errorPhaseMutations.push(politeEl.textContent);
+  });
+  observer.observe(politeEl, { childList: true, characterData: true, subtree: true });
+
+  // Inject ERROR_STORAGE_INTERNAL for all subsequent storageListRequest RPCs
+  const origHandle = flipper._handle.bind(flipper);
+  flipper._handle = (m) => {
+    if (m.content === "storageListRequest") {
+      flipper._reply(m.commandId, undefined, { status: 6 }); // ERROR_STORAGE_INTERNAL
+      return;
+    }
+    return origHandle(m);
+  };
+
+  // 1. Refresh RPC error
+  $("refresh-btn").click();
+  await until(() => !$("refresh-btn").disabled && $("files-status").classList.contains("bad"), "refresh error shown");
+  assert.equal(errorPhaseMutations.length, 0, "refresh error must not emit polite success announcement");
+
+  // 2. Folder navigation RPC error
+  doc.querySelector('[data-focus-key="entry:/ext/subghz:open"]').click();
+  await until(() => !$("refresh-btn").disabled && $("files-status").classList.contains("bad"), "navigate error shown");
+  assert.equal(errorPhaseMutations.length, 0, "navigate error must not emit polite success announcement");
+
+  // 3. Storage root switch RPC error
+  $("root-int").click();
+  await until(() => !$("refresh-btn").disabled && $("files-status").classList.contains("bad"), "switchRoot error shown");
+  assert.equal($("root-ext").getAttribute("aria-pressed"), "true", "root reverted to /ext after error");
+  assert.equal(errorPhaseMutations.length, 0, "switchRoot error must not emit polite success announcement");
+
+  observer.disconnect();
+});
