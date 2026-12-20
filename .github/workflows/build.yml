@@ -24,6 +24,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       suffix: ${{ steps.names.outputs.suffix }}
       commit_sha: ${{ steps.names.outputs.commit_sha }}
@@ -361,6 +362,7 @@ jobs:
     needs: build
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       actions: read
       pull-requests: write
@@ -384,6 +386,48 @@ jobs:
             gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$file"
           fi
 
+  # Checks whether a pull request modifies hostauth sources or this workflow so
+  # unrelated PRs skip the macOS/Windows/Linux hostauth matrix and avoid macOS
+  # runner queue waits. Non-PR events (pushes to dev and tags) always run it.
+  hostauth-changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - name: "Detect hostauth changes"
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "Non-PR event ($EVENT); running hostauth unconditionally."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename')
+          run="false"
+          while IFS= read -r path; do
+            case "$path" in
+              scripts/hostauth-mac/*|scripts/hostauth-fido2/*|.github/workflows/build.yml)
+                run="true"
+                break
+                ;;
+            esac
+          done <<< "$changed"
+          if [ "$run" = "true" ]; then
+            echo "Hostauth-relevant changes detected; running hostauth."
+          else
+            echo "No hostauth-relevant changes detected; skipping hostauth."
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   # Builds standalone flipware-auth desktop binaries for macOS, Windows, and Linux.
   # On pushes to dev and flpw-* tags, macOS and Windows binaries are signed (and
   # notarized on macOS) using repository secrets. Missing credentials fail tagged
@@ -392,9 +436,13 @@ jobs:
   #            APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
   #   Windows: WINDOWS_CERT_P12_BASE64, WINDOWS_CERT_PASSWORD,
   #            WINDOWS_TIMESTAMP_URL (optional, defaults to http://timestamp.digicert.com)
-  # Pull requests build and run selftest unsigned without accessing signing secrets.
+  # Pull requests only run this job when hostauth sources or this workflow change,
+  # and build and run selftest unsigned without accessing signing secrets.
   hostauth:
+    needs: hostauth-changes
+    if: github.event_name != 'pull_request' || needs.hostauth-changes.outputs.run == 'true'
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     permissions:
       contents: read
     strategy:
@@ -692,6 +740,7 @@ jobs:
     needs: [build, hostauth, emulator]
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
       actions: read
