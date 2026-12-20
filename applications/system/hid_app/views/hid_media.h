@@ -5,6 +5,13 @@
 typedef struct Hid Hid;
 typedef struct HidMedia HidMedia;
 
+typedef enum {
+    HidMediaModeDefault,
+    HidMediaModeMusicMacos,
+    HidMediaModeMovie,
+    HidMediaModeCount,
+} HidMediaMode;
+
 HidMedia* hid_media_alloc(Hid* hid);
 
 void hid_media_free(HidMedia* hid_media);
@@ -12,3 +19,5 @@ void hid_media_free(HidMedia* hid_media);
 View* hid_media_get_view(HidMedia* hid_media);
 
 void hid_media_set_connected_status(HidMedia* hid_media, bool connected);
+
+void hid_media_set_mode(HidMedia* hid_media, HidMediaMode mode);
