@@ -3,6 +3,7 @@
 #include "mf_classic_render.h"
 
 #include <nfc/protocols/mf_classic/mf_classic_poller.h>
+#include <nfc/protocols/mf_classic/mf_classic_listener.h>
 
 #include "nfc/nfc_app_i.h"
 
@@ -204,10 +205,31 @@ static void nfc_scene_saved_menu_on_enter_mf_classic(NfcApp* instance) {
         instance);
 }
 
+static NfcCommand
+    nfc_scene_emulate_listener_callback_mf_classic(NfcGenericEvent event, void* context) {
+    furi_assert(context);
+    furi_assert(event.event_data);
+    furi_assert(event.protocol == NfcProtocolMfClassic);
+
+    NfcApp* instance = context;
+    MfClassicListenerEvent* mfc_event = event.event_data;
+
+    if(mfc_event->type == MfClassicListenerEventTypeAuthContextPartCollected) {
+        MfClassicAuthContext* auth_ctx = &mfc_event->data->auth_context;
+        mfkey32_logger_add_nonce(instance->mfkey32_logger, auth_ctx);
+    }
+
+    return NfcCommandContinue;
+}
+
 static void nfc_scene_emulate_on_enter_mf_classic(NfcApp* instance) {
     const MfClassicData* data = nfc_device_get_data(instance->nfc_device, NfcProtocolMfClassic);
+    uint32_t cuid = iso14443_3a_get_cuid(data->iso14443_3a_data);
+    instance->mfkey32_logger = mfkey32_logger_alloc(cuid);
+
     instance->listener = nfc_listener_alloc(instance->nfc, NfcProtocolMfClassic, data);
-    nfc_listener_start(instance->listener, NULL, NULL);
+    nfc_listener_start(
+        instance->listener, nfc_scene_emulate_listener_callback_mf_classic, instance);
 }
 
 static bool nfc_scene_read_menu_on_event_mf_classic(NfcApp* instance, SceneManagerEvent event) {

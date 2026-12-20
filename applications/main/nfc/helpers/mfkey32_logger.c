@@ -33,6 +33,8 @@ struct Mfkey32Logger {
 Mfkey32Logger* mfkey32_logger_alloc(uint32_t cuid) {
     Mfkey32Logger* instance = malloc(sizeof(Mfkey32Logger));
     instance->cuid = cuid;
+    instance->nonces_saves = 0;
+    instance->params_collected = 0;
     Mfkey32LoggerParams_init(instance->params_arr);
 
     return instance;

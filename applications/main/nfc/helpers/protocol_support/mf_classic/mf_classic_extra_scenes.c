@@ -670,6 +670,7 @@ static bool mf_classic_scene_detect_reader_on_event(NfcApp* instance, SceneManag
             instance->listener = NULL;
         }
         mfkey32_logger_free(instance->mfkey32_logger);
+        instance->mfkey32_logger = NULL;
         if(scene_manager_has_previous_scene(instance->scene_manager, NfcSceneSaveSuccess)) {
             consumed = scene_manager_search_and_switch_to_previous_scene(
                 instance->scene_manager, NfcSceneStart);
@@ -845,6 +846,7 @@ static bool
 
 static void mf_classic_scene_mfkey_nonces_info_on_exit(NfcApp* instance) {
     mfkey32_logger_free(instance->mfkey32_logger);
+    instance->mfkey32_logger = NULL;
 
     // Clear view
     widget_reset(instance->widget);
