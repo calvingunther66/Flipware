@@ -1,4 +1,4 @@
-from typing import Set, ClassVar
+from typing import ClassVar
 from dataclasses import dataclass, field
 
 
@@ -39,6 +39,6 @@ class ApiHeader:
 class ApiEntries:
     # These are sets, to avoid creating duplicates when we have multiple
     # declarations with same signature
-    functions: Set[ApiEntryFunction] = field(default_factory=set)
-    variables: Set[ApiEntryVariable] = field(default_factory=set)
-    headers: Set[ApiHeader] = field(default_factory=set)
+    functions: set[ApiEntryFunction] = field(default_factory=set)
+    variables: set[ApiEntryVariable] = field(default_factory=set)
+    headers: set[ApiHeader] = field(default_factory=set)

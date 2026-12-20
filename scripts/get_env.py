@@ -46,7 +46,7 @@ def get_commit_json(event):
 
 def get_details(event, args):
     data = {}
-    current_time = datetime.datetime.utcnow().date()
+    current_time = datetime.datetime.now(datetime.timezone.utc).date()
     if args.type == "pull":
         commit_json = get_commit_json(event)
         data["commit_comment"] = shlex.quote(commit_json["commit"]["message"])
@@ -63,7 +63,7 @@ def get_details(event, args):
         data["commit_hash"] = event["commits"][-1]["id"]
         ref = event["ref"]
     data["commit_sha"] = data["commit_hash"][:8]
-    data["branch_name"] = re.sub("refs/\w+/", "", ref)
+    data["branch_name"] = re.sub(r"refs/\w+/", "", ref)
     data["branch_name_urlencoded"] = urllib.parse.quote_plus(data["branch_name"])
     data["suffix"] = (
         "flpw-"

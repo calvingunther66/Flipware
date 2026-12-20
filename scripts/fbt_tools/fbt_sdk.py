@@ -20,7 +20,7 @@ def ProcessSdkDepends(env, filename):
     try:
         with open(filename, "r") as fin:
             lines = LogicalLines(fin).readlines()
-    except IOError:
+    except OSError:
         return []
 
     _, depends = lines[0].split(":", 1)

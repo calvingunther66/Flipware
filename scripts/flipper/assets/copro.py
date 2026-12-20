@@ -42,7 +42,7 @@ class Copro:
             cube_manifest_file = os.path.join(self.cube_dir, "VERSION")
             with open(cube_manifest_file, "r") as cube_manifest:
                 cube_version = cube_manifest.read().strip()
-        except IOError:
+        except OSError:
             raise Exception(f"Failed to read version from {cube_manifest_file}")
 
         if not cube_version.startswith("v"):
