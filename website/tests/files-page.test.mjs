@@ -2522,3 +2522,60 @@ test("supports scoped ArrowUp, ArrowDown, Enter, and Backspace table navigation 
   rootFirstCb.dispatchEvent(rootBackEvt);
   assert.equal(rootBackEvt.defaultPrevented, false, "Backspace at root is a no-op");
 });
+
+test("cancelling a full SD backup via #cancel-transfer-btn waits for in-flight RPC, stops cleanly, and leaves session usable", async () => {
+  const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Gate the first storageReadRequest during backup so we can click Cancel mid-RPC
+  let releaseRead;
+  let readPaused = false;
+  let readCount = 0;
+  const origHandle = flipper._handle.bind(flipper);
+  flipper._handle = (msg) => {
+    if (msg.content === "storageReadRequest") {
+      readCount++;
+      if (readCount === 1) {
+        readPaused = true;
+        new Promise((r) => {
+          releaseRead = r;
+        }).then(() => origHandle(msg));
+        return;
+      }
+    }
+    return origHandle(msg);
+  };
+
+  // Start full SD backup
+  $("backup-btn").click();
+  await until(() => $("backup-dialog").hasAttribute("open"), "backup dialog open");
+  $("backup-dialog").querySelector("button[type='submit']").click();
+
+  await until(() => readPaused && !$("cancel-transfer-btn").hidden, "backup read paused with cancel button visible");
+  assert.equal($("cancel-transfer-btn").disabled, false);
+  assert.equal($("disconnect").disabled, true, "Disconnect locked while transfer is active");
+
+  // Click Cancel while RPC is in flight -> shows Cancelling… and waits for reply
+  $("cancel-transfer-btn").focus();
+  $("cancel-transfer-btn").click();
+  assert.equal($("cancel-transfer-btn").disabled, true);
+  assert.equal($("cancel-transfer-btn").textContent, "Cancelling…");
+  assert.match($("stage").textContent, /Cancelling/);
+  assert.equal($("disconnect").disabled, true, "Disconnect stays locked until in-flight RPC replies");
+
+  // Release the in-flight RPC reply -> backup stops at next boundary without reading remaining files
+  releaseRead();
+  await until(() => $("cancel-transfer-btn").hidden && !$("disconnect").disabled, "backup cancelled cleanly");
+
+  assert.equal(readCount, 1, "must stop after the in-flight RPC without reading additional files");
+  assert.equal($("files-status").textContent, "Transfer cancelled.");
+  assert.equal($("files-status").classList.contains("bad"), false, "cancelled status must not be a red error banner");
+  assert.equal($("disconnect").disabled, false);
+  assert.equal($("backup-btn").disabled, false);
+
+  // Verify RPC session is still healthy by navigating into subghz/
+  const subghzBtn = [...window.document.querySelectorAll(".entry-link")].find((b) => b.textContent === "subghz/");
+  subghzBtn.click();
+  await until(() => $("dropzone").textContent.endsWith("to /ext/subghz"), "session remains usable after cancel");
+});

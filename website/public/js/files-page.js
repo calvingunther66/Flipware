@@ -13,7 +13,7 @@ import {
   restoreInternalStorage,
 } from "./flipper/backup.js";
 import { inspectDevice } from "./flipper/installer.js";
-import { supportsTarExtract } from "./flipper/packs.js";
+import { supportsTarExtract, createAbortError, isAbortError, throwIfAborted } from "./flipper/packs.js";
 import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable, createDialogFocus, preserveFocus } from "./flipper/focus.js";
 import { createLiveScreenController } from "./flipper/remote.js";
 import { isInspectableSignalFile, parseSignalFile, createWaveformViewer } from "./flipper/signal-preview.js";
@@ -101,6 +101,7 @@ const state = {
   sortDir: "asc",
   showHidden: readStorageItem(HIDDEN_FILES_STORAGE_KEY) === "true",
   busy: false,
+  activeAbort: null, // { controller, cancelling }
   pendingRestore: null, // { fileName, rawBytes, entries }
   editor: null, // { entry, fullPath, originalText, dirty }
 };
@@ -305,6 +306,33 @@ function setStatus(id, text, kind = "") {
   el.className = "status" + (kind ? " " + kind : "");
 }
 
+function syncCancelTransferButton() {
+  const btn = $("cancel-transfer-btn");
+  if (!btn) return;
+  const active = state.activeAbort;
+  const progressWrap = $("progress");
+  const show = Boolean(active && progressWrap && !progressWrap.hidden);
+  btn.hidden = !show;
+  if (!show) {
+    btn.disabled = false;
+    btn.textContent = "Cancel";
+    return;
+  }
+  btn.disabled = Boolean(active.cancelling);
+  btn.textContent = active.cancelling ? "Cancelling…" : "Cancel";
+}
+
+function cancelActiveTransfer() {
+  if (!state.activeAbort || state.activeAbort.cancelling) return;
+  state.activeAbort.cancelling = true;
+  state.activeAbort.controller.abort(createAbortError());
+  progressScheduler.cancel("transfer");
+  const stageEl = $("stage");
+  if (stageEl) stageEl.textContent = "Cancelling…";
+  syncCancelTransferButton();
+  announcePolite("Cancelling transfer…", { force: true });
+}
+
 const progressScheduler = createProgressScheduler((_id, { stage, percent }) => {
   const wrap = $("progress");
   if (!wrap) return;
@@ -315,8 +343,10 @@ const progressScheduler = createProgressScheduler((_id, { stage, percent }) => {
   bar.setAttribute("aria-valuenow", String(rounded));
   bar.setAttribute("aria-valuetext", `${rounded}%`);
   const stageEl = $("stage");
-  if (stageEl) stageEl.textContent = stage;
-  if (stage) announcePolite(stage, { throttleMs: 1000 });
+  const displayStage = state.activeAbort?.cancelling ? "Cancelling…" : stage;
+  if (stageEl) stageEl.textContent = displayStage;
+  syncCancelTransferButton();
+  if (displayStage && !state.activeAbort?.cancelling) announcePolite(displayStage, { throttleMs: 1000 });
 });
 
 function setProgress(percent, stageText = "") {
@@ -326,6 +356,14 @@ function setProgress(percent, stageText = "") {
     if (wrap) wrap.hidden = true;
     const stage = $("stage");
     if (stage) stage.textContent = "";
+    syncCancelTransferButton();
+    return;
+  }
+  if (state.activeAbort?.cancelling) {
+    if (wrap) wrap.hidden = false;
+    const stage = $("stage");
+    if (stage) stage.textContent = "Cancelling…";
+    syncCancelTransferButton();
     return;
   }
   const clamped = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
@@ -788,6 +826,10 @@ const connection = new FlipperConnection({
     renderAll();
   },
   onBeforeDisconnect: async () => {
+    if (state.activeAbort && !state.activeAbort.cancelling) {
+      state.activeAbort.cancelling = true;
+      state.activeAbort.controller.abort(createAbortError("The Flipper was disconnected."));
+    }
     if (remote) await remote.detachSession();
   },
   onDisconnected: ({ reason }) => {
@@ -939,25 +981,34 @@ async function switchRoot(root) {
 
 // ---- File Operations -----------------------------------------------------
 
-async function runBusy(fn) {
+async function runBusy(fn, { cancellable = true } = {}) {
   if (!state.session || state.busy) return;
   const explorer = $("explorer");
   const rowIndex = focusedRowIndex();
   await preserveFocus(
     explorer,
     async () => {
+      const controller = cancellable ? new AbortController() : null;
       state.busy = true;
+      state.activeAbort = controller ? { controller, cancelling: false } : null;
       setStatus("files-status", "");
       renderAll();
       if (remote && (remote.streaming || remote.input.isHolding())) {
         await remote.pauseForBusy("Paused during transfer…");
       }
       try {
-        await fn();
+        await fn(controller ? controller.signal : null);
       } catch (e) {
-        log("error", e.stack || e.message);
-        setStatus("files-status", formatRpcError(e), "bad");
+        if (isAbortError(e)) {
+          log("info", "Transfer cancelled.");
+          setStatus("files-status", "Transfer cancelled.");
+          announcePolite("Transfer cancelled.", { force: true });
+        } else {
+          log("error", e.stack || e.message);
+          setStatus("files-status", formatRpcError(e), "bad");
+        }
       } finally {
+        state.activeAbort = null;
         setProgress(null);
         state.busy = false;
         renderAll();
@@ -990,12 +1041,14 @@ async function launchApp(entry) {
 
 async function downloadEntry(entry) {
   const fullPath = joinPath(state.path, entry.name);
-  await runBusy(async () => {
+  await runBusy(async (signal) => {
+    throwIfAborted(signal);
     setProgress(0, `Downloading ${entry.name}…`);
     const bytes = await state.session.readFile(fullPath, (received) => {
       const pct = entry.size > 0 ? (received / entry.size) * 100 : 100;
       setProgress(pct, `Downloading ${entry.name} (${formatBytes(received)}${entry.size ? " / " + formatBytes(entry.size) : ""})`);
     });
+    throwIfAborted(signal);
     setProgress(100, `Downloaded ${entry.name}`);
     triggerDownload(bytes, entry.name);
     setStatus("files-status", `Downloaded ${entry.name} (${formatBytes(bytes.length)}).`, "ok");
@@ -1005,11 +1058,12 @@ async function downloadEntry(entry) {
 
 async function downloadFolder(entry) {
   const fullPath = joinPath(state.path, entry.name);
-  await runBusy(async () => {
+  await runBusy(async (signal) => {
     const plan = [];
     setProgress(0, `Scanning ${entry.name}/…`);
-    await collectTree(state.session, fullPath, entry.name, plan, (p) => setProgress(0, `Scanning ${p}…`));
-    const { tgz, fileCount } = await archiveTreePlan(plan);
+    await collectTree(state.session, fullPath, entry.name, plan, (p) => setProgress(0, `Scanning ${p}…`), signal);
+    const { tgz, fileCount } = await archiveTreePlan(plan, signal);
+    throwIfAborted(signal);
     const filename = `${entry.name}.tgz`;
     triggerDownload(tgz, filename, "application/gzip");
     setProgress(100, "Download complete");
@@ -1788,28 +1842,33 @@ function openBackupDialog() {
   openDialog($("backup-dialog"));
 }
 
-async function collectTree(session, remotePath, archivePrefix, out, onScan) {
+async function collectTree(session, remotePath, archivePrefix, out, onScan, signal = null) {
+  throwIfAborted(signal);
   const items = await session.list(remotePath);
+  throwIfAborted(signal);
   if (archivePrefix) out.push({ type: "dir", archiveName: archivePrefix, remotePath, size: 0 });
   for (const item of items) {
+    throwIfAborted(signal);
     const childRemote = joinPath(remotePath, item.name);
     const childArchive = archivePrefix ? `${archivePrefix}/${item.name}` : item.name;
     if (item.type === "DIR") {
       onScan(childRemote);
-      await collectTree(session, childRemote, childArchive, out, onScan);
+      await collectTree(session, childRemote, childArchive, out, onScan, signal);
     } else {
       out.push({ type: "file", archiveName: childArchive, remotePath: childRemote, size: item.size || 0 });
     }
   }
 }
 
-async function archiveTreePlan(plan) {
+async function archiveTreePlan(plan, signal = null) {
+  throwIfAborted(signal);
   const fileItems = plan.filter((x) => x.type === "file");
   const totalBytes = fileItems.reduce((sum, f) => sum + f.size, 0);
   let readBefore = 0;
   const tarEntries = [];
 
   for (const item of plan) {
+    throwIfAborted(signal);
     if (item.type === "dir") {
       tarEntries.push({ name: item.archiveName, type: "dir" });
       continue;
@@ -1819,12 +1878,15 @@ async function archiveTreePlan(plan) {
       const pct = totalBytes > 0 ? ((readBefore + got) / totalBytes) * 90 : 50;
       setProgress(pct, `Reading ${item.remotePath}`);
     });
+    throwIfAborted(signal);
     readBefore += data.length;
     tarEntries.push({ name: item.archiveName, type: "file", data });
   }
 
+  throwIfAborted(signal);
   setProgress(95, "Compressing archive (.tgz)…");
   const tgz = await createTgz(tarEntries);
+  throwIfAborted(signal);
   return { tgz, fileCount: fileItems.length };
 }
 
@@ -1835,12 +1897,14 @@ async function submitBackup(e) {
   const devName = (state.device && state.device.name ? state.device.name : "flipper").replace(/[^A-Za-z0-9_-]+/g, "_");
 
   if (state.root === "/int") {
-    await runBusy(async () => {
+    await runBusy(async (signal) => {
       const { tgz, filename } = await backupInternalStorage(state.session, {
         deviceName: state.device && state.device.name ? state.device.name : "flipper",
         onProgress: (pct, stage) => setProgress(pct, stage),
         onLog: log,
+        signal,
       });
+      throwIfAborted(signal);
       triggerDownload(tgz, filename, "application/gzip");
       setProgress(100, "Backup complete");
       setStatus("files-status", `Saved internal storage backup as ${filename} (${formatBytes(tgz.length)}).`, "ok");
@@ -1852,27 +1916,29 @@ async function submitBackup(e) {
   const scopeEl = document.querySelector('input[name="backup-scope"]:checked');
   const scope = scopeEl ? scopeEl.value : "current";
 
-  await runBusy(async () => {
+  await runBusy(async (signal) => {
     const plan = [];
     setProgress(0, "Scanning folders…");
     if (scope === "full") {
-      await collectTree(state.session, "/ext", "", plan, (p) => setProgress(0, `Scanning ${p}…`));
+      await collectTree(state.session, "/ext", "", plan, (p) => setProgress(0, `Scanning ${p}…`), signal);
     } else if (scope === "selected") {
       for (const fullPath of state.selected) {
+        throwIfAborted(signal);
         const entry = state.entries.find((item) => joinPath(state.path, item.name) === fullPath);
         if (!entry) continue;
         if (entry.type === "DIR") {
-          await collectTree(state.session, fullPath, entry.name, plan, (p) => setProgress(0, `Scanning ${p}…`));
+          await collectTree(state.session, fullPath, entry.name, plan, (p) => setProgress(0, `Scanning ${p}…`), signal);
         } else {
           plan.push({ type: "file", archiveName: entry.name, remotePath: fullPath, size: entry.size || 0 });
         }
       }
     } else {
       const prefix = state.path === "/ext" ? "" : state.path.slice(state.path.lastIndexOf("/") + 1);
-      await collectTree(state.session, state.path, prefix, plan, (p) => setProgress(0, `Scanning ${p}…`));
+      await collectTree(state.session, state.path, prefix, plan, (p) => setProgress(0, `Scanning ${p}…`), signal);
     }
 
-    const { tgz, fileCount } = await archiveTreePlan(plan);
+    const { tgz, fileCount } = await archiveTreePlan(plan, signal);
+    throwIfAborted(signal);
     const label = scope === "full" ? "ext-backup" : scope === "selected" ? "selected-backup" : (state.path.split("/").pop() || "ext") + "-backup";
     const filename = `${devName}-${label}-${stamp}.tgz`;
     triggerDownload(tgz, filename, "application/gzip");
@@ -2177,6 +2243,9 @@ function init() {
 
   $("backup-btn").addEventListener("click", openBackupDialog);
   $("backup-form").addEventListener("submit", submitBackup);
+  if ($("cancel-transfer-btn")) {
+    $("cancel-transfer-btn").addEventListener("click", cancelActiveTransfer);
+  }
 
   $("restore-btn").addEventListener("click", openRestoreDialog);
   $("restore-input").addEventListener("change", onRestoreFileChange);

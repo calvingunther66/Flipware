@@ -315,11 +315,12 @@ test("/apps/ keeps sibling row identity and focus during PackQueue/onProgress up
   const subInstallBtn = subRow.querySelector('[data-action="install"]');
   const subDownloadLink = subRow.querySelector(".app-download");
 
-  // Clicking focused Install button moves focus to .app-download instead of document.body
+  // Clicking focused Install button moves focus to the enabled Cancel button instead of document.body
   subInstallBtn.focus();
   assert.equal(document.activeElement, subInstallBtn);
   subInstallBtn.click();
-  assert.equal(document.activeElement, subDownloadLink, "focus moves to row .app-download when install button disables");
+  const subCancelBtn = subRow.querySelector('[data-action="cancel"]');
+  assert.equal(document.activeElement, subCancelBtn, "focus moves to row Cancel button when install starts");
 
   // Move focus to sibling row button while install is running; sibling row keeps identity & focus
   const nfcInstallBtn = nfcRow.querySelector('[data-action="install"]');
@@ -808,10 +809,11 @@ test("/apps/ detects outdated .fap binaries, filters by Installed/Updates, and u
     ["subghz_remote", "nfc_magic"],
   );
 
-  // Uninstall NFC Magic from Installed filter -> removes .fap, keeps apps_data, decrements Installed count
+  // Uninstall NFC Magic from Installed filter -> confirm modal, removes .fap, keeps apps_data, decrements Installed count
   const nfcUninstall = document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]');
   nfcUninstall.focus();
   nfcUninstall.click();
+  document.getElementById("confirm-ok").click();
   await until(() => !document.querySelector('[data-app-id="nfc_magic"]'), "nfc_magic removed from Installed filter");
 
   assert.equal(flipper.files.has(`${APPS_DIR}/NFC/nfc_magic.fap`), false);
@@ -1624,6 +1626,7 @@ test("/apps/ uninstall on installed app disables row buttons, sets aria-busy, an
   uninstallBtn.focus();
   assert.equal(document.activeElement, uninstallBtn);
   uninstallBtn.click();
+  document.getElementById("confirm-ok").click();
 
   await until(
     () => document.querySelector('[data-app-id="nfc_magic"] .app-uninstall-btn')?.textContent === "Uninstalling…",
@@ -1631,15 +1634,13 @@ test("/apps/ uninstall on installed app disables row buttons, sets aria-busy, an
   );
 
   const activeUninstallBtn = document.querySelector('[data-app-id="nfc_magic"] .app-uninstall-btn');
-  const activeOpenBtn = document.querySelector('[data-app-id="nfc_magic"] .app-open-btn');
+  const activeCancelBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="cancel"]');
   assert.equal(activeUninstallBtn.disabled, true, "uninstall button must be disabled while uninstalling");
   assert.equal(activeUninstallBtn.getAttribute("aria-busy"), "true", "uninstall button must set aria-busy=true");
   assert.equal(activeUninstallBtn.getAttribute("aria-label"), "NFC Magic: Uninstalling…");
   assert.equal(activeUninstallBtn.dataset.action, undefined);
-  assert.equal(activeOpenBtn.disabled, true, "sibling Open on Flipper button must also be disabled while uninstalling");
-  assert.equal(activeOpenBtn.textContent, "Open on Flipper", "sibling Open on Flipper label must remain unchanged");
-  assert.equal(activeOpenBtn.getAttribute("aria-busy"), null);
-  assert.equal(document.activeElement, dlLink, "focus must transfer from row button to download link");
+  assert.ok(activeCancelBtn && !activeCancelBtn.disabled, "active uninstall row must expose enabled Cancel button");
+  assert.equal(document.activeElement, activeCancelBtn, "focus must transfer from Uninstall button to active Cancel button");
 
   const polite = document.getElementById("a11y-announce-polite");
   assert.ok(polite, "polite live region must be mounted");
@@ -1737,44 +1738,39 @@ test("/apps/ uninstall on outdated app targets Uninstall without mutating Update
   const subUninstall = subRow.querySelector('[data-action="uninstall"]');
   assert.ok(subUninstall && subRow.querySelector('[data-action="update"]'));
 
-  // First click starts uninstall and queues an animation frame
+  // First click opens confirm modal; confirming starts uninstall and queues an animation frame
   subUninstall.click();
+  document.getElementById("confirm-ok").click();
   await until(() => pendingFrames.size > 0, "uninstall progress frame scheduled");
 
   // Second click before rAF flushes must be ignored without clearing state.progress or reconciling early
   const preFlushUninstall = document.querySelector('[data-app-id="subghz_remote"] .app-uninstall-btn');
-  preFlushUninstall.click();
-  assert.equal(pendingFrames.size, 1, "duplicate click must not cancel pending progress frame");
-
-  // Focus the sibling Update button before flushing rAF to verify focus transfers from any row button
-  const preFlushUpdate = document.querySelector('[data-app-id="subghz_remote"] [data-action="update"]');
-  preFlushUpdate.focus();
-  assert.equal(document.activeElement, preFlushUpdate);
+  assert.equal(preFlushUninstall.disabled, true, "active uninstall button is disabled immediately");
+  assert.equal(pendingFrames.size, 1, "pending progress frame remains scheduled");
 
   flushFrames();
 
   const busyUninstall = document.querySelector('[data-app-id="subghz_remote"] .app-uninstall-btn');
-  const siblingUpdate = document.querySelector('[data-app-id="subghz_remote"] .app-install-btn');
-  const subDownload = document.querySelector('[data-app-id="subghz_remote"] .app-download');
+  const activeCancel = document.querySelector('[data-app-id="subghz_remote"] [data-action="cancel"]');
   assert.equal(busyUninstall.disabled, true);
   assert.equal(busyUninstall.getAttribute("aria-busy"), "true");
   assert.equal(busyUninstall.textContent, "Uninstalling…");
   assert.equal(busyUninstall.getAttribute("aria-label"), "Sub-GHz Remote: Uninstalling…");
-  assert.equal(siblingUpdate.disabled, true, "Update button must be disabled while uninstalling outdated app");
-  assert.equal(siblingUpdate.textContent, "Update", "Update button label must not be overwritten with Uninstalling…");
-  assert.equal(siblingUpdate.getAttribute("aria-busy"), null);
-  assert.equal(document.activeElement, subDownload, "focus must transfer from sibling Update button to download link");
+  assert.ok(activeCancel && !activeCancel.disabled, "active uninstall exposes enabled Cancel button");
 
   const polite = document.getElementById("a11y-announce-polite");
   assert.equal(polite.textContent, "Sub-GHz Remote: Uninstalling…");
 
-  // Queue a second uninstall while the first is active -> polite queued announcement
+  // Queue a second uninstall while the first is active -> polite queued announcement and enabled Cancel button
   document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]').click();
+  document.getElementById("confirm-ok").click();
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] [data-action="cancel"]'), "nfc_magic queued");
   assert.equal(polite.textContent, "NFC Magic queued for uninstall");
-  const queuedNfcBtn = document.querySelector('[data-app-id="nfc_magic"] .app-uninstall-btn');
-  assert.ok(queuedNfcBtn, "queued uninstall should use .app-uninstall-btn class");
-  assert.equal(queuedNfcBtn.disabled, true);
-  assert.equal(queuedNfcBtn.textContent, "Queued…");
+  const queuedNfcBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="cancel"]');
+  assert.ok(queuedNfcBtn, "queued uninstall should render enabled Cancel button");
+  assert.equal(queuedNfcBtn.disabled, false);
+  assert.equal(queuedNfcBtn.textContent, "Cancel");
+  assert.equal(queuedNfcBtn.getAttribute("aria-label"), "Cancel queued NFC Magic");
 
   releaseSubDelete();
   await until(
@@ -1842,6 +1838,7 @@ test("/apps/ disconnecting mid-uninstall cancels pending animation frame and cle
   await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
 
   document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]').click();
+  document.getElementById("confirm-ok").click();
   await until(() => pendingFrames.size > 0, "queued uninstall animation frame");
 
   const disconnectBtn = document.getElementById("disconnect");
@@ -1981,6 +1978,7 @@ test("/apps/ sets app-specific aria-label on rendered, patched, and modal Instal
   assert.equal(nfcConnectedBtn.getAttribute("aria-label"), "Install to SD: NFC Magic");
 
   document.querySelector('[data-app-id="subghz_remote"] [data-action="uninstall"]').click();
+  document.getElementById("confirm-ok").click();
   await until(
     () => document.querySelector('[data-app-id="subghz_remote"] [data-action="install"]'),
     "subghz_remote patched back to Install to SD",
@@ -2285,22 +2283,26 @@ test("/apps/ detail modal preserves focus across action rebuilds during install 
   assert.ok(modalDownload, "modal should render .app-detail-download");
   assert.equal(modalDownload.dataset.focusKey, "detail:subghz_remote:download");
 
-  // Focusing Install to SD and clicking it queues the app (disabling the button) -> focus transfers to .app-detail-download
+  // Focusing Install to SD and clicking it queues the app (showing enabled Cancel) -> focus transfers to enabled Cancel
   const modalInstall = document.querySelector('#app-detail-actions [data-action="install"]');
   assert.ok(modalInstall && !modalInstall.disabled, "Install to SD should be enabled");
   modalInstall.focus();
   assert.equal(document.activeElement, modalInstall);
   modalInstall.click();
 
-  const queuedBtn = document.querySelector("#app-detail-actions .app-install-btn");
-  assert.equal(queuedBtn?.disabled, true, "modal install button should enter disabled Queued… state");
-  assert.equal(queuedBtn?.textContent, "Queued…");
-  const rebuiltDownload = document.querySelector("#app-detail-actions .app-detail-download");
+  const queuedCancelBtn = document.querySelector('#app-detail-actions [data-action="cancel"]');
+  assert.equal(queuedCancelBtn?.disabled, false, "modal queued app should show enabled Cancel button");
+  assert.equal(queuedCancelBtn?.textContent, "Cancel");
   assert.equal(
     document.activeElement,
-    rebuiltDownload,
-    "focus must move to .app-detail-download instead of document.body when modal install button disables",
+    queuedCancelBtn,
+    "focus must move to enabled Cancel button instead of document.body when modal install queues",
   );
+
+  // Focus .app-detail-download before install finishes -> focus stays on the rebuilt .app-detail-download
+  const rebuiltDownload = document.querySelector("#app-detail-actions .app-detail-download");
+  rebuiltDownload.focus();
+  assert.equal(document.activeElement, rebuiltDownload);
 
   // When install finishes while focus is on .app-detail-download, focus stays on the rebuilt .app-detail-download
   releaseDownload();
@@ -2483,6 +2485,7 @@ test("/apps/ reuses cached .app-row DOM nodes across filter, sort, search, conne
   document.querySelector('.status-filter-btn[data-status="installed"]').click();
   assert.deepEqual([...document.querySelectorAll(".app-row")], [nfcRow]);
   nfcRow.querySelector('[data-action="uninstall"]').click();
+  document.getElementById("confirm-ok").click();
   await until(() => document.querySelectorAll(".app-row").length === 0, "nfc_magic detached after uninstall");
   document.querySelector('.status-filter-btn[data-status="all"]').click();
   assert.deepEqual([...document.querySelectorAll(".app-row")], [nfcRow, subRow, uartRow]);
@@ -2780,6 +2783,7 @@ test("/apps/ PackQueue install and uninstall transfers pause and resume live scr
   // Enqueue uninstall -> pauses stream again
   const stopsBeforeUninstall = flipper.received.filter((m) => m.content === "guiStopScreenStreamRequest").length;
   document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]').click();
+  document.getElementById("confirm-ok").click();
   await until(
     () =>
       !flipper.streaming &&
@@ -2986,6 +2990,7 @@ test("/apps/ refreshes sdFree in device bar after install and uninstall", async 
   // Simulate SD free space increasing after uninstall
   flipper.opts.freeSpace = 9 * 1024 * 1024;
   document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]').click();
+  document.getElementById("confirm-ok").click();
   await until(
     () => document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]'),
     "nfc_magic uninstalled",
@@ -3072,5 +3077,134 @@ test("/apps/ restores focus on Escape for deep-linked ?app= modal on load and po
     popDoc.getElementById("app-search"),
     "Escape after popstate to filtered-out app must fall back to #app-search",
   );
+});
+
+test("/apps/ cancels queued and active installs cleanly and supports batch Cancel queue", async (t) => {
+  let activeFetchSignal = null;
+  const abortedUrls = [];
+
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    fetchOverride: async (url, init = {}, { defaultFetch }) => {
+      if (String(url).endsWith(".fap")) {
+        activeFetchSignal = init.signal || null;
+        return new Promise((_resolve, reject) => {
+          const onAbort = () => {
+            abortedUrls.push(String(url));
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            reject(err);
+          };
+          if (init.signal?.aborted) return onAbort();
+          init.signal?.addEventListener("abort", onAbort, { once: true });
+        });
+      }
+      return defaultFetch(url, init);
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Enqueue two installs: first becomes active (blocked in fetch), second is queued
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] [data-action="cancel"]'), "nfc_magic active cancel button");
+  document.querySelector('[data-app-id="subghz_remote"] [data-action="install"]').click();
+  await until(() => document.querySelector('[data-app-id="subghz_remote"] [data-action="cancel"]'), "subghz_remote queued cancel button");
+
+  // Batch Cancel queue button is visible when multiple jobs are active/queued
+  const cancelQueueBtn = document.getElementById("cancel-queue-btn");
+  assert.equal(cancelQueueBtn.hidden, false, "#cancel-queue-btn visible for multi-job queue");
+
+  // 1. Cancel only the queued item -> active fetch keeps running
+  document.querySelector('[data-app-id="subghz_remote"] [data-action="cancel"]').click();
+  await until(() => document.querySelector('[data-app-id="subghz_remote"] [data-action="install"]'), "queued app restored to Install");
+  assert.equal(activeFetchSignal?.aborted, false, "cancelling queued item must not abort active download");
+
+  // 2. Cancel the active item -> aborts fetch immediately with no red error banner
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="cancel"]').click();
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]'), "active app restored to Install");
+  assert.equal(abortedUrls.length, 1);
+  assert.equal(document.getElementById("connect-status").classList.contains("bad"), false, "cancelled install must not show red error banner");
+  assert.equal(document.querySelector(".app-error:not([hidden])"), null, "cancelled install must not show row error");
+  assert.equal(flipper.files.has(`${APPS_DIR}/NFC/nfc_magic.fap`), false);
+
+  // 3. Batch Cancel queue clears active + queued jobs together
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] [data-action="cancel"]'), "nfc_magic active again");
+  document.querySelector('[data-app-id="subghz_remote"] [data-action="install"]').click();
+  await until(() => !cancelQueueBtn.hidden, "cancel-queue-btn visible again");
+  cancelQueueBtn.click();
+  await until(
+    () =>
+      cancelQueueBtn.hidden &&
+      document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]') &&
+      document.querySelector('[data-app-id="subghz_remote"] [data-action="install"]'),
+    "batch cancel cleared all jobs",
+  );
+  assert.equal(document.getElementById("connect-status").classList.contains("bad"), false);
+  assert.equal(document.querySelector(".app-error:not([hidden])"), null);
+});
+
+test("/apps/ Uninstall opens accessible #confirm-dialog, supports Cancel/Escape/focus-trap, and deletes only on confirm", async (t) => {
+  const { window, document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/GPIO`);
+      f.files.set(`${APPS_DIR}/GPIO/uart_terminal.fap`, s.bytes.get("uart_terminal.fap"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const dialog = document.getElementById("confirm-dialog");
+  const cancelBtn = document.getElementById("confirm-cancel");
+  const okBtn = document.getElementById("confirm-ok");
+  const uninstallBtn = document.querySelector('[data-app-id="uart_terminal"] [data-action="uninstall"]');
+
+  // 1. Click Uninstall -> opens modal naming app, focuses Cancel, does not delete yet
+  uninstallBtn.focus();
+  uninstallBtn.click();
+  assert.equal(dialog.hasAttribute("open"), true);
+  assert.match(document.getElementById("confirm-title").textContent, /Uninstall UART Terminal/i);
+  assert.equal(document.activeElement, cancelBtn, "safe Cancel button receives initial focus");
+  assert.equal(flipper.files.has(`${APPS_DIR}/GPIO/uart_terminal.fap`), true);
+
+  // Focus trap: Shift+Tab from first button wraps to okBtn
+  const shiftTab = new window.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+  dialog.dispatchEvent(shiftTab);
+  assert.equal(shiftTab.defaultPrevented, true);
+  assert.equal(document.activeElement, okBtn);
+
+  // Click Cancel -> closes without deleting and restores focus to trigger
+  cancelBtn.click();
+  assert.equal(dialog.hasAttribute("open"), false);
+  assert.equal(flipper.files.has(`${APPS_DIR}/GPIO/uart_terminal.fap`), true);
+  assert.equal(document.activeElement, uninstallBtn);
+
+  // 2. Escape cancels without deleting and restores focus
+  uninstallBtn.click();
+  assert.equal(dialog.hasAttribute("open"), true);
+  dialog.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  assert.equal(dialog.hasAttribute("open"), false);
+  assert.equal(flipper.files.has(`${APPS_DIR}/GPIO/uart_terminal.fap`), true);
+  assert.equal(document.activeElement, uninstallBtn);
+
+  // 3. Confirming deletes the .fap
+  uninstallBtn.click();
+  okBtn.click();
+  await until(() => !flipper.files.has(`${APPS_DIR}/GPIO/uart_terminal.fap`), "app deleted after confirm");
 });
 

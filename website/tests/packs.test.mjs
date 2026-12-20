@@ -13,6 +13,7 @@ import {
   TMP_DIR,
   PackError,
   PackQueue,
+  isAbortError,
   supportsTarExtract,
   readInstalledManifests,
   getPackStatus,
@@ -252,4 +253,106 @@ test("PackQueue executes jobs sequentially in FIFO order", async () => {
   await Promise.all([p1, p2]);
   assert.deepEqual(order, ["start-1", "end-1", "start-2", "end-2"]);
   assert.equal(q.busy, false);
+});
+
+test("PackQueue.cancel removes pending jobs or aborts active job and cancelAll clears the queue", async () => {
+  const q = new PackQueue();
+  let release1;
+  let activeSignal = null;
+  let ran2 = false;
+  let ran3 = false;
+
+  const p1 = q.enqueue("one", "install", async (signal) => {
+    activeSignal = signal;
+    await new Promise((r) => {
+      release1 = r;
+      signal.addEventListener("abort", r, { once: true });
+    });
+    if (signal.aborted) {
+      const err = new Error("Cancelled");
+      err.name = "AbortError";
+      throw err;
+    }
+  });
+  const p2 = q.enqueue("two", "install", async () => {
+    ran2 = true;
+  });
+  const p3 = q.enqueue("three", "install", async () => {
+    ran3 = true;
+  });
+
+  assert.equal(q.totalCount, 3);
+  assert.equal(q.cancel("two"), true);
+  await assert.rejects(() => p2, (err) => isAbortError(err));
+  assert.equal(ran2, false);
+  assert.equal(q.isQueued("two"), false);
+  assert.equal(q.isActive("one"), true);
+  assert.equal(activeSignal.aborted, false);
+  assert.equal(q.totalCount, 2);
+
+  // cancelAll drops pending "three" and aborts active "one"
+  q.cancelAll();
+  assert.equal(activeSignal.aborted, true);
+  assert.equal(q.isCancelling("one"), true);
+  await assert.rejects(() => p3, (err) => isAbortError(err));
+  await assert.rejects(() => p1, (err) => isAbortError(err));
+  assert.equal(ran3, false);
+  assert.equal(q.busy, false);
+  assert.equal(q.totalCount, 0);
+  release1?.();
+});
+
+test("installPack aborts during fetch or after upload and cleans up /ext/.tmp/flipware while preserving existing pack", async () => {
+  const archiveBytes = enc.encode("fake-tar-gz-bytes");
+  const pack = {
+    id: "retro-pack",
+    name: "Retro Pack",
+    folders: ["Retro"],
+    files: [{ type: "pack_targz", url: "https://example.test/retro.tar.gz", sha256: sha(archiveBytes) }],
+  };
+
+  // 1. Abort during fetchArchive -> zero SD writes
+  const { flipper: f1, session: s1 } = await connect();
+  const ac1 = new AbortController();
+  await assert.rejects(
+    () =>
+      installPack(s1, pack, {
+        signal: ac1.signal,
+        fetchArchive: async (_url, _onProg, signal) => {
+          ac1.abort();
+          assert.equal(signal.aborted, true);
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          throw err;
+        },
+      }),
+    (err) => isAbortError(err),
+  );
+  assert.equal(f1.files.size, 0, "no files written when aborted during fetch");
+
+  // 2. Abort right after writeFile -> temp .tar.gz cleaned up and existing pack folder untouched
+  const { flipper: f2, session: s2 } = await connect();
+  f2.dirs.add(PACKS_DIR);
+  f2.dirs.add(`${PACKS_DIR}/Retro`);
+  f2.files.set(`${PACKS_DIR}/Retro/keep.txt`, enc.encode("existing"));
+  const ac2 = new AbortController();
+  const origWrite = s2.writeFile.bind(s2);
+  s2.writeFile = async (...args) => {
+    const res = await origWrite(...args);
+    ac2.abort();
+    return res;
+  };
+
+  await assert.rejects(
+    () =>
+      installPack(s2, pack, {
+        signal: ac2.signal,
+        fetchArchive: async () => archiveBytes,
+        installedManifest: { sha256: "old", folders: ["Retro"] },
+      }),
+    (err) => isAbortError(err),
+  );
+  assert.equal(f2.files.has(`${TMP_DIR}/retro-pack.tar.gz`), false, "temp archive must be deleted in finally");
+  assert.equal(f2.dirs.has(`${PACKS_DIR}/Retro`), true, "existing pack folder must remain intact");
+  assert.equal(dec.decode(f2.files.get(`${PACKS_DIR}/Retro/keep.txt`)), "existing");
 });

@@ -100,7 +100,10 @@
         </div>
 
         <div class="progress" id="progress" hidden>
-          <div class="bar" id="progress-bar" role="progressbar" aria-label="Transfer progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%"><span id="bar"></span></div>
+          <div class="progress-row">
+            <div class="bar" id="progress-bar" role="progressbar" aria-label="Transfer progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%"><span id="bar"></span></div>
+            <button type="button" class="btn btn-sm" id="cancel-transfer-btn" hidden>Cancel</button>
+          </div>
         </div>
         <p id="stage" class="small"></p>
         <p id="files-status" class="status" role="status"></p>

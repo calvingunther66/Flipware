@@ -19,6 +19,7 @@ import {
   installApp,
   uninstallApp,
 } from "../public/js/flipper/apps.js";
+import { isAbortError } from "../public/js/flipper/packs.js";
 
 const enc = new TextEncoder();
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
@@ -437,5 +438,63 @@ test("installApp leaves existing installed .fap untouched when update fails pre-
     (err) => err instanceof AppInstallError && err.code === "NO_FREE_SPACE",
   );
   assert.deepEqual(flipper.files.get(targetPath), oldBytes, "existing .fap must remain intact on NO_FREE_SPACE");
+  await session.stop();
+});
+
+test("installApp and uninstallApp honor AbortSignal without partial SD writes or unwanted deletes", async () => {
+  const { flipper, session } = await connectMock();
+  const bytes = enc.encode("\x7fELF-abort-test");
+  const app = {
+    id: "nfc_magic",
+    name: "NFC Magic",
+    category: "NFC",
+    sd_category: "NFC",
+    file: "nfc_magic.fap",
+    sha256: sha256(bytes),
+    md5: md5(bytes),
+  };
+
+  // 1. Abort during fetchBinary -> zero SD writes
+  const ac1 = new AbortController();
+  await assert.rejects(
+    () =>
+      installApp(session, app, {
+        signal: ac1.signal,
+        fetchBinary: async (_app, signal) => {
+          ac1.abort();
+          assert.equal(signal.aborted, true);
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          throw err;
+        },
+      }),
+    (err) => isAbortError(err),
+  );
+  assert.equal(flipper.files.size, 0);
+
+  // 2. Abort after mkdir before writeFile -> no .fap written
+  const ac2 = new AbortController();
+  const origMkdir = session.mkdir.bind(session);
+  session.mkdir = async (...args) => {
+    const res = await origMkdir(...args);
+    ac2.abort();
+    return res;
+  };
+  await assert.rejects(
+    () => installApp(session, app, { signal: ac2.signal, fetchBinary: async () => bytes }),
+    (err) => isAbortError(err),
+  );
+  assert.equal(flipper.files.has(`${APPS_DIR}/NFC/nfc_magic.fap`), false);
+
+  // 3. Pre-aborted uninstallApp does not delete existing .fap
+  const target = `${APPS_DIR}/NFC/nfc_magic.fap`;
+  flipper.files.set(target, bytes);
+  const ac3 = new AbortController();
+  ac3.abort();
+  await assert.rejects(
+    () => uninstallApp(session, app, { signal: ac3.signal }),
+    (err) => isAbortError(err),
+  );
+  assert.equal(flipper.files.has(target), true);
   await session.stop();
 });
