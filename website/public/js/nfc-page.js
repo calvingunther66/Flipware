@@ -179,17 +179,17 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
     return false;
   }
 
-  function clearManualFieldError(input) {
+  function clearFieldError(input, statusId) {
     if (!input) return;
     input.removeAttribute("aria-invalid");
-    if (input.getAttribute("aria-describedby") === "manual-status") {
+    if (input.getAttribute("aria-describedby") === statusId) {
       input.removeAttribute("aria-describedby");
     }
   }
 
   function clearAllManualFieldErrors() {
     for (const id of Object.values(MANUAL_FIELD_IDS)) {
-      clearManualFieldError($(id));
+      clearFieldError($(id), "manual-status");
     }
   }
 
@@ -704,10 +704,19 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
     event.preventDefault();
     if (state.busy) return;
 
-    const raw = $("paste-log")?.value || "";
+    const pasteLog = $("paste-log");
+    clearFieldError(pasteLog, "paste-status");
+    const raw = pasteLog?.value || "";
     const entries = parseMfkey32Log(raw);
     if (entries.length === 0) {
+      if (pasteLog) {
+        pasteLog.setAttribute("aria-invalid", "true");
+        pasteLog.setAttribute("aria-describedby", "paste-status");
+      }
       setStatus("paste-status", "Paste at least one line from .mfkey32.log first.", "warn");
+      if (pasteLog && typeof pasteLog.focus === "function") {
+        pasteLog.focus();
+      }
       return;
     }
 
@@ -837,7 +846,7 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
   for (const id of Object.values(MANUAL_FIELD_IDS)) {
     const input = $(id);
     if (input) {
-      input.addEventListener("input", () => clearManualFieldError(input));
+      input.addEventListener("input", () => clearFieldError(input, "manual-status"));
     }
   }
   if ($("manual-clear-btn")) {
@@ -851,9 +860,16 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
   if ($("paste-form")) {
     $("paste-form").addEventListener("submit", runPastedLogRecovery);
   }
+  const pasteLog = $("paste-log");
+  if (pasteLog) {
+    pasteLog.addEventListener("input", () => clearFieldError(pasteLog, "paste-status"));
+  }
   if ($("paste-clear-btn")) {
     $("paste-clear-btn").addEventListener("click", () => {
-      if ($("paste-log")) $("paste-log").value = "";
+      if (pasteLog) {
+        pasteLog.value = "";
+        clearFieldError(pasteLog, "paste-status");
+      }
       setStatus("paste-status", "");
     });
   }
