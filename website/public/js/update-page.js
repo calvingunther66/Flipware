@@ -74,7 +74,11 @@ const state = {
   updating: false,
   busy: false,
   requestedTag: "",
+  requestedChannel: "",
+  invalidChannel: "",
   missingTag: "",
+  customUrl: "",
+  customUrlError: "",
   userDisconnected: false,
   polling: false,
   pollTimer: null,
@@ -101,15 +105,73 @@ function saveSelectedRelease(tag) {
   }
 }
 
-function updateUrlTag(tag) {
+function parseChannelParam(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return { channel: "", invalid: "" };
+  const normalized = trimmed.toLowerCase();
+  if (normalized === "release" || normalized === "dev") {
+    return { channel: normalized, invalid: "" };
+  }
+  return { channel: "", invalid: trimmed };
+}
+
+function validateCustomPackageUrl(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return { url: "", error: "" };
+  let parsed;
   try {
-    const url = new URL(window.location.href);
-    if (tag) url.searchParams.set("tag", tag);
-    else url.searchParams.delete("tag");
-    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      url: "",
+      error: "The custom package URL is invalid. Use an HTTPS link to a .tgz update package, or upload a local .tgz file instead.",
+    };
+  }
+  const isHttps = parsed.protocol === "https:";
+  const isLocalHttp =
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]");
+  if (!isHttps && !isLocalHttp) {
+    return {
+      url: "",
+      error: `Custom package URL must use HTTPS (got "${parsed.protocol}"). Choose a release or upload a local .tgz file instead.`,
+    };
+  }
+  return { url: parsed.href, error: "" };
+}
+
+function customPackageLabel(url) {
+  try {
+    const parsed = new URL(url);
+    const segment = parsed.pathname.split("/").filter(Boolean).pop();
+    if (segment) return decodeURIComponent(segment);
+  } catch {
+    // Fall back to a generic label if decoding fails.
+  }
+  return "custom package";
+}
+
+function updateUrlParams({ channel, tag, url } = {}) {
+  try {
+    const nextUrl = new URL(window.location.href);
+    const entries = [
+      ["channel", channel],
+      ["tag", tag],
+      ["url", url],
+    ];
+    for (const [key, value] of entries) {
+      if (value === undefined) continue;
+      if (value) nextUrl.searchParams.set(key, value);
+      else nextUrl.searchParams.delete(key);
+    }
+    window.history.replaceState(null, "", nextUrl.pathname + nextUrl.search + nextUrl.hash);
   } catch {
     // Ignore history errors in restricted environments.
   }
+}
+
+function updateUrlTag(tag) {
+  updateUrlParams({ channel: null, tag: tag || null, url: null });
 }
 
 function parseVersion(tag) {
@@ -289,8 +351,9 @@ function refresh() {
   const problems = state.device ? checkFit(state.device, state.pkg) : [];
   if (state.device && problems.length) setStatus("install-status", problems.join(" "), "bad");
   else if (!state.busy && !state.polling && !$("install-status").dataset.sticky) setStatus("install-status", "");
-  const ready = state.pkg || (fromRelease() && selectedRelease());
-  const cmp = state.device && fromRelease() ? compareFirmware(state.device, selectedRelease()) : null;
+  const usingCustomUrl = !!(fromRelease() && (state.customUrl || state.customUrlError));
+  const ready = state.pkg || (fromRelease() && !usingCustomUrl && selectedRelease());
+  const cmp = state.device && fromRelease() && !usingCustomUrl ? compareFirmware(state.device, selectedRelease()) : null;
   const vs = $("version-status");
   if (vs) {
     if (cmp) {
@@ -731,6 +794,44 @@ async function prepareRelease() {
   return pkg;
 }
 
+async function prepareCustomUrlPackage(url) {
+  const label = customPackageLabel(url);
+  const cacheKey = `url:${url}`;
+  const readyMsg = `Custom package ${label} ready from ${url}. Unverified source: packages from custom URLs aren't checked against an official release checksum.`;
+  if (state.downloaded.has(cacheKey)) {
+    const cached = state.downloaded.get(cacheKey);
+    setStatus("package-status", readyMsg, "warn");
+    return cached;
+  }
+  let downloadActive = true;
+  let bytes;
+  try {
+    bytes = await fetchWithProgress(url, 0, (got, total) => {
+      if (!downloadActive) return;
+      const pct = total ? Math.floor((got / total) * 100) : null;
+      const text = `Downloading ${label}: ${total ? pct + "%" : mb(got)}`;
+      progressScheduler.schedule("download", { stage: text, percent: pct });
+    });
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new InstallError(
+        `Couldn't download custom package from ${url} (blocked by CORS or network error). Download the .tgz file and upload it as a local package instead.`,
+      );
+    }
+    throw new InstallError(
+      `Couldn't download custom package from ${url} (${err.message}). Check the URL, or download the .tgz file and upload it as a local package instead.`,
+    );
+  } finally {
+    downloadActive = false;
+    progressScheduler.cancel("download");
+  }
+  const pkg = await unpack(bytes, label);
+  setStatus("package-status", readyMsg, "warn");
+  track("installer_package", { source: "url" });
+  state.downloaded.set(cacheKey, pkg);
+  return pkg;
+}
+
 async function prepareFile(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const pkg = await unpack(bytes, file.name);
@@ -751,13 +852,25 @@ async function preparePackage() {
       const f = $("file").files[0];
       if (!f) return;
       pkg = await prepareFile(f);
+    } else if (state.customUrlError) {
+      setStatus("package-status", state.customUrlError, "bad");
+      return;
+    } else if (state.customUrl) {
+      pkg = await prepareCustomUrlPackage(state.customUrl);
     } else {
       const r = selectedRelease();
       pkg = r ? state.downloaded.get(packageCacheKey(r)) || null : null;
       if (r && !pkg) {
+        const warnings = [];
+        if (state.invalidChannel) {
+          warnings.push(`Unknown channel "${state.invalidChannel}" ignored; using ${state.channel} channel.`);
+        }
         if (state.missingTag && state.channel !== "dev") {
+          warnings.push(`Release "${state.missingTag}" wasn't found; showing ${r.name} instead.`);
+        }
+        if (warnings.length) {
           const suffix = state.usbSupported ? " It's downloaded and checked when you press Install." : "";
-          setStatus("package-status", `Release "${state.missingTag}" wasn't found; showing ${r.name} instead.${suffix}`, "warn");
+          setStatus("package-status", `${warnings.join(" ")}${suffix}`, "warn");
         } else if (state.usbSupported) {
           setStatus("package-status", "It's downloaded and checked when you press Install.");
         }
@@ -768,7 +881,11 @@ async function preparePackage() {
   } catch (e) {
     if (job !== packageJob) return;
     log("error", e.stack || e.message);
-    setStatus("package-status", e.message, "bad");
+    const options =
+      fromRelease() && state.customUrl
+        ? { actions: [{ label: "Retry", onClick: () => preparePackage() }] }
+        : {};
+    setStatus("package-status", e.message, "bad", options);
   }
   refresh();
 }
@@ -1144,8 +1261,13 @@ async function install() {
       refresh();
       try {
         if (!state.pkg && fromRelease()) {
-          setStatus("install-status", "Downloading the release…");
-          state.pkg = await prepareRelease();
+          if (state.customUrl) {
+            setStatus("install-status", "Downloading the custom package…");
+            state.pkg = await prepareCustomUrlPackage(state.customUrl);
+          } else {
+            setStatus("install-status", "Downloading the release…");
+            state.pkg = await prepareRelease();
+          }
         }
         if (!state.pkg) throw new InstallError("Choose the firmware first.");
         const problems = checkFit(state.device, state.pkg);
@@ -1187,7 +1309,7 @@ async function install() {
           setProgress(0, { immediate: true });
         }
         setStatus("install-status", "Installing. Keep the Flipper plugged in and this tab open.");
-        track("installer_start", { source: fromRelease() ? "release" : "file" });
+        track("installer_start", { source: !fromRelease() ? "file" : state.customUrl ? "url" : "release" });
         await installPackage(state.session, state.pkg, {
           hardwareRegion: state.device.region,
           onStage: (s) => {
@@ -1667,7 +1789,14 @@ function init() {
     if ($("step-install")) $("step-install").hidden = true;
     track("installer_unsupported", { client: mobile ? "mobile" : "desktop" });
   }
-  state.requestedTag = new URLSearchParams(window.location.search).get("tag") || "";
+  const params = new URLSearchParams(window.location.search);
+  state.requestedTag = params.get("tag") || "";
+  const parsedChannel = parseChannelParam(params.get("channel"));
+  state.requestedChannel = parsedChannel.channel;
+  state.invalidChannel = parsedChannel.invalid;
+  const parsedUrl = validateCustomPackageUrl(params.get("url"));
+  state.customUrl = parsedUrl.url;
+  state.customUrlError = parsedUrl.error;
   for (const r of document.querySelectorAll('input[name="source"]')) {
     r.addEventListener("change", () => {
       const file = r.value === "file" && r.checked;
@@ -1679,16 +1808,30 @@ function init() {
   }
   for (const btn of document.querySelectorAll(".channel-btn")) {
     btn.addEventListener("click", () => {
-      if (state.busy || btn.dataset.channel === state.channel) return;
+      const targetChannel = btn.dataset.channel === "dev" ? "dev" : "release";
+      const hadCustomUrl = !!(state.customUrl || state.customUrlError);
+      if (state.busy || (targetChannel === state.channel && !hadCustomUrl)) return;
       state.missingTag = "";
-      setChannel(btn.dataset.channel, { persist: true });
+      state.invalidChannel = "";
+      state.customUrl = "";
+      state.customUrlError = "";
+      setChannel(targetChannel, { persist: true });
+      if (targetChannel === "dev") {
+        updateUrlParams({ channel: "dev", tag: null, url: null });
+      } else {
+        const r = selectedRelease();
+        updateUrlParams({ channel: "release", tag: r?.tag || null, url: null });
+      }
       preparePackage();
     });
   }
-  setChannel(readSavedChannel(), { persist: false });
+  setChannel(state.requestedChannel || readSavedChannel(), { persist: false });
   $("show-pre").addEventListener("change", () => {
     const before = $("release").value;
     state.missingTag = "";
+    state.invalidChannel = "";
+    state.customUrl = "";
+    state.customUrlError = "";
     fillReleases();
     const after = selectedRelease()?.tag || "";
     if (after && after !== before) {
@@ -1699,6 +1842,9 @@ function init() {
   });
   $("release").addEventListener("change", () => {
     state.missingTag = "";
+    state.invalidChannel = "";
+    state.customUrl = "";
+    state.customUrlError = "";
     const r = selectedRelease();
     if (r) {
       saveSelectedRelease(r.tag);
@@ -1784,7 +1930,9 @@ function init() {
   });
   connection.bindLifecycle();
   refresh();
-  loadReleases().then((ok) => ok && preparePackage());
+  loadReleases().then((ok) => {
+    if (ok || state.customUrl || state.customUrlError) preparePackage();
+  });
   if (state.usbSupported) tryAutoConnect();
 }
 
