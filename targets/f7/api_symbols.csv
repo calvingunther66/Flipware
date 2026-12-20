@@ -8,6 +8,7 @@ Header,+,applications/services/bt/bt_service/bt_keys_storage.h,,
 Header,+,applications/services/cli/cli.h,,
 Header,+,applications/services/cli/cli_vcp.h,,
 Header,+,applications/services/coproc/coproc.h,,
+Header,+,applications/services/desktop/helpers/host_auth.h,,
 Header,+,applications/services/dialogs/dialogs.h,,
 Header,+,applications/services/dolphin/dolphin.h,,
 Header,+,applications/services/expansion/expansion.h,,
@@ -2102,6 +2103,14 @@ Function,+,hex_char_to_hex_nibble,_Bool,"char, uint8_t*"
 Function,+,hex_char_to_uint8,_Bool,"char, char, uint8_t*"
 Function,+,hex_chars_to_uint64,_Bool,"const char*, uint64_t*"
 Function,+,hex_chars_to_uint8,_Bool,"const char*, uint8_t*"
+Function,-,host_auth_backoff_clear,void,
+Function,+,host_auth_forget_all,_Bool,
+Function,-,host_auth_init,void,
+Function,+,host_auth_is_enrolled,_Bool,
+Function,+,host_auth_list_hosts,HostAuthStatus,"HostAuthHostInfo*, size_t, size_t*"
+Function,-,host_auth_new_epoch,uint32_t,uint32_t
+Function,-,host_auth_on_unlock,void,
+Function,+,host_auth_revoke_host,HostAuthStatus,const uint8_t*
 Function,+,hsv2rgb,void,"const HsvColor*, RgbColor*"
 Function,+,hsvcmp,int,"const HsvColor*, const HsvColor*"
 Function,-,hypot,double,"double, double"

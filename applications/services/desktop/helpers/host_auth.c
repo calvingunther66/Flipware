@@ -26,24 +26,21 @@
 #define HOST_AUTH_TMP_PATH HOST_AUTH_KEYS_TMP_PATH
 
 #define HOST_AUTH_CLI_STACK  (5 * 1024)
+#define HOST_AUTH_OP_STACK   (3 * 1024)
 #define HOST_AUTH_CORE2_WAIT (50) /**< x 100 ms */
 
 #define HOST_AUTH_CONFIRM_TIMEOUT_S (60u)
 
 // The four registers live in the RTC backup domain, next to the PIN fail counter
 _Static_assert(FuriHalRtcRegisterMAX <= 20, "RTC backup registers exhausted");
+_Static_assert(HOST_AUTH_MAX_HOSTS == HOST_AUTH_MAX_KEYS, "host count mismatch");
+_Static_assert(HOST_AUTH_HOST_LABEL_LEN == HOST_AUTH_LABEL_LEN, "label length mismatch");
+_Static_assert(
+    HOST_AUTH_HOST_FINGERPRINT_LEN == HOST_AUTH_FINGERPRINT_LEN,
+    "fingerprint length mismatch");
 
 // CBC-MAC IV. Doubles as domain separation from other users of the unique key.
 static const uint8_t host_auth_mac_iv[16] = "hostauth-mac-v2";
-
-typedef enum {
-    HostAuthLoadOk,
-    HostAuthLoadMissing,
-    HostAuthLoadStorage,
-    HostAuthLoadEnclave,
-    HostAuthLoadIntegrity, /**< Bad length, bad MAC or bad structure */
-    HostAuthLoadRollback, /**< Genuine file, but not the current one */
-} HostAuthLoadResult;
 
 typedef struct {
     FuriMutex* mutex;
@@ -53,6 +50,18 @@ typedef struct {
 } HostAuthState;
 
 static HostAuthState* host_auth_state = NULL;
+
+static void host_auth_lock(void) {
+    if(host_auth_state) {
+        furi_check(furi_mutex_acquire(host_auth_state->mutex, FuriWaitForever) == FuriStatusOk);
+    }
+}
+
+static void host_auth_unlock(void) {
+    if(host_auth_state) {
+        furi_mutex_release(host_auth_state->mutex);
+    }
+}
 
 // =============
 // RTC registers
@@ -108,17 +117,17 @@ static bool
     return ok;
 }
 
-static HostAuthLoadResult
+static HostAuthStatus
     host_auth_read_file(Storage* storage, const char* path, HostAuthRecord* record) {
     memset(record, 0, sizeof(*record));
-    if(!storage_file_exists(storage, path)) return HostAuthLoadMissing;
+    if(!storage_file_exists(storage, path)) return HostAuthStatusMissing;
 
     uint8_t* buf = malloc(HOST_AUTH_FILE_LEN);
-    HostAuthLoadResult result = HostAuthLoadIntegrity;
+    HostAuthStatus result = HostAuthStatusIntegrity;
     File* file = storage_file_alloc(storage);
     do {
         if(!storage_file_open(file, path, FSAM_READ, FSOM_OPEN_EXISTING)) {
-            result = HostAuthLoadStorage;
+            result = HostAuthStatusStorage;
             break;
         }
         // Exactly FILE_LEN bytes, nothing more
@@ -127,7 +136,7 @@ static HostAuthLoadResult
 
         uint8_t mac[HOST_AUTH_MAC_LEN];
         if(!host_auth_mac(buf, mac)) {
-            result = HostAuthLoadEnclave;
+            result = HostAuthStatusEnclave;
             break;
         }
         if(!host_auth_ct_equal(mac, buf + HOST_AUTH_RECORD_LEN, HOST_AUTH_MAC_LEN)) break;
@@ -135,40 +144,40 @@ static HostAuthLoadResult
         // Old copies (an updater backup, a file copied back) carry an old epoch
         if(!host_auth_epoch_matches(
                record->epoch, furi_hal_rtc_get_register(FuriHalRtcRegisterHostAuthEpoch))) {
-            result = HostAuthLoadRollback;
+            result = HostAuthStatusRollback;
             break;
         }
-        result = HostAuthLoadOk;
+        result = HostAuthStatusOk;
     } while(0);
     storage_file_close(file);
     storage_file_free(file);
-    if(result != HostAuthLoadOk) memset(record, 0, sizeof(*record));
+    if(result != HostAuthStatusOk) memset(record, 0, sizeof(*record));
     memset(buf, 0, HOST_AUTH_FILE_LEN);
     free(buf);
     return result;
 }
 
-static HostAuthFileState host_auth_file_state(HostAuthLoadResult result) {
+static HostAuthFileState host_auth_file_state(HostAuthStatus result) {
     switch(result) {
-    case HostAuthLoadOk:
+    case HostAuthStatusOk:
         return HostAuthFileOk;
-    case HostAuthLoadMissing:
+    case HostAuthStatusMissing:
         return HostAuthFileMissing;
-    case HostAuthLoadIntegrity:
+    case HostAuthStatusIntegrity:
         return HostAuthFileInvalid;
-    case HostAuthLoadRollback:
+    case HostAuthStatusRollback:
         return HostAuthFileStale;
     default:
         return HostAuthFileUnreadable;
     }
 }
 
-static HostAuthLoadResult host_auth_load(HostAuthRecord* record) {
+static HostAuthStatus host_auth_load(HostAuthRecord* record) {
     Storage* storage = furi_record_open(RECORD_STORAGE);
-    HostAuthLoadResult result = host_auth_read_file(storage, HOST_AUTH_PATH, record);
+    HostAuthStatus result = host_auth_read_file(storage, HOST_AUTH_PATH, record);
     HostAuthFileState tmp_state = HostAuthFileMissing;
     HostAuthRecord* tmp = NULL;
-    if(result != HostAuthLoadOk && storage_file_exists(storage, HOST_AUTH_TMP_PATH)) {
+    if(result != HostAuthStatusOk && storage_file_exists(storage, HOST_AUTH_TMP_PATH)) {
         tmp = malloc(sizeof(HostAuthRecord));
         tmp_state = host_auth_file_state(host_auth_read_file(storage, HOST_AUTH_TMP_PATH, tmp));
     }
@@ -184,7 +193,7 @@ static HostAuthLoadResult host_auth_load(HostAuthRecord* record) {
         storage_common_remove(storage, HOST_AUTH_PATH);
         storage_common_rename(storage, HOST_AUTH_TMP_PATH, HOST_AUTH_PATH);
         FURI_LOG_I(TAG, "Recovered the key file from an interrupted save");
-        result = HostAuthLoadOk;
+        result = HostAuthStatusOk;
         break;
     default:
         memset(record, 0, sizeof(*record));
@@ -199,6 +208,27 @@ static HostAuthLoadResult host_auth_load(HostAuthRecord* record) {
     return result;
 }
 
+static bool host_auth_forget_all_locked(void) {
+    // Kill every copy first, then delete: a failed delete leaves a dead file
+    furi_hal_rtc_set_register(
+        FuriHalRtcRegisterHostAuthEpoch,
+        host_auth_new_epoch(furi_hal_rtc_get_register(FuriHalRtcRegisterHostAuthEpoch)));
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    storage_common_remove(storage, HOST_AUTH_TMP_PATH);
+    storage_common_remove(storage, HOST_AUTH_PATH);
+    bool gone = !storage_file_exists(storage, HOST_AUTH_PATH) &&
+                !storage_file_exists(storage, HOST_AUTH_TMP_PATH);
+    furi_record_close(RECORD_STORAGE);
+    return gone;
+}
+
+bool host_auth_forget_all(void) {
+    host_auth_lock();
+    bool gone = host_auth_forget_all_locked();
+    host_auth_unlock();
+    return gone;
+}
+
 /**
  * Write the record under a fresh epoch. Order matters for crash safety:
  * 1. write the tmp file with the new epoch (main file still current),
@@ -207,7 +237,7 @@ static HostAuthLoadResult host_auth_load(HostAuthRecord* record) {
  * Every save moves the epoch, so every older copy of the file stops loading.
  */
 static bool host_auth_save(HostAuthRecord* record) {
-    if(record->count == 0) return host_auth_forget_all();
+    if(record->count == 0) return host_auth_forget_all_locked();
 
     uint32_t old_epoch = furi_hal_rtc_get_register(FuriHalRtcRegisterHostAuthEpoch);
     record->epoch = host_auth_new_epoch(old_epoch);
@@ -259,28 +289,122 @@ static bool host_auth_device_locked(void) {
     return locked;
 }
 
-static void host_auth_print_load_error(HostAuthLoadResult result) {
+static void host_auth_print_load_error(HostAuthStatus result) {
     switch(result) {
-    case HostAuthLoadMissing:
+    case HostAuthStatusMissing:
         printf("hostauth-error no-keys\r\n");
         break;
-    case HostAuthLoadEnclave:
+    case HostAuthStatusEnclave:
         printf("hostauth-error enclave\r\n");
         break;
-    case HostAuthLoadIntegrity:
+    case HostAuthStatusIntegrity:
         // Edited, copied from another device, or the radio core's key store
         // was reset. Unlock with the PIN and re-enroll.
         printf("hostauth-error integrity\r\n");
         break;
-    case HostAuthLoadRollback:
+    case HostAuthStatusRollback:
         // A genuine but outdated copy (restored backup), or the RTC backup
         // registers were cleared (battery fully drained, factory reset)
         printf("hostauth-error rollback\r\n");
+        break;
+    case HostAuthStatusNotFound:
+        printf("hostauth-error not-found\r\n");
         break;
     default:
         printf("hostauth-error storage\r\n");
         break;
     }
+}
+
+static HostAuthStatus
+    host_auth_list_hosts_locked(HostAuthHostInfo* hosts, size_t max_hosts, size_t* out_count) {
+    if(out_count) *out_count = 0;
+    HostAuthRecord* record = malloc(sizeof(HostAuthRecord));
+    HostAuthStatus status = host_auth_load(record);
+    if(status == HostAuthStatusOk) {
+        size_t count = record->count;
+        if(hosts) {
+            if(count > max_hosts) count = max_hosts;
+            for(size_t i = 0; i < count; i++) {
+                strlcpy(hosts[i].label, record->keys[i].label, sizeof(hosts[i].label));
+                host_auth_fingerprint(record->keys[i].pubkey, hosts[i].fp);
+                hosts[i].require_uv = (record->keys[i].flags & HOST_AUTH_KEY_REQUIRE_UV) != 0;
+            }
+        }
+        if(out_count) *out_count = count;
+    }
+    memset(record, 0, sizeof(*record));
+    free(record);
+    return status;
+}
+
+static HostAuthStatus
+    host_auth_revoke_host_locked(const uint8_t fp[HOST_AUTH_FINGERPRINT_LEN], uint8_t* left_out) {
+    HostAuthRecord* record = malloc(sizeof(HostAuthRecord));
+    HostAuthStatus status = host_auth_load(record);
+    if(status == HostAuthStatusOk) {
+        if(!host_auth_record_remove(record, fp)) {
+            status = HostAuthStatusNotFound;
+        } else if(!host_auth_save(record)) {
+            status = HostAuthStatusStorage;
+        } else if(left_out) {
+            *left_out = record->count;
+        }
+    }
+    memset(record, 0, sizeof(*record));
+    free(record);
+    return status;
+}
+
+typedef struct {
+    bool is_revoke;
+    HostAuthHostInfo* hosts;
+    size_t max_hosts;
+    size_t* out_count;
+    const uint8_t* fp;
+    HostAuthStatus status;
+} HostAuthOpCtx;
+
+static int32_t host_auth_op_thread(void* context) {
+    HostAuthOpCtx* ctx = context;
+    host_auth_lock();
+    if(ctx->is_revoke) {
+        ctx->status = host_auth_revoke_host_locked(ctx->fp, NULL);
+    } else {
+        ctx->status = host_auth_list_hosts_locked(ctx->hosts, ctx->max_hosts, ctx->out_count);
+    }
+    host_auth_unlock();
+    return 0;
+}
+
+static HostAuthStatus host_auth_run_op(HostAuthOpCtx* ctx) {
+    FuriThread* thread =
+        furi_thread_alloc_ex("HostAuthOp", HOST_AUTH_OP_STACK, host_auth_op_thread, ctx);
+    furi_thread_start(thread);
+    furi_thread_join(thread);
+    furi_thread_free(thread);
+    return ctx->status;
+}
+
+HostAuthStatus host_auth_list_hosts(HostAuthHostInfo* hosts, size_t max_hosts, size_t* out_count) {
+    HostAuthOpCtx ctx = {
+        .is_revoke = false,
+        .hosts = hosts,
+        .max_hosts = max_hosts,
+        .out_count = out_count,
+        .status = HostAuthStatusStorage,
+    };
+    return host_auth_run_op(&ctx);
+}
+
+HostAuthStatus host_auth_revoke_host(const uint8_t* fp) {
+    if(!fp) return HostAuthStatusNotFound;
+    HostAuthOpCtx ctx = {
+        .is_revoke = true,
+        .fp = fp,
+        .status = HostAuthStatusStorage,
+    };
+    return host_auth_run_op(&ctx);
 }
 
 static void host_auth_format_fp(const uint8_t pubkey[HOST_AUTH_PUBKEY_LEN], char out[17]) {
@@ -430,7 +554,9 @@ static void host_auth_cmd_info(void) {
     bool locked = host_auth_device_locked();
 
     HostAuthRecord* record = malloc(sizeof(HostAuthRecord));
-    HostAuthLoadResult result = host_auth_load(record);
+    host_auth_lock();
+    HostAuthStatus result = host_auth_load(record);
+    host_auth_unlock();
     printf(
         "hostauth-info v=%u uid=%s rp=%s locked=%d pin=%d keys=%u status=%s\r\n",
         (unsigned)HOST_AUTH_PROTOCOL_VERSION,
@@ -438,13 +564,13 @@ static void host_auth_cmd_info(void) {
         HOST_AUTH_RP_ID,
         locked,
         desktop_pin_code_is_set(),
-        result == HostAuthLoadOk ? record->count : 0u,
-        result == HostAuthLoadOk      ? "ok" :
-        result == HostAuthLoadMissing ? "none" :
-                                        "error");
+        result == HostAuthStatusOk ? record->count : 0u,
+        result == HostAuthStatusOk      ? "ok" :
+        result == HostAuthStatusMissing ? "none" :
+                                          "error");
 
     // Labels and fingerprints stay private while locked
-    if(!locked && result == HostAuthLoadOk) {
+    if(!locked && result == HostAuthStatusOk) {
         for(uint8_t i = 0; i < record->count; i++) {
             char fp_hex[17];
             host_auth_format_fp(record->keys[i].pubkey, fp_hex);
@@ -548,9 +674,13 @@ static void host_auth_cmd_response(const HostAuthCommand* cmd) {
     }
 
     HostAuthRecord* record = malloc(sizeof(HostAuthRecord));
+    bool verified = false;
+    char fp_hex[17] = {0};
+    char label[HOST_AUTH_LABEL_LEN] = {0};
+    host_auth_lock();
     do {
-        HostAuthLoadResult load = host_auth_load(record);
-        if(load != HostAuthLoadOk) {
+        HostAuthStatus load = host_auth_load(record);
+        if(load != HostAuthStatusOk) {
             host_auth_print_load_error(load);
             break;
         }
@@ -584,9 +714,13 @@ static void host_auth_cmd_response(const HostAuthCommand* cmd) {
         }
 
         host_auth_backoff_clear();
-        char fp_hex[17];
         host_auth_format_fp(key->pubkey, fp_hex);
-        FURI_LOG_I(TAG, "Signed in: %s", key->label);
+        strlcpy(label, key->label, sizeof(label));
+        verified = true;
+    } while(0);
+    host_auth_unlock();
+    if(verified) {
+        FURI_LOG_I(TAG, "Signed in: %s", label);
         Desktop* desktop = furi_record_open(RECORD_DESKTOP);
         if(desktop_api_is_locked(desktop)) {
             // Print first: unlocking restarts this shell in full mode
@@ -597,7 +731,7 @@ static void host_auth_cmd_response(const HostAuthCommand* cmd) {
             printf("hostauth-ok verified fp=%s\r\n", fp_hex);
         }
         furi_record_close(RECORD_DESKTOP);
-    } while(0);
+    }
     memset(binding, 0, sizeof(binding));
     free(record);
 }
@@ -605,8 +739,10 @@ static void host_auth_cmd_response(const HostAuthCommand* cmd) {
 static void host_auth_cmd_enroll(const HostAuthCommand* cmd) {
     HostAuthRecord* record = malloc(sizeof(HostAuthRecord));
     do {
-        HostAuthLoadResult result = host_auth_load(record);
-        if(result != HostAuthLoadOk && result != HostAuthLoadMissing) {
+        host_auth_lock();
+        HostAuthStatus result = host_auth_load(record);
+        host_auth_unlock();
+        if(result != HostAuthStatusOk && result != HostAuthStatusMissing) {
             // Don't silently replace a record we can't verify; revoke all first
             host_auth_print_load_error(result);
             break;
@@ -639,7 +775,10 @@ static void host_auth_cmd_enroll(const HostAuthCommand* cmd) {
             printf("hostauth-error locked\r\n");
             break;
         }
-        if(!host_auth_save(record)) {
+        host_auth_lock();
+        bool saved = host_auth_save(record);
+        host_auth_unlock();
+        if(!saved) {
             printf("hostauth-error storage\r\n");
             break;
         }
@@ -660,18 +799,15 @@ static void host_auth_cmd_revoke(const HostAuthCommand* cmd) {
         return;
     }
 
-    HostAuthRecord* record = malloc(sizeof(HostAuthRecord));
-    HostAuthLoadResult result = host_auth_load(record);
-    if(result != HostAuthLoadOk) {
-        host_auth_print_load_error(result);
-    } else if(!host_auth_record_remove(record, cmd->revoke.fp)) {
-        printf("hostauth-error not-found\r\n");
-    } else if(!host_auth_save(record)) {
-        printf("hostauth-error storage\r\n");
+    uint8_t left = 0;
+    host_auth_lock();
+    HostAuthStatus status = host_auth_revoke_host_locked(cmd->revoke.fp, &left);
+    host_auth_unlock();
+    if(status == HostAuthStatusOk) {
+        printf("hostauth-ok revoked n=1 left=%u\r\n", (unsigned)left);
     } else {
-        printf("hostauth-ok revoked n=1 left=%u\r\n", (unsigned)record->count);
+        host_auth_print_load_error(status);
     }
-    free(record);
 }
 
 static void host_auth_print_usage(void) {

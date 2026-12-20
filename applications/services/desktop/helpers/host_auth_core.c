@@ -395,28 +395,30 @@ bool host_auth_record_parse(const uint8_t in[HOST_AUTH_RECORD_LEN], HostAuthReco
     uint32_t epoch = host_auth_get_u32_be(in + 8);
     if(epoch == 0) return false;
 
-    HostAuthRecord parsed;
-    memset(&parsed, 0, sizeof(parsed));
     for(uint8_t i = 0; i < HOST_AUTH_MAX_KEYS; i++) {
         const uint8_t* entry = in + HOST_AUTH_HEADER_LEN + i * HOST_AUTH_KEY_ENTRY_LEN;
         if(i >= in[5]) {
-            if(!host_auth_all_zero(entry, HOST_AUTH_KEY_ENTRY_LEN)) return false;
+            if(!host_auth_all_zero(entry, HOST_AUTH_KEY_ENTRY_LEN)) {
+                memset(record, 0, sizeof(*record));
+                return false;
+            }
             continue;
         }
-        if(entry[HOST_AUTH_E_INUSE] != 1) return false;
-        if(entry[HOST_AUTH_E_FLAGS] & ~HOST_AUTH_KEY_REQUIRE_UV) return false;
-        if(!host_auth_label_is_valid(entry + HOST_AUTH_E_LABEL)) return false;
-        if(!host_auth_all_zero(entry + HOST_AUTH_E_PAD, 3)) return false;
-        if(!host_auth_pubkey_is_valid(entry)) return false;
+        if(entry[HOST_AUTH_E_INUSE] != 1 ||
+           (entry[HOST_AUTH_E_FLAGS] & ~HOST_AUTH_KEY_REQUIRE_UV) ||
+           !host_auth_label_is_valid(entry + HOST_AUTH_E_LABEL) ||
+           !host_auth_all_zero(entry + HOST_AUTH_E_PAD, 3) || !host_auth_pubkey_is_valid(entry)) {
+            memset(record, 0, sizeof(*record));
+            return false;
+        }
 
-        memcpy(parsed.keys[i].pubkey, entry, HOST_AUTH_PUBKEY_LEN);
-        parsed.keys[i].flags = entry[HOST_AUTH_E_FLAGS];
-        parsed.keys[i].sign_count = host_auth_get_u32_be(entry + HOST_AUTH_E_COUNT);
-        memcpy(parsed.keys[i].label, entry + HOST_AUTH_E_LABEL, HOST_AUTH_LABEL_LEN);
+        memcpy(record->keys[i].pubkey, entry, HOST_AUTH_PUBKEY_LEN);
+        record->keys[i].flags = entry[HOST_AUTH_E_FLAGS];
+        record->keys[i].sign_count = host_auth_get_u32_be(entry + HOST_AUTH_E_COUNT);
+        memcpy(record->keys[i].label, entry + HOST_AUTH_E_LABEL, HOST_AUTH_LABEL_LEN);
     }
-    parsed.count = in[5];
-    parsed.epoch = epoch;
-    *record = parsed;
+    record->count = in[5];
+    record->epoch = epoch;
     return true;
 }
 
