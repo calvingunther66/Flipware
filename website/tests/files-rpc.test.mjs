@@ -34,7 +34,11 @@ test("tar + gzip + createTgz round-trip cleanly with gunzip + untar (including l
     { name: "subghz/empty.txt", type: "file", data: new Uint8Array(0) },
     { name: "subghz/gate.sub", type: "file", data: payload },
     { name: longDir, type: "dir" },
-    { name: longFile, type: "file", data: new TextEncoder().encode("Filetype: Flipper SubGhz Key File\n") },
+    {
+      name: longFile,
+      type: "file",
+      data: new TextEncoder().encode("Filetype: Flipper SubGhz Key File\n"),
+    },
   ];
 
   const tgz = await createTgz(entries);
@@ -85,7 +89,10 @@ test("RPC list: supports empty directories, multi-part hasNext pagination, and i
   assert.equal(byName.get("file1.txt").size, 9);
   assert.equal(byName.get("file1.txt").md5sum, createHash("md5").update("content-1").digest("hex"));
 
-  await assert.rejects(session.list("/ext/does-not-exist"), (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_NOT_EXIST");
+  await assert.rejects(
+    session.list("/ext/does-not-exist"),
+    (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_NOT_EXIST",
+  );
 });
 
 test("RPC readFile: reads multi-chunk (>512 B) files, 0-byte files, and reports progress", async () => {
@@ -103,7 +110,10 @@ test("RPC readFile: reads multi-chunk (>512 B) files, 0-byte files, and reports 
   const gotZero = await session.readFile("/ext/zero.bin");
   assert.equal(gotZero.length, 0);
 
-  await assert.rejects(session.readFile("/ext/missing.bin"), (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_NOT_EXIST");
+  await assert.rejects(
+    session.readFile("/ext/missing.bin"),
+    (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_NOT_EXIST",
+  );
 });
 
 test("RPC rename: renames files and folders with children, and rejects non-ASCII names", async () => {
@@ -259,7 +269,9 @@ test("shared backup.js: backupInternalStorage and restoreInternalStorage round-t
     restoreInternalStorage(failing.session, parsed.tarBytes),
     (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_INTERNAL",
   );
-  assert.equal(failing.flipper.files.has(INT_RESTORE_TEMP), false, "restore temp archive cleaned up on failure");
+  assert.equal(
+    failing.flipper.files.has(INT_RESTORE_TEMP),
+    false,
+    "restore temp archive cleaned up on failure",
+  );
 });
-
-

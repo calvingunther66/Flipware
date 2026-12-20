@@ -55,7 +55,8 @@ export async function readRestoreArchive(rawBytes) {
 
 export function buildIntBackupFilename(deviceName = "flipper", date = new Date()) {
   const stamp = date.toISOString().slice(0, 10);
-  const devName = (deviceName ? String(deviceName) : "flipper").replace(/[^A-Za-z0-9_-]+/g, "_") || "flipper";
+  const devName =
+    (deviceName ? String(deviceName) : "flipper").replace(/[^A-Za-z0-9_-]+/g, "_") || "flipper";
   return `${devName}-int-backup-${stamp}.tgz`;
 }
 
@@ -100,7 +101,11 @@ export async function backupInternalStorage(
   }
 }
 
-export async function restoreInternalStorage(session, tarBytes, { onProgress = () => {}, onLog = () => {} } = {}) {
+export async function restoreInternalStorage(
+  session,
+  tarBytes,
+  { onProgress = () => {}, onLog = () => {} } = {},
+) {
   try {
     onProgress(0, "Uploading internal backup archive to Flipper…");
     await session.writeFile(INT_RESTORE_TEMP, tarBytes, (sent, total) => {

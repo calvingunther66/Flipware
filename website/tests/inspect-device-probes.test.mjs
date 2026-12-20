@@ -22,8 +22,10 @@ function summarizeRpcs(messages) {
   return messages
     .filter((m) => m.content !== "systemPingRequest")
     .map((m) => {
-      if (m.content === "storageInfoRequest") return `storageInfoRequest(${m.storageInfoRequest.path})`;
-      if (m.content === "storageListRequest") return `storageListRequest(${m.storageListRequest.path})`;
+      if (m.content === "storageInfoRequest")
+        return `storageInfoRequest(${m.storageInfoRequest.path})`;
+      if (m.content === "storageListRequest")
+        return `storageListRequest(${m.storageListRequest.path})`;
       return m.content;
     });
 }
@@ -113,7 +115,10 @@ test("inspectDevice(session, options) skips extFiles when extStorage is disabled
       power: false,
       extFiles: false,
     });
-    assert.deepEqual(summarizeRpcs(flipper.received), ["systemDeviceInfoRequest", "storageInfoRequest(/ext)"]);
+    assert.deepEqual(summarizeRpcs(flipper.received), [
+      "systemDeviceInfoRequest",
+      "storageInfoRequest(/ext)",
+    ]);
     assert.equal(dev.protobufMajor, null);
     assert.equal(dev.protobufMinor, null);
   }
@@ -122,7 +127,13 @@ test("inspectDevice(session, options) skips extFiles when extStorage is disabled
   {
     const { session } = await connect({ protobufVersion: 4 });
     await assert.rejects(
-      inspectDevice(session, { protobuf: true, extStorage: true, intStorage: false, power: false, extFiles: false }),
+      inspectDevice(session, {
+        protobuf: true,
+        extStorage: true,
+        intStorage: false,
+        power: false,
+        extFiles: false,
+      }),
       (e) => e instanceof RpcError && e.status === "ERROR_BUSY",
     );
   }
@@ -182,8 +193,18 @@ test("benchmark: opt-in probe flags reduce connect RPC round-trips while preserv
   assert.equal(filesBeforeCount, 8);
   assert.equal(filesAfterCount, 3);
   assert.deepEqual(
-    { name: filesDevAfter.name, firmware: filesDevAfter.firmware, storage: filesStorageAfter, entries: filesEntriesAfter },
-    { name: filesDevBefore.name, firmware: filesDevBefore.firmware, storage: filesStorageBefore, entries: filesEntriesBefore },
+    {
+      name: filesDevAfter.name,
+      firmware: filesDevAfter.firmware,
+      storage: filesStorageAfter,
+      entries: filesEntriesAfter,
+    },
+    {
+      name: filesDevBefore.name,
+      firmware: filesDevBefore.firmware,
+      storage: filesStorageBefore,
+      entries: filesEntriesBefore,
+    },
   );
 
   // --- /asset-packs/ ---
@@ -202,7 +223,10 @@ test("benchmark: opt-in probe flags reduce connect RPC round-trips while preserv
     power: false,
     extFiles: false,
   });
-  const packsProtoAfter = { major: packsDevAfter.protobufMajor, minor: packsDevAfter.protobufMinor };
+  const packsProtoAfter = {
+    major: packsDevAfter.protobufMajor,
+    minor: packsDevAfter.protobufMinor,
+  };
   const packsAfterCount = summarizeRpcs(packsAfter.flipper.received).length;
 
   assert.equal(packsBeforeCount, 7);

@@ -45,7 +45,8 @@ function createMockTransport() {
       if (this.onWrite) this.onWrite(new Uint8Array(bytes));
     },
     emitData(data) {
-      const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
+      const bytes =
+        typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
       for (const cb of dataListeners) cb(bytes);
     },
     emitClose() {
@@ -208,7 +209,8 @@ test("stripAnsi removes ANSI CSI/OSC sequences and pushHistory deduplicates and 
   Object.assign(globalThis, { window: dom.window, document: dom.window.document });
   const mod = await import(`../public/js/cli-page.js?helpers=${Math.random()}`);
 
-  const ansi = "\x1b[32m>:\x1b[0m device_info\r\n\x1b[1;34mhardware_model\x1b[0m : Flipper Zero\r\n";
+  const ansi =
+    "\x1b[32m>:\x1b[0m device_info\r\n\x1b[1;34mhardware_model\x1b[0m : Flipper Zero\r\n";
   assert.equal(mod.stripAnsi(ansi), ">: device_info\nhardware_model : Flipper Zero\n");
 
   let hist = [];
@@ -506,6 +508,7 @@ test("/cli/ connects, streams commands, persists history, sends Ctrl+C, refits o
   assert.equal(downloads[0].filename, "cli-dump.txt");
   const dumpText = await downloads[0].blob.text();
   assert.match(dumpText, /hardware_model : Flipper Zero/);
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: verify ANSI ESC sequences were stripped
   assert.doesNotMatch(dumpText, /\x1b\[/);
 
   // Clear terminal
@@ -563,7 +566,11 @@ test("/cli/ keeps Tab/Shift+Tab/Escape unblocked before capture, toggles capture
   assert.equal(term.customKeyEventHandler(tabEvt), false);
   assert.equal(tabEvt.defaultPrevented, false);
 
-  const shiftTabEvt = new window.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, cancelable: true });
+  const shiftTabEvt = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    shiftKey: true,
+    cancelable: true,
+  });
   assert.equal(term.customKeyEventHandler(shiftTabEvt), false);
   assert.equal(shiftTabEvt.defaultPrevented, false);
 
@@ -620,7 +627,11 @@ test("/cli/ keeps Tab/Shift+Tab/Escape unblocked before capture, toggles capture
   assert.equal(ctrl.state.keyboardCaptured, false);
 
   // Unmodified Space enables capture, and Alt+Shift+E with key === "e" releases it
-  const spaceEnable = new window.KeyboardEvent("keydown", { key: " ", code: "Space", cancelable: true });
+  const spaceEnable = new window.KeyboardEvent("keydown", {
+    key: " ",
+    code: "Space",
+    cancelable: true,
+  });
   assert.equal(term.customKeyEventHandler(spaceEnable), false);
   assert.equal(spaceEnable.defaultPrevented, true);
   assert.equal(ctrl.state.keyboardCaptured, true);
@@ -709,7 +720,10 @@ test("/cli/index.html satisfies Flipware accessibility and consent dialog struct
   assert.equal(firstEl.className, "skip-link");
   assert.equal(firstEl.getAttribute("href"), "#main");
   assert.equal(doc.querySelector("header.top nav").getAttribute("aria-label"), "Primary");
-  assert.equal(doc.querySelector('header.top nav a[href="/cli/"]').getAttribute("aria-current"), "page");
+  assert.equal(
+    doc.querySelector('header.top nav a[href="/cli/"]').getAttribute("aria-current"),
+    "page",
+  );
   assert.equal(doc.querySelector("main").getAttribute("id"), "main");
   assert.equal(doc.querySelector("main").getAttribute("tabindex"), "-1");
   assert.equal(doc.querySelectorAll("h1").length, 1);
@@ -759,9 +773,16 @@ test("/cli/ anchors history menu to .cli-toolbar on narrow viewports to prevent 
   assert.ok(toolbarRule, "expected .cli-toolbar rule in style.css");
   assert.match(toolbarRule[1], /position:\s*relative\b/);
 
-  const mediaBlocks = [...css.matchAll(/@media\s*\(max-width:\s*720px\)\s*\{((?:[^{}]|\{[^}]*\})*)\}/g)];
-  const cliMedia = mediaBlocks.find((m) => m[1].includes(".cli-history-wrap") && m[1].includes(".cli-history-menu"));
-  assert.ok(cliMedia, "expected @media (max-width: 720px) block for .cli-history-wrap and .cli-history-menu");
+  const mediaBlocks = [
+    ...css.matchAll(/@media\s*\(max-width:\s*720px\)\s*\{((?:[^{}]|\{[^}]*\})*)\}/g),
+  ];
+  const cliMedia = mediaBlocks.find(
+    (m) => m[1].includes(".cli-history-wrap") && m[1].includes(".cli-history-menu"),
+  );
+  assert.ok(
+    cliMedia,
+    "expected @media (max-width: 720px) block for .cli-history-wrap and .cli-history-menu",
+  );
 
   const wrapRule = cliMedia[1].match(/\.cli-history-wrap\s*\{([^}]*)\}/);
   const menuRule = cliMedia[1].match(/\.cli-history-menu\s*\{([^}]*)\}/);
@@ -810,7 +831,10 @@ test("/cli/ transfers focus on history clear, history close, disconnect, and Ctr
   $("disconnect").focus();
   assert.equal(window.document.activeElement, $("disconnect"));
   $("disconnect").click();
-  await until(() => $("connected-bar").hidden && !$("connect-bar").hidden, "disconnected via button");
+  await until(
+    () => $("connected-bar").hidden && !$("connect-bar").hidden,
+    "disconnected via button",
+  );
   assert.equal(window.document.activeElement, $("connect"));
 
   // 4. Disconnecting while #btn-ctrl-c is focused transfers focus to #connect.
@@ -857,7 +881,8 @@ test("/cli/ retries port-busy errors during auto-reconnect and connects when por
   flakyPort.open = async () => {
     openAttempts++;
     if (openAttempts === 1) throw Object.assign(new Error("Port busy"), { name: "NetworkError" });
-    if (openAttempts === 2) throw Object.assign(new Error("Port open"), { name: "InvalidStateError" });
+    if (openAttempts === 2)
+      throw Object.assign(new Error("Port open"), { name: "InvalidStateError" });
     return origOpen();
   };
 
@@ -961,7 +986,10 @@ test("/cli/ displays cached device name and updates #cli-device-name from hardwa
   assert.equal($("cli-device-name").textContent, "Flippy");
 
   fakeDeps.instances[0].simulateInput("device_info\r");
-  await until(() => $("cli-device-name").textContent === "Mochi", "device name updated from output");
+  await until(
+    () => $("cli-device-name").textContent === "Mochi",
+    "device name updated from output",
+  );
   assert.equal(window.sessionStorage.getItem("flipware_device_name"), "Mochi");
 });
 
@@ -1003,7 +1031,11 @@ test("/cli/ restores previous session from cli-dump, announces politely, preserv
 
   const term = fakeDeps.instances[0];
   const restoreBtn = $("btn-restore-session");
-  assert.equal(restoreBtn.hidden, false, "Restore previous session button visible when cli-dump is non-empty");
+  assert.equal(
+    restoreBtn.hidden,
+    false,
+    "Restore previous session button visible when cli-dump is non-empty",
+  );
 
   restoreBtn.focus();
   restoreBtn.click();
@@ -1091,4 +1123,3 @@ test("/cli/ transfers focus between #btn-font-dec and #btn-font-inc at font limi
   );
   assert.notEqual(clearBtn, null);
 });
-

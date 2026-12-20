@@ -117,13 +117,19 @@ test("copyLog falls back to document.execCommand when clipboard is missing or re
     doc.execCommand = () => false;
     const failed = await api.copyLog();
     assert.equal(failed, false);
-    assert.equal(doc.getElementById("log-status").textContent, "Copy unavailable — use Download log.");
+    assert.equal(
+      doc.getElementById("log-status").textContent,
+      "Copy unavailable — use Download log.",
+    );
 
     // When execCommand is missing, shows fallback message without throwing.
     delete doc.execCommand;
     const missing = await api.copyLog();
     assert.equal(missing, false);
-    assert.equal(doc.getElementById("log-status").textContent, "Copy unavailable — use Download log.");
+    assert.equal(
+      doc.getElementById("log-status").textContent,
+      "Copy unavailable — use Download log.",
+    );
   } finally {
     cleanup();
   }
@@ -201,7 +207,11 @@ test("all five web tool pages include the log toolbar and faq includes #sd-card"
     assert.ok(details.querySelector("#download-log"), `${rel}: has #download-log`);
     const report = details.querySelector("#report-issue");
     assert.ok(report, `${rel}: has #report-issue`);
-    assert.equal(report.getAttribute("href"), BUG_REPORT_URL, `${rel}: #report-issue points to bug report template`);
+    assert.equal(
+      report.getAttribute("href"),
+      BUG_REPORT_URL,
+      `${rel}: #report-issue points to bug report template`,
+    );
     assert.equal(report.getAttribute("target"), "_blank", `${rel}: #report-issue opens in new tab`);
     assert.equal(report.getAttribute("rel"), "noopener", `${rel}: #report-issue sets rel=noopener`);
     const logEl = details.querySelector("#log");

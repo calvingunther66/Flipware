@@ -6,7 +6,12 @@ import { MockFlipper, loadProto } from "./mock-flipper.mjs";
 import { samplePackage } from "./package-fixture.mjs";
 import { RpcSession } from "../public/js/flipper/rpc.js";
 import { encodeRegion } from "../public/js/flipper/protobuf.js";
-import { fetchRegions, resolveRegion, REGION_API_URL, REGION_FILE_PATH } from "../public/js/flipper/region.js";
+import {
+  fetchRegions,
+  resolveRegion,
+  REGION_API_URL,
+  REGION_FILE_PATH,
+} from "../public/js/flipper/region.js";
 import { gunzip, untar, readPackage } from "../public/js/flipper/tar.js";
 import { inspectDevice, installPackage, InstallError } from "../public/js/flipper/installer.js";
 
@@ -62,7 +67,9 @@ test("encodeRegion produces raw PB.Region bytes matching protobufjs, including n
 
   // Compare byte-for-byte with protobufjs's own encoder (omitting proto3 default 0,
   // since protobufjs's create() emits explicit own-property 0s).
-  const canonicalBands = input.bands.map(({ powerLimit, ...rest }) => (powerLimit ? { ...rest, powerLimit } : rest));
+  const canonicalBands = input.bands.map(({ powerLimit, ...rest }) =>
+    powerLimit ? { ...rest, powerLimit } : rest,
+  );
   const expected = PBRegion.encode(
     PBRegion.create({
       countryCode: Buffer.from("US"),
@@ -157,10 +164,14 @@ test("installPackage with hardware_region '1' writes /int/.region_data before cr
     (m) => m.content === "storageWriteRequest" && m.storageWriteRequest.path === REGION_FILE_PATH,
   );
   const firstMkdirIdx = flipper.received.findIndex(
-    (m) => m.content === "storageMkdirRequest" && m.storageMkdirRequest.path.startsWith("/ext/update"),
+    (m) =>
+      m.content === "storageMkdirRequest" && m.storageMkdirRequest.path.startsWith("/ext/update"),
   );
   assert.ok(regionWriteIdx >= 0, "expected storageWriteRequest for /int/.region_data");
-  assert.ok(firstMkdirIdx > regionWriteIdx, "expected /int/.region_data write before creating /ext/update");
+  assert.ok(
+    firstMkdirIdx > regionWriteIdx,
+    "expected /int/.region_data write before creating /ext/update",
+  );
   assert.ok(stages.some((s) => /Provisioning Sub-GHz region/.test(s)));
   assert.ok(stages.some((s) => /Writing Sub-GHz region \(US\)/.test(s)));
   assert.equal(flipper.rebooted, 2);
@@ -230,7 +241,9 @@ test("installPackage logs a warning and continues on region API failure when /in
     onLog: (level, msg) => logs.push({ level, msg }),
   });
 
-  assert.ok(logs.some((l) => l.level === "warn" && /keeping existing \/int\/\.region_data/.test(l.msg)));
+  assert.ok(
+    logs.some((l) => l.level === "warn" && /keeping existing \/int\/\.region_data/.test(l.msg)),
+  );
   assert.deepEqual(Buffer.from(flipper.files.get(REGION_FILE_PATH)), Buffer.from(existingBytes));
   assert.equal(flipper.rebooted, 2);
 });
@@ -270,7 +283,8 @@ test("installPackage throws InstallError without flashing or rebooting when writ
       hardwareRegion: device.region,
       fetchRegions: async () => SAMPLE_BUNDLE,
     }),
-    (err) => err instanceof InstallError && /Could not write \/int\/\.region_data/.test(err.message),
+    (err) =>
+      err instanceof InstallError && /Could not write \/int\/\.region_data/.test(err.message),
   );
 
   assert.equal(flipper.rebooted, null);

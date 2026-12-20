@@ -39,9 +39,10 @@ export function resolveRegion(regionData) {
     throw new Error("Region data is missing band definitions");
   }
   const detected = typeof regionData.country === "string" ? regionData.country : "";
-  const countryBands = detected && regionData.countries && Array.isArray(regionData.countries[detected])
-    ? regionData.countries[detected]
-    : null;
+  const countryBands =
+    detected && regionData.countries && Array.isArray(regionData.countries[detected])
+      ? regionData.countries[detected]
+      : null;
   const countryCode = countryBands ? detected : DEFAULT_COUNTRY;
   const bandNames = countryBands || regionData.default;
   if (!Array.isArray(bandNames)) {

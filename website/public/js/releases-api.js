@@ -34,7 +34,9 @@ export function selectAsset(assets, re, sums = null) {
   const matches = assets.filter((a) => a && typeof a.name === "string" && re.test(a.name));
   if (!matches.length) return null;
   const checksummed = sums
-    ? matches.filter((a) => Object.prototype.hasOwnProperty.call(sums, a.name) && Boolean(sums[a.name]))
+    ? matches.filter(
+        (a) => Object.prototype.hasOwnProperty.call(sums, a.name) && Boolean(sums[a.name]),
+      )
     : [];
   const candidates = checksummed.length ? checksummed : matches;
   let best = candidates[0];
@@ -179,9 +181,12 @@ async function releaseNotesFromSite(tag, fetchFn) {
 }
 
 async function releaseNotesFromGitHub(tag, fetchFn) {
-  const res = await fetchFn(`https://api.github.com/repos/${REPO}/releases/tags/${encodeURIComponent(tag)}`, {
-    headers: { accept: "application/vnd.github+json" },
-  });
+  const res = await fetchFn(
+    `https://api.github.com/repos/${REPO}/releases/tags/${encodeURIComponent(tag)}`,
+    {
+      headers: { accept: "application/vnd.github+json" },
+    },
+  );
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   const r = await res.json();
   if (r?.draft) throw new Error("GitHub answered 404");

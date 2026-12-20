@@ -24,7 +24,10 @@ export function formatFrequency(hz, kind = "sub") {
     return `${n} Hz`;
   }
   const mhz = n / 1_000_000;
-  return `${mhz.toFixed(2).replace(/\.00$/, "").replace(/(\.\d)0$/, "$1")} MHz`;
+  return `${mhz
+    .toFixed(2)
+    .replace(/\.00$/, "")
+    .replace(/(\.\d)0$/, "$1")} MHz`;
 }
 
 export function formatPreset(preset) {
@@ -160,7 +163,14 @@ function parseIrFile(text) {
       finishBlock();
     }
     if (!current) {
-      current = { name: "", type: "", protocol: "", frequencyHz: null, dutyCycle: null, dataLines: [] };
+      current = {
+        name: "",
+        type: "",
+        protocol: "",
+        frequencyHz: null,
+        dutyCycle: null,
+        dataLines: [],
+      };
     }
     if (key === "name") current.name = val;
     else if (key === "type") current.type = val.toLowerCase();
@@ -227,7 +237,10 @@ function parseIrFile(text) {
     pulses: [],
     totalDurationUs: 0,
     hasWaveform: false,
-    metadataText: buildMetadataText([parsedProto, blocks.length ? `${blocks.length} parsed signal${blocks.length === 1 ? "" : "s"}` : ""]),
+    metadataText: buildMetadataText([
+      parsedProto,
+      blocks.length ? `${blocks.length} parsed signal${blocks.length === 1 ? "" : "s"}` : "",
+    ]),
     signals: [],
   };
 }
@@ -262,7 +275,15 @@ function parseRawPulseFile(text, lowerName) {
     hasWaveform: pulses.length > 0,
     metadataText: buildMetadataText([label, pulseLabel]),
     signals: pulses.length
-      ? [{ name: label, protocol: label, pulses, totalDurationUs, metadataText: buildMetadataText([label, pulseLabel]) }]
+      ? [
+          {
+            name: label,
+            protocol: label,
+            pulses,
+            totalDurationUs,
+            metadataText: buildMetadataText([label, pulseLabel]),
+          },
+        ]
       : [],
   };
 }
@@ -271,7 +292,8 @@ export function parseSignalFile(text, filename = "") {
   const safeText = typeof text === "string" ? text : "";
   const lower = String(filename || "").toLowerCase();
   if (lower.endsWith(".ir")) return parseIrFile(safeText);
-  if (lower.endsWith(".ask.raw") || lower.endsWith(".psk.raw")) return parseRawPulseFile(safeText, lower);
+  if (lower.endsWith(".ask.raw") || lower.endsWith(".psk.raw"))
+    return parseRawPulseFile(safeText, lower);
   return parseSubFile(safeText);
 }
 
@@ -491,7 +513,8 @@ export function createWaveformViewer({
     const val = pulses[idx];
     tooltip.hidden = false;
     if (tooltipText) tooltipText.textContent = formatPulseReadout(idx);
-    if (tooltipDot) tooltipDot.className = "waveform-tooltip-dot " + (val > 0 ? "is-high" : "is-low");
+    if (tooltipDot)
+      tooltipDot.className = "waveform-tooltip-dot " + (val > 0 ? "is-high" : "is-low");
   }
 
   function getActiveMarkerX(w) {
@@ -509,7 +532,8 @@ export function createWaveformViewer({
   function getThemeColors() {
     if (cachedColors) return cachedColors;
     const style = typeof getComputedStyle === "function" && stage ? getComputedStyle(stage) : null;
-    const read = (prop, fallback) => (style ? style.getPropertyValue(prop).trim() || fallback : fallback);
+    const read = (prop, fallback) =>
+      style ? style.getPropertyValue(prop).trim() || fallback : fallback;
     cachedColors = {
       wave: read("--wave-stroke", "#2f6f4e"),
       grid: read("--wave-grid", "rgba(47, 111, 78, 0.14)"),
@@ -524,7 +548,8 @@ export function createWaveformViewer({
 
   function ensureBaseCanvas(targetW, targetH) {
     if (!baseCanvas) {
-      const doc = (canvas && canvas.ownerDocument) || (typeof document !== "undefined" ? document : null);
+      const doc =
+        (canvas && canvas.ownerDocument) || (typeof document !== "undefined" ? document : null);
       let candidate = null;
       try {
         if (doc && typeof doc.createElement === "function") {
@@ -567,7 +592,10 @@ export function createWaveformViewer({
 
   function drawWaveformPath(targetCtx, plotW, dpr, highY, lowY, viewStartUs, viewEndUs, spanUs) {
     const startIdx = Math.max(0, findPulseAtTime(pulseIndex, viewStartUs));
-    const endIdx = Math.min(pulses.length - 1, Math.max(startIdx, findPulseAtTime(pulseIndex, viewEndUs)));
+    const endIdx = Math.min(
+      pulses.length - 1,
+      Math.max(startIdx, findPulseAtTime(pulseIndex, viewEndUs)),
+    );
     const visibleCount = endIdx - startIdx + 1;
     const maxColumns = Math.max(1, Math.ceil(plotW * dpr));
 
@@ -634,7 +662,10 @@ export function createWaveformViewer({
       const pEnd = Math.min(viewEndUs, pulseIndex.ends[i]);
       if (pEnd <= pStart) continue;
       const y = pulses[i] > 0 ? highY : lowY;
-      const c0 = Math.max(0, Math.min(maxColumns - 1, Math.floor((pStart - viewStartUs) * colScale)));
+      const c0 = Math.max(
+        0,
+        Math.min(maxColumns - 1, Math.floor((pStart - viewStartUs) * colScale)),
+      );
       const c1 = Math.max(0, Math.min(maxColumns - 1, Math.floor((pEnd - viewStartUs) * colScale)));
 
       if (curCol < 0) {
@@ -951,7 +982,8 @@ export function createWaveformViewer({
       if (stage) stage.hidden = true;
       if (emptyEl) {
         emptyEl.textContent =
-          emptyMessage || "No raw pulse timings found in this file. Only RAW captures can be plotted.";
+          emptyMessage ||
+          "No raw pulse timings found in this file. Only RAW captures can be plotted.";
         emptyEl.hidden = false;
       }
       updateControls();
@@ -1073,7 +1105,11 @@ export function createWaveformViewer({
         const sig = signals[activeIndex];
         if (sig) {
           const name = sig.name || `Signal ${activeIndex + 1}`;
-          announce(sig.metadataText ? `Selected signal ${name}: ${sig.metadataText}` : `Selected signal ${name}`);
+          announce(
+            sig.metadataText
+              ? `Selected signal ${name}: ${sig.metadataText}`
+              : `Selected signal ${name}`,
+          );
         }
       }
     });

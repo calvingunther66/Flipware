@@ -24,13 +24,13 @@ let math = require("math");
 let cuteDolphinWithWatch = icon.getBuiltin("DolphinWait_59x54");
 let jsLogo = icon.getBuiltin("js_script_10px");
 let stopwatchWidgetElements = [
-    { element: "string", x: 67, y: 44, align: "bl", font: "big_numbers", text: "00 00" },
-    { element: "string", x: 77, y: 22, align: "bl", font: "primary", text: "Stopwatch" },
-    { element: "rect", x: 64, y: 27, w: 28, h: 20, radius: 3, fill: false },
-    { element: "rect", x: 100, y: 27, w: 28, h: 20, radius: 3, fill: false },
-    { element: "icon", x: 0, y: 5, iconData: cuteDolphinWithWatch },
-    { element: "icon", x: 64, y: 13, iconData: jsLogo },
-    { element: "button", button: "right", text: "Back" },
+    { element: /** @type {"string"} */ ("string"), x: 67, y: 44, align: /** @type {"bl"} */ ("bl"), font: /** @type {"big_numbers"} */ ("big_numbers"), text: "00 00" },
+    { element: /** @type {"string"} */ ("string"), x: 77, y: 22, align: /** @type {"bl"} */ ("bl"), font: /** @type {"primary"} */ ("primary"), text: "Stopwatch" },
+    { element: /** @type {"rect"} */ ("rect"), x: 64, y: 27, w: 28, h: 20, radius: 3, fill: false },
+    { element: /** @type {"rect"} */ ("rect"), x: 100, y: 27, w: 28, h: 20, radius: 3, fill: false },
+    { element: /** @type {"icon"} */ ("icon"), x: 0, y: 5, iconData: cuteDolphinWithWatch },
+    { element: /** @type {"icon"} */ ("icon"), x: 64, y: 13, iconData: jsLogo },
+    { element: /** @type {"button"} */ ("button"), button: /** @type {"right"} */ ("right"), text: "Back" },
 ];
 
 // icons for the button panel
@@ -62,16 +62,16 @@ let views = {
     buttonMenu: buttonMenuView.makeWith({
         header: "Header"
     }, [
-        { type: "common", label: "Test" },
-        { type: "control", label: "Test2" },
+        { type: /** @type {"common"} */ ("common"), label: "Test" },
+        { type: /** @type {"control"} */ ("control"), label: "Test2" },
     ]),
     buttonPanel: buttonPanelView.makeWith({
         matrixSizeX: 2,
         matrixSizeY: 2,
     }, [
-        { type: "button", x: 0, y: 0, matrixX: 0, matrixY: 0, icon: offIcons[0], iconSelected: offIcons[1] },
-        { type: "button", x: 30, y: 30, matrixX: 1, matrixY: 1, icon: powerIcons[0], iconSelected: powerIcons[1] },
-        { type: "label", x: 0, y: 50, text: "Label", font: "primary" },
+        { type: /** @type {"button"} */ ("button"), x: 0, y: 0, matrixX: 0, matrixY: 0, icon: offIcons[0], iconSelected: offIcons[1] },
+        { type: /** @type {"button"} */ ("button"), x: 30, y: 30, matrixX: 1, matrixY: 1, icon: powerIcons[0], iconSelected: powerIcons[1] },
+        { type: /** @type {"label"} */ ("label"), x: 0, y: 50, text: "Label", font: /** @type {"primary"} */ ("primary") },
     ]),
     menu: menuView.makeWith({}, [
         { label: "One", icon: settingsIcon },

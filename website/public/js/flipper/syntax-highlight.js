@@ -141,15 +141,13 @@ export function tokenizeFlipperLine(line, ext = "") {
 
 export function tokenizeFlipperText(text, ext = "") {
   const safe = typeof text === "string" ? text : "";
-  const normalizedExt = ext && !ext.startsWith(".") ? "." + ext.toLowerCase() : String(ext || "").toLowerCase();
+  const normalizedExt =
+    ext && !ext.startsWith(".") ? "." + ext.toLowerCase() : String(ext || "").toLowerCase();
   return safe.split("\n").map((line) => tokenizeFlipperLine(line, normalizedExt));
 }
 
 export function escapeHtml(str) {
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+  return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 export function renderHighlightedHtml(text, filenameOrExt = "") {

@@ -109,7 +109,9 @@ function init() {
     const binCode = $("slicer-binary").querySelector("code");
     const hexCode = $("slicer-hex").querySelector("code");
     const hasBits = result.totalBits > 0;
-    binCode.textContent = hasBits ? result.binary : "No bits decoded with current timing thresholds.";
+    binCode.textContent = hasBits
+      ? result.binary
+      : "No bits decoded with current timing thresholds.";
     hexCode.textContent = hasBits ? result.hex : "—";
 
     $("copy-binary-btn").disabled = !hasBits;

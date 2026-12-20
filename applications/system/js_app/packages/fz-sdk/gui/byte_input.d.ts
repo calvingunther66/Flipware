@@ -35,7 +35,7 @@ type Props = {
 }
 type Child = never;
 declare class ByteInput extends View<Props, Child> {
-    input: Contract<string>;
+    input: Contract<ArrayBuffer>;
 }
 declare class ByteInputFactory extends ViewFactory<Props, Child, ByteInput> { }
 declare const factory: ByteInputFactory;

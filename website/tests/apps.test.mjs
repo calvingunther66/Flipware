@@ -48,18 +48,47 @@ test("checkApiCompatibility distinguishes match, minor warning, and major mismat
 
 test("filterApps filters by category and search query", () => {
   const apps = [
-    { id: "a", name: "Sub-GHz Remote", category: "Sub-GHz", description: "Custom remote", file: "subghz_remote.fap" },
-    { id: "b", name: "NFC Magic", category: "NFC", description: "Write magic cards", file: "nfc_magic.fap" },
-    { id: "c", name: "UART Terminal", category: "GPIO", description: "Serial terminal", file: "uart_terminal.fap" },
+    {
+      id: "a",
+      name: "Sub-GHz Remote",
+      category: "Sub-GHz",
+      description: "Custom remote",
+      file: "subghz_remote.fap",
+    },
+    {
+      id: "b",
+      name: "NFC Magic",
+      category: "NFC",
+      description: "Write magic cards",
+      file: "nfc_magic.fap",
+    },
+    {
+      id: "c",
+      name: "UART Terminal",
+      category: "GPIO",
+      description: "Serial terminal",
+      file: "uart_terminal.fap",
+    },
   ];
   assert.equal(filterApps(apps, { category: "All" }).length, 3);
-  assert.deepEqual(filterApps(apps, { category: "NFC" }).map((a) => a.id), ["b"]);
-  assert.deepEqual(filterApps(apps, { query: "serial" }).map((a) => a.id), ["c"]);
+  assert.deepEqual(
+    filterApps(apps, { category: "NFC" }).map((a) => a.id),
+    ["b"],
+  );
+  assert.deepEqual(
+    filterApps(apps, { query: "serial" }).map((a) => a.id),
+    ["c"],
+  );
   assert.deepEqual(filterApps(apps, { category: "Sub-GHz", query: "magic" }).length, 0);
 });
 
 test("installApp verifies SHA-256 before writing, writes to /ext/apps/<cat>/<file>, and verifies MD5", async () => {
-  const { flipper, session } = await connectMock({ firmwareOrigin: "Flipware", firmwareVersion: "flpw-003", firmwareApiMajor: "88", firmwareApiMinor: "3" });
+  const { flipper, session } = await connectMock({
+    firmwareOrigin: "Flipware",
+    firmwareVersion: "flpw-003",
+    firmwareApiMajor: "88",
+    firmwareApiMinor: "3",
+  });
   const bytes = enc.encode("\x7fELF-fake-fap-binary-v1");
   const app = {
     id: "nfc_magic",
@@ -127,7 +156,11 @@ test("installApp deletes file and throws on Flipper MD5 mismatch", async () => {
     () => installApp(session, app, { fetchBinary: async () => bytes }),
     (err) => err instanceof AppInstallError && /MD5 verification failed/.test(err.message),
   );
-  assert.equal(flipper.files.has(targetPath), false, "Corrupt .fap must be removed on MD5 mismatch");
+  assert.equal(
+    flipper.files.has(targetPath),
+    false,
+    "Corrupt .fap must be removed on MD5 mismatch",
+  );
   await session.stop();
 });
 
@@ -145,14 +178,35 @@ test("scanInstalledApps lists without includeMd5 and hashes only matched catalog
   flipper.files.set(`${APPS_DIR}/Tools/mismatched_app.fap`, mismatchedOnSd);
   flipper.files.set(`${APPS_DIR}/Tools/no_md5_app.fap`, noMd5Bytes);
   for (let i = 0; i < 25; i++) {
-    flipper.files.set(`${APPS_DIR}/Tools/third_party_${i}.fap`, enc.encode(`\x7fELF-third-party-${i}`));
+    flipper.files.set(
+      `${APPS_DIR}/Tools/third_party_${i}.fap`,
+      enc.encode(`\x7fELF-third-party-${i}`),
+    );
   }
 
   const catalog = [
-    { id: "matched_app", category: "Tools", sd_category: "Tools", file: "matched_app.fap", md5: md5(matchedBytes) },
-    { id: "mismatched_app", category: "Tools", sd_category: "Tools", file: "mismatched_app.fap", md5: md5(mismatchedCatalog) },
+    {
+      id: "matched_app",
+      category: "Tools",
+      sd_category: "Tools",
+      file: "matched_app.fap",
+      md5: md5(matchedBytes),
+    },
+    {
+      id: "mismatched_app",
+      category: "Tools",
+      sd_category: "Tools",
+      file: "mismatched_app.fap",
+      md5: md5(mismatchedCatalog),
+    },
     { id: "no_md5_app", category: "Tools", sd_category: "Tools", file: "no_md5_app.fap" },
-    { id: "not_installed", category: "Tools", sd_category: "Tools", file: "not_installed.fap", md5: md5(enc.encode("absent")) },
+    {
+      id: "not_installed",
+      category: "Tools",
+      sd_category: "Tools",
+      file: "not_installed.fap",
+      md5: md5(enc.encode("absent")),
+    },
   ];
 
   flipper.received.length = 0;
@@ -161,7 +215,11 @@ test("scanInstalledApps lists without includeMd5 and hashes only matched catalog
   const listReqs = flipper.received.filter((m) => m.content === "storageListRequest");
   assert.equal(listReqs.length, 1);
   assert.equal(listReqs[0].storageListRequest.path, `${APPS_DIR}/Tools`);
-  assert.equal(Boolean(listReqs[0].storageListRequest.includeMd5), false, "storageListRequest must not set includeMd5");
+  assert.equal(
+    Boolean(listReqs[0].storageListRequest.includeMd5),
+    false,
+    "storageListRequest must not set includeMd5",
+  );
 
   const md5Paths = flipper.received
     .filter((m) => m.content === "storageMd5sumRequest")
@@ -195,9 +253,30 @@ test("scanInstalledApps lists without includeMd5 and hashes only matched catalog
 
 test("getAppStatus and filterApps combine status, category, and search filters", () => {
   const apps = [
-    { id: "a", name: "Sub-GHz Remote", category: "Sub-GHz", description: "Custom remote", file: "subghz_remote.fap", md5: "aaa" },
-    { id: "b", name: "NFC Magic", category: "NFC", description: "Write magic cards", file: "nfc_magic.fap", md5: "bbb" },
-    { id: "c", name: "UART Terminal", category: "GPIO", description: "Serial terminal", file: "uart_terminal.fap", md5: "ccc" },
+    {
+      id: "a",
+      name: "Sub-GHz Remote",
+      category: "Sub-GHz",
+      description: "Custom remote",
+      file: "subghz_remote.fap",
+      md5: "aaa",
+    },
+    {
+      id: "b",
+      name: "NFC Magic",
+      category: "NFC",
+      description: "Write magic cards",
+      file: "nfc_magic.fap",
+      md5: "bbb",
+    },
+    {
+      id: "c",
+      name: "UART Terminal",
+      category: "GPIO",
+      description: "Serial terminal",
+      file: "uart_terminal.fap",
+      md5: "ccc",
+    },
   ];
   const installedMap = new Map([
     ["a", { path: `${APPS_DIR}/Sub-GHz/subghz_remote.fap`, md5: "old", status: "outdated" }],
@@ -208,11 +287,26 @@ test("getAppStatus and filterApps combine status, category, and search filters",
   assert.equal(getAppStatus(apps[1], installedMap), "installed");
   assert.equal(getAppStatus(apps[2], installedMap), "available");
 
-  assert.deepEqual(filterApps(apps, { status: "all", installedMap }).map((a) => a.id), ["a", "b", "c"]);
-  assert.deepEqual(filterApps(apps, { status: "installed", installedMap }).map((a) => a.id), ["a", "b"]);
-  assert.deepEqual(filterApps(apps, { status: "updates", installedMap }).map((a) => a.id), ["a"]);
-  assert.deepEqual(filterApps(apps, { status: "installed", category: "NFC", installedMap }).map((a) => a.id), ["b"]);
-  assert.deepEqual(filterApps(apps, { status: "updates", query: "remote", installedMap }).map((a) => a.id), ["a"]);
+  assert.deepEqual(
+    filterApps(apps, { status: "all", installedMap }).map((a) => a.id),
+    ["a", "b", "c"],
+  );
+  assert.deepEqual(
+    filterApps(apps, { status: "installed", installedMap }).map((a) => a.id),
+    ["a", "b"],
+  );
+  assert.deepEqual(
+    filterApps(apps, { status: "updates", installedMap }).map((a) => a.id),
+    ["a"],
+  );
+  assert.deepEqual(
+    filterApps(apps, { status: "installed", category: "NFC", installedMap }).map((a) => a.id),
+    ["b"],
+  );
+  assert.deepEqual(
+    filterApps(apps, { status: "updates", query: "remote", installedMap }).map((a) => a.id),
+    ["a"],
+  );
   assert.deepEqual(filterApps(apps, { status: "updates", query: "magic", installedMap }).length, 0);
 });
 
@@ -227,7 +321,13 @@ test("uninstallApp deletes only the single .fap file and preserves /ext/apps_dat
   flipper.files.set(fapPath, enc.encode("\x7fELF-nfc-magic"));
   flipper.files.set(userDataPath, enc.encode("keep-my-data"));
 
-  const app = { id: "nfc_magic", name: "NFC Magic", category: "NFC", sd_category: "NFC", file: "nfc_magic.fap" };
+  const app = {
+    id: "nfc_magic",
+    name: "NFC Magic",
+    category: "NFC",
+    sd_category: "NFC",
+    file: "nfc_magic.fap",
+  };
   const stages = [];
   flipper.received.length = 0;
 
@@ -274,9 +374,18 @@ test("CATEGORIES covers all 11 Flipper categories and sortApps sorts by popular,
     { id: "a", name: "Alpha Game", downloads: 500, updated_at: 100 },
     { id: "m", name: "Mid App", downloads: 150, updated_at: 300 },
   ];
-  assert.deepEqual(sortApps(apps, "popular").map((a) => a.id), ["a", "m", "z"]);
-  assert.deepEqual(sortApps(apps, "updated").map((a) => a.id), ["m", "z", "a"]);
-  assert.deepEqual(sortApps(apps, "name").map((a) => a.id), ["a", "m", "z"]);
+  assert.deepEqual(
+    sortApps(apps, "popular").map((a) => a.id),
+    ["a", "m", "z"],
+  );
+  assert.deepEqual(
+    sortApps(apps, "updated").map((a) => a.id),
+    ["m", "z", "a"],
+  );
+  assert.deepEqual(
+    sortApps(apps, "name").map((a) => a.id),
+    ["a", "m", "z"],
+  );
 });
 
 test("encodeMain encodes appStartRequest matching flipper.proto and RpcSession.startApp launches apps", async () => {
@@ -296,7 +405,9 @@ test("encodeMain encodes appStartRequest matching flipper.proto and RpcSession.s
 
   const { flipper, session } = await connectMock();
   await session.startApp("/ext/apps/Sub-GHz/subghz_remote.fap", "--test");
-  assert.deepEqual(flipper.startedApps, [{ name: "/ext/apps/Sub-GHz/subghz_remote.fap", args: "--test" }]);
+  assert.deepEqual(flipper.startedApps, [
+    { name: "/ext/apps/Sub-GHz/subghz_remote.fap", args: "--test" },
+  ]);
   await session.stop();
 
   const locked = await connectMock({ appStartError: "ERROR_APP_SYSTEM_LOCKED" });
@@ -329,14 +440,40 @@ test("filterApps caches haystacks across repeated calls without mutating app obj
   const apps = [app1, app2];
 
   // Repeated queries across all six indexed fields must succeed on frozen objects
-  assert.deepEqual(filterApps(apps, { query: "alicedev" }).map((a) => a.id), ["a"]);
-  assert.deepEqual(filterApps(apps, { query: "magic_uid" }).map((a) => a.id), ["b"]);
-  assert.deepEqual(filterApps(apps, { query: "subghz_remote.fap" }).map((a) => a.id), ["a"]);
-  assert.deepEqual(filterApps(apps, { query: "replay" }).map((a) => a.id), ["a"]);
-  assert.deepEqual(filterApps(apps, { query: "NFC" }).map((a) => a.id), ["b"]);
-  assert.deepEqual(filterApps(apps, { query: "  SUB_REM  " }).map((a) => a.id), ["a"]);
+  assert.deepEqual(
+    filterApps(apps, { query: "alicedev" }).map((a) => a.id),
+    ["a"],
+  );
+  assert.deepEqual(
+    filterApps(apps, { query: "magic_uid" }).map((a) => a.id),
+    ["b"],
+  );
+  assert.deepEqual(
+    filterApps(apps, { query: "subghz_remote.fap" }).map((a) => a.id),
+    ["a"],
+  );
+  assert.deepEqual(
+    filterApps(apps, { query: "replay" }).map((a) => a.id),
+    ["a"],
+  );
+  assert.deepEqual(
+    filterApps(apps, { query: "NFC" }).map((a) => a.id),
+    ["b"],
+  );
+  assert.deepEqual(
+    filterApps(apps, { query: "  SUB_REM  " }).map((a) => a.id),
+    ["a"],
+  );
   assert.deepEqual(filterApps(apps, { query: "nonexistent" }), []);
-  assert.deepEqual(Object.keys(app1), ["id", "name", "category", "description", "file", "author", "alias"]);
+  assert.deepEqual(Object.keys(app1), [
+    "id",
+    "name",
+    "category",
+    "description",
+    "file",
+    "author",
+    "alias",
+  ]);
 });
 
 test("sortApps('name') performs locale-aware base-sensitivity stable sorting", () => {
@@ -394,7 +531,11 @@ test("installApp rejects with NO_FREE_SPACE before calling mkdir or writeFile wh
   const storageRpcs = flipper.received.filter(
     (m) => m.content === "storageMkdirRequest" || m.content === "storageWriteRequest",
   );
-  assert.equal(storageRpcs.length, 0, "must not call mkdir or writeFile when free space is insufficient");
+  assert.equal(
+    storageRpcs.length,
+    0,
+    "must not call mkdir or writeFile when free space is insufficient",
+  );
   assert.equal(flipper.files.size, 0);
 
   // Also supports async getFreeSpace() callback and succeeds at exact boundary
@@ -436,6 +577,10 @@ test("installApp leaves existing installed .fap untouched when update fails pre-
     () => installApp(session, app, { fetchBinary: async () => newBytes, sdFree: 10 * 1024 }),
     (err) => err instanceof AppInstallError && err.code === "NO_FREE_SPACE",
   );
-  assert.deepEqual(flipper.files.get(targetPath), oldBytes, "existing .fap must remain intact on NO_FREE_SPACE");
+  assert.deepEqual(
+    flipper.files.get(targetPath),
+    oldBytes,
+    "existing .fap must remain intact on NO_FREE_SPACE",
+  );
   await session.stop();
 });

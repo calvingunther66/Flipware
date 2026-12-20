@@ -51,35 +51,40 @@ export const WEB_TOOLS = [
     id: "tool-nfc",
     title: "NFC Mfkey32",
     url: "/nfc/",
-    summary: "Recover MIFARE Classic keys from Flipper Zero reader nonces over USB or offline in your browser.",
+    summary:
+      "Recover MIFARE Classic keys from Flipper Zero reader nonces over USB or offline in your browser.",
     keywords: "nfc mfkey32 mifare classic key recovery dictionary nonces",
   },
   {
     id: "tool-asset-packs",
     title: "Asset packs",
     url: "/asset-packs/",
-    summary: "Browse community animations, icons, and fonts and install, update, or remove them over USB or ZIP.",
+    summary:
+      "Browse community animations, icons, and fonts and install, update, or remove them over USB or ZIP.",
     keywords: "animations icons fonts themes graphics packs",
   },
   {
     id: "tool-paint",
     title: "Paint",
     url: "/paint/",
-    summary: "Draw 128x64 monochrome graphics, dither images, export PNG, XBM, and BM files, and preview live via Virtual Display.",
+    summary:
+      "Draw 128x64 monochrome graphics, dither images, export PNG, XBM, and BM files, and preview live via Virtual Display.",
     keywords: "paint pixel editor dither floyd steinberg atkinson xbm bm virtual display",
   },
   {
     id: "tool-demo",
     title: "Browser demo",
     url: "/demo/",
-    summary: "Try Flipware in an emulated Flipper Zero streamed to your browser with no hardware required.",
+    summary:
+      "Try Flipware in an emulated Flipper Zero streamed to your browser with no hardware required.",
     keywords: "emulator flipperemu preview try online demo",
   },
   {
     id: "tool-vgm",
     title: "VGM USB Viewer",
     url: "/vgm/",
-    summary: "View and interact with the Video Game Module USB display stream in Chromium browsers.",
+    summary:
+      "View and interact with the Video Game Module USB display stream in Chromium browsers.",
     keywords: "video game module vgm usb display stream desktop hdmi rp2040",
   },
 ];
@@ -119,7 +124,8 @@ export const DOCS = [
     slug: "host-auth",
     category: "Guides",
     sidebarLabel: "Host sign-in",
-    summary: "Unlock the Flipper PIN lock from your computer with Touch ID, Windows Hello, or a security key.",
+    summary:
+      "Unlock the Flipper PIN lock from your computer with Touch ID, Windows Hello, or a security key.",
   },
   // Reference
   {
@@ -127,7 +133,8 @@ export const DOCS = [
     slug: "passkey-security",
     category: "Reference",
     sidebarLabel: "PasskeySecurity.md",
-    summary: "Passkey store encryption, anti-rollback design, threat model, and backup recommendations.",
+    summary:
+      "Passkey store encryption, anti-rollback design, threat model, and backup recommendations.",
   },
   {
     file: "OTA.md",
@@ -197,7 +204,10 @@ export const DOCS = [
 const DOC_BY_FILENAME = new Map(DOCS.map((d) => [d.file.toLowerCase(), d]));
 
 const escHtml = (s) =>
-  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
 
 /**
  * Rewrite Markdown hrefs found inside documentation/*.md files.
@@ -227,7 +237,10 @@ export function rewriteDocHref(rawHref, docMap = DOC_BY_FILENAME) {
   }
 
   // Check if it points to a curated documentation/<File>.md
-  if (repoRel.startsWith("documentation/") && !repoRel.slice("documentation/".length).includes("/")) {
+  if (
+    repoRel.startsWith("documentation/") &&
+    !repoRel.slice("documentation/".length).includes("/")
+  ) {
     const filename = repoRel.slice("documentation/".length).toLowerCase();
     const match = docMap.get(filename);
     if (match) {
@@ -318,8 +331,7 @@ function stripHtmlTags(html) {
 export function parseFaqItems(faqHtml) {
   const items = [];
   const re = /<details\s+id="([^"]+)"[^>]*>([\s\S]*?)<\/details>/gi;
-  let m;
-  while ((m = re.exec(faqHtml))) {
+  for (const m of faqHtml.matchAll(re)) {
     const id = m[1];
     const body = m[2];
     const sumMatch = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(body);
@@ -754,7 +766,8 @@ export function buildDocs({
     title: "Rebuilding third-party .fap apps (API 88.3)",
     category: "Guides",
     url: "/docs/#rebuild-fap",
-    summary: "Rebuild Momentum 87.x or unlisted .fap apps locally using uFBT and the Flipware release SDK.",
+    summary:
+      "Rebuild Momentum 87.x or unlisted .fap apps locally using uFBT and the Flipware release SDK.",
     headings: [],
     excerpt:
       "Rebuild third-party .fap apps for Flipware API 88.3 with ufbt update and flipper-z-f7-sdk-<tag>.zip. Add fap_libs=['assets'] to application.fam if the app used the 94 Infrared button icons removed in API 88.0.",

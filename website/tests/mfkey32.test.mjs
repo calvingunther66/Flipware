@@ -31,7 +31,13 @@ function simulateAuth(keyHex, uid, nt, nrPlain) {
 }
 
 test("crypto1Init and crypto1GetLfsr round-trip arbitrary 48-bit keys", () => {
-  for (const hex of ["000000000000", "FFFFFFFFFFFF", "A0A1A2A3A4A5", "D3F7D3F7D3F7", "123456789ABC"]) {
+  for (const hex of [
+    "000000000000",
+    "FFFFFFFFFFFF",
+    "A0A1A2A3A4A5",
+    "D3F7D3F7D3F7",
+    "123456789ABC",
+  ]) {
     const key = BigInt("0x" + hex);
     const state = crypto1Init(key);
     assert.equal(formatKeyHex(crypto1GetLfsr(state)), hex);
@@ -54,10 +60,38 @@ test("crypto1Word and crypto1LfsrRollbackWord are exact inverses", () => {
 
 test("mfkey32v2 recovers standard and arbitrary MIFARE Classic keys from simulated auth pairs", () => {
   const cases = [
-    { key: "FFFFFFFFFFFF", uid: 0x1a2b3c4d, nt0: 0x01020304, nr0: 0x11223344, nt1: 0x55667788, nr1: 0x99aabbcc },
-    { key: "A0A1A2A3A4A5", uid: 0xdeadbeef, nt0: 0x0a1b2c3d, nr0: 0x4e5f6071, nt1: 0x8293a4b5, nr1: 0xc6d7e8f9 },
-    { key: "B0B1B2B3B4B5", uid: 0x65535d33, nt0: 0x2a14f801, nr0: 0x7c8d9eaf, nt1: 0x2a14f801, nr1: 0x13243546 },
-    { key: "123456789ABC", uid: 0x00112233, nt0: 0xfedcba98, nr0: 0x01234567, nt1: 0x89abcdef, nr1: 0x76543210 },
+    {
+      key: "FFFFFFFFFFFF",
+      uid: 0x1a2b3c4d,
+      nt0: 0x01020304,
+      nr0: 0x11223344,
+      nt1: 0x55667788,
+      nr1: 0x99aabbcc,
+    },
+    {
+      key: "A0A1A2A3A4A5",
+      uid: 0xdeadbeef,
+      nt0: 0x0a1b2c3d,
+      nr0: 0x4e5f6071,
+      nt1: 0x8293a4b5,
+      nr1: 0xc6d7e8f9,
+    },
+    {
+      key: "B0B1B2B3B4B5",
+      uid: 0x65535d33,
+      nt0: 0x2a14f801,
+      nr0: 0x7c8d9eaf,
+      nt1: 0x2a14f801,
+      nr1: 0x13243546,
+    },
+    {
+      key: "123456789ABC",
+      uid: 0x00112233,
+      nt0: 0xfedcba98,
+      nr0: 0x01234567,
+      nt1: 0x89abcdef,
+      nr1: 0x76543210,
+    },
   ];
 
   for (const tc of cases) {
@@ -200,7 +234,7 @@ test("mergeUserDictionary preserves comments, deduplicates case-insensitively, u
     "b0b1b2b3b4b5", // new
     "B0B1B2B3B4B5", // duplicate within recovered batch
     "123456789abc", // new
-    "not-a-key",    // ignored
+    "not-a-key", // ignored
   ]);
 
   assert.equal(merged.existingCount, 2);

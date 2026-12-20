@@ -30,7 +30,9 @@ function writeStr(buf, off, len, s) {
 }
 
 function writeOctal(buf, off, len, n) {
-  const s = Math.max(0, Math.floor(n)).toString(8).padStart(len - 1, "0");
+  const s = Math.max(0, Math.floor(n))
+    .toString(8)
+    .padStart(len - 1, "0");
   writeStr(buf, off, len - 1, s.slice(-(len - 1)));
   buf[off + len - 1] = 0;
 }
@@ -92,11 +94,23 @@ export function tar(entries) {
     if (!full) continue;
     if (isDir && !full.endsWith("/")) full += "/";
     const mtime = entry.mtime ?? now;
-    const data = isDir ? new Uint8Array(0) : entry.data instanceof Uint8Array ? entry.data : new Uint8Array(entry.data || 0);
+    const data = isDir
+      ? new Uint8Array(0)
+      : entry.data instanceof Uint8Array
+        ? entry.data
+        : new Uint8Array(entry.data || 0);
     const split = splitUstarPath(full);
     if (split.long) {
       const longBytes = enc.encode(full + "\0");
-      push(tarHeader({ name: "././@LongLink", type: "L", size: longBytes.length, mode: 0o644, mtime: 0 }));
+      push(
+        tarHeader({
+          name: "././@LongLink",
+          type: "L",
+          size: longBytes.length,
+          mode: 0o644,
+          mtime: 0,
+        }),
+      );
       pushPadded(longBytes);
     }
     push(
@@ -178,7 +192,8 @@ export function untar(b) {
     }
     name = name.replace(/^\.\//, "");
     if (type === "5") out.push({ name: name.replace(/\/$/, ""), type: "dir", size: 0, data: null });
-    else if (type === "0" || type === "\0" || type === "7") out.push({ name, type: "file", size, data });
+    else if (type === "0" || type === "\0" || type === "7")
+      out.push({ name, type: "file", size, data });
     // links and devices are not part of an update package; skip them
   }
   return out;
@@ -210,10 +225,15 @@ export function readPackage(entries) {
     const inside = folder ? e.name.startsWith(folder + "/") : true;
     if (!inside) continue;
     const rel = folder ? e.name.slice(folder.length + 1) : e.name;
-    if (!rel || rel.includes("\\") || rel.split("/").some((p) => p === "." || p === ".." || p === "")) {
+    if (
+      !rel ||
+      rel.includes("\\") ||
+      rel.split("/").some((p) => p === "." || p === ".." || p === "")
+    ) {
       throw new Error("The package has a file with a bad name: " + e.name);
     }
-    if (!/^[\x20-\x7e]+$/.test(rel)) throw new Error("The package has a file name the Flipper cannot store: " + rel);
+    if (!/^[\x20-\x7e]+$/.test(rel))
+      throw new Error("The package has a file name the Flipper cannot store: " + rel);
     files.push({ name: rel, data: e.data });
   }
   const manifest = parseManifest(dec.decode(fuf.data));

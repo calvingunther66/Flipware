@@ -345,7 +345,8 @@ async function disconnect(reasonText = "Not connected — plug in your VGM over 
     setKeyboardCaptured(false);
     updateControls(false);
     if (overlayText) {
-      overlayText.textContent = "Connect your Video Game Module over USB-C and pick the VGM Display port.";
+      overlayText.textContent =
+        "Connect your Video Game Module over USB-C and pick the VGM Display port.";
     }
     if (fpsEl) fpsEl.textContent = "";
     if (metaStream) metaStream.textContent = "Row-diffed RLE (idle)";
@@ -528,7 +529,10 @@ function wireEvents() {
         !event.ctrlKey &&
         !event.metaKey &&
         !event.shiftKey &&
-        (event.key === "Enter" || event.key === " " || event.key === "Spacebar" || event.code === "Space");
+        (event.key === "Enter" ||
+          event.key === " " ||
+          event.key === "Spacebar" ||
+          event.code === "Space");
       if (isCaptureTrigger) {
         event.preventDefault();
         setKeyboardCaptured(true, { announce: true });
@@ -597,7 +601,8 @@ function init() {
     if (btnRefresh) btnRefresh.disabled = true;
     if (btnCaptureKeys) btnCaptureKeys.disabled = true;
     if (overlayText) {
-      overlayText.textContent = "Web Serial is not available in this browser. Open this page in Chrome or Edge on desktop.";
+      overlayText.textContent =
+        "Web Serial is not available in this browser. Open this page in Chrome or Edge on desktop.";
     }
     setStatus("Web Serial unavailable in this browser");
   } else {

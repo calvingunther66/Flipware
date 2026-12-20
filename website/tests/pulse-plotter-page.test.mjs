@@ -41,8 +41,7 @@ const SAMPLE_IR = [
 ].join("\n");
 
 function makeFakeFile(name, content) {
-  const bytes =
-    content instanceof Uint8Array ? content : new TextEncoder().encode(String(content));
+  const bytes = content instanceof Uint8Array ? content : new TextEncoder().encode(String(content));
   return {
     name,
     size: bytes.length,
@@ -230,10 +229,26 @@ test("/pulse-plotter/ waveform markup matches /files/ accessibility parity", asy
     const panRight = $("waveform-pan-right");
 
     assert.ok(stage && canvas && tooltip && status && shortcuts && panLeft && panRight);
-    assert.equal(stage.contains(tooltip), false, "#waveform-tooltip must sit outside #waveform-stage");
-    assert.equal(stage.nextElementSibling, tooltip, "#waveform-tooltip should immediately follow #waveform-stage");
-    assert.equal(tooltip.getAttribute("role"), null, "#waveform-tooltip must not duplicate role=status");
-    assert.equal(tooltip.getAttribute("aria-live"), null, "#waveform-tooltip must not duplicate aria-live");
+    assert.equal(
+      stage.contains(tooltip),
+      false,
+      "#waveform-tooltip must sit outside #waveform-stage",
+    );
+    assert.equal(
+      stage.nextElementSibling,
+      tooltip,
+      "#waveform-tooltip should immediately follow #waveform-stage",
+    );
+    assert.equal(
+      tooltip.getAttribute("role"),
+      null,
+      "#waveform-tooltip must not duplicate role=status",
+    );
+    assert.equal(
+      tooltip.getAttribute("aria-live"),
+      null,
+      "#waveform-tooltip must not duplicate aria-live",
+    );
 
     assert.equal(canvas.getAttribute("role"), "group");
     assert.equal(canvas.getAttribute("aria-roledescription"), "interactive waveform viewer");
@@ -244,7 +259,20 @@ test("/pulse-plotter/ waveform markup matches /files/ accessibility parity", asy
     assert.equal(status.getAttribute("aria-live"), "polite");
     assert.equal(status.getAttribute("aria-atomic"), "true");
 
-    for (const token of ["+", "-", "←", "→", "[", "]", "PageUp", "PageDown", "Home", "End", "0", "Escape"]) {
+    for (const token of [
+      "+",
+      "-",
+      "←",
+      "→",
+      "[",
+      "]",
+      "PageUp",
+      "PageDown",
+      "Home",
+      "End",
+      "0",
+      "Escape",
+    ]) {
       assert.ok(
         shortcuts.textContent.includes(token),
         `#plotter-shortcuts should document "${token}"`,
@@ -318,20 +346,14 @@ test("/pulse-plotter/ announces manual re-slice results even when modulation doe
     $("slicer-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
     const politeRegion = window.document.getElementById("a11y-announce-polite");
     assert.ok(politeRegion, "Shared polite live region should be mounted");
-    assert.equal(
-      politeRegion.textContent,
-      "Sliced with OOK/PWM: 1 packet, 8 decoded bits.",
-    );
+    assert.equal(politeRegion.textContent, "Sliced with OOK/PWM: 1 packet, 8 decoded bits.");
 
     // Submitting a second time with the exact same modulation and counts still re-announces
     // via force:true (clears synchronously and restores on microtask)
     $("slicer-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
     assert.equal(politeRegion.textContent, "");
     await Promise.resolve();
-    assert.equal(
-      politeRegion.textContent,
-      "Sliced with OOK/PWM: 1 packet, 8 decoded bits.",
-    );
+    assert.equal(politeRegion.textContent, "Sliced with OOK/PWM: 1 packet, 8 decoded bits.");
   } finally {
     dom.window.close();
   }

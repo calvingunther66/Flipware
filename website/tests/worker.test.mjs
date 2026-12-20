@@ -24,12 +24,29 @@ const RELEASES = [
     html_url: `https://github.com/${REPO}/releases/tag/flpw-002`,
     body: "Notes",
     assets: [
-      { name: "flipper-z-f7-update-flpw-002.tgz", size: 13000000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-update-flpw-002.tgz` },
-      { name: "SHA256SUMS", size: 200, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/SHA256SUMS` },
+      {
+        name: "flipper-z-f7-update-flpw-002.tgz",
+        size: 13000000,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-update-flpw-002.tgz`,
+      },
+      {
+        name: "SHA256SUMS",
+        size: 200,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/SHA256SUMS`,
+      },
     ],
   },
   { tag_name: "secret", draft: true, assets: [] },
-  { tag_name: "v1.0.0", name: "First", prerelease: true, draft: false, published_at: "2026-11-01T00:00:00Z", html_url: "x", body: "", assets: [] },
+  {
+    tag_name: "v1.0.0",
+    name: "First",
+    prerelease: true,
+    draft: false,
+    published_at: "2026-11-01T00:00:00Z",
+    html_url: "x",
+    body: "",
+    assets: [],
+  },
 ];
 
 function withFetch(handler, fn) {
@@ -43,7 +60,8 @@ function withFetch(handler, fn) {
 }
 
 const env = { ASSETS: { fetch: async () => new Response("static") } };
-const call = (path, init) => worker.fetch(new Request(`https://flipware-fw.dev${path}`, init), env, { waitUntil() {} });
+const call = (path, init) =>
+  worker.fetch(new Request(`https://flipware-fw.dev${path}`, init), env, { waitUntil() {} });
 
 function withCache(fn) {
   const real = globalThis.caches;
@@ -76,7 +94,9 @@ function withCache(fn) {
 }
 
 test("parseSums reads sha256sum output", () => {
-  const s = parseSums(`${SHA}  flipper-z-f7-update-flpw-002.tgz\n${"b".repeat(64)} *other.bin\njunk\n`);
+  const s = parseSums(
+    `${SHA}  flipper-z-f7-update-flpw-002.tgz\n${"b".repeat(64)} *other.bin\njunk\n`,
+  );
   assert.equal(s["flipper-z-f7-update-flpw-002.tgz"], SHA);
   assert.equal(s["other.bin"], "b".repeat(64));
 });
@@ -103,7 +123,10 @@ test("/api/releases lists releases without fetching SHA256SUMS, drafts left out"
       const res = await call("/api/releases");
       assert.equal(res.status, 200);
       const body = await res.json();
-      assert.deepEqual(body.releases.map((r) => r.tag), ["flpw-002", "v1.0.0"]);
+      assert.deepEqual(
+        body.releases.map((r) => r.tag),
+        ["flpw-002", "v1.0.0"],
+      );
       assert.equal(body.releases[0].package.sha256, undefined);
       assert.ok(body.releases[0].assets.some((a) => a.name === "SHA256SUMS"));
       assert.equal(body.releases[1].package, null);
@@ -127,8 +150,16 @@ test("/api/releases makes exactly 1 outbound fetch even with 30 releases (regres
       html_url: `https://github.com/${REPO}/releases/tag/${tag}`,
       body: "Notes",
       assets: [
-        { name: pkg, size: 13000000, browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/${pkg}` },
-        { name: "SHA256SUMS", size: 200, browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/SHA256SUMS` },
+        {
+          name: pkg,
+          size: 13000000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/${pkg}`,
+        },
+        {
+          name: "SHA256SUMS",
+          size: 200,
+          browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/SHA256SUMS`,
+        },
       ],
     };
   });
@@ -151,7 +182,8 @@ test("/api/releases makes exactly 1 outbound fetch even with 30 releases (regres
 test("/api/download proxies only this repo's update packages and SHA256SUMS with 1h cache TTL", async () => {
   await withFetch(
     (url) => {
-      if (url.endsWith("/SHA256SUMS")) return new Response(`${SHA}  flipper-z-f7-update-flpw-002.tgz\n`);
+      if (url.endsWith("/SHA256SUMS"))
+        return new Response(`${SHA}  flipper-z-f7-update-flpw-002.tgz\n`);
       return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-length": "3" } });
     },
     async (seen) => {
@@ -159,7 +191,10 @@ test("/api/download proxies only this repo's update packages and SHA256SUMS with
       assert.equal(ok.status, 200);
       assert.equal(ok.headers.get("cache-control"), "public, max-age=3600");
       assert.deepEqual(new Uint8Array(await ok.arrayBuffer()), new Uint8Array([1, 2, 3]));
-      assert.equal(seen[0], `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-update-flpw-002.tgz`);
+      assert.equal(
+        seen[0],
+        `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-update-flpw-002.tgz`,
+      );
 
       const sums = await call("/api/download/flpw-002/SHA256SUMS");
       assert.equal(sums.status, 200);
@@ -184,7 +219,8 @@ test("/api/download caches flpw-dev/SHA256SUMS for 60s while keeping 1h TTL for 
   await withCache(async (callCached, store) => {
     await withFetch(
       (url) => {
-        if (url.endsWith("/SHA256SUMS")) return new Response(`${SHA}  flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz\n`);
+        if (url.endsWith("/SHA256SUMS"))
+          return new Response(`${SHA}  flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz\n`);
         return new Response(new Uint8Array([9, 8, 7]), { headers: { "content-length": "3" } });
       },
       async () => {
@@ -192,11 +228,15 @@ test("/api/download caches flpw-dev/SHA256SUMS for 60s while keeping 1h TTL for 
         assert.equal(devSums.status, 200);
         assert.equal(devSums.headers.get("cache-control"), "public, max-age=60");
         assert.equal(
-          store.get("https://flipware-fw.dev/api/download/flpw-dev/SHA256SUMS").headers.get("cache-control"),
+          store
+            .get("https://flipware-fw.dev/api/download/flpw-dev/SHA256SUMS")
+            .headers.get("cache-control"),
           "public, max-age=60",
         );
 
-        const devPkg = await callCached("/api/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz");
+        const devPkg = await callCached(
+          "/api/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz",
+        );
         assert.equal(devPkg.status, 200);
         assert.equal(devPkg.headers.get("cache-control"), "public, max-age=3600");
 
@@ -246,7 +286,15 @@ test("/api/releases?view=installer returns only installer fields without fetchin
         },
       ]);
       for (const r of body.releases) {
-        assert.deepEqual(Object.keys(r).sort(), ["channel", "date", "hasSums", "name", "package", "prerelease", "tag"]);
+        assert.deepEqual(Object.keys(r).sort(), [
+          "channel",
+          "date",
+          "hasSums",
+          "name",
+          "package",
+          "prerelease",
+          "tag",
+        ]);
       }
       assert.equal(seen.length, 1);
       assert.ok(!seen.some((u) => u.includes("SHA256SUMS")));
@@ -261,7 +309,8 @@ test("/api/releases?view=full matches default /api/releases schema", async () =>
   await withFetch(
     (url) => {
       if (url.startsWith("https://api.github.com/")) return Response.json(RELEASES);
-      if (url.endsWith("/SHA256SUMS")) return new Response(`${SHA}  flipper-z-f7-update-flpw-002.tgz\n`);
+      if (url.endsWith("/SHA256SUMS"))
+        return new Response(`${SHA}  flipper-z-f7-update-flpw-002.tgz\n`);
       return new Response("nope", { status: 404 });
     },
     async () => {
@@ -278,7 +327,11 @@ test("/api/releases rejects unrecognized view values with HTTP 400 without calli
       throw new Error("should not call upstream");
     },
     async (seen) => {
-      for (const path of ["/api/releases?view=unknown", "/api/releases?view=", "/api/releases?view=installer&view=full"]) {
+      for (const path of [
+        "/api/releases?view=unknown",
+        "/api/releases?view=",
+        "/api/releases?view=installer&view=full",
+      ]) {
         const res = await call(path);
         assert.equal(res.status, 400, path);
         const body = await res.json();
@@ -294,7 +347,8 @@ test("/api/releases?view=installer and /api/releases share one upstream GitHub f
     await withFetch(
       (url) => {
         if (url.startsWith("https://api.github.com/")) return Response.json(RELEASES);
-        if (url.endsWith("/SHA256SUMS")) return new Response(`${SHA}  flipper-z-f7-update-flpw-002.tgz\n`);
+        if (url.endsWith("/SHA256SUMS"))
+          return new Response(`${SHA}  flipper-z-f7-update-flpw-002.tgz\n`);
         return new Response("nope", { status: 404 });
       },
       async (seen) => {
@@ -325,8 +379,16 @@ test("/api/releases?view=installer reduces uncompressed payload size by >95% on 
       body: "Release notes for flpw-002.\n".repeat(300),
       assets: [
         ...RELEASES[0].assets,
-        { name: "flipper-z-f7-full-flpw-002.dfu", size: 900000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-full-flpw-002.dfu` },
-        { name: "flipper-z-f7-update-flpw-002.zip", size: 13500000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-update-flpw-002.zip` },
+        {
+          name: "flipper-z-f7-full-flpw-002.dfu",
+          size: 900000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-full-flpw-002.dfu`,
+        },
+        {
+          name: "flipper-z-f7-update-flpw-002.zip",
+          size: 13500000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-update-flpw-002.zip`,
+        },
       ],
     },
     {
@@ -337,7 +399,11 @@ test("/api/releases?view=installer reduces uncompressed payload size by >95% on 
       html_url: `https://github.com/${REPO}/releases/tag/flpw-001`,
       body: "Release notes for flpw-001.\n".repeat(300),
       assets: [
-        { name: "flipper-z-f7-update-flpw-001.tgz", size: 12900000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-001/flipper-z-f7-update-flpw-001.tgz` },
+        {
+          name: "flipper-z-f7-update-flpw-001.tgz",
+          size: 12900000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-001/flipper-z-f7-update-flpw-001.tgz`,
+        },
       ],
     },
   ];
@@ -351,10 +417,16 @@ test("/api/releases?view=installer reduces uncompressed payload size by >95% on 
     },
     async () => {
       const fullBytes = Buffer.byteLength(await (await call("/api/releases")).text(), "utf8");
-      const slimBytes = Buffer.byteLength(await (await call("/api/releases?view=installer")).text(), "utf8");
+      const slimBytes = Buffer.byteLength(
+        await (await call("/api/releases?view=installer")).text(),
+        "utf8",
+      );
       assert.ok(slimBytes < 500, `expected slim payload < 500 B, got ${slimBytes} B`);
       const reduction = 1 - slimBytes / fullBytes;
-      assert.ok(reduction >= 0.95, `expected >=95% reduction, got ${(reduction * 100).toFixed(2)}%`);
+      assert.ok(
+        reduction >= 0.95,
+        `expected >=95% reduction, got ${(reduction * 100).toFixed(2)}%`,
+      );
     },
   );
 });
@@ -467,8 +539,14 @@ test("/api/releases/<tag>/notes transfers only one release's notes instead of th
     },
     async () => {
       const fullBytes = Buffer.byteLength(await (await call("/api/releases")).text(), "utf8");
-      const oneBytes = Buffer.byteLength(await (await call("/api/releases/flpw-010/notes")).text(), "utf8");
-      assert.ok(oneBytes < fullBytes / 5, `expected single-tag notes (${oneBytes} B) << full catalog (${fullBytes} B)`);
+      const oneBytes = Buffer.byteLength(
+        await (await call("/api/releases/flpw-010/notes")).text(),
+        "utf8",
+      );
+      assert.ok(
+        oneBytes < fullBytes / 5,
+        `expected single-tag notes (${oneBytes} B) << full catalog (${fullBytes} B)`,
+      );
     },
   );
 });
@@ -537,7 +615,8 @@ test("/api/asset-packs/download streams allowlisted .tar.gz archives and rejects
   await withFetch(
     (url) => {
       if (url === ASSET_PACKS_URL) return Response.json(SAMPLE_CATALOG);
-      if (url === tarUrl) return new Response(payload, { headers: { "content-length": String(payload.length) } });
+      if (url === tarUrl)
+        return new Response(payload, { headers: { "content-length": String(payload.length) } });
       return new Response("unexpected", { status: 500 });
     },
     async (seen) => {
@@ -550,9 +629,19 @@ test("/api/asset-packs/download streams allowlisted .tar.gz archives and rejects
       // Missing url
       assert.equal((await call("/api/asset-packs/download")).status, 400);
       // Arbitrary external URL (must not act as open proxy)
-      assert.equal((await call(`/api/asset-packs/download?url=${encodeURIComponent("https://evil.example/payload.tar.gz")}`)).status, 400);
+      assert.equal(
+        (
+          await call(
+            `/api/asset-packs/download?url=${encodeURIComponent("https://evil.example/payload.tar.gz")}`,
+          )
+        ).status,
+        400,
+      );
       // Non-targz URL (zip is not allowlisted for the tar.gz proxy)
-      assert.equal((await call(`/api/asset-packs/download?url=${encodeURIComponent(zipUrl)}`)).status, 400);
+      assert.equal(
+        (await call(`/api/asset-packs/download?url=${encodeURIComponent(zipUrl)}`)).status,
+        400,
+      );
 
       assert.ok(!seen.includes("https://evil.example/payload.tar.gz"));
       assert.ok(!seen.includes(zipUrl));
@@ -607,18 +696,28 @@ test("/api/asset-packs/download rejects off-origin URLs even if listed in catalo
     (url) => {
       if (url === ASSET_PACKS_URL) return Response.json(catalogWithBadHost);
       if (url === redirectUrl) {
-        return new Response(null, { status: 302, headers: { location: "https://evil.example/hijack.tar.gz" } });
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://evil.example/hijack.tar.gz" },
+        });
       }
       return new Response("unexpected", { status: 500 });
     },
     async (seen) => {
-      const badRes = await call(`/api/asset-packs/download?url=${encodeURIComponent(offOriginUrl)}`);
+      const badRes = await call(
+        `/api/asset-packs/download?url=${encodeURIComponent(offOriginUrl)}`,
+      );
       assert.equal(badRes.status, 400);
       assert.ok(!seen.includes(offOriginUrl), "off-origin URL must never be fetched");
 
-      const redirRes = await call(`/api/asset-packs/download?url=${encodeURIComponent(redirectUrl)}`);
+      const redirRes = await call(
+        `/api/asset-packs/download?url=${encodeURIComponent(redirectUrl)}`,
+      );
       assert.equal(redirRes.status, 502);
-      assert.ok(!seen.includes("https://evil.example/hijack.tar.gz"), "cross-origin redirect must not be followed");
+      assert.ok(
+        !seen.includes("https://evil.example/hijack.tar.gz"),
+        "cross-origin redirect must not be followed",
+      );
     },
   );
 });
@@ -649,10 +748,26 @@ test("/api/apps proxies latest release catalog.json with CORS headers and caches
       html_url: `https://github.com/${REPO}/releases/tag/flpw-003`,
       body: "Notes",
       assets: [
-        { name: "catalog.json", size: 512, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/catalog.json` },
-        { name: "nfc_magic.fap", size: 42000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/nfc_magic.fap` },
-        { name: "flipper-z-f7-sdk-flpw-003.zip", size: 1000000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/flipper-z-f7-sdk-flpw-003.zip` },
-        { name: "SHA256SUMS", size: 200, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/SHA256SUMS` },
+        {
+          name: "catalog.json",
+          size: 512,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/catalog.json`,
+        },
+        {
+          name: "nfc_magic.fap",
+          size: 42000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/nfc_magic.fap`,
+        },
+        {
+          name: "flipper-z-f7-sdk-flpw-003.zip",
+          size: 1000000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/flipper-z-f7-sdk-flpw-003.zip`,
+        },
+        {
+          name: "SHA256SUMS",
+          size: 200,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003/SHA256SUMS`,
+        },
       ],
     },
   ];
@@ -675,7 +790,10 @@ test("/api/apps proxies latest release catalog.json with CORS headers and caches
         assert.equal(body.api_version, "88.3");
         assert.equal(body.apps.length, 1);
         assert.equal(body.apps[0].file, "nfc_magic.fap");
-        assert.equal(body.sdk_url, `https://github.com/${REPO}/releases/download/flpw-003/flipper-z-f7-sdk-flpw-003.zip`);
+        assert.equal(
+          body.sdk_url,
+          `https://github.com/${REPO}/releases/download/flpw-003/flipper-z-f7-sdk-flpw-003.zip`,
+        );
 
         const afterFirst = seen.length;
         const res2 = await callCached("/api/apps");
@@ -840,7 +958,13 @@ test("/api/apps nulls invalid catalog.sdk_url values and preserves valid https U
     },
   ];
 
-  for (const badSdkUrl of ["javascript:void(0)", "  JaVaScRiPt:void(0)", "data:text/html,hi", "/relative/sdk.zip", 42]) {
+  for (const badSdkUrl of [
+    "javascript:void(0)",
+    "  JaVaScRiPt:void(0)",
+    "data:text/html,hi",
+    "/relative/sdk.zip",
+    42,
+  ]) {
     await withFetch(
       (url) => {
         if (url.startsWith("https://api.github.com/")) return Response.json(releaseWithoutSdkAsset);
@@ -916,14 +1040,46 @@ test("/firmware/directory.json and /directory.json serve release, release-candid
       html_url: `https://github.com/${REPO}/releases/tag/flpw-002`,
       body: "Stable notes",
       assets: [
-        { name: "flipper-z-f7-update-flpw-002.tgz", size: 13000000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-update-flpw-002.tgz` },
-        { name: "flipper-z-f7-update-flpw-002.zip", size: 13500000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-update-flpw-002.zip` },
-        { name: "flipper-z-f7-full-flpw-002.dfu", size: 900000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-full-flpw-002.dfu` },
-        { name: "flipper-z-f7-sdk-flpw-002.zip", size: 2000000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-sdk-flpw-002.zip` },
-        { name: "flipper-z-any-core2_firmware-flpw-002.tgz", size: 350000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-any-core2_firmware-flpw-002.tgz` },
-        { name: "flipper-z-any-scripts-flpw-002.tgz", size: 180000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-any-scripts-flpw-002.tgz` },
-        { name: "flipper-z-f7-resources-flpw-002.tgz", size: 8000000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-resources-flpw-002.tgz` },
-        { name: "SHA256SUMS", size: 512, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/SHA256SUMS` },
+        {
+          name: "flipper-z-f7-update-flpw-002.tgz",
+          size: 13000000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-update-flpw-002.tgz`,
+        },
+        {
+          name: "flipper-z-f7-update-flpw-002.zip",
+          size: 13500000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-update-flpw-002.zip`,
+        },
+        {
+          name: "flipper-z-f7-full-flpw-002.dfu",
+          size: 900000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-full-flpw-002.dfu`,
+        },
+        {
+          name: "flipper-z-f7-sdk-flpw-002.zip",
+          size: 2000000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-sdk-flpw-002.zip`,
+        },
+        {
+          name: "flipper-z-any-core2_firmware-flpw-002.tgz",
+          size: 350000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-any-core2_firmware-flpw-002.tgz`,
+        },
+        {
+          name: "flipper-z-any-scripts-flpw-002.tgz",
+          size: 180000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-any-scripts-flpw-002.tgz`,
+        },
+        {
+          name: "flipper-z-f7-resources-flpw-002.tgz",
+          size: 8000000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/flipper-z-f7-resources-flpw-002.tgz`,
+        },
+        {
+          name: "SHA256SUMS",
+          size: 512,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-002/SHA256SUMS`,
+        },
       ],
     },
     {
@@ -935,7 +1091,11 @@ test("/firmware/directory.json and /directory.json serve release, release-candid
       html_url: `https://github.com/${REPO}/releases/tag/flpw-001`,
       body: "Older stable notes",
       assets: [
-        { name: "flipper-z-f7-update-flpw-001.tgz", size: 12900000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-001/flipper-z-f7-update-flpw-001.tgz` },
+        {
+          name: "flipper-z-f7-update-flpw-001.tgz",
+          size: 12900000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-001/flipper-z-f7-update-flpw-001.tgz`,
+        },
       ],
     },
     {
@@ -947,9 +1107,21 @@ test("/firmware/directory.json and /directory.json serve release, release-candid
       html_url: `https://github.com/${REPO}/releases/tag/flpw-003-rc1`,
       body: "RC notes",
       assets: [
-        { name: "flipper-z-f7-update-flpw-003-rc1.tgz", size: 13100000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003-rc1/flipper-z-f7-update-flpw-003-rc1.tgz` },
-        { name: "flipper-z-f7-sdk-flpw-003-rc1.zip", size: 2010000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003-rc1/flipper-z-f7-sdk-flpw-003-rc1.zip` },
-        { name: "SHA256SUMS", size: 128, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003-rc1/SHA256SUMS` },
+        {
+          name: "flipper-z-f7-update-flpw-003-rc1.tgz",
+          size: 13100000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003-rc1/flipper-z-f7-update-flpw-003-rc1.tgz`,
+        },
+        {
+          name: "flipper-z-f7-sdk-flpw-003-rc1.zip",
+          size: 2010000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003-rc1/flipper-z-f7-sdk-flpw-003-rc1.zip`,
+        },
+        {
+          name: "SHA256SUMS",
+          size: 128,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-003-rc1/SHA256SUMS`,
+        },
       ],
     },
     {
@@ -961,14 +1133,46 @@ test("/firmware/directory.json and /directory.json serve release, release-candid
       html_url: `https://github.com/${REPO}/releases/tag/flpw-dev`,
       body: "Dev notes",
       assets: [
-        { name: "flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz", size: 13200000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz` },
-        { name: "flipper-z-f7-update-flpw-dev-a1b2c3d4.zip", size: 13600000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.zip` },
-        { name: "flipper-z-f7-full-flpw-dev-a1b2c3d4.dfu", size: 910000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-full-flpw-dev-a1b2c3d4.dfu` },
-        { name: "flipper-z-f7-sdk-flpw-dev-a1b2c3d4.zip", size: 2020000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-sdk-flpw-dev-a1b2c3d4.zip` },
-        { name: "flipper-z-any-core2_firmware-flpw-dev-a1b2c3d4.tgz", size: 350000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-any-core2_firmware-flpw-dev-a1b2c3d4.tgz` },
-        { name: "flipper-z-any-scripts-flpw-dev-a1b2c3d4.tgz", size: 180000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-any-scripts-flpw-dev-a1b2c3d4.tgz` },
-        { name: "flipper-z-f7-resources-flpw-dev-a1b2c3d4.tgz", size: 8100000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-resources-flpw-dev-a1b2c3d4.tgz` },
-        { name: "SHA256SUMS", size: 512, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/SHA256SUMS` },
+        {
+          name: "flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz",
+          size: 13200000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.tgz`,
+        },
+        {
+          name: "flipper-z-f7-update-flpw-dev-a1b2c3d4.zip",
+          size: 13600000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-update-flpw-dev-a1b2c3d4.zip`,
+        },
+        {
+          name: "flipper-z-f7-full-flpw-dev-a1b2c3d4.dfu",
+          size: 910000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-full-flpw-dev-a1b2c3d4.dfu`,
+        },
+        {
+          name: "flipper-z-f7-sdk-flpw-dev-a1b2c3d4.zip",
+          size: 2020000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-sdk-flpw-dev-a1b2c3d4.zip`,
+        },
+        {
+          name: "flipper-z-any-core2_firmware-flpw-dev-a1b2c3d4.tgz",
+          size: 350000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-any-core2_firmware-flpw-dev-a1b2c3d4.tgz`,
+        },
+        {
+          name: "flipper-z-any-scripts-flpw-dev-a1b2c3d4.tgz",
+          size: 180000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-any-scripts-flpw-dev-a1b2c3d4.tgz`,
+        },
+        {
+          name: "flipper-z-f7-resources-flpw-dev-a1b2c3d4.tgz",
+          size: 8100000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-resources-flpw-dev-a1b2c3d4.tgz`,
+        },
+        {
+          name: "SHA256SUMS",
+          size: 512,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/SHA256SUMS`,
+        },
       ],
     },
     {
@@ -1027,7 +1231,10 @@ test("/firmware/directory.json and /directory.json serve release, release-candid
         assert.equal(res.headers.get("access-control-allow-origin"), "*");
         assert.equal(res.headers.get("cache-control"), "public, max-age=300");
         const body = await res.json();
-        assert.deepEqual(body.channels.map((c) => c.id), ["release", "release-candidate", "development"]);
+        assert.deepEqual(
+          body.channels.map((c) => c.id),
+          ["release", "release-candidate", "development"],
+        );
 
         const relCh = body.channels.find((c) => c.id === "release");
         const rcCh = body.channels.find((c) => c.id === "release-candidate");
@@ -1039,7 +1246,10 @@ test("/firmware/directory.json and /directory.json serve release, release-candid
         assert.equal(relCh.versions.length, 1);
         assert.equal(relCh.versions[0].version, "flpw-002");
         assert.equal(relCh.versions[0].changelog, "Stable notes");
-        assert.equal(relCh.versions[0].timestamp, Math.floor(Date.parse("2026-12-07T00:00:00Z") / 1000));
+        assert.equal(
+          relCh.versions[0].timestamp,
+          Math.floor(Date.parse("2026-12-07T00:00:00Z") / 1000),
+        );
         assert.deepEqual(relCh.versions[0].files, [
           {
             url: "https://flipware-fw.dev/api/download/flpw-002/flipper-z-f7-update-flpw-002.tgz",
@@ -1085,7 +1295,10 @@ test("/firmware/directory.json and /directory.json serve release, release-candid
           },
         ]);
 
-        assert.deepEqual(rcCh.versions.map((v) => v.version), ["flpw-003-rc1"]);
+        assert.deepEqual(
+          rcCh.versions.map((v) => v.version),
+          ["flpw-003-rc1"],
+        );
         assert.deepEqual(
           rcCh.versions[0].files.map((f) => [f.type, f.target, f.sha256]),
           [
@@ -1094,7 +1307,10 @@ test("/firmware/directory.json and /directory.json serve release, release-candid
           ],
         );
 
-        assert.deepEqual(devCh.versions.map((v) => v.version), ["flpw-dev"]);
+        assert.deepEqual(
+          devCh.versions.map((v) => v.version),
+          ["flpw-dev"],
+        );
         assert.deepEqual(
           devCh.versions[0].files.map((f) => [f.type, f.target, f.sha256]),
           [
@@ -1161,9 +1377,18 @@ test("buildDirectory emits only the single newest version per channel and omits 
   );
 
   // release-candidate has no releases, so it must be omitted entirely.
-  assert.deepEqual(dir.channels.map((c) => c.id), ["release", "development"]);
-  assert.deepEqual(dir.channels[0].versions.map((v) => v.version), ["flpw-002"]);
-  assert.deepEqual(dir.channels[1].versions.map((v) => v.version), ["flpw-dev"]);
+  assert.deepEqual(
+    dir.channels.map((c) => c.id),
+    ["release", "development"],
+  );
+  assert.deepEqual(
+    dir.channels[0].versions.map((v) => v.version),
+    ["flpw-002"],
+  );
+  assert.deepEqual(
+    dir.channels[1].versions.map((v) => v.version),
+    ["flpw-dev"],
+  );
   assert.deepEqual(buildDirectory([], "https://flipware-fw.dev"), { channels: [] });
 });
 
@@ -1356,7 +1581,8 @@ test("CORS headers and OPTIONS preflight work on /api/download (.tgz, .zip, .dfu
 
 test("/api/asset-packs/download serves cached archives without re-fetching catalog after eviction", async () => {
   const tarUrl = SAMPLE_CATALOG.packs[0].files[1].url;
-  const unlistedTarUrl = "https://up.momentum-fw.dev/builds/asset-packs/unlisted/download/unlisted.tar.gz";
+  const unlistedTarUrl =
+    "https://up.momentum-fw.dev/builds/asset-packs/unlisted/download/unlisted.tar.gz";
   const offOriginUrl = "https://evil.example/payload.tar.gz";
   const payload = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 1, 2]);
 
@@ -1364,11 +1590,14 @@ test("/api/asset-packs/download serves cached archives without re-fetching catal
     await withFetch(
       (url) => {
         if (url === ASSET_PACKS_URL) return Response.json(SAMPLE_CATALOG);
-        if (url === tarUrl) return new Response(payload, { headers: { "content-length": String(payload.length) } });
+        if (url === tarUrl)
+          return new Response(payload, { headers: { "content-length": String(payload.length) } });
         return new Response("unexpected", { status: 500 });
       },
       async (seen) => {
-        const first = await callCached(`/api/asset-packs/download?url=${encodeURIComponent(tarUrl)}`);
+        const first = await callCached(
+          `/api/asset-packs/download?url=${encodeURIComponent(tarUrl)}`,
+        );
         assert.equal(first.status, 200);
         assert.deepEqual(new Uint8Array(await first.arrayBuffer()), payload);
         assert.equal(seen.length, 2);
@@ -1377,7 +1606,9 @@ test("/api/asset-packs/download serves cached archives without re-fetching catal
         assert.equal(store.delete("https://flipware-fw.dev/api/asset-packs"), true);
         const fetchesBeforeHit = seen.length;
 
-        const second = await callCached(`/api/asset-packs/download?url=${encodeURIComponent(tarUrl)}`);
+        const second = await callCached(
+          `/api/asset-packs/download?url=${encodeURIComponent(tarUrl)}`,
+        );
         assert.equal(second.status, 200);
         assert.deepEqual(new Uint8Array(await second.arrayBuffer()), payload);
         assert.equal(seen.length, fetchesBeforeHit, "cache hit must make zero outbound fetches");
@@ -1555,7 +1786,10 @@ test("/firmware/directory.json bounds SHA256SUMS fallback to <=6 concurrent fetc
         const res2 = await callCached("/firmware/directory.json");
         assert.equal(res2.status, 200);
         assert.equal(res2.headers.get("cache-control"), "public, max-age=300");
-        assert.ok(maxConcurrent <= 6, `expected <=6 concurrent fetches on pass 2, saw ${maxConcurrent}`);
+        assert.ok(
+          maxConcurrent <= 6,
+          `expected <=6 concurrent fetches on pass 2, saw ${maxConcurrent}`,
+        );
         assert.equal(totalSubrequests, 2 * 10);
         const body2 = await res2.json();
         const versions = body2.channels.find((c) => c.id === "release").versions;
@@ -1577,7 +1811,8 @@ test("/api/apps/download serves cached .fap binaries without re-fetching SHA256S
     await withFetch(
       (url) => {
         if (url === sumsUrl) return new Response(`${SHA}  nfc_magic.fap\n`);
-        if (url === signedFapUrl) return new Response(fapBytes, { headers: { "content-length": String(fapBytes.length) } });
+        if (url === signedFapUrl)
+          return new Response(fapBytes, { headers: { "content-length": String(fapBytes.length) } });
         return new Response("not found", { status: 404 });
       },
       async (seen) => {
@@ -1588,21 +1823,31 @@ test("/api/apps/download serves cached .fap binaries without re-fetching SHA256S
         assert.equal(seen.length, 2);
 
         // Simulate DEV_SUMS_TTL (60s) expiration while the .fap stays cached under FILE_TTL (3600s).
-        assert.equal(store.delete("https://flipware-fw.dev/api/download/flpw-dev/SHA256SUMS"), true);
+        assert.equal(
+          store.delete("https://flipware-fw.dev/api/download/flpw-dev/SHA256SUMS"),
+          true,
+        );
         const fetchesBeforeHit = seen.length;
 
         const second = await callCached("/api/apps/download/flpw-dev/nfc_magic.fap");
         assert.equal(second.status, 200);
         assert.equal(second.headers.get("access-control-allow-origin"), "*");
         assert.deepEqual(new Uint8Array(await second.arrayBuffer()), fapBytes);
-        assert.equal(seen.length, fetchesBeforeHit, "cache hit must make zero outbound fetches to GitHub");
+        assert.equal(
+          seen.length,
+          fetchesBeforeHit,
+          "cache hit must make zero outbound fetches to GitHub",
+        );
 
         // Unsigned .fap files return 400 with CORS headers without caching or fetching the binary.
         const unsignedRes = await callCached("/api/apps/download/flpw-dev/unsigned.fap");
         assert.equal(unsignedRes.status, 400);
         assert.equal(unsignedRes.headers.get("access-control-allow-origin"), "*");
         assert.ok(!seen.includes(unsignedFapUrl), "unsigned .fap binary must not be fetched");
-        assert.equal(store.has("https://flipware-fw.dev/api/apps/download/flpw-dev/unsigned.fap"), false);
+        assert.equal(
+          store.has("https://flipware-fw.dev/api/apps/download/flpw-dev/unsigned.fap"),
+          false,
+        );
       },
     );
   });
@@ -1838,8 +2083,16 @@ test("/api/apps merges Flipper Lab API 88.3 catalog with Flipware curated apps, 
       html_url: `https://github.com/${REPO}/releases/tag/flpw-dev`,
       body: "Dev build",
       assets: [
-        { name: "catalog.json", size: 512, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/catalog.json` },
-        { name: "flipper-z-f7-sdk-flpw-dev-abc12345.zip", size: 2000000, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-sdk-flpw-dev-abc12345.zip` },
+        {
+          name: "catalog.json",
+          size: 512,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/catalog.json`,
+        },
+        {
+          name: "flipper-z-f7-sdk-flpw-dev-abc12345.zip",
+          size: 2000000,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/flipper-z-f7-sdk-flpw-dev-abc12345.zip`,
+        },
       ],
     },
   ];
@@ -1886,7 +2139,9 @@ test("/api/apps merges Flipper Lab API 88.3 catalog with Flipware curated apps, 
         short_description: "Upstream duplicate that should be deduplicated.",
         current_build: { sdk: { target: "f7", api: "88.2" }, fap_hash: upstreamSubSha },
         icon_uri: `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/${verSub}`,
-        screenshots: [`${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/678790efd9b4ee25ba4f1065`],
+        screenshots: [
+          `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/678790efd9b4ee25ba4f1065`,
+        ],
       },
     },
     {
@@ -1926,7 +2181,10 @@ test("/api/apps merges Flipper Lab API 88.3 catalog with Flipware curated apps, 
           assert.equal(parsed.searchParams.get("api"), "88.3");
           return Response.json(upstreamCategories);
         }
-        if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+        if (
+          parsed.origin === FLIPPER_CATALOG_ORIGIN &&
+          parsed.pathname === "/api/v0/0/application"
+        ) {
           assert.equal(parsed.searchParams.get("target"), "f7");
           assert.equal(parsed.searchParams.get("api"), "88.3");
           return Response.json(upstreamApps);
@@ -1947,8 +2205,15 @@ test("/api/apps merges Flipper Lab API 88.3 catalog with Flipware curated apps, 
         assert.equal(sub.curated, true);
         assert.equal(sub.source, "flipware");
         assert.equal(sub.sha256, curatedSha, "curated binary hash takes precedence over upstream");
-        assert.equal(sub.icon_uri, `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/${verSub}`);
-        assert.equal("screenshots" in sub, false, "curated app without inline screenshots omits screenshots");
+        assert.equal(
+          sub.icon_uri,
+          `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/${verSub}`,
+        );
+        assert.equal(
+          "screenshots" in sub,
+          false,
+          "curated app without inline screenshots omits screenshots",
+        );
         assert.equal(sub.downloads, 4200);
 
         const game = body.apps.find((a) => a.alias === "pokemon");
@@ -1960,14 +2225,21 @@ test("/api/apps merges Flipper Lab API 88.3 catalog with Flipware curated apps, 
         assert.equal("screenshots" in game, false, "upstream catalog item omits screenshots");
         assert.equal("version_id" in game, false, "upstream catalog item omits version_id");
         assert.equal("created_at" in game, false, "upstream catalog item omits created_at");
-        assert.equal("sd_category" in game, false, "upstream catalog item omits duplicate sd_category");
+        assert.equal(
+          "sd_category" in game,
+          false,
+          "upstream catalog item omits duplicate sd_category",
+        );
         assert.equal("md5" in game, false, "upstream catalog item omits null md5");
 
         const countAfterFirst = seen.length;
         const cachedRes = await callCached("/api/apps");
         assert.equal(cachedRes.status, 200);
         assert.equal(seen.length, countAfterFirst, "second request served from edge cache");
-        assert.equal(store.get("https://flipware-fw.dev/api/apps").headers.get("cache-control"), "public, max-age=300");
+        assert.equal(
+          store.get("https://flipware-fw.dev/api/apps").headers.get("cache-control"),
+          "public, max-age=300",
+        );
       },
     );
   });
@@ -2000,7 +2272,11 @@ test("/api/apps degrades gracefully to HTTP 200 with flpw-dev curated apps when 
       html_url: `https://github.com/${REPO}/releases/tag/flpw-dev`,
       body: "",
       assets: [
-        { name: "catalog.json", size: 256, browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/catalog.json` },
+        {
+          name: "catalog.json",
+          size: 256,
+          browser_download_url: `https://github.com/${REPO}/releases/download/flpw-dev/catalog.json`,
+        },
       ],
     },
   ];
@@ -2027,7 +2303,10 @@ test("/api/apps degrades gracefully to HTTP 200 with flpw-dev curated apps when 
         assert.equal(body.apps.length, 1);
         assert.equal(body.apps[0].id, "nfc_magic");
         assert.equal(body.apps[0].curated, true);
-        assert.equal(store.get("https://flipware-fw.dev/api/apps").headers.get("cache-control"), "public, max-age=60");
+        assert.equal(
+          store.get("https://flipware-fw.dev/api/apps").headers.get("cache-control"),
+          "public, max-age=60",
+        );
       },
     );
   });
@@ -2040,11 +2319,20 @@ test("/api/apps/upstream proxies allowlisted catalog.flipperzero.one .fap builds
 
   await withFetch(
     (url) => {
-      if (url === `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/${verId}/build/compatible?target=f7&api=88.3`) {
+      if (
+        url ===
+        `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/${verId}/build/compatible?target=f7&api=88.3`
+      ) {
         return new Response(fapBytes, { headers: { "content-length": String(fapBytes.length) } });
       }
-      if (url === `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/${redirId}/build/compatible?target=f7&api=88.3`) {
-        return new Response(null, { status: 302, headers: { location: "https://evil.example/hijack.fap" } });
+      if (
+        url ===
+        `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/${redirId}/build/compatible?target=f7&api=88.3`
+      ) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://evil.example/hijack.fap" },
+        });
       }
       return new Response("unexpected", { status: 500 });
     },
@@ -2058,7 +2346,10 @@ test("/api/apps/upstream proxies allowlisted catalog.flipperzero.one .fap builds
 
       const redir = await call(`/api/apps/upstream/${redirId}/evil.fap`);
       assert.equal(redir.status, 502);
-      assert.ok(!seen.includes("https://evil.example/hijack.fap"), "cross-origin redirect must not be followed");
+      assert.ok(
+        !seen.includes("https://evil.example/hijack.fap"),
+        "cross-origin redirect must not be followed",
+      );
 
       const beforeBad = seen.length;
       for (const bad of [
@@ -2086,7 +2377,9 @@ test("/api/apps/detail proxies sanitized Flipper Lab app details and rejects inv
             description: "Full description for Pokemon Trade Tool.",
             changelog: "v2.3 fixes",
             links: {
-              source_code: { uri: "https://github.com/kbembedded/Flipper-Zero-Game-Boy-Pokemon-Trading" },
+              source_code: {
+                uri: "https://github.com/kbembedded/Flipper-Zero-Game-Boy-Pokemon-Trading",
+              },
             },
             current_build: { metadata: { length: 189452 } },
             screenshots: [validShot, "https://evil.example/not-allowed.png"],
@@ -2100,7 +2393,10 @@ test("/api/apps/detail proxies sanitized Flipper Lab app details and rejects inv
       assert.equal(ok.status, 200);
       const body = await ok.json();
       assert.equal(body.description, "Full description for Pokemon Trade Tool.");
-      assert.equal(body.source_url, "https://github.com/kbembedded/Flipper-Zero-Game-Boy-Pokemon-Trading");
+      assert.equal(
+        body.source_url,
+        "https://github.com/kbembedded/Flipper-Zero-Game-Boy-Pokemon-Trading",
+      );
       assert.equal(body.size, 189452);
       assert.deepEqual(body.screenshots, [validShot]);
 
@@ -2136,7 +2432,9 @@ test("mergeCatalogApps deduplicates case-insensitively by alias and preserves on
         name: "Upstream",
         sha256: "b".repeat(64),
         downloads: 50,
-        screenshots: [`${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/66705c5ab4ce289ac47422ac`],
+        screenshots: [
+          `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/assets/66705c5ab4ce289ac47422ac`,
+        ],
       },
       { id: "snake", alias: "snake", name: "Snake", sha256: "c".repeat(64), downloads: 100 },
     ],
@@ -2145,7 +2443,11 @@ test("mergeCatalogApps deduplicates case-insensitively by alias and preserves on
   assert.equal(merged[0].name, "Curated");
   assert.equal(merged[0].downloads, 50);
   assert.deepEqual(merged[0].screenshots, [validShot]);
-  assert.equal("screenshots" in merged[1], false, "empty curated screenshots array must be omitted");
+  assert.equal(
+    "screenshots" in merged[1],
+    false,
+    "empty curated screenshots array must be omitted",
+  );
   assert.equal(merged[2].id, "snake");
 });
 
@@ -2224,7 +2526,10 @@ test("/api/apps overlaps Flipper Lab category, page 0, page 1, and GitHub catalo
     if (label === "page0" && active.has("category")) overlaps.page0WithCategory = true;
     if (label === "category" && active.has("page0")) overlaps.page0WithCategory = true;
     if (label === "page1" && active.has("page0")) overlaps.page1WithPage0 = true;
-    if (label === "catalog" && (active.has("category") || active.has("page0") || active.has("page1"))) {
+    if (
+      label === "catalog" &&
+      (active.has("category") || active.has("page0") || active.has("page1"))
+    ) {
       overlaps.catalogWithFlipperLab = true;
     }
     active.add(label);
@@ -2246,7 +2551,9 @@ test("/api/apps overlaps Flipper Lab category, page 0, page 1, and GitHub catalo
         return track("catalog", 30, () => Response.json(curatedCatalog));
       }
       if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
-        return track("category", 20, () => Response.json([{ _id: catId, name: "Sub-GHz", applications: 568 }]));
+        return track("category", 20, () =>
+          Response.json([{ _id: catId, name: "Sub-GHz", applications: 568 }]),
+        );
       }
       if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
         const offset = Number(parsed.searchParams.get("offset"));
@@ -2267,9 +2574,21 @@ test("/api/apps overlaps Flipper Lab category, page 0, page 1, and GitHub catalo
       assert.equal(body.apps[500].alias, "app_0499");
       assert.equal(body.apps[501].alias, "app_0500");
       assert.equal(body.apps[568].alias, "app_0567");
-      assert.equal(overlaps.page0WithCategory, true, "page 0 should start concurrently with /api/v0/category");
-      assert.equal(overlaps.page1WithPage0, true, "page 1 should start while page 0 is still in flight");
-      assert.equal(overlaps.catalogWithFlipperLab, true, "catalog.json should overlap with Flipper Lab fetches");
+      assert.equal(
+        overlaps.page0WithCategory,
+        true,
+        "page 0 should start concurrently with /api/v0/category",
+      );
+      assert.equal(
+        overlaps.page1WithPage0,
+        true,
+        "page 1 should start while page 0 is still in flight",
+      );
+      assert.equal(
+        overlaps.catalogWithFlipperLab,
+        true,
+        "catalog.json should overlap with Flipper Lab fetches",
+      );
     },
   );
 });
@@ -2383,7 +2702,16 @@ test("/api/apps handles partial page failures, category failure with in-flight p
     schema_version: 1,
     tag: "flpw-dev",
     api_version: "88.3",
-    apps: [{ id: "nfc_magic", alias: "nfc_magic", name: "NFC Magic", category: "NFC", file: "nfc_magic.fap", sha256: SHA }],
+    apps: [
+      {
+        id: "nfc_magic",
+        alias: "nfc_magic",
+        name: "NFC Magic",
+        category: "NFC",
+        file: "nfc_magic.fap",
+        sha256: SHA,
+      },
+    ],
   };
 
   // Partial page failure (page 0 ok, page 1 500) -> degraded 200 with curated apps and 60s TTL
@@ -2396,7 +2724,10 @@ test("/api/apps handles partial page failures, category failure with in-flight p
         if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/category") {
           return Response.json([{ _id: catId, name: "Sub-GHz", applications: 568 }]);
         }
-        if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === "/api/v0/0/application") {
+        if (
+          parsed.origin === FLIPPER_CATALOG_ORIGIN &&
+          parsed.pathname === "/api/v0/0/application"
+        ) {
           const offset = Number(parsed.searchParams.get("offset"));
           if (offset === 0) return Response.json(page0);
           return new Response("upstream error", { status: 500 });
@@ -2411,7 +2742,10 @@ test("/api/apps handles partial page failures, category failure with in-flight p
         assert.match(body.upstream_notice, /Showing Flipware-curated apps/);
         assert.equal(body.apps.length, 1);
         assert.equal(body.apps[0].id, "nfc_magic");
-        assert.equal(store.get("https://flipware-fw.dev/api/apps").headers.get("cache-control"), "public, max-age=60");
+        assert.equal(
+          store.get("https://flipware-fw.dev/api/apps").headers.get("cache-control"),
+          "public, max-age=60",
+        );
       },
     );
   });
@@ -2436,7 +2770,11 @@ test("/api/apps handles partial page failures, category failure with in-flight p
     async () => {
       const res = await call("/api/apps");
       assert.equal(res.status, 200);
-      assert.equal(page0Settled, true, "in-flight page 0 must settle before fetchUpstreamCatalog rejects");
+      assert.equal(
+        page0Settled,
+        true,
+        "in-flight page 0 must settle before fetchUpstreamCatalog rejects",
+      );
       const body = await res.json();
       assert.equal(body.upstream_degraded, true);
       assert.equal(body.apps.length, 1);
@@ -2457,7 +2795,10 @@ test("/api/apps handles partial page failures, category failure with in-flight p
       assert.equal(res.status, 200);
       const body = await res.json();
       assert.equal(body.upstream_degraded, true);
-      assert.equal(body.upstream_notice, "Official Flipper Lab catalog is temporarily unavailable.");
+      assert.equal(
+        body.upstream_notice,
+        "Official Flipper Lab catalog is temporarily unavailable.",
+      );
       assert.deepEqual(body.apps, []);
     },
   );
@@ -2466,7 +2807,8 @@ test("/api/apps handles partial page failures, category failure with in-flight p
   await withFetch(
     (url) => {
       const parsed = new URL(url);
-      if (parsed.hostname === "api.github.com") return new Response("rate limited", { status: 503 });
+      if (parsed.hostname === "api.github.com")
+        return new Response("rate limited", { status: 503 });
       if (parsed.origin === FLIPPER_CATALOG_ORIGIN) return new Response("down", { status: 503 });
       return new Response("unexpected", { status: 500 });
     },
@@ -2521,7 +2863,10 @@ test("/api/apps benchmark: parallel Flipper Lab and GitHub fetches complete near
       const body = await res.json();
       assert.equal(body.apps.length, 568);
       // Sequential waterfall would take 129 + 399 + 160 + 175 = 863ms; parallel critical path is max(399, 129+160, 175+175) = 399ms.
-      assert.ok(elapsedMs < 600, `expected parallel /api/apps to finish well under sequential 863ms, got ${Math.round(elapsedMs)}ms`);
+      assert.ok(
+        elapsedMs < 600,
+        `expected parallel /api/apps to finish well under sequential 863ms, got ${Math.round(elapsedMs)}ms`,
+      );
     },
   );
 });
@@ -2533,7 +2878,16 @@ test("LIST_TTL JSON endpoints return and cache public, max-age=300", async () =>
     schema_version: 1,
     tag: "flpw-dev",
     api_version: "88.3",
-    apps: [{ id: "nfc_magic", alias: "nfc_magic", name: "NFC Magic", category: "NFC", file: "nfc_magic.fap", sha256: SHA }],
+    apps: [
+      {
+        id: "nfc_magic",
+        alias: "nfc_magic",
+        name: "NFC Magic",
+        category: "NFC",
+        file: "nfc_magic.fap",
+        sha256: SHA,
+      },
+    ],
   };
 
   await withCache(async (callCached, store) => {
@@ -2541,9 +2895,13 @@ test("LIST_TTL JSON endpoints return and cache public, max-age=300", async () =>
       (url) => {
         const parsed = new URL(url);
         if (parsed.hostname === "api.github.com") return Response.json(releases);
-        if (url === ASSET_PACKS_URL) return Response.json({ packs: [{ id: "pack1", name: "Pack 1", files: [] }] });
+        if (url === ASSET_PACKS_URL)
+          return Response.json({ packs: [{ id: "pack1", name: "Pack 1", files: [] }] });
         if (url.endsWith("/catalog.json")) return Response.json(curatedCatalog);
-        if (parsed.origin === FLIPPER_CATALOG_ORIGIN && parsed.pathname === `/api/v0/application/${uid}`) {
+        if (
+          parsed.origin === FLIPPER_CATALOG_ORIGIN &&
+          parsed.pathname === `/api/v0/application/${uid}`
+        ) {
           return Response.json({
             _id: uid,
             current_version: {
@@ -2567,10 +2925,18 @@ test("LIST_TTL JSON endpoints return and cache public, max-age=300", async () =>
         for (const path of paths) {
           const res = await callCached(path);
           assert.equal(res.status, 200, path);
-          assert.equal(res.headers.get("cache-control"), "public, max-age=300", `${path} response cache-control`);
+          assert.equal(
+            res.headers.get("cache-control"),
+            "public, max-age=300",
+            `${path} response cache-control`,
+          );
           const stored = store.get(`https://flipware-fw.dev${path}`);
           assert.ok(stored, `${path} should be stored in edge cache`);
-          assert.equal(stored.headers.get("cache-control"), "public, max-age=300", `${path} cached cache-control`);
+          assert.equal(
+            stored.headers.get("cache-control"),
+            "public, max-age=300",
+            `${path} cached cache-control`,
+          );
         }
       },
     );
@@ -2614,5 +2980,3 @@ test("non-200 JSON responses return public, max-age=0 and are not written to edg
     );
   });
 });
-
-

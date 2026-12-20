@@ -51,7 +51,10 @@ function getPrimaryNavLinks(doc) {
 }
 
 test("all pages have a skip link before header.top, named primary nav, consistent nav links, and focusable main", () => {
-  assert.ok(pages.length >= 11, `expected at least 11 discovered HTML pages, found ${pages.length}`);
+  assert.ok(
+    pages.length >= 11,
+    `expected at least 11 discovered HTML pages, found ${pages.length}`,
+  );
 
   const homePage = pages.find((p) => p.file === "index.html");
   assert.ok(homePage, "discovered website/public/index.html");
@@ -70,15 +73,27 @@ test("all pages have a skip link before header.top, named primary nav, consisten
     assert.equal(firstEl.tagName, "A", `${page.file}: first element in body is <a>`);
     assert.equal(firstEl.className, "skip-link", `${page.file}: skip link has class="skip-link"`);
     assert.equal(firstEl.getAttribute("href"), "#main", `${page.file}: skip link targets #main`);
-    assert.equal(firstEl.textContent.trim(), "Skip to main content", `${page.file}: skip link text`);
+    assert.equal(
+      firstEl.textContent.trim(),
+      "Skip to main content",
+      `${page.file}: skip link text`,
+    );
 
     const header = doc.querySelector("header.top");
     assert.ok(header, `${page.file}: has <header class="top">`);
-    assert.equal(firstEl.nextElementSibling, header, `${page.file}: skip link precedes <header class="top">`);
+    assert.equal(
+      firstEl.nextElementSibling,
+      header,
+      `${page.file}: skip link precedes <header class="top">`,
+    );
 
     const nav = header.querySelector("nav");
     assert.ok(nav, `${page.file}: header.top contains <nav>`);
-    assert.equal(nav.getAttribute("aria-label"), "Primary", `${page.file}: nav has aria-label="Primary"`);
+    assert.equal(
+      nav.getAttribute("aria-label"),
+      "Primary",
+      `${page.file}: nav has aria-label="Primary"`,
+    );
 
     const navLinks = getPrimaryNavLinks(doc);
     const expectedNav = canonicalNav.map((link) => ({
@@ -95,7 +110,11 @@ test("all pages have a skip link before header.top, named primary nav, consisten
     if (page.file === "index.html" || page.file === "404.html") {
       assert.equal(currentLinks.length, 0, `${page.file}: omits aria-current on primary nav links`);
     } else {
-      assert.equal(currentLinks.length, 1, `${page.file}: marks exactly one active primary nav link`);
+      assert.equal(
+        currentLinks.length,
+        1,
+        `${page.file}: marks exactly one active primary nav link`,
+      );
       assert.equal(
         currentLinks[0].ariaCurrent,
         "page",
@@ -255,14 +274,21 @@ test("faq #bug and /docs/ link to the issue chooser and never to the disabled Gi
     projectLinks.some((a) => issuesRe.test(a.getAttribute("href") || "")),
     "/docs/ #project links to Issues",
   );
-  assert.ok(!projectLinks.some(isDiscussions), "/docs/ #project does not link to GitHub Discussions (disabled)");
+  assert.ok(
+    !projectLinks.some(isDiscussions),
+    "/docs/ #project does not link to GitHub Discussions (disabled)",
+  );
 });
 
 test("scrollable tool regions are keyboard-focusable with named region landmarks and focus-visible styles", () => {
   const scrollableRegions = [
     { file: "apps/index.html", url: "https://flipware-fw.dev/apps/", selector: "#sdk-command" },
     { file: "apps/index.html", url: "https://flipware-fw.dev/apps/", selector: "#app-detail-desc" },
-    { file: "files/index.html", url: "https://flipware-fw.dev/files/", selector: ".file-table-wrap" },
+    {
+      file: "files/index.html",
+      url: "https://flipware-fw.dev/files/",
+      selector: ".file-table-wrap",
+    },
   ];
 
   const logPages = [];
@@ -287,8 +313,16 @@ test("scrollable tool regions are keyboard-focusable with named region landmarks
     const doc = loadPage(entry);
     const el = doc.querySelector(entry.selector);
     assert.ok(el, `${entry.file}: has ${entry.selector}`);
-    assert.equal(el.getAttribute("tabindex"), "0", `${entry.file}: ${entry.selector} has tabindex="0"`);
-    assert.equal(el.getAttribute("role"), "region", `${entry.file}: ${entry.selector} has role="region"`);
+    assert.equal(
+      el.getAttribute("tabindex"),
+      "0",
+      `${entry.file}: ${entry.selector} has tabindex="0"`,
+    );
+    assert.equal(
+      el.getAttribute("role"),
+      "region",
+      `${entry.file}: ${entry.selector} has role="region"`,
+    );
     const label = (el.getAttribute("aria-label") || "").trim();
     assert.ok(label.length > 0, `${entry.file}: ${entry.selector} has a non-empty aria-label`);
   }
@@ -354,7 +388,10 @@ test("modal file editor uses a viewport-bounded flex column so short viewports d
   assert.match(editorTextareaMatch[1], /\bmin-height\s*:\s*min\(240px,\s*32vh\)/);
 
   const shortViewportMatch = css.match(/@media\s*\(max-height:\s*500px\)\s*\{([\s\S]*?)\n\}/);
-  assert.ok(shortViewportMatch, "style.css defines @media (max-height: 500px) rules for short viewports");
+  assert.ok(
+    shortViewportMatch,
+    "style.css defines @media (max-height: 500px) rules for short viewports",
+  );
   assert.match(shortViewportMatch[1], /\.editor-header\s*\{[^}]*padding:/);
   assert.match(shortViewportMatch[1], /\.editor-body\s*\{[^}]*padding:/);
   assert.match(shortViewportMatch[1], /\.editor-textarea\s*\{[^}]*min-height:\s*72px;/);
@@ -362,7 +399,9 @@ test("modal file editor uses a viewport-bounded flex column so short viewports d
 });
 
 test("docs heading anchors omit aria-hidden on links and expose non-empty aria-label names", () => {
-  const docsArticlePages = pages.filter((p) => p.file.startsWith("docs/") && p.file !== "docs/index.html");
+  const docsArticlePages = pages.filter(
+    (p) => p.file.startsWith("docs/") && p.file !== "docs/index.html",
+  );
   assert.equal(docsArticlePages.length, 15, "expected 15 generated docs article pages");
 
   let totalAnchors = 0;
@@ -380,11 +419,25 @@ test("docs heading anchors omit aria-hidden on links and expose non-empty aria-l
     totalAnchors += anchors.length;
     for (const anchor of anchors) {
       const label = (anchor.getAttribute("aria-label") || "").trim();
-      assert.ok(label.length > 0, `${page.file}: heading anchor ${anchor.getAttribute("href")} has non-empty aria-label`);
-      assert.match(label, /^Link to section\b/, `${page.file}: heading anchor aria-label describes section permalink`);
-      assert.equal(anchor.getAttribute("aria-hidden"), null, `${page.file}: heading anchor does not set aria-hidden`);
+      assert.ok(
+        label.length > 0,
+        `${page.file}: heading anchor ${anchor.getAttribute("href")} has non-empty aria-label`,
+      );
+      assert.match(
+        label,
+        /^Link to section\b/,
+        `${page.file}: heading anchor aria-label describes section permalink`,
+      );
+      assert.equal(
+        anchor.getAttribute("aria-hidden"),
+        null,
+        `${page.file}: heading anchor does not set aria-hidden`,
+      );
       const glyph = anchor.querySelector('span[aria-hidden="true"]');
-      assert.ok(glyph, `${page.file}: heading anchor wraps decorative # in <span aria-hidden="true">`);
+      assert.ok(
+        glyph,
+        `${page.file}: heading anchor wraps decorative # in <span aria-hidden="true">`,
+      );
       assert.equal(glyph.textContent, "#");
     }
   }
@@ -400,10 +453,26 @@ test("apps actions and docs prose enforce 320px reflow containment while preserv
 
   const appActionsMatch = css.match(/\.app-actions\s*\{([^}]*)\}/);
   assert.ok(appActionsMatch, "style.css defines .app-actions");
-  assert.match(appActionsMatch[1], /\bflex-wrap\s*:\s*wrap\b/, ".app-actions wraps controls onto multiple lines");
-  assert.match(appActionsMatch[1], /\bmin-width\s*:\s*0\b/, ".app-actions allows shrinking below min-content width");
-  assert.match(appActionsMatch[1], /\bmax-width\s*:\s*100%(?:\s|;|$)/, ".app-actions bounds width to its container");
-  assert.match(appActionsMatch[1], /\bflex-shrink\s*:\s*1\b/, ".app-actions permits flex shrinking");
+  assert.match(
+    appActionsMatch[1],
+    /\bflex-wrap\s*:\s*wrap\b/,
+    ".app-actions wraps controls onto multiple lines",
+  );
+  assert.match(
+    appActionsMatch[1],
+    /\bmin-width\s*:\s*0\b/,
+    ".app-actions allows shrinking below min-content width",
+  );
+  assert.match(
+    appActionsMatch[1],
+    /\bmax-width\s*:\s*100%(?:\s|;|$)/,
+    ".app-actions bounds width to its container",
+  );
+  assert.match(
+    appActionsMatch[1],
+    /\bflex-shrink\s*:\s*1\b/,
+    ".app-actions permits flex shrinking",
+  );
 
   const narrowAppsMatch = css.match(/@media\s*\(max-width:\s*640px\)\s*\{([\s\S]*?)\n\}/);
   assert.ok(narrowAppsMatch, "style.css defines @media (max-width: 640px) narrow-viewport rules");
@@ -435,13 +504,20 @@ test("apps actions and docs prose enforce 320px reflow containment while preserv
     /\.table\s*\{[^}]*overflow-x\s*:\s*auto\b/,
     ".table preserves horizontal scrolling for wide tables",
   );
-  assert.match(css, /\.docs-content\s+\.table\s*\{/, ".docs-content .table container rule remains present");
+  assert.match(
+    css,
+    /\.docs-content\s+\.table\s*\{/,
+    ".docs-content .table container rule remains present",
+  );
 
   const upstreamSyncDoc = loadPage(pages.find((p) => p.file === "docs/upstream-sync/index.html"));
   const changelogLink = [...upstreamSyncDoc.querySelectorAll(".docs-content a")].find((a) =>
     a.textContent.includes("upstream/MomentumChangelog.md"),
   );
-  assert.ok(changelogLink, "/docs/upstream-sync/ contains upstream/MomentumChangelog.md inside .docs-content");
+  assert.ok(
+    changelogLink,
+    "/docs/upstream-sync/ contains upstream/MomentumChangelog.md inside .docs-content",
+  );
 });
 
 test("docs search result marks meet WCAG 4.5:1 contrast in both themes and focus outline is inset", () => {
@@ -467,9 +543,13 @@ test("docs search result marks meet WCAG 4.5:1 contrast in both themes and focus
   function parseColor(str) {
     const hexMatch = str.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
     if (hexMatch) {
-      const hex = hexMatch[1].length === 3
-        ? hexMatch[1].split("").map((c) => c + c).join("")
-        : hexMatch[1];
+      const hex =
+        hexMatch[1].length === 3
+          ? hexMatch[1]
+              .split("")
+              .map((c) => c + c)
+              .join("")
+          : hexMatch[1];
       return {
         r: parseInt(hex.slice(0, 2), 16),
         g: parseInt(hex.slice(2, 4), 16),
@@ -518,7 +598,9 @@ test("docs search result marks meet WCAG 4.5:1 contrast in both themes and focus
   assert.ok(lightTokens.has("--mark-bg"), "light :root defines --mark-bg");
   assert.ok(lightTokens.has("--mark-fg"), "light :root defines --mark-fg");
 
-  const darkRootMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  const darkRootMatch = css.match(
+    /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/,
+  );
   assert.ok(darkRootMatch, "style.css defines dark :root tokens");
   const darkOwnTokens = parseCustomProperties(darkRootMatch[1]);
   assert.ok(darkOwnTokens.has("--mark-bg"), "dark :root defines --mark-bg");
@@ -550,7 +632,10 @@ test("docs search result marks meet WCAG 4.5:1 contrast in both themes and focus
   const sharedFocusMatch = css.match(
     /\.docs-filter-btn:focus-visible,\s*\.docs-sidebar-toggle:focus-visible,\s*\.docs-nav-heading:focus-visible\s*\{([^}]*)\}/,
   );
-  assert.ok(sharedFocusMatch, "style.css keeps shared focus-visible rule for filter/sidebar/nav controls");
+  assert.ok(
+    sharedFocusMatch,
+    "style.css keeps shared focus-visible rule for filter/sidebar/nav controls",
+  );
   assert.match(sharedFocusMatch[1], /\boutline\s*:\s*2px solid var\(--accent\)\s*;/);
   assert.match(sharedFocusMatch[1], /\boutline-offset\s*:\s*2px\s*;/);
 
@@ -559,8 +644,13 @@ test("docs search result marks meet WCAG 4.5:1 contrast in both themes and focus
   assert.match(resultFocusMatch[1], /\boutline\s*:\s*2px solid var\(--accent\)\s*;/);
   assert.match(resultFocusMatch[1], /\boutline-offset\s*:\s*-2px\s*;/);
 
-  const lastResultMatch = css.match(/\.docs-result-item:last-child\s+\.docs-result-link\s*\{([^}]*)\}/);
-  assert.ok(lastResultMatch, "style.css rounds bottom corners on .docs-result-item:last-child .docs-result-link");
+  const lastResultMatch = css.match(
+    /\.docs-result-item:last-child\s+\.docs-result-link\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    lastResultMatch,
+    "style.css rounds bottom corners on .docs-result-item:last-child .docs-result-link",
+  );
   assert.match(lastResultMatch[1], /\bborder-radius\s*:\s*0 0 9px 9px\s*;/);
 });
 
@@ -579,9 +669,14 @@ test("asset-packs uses Flipware menu path and onboarding pages link to on-site /
   assert.ok(faqHrefs.includes("/docs/install/"), "faq links to /docs/install/");
   assert.ok(faqHrefs.includes("/docs/passkeys/"), "faq links to /docs/passkeys/");
   assert.ok(faqHrefs.includes("/docs/key-combo/"), "faq links to /docs/key-combo/");
-  assert.ok(faqHrefs.includes("/docs/install/#if-it-goes-wrong"), "faq links to /docs/install/#if-it-goes-wrong");
   assert.ok(
-    !faqHrefs.some((h) => /github\.com\/calvingunther66\/flipware\/blob\/dev\/documentation\//i.test(h || "")),
+    faqHrefs.includes("/docs/install/#if-it-goes-wrong"),
+    "faq links to /docs/install/#if-it-goes-wrong",
+  );
+  assert.ok(
+    !faqHrefs.some((h) =>
+      /github\.com\/calvingunther66\/flipware\/blob\/dev\/documentation\//i.test(h || ""),
+    ),
     "faq has no GitHub blob/dev/documentation links",
   );
 
@@ -607,7 +702,10 @@ test("docs code blocks use inset focus outlines and sticky nav containers pad fo
   const navLinkFocusMatch = css.match(
     /\.docs-nav-overview a:focus-visible,\s*\.docs-nav-list li a:focus-visible,\s*\.docs-toc nav a:focus-visible\s*\{([^}]*)\}/,
   );
-  assert.ok(navLinkFocusMatch, "style.css defines consistent :focus-visible outline for docs sidebar and TOC links");
+  assert.ok(
+    navLinkFocusMatch,
+    "style.css defines consistent :focus-visible outline for docs sidebar and TOC links",
+  );
   assert.match(navLinkFocusMatch[1], /\boutline\s*:\s*2px solid var\(--accent\)\s*;/);
   assert.match(navLinkFocusMatch[1], /\boutline-offset\s*:\s*2px\s*;/);
 
@@ -646,7 +744,11 @@ test("docs code blocks use inset focus outlines and sticky nav containers pad fo
     assert.ok(blocks.length > 0, `${file}: contains focusable .doc-code pre[tabindex="0"]`);
     totalDocCodePre += blocks.length;
   }
-  assert.equal(totalDocCodePre, 9, "expected 9 focusable .doc-code pre blocks across the 6 docs pages");
+  assert.equal(
+    totalDocCodePre,
+    9,
+    "expected 9 focusable .doc-code pre blocks across the 6 docs pages",
+  );
 });
 
 test("editor dialog title, waveform flex controls, and pulse tooltip reflow at 320px without clipping", () => {
@@ -654,8 +756,16 @@ test("editor dialog title, waveform flex controls, and pulse tooltip reflow at 3
 
   const editorTitleMatch = css.match(/\.editor-header\s+\.modal-title\s*\{([^}]*)\}/);
   assert.ok(editorTitleMatch, "style.css defines .editor-header .modal-title");
-  assert.match(editorTitleMatch[1], /\bmin-width\s*:\s*0\b/, ".editor-header .modal-title sets min-width: 0");
-  assert.match(editorTitleMatch[1], /\bmax-width\s*:\s*100%(?:\s|;|$)/, ".editor-header .modal-title sets max-width: 100%");
+  assert.match(
+    editorTitleMatch[1],
+    /\bmin-width\s*:\s*0\b/,
+    ".editor-header .modal-title sets min-width: 0",
+  );
+  assert.match(
+    editorTitleMatch[1],
+    /\bmax-width\s*:\s*100%(?:\s|;|$)/,
+    ".editor-header .modal-title sets max-width: 100%",
+  );
   assert.match(
     editorTitleMatch[1],
     /\boverflow-wrap\s*:\s*anywhere\b/,
@@ -670,13 +780,25 @@ test("editor dialog title, waveform flex controls, and pulse tooltip reflow at 3
   ]) {
     const match = css.match(pattern);
     assert.ok(match, `style.css defines ${selector}`);
-    assert.match(match[1], /\bmin-width\s*:\s*0\b/, `${selector} sets min-width: 0 for flex shrinking`);
+    assert.match(
+      match[1],
+      /\bmin-width\s*:\s*0\b/,
+      `${selector} sets min-width: 0 for flex shrinking`,
+    );
   }
 
   const waveformSelectMatch = css.match(/(?:^|\n)\.waveform-select\s*\{([^}]*)\}/);
   assert.ok(waveformSelectMatch, "style.css defines .waveform-select");
-  assert.match(waveformSelectMatch[1], /\bmax-width\s*:\s*100%(?:\s|;|$)/, ".waveform-select bounds width to 100%");
-  assert.match(waveformSelectMatch[1], /\bmargin\s*:\s*0\b/, ".waveform-select resets extra global select margin");
+  assert.match(
+    waveformSelectMatch[1],
+    /\bmax-width\s*:\s*100%(?:\s|;|$)/,
+    ".waveform-select bounds width to 100%",
+  );
+  assert.match(
+    waveformSelectMatch[1],
+    /\bmargin\s*:\s*0\b/,
+    ".waveform-select resets extra global select margin",
+  );
 
   const waveformMetaMatch = css.match(/(?:^|\n)\.waveform-meta\s*\{([^}]*)\}/);
   assert.ok(waveformMetaMatch, "style.css defines .waveform-meta");
@@ -703,13 +825,25 @@ test("editor dialog title, waveform flex controls, and pulse tooltip reflow at 3
     /\btext-overflow\s*:\s*ellipsis\b/,
     ".waveform-tooltip must not truncate pulse readouts with ellipsis",
   );
-  assert.match(tooltipMatch[1], /\bwhite-space\s*:\s*normal\b/, ".waveform-tooltip allows multi-line wrapping");
-  assert.match(tooltipMatch[1], /\boverflow-wrap\s*:\s*anywhere\b/, ".waveform-tooltip wraps long tokens");
+  assert.match(
+    tooltipMatch[1],
+    /\bwhite-space\s*:\s*normal\b/,
+    ".waveform-tooltip allows multi-line wrapping",
+  );
+  assert.match(
+    tooltipMatch[1],
+    /\boverflow-wrap\s*:\s*anywhere\b/,
+    ".waveform-tooltip wraps long tokens",
+  );
   assert.match(tooltipMatch[1], /\bmin-width\s*:\s*0\b/, ".waveform-tooltip sets min-width: 0");
 
   const tooltipTextMatch = css.match(/(?:^|\n)#waveform-tooltip-text\s*\{([^}]*)\}/);
   assert.ok(tooltipTextMatch, "style.css defines #waveform-tooltip-text");
-  assert.match(tooltipTextMatch[1], /\bmin-width\s*:\s*0\b/, "#waveform-tooltip-text sets min-width: 0");
+  assert.match(
+    tooltipTextMatch[1],
+    /\bmin-width\s*:\s*0\b/,
+    "#waveform-tooltip-text sets min-width: 0",
+  );
   assert.match(
     tooltipTextMatch[1],
     /\boverflow-wrap\s*:\s*anywhere\b/,
@@ -740,9 +874,13 @@ test("filled accent and danger button tokens meet WCAG 2.2 contrast in both them
   function parseColor(str) {
     const hexMatch = str.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
     if (hexMatch) {
-      const hex = hexMatch[1].length === 3
-        ? hexMatch[1].split("").map((c) => c + c).join("")
-        : hexMatch[1];
+      const hex =
+        hexMatch[1].length === 3
+          ? hexMatch[1]
+              .split("")
+              .map((c) => c + c)
+              .join("")
+          : hexMatch[1];
       return {
         r: parseInt(hex.slice(0, 2), 16),
         g: parseInt(hex.slice(2, 4), 16),
@@ -789,7 +927,9 @@ test("filled accent and danger button tokens meet WCAG 2.2 contrast in both them
   assert.ok(lightRootMatch, "style.css defines light :root tokens");
   const lightTokens = parseCustomProperties(lightRootMatch[1]);
 
-  const darkRootMatch = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/);
+  const darkRootMatch = css.match(
+    /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/,
+  );
   assert.ok(darkRootMatch, "style.css defines dark :root tokens");
   const darkOwnTokens = parseCustomProperties(darkRootMatch[1]);
   const darkTokens = new Map([...lightTokens, ...darkOwnTokens]);
@@ -799,8 +939,16 @@ test("filled accent and danger button tokens meet WCAG 2.2 contrast in both them
     assert.ok(darkOwnTokens.has(token), `dark :root defines ${token}`);
   }
 
-  assert.equal(resolveToken("--accent", darkTokens).toLowerCase(), "#6f9bff", "dark --accent remains #6f9bff");
-  assert.equal(resolveToken("--danger", darkTokens).toLowerCase(), "#ff8a80", "dark --danger remains #ff8a80");
+  assert.equal(
+    resolveToken("--accent", darkTokens).toLowerCase(),
+    "#6f9bff",
+    "dark --accent remains #6f9bff",
+  );
+  assert.equal(
+    resolveToken("--danger", darkTokens).toLowerCase(),
+    "#ff8a80",
+    "dark --danger remains #ff8a80",
+  );
 
   for (const [themeName, tokens] of [
     ["light", lightTokens],
@@ -859,8 +1007,16 @@ test("live-screen modal reflows at 320px with shrinkable actions and responsive 
 
   const screenMatch = css.match(/(?:^|\n)\.lcd-screen\.live-modal-screen\s*\{([^}]*)\}/);
   assert.ok(screenMatch, "style.css defines .lcd-screen.live-modal-screen");
-  assert.match(screenMatch[1], /\bwidth\s*:\s*100%/, ".lcd-screen.live-modal-screen sets width: 100%");
-  assert.match(screenMatch[1], /\bmax-width\s*:\s*100%/, ".lcd-screen.live-modal-screen sets max-width: 100%");
+  assert.match(
+    screenMatch[1],
+    /\bwidth\s*:\s*100%/,
+    ".lcd-screen.live-modal-screen sets width: 100%",
+  );
+  assert.match(
+    screenMatch[1],
+    /\bmax-width\s*:\s*100%/,
+    ".lcd-screen.live-modal-screen sets max-width: 100%",
+  );
   assert.match(
     screenMatch[1],
     /\baspect-ratio\s*:\s*auto\b/,
@@ -869,10 +1025,22 @@ test("live-screen modal reflows at 320px with shrinkable actions and responsive 
 
   const canvasMatch = css.match(/(?:^|\n)\.live-modal-screen\s+\.live-modal-canvas\s*\{([^}]*)\}/);
   assert.ok(canvasMatch, "style.css defines .live-modal-screen .live-modal-canvas");
-  assert.match(canvasMatch[1], /\bwidth\s*:\s*100%/, ".live-modal-canvas uses responsive width: 100%");
-  assert.match(canvasMatch[1], /\bmax-width\s*:\s*512px\b/, ".live-modal-canvas caps width at 512px");
+  assert.match(
+    canvasMatch[1],
+    /\bwidth\s*:\s*100%/,
+    ".live-modal-canvas uses responsive width: 100%",
+  );
+  assert.match(
+    canvasMatch[1],
+    /\bmax-width\s*:\s*512px\b/,
+    ".live-modal-canvas caps width at 512px",
+  );
   assert.match(canvasMatch[1], /\bheight\s*:\s*auto\b/, ".live-modal-canvas uses height: auto");
-  assert.match(canvasMatch[1], /\baspect-ratio\s*:\s*2\s*\/\s*1\b/, ".live-modal-canvas preserves 2 / 1 aspect ratio");
+  assert.match(
+    canvasMatch[1],
+    /\baspect-ratio\s*:\s*2\s*\/\s*1\b/,
+    ".live-modal-canvas preserves 2 / 1 aspect ratio",
+  );
   assert.doesNotMatch(
     canvasMatch[1],
     /(?:^|[\s;])height\s*:\s*256px\b/,
@@ -887,8 +1055,15 @@ test("live-screen modal reflows at 320px with shrinkable actions and responsive 
   const verticalCanvasMatch = css.match(
     /(?:^|\n)\.live-modal-screen\s+\.live-modal-canvas\[data-orientation="vertical"\]\s*\{([^}]*)\}/,
   );
-  assert.ok(verticalCanvasMatch, "style.css defines .live-modal-screen .live-modal-canvas[data-orientation='vertical']");
-  assert.match(verticalCanvasMatch[1], /\bheight\s*:\s*auto\b/, "vertical .live-modal-canvas uses height: auto");
+  assert.ok(
+    verticalCanvasMatch,
+    "style.css defines .live-modal-screen .live-modal-canvas[data-orientation='vertical']",
+  );
+  assert.match(
+    verticalCanvasMatch[1],
+    /\bheight\s*:\s*auto\b/,
+    "vertical .live-modal-canvas uses height: auto",
+  );
   assert.match(
     verticalCanvasMatch[1],
     /\bmax-width\s*:\s*100%/,
@@ -914,7 +1089,11 @@ test("live-screen modal reflows at 320px with shrinkable actions and responsive 
   );
   assert.match(actionsMatch[1], /\bflex-wrap\s*:\s*wrap\b/, ".live-modal-actions allows wrapping");
   assert.match(actionsMatch[1], /\bmin-width\s*:\s*0\b/, ".live-modal-actions sets min-width: 0");
-  assert.match(actionsMatch[1], /\bmax-width\s*:\s*100%/, ".live-modal-actions sets max-width: 100%");
+  assert.match(
+    actionsMatch[1],
+    /\bmax-width\s*:\s*100%/,
+    ".live-modal-actions sets max-width: 100%",
+  );
 
   assert.doesNotMatch(
     css,

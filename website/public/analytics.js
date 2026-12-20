@@ -30,13 +30,46 @@
   window.gtag = gtag;
 
   var strict = [
-    "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR",
-    "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK",
-    "SI", "ES", "SE", "IS", "LI", "NO", "GB", "CH",
+    "AT",
+    "BE",
+    "BG",
+    "HR",
+    "CY",
+    "CZ",
+    "DK",
+    "EE",
+    "FI",
+    "FR",
+    "DE",
+    "GR",
+    "HU",
+    "IE",
+    "IT",
+    "LV",
+    "LT",
+    "LU",
+    "MT",
+    "NL",
+    "PL",
+    "PT",
+    "RO",
+    "SK",
+    "SI",
+    "ES",
+    "SE",
+    "IS",
+    "LI",
+    "NO",
+    "GB",
+    "CH",
   ];
   var adsDenied = { ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied" };
   gtag("consent", "default", Object.assign({ analytics_storage: "granted" }, adsDenied));
-  gtag("consent", "default", Object.assign({ analytics_storage: "denied", region: strict }, adsDenied));
+  gtag(
+    "consent",
+    "default",
+    Object.assign({ analytics_storage: "denied", region: strict }, adsDenied),
+  );
 
   function readChoice() {
     try {
@@ -85,7 +118,13 @@
     var watchingClearance = false;
 
     function isTrackableExternalElement(el) {
-      if (!el || el === document || el === window || el === document.body || el === document.documentElement) {
+      if (
+        !el ||
+        el === document ||
+        el === window ||
+        el === document.body ||
+        el === document.documentElement
+      ) {
         return false;
       }
       if (banner.contains(el)) return false;
@@ -106,26 +145,34 @@
         } catch (e) {}
       }
       var node = el;
+      var nodeStyle;
+      var elStyle;
       while (node && node.nodeType === 1) {
-        if (node.hidden || (typeof node.hasAttribute === "function" && node.hasAttribute("hidden"))) {
+        if (
+          node.hidden ||
+          (typeof node.hasAttribute === "function" && node.hasAttribute("hidden"))
+        ) {
           return false;
         }
         if (typeof node.hasAttribute === "function" && node.hasAttribute("inert")) {
           return false;
         }
         if (typeof window.getComputedStyle === "function") {
-          var nodeStyle = window.getComputedStyle(node);
+          nodeStyle = window.getComputedStyle(node);
           if (nodeStyle && nodeStyle.display === "none") return false;
         }
         node = node.parentElement;
       }
       if (typeof window.getComputedStyle === "function") {
-        var elStyle = window.getComputedStyle(el);
+        elStyle = window.getComputedStyle(el);
         if (elStyle && (elStyle.visibility === "hidden" || elStyle.visibility === "collapse")) {
           return false;
         }
       }
-      if (typeof el.checkVisibility === "function" && !el.checkVisibility({ checkVisibilityCSS: true })) {
+      if (
+        typeof el.checkVisibility === "function" &&
+        !el.checkVisibility({ checkVisibilityCSS: true })
+      ) {
         return false;
       }
       return true;
@@ -169,10 +216,12 @@
       if (dialogRect.height <= 0) return;
       var safeBottom = dialogRect.top - 16;
       var targetRect = target.getBoundingClientRect();
+      var delta;
+      var maxDelta;
       if (targetRect.bottom > safeBottom) {
-        var delta = Math.ceil(targetRect.bottom - safeBottom);
+        delta = Math.ceil(targetRect.bottom - safeBottom);
         if (typeof targetRect.top === "number" && isFinite(targetRect.top)) {
-          var maxDelta = Math.max(0, Math.floor(targetRect.top - 16));
+          maxDelta = Math.max(0, Math.floor(targetRect.top - 16));
           if (delta > maxDelta) delta = maxDelta;
         }
         if (delta > 0 && typeof window.scrollBy === "function") {
@@ -249,6 +298,7 @@
     }
 
     function openModal(trigger) {
+      var firstBtn;
       shouldRestoreNonModalFocus = false;
       lastExternalFocus = null;
       clearClearance();
@@ -262,14 +312,15 @@
         isModalOpen = true;
         banner.setAttribute("open", "");
         banner.hidden = false;
-        var firstBtn = banner.querySelector("button");
+        firstBtn = banner.querySelector("button");
         if (firstBtn && typeof firstBtn.focus === "function") firstBtn.focus();
       }
     }
 
     function closeBanner() {
       shouldRestoreNonModalFocus =
-        isNonModalOpen() && Boolean(document.activeElement && banner.contains(document.activeElement));
+        isNonModalOpen() &&
+        Boolean(document.activeElement && banner.contains(document.activeElement));
       clearClearance();
       if (hasDialogApi) {
         if (banner.open) banner.close();
@@ -284,7 +335,10 @@
     if (!choice) openNonModal();
 
     banner.addEventListener("click", function (e) {
-      var target = e.target && e.target.closest ? e.target.closest("[data-consent], [data-consent-close]") : e.target;
+      var target =
+        e.target && e.target.closest
+          ? e.target.closest("[data-consent], [data-consent-close]")
+          : e.target;
       if (!target) return;
       if (target.hasAttribute("data-consent-close")) {
         closeBanner();
@@ -338,7 +392,7 @@
           }
         });
       },
-      { threshold: 0.4 }
+      { threshold: 0.4 },
     );
     document.querySelectorAll("section[id]").forEach(function (el) {
       io.observe(el);
@@ -378,11 +432,20 @@
         if (!target) return;
         var container = btn.closest ? btn.closest(".code") : null;
         var status = container ? container.querySelector("[data-copy-status]") : null;
-        var pre = container ? container.querySelector("pre") : target.closest ? target.closest("pre") : null;
+        var pre = container
+          ? container.querySelector("pre")
+          : target.closest
+            ? target.closest("pre")
+            : null;
         var label =
-          (btn.getAttribute("data-copy-label") || (pre && pre.getAttribute("aria-label")) || "").trim() || "Code";
+          (
+            btn.getAttribute("data-copy-label") ||
+            (pre && pre.getAttribute("aria-label")) ||
+            ""
+          ).trim() || "Code";
         var failMessage =
-          (btn.getAttribute("data-copy-error") || "").trim() || "Copy failed. Select and copy the text manually.";
+          (btn.getAttribute("data-copy-error") || "").trim() ||
+          "Copy failed. Select and copy the text manually.";
         var text = target.innerText || target.textContent || "";
         var announce = function (message) {
           if (!status) return;

@@ -141,11 +141,13 @@ export function initPaintPage(root = document, opts = {}) {
   const nav = opts.nav || win?.navigator || (typeof navigator !== "undefined" ? navigator : null);
   const transportClass = opts.transportClass || WebSerialTransport;
   const sessionClass = opts.sessionClass || RpcSession;
-  const downloadDataUrl = opts.downloadDataUrl || ((dataUrl, name) => defaultDownloadDataUrl(doc, dataUrl, name));
+  const downloadDataUrl =
+    opts.downloadDataUrl || ((dataUrl, name) => defaultDownloadDataUrl(doc, dataUrl, name));
   const downloadBlob = opts.downloadBlob || ((blob, name) => defaultDownloadBlob(doc, blob, name));
   const loadImageToRgba = opts.loadImageToRgba || ((file) => defaultLoadImageToRgba(file, doc));
   const throttleMs = opts.throttleMs ?? 40;
-  const cursorAnnounceDebounceMs = opts.cursorAnnounceDebounceMs ?? DEFAULT_CURSOR_ANNOUNCE_DEBOUNCE_MS;
+  const cursorAnnounceDebounceMs =
+    opts.cursorAnnounceDebounceMs ?? DEFAULT_CURSOR_ANNOUNCE_DEBOUNCE_MS;
 
   const canvas = doc.getElementById("paint-canvas");
   if (!canvas) return null;
@@ -210,7 +212,9 @@ export function initPaintPage(root = document, opts = {}) {
   let virtualDisplayActive = false;
   let livePreviewWanted = false;
 
-  const serialSupported = Boolean(transportClass && typeof transportClass.supported === "function" && transportClass.supported());
+  const serialSupported = Boolean(
+    transportClass && typeof transportClass.supported === "function" && transportClass.supported(),
+  );
 
   function setStatus(msg) {
     if (statusEl) statusEl.textContent = msg;
@@ -315,17 +319,14 @@ export function initPaintPage(root = document, opts = {}) {
 
   // ---- Virtual Display Streaming ----------------------------------------
 
-  const throttler = createFrameThrottler(
-    async (buf) => {
-      if (!virtualDisplayActive || !connection.connected || !connection.session) return;
-      try {
-        await connection.session.sendVirtualDisplayFrame(encodePixelsToXbm(buf));
-      } catch (e) {
-        setStatus(`Live preview error: ${e.message}`);
-      }
-    },
-    throttleMs,
-  );
+  const throttler = createFrameThrottler(async (buf) => {
+    if (!virtualDisplayActive || !connection.connected || !connection.session) return;
+    try {
+      await connection.session.sendVirtualDisplayFrame(encodePixelsToXbm(buf));
+    } catch (e) {
+      setStatus(`Live preview error: ${e.message}`);
+    }
+  }, throttleMs);
 
   function scheduleVirtualDisplayFrame(buf = pixels, { immediate = false } = {}) {
     if (!virtualDisplayActive || !connection.connected) return;
@@ -444,7 +445,11 @@ export function initPaintPage(root = document, opts = {}) {
       throttler.cancel();
       virtualDisplayActive = false;
       livePreviewWanted = false;
-      setStatus(manual ? "Disconnected — offline drawing still available" : "Flipper disconnected — offline drawing still available");
+      setStatus(
+        manual
+          ? "Disconnected — offline drawing still available"
+          : "Flipper disconnected — offline drawing still available",
+      );
       updateDeviceControls();
     },
     onStateChange: () => {
@@ -550,7 +555,9 @@ export function initPaintPage(root = document, opts = {}) {
 
     if (activeTool === "pencil" || activeTool === "eraser") {
       const val = activeTool === "pencil" ? 1 : 0;
-      drawLine(pixels, lastPt.x, lastPt.y, pt.x, pt.y, val, { checkerboard: activeTool === "pencil" && checkerboard });
+      drawLine(pixels, lastPt.x, lastPt.y, pt.x, pt.y, val, {
+        checkerboard: activeTool === "pencil" && checkerboard,
+      });
       lastPt = pt;
       render(pixels);
       scheduleVirtualDisplayFrame(pixels, { immediate: false });
@@ -846,7 +853,9 @@ export function initPaintPage(root = document, opts = {}) {
 
     ditherPreviews.clear();
     for (const mode of DITHER_MODES) {
-      const result = applyDither(mode, ditherGray, PAINT_WIDTH, PAINT_HEIGHT, threshold, { invert });
+      const result = applyDither(mode, ditherGray, PAINT_WIDTH, PAINT_HEIGHT, threshold, {
+        invert,
+      });
       ditherPreviews.set(mode, result);
       const previewCanvas = doc.querySelector(`[data-dither-canvas="${mode}"]`);
       if (previewCanvas) {

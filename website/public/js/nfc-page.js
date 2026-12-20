@@ -7,11 +7,7 @@ import { FlipperConnection, describePortOpenError } from "./flipper/connection.j
 import { inspectDevice } from "./flipper/installer.js";
 import { createDialogFocus, transferFocus } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
-import {
-  parseMfkey32Log,
-  validateManualNonces,
-  mergeUserDictionary,
-} from "./flipper/mfkey32.js";
+import { parseMfkey32Log, validateManualNonces, mergeUserDictionary } from "./flipper/mfkey32.js";
 
 export const MFKEY32_LOG_PATH = "/ext/nfc/.mfkey32.log";
 export const USER_DICT_DIR_ROOT = "/ext/nfc";
@@ -196,7 +192,9 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
   function getTimeoutMs() {
     const input = $("timeout-sec");
     const parsed = Number.parseFloat(input ? input.value : String(DEFAULT_TIMEOUT_SEC));
-    const sec = Number.isFinite(parsed) ? Math.min(120, Math.max(1, Math.round(parsed))) : DEFAULT_TIMEOUT_SEC;
+    const sec = Number.isFinite(parsed)
+      ? Math.min(120, Math.max(1, Math.round(parsed)))
+      : DEFAULT_TIMEOUT_SEC;
     if (input) input.value = String(sec);
     return sec * 1000;
   }
@@ -752,7 +750,8 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
 
       if ($("d-name")) $("d-name").textContent = dev.name || "Flipper Zero";
       if ($("d-firmware")) {
-        $("d-firmware").textContent = [dev.firmwareOrigin, dev.firmwareVersion].filter(Boolean).join(" ") || "connected";
+        $("d-firmware").textContent =
+          [dev.firmwareOrigin, dev.firmwareVersion].filter(Boolean).join(" ") || "connected";
       }
       const connectBar = $("connect-bar");
       const connectedBar = $("connected-bar");
@@ -793,7 +792,11 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
       } else if (res.error instanceof NoCliError) {
         setStatus("connect-status", res.error.message, "bad");
       } else {
-        setStatus("connect-status", `Connection failed: ${res.error?.message || "unknown error"}`, "bad");
+        setStatus(
+          "connect-status",
+          `Connection failed: ${res.error?.message || "unknown error"}`,
+          "bad",
+        );
       }
     }
   }

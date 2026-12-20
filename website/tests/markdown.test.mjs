@@ -18,7 +18,9 @@ test("protects bare https:// URLs containing /@handle from @mention rewriting", 
 });
 
 test("protects Markdown and bare URLs containing * and ** from emphasis rewriting", () => {
-  const mdLink = render("[glob](https://example.com/a*b*c) and [two](https://example.com/**star**)");
+  const mdLink = render(
+    "[glob](https://example.com/a*b*c) and [two](https://example.com/**star**)",
+  );
   assert.equal(
     mdLink,
     '<p><a href="https://example.com/a*b*c">glob</a> and <a href="https://example.com/**star**">two</a></p>',
@@ -59,7 +61,10 @@ test("preserves emphasis and inline code inside Markdown link labels while prote
 test("strips literal NUL bytes without throwing or colliding with placeholders", () => {
   assert.equal(render("\u00000\u0000"), "<p>0</p>");
   assert.equal(render("\u0000a0\u0000 \u0000c0\u0000"), "<p>a0 c0</p>");
-  assert.equal(inline("`\u00000\u0000` and `\u0000hello\u0000`"), "<code>0</code> and <code>hello</code>");
+  assert.equal(
+    inline("`\u00000\u0000` and `\u0000hello\u0000`"),
+    "<code>0</code> and <code>hello</code>",
+  );
 });
 
 test("renders normal @username mentions, inline code, emphasis, and rejects unsafe URLs", () => {
@@ -67,14 +72,11 @@ test("renders normal @username mentions, inline code, emphasis, and rejects unsa
     render("Thanks @octocat and (@alice) for **bold** and *italic* and `@not-a-mention`!"),
     '<p>Thanks <a href="https://github.com/octocat">@octocat</a> and (<a href="https://github.com/alice">@alice</a>) for <strong>bold</strong> and <em>italic</em> and <code>@not-a-mention</code>!</p>',
   );
-  assert.equal(
-    render("[**click**](javascript:alert)"),
-    "<p><strong>click</strong></p>",
-  );
+  assert.equal(render("[**click**](javascript:alert)"), "<p><strong>click</strong></p>");
 });
 
 test("renders fenced code blocks as keyboard-focusable group elements with unique labels", () => {
-  const html = render("```sh\necho <ok> & \"done\"\n```\n\n```\nplain 1\n```\n\n```\nplain 2\n```");
+  const html = render('```sh\necho <ok> & "done"\n```\n\n```\nplain 1\n```\n\n```\nplain 2\n```');
   assert.equal(
     html,
     [
@@ -134,8 +136,14 @@ test("derives unique heading-based labels and data-copy-label for repeated table
   ].join("\n");
 
   const html = render(md, { headingIds: true, stripFirstH1: true, codeCopyButtons: true });
-  assert.match(html, /<div class="table" tabindex="0" role="group" aria-label="Pinout &amp; UART table">/);
-  assert.match(html, /<div class="table" tabindex="0" role="group" aria-label="Pinout &amp; UART table 2">/);
+  assert.match(
+    html,
+    /<div class="table" tabindex="0" role="group" aria-label="Pinout &amp; UART table">/,
+  );
+  assert.match(
+    html,
+    /<div class="table" tabindex="0" role="group" aria-label="Pinout &amp; UART table 2">/,
+  );
   assert.match(
     html,
     /<button class="copy doc-copy-btn" type="button" data-copy="doc-code-1" data-copy-label="Pinout &amp; UART python code block">Copy<\/button><\/div><pre tabindex="0" role="group" aria-label="Pinout &amp; UART python code block">/,

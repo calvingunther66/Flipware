@@ -124,7 +124,8 @@ function getSearchHaystack(app) {
   if (!app || typeof app !== "object") return "";
   let hay = searchHaystackCache.get(app);
   if (hay === undefined) {
-    hay = `${app.name || ""} ${app.description || ""} ${app.category || ""} ${app.file || ""} ${app.author || ""} ${app.alias || ""}`.toLowerCase();
+    hay =
+      `${app.name || ""} ${app.description || ""} ${app.category || ""} ${app.file || ""} ${app.author || ""} ${app.alias || ""}`.toLowerCase();
     searchHaystackCache.set(app, hay);
   }
   return hay;
@@ -133,8 +134,13 @@ function getSearchHaystack(app) {
 /**
  * Filter catalog apps by category, install status, and search query.
  */
-export function filterApps(apps, { query = "", category = "All", status = "all", installedMap = null } = {}) {
-  const q = String(query || "").trim().toLowerCase();
+export function filterApps(
+  apps,
+  { query = "", category = "All", status = "all", installedMap = null } = {},
+) {
+  const q = String(query || "")
+    .trim()
+    .toLowerCase();
   const cat = category || "All";
   const st = status || "all";
   return (apps || []).filter((app) => {
@@ -241,7 +247,9 @@ export async function installApp(
   const cat = appSdCategory(app);
   const path = appSdPath(app);
   if (!app?.sha256 || !SHA256_RE.test(app.sha256)) {
-    throw new AppInstallError(`Catalog entry for ${app?.name || "app"} is missing a valid SHA-256 checksum.`);
+    throw new AppInstallError(
+      `Catalog entry for ${app?.name || "app"} is missing a valid SHA-256 checksum.`,
+    );
   }
   if (typeof fetchBinary !== "function") {
     throw new AppInstallError("Missing fetchBinary implementation.");
@@ -286,7 +294,10 @@ export async function installApp(
   onProgress({ stage: "Writing to SD…", percent: 50 });
   await session.writeFile(path, bytes, (written, total) => {
     const pct = total > 0 ? 50 + Math.round((written / total) * 35) : 70;
-    onProgress({ stage: `Writing (${Math.min(100, Math.round((written / Math.max(1, total)) * 100))}%)…`, percent: pct });
+    onProgress({
+      stage: `Writing (${Math.min(100, Math.round((written / Math.max(1, total)) * 100))}%)…`,
+      percent: pct,
+    });
   });
 
   onProgress({ stage: "Verifying MD5 on Flipper…", percent: 90 });

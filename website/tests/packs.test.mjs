@@ -72,7 +72,10 @@ test("RPC storage methods: listDir, readFile, deletePath, tarExtract match .prot
   assert.ok(await session.stat("/ext/demo/a-renamed.txt"));
 
   // non-recursive delete of non-empty dir fails with ERROR_STORAGE_DIR_NOT_EMPTY
-  await assert.rejects(session.deletePath("/ext/demo"), (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_DIR_NOT_EMPTY");
+  await assert.rejects(
+    session.deletePath("/ext/demo"),
+    (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_DIR_NOT_EMPTY",
+  );
 
   // recursive delete removes dir and children
   await session.deletePath("/ext/demo", { recursive: true });
@@ -117,7 +120,11 @@ test("installPack verifies SHA-256 before writing, extracts, cleans up tmp, and 
     id: "retro-pack",
     name: "Retro Pack",
     files: [
-      { url: "https://up.momentum-fw.dev/builds/asset-packs/retro-pack/download/retro-pack.tar.gz", type: "pack_targz", sha256: archiveSha },
+      {
+        url: "https://up.momentum-fw.dev/builds/asset-packs/retro-pack/download/retro-pack.tar.gz",
+        type: "pack_targz",
+        sha256: archiveSha,
+      },
     ],
     stats: { folders: ["Retro"] },
   };
@@ -152,7 +159,9 @@ test("installPack verifies SHA-256 before writing, extracts, cleans up tmp, and 
   assert.equal(flipper.dirs.has(`${TMP_DIR}/retro-pack.stage`), false);
   assert.equal(flipper.dirs.has(`${TMP_DIR}/retro-pack.bak`), false);
   // Extraction targeted staging directory, then moved into PACKS_DIR
-  assert.deepEqual(flipper.extracted, [{ tarPath: `${TMP_DIR}/retro-pack.tar.gz`, outPath: `${TMP_DIR}/retro-pack.stage` }]);
+  assert.deepEqual(flipper.extracted, [
+    { tarPath: `${TMP_DIR}/retro-pack.tar.gz`, outPath: `${TMP_DIR}/retro-pack.stage` },
+  ]);
   assert.equal(flipper.dirs.has(`${PACKS_DIR}/Retro`), true);
   assert.equal(dec.decode(flipper.files.get(`${PACKS_DIR}/Retro/manifest.txt`)), "v1");
   // Manifest written in Momentum format
@@ -179,10 +188,22 @@ test("installPack verifies SHA-256 before writing, extracts, cleans up tmp, and 
     (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_INTERNAL",
   );
   flipper.opts.tarExtractError = null;
-  assert.equal(flipper.dirs.has(`${PACKS_DIR}/Retro`), true, "old pack folder must remain intact after failed extract");
+  assert.equal(
+    flipper.dirs.has(`${PACKS_DIR}/Retro`),
+    true,
+    "old pack folder must remain intact after failed extract",
+  );
   assert.equal(dec.decode(flipper.files.get(`${PACKS_DIR}/Retro/manifest.txt`)), "v1");
-  assert.equal(flipper.files.has(`${TMP_DIR}/retro-pack.tar.gz`), false, "temp archive cleaned up after failed extract");
-  assert.equal(flipper.dirs.has(`${TMP_DIR}/retro-pack.stage`), false, "staging dir cleaned up after failed extract");
+  assert.equal(
+    flipper.files.has(`${TMP_DIR}/retro-pack.tar.gz`),
+    false,
+    "temp archive cleaned up after failed extract",
+  );
+  assert.equal(
+    flipper.dirs.has(`${TMP_DIR}/retro-pack.stage`),
+    false,
+    "staging dir cleaned up after failed extract",
+  );
 
   // Update: old folder stays intact during extraction, then is replaced after swap
   let oldFolderExistedAtExtract = null;
@@ -199,9 +220,21 @@ test("installPack verifies SHA-256 before writing, extracts, cleans up tmp, and 
     fetchArchive: async () => archiveV2,
     installedManifest: installedMap.get("retro-pack"),
   });
-  assert.equal(oldFolderExistedAtExtract, true, "old pack folder should still exist while new archive extracts");
-  assert.equal(flipper.dirs.has(`${PACKS_DIR}/Retro`), false, "old pack folder should be removed after staged swap");
-  assert.equal(flipper.dirs.has(`${PACKS_DIR}/RetroV2`), true, "new pack folder should be moved into PACKS_DIR");
+  assert.equal(
+    oldFolderExistedAtExtract,
+    true,
+    "old pack folder should still exist while new archive extracts",
+  );
+  assert.equal(
+    flipper.dirs.has(`${PACKS_DIR}/Retro`),
+    false,
+    "old pack folder should be removed after staged swap",
+  );
+  assert.equal(
+    flipper.dirs.has(`${PACKS_DIR}/RetroV2`),
+    true,
+    "new pack folder should be moved into PACKS_DIR",
+  );
   assert.equal(dec.decode(flipper.files.get(`${PACKS_DIR}/RetroV2/manifest.txt`)), "v2");
   assert.deepEqual(manifest2, { sha256: shaV2, folders: ["RetroV2"] });
   assert.equal(flipper.files.has(`${TMP_DIR}/retro-pack.tar.gz`), false);
@@ -216,23 +249,68 @@ test("installPack verifies SHA-256 before writing, extracts, cleans up tmp, and 
 
 test("sortPacks supports all 5 sort modes and filterPacks filters by search and status", () => {
   const packs = [
-    { id: "b", name: "Beta", author: "Alice", description: "Neon icons", files: [{ type: "pack_targz", url: "u", sha256: "111" }], stats: { updated: 200, added: 100 } },
-    { id: "a", name: "Alpha", author: "Bob", description: "Pixel cats", files: [{ type: "pack_targz", url: "u", sha256: "222" }], stats: { updated: 300, added: 50 } },
-    { id: "c", name: "Gamma", author: "Cara", description: "Retro fonts", files: [{ type: "pack_targz", url: "u", sha256: "333" }], stats: { updated: 100, added: 300 } },
+    {
+      id: "b",
+      name: "Beta",
+      author: "Alice",
+      description: "Neon icons",
+      files: [{ type: "pack_targz", url: "u", sha256: "111" }],
+      stats: { updated: 200, added: 100 },
+    },
+    {
+      id: "a",
+      name: "Alpha",
+      author: "Bob",
+      description: "Pixel cats",
+      files: [{ type: "pack_targz", url: "u", sha256: "222" }],
+      stats: { updated: 300, added: 50 },
+    },
+    {
+      id: "c",
+      name: "Gamma",
+      author: "Cara",
+      description: "Retro fonts",
+      files: [{ type: "pack_targz", url: "u", sha256: "333" }],
+      stats: { updated: 100, added: 300 },
+    },
   ];
-  assert.deepEqual(sortPacks(packs, "new-updates").map((p) => p.id), ["a", "b", "c"]);
-  assert.deepEqual(sortPacks(packs, "alphabetic").map((p) => p.id), ["a", "b", "c"]);
-  assert.deepEqual(sortPacks(packs, "new-packs").map((p) => p.id), ["c", "b", "a"]);
-  assert.deepEqual(sortPacks(packs, "old-updates").map((p) => p.id), ["c", "b", "a"]);
-  assert.deepEqual(sortPacks(packs, "old-packs").map((p) => p.id), ["a", "b", "c"]);
+  assert.deepEqual(
+    sortPacks(packs, "new-updates").map((p) => p.id),
+    ["a", "b", "c"],
+  );
+  assert.deepEqual(
+    sortPacks(packs, "alphabetic").map((p) => p.id),
+    ["a", "b", "c"],
+  );
+  assert.deepEqual(
+    sortPacks(packs, "new-packs").map((p) => p.id),
+    ["c", "b", "a"],
+  );
+  assert.deepEqual(
+    sortPacks(packs, "old-updates").map((p) => p.id),
+    ["c", "b", "a"],
+  );
+  assert.deepEqual(
+    sortPacks(packs, "old-packs").map((p) => p.id),
+    ["a", "b", "c"],
+  );
 
   const installed = new Map([
     ["a", { sha256: "222", folders: ["Alpha"] }],
     ["b", { sha256: "old", folders: ["Beta"] }],
   ]);
-  assert.deepEqual(filterPacks(packs, { filter: "installed", installedMap: installed }).map((p) => p.id), ["b", "a"]);
-  assert.deepEqual(filterPacks(packs, { filter: "updates", installedMap: installed }).map((p) => p.id), ["b"]);
-  assert.deepEqual(filterPacks(packs, { query: "pixel", filter: "all", installedMap: installed }).map((p) => p.id), ["a"]);
+  assert.deepEqual(
+    filterPacks(packs, { filter: "installed", installedMap: installed }).map((p) => p.id),
+    ["b", "a"],
+  );
+  assert.deepEqual(
+    filterPacks(packs, { filter: "updates", installedMap: installed }).map((p) => p.id),
+    ["b"],
+  );
+  assert.deepEqual(
+    filterPacks(packs, { query: "pixel", filter: "all", installedMap: installed }).map((p) => p.id),
+    ["a"],
+  );
 });
 
 test("PackQueue executes jobs sequentially in FIFO order", async () => {

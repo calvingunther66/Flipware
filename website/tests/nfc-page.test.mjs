@@ -85,7 +85,9 @@ function createMockWorkerFactory(customSolve = null, { delayMs = 5 } = {}) {
         setTimeout(() => {
           if (terminated) return;
           try {
-            const res = customSolve ? customSolve(msg.params, msg.timeoutMs) : mfkey32v2({ ...msg.params, timeoutMs: msg.timeoutMs });
+            const res = customSolve
+              ? customSolve(msg.params, msg.timeoutMs)
+              : mfkey32v2({ ...msg.params, timeoutMs: msg.timeoutMs });
             const payload = {
               id: msg.id,
               ok: true,
@@ -96,7 +98,9 @@ function createMockWorkerFactory(customSolve = null, { delayMs = 5 } = {}) {
             for (const fn of listeners.message) fn({ data: payload });
           } catch (err) {
             for (const fn of listeners.message) {
-              fn({ data: { id: msg.id, ok: false, key: null, timedOut: false, error: err.message } });
+              fn({
+                data: { id: msg.id, ok: false, key: null, timedOut: false, error: err.message },
+              });
             }
           }
         }, delayMs);
@@ -117,7 +121,12 @@ const until = async (check, what, ms = 10000) => {
   }
 };
 
-async function openNfcPage({ serial = true, seed = null, customSolve = null, workerDelayMs = 5 } = {}) {
+async function openNfcPage({
+  serial = true,
+  seed = null,
+  customSolve = null,
+  workerDelayMs = 5,
+} = {}) {
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/nfc/" });
   const { window } = dom;
   const flipper = new MockFlipper(await loadProto(), { extFiles: null });
@@ -208,9 +217,36 @@ test("manual entry form cracks valid mfkey32v2 test vector in worker without Fli
 });
 
 test("pasted log reports malformed and timed-out lines per row without aborting valid lines", async () => {
-  const line1 = makeLogLine(0, "A", "FFFFFFFFFFFF", 0x11223344, 0x01020304, 0x11111111, 0x05060708, 0x22222222);
-  const line3 = makeLogLine(2, "B", "B0B1B2B3B4B5", 0x55667788, 0x10203040, 0x33333333, 0x50607080, 0x44444444);
-  const line4 = makeLogLine(3, "A", "123456789ABC", 0x99aabbcc, 0x11121314, 0x55555555, 0x15161718, 0x66666666);
+  const line1 = makeLogLine(
+    0,
+    "A",
+    "FFFFFFFFFFFF",
+    0x11223344,
+    0x01020304,
+    0x11111111,
+    0x05060708,
+    0x22222222,
+  );
+  const line3 = makeLogLine(
+    2,
+    "B",
+    "B0B1B2B3B4B5",
+    0x55667788,
+    0x10203040,
+    0x33333333,
+    0x50607080,
+    0x44444444,
+  );
+  const line4 = makeLogLine(
+    3,
+    "A",
+    "123456789ABC",
+    0x99aabbcc,
+    0x11121314,
+    0x55555555,
+    0x15161718,
+    0x66666666,
+  );
 
   const { window, $ } = await openNfcPage({
     serial: false,
@@ -225,7 +261,10 @@ test("pasted log reports malformed and timed-out lines per row without aborting 
   $("paste-log").value = [line1, "not a valid log line", line3, line4].join("\n");
   $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
 
-  await until(() => $("paste-status").textContent.includes("Recovered 2 unique keys"), "paste batch completion");
+  await until(
+    () => $("paste-status").textContent.includes("Recovered 2 unique keys"),
+    "paste batch completion",
+  );
 
   const rows = [...$("results-body").querySelectorAll("tr")];
   assert.equal(rows.length, 4);
@@ -238,8 +277,26 @@ test("pasted log reports malformed and timed-out lines per row without aborting 
 });
 
 test("USB recovery reads .mfkey32.log, merges unique keys preserving comments, writes dictionary, and requires confirmation to delete log", async () => {
-  const line1 = makeLogLine(0, "A", "A0A1A2A3A4A5", 0x11111111, 0x01020304, 0x10101010, 0x05060708, 0x20202020);
-  const line2 = makeLogLine(1, "B", "D3F7D3F7D3F7", 0x22222222, 0x11121314, 0x30303030, 0x15161718, 0x40404040);
+  const line1 = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+  const line2 = makeLogLine(
+    1,
+    "B",
+    "D3F7D3F7D3F7",
+    0x22222222,
+    0x11121314,
+    0x30303030,
+    0x15161718,
+    0x40404040,
+  );
 
   const { $, flipper } = await openNfcPage({
     serial: true,
@@ -263,10 +320,15 @@ test("USB recovery reads .mfkey32.log, merges unique keys preserving comments, w
   await until(() => !$("connected-bar").hidden && !$("recover-btn").disabled, "device connected");
 
   $("recover-btn").click();
-  await until(() => $("recover-status").textContent.includes("Added 1 new key"), "USB recovery complete");
+  await until(
+    () => $("recover-status").textContent.includes("Added 1 new key"),
+    "USB recovery complete",
+  );
 
   // Dictionary preserves comments + existing key, appends only new unique key with trailing newline.
-  const written = new TextDecoder().decode(flipper.files.get("/ext/nfc/assets/mf_classic_dict_user.nfc"));
+  const written = new TextDecoder().decode(
+    flipper.files.get("/ext/nfc/assets/mf_classic_dict_user.nfc"),
+  );
   assert.equal(written, "# My saved keys\na0a1a2a3a4a5\nD3F7D3F7D3F7\n");
 
   // storageWriteRequest was used.
@@ -299,12 +361,24 @@ test("USB recovery handles missing .mfkey32.log with clear instructions", async 
   await until(() => !$("connected-bar").hidden && !$("recover-btn").disabled, "device connected");
 
   $("recover-btn").click();
-  await until(() => $("recover-status").textContent.includes("Detect Reader"), "missing log notice");
+  await until(
+    () => $("recover-status").textContent.includes("Detect Reader"),
+    "missing log notice",
+  );
   assert.equal($("clear-log-btn").hidden, true);
 });
 
 test("USB recovery creates /ext/nfc/assets and writes new user dictionary when missing", async () => {
-  const line = makeLogLine(4, "A", "B0B1B2B3B4B5", 0x33333333, 0x01020304, 0x10101010, 0x05060708, 0x20202020);
+  const line = makeLogLine(
+    4,
+    "A",
+    "B0B1B2B3B4B5",
+    0x33333333,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
 
   const { $, flipper } = await openNfcPage({
     serial: true,
@@ -319,15 +393,29 @@ test("USB recovery creates /ext/nfc/assets and writes new user dictionary when m
   await until(() => !$("connected-bar").hidden && !$("recover-btn").disabled, "device connected");
 
   $("recover-btn").click();
-  await until(() => $("recover-status").textContent.includes("Added 1 new key"), "new dictionary written");
+  await until(
+    () => $("recover-status").textContent.includes("Added 1 new key"),
+    "new dictionary written",
+  );
 
   assert.equal(flipper.dirs.has("/ext/nfc/assets"), true);
-  const written = new TextDecoder().decode(flipper.files.get("/ext/nfc/assets/mf_classic_dict_user.nfc"));
+  const written = new TextDecoder().decode(
+    flipper.files.get("/ext/nfc/assets/mf_classic_dict_user.nfc"),
+  );
   assert.equal(written, "B0B1B2B3B4B5\n");
 });
 
 test("focus transfers to a visible enabled fallback when #cancel-btn, #clear-log-btn, #connect, or #disconnect hides", async () => {
-  const line = makeLogLine(0, "A", "A0A1A2A3A4A5", 0x11111111, 0x01020304, 0x10101010, 0x05060708, 0x20202020);
+  const line = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
 
   // 1. Offline cancel moves focus from #cancel-btn to #manual-solve-btn
   const offline = await openNfcPage({
@@ -343,7 +431,9 @@ test("focus transfers to a visible enabled fallback when #cancel-btn, #clear-log
   offline.$("m-nr1").value = "ddeeff00";
   offline.$("m-ar1").value = "12345678";
 
-  offline.$("manual-form").dispatchEvent(new offline.window.Event("submit", { bubbles: true, cancelable: true }));
+  offline
+    .$("manual-form")
+    .dispatchEvent(new offline.window.Event("submit", { bubbles: true, cancelable: true }));
   await until(() => !offline.$("cancel-btn").hidden, "cancel button visible offline");
   offline.$("cancel-btn").focus();
   assert.equal(offline.window.document.activeElement, offline.$("cancel-btn"));
@@ -391,7 +481,10 @@ test("focus transfers to a visible enabled fallback when #cancel-btn, #clear-log
     customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
   });
   usbClear.$("connect").click();
-  await until(() => !usbClear.$("connected-bar").hidden && !usbClear.$("recover-btn").disabled, "connected for clear");
+  await until(
+    () => !usbClear.$("connected-bar").hidden && !usbClear.$("recover-btn").disabled,
+    "connected for clear",
+  );
   usbClear.$("recover-btn").click();
   await until(() => !usbClear.$("clear-log-btn").hidden, "clear-log-btn visible");
 
@@ -409,7 +502,10 @@ test("focus transfers to a visible enabled fallback when #cancel-btn, #clear-log
   usbClear.$("disconnect").focus();
   assert.equal(usbClear.window.document.activeElement, usbClear.$("disconnect"));
   usbClear.$("disconnect").click();
-  await until(() => usbClear.$("connected-bar").hidden && !usbClear.$("connect-bar").hidden, "disconnected");
+  await until(
+    () => usbClear.$("connected-bar").hidden && !usbClear.$("connect-bar").hidden,
+    "disconnected",
+  );
   assert.equal(usbClear.window.document.activeElement, usbClear.$("connect"));
 });
 
@@ -426,7 +522,11 @@ test("#manual-form sets aria-invalid and aria-describedby, focuses first invalid
   assert.equal(window.document.activeElement, $("m-cuid"));
   for (const id of ids) {
     assert.equal($(id).getAttribute("aria-invalid"), "true", `${id} should be aria-invalid`);
-    assert.equal($(id).getAttribute("aria-describedby"), "manual-status", `${id} should reference manual-status`);
+    assert.equal(
+      $(id).getAttribute("aria-describedby"),
+      "manual-status",
+      `${id} should reference manual-status`,
+    );
   }
 
   // Typing into a single input clears only that input's error attributes
@@ -509,5 +609,8 @@ test("setStatus() does not duplicate role=status updates into #a11y-announce-pol
   assert.equal($("a11y-announce-polite")?.textContent || "", "");
 
   $("copy-all-btn").click();
-  await until(() => $("a11y-announce-polite")?.textContent === "Copied to clipboard.", "clipboard announcement");
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "Copied to clipboard.",
+    "clipboard announcement",
+  );
 });

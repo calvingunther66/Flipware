@@ -78,7 +78,8 @@ export class RpcSession {
     this.screenFrameListeners = new Set();
     this.closed = false;
     this.t.onData((d) => this._onData(d));
-    if (this.t.onClose) this.t.onClose(() => this._fail(new Error("The Flipper was disconnected.")));
+    if (this.t.onClose)
+      this.t.onClose(() => this._fail(new Error("The Flipper was disconnected.")));
   }
 
   // The port went away: every command still waiting fails.
@@ -215,7 +216,15 @@ export class RpcSession {
         this.pending.delete(commandId);
         reject(new Error(`${type}: the Flipper did not answer`));
       }, timeoutMs);
-      this.pending.set(commandId, { parts: [], resolve, reject, timer, timeoutMs, onPart, name: type });
+      this.pending.set(commandId, {
+        parts: [],
+        resolve,
+        reject,
+        timer,
+        timeoutMs,
+        onPart,
+        name: type,
+      });
       this.t.write(encodeMain({ commandId, type, args })).catch((e) => {
         this._settle(commandId);
         reject(e);
@@ -266,7 +275,10 @@ export class RpcSession {
       }
       return files;
     } catch (e) {
-      if (e instanceof RpcError && (e.status === "ERROR_STORAGE_NOT_EXIST" || e.status === "ERROR_STORAGE_NOT_READY")) {
+      if (
+        e instanceof RpcError &&
+        (e.status === "ERROR_STORAGE_NOT_EXIST" || e.status === "ERROR_STORAGE_NOT_READY")
+      ) {
         return [];
       }
       throw e;
@@ -412,9 +424,14 @@ export class RpcSession {
       const frame =
         firstFrame instanceof Uint8Array
           ? { data: firstFrame, orientation: SCREEN_ORIENTATION.HORIZONTAL }
-          : { data: firstFrame.data, orientation: firstFrame.orientation ?? SCREEN_ORIENTATION.HORIZONTAL };
+          : {
+              data: firstFrame.data,
+              orientation: firstFrame.orientation ?? SCREEN_ORIENTATION.HORIZONTAL,
+            };
       if (!(frame.data instanceof Uint8Array) || frame.data.length !== 1024) {
-        throw new Error(`Virtual Display frame must be 1024 bytes (got ${frame.data ? frame.data.length : 0})`);
+        throw new Error(
+          `Virtual Display frame must be 1024 bytes (got ${frame.data ? frame.data.length : 0})`,
+        );
       }
       args.firstFrame = frame;
     }
@@ -429,7 +446,9 @@ export class RpcSession {
     if (!(data instanceof Uint8Array) || data.length !== 1024) {
       throw new Error(`Virtual Display frame must be 1024 bytes (got ${data ? data.length : 0})`);
     }
-    await this.t.write(encodeMain({ commandId: 0, type: "guiScreenFrame", args: { data, orientation } }));
+    await this.t.write(
+      encodeMain({ commandId: 0, type: "guiScreenFrame", args: { data, orientation } }),
+    );
   }
 
   async stopVirtualDisplay() {
@@ -474,7 +493,14 @@ export class RpcSession {
         const chunk = data.subarray(off, off + CHUNK);
         off += chunk.length;
         const hasNext = off < total;
-        msgs.push(encodeMain({ commandId, hasNext, type: "storageWriteRequest", args: { path, data: chunk } }));
+        msgs.push(
+          encodeMain({
+            commandId,
+            hasNext,
+            type: "storageWriteRequest",
+            args: { path, data: chunk },
+          }),
+        );
         if (!hasNext) lastSent = true;
       }
       let len = 0;
@@ -507,10 +533,15 @@ export class RpcSession {
   async prepareUpdate(manifestPath) {
     let res;
     try {
-      [res] = await this.request("systemUpdateRequest", { updateManifest: manifestPath }, { timeout: 30000 });
+      [res] = await this.request(
+        "systemUpdateRequest",
+        { updateManifest: manifestPath },
+        { timeout: 30000 },
+      );
     } catch (e) {
       // A refusal comes as ERROR_INVALID_PARAMETERS with the reason inside.
-      if (!(e instanceof RpcError) || !e.response || e.response.type !== "systemUpdateResponse") throw e;
+      if (!(e instanceof RpcError) || !e.response || e.response.type !== "systemUpdateResponse")
+        throw e;
       res = e.response;
     }
     const code = res.content ? res.content.code : 0;
@@ -579,13 +610,18 @@ export class WebSerialTransport {
 
   // Return previously granted Flipper ports without opening the browser picker.
   static async findKnown() {
-    if (!WebSerialTransport.supported() || typeof navigator.serial.getPorts !== "function") return [];
+    if (!WebSerialTransport.supported() || typeof navigator.serial.getPorts !== "function")
+      return [];
     const ports = await navigator.serial.getPorts();
     return ports
       .filter((port) => {
         if (typeof port.getInfo !== "function") return false;
         const info = port.getInfo();
-        return info && info.usbVendorId === USB_FILTER.usbVendorId && info.usbProductId === USB_FILTER.usbProductId;
+        return (
+          info &&
+          info.usbVendorId === USB_FILTER.usbVendorId &&
+          info.usbProductId === USB_FILTER.usbProductId
+        );
       })
       .map((port) => new WebSerialTransport(port));
   }

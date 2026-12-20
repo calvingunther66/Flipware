@@ -111,9 +111,12 @@ function formatCounts(stats) {
   if (stats.icons > 0) parts.push(`${stats.icons} icon${stats.icons === 1 ? "" : "s"}`);
   const fontCount = Array.isArray(stats.fonts) ? stats.fonts.length : Number(stats.fonts) || 0;
   if (fontCount > 0) parts.push(`${fontCount} font${fontCount === 1 ? "" : "s"}`);
-  const passportCount = Array.isArray(stats.passport) ? stats.passport.length : Number(stats.passport) || 0;
+  const passportCount = Array.isArray(stats.passport)
+    ? stats.passport.length
+    : Number(stats.passport) || 0;
   if (passportCount > 0) parts.push(`${passportCount} passport${passportCount === 1 ? "" : "s"}`);
-  if (!parts.length && stats.packs > 0) parts.push(`${stats.packs} pack${stats.packs === 1 ? "" : "s"}`);
+  if (!parts.length && stats.packs > 0)
+    parts.push(`${stats.packs} pack${stats.packs === 1 ? "" : "s"}`);
   return parts.join(" · ");
 }
 
@@ -167,7 +170,8 @@ function renderDeviceBar() {
       protoWarning.hidden = false;
       announceAssertive(msg);
     } else if (!d.sdPresent) {
-      const msg = "No SD card detected. Insert a formatted SD card to install or remove asset packs.";
+      const msg =
+        "No SD card detected. Insert a formatted SD card to install or remove asset packs.";
       protoWarningText.textContent = msg;
       protoWarning.hidden = false;
       announceAssertive(msg);
@@ -180,7 +184,11 @@ function renderDeviceBar() {
   protoWarning.hidden = true;
 
   if (!isWebSerialAvailable()) {
-    summary.append("Web Serial requires a Chromium desktop browser", sep(), "Browse previews and download ZIPs below");
+    summary.append(
+      "Web Serial requires a Chromium desktop browser",
+      sep(),
+      "Browse previews and download ZIPs below",
+    );
     connectBtn.hidden = true;
   } else if (state.reconnecting) {
     summary.append("Reconnecting to Flipper…");
@@ -188,15 +196,21 @@ function renderDeviceBar() {
     connectBtn.disabled = false;
     connectBtn.setAttribute("aria-disabled", "true");
     connectBtn.textContent = "Reconnecting…";
-    transferFocus(disconnectBtn, connectBtn) || (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
+    transferFocus(disconnectBtn, connectBtn) ||
+      (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
   } else {
-    summary.append("No Flipper connected", sep(), "Plug in over USB to install, update, or remove packs");
+    summary.append(
+      "No Flipper connected",
+      sep(),
+      "Plug in over USB to install, update, or remove packs",
+    );
     connectBtn.hidden = false;
     connectBtn.disabled = false;
     if (state.connecting) connectBtn.setAttribute("aria-disabled", "true");
     else connectBtn.removeAttribute("aria-disabled");
     connectBtn.textContent = state.connecting ? "Connecting…" : "Connect";
-    transferFocus(disconnectBtn, connectBtn) || (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
+    transferFocus(disconnectBtn, connectBtn) ||
+      (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
   }
   if (liveScreenBtn) {
     liveScreenBtn.hidden = true;
@@ -226,7 +240,9 @@ function syncCardConnectButtons() {
     btn.disabled = state.connecting;
     btn.textContent = text;
     const packId = btn.closest(".pack-card")?.dataset.packId;
-    const packName = btn.dataset.packName || (packId ? state.packs.find((p) => p.id === packId)?.name || packId : "");
+    const packName =
+      btn.dataset.packName ||
+      (packId ? state.packs.find((p) => p.id === packId)?.name || packId : "");
     btn.setAttribute("aria-label", packName ? `${text} for ${packName}` : text);
   }
 }
@@ -269,7 +285,10 @@ const connection = new FlipperConnection({
     state.installed = installed;
     state.errors.clear();
     const protoLabel = protoVersion ? `${protoVersion.major}.${protoVersion.minor}` : "unknown";
-    log("info", `Connected to ${device.name} (${device.firmware}, protobuf ${protoLabel}, ${installed.size} installed packs)`);
+    log(
+      "info",
+      `Connected to ${device.name} (${device.firmware}, protobuf ${protoLabel}, ${installed.size} installed packs)`,
+    );
     setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
     track("packs_connect", { result: "ok", installed: installed.size });
     renderDeviceBar();
@@ -299,7 +318,11 @@ async function disconnect({ manual = true } = {}) {
 
 async function tryAutoConnect() {
   const res = await connection.tryAutoReconnect();
-  if (!res.ok && !connection.connected && $("connect-status").textContent === "Reconnecting to Flipper…") {
+  if (
+    !res.ok &&
+    !connection.connected &&
+    $("connect-status").textContent === "Reconnecting to Flipper…"
+  ) {
     setStatus("connect-status", "");
   }
   renderDeviceBar();
@@ -426,7 +449,8 @@ function enqueuePackAction(pack, action) {
             installedManifest,
             onStage: (stage, pct) => updateProgress(stage, pct),
             onProgress: (phase, done, total, pct) => {
-              const stageLabel = phase === "download" ? `Downloading… ${pct}%` : `Uploading to Flipper… ${pct}%`;
+              const stageLabel =
+                phase === "download" ? `Downloading… ${pct}%` : `Uploading to Flipper… ${pct}%`;
               updateProgress(stageLabel, pct);
             },
           });
@@ -468,7 +492,9 @@ function renderPreviewCarousel(pack) {
   const stage = document.createElement("div");
   stage.className = "pack-stage";
 
-  const urls = Array.isArray(pack.preview_urls) ? pack.preview_urls.map(safeHttpUrl).filter(Boolean) : [];
+  const urls = Array.isArray(pack.preview_urls)
+    ? pack.preview_urls.map(safeHttpUrl).filter(Boolean)
+    : [];
   let idx = state.slideIndex.get(pack.id) || 0;
   if (idx >= urls.length) idx = 0;
 
@@ -550,9 +576,7 @@ function clampProgressPercent(percent) {
 }
 
 function normalizeProgressPercent(percent) {
-  return Number.isFinite(percent)
-    ? Math.round(Math.max(0, Math.min(100, percent)))
-    : 0;
+  return Number.isFinite(percent) ? Math.round(Math.max(0, Math.min(100, percent))) : 0;
 }
 
 function createPackProgressEl(activeProgress, packName) {
@@ -601,7 +625,9 @@ function updatePackProgress(packId) {
   if (!prog) {
     transferFocus(
       footer,
-      cardFallbackControl(card, footer) || document.querySelector(".filter-btn.active") || $("pack-search"),
+      cardFallbackControl(card, footer) ||
+        document.querySelector(".filter-btn.active") ||
+        $("pack-search"),
     );
     prog = createPackProgressEl(activeProgress, packName);
     const actions = footer.querySelector(".pack-actions");
@@ -750,7 +776,11 @@ function buildPackFooterContent(pack, status) {
       btn.dataset.focusKey = `pack:${pack.id}:connect`;
       btn.dataset.packName = packName;
       btn.disabled = state.connecting;
-      const text = state.reconnecting ? "Reconnecting…" : state.connecting ? "Connecting…" : "Connect";
+      const text = state.reconnecting
+        ? "Reconnecting…"
+        : state.connecting
+          ? "Connecting…"
+          : "Connect";
       btn.textContent = text;
       btn.setAttribute("aria-label", `${text} for ${packName}`);
       btn.addEventListener("click", connect);
@@ -800,7 +830,13 @@ function nearestPackCardControl(grid, cardIndex, excludeCard = null) {
 }
 
 function cardFallbackControl(card, excludeEl) {
-  const selectors = [".carousel-next", ".carousel-prev", ".pack-dot", ".pack-source", "a[href], button"];
+  const selectors = [
+    ".carousel-next",
+    ".carousel-prev",
+    ".pack-dot",
+    ".pack-source",
+    "a[href], button",
+  ];
   for (const sel of selectors) {
     for (const el of card.querySelectorAll(sel)) {
       if (excludeEl && (el === excludeEl || excludeEl.contains(el))) continue;
@@ -952,7 +988,9 @@ function patchPackCard(packId) {
   if (showingProgress) {
     transferFocus(
       footer,
-      cardFallbackControl(card, footer) || document.querySelector(".filter-btn.active") || $("pack-search"),
+      cardFallbackControl(card, footer) ||
+        document.querySelector(".filter-btn.active") ||
+        $("pack-search"),
     );
     footer.textContent = "";
     footer.append(buildPackFooterContent(pack, status));
@@ -1144,7 +1182,11 @@ async function loadCatalog() {
     renderCards();
   } catch (e) {
     log("error", "Loading catalog: " + e.message);
-    setStatus("catalog-status", "Couldn't load the asset packs catalog. Try reloading in a moment.", "bad");
+    setStatus(
+      "catalog-status",
+      "Couldn't load the asset packs catalog. Try reloading in a moment.",
+      "bad",
+    );
   }
 }
 
