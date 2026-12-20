@@ -6,6 +6,7 @@ import stat
 import threading
 from dataclasses import dataclass, field
 
+import fastfap
 import SCons.Warnings
 from ansi.color import fg
 from fbt.appmanifest import FlipperApplication, FlipperAppType, FlipperManifestException
@@ -600,6 +601,16 @@ def prepare_app_file_assets(target, source, env):
     bundler.export(files_section_node.abspath)
 
 
+def run_fastfap(target, source, env):
+    objcopy = env.subst("$OBJCOPY")
+    objcopy_path = env.WhereIs(objcopy) or objcopy
+    return fastfap.process_fap(
+        target[0].abspath,
+        objcopy_path,
+        env=env["ENV"],
+    )
+
+
 def generate_embed_app_metadata_actions(source, target, env, for_signature):
     app = env["APP"]
 
@@ -645,15 +656,9 @@ def generate_embed_app_metadata_actions(source, target, env, for_signature):
                 "$APPMETAEMBED_COMSTR",
             ),
             Action(
-                [
-                    [
-                        "${PYTHON3}",
-                        "${FBT_SCRIPT_DIR}/fastfap.py",
-                        "${TARGET}",
-                        "${OBJCOPY}",
-                    ]
-                ],
+                run_fastfap,
                 "$FASTFAP_COMSTR",
+                varlist=["OBJCOPY"],
             ),
         )
     )
