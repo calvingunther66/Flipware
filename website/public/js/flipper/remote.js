@@ -575,6 +575,10 @@ export function createLiveScreenController({
       triggerBtn.disabled = locked;
     }
     if (modalDom) {
+      if (modalDom.bezel) {
+        if (locked) modalDom.bezel.setAttribute("aria-disabled", "true");
+        else modalDom.bezel.removeAttribute("aria-disabled");
+      }
       for (const btn of modalDom.keyButtons) btn.disabled = locked;
       modalDom.themeSelect.disabled = !connected || isUpdating();
       modalDom.rotateBtn.disabled = !connected || !hasFrame || isUpdating();

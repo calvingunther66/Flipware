@@ -539,6 +539,95 @@ test("live modal: scopes WASD and Arrow keyboard capture to focused .live-modal-
   }
 });
 
+test("live modal: syncDisabled toggles aria-disabled on .live-modal-bezel across busy, updating, pause/resume, and detach/reattach", async () => {
+  const dom = new JSDOM(`<!doctype html><body><button id="open">Open</button><button id="connect">Connect</button></body>`, {
+    url: "https://flipware-fw.dev/files/",
+  });
+  const { window } = dom;
+  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+
+  let busy = false;
+  let updating = false;
+  const makeSession = () => ({
+    closed: false,
+    onScreenFrame: () => () => {},
+    startScreenStream: async () => {},
+    stopScreenStream: async () => {},
+    sendInputEvent: async () => {},
+  });
+
+  const openBtn = window.document.getElementById("open");
+  const connectBtn = window.document.getElementById("connect");
+  const remote = createLiveScreenController({
+    autoStream: false,
+    keyboardOnlyWhenModalOpen: true,
+    triggerBtn: openBtn,
+    fallbackFocusEl: connectBtn,
+    isBusy: () => busy,
+    isUpdating: () => updating,
+  });
+
+  try {
+    await remote.attachSession(makeSession());
+    await remote.openModal(openBtn);
+
+    const bezel = remote.modal.querySelector(".live-modal-bezel");
+    assert.ok(bezel, ".live-modal-bezel should exist");
+
+    // Connected and unlocked: aria-disabled omitted, tabindex preserved.
+    assert.equal(bezel.getAttribute("aria-disabled"), null);
+    assert.equal(bezel.hasAttribute("aria-disabled"), false);
+    assert.equal(bezel.getAttribute("tabindex"), "0");
+
+    // Locked via isBusy()
+    busy = true;
+    remote.syncDisabled();
+    assert.equal(bezel.getAttribute("aria-disabled"), "true");
+    assert.equal(bezel.getAttribute("tabindex"), "0");
+
+    busy = false;
+    remote.syncDisabled();
+    assert.equal(bezel.getAttribute("aria-disabled"), null);
+
+    // Locked via isUpdating()
+    updating = true;
+    remote.syncDisabled();
+    assert.equal(bezel.getAttribute("aria-disabled"), "true");
+    assert.equal(bezel.getAttribute("tabindex"), "0");
+
+    updating = false;
+    remote.syncDisabled();
+    assert.equal(bezel.getAttribute("aria-disabled"), null);
+
+    // Locked via pauseForBusy() and unlocked via resumeAfterBusy()
+    busy = true;
+    await remote.pauseForBusy("Busy");
+    assert.equal(bezel.getAttribute("aria-disabled"), "true");
+    assert.equal(bezel.getAttribute("tabindex"), "0");
+
+    busy = false;
+    await remote.resumeAfterBusy();
+    assert.equal(bezel.getAttribute("aria-disabled"), null);
+    assert.equal(bezel.getAttribute("tabindex"), "0");
+
+    // Locked via detachSession() and unlocked via reattach
+    await remote.detachSession();
+    assert.equal(bezel.getAttribute("aria-disabled"), "true");
+    assert.equal(bezel.getAttribute("tabindex"), "0");
+
+    await remote.attachSession(makeSession());
+    assert.equal(bezel.getAttribute("aria-disabled"), null);
+    assert.equal(bezel.getAttribute("tabindex"), "0");
+  } finally {
+    remote.destroy();
+    window.close();
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.HTMLElement = prev.HTMLElement;
+  }
+});
+
 test("inline keyboard capture allows open non-modal #consent and blocks true modal dialogs", async () => {
   const dom = new JSDOM(
     `<!doctype html><body>
