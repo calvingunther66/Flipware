@@ -270,3 +270,34 @@ test("setupCopy uses data-copy-label, falls back to Code, and supports custom fa
   runPendingTimeouts(0);
   assert.equal(status3.textContent, "Manual copy required.");
 });
+
+test("home page Browser tools directory links to and describes all 10 browser utilities", () => {
+  const { document } = openHomePage();
+  const section = document.querySelector("section#tools");
+  assert.ok(section, "index.html has <section id=\"tools\">");
+  assert.equal(section.querySelector("h2")?.textContent.trim(), "Browser tools");
+
+  const expected = [
+    ["Install", "/update/"],
+    ["Apps", "/apps/"],
+    ["Files", "/files/"],
+    ["Pulse Plotter", "/pulse-plotter/"],
+    ["CLI", "/cli/"],
+    ["NFC", "/nfc/"],
+    ["Asset Packs", "/asset-packs/"],
+    ["Paint", "/paint/"],
+    ["Demo", "/demo/"],
+    ["VGM Viewer", "/vgm/"],
+  ];
+
+  const cards = [...section.querySelectorAll("a.tool-card")];
+  assert.equal(cards.length, expected.length, "lists all 10 browser utilities");
+
+  for (const [title, href] of expected) {
+    const card = cards.find((el) => el.getAttribute("href") === href);
+    assert.ok(card, `Browser tools directory links to ${href}`);
+    assert.equal(card.querySelector(".tool-card-title")?.textContent.trim(), title);
+    const desc = card.querySelector(".tool-card-desc")?.textContent.trim() || "";
+    assert.ok(desc.length >= 20, `${title} card includes a meaningful description`);
+  }
+});

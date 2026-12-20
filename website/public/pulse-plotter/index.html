@@ -8,27 +8,60 @@
   <link rel="icon" href="/img/favicon.png">
   <link rel="stylesheet" href="/style.css">
   <script src="/analytics.js"></script>
+  <script type="module" src="/js/nav.js"></script>
   <script type="module" src="/js/pulse-plotter-page.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top">
     <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
-    <nav aria-label="Primary">
-      <a href="/update/">Install</a>
-      <a href="/apps/">Apps</a>
-      <a href="/files/">Files</a>
-      <a href="/pulse-plotter/" aria-current="page">Pulse Plotter</a>
-      <a href="/cli/">CLI</a>
-      <a href="/nfc/">NFC</a>
-      <a href="/asset-packs/">Asset Packs</a>
-      <a href="/paint/">Paint</a>
-      <a href="/demo/">Demo</a>
-      <a href="/vgm/">VGM Viewer</a>
-      <a href="/#features">Features</a>
-      <a href="/releases/">Releases</a>
-      <a href="/docs/">Docs</a>
-      <a href="/faq/">FAQ</a>
+    <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav">
+      <svg class="nav-toggle-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square">
+        <path d="M2 4h12M2 8h12M2 12h12"></path>
+      </svg>
+      <span class="nav-toggle-label">Menu</span>
+    </button>
+    <nav id="primary-nav" aria-label="Primary">
+      <a href="/update/" data-cta="nav_install">Install</a>
+      <div class="nav-tools">
+        <button type="button" class="nav-tools-btn" id="nav-tools-btn" aria-expanded="false" aria-controls="nav-tools-menu">
+          <span>Tools</span>
+          <svg class="nav-tools-chevron" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square">
+            <path d="M2.5 4.5L6 8L9.5 4.5"></path>
+          </svg>
+        </button>
+        <div class="nav-tools-panel" id="nav-tools-menu" aria-labelledby="nav-tools-btn" hidden>
+          <div class="nav-tools-grid">
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Device &amp; Files</p>
+              <ul class="nav-tools-list">
+                <li><a href="/apps/" data-cta="nav_apps">Apps</a><span class="nav-tool-desc">Browse ABI-matched .fap catalog</span></li>
+                <li><a href="/files/" data-cta="nav_files">Files</a><span class="nav-tool-desc">Manage SD card files over USB</span></li>
+                <li><a href="/cli/" data-cta="nav_cli">CLI</a><span class="nav-tool-desc">Interactive serial terminal</span></li>
+                <li><a href="/asset-packs/" data-cta="nav_asset_packs">Asset Packs</a><span class="nav-tool-desc">Install custom icons and fonts</span></li>
+              </ul>
+            </div>
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Signals &amp; Hardware</p>
+              <ul class="nav-tools-list">
+                <li><a href="/pulse-plotter/" data-cta="nav_pulse_plotter" aria-current="page">Pulse Plotter</a><span class="nav-tool-desc">Inspect Sub-GHz and IR waveforms</span></li>
+                <li><a href="/nfc/" data-cta="nav_nfc">NFC</a><span class="nav-tool-desc">Read and decode NFC dumps</span></li>
+                <li><a href="/vgm/" data-cta="nav_vgm">VGM Viewer</a><span class="nav-tool-desc">Live USB display stream</span></li>
+              </ul>
+            </div>
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Creative &amp; Sandbox</p>
+              <ul class="nav-tools-list">
+                <li><a href="/paint/" data-cta="nav_paint">Paint</a><span class="nav-tool-desc">Draw 128x64 Flipper graphics</span></li>
+                <li><a href="/demo/" data-cta="nav_demo">Demo</a><span class="nav-tool-desc">Try Flipware in your browser</span></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+      <a href="/releases/" data-cta="nav_releases">Releases</a>
+      <a href="/docs/" data-cta="nav_docs">Docs</a>
+      <a href="/faq/" data-cta="nav_faq">FAQ</a>
       <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
     </nav>
   </header>
