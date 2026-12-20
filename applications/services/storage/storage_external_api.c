@@ -546,6 +546,8 @@ FS_Error storage_common_rename(Storage* storage, const char* old_path, const cha
             break;
         }
 
+        const bool equivalent = storage_common_equivalent_path(storage, old_path, new_path);
+
         if(storage_dir_exists(storage, old_path)) {
             // Cannot overwrite a file with a directory
             if(storage_file_exists(storage, new_path)) {
@@ -559,13 +561,13 @@ FS_Error storage_common_rename(Storage* storage, const char* old_path, const cha
                 break;
             }
 
-            // Renaming a regular file to itself does nothing and always succeeds
-        } else if(storage_common_equivalent_path(storage, old_path, new_path)) {
+            // Renaming a regular file to the exact same path does nothing and always succeeds
+        } else if(strcmp(old_path, new_path) == 0) {
             error = FSE_OK;
             break;
         }
 
-        if(storage_file_exists(storage, new_path)) {
+        if(!equivalent && storage_file_exists(storage, new_path)) {
             storage_common_remove(storage, new_path);
         }
 
@@ -607,7 +609,9 @@ FS_Error storage_common_rename_safe(Storage* storage, const char* old_path, cons
             break;
         }
 
-        if(storage_common_exists(storage, new_path)) {
+        const bool equivalent = storage_common_equivalent_path(storage, old_path, new_path);
+
+        if(!equivalent && storage_common_exists(storage, new_path)) {
             error = FSE_EXIST;
             break;
         }
@@ -619,8 +623,8 @@ FS_Error storage_common_rename_safe(Storage* storage, const char* old_path, cons
                 break;
             }
 
-            // Renaming a regular file to itself does nothing and always succeeds
-        } else if(storage_common_equivalent_path(storage, old_path, new_path)) {
+            // Renaming a regular file to the exact same path does nothing and always succeeds
+        } else if(strcmp(old_path, new_path) == 0) {
             error = FSE_OK;
             break;
         }
