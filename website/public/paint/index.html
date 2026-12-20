@@ -43,6 +43,14 @@
       <p><strong>Offline mode:</strong> All drawing, dithering, and file export tools work in any browser. Live Flipper Zero screen preview requires Web Serial in a Chromium browser (Chrome, Edge, Brave, or Opera).</p>
     </div>
 
+    <div id="paint-draft-banner" class="panel note-banner paint-draft-banner" role="region" aria-label="Saved draft" hidden>
+      <p id="paint-draft-message">Unsaved draft found from your previous session.</p>
+      <div class="paint-draft-actions">
+        <button type="button" class="btn btn-sm primary" id="paint-draft-restore">Restore draft</button>
+        <button type="button" class="btn btn-sm" id="paint-draft-discard">Discard</button>
+      </div>
+    </div>
+
     <section class="panel paint-panel" aria-label="Pixel Editor Workspace">
       <div class="paint-device-bar">
         <div class="paint-status-group">
@@ -79,8 +87,8 @@
         </div>
 
         <div class="paint-tool-group" role="group" aria-label="Import and export">
-          <button type="button" class="btn btn-sm" id="paint-upload-btn">Import image…</button>
-          <input type="file" id="paint-upload-input" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
+          <button type="button" class="btn btn-sm" id="paint-upload-btn">Import image / XBM / BM…</button>
+          <input type="file" id="paint-upload-input" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,.xbm,.bm" hidden>
           <button type="button" class="btn btn-sm" id="paint-export-png-1x">PNG 1×</button>
           <button type="button" class="btn btn-sm" id="paint-export-png-4x">PNG 4×</button>
           <button type="button" class="btn btn-sm" id="paint-export-xbm">XBM</button>
