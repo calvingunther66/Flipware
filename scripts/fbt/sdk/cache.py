@@ -78,8 +78,9 @@ class SdkCache:
         )
 
     def get_valid_names(self):
-        syms = set(map(lambda e: e.name, self.get_functions()))
-        syms.update(map(lambda e: e.name, self.get_variables()))
+        disabled = self.disabled_entries
+        syms = {e.name for e in self.sdk.functions if e not in disabled}
+        syms.update(e.name for e in self.sdk.variables if e not in disabled)
         return syms
 
     def get_disabled_names(self):
