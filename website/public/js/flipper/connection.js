@@ -6,7 +6,7 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { WebSerialTransport, RpcSession, sleep } from "./rpc.js";
+import { WebSerialTransport, RpcSession, NoCliError, sleep } from "./rpc.js";
 
 export const MANUAL_DISCONNECT_KEY = "flipware_manual_disconnect";
 export const DEVICE_NAME_KEY = "flipware_device_name";
@@ -66,6 +66,18 @@ export function isPortBusyError(err) {
   return err.name === "NetworkError" || err.name === "InvalidStateError";
 }
 
+export const RECONNECTING_STATUS = "Reconnecting to Flipper…";
+const NO_CLI_RECOVERY_MESSAGE =
+  "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.";
+
+function extractErrorMessage(e) {
+  if (e == null) return "unknown error";
+  if (typeof e === "string") return e || "unknown error";
+  if (typeof e.message === "string" && e.message) return e.message;
+  const str = String(e);
+  return str && str !== "[object Object]" ? str : "unknown error";
+}
+
 export function describePortOpenError(e) {
   switch (e && e.name) {
     case "NetworkError":
@@ -78,6 +90,33 @@ export function describePortOpenError(e) {
     default:
       return `Couldn't open the Flipper's USB port (${(e && e.name) || "error"}: ${(e && e.message) || "unknown error"}). Unplug and replug the Flipper, then try again.`;
   }
+}
+
+export function describeConnectError(res, opts = {}) {
+  const stage = res?.stage;
+  const e = res?.error;
+  if (stage === "request") {
+    return "Couldn't open the list of USB devices: " + extractErrorMessage(e);
+  }
+  if (stage === "open") {
+    return describePortOpenError(e);
+  }
+  if (e instanceof NoCliError) {
+    return NO_CLI_RECOVERY_MESSAGE;
+  }
+  const formatError = opts?.formatError;
+  if (e != null && typeof formatError === "function") {
+    return formatError(e);
+  }
+  return "Connecting failed: " + extractErrorMessage(e);
+}
+
+export function clearStaleReconnectStatus(res, connection, statusEl, clearStatus) {
+  if (!res?.ok && !connection?.connected && statusEl?.textContent === RECONNECTING_STATUS) {
+    if (typeof clearStatus === "function") clearStatus();
+    return true;
+  }
+  return false;
 }
 
 export class FlipperConnection {

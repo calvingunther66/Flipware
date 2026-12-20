@@ -117,10 +117,17 @@ const until = async (check, what, ms = 10000) => {
   }
 };
 
-async function openNfcPage({ serial = true, seed = null, customSolve = null, workerDelayMs = 5 } = {}) {
+async function openNfcPage({
+  serial = true,
+  seed = null,
+  customSolve = null,
+  workerDelayMs = 5,
+  flipperOpts = {},
+  requestPortImpl = null,
+} = {}) {
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/nfc/" });
   const { window } = dom;
-  const flipper = new MockFlipper(await loadProto(), { extFiles: null });
+  const flipper = new MockFlipper(await loadProto(), { extFiles: null, ...flipperOpts });
   if (seed) seed(flipper);
 
   // Polyfill dialog.showModal / close in JSDOM
@@ -139,7 +146,7 @@ async function openNfcPage({ serial = true, seed = null, customSolve = null, wor
   const nav = serial
     ? {
         serial: {
-          requestPort: async () => fakePort(flipper),
+          requestPort: requestPortImpl || (async () => fakePort(flipper)),
           getPorts: async () => [],
         },
         clipboard: {
@@ -510,4 +517,25 @@ test("setStatus() does not duplicate role=status updates into #a11y-announce-pol
 
   $("copy-all-btn").click();
   await until(() => $("a11y-announce-polite")?.textContent === "Copied to clipboard.", "clipboard announcement");
+});
+
+test("/nfc/ reports USB picker failure and full PIN/Bad USB/U2F guidance on NoCliError", async () => {
+  {
+    const { $ } = await openNfcPage({
+      requestPortImpl: async () => {
+        throw new Error("Picker blocked");
+      },
+    });
+    $("connect").click();
+    await until(() => $("connect-status").className.includes("bad"), "request error status");
+    assert.equal($("connect-status").textContent, "Couldn't open the list of USB devices: Picker blocked");
+  }
+
+  {
+    const { $ } = await openNfcPage({ flipperOpts: { locked: true } });
+    $("connect").click();
+    await until(() => $("connect-status").className.includes("bad"), "NoCliError status", 15000);
+    assert.match($("connect-status").textContent, /If it has a PIN, unlock it/);
+    assert.match($("connect-status").textContent, /Bad USB or U2F/);
+  }
 });

@@ -8,7 +8,8 @@ import { WebSerialTransport, NoCliError } from "./flipper/rpc.js";
 import { CliSession } from "./flipper/cli.js";
 import {
   FlipperConnection,
-  describePortOpenError,
+  describeConnectError,
+  clearStaleReconnectStatus,
   getCachedDeviceName,
   setCachedDeviceName,
 } from "./flipper/connection.js";
@@ -635,21 +636,9 @@ export function initCliPage(overrides = {}) {
     setStatus("");
     const res = await connection.connect();
     if (res.ok || res.cancelled) return res.ok;
-    const e = res.error;
-    if (res.stage === "request") {
-      setStatus("Couldn't open the list of USB devices: " + (e?.message || String(e)), "bad");
-    } else if (res.stage === "open") {
-      setStatus(describePortOpenError(e), "bad");
-    } else {
-      if (e instanceof NoCliError) {
-        setStatus(
-          "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.",
-          "bad",
-        );
-      } else {
-        setStatus(e?.message || String(e), "bad");
-      }
-      track("cli_connect", { result: e instanceof NoCliError ? "no_answer" : "error" });
+    setStatus(describeConnectError(res), "bad");
+    if (res.stage !== "request" && res.stage !== "open") {
+      track("cli_connect", { result: res.error instanceof NoCliError ? "no_answer" : "error" });
     }
     refreshControls();
     return false;
@@ -657,9 +646,7 @@ export function initCliPage(overrides = {}) {
 
   async function tryAutoConnect() {
     const res = await connection.tryAutoReconnect();
-    if (!res.ok && !connection.connected && $("connect-status")?.textContent === "Reconnecting to Flipper…") {
-      setStatus("");
-    }
+    clearStaleReconnectStatus(res, connection, $("connect-status"), () => setStatus(""));
     return res.ok;
   }
 

@@ -4,8 +4,8 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
-import { WebSerialTransport, RpcSession, RpcError, NoCliError } from "./flipper/rpc.js";
+import { FlipperConnection, describeConnectError } from "./flipper/connection.js";
+import { WebSerialTransport, RpcSession, RpcError } from "./flipper/rpc.js";
 import {
   SCREEN_WIDTH,
   SCREEN_HEIGHT,
@@ -972,13 +972,7 @@ export function initPaintPage(root = document, opts = {}) {
     if (res.cancelled) {
       setStatus("Offline — drawing works without a Flipper connected");
     } else if (!res.ok) {
-      if (res.stage === "open") {
-        setStatus(describePortOpenError(res.error));
-      } else if (res.error instanceof NoCliError) {
-        setStatus("Flipper did not answer — unlock its PIN lock and try again.");
-      } else {
-        setStatus(`Connection failed: ${res.error?.message || "unknown error"}`);
-      }
+      setStatus(describeConnectError(res));
     }
   });
 

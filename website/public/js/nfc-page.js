@@ -2,8 +2,8 @@
 // and offline manual/paste nonce cracking in a dedicated Web Worker.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
-import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
+import { WebSerialTransport, RpcError } from "./flipper/rpc.js";
+import { FlipperConnection, describeConnectError } from "./flipper/connection.js";
 import { inspectDevice } from "./flipper/installer.js";
 import { createDialogFocus, transferFocus } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
@@ -788,13 +788,7 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
         setStatus("connect-status", "");
         return;
       }
-      if (res.stage === "open") {
-        setStatus("connect-status", describePortOpenError(res.error), "bad");
-      } else if (res.error instanceof NoCliError) {
-        setStatus("connect-status", res.error.message, "bad");
-      } else {
-        setStatus("connect-status", `Connection failed: ${res.error?.message || "unknown error"}`, "bad");
-      }
+      setStatus("connect-status", describeConnectError(res), "bad");
     }
   }
 
