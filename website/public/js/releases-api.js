@@ -9,10 +9,18 @@
 // install from the release's SHA256SUMS through /api/download because
 // github.com downloads have no CORS headers.
 
-export const REPO = "calvingunther66/flipware";
+import {
+  REPO,
+  selectAsset,
+  parseSums,
+  classifyChannel,
+  trimRelease,
+  toInstallerRelease,
+} from "./releases-shared.js";
+
+export { REPO, selectAsset, parseSums, classifyChannel, trimRelease, toInstallerRelease };
 export const SITE_ORIGIN = "https://flipware-fw.dev";
 export const DIRECTORY_URL = `${SITE_ORIGIN}/firmware/directory.json`;
-const PACKAGE_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.tgz$/;
 
 /** Map a release to the directory.json / Flipper Lab channel name. */
 export function directoryChannel(release) {
@@ -20,33 +28,6 @@ export function directoryChannel(release) {
   if (channel === "dev") return "development";
   if (channel === "rc" || release?.prerelease) return "release-candidate";
   return "release";
-}
-
-function assetTimestamp(asset) {
-  const raw = asset?.updated_at || asset?.created_at || "";
-  const ts = raw ? Date.parse(raw) : NaN;
-  return Number.isFinite(ts) ? ts : -Infinity;
-}
-
-/** Deterministically pick a matching asset: prefer one listed in sums, else newest by timestamp. */
-export function selectAsset(assets, re, sums = null) {
-  if (!Array.isArray(assets)) return null;
-  const matches = assets.filter((a) => a && typeof a.name === "string" && re.test(a.name));
-  if (!matches.length) return null;
-  const checksummed = sums
-    ? matches.filter((a) => Object.prototype.hasOwnProperty.call(sums, a.name) && Boolean(sums[a.name]))
-    : [];
-  const candidates = checksummed.length ? checksummed : matches;
-  let best = candidates[0];
-  let bestTs = assetTimestamp(best);
-  for (let i = 1; i < candidates.length; i++) {
-    const ts = assetTimestamp(candidates[i]);
-    if (ts > bestTs) {
-      best = candidates[i];
-      bestTs = ts;
-    }
-  }
-  return best;
 }
 
 /** Build the Worker CORS-enabled download URL for a release asset. */
@@ -61,60 +42,6 @@ export function buildMobileInstallUrl(release, origin = SITE_ORIGIN) {
   const downloadUrl = buildDownloadUrl(release.tag, release.package.name, origin);
   const channel = directoryChannel(release);
   return `https://lab.flipper.net/?url=${encodeURIComponent(downloadUrl)}&channel=${encodeURIComponent(channel)}&version=${encodeURIComponent(release.tag)}`;
-}
-
-/** Parse a SHA256SUMS file ("<hex>  <name>" per line) into a map. */
-export function parseSums(text) {
-  const out = {};
-  for (const line of text.split(/\r?\n/)) {
-    const m = /^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$/.exec(line);
-    if (m) out[m[2]] = m[1].toLowerCase();
-  }
-  return out;
-}
-
-/** Classify a release into "dev", "rc", or "release". */
-export function classifyChannel(r) {
-  const tag = r?.tag_name ?? r?.tag ?? "";
-  if (tag === "flpw-dev") return "dev";
-  if (r?.prerelease || /-rc\d+$/.test(tag)) return "rc";
-  return "release";
-}
-
-/** The same shape /api/releases returns, made from GitHub's own JSON. */
-export function trimRelease(r) {
-  const assets = r.assets || [];
-  const pkg = selectAsset(assets, PACKAGE_RE);
-  return {
-    tag: r.tag_name,
-    name: r.name || r.tag_name,
-    prerelease: !!r.prerelease,
-    channel: classifyChannel(r),
-    date: r.published_at || r.created_at,
-    url: r.html_url,
-    notes: (r.body || "").slice(0, 20000),
-    package: pkg ? { name: pkg.name, size: pkg.size } : null,
-    assets: assets.map((a) => ({
-      name: a.name,
-      size: a.size,
-      url: a.browser_download_url,
-      ...(a.updated_at ? { updated_at: a.updated_at } : {}),
-      ...(a.created_at ? { created_at: a.created_at } : {}),
-    })),
-  };
-}
-
-/** Slim release shape used by /update/ (matches /api/releases?view=installer). */
-export function toInstallerRelease(r) {
-  return {
-    tag: r.tag,
-    name: r.name,
-    prerelease: r.prerelease,
-    channel: r.channel || classifyChannel(r),
-    date: r.date,
-    package: r.package,
-    hasSums: Array.isArray(r.assets) ? r.assets.some((a) => a.name === "SHA256SUMS") : !!r.hasSums,
-  };
 }
 
 /** Whether the release is known to include a SHA256SUMS asset (or null if unknown). */
