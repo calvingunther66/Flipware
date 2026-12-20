@@ -1,5 +1,6 @@
 #include "receiver.h"
 #include "../subghz_i.h"
+#include "../helpers/subghz_receiver_row.h"
 
 #include "types.h"
 #include <input/input.h>
@@ -316,25 +317,26 @@ void subghz_view_receiver_draw(Canvas* canvas, SubGhzViewReceiverModel* model) {
             if(item_menu->type == 0) {
                 break;
             }
-            if(item_menu->repeats) {
-                furi_string_printf(
-                    str_buff,
-                    "x%u: %s",
-                    item_menu->repeats + 1,
-                    furi_string_get_cstr(item_menu->item_str));
-            } else {
-                furi_string_set(str_buff, item_menu->item_str);
-            }
+            const size_t row_max_width = scrollbar ? MAX_LEN_PX - 7 : MAX_LEN_PX;
+            bool show_time = false;
             if(model->idx == idx) {
                 subghz_view_receiver_draw_frame(canvas, i, scrollbar);
-                if(model->show_time) {
-                    // Show time of signal one moment
-                    furi_string_set(str_buff, item_menu->time);
-                }
+                show_time = model->show_time;
             } else {
                 canvas_set_color(canvas, ColorBlack);
             }
-            elements_string_fit_width(canvas, str_buff, scrollbar ? MAX_LEN_PX - 7 : MAX_LEN_PX);
+            if(show_time) {
+                // Show time of signal one moment
+                furi_string_set(str_buff, item_menu->time);
+                elements_string_fit_width(canvas, str_buff, row_max_width);
+            } else {
+                subghz_receiver_row_fit(
+                    canvas,
+                    str_buff,
+                    furi_string_get_cstr(item_menu->item_str),
+                    item_menu->repeats,
+                    row_max_width);
+            }
             canvas_draw_icon(canvas, 4, 2 + i * FRAME_HEIGHT, ReceiverItemIcons[item_menu->type]);
             canvas_draw_str(canvas, 15, 9 + i * FRAME_HEIGHT, furi_string_get_cstr(str_buff));
             furi_string_reset(str_buff);
