@@ -43,11 +43,14 @@ function loadPage(page) {
 }
 
 function getPrimaryNavLinks(doc) {
-  return Array.from(doc.querySelectorAll('header.top nav[aria-label="Primary"] a')).map((a) => ({
-    label: a.textContent.trim(),
-    href: a.getAttribute("href"),
-    ariaCurrent: a.getAttribute("aria-current"),
-  }));
+  return Array.from(doc.querySelectorAll('header.top nav[aria-label="Primary"] a')).map((a) => {
+    const nameEl = a.querySelector(".nav-tool-name");
+    return {
+      label: (nameEl ? nameEl.textContent : a.textContent).trim(),
+      href: a.getAttribute("href"),
+      ariaCurrent: a.getAttribute("aria-current"),
+    };
+  });
 }
 
 test("all pages have a skip link before header.top, named primary nav, consistent nav links, and focusable main", () => {
@@ -55,12 +58,13 @@ test("all pages have a skip link before header.top, named primary nav, consisten
 
   const homePage = pages.find((p) => p.file === "index.html");
   assert.ok(homePage, "discovered website/public/index.html");
-  const canonicalNav = getPrimaryNavLinks(loadPage(homePage));
+  const homeDoc = loadPage(homePage);
+  const canonicalNav = getPrimaryNavLinks(homeDoc);
   assert.ok(canonicalNav.length > 0, "index.html: primary nav has links");
   assert.equal(
-    canonicalNav.find((link) => link.label === "Features")?.href,
-    "#features",
-    "index.html: Features link targets #features",
+    canonicalNav.find((link) => link.label === "Features"),
+    undefined,
+    "index.html: redundant Features anchor is omitted from primary nav",
   );
 
   for (const page of pages) {
@@ -80,11 +84,21 @@ test("all pages have a skip link before header.top, named primary nav, consisten
     assert.ok(nav, `${page.file}: header.top contains <nav>`);
     assert.equal(nav.getAttribute("aria-label"), "Primary", `${page.file}: nav has aria-label="Primary"`);
 
+    const navToggle = header.querySelector("#nav-toggle");
+    assert.ok(navToggle, `${page.file}: header.top contains mobile menu toggle #nav-toggle`);
+    assert.equal(navToggle.getAttribute("aria-expanded"), "false", `${page.file}: #nav-toggle starts collapsed`);
+    assert.equal(navToggle.getAttribute("aria-controls"), "primary-nav", `${page.file}: #nav-toggle controls #primary-nav`);
+
+    const toolsBtn = nav.querySelector("#nav-tools-btn");
+    const toolsMenu = nav.querySelector("#nav-tools-menu");
+    assert.ok(toolsBtn, `${page.file}: primary nav contains #nav-tools-btn`);
+    assert.ok(toolsMenu, `${page.file}: primary nav contains #nav-tools-menu`);
+    assert.equal(toolsBtn.getAttribute("aria-expanded"), "false", `${page.file}: #nav-tools-btn starts collapsed`);
+    assert.equal(toolsBtn.getAttribute("aria-controls"), "nav-tools-menu", `${page.file}: #nav-tools-btn controls #nav-tools-menu`);
+    assert.equal(toolsMenu.hidden, true, `${page.file}: #nav-tools-menu starts hidden`);
+
     const navLinks = getPrimaryNavLinks(doc);
-    const expectedNav = canonicalNav.map((link) => ({
-      label: link.label,
-      href: page.file !== "index.html" && link.href === "#features" ? "/#features" : link.href,
-    }));
+    const expectedNav = canonicalNav.map(({ label, href }) => ({ label, href }));
     assert.deepEqual(
       navLinks.map(({ label, href }) => ({ label, href })),
       expectedNav,
@@ -182,14 +196,13 @@ test("update, files, and asset-packs pages share consistent primary navigation l
     ["Install", "/update/"],
     ["Apps", "/apps/"],
     ["Files", "/files/"],
-    ["Pulse Plotter", "/pulse-plotter/"],
     ["CLI", "/cli/"],
-    ["NFC", "/nfc/"],
     ["Asset Packs", "/asset-packs/"],
+    ["Pulse Plotter", "/pulse-plotter/"],
+    ["NFC", "/nfc/"],
+    ["VGM Viewer", "/vgm/"],
     ["Paint", "/paint/"],
     ["Demo", "/demo/"],
-    ["VGM Viewer", "/vgm/"],
-    ["Features", "/#features"],
     ["Releases", "/releases/"],
     ["Docs", "/docs/"],
     ["FAQ", "/faq/"],
@@ -198,10 +211,7 @@ test("update, files, and asset-packs pages share consistent primary navigation l
 
   for (const file of ["update/index.html", "files/index.html", "asset-packs/index.html"]) {
     const doc = loadPage({ file, url: `https://flipware-fw.dev/${file}` });
-    const links = [...doc.querySelectorAll('header.top nav[aria-label="Primary"] a')].map((a) => [
-      a.textContent.trim(),
-      a.getAttribute("href"),
-    ]);
+    const links = getPrimaryNavLinks(doc).map(({ label, href }) => [label, href]);
     assert.deepEqual(links, expectedLinks, `${file}: primary nav links should match`);
   }
 });
