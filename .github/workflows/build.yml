@@ -50,7 +50,7 @@ jobs:
           BUILD_TYPE='DEBUG=0 COMPACT=1'
           if [[ ${{ github.event_name }} == 'pull_request' ]]; then
             TYPE="pull"
-          elif [[ "${{ github.ref }}" == "refs/tags/"* ]]; then
+          elif [[ "$GITHUB_REF" == "refs/tags/"* ]]; then
             TYPE="tag"
           else
             TYPE="other"
@@ -204,10 +204,12 @@ jobs:
             dist/${{ env.TARGET }}-*/flipper-z-${{ env.TARGET }}-resources-*.tgz
 
       - name: "Write build summary"
+        env:
+          FIRMWARE_API: ${{ steps.build-fw.outputs.firmware_api }}
         run: |
           {
             echo "### ${TARGET} firmware for \`${COMMIT_SHA}\`"
-            echo "- API version: \`${{ steps.build-fw.outputs.firmware_api }}\`"
+            echo "- API version: \`${FIRMWARE_API}\`"
             echo "- Update package and SDK: artifact \`flipper-z-${TARGET}-${SUFFIX}\` on this run"
           } >> "$GITHUB_STEP_SUMMARY"
 
