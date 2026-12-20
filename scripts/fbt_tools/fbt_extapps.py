@@ -2,6 +2,8 @@ import itertools
 import os
 import pathlib
 import re
+import stat
+import threading
 from dataclasses import dataclass, field
 
 import SCons.Warnings
@@ -18,6 +20,169 @@ from SCons.Node.FS import Entry, File
 
 _FAP_META_SECTION = ".fapmeta"
 _FAP_FILEASSETS_SECTION = ".fapassets"
+_NFC_APP_API_HEADER = "applications/main/nfc/api/nfc_app_api_table_i.h"
+_NFC_APP_SOURCE_PREFIXES = (
+    "nfc_",
+    "gallagher",
+    "social_moscow",
+    "troika",
+)
+
+_KNOWN_APP_API_SYMS = {
+    # example_advanced_plugins app_api_table
+    ("advanced_plugin",): (
+        "app_api_accumulator_set",
+        "app_api_accumulator_get",
+        "app_api_accumulator_add",
+        "app_api_accumulator_sub",
+        "app_api_accumulator_mul",
+    ),
+    # js_app app_api_table, js_event_loop_api_table, js_gui_api_table
+    ("js_",): (
+        "js_delay_with_flags",
+        "js_flags_set",
+        "js_flags_wait",
+        "js_module_get",
+        "js_value_buffer_size",
+        "js_value_parse",
+        "js_event_loop_get_loop",
+        "js_gui_make_view_factory",
+        "js_gui_font_declaration",
+    ),
+    # metroflip_api_table
+    (
+        "atr_plugin",
+        "bip_plugin",
+        "calypso_plugin",
+        "charliecard_plugin",
+        "clipper_plugin",
+        "gocard_plugin",
+        "intertic_plugin",
+        "itso_plugin",
+        "metromoney_plugin",
+        "myki_plugin",
+        "nol_plugin",
+        "opal_plugin",
+        "renfe_regular_plugin",
+        "renfe_sum10_plugin",
+        "smartrider_plugin",
+        "suica_plugin",
+        "tmobilitat_plugin",
+        "tmoney_plugin",
+        "troika_plugin",
+        "trt_plugin",
+        "two_cities_plugin",
+    ): (
+        "metroflip_",
+        "bit_slice_to_dec",
+        "byte_to_binary",
+        "read_calypso_data",
+        "read_file",
+        "apdu_success",
+        "select_app",
+        "mf_classic_key_cache_",
+        "manage_keyfiles",
+        "uid_to_string",
+        "handle_keyfile_case",
+        "get_calypso_",
+        "get_network_",
+        "is_calypso_",
+        "free_calypso_",
+        "guess_card_type",
+        "get_intercode_",
+        "show_navigo_",
+        "get_opus_",
+        "show_opus_",
+        "get_ravkav_",
+        "show_ravkav_",
+        "mosgortrans_parse_transport_block",
+        "render_section_header",
+        "I_Suica_",
+    ),
+    # nfc_app_api_table
+    _NFC_APP_SOURCE_PREFIXES: (
+        "gallagher_deobfuscate_and_parse_credential",
+        "GALLAGHER_CARDAX_ASCII",
+        "mosgortrans_parse_transport_block",
+        "render_section_header",
+        "nfc_append_filename_string_when_present",
+        "nfc_protocol_support_common_submenu_callback",
+        "nfc_protocol_support_common_widget_callback",
+        "nfc_protocol_support_common_on_enter_empty",
+        "nfc_protocol_support_common_on_event_empty",
+        "nfc_unlock_helper_setup_from_state",
+        "nfc_unlock_helper_card_detected_handler",
+    ),
+    # totp app_api_table
+    ("totp_",): (
+        "totp_",
+        "memset_s",
+        "token_info_",
+    ),
+    # unit_tests_api_table
+    ("test_js",): (
+        "js_thread_run",
+        "js_thread_stop",
+        "js_value_buffer_size",
+        "js_value_parse",
+    ),
+}
+
+
+@dataclass(frozen=True)
+class _SdkCacheSnapshot:
+    is_buildable: bool
+    version_int: int
+    valid_names: frozenset[str]
+    disabled_names: frozenset[str]
+
+
+_SDK_CACHE_LOCK = threading.Lock()
+_SDK_CACHE: Dict[tuple[str, int, int, bool], _SdkCacheSnapshot] = {}
+
+_APP_API_TABLE_SYMS_LOCK = threading.Lock()
+_APP_API_TABLE_SYMS_CACHE: Dict[tuple[str, int, int], tuple[str, ...]] = {}
+
+
+def _matched_known_api_key(source_path: str):
+    for source_names in _KNOWN_APP_API_SYMS:
+        if any(source_name in source_path for source_name in source_names):
+            return source_names
+    return None
+
+
+def _get_sdk_snapshot(
+    sdk_path: str, load_version_only: bool = False
+) -> _SdkCacheSnapshot:
+    abs_path = os.path.abspath(sdk_path)
+    st = os.stat(abs_path)
+    key = (abs_path, st.st_mtime_ns, st.st_size, load_version_only)
+    full_key = (abs_path, st.st_mtime_ns, st.st_size, False)
+    with _SDK_CACHE_LOCK:
+        snapshot = _SDK_CACHE.get(key)
+        if snapshot is not None:
+            return snapshot
+        if load_version_only:
+            full_snapshot = _SDK_CACHE.get(full_key)
+            if full_snapshot is not None:
+                return full_snapshot
+        sdk_cache = SdkCache(abs_path, load_version_only=load_version_only)
+        snapshot = _SdkCacheSnapshot(
+            is_buildable=sdk_cache.is_buildable(),
+            version_int=sdk_cache.version.as_int(),
+            valid_names=(
+                frozenset()
+                if load_version_only
+                else frozenset(sdk_cache.get_valid_names())
+            ),
+            disabled_names=(
+                frozenset()
+                if load_version_only
+                else frozenset(sdk_cache.get_disabled_names())
+            ),
+        )
+        _SDK_CACHE[key] = snapshot
+        return snapshot
 
 
 @dataclass
@@ -254,8 +419,25 @@ class AppBuilder:
                 (*glob_res, assets_dir),
             )
 
-        # Always run the validator for the app's binary when building the app
-        self.app_env.AlwaysBuild(app_artifacts.validator)
+        check_app = bool(
+            self.app.do_strict_import_checks
+            and self.app_env.get("STRICT_FAP_IMPORT_CHECK")
+        )
+        validator_deps = [
+            self.app_env["SDK_DEFINITION"],
+            self.app_env.Value(check_app),
+        ]
+        if (
+            _matched_known_api_key(app_artifacts.compact.path)
+            is _NFC_APP_SOURCE_PREFIXES
+        ):
+            nfc_header = self.app_env.Dir("#").File(_NFC_APP_API_HEADER)
+            if os.path.isfile(nfc_header.abspath):
+                validator_deps.append(nfc_header)
+
+        self.app_env.Depends(app_artifacts.validator, validator_deps)
+        if self.app_env.get("FORCE"):
+            self.app_env.AlwaysBuild(app_artifacts.validator)
         self.app_env.Alias(self.app_alias, app_artifacts.validator)
 
 
@@ -268,9 +450,9 @@ def BuildAppElf(env, app):
 def prepare_app_metadata(target, source, env):
     metadata_node = next(filter(lambda t: t.name.endswith(_FAP_META_SECTION), target))
 
-    sdk_cache = SdkCache(env["SDK_DEFINITION"].path, load_version_only=True)
+    sdk_snapshot = _get_sdk_snapshot(env["SDK_DEFINITION"].path, load_version_only=True)
 
-    if not sdk_cache.is_buildable():
+    if not sdk_snapshot.is_buildable:
         raise UserError(
             "SDK version is not finalized, please review changes and re-run operation. See AppsOnSDCard.md for more details."
         )
@@ -281,144 +463,44 @@ def prepare_app_metadata(target, source, env):
             assemble_manifest_data(
                 app_manifest=app,
                 hardware_target=int(env.subst("$TARGET_HW")),
-                sdk_version=sdk_cache.version.as_int(),
+                sdk_version=sdk_snapshot.version_int,
             )
         )
 
 
 def _validate_app_imports(target, source, env):
-    sdk_cache = SdkCache(env["SDK_DEFINITION"].path, load_version_only=False)
+    sdk_snapshot = _get_sdk_snapshot(
+        env["SDK_DEFINITION"].path, load_version_only=False
+    )
     app_syms = set()
     with open(target[0].path, "rt") as f:
         for line in f:
             app_syms.add(line.split()[0])
-    unresolved_syms = app_syms - sdk_cache.get_valid_names()
-    known_syms = {
-        # example_advanced_plugins app_api_table
-        ("advanced_plugin",): (
-            "app_api_accumulator_set",
-            "app_api_accumulator_get",
-            "app_api_accumulator_add",
-            "app_api_accumulator_sub",
-            "app_api_accumulator_mul",
-        ),
-        # js_app app_api_table, js_event_loop_api_table, js_gui_api_table
-        ("js_",): (
-            "js_delay_with_flags",
-            "js_flags_set",
-            "js_flags_wait",
-            "js_module_get",
-            "js_value_buffer_size",
-            "js_value_parse",
-            "js_event_loop_get_loop",
-            "js_gui_make_view_factory",
-            "js_gui_font_declaration",
-        ),
-        # metroflip_api_table
-        (
-            "atr_plugin",
-            "bip_plugin",
-            "calypso_plugin",
-            "charliecard_plugin",
-            "clipper_plugin",
-            "gocard_plugin",
-            "intertic_plugin",
-            "itso_plugin",
-            "metromoney_plugin",
-            "myki_plugin",
-            "nol_plugin",
-            "opal_plugin",
-            "renfe_regular_plugin",
-            "renfe_sum10_plugin",
-            "smartrider_plugin",
-            "suica_plugin",
-            "tmobilitat_plugin",
-            "tmoney_plugin",
-            "troika_plugin",
-            "trt_plugin",
-            "two_cities_plugin",
-        ): (
-            "metroflip_",
-            "bit_slice_to_dec",
-            "byte_to_binary",
-            "read_calypso_data",
-            "read_file",
-            "apdu_success",
-            "select_app",
-            "mf_classic_key_cache_",
-            "manage_keyfiles",
-            "uid_to_string",
-            "handle_keyfile_case",
-            "get_calypso_",
-            "get_network_",
-            "is_calypso_",
-            "free_calypso_",
-            "guess_card_type",
-            "get_intercode_",
-            "show_navigo_",
-            "get_opus_",
-            "show_opus_",
-            "get_ravkav_",
-            "show_ravkav_",
-            "mosgortrans_parse_transport_block",
-            "render_section_header",
-            "I_Suica_",
-        ),
-        # nfc_app_api_table
-        (
-            "nfc_",
-            "gallagher",
-            "social_moscow",
-            "troika",
-        ): (
-            "gallagher_deobfuscate_and_parse_credential",
-            "GALLAGHER_CARDAX_ASCII",
-            "mosgortrans_parse_transport_block",
-            "render_section_header",
-            "nfc_append_filename_string_when_present",
-            "nfc_protocol_support_common_submenu_callback",
-            "nfc_protocol_support_common_widget_callback",
-            "nfc_protocol_support_common_on_enter_empty",
-            "nfc_protocol_support_common_on_event_empty",
-            "nfc_unlock_helper_setup_from_state",
-            "nfc_unlock_helper_card_detected_handler",
+    unresolved_syms = app_syms - sdk_snapshot.valid_names
+    ignore_syms = []
+    matched_key = _matched_known_api_key(source[0].path)
+    if matched_key is not None:
+        sym_prefixes = _KNOWN_APP_API_SYMS[matched_key]
+        if matched_key is _NFC_APP_SOURCE_PREFIXES:
             # Everything else the NFC app exports: read from the table itself so the list
             # cannot go stale (it used to be copied here by hand, and the protocol plugins
             # then warned about symbols that do resolve).
-            *_app_api_table_syms(
-                env, "applications/main/nfc/api/nfc_app_api_table_i.h"
-            ),
-        ),
-        # totp app_api_table
-        ("totp_",): (
-            "totp_",
-            "memset_s",
-            "token_info_",
-        ),
-        # unit_tests_api_table
-        ("test_js",): (
-            "js_thread_run",
-            "js_thread_stop",
-            "js_value_buffer_size",
-            "js_value_parse",
-        ),
-    }
-    ignore_syms = []
-    for source_names, sym_prefixes in known_syms.items():
-        if any(source_name in source[0].path for source_name in source_names):
-            ignore_syms = [
-                unresolved_sym
-                for unresolved_sym in unresolved_syms
-                if unresolved_sym.startswith(sym_prefixes)
-            ]
-            break
+            sym_prefixes = (
+                *sym_prefixes,
+                *_app_api_table_syms(env, _NFC_APP_API_HEADER),
+            )
+        ignore_syms = [
+            unresolved_sym
+            for unresolved_sym in unresolved_syms
+            if unresolved_sym.startswith(sym_prefixes)
+        ]
     for ignore_sym in ignore_syms:
         unresolved_syms.remove(ignore_sym)
     if unresolved_syms:
         warning_msg = fg.brightyellow(
             f"{source[0].path}: app may not be runnable. Symbols not resolved using firmware's API: "
         ) + fg.brightmagenta(f"{unresolved_syms}")
-        disabled_api_syms = unresolved_syms.intersection(sdk_cache.get_disabled_names())
+        disabled_api_syms = unresolved_syms.intersection(sdk_snapshot.disabled_names)
         if disabled_api_syms:
             warning_msg += (
                 fg.brightyellow(" (in API, but disabled: ")
@@ -429,6 +511,10 @@ def _validate_app_imports(target, source, env):
             raise UserError(warning_msg)
         else:
             SCons.Warnings.warn(SCons.Warnings.LinkWarning, warning_msg)
+            try:
+                os.unlink(target[0].abspath)
+            except FileNotFoundError:
+                pass
 
 
 def _app_api_table_syms(env, header):
@@ -437,12 +523,23 @@ def _app_api_table_syms(env, header):
     The uFBT SDK ships scripts/ but not applications/, so the header is absent
     there. Return nothing then instead of failing every external app build.
     """
-    path = env.Dir("#").File(header).abspath
-    if not os.path.isfile(path):
+    path = os.path.abspath(env.Dir("#").File(header).abspath)
+    try:
+        st = os.stat(path)
+    except OSError:
         return ()
-    with open(path, "rt") as f:
-        text = f.read()
-    return tuple(re.findall(r"API_(?:METHOD|VARIABLE)\(\s*(\w+)", text))
+    if not stat.S_ISREG(st.st_mode):
+        return ()
+    key = (path, st.st_mtime_ns, st.st_size)
+    with _APP_API_TABLE_SYMS_LOCK:
+        cached = _APP_API_TABLE_SYMS_CACHE.get(key)
+        if cached is not None:
+            return cached
+        with open(path, "rt") as f:
+            text = f.read()
+        syms = tuple(re.findall(r"API_(?:METHOD|VARIABLE)\(\s*(\w+)", text))
+        _APP_API_TABLE_SYMS_CACHE[key] = syms
+        return syms
 
 
 def GetExtAppByIdOrPath(env, app_dir):
