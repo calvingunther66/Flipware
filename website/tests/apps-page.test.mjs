@@ -3074,3 +3074,162 @@ test("/apps/ restores focus on Escape for deep-linked ?app= modal on load and po
   );
 });
 
+test("/apps/ #app-detail-dialog renders formatted .fap size and changelog from detail API, omits/hides when empty or zero, and ignores stale responses", async (t) => {
+  const richUid = "64971d4d577d519190ede601";
+  const emptyUid = "64971d4d577d519190ede602";
+  const slowUid = "64971d4d577d519190ede603";
+  const catalogSizedUid = "64971d4d577d519190ede604";
+
+  let resolveSlowDetail;
+  const slowDetailPromise = new Promise((resolve) => {
+    resolveSlowDetail = resolve;
+  });
+
+  const { document } = await openPage(t, {
+    serial: false,
+    catalogOverride: {
+      apps: [
+        {
+          id: "rich_app",
+          uid: richUid,
+          name: "Rich App",
+          category: "Tools",
+          version: "3.1",
+          api_version: "88.3",
+          author: "Alice",
+          license: "MIT",
+          description: "Short description.",
+          downloads: 1200,
+          file: "rich_app.fap",
+          size: 0,
+        },
+        {
+          id: "empty_app",
+          uid: emptyUid,
+          name: "Empty App",
+          category: "Games",
+          version: "1.0",
+          api_version: "88.3",
+          author: "Bob",
+          description: "Minimal app without size or changelog.",
+          file: "empty_app.fap",
+        },
+        {
+          id: "slow_app",
+          uid: slowUid,
+          name: "Slow App",
+          category: "NFC",
+          version: "0.9",
+          api_version: "88.3",
+          description: "Slow detail app.",
+          file: "slow_app.fap",
+        },
+        {
+          id: "catalog_sized_app",
+          uid: catalogSizedUid,
+          name: "Catalog Sized App",
+          category: "Sub-GHz",
+          version: "2.0",
+          api_version: "88.3",
+          description: "Has catalog size.",
+          file: "catalog_sized_app.fap",
+          size: 1572864,
+        },
+      ],
+    },
+    fetchOverride: async (url, init, { defaultFetch }) => {
+      if (String(url) === `/api/apps/detail/${richUid}`) {
+        return Response.json({
+          uid: richUid,
+          description: "Enriched rich description.",
+          changelog: "  - Fixed <script>alert(1)</script> crash\n- Added dark theme  ",
+          size: 49152,
+          screenshots: [],
+        });
+      }
+      if (String(url) === `/api/apps/detail/${emptyUid}`) {
+        return Response.json({
+          uid: emptyUid,
+          description: "Enriched empty description.",
+          changelog: "   \n\t  ",
+          size: 0,
+          screenshots: [],
+        });
+      }
+      if (String(url) === `/api/apps/detail/${slowUid}`) {
+        return slowDetailPromise;
+      }
+      if (String(url) === `/api/apps/detail/${catalogSizedUid}`) {
+        return Response.json({
+          uid: catalogSizedUid,
+          description: "Enriched catalog sized description.",
+          changelog: "",
+          size: 0,
+          screenshots: [],
+        });
+      }
+      return defaultFetch(url, init);
+    },
+  });
+
+  const metaEl = document.getElementById("app-detail-meta");
+  const changelogEl = document.getElementById("app-detail-changelog");
+  const changelogBodyEl = document.getElementById("app-detail-changelog-body");
+
+  // 1. Open rich_app (catalog size is 0 -> omitted initially, then populated from detail.size + detail.changelog)
+  document.querySelector('[data-app-id="rich_app"] .app-detail-trigger').click();
+  assert.doesNotMatch(metaEl.textContent, /\b\d+(?:\.\d+)?\s*(?:KB|MB|GB)\b/, "zero catalog size must be omitted");
+  assert.equal(changelogEl.hidden, true, "changelog starts hidden before enrichment");
+
+  await until(() => !changelogEl.hidden, "rich_app changelog rendered");
+  assert.match(metaEl.textContent, /48 KB/, "detail.size renders formatted .fap size in #app-detail-meta");
+  assert.equal(changelogEl.hidden, false);
+  assert.equal(
+    changelogBodyEl.textContent,
+    "- Fixed <script>alert(1)</script> crash\n- Added dark theme",
+    "changelog renders trimmed plain text safely",
+  );
+  assert.equal(changelogBodyEl.querySelector("script"), null, "changelog must not parse HTML");
+
+  // 2. Switch to empty_app -> changelog resets immediately and stays hidden on whitespace changelog + zero size
+  document.querySelector('[data-app-id="empty_app"] .app-detail-trigger').click();
+  assert.equal(changelogEl.hidden, true, "changelog must reset and hide when opening another app");
+  assert.equal(changelogBodyEl.textContent, "");
+  await until(
+    () => document.getElementById("app-detail-desc").textContent === "Enriched empty description.",
+    "empty_app detail enriched",
+  );
+  assert.equal(changelogEl.hidden, true, "whitespace-only changelog must stay hidden");
+  assert.equal(changelogBodyEl.textContent, "");
+  assert.doesNotMatch(metaEl.textContent, /\b\d+(?:\.\d+)?\s*(?:KB|MB|GB)\b/, "zero/missing size must be omitted");
+
+  // 3. Open slow_app, immediately switch to catalog_sized_app -> catalog size (1.5 MB) stays intact and stale response is ignored
+  document.querySelector('[data-app-id="slow_app"] .app-detail-trigger').click();
+  document.querySelector('[data-app-id="catalog_sized_app"] .app-detail-trigger').click();
+  assert.match(metaEl.textContent, /1\.5 MB/, "positive catalog app.size renders immediately");
+  assert.equal(changelogEl.hidden, true);
+
+  await until(
+    () => document.getElementById("app-detail-desc").textContent === "Enriched catalog sized description.",
+    "catalog_sized_app detail enriched",
+  );
+  assert.match(metaEl.textContent, /1\.5 MB/, "zero detail.size preserves positive catalog app.size");
+  assert.equal(changelogEl.hidden, true);
+
+  resolveSlowDetail(
+    Response.json({
+      uid: slowUid,
+      description: "Stale slow description.",
+      changelog: "Stale changelog entry.",
+      size: 262144,
+      screenshots: [],
+    }),
+  );
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(metaEl.textContent, /1\.5 MB/, "stale detail.size must not overwrite current modal");
+  assert.doesNotMatch(metaEl.textContent, /256 KB/);
+  assert.equal(changelogEl.hidden, true, "stale detail.changelog must not show in current modal");
+  assert.equal(changelogBodyEl.textContent, "");
+});
+
+

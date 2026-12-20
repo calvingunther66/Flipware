@@ -1593,12 +1593,53 @@ function renderDetailScreenshots(app, screenshots) {
   }
 }
 
+function detailSizeBytes(app, detail = null) {
+  const detailSize = Number(detail?.size);
+  if (Number.isFinite(detailSize) && detailSize > 0) return detailSize;
+  const appSize = Number(app?.size);
+  if (Number.isFinite(appSize) && appSize > 0) return appSize;
+  return 0;
+}
+
+function renderDetailMeta(app, detail = null) {
+  const metaEl = $("app-detail-meta");
+  if (!metaEl || !app) return;
+  const sizeBytes = detailSizeBytes(app, detail);
+  const metaParts = [
+    app.author ? `by ${app.author}` : "",
+    app.version ? `v${app.version}` : "",
+    `API ${app.api_version || state.apiVersion || "88.3"}`,
+    app.category || "",
+    app.license || "",
+    sizeBytes > 0 ? formatBytes(sizeBytes) : "",
+    formatDownloads(app.downloads),
+  ].filter(Boolean);
+  metaEl.textContent = metaParts.join(" · ");
+}
+
+function renderDetailChangelog(changelog) {
+  const sectionEl = $("app-detail-changelog");
+  const bodyEl = $("app-detail-changelog-body");
+  if (!sectionEl || !bodyEl) return;
+  const text = typeof changelog === "string" ? changelog.trim() : "";
+  if (text) {
+    bodyEl.textContent = text;
+    sectionEl.hidden = false;
+  } else {
+    bodyEl.textContent = "";
+    sectionEl.hidden = true;
+  }
+}
+
 function applyDetailEnrichment(app, detail) {
   if (!detail || state.detailAppId !== app.id) return;
+  renderDetailMeta(app, detail);
   const descEl = $("app-detail-desc");
   if (descEl && detail.description) {
     descEl.textContent = detail.description;
   }
+  const detailChangelog = typeof detail.changelog === "string" ? detail.changelog.trim() : "";
+  renderDetailChangelog(detailChangelog || app.changelog);
   const detailShots = Array.isArray(detail.screenshots) ? detail.screenshots.map(safeHttpUrl).filter(Boolean) : [];
   if (detailShots.length) {
     renderDetailScreenshots(app, detailShots);
@@ -1644,18 +1685,7 @@ async function openAppDetail(app, triggerEl = null, { syncUrl = true, focusKey =
   const curatedEl = $("app-detail-curated");
   if (curatedEl) curatedEl.hidden = !(app.curated || app.source === "flipware");
 
-  const metaEl = $("app-detail-meta");
-  if (metaEl) {
-    const metaParts = [
-      app.author ? `by ${app.author}` : "",
-      app.version ? `v${app.version}` : "",
-      `API ${app.api_version || state.apiVersion || "88.3"}`,
-      app.category || "",
-      app.license || "",
-      formatDownloads(app.downloads),
-    ].filter(Boolean);
-    metaEl.textContent = metaParts.join(" · ");
-  }
+  renderDetailMeta(app);
 
   renderDetailScreenshots(app, app.screenshots);
 
@@ -1663,6 +1693,8 @@ async function openAppDetail(app, triggerEl = null, { syncUrl = true, focusKey =
   if (descEl) {
     descEl.textContent = app.full_description || app.description || "No description provided.";
   }
+
+  renderDetailChangelog(app.changelog);
 
   const linksEl = $("app-detail-links");
   if (linksEl) {
