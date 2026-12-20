@@ -1233,3 +1233,82 @@ test("createWaveformViewer draws sliceOverlay directly when offscreen canvas is 
     minimal.cleanup();
   }
 });
+
+test("createWaveformViewer transfers focus to enabled sibling or canvas when controls disable at limits", () => {
+  const { window, $, viewer, cleanup } = setupWaveformDom();
+  try {
+    const doc = window.document;
+    const outsideBtn = doc.createElement("button");
+    outsideBtn.id = "outside-btn";
+    doc.body.append(outsideBtn);
+
+    const parsed = parseSignalFile(
+      "Filetype: Flipper SubGhz RAW File\nVersion: 1\nFrequency: 433920000\nPreset: FuriHalSubGhzPresetOok650Async\nProtocol: RAW\nRAW_Data: 500 -500 1000 -500 500 -1000 500 -500\n",
+      "sample.sub",
+    );
+    viewer.setParsed(parsed);
+
+    // 1. Zoom in to MAX_ZOOM -> disables zoom-in and moves focus to zoom-out
+    $("zoom-in").focus();
+    for (let i = 0; i < 10; i++) {
+      if (!$("zoom-in").disabled) $("zoom-in").click();
+    }
+    assert.equal($("zoom-in").disabled, true);
+    assert.equal(doc.activeElement, $("zoom-out"), "focus moves to zoom-out at max zoom");
+
+    // 2. Zoom out to 2x, then pan right to end -> disables pan-right and moves focus to pan-left
+    for (let i = 0; i < 5; i++) $("zoom-out").click();
+    assert.equal(viewer.getState().zoom, 2);
+    $("pan-right").focus();
+    for (let i = 0; i < 20; i++) {
+      if (!$("pan-right").disabled) $("pan-right").click();
+    }
+    assert.equal($("pan-right").disabled, true);
+    assert.equal(doc.activeElement, $("pan-left"), "focus moves to pan-left at right pan limit");
+
+    // 3. Pan left to start -> disables pan-left and moves focus to pan-right
+    $("pan-left").focus();
+    for (let i = 0; i < 20; i++) {
+      if (!$("pan-left").disabled) $("pan-left").click();
+    }
+    assert.equal($("pan-left").disabled, true);
+    assert.equal(doc.activeElement, $("pan-right"), "focus moves to pan-right at left pan limit");
+
+    // 4. Reset -> disables reset and moves focus to zoom-in
+    $("reset").focus();
+    $("reset").click();
+    assert.equal($("reset").disabled, true);
+    assert.equal(doc.activeElement, $("zoom-in"), "focus moves to zoom-in after reset");
+
+    // 5. Zoom in once then zoom out to MIN_ZOOM -> disables zoom-out and moves focus to zoom-in
+    $("zoom-in").click();
+    $("zoom-out").focus();
+    $("zoom-out").click();
+    assert.equal($("zoom-out").disabled, true);
+    assert.equal(doc.activeElement, $("zoom-in"), "focus moves to zoom-in at min zoom");
+
+    // 6. When no sibling toolbar buttons are focusable, disabling active control falls back to canvas
+    $("zoom-in").hidden = true;
+    $("reset").hidden = true;
+    $("pan-left").hidden = true;
+    $("pan-right").hidden = true;
+    $("zoom-in").disabled = false;
+    $("zoom-in").click(); // zoom to 2x
+    $("zoom-out").focus();
+    $("zoom-out").click(); // back to 1x -> zoom-out disables, only canvas is focusable
+    assert.equal($("zoom-out").disabled, true);
+    assert.equal(doc.activeElement, $("canvas"), "focus falls back to canvas when no sibling buttons are focusable");
+    $("zoom-in").hidden = false;
+    $("reset").hidden = false;
+    $("pan-left").hidden = false;
+    $("pan-right").hidden = false;
+
+    // 7. External focus is never stolen when controls disable
+    viewer.setParsed(parsed);
+    outsideBtn.focus();
+    viewer.setParsed(parseSignalFile("Protocol: Princeton\nFrequency: 315000000\n", "empty.sub"));
+    assert.equal(doc.activeElement, outsideBtn, "external focus is preserved");
+  } finally {
+    cleanup();
+  }
+});

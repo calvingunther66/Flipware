@@ -6,7 +6,7 @@ import { FlipperConnection, describeConnectError } from "./flipper/connection.js
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
 import { inspectDevice, checkFit, installPackage, InstallError, MIN_BATTERY_LEVEL, describeStatus, removeUpdateFolder } from "./flipper/installer.js";
 import { createLiveScreenController } from "./flipper/remote.js";
-import { transferFocus, preserveFocus, createDialogFocus } from "./flipper/focus.js";
+import { transferFocus, preserveFocus, createDialogFocus, setHiddenWithFocus } from "./flipper/focus.js";
 import {
   readRestoreArchive,
   triggerDownload,
@@ -904,7 +904,7 @@ function hideDevice() {
   if ($("maint-progress")) $("maint-progress").hidden = true;
   if ($("maint-stage")) $("maint-stage").textContent = "";
   if ($("maint-status")) setStatus("maint-status", "");
-  $("device").hidden = true;
+  setHiddenWithFocus($("device"), true, [$("connect"), $("install")]);
   const ws = $("workspace");
   if (ws) ws.classList.remove("connected");
 }

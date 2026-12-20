@@ -2,6 +2,8 @@
 // for Flipper Zero raw Sub-GHz (.sub, .ask.raw, .psk.raw) and Infrared (.ir) files.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { setDisabledWithFocus } from "./focus.js";
+
 export function isInspectableSignalFile(name) {
   if (typeof name !== "string") return false;
   const lower = name.toLowerCase();
@@ -461,11 +463,23 @@ export function createWaveformViewer({
   function updateControls() {
     const hasData = pulses.length > 0;
     const maxPan = getMaxPanUs();
-    if (panLeftBtn) panLeftBtn.disabled = !hasData || zoom <= MIN_ZOOM || panUs <= 0;
-    if (panRightBtn) panRightBtn.disabled = !hasData || zoom <= MIN_ZOOM || panUs >= maxPan;
-    if (zoomInBtn) zoomInBtn.disabled = !hasData || zoom >= MAX_ZOOM;
-    if (zoomOutBtn) zoomOutBtn.disabled = !hasData || zoom <= MIN_ZOOM;
-    if (resetBtn) resetBtn.disabled = !hasData || (zoom <= MIN_ZOOM && panUs === 0);
+    const disablePanLeft = !hasData || zoom <= MIN_ZOOM || panUs <= 0;
+    const disablePanRight = !hasData || zoom <= MIN_ZOOM || panUs >= maxPan;
+    const disableZoomIn = !hasData || zoom >= MAX_ZOOM;
+    const disableZoomOut = !hasData || zoom <= MIN_ZOOM;
+    const disableReset = !hasData || (zoom <= MIN_ZOOM && panUs === 0);
+
+    if (panLeftBtn && !disablePanLeft) panLeftBtn.disabled = false;
+    if (panRightBtn && !disablePanRight) panRightBtn.disabled = false;
+    if (zoomInBtn && !disableZoomIn) zoomInBtn.disabled = false;
+    if (zoomOutBtn && !disableZoomOut) zoomOutBtn.disabled = false;
+    if (resetBtn && !disableReset) resetBtn.disabled = false;
+
+    setDisabledWithFocus(panLeftBtn, disablePanLeft, [panRightBtn, zoomInBtn, zoomOutBtn, resetBtn, canvas]);
+    setDisabledWithFocus(panRightBtn, disablePanRight, [panLeftBtn, zoomInBtn, zoomOutBtn, resetBtn, canvas]);
+    setDisabledWithFocus(zoomInBtn, disableZoomIn, [zoomOutBtn, resetBtn, panRightBtn, panLeftBtn, canvas]);
+    setDisabledWithFocus(zoomOutBtn, disableZoomOut, [zoomInBtn, resetBtn, panRightBtn, panLeftBtn, canvas]);
+    setDisabledWithFocus(resetBtn, disableReset, [zoomInBtn, zoomOutBtn, panRightBtn, panLeftBtn, canvas]);
     if (stage) {
       stage.classList.toggle("is-pannable", hasData && zoom > 1);
       stage.classList.toggle("is-dragging", dragging);

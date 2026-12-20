@@ -3353,5 +3353,31 @@ test("invalid ?url= schemes are rejected without fetching, and CORS or HTTP erro
   assert.match(httpErrPage.$("package-status").textContent, /local package/i);
 });
 
+test("/update/ hideDevice transfers focus from #device to #connect on unexpected disconnect without stealing external focus", async () => {
+  const { window, $, getPort } = await openPage();
+  const doc = window.document;
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+  assert.equal($("device").hidden, false);
+
+  // Focus a control inside #device, then trigger unexpected USB disconnect
+  $("recheck-sd").focus();
+  assert.equal(doc.activeElement, $("recheck-sd"));
+  getPort().disconnect();
+  await until(() => $("device").hidden === true, "device hidden on disconnect");
+  assert.equal(doc.activeElement, $("connect"), "focus moves to #connect when #device hides");
+
+  // Reconnect, focus an external control outside #device, and disconnect -> focus is not stolen
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "reconnected");
+  assert.equal($("device").hidden, false);
+  $("release").focus();
+  assert.equal(doc.activeElement, $("release"));
+  getPort().disconnect();
+  await until(() => $("device").hidden === true, "device hidden on second disconnect");
+  assert.equal(doc.activeElement, $("release"), "external focus outside #device is preserved");
+});
 
 

@@ -5,7 +5,7 @@
 import { WebSerialTransport, RpcError } from "./flipper/rpc.js";
 import { FlipperConnection, describeConnectError } from "./flipper/connection.js";
 import { inspectDevice } from "./flipper/installer.js";
-import { createDialogFocus, transferFocus } from "./flipper/focus.js";
+import { createDialogFocus, transferFocus, captureFocusKey, restoreFocusKey, setHiddenWithFocus } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
 import {
   parseMfkey32Log,
@@ -336,8 +336,18 @@ export function initNfcPage({
     const saveFlipperBtn = $("save-flipper-btn");
     if (!panel || !tbody) return;
 
+    const resultFallbacks = [
+      $("cancel-btn"),
+      $("recover-btn"),
+      $("manual-solve-btn"),
+      $("paste-solve-btn"),
+      $("timeout-sec"),
+      $("disconnect"),
+      $("connect"),
+    ];
+
     if (state.results.length === 0) {
-      panel.hidden = true;
+      setHiddenWithFocus(panel, true, resultFallbacks);
       tbody.textContent = "";
       if (copyAllBtn) copyAllBtn.hidden = true;
       if (downloadDictBtn) downloadDictBtn.hidden = true;
@@ -349,13 +359,18 @@ export function initNfcPage({
       return;
     }
 
+    const focusKey = captureFocusKey(tbody);
+    const active = document.activeElement;
+    const focusInTbody = Boolean(active && tbody.contains(active));
+
     panel.hidden = false;
     tbody.textContent = "";
 
     const uniqueKeys = [];
     const seen = new Set();
 
-    for (const row of state.results) {
+    for (let i = 0; i < state.results.length; i++) {
+      const row = state.results[i];
       if (row.key) {
         const normalized = row.key.toUpperCase();
         if (!seen.has(normalized)) {
@@ -400,6 +415,7 @@ export function initNfcPage({
         const copyBtn = document.createElement("button");
         copyBtn.type = "button";
         copyBtn.className = "btn-inline";
+        copyBtn.dataset.focusKey = `nfc:copy:${i}:${row.source}`;
         copyBtn.textContent = "Copy";
         copyBtn.setAttribute("aria-label", `Copy key ${row.key}`);
         copyBtn.addEventListener("click", () => copyText(row.key, copyBtn));
@@ -415,16 +431,20 @@ export function initNfcPage({
       summary.textContent = `${uniqueKeys.length} unique key${uniqueKeys.length === 1 ? "" : "s"} recovered across ${state.results.length} row${state.results.length === 1 ? "" : "s"}.`;
     }
     if (copyAllBtn) {
-      copyAllBtn.hidden = !hasUniqueKeys;
+      setHiddenWithFocus(copyAllBtn, !hasUniqueKeys, resultFallbacks);
       copyAllBtn.onclick = () => copyText(uniqueKeys.join("\n"), copyAllBtn);
     }
     if (downloadDictBtn) {
-      downloadDictBtn.hidden = !hasUniqueKeys;
+      setHiddenWithFocus(downloadDictBtn, !hasUniqueKeys, resultFallbacks);
     }
     if (saveFlipperBtn) {
       const connected = Boolean(state.session && !state.session.closed);
-      saveFlipperBtn.hidden = !hasUniqueKeys;
+      setHiddenWithFocus(saveFlipperBtn, !hasUniqueKeys, resultFallbacks);
       saveFlipperBtn.disabled = !connected || state.busy || !hasUniqueKeys;
+    }
+
+    if (focusKey || focusInTbody) {
+      restoreFocusKey(tbody, focusKey, [copyAllBtn, ...resultFallbacks]);
     }
   }
 

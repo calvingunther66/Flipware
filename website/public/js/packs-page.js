@@ -223,7 +223,9 @@ function syncCardConnectButtons() {
   if (!grid) return;
   const text = state.reconnecting ? "Reconnecting…" : state.connecting ? "Connecting…" : "Connect";
   for (const btn of grid.querySelectorAll('button[data-action="connect"]')) {
-    btn.disabled = state.connecting;
+    btn.disabled = false;
+    if (state.connecting) btn.setAttribute("aria-disabled", "true");
+    else btn.removeAttribute("aria-disabled");
     btn.textContent = text;
     const packId = btn.closest(".pack-card")?.dataset.packId;
     const packName = btn.dataset.packName || (packId ? state.packs.find((p) => p.id === packId)?.name || packId : "");
@@ -734,7 +736,9 @@ function buildPackFooterContent(pack, status) {
       btn.dataset.action = "connect";
       btn.dataset.focusKey = `pack:${pack.id}:connect`;
       btn.dataset.packName = packName;
-      btn.disabled = state.connecting;
+      btn.disabled = false;
+      if (state.connecting) btn.setAttribute("aria-disabled", "true");
+      else btn.removeAttribute("aria-disabled");
       const text = state.reconnecting ? "Reconnecting…" : state.connecting ? "Connecting…" : "Connect";
       btn.textContent = text;
       btn.setAttribute("aria-label", `${text} for ${packName}`);

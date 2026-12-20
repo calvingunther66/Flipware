@@ -1719,3 +1719,72 @@ test("cached card re-entering #packs-grid mid-transfer preserves node identity a
   releaseThirdChunk();
   await until(() => restoredCard.querySelector('[data-action="reflash"]'), "alpha installed");
 });
+
+test("pack card Connect buttons use aria-disabled='true' and keep keyboard focus during connection", async () => {
+  let releaseOpen;
+  const openGate = new Promise((resolve) => {
+    releaseOpen = resolve;
+  });
+  let requestPortCalls = 0;
+
+  const cat = sampleCatalog();
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/asset-packs/" });
+  const { window } = dom;
+
+  const fetchMock = async (url) => {
+    if (String(url) === "/api/asset-packs") return Response.json(cat);
+    return new Response("{}", { status: 404 });
+  };
+
+  Object.defineProperty(window, "isSecureContext", { value: true });
+  const nav = {
+    serial: {
+      requestPort: async () => {
+        requestPortCalls++;
+        return {
+          getInfo: () => USB_FILTER,
+          async open() {
+            await openGate;
+            const err = new Error("Port open cancelled");
+            err.name = "SecurityError";
+            throw err;
+          },
+          async close() {},
+        };
+      },
+      getPorts: async () => [],
+    },
+  };
+  Object.assign(globalThis, { window, document: window.document, fetch: fetchMock, HTMLElement: window.HTMLElement });
+  Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
+  window.gtag = () => {};
+
+  await import(`../public/js/packs-page.js?${Math.random()}`);
+  const $ = (id) => window.document.getElementById(id);
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog cards");
+
+  const alphaConnect = window.document.querySelector('[data-pack-id="alpha"] [data-action="connect"]');
+  assert.ok(alphaConnect);
+  alphaConnect.focus();
+  assert.equal(window.document.activeElement, alphaConnect);
+
+  alphaConnect.click();
+  await until(() => alphaConnect.textContent === "Connecting…", "card connect enters Connecting…");
+  assert.equal(alphaConnect.disabled, false, "card Connect stays enabled to preserve focus");
+  assert.equal(alphaConnect.getAttribute("aria-disabled"), "true", "card Connect exposes aria-disabled='true'");
+  assert.equal(window.document.activeElement, alphaConnect, "focus remains on card Connect button");
+
+  // Re-activating while connecting is a no-op
+  alphaConnect.click();
+  assert.equal(requestPortCalls, 1, "aria-disabled card Connect ignores duplicate clicks");
+
+  releaseOpen();
+  await until(
+    () => window.document.querySelector('[data-pack-id="alpha"] [data-action="connect"]')?.textContent === "Connect",
+    "card connect returns to Connect",
+  );
+  const settledConnect = window.document.querySelector('[data-pack-id="alpha"] [data-action="connect"]');
+  assert.equal(settledConnect.disabled, false);
+  assert.equal(settledConnect.getAttribute("aria-disabled"), null, "aria-disabled cleared after connection settles");
+  assert.equal(window.document.activeElement, settledConnect, "focus stays on alpha card Connect button after settle");
+});
