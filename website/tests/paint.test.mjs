@@ -21,6 +21,7 @@ import {
   decodeBmToPixels,
 } from "../public/js/flipper/screen.js";
 import {
+  DITHER_MODES,
   createPixelBuffer,
   setPixel,
   getPixel,
@@ -32,6 +33,10 @@ import {
   ditherThreshold,
   ditherFloydSteinberg,
   ditherAtkinson,
+  ditherJJN,
+  ditherStucki,
+  ditherBayer,
+  applyDither,
   createFrameThrottler,
 } from "../public/js/flipper/paint.js";
 import { RpcSession, RpcError } from "../public/js/flipper/rpc.js";
@@ -144,6 +149,133 @@ test("dithering modes produce 128x64 monochrome bitmaps and respond to threshold
   }
   assert.ok(fsTransitions > 10, `expected Floyd-Steinberg error diffusion transitions, got ${fsTransitions}`);
   assert.ok(atkTransitions > 10, `expected Atkinson error diffusion transitions, got ${atkTransitions}`);
+});
+
+test("applyDither covers all DITHER_MODES on solid black, solid white, mid-gray, gradients, threshold extremes, and invert", () => {
+  assert.deepEqual(DITHER_MODES, [
+    "floyd-steinberg",
+    "atkinson",
+    "jjn",
+    "stucki",
+    "bayer-2x2",
+    "bayer-4x4",
+    "bayer-8x8",
+    "threshold",
+  ]);
+
+  const len = SCREEN_WIDTH * SCREEN_HEIGHT;
+  const solidBlack = new Float32Array(len).fill(0);
+  const solidWhite = new Float32Array(len).fill(255);
+  const midGray = new Float32Array(len).fill(128);
+  const gradient = new Float32Array(len);
+  for (let y = 0; y < SCREEN_HEIGHT; y++) {
+    for (let x = 0; x < SCREEN_WIDTH; x++) {
+      gradient[y * SCREEN_WIDTH + x] = (x / (SCREEN_WIDTH - 1)) * 255;
+    }
+  }
+  const countInk = (buf) => buf.reduce((s, v) => s + v, 0);
+
+  for (const mode of DITHER_MODES) {
+    // Solid black -> all 1s, solid white -> all 0s at default threshold 128
+    const blackOut = applyDither(mode, solidBlack, SCREEN_WIDTH, SCREEN_HEIGHT, 128);
+    const whiteOut = applyDither(mode, solidWhite, SCREEN_WIDTH, SCREEN_HEIGHT, 128);
+    assert.equal(blackOut.length, len, `${mode} output length matches 128x64`);
+    assert.equal(countInk(blackOut), len, `${mode} solid black at threshold 128 is all ink`);
+    assert.equal(countInk(whiteOut), 0, `${mode} solid white at threshold 128 is all blank`);
+
+    // Threshold shift: higher threshold produces strictly more dark ink on gradient
+    const low = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 64);
+    const high = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 192);
+    assert.ok(countInk(high) > countInk(low), `${mode} threshold 192 has more ink than threshold 64`);
+
+    // Invert toggles every single pixel cleanly
+    const normal = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 128, { invert: false });
+    const inverted = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 128, { invert: true });
+    for (let i = 0; i < len; i++) {
+      assert.ok(normal[i] === 0 || normal[i] === 1, `${mode} pixel is binary`);
+      assert.equal(normal[i] + inverted[i], 1, `${mode} invert flips pixel ${i}`);
+    }
+  }
+
+  // Ordered Bayer and threshold modes match ditherThreshold at extremes (0 -> all-white, 255 -> all-black)
+  for (const mode of ["bayer-2x2", "bayer-4x4", "bayer-8x8", "threshold"]) {
+    assert.equal(countInk(applyDither(mode, midGray, SCREEN_WIDTH, SCREEN_HEIGHT, 0)), 0, `${mode} midGray@0 is all-white`);
+    assert.equal(countInk(applyDither(mode, midGray, SCREEN_WIDTH, SCREEN_HEIGHT, 255)), len, `${mode} midGray@255 is all-black`);
+    assert.equal(countInk(applyDither(mode, solidBlack, SCREEN_WIDTH, SCREEN_HEIGHT, 0)), 0, `${mode} black@0 is all-white`);
+    assert.equal(countInk(applyDither(mode, solidWhite, SCREEN_WIDTH, SCREEN_HEIGHT, 255)), 0, `${mode} white@255 matches ditherThreshold`);
+  }
+
+  // Ordered Bayer patterns are deterministic and periodic with exact 50% density on mid-gray (128)
+  for (const [mode, size] of [
+    ["bayer-2x2", 2],
+    ["bayer-4x4", 4],
+    ["bayer-8x8", 8],
+  ]) {
+    const out = applyDither(mode, midGray, SCREEN_WIDTH, SCREEN_HEIGHT, 128);
+    assert.equal(countInk(out), len / 2, `${mode} produces 50% ink on mid-gray`);
+    for (let y = 0; y < SCREEN_HEIGHT; y++) {
+      for (let x = 0; x < SCREEN_WIDTH; x++) {
+        const expected = out[(y % size) * SCREEN_WIDTH + (x % size)];
+        assert.equal(out[y * SCREEN_WIDTH + x], expected, `${mode} repeats cleanly every ${size}x${size}`);
+      }
+    }
+  }
+
+  // Bayer 2x2 at mid-gray produces exact [[0, 1], [1, 0]] checkerboard
+  const b2 = ditherBayer(midGray, 4, 4, 128, { size: 2 });
+  assert.deepEqual(Array.from(b2.subarray(0, 8)), [0, 1, 0, 1, 1, 0, 1, 0]);
+
+  // JJN and Stucki produce rich error-diffusion transitions on mid-gray gradients
+  const jjnMid = ditherJJN(gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 128);
+  const stuckiMid = ditherStucki(gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 128);
+  let jjnTransitions = 0;
+  let stuckiTransitions = 0;
+  for (let x = 40; x < 88; x++) {
+    if (jjnMid[32 * SCREEN_WIDTH + x] !== jjnMid[32 * SCREEN_WIDTH + x - 1]) jjnTransitions++;
+    if (stuckiMid[32 * SCREEN_WIDTH + x] !== stuckiMid[32 * SCREEN_WIDTH + x - 1]) stuckiTransitions++;
+  }
+  assert.ok(jjnTransitions > 10, `expected JJN error diffusion transitions, got ${jjnTransitions}`);
+  assert.ok(stuckiTransitions > 10, `expected Stucki error diffusion transitions, got ${stuckiTransitions}`);
+
+  // Unknown dither mode and unsupported Bayer size throw
+  assert.throws(() => applyDither("unknown-mode", midGray), /Unknown dither mode/);
+  assert.throws(() => ditherBayer(midGray, 4, 4, 128, { size: 3 }), /Unsupported Bayer matrix size/);
+});
+
+test("/paint/ dither modal renders a card and preview canvas for every mode in DITHER_MODES and applies newly added modes", () => {
+  const { document, ctrl, cleanup } = setupPaintDom({ serialSupported: false });
+  try {
+    for (const mode of DITHER_MODES) {
+      const card = document.querySelector(`.paint-dither-card[data-dither="${mode}"]`);
+      const preview = document.querySelector(`canvas[data-dither-canvas="${mode}"]`);
+      assert.ok(card, `missing .paint-dither-card for ${mode}`);
+      assert.ok(preview, `missing preview canvas for ${mode}`);
+      assert.equal(preview.width, SCREEN_WIDTH);
+      assert.equal(preview.height, SCREEN_HEIGHT);
+    }
+
+    // Open modal with mid-gray RGBA, select bayer-2x2, and apply
+    const midRgba = new Uint8ClampedArray(SCREEN_WIDTH * SCREEN_HEIGHT * 4);
+    for (let i = 0; i < midRgba.length; i += 4) {
+      midRgba[i] = 128;
+      midRgba[i + 1] = 128;
+      midRgba[i + 2] = 128;
+      midRgba[i + 3] = 255;
+    }
+    ctrl.openDitherWithRgba(midRgba);
+    const bayerCard = document.querySelector('.paint-dither-card[data-dither="bayer-2x2"]');
+    bayerCard.click();
+    assert.equal(bayerCard.getAttribute("aria-pressed"), "true");
+    document.getElementById("dither-apply").click();
+
+    const loaded = ctrl.getPixels();
+    assert.equal(getPixel(loaded, 0, 0), 0);
+    assert.equal(getPixel(loaded, 1, 0), 1);
+    assert.equal(getPixel(loaded, 0, 1), 1);
+    assert.equal(getPixel(loaded, 1, 1), 0);
+  } finally {
+    cleanup();
+  }
 });
 
 // ---- 3. Drawing tools, history & throttler ------------------------------
