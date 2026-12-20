@@ -332,17 +332,33 @@ class BuildWorkflow(unittest.TestCase):
         dev_idx = self.build_yml.index("\n  dev-release:\n")
         dev_job = self.build_yml[dev_idx:]
         self.assertIn("needs: [build, hostauth, emulator]", dev_job)
-        self.assertIn('--name "flipware-auth-$os_name"', dev_job)
+        self.assertIn("uses: ./.github/actions/package-release", dev_job)
+        self.assertIn("tag: flpw-dev", dev_job)
+        self.assertIn("artifact_suffix: ${{ needs.build.outputs.suffix }}", dev_job)
+        self.assertIn("commit: ${{ github.sha }}", dev_job)
+        self.assertIn('include_vgm: "false"', dev_job)
+        self.assertIn("gh_token: ${{ github.token }}", dev_job)
+        self.assertNotIn("release.py sums", dev_job)
+
+        action_path = os.path.join(
+            ROOT, ".github", "actions", "package-release", "action.yml"
+        )
+        with open(action_path) as f:
+            action = f.read()
+        self.assertIn('--name "flipware-auth-$os_name"', action)
         for archive in (
             "flipware-auth-macos.tar.gz",
             "flipware-auth-windows.zip",
             "flipware-auth-linux.tar.gz",
         ):
-            self.assertIn(f'"{archive}"', dev_job)
-        self.assertIn('sum_inputs+=("release-files/$file")', dev_job)
-        self.assertIn("release.py sums --out release-files/SHA256SUMS", dev_job)
-        self.assertIn('"${sum_inputs[@]}"', dev_job)
-        self.assertIn("(cd release-files && sha256sum --check SHA256SUMS)", dev_job)
+            self.assertIn(f'"{archive}"', action)
+        self.assertEqual(
+            action.count("release.py sums --out release-files/SHA256SUMS"), 1
+        )
+        self.assertIn("release-files/flipper-z-f7-*", action)
+        self.assertIn("release-files/flipper-z-any-*", action)
+        self.assertIn("release-files/flipware-auth-*", action)
+        self.assertIn("(cd release-files && sha256sum --check SHA256SUMS)", action)
 
     def test_hostauth_macos_signing_notarization_and_cleanup(self):
         hostauth_idx = self.build_yml.index("\n  hostauth:\n")
@@ -474,11 +490,24 @@ class VgmTagPin(unittest.TestCase):
         workflow_path = os.path.join(ROOT, ".github", "workflows", "release.yml")
         with open(workflow_path, "r") as f:
             workflow = f.read()
-        self.assertIn(".github/workflow_data/vgm_tag.txt", workflow)
-        self.assertIn('cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"', workflow)
-        self.assertIn("release-files/flipware-vgm-*.uf2", workflow)
+        self.assertIn("uses: ./.github/actions/package-release", workflow)
+        self.assertIn('include_vgm: "true"', workflow)
+        self.assertIn("vgm_repo:", workflow)
+        self.assertIn("vgm_tag:", workflow)
+        self.assertIn("gh_token: ${{ github.token }}", workflow)
         self.assertNotIn("|| true", workflow)
         self.assertNotIn("sed -i '/flipware-vgm-/d'", workflow)
+
+        action_path = os.path.join(
+            ROOT, ".github", "actions", "package-release", "action.yml"
+        )
+        with open(action_path, "r") as f:
+            action = f.read()
+        self.assertIn(".github/workflow_data/vgm_tag.txt", action)
+        self.assertIn('cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"', action)
+        self.assertIn("release-files/flipware-vgm-*.uf2", action)
+        self.assertNotIn("|| true", action)
+        self.assertNotIn("sed -i '/flipware-vgm-/d'", action)
 
         template_path = os.path.join(ROOT, ".github", "workflow_data", "release.md")
         with open(template_path, "r") as f:

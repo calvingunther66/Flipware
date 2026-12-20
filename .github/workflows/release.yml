@@ -53,91 +53,15 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: "Check the tag name"
-        run: |
-          if ! python3 .github/workflow_data/release.py check-tag "$TAG" ; then
-            echo "::error::Release tags look like flpw-001 or flpw-001-rc1, not '$TAG'."
-            exit 1
-          fi
-
-      - name: "Write release notes"
-        run: |
-          python3 .github/workflow_data/release.py notes --tag "$TAG" \
-            --changelog CHANGELOG.md \
-            --template .github/workflow_data/release.md \
-            --out release-notes.md
-
-      - name: "Download packages from this run"
-        run: |
-          set -e
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
-            --name "flipper-z-f7-$TAG" --dir packages
-          for os_name in macos windows linux ; do
-            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
-              --name "flipware-auth-$os_name" --dir packages/hostauth-$os_name
-          done
-          # Download the pinned Flipware VGM .uf2 firmware release. Tagged
-          # Flipware releases require a matching .uf2 binary and fail fast if
-          # the pinned VGM release tag or its .uf2 asset is missing.
-          vgm_tag="$VGM_TAG"
-          if [ -z "$vgm_tag" ] ; then
-            if ! vgm_tag=$(python3 .github/workflow_data/release.py vgm-tag --file .github/workflow_data/vgm_tag.txt) ; then
-              echo "::error::Failed to read pinned VGM release tag from .github/workflow_data/vgm_tag.txt"
-              exit 1
-            fi
-          fi
-          mkdir -p packages/vgm
-          if ! gh release download "$vgm_tag" --repo "$VGM_REPO" --pattern '*.uf2' --dir packages/vgm ; then
-            echo "::error::Failed to download a .uf2 firmware asset from $VGM_REPO release '$vgm_tag'. Publish that release tag in $VGM_REPO or update .github/workflow_data/vgm_tag.txt."
-            exit 1
-          fi
-          vgm_uf2=$(find packages/vgm -type f -name '*.uf2' | sort | head -n1)
-          if [ -z "$vgm_uf2" ] ; then
-            echo "::error::No .uf2 firmware asset found in $VGM_REPO release '$vgm_tag'."
-            exit 1
-          fi
-          # Gather the files in one flat folder, whatever folders the artifact kept.
-          mkdir release-files
-          for f in "flipper-z-f7-update-$TAG.tgz" "flipper-z-f7-update-$TAG.zip" \
-                   "flipper-z-f7-full-$TAG.dfu" "flipper-z-f7-sdk-$TAG.zip" \
-                   "flipper-z-any-core2_firmware-$TAG.tgz" \
-                   "flipper-z-any-scripts-$TAG.tgz" \
-                   "flipper-z-f7-resources-$TAG.tgz" \
-                   "flipware-auth-macos.tar.gz" "flipware-auth-windows.zip" \
-                   "flipware-auth-linux.tar.gz" ; do
-            found=$(find packages -type f -name "$f" | head -n1)
-            if [ -z "$found" ] ; then
-              echo "::error::The Build artifact for $TAG is missing $f"
-              find packages -type f
-              exit 1
-            fi
-            cp "$found" release-files/
-          done
-          cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"
-
-      - name: "Build curated .fap catalog"
-        run: |
-          set -e
-          python3 -m pip install --quiet --upgrade ufbt
-          python3 .github/workflow_data/build_catalog.py \
-            --tag "$TAG" \
-            --api-csv targets/f7/api_symbols.csv \
-            --manifest .github/workflow_data/catalog_apps.json \
-            --sdk "release-files/flipper-z-f7-sdk-$TAG.zip" \
-            --out-dir release-files \
-            --allow-partial
-
-      - name: "Generate SHA256SUMS"
-        run: |
-          set -e
-          shopt -s nullglob
-          python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
-            release-files/flipper-z-f7-* release-files/flipper-z-any-* \
-            release-files/flipware-auth-* \
-            release-files/flipware-vgm-*.uf2 \
-            release-files/catalog.json release-files/*.fap
-          (cd release-files && sha256sum --check SHA256SUMS)
-          cat release-files/SHA256SUMS
+      - name: "Package release assets"
+        uses: ./.github/actions/package-release
+        with:
+          tag: ${{ github.ref_name }}
+          artifact_suffix: ${{ github.ref_name }}
+          include_vgm: "true"
+          vgm_repo: ${{ inputs.vgm_repo || 'calvingunther66/video-game-module' }}
+          vgm_tag: ${{ inputs.vgm_tag }}
+          gh_token: ${{ github.token }}
 
       - name: "Publish the release"
         run: |
