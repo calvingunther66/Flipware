@@ -22,7 +22,9 @@ Report security problems privately, not in an issue: see [SECURITY.md](SECURITY.
 - Update the docs in the same pull request (`documentation/`, the app's own
   readme, or `ReadMe.md`).
 - Follow [CODING_STYLE.md](CODING_STYLE.md). CI runs the linters and will fail
-  on formatting.
+  on formatting. Run `pre-commit install` once after cloning to run formatting,
+  workflow, and doc checks automatically before committing (optional; you can
+  still run `./fbt lint_all` and `./fbt format_all` directly).
 
 ## How to build
 
@@ -30,6 +32,7 @@ Report security problems privately, not in an issue: see [SECURITY.md](SECURITY.
 git clone --recursive --jobs 8 https://github.com/calvingunther66/Flipware.git
 cd Flipware
 
+pre-commit install         # optional: install git pre-commit and pre-push lint hooks
 ./fbt updater_package      # build an update package (.tgz) in dist/
 ./fbt flash_usb_full       # flash a connected Flipper over USB
 ./fbt launch APPSRC=appid  # build and run one app

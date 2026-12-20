@@ -1,0 +1,53 @@
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+
+repos:
+  - repo: https://github.com/psf/black-pre-commit-mirror
+    rev: 24.4.2
+    hooks:
+      - id: black
+        name: Check Python formatting (black)
+        args: ["--check", "--diff"]
+        types_or: [file]
+        # Match PY_LINT_SOURCES, include regex, and applications/external exclusion in SConstruct.
+        files: ^((site_scons|scripts|applications|applications_user|assets|targets)/.*(\.scons|\.py|SConscript|SConstruct|\.fam)|((furi|lib)/.*SConscript)|(SConstruct|firmware\.scons|fbt_options\.py))$
+        exclude: ^applications/external/
+
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.9
+    hooks:
+      - id: actionlint
+        name: Lint GitHub Actions workflows (actionlint)
+
+  - repo: local
+    hooks:
+      - id: fbt-lint
+        name: Check C/C++ formatting and naming (./fbt lint)
+        entry: ./fbt lint
+        language: system
+        pass_filenames: false
+        files: ^(applications|furi|targets|lib/(bit_lib|datetime|digital_signal|drivers|flipper_format|ibutton|ieee754_parse_wrap|infrared|lfrfid|momentum|music_worker|nfc|one_wire|print|pulse_reader|signal_reader|subghz|toolbox|u8g2|update_util))/.*\.(c|cpp|cxx|h|hpp)$
+        exclude: ^(applications/external/|applications/system/js_app/packages/|.*/lib/)
+
+      - id: fbt-lint-img
+        name: Check 1-bit PNG icon assets (./fbt lint_img)
+        entry: ./fbt lint_img
+        language: system
+        pass_filenames: false
+        files: ^(applications|assets)/.*\.png$
+        exclude: ^applications/external/
+
+      - id: check-api-docs
+        name: Check API version in compatibility docs
+        entry: python3 scripts/check_api_docs.py
+        language: system
+        pass_filenames: false
+        files: ^(targets/f7/api_symbols\.csv|documentation/Install\.md|website/public/faq/index\.html|website/public/index\.html|ReadMe\.md)$
+
+      - id: check-support-links
+        name: Check GitHub support links in docs (pre-push)
+        entry: python3 scripts/check_support_links.py
+        language: system
+        pass_filenames: false
+        stages: [pre-push]
+        files: ^(\.github/ISSUE_TEMPLATE/config\.yml|website/public/docs/index\.html|website/public/faq/index\.html|ReadMe\.md|documentation/Install\.md)$
