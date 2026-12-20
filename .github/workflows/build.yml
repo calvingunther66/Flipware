@@ -430,6 +430,13 @@ jobs:
           cp "$bin" ../../dist/hostauth/bin/flipware-auth
           chmod +x ../../dist/hostauth/bin/flipware-auth
 
+      - name: "Test macOS flipware-auth"
+        if: matrix.os_name == 'macos'
+        run: |
+          set -e
+          cd scripts/hostauth-mac
+          swift test
+
       - name: "Sign and notarize macOS flipware-auth"
         if: >-
           matrix.os_name == 'macos' &&
@@ -541,6 +548,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/hostauth-venv"
           "$RUNNER_TEMP/hostauth-venv/bin/pip" install --quiet \
             "fido2>=2.2,<3" pyserial "cryptography>=42,<51" pyinstaller
+          "$RUNNER_TEMP/hostauth-venv/bin/python" -m unittest discover -s scripts/hostauth-fido2 -p 'test_*.py' -v
           "$RUNNER_TEMP/hostauth-venv/bin/pyinstaller" \
             --onefile --clean --name flipware-auth \
             --collect-submodules fido2 \
@@ -570,6 +578,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP\hostauth-venv\Scripts\pip.exe" install --quiet `
             "fido2>=2.2,<3" pyserial "cryptography>=42,<51" pyinstaller
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP\hostauth-venv\Scripts\python.exe" -m unittest discover -s scripts/hostauth-fido2 -p 'test_*.py' -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP\hostauth-venv\Scripts\pyinstaller.exe" `
             --onefile --clean --name flipware-auth `
