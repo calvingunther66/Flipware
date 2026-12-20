@@ -1,0 +1,88 @@
+# AGENTS.md
+
+Instructions for coding agents and contributors working in `calvingunther66/Flipware`.
+
+## Target Branch and Pull Requests
+
+- **`dev`** is the integration branch. Always branch from `dev` and open pull requests against `dev`.
+- Keep each pull request focused on a single change.
+- Fill in `.github/pull_request_template.md` completely, including the lint/formatting verification checkbox. Leave any unchecked items unticked and explain why.
+
+## Local Hooks (`pre-commit`)
+
+Optional staged-file hooks are configured in `.pre-commit-config.yaml`:
+
+```bash
+pre-commit install
+```
+
+This installs both `pre-commit` (offline formatting, C/C++ lint, image lint, `actionlint`, and API docs checks) and `pre-push` (network-dependent support link checks) hooks. To run all commit-stage hooks across the repository:
+
+```bash
+pre-commit run --all-files
+```
+
+## Lint and Formatting Commands
+
+Run these before committing and pushing (they match `.github/workflows/lint.yml`):
+
+```bash
+./fbt format_all                         # Auto-format C/C++, Python (black), and 1-bit PNG assets
+./fbt lint_all                           # Check C/C++ (scripts/lint.py), Python (black), and images (scripts/imglint.py)
+python3 scripts/check_api_docs.py        # Verify compatibility docs match targets/f7/api_symbols.csv
+python3 scripts/check_support_links.py   # Verify GitHub support links in docs (requires network)
+```
+
+Individual targets are also available: `./fbt lint`, `./fbt format`, `./fbt lint_py`, `./fbt format_py`, `./fbt lint_img`, and `./fbt format_img`.
+
+Do not reformat or lint third-party code under `applications/external/` or `*/lib/` directories excluded by `SConstruct` and `scripts/lint.py`.
+
+## Host Tests
+
+Host-side tests live in `tests/host/` and run under AddressSanitizer and UndefinedBehaviorSanitizer (matching `.github/workflows/host-tests.yml`):
+
+```bash
+./fbt test_host     # Run all host tests via fbt
+tests/host/run.sh   # Run all host tests directly without the fbt toolchain
+```
+
+## Building Firmware
+
+Common build commands from `CONTRIBUTING.md`:
+
+```bash
+./fbt updater_package      # Build an update package (.tgz) in dist/
+./fbt flash_usb_full       # Flash a connected Flipper over USB
+./fbt launch APPSRC=appid  # Build and run one app
+```
+
+### Release and Size-Comparison Build Flags
+
+CI builds the `f7` target with `DEBUG=0 COMPACT=1`:
+
+```bash
+./fbt TARGET_HW=7 DEBUG=0 COMPACT=1 copro_dist updater_package fap_dist
+```
+
+Always pass `DEBUG=0 COMPACT=1` when comparing firmware flash/RAM sizes against CI.
+
+## API Symbol Rules
+
+Exported app API symbols are declared in both `targets/f7/api_symbols.csv` and `targets/f18/api_symbols.csv`:
+
+- Both files **must** carry the exact same version header on lines 1–2; CI fails if they differ.
+- When modifying a header in `SDK_HEADERS`, `./fbt` bumps the minor API version and adds new symbols marked `?`. Change each `?` to `+` (exposed to apps) or `-` (internal), rebuild, and commit both `.csv` files (CI fails on uncommitted changes after the build).
+- **Never remove or change an existing `+` symbol** without a major API version bump agreed in a Flipware issue first.
+- Whenever the API version in `targets/f7/api_symbols.csv` changes, update the compatibility docs and verify with `python3 scripts/check_api_docs.py`.
+
+## Flash Size Budget
+
+Flash space on `f7` is tightly constrained and enforced via `.github/size_budget.json` and `scripts/size_report.py` (`tests/host/size_report/run.sh`):
+
+- `min_free_flash_bytes`: `8192` (8 KiB / two flash pages). Free flash may never drop below this floor, even with the `flash-budget` label.
+- `max_growth_bytes`: `512`. A pull request may not grow the firmware image by more than 512 bytes unless the maintainer applies the `flash-budget` label and re-runs Build.
+- If a change grows firmware flash, free equivalent space elsewhere or move code into an SD-card app.
+
+## Changelog Updates
+
+Add a single user-facing line to `CHANGELOG.md` under `## Unreleased` in the appropriate subsection (`### Added`, `### Updated`, `### Fixed`, or `### Removed`), including the PR number. Credit upstream authors when porting code (e.g., `UL: Add Doorbell32 protocol (by @author)`).

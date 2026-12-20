@@ -48,7 +48,7 @@ Almost everything in flipper firmware is built around this concept.
 # C coding style
 
 - Tab is 4 spaces
-- Use `./fbt format` to reformat source code and check style guide before commit
+- Use `./fbt format` (or `./fbt format_all`) to reformat source code and check style guide before commit, or run `pre-commit install` once to check staged changes automatically on commit
 
 ## Naming
 
@@ -98,4 +98,4 @@ Work In Progress. Use C style guide as a base.
 # Python coding style
 
 - Tab is 4 spaces
-- Use [black](https://pypi.org/project/black/) to reformat source code before commit
+- Use [black](https://pypi.org/project/black/) (via `./fbt format_all` or `pre-commit install`) to reformat and check source code before commit
