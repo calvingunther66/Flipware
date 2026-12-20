@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
-import { FlipperConnection, describeConnectError, clearStaleReconnectStatus } from "./flipper/connection.js";
+import { FlipperConnection, clearStaleReconnectStatus } from "./flipper/connection.js";
 import { createTgz } from "./flipper/tar.js";
 import {
   isAsciiPath,
@@ -22,6 +22,7 @@ import { isSyntaxHighlightedFile, renderHighlightedHtml } from "./flipper/syntax
 import { announcePolite } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 import { initLogToolbar } from "./log-toolbar.js";
+import { setStatus, renderConnectError } from "./status-banner.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -296,13 +297,6 @@ function log(level, msg) {
   const el = $("log");
   if (!el) return;
   el.textContent += `[${new Date().toISOString().slice(11, 19)}] ${level}: ${msg}\n`;
-}
-
-function setStatus(id, text, kind = "") {
-  const el = $(id);
-  if (!el) return;
-  el.textContent = text;
-  el.className = "status" + (kind ? " " + kind : "");
 }
 
 const progressScheduler = createProgressScheduler((_id, { stage, percent }) => {
@@ -884,20 +878,31 @@ async function tryAutoConnect() {
 
 async function connect() {
   if (state.busy || connection.connecting) return;
-  setStatus("connect-status", "");
-  setStatus("files-status", "");
-  const res = await connection.connect();
-  if (res.ok || res.cancelled) {
-    renderAll();
-    return;
-  }
-  const isSessionError = res.stage !== "request" && res.stage !== "open";
-  if (isSessionError) clearSessionState();
-  setStatus("connect-status", describeConnectError(res, { formatError: formatRpcError }), "bad");
-  if (isSessionError) {
-    track("files_connect", { result: res.error instanceof NoCliError ? "no_answer" : "error" });
-  }
-  renderAll();
+  const container = $("connect-status")?.closest(".device-bar") || $("file-manager");
+  return preserveFocus(
+    container,
+    async () => {
+      setStatus("connect-status", "");
+      setStatus("files-status", "");
+      const res = await connection.connect();
+      if (res.ok || res.cancelled) {
+        renderAll();
+        return;
+      }
+      if (res.stage !== "request" && res.stage !== "open") {
+        clearSessionState();
+      }
+      const { reason } = renderConnectError("connect-status", res, {
+        onRetry: connect,
+        formatError: formatRpcError,
+      });
+      if (reason === "no_answer" || reason === "error") {
+        track("files_connect", { result: reason });
+      }
+      renderAll();
+    },
+    { fallback: () => [$("disconnect"), $("connect")] },
+  );
 }
 
 // ---- Directory Navigation & Storage --------------------------------------

@@ -2,8 +2,8 @@
 // asset pack installer/updater/remover.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
-import { FlipperConnection, describeConnectError, clearStaleReconnectStatus } from "./flipper/connection.js";
+import { WebSerialTransport, RpcError } from "./flipper/rpc.js";
+import { FlipperConnection, clearStaleReconnectStatus } from "./flipper/connection.js";
 import { inspectDevice } from "./flipper/installer.js";
 import { createLiveScreenController } from "./flipper/remote.js";
 import { safeHttpUrl } from "./url.js";
@@ -20,10 +20,11 @@ import {
   sortPacks,
   filterPacks,
 } from "./flipper/packs.js";
-import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable } from "./flipper/focus.js";
+import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable, preserveFocus } from "./flipper/focus.js";
 import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 import { initLogToolbar } from "./log-toolbar.js";
+import { setStatus, renderConnectError } from "./status-banner.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -33,6 +34,7 @@ const track = (name, params) => {
 const state = {
   packs: [],
   catalogLoaded: false,
+  catalogLoading: false,
   query: "",
   sort: "new-updates",
   filter: "all",
@@ -46,7 +48,7 @@ const state = {
   reconnecting: false,
   slideIndex: new Map(), // packId -> number
   progress: new Map(), // packId -> { stage, percent }
-  errors: new Map(), // packId -> string
+  errors: new Map(), // packId -> string | { message, action }
 };
 
 let remote = null;
@@ -82,13 +84,6 @@ function log(level, msg) {
   if (!el) return;
   const line = `[${new Date().toISOString().slice(11, 19)}] ${level}: ${msg}\n`;
   el.textContent += line;
-}
-
-function setStatus(id, text, kind = "") {
-  const el = $(id);
-  if (!el) return;
-  el.textContent = text;
-  el.className = "status" + (kind ? " " + kind : "");
 }
 
 function formatBytes(n) {
@@ -308,20 +303,28 @@ async function tryAutoConnect() {
 
 async function connect() {
   if (state.connecting) return;
-  setStatus("connect-status", "");
-  const res = await connection.connect();
-  if (res.ok || res.cancelled) {
-    renderDeviceBar();
-    return;
-  }
-  const isSessionError = res.stage !== "request" && res.stage !== "open";
-  if (isSessionError) clearSessionState();
-  setStatus("connect-status", describeConnectError(res), "bad");
-  if (isSessionError) {
-    track("packs_connect", { result: res.error instanceof NoCliError ? "no_answer" : "error" });
-  }
-  renderDeviceBar();
-  renderCards({ patchMounted: true });
+  const container = $("connect-status")?.closest(".device-bar") || $("connect-status");
+  return preserveFocus(
+    container,
+    async () => {
+      setStatus("connect-status", "");
+      const res = await connection.connect();
+      if (res.ok || res.cancelled) {
+        renderDeviceBar();
+        return;
+      }
+      if (res.stage !== "request" && res.stage !== "open") {
+        clearSessionState();
+      }
+      const { reason } = renderConnectError("connect-status", res, { onRetry: connect });
+      if (reason === "no_answer" || reason === "error") {
+        track("packs_connect", { result: reason });
+      }
+      renderDeviceBar();
+      renderCards({ patchMounted: true });
+    },
+    { fallback: () => [$("disconnect"), $("connect")] },
+  );
 }
 
 // ---- Archive Fetcher & Pack Actions --------------------------------------
@@ -431,7 +434,7 @@ function enqueuePackAction(pack, action) {
             : e instanceof RpcError
               ? `Flipper storage error (${e.status}). Check your SD card and try again.`
               : e.message;
-        state.errors.set(pack.id, msg);
+        state.errors.set(pack.id, { message: msg, action });
         announceAssertive(pack.name ? `${pack.name}: ${msg}` : msg);
       } finally {
         progressScheduler.cancel(pack.id);
@@ -749,14 +752,74 @@ function buildPackFooterContent(pack, status) {
     frag.append(actions);
   }
 
-  const errMsg = state.errors.get(pack.id);
-  if (errMsg) {
+  const err = state.errors.get(pack.id);
+  if (err) {
     const errEl = document.createElement("p");
-    errEl.className = "status bad pack-error";
-    errEl.textContent = errMsg;
-    frag.append(errEl);
+    if (renderPackError(errEl, pack, err)) {
+      frag.append(errEl);
+    }
   }
   return frag;
+}
+
+function normalizePackError(err) {
+  if (!err) return null;
+  if (typeof err === "string") return { message: err, action: null };
+  return {
+    message: err.message || "",
+    action: err.action || null,
+  };
+}
+
+function retryPackError(pack, action) {
+  if (!pack || !action) return;
+  if (!state.session || !state.device?.sdPresent) return;
+  if (action !== "remove" && !state.supportsTar) return;
+  if (queue.has(pack.id)) return;
+  enqueuePackAction(pack, action);
+}
+
+function dismissPackError(packId) {
+  if (!state.errors.has(packId)) return;
+  state.errors.delete(packId);
+  patchPackCard(packId);
+}
+
+function renderPackError(errEl, pack, err) {
+  const normalized = normalizePackError(err);
+  if (!normalized || !normalized.message) {
+    errEl.textContent = "";
+    return false;
+  }
+  const packName = pack.name || pack.id;
+  const actions = [];
+  const canRetry = Boolean(
+    normalized.action &&
+      state.session &&
+      state.device?.sdPresent &&
+      (normalized.action === "remove" || state.supportsTar),
+  );
+  if (canRetry) {
+    actions.push({
+      label: "Retry",
+      focusKey: `pack:${pack.id}:error:retry`,
+      ariaLabel: `Retry ${normalized.action} for ${packName}`,
+      disabled: queue.has(pack.id),
+      onClick: () => retryPackError(pack, normalized.action),
+    });
+  }
+  actions.push({
+    label: "Dismiss",
+    focusKey: `pack:${pack.id}:error:dismiss`,
+    ariaLabel: `Dismiss error for ${packName}`,
+    onClick: () => dismissPackError(pack.id),
+  });
+  setStatus(errEl, normalized.message, "bad", {
+    extraClass: "pack-error",
+    focusKeyPrefix: `pack:${pack.id}:error`,
+    actions,
+  });
+  return true;
 }
 
 function firstFocusableControl(container) {
@@ -919,23 +982,35 @@ function patchPackCard(packId) {
     }
     const fill = existingProg.querySelector(".bar > span");
     if (fill) fill.style.width = `${clampProgressPercent(activeProgress.percent)}%`;
-    const errMsg = state.errors.get(pack.id);
+    const err = state.errors.get(pack.id);
     let errEl = footer.querySelector(".pack-error");
-    if (errMsg) {
+    const hadErrFocus = Boolean(errEl && document.activeElement && errEl.contains(document.activeElement));
+    const prevErrKey = hadErrFocus ? captureFocusKey(errEl) : null;
+    if (err) {
       if (!errEl) {
         errEl = document.createElement("p");
-        errEl.className = "status bad pack-error";
         footer.append(errEl);
       }
-      errEl.textContent = errMsg;
+      if (!renderPackError(errEl, pack, err)) {
+        errEl.remove();
+        errEl = null;
+      }
     } else if (errEl) {
       errEl.remove();
+      errEl = null;
+    }
+    if (hadErrFocus && (!errEl || !errEl.contains(document.activeElement))) {
+      restoreFocusKey(errEl, prevErrKey, [
+        errEl?.querySelector("button:not(:disabled)"),
+        cardFallbackControl(card, footer),
+      ]);
     }
     return;
   }
 
   const active = document.activeElement;
   const hadFooterFocus = Boolean(active && (active === footer || footer.contains(active)));
+  const prevKey = hadFooterFocus ? captureFocusKey(footer) : null;
   const activeAction = hadFooterFocus ? active.dataset?.action || null : null;
 
   if (showingProgress) {
@@ -963,12 +1038,7 @@ function patchPackCard(packId) {
     if (zipLink) candidates.push(zipLink);
     const fallback = cardFallbackControl(card, footer);
     if (fallback) candidates.push(fallback);
-    for (const c of candidates) {
-      if (isFocusable(c)) {
-        c.focus();
-        break;
-      }
-    }
+    restoreFocusKey(footer, prevKey, candidates);
   }
 }
 
@@ -1118,23 +1188,36 @@ function renderCards({ patchMounted = false } = {}) {
 }
 
 async function loadCatalog() {
-  setStatus("catalog-status", "Loading asset packs…");
-  try {
-    const res = await fetch("/api/asset-packs");
-    if (!res.ok) {
-      const why = (await res.json().catch(() => ({}))).error;
-      throw new Error(why || `HTTP ${res.status}`);
-    }
-    const data = await res.json();
-    state.packs = Array.isArray(data.packs) ? data.packs : [];
-    cardCache.clear();
-    state.catalogLoaded = true;
-    log("info", `Loaded ${state.packs.length} asset packs`);
-    renderCards();
-  } catch (e) {
-    log("error", "Loading catalog: " + e.message);
-    setStatus("catalog-status", "Couldn't load the asset packs catalog. Try reloading in a moment.", "bad");
-  }
+  if (state.catalogLoading) return;
+  state.catalogLoading = true;
+  const container = $("catalog-status")?.parentElement || document.body;
+  return preserveFocus(
+    container,
+    async () => {
+      setStatus("catalog-status", "Loading asset packs…");
+      try {
+        const res = await fetch("/api/asset-packs");
+        if (!res.ok) {
+          const why = (await res.json().catch(() => ({}))).error;
+          throw new Error(why || `HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        state.packs = Array.isArray(data.packs) ? data.packs : [];
+        cardCache.clear();
+        state.catalogLoaded = true;
+        log("info", `Loaded ${state.packs.length} asset packs`);
+        renderCards();
+      } catch (e) {
+        log("error", "Loading catalog: " + e.message);
+        setStatus("catalog-status", "Couldn't load the asset packs catalog.", "bad", {
+          actions: [{ label: "Retry", onClick: () => loadCatalog() }],
+        });
+      }
+    },
+    { fallback: () => [$("pack-search"), $("connect")] },
+  ).finally(() => {
+    state.catalogLoading = false;
+  });
 }
 
 // ---- Page Setup ----------------------------------------------------------

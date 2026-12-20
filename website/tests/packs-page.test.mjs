@@ -1788,3 +1788,45 @@ test("pack card Connect buttons use aria-disabled='true' and keep keyboard focus
   assert.equal(settledConnect.getAttribute("aria-disabled"), null, "aria-disabled cleared after connection settles");
   assert.equal(window.document.activeElement, settledConnect, "focus stays on alpha card Connect button after settle");
 });
+
+test("per-item pack transfer error renders Retry and Dismiss buttons with action re-run and focus restoration", async () => {
+  let failDownload = true;
+  const { window, $ } = await openPage({
+    fetchHook: async (url) => {
+      if (failDownload && url.startsWith("/api/asset-packs/download?")) {
+        return new Response(JSON.stringify({ error: "Temporary archive error" }), { status: 502 });
+      }
+      return null;
+    },
+  });
+
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog loaded");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  const alphaCard = window.document.querySelector('[data-pack-id="alpha"]');
+  alphaCard.querySelector('[data-action="install"]').click();
+  await until(() => alphaCard.querySelector(".pack-error"), "pack error rendered");
+
+  const retryBtn = alphaCard.querySelector('[data-focus-key="pack:alpha:error:retry"]');
+  const dismissBtn = alphaCard.querySelector('[data-focus-key="pack:alpha:error:dismiss"]');
+  assert.ok(retryBtn, "pack error has Retry button");
+  assert.equal(retryBtn.textContent, "Retry");
+  assert.ok(dismissBtn, "pack error has Dismiss button");
+  assert.equal(dismissBtn.textContent, "Dismiss");
+
+  // Dismiss clears the error and moves focus to a valid control in the card
+  dismissBtn.focus();
+  dismissBtn.click();
+  assert.equal(alphaCard.querySelector(".pack-error"), null, "pack error cleared on Dismiss");
+  assert.ok(alphaCard.contains(window.document.activeElement), "focus moved to a valid control inside pack card");
+
+  // Trigger failure again, then click Retry -> installs cleanly
+  alphaCard.querySelector('[data-action="install"]').click();
+  await until(() => alphaCard.querySelector(".pack-error"), "second pack error rendered");
+  failDownload = false;
+  alphaCard.querySelector('[data-focus-key="pack:alpha:error:retry"]').click();
+  await until(() => alphaCard.querySelector('[data-action="reflash"]'), "alpha installed on Retry");
+  assert.equal(alphaCard.querySelector(".pack-error"), null);
+});
+

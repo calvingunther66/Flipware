@@ -3232,4 +3232,1793 @@ test("/apps/ #app-detail-dialog renders formatted .fap size and changelog from d
   assert.equal(changelogBodyEl.textContent, "");
 });
 
+test("/apps/ displays degraded-mode banner when upstream is unavailable while keeping curated apps installable", async (t) => {
+  const { document, flipper, sample } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    catalogOverride: {
+      upstream_degraded: true,
+      upstream_notice: "Official Flipper Lab catalog is temporarily unavailable. Showing Flipware-curated apps.",
+    },
+  });
+
+  const status = document.getElementById("catalog-status");
+  assert.ok(status.classList.contains("warn"));
+  assert.match(status.textContent, /Official Flipper Lab catalog is temporarily unavailable/i);
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const installBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]');
+  assert.equal(installBtn.disabled, false, "Flipware-curated apps remain installable in degraded mode");
+  installBtn.click();
+  await until(() => flipper.files.has(`${APPS_DIR}/NFC/nfc_magic.fap`), "curated app installed");
+  assert.deepEqual(flipper.files.get(`${APPS_DIR}/NFC/nfc_magic.fap`), sample.bytes.get("nfc_magic.fap"));
+});
+
+test("/apps/ renderApps preserves focus by data-focus-key and row/toolbar fallbacks across connect, disconnect, and error", async (t) => {
+  let failNextConnect = false;
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, enc.encode("\x7fELF-old-subghz"));
+      f.dirs.add(`${APPS_DIR}/GPIO`);
+      f.files.set(`${APPS_DIR}/GPIO/uart_terminal.fap`, s.bytes.get("uart_terminal.fap"));
+    },
+    requestPortImpl: async () => {
+      if (failNextConnect) {
+        failNextConnect = false;
+        throw new Error("Simulated USB failure");
+      }
+      return fakePort(flipper);
+    },
+  });
+
+  // Verify deterministic data-focus-key attributes on initial row controls
+  const dlLink = document.querySelector('[data-app-id="nfc_magic"] .app-download');
+  const detailBtn = document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger');
+  const installBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]');
+  assert.equal(dlLink.dataset.focusKey, "app:nfc_magic:download");
+  assert.equal(detailBtn.dataset.focusKey, "app:nfc_magic:detail");
+  assert.equal(installBtn.dataset.focusKey, "app:nfc_magic:install");
+
+  // 1. Focus inside #app-list while connecting -> restores exact matching key
+  dlLink.focus();
+  assert.equal(document.activeElement, dlLink);
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  assert.notEqual(document.activeElement, document.body, "connect must not drop focus to document.body");
+  assert.equal(document.activeElement.dataset.focusKey, "app:nfc_magic:download");
+
+  // Verify connected status keys (update, uninstall, open)
+  assert.equal(
+    document.querySelector('[data-app-id="subghz_remote"] [data-action="update"]')?.dataset.focusKey,
+    "app:subghz_remote:update",
+  );
+  assert.equal(
+    document.querySelector('[data-app-id="subghz_remote"] [data-action="uninstall"]')?.dataset.focusKey,
+    "app:subghz_remote:uninstall",
+  );
+  assert.equal(
+    document.querySelector('[data-app-id="uart_terminal"] [data-action="open"]')?.dataset.focusKey,
+    "app:uart_terminal:open",
+  );
+
+  // 2. Focus enabled Install button, then disconnect -> button becomes disabled so focus falls back to same row's .app-download
+  const connectedInstallBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]');
+  connectedInstallBtn.focus();
+  assert.equal(document.activeElement, connectedInstallBtn);
+
+  document.getElementById("disconnect").click();
+  await until(() => document.getElementById("disconnect").hidden, "disconnected");
+
+  assert.notEqual(document.activeElement, document.body, "disconnect must not drop focus to document.body");
+  assert.equal(
+    document.activeElement.dataset.focusKey,
+    "app:nfc_magic:download",
+    "disconnecting from now-disabled install button should fall back to same row download link",
+  );
+
+  // 3. Focus inside #app-list while connection errors -> restores matching key
+  failNextConnect = true;
+  const subDetail = document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger');
+  subDetail.focus();
+  assert.equal(document.activeElement, subDetail);
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("connect-status").classList.contains("bad"), "connect error rendered");
+
+  assert.notEqual(document.activeElement, document.body, "connect error must not drop focus to document.body");
+  assert.equal(document.activeElement.dataset.focusKey, "app:subghz_remote:detail");
+});
+
+test("/apps/ renderApps leaves focus untouched on #app-search, category buttons, and status filter buttons", async (t) => {
+  const { window, document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+  });
+
+  // Search input keeps focus while filtering
+  const search = document.getElementById("app-search");
+  search.focus();
+  search.value = "nfc";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(document.activeElement, search, "typing in #app-search must keep focus on #app-search");
+
+  search.value = "";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(document.activeElement, search);
+
+  // Category filter button keeps focus when clicked
+  const nfcCategoryBtn = document.querySelector('.category-btn[data-category="NFC"]');
+  nfcCategoryBtn.focus();
+  nfcCategoryBtn.click();
+  assert.equal(document.activeElement, nfcCategoryBtn, "clicking a category button must keep focus on that button");
+
+  // Status filter button keeps focus when clicked (connected)
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const installedFilterBtn = document.querySelector('.status-filter-btn[data-status="installed"]');
+  installedFilterBtn.focus();
+  installedFilterBtn.click();
+  assert.equal(
+    document.activeElement,
+    installedFilterBtn,
+    "clicking a status filter button must keep focus on that button",
+  );
+});
+
+test("/apps/ uninstall on installed app disables row buttons, sets aria-busy, announces progress, and survives filter round-trip", async (t) => {
+  let releaseDelete;
+  const deleteGate = new Promise((r) => (releaseDelete = r));
+  let deleteRequests = 0;
+
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/NFC`);
+      f.files.set(`${APPS_DIR}/NFC/nfc_magic.fap`, s.bytes.get("nfc_magic.fap"));
+      const origHandle = f._handle.bind(f);
+      f._handle = (m) => {
+        if (m.content === "storageDeleteRequest") {
+          deleteRequests++;
+          deleteGate.then(() => origHandle(m));
+          return;
+        }
+        return origHandle(m);
+      };
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const nfcRow = document.querySelector('[data-app-id="nfc_magic"]');
+  const uninstallBtn = nfcRow.querySelector('[data-action="uninstall"]');
+  const openBtn = nfcRow.querySelector('[data-action="open"]');
+  const dlLink = nfcRow.querySelector(".app-download");
+  assert.ok(uninstallBtn && openBtn && dlLink);
+
+  uninstallBtn.focus();
+  assert.equal(document.activeElement, uninstallBtn);
+  uninstallBtn.click();
+
+  await until(
+    () => document.querySelector('[data-app-id="nfc_magic"] .app-uninstall-btn')?.textContent === "Uninstalling…",
+    "uninstalling stage shown",
+  );
+
+  const activeUninstallBtn = document.querySelector('[data-app-id="nfc_magic"] .app-uninstall-btn');
+  const activeOpenBtn = document.querySelector('[data-app-id="nfc_magic"] .app-open-btn');
+  assert.equal(activeUninstallBtn.disabled, true, "uninstall button must be disabled while uninstalling");
+  assert.equal(activeUninstallBtn.getAttribute("aria-busy"), "true", "uninstall button must set aria-busy=true");
+  assert.equal(activeUninstallBtn.getAttribute("aria-label"), "NFC Magic: Uninstalling…");
+  assert.equal(activeUninstallBtn.dataset.action, undefined);
+  assert.equal(activeOpenBtn.disabled, true, "sibling Open on Flipper button must also be disabled while uninstalling");
+  assert.equal(activeOpenBtn.textContent, "Open on Flipper", "sibling Open on Flipper label must remain unchanged");
+  assert.equal(activeOpenBtn.getAttribute("aria-busy"), null);
+  assert.equal(document.activeElement, dlLink, "focus must transfer from row button to download link");
+
+  const polite = document.getElementById("a11y-announce-polite");
+  assert.ok(polite, "polite live region must be mounted");
+  assert.equal(polite.getAttribute("role"), "status");
+  assert.equal(polite.textContent, "NFC Magic: Uninstalling…");
+
+  // Filter away and back mid-uninstall -> restores disabled uninstall button with aria-busy="true"
+  document.querySelector('.category-btn[data-category="Sub-GHz"]').click();
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"]'), null);
+  document.querySelector('.category-btn[data-category="All"]').click();
+
+  const restoredBtn = document.querySelector('[data-app-id="nfc_magic"] .app-uninstall-btn');
+  assert.ok(restoredBtn, "uninstall button should be restored with matching class");
+  assert.equal(restoredBtn.disabled, true);
+  assert.equal(restoredBtn.getAttribute("aria-busy"), "true");
+  assert.equal(restoredBtn.textContent, "Uninstalling…");
+  assert.equal(restoredBtn.getAttribute("aria-label"), "NFC Magic: Uninstalling…");
+
+  releaseDelete();
+  await until(
+    () => document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]'),
+    "nfc_magic reconciled to Install to SD",
+  );
+
+  assert.equal(deleteRequests, 1);
+  assert.equal(flipper.files.has(`${APPS_DIR}/NFC/nfc_magic.fap`), false);
+  const reconciledBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]');
+  assert.equal(reconciledBtn.getAttribute("aria-busy"), null);
+  assert.match(polite.textContent, /NFC Magic uninstalled/i);
+});
+
+test("/apps/ uninstall on outdated app targets Uninstall without mutating Update, blocks duplicates, and announces queued uninstalls", async (t) => {
+  const staleSubBytes = enc.encode("\x7fELF-old-subghz-remote");
+  let releaseSubDelete;
+  const subDeleteGate = new Promise((r) => (releaseSubDelete = r));
+  const deletedPaths = [];
+
+  const pendingFrames = new Map();
+  let nextFrame = 1;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextFrame++;
+    pendingFrames.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    pendingFrames.delete(id);
+  };
+  t.after(() => {
+    if (prevRaf !== undefined) globalThis.requestAnimationFrame = prevRaf;
+    else delete globalThis.requestAnimationFrame;
+    if (prevCaf !== undefined) globalThis.cancelAnimationFrame = prevCaf;
+    else delete globalThis.cancelAnimationFrame;
+  });
+
+  const flushFrames = () => {
+    const callbacks = [...pendingFrames.values()];
+    pendingFrames.clear();
+    for (const cb of callbacks) cb();
+  };
+
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.dirs.add(`${APPS_DIR}/NFC`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, staleSubBytes);
+      f.files.set(`${APPS_DIR}/NFC/nfc_magic.fap`, s.bytes.get("nfc_magic.fap"));
+      const origHandle = f._handle.bind(f);
+      f._handle = (m) => {
+        if (m.content === "storageDeleteRequest") {
+          const p = m.storageDeleteRequest.path;
+          deletedPaths.push(p);
+          if (p.endsWith("/subghz_remote.fap")) {
+            subDeleteGate.then(() => origHandle(m));
+            return;
+          }
+        }
+        return origHandle(m);
+      };
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const subRow = document.querySelector('[data-app-id="subghz_remote"]');
+  const subUninstall = subRow.querySelector('[data-action="uninstall"]');
+  assert.ok(subUninstall && subRow.querySelector('[data-action="update"]'));
+
+  // First click starts uninstall and queues an animation frame
+  subUninstall.click();
+  await until(() => pendingFrames.size > 0, "uninstall progress frame scheduled");
+
+  // Second click before rAF flushes must be ignored without clearing state.progress or reconciling early
+  const preFlushUninstall = document.querySelector('[data-app-id="subghz_remote"] .app-uninstall-btn');
+  preFlushUninstall.click();
+  assert.equal(pendingFrames.size, 1, "duplicate click must not cancel pending progress frame");
+
+  // Focus the sibling Update button before flushing rAF to verify focus transfers from any row button
+  const preFlushUpdate = document.querySelector('[data-app-id="subghz_remote"] [data-action="update"]');
+  preFlushUpdate.focus();
+  assert.equal(document.activeElement, preFlushUpdate);
+
+  flushFrames();
+
+  const busyUninstall = document.querySelector('[data-app-id="subghz_remote"] .app-uninstall-btn');
+  const siblingUpdate = document.querySelector('[data-app-id="subghz_remote"] .app-install-btn');
+  const subDownload = document.querySelector('[data-app-id="subghz_remote"] .app-download');
+  assert.equal(busyUninstall.disabled, true);
+  assert.equal(busyUninstall.getAttribute("aria-busy"), "true");
+  assert.equal(busyUninstall.textContent, "Uninstalling…");
+  assert.equal(busyUninstall.getAttribute("aria-label"), "Sub-GHz Remote: Uninstalling…");
+  assert.equal(siblingUpdate.disabled, true, "Update button must be disabled while uninstalling outdated app");
+  assert.equal(siblingUpdate.textContent, "Update", "Update button label must not be overwritten with Uninstalling…");
+  assert.equal(siblingUpdate.getAttribute("aria-busy"), null);
+  assert.equal(document.activeElement, subDownload, "focus must transfer from sibling Update button to download link");
+
+  const polite = document.getElementById("a11y-announce-polite");
+  assert.equal(polite.textContent, "Sub-GHz Remote: Uninstalling…");
+
+  // Queue a second uninstall while the first is active -> polite queued announcement
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]').click();
+  assert.equal(polite.textContent, "NFC Magic queued for uninstall");
+  const queuedNfcBtn = document.querySelector('[data-app-id="nfc_magic"] .app-uninstall-btn');
+  assert.ok(queuedNfcBtn, "queued uninstall should use .app-uninstall-btn class");
+  assert.equal(queuedNfcBtn.disabled, true);
+  assert.equal(queuedNfcBtn.textContent, "Queued…");
+
+  releaseSubDelete();
+  await until(
+    () =>
+      document.querySelector('[data-app-id="subghz_remote"] [data-action="install"]') &&
+      document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]'),
+    "both uninstalls completed",
+  );
+
+  assert.deepEqual(deletedPaths, [`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, `${APPS_DIR}/NFC/nfc_magic.fap`]);
+  assert.equal(flipper.files.has(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`), false);
+  assert.equal(flipper.files.has(`${APPS_DIR}/NFC/nfc_magic.fap`), false);
+});
+
+test("/apps/ disconnecting mid-uninstall cancels pending animation frame and clears aria-busy", async (t) => {
+  const pendingFrames = new Map();
+  let nextFrame = 1;
+  const cancelledFrames = [];
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextFrame++;
+    pendingFrames.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    cancelledFrames.push(id);
+    pendingFrames.delete(id);
+  };
+  t.after(() => {
+    if (prevRaf !== undefined) globalThis.requestAnimationFrame = prevRaf;
+    else delete globalThis.requestAnimationFrame;
+    if (prevCaf !== undefined) globalThis.cancelAnimationFrame = prevCaf;
+    else delete globalThis.cancelAnimationFrame;
+  });
+
+  const { document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/NFC`);
+      f.files.set(`${APPS_DIR}/NFC/nfc_magic.fap`, s.bytes.get("nfc_magic.fap"));
+      const origHandle = f._handle.bind(f);
+      let heldDeleteId = null;
+      f._handle = (m) => {
+        if (m.content === "storageDeleteRequest") {
+          heldDeleteId = m.commandId;
+          return;
+        }
+        if (m.content === "stopSession" && heldDeleteId !== null) {
+          f._reply(heldDeleteId, undefined, { status: 1 });
+          heldDeleteId = null;
+        }
+        return origHandle(m);
+      };
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]').click();
+  await until(() => pendingFrames.size > 0, "queued uninstall animation frame");
+
+  const disconnectBtn = document.getElementById("disconnect");
+  disconnectBtn.disabled = false;
+  disconnectBtn.click();
+  await until(() => document.getElementById("connect").hidden === false, "disconnected");
+
+  assert.equal(pendingFrames.size, 0, "pending uninstall animation frame must be cancelled on disconnect");
+  assert.ok(cancelledFrames.length >= 1, "cancelAnimationFrame must be called on disconnect");
+  const rebuiltBtn = document.querySelector('[data-app-id="nfc_magic"] .app-install-btn');
+  assert.equal(rebuiltBtn.textContent, "Install to SD");
+  assert.equal(rebuiltBtn.getAttribute("aria-busy"), null, "aria-busy must be cleared after disconnect rebuild");
+
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] .app-error'), "aborted uninstall settled");
+  assert.equal(pendingFrames.size, 0, "no stale progress frames scheduled after disconnect");
+});
+
+test("/apps/ #app-detail-dialog mounts modal live regions, announces modal actions, surfaces errors once via role=alert, and restores on close", async (t) => {
+  const { window, document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const errEl = document.getElementById("app-detail-error");
+  assert.equal(errEl.getAttribute("role"), "alert", "#app-detail-error must carry role=alert");
+
+  // Open detail modal for installed app
+  const trigger = document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger');
+  trigger.focus();
+  trigger.click();
+
+  const dialog = document.getElementById("app-detail-dialog");
+  assert.ok(dialog.hasAttribute("open") || dialog.open, "detail dialog should open");
+
+  const modalPolite = dialog.querySelector('[data-a11y-announce="polite"]');
+  const modalAssertive = dialog.querySelector('[data-a11y-announce="assertive"]');
+  assert.ok(modalPolite, "modal polite live region mounted inside #app-detail-dialog");
+  assert.ok(modalAssertive, "modal assertive live region mounted inside #app-detail-dialog");
+  assert.equal(modalPolite.getAttribute("role"), "status");
+  assert.equal(modalPolite.getAttribute("aria-live"), "polite");
+  assert.equal(modalAssertive.getAttribute("role"), "alert");
+  assert.equal(modalAssertive.getAttribute("aria-live"), "assertive");
+
+  // Trigger launch from inside modal -> polite announcement routes to modal polite region and auto-opens live screen modal
+  const modalOpenBtn = dialog.querySelector('#app-detail-actions [data-action="open"]');
+  assert.ok(modalOpenBtn, "modal exposes Open on Flipper button");
+  modalOpenBtn.click();
+  await until(
+    () =>
+      /Opened Sub-GHz Remote on Flipper/i.test(modalPolite.textContent) &&
+      document.getElementById("live-screen-dialog")?.hasAttribute("open"),
+    "launch announced in modal polite live region and live screen modal opened",
+  );
+  document.querySelector("#live-screen-dialog .live-modal-close").click();
+  await until(
+    () => !flipper.streaming && !document.getElementById("live-screen-dialog")?.hasAttribute("open"),
+    "live screen modal closed before testing detail modal error",
+  );
+
+  // Trigger launch failure while modal is open -> rendered in #app-detail-error (role="alert") ONLY, not duplicated in modalAssertive
+  flipper.opts.appStartError = "ERROR_APP_SYSTEM_LOCKED";
+  dialog.querySelector('#app-detail-actions [data-action="open"]').click();
+  await until(() => !errEl.hidden && /Another app is already running/i.test(errEl.textContent), "modal error shown");
+  assert.equal(
+    modalAssertive.textContent,
+    "",
+    "modal-displayed error must not be duplicated into modal assertive live region",
+  );
+
+  // Close modal via Escape -> cleans up modal regions and restores focus + document.body routing
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(dialog.hasAttribute("open") || dialog.open, false);
+  assert.equal(dialog.querySelector('[data-a11y-announce="polite"]'), null);
+  assert.equal(dialog.querySelector('[data-a11y-announce="assertive"]'), null);
+  assert.equal(document.activeElement, trigger);
+
+  // Triggering a launch failure with modal closed announces via document.body assertive region
+  document.querySelector('[data-app-id="subghz_remote"] [data-action="open"]').click();
+  await until(
+    () => /Another app is already running/i.test(document.getElementById("a11y-announce-assertive")?.textContent || ""),
+    "closed-modal error announced via document.body assertive region",
+  );
+});
+
+test("/apps/ sets app-specific aria-label on rendered, patched, and modal Install to SD buttons", async (t) => {
+  const { document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+    },
+  });
+
+  // 1. Rendered catalog rows (disconnected / disabled) expose Install to SD: <appName>
+  const initialButtons = [...document.querySelectorAll(".app-install-btn")];
+  assert.deepEqual(
+    initialButtons.map((b) => [b.textContent, b.getAttribute("aria-label"), b.disabled]),
+    [
+      ["Install to SD", "Install to SD: Sub-GHz Remote", true],
+      ["Install to SD", "Install to SD: NFC Magic", true],
+      ["Install to SD", "Install to SD: UART Terminal", true],
+    ],
+  );
+
+  // 2. Detail modal Install to SD button exposes the same aria-label
+  document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger').click();
+  const modalInstallBtn = document.querySelector("#app-detail-actions .app-install-btn");
+  assert.ok(modalInstallBtn, "detail modal should render Install to SD button");
+  assert.equal(modalInstallBtn.textContent, "Install to SD");
+  assert.equal(modalInstallBtn.getAttribute("aria-label"), "Install to SD: NFC Magic");
+
+  // 3. Connect and uninstall Sub-GHz Remote -> patchAppRow rebuilds Install to SD with aria-label
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const nfcConnectedBtn = document.querySelector('[data-app-id="nfc_magic"] .app-install-btn');
+  assert.equal(nfcConnectedBtn.disabled, false);
+  assert.equal(nfcConnectedBtn.textContent, "Install to SD");
+  assert.equal(nfcConnectedBtn.getAttribute("aria-label"), "Install to SD: NFC Magic");
+
+  document.querySelector('[data-app-id="subghz_remote"] [data-action="uninstall"]').click();
+  await until(
+    () => document.querySelector('[data-app-id="subghz_remote"] [data-action="install"]'),
+    "subghz_remote patched back to Install to SD",
+  );
+  const patchedBtn = document.querySelector('[data-app-id="subghz_remote"] .app-install-btn');
+  assert.equal(patchedBtn.textContent, "Install to SD");
+  assert.equal(patchedBtn.getAttribute("aria-label"), "Install to SD: Sub-GHz Remote");
+});
+
+test("/apps/ omits aria-label on Install to SD button when app name, id, and file are empty", async (t) => {
+  const { document } = await openPage(t, {
+    catalogOverride: {
+      apps: [
+        {
+          id: "",
+          name: "",
+          category: "Misc",
+          sd_category: "Misc",
+          version: "1.0",
+          api_version: "88.3",
+          description: "Nameless test entry.",
+          file: "",
+        },
+      ],
+    },
+  });
+
+  const btn = document.querySelector(".app-install-btn");
+  assert.ok(btn, "install button should render for nameless entry");
+  assert.equal(btn.textContent, "Install to SD");
+  assert.equal(btn.getAttribute("aria-label"), null);
+});
+
+test("/apps/ hydrates initial filters from URL, syncs changes, omits defaults, and preserves unrelated params", async (t) => {
+  const { window, document } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?category=NFC&q=magic&sort=name&utm_source=docs#top",
+    expectedAppCount: 1,
+  });
+
+  // Initial controls and rendered list hydrated from URL
+  assert.equal(document.getElementById("app-search").value, "magic");
+  assert.equal(document.getElementById("app-sort").value, "name");
+  const nfcBtn = document.querySelector('.category-btn[data-category="NFC"]');
+  assert.equal(nfcBtn.classList.contains("active"), true);
+  assert.equal(nfcBtn.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["nfc_magic"],
+  );
+
+  // Reset filters to defaults -> default params omitted, unrelated utm_source and hash preserved
+  const search = document.getElementById("app-search");
+  search.value = "";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  document.querySelector('.category-btn[data-category="All"]').click();
+  const sort = document.getElementById("app-sort");
+  sort.value = "popular";
+  sort.dispatchEvent(new window.Event("change", { bubbles: true }));
+
+  assert.equal(window.location.search, "?utm_source=docs");
+  assert.equal(window.location.hash, "#top");
+  assert.equal(document.querySelectorAll(".app-row").length, 3);
+
+  // Applying non-default filters writes them back while preserving utm_source
+  document.querySelector('.category-btn[data-category="GPIO"]').click();
+  search.value = "uart";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  sort.value = "updated";
+  sort.dispatchEvent(new window.Event("change", { bubbles: true }));
+
+  const params = new URLSearchParams(window.location.search);
+  assert.equal(params.get("category"), "GPIO");
+  assert.equal(params.get("q"), "uart");
+  assert.equal(params.get("sort"), "updated");
+  assert.equal(params.get("utm_source"), "docs");
+  assert.equal(params.has("status"), false);
+  assert.equal(params.has("app"), false);
+});
+
+test("/apps/ deep-links ?app= modal on load, syncs ?app= on open/close, and ignores unknown ?app= IDs", async (t) => {
+  const { window, document } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?app=nfc_magic",
+  });
+
+  const dialog = document.getElementById("app-detail-dialog");
+  assert.equal(dialog.hasAttribute("open"), true, "deep-linked ?app= should open detail dialog");
+  assert.equal(document.getElementById("app-detail-title").textContent, "NFC Magic");
+  assert.equal(new URLSearchParams(window.location.search).get("app"), "nfc_magic");
+
+  // Closing modal removes ?app= from URL
+  document.getElementById("app-detail-close").click();
+  assert.equal(dialog.hasAttribute("open"), false);
+  assert.equal(window.location.search, "");
+
+  // Clicking another app opens modal and writes ?app=
+  document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger').click();
+  assert.equal(dialog.hasAttribute("open"), true);
+  assert.equal(new URLSearchParams(window.location.search).get("app"), "subghz_remote");
+
+  // Unknown ?app= ID on load does not throw or open an empty modal
+  const { document: docUnknown } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?app=does_not_exist",
+  });
+  const unknownDialog = docUnknown.getElementById("app-detail-dialog");
+  assert.equal(unknownDialog.hasAttribute("open"), false, "unknown ?app= must not open modal");
+  assert.equal(docUnknown.querySelectorAll(".app-row").length, 3);
+});
+
+test("/apps/ handles popstate transitions for filters and detail modal", async (t) => {
+  const { window, document } = await openPage(t);
+  const dialog = document.getElementById("app-detail-dialog");
+
+  // Navigate to filtered view + open modal via popstate
+  window.history.pushState(null, "", "/apps/?category=Sub-GHz&q=remote&sort=name&app=subghz_remote");
+  window.dispatchEvent(new window.PopStateEvent("popstate"));
+
+  assert.equal(document.getElementById("app-search").value, "remote");
+  assert.equal(document.getElementById("app-sort").value, "name");
+  assert.equal(document.querySelector('.category-btn[data-category="Sub-GHz"]').classList.contains("active"), true);
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["subghz_remote"],
+  );
+  assert.equal(dialog.hasAttribute("open"), true);
+  assert.equal(document.getElementById("app-detail-title").textContent, "Sub-GHz Remote");
+
+  // Switch open modal to another app via popstate
+  window.history.pushState(null, "", "/apps/?app=nfc_magic");
+  window.dispatchEvent(new window.PopStateEvent("popstate"));
+
+  assert.equal(document.getElementById("app-search").value, "");
+  assert.equal(document.querySelector('.category-btn[data-category="All"]').classList.contains("active"), true);
+  assert.equal(document.querySelectorAll(".app-row").length, 3);
+  assert.equal(dialog.hasAttribute("open"), true);
+  assert.equal(document.getElementById("app-detail-title").textContent, "NFC Magic");
+
+  // Navigate back to clean /apps/ via popstate -> closes modal
+  window.history.pushState(null, "", "/apps/");
+  window.dispatchEvent(new window.PopStateEvent("popstate"));
+
+  assert.equal(dialog.hasAttribute("open"), false);
+  assert.equal(document.querySelectorAll(".app-row").length, 3);
+});
+
+test("/apps/ ignores unknown params, defers ?status= until Flipper connects, clears ?status= on disconnect, and tolerates restricted history", async (t) => {
+  // Unknown category/sort/status fall back cleanly to defaults
+  const { document: fallbackDoc } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?category=NotACategory&sort=invalid&status=bogus",
+  });
+  assert.equal(fallbackDoc.getElementById("app-sort").value, "popular");
+  assert.equal(fallbackDoc.querySelector('.category-btn[data-category="All"]').classList.contains("active"), true);
+  assert.equal(fallbackDoc.querySelectorAll(".app-row").length, 3);
+
+  // ?status=installed is ignored while disconnected so visitors see all apps, then applies on connect and clears on disconnect
+  const { window, document } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?status=installed",
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/NFC`);
+      f.files.set(`${APPS_DIR}/NFC/nfc_magic.fap`, s.bytes.get("nfc_magic.fap"));
+    },
+  });
+
+  // Disconnected: all 3 apps are shown instead of an empty list
+  assert.equal(document.querySelectorAll(".app-row").length, 3);
+
+  // Connect Flipper -> deferred ?status=installed activates automatically
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["nfc_magic"],
+  );
+  assert.equal(new URLSearchParams(window.location.search).get("status"), "installed");
+
+  // Switch status to all -> omits ?status=
+  document.querySelector('.status-filter-btn[data-status="all"]').click();
+  assert.equal(new URLSearchParams(window.location.search).has("status"), false);
+
+  // Switch back to installed, then disconnect -> clearSessionState removes ?status=
+  document.querySelector('.status-filter-btn[data-status="installed"]').click();
+  assert.equal(new URLSearchParams(window.location.search).get("status"), "installed");
+
+  document.getElementById("disconnect").click();
+  await until(() => document.getElementById("connect").hidden === false, "disconnected");
+  assert.equal(new URLSearchParams(window.location.search).has("status"), false);
+  assert.equal(document.querySelectorAll(".app-row").length, 3);
+
+  // Restricted browser where history.replaceState throws does not break filter/modal actions
+  window.history.replaceState = () => {
+    throw new Error("SecurityError");
+  };
+  document.querySelector('.category-btn[data-category="NFC"]').click();
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["nfc_magic"],
+  );
+  document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger').click();
+  assert.equal(document.getElementById("app-detail-dialog").hasAttribute("open"), true);
+});
+
+test("/apps/ detail modal Copy link copies shareable ?app= URL and handles clipboard errors", async (t) => {
+  const { window, document } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?category=NFC&utm_source=docs",
+    expectedAppCount: 1,
+  });
+
+  const copied = [];
+  let failCopy = false;
+  Object.defineProperty(window.navigator, "clipboard", {
+    value: {
+      writeText: async (text) => {
+        if (failCopy) throw new Error("NotAllowedError");
+        copied.push(text);
+      },
+    },
+    configurable: true,
+  });
+
+  document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger').click();
+  const copyBtn = document.getElementById("app-detail-copy-link");
+  const live = document.getElementById("app-detail-copy-status");
+  assert.ok(copyBtn, "Copy link button rendered in #app-detail-actions");
+  assert.ok(live, "polite live region exists in #app-detail-dialog");
+  assert.equal(live.getAttribute("role"), "status");
+  assert.equal(live.getAttribute("aria-live"), "polite");
+  assert.equal(copyBtn.getAttribute("aria-label"), "Copy link to NFC Magic");
+
+  copyBtn.click();
+  await until(() => copyBtn.textContent === "Copied", "copy link succeeded");
+  assert.deepEqual(copied, ["https://flipware-fw.dev/apps/?app=nfc_magic"]);
+  assert.match(live.textContent, /Link to NFC Magic copied to clipboard/i);
+
+  // Rejected clipboard write announces failure and restores button label
+  failCopy = true;
+  copyBtn.click();
+  await until(() => /Copy failed/i.test(live.textContent), "copy failure announced");
+  assert.equal(copyBtn.textContent, "Copy link");
+
+  // Missing clipboard API announces failure gracefully
+  Object.defineProperty(window.navigator, "clipboard", {
+    value: undefined,
+    configurable: true,
+  });
+  live.textContent = "";
+  copyBtn.click();
+  assert.match(live.textContent, /Copy failed/i);
+});
+
+test("/apps/ detail modal preserves focus across action rebuilds during install and launch", async (t) => {
+  let releaseDownload;
+  const downloadGate = new Promise((r) => (releaseDownload = r));
+  let releaseStartApp;
+  const startAppGate = new Promise((r) => (releaseStartApp = r));
+
+  const { document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f) => {
+      const origHandle = f._handle.bind(f);
+      f._handle = (m) => {
+        if (m.content === "appStartRequest") {
+          startAppGate.then(() => origHandle(m));
+          return;
+        }
+        return origHandle(m);
+      };
+    },
+    fetchOverride: async (url, init, { defaultFetch }) => {
+      if (String(url) === "/api/apps/download/flpw-003/nfc_magic.fap") {
+        await downloadGate;
+      }
+      return defaultFetch(url, init);
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Start installing nfc_magic so the queue is busy and subghz_remote will enter the Queued… state
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+
+  const trigger = document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger');
+  trigger.focus();
+  trigger.click();
+
+  const dialog = document.getElementById("app-detail-dialog");
+  assert.ok(dialog.hasAttribute("open") || dialog.open, "detail dialog should open");
+
+  // Modal download link exposes a deterministic data-focus-key
+  const modalDownload = document.querySelector("#app-detail-actions .app-detail-download");
+  assert.ok(modalDownload, "modal should render .app-detail-download");
+  assert.equal(modalDownload.dataset.focusKey, "detail:subghz_remote:download");
+
+  // Focusing Install to SD and clicking it queues the app (disabling the button) -> focus transfers to .app-detail-download
+  const modalInstall = document.querySelector('#app-detail-actions [data-action="install"]');
+  assert.ok(modalInstall && !modalInstall.disabled, "Install to SD should be enabled");
+  modalInstall.focus();
+  assert.equal(document.activeElement, modalInstall);
+  modalInstall.click();
+
+  const queuedBtn = document.querySelector("#app-detail-actions .app-install-btn");
+  assert.equal(queuedBtn?.disabled, true, "modal install button should enter disabled Queued… state");
+  assert.equal(queuedBtn?.textContent, "Queued…");
+  const rebuiltDownload = document.querySelector("#app-detail-actions .app-detail-download");
+  assert.equal(
+    document.activeElement,
+    rebuiltDownload,
+    "focus must move to .app-detail-download instead of document.body when modal install button disables",
+  );
+
+  // When install finishes while focus is on .app-detail-download, focus stays on the rebuilt .app-detail-download
+  releaseDownload();
+  await until(
+    () => document.querySelector('#app-detail-actions [data-action="open"]'),
+    "modal actions reconciled to installed state",
+  );
+  const postInstallDownload = document.querySelector("#app-detail-actions .app-detail-download");
+  assert.equal(
+    document.activeElement,
+    postInstallDownload,
+    "focus on .app-detail-download must survive modal action rebuild by data-focus-key",
+  );
+
+  // Focusing Open on Flipper and launching disables the button -> focus transfers to .app-detail-download
+  const modalOpen = document.querySelector('#app-detail-actions [data-action="open"]');
+  modalOpen.focus();
+  assert.equal(document.activeElement, modalOpen);
+  modalOpen.click();
+
+  const duringLaunchDownload = document.querySelector("#app-detail-actions .app-detail-download");
+  assert.equal(
+    document.activeElement,
+    duringLaunchDownload,
+    "focus must transfer to .app-detail-download while Open on Flipper is disabled during launch",
+  );
+
+  // Move focus outside #app-detail-actions (to #app-detail-desc) and finish launch ->
+  // action rebuild preserves #app-detail-desc as opener, then auto-opened remote modal takes focus
+  // and returns it cleanly to #app-detail-desc on close.
+  const descEl = document.getElementById("app-detail-desc");
+  descEl.focus();
+  assert.equal(document.activeElement, descEl);
+  releaseStartApp();
+  await until(
+    () =>
+      document.querySelector('#app-detail-actions [data-action="open"]')?.disabled === false &&
+      document.getElementById("live-screen-dialog")?.hasAttribute("open"),
+    "launch finished, modal actions re-enabled, and live screen modal auto-opened",
+  );
+  const liveDialog = document.getElementById("live-screen-dialog");
+  assert.equal(
+    document.activeElement,
+    liveDialog.querySelector(".live-modal-close"),
+    "focus should move into the auto-opened live screen modal",
+  );
+  liveDialog.querySelector(".live-modal-close").click();
+  await until(() => !liveDialog.hasAttribute("open"), "live screen modal closed");
+  assert.equal(
+    document.activeElement,
+    descEl,
+    "closing the auto-opened live screen modal must return focus cleanly to #app-detail-desc",
+  );
+});
+
+test("/apps/ detail modal restores focus across in-place sort, detached trigger data-focus-key, and toolbar fallback", async (t) => {
+  const { window, document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+  });
+
+  const dialog = document.getElementById("app-detail-dialog");
+  const originalTrigger = document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger');
+  originalTrigger.focus();
+  originalTrigger.click();
+  assert.ok(dialog.hasAttribute("open") || dialog.open, "detail dialog should open");
+
+  // Sorting reconciles rows in place while modal is open; closing restores focus to the trigger
+  const sortEl = document.getElementById("app-sort");
+  sortEl.value = "name";
+  sortEl.dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.equal(originalTrigger.isConnected, true, "in-place sort keeps original trigger connected");
+
+  document.getElementById("app-detail-close").click();
+  assert.equal(dialog.hasAttribute("open") || dialog.open, false, "detail dialog should close");
+  assert.equal(
+    document.activeElement,
+    originalTrigger,
+    "closing modal after in-place sort must restore focus to app:nfc_magic:detail trigger",
+  );
+
+  // Re-open the modal (verifies dialog.hidden was cleared) and filter out nfc_magic while open
+  originalTrigger.click();
+  assert.ok(dialog.hasAttribute("open") || dialog.open, "detail dialog should re-open cleanly");
+  assert.equal(dialog.hidden, false, "re-opened dialog must not remain hidden");
+
+  document.querySelector('.category-btn[data-category="Sub-GHz"]').click();
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"]'), null, "nfc_magic filtered out");
+
+  // Close with Escape -> falls back to #app-search (since status bar is hidden while disconnected)
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(dialog.hasAttribute("open") || dialog.open, false, "detail dialog should close on Escape");
+  assert.equal(
+    document.activeElement,
+    document.getElementById("app-search"),
+    "closing modal when trigger app is filtered out must fall back to appToolbarFallbacks()",
+  );
+
+  // If the trigger node is detached and replaced by a new node with the same data-focus-key,
+  // closing the modal restores focus to the replacement via data-focus-key
+  document.querySelector('.category-btn[data-category="All"]').click();
+  originalTrigger.focus();
+  originalTrigger.click();
+  assert.ok(dialog.hasAttribute("open") || dialog.open, "detail dialog should open before trigger replacement");
+  const replacementTrigger = originalTrigger.cloneNode(true);
+  originalTrigger.replaceWith(replacementTrigger);
+  assert.equal(originalTrigger.isConnected, false, "original trigger must be detached after replacement");
+
+  document.getElementById("app-detail-close").click();
+  assert.equal(dialog.hasAttribute("open") || dialog.open, false, "detail dialog should close");
+  assert.equal(
+    document.activeElement,
+    replacementTrigger,
+    "closing modal when trigger is detached must restore focus by data-focus-key",
+  );
+});
+
+test("/apps/ reuses cached .app-row DOM nodes across filter, sort, search, connect, disconnect, and detached re-mount", async (t) => {
+  const { window, document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/NFC`);
+      f.files.set(`${APPS_DIR}/NFC/nfc_magic.fap`, s.bytes.get("nfc_magic.fap"));
+    },
+  });
+
+  const subRow = document.querySelector('[data-app-id="subghz_remote"]');
+  const nfcRow = document.querySelector('[data-app-id="nfc_magic"]');
+  const uartRow = document.querySelector('[data-app-id="uart_terminal"]');
+  assert.ok(subRow && nfcRow && uartRow);
+
+  // 1. Sort change reorders in place without recreating rows
+  const sortEl = document.getElementById("app-sort");
+  sortEl.value = "name";
+  sortEl.dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")],
+    [nfcRow, subRow, uartRow],
+    "sort must reuse exact .app-row DOM nodes",
+  );
+
+  // 2. Category filter detaches unmatched rows and re-mounts the same nodes when cleared
+  document.querySelector('.category-btn[data-category="NFC"]').click();
+  assert.deepEqual([...document.querySelectorAll(".app-row")], [nfcRow]);
+  document.querySelector('.category-btn[data-category="All"]').click();
+  assert.deepEqual([...document.querySelectorAll(".app-row")], [nfcRow, subRow, uartRow]);
+
+  // 3. Search reuses cached rows
+  const search = document.getElementById("app-search");
+  search.value = "uart";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await until(() => document.querySelectorAll(".app-row").length === 1, "debounced search rendered");
+  assert.equal(document.querySelector('[data-app-id="uart_terminal"]'), uartRow);
+  search.value = "";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await until(() => document.querySelectorAll(".app-row").length === 3, "cleared search rendered");
+  assert.deepEqual([...document.querySelectorAll(".app-row")], [nfcRow, subRow, uartRow]);
+
+  // 4. Connect patches mounted rows in place (same node identity, updated badges & actions)
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"]'), nfcRow);
+  assert.equal(document.querySelector('[data-app-id="subghz_remote"]'), subRow);
+  assert.equal(document.querySelector('[data-app-id="uart_terminal"]'), uartRow);
+  assert.equal(nfcRow.querySelector(".app-badge-installed")?.textContent, "Installed");
+  assert.ok(nfcRow.querySelector('[data-action="uninstall"]'));
+  assert.equal(subRow.querySelector('[data-action="install"]')?.disabled, false);
+
+  // 5. Row detached by reconcileRowAfterAction is patched when it re-enters view
+  document.querySelector('.status-filter-btn[data-status="installed"]').click();
+  assert.deepEqual([...document.querySelectorAll(".app-row")], [nfcRow]);
+  nfcRow.querySelector('[data-action="uninstall"]').click();
+  await until(() => document.querySelectorAll(".app-row").length === 0, "nfc_magic detached after uninstall");
+  document.querySelector('.status-filter-btn[data-status="all"]').click();
+  assert.deepEqual([...document.querySelectorAll(".app-row")], [nfcRow, subRow, uartRow]);
+  assert.equal(nfcRow.querySelector(".app-badge-installed"), null, "re-mounted row must clear Installed badge");
+  assert.ok(nfcRow.querySelector('[data-action="install"]'), "re-mounted row must restore Install button");
+
+  // 6. Disconnect patches mounted rows in place
+  document.getElementById("disconnect").click();
+  await until(() => document.getElementById("disconnect").hidden, "disconnected");
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"]'), nfcRow);
+  assert.equal(document.querySelector('[data-app-id="subghz_remote"]'), subRow);
+  assert.equal(document.querySelector('[data-app-id="uart_terminal"]'), uartRow);
+  assert.equal(nfcRow.querySelector('[data-action="install"]')?.disabled, true);
+});
+
+test("/apps/ debounces #app-search input, cancels pending timer on immediate filter/sort, preserves focus, and keeps 300ms polite announcement delay", async (t) => {
+  const { window, document } = await openPage(t);
+
+  const appList = document.getElementById("app-list");
+  let listMutations = 0;
+  const observer = new window.MutationObserver(() => {
+    listMutations++;
+  });
+  observer.observe(appList, { childList: true });
+  t.after(() => observer.disconnect());
+
+  // Rapid typing must coalesce into a single debounced DOM update after ~100ms
+  const search = document.getElementById("app-search");
+  search.focus();
+  for (const val of ["n", "nf", "nfc"]) {
+    search.value = val;
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  }
+
+  // Immediately after typing, list has not yet re-rendered and focus remains in search
+  assert.equal(document.querySelectorAll(".app-row").length, 3, "debounced search must not render synchronously");
+  assert.equal(listMutations, 0);
+  assert.equal(document.activeElement, search);
+
+  // Wait for 100ms search debounce (plus margin); list updates once, polite announcement still pending (~200ms remaining)
+  await until(() => document.querySelectorAll(".app-row").length === 1, "coalesced search rendered");
+  assert.equal(listMutations, 1, "rapid keystrokes must coalesce into a single list mutation");
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"]')?.dataset.appId, "nfc_magic");
+
+  const polite = document.getElementById("a11y-announce-polite");
+  assert.ok(polite);
+  assert.equal(polite.textContent, "", "polite announcement must still wait for total ~300ms delay");
+
+  await new Promise((r) => setTimeout(r, 250));
+  assert.match(polite.textContent, /Showing 1 app.*nfc/i);
+
+  // Typing and immediately clicking a category button must cancel the pending debounce timer and render with latest query
+  listMutations = 0;
+  search.value = "sub";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  document.querySelector('.category-btn[data-category="Sub-GHz"]').click();
+  assert.deepEqual(
+    [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId),
+    ["subghz_remote"],
+    "immediate category click must render immediately using latest state.query",
+  );
+  // Flush the MutationObserver microtask from the immediate click before waiting
+  await Promise.resolve();
+  const mutationsAfterClick = listMutations;
+  assert.equal(mutationsAfterClick, 1, "immediate category click should produce one list mutation");
+
+  // Wait past the 100ms debounce window to confirm no duplicate stale timer fires
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(listMutations, mutationsAfterClick, "cancelled search timer must not trigger a second render");
+
+  // Preserves data-focus-key when sorting while focus is inside #app-list
+  document.querySelector('.category-btn[data-category="All"]').click();
+  search.value = "";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await until(() => document.querySelectorAll(".app-row").length === 3, "all rows restored");
+
+  const detailBtn = document.querySelector('[data-app-id="uart_terminal"] .app-detail-trigger');
+  detailBtn.focus();
+  assert.equal(document.activeElement, detailBtn);
+
+  const sortEl = document.getElementById("app-sort");
+  sortEl.value = "name";
+  sortEl.dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.equal(document.activeElement, detailBtn, "focus must stay on same data-focus-key control after in-place sort");
+});
+
+test("/apps/ #live-screen-btn toggles on connect/disconnect, opens remote modal, and transfers focus on disconnect", async (t) => {
+  const { document, flipper, canvasOps } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+  });
+
+  const liveBtn = document.getElementById("live-screen-btn");
+  assert.ok(liveBtn, "#live-screen-btn should exist in .device-bar-actions");
+  assert.equal(liveBtn.hidden, true, "#live-screen-btn hidden while disconnected");
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+  assert.equal(flipper.streaming, false, "must not auto-stream on connect");
+  assert.equal(liveBtn.hidden, false, "#live-screen-btn visible when connected");
+  assert.equal(liveBtn.disabled, false, "#live-screen-btn enabled when connected and idle");
+
+  liveBtn.focus();
+  liveBtn.click();
+  await until(() => flipper.streaming && canvasOps.putImageData.length >= 1, "stream started on modal open");
+  const liveDialog = document.getElementById("live-screen-dialog");
+  assert.equal(liveDialog.hasAttribute("open"), true, "live screen modal opened");
+
+  liveDialog.querySelector(".live-modal-close").click();
+  await until(() => !flipper.streaming && !liveDialog.hasAttribute("open"), "stream stopped on modal close");
+  assert.equal(document.activeElement, liveBtn, "focus returns to #live-screen-btn on modal close");
+
+  // Disconnecting while #live-screen-btn is focused transfers focus to #connect
+  liveBtn.focus();
+  assert.equal(document.activeElement, liveBtn);
+  document.getElementById("disconnect").click();
+  await until(() => document.getElementById("connect").hidden === false, "disconnected");
+  assert.equal(liveBtn.hidden, true, "#live-screen-btn hidden after disconnect");
+  assert.equal(document.activeElement, document.getElementById("connect"), "focus transferred from #live-screen-btn to #connect");
+});
+
+test("/apps/ launchApp auto-opens live screen modal and restores focus to triggering control or #live-screen-btn", async (t) => {
+  const { document, flipper, canvasOps } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Click Open on Flipper without prior focus -> opener falls back to #live-screen-btn
+  const openBtn = document.querySelector('[data-app-id="subghz_remote"] [data-action="open"]');
+  openBtn.click();
+  await until(
+    () =>
+      flipper.startedApps.length === 1 &&
+      flipper.streaming &&
+      canvasOps.putImageData.length >= 1 &&
+      document.getElementById("live-screen-dialog")?.hasAttribute("open"),
+    "launch auto-opened live screen modal and started stream",
+  );
+  const liveDialog = document.getElementById("live-screen-dialog");
+  assert.equal(document.activeElement, liveDialog.querySelector(".live-modal-close"));
+
+  liveDialog.querySelector(".live-modal-close").click();
+  await until(() => !flipper.streaming && !liveDialog.hasAttribute("open"), "live screen modal closed");
+  assert.equal(
+    document.activeElement,
+    document.getElementById("live-screen-btn"),
+    "focus falls back to #live-screen-btn when opener was document.body",
+  );
+
+  // Focusing Open on Flipper before launch transfers focus to .app-download during launch; closing returns focus there
+  const openBtn2 = document.querySelector('[data-app-id="subghz_remote"] [data-action="open"]');
+  openBtn2.focus();
+  openBtn2.click();
+  await until(
+    () => flipper.startedApps.length === 2 && flipper.streaming && liveDialog.hasAttribute("open"),
+    "second launch auto-opened live screen modal",
+  );
+  liveDialog.querySelector(".live-modal-close").click();
+  await until(() => !flipper.streaming && !liveDialog.hasAttribute("open"), "live screen modal closed again");
+  assert.equal(
+    document.activeElement,
+    document.querySelector('[data-app-id="subghz_remote"] .app-download'),
+    "focus returns to the row control that held focus when remote modal opened",
+  );
+});
+
+test("/apps/ Escape over stacked #app-detail-dialog closes only #live-screen-dialog, and disconnect cleans up focus", async (t) => {
+  const { window, document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  const detailTrigger = document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger');
+  detailTrigger.focus();
+  detailTrigger.click();
+  const detailDialog = document.getElementById("app-detail-dialog");
+  assert.equal(detailDialog.hasAttribute("open"), true, "detail dialog opened");
+
+  const modalOpenBtn = detailDialog.querySelector('#app-detail-actions [data-action="open"]');
+  modalOpenBtn.focus();
+  modalOpenBtn.click();
+  await until(
+    () => flipper.streaming && document.getElementById("live-screen-dialog")?.hasAttribute("open"),
+    "live screen modal opened over detail dialog",
+  );
+  const liveDialog = document.getElementById("live-screen-dialog");
+
+  // Document Escape keydown while remote modal is open must NOT close #app-detail-dialog
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(detailDialog.hasAttribute("open"), true, "#app-detail-dialog must stay open when remote modal is open");
+
+  // Native dialog cancel event on #live-screen-dialog closes only #live-screen-dialog
+  liveDialog.dispatchEvent(new window.Event("cancel", { cancelable: true }));
+  await until(() => !flipper.streaming && !liveDialog.hasAttribute("open"), "live screen modal closed on cancel");
+  assert.equal(detailDialog.hasAttribute("open"), true, "#app-detail-dialog remains open after closing live screen modal");
+  assert.equal(
+    document.activeElement,
+    detailDialog.querySelector("#app-detail-actions .app-detail-download"),
+    "focus returns inside #app-detail-dialog",
+  );
+
+  // Re-open live screen modal over #app-detail-dialog, then disconnect -> closes remote modal without stranding focus
+  detailDialog.querySelector('#app-detail-actions [data-action="open"]').click();
+  await until(() => flipper.streaming && liveDialog.hasAttribute("open"), "live screen modal re-opened");
+  document.getElementById("disconnect").click();
+  await until(() => document.getElementById("connect").hidden === false && !liveDialog.hasAttribute("open"), "disconnected");
+  assert.equal(flipper.streaming, false, "stream stopped on disconnect");
+  assert.equal(liveDialog.hasAttribute("open"), false, "live screen modal closed on disconnect");
+  assert.notEqual(document.activeElement, document.body, "focus must not be stranded on document.body");
+  assert.equal(document.activeElement?.hidden, false, "restored focus target must not be hidden");
+});
+
+test("/apps/ PackQueue install and uninstall transfers pause and resume live screen streaming", async (t) => {
+  let releaseDownload;
+  const downloadGate = new Promise((r) => (releaseDownload = r));
+  let releaseDelete;
+  const deleteGate = new Promise((r) => (releaseDelete = r));
+
+  const { document, flipper, canvasOps } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f) => {
+      const origHandle = f._handle.bind(f);
+      f._handle = (m) => {
+        if (m.content === "storageDeleteRequest") {
+          deleteGate.then(() => origHandle(m));
+          return;
+        }
+        return origHandle(m);
+      };
+    },
+    fetchOverride: async (url, init, { defaultFetch }) => {
+      if (String(url) === "/api/apps/download/flpw-003/nfc_magic.fap") {
+        await downloadGate;
+      }
+      return defaultFetch(url, init);
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Open live screen modal so streaming is active
+  document.getElementById("live-screen-btn").click();
+  await until(() => flipper.streaming && canvasOps.putImageData.length >= 1, "live screen streaming");
+
+  // Enqueue install -> pauses stream and disables #live-screen-btn
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(() => !flipper.streaming, "stream paused during install");
+  assert.equal(document.getElementById("live-screen-btn").disabled, true, "#live-screen-btn disabled during transfer");
+  assert.ok(flipper.received.some((m) => m.content === "guiStopScreenStreamRequest"));
+
+  // Finish install -> resumes stream
+  releaseDownload();
+  await until(
+    () =>
+      document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]') &&
+      flipper.streaming &&
+      document.getElementById("live-screen-btn").disabled === false,
+    "install finished and stream resumed",
+  );
+
+  // Enqueue uninstall -> pauses stream again
+  const stopsBeforeUninstall = flipper.received.filter((m) => m.content === "guiStopScreenStreamRequest").length;
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]').click();
+  await until(
+    () =>
+      !flipper.streaming &&
+      flipper.received.filter((m) => m.content === "guiStopScreenStreamRequest").length > stopsBeforeUninstall,
+    "stream paused during uninstall",
+  );
+
+  // Finish uninstall -> resumes stream
+  releaseDelete();
+  await until(
+    () =>
+      document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]') &&
+      flipper.streaming,
+    "uninstall finished and stream resumed",
+  );
+
+  document.querySelector("#live-screen-dialog .live-modal-close").click();
+  await until(() => !flipper.streaming, "stream stopped on cleanup");
+});
+
+test("/apps/ ERROR_APP_SYSTEM_LOCKED renders Open Live Screen recovery button in row and detail modal", async (t) => {
+  const { document, flipper, canvasOps } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+      appStartError: "ERROR_APP_SYSTEM_LOCKED",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Launch from app row -> fails with ERROR_APP_SYSTEM_LOCKED and renders Open Live Screen recovery button
+  document.querySelector('[data-app-id="subghz_remote"] [data-action="open"]').click();
+  await until(
+    () => document.querySelector('[data-app-id="subghz_remote"] .app-error button'),
+    "row locked error recovery button rendered",
+  );
+  const rowRecoveryBtn = document.querySelector('[data-app-id="subghz_remote"] .app-error button');
+  assert.equal(rowRecoveryBtn.textContent, "Open Live Screen");
+  assert.equal(document.getElementById("live-screen-dialog"), null, "live screen modal does not auto-open on launch error");
+
+  // Clicking row recovery button opens live screen modal without opening detail dialog
+  rowRecoveryBtn.focus();
+  rowRecoveryBtn.click();
+  await until(
+    () => flipper.streaming && canvasOps.putImageData.length >= 1 && document.getElementById("live-screen-dialog")?.hasAttribute("open"),
+    "live screen opened from row recovery button",
+  );
+  assert.equal(document.getElementById("app-detail-dialog").hasAttribute("open"), false, "row recovery click must not open detail modal");
+  const liveDialog = document.getElementById("live-screen-dialog");
+  liveDialog.querySelector(".live-modal-close").click();
+  await until(() => !flipper.streaming && !liveDialog.hasAttribute("open"), "live screen closed");
+  assert.equal(document.activeElement, rowRecoveryBtn, "focus returns to row recovery button on close");
+
+  // Open detail modal -> #app-detail-error also shows Open Live Screen recovery button
+  document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger').click();
+  const detailDialog = document.getElementById("app-detail-dialog");
+  assert.equal(detailDialog.hasAttribute("open"), true);
+  const modalRecoveryBtn = document.querySelector("#app-detail-error button");
+  assert.ok(modalRecoveryBtn, "detail modal error should render Open Live Screen button");
+  assert.equal(modalRecoveryBtn.textContent, "Open Live Screen");
+
+  modalRecoveryBtn.focus();
+  modalRecoveryBtn.click();
+  await until(() => flipper.streaming && liveDialog.hasAttribute("open"), "live screen opened from detail modal recovery button");
+  liveDialog.querySelector(".live-modal-close").click();
+  await until(() => !flipper.streaming && !liveDialog.hasAttribute("open"), "live screen closed");
+  assert.equal(document.activeElement, modalRecoveryBtn, "focus returns to detail modal recovery button");
+
+  // Disconnect -> removes Open Live Screen and Retry buttons from row and detail modal while keeping Dismiss
+  document.getElementById("disconnect").click();
+  await until(() => document.getElementById("connect").hidden === false, "disconnected");
+  assert.equal(document.querySelector('[data-app-id="subghz_remote"] .app-error .app-error-live-screen'), null, "row Open Live Screen button hidden after disconnect");
+  assert.equal(document.querySelector("#app-detail-error .app-error-live-screen"), null, "detail modal Open Live Screen button hidden after disconnect");
+  assert.equal(document.querySelector('[data-app-id="subghz_remote"] .app-error [data-focus-key$=":retry"]'), null, "row Retry button hidden after disconnect");
+  assert.equal(document.querySelector('#app-detail-error [data-focus-key$=":retry"]'), null, "detail modal Retry button hidden after disconnect");
+  const modalDismissAfterDisconnect = document.querySelector('#app-detail-error [data-focus-key$=":dismiss"]');
+  assert.ok(modalDismissAfterDisconnect, "Dismiss button stays available after disconnect");
+  assert.equal(document.activeElement, modalDismissAfterDisconnect, "focus moves safely to remaining Dismiss button on disconnect");
+  modalDismissAfterDisconnect.click();
+  assert.equal(document.getElementById("app-detail-error").hidden, true, "Dismiss hides detail modal error");
+  assert.equal(document.activeElement, document.getElementById("app-detail-close"), "focus moves safely to detail close button after Dismiss");
+});
+
+test("/apps/ blocks install pre-write on low sdFree and renders /files/ link in row, modal, and assertive announcement", async (t) => {
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+      freeSpace: 16 * 1024, // Below 32 KiB FAT cluster margin + .fap size
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+  assert.match(document.getElementById("device-summary").textContent, /SD card 16 KB free/);
+
+  flipper.received.length = 0;
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] .app-error'), "no-free-space row error");
+
+  const writeRpcs = flipper.received.filter((m) => m.content === "storageWriteRequest");
+  assert.equal(writeRpcs.length, 0, "storageWriteRequest must not be sent when sdFree is insufficient");
+
+  const rowErr = document.querySelector('[data-app-id="nfc_magic"] .app-error');
+  assert.match(rowErr.textContent, /Not enough free space/i);
+  const rowLink = rowErr.querySelector('a[href="/files/"]');
+  assert.ok(rowLink, "row error must render inline /files/ link");
+  assert.equal(rowLink.textContent, "Open Files to free space");
+
+  const assertive = document.getElementById("a11y-announce-assertive");
+  assert.match(assertive.textContent, /NFC Magic:.*Not enough free space/i);
+
+  // Open detail modal and verify #app-detail-error also renders the message and /files/ link
+  document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger').click();
+  const modalErr = document.getElementById("app-detail-error");
+  assert.equal(modalErr.hidden, false);
+  assert.match(modalErr.textContent, /Not enough free space/i);
+  const modalLink = modalErr.querySelector('a[href="/files/"]');
+  assert.ok(modalLink, "modal error must render inline /files/ link");
+  assert.equal(modalLink.textContent, "Open Files to free space");
+});
+
+test("/apps/ translates ERROR_STORAGE_INTERNAL and ERROR_STORAGE_NOT_READY with appropriate /files/ recovery link", async (t) => {
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+      failWritePath: `${APPS_DIR}/NFC/nfc_magic.fap`,
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Trigger ERROR_STORAGE_INTERNAL while detail modal is open
+  document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger').click();
+  const dialog = document.getElementById("app-detail-dialog");
+  dialog.querySelector('#app-detail-actions [data-action="install"]').click();
+
+  const modalErr = document.getElementById("app-detail-error");
+  await until(
+    () => !modalErr.hidden && /internal storage error/i.test(modalErr.textContent),
+    "translated ERROR_STORAGE_INTERNAL in modal",
+  );
+  assert.match(modalErr.textContent, /SD card has free space/i);
+  assert.equal(modalErr.querySelector('a[href="/files/"]')?.textContent, "Open Files to free space");
+
+  const rowErr = document.querySelector('[data-app-id="nfc_magic"] .app-error');
+  assert.match(rowErr.textContent, /internal storage error/i);
+  assert.equal(rowErr.querySelector('a[href="/files/"]')?.textContent, "Open Files to free space");
+
+  // Close modal, simulate SD card removal (ERROR_STORAGE_NOT_READY) on another app install
+  document.getElementById("app-detail-close").click();
+  flipper.opts.sd = false;
+  document.querySelector('[data-app-id="uart_terminal"] [data-action="install"]').click();
+
+  await until(
+    () => /Storage is not ready/i.test(document.querySelector('[data-app-id="uart_terminal"] .app-error')?.textContent || ""),
+    "translated ERROR_STORAGE_NOT_READY in row",
+  );
+  const notReadyErr = document.querySelector('[data-app-id="uart_terminal"] .app-error');
+  assert.match(notReadyErr.textContent, /Make sure an SD card is inserted and mounted/i);
+  assert.equal(notReadyErr.querySelector('a[href="/files/"]'), null, "ERROR_STORAGE_NOT_READY must not show /files/ link");
+
+  // Post-operation storageInfo("/ext") also detected SD card removal gracefully without unhandled rejection
+  assert.match(document.getElementById("device-summary").textContent, /No SD card/);
+});
+
+test("/apps/ refreshes sdFree in device bar after install and uninstall", async (t) => {
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+      freeSpace: 10 * 1024 * 1024, // 10.0 MB
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+  assert.match(document.getElementById("device-summary").textContent, /SD card 10\.0 MB free/);
+
+  // Simulate SD free space decreasing after install
+  flipper.opts.freeSpace = 8 * 1024 * 1024;
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(
+    () => document.querySelector('[data-app-id="nfc_magic"] .app-badge-installed')?.textContent === "Installed",
+    "nfc_magic installed",
+  );
+  assert.match(
+    document.getElementById("device-summary").textContent,
+    /SD card 8\.0 MB free/,
+    "device bar must refresh sdFree after install",
+  );
+
+  // Simulate SD free space increasing after uninstall
+  flipper.opts.freeSpace = 9 * 1024 * 1024;
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="uninstall"]').click();
+  await until(
+    () => document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]'),
+    "nfc_magic uninstalled",
+  );
+  assert.match(
+    document.getElementById("device-summary").textContent,
+    /SD card 9\.0 MB free/,
+    "device bar must refresh sdFree after uninstall",
+  );
+});
+
+test("/apps/ restores focus on Escape for deep-linked ?app= modal on load and popstate (visible row and filtered-out fallback)", async (t) => {
+  // 1. Initial load with /apps/?app=nfc_magic (row visible): Escape returns focus to matching .app-detail-trigger
+  const { window, document } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?app=nfc_magic",
+  });
+  const dialog = document.getElementById("app-detail-dialog");
+  assert.equal(dialog.hasAttribute("open"), true);
+  assert.equal(document.activeElement, document.getElementById("app-detail-close"));
+
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  assert.equal(dialog.hasAttribute("open"), false);
+  const nfcTrigger = document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger');
+  assert.ok(nfcTrigger);
+  assert.equal(document.activeElement, nfcTrigger, "Escape on deep-linked modal must focus matching .app-detail-trigger");
+
+  // 2. Initial load with /apps/?category=Sub-GHz&app=nfc_magic (row filtered out): Escape falls back to #app-search
+  const { window: filteredWin, document: filteredDoc } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?category=Sub-GHz&app=nfc_magic",
+    expectedAppCount: 1,
+  });
+  const filteredDialog = filteredDoc.getElementById("app-detail-dialog");
+  assert.equal(filteredDialog.hasAttribute("open"), true);
+  assert.equal(filteredDoc.querySelector('[data-app-id="nfc_magic"]'), null, "nfc_magic row should be filtered out");
+  assert.equal(filteredDoc.activeElement, filteredDoc.getElementById("app-detail-close"));
+
+  filteredDoc.dispatchEvent(
+    new filteredWin.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  assert.equal(filteredDialog.hasAttribute("open"), false);
+  assert.equal(
+    filteredDoc.activeElement,
+    filteredDoc.getElementById("app-search"),
+    "Escape on filtered-out deep-linked modal must fall back to #app-search",
+  );
+
+  // 3. popstate navigation from clean page with activeElement on body -> visible row trigger
+  const { window: popWin, document: popDoc } = await openPage(t);
+  const popDialog = popDoc.getElementById("app-detail-dialog");
+  assert.equal(popDoc.activeElement, popDoc.body);
+
+  popWin.history.pushState(null, "", "/apps/?app=subghz_remote");
+  popWin.dispatchEvent(new popWin.PopStateEvent("popstate"));
+  assert.equal(popDialog.hasAttribute("open"), true);
+  assert.equal(popDoc.activeElement, popDoc.getElementById("app-detail-close"));
+
+  // Switching an already-open modal via popstate keeps the original focus record intact
+  popWin.history.pushState(null, "", "/apps/?app=nfc_magic");
+  popWin.dispatchEvent(new popWin.PopStateEvent("popstate"));
+  assert.equal(popDialog.hasAttribute("open"), true);
+  assert.equal(popDoc.getElementById("app-detail-title").textContent, "NFC Magic");
+
+  popDoc.dispatchEvent(new popWin.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  assert.equal(popDialog.hasAttribute("open"), false);
+  const subTrigger = popDoc.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger');
+  assert.equal(
+    popDoc.activeElement,
+    subTrigger,
+    "Escape after popstate modal switch must restore original trigger focus record",
+  );
+
+  // 4. popstate navigation to filtered-out app while activeElement is body -> #app-search fallback
+  subTrigger.blur();
+  assert.equal(popDoc.activeElement, popDoc.body);
+  popWin.history.pushState(null, "", "/apps/?category=NFC&app=subghz_remote");
+  popWin.dispatchEvent(new popWin.PopStateEvent("popstate"));
+  assert.equal(popDialog.hasAttribute("open"), true);
+  assert.equal(popDoc.querySelector('[data-app-id="subghz_remote"]'), null);
+
+  popDoc.dispatchEvent(new popWin.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  assert.equal(popDialog.hasAttribute("open"), false);
+  assert.equal(
+    popDoc.activeElement,
+    popDoc.getElementById("app-search"),
+    "Escape after popstate to filtered-out app must fall back to #app-search",
+  );
+});
+
+test("/apps/ catalog failure renders inline Retry button that re-fetches /api/apps without dropping USB session", async (t) => {
+  let failCatalog = true;
+  const { document, window } = await openPage(t, {
+    waitForApps: false,
+    fetchOverride: async (url, init, { defaultFetch }) => {
+      const parsed = new URL(String(url), "https://flipware-fw.dev");
+      if (failCatalog && (parsed.pathname === "/api/apps" || parsed.hostname === "api.github.com")) {
+        return new Response("{}", { status: 503 });
+      }
+      return defaultFetch(url, init);
+    },
+  });
+
+  await until(() => document.getElementById("catalog-status").classList.contains("bad"), "catalog error rendered");
+  const retryBtn = document.getElementById("catalog-status").querySelector("button.btn-inline");
+  assert.ok(retryBtn, "catalog error renders inline Retry button");
+  assert.equal(retryBtn.textContent, "Retry");
+  assert.equal(retryBtn.dataset.focusKey, "status:catalog-status:retry");
+
+  // Connect Flipper while catalog is failed, then click Retry -> catalog loads and USB stays connected
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected before retry");
+
+  failCatalog = false;
+  retryBtn.focus();
+  retryBtn.click();
+  await until(
+    () =>
+      document.querySelectorAll(".app-row").length === 3 &&
+      window.document.activeElement === document.getElementById("app-search"),
+    "catalog loaded and focus restored on Retry",
+  );
+  assert.equal(document.getElementById("catalog-status").textContent, "");
+  assert.ok(document.getElementById("device-summary").textContent.includes("Connected:"), "USB session preserved across catalog retry");
+});
+
+test("/apps/ USB connect failure renders inline Retry and Troubleshooting FAQ link and recovers on Retry", async (t) => {
+  let attempt = 0;
+  const unlockedFlipper = new MockFlipper(await loadProto(), {
+    firmwareOrigin: "Flipware",
+    firmwareVersion: "flpw-003",
+    firmwareApiMajor: "88",
+    firmwareApiMinor: "3",
+  });
+  const { document } = await openPage(t, {
+    requestPortImpl: async () => {
+      attempt++;
+      if (attempt === 1) {
+        throw new DOMException("Access denied", "SecurityError");
+      }
+      if (attempt === 2) {
+        const port = fakePort(unlockedFlipper);
+        port.open = async () => {
+          throw new DOMException("Port busy", "InvalidStateError");
+        };
+        return port;
+      }
+      return fakePort(unlockedFlipper);
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("connect-status").classList.contains("bad"), "request error rendered");
+  const statusEl = document.getElementById("connect-status");
+  assert.match(statusEl.textContent, /Couldn't open the list of USB devices:/);
+  assert.equal(statusEl.querySelector("button.btn-inline")?.textContent, "Retry");
+  assert.equal(statusEl.querySelector('a.status-link[href="/faq/#no-answer"]')?.textContent, "Troubleshooting FAQ");
+
+  statusEl.querySelector("button.btn-inline").focus();
+  statusEl.querySelector("button.btn-inline").click();
+  await until(() => /already in use|another app|tab/i.test(statusEl.textContent), "port open error rendered");
+  assert.equal(statusEl.querySelector("button.btn-inline")?.textContent, "Retry");
+  assert.equal(statusEl.querySelector('a.status-link[href="/faq/#no-answer"]')?.textContent, "Troubleshooting FAQ");
+
+  statusEl.querySelector("button.btn-inline").focus();
+  statusEl.querySelector("button.btn-inline").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected on Retry");
+  assert.equal(document.getElementById("connect-status").textContent, "Connected.");
+  assert.equal(document.activeElement, document.getElementById("disconnect"));
+});
+
+test("/apps/ per-item install and launch errors render Retry and Dismiss in row and detail modal with focus restoration", async (t) => {
+  let failDownload = true;
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    fetchOverride: async (url, init, { defaultFetch }) => {
+      if (failDownload && String(url).includes("nfc_magic.fap")) {
+        return new Response(JSON.stringify({ error: "Upstream 502" }), { status: 502 });
+      }
+      return defaultFetch(url, init);
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(() => document.getElementById("device-summary").textContent.includes("Connected:"), "connected");
+
+  // Trigger install failure on nfc_magic
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] .app-error'), "install error rendered");
+
+  const rowErr = document.querySelector('[data-app-id="nfc_magic"] .app-error');
+  const rowRetry = rowErr.querySelector('[data-focus-key="row:nfc_magic:error:retry"]');
+  const rowDismiss = rowErr.querySelector('[data-focus-key="row:nfc_magic:error:dismiss"]');
+  assert.ok(rowRetry, "row error has Retry button");
+  assert.equal(rowRetry.textContent, "Retry");
+  assert.ok(rowDismiss, "row error has Dismiss button");
+  assert.equal(rowDismiss.textContent, "Dismiss");
+
+  // Dismiss from row -> removes error and moves focus to a valid control in the row
+  rowDismiss.focus();
+  rowDismiss.click();
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"] .app-error'), null, "row error cleared on Dismiss");
+  const nfcRow = document.querySelector('[data-app-id="nfc_magic"]');
+  assert.ok(nfcRow.contains(document.activeElement), "focus moved to a valid control inside the app row");
+
+  // Trigger install failure again, open detail modal, and click Retry in modal -> succeeds
+  document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]').click();
+  await until(() => document.querySelector('[data-app-id="nfc_magic"] .app-error'), "second install error");
+  document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger').click();
+  const modalErr = document.getElementById("app-detail-error");
+  assert.equal(modalErr.hidden, false);
+  const modalRetry = modalErr.querySelector('[data-focus-key="detail:nfc_magic:error:retry"]');
+  assert.ok(modalRetry, "detail modal error has Retry button");
+
+  failDownload = false;
+  modalRetry.focus();
+  modalRetry.click();
+  await until(
+    () => flipper.files.has(`${APPS_DIR}/NFC/nfc_magic.fap`) && modalErr.hidden,
+    "nfc_magic installed on modal Retry",
+  );
+  assert.equal(document.querySelector('[data-app-id="nfc_magic"] .app-error'), null);
+});
+
 

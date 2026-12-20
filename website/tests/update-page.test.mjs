@@ -3016,7 +3016,7 @@ test("release notes announce loading, loaded, empty, and HTTP 500 states with ar
   assert.equal(notesBody.getAttribute("aria-busy"), null);
   assert.equal($("a11y-announce-polite")?.textContent, "No release notes provided.");
 
-  // 4. HTTP 500 error clears aria-busy, renders fallback error text, and announces failure.
+  // 4. HTTP 500 error clears aria-busy, renders fallback error with inline Retry button, and announces failure.
   failTag = "flpw-003-rc1";
   $("show-pre").checked = true;
   $("show-pre").dispatchEvent(new window.Event("change"));
@@ -3024,9 +3024,25 @@ test("release notes announce loading, loaded, empty, and HTTP 500 states with ar
   $("release").dispatchEvent(new window.Event("change"));
   assert.equal(notesBody.getAttribute("aria-busy"), "true");
   assert.equal($("a11y-announce-polite")?.textContent, "Loading release notes…");
-  await until(() => notesBody.textContent.trim() === "Couldn't load release notes.", "error state rendered");
+  await until(() => notesBody.querySelector("button.btn-inline")?.textContent === "Retry", "error state rendered");
+  assert.match(notesBody.textContent, /Couldn't load release notes\./);
   assert.equal(notesBody.getAttribute("aria-busy"), null);
   assert.equal($("a11y-announce-polite")?.textContent, "Couldn't load release notes.");
+
+  // 5. Clicking inline Retry reloads release notes in place and restores focus cleanly.
+  failTag = null;
+  const retryBtn = notesBody.querySelector("button.btn-inline");
+  assert.equal(retryBtn.dataset.focusKey, "status:release-notes:retry");
+  retryBtn.focus();
+  retryBtn.click();
+  await until(
+    () =>
+      notesBody.getAttribute("aria-busy") === null &&
+      notesBody.querySelector("button.btn-inline") === null &&
+      !notesBody.textContent.includes("Couldn't load release notes."),
+    "release notes recovered on Retry",
+  );
+  assert.equal(window.document.activeElement, $("release-notes").querySelector("summary"));
 });
 
 test("release notes stay silent for stale tag, closed details, and dev channel responses", async () => {

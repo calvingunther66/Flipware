@@ -293,12 +293,61 @@ test("backs up and restores /int using storageBackupCreate and storageBackupRest
   await until(() => !flipper.files.has("/ext/.flipware-int-restore.tar"), "int restore temp file removed");
 });
 
-test("PIN-locked Flipper shows actionable NoCliError message", async () => {
-  const { $ } = await openFilesPage({ flipperOpts: { locked: true } });
+test("PIN-locked Flipper shows actionable NoCliError message with inline Retry and Troubleshooting FAQ", async () => {
+  const { window, $, flipper } = await openFilesPage({ flipperOpts: { locked: true } });
   $("connect").click();
   await until(() => $("connect-status").className.includes("bad"), "NoCliError status", 15000);
   assert.match($("connect-status").textContent, /If it has a PIN, unlock it/);
   assert.equal($("explorer").hidden, true);
+
+  const retryBtn = $("connect-status").querySelector("button.btn-inline");
+  assert.ok(retryBtn, "inline Retry button rendered");
+  assert.equal(retryBtn.textContent, "Retry");
+  assert.equal(retryBtn.dataset.focusKey, "status:connect-status:retry");
+  const faqLink = $("connect-status").querySelector('a.status-link[href="/faq/#no-answer"]');
+  assert.ok(faqLink, "Troubleshooting FAQ link rendered");
+  assert.equal(faqLink.textContent, "Troubleshooting FAQ");
+
+  // Unlock Flipper and click Retry -> connects cleanly and moves focus to a valid control
+  flipper.opts.locked = false;
+  retryBtn.focus();
+  retryBtn.click();
+  await until(() => !$("explorer").hidden && $("connect-status").textContent === "Connected.", "connected via Retry");
+  assert.equal(window.document.activeElement, $("disconnect"));
+});
+
+test("USB request and port-open failures on /files/ render inline Retry and Troubleshooting FAQ link", async () => {
+  const { $ } = await openFilesPage();
+  const origRequestPort = globalThis.navigator.serial.requestPort;
+  let mode = "request";
+  globalThis.navigator.serial.requestPort = async () => {
+    if (mode === "request") {
+      throw new DOMException("No permission", "SecurityError");
+    }
+    const port = await origRequestPort();
+    if (mode === "open") {
+      port.open = async () => {
+        throw new DOMException("Port busy", "InvalidStateError");
+      };
+    }
+    return port;
+  };
+
+  $("connect").click();
+  await until(() => $("connect-status").className.includes("bad"), "request stage error");
+  assert.match($("connect-status").textContent, /Couldn't open the list of USB devices:/);
+  assert.equal($("connect-status").querySelector("button.btn-inline")?.textContent, "Retry");
+  assert.equal($("connect-status").querySelector('a.status-link[href="/faq/#no-answer"]')?.textContent, "Troubleshooting FAQ");
+
+  mode = "open";
+  $("connect-status").querySelector("button.btn-inline").click();
+  await until(() => /already in use|another app|tab/i.test($("connect-status").textContent), "open stage error");
+  assert.equal($("connect-status").querySelector("button.btn-inline")?.textContent, "Retry");
+  assert.equal($("connect-status").querySelector('a.status-link[href="/faq/#no-answer"]')?.textContent, "Troubleshooting FAQ");
+
+  mode = "ok";
+  $("connect-status").querySelector("button.btn-inline").click();
+  await until(() => !$("explorer").hidden && $("connect-status").textContent === "Connected.", "recovered on Retry");
 });
 
 test("exposes accessible labels, hidden separators, select-all indeterminate state, and modal error semantics", async () => {
