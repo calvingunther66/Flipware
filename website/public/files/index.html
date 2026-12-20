@@ -225,6 +225,18 @@
       <p id="editor-path" class="editor-path"></p>
     </div>
     <div class="editor-body">
+      <div id="editor-disconnect-banner" class="editor-banner editor-banner-warn" role="alert" hidden>
+        <div class="editor-banner-copy">
+          <p class="editor-banner-title">Flipper disconnected</p>
+          <p class="editor-banner-text">Your unsaved edits are still here. Reconnect to save back to your Flipper, or keep a local copy.</p>
+        </div>
+        <div class="editor-banner-actions">
+          <button type="button" class="btn btn-sm" id="editor-download-copy">Download copy</button>
+          <button type="button" class="btn btn-sm" id="editor-copy-text">Copy text</button>
+          <button type="button" class="btn primary btn-sm" id="editor-reconnect">Reconnect</button>
+        </div>
+      </div>
+
       <section id="editor-waveform-section" class="waveform-panel" aria-label="Signal waveform preview" hidden>
         <div class="waveform-header">
           <div class="waveform-title-group">
@@ -240,6 +252,14 @@
             <button type="button" class="btn btn-xs waveform-btn" id="waveform-zoom-out" aria-label="Zoom out waveform">Zoom -</button>
             <button type="button" class="btn btn-xs waveform-btn" id="waveform-zoom-in" aria-label="Zoom in waveform">Zoom +</button>
             <button type="button" class="btn btn-xs waveform-btn waveform-btn-muted" id="waveform-reset" aria-label="Reset waveform zoom and pan">Reset</button>
+          </div>
+        </div>
+        <div id="waveform-plotter-prompt" class="editor-banner editor-banner-prompt" role="region" aria-label="Unsaved changes before opening Pulse Plotter" hidden>
+          <p class="editor-banner-text">You have unsaved edits to this file. Save to your Flipper before opening Pulse Plotter?</p>
+          <div class="editor-banner-actions">
+            <button type="button" class="btn primary btn-sm" id="waveform-plotter-save-open">Save and open</button>
+            <button type="button" class="btn btn-sm" id="waveform-plotter-open-unsaved">Open without saving</button>
+            <button type="button" class="btn btn-sm" id="waveform-plotter-cancel">Cancel</button>
           </div>
         </div>
         <div id="waveform-stage" class="waveform-stage">
@@ -261,6 +281,7 @@
           <textarea id="editor-textarea" class="editor-textarea" aria-label="File content editor" rows="14" spellcheck="false"></textarea>
         </div>
       </div>
+      <p id="editor-status" class="status" role="status" aria-live="polite"></p>
       <p id="editor-error" class="status bad" role="alert"></p>
     </div>
     <div class="editor-footer">

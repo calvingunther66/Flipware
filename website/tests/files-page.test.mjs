@@ -2522,3 +2522,214 @@ test("supports scoped ArrowUp, ArrowDown, Enter, and Backspace table navigation 
   rootFirstCb.dispatchEvent(rootBackEvt);
   assert.equal(rootBackEvt.defaultPrevented, false, "Backspace at root is a no-op");
 });
+
+test("unexpected USB disconnect keeps dirty editor open with Download copy, Copy text, and Reconnect-to-save recovery", async () => {
+  const { window, $, flipper, downloads, getPort } = await openFilesPage({ seed: seedSampleSd });
+  const copiedTexts = [];
+  globalThis.navigator.clipboard = {
+    writeText: async (text) => {
+      copiedTexts.push(text);
+    },
+  };
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Open /ext/readme.txt and make unsaved edits
+  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("readme.txt"));
+  readmeRow.querySelector(".entry-file-link").click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "editor opened");
+  assert.equal($("editor-disconnect-banner").hidden, true);
+
+  const editedText = "hello flipware — edited before cable bump";
+  $("editor-textarea").value = editedText;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  $("editor-textarea").focus();
+  assert.equal($("editor-dirty").hidden, false);
+
+  // Trigger unexpected USB disconnect (simulates USB cable loss / device reset to CLI mode)
+  getPort().disconnect();
+  flipper.mode = "text";
+  await until(() => !$("empty-state").hidden && !$("editor-disconnect-banner").hidden, "unexpected disconnect banner shown");
+
+  // Editor stays open with unsaved text intact, Save disabled, and beforeunload guard still active
+  assert.equal($("editor-dialog").hasAttribute("open"), true);
+  assert.equal($("editor-textarea").value, editedText);
+  assert.equal($("editor-save").disabled, true);
+  assert.equal($("editor-close").disabled, false);
+  assert.equal($("editor-dialog").contains(window.document.activeElement), true, "focus stays inside editor dialog on disconnect");
+
+  const unloadEvt = new window.Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(unloadEvt);
+  assert.equal(unloadEvt.defaultPrevented, true, "beforeunload guard stays active while disconnected dirty editor is open");
+
+  // Download copy exports exact UTF-8 text using original filename
+  $("editor-download-copy").click();
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].filename, "readme.txt");
+  assert.equal(await downloads[0].blob.text(), editedText);
+  assert.match($("editor-status").textContent, /Downloaded local copy as readme\.txt/);
+
+  // Copy text copies textarea content and shows visible confirmation
+  $("editor-copy-text").click();
+  await until(() => copiedTexts.length === 1, "clipboard writeText called");
+  assert.equal(copiedTexts[0], editedText);
+  assert.match($("editor-status").textContent, /Copied editor text to clipboard/);
+
+  // Reconnect from banner keeps editor open, hides banner, re-enables Save, keeps focus inside dialog
+  $("editor-reconnect").focus();
+  $("editor-reconnect").click();
+  await until(() => $("editor-disconnect-banner").hidden && !$("editor-save").disabled, "reconnected from editor banner");
+  assert.equal($("editor-dialog").hasAttribute("open"), true);
+  assert.equal($("editor-textarea").value, editedText);
+  assert.equal($("editor-dialog").contains(window.document.activeElement), true, "focus remains inside editor dialog after reconnect");
+
+  // Save now writes directly to original fullPath (/ext/readme.txt)
+  $("editor-save").click();
+  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved readme.txt"), "saved after reconnect");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/readme.txt")), editedText);
+});
+
+test("manual disconnect keeps dirty editor open and closes clean or read-only editors", async () => {
+  const { window, $, flipper, getPort } = await openFilesPage({
+    seed: (f) => {
+      seedSampleSd(f);
+      f.files.set("/ext/raw.ask.raw", new Uint8Array([0x00, 0x01, 0x02, 0x03]));
+    },
+  });
+
+  // 1. Clean editor closes on disconnect
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected 1");
+  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("readme.txt"));
+  readmeRow.querySelector(".entry-file-link").click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "clean editor opened");
+  getPort().disconnect();
+  flipper.mode = "text";
+  await until(() => !$("empty-state").hidden && !$("editor-dialog").hasAttribute("open"), "clean editor closed on disconnect");
+
+  // 2. Read-only binary signal inspector closes on disconnect
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected 2");
+  const rawRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("raw.ask.raw"));
+  const inspectBtn = [...rawRow.querySelectorAll(".action-link")].find((b) => b.textContent === "Inspect");
+  inspectBtn.click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "read-only inspector opened");
+  getPort().disconnect();
+  flipper.mode = "text";
+  await until(() => !$("empty-state").hidden && !$("editor-dialog").hasAttribute("open"), "read-only editor closed on disconnect");
+
+  // 3. Manual disconnect keeps dirty editor open; discarding while disconnected restores focus to #connect
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected 3");
+  const readmeRow2 = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("readme.txt"));
+  readmeRow2.querySelector(".entry-file-link").click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "dirty editor opened");
+  $("editor-textarea").value = "unsaved manual disconnect edit";
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+
+  $("disconnect").click();
+  await until(() => !$("empty-state").hidden && !$("editor-disconnect-banner").hidden, "manual disconnect kept dirty editor open");
+  assert.equal($("editor-dialog").hasAttribute("open"), true);
+  assert.equal($("editor-textarea").value, "unsaved manual disconnect edit");
+  assert.equal($("editor-save").disabled, true);
+
+  // Closing via #editor-close still prompts to discard; confirming closes and focuses #connect
+  $("editor-close").click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  $("confirm-ok").click();
+  await until(() => !$("editor-dialog").hasAttribute("open"), "discarded disconnected editor");
+  assert.equal(window.document.activeElement, $("connect"), "focus falls back to #connect after closing disconnected editor");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/readme.txt")), "hello flipware");
+});
+
+test("Open in Pulse Plotter from dirty editor prompts Save and open, Open without saving, and Cancel", async () => {
+  const rawSub = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    "RAW_Data: 350 -1050 1050 -350",
+  ].join("\n");
+  const editedSub = rawSub.replace("350 -1050 1050 -350", "500 -1000 1000 -500");
+  const unsavedSub = rawSub.replace("350 -1050 1050 -350", "700 -700 700 -700");
+
+  const page = await openFilesPage({
+    seed: (flipper) => {
+      flipper.dirs.add("/ext/subghz");
+      flipper.files.set("/ext/subghz/gate.sub", new TextEncoder().encode(rawSub));
+    },
+  });
+  const { window, $, flipper } = page;
+  const navigated = [];
+  window.__navigateToPlotter = (url) => navigated.push(url);
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+  const folderBtn = [...$("file-list").querySelectorAll("button.entry-link")].find((b) => b.textContent.includes("subghz"));
+  folderBtn.click();
+  await until(() => $("file-list").textContent.includes("gate.sub"), "listed gate.sub");
+
+  const editBtn = [...$("file-list").querySelectorAll("button.action-link")].find((b) => b.textContent === "Edit");
+  editBtn.click();
+  await until(() => $("editor-dialog").hasAttribute("open") && !$("waveform-open-plotter").hidden, "opened gate.sub editor");
+
+  // Make editor dirty
+  $("editor-textarea").value = editedSub;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  assert.equal($("editor-dirty").hidden, false);
+
+  // Clicking #waveform-open-plotter opens inline 3-choice prompt without navigating
+  $("waveform-open-plotter").click();
+  assert.equal($("waveform-plotter-prompt").hidden, false);
+  assert.equal(navigated.length, 0);
+
+  // 1. Cancel hides prompt, keeps dirty & beforeunload active, does not navigate
+  $("waveform-plotter-cancel").click();
+  assert.equal($("waveform-plotter-prompt").hidden, true);
+  assert.equal(navigated.length, 0);
+  const cancelUnload = new window.Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(cancelUnload);
+  assert.equal(cancelUnload.defaultPrevented, true, "beforeunload still active after Cancel");
+
+  // 2. Save and open aborts navigation when save fails (>512 KB limit)
+  $("editor-textarea").value = "A".repeat(513 * 1024);
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  $("waveform-open-plotter").click();
+  assert.equal($("waveform-plotter-prompt").hidden, false);
+  $("waveform-plotter-save-open").click();
+  await until(() => $("editor-error").textContent.includes("512 KB"), "512 KB error shown");
+  assert.equal(navigated.length, 0, "did not navigate when save failed");
+
+  // 3. Save and open writes to Flipper first and navigates cleanly without beforeunload warning
+  $("editor-textarea").value = editedSub;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  $("waveform-open-plotter").click();
+  $("waveform-plotter-save-open").click();
+  await until(() => navigated.length === 1, "saved and navigated to Pulse Plotter");
+  assert.equal(navigated[0], "/pulse-plotter/");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/subghz/gate.sub")), editedSub);
+  const savedPayload = JSON.parse(window.sessionStorage.getItem(PLOTTER_HANDOFF_KEY));
+  assert.equal(savedPayload.text, editedSub);
+  const afterSaveUnload = new window.Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(afterSaveUnload);
+  assert.equal(afterSaveUnload.defaultPrevented, false, "no beforeunload warning after Save and open");
+
+  // 4. Open without saving clears beforeunload dirty block and hands off unsaved text without writing to Flipper
+  $("editor-textarea").value = unsavedSub;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  assert.equal($("editor-dirty").hidden, false);
+  $("waveform-open-plotter").click();
+  assert.equal($("waveform-plotter-prompt").hidden, false);
+  $("waveform-plotter-open-unsaved").click();
+  assert.equal(navigated.length, 2);
+  assert.equal(navigated[1], "/pulse-plotter/");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/subghz/gate.sub")), editedSub, "Flipper file unchanged on Open without saving");
+  const unsavedPayload = JSON.parse(window.sessionStorage.getItem(PLOTTER_HANDOFF_KEY));
+  assert.equal(unsavedPayload.text, unsavedSub);
+  const afterBypassUnload = new window.Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(afterBypassUnload);
+  assert.equal(afterBypassUnload.defaultPrevented, false, "beforeunload cleared on explicit Open without saving");
+});
+
