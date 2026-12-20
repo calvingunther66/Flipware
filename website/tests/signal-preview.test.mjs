@@ -326,6 +326,8 @@ function createViewerHarness({
   supportOffscreen = true,
   supportDrawImage = true,
   supportRaf = true,
+  minimalCtx = false,
+  onSignalChange = null,
   themeVars = {
     "--wave-stroke": "#2f6f4e",
     "--wave-grid": "rgba(47, 111, 78, 0.14)",
@@ -335,8 +337,15 @@ function createViewerHarness({
   let currentRect = { ...rect };
   let currentTheme = { ...themeVars };
   const stats = {
+    mainRenders: 0,
     mainLineTo: 0,
     baseLineTo: 0,
+    mainFillRect: 0,
+    baseFillRect: 0,
+    mainFillText: 0,
+    baseFillText: 0,
+    mainStroke: 0,
+    baseStroke: 0,
     drawImage: 0,
     getRect: 0,
     getStyle: 0,
@@ -344,6 +353,9 @@ function createViewerHarness({
     rafCancelled: 0,
     mainStrokeStyles: [],
     baseStrokeStyles: [],
+    baseFillStyles: [],
+    baseFillTexts: [],
+    baseRects: [],
     baseMovesAndLines: [],
     lastMainMoveX: null,
   };
@@ -351,6 +363,7 @@ function createViewerHarness({
   const listeners = new Map();
   const makeCtx = (isBase) => {
     let strokeStyle = "";
+    let fillStyle = "";
     const ctx = {
       get strokeStyle() {
         return strokeStyle;
@@ -360,10 +373,22 @@ function createViewerHarness({
         if (isBase) stats.baseStrokeStyles.push(v);
         else stats.mainStrokeStyles.push(v);
       },
+      get fillStyle() {
+        return fillStyle;
+      },
+      set fillStyle(v) {
+        fillStyle = v;
+        if (isBase) stats.baseFillStyles.push(v);
+      },
       lineWidth: 1,
       lineJoin: "miter",
+      font: "",
+      textAlign: "",
+      textBaseline: "",
       setTransform() {},
-      clearRect() {},
+      clearRect() {
+        if (!isBase) stats.mainRenders++;
+      },
       beginPath() {},
       moveTo(x, y) {
         if (isBase) stats.baseMovesAndLines.push({ op: "M", x, y });
@@ -377,9 +402,30 @@ function createViewerHarness({
           stats.mainLineTo++;
         }
       },
-      stroke() {},
-      setLineDash() {},
+      stroke() {
+        if (isBase) stats.baseStroke++;
+        else stats.mainStroke++;
+      },
     };
+    if (!minimalCtx) {
+      ctx.setLineDash = () => {};
+      ctx.fillRect = (x, y, w, h) => {
+        if (isBase) {
+          stats.baseFillRect++;
+          stats.baseRects.push({ x, y, w, h, fillStyle });
+        } else {
+          stats.mainFillRect++;
+        }
+      };
+      ctx.fillText = (text, x, y) => {
+        if (isBase) {
+          stats.baseFillText++;
+          stats.baseFillTexts.push({ text, x, y, fillStyle });
+        } else {
+          stats.mainFillText++;
+        }
+      };
+    }
     if (!isBase && supportDrawImage) {
       ctx.drawImage = () => {
         stats.drawImage++;
@@ -498,11 +544,19 @@ function createViewerHarness({
     zoomInBtn,
     zoomOutBtn,
     resetBtn,
+    onSignalChange,
   });
 
   function resetStats() {
+    stats.mainRenders = 0;
     stats.mainLineTo = 0;
     stats.baseLineTo = 0;
+    stats.mainFillRect = 0;
+    stats.baseFillRect = 0;
+    stats.mainFillText = 0;
+    stats.baseFillText = 0;
+    stats.mainStroke = 0;
+    stats.baseStroke = 0;
     stats.drawImage = 0;
     stats.getRect = 0;
     stats.getStyle = 0;
@@ -510,6 +564,9 @@ function createViewerHarness({
     stats.rafCancelled = 0;
     stats.mainStrokeStyles.length = 0;
     stats.baseStrokeStyles.length = 0;
+    stats.baseFillStyles.length = 0;
+    stats.baseFillTexts.length = 0;
+    stats.baseRects.length = 0;
     stats.baseMovesAndLines.length = 0;
     stats.lastMainMoveX = null;
   }
@@ -971,5 +1028,208 @@ test("createWaveformViewer handles zero-pulse files and multi-signal IR selectio
     assert.match(announcements.at(-1), /Selected signal Vol_Up/);
   } finally {
     cleanup();
+  }
+});
+
+test("createWaveformViewer caches sliceOverlay in baseCanvas with zero main-canvas overlay draws on hover and invalidates on overlay and theme changes", () => {
+  const h = createViewerHarness({
+    themeVars: {
+      "--wave-stroke": "#2f6f4e",
+      "--wave-grid": "rgba(47, 111, 78, 0.14)",
+      "--wave-marker": "rgba(20, 20, 19, 0.35)",
+      "--wave-overlay-gap": "rgba(180, 83, 9, 0.12)",
+      "--wave-overlay-divider": "rgba(29, 78, 216, 0.35)",
+      "--wave-overlay-bit": "#1d4ed8",
+      "--wave-overlay-bit-bg": "rgba(29, 78, 216, 0.08)",
+    },
+  });
+  try {
+    const parsed = parseSignalFile("RAW_Data: 500 -500 500 -500 500 -500 500 -500\n", "overlay.sub");
+    h.viewer.setParsed(parsed);
+
+    const overlayA = {
+      gapSpans: [{ startUs: 1500, endUs: 2000, pulseIdx: 3 }],
+      packetBoundariesUs: [2000],
+      bitSpans: [
+        { startUs: 0, endUs: 1000, bit: "0" },
+        { startUs: 1000, endUs: 1500, bit: "1" },
+        { startUs: 2000, endUs: 3000, bit: "0" },
+        { startUs: 3000, endUs: 4000, bit: "1" },
+      ],
+    };
+
+    h.resetStats();
+    h.viewer.setSliceOverlay(overlayA);
+    assert.equal(h.stats.drawImage, 1, "setting overlay should rebuild and composite baseCanvas");
+    assert.ok(h.stats.baseFillRect > 0, "overlay gaps/bit backgrounds should render into baseCanvas");
+    assert.equal(h.stats.baseFillText, 4, "overlay bit labels should render into baseCanvas");
+    assert.equal(h.stats.mainFillRect, 0, "overlay rects should not draw on main canvas");
+    assert.equal(h.stats.mainFillText, 0, "overlay bit labels should not draw on main canvas");
+
+    // Hover frame: zero overlay draws on main or base canvas, only 1 marker line + 1 drawImage
+    h.resetStats();
+    h.dispatch("pointermove", { clientX: 250 });
+    h.flushRaf();
+    assert.equal(h.stats.drawImage, 1);
+    assert.equal(h.stats.mainLineTo, 1, "hover frame should draw only the active marker line");
+    assert.equal(h.stats.mainFillRect, 0, "hover frame must not draw overlay rects on main canvas");
+    assert.equal(h.stats.mainFillText, 0, "hover frame must not draw overlay text on main canvas");
+    assert.equal(h.stats.baseLineTo, 0, "hover frame must reuse cached baseCanvas");
+    assert.equal(h.stats.baseFillRect, 0, "hover frame must not redraw overlay into baseCanvas");
+    assert.equal(h.stats.baseFillText, 0, "hover frame must not redraw overlay text into baseCanvas");
+
+    // Same overlay reference is a no-op
+    h.resetStats();
+    h.viewer.setSliceOverlay(overlayA);
+    assert.equal(h.stats.mainRenders, 0);
+    assert.equal(h.stats.drawImage, 0);
+    assert.equal(h.stats.baseFillRect, 0);
+
+    // Changing only overlay theme colors invalidates baseCacheKey on theme change
+    h.setTheme({
+      "--wave-stroke": "#2f6f4e",
+      "--wave-grid": "rgba(47, 111, 78, 0.14)",
+      "--wave-marker": "rgba(20, 20, 19, 0.35)",
+      "--wave-overlay-gap": "rgba(251, 191, 36, 0.25)",
+      "--wave-overlay-divider": "rgba(96, 165, 250, 0.6)",
+      "--wave-overlay-bit": "#93c5fd",
+      "--wave-overlay-bit-bg": "rgba(96, 165, 250, 0.18)",
+    });
+    h.resetStats();
+    h.triggerThemeChange();
+    assert.equal(h.stats.drawImage, 1);
+    assert.ok(h.stats.baseFillStyles.includes("rgba(251, 191, 36, 0.25)"));
+    assert.ok(h.stats.baseStrokeStyles.includes("rgba(96, 165, 250, 0.6)"));
+    assert.ok(h.stats.baseFillStyles.includes("#93c5fd"));
+    assert.ok(h.stats.baseFillStyles.includes("rgba(96, 165, 250, 0.18)"));
+
+    // Clearing overlay to null invalidates cache and removes overlay draws; repeating null is a no-op
+    h.resetStats();
+    h.viewer.setSliceOverlay(null);
+    assert.equal(h.stats.drawImage, 1);
+    assert.equal(h.stats.baseFillRect, 0);
+    assert.equal(h.stats.baseFillText, 0);
+
+    h.resetStats();
+    h.viewer.setSliceOverlay(null);
+    assert.equal(h.stats.mainRenders, 0);
+    assert.equal(h.stats.drawImage, 0);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("createWaveformViewer binary-search culls off-screen sliceOverlay items on zoom/pan and preserves alternating bit parity", () => {
+  const h = createViewerHarness({ supportRaf: false });
+  try {
+    // 128 equal bits across 128,000 us (1000 us per bit), with 127 dividers and 128 gaps
+    const parsed = makeLargeParsedSub(256); // 256 * 500 = 128,000 us
+    const bitSpans = [];
+    const gapSpans = [];
+    const packetBoundariesUs = [];
+    for (let i = 0; i < 128; i++) {
+      bitSpans.push({ startUs: i * 1000, endUs: (i + 1) * 1000, bit: i % 2 === 0 ? "0" : "1" });
+      gapSpans.push({ startUs: i * 1000, endUs: i * 1000 + 200, pulseIdx: i * 2 });
+      if (i > 0) packetBoundariesUs.push(i * 1000);
+    }
+
+    h.viewer.setParsed(parsed);
+    h.viewer.setSliceOverlay({ gapSpans, packetBoundariesUs, bitSpans });
+
+    // Zoom 32x centered at 50% -> visible span is 4000 us (62,000 us .. 66,000 us): 4 bits (indices 62..65)
+    h.resetStats();
+    h.viewer.setZoom(32, 0.5);
+    const state = h.viewer.getState();
+    assert.equal(state.zoom, 32);
+    assert.equal(state.panUs, 62000);
+
+    // Only the 4 visible bits should be labeled (not all 128)
+    assert.equal(h.stats.baseFillText, 4);
+    assert.deepEqual(
+      h.stats.baseFillTexts.map((t) => t.text),
+      ["0", "1", "0", "1"],
+    );
+
+    // Alternating bit-bg shading uses original index i % 2 === 1 (indices 63 and 65 -> 2 bit-bg rects)
+    const bitBgRects = h.stats.baseRects.filter((r) => r.y === 20);
+    assert.equal(bitBgRects.length, 2, "odd-indexed visible bits (63, 65) should receive alternating shading");
+    const gapRects = h.stats.baseRects.filter((r) => r.y === 0);
+    assert.equal(gapRects.length, 4, "only visible gapSpans should be drawn");
+
+    // 3 grid lines + 1 waveform + 5 visible boundaries (62000..66000 inclusive) = 9 strokes (not 127+)
+    assert.equal(h.stats.baseStroke, 3 + 1 + 5);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("createWaveformViewer deduplicates setSliceOverlay during onSignalChange to 1 render and recovers if onSignalChange throws", () => {
+  const overlay = {
+    gapSpans: [{ startUs: 0, endUs: 500, pulseIdx: 0 }],
+    packetBoundariesUs: [],
+    bitSpans: [{ startUs: 0, endUs: 1000, bit: "1" }],
+  };
+  let shouldThrow = false;
+  let viewerRef = null;
+  const h = createViewerHarness({
+    onSignalChange() {
+      if (shouldThrow) throw new Error("boom");
+      if (viewerRef) viewerRef.setSliceOverlay(overlay);
+    },
+  });
+  viewerRef = h.viewer;
+
+  try {
+    const parsed = parseSignalFile("RAW_Data: 500 -500 500 -500\n", "single.sub");
+    h.viewer.setParsed(parsed);
+    assert.equal(h.stats.mainRenders, 1, "setParsed with synchronous setSliceOverlay must render only once");
+    assert.equal(h.stats.drawImage, 1);
+    assert.equal(h.stats.baseFillText, 1);
+
+    // If onSignalChange throws, suppressOverlayRender must reset via finally
+    shouldThrow = true;
+    assert.throws(() => h.viewer.setParsed(parsed), /boom/);
+    shouldThrow = false;
+
+    h.resetStats();
+    h.viewer.setSliceOverlay({ gapSpans: [], packetBoundariesUs: [], bitSpans: [] });
+    assert.equal(h.stats.mainRenders, 1, "subsequent setSliceOverlay should still render after thrown callback");
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("createWaveformViewer draws sliceOverlay directly when offscreen canvas is unavailable and tolerates minimal mock contexts", () => {
+  const overlay = {
+    gapSpans: [{ startUs: 0, endUs: 500, pulseIdx: 0 }],
+    packetBoundariesUs: [1000],
+    bitSpans: [
+      { startUs: 0, endUs: 1000, bit: "0" },
+      { startUs: 1000, endUs: 2000, bit: "1" },
+    ],
+  };
+  const parsed = parseSignalFile("RAW_Data: 500 -500 500 -500\n", "fallback.sub");
+
+  const fallback = createViewerHarness({ supportOffscreen: false, supportDrawImage: false, supportRaf: false });
+  try {
+    fallback.viewer.setParsed(parsed);
+    fallback.resetStats();
+    fallback.viewer.setSliceOverlay(overlay);
+    assert.equal(fallback.stats.drawImage, 0);
+    assert.ok(fallback.stats.mainFillRect > 0, "fallback mode should draw overlay rects on main context");
+    assert.equal(fallback.stats.mainFillText, 2, "fallback mode should draw bit labels on main context");
+  } finally {
+    fallback.cleanup();
+  }
+
+  const minimal = createViewerHarness({ minimalCtx: true, supportRaf: false });
+  try {
+    minimal.viewer.setParsed(parsed);
+    assert.doesNotThrow(() => {
+      minimal.viewer.setSliceOverlay(overlay);
+      minimal.dispatch("pointermove", { clientX: 200 });
+    });
+  } finally {
+    minimal.cleanup();
   }
 });

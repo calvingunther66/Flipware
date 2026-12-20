@@ -233,7 +233,6 @@ function init() {
       );
     }
 
-    viewer.draw();
     track("pulse_plotter_load", {
       kind: parsed.kind,
       has_waveform: parsed.hasWaveform,
