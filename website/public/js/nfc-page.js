@@ -5,7 +5,7 @@
 import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
 import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
 import { inspectDevice } from "./flipper/installer.js";
-import { createDialogFocus, transferFocus } from "./flipper/focus.js";
+import { createDialogFocus, transferFocus, captureFocusKey, restoreFocusKey, setHiddenWithFocus } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
 import {
   parseMfkey32Log,
@@ -274,12 +274,26 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
     const copyAllBtn = $("copy-all-btn");
     if (!panel || !tbody) return;
 
+    const resultFallbacks = [
+      $("cancel-btn"),
+      $("recover-btn"),
+      $("manual-solve-btn"),
+      $("paste-solve-btn"),
+      $("timeout-sec"),
+      $("disconnect"),
+      $("connect"),
+    ];
+
     if (state.results.length === 0) {
-      panel.hidden = true;
+      setHiddenWithFocus(panel, true, resultFallbacks);
       tbody.textContent = "";
       if (copyAllBtn) copyAllBtn.hidden = true;
       return;
     }
+
+    const focusKey = captureFocusKey(tbody);
+    const active = document.activeElement;
+    const focusInTbody = Boolean(active && tbody.contains(active));
 
     panel.hidden = false;
     tbody.textContent = "";
@@ -287,7 +301,8 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
     const uniqueKeys = [];
     const seen = new Set();
 
-    for (const row of state.results) {
+    for (let i = 0; i < state.results.length; i++) {
+      const row = state.results[i];
       if (row.key && !seen.has(row.key)) {
         seen.add(row.key);
         uniqueKeys.push(row.key);
@@ -329,6 +344,7 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
         const copyBtn = document.createElement("button");
         copyBtn.type = "button";
         copyBtn.className = "btn-inline";
+        copyBtn.dataset.focusKey = `nfc:copy:${i}:${row.source}`;
         copyBtn.textContent = "Copy";
         copyBtn.setAttribute("aria-label", `Copy key ${row.key}`);
         copyBtn.addEventListener("click", () => copyText(row.key, copyBtn));
@@ -343,8 +359,12 @@ export function initNfcPage({ createWorker = defaultCreateWorker } = {}) {
       summary.textContent = `${uniqueKeys.length} unique key${uniqueKeys.length === 1 ? "" : "s"} recovered across ${state.results.length} row${state.results.length === 1 ? "" : "s"}.`;
     }
     if (copyAllBtn) {
-      copyAllBtn.hidden = uniqueKeys.length === 0;
+      setHiddenWithFocus(copyAllBtn, uniqueKeys.length === 0, resultFallbacks);
       copyAllBtn.onclick = () => copyText(uniqueKeys.join("\n"), copyAllBtn);
+    }
+
+    if (focusKey || focusInTbody) {
+      restoreFocusKey(tbody, focusKey, [copyAllBtn, ...resultFallbacks]);
     }
   }
 

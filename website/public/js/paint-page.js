@@ -32,7 +32,7 @@ import {
   applyDither,
   createFrameThrottler,
 } from "./flipper/paint.js";
-import { createDialogFocus } from "./flipper/focus.js";
+import { createDialogFocus, setDisabledWithFocus, setHiddenWithFocus } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
 
 const MIN_ZOOM = 1;
@@ -226,8 +226,12 @@ export function initPaintPage(root = document, opts = {}) {
   }
 
   function updateHistoryButtons() {
-    if (undoBtn) undoBtn.disabled = !history.canUndo();
-    if (redoBtn) redoBtn.disabled = !history.canRedo();
+    const disableUndo = !history.canUndo();
+    const disableRedo = !history.canRedo();
+    if (undoBtn && !disableUndo) undoBtn.disabled = false;
+    if (redoBtn && !disableRedo) redoBtn.disabled = false;
+    setDisabledWithFocus(undoBtn, disableUndo, [redoBtn, clearBtn, canvas]);
+    setDisabledWithFocus(redoBtn, disableRedo, [undoBtn, clearBtn, canvas]);
   }
 
   function applyZoom(nextZoom) {
@@ -236,8 +240,12 @@ export function initPaintPage(root = document, opts = {}) {
     canvas.style.height = `${PAINT_HEIGHT * zoom}px`;
     canvas.dataset.zoom = String(zoom);
     if (zoomLabel) zoomLabel.textContent = `${zoom}×`;
-    if (zoomOutBtn) zoomOutBtn.disabled = zoom <= MIN_ZOOM;
-    if (zoomInBtn) zoomInBtn.disabled = zoom >= MAX_ZOOM;
+    const atMin = zoom <= MIN_ZOOM;
+    const atMax = zoom >= MAX_ZOOM;
+    if (zoomOutBtn && !atMin) zoomOutBtn.disabled = false;
+    if (zoomInBtn && !atMax) zoomInBtn.disabled = false;
+    setDisabledWithFocus(zoomOutBtn, atMin, [zoomInBtn, canvas]);
+    setDisabledWithFocus(zoomInBtn, atMax, [zoomOutBtn, canvas]);
   }
 
   function renderShapePreview(fromPt, toPt) {
@@ -341,32 +349,49 @@ export function initPaintPage(root = document, opts = {}) {
     if (!serialSupported) {
       if (serialNote) serialNote.hidden = false;
       if (connectBtn) {
-        connectBtn.disabled = true;
+        setDisabledWithFocus(connectBtn, true, [canvas]);
         connectBtn.title = "Web Serial requires a Chromium browser";
       }
       if (liveToggleBtn) {
-        liveToggleBtn.disabled = true;
+        setDisabledWithFocus(liveToggleBtn, true, [canvas]);
         liveToggleBtn.setAttribute("aria-pressed", "false");
         liveToggleBtn.textContent = "Live preview: Off";
       }
-      if (disconnectBtn) disconnectBtn.hidden = true;
+      setHiddenWithFocus(disconnectBtn, true, [canvas]);
       return;
     }
 
     const connected = connection.connected;
     const connecting = connection.connecting;
 
-    if (connectBtn) {
-      connectBtn.hidden = connected;
-      connectBtn.disabled = connecting;
-      connectBtn.textContent = connecting ? "Connecting…" : "Connect Flipper";
-    }
-    if (disconnectBtn) {
-      disconnectBtn.hidden = !connected;
-      disconnectBtn.disabled = !connected;
+    if (connected) {
+      if (disconnectBtn) {
+        disconnectBtn.hidden = false;
+        disconnectBtn.disabled = false;
+      }
+      if (liveToggleBtn) {
+        liveToggleBtn.disabled = false;
+      }
+      if (connectBtn) {
+        setHiddenWithFocus(connectBtn, true, [disconnectBtn, liveToggleBtn, canvas]);
+        setDisabledWithFocus(connectBtn, connecting, [disconnectBtn, liveToggleBtn, canvas]);
+        connectBtn.textContent = connecting ? "Connecting…" : "Connect Flipper";
+      }
+    } else {
+      if (connectBtn) {
+        connectBtn.hidden = false;
+        setDisabledWithFocus(connectBtn, connecting, [canvas]);
+        connectBtn.textContent = connecting ? "Connecting…" : "Connect Flipper";
+      }
+      if (disconnectBtn) {
+        setHiddenWithFocus(disconnectBtn, true, [connectBtn, canvas]);
+        setDisabledWithFocus(disconnectBtn, true, [connectBtn, canvas]);
+      }
+      if (liveToggleBtn) {
+        setDisabledWithFocus(liveToggleBtn, true, [connectBtn, canvas]);
+      }
     }
     if (liveToggleBtn) {
-      liveToggleBtn.disabled = !connected;
       liveToggleBtn.setAttribute("aria-pressed", String(virtualDisplayActive));
       liveToggleBtn.classList.toggle("is-active", virtualDisplayActive);
       liveToggleBtn.textContent = virtualDisplayActive ? "Live preview: On" : "Live preview: Off";
@@ -960,6 +985,10 @@ export function initPaintPage(root = document, opts = {}) {
   ditherCloseBtn?.addEventListener("click", closeDitherDialog);
   ditherCancelBtn?.addEventListener("click", closeDitherDialog);
   ditherApplyBtn?.addEventListener("click", applySelectedDither);
+  ditherDialog?.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    closeDitherDialog();
+  });
 
   exportPng1xBtn?.addEventListener("click", () => exportPng(1));
   exportPng4xBtn?.addEventListener("click", () => exportPng(4));

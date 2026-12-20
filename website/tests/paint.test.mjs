@@ -915,3 +915,78 @@ test("/paint/ honors checkerboard in keyboard pencil and line drawing without pu
     cleanup();
   }
 });
+
+test("/paint/ preserves keyboard focus across zoom limits, undo/redo limits, disconnect, and dither dialog Escape", async () => {
+  const root = await loadProto();
+  const mock = new MockFlipper(root);
+  const { window, document, ctrl, cleanup } = setupPaintDom({ serialSupported: true, mockFlipper: mock });
+  try {
+    const zoomInBtn = document.getElementById("paint-zoom-in");
+    const zoomOutBtn = document.getElementById("paint-zoom-out");
+    const undoBtn = document.getElementById("paint-undo");
+    const redoBtn = document.getElementById("paint-redo");
+    const connectBtn = document.getElementById("paint-connect");
+    const disconnectBtn = document.getElementById("paint-disconnect");
+    const uploadBtn = document.getElementById("paint-upload-btn");
+    const ditherDialog = document.getElementById("dither-dialog");
+    const ditherCancelBtn = document.getElementById("dither-cancel");
+
+    // 1. Zoom in to max -> disables zoomInBtn and transfers focus to zoomOutBtn
+    zoomInBtn.focus();
+    for (let i = 0; i < 8; i++) {
+      if (!zoomInBtn.disabled) zoomInBtn.click();
+    }
+    assert.equal(zoomInBtn.disabled, true);
+    assert.equal(document.activeElement, zoomOutBtn, "focus moves to zoom-out at max zoom");
+
+    // 2. Zoom out to min -> disables zoomOutBtn and transfers focus to zoomInBtn
+    zoomOutBtn.focus();
+    for (let i = 0; i < 8; i++) {
+      if (!zoomOutBtn.disabled) zoomOutBtn.click();
+    }
+    assert.equal(zoomOutBtn.disabled, true);
+    assert.equal(document.activeElement, zoomInBtn, "focus moves to zoom-in at min zoom");
+
+    // 3. Undo to empty history -> disables undoBtn and transfers focus to redoBtn
+    const nextBuf = createPixelBuffer();
+    setPixel(nextBuf, 1, 1, 1);
+    ctrl.setPixels(nextBuf);
+    assert.equal(undoBtn.disabled, false);
+    undoBtn.focus();
+    undoBtn.click();
+    assert.equal(undoBtn.disabled, true);
+    assert.equal(document.activeElement, redoBtn, "focus moves to redo when undo disables");
+
+    // 4. Redo to tip -> disables redoBtn and transfers focus to undoBtn
+    redoBtn.focus();
+    redoBtn.click();
+    assert.equal(redoBtn.disabled, true);
+    assert.equal(document.activeElement, undoBtn, "focus moves to undo when redo disables");
+
+    // 5. Connect (disables connectBtn while connecting -> moves to canvas), then Disconnect while focused on disconnectBtn -> focus moves to connectBtn
+    const canvas = document.getElementById("paint-canvas");
+    connectBtn.focus();
+    connectBtn.click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(disconnectBtn.hidden, false);
+    assert.equal(document.activeElement, canvas, "focus moves to canvas instead of body while connecting");
+    disconnectBtn.focus();
+    disconnectBtn.click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(disconnectBtn.hidden, true);
+    assert.equal(document.activeElement, connectBtn, "focus moves to connect on disconnect");
+
+    // 6. Native cancel event (Escape) on #dither-dialog closes dialog and restores focus to #paint-upload-btn
+    const rgba = new Uint8ClampedArray(128 * 64 * 4).fill(200);
+    ctrl.openDitherWithRgba(rgba);
+    assert.equal(ditherDialog.hasAttribute("open"), true);
+    ditherCancelBtn.focus();
+    const cancelEv = new window.Event("cancel", { cancelable: true });
+    ditherDialog.dispatchEvent(cancelEv);
+    assert.equal(cancelEv.defaultPrevented, true);
+    assert.equal(ditherDialog.hasAttribute("open"), false);
+    assert.equal(document.activeElement, uploadBtn, "focus returns to upload trigger on dither dialog cancel");
+  } finally {
+    cleanup();
+  }
+});

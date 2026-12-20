@@ -511,3 +511,51 @@ test("setStatus() does not duplicate role=status updates into #a11y-announce-pol
   $("copy-all-btn").click();
   await until(() => $("a11y-announce-polite")?.textContent === "Copied to clipboard.", "clipboard announcement");
 });
+
+test("renderResults preserves focus on row Copy button across batch rebuilds and transfers focus out when panel hides", async () => {
+  let solveCall = 0;
+
+  const { window, $ } = await openNfcPage({
+    serial: false,
+    workerDelayMs: 60,
+    customSolve: () => {
+      solveCall++;
+      if (solveCall === 1) return { key: "A0A1A2A3A4A5", timedOut: false };
+      if (solveCall === 2) return { key: "B0B1B2B3B4B5", timedOut: false };
+      return { key: "C0C1C2C3C4C5", timedOut: false };
+    },
+  });
+  const doc = window.document;
+
+  const logText = [
+    "Sec 0 key A cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678",
+    "Sec 1 key B cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678",
+  ].join("\n");
+
+  $("paste-log").value = logText;
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+
+  // Wait for first row to have a Copy button while second row is still solving
+  await until(() => $("results-body").querySelector("button.btn-inline"), "first row Copy button rendered");
+  const firstCopyBtn = $("results-body").querySelector("button.btn-inline");
+  const expectedKey = firstCopyBtn.dataset.focusKey;
+  assert.ok(expectedKey, "row Copy button has deterministic data-focus-key");
+
+  // Focus the first row's Copy button while batch is still in progress
+  firstCopyBtn.focus();
+  assert.equal(doc.activeElement, firstCopyBtn);
+
+  // Wait for second entry to finish -> renderResults() rebuilds tbody, focus must remain on matching row Copy button
+  await until(() => $("results-body").querySelectorAll("button.btn-inline").length === 2, "second row Copy button rendered");
+  const rebuiltFirstCopyBtn = $("results-body").querySelector("button.btn-inline");
+  assert.notEqual(rebuiltFirstCopyBtn, firstCopyBtn, "tbody was rebuilt");
+  assert.equal(rebuiltFirstCopyBtn.dataset.focusKey, expectedKey);
+  assert.equal(doc.activeElement, rebuiltFirstCopyBtn, "focus restored to matching row Copy button after rebuild");
+
+  // Starting a new batch clears results and hides #results-panel -> focus must transfer out (never drop to body)
+  rebuiltFirstCopyBtn.focus();
+  $("paste-log").value = "Sec 2 key A cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678";
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.notEqual(doc.activeElement, doc.body, "focus must not drop to body when #results-panel hides");
+  await until(() => $("results-body").querySelectorAll("button.btn-inline").length === 1, "third batch completed");
+});
