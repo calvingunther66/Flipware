@@ -171,7 +171,7 @@
 <li>A Windows Hello or security-key assertion carries flags set by the authenticator itself.</li>
 </ul>
 <h2 id="protocol">Protocol<a class="heading-anchor" href="#protocol" aria-label="Link to section: Protocol"><span aria-hidden="true">#</span></a></h2>
-<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">code</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-1" data-copy-label="Protocol code block">Copy</button></div><pre tabindex="0" role="group" aria-label="Protocol code block"><code id="doc-code-1">Computer                                  Flipper (stores only public keys)
+<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">code</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-1" data-copy-label="Protocol code block" aria-label="Copy Protocol code block">Copy</button></div><pre tabindex="0" role="group" aria-label="Protocol code block"><code id="doc-code-1">Computer                                  Flipper (stores only public keys)
 --------                                  ---------------------------------
                                           PIN-locked; USB shell up in &quot;locked mode&quot;:
                                           only `hostauth` (+ help/exit) exists
@@ -193,7 +193,7 @@ hostauth response &lt;authData hex&gt; &lt;DER sig hex&gt;
 <p>The challenge string is the unpadded base64url of those 70 bytes (94 characters).</p>
 <h3 id="what-gets-signed">What gets signed<a class="heading-anchor" href="#what-gets-signed" aria-label="Link to section: What gets signed"><span aria-hidden="true">#</span></a></h3>
 <p>The Flipper builds the client data JSON itself, byte for byte:</p>
-<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">code</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-2" data-copy-label="What gets signed code block">Copy</button></div><pre tabindex="0" role="group" aria-label="What gets signed code block"><code id="doc-code-2">{&quot;type&quot;:&quot;webauthn.get&quot;,&quot;challenge&quot;:&quot;&lt;94 chars&gt;&quot;,&quot;origin&quot;:&quot;https://hostauth.flipware.local&quot;,&quot;crossOrigin&quot;:false}</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>
+<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">code</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-2" data-copy-label="What gets signed code block" aria-label="Copy What gets signed code block">Copy</button></div><pre tabindex="0" role="group" aria-label="What gets signed code block"><code id="doc-code-2">{&quot;type&quot;:&quot;webauthn.get&quot;,&quot;challenge&quot;:&quot;&lt;94 chars&gt;&quot;,&quot;origin&quot;:&quot;https://hostauth.flipware.local&quot;,&quot;crossOrigin&quot;:false}</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>
 <p>This is exactly what python-fido2&#39;s <code>CollectedClientData.create</code> produces; the host test checks it. The Flipper never parses JSON or CBOR from the host.</p>
 <p>The authenticator data is exactly 37 bytes:</p>
 <ul>

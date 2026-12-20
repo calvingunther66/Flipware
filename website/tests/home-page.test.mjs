@@ -71,6 +71,10 @@ test("#build code block has keyboard focus attributes and live status region", (
   assert.equal(pre.getAttribute("role"), "region");
   assert.equal(pre.getAttribute("aria-label"), "Build commands");
 
+  const copyBtn = document.querySelector('#build [data-copy="build-cmd"]');
+  assert.ok(copyBtn, '#build [data-copy="build-cmd"] exists');
+  assert.equal(copyBtn.getAttribute("aria-label"), "Copy build commands");
+
   const status = document.querySelector("#build .code [data-copy-status]");
   assert.ok(status, "[data-copy-status] exists inside .code");
   assert.equal(status.classList.contains("sr-only"), true);

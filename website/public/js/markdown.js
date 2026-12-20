@@ -200,7 +200,7 @@ export function render(
         const codeId = `doc-code-${codeCounter}`;
         const labelText = lang || "code";
         out.push(
-          `<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">${esc(labelText)}</span><button class="copy doc-copy-btn" type="button" data-copy="${codeId}" data-copy-label="${esc(ariaLabel)}">Copy</button></div><pre tabindex="0" role="group" aria-label="${esc(ariaLabel)}"><code id="${codeId}">${esc(code.join("\n"))}</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>`,
+          `<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">${esc(labelText)}</span><button class="copy doc-copy-btn" type="button" data-copy="${codeId}" data-copy-label="${esc(ariaLabel)}" aria-label="Copy ${esc(ariaLabel)}">Copy</button></div><pre tabindex="0" role="group" aria-label="${esc(ariaLabel)}"><code id="${codeId}">${esc(code.join("\n"))}</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>`,
         );
       } else {
         out.push(`<pre tabindex="0" role="group" aria-label="${esc(ariaLabel)}"><code>${esc(code.join("\n"))}</code></pre>`);

@@ -168,7 +168,7 @@
 </ul>
 <p>Note that commands are executed at the firmware root folder, and all intermediate files must be placed in an app&#39;s temporary build folder. For that, you can use pattern expansion by <code>fbt</code>: <code>${FAP_WORK_DIR}</code> will be replaced with the path to the app&#39;s temporary build folder, and <code>${FAP_SRC_DIR}</code> will be replaced with the path to the app&#39;s source folder. You can also use other variables defined internally by <code>fbt</code>.</p>
 <p>Example for building an app from Rust sources:</p>
-<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">python</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-1" data-copy-label="Parameters for external apps python code block">Copy</button></div><pre tabindex="0" role="group" aria-label="Parameters for external apps python code block"><code id="doc-code-1">    sources=[&quot;target/thumbv7em-none-eabihf/release/libhello_rust.a&quot;],
+<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">python</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-1" data-copy-label="Parameters for external apps python code block" aria-label="Copy Parameters for external apps python code block">Copy</button></div><pre tabindex="0" role="group" aria-label="Parameters for external apps python code block"><code id="doc-code-1">    sources=[&quot;target/thumbv7em-none-eabihf/release/libhello_rust.a&quot;],
     fap_extbuild=(
         ExtFile(
             path=&quot;${FAP_WORK_DIR}/target/thumbv7em-none-eabihf/release/libhello_rust.a&quot;,
@@ -187,7 +187,7 @@
 <li><strong>cincludes</strong>: list of additional include paths to be used for building this library. Paths are relative to the app&#39;s root. This can be used for providing external search paths for this library&#39;s code — for configuration headers. The default value is <code>[]</code>.</li>
 </ul>
 <p>Example for building an app with a private library:</p>
-<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">python</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-2" data-copy-label="Parameters for external apps python code block 2">Copy</button></div><pre tabindex="0" role="group" aria-label="Parameters for external apps python code block 2"><code id="doc-code-2">    fap_private_libs=[
+<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">python</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-2" data-copy-label="Parameters for external apps python code block 2" aria-label="Copy Parameters for external apps python code block 2">Copy</button></div><pre tabindex="0" role="group" aria-label="Parameters for external apps python code block 2"><code id="doc-code-2">    fap_private_libs=[
             Lib(
                 name=&quot;mbedtls&quot;,
                 fap_include_paths=[&quot;include&quot;],
@@ -207,7 +207,7 @@
 <p>Both libraries will be linked with the app.</p>
 <h2 id="fam-file-contents">.fam file contents<a class="heading-anchor" href="#fam-file-contents" aria-label="Link to section: .fam file contents"><span aria-hidden="true">#</span></a></h2>
 <p>The <code>.fam</code> file contains one or more app definitions. For example, here&#39;s a part of <code>applications/service/bt/application.fam</code>:</p>
-<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">python</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-3" data-copy-label=".fam file contents python code block">Copy</button></div><pre tabindex="0" role="group" aria-label=".fam file contents python code block"><code id="doc-code-3">App(
+<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">python</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-3" data-copy-label=".fam file contents python code block" aria-label="Copy .fam file contents python code block">Copy</button></div><pre tabindex="0" role="group" aria-label=".fam file contents python code block"><code id="doc-code-3">App(
     appid=&quot;bt_start&quot;,
     apptype=FlipperAppType.STARTUP,
     entry_point=&quot;bt_on_system_start&quot;,
