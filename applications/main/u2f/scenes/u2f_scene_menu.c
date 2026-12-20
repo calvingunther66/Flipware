@@ -57,7 +57,7 @@ void u2f_scene_menu_on_enter(void* context) {
     bool always_uv = app->fido2_engine && fido2_engine_get_always_uv(app->fido2_engine);
     submenu_add_item(
         app->submenu,
-        always_uv ? "Always UV: ON" : "Always UV: OFF",
+        always_uv ? "Require PIN: ON" : "Require PIN: OFF",
         MenuAlwaysUv,
         u2f_scene_menu_callback,
         app);
@@ -91,7 +91,11 @@ bool u2f_scene_menu_on_event(void* context, SceneManagerEvent event) {
             if(app->fido2_engine) {
                 fido2_engine_set_always_uv(
                     app->fido2_engine, !fido2_engine_get_always_uv(app->fido2_engine));
-                u2f_scene_menu_on_enter(app);
+                submenu_change_item_label(
+                    app->submenu,
+                    MenuAlwaysUv,
+                    fido2_engine_get_always_uv(app->fido2_engine) ? "Require PIN: ON" :
+                                                                    "Require PIN: OFF");
             }
             return true;
         case MenuDeletePasskeys:
