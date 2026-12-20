@@ -469,3 +469,85 @@ test("generated docs pages expose unique landmarks, role=group code/table wrappe
     }
   }
 });
+
+test("docs TOC emits initial aria-current='location' and scroll-spy keeps .active and aria-current in sync", () => {
+  // Every generated doc page starts with #overview marked active and aria-current="location".
+  for (const doc of DOCS) {
+    const html = fs.readFileSync(path.join(docsDir, doc.slug, "index.html"), "utf8");
+    const dom = new JSDOM(html, { url: `https://flipware-fw.dev/docs/${doc.slug}/` }).window.document;
+    const tocLinks = [...dom.querySelectorAll(".docs-toc nav a")];
+    assert.ok(tocLinks.length >= 1, `${doc.slug}: has at least one TOC link`);
+
+    const overviewLink = tocLinks[0];
+    assert.equal(overviewLink.getAttribute("href"), "#overview", `${doc.slug}: first TOC link targets #overview`);
+    assert.ok(overviewLink.classList.contains("active"), `${doc.slug}: #overview starts with .active`);
+    assert.equal(
+      overviewLink.getAttribute("aria-current"),
+      "location",
+      `${doc.slug}: #overview starts with aria-current="location"`,
+    );
+
+    for (const link of tocLinks.slice(1)) {
+      assert.equal(link.classList.contains("active"), false, `${doc.slug}: non-overview TOC link starts inactive`);
+      assert.equal(link.getAttribute("aria-current"), null, `${doc.slug}: non-overview TOC link omits aria-current`);
+    }
+  }
+
+  // Scroll-spy IntersectionObserver moves .active and aria-current="location" together.
+  const html = fs.readFileSync(path.join(docsDir, "app-manifests/index.html"), "utf8");
+  const { entries } = JSON.parse(fs.readFileSync(path.join(docsDir, "search-index.json"), "utf8"));
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/docs/app-manifests/" });
+  const observed = [];
+  let ioCallback = null;
+
+  dom.window.IntersectionObserver = class MockIntersectionObserver {
+    constructor(cb) {
+      ioCallback = cb;
+    }
+    observe(el) {
+      observed.push(el);
+    }
+    disconnect() {}
+  };
+
+  initDocsPage(dom.window.document, { entries });
+  assert.ok(ioCallback, "initDocsPage registers an IntersectionObserver for multi-item TOC");
+  assert.ok(observed.length >= 2, "IntersectionObserver observes multiple TOC heading targets");
+
+  const doc = dom.window.document;
+  const tocLinks = [...doc.querySelectorAll(".docs-toc nav a[href^='#']")];
+  const overviewLink = tocLinks[0];
+  const secondLink = tocLinks[1];
+  const secondTarget = doc.getElementById(secondLink.getAttribute("href").slice(1));
+  assert.ok(secondTarget, "second TOC link points to an in-page target");
+
+  // Non-intersecting callback leaves initial state intact.
+  ioCallback([{ target: secondTarget, isIntersecting: false }]);
+  assert.equal(overviewLink.getAttribute("aria-current"), "location");
+  assert.equal(secondLink.getAttribute("aria-current"), null);
+
+  // Intersecting second section moves .active and aria-current="location" to secondLink.
+  ioCallback([{ target: secondTarget, isIntersecting: true }]);
+  for (const link of tocLinks) {
+    const expectedActive = link === secondLink;
+    assert.equal(link.classList.contains("active"), expectedActive);
+    assert.equal(link.getAttribute("aria-current"), expectedActive ? "location" : null);
+  }
+
+  // Intersecting a nested .toc-sub section (if present) and then returning to #overview.
+  const subLink = tocLinks.find((a) => a.classList.contains("toc-sub"));
+  if (subLink) {
+    const subTarget = doc.getElementById(subLink.getAttribute("href").slice(1));
+    ioCallback([{ target: subTarget, isIntersecting: true }]);
+    assert.ok(subLink.classList.contains("active"));
+    assert.equal(subLink.getAttribute("aria-current"), "location");
+    assert.equal(secondLink.classList.contains("active"), false);
+    assert.equal(secondLink.getAttribute("aria-current"), null);
+  }
+
+  const overviewTarget = doc.getElementById("overview");
+  ioCallback([{ target: overviewTarget, isIntersecting: true }]);
+  assert.ok(overviewLink.classList.contains("active"));
+  assert.equal(overviewLink.getAttribute("aria-current"), "location");
+  assert.equal(secondLink.getAttribute("aria-current"), null);
+});

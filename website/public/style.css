@@ -3402,6 +3402,19 @@ dialog.modal.app-detail-modal {
     background-color: Canvas;
     border: 2px solid CanvasText;
   }
+
+  .docs-nav-overview a.active,
+  .docs-nav-list li a.active,
+  .docs-toc nav a.active {
+    border-left: 2px solid Highlight !important;
+    color: Highlight !important;
+  }
+
+  .docs-sidebar a:focus-visible,
+  .docs-toc nav a:focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px !important;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -3683,9 +3696,14 @@ dialog.modal.app-detail-modal {
   text-decoration: none;
 }
 
-.docs-nav-overview a:hover,
+.docs-nav-overview a:hover {
+  color: var(--ink);
+}
+
 .docs-nav-overview a.active {
   color: var(--ink);
+  padding-left: 10px;
+  border-left: 2px solid var(--ink);
 }
 
 .docs-nav-group + .docs-nav-group {
@@ -3999,6 +4017,13 @@ dialog.modal.app-detail-modal {
 .docs-toc nav a.active {
   color: var(--accent);
   font-weight: 600;
+  margin-left: -13px;
+  padding-left: 11px;
+  border-left: 2px solid var(--accent);
+}
+
+.docs-toc nav a.toc-sub.active {
+  padding-left: 21px;
 }
 
 @media (min-width: 900px) {
