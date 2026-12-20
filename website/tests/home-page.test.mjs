@@ -82,6 +82,26 @@ test("#build code block has keyboard focus attributes and live status region", (
   assert.match(css, /pre:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)/);
   assert.match(css, /pre:focus-visible\s*\{[^}]*outline-offset:\s*2px/);
   assert.match(css, /\.sr-only\s*\{/);
+
+  const codeBlock = document.querySelector("#build .doc-code.code");
+  assert.ok(codeBlock, "#build uses .doc-code.code wrapper");
+  const headerBar = codeBlock.querySelector(":scope > .doc-code-bar");
+  assert.ok(headerBar, "#build .doc-code.code has a direct .doc-code-bar header");
+  const copyBtn = headerBar.querySelector('button.copy.doc-copy-btn[data-copy="build-cmd"]');
+  assert.ok(copyBtn, "#build .doc-code-bar contains button.copy.doc-copy-btn");
+  assert.equal(copyBtn.getAttribute("data-copy-label"), "Build commands");
+  assert.ok(
+    Boolean(headerBar.compareDocumentPosition(pre) & 4),
+    "#build .doc-code-bar precedes <pre> in document order",
+  );
+
+  const copyRule = css.match(/(?:^|\n)\.copy\s*\{([^}]*)\}/);
+  assert.ok(copyRule, "style.css defines .copy rule");
+  assert.doesNotMatch(
+    copyRule[1],
+    /\bposition\s*:\s*absolute\b/,
+    ".copy must stay in normal flow and not declare position: absolute",
+  );
 });
 
 test("copy button announces success asynchronously, tracks analytics, and resets after 1500ms", async () => {

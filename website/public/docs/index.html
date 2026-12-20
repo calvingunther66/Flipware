@@ -158,8 +158,11 @@
             (or browse <a href="/releases/">Releases</a>) and compile the app locally. If the app used the
             94 Infrared button icons removed from firmware flash in API 88.0, add <code>fap_libs=["assets"]</code>
             to its <code>application.fam</code>.</p>
-          <div class="code">
-            <button class="copy" type="button" data-copy="rebuild-fap-cmd">Copy</button>
+          <div class="doc-code code">
+            <div class="doc-code-bar">
+              <span class="doc-code-lang">shell</span>
+              <button class="copy doc-copy-btn" type="button" data-copy="rebuild-fap-cmd" data-copy-label="Rebuild .fap commands">Copy</button>
+            </div>
 <pre tabindex="0" role="group" aria-label="Rebuild .fap commands"><code id="rebuild-fap-cmd">pip install --upgrade ufbt
 ufbt update --url=https://github.com/calvingunther66/Flipware/releases/download/&lt;tag&gt;/flipper-z-f7-sdk-&lt;tag&gt;.zip
 cd /path/to/your-app
