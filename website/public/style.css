@@ -289,9 +289,6 @@ footer {
 .code { position: relative; }
 
 .copy {
-  position: absolute;
-  top: 10px;
-  right: 10px;
   padding: 4px 10px;
   border: 1px solid var(--control-border);
   border-radius: 6px;
@@ -4132,8 +4129,10 @@ dialog.modal.app-detail-modal {
 
 .doc-code-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 6px 12px;
   background: var(--bg);
   border-bottom: 1px solid var(--line);

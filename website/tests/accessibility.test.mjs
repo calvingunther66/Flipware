@@ -959,3 +959,54 @@ test("live-screen modal reflows at 320px with shrinkable actions and responsive 
     "@media (max-width: 600px) must not use lower-specificity bare .live-modal-canvas selectors",
   );
 });
+
+test("static code copy buttons stay in normal flow inside .doc-code-bar before pre", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  const copyRule = css.match(/(?:^|\n)\.copy\s*\{([^}]*)\}/);
+  assert.ok(copyRule, "style.css defines .copy");
+  assert.doesNotMatch(
+    copyRule[1],
+    /\bposition\s*:\s*absolute\b/,
+    ".copy must not declare position: absolute",
+  );
+  assert.doesNotMatch(copyRule[1], /\b(?:top|right)\s*:/, ".copy must not declare absolute top/right offsets");
+
+  const barRule = css.match(/(?:^|\n)\.doc-code-bar\s*\{([^}]*)\}/);
+  assert.ok(barRule, "style.css defines .doc-code-bar");
+  assert.match(barRule[1], /\bdisplay\s*:\s*flex\b/, ".doc-code-bar uses flex layout");
+  assert.match(barRule[1], /\bflex-wrap\s*:\s*wrap\b/, ".doc-code-bar wraps on narrow viewports or 200% text resize");
+  assert.match(barRule[1], /\bgap\s*:\s*8px\b/, ".doc-code-bar separates wrapped header items with a gap");
+
+  for (const { file, sectionId, copyTarget, expectedLabel } of [
+    { file: "index.html", sectionId: "build", copyTarget: "build-cmd", expectedLabel: "Build commands" },
+    { file: "docs/index.html", sectionId: "rebuild-fap", copyTarget: "rebuild-fap-cmd", expectedLabel: "Rebuild .fap commands" },
+  ]) {
+    const doc = loadPage(pages.find((p) => p.file === file));
+    const section = doc.getElementById(sectionId);
+    assert.ok(section, `${file}: has #${sectionId}`);
+    const codeWrapper = section.querySelector(".doc-code.code");
+    assert.ok(codeWrapper, `${file}: #${sectionId} wraps code block in .doc-code.code`);
+    const headerBar = codeWrapper.querySelector(":scope > .doc-code-bar");
+    assert.ok(headerBar, `${file}: #${sectionId} has .doc-code-bar header`);
+    const lang = headerBar.querySelector(".doc-code-lang");
+    assert.ok(lang && lang.textContent.trim().length > 0, `${file}: #${sectionId} has .doc-code-lang label`);
+    const btn = headerBar.querySelector(`button.copy.doc-copy-btn[data-copy="${copyTarget}"]`);
+    assert.ok(btn, `${file}: #${sectionId} places button.copy.doc-copy-btn inside .doc-code-bar`);
+    assert.equal(btn.getAttribute("data-copy-label"), expectedLabel, `${file}: #${sectionId} sets data-copy-label`);
+    const pre = codeWrapper.querySelector("pre");
+    assert.ok(pre, `${file}: #${sectionId} has <pre> inside .doc-code.code`);
+    assert.ok(
+      Boolean(headerBar.compareDocumentPosition(pre) & 4),
+      `${file}: #${sectionId} places .doc-code-bar before <pre>`,
+    );
+  }
+
+  for (const page of pages) {
+    const doc = loadPage(page);
+    for (const btn of doc.querySelectorAll("button.copy")) {
+      const bar = btn.closest(".doc-code-bar");
+      assert.ok(bar, `${page.file}: every button.copy must live inside .doc-code-bar`);
+    }
+  }
+});
