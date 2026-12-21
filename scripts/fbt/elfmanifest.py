@@ -7,8 +7,6 @@ from flipper.assets.icon import file2image
 
 from .appmanifest import FlipperApplication
 
-_MANIFEST_MAGIC = 0x52474448
-
 
 class ElfManifestFlag(IntFlag):
     Default = 0
@@ -32,24 +30,6 @@ class ElfManifestBaseHeader:
             self.manifest_version,
             self.api_version,
             self.hardware_target_id,
-        )
-
-
-@dataclass
-class ElfManifestV1:
-    stack_size: int
-    app_version: int
-    name: str = ""
-    icon: bytes = field(default=b"")
-
-    def as_bytes(self):
-        return struct.pack(
-            "<hI32s?32s",
-            self.stack_size,
-            self.app_version,
-            bytes(self.name.encode("ascii")),
-            bool(self.icon),
-            self.icon,
         )
 
 
