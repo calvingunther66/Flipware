@@ -4696,6 +4696,21 @@ dialog.modal.app-detail-modal {
     outline: 2px solid Highlight !important;
     outline-offset: 2px !important;
   }
+
+  #paint-canvas,
+  .paint-dither-bezel canvas {
+    forced-color-adjust: none;
+  }
+
+  .paint-bezel,
+  .paint-dither-bezel {
+    border: 1px solid CanvasText;
+  }
+
+  #paint-canvas:focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 3px !important;
+  }
 }
 
 @media (prefers-color-scheme: dark) {

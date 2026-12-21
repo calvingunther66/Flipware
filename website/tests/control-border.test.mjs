@@ -656,4 +656,31 @@ test("centralized @media (forced-colors: active) styles progress bars, indicator
   );
   assert.match(focusRule[1], /outline:\s*2px solid Highlight\s*!important;/);
   assert.match(focusRule[1], /outline-offset:\s*2px\s*!important;/);
+
+  // Paint canvases preserve --lcd background against #111111 ink pixels.
+  const paintCanvasRule = block.match(
+    /#paint-canvas,\s*\.paint-dither-bezel\s+canvas\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    paintCanvasRule,
+    "forced-colors should opt #paint-canvas and .paint-dither-bezel canvas out of forced color overrides",
+  );
+  assert.match(paintCanvasRule[1], /forced-color-adjust:\s*none;/);
+
+  // Paint bezels keep visible CanvasText borders against Canvas.
+  const paintBezelRule = block.match(/\.paint-bezel,\s*\.paint-dither-bezel\s*\{([^}]*)\}/);
+  assert.ok(
+    paintBezelRule,
+    "forced-colors should style .paint-bezel and .paint-dither-bezel with CanvasText borders",
+  );
+  assert.match(paintBezelRule[1], /border:\s*1px solid CanvasText;/);
+
+  // Paint canvas keyboard focus outline uses Highlight system color.
+  const paintFocusRule = block.match(/#paint-canvas:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(
+    paintFocusRule,
+    "forced-colors should preserve Highlight focus outline on #paint-canvas:focus-visible",
+  );
+  assert.match(paintFocusRule[1], /outline:\s*2px solid Highlight(?:\s*!important)?;/);
+  assert.match(paintFocusRule[1], /outline-offset:\s*3px(?:\s*!important)?;/);
 });
