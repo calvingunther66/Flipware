@@ -15,31 +15,47 @@ function getDialogFocusables(dialog) {
 /**
  * Create a reusable confirmation controller bound to a #confirm-dialog element.
  */
-export function createConfirmModal({ dialog, titleEl, messageEl, cancelBtn, okBtn, dialogFocus }) {
+export function createConfirmModal({
+  dialog,
+  titleEl = null,
+  messageEl = null,
+  cancelBtn,
+  okBtn,
+  dialogFocus,
+  preservePrimaryOnDanger = false,
+}) {
   let activeCleanup = null;
 
-  return function confirmAction({
+  function confirmAction({
     title,
     message,
-    confirmText = "Confirm",
+    confirmText,
     danger = false,
     trigger = null,
     focusKey = null,
     container = null,
     fallback = null,
-  }) {
-    if (!dialog || !titleEl || !messageEl || !cancelBtn || !okBtn) {
+  } = {}) {
+    if (!dialog || !cancelBtn || !okBtn) {
       return Promise.resolve(false);
     }
     if (activeCleanup) {
       activeCleanup(false);
     }
 
-    titleEl.textContent = title || "Confirm";
-    messageEl.textContent = message || "";
-    okBtn.textContent = confirmText;
+    if (titleEl && title !== undefined) {
+      titleEl.textContent = title;
+    }
+    if (messageEl && message !== undefined) {
+      messageEl.textContent = message;
+    }
+    if (confirmText !== undefined) {
+      okBtn.textContent = confirmText;
+    }
     okBtn.classList.toggle("btn-danger", Boolean(danger));
-    okBtn.classList.toggle("primary", !danger);
+    if (!preservePrimaryOnDanger) {
+      okBtn.classList.toggle("primary", !danger);
+    }
 
     return new Promise((resolve) => {
       let settled = false;
@@ -101,5 +117,13 @@ export function createConfirmModal({ dialog, titleEl, messageEl, cancelBtn, okBt
         cancelBtn.focus();
       }
     });
+  }
+
+  confirmAction.cancel = () => {
+    if (activeCleanup) {
+      activeCleanup(false);
+    }
   };
+
+  return confirmAction;
 }

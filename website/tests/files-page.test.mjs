@@ -4361,3 +4361,62 @@ test("cancelling a full SD backup via #cancel-transfer-btn waits for in-flight R
     "session remains usable after cancel",
   );
 });
+
+test("/files/ #confirm-dialog focuses Cancel, traps Tab/Shift+Tab, and dismisses on Escape and backdrop click", async () => {
+  const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
+  const doc = window.document;
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").textContent.includes("readme.txt"));
+
+  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("readme.txt"),
+  );
+  const deleteBtn = [...readmeRow.querySelectorAll(".action-link")].find(
+    (b) => b.textContent === "Delete",
+  );
+  assert.ok(deleteBtn, "readme.txt has Delete action");
+
+  // 1. Open via trigger -> focuses Cancel, wraps Shift+Tab / Tab, Escape closes & restores focus
+  deleteBtn.focus();
+  deleteBtn.click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  assert.equal(doc.activeElement, $("confirm-cancel"), "Cancel receives initial focus");
+
+  const shiftTab = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  $("confirm-dialog").dispatchEvent(shiftTab);
+  assert.equal(shiftTab.defaultPrevented, true);
+  assert.equal(doc.activeElement, $("confirm-ok"), "Shift+Tab wraps from Cancel to OK");
+
+  const fwdTab = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    bubbles: true,
+    cancelable: true,
+  });
+  $("confirm-dialog").dispatchEvent(fwdTab);
+  assert.equal(fwdTab.defaultPrevented, true);
+  assert.equal(doc.activeElement, $("confirm-cancel"), "Tab wraps from OK to Cancel");
+
+  const esc = new window.KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  });
+  $("confirm-dialog").dispatchEvent(esc);
+  assert.equal($("confirm-dialog").hasAttribute("open"), false);
+  assert.equal(doc.activeElement, deleteBtn, "focus restored to Delete trigger on Escape");
+  assert.equal(flipper.files.has("/ext/readme.txt"), true, "file not deleted on Escape");
+
+  // 2. Backdrop click dismisses and restores focus
+  deleteBtn.focus();
+  deleteBtn.click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  $("confirm-dialog").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  assert.equal($("confirm-dialog").hasAttribute("open"), false);
+  assert.equal(doc.activeElement, deleteBtn, "focus restored to Delete trigger on backdrop click");
+  assert.equal(flipper.files.has("/ext/readme.txt"), true, "file not deleted on backdrop click");
+});

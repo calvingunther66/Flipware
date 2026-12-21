@@ -3944,3 +3944,67 @@ test("/update/ hideDevice transfers focus from #device to #connect on unexpected
   await until(() => $("device").hidden === true, "device hidden on second disconnect");
   assert.equal(doc.activeElement, $("release"), "external focus outside #device is preserved");
 });
+
+test("/update/ #maint-confirm-dialog preserves primary+btn-danger, traps Tab, dismisses on Escape/backdrop, and cancels on disconnect", async () => {
+  const { window, $, flipper, getPort } = await openPage();
+  const doc = window.document;
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+  $("maintenance-drawer").open = true;
+
+  // 1. Open DFU confirm -> preserves .primary.btn-danger, focuses Cancel, traps Tab, dismisses on Escape
+  $("maint-reboot-dfu").focus();
+  $("maint-reboot-dfu").click();
+  await until(() => $("maint-confirm-dialog").hasAttribute("open"), "DFU confirm opened");
+  assert.equal($("maint-confirm-ok").classList.contains("primary"), true);
+  assert.equal($("maint-confirm-ok").classList.contains("btn-danger"), true);
+  assert.equal(doc.activeElement, $("maint-confirm-cancel"), "Cancel receives initial focus");
+
+  const shiftTab = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  $("maint-confirm-dialog").dispatchEvent(shiftTab);
+  assert.equal(shiftTab.defaultPrevented, true);
+  assert.equal(doc.activeElement, $("maint-confirm-ok"));
+
+  const fwdTab = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    bubbles: true,
+    cancelable: true,
+  });
+  $("maint-confirm-dialog").dispatchEvent(fwdTab);
+  assert.equal(fwdTab.defaultPrevented, true);
+  assert.equal(doc.activeElement, $("maint-confirm-cancel"));
+
+  $("maint-confirm-dialog").dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  assert.equal($("maint-confirm-dialog").hasAttribute("open"), false);
+  assert.equal(doc.activeElement, $("maint-reboot-dfu"));
+  assert.equal(flipper.rebooted, null);
+
+  // 2. Backdrop click dismisses and restores focus
+  $("maint-reboot-dfu").focus();
+  $("maint-reboot-dfu").click();
+  await until(() => $("maint-confirm-dialog").hasAttribute("open"), "DFU confirm reopened");
+  $("maint-confirm-dialog").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  assert.equal($("maint-confirm-dialog").hasAttribute("open"), false);
+  assert.equal(doc.activeElement, $("maint-reboot-dfu"));
+
+  // 3. Disconnect while dialog is open calls .cancel(): closes dialog, resolves false, detaches listeners
+  $("maint-reboot-dfu").focus();
+  $("maint-reboot-dfu").click();
+  await until(() => $("maint-confirm-dialog").hasAttribute("open"), "DFU confirm opened 3");
+  getPort().disconnect();
+  await until(() => $("device").hidden === true, "device hidden on disconnect");
+  assert.equal($("maint-confirm-dialog").hasAttribute("open"), false);
+  assert.equal(flipper.rebooted, null, "disconnect cancels pending confirmation without rebooting");
+  // Clicking OK after disconnect must be a no-op (listeners detached)
+  $("maint-confirm-ok").click();
+  assert.equal(flipper.rebooted, null);
+});

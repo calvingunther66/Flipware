@@ -20,6 +20,7 @@ import {
   createDialogFocus,
   setHiddenWithFocus,
 } from "./flipper/focus.js";
+import { createConfirmModal } from "./flipper/confirm-modal.js";
 import {
   readRestoreArchive,
   triggerDownload,
@@ -293,33 +294,9 @@ const dialogFocus = createDialogFocus({
   fallback: () => [$("maintenance-toggle"), $("connect")],
 });
 
-function confirmMaintenanceAction({ title, message, confirmText = "Confirm", danger = false }) {
-  const dialog = $("maint-confirm-dialog");
-  const okBtn = $("maint-confirm-ok");
-  const cancelBtn = $("maint-confirm-cancel");
-  $("maint-confirm-title").textContent = title;
-  $("maint-confirm-message").textContent = message;
-  okBtn.textContent = confirmText;
-  okBtn.classList.toggle("btn-danger", !!danger);
-  return new Promise((resolve) => {
-    const cleanup = (result) => {
-      okBtn.removeEventListener("click", onOk);
-      cancelBtn.removeEventListener("click", onCancel);
-      dialog.removeEventListener("cancel", onCancel);
-      dialogFocus.close(dialog);
-      resolve(result);
-    };
-    const onOk = () => cleanup(true);
-    const onCancel = (e) => {
-      if (e && e.type === "cancel") e.preventDefault();
-      cleanup(false);
-    };
-    okBtn.addEventListener("click", onOk);
-    cancelBtn.addEventListener("click", onCancel);
-    dialog.addEventListener("cancel", onCancel);
-    dialogFocus.open(dialog);
-  });
-}
+let confirmMaintenanceAction = Object.assign(() => Promise.resolve(false), {
+  cancel() {},
+});
 
 const progressScheduler = createProgressScheduler((id, { stage, percent }) => {
   if (id === "download") {
@@ -952,9 +929,7 @@ function hideDevice() {
   state.pendingRestore = null;
   progressScheduler.cancel("install");
   if (remote) remote.detachSession();
-  const confirmDlg = $("maint-confirm-dialog");
-  if (confirmDlg && (confirmDlg.open || confirmDlg.hasAttribute("open")))
-    dialogFocus.close(confirmDlg);
+  confirmMaintenanceAction.cancel();
   const restoreDlg = $("maint-restore-dialog");
   if (restoreDlg && (restoreDlg.open || restoreDlg.hasAttribute("open")))
     dialogFocus.close(restoreDlg);
@@ -2014,6 +1989,15 @@ function init() {
     $("maint-reboot-dfu").addEventListener("click", runMaintenanceRebootDfu);
   if ($("maint-factory-reset"))
     $("maint-factory-reset").addEventListener("click", runMaintenanceFactoryReset);
+  confirmMaintenanceAction = createConfirmModal({
+    dialog: $("maint-confirm-dialog"),
+    titleEl: $("maint-confirm-title"),
+    messageEl: $("maint-confirm-message"),
+    cancelBtn: $("maint-confirm-cancel"),
+    okBtn: $("maint-confirm-ok"),
+    dialogFocus,
+    preservePrimaryOnDanger: true,
+  });
   remote = createLiveScreenController({
     autoStream: true,
     keyboardOnlyWhenModalOpen: false,
