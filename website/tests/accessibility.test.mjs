@@ -1314,3 +1314,69 @@ test("style.css defines non-color left borders and forced-colors Highlight rules
   );
   assert.match(forcedDocsFocusMatch[1], /\boutline\s*:\s*2px solid Highlight\b/);
 });
+
+test("docs pages give #nav-toggle and #docs-sidebar-toggle distinct non-empty accessible names", () => {
+  const docsPages = pages.filter((p) => p.file === "docs/index.html" || p.file.startsWith("docs/"));
+  assert.equal(docsPages.length, 16, "expected 16 generated docs pages");
+
+  const getAccessibleName = (el) =>
+    (el.getAttribute("aria-label") || el.textContent || "").replace(/\s+/g, " ").trim();
+
+  for (const page of docsPages) {
+    const doc = loadPage(page);
+    const navToggle = doc.querySelector("#nav-toggle");
+    const sidebarToggle = doc.querySelector("#docs-sidebar-toggle");
+
+    assert.ok(navToggle, `${page.file}: has #nav-toggle`);
+    assert.ok(sidebarToggle, `${page.file}: has #docs-sidebar-toggle`);
+
+    const navName = getAccessibleName(navToggle);
+    const sidebarName = getAccessibleName(sidebarToggle);
+
+    assert.ok(navName.length > 0, `${page.file}: #nav-toggle has a non-empty accessible name`);
+    assert.ok(
+      sidebarName.length > 0,
+      `${page.file}: #docs-sidebar-toggle has a non-empty accessible name`,
+    );
+    assert.notEqual(
+      sidebarName.toLowerCase(),
+      navName.toLowerCase(),
+      `${page.file}: #docs-sidebar-toggle accessible name ("${sidebarName}") must differ from #nav-toggle ("${navName}")`,
+    );
+
+    assert.equal(
+      navToggle.textContent.replace(/\s+/g, " ").trim(),
+      "Menu",
+      `${page.file}: #nav-toggle keeps visible text "Menu"`,
+    );
+    assert.equal(
+      sidebarToggle.textContent.replace(/\s+/g, " ").trim(),
+      "Docs menu",
+      `${page.file}: #docs-sidebar-toggle has visible text "Docs menu"`,
+    );
+    assert.equal(
+      sidebarToggle.getAttribute("aria-label"),
+      null,
+      `${page.file}: #docs-sidebar-toggle omits conflicting aria-label`,
+    );
+    assert.equal(
+      sidebarToggle.getAttribute("aria-expanded"),
+      "false",
+      `${page.file}: #docs-sidebar-toggle starts collapsed`,
+    );
+    assert.equal(
+      sidebarToggle.getAttribute("aria-controls"),
+      "docs-sidebar",
+      `${page.file}: #docs-sidebar-toggle controls #docs-sidebar`,
+    );
+  }
+
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+  const sidebarToggleMatch = css.match(/(?:^|\n)\.docs-sidebar-toggle\s*\{([^}]*)\}/);
+  assert.ok(sidebarToggleMatch, "style.css defines .docs-sidebar-toggle");
+  assert.match(
+    sidebarToggleMatch[1],
+    /\bwhite-space\s*:\s*nowrap\b/,
+    ".docs-sidebar-toggle keeps its two-word label on a single line",
+  );
+});
