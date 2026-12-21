@@ -2,6 +2,7 @@
 #include <toolbox/protocols/protocol.h>
 #include <bit_lib/bit_lib.h>
 #include "lfrfid_protocols.h"
+#include "../tools/psk_codec.h"
 
 #define INDALA224_PREAMBLE_BIT_SIZE  (30)
 #define INDALA224_PREAMBLE_DATA_SIZE (4)
@@ -18,18 +19,11 @@
 #define INDALA224_ENCODER_PULSES_PER_BIT (16)
 
 typedef struct {
-    uint8_t data_index;
-    uint8_t bit_clock_index;
-    bool current_polarity;
-    bool pulse_phase;
-} ProtocolIndala224Encoder;
-
-typedef struct {
     uint8_t encoded_data[INDALA224_ENCODED_DATA_SIZE];
     uint8_t negative_encoded_data[INDALA224_ENCODED_DATA_SIZE];
 
     uint8_t data[INDALA224_DECODED_DATA_SIZE];
-    ProtocolIndala224Encoder encoder;
+    LfrfidPskEncoder encoder;
 } ProtocolIndala224;
 
 ProtocolIndala224* protocol_indala224_alloc(void) {
@@ -50,7 +44,7 @@ void protocol_indala224_decoder_start(ProtocolIndala224* protocol) {
     memset(protocol->negative_encoded_data, 0, INDALA224_ENCODED_DATA_SIZE);
 }
 
-static bool protocol_indala224_check_preamble(uint8_t* data, size_t bit_index) {
+static bool protocol_indala224_check_preamble(const uint8_t* data, size_t bit_index) {
     // Normal preamble: 1 followed by 29 zeros
     if(bit_lib_get_bits(data, bit_index, 8) != 0b10000000) return false;
     if(bit_lib_get_bits(data, bit_index + 8, 8) != 0) return false;
@@ -59,7 +53,7 @@ static bool protocol_indala224_check_preamble(uint8_t* data, size_t bit_index) {
     return true;
 }
 
-static bool protocol_indala224_check_inverted_preamble(uint8_t* data, size_t bit_index) {
+static bool protocol_indala224_check_inverted_preamble(const uint8_t* data, size_t bit_index) {
     // Inverted preamble: 0 followed by 29 ones (phase-alternating PSK2 cards)
     if(bit_lib_get_bits(data, bit_index, 8) != 0b01111111) return false;
     if(bit_lib_get_bits(data, bit_index + 8, 8) != 0xFF) return false;
@@ -68,7 +62,7 @@ static bool protocol_indala224_check_inverted_preamble(uint8_t* data, size_t bit
     return true;
 }
 
-static bool protocol_indala224_can_be_decoded(uint8_t* data) {
+static bool protocol_indala224_can_be_decoded(const uint8_t* data) {
     if(!protocol_indala224_check_preamble(data, 0)) return false;
     // Second frame may have same or inverted preamble (PSK2 phase alternation)
     if(!protocol_indala224_check_preamble(data, INDALA224_ENCODED_BIT_SIZE) &&
@@ -76,25 +70,6 @@ static bool protocol_indala224_can_be_decoded(uint8_t* data) {
         return false;
     }
     return true;
-}
-
-static bool protocol_indala224_decoder_feed_internal(bool polarity, uint32_t time, uint8_t* data) {
-    time += (INDALA224_US_PER_BIT / 2);
-
-    size_t bit_count = (time / INDALA224_US_PER_BIT);
-    bool result = false;
-
-    if(bit_count < INDALA224_ENCODED_BIT_SIZE) {
-        for(size_t i = 0; i < bit_count; i++) {
-            bit_lib_push_bit(data, INDALA224_ENCODED_DATA_SIZE, polarity);
-            if(protocol_indala224_can_be_decoded(data)) {
-                result = true;
-                break;
-            }
-        }
-    }
-
-    return result;
 }
 
 static void protocol_indala224_decoder_save(uint8_t* data_to, const uint8_t* data_from) {
@@ -108,67 +83,44 @@ static void protocol_indala224_decoder_save(uint8_t* data_to, const uint8_t* dat
     }
 }
 
+static const LfrfidPskDecoderConfig protocol_indala224_decoder_config = {
+    .us_per_bit = INDALA224_US_PER_BIT,
+    .encoded_bit_size = INDALA224_ENCODED_BIT_SIZE,
+    .encoded_data_size = INDALA224_ENCODED_DATA_SIZE,
+    .can_be_decoded = protocol_indala224_can_be_decoded,
+    .save = protocol_indala224_decoder_save,
+    .log_tag = "Indala224",
+};
+
 bool protocol_indala224_decoder_feed(ProtocolIndala224* protocol, bool level, uint32_t duration) {
-    bool result = false;
-
-    if(duration > (INDALA224_US_PER_BIT / 2)) {
-        if(protocol_indala224_decoder_feed_internal(level, duration, protocol->encoded_data)) {
-            protocol_indala224_decoder_save(protocol->data, protocol->encoded_data);
-            FURI_LOG_D("Indala224", "Positive");
-            result = true;
-            return result;
-        }
-
-        if(protocol_indala224_decoder_feed_internal(
-               !level, duration, protocol->negative_encoded_data)) {
-            protocol_indala224_decoder_save(protocol->data, protocol->negative_encoded_data);
-            FURI_LOG_D("Indala224", "Negative");
-            result = true;
-            return result;
-        }
-    }
-
-    return result;
+    return lfrfid_psk_decoder_feed(
+        &protocol_indala224_decoder_config,
+        protocol->encoded_data,
+        protocol->negative_encoded_data,
+        NULL,
+        NULL,
+        protocol->data,
+        level,
+        duration);
 }
 
 bool protocol_indala224_encoder_start(ProtocolIndala224* protocol) {
     // Store raw data for PSK2 emulation - the yield function handles PSK2 modulation.
     memcpy(protocol->encoded_data, protocol->data, INDALA224_DECODED_DATA_SIZE);
 
-    protocol->encoder.data_index = 0;
-    protocol->encoder.current_polarity = true;
-    protocol->encoder.pulse_phase = true;
-    protocol->encoder.bit_clock_index = 0;
+    lfrfid_psk_encoder_start(
+        &protocol->encoder, protocol->encoded_data, INDALA224_ENCODED_BIT_SIZE, LfrfidPskMode2);
 
     return true;
 }
 
 LevelDuration protocol_indala224_encoder_yield(ProtocolIndala224* protocol) {
-    LevelDuration level_duration;
-    ProtocolIndala224Encoder* encoder = &protocol->encoder;
-
-    if(encoder->pulse_phase) {
-        level_duration = level_duration_make(encoder->current_polarity, 1);
-        encoder->pulse_phase = false;
-    } else {
-        level_duration = level_duration_make(!encoder->current_polarity, 1);
-        encoder->pulse_phase = true;
-
-        encoder->bit_clock_index++;
-        if(encoder->bit_clock_index >= INDALA224_ENCODER_PULSES_PER_BIT) {
-            encoder->bit_clock_index = 0;
-
-            // PSK2: carrier phase flips when data bit is 1
-            bool current_bit = bit_lib_get_bit(protocol->encoded_data, encoder->data_index);
-            if(current_bit) {
-                encoder->current_polarity = !encoder->current_polarity;
-            }
-
-            bit_lib_increment_index(encoder->data_index, INDALA224_ENCODED_BIT_SIZE);
-        }
-    }
-
-    return level_duration;
+    return lfrfid_psk_encoder_yield(
+        &protocol->encoder,
+        protocol->encoded_data,
+        INDALA224_ENCODED_BIT_SIZE,
+        INDALA224_ENCODER_PULSES_PER_BIT,
+        LfrfidPskMode2);
 }
 
 static void protocol_indala224_render_data_internal(
