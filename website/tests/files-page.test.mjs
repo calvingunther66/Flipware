@@ -4361,3 +4361,184 @@ test("cancelling a full SD backup via #cancel-transfer-btn waits for in-flight R
     "session remains usable after cancel",
   );
 });
+
+test("editor disconnect banner uses named region role and announces unexpected disconnect inside modal assertive live region", async () => {
+  const { window, $, flipper, getPort } = await openFilesPage({ seed: seedSampleSd });
+
+  const banner = $("editor-disconnect-banner");
+  assert.equal(banner.getAttribute("role"), "region");
+  assert.equal(banner.getAttribute("aria-labelledby"), "editor-disconnect-title");
+  assert.equal($("editor-disconnect-title").textContent.trim(), "Flipper disconnected");
+  for (const id of ["editor-download-copy", "editor-copy-text", "editor-reconnect"]) {
+    assert.equal(
+      $(id).closest('[role="alert"]'),
+      null,
+      `#${id} must not be nested inside a role="alert" container`,
+    );
+  }
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("readme.txt"),
+  );
+  readmeRow.querySelector(".entry-file-link").click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "editor opened");
+
+  const dialog = $("editor-dialog");
+  const modalAssertive = dialog.querySelector(':scope > [data-a11y-announce="assertive"]');
+  assert.ok(modalAssertive, "modal assertive live region is pre-mounted inside #editor-dialog");
+  assert.equal(modalAssertive.textContent, "");
+
+  $("editor-textarea").value = "unsaved edits for disconnect announcement";
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+
+  const mutations = [];
+  const observer = new window.MutationObserver(() => {
+    mutations.push(modalAssertive.textContent);
+  });
+  observer.observe(modalAssertive, { childList: true, characterData: true, subtree: true });
+
+  // Unexpected USB disconnect announces once in the modal assertive region
+  getPort().disconnect();
+  flipper.mode = "text";
+  await until(
+    () => !banner.hidden && modalAssertive.textContent.length > 0,
+    "disconnect banner shown and announced inside modal",
+  );
+  assert.match(modalAssertive.textContent, /Flipper disconnected/i);
+  const firstCount = mutations.filter((t) => t.trim().length > 0).length;
+  assert.equal(firstCount, 1, "disconnect must be announced once per transition");
+
+  // Reconnect and trigger a second unexpected disconnect -> re-announces inside modal
+  $("editor-reconnect").click();
+  await until(() => banner.hidden && !$("editor-save").disabled, "reconnected from editor");
+  getPort().disconnect();
+  flipper.mode = "text";
+  await until(() => !banner.hidden, "second disconnect banner shown");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(modalAssertive.textContent, /Flipper disconnected/i);
+  assert.ok(
+    mutations.filter((t) => t.trim().length > 0).length >= 2,
+    "subsequent disconnect transition re-announces inside modal",
+  );
+
+  observer.disconnect();
+});
+
+test("failed reconnect inside editor writes clean text to #editor-error and renders separate Troubleshooting FAQ link", async () => {
+  const { window, $, flipper, getPort } = await openFilesPage({ seed: seedSampleSd });
+  const origRequestPort = globalThis.navigator.serial.requestPort;
+  const copiedTexts = [];
+  globalThis.navigator.clipboard = {
+    writeText: async (text) => {
+      copiedTexts.push(text);
+    },
+  };
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("readme.txt"),
+  );
+  readmeRow.querySelector(".entry-file-link").click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "editor opened");
+
+  $("editor-textarea").value = "unsaved edits for reconnect error test";
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+
+  getPort().disconnect();
+  flipper.mode = "text";
+  await until(() => !$("editor-disconnect-banner").hidden, "disconnect banner shown");
+
+  // Simulate failed reconnect (device busy / port open failure)
+  globalThis.navigator.serial.requestPort = async () => ({
+    getInfo: () => USB_FILTER,
+    async open() {
+      const err = new Error("Failed to open serial port.");
+      err.name = "NetworkError";
+      throw err;
+    },
+    async close() {},
+  });
+
+  $("editor-reconnect").click();
+  await until(() => $("editor-error").textContent.length > 0, "editor-error populated");
+
+  const errEl = $("editor-error");
+  const actionsEl = $("editor-error-actions");
+  assert.equal(errEl.getAttribute("role"), "alert");
+  assert.equal(
+    errEl.querySelectorAll("button, a").length,
+    0,
+    "#editor-error must not contain interactive buttons or links",
+  );
+  assert.equal(
+    errEl.textContent.includes("Retry"),
+    false,
+    "#editor-error must not have flattened Retry label",
+  );
+  assert.equal(
+    errEl.textContent.includes("Troubleshooting FAQ"),
+    false,
+    "#editor-error must not have flattened Troubleshooting FAQ label",
+  );
+
+  assert.equal(actionsEl.hidden, false, "#editor-error-actions shown on reconnect failure");
+  assert.equal(
+    actionsEl.closest('[role="alert"]'),
+    null,
+    "#editor-error-actions must sit outside role=alert",
+  );
+  const faqLink = actionsEl.querySelector("a");
+  assert.ok(faqLink, "Troubleshooting FAQ link rendered in #editor-error-actions");
+  assert.equal(faqLink.textContent, "Troubleshooting FAQ");
+  assert.equal(faqLink.getAttribute("href"), "/faq/#no-answer");
+
+  // Download copy clears both #editor-error and #editor-error-actions
+  $("editor-download-copy").click();
+  assert.equal(errEl.textContent, "");
+  assert.equal(actionsEl.hidden, true);
+  assert.equal(actionsEl.querySelector("a"), null);
+
+  // Trigger reconnect failure again, then verify Copy text clears both
+  $("editor-reconnect").click();
+  await until(() => errEl.textContent.length > 0 && !actionsEl.hidden, "second reconnect error");
+  $("editor-copy-text").click();
+  await until(() => copiedTexts.length === 1, "copied editor text");
+  assert.equal(errEl.textContent, "");
+  assert.equal(actionsEl.hidden, true);
+
+  // Trigger reconnect failure again, then verify successful reconnect clears both
+  $("editor-reconnect").click();
+  await until(() => errEl.textContent.length > 0 && !actionsEl.hidden, "third reconnect error");
+  globalThis.navigator.serial.requestPort = origRequestPort;
+  $("editor-reconnect").click();
+  await until(
+    () => $("editor-disconnect-banner").hidden && !$("editor-save").disabled,
+    "reconnected successfully",
+  );
+  assert.equal(errEl.textContent, "");
+  assert.equal(actionsEl.hidden, true);
+  assert.equal(actionsEl.querySelector("a"), null);
+
+  // Disconnect and fail reconnect once more, then verify closing editor clears both
+  getPort().disconnect();
+  flipper.mode = "text";
+  await until(() => !$("editor-disconnect-banner").hidden, "disconnected again");
+  globalThis.navigator.serial.requestPort = async () => {
+    throw new Error("USB chooser failed");
+  };
+  $("editor-reconnect").click();
+  await until(() => errEl.textContent.length > 0 && !actionsEl.hidden, "fourth reconnect error");
+
+  $("editor-close").click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  $("confirm-ok").click();
+  await until(() => !$("editor-dialog").hasAttribute("open"), "editor closed");
+  assert.equal(errEl.textContent, "");
+  assert.equal(actionsEl.hidden, true);
+  assert.equal(actionsEl.querySelector("a"), null);
+});

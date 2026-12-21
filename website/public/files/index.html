@@ -261,9 +261,9 @@
       <p id="editor-path" class="editor-path"></p>
     </div>
     <div class="editor-body">
-      <div id="editor-disconnect-banner" class="editor-banner editor-banner-warn" role="alert" hidden>
+      <div id="editor-disconnect-banner" class="editor-banner editor-banner-warn" role="region" aria-labelledby="editor-disconnect-title" hidden>
         <div class="editor-banner-copy">
-          <p class="editor-banner-title">Flipper disconnected</p>
+          <p id="editor-disconnect-title" class="editor-banner-title">Flipper disconnected</p>
           <p class="editor-banner-text">Your unsaved edits are still here. Reconnect to save back to your Flipper, or keep a local copy.</p>
         </div>
         <div class="editor-banner-actions">
@@ -319,6 +319,7 @@
       </div>
       <p id="editor-status" class="status" role="status" aria-live="polite"></p>
       <p id="editor-error" class="status bad" role="alert"></p>
+      <div id="editor-error-actions" class="editor-error-actions" hidden></div>
     </div>
     <div class="editor-footer">
       <span id="editor-meta" class="editor-meta">0 B · UTF-8</span>
