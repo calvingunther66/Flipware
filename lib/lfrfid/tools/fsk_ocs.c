@@ -28,7 +28,7 @@ void fsk_osc_reset(FSKOsc* osc) {
     osc->pulse = 0;
 }
 
-bool fsk_osc_next(FSKOsc* osc, bool bit, uint32_t* period) {
+static bool fsk_osc_next(FSKOsc* osc, bool bit, uint32_t* period) {
     bool advance = false;
     *period = osc->freq[bit];
     osc->osc_phase_current += *period;
