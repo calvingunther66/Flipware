@@ -737,6 +737,7 @@ test("/paint/ routes dither import confirmation to #a11y-announce-polite after c
     document.getElementById("paint-clear").click();
     const politeEl = document.getElementById("a11y-announce-polite");
     assert.ok(politeEl, "polite live region exists on document.body");
+    await new Promise((r) => setTimeout(r, 70));
     assert.equal(politeEl.textContent, "Canvas cleared");
 
     // Clicking apply when no dither preview exists closes without emitting a false import notice.
@@ -938,7 +939,7 @@ function dispatchPointer(window, target, type, x, y, pointerId = 1) {
   target.dispatchEvent(ev);
 }
 
-test("/paint/ scopes single-character shortcuts to #paint-canvas focus and announces changes", () => {
+test("/paint/ scopes single-character shortcuts to #paint-canvas focus and announces changes", async () => {
   const { window, document, ctrl, cleanup } = setupPaintDom({ serialSupported: false });
   try {
     const canvas = document.getElementById("paint-canvas");
@@ -988,6 +989,7 @@ test("/paint/ scopes single-character shortcuts to #paint-canvas focus and annou
       new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }),
     );
     assert.equal(ctrl.getTool(), "line");
+    await new Promise((r) => setTimeout(r, 70));
     assert.equal(
       document.getElementById("a11y-announce-polite")?.textContent,
       "Line tool selected",
@@ -1649,6 +1651,7 @@ test("/paint/ shows draft recovery banner on reload, restores with undo history,
         false,
         "restore pushes an undoable history entry",
       );
+      await new Promise((r) => setTimeout(r, 70));
       assert.equal(
         document.getElementById("a11y-announce-polite")?.textContent,
         "Draft restored onto canvas",
@@ -1679,6 +1682,7 @@ test("/paint/ shows draft recovery banner on reload, restores with undo history,
         "stored draft removed",
       );
       assert.equal(ctrl.isDirty(), false);
+      await new Promise((r) => setTimeout(r, 70));
       assert.equal(
         document.getElementById("a11y-announce-polite")?.textContent,
         "Saved draft discarded",

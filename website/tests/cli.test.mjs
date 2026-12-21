@@ -594,7 +594,10 @@ test("/cli/ keeps Tab/Shift+Tab/Escape unblocked before capture, toggles capture
   assert.equal(btnCapture.classList.contains("is-active"), true);
   assert.equal(mount.classList.contains("is-captured"), true);
   assert.match(hint.textContent, /Keyboard captured/i);
-  assert.match($("a11y-announce-polite").textContent, /Keyboard captured/i);
+  await until(
+    () => /Keyboard captured/i.test($("a11y-announce-polite")?.textContent || ""),
+    "keyboard captured announced",
+  );
 
   // While captured: Tab and typing keys return true so xterm handles them (e.g. CLI Tab completion)
   const tabCaptured = new window.KeyboardEvent("keydown", { key: "Tab", cancelable: true });
@@ -1159,7 +1162,10 @@ test("/cli/ restores previous session from cli-dump, announces politely, preserv
   restoreBtn.click();
   assert.equal(restoreBtn.hidden, true, "Restore button hides after click");
   assert.match(term.buffer.join(""), /previous-line-1/);
-  assert.match($("a11y-announce-polite").textContent, /restored/i);
+  await until(
+    () => /restored/i.test($("a11y-announce-polite")?.textContent || ""),
+    "session restored announced",
+  );
 
   // Wait for auto-connect to complete — restored scrollback must still be present!
   await until(() => !$("connected-bar").hidden, "auto-connected after restore");
@@ -1208,7 +1214,10 @@ test("/cli/ transfers focus between #btn-font-dec and #btn-font-inc at font limi
     incBtn,
     "hitting MIN_FONT_SIZE while focused on #btn-font-dec transfers focus to #btn-font-inc",
   );
-  assert.match($("a11y-announce-polite").textContent, /10 pixels.*minimum/i);
+  await until(
+    () => /10 pixels.*minimum/i.test($("a11y-announce-polite")?.textContent || ""),
+    "minimum font size announced",
+  );
 
   // Start one step below MAX_FONT_SIZE (23 -> 24)
   const high = await openCliPage({ initialFontSize: 23 });
@@ -1226,7 +1235,10 @@ test("/cli/ transfers focus between #btn-font-dec and #btn-font-inc at font limi
     highDec,
     "hitting MAX_FONT_SIZE while focused on #btn-font-inc transfers focus to #btn-font-dec",
   );
-  assert.match(high.$("a11y-announce-polite").textContent, /24 pixels.*maximum/i);
+  await until(
+    () => /24 pixels.*maximum/i.test(high.$("a11y-announce-polite")?.textContent || ""),
+    "maximum font size announced",
+  );
 
   // External focus is not stolen when font button hits a boundary
   const other = await openCliPage({ initialFontSize: 11 });
@@ -1255,7 +1267,10 @@ test("/cli/ announces history clear, terminal clear, and log download outcomes v
   // 1. Clear command history
   $("btn-history").click();
   $("btn-history-clear").click();
-  assert.equal(polite().textContent, "Command history cleared.");
+  await until(
+    () => polite()?.textContent === "Command history cleared.",
+    "command history cleared announced",
+  );
 
   // 2. Download non-empty transcript and repeat click re-announces after microtask tick
   term.write("hardware_model : Flipper Zero\r\n");

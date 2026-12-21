@@ -387,7 +387,10 @@ test("exposes visible form labels, dot aria-current, contextual link names, pack
   assert.equal(dots[1].getAttribute("aria-current"), "true");
   const polite = $("a11y-announce-polite");
   assert.ok(polite, "shared polite region mounted");
-  assert.equal(polite.textContent, "Alpha Pack preview 2 of 2");
+  await until(
+    () => polite.textContent === "Alpha Pack preview 2 of 2",
+    "carousel preview announcement flushed",
+  );
   assert.equal(window.document.activeElement, nextBtn, "slide announcement must not move focus");
 
   // Clicking the already-active dot does not re-announce
@@ -542,7 +545,10 @@ test("syncCardConnectButtons updates aria-label across Connecting…/Reconnectin
     "Preview 1 of 2 for unnamed-pack",
   );
   unnamedCard.querySelector(".carousel-next").click();
-  assert.equal($("a11y-announce-polite").textContent, "unnamed-pack preview 2 of 2");
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "unnamed-pack preview 2 of 2",
+    "unnamed-pack preview announcement flushed",
+  );
 
   // Finish auto-reconnect with open error -> returns to Connect
   releaseAutoOpen();
@@ -1425,7 +1431,7 @@ test("/asset-packs/ announces queued state, throttled progress, and completion f
   try {
     // Queue Beta Pack while Alpha Pack is active
     window.document.querySelector('[data-pack-id="beta"] [data-action="install"]').click();
-    assert.equal(polite.textContent, "Beta Pack queued");
+    await until(() => polite.textContent === "Beta Pack queued", "Beta Pack queued announced");
 
     // Wait for throttled progress update (throttleMs: 1000) to flush for Alpha Pack
     await until(

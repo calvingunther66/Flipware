@@ -925,7 +925,10 @@ test("/files/ keeps #stage outside #progress[hidden] without aria-live and annou
   const restoreDialog = $("restore-dialog");
   const modalPolite = restoreDialog.querySelector('[role="status"][aria-live="polite"]');
   assert.ok(modalPolite, "modal polite announcer mounted inside open #restore-dialog");
-  assert.equal(modalPolite.textContent, $("restore-summary").textContent);
+  await until(
+    () => modalPolite.textContent === $("restore-summary").textContent,
+    "modal polite announcement flushed",
+  );
   assert.match(modalPolite.textContent, /Ready: 1 file, 1 folder/);
 
   // Closing #restore-dialog cleans up modal regions so future announcements return to document.body.

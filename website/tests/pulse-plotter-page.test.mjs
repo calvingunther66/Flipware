@@ -354,6 +354,7 @@ test("/pulse-plotter/ announces manual re-slice results even when modulation doe
     $("slicer-form").requestSubmit();
     const politeRegion = window.document.getElementById("a11y-announce-polite");
     assert.ok(politeRegion, "Shared polite live region should be mounted");
+    await new Promise((r) => setTimeout(r, 70));
     assert.equal(politeRegion.textContent, "Sliced with OOK/PWM: 1 packet, 8 decoded bits.");
 
     // Submitting a second time with the exact same modulation and counts still re-announces
@@ -876,6 +877,7 @@ test("/pulse-plotter/ exposes all 8 modulations, adapts field labels/hints, and 
     $("slicer-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
     const politeRegion = window.document.getElementById("a11y-announce-polite");
     assert.ok(politeRegion);
+    await new Promise((r) => setTimeout(r, 70));
     assert.equal(politeRegion.textContent, "Sliced with NRZI: 1 packet, 16 decoded bits.");
   } finally {
     dom.window.close();
