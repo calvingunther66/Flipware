@@ -26,9 +26,9 @@
   --wave-border: #728778;
   --wave-stroke: #2f6f4e;
   --wave-grid: rgba(47, 111, 78, 0.14);
-  --wave-marker: rgba(20, 20, 19, 0.35);
+  --wave-marker: rgba(20, 20, 19, 0.55);
   --wave-overlay-gap: rgba(180, 83, 9, 0.12);
-  --wave-overlay-divider: rgba(29, 78, 216, 0.38);
+  --wave-overlay-divider: rgba(29, 78, 216, 0.72);
   --wave-overlay-bit: #1d4ed8;
   --wave-overlay-bit-bg: rgba(29, 78, 216, 0.07);
   --wave-high-dot: #15803d;
@@ -67,9 +67,9 @@
     --wave-border: #557a66;
     --wave-stroke: #5cc48b;
     --wave-grid: rgba(92, 196, 139, 0.16);
-    --wave-marker: rgba(242, 242, 238, 0.4);
+    --wave-marker: rgba(242, 242, 238, 0.55);
     --wave-overlay-gap: rgba(251, 191, 36, 0.14);
-    --wave-overlay-divider: rgba(111, 155, 255, 0.45);
+    --wave-overlay-divider: rgba(111, 155, 255, 0.7);
     --wave-overlay-bit: #93c5fd;
     --wave-overlay-bit-bg: rgba(111, 155, 255, 0.1);
     --wave-high-dot: #34d399;
@@ -4595,6 +4595,11 @@ dialog.modal.app-detail-modal {
 }
 
 @media (forced-colors: active) {
+  :root {
+    --wave-marker: CanvasText;
+    --wave-overlay-divider: Highlight;
+  }
+
   .filter-btn,
   .scale-btn,
   .scale-btn:last-child {

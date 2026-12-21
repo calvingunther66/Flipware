@@ -519,7 +519,7 @@ function createViewerHarness({
   const rafQueue = [];
   let nextRafId = 1;
   const resizeCallbacks = [];
-  const mediaListeners = [];
+  const mediaListenersByQuery = new Map();
 
   const origGetComputedStyle = globalThis.getComputedStyle;
   const origRaf = globalThis.requestAnimationFrame;
@@ -555,10 +555,13 @@ function createViewerHarness({
     }
     observe() {}
   };
-  globalThis.matchMedia = () => ({
+  globalThis.matchMedia = (query) => ({
     matches: false,
     addEventListener(ev, fn) {
-      if (ev === "change") mediaListeners.push(fn);
+      if (ev === "change") {
+        if (!mediaListenersByQuery.has(query)) mediaListenersByQuery.set(query, []);
+        mediaListenersByQuery.get(query).push(fn);
+      }
     },
   });
 
@@ -641,8 +644,8 @@ function createViewerHarness({
     triggerResize() {
       for (const cb of resizeCallbacks) cb();
     },
-    triggerThemeChange() {
-      for (const fn of mediaListeners) fn({ matches: true });
+    triggerThemeChange(query = "(prefers-color-scheme: dark)") {
+      for (const fn of mediaListenersByQuery.get(query) || []) fn({ matches: true });
     },
     cleanup,
   };
@@ -882,6 +885,18 @@ test("createWaveformViewer does not lock zero-sized bounds while modal is hidden
       h.stats.baseStrokeStyles.includes("#63c08c"),
       "base layer should re-render with dark-mode stroke",
     );
+    assert.equal(h.stats.drawImage, 1);
+
+    // Forced-colors media query change invalidates color cache and redraws with system colors
+    h.setTheme({
+      "--wave-stroke": "#63c08c",
+      "--wave-grid": "rgba(99, 192, 140, 0.2)",
+      "--wave-marker": "CanvasText",
+      "--wave-overlay-divider": "Highlight",
+    });
+    h.resetStats();
+    h.triggerThemeChange("(forced-colors: active)");
+    assert.equal(h.stats.getStyle, 1);
     assert.equal(h.stats.drawImage, 1);
   } finally {
     h.cleanup();
