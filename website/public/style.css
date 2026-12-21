@@ -5747,6 +5747,14 @@ dialog.modal.app-detail-modal {
   min-width: 0;
 }
 
+.nfc-field-error {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--danger);
+  overflow-wrap: break-word;
+}
+
 .nfc-hex-input {
   width: 100%;
   font-family: var(--mono);

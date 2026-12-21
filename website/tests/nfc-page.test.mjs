@@ -515,35 +515,66 @@ test("focus transfers to a visible enabled fallback when #cancel-btn, #clear-log
   assert.equal(usbClear.window.document.activeElement, usbClear.$("connect"));
 });
 
-test("#manual-form sets aria-invalid and aria-describedby, focuses first invalid input, and clears errors on input, clear, or valid submit", async () => {
+test("#manual-form binds per-field errors, preserves aria-describedby tokens, focuses first invalid input, and clears errors on input, clear, or valid submit", async () => {
   const { window, $ } = await openNfcPage({
     serial: false,
     customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
   });
-  const ids = ["m-cuid", "m-nt0", "m-nr0", "m-ar0", "m-nt1", "m-nr1", "m-ar1"];
+  const fields = [
+    { name: "cuid", id: "m-cuid", errorId: "m-cuid-error" },
+    { name: "nt0", id: "m-nt0", errorId: "m-nt0-error" },
+    { name: "nr0", id: "m-nr0", errorId: "m-nr0-error" },
+    { name: "ar0", id: "m-ar0", errorId: "m-ar0-error" },
+    { name: "nt1", id: "m-nt1", errorId: "m-nt1-error" },
+    { name: "nr1", id: "m-nr1", errorId: "m-nr1-error" },
+    { name: "ar1", id: "m-ar1", errorId: "m-ar1-error" },
+  ];
 
-  // Empty submission flags all seven inputs and focuses the first invalid input
+  // Pre-existing aria-describedby token should be preserved alongside per-field error ID
+  $("m-cuid").setAttribute("aria-describedby", "custom-hint");
+
+  // Empty submission flags all seven inputs with distinct per-field messages and focuses the first invalid input
   $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
-  assert.match($("manual-status").textContent, /cuid/);
+  assert.match($("manual-status").textContent, /7 fields/);
+  assert.match($("manual-status").textContent, /cuid, nt0, nr0, ar0, nt1, nr1, ar1/);
   assert.equal(window.document.activeElement, $("m-cuid"));
-  for (const id of ids) {
+  for (const { name, id, errorId } of fields) {
     assert.equal($(id).getAttribute("aria-invalid"), "true", `${id} should be aria-invalid`);
+    const expectedDescribedBy = id === "m-cuid" ? `custom-hint ${errorId}` : errorId;
     assert.equal(
       $(id).getAttribute("aria-describedby"),
-      "manual-status",
-      `${id} should reference manual-status`,
+      expectedDescribedBy,
+      `${id} should reference ${expectedDescribedBy}`,
+    );
+    assert.equal($(errorId).hidden, false, `${errorId} should be visible`);
+    assert.equal($(errorId).getAttribute("role"), null, `${errorId} should not have role="alert"`);
+    assert.match(
+      $(errorId).textContent,
+      new RegExp(`^${name} must be 1 to 8 hexadecimal characters\\.$`),
+      `${errorId} should contain its own field error`,
     );
   }
 
-  // Typing into a single input clears only that input's error attributes
+  // Submitting invalid data twice must not duplicate error ID tokens
+  $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.equal($("m-cuid").getAttribute("aria-describedby"), "custom-hint m-cuid-error");
+  assert.equal($("m-nt0").getAttribute("aria-describedby"), "m-nt0-error");
+
+  // Typing into a single input clears only that input's error while preserving pre-existing tokens
   $("m-cuid").value = "1a2b3c4d";
   $("m-cuid").dispatchEvent(new window.Event("input", { bubbles: true }));
   assert.equal($("m-cuid").getAttribute("aria-invalid"), null);
-  assert.equal($("m-cuid").getAttribute("aria-describedby"), null);
+  assert.equal($("m-cuid").getAttribute("aria-describedby"), "custom-hint");
+  assert.equal($("m-cuid-error").hidden, true);
+  assert.equal($("m-cuid-error").textContent, "");
   assert.equal($("m-nt0").getAttribute("aria-invalid"), "true");
-  assert.equal($("m-nt0").getAttribute("aria-describedby"), "manual-status");
+  assert.equal($("m-nt0").getAttribute("aria-describedby"), "m-nt0-error");
+  assert.equal($("m-nt0-error").hidden, false);
 
-  // Partial invalid submission flags only invalid fields and focuses the first invalid field
+  // Remove the synthetic hint to verify complete attribute removal when no tokens remain
+  $("m-cuid").removeAttribute("aria-describedby");
+
+  // Partial invalid submission flags only invalid fields, updates summary, and focuses the first invalid field
   $("m-nr0").value = "11223344";
   $("m-ar0").value = "55667788";
   $("m-nt1").value = "99aabbcc";
@@ -552,26 +583,47 @@ test("#manual-form sets aria-invalid and aria-describedby, focuses first invalid
   $("m-ar1").value = "";
   $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
   assert.equal(window.document.activeElement, $("m-nt0"));
-  for (const id of ["m-nt0", "m-ar1"]) {
-    assert.equal($(id).getAttribute("aria-invalid"), "true");
-    assert.equal($(id).getAttribute("aria-describedby"), "manual-status");
-  }
-  for (const id of ["m-cuid", "m-nr0", "m-ar0", "m-nt1", "m-nr1"]) {
-    assert.equal($(id).getAttribute("aria-invalid"), null);
-    assert.equal($(id).getAttribute("aria-describedby"), null);
+  assert.match($("manual-status").textContent, /2 fields/);
+  assert.match($("manual-status").textContent, /nt0, ar1/);
+  for (const { name, id, errorId } of fields) {
+    if (id === "m-nt0" || id === "m-ar1") {
+      assert.equal($(id).getAttribute("aria-invalid"), "true");
+      assert.equal($(id).getAttribute("aria-describedby"), errorId);
+      assert.equal($(errorId).hidden, false);
+      assert.match(
+        $(errorId).textContent,
+        new RegExp(`^${name} must be 1 to 8 hexadecimal characters\\.$`),
+      );
+    } else {
+      assert.equal($(id).getAttribute("aria-invalid"), null);
+      assert.equal($(id).getAttribute("aria-describedby"), null);
+      assert.equal($(errorId).hidden, true);
+      assert.equal($(errorId).textContent, "");
+    }
   }
 
-  // Clicking Clear resets all seven inputs' error attributes
+  // Single invalid field shows that field's exact error in both #manual-status and its error element
+  $("m-nt0").value = "01020304";
+  $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.equal(window.document.activeElement, $("m-ar1"));
+  assert.equal($("manual-status").textContent, "ar1 must be 1 to 8 hexadecimal characters.");
+  assert.equal($("m-ar1-error").textContent, "ar1 must be 1 to 8 hexadecimal characters.");
+  assert.equal($("m-ar1-error").hidden, false);
+
+  // Clicking Clear resets all seven inputs' error attributes and hides all error elements
   $("manual-clear-btn").click();
-  for (const id of ids) {
+  for (const { id, errorId } of fields) {
     assert.equal($(id).getAttribute("aria-invalid"), null);
     assert.equal($(id).getAttribute("aria-describedby"), null);
+    assert.equal($(errorId).hidden, true);
+    assert.equal($(errorId).textContent, "");
   }
   assert.equal($("manual-status").textContent, "");
 
-  // Valid submission clears any lingering error attributes
+  // Valid submission clears any lingering error attributes and error elements
   $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
   assert.equal($("m-cuid").getAttribute("aria-invalid"), "true");
+  assert.equal($("m-cuid-error").hidden, false);
   $("m-cuid").value = "1a2b3c4d";
   $("m-nt0").value = "01020304";
   $("m-nr0").value = "11223344";
@@ -581,10 +633,23 @@ test("#manual-form sets aria-invalid and aria-describedby, focuses first invalid
   $("m-ar1").value = "12345678";
   $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
   await until(() => $("manual-status").textContent.includes("A0A1A2A3A4A5"), "valid manual solve");
-  for (const id of ids) {
+  for (const { id, errorId } of fields) {
     assert.equal($(id).getAttribute("aria-invalid"), null);
     assert.equal($(id).getAttribute("aria-describedby"), null);
+    assert.equal($(errorId).hidden, true);
+    assert.equal($(errorId).textContent, "");
   }
+
+  // Fallback: if a per-field error element is missing in a partial DOM, fall back to manual-status
+  $("m-cuid-error").remove();
+  $("m-cuid").value = "";
+  $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.equal($("m-cuid").getAttribute("aria-invalid"), "true");
+  assert.equal($("m-cuid").getAttribute("aria-describedby"), "manual-status");
+  $("m-cuid").value = "1a2b3c4d";
+  $("m-cuid").dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal($("m-cuid").getAttribute("aria-invalid"), null);
+  assert.equal($("m-cuid").getAttribute("aria-describedby"), null);
 });
 
 test("#paste-form sets aria-invalid and aria-describedby, focuses textarea, and clears errors on input, clear, or valid submit", async () => {

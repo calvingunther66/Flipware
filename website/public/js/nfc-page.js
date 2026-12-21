@@ -38,6 +38,16 @@ const MANUAL_FIELD_IDS = {
   ar1: "m-ar1",
 };
 
+const MANUAL_FIELD_ERROR_IDS = {
+  cuid: "m-cuid-error",
+  nt0: "m-nt0-error",
+  nr0: "m-nr0-error",
+  ar0: "m-ar0-error",
+  nt1: "m-nt1-error",
+  nr1: "m-nr1-error",
+  ar1: "m-ar1-error",
+};
+
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
@@ -219,17 +229,50 @@ export function initNfcPage({
     return false;
   }
 
-  function clearFieldError(input, statusId) {
+  function addDescribedByToken(el, token) {
+    if (!el || !token) return;
+    const tokens = (el.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
+    if (!tokens.includes(token)) {
+      tokens.push(token);
+    }
+    el.setAttribute("aria-describedby", tokens.join(" "));
+  }
+
+  function removeDescribedByToken(el, token) {
+    if (!el || !token) return;
+    const raw = el.getAttribute("aria-describedby");
+    if (!raw) return;
+    const remaining = raw.split(/\s+/).filter((id) => id && id !== token);
+    if (remaining.length > 0) {
+      el.setAttribute("aria-describedby", remaining.join(" "));
+    } else {
+      el.removeAttribute("aria-describedby");
+    }
+  }
+
+  function clearFieldError(input, describedById) {
     if (!input) return;
     input.removeAttribute("aria-invalid");
-    if (input.getAttribute("aria-describedby") === statusId) {
-      input.removeAttribute("aria-describedby");
+    removeDescribedByToken(input, describedById);
+  }
+
+  function clearManualFieldError(fieldName) {
+    const input = $(MANUAL_FIELD_IDS[fieldName]);
+    const errorId = MANUAL_FIELD_ERROR_IDS[fieldName];
+    const errorEl = errorId ? $(errorId) : null;
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.hidden = true;
+    }
+    if (input) {
+      clearFieldError(input, errorId);
+      removeDescribedByToken(input, "manual-status");
     }
   }
 
   function clearAllManualFieldErrors() {
-    for (const id of Object.values(MANUAL_FIELD_IDS)) {
-      clearFieldError($(id), "manual-status");
+    for (const fieldName of Object.keys(MANUAL_FIELD_IDS)) {
+      clearManualFieldError(fieldName);
     }
   }
 
@@ -794,14 +837,29 @@ export function initNfcPage({
     if (!validation.ok) {
       let firstInvalid = null;
       const invalidFields = Array.isArray(validation.invalidFields) ? validation.invalidFields : [];
-      for (const fieldName of invalidFields) {
+      const errors = Array.isArray(validation.errors) ? validation.errors : [];
+      for (let i = 0; i < invalidFields.length; i++) {
+        const fieldName = invalidFields[i];
         const input = $(MANUAL_FIELD_IDS[fieldName]);
         if (!input) continue;
+        const errorId = MANUAL_FIELD_ERROR_IDS[fieldName];
+        const errorEl = errorId ? $(errorId) : null;
+        const message = errors[i] || errors[0] || `${fieldName} is invalid.`;
         input.setAttribute("aria-invalid", "true");
-        input.setAttribute("aria-describedby", "manual-status");
+        if (errorEl) {
+          errorEl.textContent = message;
+          errorEl.hidden = false;
+          addDescribedByToken(input, errorId);
+        } else {
+          addDescribedByToken(input, "manual-status");
+        }
         if (!firstInvalid) firstInvalid = input;
       }
-      setStatus("manual-status", validation.errors[0], "bad");
+      const summary =
+        invalidFields.length <= 1
+          ? errors[0] || "Check the highlighted nonce field."
+          : `${invalidFields.length} fields need valid 1 to 8 character hex values: ${invalidFields.join(", ")}.`;
+      setStatus("manual-status", summary, "bad");
       if (firstInvalid && typeof firstInvalid.focus === "function") {
         firstInvalid.focus();
       }
@@ -949,7 +1007,7 @@ export function initNfcPage({
     if (entries.length === 0) {
       if (pasteLog) {
         pasteLog.setAttribute("aria-invalid", "true");
-        pasteLog.setAttribute("aria-describedby", "paste-status");
+        addDescribedByToken(pasteLog, "paste-status");
       }
       setStatus("paste-status", "Paste at least one line from .mfkey32.log first.", "warn");
       if (pasteLog && typeof pasteLog.focus === "function") {
@@ -1076,10 +1134,10 @@ export function initNfcPage({
   if ($("manual-form")) {
     $("manual-form").addEventListener("submit", runManualRecovery);
   }
-  for (const id of Object.values(MANUAL_FIELD_IDS)) {
+  for (const [fieldName, id] of Object.entries(MANUAL_FIELD_IDS)) {
     const input = $(id);
     if (input) {
-      input.addEventListener("input", () => clearFieldError(input, "manual-status"));
+      input.addEventListener("input", () => clearManualFieldError(fieldName));
     }
   }
   if ($("manual-clear-btn")) {
