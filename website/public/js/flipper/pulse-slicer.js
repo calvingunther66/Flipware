@@ -870,7 +870,7 @@ export const SLICER_REGISTRY = Object.freeze({
 export const MODULATIONS = Object.freeze(Object.keys(SLICER_REGISTRY));
 
 export function getSlicerConfig(modulation) {
-  return Object.prototype.hasOwnProperty.call(SLICER_REGISTRY, modulation)
+  return Object.hasOwn(SLICER_REGISTRY, modulation)
     ? SLICER_REGISTRY[modulation]
     : SLICER_REGISTRY["OOK/PWM"];
 }

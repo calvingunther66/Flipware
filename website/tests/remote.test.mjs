@@ -19,6 +19,7 @@ import {
   REPEAT_INTERVAL_MS,
   LCD_THEME_STORAGE_KEY,
   DEFAULT_LCD_THEME,
+  normalizeLcdTheme,
   formatScreenshotFilename,
   createInputController,
   bindRemoteButton,
@@ -1599,5 +1600,14 @@ test("LCD theme persists in localStorage under flipware_lcd_theme and falls back
     globalThis.window = prev.window;
     globalThis.document = prev.document;
     globalThis.HTMLElement = prev.HTMLElement;
+  }
+});
+
+test("normalizeLcdTheme rejects prototype keys via Object.hasOwn and falls back to monochrome", () => {
+  for (const theme of Object.keys(LCD_THEMES)) {
+    assert.equal(normalizeLcdTheme(theme), theme);
+  }
+  for (const protoKey of ["toString", "__proto__", "constructor", "hasOwnProperty"]) {
+    assert.equal(normalizeLcdTheme(protoKey), DEFAULT_LCD_THEME, protoKey);
   }
 });

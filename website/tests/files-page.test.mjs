@@ -4361,3 +4361,68 @@ test("cancelling a full SD backup via #cancel-transfer-btn waits for in-flight R
     "session remains usable after cancel",
   );
 });
+
+test("editor-copy-text sets editor-error when navigator.clipboard.writeText rejects or clipboard is absent", async () => {
+  const { window, $ } = await openFilesPage({ seed: seedSampleSd });
+  const prevClipboard = globalThis.navigator.clipboard;
+  let execCommandCalls = 0;
+  window.document.execCommand = () => {
+    execCommandCalls++;
+    return true;
+  };
+
+  try {
+    $("connect").click();
+    await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+    const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+      tr.textContent.includes("readme.txt"),
+    );
+    readmeRow.querySelector(".entry-file-link").click();
+    await until(() => $("editor-dialog").hasAttribute("open"), "editor opened");
+
+    // 1. writeText rejects -> clears editor-status, sets editor-error, never calls execCommand
+    $("editor-download-copy").click();
+    assert.match($("editor-status").textContent, /Downloaded local copy as readme\.txt/);
+
+    let rejectCalled = false;
+    globalThis.navigator.clipboard = {
+      writeText: async () => {
+        rejectCalled = true;
+        throw new Error("NotAllowedError");
+      },
+    };
+    $("editor-copy-text").click();
+    await until(
+      () => rejectCalled && $("editor-error").textContent.includes("Download copy"),
+      "editor-error set when writeText rejects",
+    );
+    assert.equal($("editor-status").textContent, "");
+    assert.equal(
+      $("editor-error").textContent,
+      "Could not copy text to clipboard. Use Download copy instead.",
+    );
+    assert.equal($("editor-error").classList.contains("bad"), true);
+    assert.equal(execCommandCalls, 0, "must not fall back to deprecated document.execCommand");
+
+    // 2. navigator.clipboard absent -> clears editor-status, sets editor-error, never calls execCommand
+    $("editor-download-copy").click();
+    assert.match($("editor-status").textContent, /Downloaded local copy as readme\.txt/);
+
+    globalThis.navigator.clipboard = undefined;
+    $("editor-copy-text").click();
+    await until(
+      () => $("editor-error").textContent.includes("Download copy"),
+      "editor-error set when clipboard is absent",
+    );
+    assert.equal($("editor-status").textContent, "");
+    assert.equal(
+      $("editor-error").textContent,
+      "Could not copy text to clipboard. Use Download copy instead.",
+    );
+    assert.equal($("editor-error").classList.contains("bad"), true);
+    assert.equal(execCommandCalls, 0, "must not fall back to deprecated document.execCommand");
+  } finally {
+    globalThis.navigator.clipboard = prevClipboard;
+  }
+});

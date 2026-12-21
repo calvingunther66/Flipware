@@ -1827,28 +1827,8 @@ async function copyEditorText() {
       setStatus("editor-status", "Copied editor text to clipboard.", "ok");
       return true;
     } catch {
-      // Fall through to execCommand fallback below.
+      // Clipboard access denied or unavailable; report error below.
     }
-  }
-  let copied = false;
-  if (typeof document.execCommand === "function") {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.append(ta);
-    ta.select();
-    try {
-      copied = Boolean(document.execCommand("copy"));
-    } catch {
-      copied = false;
-    }
-    ta.remove();
-  }
-  if (copied) {
-    setStatus("editor-status", "Copied editor text to clipboard.", "ok");
-    return true;
   }
   setStatus("editor-status", "");
   setStatus("editor-error", "Could not copy text to clipboard. Use Download copy instead.", "bad");

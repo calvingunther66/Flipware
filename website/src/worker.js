@@ -1194,7 +1194,7 @@ async function downloadApp(request, env, ctx, tag, file) {
       );
     }
     const sums = parseSums(await sumsRes.text());
-    if (!Object.prototype.hasOwnProperty.call(sums, file)) {
+    if (!Object.hasOwn(sums, file)) {
       return json(
         {
           error:
