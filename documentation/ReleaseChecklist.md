@@ -13,6 +13,8 @@ issue, or skipped with the reason.
 - All pull requests meant for the release are merged and `dev` is green
   (Build with its emulator checks, Lint, and the host tests).
 - `CHANGELOG.md` has every change under `## Unreleased`.
+- `.github/workflow_data/vgm_tag.txt` pins the expected Video Game Module
+  release tag and 64-character SHA-256 digest of its `.uf2` asset.
 
 ## 2. Release candidate
 
@@ -59,10 +61,13 @@ Also write down: the firmware version and API version each Flipper had before
    ReadMe and the website still matches [Install.md](Install.md), and merge.
 2. Push the tag `flpw-NNN` on that commit. The Build for the tag publishes the
    release. A final tag with no changelog section fails the release job.
-3. Open the release and check: all five files are attached (the update `.tgz`
-   and `.zip`, the full `.dfu`, the SDK `.zip` and `SHA256SUMS`; `flpw-001` was
-   cut by hand and has only three of them), `SHA256SUMS`
-   matches (`sha256sum --check --ignore-missing SHA256SUMS`), the notes are the
+3. Open the release and check: all files are attached (the update `.tgz`
+   and `.zip`, the full `.dfu`, the SDK `.zip`, `flipware-vgm-flpw-NNN.uf2`,
+   `flipware-auth` archives, `catalog.json` / `.fap` files, and `SHA256SUMS`;
+   `flpw-001` was cut by hand and has only three of them), `SHA256SUMS`
+   matches (`sha256sum --check --ignore-missing SHA256SUMS`), GitHub build
+   provenance attestations verify
+   (`gh attestation verify <file> --owner calvingunther66`), the notes are the
    section you wrote, and the download links work.
 4. Install the published `.tgz` once more from a clean download, on a Flipper
    running the official firmware and on one running Momentum if you have both.

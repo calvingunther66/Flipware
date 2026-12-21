@@ -876,6 +876,135 @@ MU_TEST(infrared_test_brute_force_invalid_parsed_signals) {
         "unknown signal type should fail with SignalTypeUnknown");
 }
 
+MU_TEST(infrared_test_brute_force_button_name_lookup) {
+    /* Out-of-range lookups on empty database */
+    mu_assert_int_eq(0, infrared_brute_force_get_button_count(test->brutedb));
+    mu_assert(
+        infrared_brute_force_get_button_name(test->brutedb, 0) == NULL,
+        "empty database should return NULL");
+    mu_assert(
+        infrared_brute_force_get_button_name(test->brutedb, 42) == NULL,
+        "empty database out-of-range index should return NULL");
+
+    /* Sequential auto-detected buttons from a multi-button library */
+    FuriString* content = furi_string_alloc_set("Filetype: IR library file\nVersion: 1\n");
+    const size_t button_count = 24;
+    for(size_t b = 0; b < button_count; ++b) {
+        for(size_t r = 0; r < 2; ++r) {
+            furi_string_cat_printf(
+                content,
+                "#\n"
+                "name: Btn_%02zu\n"
+                "type: parsed\n"
+                "protocol: NEC\n"
+                "address: %02X 00 00 00\n"
+                "command: %02X 00 00 00\n",
+                b,
+                (unsigned)(b & 0xFF),
+                (unsigned)(r & 0xFF));
+        }
+    }
+
+    mu_assert(
+        infrared_test_write_tmp_file(furi_string_get_cstr(content), furi_string_size(content)),
+        "failed to write multi-button library");
+    furi_string_free(content);
+
+    infrared_brute_force_set_db_filename(test->brutedb, IR_BF_TEST_TMP_FILEPATH);
+    mu_assert(
+        infrared_brute_force_calculate_messages_ex(test->brutedb, true, false) ==
+            InfraredErrorCodeNone,
+        "auto-detect multi-button library should succeed");
+    mu_assert_int_eq(button_count, infrared_brute_force_get_button_count(test->brutedb));
+
+    FuriString* expected = furi_string_alloc();
+    for(size_t i = 0; i < button_count; ++i) {
+        furi_string_printf(expected, "Btn_%02zu", i);
+        const char* actual = infrared_brute_force_get_button_name(test->brutedb, i);
+        mu_assert(actual != NULL, "sequential button name should not be NULL");
+        mu_assert_string_eq(furi_string_get_cstr(expected), actual);
+    }
+    furi_string_free(expected);
+    mu_assert(
+        infrared_brute_force_get_button_name(test->brutedb, button_count) == NULL,
+        "index == count should return NULL");
+    mu_assert(
+        infrared_brute_force_get_button_name(test->brutedb, button_count + 100) == NULL,
+        "index > count should return NULL");
+
+    infrared_brute_force_reset(test->brutedb);
+    infrared_test_remove_tmp_file();
+
+    /* Duplicate-name overwrites (both in-bounds and sparse index moves) */
+    infrared_brute_force_add_record(test->brutedb, 0, "Power");
+    infrared_brute_force_add_record(test->brutedb, 2, "Vol_up");
+    mu_assert_int_eq(2, infrared_brute_force_get_button_count(test->brutedb));
+    mu_assert_string_eq("Power", infrared_brute_force_get_button_name(test->brutedb, 0));
+    mu_assert(
+        infrared_brute_force_get_button_name(test->brutedb, 1) == NULL,
+        "unassigned index 1 should return NULL");
+
+    infrared_brute_force_add_record(test->brutedb, 1, "Power");
+    mu_assert(
+        infrared_brute_force_get_button_name(test->brutedb, 0) == NULL,
+        "previous slot 0 should be cleared after duplicate-name overwrite");
+    mu_assert_string_eq("Power", infrared_brute_force_get_button_name(test->brutedb, 1));
+
+    infrared_brute_force_add_record(test->brutedb, 10, "Power");
+    mu_assert(
+        infrared_brute_force_get_button_name(test->brutedb, 1) == NULL,
+        "previous slot 1 should be cleared after moving to sparse index");
+    mu_assert(
+        infrared_brute_force_get_button_name(test->brutedb, 10) == NULL,
+        "sparse index >= count should return NULL");
+
+    infrared_brute_force_add_record(test->brutedb, 0, "Input");
+    mu_assert_string_eq("Input", infrared_brute_force_get_button_name(test->brutedb, 0));
+    mu_assert_string_eq("Vol_up", infrared_brute_force_get_button_name(test->brutedb, 2));
+    infrared_brute_force_reset(test->brutedb);
+
+    /* Sparse and out-of-order indices */
+    infrared_brute_force_add_record(test->brutedb, 2, "Two");
+    infrared_brute_force_add_record(test->brutedb, 0, "Zero");
+    infrared_brute_force_add_record(test->brutedb, 1, "One");
+    mu_assert_int_eq(3, infrared_brute_force_get_button_count(test->brutedb));
+    mu_assert_string_eq("Zero", infrared_brute_force_get_button_name(test->brutedb, 0));
+    mu_assert_string_eq("One", infrared_brute_force_get_button_name(test->brutedb, 1));
+    mu_assert_string_eq("Two", infrared_brute_force_get_button_name(test->brutedb, 2));
+    mu_assert(
+        infrared_brute_force_get_button_name(test->brutedb, 3) == NULL,
+        "out-of-range sparse index should return NULL");
+    infrared_brute_force_reset(test->brutedb);
+
+    infrared_brute_force_add_record(test->brutedb, 0, "First");
+    infrared_brute_force_add_record(test->brutedb, 5, "Sparse");
+    mu_assert_int_eq(2, infrared_brute_force_get_button_count(test->brutedb));
+    mu_assert_string_eq("First", infrared_brute_force_get_button_name(test->brutedb, 0));
+    mu_assert(
+        infrared_brute_force_get_button_name(test->brutedb, 1) == NULL,
+        "gap index 1 should return NULL");
+    mu_assert(
+        infrared_brute_force_get_button_name(test->brutedb, 5) == NULL,
+        "index >= count should return NULL");
+
+    /* Reuse after infrared_brute_force_reset */
+    infrared_brute_force_reset(test->brutedb);
+    mu_assert_int_eq(0, infrared_brute_force_get_button_count(test->brutedb));
+    mu_assert(
+        infrared_brute_force_get_button_name(test->brutedb, 0) == NULL,
+        "post-reset lookup should return NULL");
+
+    infrared_brute_force_add_record(test->brutedb, 0, "Ch_up");
+    infrared_brute_force_add_record(test->brutedb, 1, "Ch_dn");
+    mu_assert_int_eq(2, infrared_brute_force_get_button_count(test->brutedb));
+    mu_assert_string_eq("Ch_up", infrared_brute_force_get_button_name(test->brutedb, 0));
+    mu_assert_string_eq("Ch_dn", infrared_brute_force_get_button_name(test->brutedb, 1));
+    mu_assert(
+        infrared_brute_force_get_button_name(test->brutedb, 2) == NULL,
+        "post-reset out-of-range lookup should return NULL");
+    infrared_brute_force_reset(test->brutedb);
+}
+
 static void infrared_test_remote_make_parsed(InfraredSignal* sig, uint32_t addr, uint32_t cmd) {
     const InfraredMessage msg = {
         .protocol = InfraredProtocolNEC,
@@ -1100,6 +1229,7 @@ MU_TEST_SUITE(infrared_test) {
     MU_RUN_TEST(infrared_test_brute_force_raw_invalid_tokens);
     MU_RUN_TEST(infrared_test_brute_force_raw_oversized_data);
     MU_RUN_TEST(infrared_test_brute_force_invalid_parsed_signals);
+    MU_RUN_TEST(infrared_test_brute_force_button_name_lookup);
     MU_RUN_TEST(infrared_test_remote_load_and_mutations);
     MU_RUN_TEST(infrared_test_remote_error_index_and_rollback);
 }

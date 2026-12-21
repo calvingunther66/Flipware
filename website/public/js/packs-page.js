@@ -2,8 +2,8 @@
 // asset pack installer/updater/remover.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
-import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
+import { WebSerialTransport, RpcError } from "./flipper/rpc.js";
+import { FlipperConnection, clearStaleReconnectStatus } from "./flipper/connection.js";
 import { inspectDevice } from "./flipper/installer.js";
 import { createLiveScreenController } from "./flipper/remote.js";
 import { safeHttpUrl } from "./url.js";
@@ -17,13 +17,25 @@ import {
   removePack,
   PackQueue,
   PackError,
+  createAbortError,
+  isAbortError,
+  throwIfAborted,
   sortPacks,
   filterPacks,
 } from "./flipper/packs.js";
-import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable } from "./flipper/focus.js";
+import {
+  transferFocus,
+  captureFocusKey,
+  restoreFocusKey,
+  isFocusable,
+  preserveFocus,
+  createDialogFocus,
+} from "./flipper/focus.js";
+import { createConfirmModal } from "./flipper/confirm-modal.js";
 import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 import { initLogToolbar } from "./log-toolbar.js";
+import { setStatus, renderConnectError } from "./status-banner.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -33,6 +45,7 @@ const track = (name, params) => {
 const state = {
   packs: [],
   catalogLoaded: false,
+  catalogLoading: false,
   query: "",
   sort: "new-updates",
   filter: "all",
@@ -46,7 +59,7 @@ const state = {
   reconnecting: false,
   slideIndex: new Map(), // packId -> number
   progress: new Map(), // packId -> { stage, percent }
-  errors: new Map(), // packId -> string
+  errors: new Map(), // packId -> string | { message, action }
 };
 
 let remote = null;
@@ -55,7 +68,9 @@ const cardCache = new Map(); // packId -> article.pack-card
 const prevQueueState = new Map();
 function onQueueChange() {
   const next = new Map();
-  if (queue.active?.packId) next.set(queue.active.packId, "active");
+  if (queue.active?.packId) {
+    next.set(queue.active.packId, queue.active.cancelling ? "cancelling" : "active");
+  }
   for (const job of queue.pending) next.set(job.packId, "queued");
   const affected = new Set([...prevQueueState.keys(), ...next.keys()]);
   for (const id of affected) {
@@ -66,7 +81,33 @@ function onQueueChange() {
   prevQueueState.clear();
   for (const [k, v] of next) prevQueueState.set(k, v);
   renderDeviceBar();
+  renderQueueControls();
   if (!queue.busy && remote) remote.resumeAfterBusy();
+}
+
+const confirmDialogFocus = createDialogFocus({
+  container: () => $("packs-grid"),
+  fallback: () => packToolbarFallbacks(),
+});
+
+let confirmAction = () => Promise.resolve(false);
+
+function renderQueueControls() {
+  const cancelQueueBtn = $("cancel-queue-btn");
+  if (!cancelQueueBtn) return;
+  const show = queue.totalCount > 1;
+  if (!show) {
+    if (!cancelQueueBtn.hidden) {
+      const fallback = document.querySelector(".filter-btn.active") || $("pack-search");
+      transferFocus(cancelQueueBtn, fallback);
+      cancelQueueBtn.hidden = true;
+    }
+    return;
+  }
+  cancelQueueBtn.hidden = false;
+  const allCancelling = Boolean(queue.active?.cancelling && queue.pending.length === 0);
+  cancelQueueBtn.disabled = allCancelling;
+  cancelQueueBtn.textContent = allCancelling ? "Cancelling…" : "Cancel queue";
 }
 
 const queue = new PackQueue({
@@ -82,13 +123,6 @@ function log(level, msg) {
   if (!el) return;
   const line = `[${new Date().toISOString().slice(11, 19)}] ${level}: ${msg}\n`;
   el.textContent += line;
-}
-
-function setStatus(id, text, kind = "") {
-  const el = $(id);
-  if (!el) return;
-  el.textContent = text;
-  el.className = "status" + (kind ? " " + kind : "");
 }
 
 function formatBytes(n) {
@@ -111,9 +145,12 @@ function formatCounts(stats) {
   if (stats.icons > 0) parts.push(`${stats.icons} icon${stats.icons === 1 ? "" : "s"}`);
   const fontCount = Array.isArray(stats.fonts) ? stats.fonts.length : Number(stats.fonts) || 0;
   if (fontCount > 0) parts.push(`${fontCount} font${fontCount === 1 ? "" : "s"}`);
-  const passportCount = Array.isArray(stats.passport) ? stats.passport.length : Number(stats.passport) || 0;
+  const passportCount = Array.isArray(stats.passport)
+    ? stats.passport.length
+    : Number(stats.passport) || 0;
   if (passportCount > 0) parts.push(`${passportCount} passport${passportCount === 1 ? "" : "s"}`);
-  if (!parts.length && stats.packs > 0) parts.push(`${stats.packs} pack${stats.packs === 1 ? "" : "s"}`);
+  if (!parts.length && stats.packs > 0)
+    parts.push(`${stats.packs} pack${stats.packs === 1 ? "" : "s"}`);
   return parts.join(" · ");
 }
 
@@ -167,7 +204,8 @@ function renderDeviceBar() {
       protoWarning.hidden = false;
       announceAssertive(msg);
     } else if (!d.sdPresent) {
-      const msg = "No SD card detected. Insert a formatted SD card to install or remove asset packs.";
+      const msg =
+        "No SD card detected. Insert a formatted SD card to install or remove asset packs.";
       protoWarningText.textContent = msg;
       protoWarning.hidden = false;
       announceAssertive(msg);
@@ -180,7 +218,11 @@ function renderDeviceBar() {
   protoWarning.hidden = true;
 
   if (!isWebSerialAvailable()) {
-    summary.append("Web Serial requires a Chromium desktop browser", sep(), "Browse previews and download ZIPs below");
+    summary.append(
+      "Web Serial requires a Chromium desktop browser",
+      sep(),
+      "Browse previews and download ZIPs below",
+    );
     connectBtn.hidden = true;
   } else if (state.reconnecting) {
     summary.append("Reconnecting to Flipper…");
@@ -188,15 +230,21 @@ function renderDeviceBar() {
     connectBtn.disabled = false;
     connectBtn.setAttribute("aria-disabled", "true");
     connectBtn.textContent = "Reconnecting…";
-    transferFocus(disconnectBtn, connectBtn) || (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
+    transferFocus(disconnectBtn, connectBtn) ||
+      (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
   } else {
-    summary.append("No Flipper connected", sep(), "Plug in over USB to install, update, or remove packs");
+    summary.append(
+      "No Flipper connected",
+      sep(),
+      "Plug in over USB to install, update, or remove packs",
+    );
     connectBtn.hidden = false;
     connectBtn.disabled = false;
     if (state.connecting) connectBtn.setAttribute("aria-disabled", "true");
     else connectBtn.removeAttribute("aria-disabled");
     connectBtn.textContent = state.connecting ? "Connecting…" : "Connect";
-    transferFocus(disconnectBtn, connectBtn) || (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
+    transferFocus(disconnectBtn, connectBtn) ||
+      (liveScreenBtn && transferFocus(liveScreenBtn, connectBtn));
   }
   if (liveScreenBtn) {
     liveScreenBtn.hidden = true;
@@ -223,10 +271,14 @@ function syncCardConnectButtons() {
   if (!grid) return;
   const text = state.reconnecting ? "Reconnecting…" : state.connecting ? "Connecting…" : "Connect";
   for (const btn of grid.querySelectorAll('button[data-action="connect"]')) {
-    btn.disabled = state.connecting;
+    btn.disabled = false;
+    if (state.connecting) btn.setAttribute("aria-disabled", "true");
+    else btn.removeAttribute("aria-disabled");
     btn.textContent = text;
     const packId = btn.closest(".pack-card")?.dataset.packId;
-    const packName = btn.dataset.packName || (packId ? state.packs.find((p) => p.id === packId)?.name || packId : "");
+    const packName =
+      btn.dataset.packName ||
+      (packId ? state.packs.find((p) => p.id === packId)?.name || packId : "");
     btn.setAttribute("aria-label", packName ? `${text} for ${packName}` : text);
   }
 }
@@ -269,7 +321,10 @@ const connection = new FlipperConnection({
     state.installed = installed;
     state.errors.clear();
     const protoLabel = protoVersion ? `${protoVersion.major}.${protoVersion.minor}` : "unknown";
-    log("info", `Connected to ${device.name} (${device.firmware}, protobuf ${protoLabel}, ${installed.size} installed packs)`);
+    log(
+      "info",
+      `Connected to ${device.name} (${device.firmware}, protobuf ${protoLabel}, ${installed.size} installed packs)`,
+    );
     setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
     track("packs_connect", { result: "ok", installed: installed.size });
     renderDeviceBar();
@@ -299,49 +354,46 @@ async function disconnect({ manual = true } = {}) {
 
 async function tryAutoConnect() {
   const res = await connection.tryAutoReconnect();
-  if (!res.ok && !connection.connected && $("connect-status").textContent === "Reconnecting to Flipper…") {
-    setStatus("connect-status", "");
-  }
+  clearStaleReconnectStatus(res, connection, $("connect-status"), () =>
+    setStatus("connect-status", ""),
+  );
   renderDeviceBar();
   return res.ok;
 }
 
 async function connect() {
   if (state.connecting) return;
-  setStatus("connect-status", "");
-  const res = await connection.connect();
-  if (res.ok || res.cancelled) {
-    renderDeviceBar();
-    return;
-  }
-  const e = res.error;
-  if (res.stage === "request") {
-    setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad");
-  } else if (res.stage === "open") {
-    setStatus("connect-status", describePortOpenError(e), "bad");
-  } else {
-    clearSessionState();
-    if (e instanceof NoCliError) {
-      setStatus(
-        "connect-status",
-        "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.",
-        "bad",
-      );
-      track("packs_connect", { result: "no_answer" });
-    } else {
-      setStatus("connect-status", "Connecting failed: " + e.message, "bad");
-      track("packs_connect", { result: "error" });
-    }
-  }
-  renderDeviceBar();
-  renderCards({ patchMounted: true });
+  const container = $("connect-status")?.closest(".device-bar") || $("connect-status");
+  return preserveFocus(
+    container,
+    async () => {
+      setStatus("connect-status", "");
+      const res = await connection.connect();
+      if (res.ok || res.cancelled) {
+        renderDeviceBar();
+        return;
+      }
+      if (res.stage !== "request" && res.stage !== "open") {
+        clearSessionState();
+      }
+      const { reason } = renderConnectError("connect-status", res, { onRetry: connect });
+      if (reason === "no_answer" || reason === "error") {
+        track("packs_connect", { result: reason });
+      }
+      renderDeviceBar();
+      renderCards({ patchMounted: true });
+    },
+    { fallback: () => [$("disconnect"), $("connect")] },
+  );
 }
 
 // ---- Archive Fetcher & Pack Actions --------------------------------------
 
-async function fetchArchive(archiveUrl, onProgress) {
+async function fetchArchive(archiveUrl, onProgress, signal = null) {
+  throwIfAborted(signal);
   const proxyUrl = `/api/asset-packs/download?url=${encodeURIComponent(archiveUrl)}`;
-  const res = await fetch(proxyUrl);
+  const res = await fetch(proxyUrl, signal ? { signal } : undefined);
+  throwIfAborted(signal);
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))).error;
     throw new PackError(err || `Download failed (HTTP ${res.status})`);
@@ -349,18 +401,35 @@ async function fetchArchive(archiveUrl, onProgress) {
   const total = Number(res.headers.get("content-length")) || 0;
   if (!res.body) {
     const bytes = new Uint8Array(await res.arrayBuffer());
+    throwIfAborted(signal);
     onProgress(bytes.length, bytes.length);
     return bytes;
   }
   const reader = res.body.getReader();
+  const onAbort = () => {
+    reader.cancel().catch(() => {});
+  };
+  if (signal) {
+    if (signal.aborted) {
+      onAbort();
+      throw createAbortError();
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+  }
   const chunks = [];
   let got = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    got += value.length;
-    onProgress(got, total);
+  try {
+    for (;;) {
+      throwIfAborted(signal);
+      const { value, done } = await reader.read();
+      throwIfAborted(signal);
+      if (done) break;
+      chunks.push(value);
+      got += value.length;
+      onProgress(got, total);
+    }
+  } finally {
+    if (signal) signal.removeEventListener("abort", onAbort);
   }
   const out = new Uint8Array(got);
   let off = 0;
@@ -389,6 +458,41 @@ const PACK_ACTION_PAST = {
   remove: "removed",
 };
 
+function cancelPackJob(pack) {
+  if (!pack || !queue.has(pack.id)) return;
+  const wasQueued = queue.isQueued(pack.id);
+  const label = pack.name || pack.id;
+  if (queue.cancel(pack.id) && !wasQueued) {
+    announcePolite(`Cancelling ${label}…`, { force: true });
+  }
+}
+
+function cancelAllPackJobs() {
+  if (!queue.busy && queue.pending.length === 0) return;
+  const hadActive = Boolean(queue.active);
+  const count = queue.cancelAll();
+  if (count > 0 && hadActive) {
+    announcePolite("Cancelling queued asset pack operations…", { force: true });
+  }
+}
+
+function confirmRemovePack(pack, trigger = null) {
+  if (!pack || !state.session || !state.device || queue.has(pack.id)) return;
+  const packName = pack.name || pack.id;
+  confirmAction({
+    title: `Remove ${packName}?`,
+    message: `Delete "${packName}" and its folders from /ext/asset_packs/ on your Flipper's SD card?`,
+    confirmText: "Remove",
+    danger: true,
+    trigger,
+    focusKey: trigger?.dataset?.focusKey || `pack:${pack.id}:remove`,
+    container: $("packs-grid"),
+    fallback: () => packToolbarFallbacks(),
+  }).then((ok) => {
+    if (ok) enqueuePackAction(pack, "remove");
+  });
+}
+
 function enqueuePackAction(pack, action) {
   if (!state.session || !state.device) return;
   if (queue.has(pack.id)) return;
@@ -398,12 +502,15 @@ function enqueuePackAction(pack, action) {
     announcePolite(`${label} queued`);
   }
   queue
-    .enqueue(pack.id, action, async () => {
+    .enqueue(pack.id, action, async (signal) => {
+      throwIfAborted(signal);
       if (!state.session) throw new PackError("The Flipper was disconnected.");
       if (remote) await remote.pauseForBusy("Paused during transfer…");
+      throwIfAborted(signal);
       renderDeviceBar();
       const installedManifest = state.installed.get(pack.id) || null;
       const updateProgress = (stage, percent) => {
+        if (queue.isCancelling(pack.id)) return;
         state.progress.set(pack.id, { stage, percent });
         progressScheduler.schedule(pack.id, { stage, percent });
         if (stage) {
@@ -414,6 +521,7 @@ function enqueuePackAction(pack, action) {
         if (action === "remove") {
           await removePack(state.session, pack, {
             installedManifest,
+            signal,
             onStage: (stage) => updateProgress(stage, 50),
           });
           state.installed.delete(pack.id);
@@ -424,9 +532,11 @@ function enqueuePackAction(pack, action) {
           const manifest = await installPack(state.session, pack, {
             fetchArchive,
             installedManifest,
+            signal,
             onStage: (stage, pct) => updateProgress(stage, pct),
             onProgress: (phase, done, total, pct) => {
-              const stageLabel = phase === "download" ? `Downloading… ${pct}%` : `Uploading to Flipper… ${pct}%`;
+              const stageLabel =
+                phase === "download" ? `Downloading… ${pct}%` : `Uploading to Flipper… ${pct}%`;
               updateProgress(stageLabel, pct);
             },
           });
@@ -437,6 +547,11 @@ function enqueuePackAction(pack, action) {
         }
         await refreshSdFree();
       } catch (e) {
+        if (isAbortError(e)) {
+          log("info", `Cancelled ${action} for pack ${pack.id}`);
+          announcePolite(`${label} cancelled.`, { force: true });
+          return;
+        }
         log("error", `${action} ${pack.id}: ${e.stack || e.message}`);
         const msg =
           e instanceof PackError
@@ -444,17 +559,22 @@ function enqueuePackAction(pack, action) {
             : e instanceof RpcError
               ? `Flipper storage error (${e.status}). Check your SD card and try again.`
               : e.message;
-        state.errors.set(pack.id, msg);
+        state.errors.set(pack.id, { message: msg, action });
         announceAssertive(pack.name ? `${pack.name}: ${msg}` : msg);
       } finally {
         progressScheduler.cancel(pack.id);
         state.progress.delete(pack.id);
         renderDeviceBar();
+        renderQueueControls();
         reconcilePackCardAfterAction(pack.id);
       }
     })
-    .catch(() => {
-      // Queue cleared on disconnect.
+    .catch((e) => {
+      if (isAbortError(e)) {
+        log("info", `Cancelled queued ${action} for pack ${pack.id}`);
+        announcePolite(`${label} cancelled.`, { force: true });
+      }
+      // Queue cleared on disconnect or cancelled while pending.
     });
 }
 
@@ -468,7 +588,9 @@ function renderPreviewCarousel(pack) {
   const stage = document.createElement("div");
   stage.className = "pack-stage";
 
-  const urls = Array.isArray(pack.preview_urls) ? pack.preview_urls.map(safeHttpUrl).filter(Boolean) : [];
+  const urls = Array.isArray(pack.preview_urls)
+    ? pack.preview_urls.map(safeHttpUrl).filter(Boolean)
+    : [];
   let idx = state.slideIndex.get(pack.id) || 0;
   if (idx >= urls.length) idx = 0;
 
@@ -550,17 +672,34 @@ function clampProgressPercent(percent) {
 }
 
 function normalizeProgressPercent(percent) {
-  return Number.isFinite(percent)
-    ? Math.round(Math.max(0, Math.min(100, percent)))
-    : 0;
+  return Number.isFinite(percent) ? Math.round(Math.max(0, Math.min(100, percent))) : 0;
 }
 
-function createPackProgressEl(activeProgress, packName) {
+function createPackProgressEl(activeProgress, pack) {
+  const packName = pack?.name || pack?.id || "";
+  const cancelling = Boolean(pack && queue.isCancelling(pack.id));
+  const stageText = cancelling ? "Cancelling…" : activeProgress.stage;
   const prog = document.createElement("div");
   prog.className = "pack-progress";
+
+  const head = document.createElement("div");
+  head.className = "pack-progress-head";
   const label = document.createElement("p");
   label.className = "pack-progress-label";
-  label.textContent = activeProgress.stage;
+  label.textContent = stageText;
+
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "btn btn-sm pack-cancel-btn";
+  cancelBtn.dataset.action = "cancel";
+  if (pack?.id) cancelBtn.dataset.focusKey = `pack:${pack.id}:cancel`;
+  cancelBtn.disabled = cancelling;
+  cancelBtn.textContent = cancelling ? "Cancelling…" : "Cancel";
+  cancelBtn.setAttribute("aria-label", packName ? `Cancel ${packName}` : "Cancel");
+  if (pack) cancelBtn.addEventListener("click", () => cancelPackJob(pack));
+
+  head.append(label, cancelBtn);
+
   const pct = normalizeProgressPercent(activeProgress.percent);
   const bar = document.createElement("div");
   bar.className = "bar";
@@ -569,11 +708,11 @@ function createPackProgressEl(activeProgress, packName) {
   bar.setAttribute("aria-valuemin", "0");
   bar.setAttribute("aria-valuemax", "100");
   bar.setAttribute("aria-valuenow", String(pct));
-  bar.setAttribute("aria-valuetext", activeProgress.stage || `${pct}%`);
+  bar.setAttribute("aria-valuetext", stageText || `${pct}%`);
   const fill = document.createElement("span");
   fill.style.width = `${clampProgressPercent(activeProgress.percent)}%`;
   bar.append(fill);
-  prog.append(label, bar);
+  prog.append(head, bar);
   return prog;
 }
 
@@ -594,16 +733,16 @@ function updatePackProgress(packId) {
   const footer = card.querySelector(".pack-footer");
   if (!footer) return;
 
-  const pack = state.packs.find((p) => p.id === packId);
-  const packName = pack?.name || packId;
+  const pack = state.packs.find((p) => p.id === packId) || { id: packId, name: packId };
+  const cancelling = queue.isCancelling(packId);
+  const stageText = cancelling ? "Cancelling…" : activeProgress.stage;
 
   let prog = footer.querySelector(".pack-progress");
   if (!prog) {
-    transferFocus(
-      footer,
-      cardFallbackControl(card, footer) || document.querySelector(".filter-btn.active") || $("pack-search"),
+    const hadFooterFocus = Boolean(
+      document.activeElement && footer.contains(document.activeElement),
     );
-    prog = createPackProgressEl(activeProgress, packName);
+    prog = createPackProgressEl(activeProgress, pack);
     const actions = footer.querySelector(".pack-actions");
     if (actions) {
       actions.replaceWith(prog);
@@ -612,16 +751,42 @@ function updatePackProgress(packId) {
       if (errEl) footer.insertBefore(prog, errEl);
       else footer.append(prog);
     }
+    if (hadFooterFocus) {
+      const cancelBtn = prog.querySelector('[data-action="cancel"]');
+      if (cancelBtn && isFocusable(cancelBtn)) {
+        cancelBtn.focus();
+      } else {
+        transferFocus(
+          footer,
+          cardFallbackControl(card, footer) ||
+            document.querySelector(".filter-btn.active") ||
+            $("pack-search"),
+        );
+      }
+    }
     return;
   }
 
   const label = prog.querySelector(".pack-progress-label");
-  if (label) label.textContent = activeProgress.stage;
+  if (label) label.textContent = stageText;
+  const cancelBtn = prog.querySelector('[data-action="cancel"]');
+  if (cancelBtn) {
+    if (cancelling && document.activeElement === cancelBtn) {
+      transferFocus(
+        cancelBtn,
+        cardFallbackControl(card, footer) ||
+          document.querySelector(".filter-btn.active") ||
+          $("pack-search"),
+      );
+    }
+    cancelBtn.disabled = cancelling;
+    cancelBtn.textContent = cancelling ? "Cancelling…" : "Cancel";
+  }
   const pct = normalizeProgressPercent(activeProgress.percent);
   const bar = prog.querySelector(".bar");
   if (bar) {
     bar.setAttribute("aria-valuenow", String(pct));
-    bar.setAttribute("aria-valuetext", activeProgress.stage || `${pct}%`);
+    bar.setAttribute("aria-valuetext", stageText || `${pct}%`);
   }
   const fill = prog.querySelector(".bar span");
   if (fill) fill.style.width = `${clampProgressPercent(activeProgress.percent)}%`;
@@ -655,7 +820,7 @@ function buildPackFooterContent(pack, status) {
   const frag = document.createDocumentFragment();
   const activeProgress = state.progress.get(pack.id);
   if (queue.isActive(pack.id) && activeProgress) {
-    frag.append(createPackProgressEl(activeProgress, packName));
+    frag.append(createPackProgressEl(activeProgress, pack));
   } else {
     const actions = document.createElement("div");
     actions.className = "pack-actions";
@@ -685,13 +850,15 @@ function buildPackFooterContent(pack, status) {
         actions.append(up);
       } else if (state.device.sdPresent && tar) {
         if (queue.isQueued(pack.id)) {
-          const qBtn = document.createElement("button");
-          qBtn.type = "button";
-          qBtn.className = "btn btn-sm";
-          qBtn.disabled = true;
-          qBtn.textContent = "Queued…";
-          qBtn.setAttribute("aria-label", `${packName}: Queued…`);
-          actions.append(qBtn);
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.className = "btn btn-sm pack-cancel-btn";
+          cancelBtn.dataset.action = "cancel";
+          cancelBtn.dataset.focusKey = `pack:${pack.id}:cancel`;
+          cancelBtn.textContent = "Cancel";
+          cancelBtn.setAttribute("aria-label", `Cancel queued ${packName}`);
+          cancelBtn.addEventListener("click", () => cancelPackJob(pack));
+          actions.append(cancelBtn);
         } else if (status === "available") {
           const btn = document.createElement("button");
           btn.type = "button";
@@ -719,7 +886,7 @@ function buildPackFooterContent(pack, status) {
           rmBtn.dataset.focusKey = `pack:${pack.id}:remove`;
           rmBtn.textContent = "Remove";
           rmBtn.setAttribute("aria-label", `Remove ${packName}`);
-          rmBtn.addEventListener("click", () => enqueuePackAction(pack, "remove"));
+          rmBtn.addEventListener("click", () => confirmRemovePack(pack, rmBtn));
           actions.append(upBtn, rmBtn);
         } else {
           const reBtn = document.createElement("button");
@@ -738,7 +905,7 @@ function buildPackFooterContent(pack, status) {
           rmBtn.dataset.focusKey = `pack:${pack.id}:remove`;
           rmBtn.textContent = "Remove";
           rmBtn.setAttribute("aria-label", `Remove ${packName}`);
-          rmBtn.addEventListener("click", () => enqueuePackAction(pack, "remove"));
+          rmBtn.addEventListener("click", () => confirmRemovePack(pack, rmBtn));
           actions.append(reBtn, rmBtn);
         }
       }
@@ -749,8 +916,14 @@ function buildPackFooterContent(pack, status) {
       btn.dataset.action = "connect";
       btn.dataset.focusKey = `pack:${pack.id}:connect`;
       btn.dataset.packName = packName;
-      btn.disabled = state.connecting;
-      const text = state.reconnecting ? "Reconnecting…" : state.connecting ? "Connecting…" : "Connect";
+      btn.disabled = false;
+      if (state.connecting) btn.setAttribute("aria-disabled", "true");
+      else btn.removeAttribute("aria-disabled");
+      const text = state.reconnecting
+        ? "Reconnecting…"
+        : state.connecting
+          ? "Connecting…"
+          : "Connect";
       btn.textContent = text;
       btn.setAttribute("aria-label", `${text} for ${packName}`);
       btn.addEventListener("click", connect);
@@ -760,14 +933,74 @@ function buildPackFooterContent(pack, status) {
     frag.append(actions);
   }
 
-  const errMsg = state.errors.get(pack.id);
-  if (errMsg) {
+  const err = state.errors.get(pack.id);
+  if (err) {
     const errEl = document.createElement("p");
-    errEl.className = "status bad pack-error";
-    errEl.textContent = errMsg;
-    frag.append(errEl);
+    if (renderPackError(errEl, pack, err)) {
+      frag.append(errEl);
+    }
   }
   return frag;
+}
+
+function normalizePackError(err) {
+  if (!err) return null;
+  if (typeof err === "string") return { message: err, action: null };
+  return {
+    message: err.message || "",
+    action: err.action || null,
+  };
+}
+
+function retryPackError(pack, action) {
+  if (!pack || !action) return;
+  if (!state.session || !state.device?.sdPresent) return;
+  if (action !== "remove" && !state.supportsTar) return;
+  if (queue.has(pack.id)) return;
+  enqueuePackAction(pack, action);
+}
+
+function dismissPackError(packId) {
+  if (!state.errors.has(packId)) return;
+  state.errors.delete(packId);
+  patchPackCard(packId);
+}
+
+function renderPackError(errEl, pack, err) {
+  const normalized = normalizePackError(err);
+  if (!normalized || !normalized.message) {
+    errEl.textContent = "";
+    return false;
+  }
+  const packName = pack.name || pack.id;
+  const actions = [];
+  const canRetry = Boolean(
+    normalized.action &&
+      state.session &&
+      state.device?.sdPresent &&
+      (normalized.action === "remove" || state.supportsTar),
+  );
+  if (canRetry) {
+    actions.push({
+      label: "Retry",
+      focusKey: `pack:${pack.id}:error:retry`,
+      ariaLabel: `Retry ${normalized.action} for ${packName}`,
+      disabled: queue.has(pack.id),
+      onClick: () => retryPackError(pack, normalized.action),
+    });
+  }
+  actions.push({
+    label: "Dismiss",
+    focusKey: `pack:${pack.id}:error:dismiss`,
+    ariaLabel: `Dismiss error for ${packName}`,
+    onClick: () => dismissPackError(pack.id),
+  });
+  setStatus(errEl, normalized.message, "bad", {
+    extraClass: "pack-error",
+    focusKeyPrefix: `pack:${pack.id}:error`,
+    actions,
+  });
+  return true;
 }
 
 function firstFocusableControl(container) {
@@ -800,7 +1033,13 @@ function nearestPackCardControl(grid, cardIndex, excludeCard = null) {
 }
 
 function cardFallbackControl(card, excludeEl) {
-  const selectors = [".carousel-next", ".carousel-prev", ".pack-dot", ".pack-source", "a[href], button"];
+  const selectors = [
+    ".carousel-next",
+    ".carousel-prev",
+    ".pack-dot",
+    ".pack-source",
+    "a[href], button",
+  ];
   for (const sel of selectors) {
     for (const el of card.querySelectorAll(sel)) {
       if (excludeEl && (el === excludeEl || excludeEl.contains(el))) continue;
@@ -920,42 +1159,79 @@ function patchPackCard(packId) {
   const existingProg = footer.querySelector(".pack-progress");
 
   if (showingProgress && existingProg) {
+    const cancelling = queue.isCancelling(pack.id);
+    const stageText = cancelling ? "Cancelling…" : activeProgress.stage;
     const label = existingProg.querySelector(".pack-progress-label");
-    if (label) label.textContent = activeProgress.stage;
+    if (label) label.textContent = stageText;
+    const cancelBtn = existingProg.querySelector('[data-action="cancel"]');
+    if (cancelBtn) {
+      if (cancelling && document.activeElement === cancelBtn) {
+        transferFocus(
+          cancelBtn,
+          cardFallbackControl(card, footer) ||
+            document.querySelector(".filter-btn.active") ||
+            $("pack-search"),
+        );
+      }
+      cancelBtn.disabled = cancelling;
+      cancelBtn.textContent = cancelling ? "Cancelling…" : "Cancel";
+    }
     const pct = normalizeProgressPercent(activeProgress.percent);
     const bar = existingProg.querySelector(".bar");
     if (bar) {
       bar.setAttribute("aria-valuenow", String(pct));
-      bar.setAttribute("aria-valuetext", activeProgress.stage || `${pct}%`);
+      bar.setAttribute("aria-valuetext", stageText || `${pct}%`);
     }
     const fill = existingProg.querySelector(".bar > span");
     if (fill) fill.style.width = `${clampProgressPercent(activeProgress.percent)}%`;
-    const errMsg = state.errors.get(pack.id);
+    const err = state.errors.get(pack.id);
     let errEl = footer.querySelector(".pack-error");
-    if (errMsg) {
+    const hadErrFocus = Boolean(
+      errEl && document.activeElement && errEl.contains(document.activeElement),
+    );
+    const prevErrKey = hadErrFocus ? captureFocusKey(errEl) : null;
+    if (err) {
       if (!errEl) {
         errEl = document.createElement("p");
-        errEl.className = "status bad pack-error";
         footer.append(errEl);
       }
-      errEl.textContent = errMsg;
+      if (!renderPackError(errEl, pack, err)) {
+        errEl.remove();
+        errEl = null;
+      }
     } else if (errEl) {
       errEl.remove();
+      errEl = null;
+    }
+    if (hadErrFocus && (!errEl || !errEl.contains(document.activeElement))) {
+      restoreFocusKey(errEl, prevErrKey, [
+        errEl?.querySelector("button:not(:disabled)"),
+        cardFallbackControl(card, footer),
+      ]);
     }
     return;
   }
 
   const active = document.activeElement;
   const hadFooterFocus = Boolean(active && (active === footer || footer.contains(active)));
+  const prevKey = hadFooterFocus ? captureFocusKey(footer) : null;
   const activeAction = hadFooterFocus ? active.dataset?.action || null : null;
 
   if (showingProgress) {
-    transferFocus(
-      footer,
-      cardFallbackControl(card, footer) || document.querySelector(".filter-btn.active") || $("pack-search"),
-    );
     footer.textContent = "";
     footer.append(buildPackFooterContent(pack, status));
+    if (hadFooterFocus) {
+      const cancelBtn = footer.querySelector('[data-action="cancel"]');
+      if (cancelBtn && isFocusable(cancelBtn)) {
+        cancelBtn.focus();
+      } else {
+        const fallback =
+          cardFallbackControl(card, footer) ||
+          document.querySelector(".filter-btn.active") ||
+          $("pack-search");
+        if (fallback && isFocusable(fallback)) fallback.focus();
+      }
+    }
     return;
   }
 
@@ -974,12 +1250,7 @@ function patchPackCard(packId) {
     if (zipLink) candidates.push(zipLink);
     const fallback = cardFallbackControl(card, footer);
     if (fallback) candidates.push(fallback);
-    for (const c of candidates) {
-      if (isFocusable(c)) {
-        c.focus();
-        break;
-      }
-    }
+    restoreFocusKey(footer, prevKey, candidates);
   }
 }
 
@@ -1129,23 +1400,36 @@ function renderCards({ patchMounted = false } = {}) {
 }
 
 async function loadCatalog() {
-  setStatus("catalog-status", "Loading asset packs…");
-  try {
-    const res = await fetch("/api/asset-packs");
-    if (!res.ok) {
-      const why = (await res.json().catch(() => ({}))).error;
-      throw new Error(why || `HTTP ${res.status}`);
-    }
-    const data = await res.json();
-    state.packs = Array.isArray(data.packs) ? data.packs : [];
-    cardCache.clear();
-    state.catalogLoaded = true;
-    log("info", `Loaded ${state.packs.length} asset packs`);
-    renderCards();
-  } catch (e) {
-    log("error", "Loading catalog: " + e.message);
-    setStatus("catalog-status", "Couldn't load the asset packs catalog. Try reloading in a moment.", "bad");
-  }
+  if (state.catalogLoading) return;
+  state.catalogLoading = true;
+  const container = $("catalog-status")?.parentElement || document.body;
+  return preserveFocus(
+    container,
+    async () => {
+      setStatus("catalog-status", "Loading asset packs…");
+      try {
+        const res = await fetch("/api/asset-packs");
+        if (!res.ok) {
+          const why = (await res.json().catch(() => ({}))).error;
+          throw new Error(why || `HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        state.packs = Array.isArray(data.packs) ? data.packs : [];
+        cardCache.clear();
+        state.catalogLoaded = true;
+        log("info", `Loaded ${state.packs.length} asset packs`);
+        renderCards();
+      } catch (e) {
+        log("error", "Loading catalog: " + e.message);
+        setStatus("catalog-status", "Couldn't load the asset packs catalog.", "bad", {
+          actions: [{ label: "Retry", onClick: () => loadCatalog() }],
+        });
+      }
+    },
+    { fallback: () => [$("pack-search"), $("connect")] },
+  ).finally(() => {
+    state.catalogLoading = false;
+  });
 }
 
 // ---- Page Setup ----------------------------------------------------------
@@ -1191,6 +1475,20 @@ function init() {
     });
   }
 
+  const cancelQueueBtn = $("cancel-queue-btn");
+  if (cancelQueueBtn) {
+    cancelQueueBtn.addEventListener("click", cancelAllPackJobs);
+  }
+
+  confirmAction = createConfirmModal({
+    dialog: $("confirm-dialog"),
+    titleEl: $("confirm-title"),
+    messageEl: $("confirm-message"),
+    cancelBtn: $("confirm-cancel"),
+    okBtn: $("confirm-ok"),
+    dialogFocus: confirmDialogFocus,
+  });
+
   window.addEventListener("beforeunload", (e) => {
     if (queue.busy) e.preventDefault();
   });
@@ -1198,6 +1496,7 @@ function init() {
   connection.bindLifecycle();
   initLogToolbar({ filename: "flipware-asset-packs-log.txt" });
   renderDeviceBar();
+  renderQueueControls();
   loadCatalog();
   tryAutoConnect();
 }

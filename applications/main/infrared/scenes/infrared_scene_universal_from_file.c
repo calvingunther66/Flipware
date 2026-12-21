@@ -2,6 +2,8 @@
 
 #include "common/infrared_scene_universal_common.h"
 
+static bool button_menu_attached = false;
+
 static void
     infrared_scene_universal_from_file_item_callback(void* context, int32_t index, InputType type) {
     if(type == InputTypeRelease) {
@@ -43,6 +45,7 @@ void infrared_scene_universal_from_file_on_enter(void* context) {
     InfraredApp* infrared = context;
     ButtonMenu* button_menu = infrared->button_menu;
     InfraredBruteForce* brute_force = infrared->brute_force;
+    button_menu_attached = false;
 
     // Coming back from saving a signal: the library in file_path is the one that was open
     const bool is_returning =
@@ -79,7 +82,6 @@ void infrared_scene_universal_from_file_on_enter(void* context) {
 
     // Can't use infrared_scene_universal_common_on_enter() since we use ButtonMenu not ButtonPanel
     view_set_orientation(view_stack_get_view(infrared->view_stack), ViewOrientationVertical);
-    view_stack_add_view(infrared->view_stack, button_menu_get_view(infrared->button_menu));
 
     // Load universal remote data in background
     infrared_blocking_task_start(infrared, infrared_scene_universal_from_file_task_callback);
@@ -90,7 +92,7 @@ bool infrared_scene_universal_from_file_on_event(void* context, SceneManagerEven
     SceneManager* scene_manager = infrared->scene_manager;
     InfraredBruteForce* brute_force = infrared->brute_force;
 
-    // Only override InfraredCustomEventTypeTaskFinished on error condition
+    // Handle InfraredCustomEventTypeTaskFinished here to attach ButtonMenu after loading
     if(!infrared_brute_force_is_started(brute_force) &&
        event.type == SceneManagerEventTypeCustom) {
         uint16_t event_type;
@@ -109,8 +111,13 @@ bool infrared_scene_universal_from_file_on_event(void* context, SceneManagerEven
                 infrared_show_error_message(
                     infrared, format, furi_string_get_cstr(infrared->file_path));
                 scene_manager_previous_scene(scene_manager);
-                return true;
+            } else {
+                view_stack_add_view(
+                    infrared->view_stack, button_menu_get_view(infrared->button_menu));
+                button_menu_attached = true;
+                view_dispatcher_switch_to_view(infrared->view_dispatcher, InfraredViewStack);
             }
+            return true;
         }
     }
 
@@ -122,7 +129,10 @@ void infrared_scene_universal_from_file_on_exit(void* context) {
     // Can't use infrared_scene_universal_common_on_exit() since we use ButtonMenu not ButtonPanel
     InfraredApp* infrared = context;
     ButtonMenu* button_menu = infrared->button_menu;
-    view_stack_remove_view(infrared->view_stack, button_menu_get_view(button_menu));
-    infrared_brute_force_reset(infrared->brute_force);
+    if(button_menu_attached) {
+        view_stack_remove_view(infrared->view_stack, button_menu_get_view(button_menu));
+        button_menu_attached = false;
+    }
     button_menu_reset(button_menu);
+    infrared_brute_force_reset(infrared->brute_force);
 }

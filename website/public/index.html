@@ -8,23 +8,56 @@
   <link rel="icon" href="img/favicon.png">
   <link rel="stylesheet" href="style.css">
   <script src="analytics.js"></script>
+  <script type="module" src="js/nav.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top">
     <a class="brand" href="#"><img src="img/favicon.png" alt="" width="20" height="20"> Flipware</a>
-    <nav aria-label="Primary">
+    <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav">
+      <svg class="nav-toggle-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square">
+        <path d="M2 4h12M2 8h12M2 12h12"></path>
+      </svg>
+      <span class="nav-toggle-label">Menu</span>
+    </button>
+    <nav id="primary-nav" aria-label="Primary">
       <a href="/update/" data-cta="nav_install">Install</a>
-      <a href="/apps/" data-cta="nav_apps">Apps</a>
-      <a href="/files/" data-cta="nav_files">Files</a>
-      <a href="/pulse-plotter/" data-cta="nav_pulse_plotter">Pulse Plotter</a>
-      <a href="/cli/" data-cta="nav_cli">CLI</a>
-      <a href="/nfc/" data-cta="nav_nfc">NFC</a>
-      <a href="/asset-packs/" data-cta="nav_asset_packs">Asset Packs</a>
-      <a href="/paint/" data-cta="nav_paint">Paint</a>
-      <a href="/demo/" data-cta="nav_demo">Demo</a>
-      <a href="/vgm/" data-cta="nav_vgm">VGM Viewer</a>
-      <a href="#features">Features</a>
+      <div class="nav-tools">
+        <button type="button" class="nav-tools-btn" id="nav-tools-btn" aria-expanded="false" aria-controls="nav-tools-menu">
+          <span>Tools</span>
+          <svg class="nav-tools-chevron" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square">
+            <path d="M2.5 4.5L6 8L9.5 4.5"></path>
+          </svg>
+        </button>
+        <div class="nav-tools-panel" id="nav-tools-menu" aria-labelledby="nav-tools-btn" hidden>
+          <div class="nav-tools-grid">
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Device &amp; Files</p>
+              <ul class="nav-tools-list">
+                <li><a href="/apps/" data-cta="nav_apps">Apps</a><span class="nav-tool-desc">Browse ABI-matched .fap catalog</span></li>
+                <li><a href="/files/" data-cta="nav_files">Files</a><span class="nav-tool-desc">Manage SD card files over USB</span></li>
+                <li><a href="/cli/" data-cta="nav_cli">CLI</a><span class="nav-tool-desc">Interactive serial terminal</span></li>
+                <li><a href="/asset-packs/" data-cta="nav_asset_packs">Asset Packs</a><span class="nav-tool-desc">Install custom icons and fonts</span></li>
+              </ul>
+            </div>
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Signals &amp; Hardware</p>
+              <ul class="nav-tools-list">
+                <li><a href="/pulse-plotter/" data-cta="nav_pulse_plotter">Pulse Plotter</a><span class="nav-tool-desc">Inspect Sub-GHz and IR waveforms</span></li>
+                <li><a href="/nfc/" data-cta="nav_nfc">NFC</a><span class="nav-tool-desc">Read and decode NFC dumps</span></li>
+                <li><a href="/vgm/" data-cta="nav_vgm">VGM Viewer</a><span class="nav-tool-desc">Live USB display stream</span></li>
+              </ul>
+            </div>
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Creative &amp; Sandbox</p>
+              <ul class="nav-tools-list">
+                <li><a href="/paint/" data-cta="nav_paint">Paint</a><span class="nav-tool-desc">Draw 128x64 Flipper graphics</span></li>
+                <li><a href="/demo/" data-cta="nav_demo">Demo</a><span class="nav-tool-desc">Try Flipware in your browser</span></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
       <a href="/releases/" data-cta="nav_releases">Releases</a>
       <a href="/docs/" data-cta="nav_docs">Docs</a>
       <a href="/faq/" data-cta="nav_faq">FAQ</a>
@@ -112,6 +145,53 @@
       </div>
     </section>
 
+    <section id="tools">
+      <h2>Browser tools</h2>
+      <p class="tools-directory-lede">Manage your Flipper Zero, inspect captures, and try Flipware right in your browser — no local desktop app required.</p>
+      <div class="tools-grid">
+        <a class="tool-card" href="/update/" data-cta="tools_install">
+          <span class="tool-card-title">Install</span>
+          <p class="tool-card-desc">Flash or update Flipware directly from Chrome or Edge over USB.</p>
+        </a>
+        <a class="tool-card" href="/apps/" data-cta="tools_apps">
+          <span class="tool-card-title">Apps</span>
+          <p class="tool-card-desc">Browse and install ABI-matched <code>.fap</code> apps straight to your SD card.</p>
+        </a>
+        <a class="tool-card" href="/files/" data-cta="tools_files">
+          <span class="tool-card-title">Files</span>
+          <p class="tool-card-desc">Browse, upload, download, and edit files on your Flipper's SD card over USB.</p>
+        </a>
+        <a class="tool-card" href="/pulse-plotter/" data-cta="tools_pulse_plotter">
+          <span class="tool-card-title">Pulse Plotter</span>
+          <p class="tool-card-desc">Inspect and slice Sub-GHz and Infrared signal waveforms offline.</p>
+        </a>
+        <a class="tool-card" href="/cli/" data-cta="tools_cli">
+          <span class="tool-card-title">CLI</span>
+          <p class="tool-card-desc">Open an interactive USB serial terminal to run Flipper commands and inspect logs.</p>
+        </a>
+        <a class="tool-card" href="/nfc/" data-cta="tools_nfc">
+          <span class="tool-card-title">NFC</span>
+          <p class="tool-card-desc">Read, decode, and inspect <code>.nfc</code> card dumps and run MFKey32 recovery offline.</p>
+        </a>
+        <a class="tool-card" href="/asset-packs/" data-cta="tools_asset_packs">
+          <span class="tool-card-title">Asset Packs</span>
+          <p class="tool-card-desc">Preview and install custom icon, font, and animation packs on your Flipper.</p>
+        </a>
+        <a class="tool-card" href="/paint/" data-cta="tools_paint">
+          <span class="tool-card-title">Paint</span>
+          <p class="tool-card-desc">Draw 128×64 monochrome Flipper graphics, dither images, and preview live on-device.</p>
+        </a>
+        <a class="tool-card" href="/demo/" data-cta="tools_demo">
+          <span class="tool-card-title">Demo</span>
+          <p class="tool-card-desc">Try Flipware in an interactive browser emulator with no hardware needed.</p>
+        </a>
+        <a class="tool-card" href="/vgm/" data-cta="tools_vgm">
+          <span class="tool-card-title">VGM Viewer</span>
+          <p class="tool-card-desc">Stream and control the Video Game Module 320×240 desktop over USB-C.</p>
+        </a>
+      </div>
+    </section>
+
     <section id="install">
       <h2>Install</h2>
       <p>The quickest way is the <a href="/update/" data-cta="install_web">web installer</a>: plug your Flipper
@@ -133,8 +213,11 @@
 
     <section id="build">
       <h2>Build it yourself</h2>
-<div class="code">
-        <button class="copy" type="button" data-copy="build-cmd">Copy</button>
+      <div class="doc-code code">
+        <div class="doc-code-bar">
+          <span class="doc-code-lang">shell</span>
+          <button class="copy doc-copy-btn" type="button" data-copy="build-cmd" data-copy-label="Build commands" aria-label="Copy build commands">Copy</button>
+        </div>
 <pre tabindex="0" role="region" aria-label="Build commands"><code id="build-cmd">git clone --recursive --jobs 8 https://github.com/calvingunther66/Flipware.git
 cd Flipware
 ./fbt flash_usb_full     # flash over USB

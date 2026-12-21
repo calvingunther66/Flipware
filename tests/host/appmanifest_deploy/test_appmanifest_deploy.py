@@ -11,7 +11,9 @@ from fbt.appmanifest import AppManager
 class TestAppManifestDeploy(unittest.TestCase):
     def test_u2f_manifest_relabel_and_deployable(self):
         mgr = AppManager()
-        manifest_path = os.path.join(ROOT, "applications", "main", "u2f", "application.fam")
+        manifest_path = os.path.join(
+            ROOT, "applications", "main", "u2f", "application.fam"
+        )
         mgr.load_manifest(manifest_path, os.path.dirname(manifest_path))
 
         app = mgr.get("u2f")

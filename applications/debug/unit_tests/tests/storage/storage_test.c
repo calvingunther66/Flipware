@@ -676,8 +676,76 @@ MU_TEST(storage_equiv_and_subdir) {
     furi_record_close(RECORD_STORAGE);
 }
 
+static bool storage_dir_find_exact_name(Storage* storage, const char* dir_path, const char* name) {
+    File* dir = storage_file_alloc(storage);
+    bool found = false;
+    if(storage_dir_open(dir, dir_path)) {
+        char entry_name[128];
+        while(storage_dir_read(dir, NULL, entry_name, sizeof(entry_name))) {
+            if(strcmp(entry_name, name) == 0) {
+                found = true;
+                break;
+            }
+        }
+        storage_dir_close(dir);
+    }
+    storage_file_free(dir);
+    return found;
+}
+
+#define STORAGE_RENAME_CASE_DIR UNIT_TESTS_PATH("rename_case_test")
+
+MU_TEST(storage_file_rename_case_only) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    storage_simply_remove_recursive(storage, STORAGE_RENAME_CASE_DIR);
+    mu_assert_int_eq(FSE_OK, storage_common_mkdir(storage, STORAGE_RENAME_CASE_DIR));
+
+    const char* path_lower = STORAGE_RENAME_CASE_DIR "/file.old";
+    const char* path_mixed = STORAGE_RENAME_CASE_DIR "/File.Old";
+    const char* path_upper = STORAGE_RENAME_CASE_DIR "/FILE.OLD";
+    const char* path_other = STORAGE_RENAME_CASE_DIR "/other.txt";
+    const char* path_other_upper = STORAGE_RENAME_CASE_DIR "/OTHER.TXT";
+
+    mu_check(write_file_13DA(storage, path_lower));
+    mu_check(storage_dir_find_exact_name(storage, STORAGE_RENAME_CASE_DIR, "file.old"));
+
+    // Case-only rename via storage_common_rename
+    mu_assert_int_eq(FSE_OK, storage_common_rename(storage, path_lower, path_mixed));
+    mu_check(storage_dir_find_exact_name(storage, STORAGE_RENAME_CASE_DIR, "File.Old"));
+    mu_check(!storage_dir_find_exact_name(storage, STORAGE_RENAME_CASE_DIR, "file.old"));
+    mu_check(check_file_13DA(storage, path_mixed));
+
+    // Identical-path no-op via storage_common_rename
+    mu_assert_int_eq(FSE_OK, storage_common_rename(storage, path_mixed, path_mixed));
+    mu_check(storage_dir_find_exact_name(storage, STORAGE_RENAME_CASE_DIR, "File.Old"));
+    mu_check(check_file_13DA(storage, path_mixed));
+
+    // Case-only rename via storage_common_rename_safe
+    mu_assert_int_eq(FSE_OK, storage_common_rename_safe(storage, path_mixed, path_upper));
+    mu_check(storage_dir_find_exact_name(storage, STORAGE_RENAME_CASE_DIR, "FILE.OLD"));
+    mu_check(!storage_dir_find_exact_name(storage, STORAGE_RENAME_CASE_DIR, "File.Old"));
+    mu_check(check_file_13DA(storage, path_upper));
+
+    // Identical-path no-op via storage_common_rename_safe
+    mu_assert_int_eq(FSE_OK, storage_common_rename_safe(storage, path_upper, path_upper));
+    mu_check(storage_dir_find_exact_name(storage, STORAGE_RENAME_CASE_DIR, "FILE.OLD"));
+    mu_check(check_file_13DA(storage, path_upper));
+
+    // Rejection of rename onto a different existing file (exact and case-insensitive)
+    mu_check(storage_file_create(storage, path_other, "other"));
+    mu_assert_int_eq(FSE_EXIST, storage_common_rename_safe(storage, path_upper, path_other));
+    mu_assert_int_eq(FSE_EXIST, storage_common_rename_safe(storage, path_upper, path_other_upper));
+    mu_check(storage_dir_find_exact_name(storage, STORAGE_RENAME_CASE_DIR, "FILE.OLD"));
+    mu_check(storage_dir_find_exact_name(storage, STORAGE_RENAME_CASE_DIR, "other.txt"));
+    mu_check(check_file_13DA(storage, path_upper));
+
+    storage_simply_remove_recursive(storage, STORAGE_RENAME_CASE_DIR);
+    furi_record_close(RECORD_STORAGE);
+}
+
 MU_TEST_SUITE(storage_rename) {
     MU_RUN_TEST(storage_file_rename);
+    MU_RUN_TEST(storage_file_rename_case_only);
     MU_RUN_TEST(storage_dir_rename);
     MU_RUN_TEST(storage_equiv_and_subdir);
 

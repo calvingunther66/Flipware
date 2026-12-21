@@ -342,12 +342,15 @@ distenv.PhonyTarget(
 firmware_env.Append(
     PY_LINT_SOURCES=[
         # Py code folders
+        ".github/workflow_data",
         "site_scons",
         "scripts",
         "applications",
         "applications_user",
         "assets",
         "targets",
+        "tests/host",
+        "website/demo",
         # Extra files
         "SConstruct",
         "firmware.scons",

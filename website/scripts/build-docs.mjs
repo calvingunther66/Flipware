@@ -41,6 +41,15 @@ export const WEB_TOOLS = [
     keywords: "sd card storage explorer upload download backup files",
   },
   {
+    id: "tool-pulse-plotter",
+    title: "Pulse Plotter",
+    url: "/pulse-plotter/",
+    summary:
+      "Inspect and slice Flipper Zero Sub-GHz (.sub, .ask.raw, .psk.raw) and Infrared (.ir) signal captures offline in any browser.",
+    keywords:
+      "pulse plotter sub-ghz subghz infrared ir raw waveform signal protocol slicer ask psk",
+  },
+  {
     id: "tool-cli",
     title: "Serial CLI",
     url: "/cli/",
@@ -51,35 +60,40 @@ export const WEB_TOOLS = [
     id: "tool-nfc",
     title: "NFC Mfkey32",
     url: "/nfc/",
-    summary: "Recover MIFARE Classic keys from Flipper Zero reader nonces over USB or offline in your browser.",
+    summary:
+      "Recover MIFARE Classic keys from Flipper Zero reader nonces over USB or offline in your browser.",
     keywords: "nfc mfkey32 mifare classic key recovery dictionary nonces",
   },
   {
     id: "tool-asset-packs",
     title: "Asset packs",
     url: "/asset-packs/",
-    summary: "Browse community animations, icons, and fonts and install, update, or remove them over USB or ZIP.",
+    summary:
+      "Browse community animations, icons, and fonts and install, update, or remove them over USB or ZIP.",
     keywords: "animations icons fonts themes graphics packs",
   },
   {
     id: "tool-paint",
     title: "Paint",
     url: "/paint/",
-    summary: "Draw 128x64 monochrome graphics, dither images, export PNG, XBM, and BM files, and preview live via Virtual Display.",
+    summary:
+      "Draw 128x64 monochrome graphics, dither images, export PNG, XBM, and BM files, and preview live via Virtual Display.",
     keywords: "paint pixel editor dither floyd steinberg atkinson xbm bm virtual display",
   },
   {
     id: "tool-demo",
     title: "Browser demo",
     url: "/demo/",
-    summary: "Try Flipware in an emulated Flipper Zero streamed to your browser with no hardware required.",
+    summary:
+      "Try Flipware in an emulated Flipper Zero streamed to your browser with no hardware required.",
     keywords: "emulator flipperemu preview try online demo",
   },
   {
     id: "tool-vgm",
     title: "VGM USB Viewer",
     url: "/vgm/",
-    summary: "View and interact with the Video Game Module USB display stream in Chromium browsers.",
+    summary:
+      "View and interact with the Video Game Module USB display stream in Chromium browsers.",
     keywords: "video game module vgm usb display stream desktop hdmi rp2040",
   },
 ];
@@ -119,77 +133,80 @@ export const DOCS = [
     slug: "host-auth",
     category: "Guides",
     sidebarLabel: "Host sign-in",
-    summary: "Unlock the Flipper PIN lock from your computer with Touch ID, Windows Hello, or a security key.",
+    summary:
+      "Unlock the Flipper PIN lock from your computer with Touch ID, Windows Hello, or a security key.",
   },
   // Reference
   {
     file: "PasskeySecurity.md",
     slug: "passkey-security",
     category: "Reference",
-    sidebarLabel: "PasskeySecurity.md",
-    summary: "Passkey store encryption, anti-rollback design, threat model, and backup recommendations.",
+    sidebarLabel: "Passkey security",
+    summary:
+      "Passkey store encryption, anti-rollback design, threat model, and backup recommendations.",
   },
   {
     file: "OTA.md",
     slug: "ota",
     category: "Reference",
-    sidebarLabel: "OTA.md",
+    sidebarLabel: "OTA updates",
     summary: "How update packages, first-boot flags, and the on-device updater work.",
   },
   {
     file: "ExpansionModules.md",
     slug: "expansion-modules",
     category: "Reference",
-    sidebarLabel: "ExpansionModules.md",
+    sidebarLabel: "Expansion modules",
     summary: "Expansion module framing, RPC, and RP2040 coprocessor offload protocol.",
   },
   {
     file: "AppManifests.md",
     slug: "app-manifests",
     category: "Reference",
-    sidebarLabel: "AppManifests.md",
+    sidebarLabel: "App manifests (FAM)",
     summary: "FAM application.fam manifest format for writing Flipper apps.",
   },
   {
     file: "AppsOnSDCard.md",
     slug: "apps-on-sd-card",
     category: "Reference",
-    sidebarLabel: "AppsOnSDCard.md",
+    sidebarLabel: "Apps on SD card (FAP)",
     summary: "FAP external app packages, API versioning, and symbol tables.",
   },
   {
     file: "fbt.md",
     slug: "fbt",
     category: "Reference",
-    sidebarLabel: "fbt.md",
+    sidebarLabel: "Flipper Build Tool (fbt)",
     summary: "Flipper Build Tool targets, command-line options, and flashing from source.",
   },
   {
     file: "SubGHzSupportedSystems.md",
     slug: "subghz-supported-systems",
     category: "Reference",
-    sidebarLabel: "SubGHzSupportedSystems.md",
+    sidebarLabel: "Sub-GHz supported systems",
     summary: "Supported Sub-GHz protocols, rolling codes, and systems.",
   },
+  // Contributor
   {
     file: "ModuleSlots.md",
     slug: "module-slots",
-    category: "Reference",
-    sidebarLabel: "ModuleSlots.md",
+    category: "Contributor",
+    sidebarLabel: "Module slots",
     summary: "On-demand XIP flash module slots architecture and bundled-app import audit.",
   },
   {
     file: "FirmwareBugTriage.md",
     slug: "firmware-bug-triage",
-    category: "Reference",
-    sidebarLabel: "FirmwareBugTriage.md",
+    category: "Contributor",
+    sidebarLabel: "Firmware bug triage",
     summary: "Firmware bug burndown status, fixes, and deferred triage notes.",
   },
   {
     file: "UpstreamSync.md",
     slug: "upstream-sync",
-    category: "Reference",
-    sidebarLabel: "UpstreamSync.md",
+    category: "Contributor",
+    sidebarLabel: "Upstream sync",
     summary: "Flipware upstream independence note and manual fix porting workflow.",
   },
 ];
@@ -197,7 +214,10 @@ export const DOCS = [
 const DOC_BY_FILENAME = new Map(DOCS.map((d) => [d.file.toLowerCase(), d]));
 
 const escHtml = (s) =>
-  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
 
 /**
  * Rewrite Markdown hrefs found inside documentation/*.md files.
@@ -227,7 +247,10 @@ export function rewriteDocHref(rawHref, docMap = DOC_BY_FILENAME) {
   }
 
   // Check if it points to a curated documentation/<File>.md
-  if (repoRel.startsWith("documentation/") && !repoRel.slice("documentation/".length).includes("/")) {
+  if (
+    repoRel.startsWith("documentation/") &&
+    !repoRel.slice("documentation/".length).includes("/")
+  ) {
     const filename = repoRel.slice("documentation/".length).toLowerCase();
     const match = docMap.get(filename);
     if (match) {
@@ -318,12 +341,15 @@ function stripHtmlTags(html) {
 export function parseFaqItems(faqHtml) {
   const items = [];
   const re = /<details\s+id="([^"]+)"[^>]*>([\s\S]*?)<\/details>/gi;
-  let m;
-  while ((m = re.exec(faqHtml))) {
+  let m = re.exec(faqHtml);
+  while (m) {
     const id = m[1];
     const body = m[2];
     const sumMatch = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(body);
-    if (!sumMatch) continue;
+    if (!sumMatch) {
+      m = re.exec(faqHtml);
+      continue;
+    }
     const title = stripHtmlTags(sumMatch[1]);
     const rest = body.slice(sumMatch.index + sumMatch[0].length);
     const plain = stripHtmlTags(rest);
@@ -337,6 +363,7 @@ export function parseFaqItems(faqHtml) {
       headings: [],
       excerpt,
     });
+    m = re.exec(faqHtml);
   }
   return items;
 }
@@ -345,21 +372,53 @@ function renderHeader() {
   return `  <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top">
     <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
-    <nav aria-label="Primary">
-      <a href="/update/">Install</a>
-      <a href="/apps/">Apps</a>
-      <a href="/files/">Files</a>
-      <a href="/pulse-plotter/">Pulse Plotter</a>
-      <a href="/cli/">CLI</a>
-      <a href="/nfc/">NFC</a>
-      <a href="/asset-packs/">Asset Packs</a>
-      <a href="/paint/">Paint</a>
-      <a href="/demo/">Demo</a>
-      <a href="/vgm/">VGM Viewer</a>
-      <a href="/#features">Features</a>
-      <a href="/releases/">Releases</a>
-      <a href="/docs/" aria-current="page">Docs</a>
-      <a href="/faq/">FAQ</a>
+    <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav">
+      <svg class="nav-toggle-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square">
+        <path d="M2 4h12M2 8h12M2 12h12"></path>
+      </svg>
+      <span class="nav-toggle-label">Menu</span>
+    </button>
+    <nav id="primary-nav" aria-label="Primary">
+      <a href="/update/" data-cta="nav_install">Install</a>
+      <div class="nav-tools">
+        <button type="button" class="nav-tools-btn" id="nav-tools-btn" aria-expanded="false" aria-controls="nav-tools-menu">
+          <span>Tools</span>
+          <svg class="nav-tools-chevron" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square">
+            <path d="M2.5 4.5L6 8L9.5 4.5"></path>
+          </svg>
+        </button>
+        <div class="nav-tools-panel" id="nav-tools-menu" aria-labelledby="nav-tools-btn" hidden>
+          <div class="nav-tools-grid">
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Device &amp; Files</p>
+              <ul class="nav-tools-list">
+                <li><a href="/apps/" data-cta="nav_apps">Apps</a><span class="nav-tool-desc">Browse ABI-matched .fap catalog</span></li>
+                <li><a href="/files/" data-cta="nav_files">Files</a><span class="nav-tool-desc">Manage SD card files over USB</span></li>
+                <li><a href="/cli/" data-cta="nav_cli">CLI</a><span class="nav-tool-desc">Interactive serial terminal</span></li>
+                <li><a href="/asset-packs/" data-cta="nav_asset_packs">Asset Packs</a><span class="nav-tool-desc">Install custom icons and fonts</span></li>
+              </ul>
+            </div>
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Signals &amp; Hardware</p>
+              <ul class="nav-tools-list">
+                <li><a href="/pulse-plotter/" data-cta="nav_pulse_plotter">Pulse Plotter</a><span class="nav-tool-desc">Inspect Sub-GHz and IR waveforms</span></li>
+                <li><a href="/nfc/" data-cta="nav_nfc">NFC</a><span class="nav-tool-desc">Read and decode NFC dumps</span></li>
+                <li><a href="/vgm/" data-cta="nav_vgm">VGM Viewer</a><span class="nav-tool-desc">Live USB display stream</span></li>
+              </ul>
+            </div>
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Creative &amp; Sandbox</p>
+              <ul class="nav-tools-list">
+                <li><a href="/paint/" data-cta="nav_paint">Paint</a><span class="nav-tool-desc">Draw 128x64 Flipper graphics</span></li>
+                <li><a href="/demo/" data-cta="nav_demo">Demo</a><span class="nav-tool-desc">Try Flipware in your browser</span></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+      <a href="/releases/" data-cta="nav_releases">Releases</a>
+      <a href="/docs/" data-cta="nav_docs" aria-current="page">Docs</a>
+      <a href="/faq/" data-cta="nav_faq">FAQ</a>
       <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
     </nav>
   </header>`;
@@ -395,7 +454,7 @@ function renderSearchSection() {
           </svg>
           <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
             aria-label="Search docs, tools, and guides"
-            placeholder="Search docs, tools, and guides... (Ctrl+K)">
+            placeholder="Search docs, tools, and guides...">
           <kbd class="docs-search-kbd" aria-hidden="true">Ctrl+K</kbd>
         </div>
         <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
@@ -406,6 +465,7 @@ function renderSearchSection() {
         <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
         <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
         <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Contributor" aria-pressed="false">Contributor</button>
         <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
       </div>
       <div id="docs-search-results" class="docs-search-results" hidden></div>
@@ -415,6 +475,8 @@ function renderSearchSection() {
 function renderSidebar(activeSlug) {
   const guides = DOCS.filter((d) => d.category === "Guides");
   const reference = DOCS.filter((d) => d.category === "Reference");
+  const contributor = DOCS.filter((d) => d.category === "Contributor");
+  const contributorActive = contributor.some((d) => d.slug === activeSlug);
 
   const chevron = `<svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>`;
 
@@ -436,7 +498,16 @@ function renderSidebar(activeSlug) {
     })
     .join("\n");
 
+  const contributorItems = contributor
+    .map((d) => {
+      const current = activeSlug === d.slug ? ' aria-current="page" class="active"' : "";
+      return `            <li><a href="/docs/${escHtml(d.slug)}/"${current}>${escHtml(d.sidebarLabel)}</a></li>`;
+    })
+    .join("\n");
+
   const overviewCurrent = activeSlug === null ? ' aria-current="page" class="active"' : "";
+  const contributorExpanded = contributorActive ? "true" : "false";
+  const contributorHidden = contributorActive ? "" : " hidden";
 
   return `      <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
         <div class="docs-nav-overview">
@@ -462,8 +533,16 @@ ${guideItems}
           <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
             <span>Reference</span>${chevron}
           </button>
-          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
+          <ul id="group-reference" class="docs-nav-list">
 ${refItems}
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="contributor" aria-expanded="${contributorExpanded}" aria-controls="group-contributor">
+            <span>Contributor</span>${chevron}
+          </button>
+          <ul id="group-contributor" class="docs-nav-list"${contributorHidden}>
+${contributorItems}
           </ul>
         </div>
       </aside>`;
@@ -475,13 +554,13 @@ function renderToc(title, headings) {
     return `      <aside class="docs-toc" aria-label="On this page">
         <h2 class="docs-toc-heading">On this page</h2>
         <nav aria-label="Table of contents">
-          <a href="#overview" class="active">Overview</a>
+          <a href="#overview" class="active" aria-current="location">Overview</a>
         </nav>
       </aside>`;
   }
 
   const links = [
-    `          <a href="#overview" class="active">Overview</a>`,
+    `          <a href="#overview" class="active" aria-current="location">Overview</a>`,
     ...tocItems.map((h) => {
       const cls = h.level === 3 ? ' class="toc-sub"' : "";
       return `          <a href="#${escHtml(h.id)}"${cls}>${escHtml(h.text)}</a>`;
@@ -510,6 +589,7 @@ function renderArticlePage({ doc, title, bodyHtml, headings }) {
   <link rel="icon" href="/img/favicon.png">
   <link rel="stylesheet" href="/style.css">
   <script src="/analytics.js"></script>
+  <script type="module" src="/js/nav.js"></script>
 </head>
 <body class="docs-page">
 ${renderHeader()}
@@ -551,6 +631,7 @@ ${renderFooter()}
 function renderDocsHubPage(docEntries) {
   const guides = docEntries.filter((d) => d.category === "Guides");
   const reference = docEntries.filter((d) => d.category === "Reference");
+  const contributor = docEntries.filter((d) => d.category === "Contributor");
 
   const webToolCards = WEB_TOOLS.map(
     (t) =>
@@ -567,7 +648,14 @@ function renderDocsHubPage(docEntries) {
   const refLinks = reference
     .map(
       (d) =>
-        `            <li><a href="/docs/${escHtml(d.slug)}/">${escHtml(d.file)}</a> <span>${escHtml(d.summary)}</span></li>`,
+        `            <li><a href="/docs/${escHtml(d.slug)}/">${escHtml(d.sidebarLabel)}</a> <span>${escHtml(d.summary)}</span></li>`,
+    )
+    .join("\n");
+
+  const contributorLinks = contributor
+    .map(
+      (d) =>
+        `            <li><a href="/docs/${escHtml(d.slug)}/">${escHtml(d.sidebarLabel)}</a> <span>${escHtml(d.summary)}</span></li>`,
     )
     .join("\n");
 
@@ -581,6 +669,7 @@ function renderDocsHubPage(docEntries) {
   <link rel="icon" href="/img/favicon.png">
   <link rel="stylesheet" href="/style.css">
   <script src="/analytics.js"></script>
+  <script type="module" src="/js/nav.js"></script>
 </head>
 <body class="docs-page">
 ${renderHeader()}
@@ -627,8 +716,11 @@ ${guideLinks}
             (or browse <a href="/releases/">Releases</a>) and compile the app locally. If the app used the
             94 Infrared button icons removed from firmware flash in API 88.0, add <code>fap_libs=["assets"]</code>
             to its <code>application.fam</code>.</p>
-          <div class="code">
-            <button class="copy" type="button" data-copy="rebuild-fap-cmd">Copy</button>
+          <div class="doc-code code">
+            <div class="doc-code-bar">
+              <span class="doc-code-lang">shell</span>
+              <button class="copy doc-copy-btn" type="button" data-copy="rebuild-fap-cmd" data-copy-label="Rebuild .fap commands" aria-label="Copy Rebuild .fap commands">Copy</button>
+            </div>
 <pre tabindex="0" role="group" aria-label="Rebuild .fap commands"><code id="rebuild-fap-cmd">pip install --upgrade ufbt
 ufbt update --url=https://github.com/calvingunther66/Flipware/releases/download/&lt;tag&gt;/flipper-z-f7-sdk-&lt;tag&gt;.zip
 cd /path/to/your-app
@@ -643,6 +735,13 @@ ufbt</code></pre>
 ${refLinks}
             <li><a href="https://github.com/calvingunther66/flipware/tree/dev/documentation/js">JavaScript (GitHub)</a> <span>the JS engine and its modules</span></li>
             <li><a href="https://github.com/calvingunther66/flipware/tree/dev/documentation/file_formats">File formats (GitHub)</a> <span>.sub, .ir, .nfc, .rfid and friends</span></li>
+          </ul>
+        </section>
+
+        <section id="contributor">
+          <h2>Contributor</h2>
+          <ul class="links">
+${contributorLinks}
           </ul>
         </section>
 
@@ -754,7 +853,8 @@ export function buildDocs({
     title: "Rebuilding third-party .fap apps (API 88.3)",
     category: "Guides",
     url: "/docs/#rebuild-fap",
-    summary: "Rebuild Momentum 87.x or unlisted .fap apps locally using uFBT and the Flipware release SDK.",
+    summary:
+      "Rebuild Momentum 87.x or unlisted .fap apps locally using uFBT and the Flipware release SDK.",
     headings: [],
     excerpt:
       "Rebuild third-party .fap apps for Flipware API 88.3 with ufbt update and flipper-z-f7-sdk-<tag>.zip. Add fap_libs=['assets'] to application.fam if the app used the 94 Infrared button icons removed in API 88.0.",

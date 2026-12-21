@@ -127,30 +127,13 @@ void subghz_protocol_decoder_somfy_keytis_reset(void* context) {
 
 static void subghz_protocol_somfy_keytis_check_remote_controller(SubGhzBlockGeneric* instance);
 
+static const SubGhzCustomBtnMap somfy_keytis_btn_map[] = {
+    {0x4, {0x3, 0x4, 0x4, 0x4}},
+    {0x3, {0x4, 0x3, 0x3, 0x3}},
+};
+
 static uint8_t subghz_protocol_somfy_keytis_get_btn_code(void) {
-    uint8_t custom_btn_id = subghz_custom_btn_get();
-    uint8_t original_btn_code = subghz_custom_btn_get_original();
-    uint8_t btn = original_btn_code;
-
-    // Set custom button
-    if((custom_btn_id == SUBGHZ_CUSTOM_BTN_OK) && (original_btn_code != 0)) {
-        // Restore original button code
-        btn = original_btn_code;
-    } else if(custom_btn_id == SUBGHZ_CUSTOM_BTN_UP) {
-        switch(original_btn_code) {
-        case 0x4:
-            btn = 0x3;
-            break;
-        case 0x3:
-            btn = 0x4;
-            break;
-
-        default:
-            break;
-        }
-    }
-
-    return btn;
+    return subghz_custom_btn_remap(somfy_keytis_btn_map, COUNT_OF(somfy_keytis_btn_map));
 }
 
 static bool

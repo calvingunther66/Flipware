@@ -39,6 +39,24 @@ GENERIC_EXCLUDE = {
 }
 
 
+def _strip_brace_bodies(text: str) -> str:
+    """Drop balanced `{ ... }` bodies while keeping declarations inside `extern "C" { ... }`."""
+    text = re.sub(r'\bextern\s+"C"\s*\{', "", text)
+    out: list[str] = []
+    depth = 0
+    for ch in text:
+        if ch == "{":
+            if depth == 0:
+                out.append(";")
+            depth += 1
+        elif ch == "}":
+            if depth > 0:
+                depth -= 1
+        elif depth == 0:
+            out.append(ch)
+    return "".join(out)
+
+
 def load_api_symbol_groups(root: pathlib.Path, csv_path: pathlib.Path, groups=GROUPS):
     """Map exported API symbols in api_symbols.csv to slot library groups."""
     with open(csv_path, newline="", encoding="utf-8") as f:
@@ -61,6 +79,7 @@ def load_api_symbol_groups(root: pathlib.Path, csv_path: pathlib.Path, groups=GR
             if not hdr.is_file() or hdr.suffix not in (".h", ".hpp"):
                 continue
             text = COMMENT_RE.sub("", hdr.read_text(encoding="utf-8", errors="replace"))
+            text = _strip_brace_bodies(text)
             for match in FUNC_DECL_RE.finditer(text):
                 sym = match.group(1)
                 if sym in api_funcs and sym not in GENERIC_EXCLUDE:

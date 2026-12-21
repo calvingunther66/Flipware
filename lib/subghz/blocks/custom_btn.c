@@ -49,3 +49,61 @@ void subghz_custom_btn_set_prog_mode(ProgMode prog_mode) {
 ProgMode subghz_custom_btn_get_prog_mode(void) {
     return controller_programming_mode;
 }
+
+const SubGhzCustomBtnMap subghz_custom_btn_map_1_2_4_8[4] = {
+    {0x1, {0x2, 0x4, 0x8, 0x1}},
+    {0x2, {0x1, 0x4, 0x8, 0x2}},
+    {0x4, {0x1, 0x2, 0x8, 0x4}},
+    {0x8, {0x1, 0x4, 0x2, 0x8}},
+};
+
+const SubGhzCustomBtnMap subghz_custom_btn_map_1_2_4_8_3[5] = {
+    {0x1, {0x2, 0x4, 0x8, 0x3}},
+    {0x2, {0x1, 0x4, 0x8, 0x3}},
+    {0x4, {0x1, 0x2, 0x8, 0x3}},
+    {0x8, {0x1, 0x4, 0x2, 0x3}},
+    {0x3, {0x1, 0x4, 0x8, 0x2}},
+};
+
+uint8_t subghz_custom_btn_remap_ext(
+    const SubGhzCustomBtnMap* table,
+    size_t count,
+    const uint8_t fallback[4],
+    uint8_t dynamic_placeholder,
+    uint8_t dynamic_value) {
+    uint8_t custom_btn_id = subghz_custom_btn_get();
+    uint8_t original_btn_code = subghz_custom_btn_get_original();
+
+    if((custom_btn_id < SUBGHZ_CUSTOM_BTN_UP) || (custom_btn_id > SUBGHZ_CUSTOM_BTN_RIGHT)) {
+        return original_btn_code;
+    }
+
+    uint8_t dir = custom_btn_id - SUBGHZ_CUSTOM_BTN_UP;
+    uint8_t btn = original_btn_code;
+    bool mapped = false;
+
+    for(size_t i = 0; i < count; i++) {
+        if(table[i].original == original_btn_code) {
+            btn = table[i].map[dir];
+            mapped = true;
+            break;
+        }
+    }
+
+    if(!mapped) {
+        if(!fallback) {
+            return original_btn_code;
+        }
+        btn = fallback[dir];
+    }
+
+    if(btn == dynamic_placeholder) {
+        btn = dynamic_value;
+    }
+
+    return btn;
+}
+
+uint8_t subghz_custom_btn_remap(const SubGhzCustomBtnMap* table, size_t count) {
+    return subghz_custom_btn_remap_ext(table, count, NULL, 0, 0);
+}

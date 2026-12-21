@@ -8,26 +8,59 @@
   <link rel="icon" href="/img/favicon.png">
   <link rel="stylesheet" href="/style.css">
   <script src="/analytics.js"></script>
+  <script type="module" src="/js/nav.js"></script>
 </head>
 <body class="docs-page">
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top">
     <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
-    <nav aria-label="Primary">
-      <a href="/update/">Install</a>
-      <a href="/apps/">Apps</a>
-      <a href="/files/">Files</a>
-      <a href="/pulse-plotter/">Pulse Plotter</a>
-      <a href="/cli/">CLI</a>
-      <a href="/nfc/">NFC</a>
-      <a href="/asset-packs/">Asset Packs</a>
-      <a href="/paint/">Paint</a>
-      <a href="/demo/">Demo</a>
-      <a href="/vgm/">VGM Viewer</a>
-      <a href="/#features">Features</a>
-      <a href="/releases/">Releases</a>
-      <a href="/docs/" aria-current="page">Docs</a>
-      <a href="/faq/">FAQ</a>
+    <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav">
+      <svg class="nav-toggle-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square">
+        <path d="M2 4h12M2 8h12M2 12h12"></path>
+      </svg>
+      <span class="nav-toggle-label">Menu</span>
+    </button>
+    <nav id="primary-nav" aria-label="Primary">
+      <a href="/update/" data-cta="nav_install">Install</a>
+      <div class="nav-tools">
+        <button type="button" class="nav-tools-btn" id="nav-tools-btn" aria-expanded="false" aria-controls="nav-tools-menu">
+          <span>Tools</span>
+          <svg class="nav-tools-chevron" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square">
+            <path d="M2.5 4.5L6 8L9.5 4.5"></path>
+          </svg>
+        </button>
+        <div class="nav-tools-panel" id="nav-tools-menu" aria-labelledby="nav-tools-btn" hidden>
+          <div class="nav-tools-grid">
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Device &amp; Files</p>
+              <ul class="nav-tools-list">
+                <li><a href="/apps/" data-cta="nav_apps">Apps</a><span class="nav-tool-desc">Browse ABI-matched .fap catalog</span></li>
+                <li><a href="/files/" data-cta="nav_files">Files</a><span class="nav-tool-desc">Manage SD card files over USB</span></li>
+                <li><a href="/cli/" data-cta="nav_cli">CLI</a><span class="nav-tool-desc">Interactive serial terminal</span></li>
+                <li><a href="/asset-packs/" data-cta="nav_asset_packs">Asset Packs</a><span class="nav-tool-desc">Install custom icons and fonts</span></li>
+              </ul>
+            </div>
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Signals &amp; Hardware</p>
+              <ul class="nav-tools-list">
+                <li><a href="/pulse-plotter/" data-cta="nav_pulse_plotter">Pulse Plotter</a><span class="nav-tool-desc">Inspect Sub-GHz and IR waveforms</span></li>
+                <li><a href="/nfc/" data-cta="nav_nfc">NFC</a><span class="nav-tool-desc">Read and decode NFC dumps</span></li>
+                <li><a href="/vgm/" data-cta="nav_vgm">VGM Viewer</a><span class="nav-tool-desc">Live USB display stream</span></li>
+              </ul>
+            </div>
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Creative &amp; Sandbox</p>
+              <ul class="nav-tools-list">
+                <li><a href="/paint/" data-cta="nav_paint">Paint</a><span class="nav-tool-desc">Draw 128x64 Flipper graphics</span></li>
+                <li><a href="/demo/" data-cta="nav_demo">Demo</a><span class="nav-tool-desc">Try Flipware in your browser</span></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+      <a href="/releases/" data-cta="nav_releases">Releases</a>
+      <a href="/docs/" data-cta="nav_docs" aria-current="page">Docs</a>
+      <a href="/faq/" data-cta="nav_faq">FAQ</a>
       <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
     </nav>
   </header>
@@ -42,7 +75,7 @@
           </svg>
           <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
             aria-label="Search docs, tools, and guides"
-            placeholder="Search docs, tools, and guides... (Ctrl+K)">
+            placeholder="Search docs, tools, and guides...">
           <kbd class="docs-search-kbd" aria-hidden="true">Ctrl+K</kbd>
         </div>
         <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
@@ -53,6 +86,7 @@
         <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
         <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
         <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Contributor" aria-pressed="false">Contributor</button>
         <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
       </div>
       <div id="docs-search-results" class="docs-search-results" hidden></div>
@@ -71,6 +105,7 @@
             <li><a href="/update/">Install</a></li>
             <li><a href="/apps/">Apps catalog</a></li>
             <li><a href="/files/">File manager</a></li>
+            <li><a href="/pulse-plotter/">Pulse Plotter</a></li>
             <li><a href="/cli/">Serial CLI</a></li>
             <li><a href="/nfc/">NFC Mfkey32</a></li>
             <li><a href="/asset-packs/">Asset packs</a></li>
@@ -95,17 +130,24 @@
           <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
             <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
           </button>
-          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
-            <li><a href="/docs/passkey-security/">PasskeySecurity.md</a></li>
-            <li><a href="/docs/ota/">OTA.md</a></li>
-            <li><a href="/docs/expansion-modules/">ExpansionModules.md</a></li>
-            <li><a href="/docs/app-manifests/">AppManifests.md</a></li>
-            <li><a href="/docs/apps-on-sd-card/">AppsOnSDCard.md</a></li>
-            <li><a href="/docs/fbt/">fbt.md</a></li>
-            <li><a href="/docs/subghz-supported-systems/" aria-current="page" class="active">SubGHzSupportedSystems.md</a></li>
-            <li><a href="/docs/module-slots/">ModuleSlots.md</a></li>
-            <li><a href="/docs/firmware-bug-triage/">FirmwareBugTriage.md</a></li>
-            <li><a href="/docs/upstream-sync/">UpstreamSync.md</a></li>
+          <ul id="group-reference" class="docs-nav-list">
+            <li><a href="/docs/passkey-security/">Passkey security</a></li>
+            <li><a href="/docs/ota/">OTA updates</a></li>
+            <li><a href="/docs/expansion-modules/">Expansion modules</a></li>
+            <li><a href="/docs/app-manifests/">App manifests (FAM)</a></li>
+            <li><a href="/docs/apps-on-sd-card/">Apps on SD card (FAP)</a></li>
+            <li><a href="/docs/fbt/">Flipper Build Tool (fbt)</a></li>
+            <li><a href="/docs/subghz-supported-systems/" aria-current="page" class="active">Sub-GHz supported systems</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="contributor" aria-expanded="false" aria-controls="group-contributor">
+            <span>Contributor</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-contributor" class="docs-nav-list" hidden>
+            <li><a href="/docs/module-slots/">Module slots</a></li>
+            <li><a href="/docs/firmware-bug-triage/">Firmware bug triage</a></li>
+            <li><a href="/docs/upstream-sync/">Upstream sync</a></li>
           </ul>
         </div>
       </aside>
@@ -344,7 +386,7 @@
       <aside class="docs-toc" aria-label="On this page">
         <h2 class="docs-toc-heading">On this page</h2>
         <nav aria-label="Table of contents">
-          <a href="#overview" class="active">Overview</a>
+          <a href="#overview" class="active" aria-current="location">Overview</a>
           <a href="#static-dynamic-protocols-list">Static &amp; Dynamic protocols list</a>
           <a href="#garage-door-openers-gate-openers-boom-barriers-roller-shutters-etc" class="toc-sub">Garage Door Openers &amp; Gate Openers (Boom barriers, roller shutters, etc.)</a>
           <a href="#sensors-smart-home" class="toc-sub">Sensors &amp; Smart home</a>

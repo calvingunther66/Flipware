@@ -59,6 +59,8 @@ struct Storage {
     int fail_write_on_call;
     int write_call_seq;
     bool fail_next_read;
+    int fail_read_on_call;
+    int read_call_seq;
 };
 
 struct File {
@@ -115,27 +117,39 @@ static const char* g_unavailable_app = NULL;
 
 void archive_file_array_rm_all(ArchiveBrowserView* browser) {
     MockBrowser* b = (MockBrowser*)browser;
+    for(size_t i = 0; i < MAX_LIST_ITEMS; i++) {
+        if(b->archive_items_inited[i]) {
+            furi_string_free(b->archive_items[i].path);
+            furi_string_free(b->archive_items[i].custom_name);
+            b->archive_items_inited[i] = false;
+        }
+    }
     b->count = 0;
 }
 
 void archive_add_app_item(ArchiveBrowserView* browser, const char* name) {
     MockBrowser* b = (MockBrowser*)browser;
     assert(b->count < MAX_LIST_ITEMS);
-    MockItem* it = &b->items[b->count++];
+    size_t idx = b->count;
+    MockItem* it = &b->items[idx];
     strncpy(it->path, name, MAX_PATH_LEN - 1);
     it->path[MAX_PATH_LEN - 1] = '\0';
     it->is_dir = false;
     it->is_app = true;
+    mock_browser_add_save_item(b, name);
+    b->archive_items[idx].is_app = true;
 }
 
 void archive_add_file_item(ArchiveBrowserView* browser, bool is_folder, const char* name) {
     MockBrowser* b = (MockBrowser*)browser;
     assert(b->count < MAX_LIST_ITEMS);
-    MockItem* it = &b->items[b->count++];
+    size_t idx = b->count;
+    MockItem* it = &b->items[idx];
     strncpy(it->path, name, MAX_PATH_LEN - 1);
     it->path[MAX_PATH_LEN - 1] = '\0';
     it->is_dir = is_folder;
     it->is_app = false;
+    mock_browser_add_save_item(b, name);
 }
 
 void archive_set_item_count(ArchiveBrowserView* browser, uint32_t count) {
@@ -254,6 +268,8 @@ static void mock_storage_reset_counters(Storage* storage) {
     storage->fail_write_on_call = 0;
     storage->write_call_seq = 0;
     storage->fail_next_read = false;
+    storage->fail_read_on_call = 0;
+    storage->read_call_seq = 0;
 }
 
 static MemFile* mock_storage_find(Storage* storage, const char* path) {
@@ -435,8 +451,11 @@ bool storage_file_truncate(File* file) {
 
 size_t storage_file_read(File* file, void* buff, size_t bytes_to_read) {
     file->storage->counters.read_calls++;
+    file->storage->read_call_seq++;
     if(!file->open || !file->mem) return 0;
-    if(file->storage->fail_next_read) {
+    if(file->storage->fail_next_read ||
+       (file->storage->fail_read_on_call > 0 &&
+        file->storage->read_call_seq == file->storage->fail_read_on_call)) {
         file->storage->fail_next_read = false;
         file->error = FSE_INTERNAL;
         return 0;
@@ -572,14 +591,17 @@ static void test_read_single_stat_and_rescan(void) {
     g_storage = mock_storage_alloc();
     g_unavailable_app = "/app:setting/removed";
 
-    /* Missing favorites.txt */
+    /* Missing favorites.txt: returns false and must not create favorites.txt */
     assert(!archive_favorites_read(&browser));
     assert(browser.count == 0);
     assert(browser.reported_count == 0);
+    assert(mock_storage_find(g_storage, ARCHIVE_FAV_PATH) == NULL);
+    assert(mock_storage_find(g_storage, ARCHIVE_FAV_TEMP_PATH) == NULL);
 
     /* Populate files, dirs, apps, and missing entries */
     mock_storage_seed_file(g_storage, "/ext/subghz/one.sub", "data");
     mock_storage_seed_dir(g_storage, "/ext/nfc");
+    mock_storage_seed_file(g_storage, "/ext/apps/Tools/demo.fap", "elf");
     mock_storage_seed_file(
         g_storage,
         ARCHIVE_FAV_PATH,
@@ -587,30 +609,37 @@ static void test_read_single_stat_and_rescan(void) {
         "\n"
         "/ext/nfc\n"
         "/ext/subghz/deleted.sub\n"
+        "/ext/apps/Tools/demo.fap\n"
         "/app:u2f\n"
         "/app:setting/removed\n");
 
     mock_storage_reset_counters(g_storage);
     assert(archive_favorites_read(&browser));
-    assert(browser.count == 3);
-    assert(browser.reported_count == 3);
+    assert(browser.count == 4);
+    assert(browser.reported_count == 4);
     assert(strcmp(browser.items[0].path, "/ext/subghz/one.sub") == 0);
     assert(!browser.items[0].is_dir && !browser.items[0].is_app);
     assert(strcmp(browser.items[1].path, "/ext/nfc") == 0);
     assert(browser.items[1].is_dir && !browser.items[1].is_app);
-    assert(strcmp(browser.items[2].path, "/app:u2f") == 0);
-    assert(browser.items[2].is_app);
+    assert(strcmp(browser.items[2].path, "/ext/apps/Tools/demo.fap") == 0);
+    assert(!browser.items[2].is_dir && !browser.items[2].is_app);
+    assert(strcmp(browser.items[3].path, "/app:u2f") == 0);
+    assert(browser.items[3].is_app);
 
-    /* Zero storage_common_exists calls; exactly 3 stat calls (one per non-app line) */
+    /* Single-pass read + prune: 1 read open + 1 temp write open, N stats, 0 file_exists/exists */
+    assert(g_storage->counters.open_calls == 2);
+    assert(g_storage->counters.close_calls == 2);
     assert(g_storage->counters.exists_calls == 0);
-    assert(g_storage->counters.stat_calls == 3);
-    /* O(1) SD seek/tell IPCs during read + rescan (at most EOF tail rewind, not per-line) */
+    assert(g_storage->counters.file_exists_calls == 0);
+    assert(g_storage->counters.stat_calls == 4);
+    /* O(1) SD seek/tell IPCs during read + save (not per-line) */
     assert(g_storage->counters.seek_calls <= 4);
     assert(g_storage->counters.tell_calls <= 4);
-    /* Rescan should have removed missing entries and kept existing file + available app */
+    /* Pruning saves valid entries (files, dirs, .fap, available apps) without missing entries */
     char* after = mock_storage_read_all(g_storage, ARCHIVE_FAV_PATH);
     assert(after != NULL);
-    assert(strcmp(after, "/ext/subghz/one.sub\n/app:u2f\n") == 0);
+    assert(
+        strcmp(after, "/ext/subghz/one.sub\n/ext/nfc\n/ext/apps/Tools/demo.fap\n/app:u2f\n") == 0);
     free(after);
     assert(mock_storage_find(g_storage, ARCHIVE_FAV_TEMP_PATH) == NULL);
     assert(g_storage->open_handles == 0);
@@ -727,6 +756,44 @@ static void test_failure_safety(void) {
     assert(strcmp(content, original) == 0);
     free(content);
     assert(mock_storage_find(g_storage, ARCHIVE_FAV_TEMP_PATH) == NULL);
+    assert(g_storage->open_handles == 0);
+
+    /* 3. Mid-read I/O error during archive_favorites_read with stale entry must not truncate */
+    FuriString* big_favs = furi_string_alloc();
+    furi_string_cat_str(big_favs, "/ext/subghz/stale_entry.sub\n");
+    for(size_t i = 0; i < 60; i++) {
+        char path[64];
+        snprintf(path, sizeof(path), "/ext/subghz/keep_item_%03zu.sub", i);
+        mock_storage_seed_file(g_storage, path, "x");
+        furi_string_cat_printf(big_favs, "%s\n", path);
+    }
+    mock_storage_seed_file(g_storage, ARCHIVE_FAV_PATH, furi_string_get_cstr(big_favs));
+    mock_storage_reset_counters(g_storage);
+    g_storage->fail_read_on_call = 2; /* Fail on second 1024-byte chunk read */
+    assert(archive_favorites_read(&browser));
+    /* Must NOT have written/replaced favorites.txt (only 1 open for the read) */
+    assert(g_storage->counters.open_calls == 1);
+    assert(g_storage->counters.rename_calls == 0);
+    content = mock_storage_read_all(g_storage, ARCHIVE_FAV_PATH);
+    assert(content != NULL && strcmp(content, furi_string_get_cstr(big_favs)) == 0);
+    free(content);
+    assert(mock_storage_find(g_storage, ARCHIVE_FAV_TEMP_PATH) == NULL);
+    assert(g_storage->open_handles == 0);
+    furi_string_free(big_favs);
+
+    /* 4. All-stale favorites.txt prunes to empty in 1 read + 1 write */
+    mock_storage_seed_file(
+        g_storage, ARCHIVE_FAV_PATH, "/ext/subghz/gone1.sub\n/ext/nfc/gone2.nfc\n");
+    mock_storage_reset_counters(g_storage);
+    assert(archive_favorites_read(&browser));
+    assert(browser.count == 0);
+    assert(browser.reported_count == 0);
+    assert(g_storage->counters.open_calls == 2);
+    assert(g_storage->counters.stat_calls == 2);
+    assert(g_storage->counters.file_exists_calls == 0);
+    content = mock_storage_read_all(g_storage, ARCHIVE_FAV_PATH);
+    assert(content != NULL && strcmp(content, "") == 0);
+    free(content);
     assert(g_storage->open_handles == 0);
 
     mock_browser_reset(&browser);
@@ -866,6 +933,39 @@ static void test_ipc_benchmark_100_entries(void) {
     assert(read_c.tell_calls <= 2);
     assert(read_c.stat_calls == N);
     assert(read_c.exists_calls == 0);
+    assert(read_c.file_exists_calls == 0);
+
+    /* 4. Read + prune 100 entries (90 valid + 10 stale): 1 read open + 1 write open, N stats, 0 file_exists */
+    FuriString* mixed_favs = furi_string_alloc();
+    for(size_t i = 0; i < N; i++) {
+        char path[64];
+        if(i % 10 == 0) {
+            snprintf(path, sizeof(path), "/ext/subghz/missing_%03zu.sub", i);
+        } else {
+            snprintf(path, sizeof(path), "/ext/subghz/fav_%03zu.sub", i);
+        }
+        furi_string_cat_printf(mixed_favs, "%s\n", path);
+    }
+    mock_storage_seed_file(g_storage, ARCHIVE_FAV_PATH, furi_string_get_cstr(mixed_favs));
+    mock_storage_reset_counters(g_storage);
+    assert(archive_favorites_read(&browser));
+    StorageCounters prune_c = g_storage->counters;
+    printf(
+        "Read+Prune (%zu entries, 10 stale): open=%zu close=%zu read=%zu write=%zu stat=%zu file_exists=%zu\n",
+        N,
+        prune_c.open_calls,
+        prune_c.close_calls,
+        prune_c.read_calls,
+        prune_c.write_calls,
+        prune_c.stat_calls,
+        prune_c.file_exists_calls);
+    assert(browser.count == 90);
+    assert(prune_c.open_calls == 2); /* 1 read favorites.txt + 1 write favorites.tmp */
+    assert(prune_c.close_calls == 2);
+    assert(prune_c.stat_calls == N);
+    assert(prune_c.exists_calls == 0);
+    assert(prune_c.file_exists_calls == 0);
+    furi_string_free(mixed_favs);
 
     furi_string_free(favs);
     mock_browser_reset(&browser);

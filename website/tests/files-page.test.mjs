@@ -61,7 +61,14 @@ const until = async (check, what, ms = 10000) => {
   }
 };
 
-async function openFilesPage({ flipperOpts = {}, serial = true, seed = null, getPorts = null, manualDisconnected = false, beforeInit = null } = {}) {
+async function openFilesPage({
+  flipperOpts = {},
+  serial = true,
+  seed = null,
+  getPorts = null,
+  manualDisconnected = false,
+  beforeInit = null,
+} = {}) {
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/files/" });
   const { window } = dom;
   if (manualDisconnected) window.sessionStorage.setItem(MANUAL_DISCONNECT_KEY, "1");
@@ -114,14 +121,27 @@ async function openFilesPage({ flipperOpts = {}, serial = true, seed = null, get
 
   await import(`../public/js/files-page.js?${Math.random()}`);
   const $ = (id) => window.document.getElementById(id);
-  return { window, $, flipper, downloads, getRequestCount: () => requestCount, getPort: () => lastPort };
+  return {
+    window,
+    $,
+    flipper,
+    downloads,
+    getRequestCount: () => requestCount,
+    getPort: () => lastPort,
+  };
 }
 
 function seedSampleSd(flipper) {
   flipper.dirs.add("/ext/subghz");
   flipper.dirs.add("/ext/subghz/captured");
-  flipper.files.set("/ext/subghz/garage_door.sub", new TextEncoder().encode("Filetype: SubGhz\nData: 1234\n"));
-  flipper.files.set("/ext/subghz/gate_remote.sub", new TextEncoder().encode("Filetype: SubGhz\nData: 567890\n"));
+  flipper.files.set(
+    "/ext/subghz/garage_door.sub",
+    new TextEncoder().encode("Filetype: SubGhz\nData: 1234\n"),
+  );
+  flipper.files.set(
+    "/ext/subghz/gate_remote.sub",
+    new TextEncoder().encode("Filetype: SubGhz\nData: 567890\n"),
+  );
   flipper.files.set("/ext/readme.txt", new TextEncoder().encode("hello flipware"));
   flipper.files.set("/int/.bt.settings", new TextEncoder().encode("bt-int-data"));
 }
@@ -139,14 +159,19 @@ test("connects, lists /ext, navigates into nested folder and back via breadcrumb
   assert.equal($("explorer").hidden, true);
 
   $("connect").click();
-  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected listing");
+  await until(
+    () => !$("explorer").hidden && $("file-list").children.length > 0,
+    "connected listing",
+  );
 
   assert.equal($("d-name").textContent, "Testy");
   assert.match($("d-storage").textContent, /SD card: .* free/);
   assert.equal($("empty-state").hidden, true);
 
   // Navigate into subghz/
-  const subghzBtn = [...window.document.querySelectorAll(".entry-link")].find((b) => b.textContent === "subghz/");
+  const subghzBtn = [...window.document.querySelectorAll(".entry-link")].find(
+    (b) => b.textContent === "subghz/",
+  );
   assert.ok(subghzBtn, "subghz/ folder link rendered");
   subghzBtn.click();
   await until(() => $("dropzone").textContent.includes("/ext/subghz"), "navigate into /ext/subghz");
@@ -164,11 +189,20 @@ test("connects, lists /ext, navigates into nested folder and back via breadcrumb
 
   // Switch root to /int (dotfiles hidden by default, then revealed via Hidden files toggle)
   $("root-int").click();
-  await until(() => $("root-int").getAttribute("aria-pressed") === "true" && $("dropzone").textContent.endsWith("to /int") && !$("toggle-hidden-btn").disabled, "switch to /int");
+  await until(
+    () =>
+      $("root-int").getAttribute("aria-pressed") === "true" &&
+      $("dropzone").textContent.endsWith("to /int") &&
+      !$("toggle-hidden-btn").disabled,
+    "switch to /int",
+  );
   assert.match($("file-list").textContent, /1 hidden item/);
   $("toggle-hidden-btn").click();
   assert.equal($("toggle-hidden-btn").getAttribute("aria-pressed"), "true");
-  assert.ok($("file-list").textContent.includes(".bt.settings"), ".bt.settings shown when Hidden files enabled");
+  assert.ok(
+    $("file-list").textContent.includes(".bt.settings"),
+    ".bt.settings shown when Hidden files enabled",
+  );
   assert.match($("d-storage").textContent, /Internal: .* free/);
 });
 
@@ -185,43 +219,71 @@ test("creates folder, rejects non-ASCII names, uploads file, downloads file, ren
 
   $("mkdir-name").value = "infrared";
   $("mkdir-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
-  await until(() => $("files-status").textContent.includes("Created folder infrared/"), "mkdir /ext/infrared");
+  await until(
+    () => $("files-status").textContent.includes("Created folder infrared/"),
+    "mkdir /ext/infrared",
+  );
   assert.equal(flipper.dirs.has("/ext/infrared"), true);
 
   // 2. Upload file via #upload-input
   const uploadBytes = new TextEncoder().encode("ir-capture-payload");
-  const fakeFile = { name: "tv.ir", size: uploadBytes.length, arrayBuffer: async () => uploadBytes.buffer };
+  const fakeFile = {
+    name: "tv.ir",
+    size: uploadBytes.length,
+    arrayBuffer: async () => uploadBytes.buffer,
+  };
   Object.defineProperty($("upload-input"), "files", { value: [fakeFile], configurable: true });
   $("upload-input").dispatchEvent(new window.Event("change"));
   await until(() => $("files-status").textContent.includes("Uploaded 1 file"), "upload /ext/tv.ir");
   assert.equal(new TextDecoder().decode(flipper.files.get("/ext/tv.ir")), "ir-capture-payload");
 
   // 3. Download file and verify matching bytes
-  const tvRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("tv.ir"));
-  const dlBtn = [...tvRow.querySelectorAll(".action-link")].find((b) => b.textContent === "Download");
+  const tvRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("tv.ir"),
+  );
+  const dlBtn = [...tvRow.querySelectorAll(".action-link")].find(
+    (b) => b.textContent === "Download",
+  );
   dlBtn.click();
-  await until(() => downloads.length === 1 && $("files-status").textContent.includes("Downloaded tv.ir"), "download tv.ir");
+  await until(
+    () => downloads.length === 1 && $("files-status").textContent.includes("Downloaded tv.ir"),
+    "download tv.ir",
+  );
   assert.equal(downloads[0].filename, "tv.ir");
   assert.equal(await downloads[0].blob.text(), "ir-capture-payload");
 
   // 4. Rename file
-  const tvRowAfter = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("tv.ir"));
-  const renBtn = [...tvRowAfter.querySelectorAll(".action-link")].find((b) => b.textContent === "Rename");
+  const tvRowAfter = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("tv.ir"),
+  );
+  const renBtn = [...tvRowAfter.querySelectorAll(".action-link")].find(
+    (b) => b.textContent === "Rename",
+  );
   renBtn.click();
   $("rename-name").value = "living_room_tv.ir";
   $("rename-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
-  await until(() => $("files-status").textContent.includes("Renamed tv.ir to living_room_tv.ir"), "rename to living_room_tv.ir");
+  await until(
+    () => $("files-status").textContent.includes("Renamed tv.ir to living_room_tv.ir"),
+    "rename to living_room_tv.ir",
+  );
   assert.equal(flipper.files.has("/ext/living_room_tv.ir"), true);
   assert.equal(flipper.files.has("/ext/tv.ir"), false);
 
   // 5. Delete non-empty folder (subghz) with explicit confirmation dialog
-  const subRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("subghz/"));
-  const delBtn = [...subRow.querySelectorAll(".action-link")].find((b) => b.textContent === "Delete");
+  const subRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("subghz/"),
+  );
+  const delBtn = [...subRow.querySelectorAll(".action-link")].find(
+    (b) => b.textContent === "Delete",
+  );
   delBtn.click();
   assert.equal($("confirm-dialog").hasAttribute("open"), true);
   assert.match($("confirm-message").textContent, /permanently delete "\/ext\/subghz"/);
   $("confirm-ok").click();
-  await until(() => $("files-status").textContent.includes("Deleted subghz/"), "recursive delete /ext/subghz");
+  await until(
+    () => $("files-status").textContent.includes("Deleted subghz/"),
+    "recursive delete /ext/subghz",
+  );
   assert.equal(flipper.dirs.has("/ext/subghz"), false);
   assert.equal(flipper.files.has("/ext/subghz/garage_door.sub"), false);
 });
@@ -240,7 +302,10 @@ test("backs up SD card to a valid .tgz archive and restores a .tgz archive onto 
 
   const tgzBytes = new Uint8Array(await downloads[0].blob.arrayBuffer());
   const unpacked = untar(await gunzip(tgzBytes));
-  const names = unpacked.filter((e) => e.type === "file").map((e) => e.name).sort();
+  const names = unpacked
+    .filter((e) => e.type === "file")
+    .map((e) => e.name)
+    .sort();
   assert.deepEqual(names, ["readme.txt", "subghz/garage_door.sub", "subghz/gate_remote.sub"]);
 
   // Restore a new .tgz into /ext
@@ -248,7 +313,11 @@ test("backs up SD card to a valid .tgz archive and restores a .tgz archive onto 
     { name: "restored", type: "dir" },
     { name: "restored/card.nfc", type: "file", data: new TextEncoder().encode("nfc-data") },
   ]);
-  const fakeTgz = { name: "my-backup.tgz", size: restoreArchive.length, arrayBuffer: async () => restoreArchive.buffer };
+  const fakeTgz = {
+    name: "my-backup.tgz",
+    size: restoreArchive.length,
+    arrayBuffer: async () => restoreArchive.buffer,
+  };
   $("restore-btn").click();
   Object.defineProperty($("restore-input"), "files", { value: [fakeTgz], configurable: true });
   $("restore-input").dispatchEvent(new window.Event("change"));
@@ -266,7 +335,13 @@ test("backs up and restores /int using storageBackupCreate and storageBackupRest
   await until(() => !$("explorer").hidden, "connected");
 
   $("root-int").click();
-  await until(() => $("root-int").getAttribute("aria-pressed") === "true" && $("dropzone").textContent.endsWith("to /int") && !$("backup-btn").disabled, "on /int");
+  await until(
+    () =>
+      $("root-int").getAttribute("aria-pressed") === "true" &&
+      $("dropzone").textContent.endsWith("to /int") &&
+      !$("backup-btn").disabled,
+    "on /int",
+  );
 
   // Back up /int
   $("backup-btn").click();
@@ -274,12 +349,19 @@ test("backs up and restores /int using storageBackupCreate and storageBackupRest
   await until(() => downloads.length === 1 && !$("backup-btn").disabled, "int backup download");
   assert.match(downloads[0].filename, /Testy-int-backup-.*\.tgz$/);
   // Temp file cleaned up (the page deletes it after starting the download)
-  await until(() => !flipper.files.has("/ext/.flipware-int-backup.tar"), "int backup temp file removed");
+  await until(
+    () => !flipper.files.has("/ext/.flipware-int-backup.tar"),
+    "int backup temp file removed",
+  );
 
   // Wipe /int/.bt.settings and restore from the downloaded backup
   flipper.files.delete("/int/.bt.settings");
   const intBackupBytes = new Uint8Array(await downloads[0].blob.arrayBuffer());
-  const fakeIntTgz = { name: downloads[0].filename, size: intBackupBytes.length, arrayBuffer: async () => intBackupBytes.buffer };
+  const fakeIntTgz = {
+    name: downloads[0].filename,
+    size: intBackupBytes.length,
+    arrayBuffer: async () => intBackupBytes.buffer,
+  };
 
   $("restore-btn").click();
   Object.defineProperty($("restore-input"), "files", { value: [fakeIntTgz], configurable: true });
@@ -288,17 +370,87 @@ test("backs up and restores /int using storageBackupCreate and storageBackupRest
   $("restore-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
   await until(() => $("confirm-dialog").hasAttribute("open"), "int restore confirm");
   $("confirm-ok").click();
-  await until(() => flipper.files.has("/int/.bt.settings") && !$("restore-btn").disabled, "int restore finished");
+  await until(
+    () => flipper.files.has("/int/.bt.settings") && !$("restore-btn").disabled,
+    "int restore finished",
+  );
   assert.equal(new TextDecoder().decode(flipper.files.get("/int/.bt.settings")), "bt-int-data");
-  await until(() => !flipper.files.has("/ext/.flipware-int-restore.tar"), "int restore temp file removed");
+  await until(
+    () => !flipper.files.has("/ext/.flipware-int-restore.tar"),
+    "int restore temp file removed",
+  );
 });
 
-test("PIN-locked Flipper shows actionable NoCliError message", async () => {
-  const { $ } = await openFilesPage({ flipperOpts: { locked: true } });
+test("PIN-locked Flipper shows actionable NoCliError message with inline Retry and Troubleshooting FAQ", async () => {
+  const { window, $, flipper } = await openFilesPage({ flipperOpts: { locked: true } });
   $("connect").click();
   await until(() => $("connect-status").className.includes("bad"), "NoCliError status", 15000);
   assert.match($("connect-status").textContent, /If it has a PIN, unlock it/);
   assert.equal($("explorer").hidden, true);
+
+  const retryBtn = $("connect-status").querySelector("button.btn-inline");
+  assert.ok(retryBtn, "inline Retry button rendered");
+  assert.equal(retryBtn.textContent, "Retry");
+  assert.equal(retryBtn.dataset.focusKey, "status:connect-status:retry");
+  const faqLink = $("connect-status").querySelector('a.status-link[href="/faq/#no-answer"]');
+  assert.ok(faqLink, "Troubleshooting FAQ link rendered");
+  assert.equal(faqLink.textContent, "Troubleshooting FAQ");
+
+  // Unlock Flipper and click Retry -> connects cleanly and moves focus to a valid control
+  flipper.opts.locked = false;
+  retryBtn.focus();
+  retryBtn.click();
+  await until(
+    () => !$("explorer").hidden && $("connect-status").textContent === "Connected.",
+    "connected via Retry",
+  );
+  assert.equal(window.document.activeElement, $("disconnect"));
+});
+
+test("USB request and port-open failures on /files/ render inline Retry and Troubleshooting FAQ link", async () => {
+  const { $ } = await openFilesPage();
+  const origRequestPort = globalThis.navigator.serial.requestPort;
+  let mode = "request";
+  globalThis.navigator.serial.requestPort = async () => {
+    if (mode === "request") {
+      throw new DOMException("No permission", "SecurityError");
+    }
+    const port = await origRequestPort();
+    if (mode === "open") {
+      port.open = async () => {
+        throw new DOMException("Port busy", "InvalidStateError");
+      };
+    }
+    return port;
+  };
+
+  $("connect").click();
+  await until(() => $("connect-status").className.includes("bad"), "request stage error");
+  assert.match($("connect-status").textContent, /Couldn't open the list of USB devices:/);
+  assert.equal($("connect-status").querySelector("button.btn-inline")?.textContent, "Retry");
+  assert.equal(
+    $("connect-status").querySelector('a.status-link[href="/faq/#no-answer"]')?.textContent,
+    "Troubleshooting FAQ",
+  );
+
+  mode = "open";
+  $("connect-status").querySelector("button.btn-inline").click();
+  await until(
+    () => /already in use|another app|tab/i.test($("connect-status").textContent),
+    "open stage error",
+  );
+  assert.equal($("connect-status").querySelector("button.btn-inline")?.textContent, "Retry");
+  assert.equal(
+    $("connect-status").querySelector('a.status-link[href="/faq/#no-answer"]')?.textContent,
+    "Troubleshooting FAQ",
+  );
+
+  mode = "ok";
+  $("connect-status").querySelector("button.btn-inline").click();
+  await until(
+    () => !$("explorer").hidden && $("connect-status").textContent === "Connected.",
+    "recovered on Retry",
+  );
 });
 
 test("exposes accessible labels, hidden separators, select-all indeterminate state, and modal error semantics", async () => {
@@ -311,10 +463,15 @@ test("exposes accessible labels, hidden separators, select-all indeterminate sta
   assert.equal($("restore-input").getAttribute("aria-describedby"), "restore-error");
 
   $("connect").click();
-  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected listing");
+  await until(
+    () => !$("explorer").hidden && $("file-list").children.length > 0,
+    "connected listing",
+  );
 
   // Navigate into subghz/ to inspect parent button, breadcrumb separators, and row actions
-  const subghzBtn = [...window.document.querySelectorAll(".entry-link")].find((b) => b.textContent === "subghz/");
+  const subghzBtn = [...window.document.querySelectorAll(".entry-link")].find(
+    (b) => b.textContent === "subghz/",
+  );
   subghzBtn.click();
   await until(() => $("dropzone").textContent.includes("/ext/subghz"), "navigate into /ext/subghz");
 
@@ -326,12 +483,16 @@ test("exposes accessible labels, hidden separators, select-all indeterminate sta
   }
 
   // Parent folder ".." button has contextual aria-label
-  const parentBtn = [...window.document.querySelectorAll("#file-list .entry-link")].find((b) => b.textContent === "..");
+  const parentBtn = [...window.document.querySelectorAll("#file-list .entry-link")].find(
+    (b) => b.textContent === "..",
+  );
   assert.ok(parentBtn, "parent folder button rendered");
   assert.equal(parentBtn.getAttribute("aria-label"), "Go to parent folder");
 
   // Row actions preserve compact textContent while exposing item-scoped aria-label and hidden separators
-  const garageRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("garage_door.sub"));
+  const garageRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("garage_door.sub"),
+  );
   const garageActions = [...garageRow.querySelectorAll(".action-link")];
   assert.deepEqual(
     garageActions.map((b) => [b.textContent, b.getAttribute("aria-label")]),
@@ -350,7 +511,9 @@ test("exposes accessible labels, hidden separators, select-all indeterminate sta
     assert.equal(sep.getAttribute("aria-hidden"), "true");
   }
 
-  const capturedRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("captured/"));
+  const capturedRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("captured/"),
+  );
   const capturedActions = [...capturedRow.querySelectorAll(".action-link")];
   assert.deepEqual(
     capturedActions.map((b) => [b.textContent, b.getAttribute("aria-label")]),
@@ -424,14 +587,27 @@ test("exposes accessible labels, hidden separators, select-all indeterminate sta
   $("restore-btn").click();
   assert.equal($("restore-input").getAttribute("aria-invalid"), null);
   const badBytes = new Uint8Array([0x1f, 0x8b, 0x00, 0x01, 0x02]);
-  const badFile = { name: "corrupt.tgz", size: badBytes.length, arrayBuffer: async () => badBytes.buffer };
+  const badFile = {
+    name: "corrupt.tgz",
+    size: badBytes.length,
+    arrayBuffer: async () => badBytes.buffer,
+  };
   Object.defineProperty($("restore-input"), "files", { value: [badFile], configurable: true });
   $("restore-input").dispatchEvent(new window.Event("change"));
-  await until(() => $("restore-error").textContent.includes("Couldn't read archive"), "restore error");
+  await until(
+    () => $("restore-error").textContent.includes("Couldn't read archive"),
+    "restore error",
+  );
   assert.equal($("restore-input").getAttribute("aria-invalid"), "true");
 
-  const validArchive = await createTgz([{ name: "ok.txt", type: "file", data: new TextEncoder().encode("ok") }]);
-  const goodFile = { name: "good.tgz", size: validArchive.length, arrayBuffer: async () => validArchive.buffer };
+  const validArchive = await createTgz([
+    { name: "ok.txt", type: "file", data: new TextEncoder().encode("ok") },
+  ]);
+  const goodFile = {
+    name: "good.tgz",
+    size: validArchive.length,
+    arrayBuffer: async () => validArchive.buffer,
+  };
   Object.defineProperty($("restore-input"), "files", { value: [goodFile], configurable: true });
   $("restore-input").dispatchEvent(new window.Event("change"));
   await until(() => !$("restore-start").disabled, "valid restore archive parsed");
@@ -439,7 +615,10 @@ test("exposes accessible labels, hidden separators, select-all indeterminate sta
 
   Object.defineProperty($("restore-input"), "files", { value: [badFile], configurable: true });
   $("restore-input").dispatchEvent(new window.Event("change"));
-  await until(() => $("restore-error").textContent.includes("Couldn't read archive"), "restore error again");
+  await until(
+    () => $("restore-error").textContent.includes("Couldn't read archive"),
+    "restore error again",
+  );
   assert.equal($("restore-input").getAttribute("aria-invalid"), "true");
   $("restore-btn").click();
   assert.equal($("restore-input").getAttribute("aria-invalid"), null);
@@ -455,7 +634,10 @@ test("auto-reconnects to granted Flipper on load, tears down on pagehide, and ho
     },
   });
 
-  await until(() => !$("explorer").hidden && $("connect-status").textContent === "Auto-connected via USB.", "files auto-reconnect");
+  await until(
+    () => !$("explorer").hidden && $("connect-status").textContent === "Auto-connected via USB.",
+    "files auto-reconnect",
+  );
   assert.equal(getRequestCount(), 0, "requestPort must not be called for auto-reconnect");
   assert.equal($("d-name").textContent, "Testy");
   assert.match($("file-list").textContent, /subghz\//);
@@ -463,7 +645,10 @@ test("auto-reconnects to granted Flipper on load, tears down on pagehide, and ho
   // Leaving page triggers pagehide teardown without setting manual disconnect opt-out
   window.dispatchEvent(new window.Event("pagehide"));
   await until(() => port.closed === true, "pagehide port close");
-  assert.ok(flipper.received.some((m) => m.content === "stopSession"), "pagehide should stop RPC session");
+  assert.ok(
+    flipper.received.some((m) => m.content === "stopSession"),
+    "pagehide should stop RPC session",
+  );
   assert.equal(window.sessionStorage.getItem(MANUAL_DISCONNECT_KEY), null);
 
   // Manual Disconnect sets sessionStorage opt-out flag
@@ -498,13 +683,19 @@ test("maintains keyboard focus across connect, navigateTo, switchRoot, sorting, 
   assert.equal(doc.activeElement, $("disconnect"), "connect moves focus to #disconnect");
 
   // 2. Navigate into subghz/ moves focus to first interactive row control ('..' button)
-  const subghzBtn = [...doc.querySelectorAll(".entry-link")].find((b) => b.textContent === "subghz/");
+  const subghzBtn = [...doc.querySelectorAll(".entry-link")].find(
+    (b) => b.textContent === "subghz/",
+  );
   assert.equal(subghzBtn.dataset.focusKey, "entry:/ext/subghz:open");
   subghzBtn.focus();
   subghzBtn.click();
   await until(() => $("dropzone").textContent.includes("/ext/subghz"), "navigated to /ext/subghz");
   assert.notEqual(doc.activeElement, doc.body, "focus does not drop to body after navigateTo");
-  assert.equal(doc.activeElement.dataset.focusKey, "entry:..:open", "focus lands on first interactive row control");
+  assert.equal(
+    doc.activeElement.dataset.focusKey,
+    "entry:..:open",
+    "focus lands on first interactive row control",
+  );
 
   // 3. Breadcrumb navigation back to /ext moves focus to first interactive row control
   const rootCrumb = doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext"]');
@@ -513,7 +704,10 @@ test("maintains keyboard focus across connect, navigateTo, switchRoot, sorting, 
   rootCrumb.click();
   await until(() => $("dropzone").textContent.endsWith("to /ext"), "breadcrumb back to /ext");
   assert.notEqual(doc.activeElement, doc.body);
-  assert.ok($("file-list").contains(doc.activeElement), "focus lands inside #file-list after breadcrumb navigation");
+  assert.ok(
+    $("file-list").contains(doc.activeElement),
+    "focus lands inside #file-list after breadcrumb navigation",
+  );
 
   // 4. Sorting keeps focus on the clicked .sort-btn
   const sizeSortBtn = doc.querySelector('.sort-btn[data-sort="size"]');
@@ -526,8 +720,15 @@ test("maintains keyboard focus across connect, navigateTo, switchRoot, sorting, 
   assert.ok(readmeDl, "download button has deterministic data-focus-key");
   readmeDl.focus();
   readmeDl.click();
-  await until(() => downloads.length === 1 && $("files-status").textContent.includes("Downloaded readme.txt"), "download finished");
-  assert.equal(doc.activeElement.dataset.focusKey, "entry:/ext/readme.txt:download", "runBusy restores focus to triggering control");
+  await until(
+    () => downloads.length === 1 && $("files-status").textContent.includes("Downloaded readme.txt"),
+    "download finished",
+  );
+  assert.equal(
+    doc.activeElement.dataset.focusKey,
+    "entry:/ext/readme.txt:download",
+    "runBusy restores focus to triggering control",
+  );
 
   // 6. runBusy delete falls back to nearest surviving row (never document.body)
   const delReadme = doc.querySelector('[data-focus-key="entry:/ext/readme.txt:delete"]');
@@ -536,17 +737,31 @@ test("maintains keyboard focus across connect, navigateTo, switchRoot, sorting, 
   assert.equal($("confirm-dialog").hasAttribute("open"), true);
   $("confirm-ok").focus();
   $("confirm-ok").click();
-  await until(() => $("files-status").textContent.includes("Deleted readme.txt"), "delete finished");
+  await until(
+    () => $("files-status").textContent.includes("Deleted readme.txt"),
+    "delete finished",
+  );
   assert.notEqual(doc.activeElement, doc.body, "delete never drops focus to document.body");
-  assert.ok($("file-list").contains(doc.activeElement), "delete falls back to nearest surviving row");
+  assert.ok(
+    $("file-list").contains(doc.activeElement),
+    "delete falls back to nearest surviving row",
+  );
 
   // 7. switchRoot to /int moves focus to first interactive row control when hidden files are shown
   $("toggle-hidden-btn").click();
   $("root-int").focus();
   $("root-int").click();
-  await until(() => $("root-int").getAttribute("aria-pressed") === "true" && $("file-list").textContent.includes(".bt.settings"), "switched to /int");
+  await until(
+    () =>
+      $("root-int").getAttribute("aria-pressed") === "true" &&
+      $("file-list").textContent.includes(".bt.settings"),
+    "switched to /int",
+  );
   assert.notEqual(doc.activeElement, doc.body);
-  assert.ok($("file-list").contains(doc.activeElement), "switchRoot focuses first interactive row control");
+  assert.ok(
+    $("file-list").contains(doc.activeElement),
+    "switchRoot focuses first interactive row control",
+  );
 
   // 8. Disconnect transfers focus from #disconnect back to #connect
   $("disconnect").focus();
@@ -558,13 +773,18 @@ test("maintains keyboard focus across connect, navigateTo, switchRoot, sorting, 
 test("connect() sends exactly 3 RPCs after session.start() with no redundant probes", async () => {
   const { $, flipper } = await openFilesPage({ seed: seedSampleSd });
   $("connect").click();
-  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected listing");
+  await until(
+    () => !$("explorer").hidden && $("file-list").children.length > 0,
+    "connected listing",
+  );
 
   const rpcs = flipper.received
     .filter((m) => m.content !== "systemPingRequest")
     .map((m) => {
-      if (m.content === "storageInfoRequest") return `storageInfoRequest(${m.storageInfoRequest.path})`;
-      if (m.content === "storageListRequest") return `storageListRequest(${m.storageListRequest.path})`;
+      if (m.content === "storageInfoRequest")
+        return `storageInfoRequest(${m.storageInfoRequest.path})`;
+      if (m.content === "storageListRequest")
+        return `storageListRequest(${m.storageListRequest.path})`;
       return m.content;
     });
 
@@ -598,8 +818,12 @@ test("Live screen modal on /files/ streams only while open, rotates, exports PNG
   assert.equal(flipper.streaming, false, "must not start screen stream on connect");
 
   // Keyboard shortcuts must be ignored while the modal is closed.
-  window.document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
-  window.document.body.dispatchEvent(new window.KeyboardEvent("keyup", { key: "ArrowUp", bubbles: true }));
+  window.document.body.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+  );
+  window.document.body.dispatchEvent(
+    new window.KeyboardEvent("keyup", { key: "ArrowUp", bubbles: true }),
+  );
   await new Promise((r) => setTimeout(r, 25));
   assert.equal(flipper.inputEvents.length, 0, "shortcuts ignored when modal closed");
 
@@ -607,19 +831,32 @@ test("Live screen modal on /files/ streams only while open, rotates, exports PNG
   assert.equal(liveBtn.disabled, false);
   liveBtn.click();
 
-  await until(() => flipper.streaming && canvasOps.putImageData.length >= 1, "stream started on modal open");
+  await until(
+    () => flipper.streaming && canvasOps.putImageData.length >= 1,
+    "stream started on modal open",
+  );
   const dialog = $("live-screen-dialog");
   assert.equal(dialog.hasAttribute("open"), true);
 
   // Keyboard shortcuts are ignored outside .live-modal-bezel and work when the bezel is focused.
-  const dialogKd = new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
+  const dialogKd = new window.KeyboardEvent("keydown", {
+    key: "Backspace",
+    bubbles: true,
+    cancelable: true,
+  });
   dialog.dispatchEvent(dialogKd);
-  assert.equal(dialogKd.defaultPrevented, false, "dialog target outside bezel must not capture shortcuts");
+  assert.equal(
+    dialogKd.defaultPrevented,
+    false,
+    "dialog target outside bezel must not capture shortcuts",
+  );
   assert.equal(flipper.inputEvents.length, 0, "no input sent when bezel is not focused");
 
   const bezel = dialog.querySelector(".live-modal-bezel");
   bezel.focus();
-  bezel.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
+  bezel.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }),
+  );
   bezel.dispatchEvent(new window.KeyboardEvent("keyup", { key: "Backspace", bubbles: true }));
   await until(() => flipper.inputEvents.length === 3, "modal Backspace input");
   assert.deepEqual(flipper.inputEvents, [
@@ -675,7 +912,11 @@ test("/files/ keeps #stage outside #progress[hidden] without aria-live and annou
     { name: "demo", type: "dir" },
     { name: "demo/test.sub", type: "file", data: new TextEncoder().encode("sub-data") },
   ]);
-  const fakeTgz = { name: "demo.tgz", size: restoreArchive.length, arrayBuffer: async () => restoreArchive.buffer };
+  const fakeTgz = {
+    name: "demo.tgz",
+    size: restoreArchive.length,
+    arrayBuffer: async () => restoreArchive.buffer,
+  };
   $("restore-btn").click();
   Object.defineProperty($("restore-input"), "files", { value: [fakeTgz], configurable: true });
   $("restore-input").dispatchEvent(new window.Event("change"));
@@ -698,7 +939,8 @@ function makeFakeFile(name, content, webkitRelativePath = "") {
     name,
     size: bytes.length,
     webkitRelativePath,
-    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    arrayBuffer: async () =>
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
   };
 }
 
@@ -739,18 +981,17 @@ test("uploads a nested folder via #upload-folder-input, validates paths, and pro
   await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
 
   // 1. Reject unsafe relative path segments (.. and non-ASCII)
-  const badFiles = [
-    makeFakeFile("evil.txt", "nope", "../escape/evil.txt"),
-  ];
+  const badFiles = [makeFakeFile("evil.txt", "nope", "../escape/evil.txt")];
   Object.defineProperty($("upload-folder-input"), "files", { value: badFiles, configurable: true });
   $("upload-folder-input").dispatchEvent(new window.Event("change"));
   assert.match($("files-status").textContent, /Cannot upload/);
   assert.equal($("files-status").className.includes("bad"), true);
 
-  const nonAsciiFiles = [
-    makeFakeFile("caf\u00e9.txt", "nope", "folder/caf\u00e9.txt"),
-  ];
-  Object.defineProperty($("upload-folder-input"), "files", { value: nonAsciiFiles, configurable: true });
+  const nonAsciiFiles = [makeFakeFile("caf\u00e9.txt", "nope", "folder/caf\u00e9.txt")];
+  Object.defineProperty($("upload-folder-input"), "files", {
+    value: nonAsciiFiles,
+    configurable: true,
+  });
   $("upload-folder-input").dispatchEvent(new window.Event("change"));
   assert.match($("files-status").textContent, /ASCII/);
 
@@ -759,26 +1000,42 @@ test("uploads a nested folder via #upload-folder-input, validates paths, and pro
     makeFakeFile("a.sub", "Filetype: SubGhz\nA", "my_captures/a.sub"),
     makeFakeFile("b.sub", "Filetype: SubGhz\nB", "my_captures/nested/deep/b.sub"),
   ];
-  Object.defineProperty($("upload-folder-input"), "files", { value: nestedFiles, configurable: true });
+  Object.defineProperty($("upload-folder-input"), "files", {
+    value: nestedFiles,
+    configurable: true,
+  });
   $("upload-folder-input").dispatchEvent(new window.Event("change"));
-  await until(() => $("files-status").textContent.includes("Uploaded 2 files"), "nested folder upload");
+  await until(
+    () => $("files-status").textContent.includes("Uploaded 2 files"),
+    "nested folder upload",
+  );
 
   assert.equal(flipper.dirs.has("/ext/my_captures"), true);
   assert.equal(flipper.dirs.has("/ext/my_captures/nested"), true);
   assert.equal(flipper.dirs.has("/ext/my_captures/nested/deep"), true);
-  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/my_captures/a.sub")), "Filetype: SubGhz\nA");
-  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/my_captures/nested/deep/b.sub")), "Filetype: SubGhz\nB");
+  assert.equal(
+    new TextDecoder().decode(flipper.files.get("/ext/my_captures/a.sub")),
+    "Filetype: SubGhz\nA",
+  );
+  assert.equal(
+    new TextDecoder().decode(flipper.files.get("/ext/my_captures/nested/deep/b.sub")),
+    "Filetype: SubGhz\nB",
+  );
 
   // 3. Re-uploading conflicting top-level folder prompts for overwrite confirmation
-  const conflictFiles = [
-    makeFakeFile("a.sub", "updated-a", "my_captures/a.sub"),
-  ];
-  Object.defineProperty($("upload-folder-input"), "files", { value: conflictFiles, configurable: true });
+  const conflictFiles = [makeFakeFile("a.sub", "updated-a", "my_captures/a.sub")];
+  Object.defineProperty($("upload-folder-input"), "files", {
+    value: conflictFiles,
+    configurable: true,
+  });
   $("upload-folder-input").dispatchEvent(new window.Event("change"));
   await until(() => $("confirm-dialog").hasAttribute("open"), "conflict confirm dialog");
   assert.match($("confirm-message").textContent, /my_captures/);
   $("confirm-ok").click();
-  await until(() => new TextDecoder().decode(flipper.files.get("/ext/my_captures/a.sub")) === "updated-a", "overwrite completed");
+  await until(
+    () => new TextDecoder().decode(flipper.files.get("/ext/my_captures/a.sub")) === "updated-a",
+    "overwrite completed",
+  );
 });
 
 test("drag-and-drop traverses dropped FileSystemDirectoryEntry trees via webkitGetAsEntry()", async () => {
@@ -788,9 +1045,7 @@ test("drag-and-drop traverses dropped FileSystemDirectoryEntry trees via webkitG
 
   const droppedTree = makeDirEntry("dropped_pack", [
     makeFileEntry("readme.md", "# Dropped Pack\n"),
-    makeDirEntry("ir", [
-      makeFileEntry("ac.ir", "Filetype: IR signals file\n"),
-    ]),
+    makeDirEntry("ir", [makeFileEntry("ac.ir", "Filetype: IR signals file\n")]),
     makeDirEntry("empty_sub", []),
   ]);
 
@@ -803,12 +1058,21 @@ test("drag-and-drop traverses dropped FileSystemDirectoryEntry trees via webkitG
   });
   $("dropzone").dispatchEvent(dropEvent);
 
-  await until(() => $("files-status").textContent.includes("Uploaded 2 files"), "drag-and-drop folder upload");
+  await until(
+    () => $("files-status").textContent.includes("Uploaded 2 files"),
+    "drag-and-drop folder upload",
+  );
   assert.equal(flipper.dirs.has("/ext/dropped_pack"), true);
   assert.equal(flipper.dirs.has("/ext/dropped_pack/ir"), true);
   assert.equal(flipper.dirs.has("/ext/dropped_pack/empty_sub"), true);
-  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/dropped_pack/readme.md")), "# Dropped Pack\n");
-  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/dropped_pack/ir/ac.ir")), "Filetype: IR signals file\n");
+  assert.equal(
+    new TextDecoder().decode(flipper.files.get("/ext/dropped_pack/readme.md")),
+    "# Dropped Pack\n",
+  );
+  assert.equal(
+    new TextDecoder().decode(flipper.files.get("/ext/dropped_pack/ir/ac.ir")),
+    "Filetype: IR signals file\n",
+  );
 });
 
 test("batch deletes multiple selected files and folders via Delete selected toolbar button", async () => {
@@ -832,7 +1096,10 @@ test("batch deletes multiple selected files and folders via Delete selected tool
   assert.match($("confirm-message").textContent, /recursively/);
   $("confirm-ok").click();
 
-  await until(() => $("files-status").textContent.includes("Deleted 2 items"), "batch delete completed");
+  await until(
+    () => $("files-status").textContent.includes("Deleted 2 items"),
+    "batch delete completed",
+  );
   assert.equal(flipper.dirs.has("/ext/subghz"), false);
   assert.equal(flipper.files.has("/ext/subghz/garage_door.sub"), false);
   assert.equal(flipper.files.has("/ext/readme.txt"), false);
@@ -844,19 +1111,32 @@ test("downloads a folder as a valid .tgz archive from the folder row Download ac
   $("connect").click();
   await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
 
-  const subRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("subghz/"));
-  const dlBtn = [...subRow.querySelectorAll(".action-link")].find((b) => b.textContent === "Download");
+  const subRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("subghz/"),
+  );
+  const dlBtn = [...subRow.querySelectorAll(".action-link")].find(
+    (b) => b.textContent === "Download",
+  );
   assert.ok(dlBtn, "folder row has Download action");
   dlBtn.click();
 
-  await until(() => downloads.length === 1 && $("files-status").textContent.includes("Downloaded subghz.tgz"), "folder download");
+  await until(
+    () => downloads.length === 1 && $("files-status").textContent.includes("Downloaded subghz.tgz"),
+    "folder download",
+  );
   assert.equal(downloads[0].filename, "subghz.tgz");
 
   const tgzBytes = new Uint8Array(await downloads[0].blob.arrayBuffer());
   const unpacked = untar(await gunzip(tgzBytes));
-  const fileNames = unpacked.filter((e) => e.type === "file").map((e) => e.name).sort();
+  const fileNames = unpacked
+    .filter((e) => e.type === "file")
+    .map((e) => e.name)
+    .sort();
   assert.deepEqual(fileNames, ["subghz/garage_door.sub", "subghz/gate_remote.sub"]);
-  const dirNames = unpacked.filter((e) => e.type === "dir").map((e) => e.name).sort();
+  const dirNames = unpacked
+    .filter((e) => e.type === "dir")
+    .map((e) => e.name)
+    .sort();
   assert.equal(dirNames.includes("subghz/captured"), true);
 });
 
@@ -874,25 +1154,42 @@ test("modal editor opens editable files, guards unsaved changes, saves edits, an
   await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
 
   // Non-editable .fap file has no Edit button and plain text name
-  const fapRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("app.fap"));
-  assert.equal([...fapRow.querySelectorAll(".action-link")].some((b) => b.textContent === "Edit"), false);
+  const fapRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("app.fap"),
+  );
+  assert.equal(
+    [...fapRow.querySelectorAll(".action-link")].some((b) => b.textContent === "Edit"),
+    false,
+  );
   assert.equal(fapRow.querySelector(".entry-file-link"), null);
 
   // Reject binary file (contains NUL byte)
-  const binRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("binary.txt"));
+  const binRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("binary.txt"),
+  );
   binRow.querySelector(".entry-file-link").click();
-  await until(() => $("files-status").textContent.includes("binary file detected"), "binary rejection");
+  await until(
+    () => $("files-status").textContent.includes("binary file detected"),
+    "binary rejection",
+  );
   assert.equal($("editor-dialog").hasAttribute("open"), false);
 
   // Reject >512 KB file
-  const hugeRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("huge.log"));
+  const hugeRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("huge.log"),
+  );
   hugeRow.querySelector(".entry-file-link").click();
   assert.match($("files-status").textContent, /larger than 512 KB/);
   assert.equal($("editor-dialog").hasAttribute("open"), false);
 
   // Open readme.txt by clicking its clickable file name
-  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("readme.txt"));
-  assert.ok(readmeRow.querySelector(".entry-file-link"), "editable file name is a clickable button");
+  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("readme.txt"),
+  );
+  assert.ok(
+    readmeRow.querySelector(".entry-file-link"),
+    "editable file name is a clickable button",
+  );
   readmeRow.querySelector(".entry-file-link").click();
   await until(() => $("editor-dialog").hasAttribute("open"), "editor opened");
   assert.equal($("editor-title").textContent, "Edit readme.txt");
@@ -918,12 +1215,24 @@ test("modal editor opens editable files, guards unsaved changes, saves edits, an
 
   // Save edits -> writes back via session.writeFile and closes editor
   $("editor-save").click();
-  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved readme.txt"), "editor saved");
-  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/readme.txt")), "hello flipware updated!");
+  await until(
+    () =>
+      !$("editor-dialog").hasAttribute("open") &&
+      $("files-status").textContent.includes("Saved readme.txt"),
+    "editor saved",
+  );
+  assert.equal(
+    new TextDecoder().decode(flipper.files.get("/ext/readme.txt")),
+    "hello flipware updated!",
+  );
 
   // Re-open via Edit action button, make dirty, then confirm Discard
-  const readmeRowAfter = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("readme.txt"));
-  const editBtn = [...readmeRowAfter.querySelectorAll(".action-link")].find((b) => b.textContent === "Edit");
+  const readmeRowAfter = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("readme.txt"),
+  );
+  const editBtn = [...readmeRowAfter.querySelectorAll(".action-link")].find(
+    (b) => b.textContent === "Edit",
+  );
   assert.ok(editBtn, "editable file has Edit row action");
   editBtn.click();
   await until(() => $("editor-dialog").hasAttribute("open"), "editor reopened");
@@ -933,12 +1242,17 @@ test("modal editor opens editable files, guards unsaved changes, saves edits, an
   assert.equal($("confirm-dialog").hasAttribute("open"), true);
   $("confirm-ok").click();
   await until(() => !$("editor-dialog").hasAttribute("open"), "editor discarded and closed");
-  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/readme.txt")), "hello flipware updated!");
+  assert.equal(
+    new TextDecoder().decode(flipper.files.get("/ext/readme.txt")),
+    "hello flipware updated!",
+  );
 
   // Saving an /int file prompts for /int confirmation
   $("root-int").click();
   await until(() => $("file-list").textContent.includes("config.cfg"), "switched to /int");
-  const cfgRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("config.cfg"));
+  const cfgRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("config.cfg"),
+  );
   cfgRow.querySelector(".entry-file-link").click();
   await until(() => $("editor-dialog").hasAttribute("open"), "/int editor opened");
   $("editor-textarea").value = "mode=2\n";
@@ -947,7 +1261,12 @@ test("modal editor opens editable files, guards unsaved changes, saves edits, an
   assert.equal($("confirm-dialog").hasAttribute("open"), true);
   assert.match($("confirm-title").textContent, /internal storage \(\/int\)/);
   $("confirm-ok").click();
-  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved config.cfg"), "/int file saved");
+  await until(
+    () =>
+      !$("editor-dialog").hasAttribute("open") &&
+      $("files-status").textContent.includes("Saved config.cfg"),
+    "/int file saved",
+  );
   assert.equal(new TextDecoder().decode(flipper.files.get("/int/config.cfg")), "mode=2\n");
 });
 
@@ -997,8 +1316,15 @@ test("/files/ live modal closes native dialog before focus() and moves focus to 
   await until(() => flipper.streaming, "stream restarted");
   assert.equal(dialog.hasAttribute("open"), true);
   getPort().disconnect();
-  await until(() => !dialog.hasAttribute("open") && !$("connect-bar").hidden, "modal closed on disconnect");
-  assert.equal(window.document.activeElement, $("connect"), "disconnect while modal open moves focus to #connect");
+  await until(
+    () => !dialog.hasAttribute("open") && !$("connect-bar").hidden,
+    "modal closed on disconnect",
+  );
+  assert.equal(
+    window.document.activeElement,
+    $("connect"),
+    "disconnect while modal open moves focus to #connect",
+  );
 });
 
 test("editor save, folder upload, and batch delete restore focus without dropping to document.body", async () => {
@@ -1012,7 +1338,9 @@ test("editor save, folder upload, and batch delete restore focus without droppin
   // 1. Verify deterministic data-focus-key attributes on toolbar and file link controls
   assert.equal($("upload-folder-btn").dataset.focusKey, "toolbar:upload-folder-btn");
   assert.equal($("delete-selected-btn").dataset.focusKey, "toolbar:delete-selected-btn");
-  const fileLink = doc.querySelector('.entry-file-link[data-focus-key="entry:/ext/readme.txt:open"]');
+  const fileLink = doc.querySelector(
+    '.entry-file-link[data-focus-key="entry:/ext/readme.txt:open"]',
+  );
   assert.ok(fileLink, ".entry-file-link has distinct deterministic data-focus-key");
 
   // 2. Saving in #editor-dialog opened from .entry-file-link restores focus to matching .entry-file-link in rebuilt tbody
@@ -1024,9 +1352,18 @@ test("editor save, folder upload, and batch delete restore focus without droppin
   $("editor-textarea").dispatchEvent(new window.Event("input"));
   $("editor-save").focus();
   $("editor-save").click();
-  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved readme.txt"), "saved from file link");
+  await until(
+    () =>
+      !$("editor-dialog").hasAttribute("open") &&
+      $("files-status").textContent.includes("Saved readme.txt"),
+    "saved from file link",
+  );
   assert.notEqual(doc.activeElement, doc.body, "editor save does not drop focus to body");
-  assert.equal(doc.activeElement.dataset.focusKey, "entry:/ext/readme.txt:open", "focus returns to rebuilt .entry-file-link");
+  assert.equal(
+    doc.activeElement.dataset.focusKey,
+    "entry:/ext/readme.txt:open",
+    "focus returns to rebuilt .entry-file-link",
+  );
   assert.notEqual(doc.activeElement, fileLink, "restored element is the rebuilt DOM node");
 
   // 3. Saving in #editor-dialog opened from Edit button restores focus to matching Edit button in rebuilt tbody
@@ -1039,18 +1376,37 @@ test("editor save, folder upload, and batch delete restore focus without droppin
   $("editor-textarea").dispatchEvent(new window.Event("input"));
   $("editor-save").focus();
   $("editor-save").click();
-  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved readme.txt"), "saved from Edit button");
+  await until(
+    () =>
+      !$("editor-dialog").hasAttribute("open") &&
+      $("files-status").textContent.includes("Saved readme.txt"),
+    "saved from Edit button",
+  );
   assert.notEqual(doc.activeElement, doc.body);
-  assert.equal(doc.activeElement.dataset.focusKey, "entry:/ext/readme.txt:edit", "focus returns to rebuilt Edit button");
+  assert.equal(
+    doc.activeElement.dataset.focusKey,
+    "entry:/ext/readme.txt:edit",
+    "focus returns to rebuilt Edit button",
+  );
   assert.notEqual(doc.activeElement, editBtn, "restored Edit button is the rebuilt DOM node");
 
   // 4. Folder upload keeps focus on #upload-folder-btn
   $("upload-folder-btn").focus();
   const folderFile = makeFakeFile("hello.txt", "note", "docs/hello.txt");
-  Object.defineProperty($("upload-folder-input"), "files", { value: [folderFile], configurable: true });
+  Object.defineProperty($("upload-folder-input"), "files", {
+    value: [folderFile],
+    configurable: true,
+  });
   $("upload-folder-input").dispatchEvent(new window.Event("change"));
-  await until(() => $("files-status").textContent.includes("Uploaded 1 file"), "folder upload finished");
-  assert.equal(doc.activeElement, $("upload-folder-btn"), "focus returns to #upload-folder-btn after folder upload");
+  await until(
+    () => $("files-status").textContent.includes("Uploaded 1 file"),
+    "folder upload finished",
+  );
+  assert.equal(
+    doc.activeElement,
+    $("upload-folder-btn"),
+    "focus returns to #upload-folder-btn after folder upload",
+  );
 
   // 5. Batch delete moves focus to nearest row control when rows remain
   const readmeCb = doc.querySelector('[data-focus-key="entry:/ext/readme.txt:select"]');
@@ -1062,10 +1418,16 @@ test("editor save, folder upload, and batch delete restore focus without droppin
   assert.equal($("confirm-dialog").hasAttribute("open"), true);
   $("confirm-ok").focus();
   $("confirm-ok").click();
-  await until(() => $("files-status").textContent.includes("Deleted 1 item"), "partial batch delete finished");
+  await until(
+    () => $("files-status").textContent.includes("Deleted 1 item"),
+    "partial batch delete finished",
+  );
   assert.equal($("delete-selected-btn").hidden, true);
   assert.notEqual(doc.activeElement, doc.body, "partial batch delete never drops focus to body");
-  assert.ok($("file-list").contains(doc.activeElement), "partial batch delete moves focus to surviving row control");
+  assert.ok(
+    $("file-list").contains(doc.activeElement),
+    "partial batch delete moves focus to surviving row control",
+  );
 
   // 6. Batch delete moves focus to #mkdir-btn when all rows are deleted
   $("select-all").checked = true;
@@ -1076,22 +1438,33 @@ test("editor save, folder upload, and batch delete restore focus without droppin
   assert.equal($("confirm-dialog").hasAttribute("open"), true);
   $("confirm-ok").focus();
   $("confirm-ok").click();
-  await until(() => $("file-list").textContent.includes("This folder is empty."), "all items deleted");
-  assert.equal(doc.activeElement, $("mkdir-btn"), "emptying folder via batch delete moves focus to #mkdir-btn");
+  await until(
+    () => $("file-list").textContent.includes("This folder is empty."),
+    "all items deleted",
+  );
+  assert.equal(
+    doc.activeElement,
+    $("mkdir-btn"),
+    "emptying folder via batch delete moves focus to #mkdir-btn",
+  );
 });
 
 async function runRestoreFlow(window, $, fileName, bytes) {
   const fakeArchive = {
     name: fileName,
     size: bytes.length,
-    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    arrayBuffer: async () =>
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
   };
   $("restore-btn").click();
   Object.defineProperty($("restore-input"), "files", { value: [fakeArchive], configurable: true });
   $("restore-input").dispatchEvent(new window.Event("change"));
   await until(() => !$("restore-start").disabled, `restore archive ${fileName} parsed`);
   $("restore-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
-  await until(() => $("confirm-dialog").hasAttribute("open"), `restore confirm dialog for ${fileName}`);
+  await until(
+    () => $("confirm-dialog").hasAttribute("open"),
+    `restore confirm dialog for ${fileName}`,
+  );
   $("confirm-ok").click();
 }
 
@@ -1137,7 +1510,9 @@ test("benchmark: /ext .tgz restore uses tarExtract with O(1) RPCs and compressed
     entries.push({ name: nested, type: "dir" });
     for (let f = 0; f < 10; f++) {
       const rel = `${nested}/signal_${f}.sub`;
-      const text = `Filetype: Flipper SubGhz RAW File\nVersion: 1\nFrequency: 433920000\n# dir=${d} file=${f}\n` + "RAW_Data: 500 -500 1000 -1000 500 -500\n".repeat(100);
+      const text =
+        `Filetype: Flipper SubGhz RAW File\nVersion: 1\nFrequency: 433920000\n# dir=${d} file=${f}\n` +
+        "RAW_Data: 500 -500 1000 -1000 500 -500\n".repeat(100);
       const data = enc.encode(text);
       entries.push({ name: rel, type: "file", data });
       expectedFiles.set(`/ext/${rel}`, text);
@@ -1146,10 +1521,16 @@ test("benchmark: /ext .tgz restore uses tarExtract with O(1) RPCs and compressed
   }
   assert.equal(entries.filter((e) => e.type === "dir").length, 10);
   assert.equal(entries.filter((e) => e.type === "file").length, 50);
-  assert.ok(uncompressedTotal >= 190 * 1024, `expected ~200 KB uncompressed, got ${uncompressedTotal}`);
+  assert.ok(
+    uncompressedTotal >= 190 * 1024,
+    `expected ~200 KB uncompressed, got ${uncompressedTotal}`,
+  );
 
   const archiveBytes = await createTgz(entries);
-  assert.ok(archiveBytes.length < uncompressedTotal / 10, "fixture archive should be highly compressible");
+  assert.ok(
+    archiveBytes.length < uncompressedTotal / 10,
+    "fixture archive should be highly compressible",
+  );
 
   // Modern firmware (protobuf 0.25): O(1) RPCs via tarExtract
   const { window, $, flipper } = await openFilesPage({
@@ -1161,7 +1542,10 @@ test("benchmark: /ext .tgz restore uses tarExtract with O(1) RPCs and compressed
 
   const startIdx1 = flipper.received.length;
   await runRestoreFlow(window, $, "big-backup.tgz", archiveBytes);
-  await until(() => $("files-status").textContent.includes("Restored 50 files to /ext"), "first tarExtract restore complete");
+  await until(
+    () => $("files-status").textContent.includes("Restored 50 files to /ext"),
+    "first tarExtract restore complete",
+  );
 
   const firstStats = summarizeRestoreRpcs(flipper.received.slice(startIdx1));
   assert.equal(firstStats.protobufVersionCalls, 1, "probes protobufVersion once on first restore");
@@ -1169,10 +1553,19 @@ test("benchmark: /ext .tgz restore uses tarExtract with O(1) RPCs and compressed
   assert.equal(firstStats.mkdirCalls, 0, "no mkdir needed when archive includes dir entries");
   assert.equal(firstStats.tarExtractCalls, 1, "extracts archive in 1 storageTarExtractRequest");
   assert.equal(firstStats.deleteCalls, 1, "deletes temp archive in 1 storageDeleteRequest");
-  assert.ok(firstStats.total <= 4, `expected <= 4 restore RPCs on first restore, got ${firstStats.total}`);
-  assert.equal(firstStats.writePayloadBytes, archiveBytes.length, "transfers compressed .tgz bytes");
+  assert.ok(
+    firstStats.total <= 4,
+    `expected <= 4 restore RPCs on first restore, got ${firstStats.total}`,
+  );
+  assert.equal(
+    firstStats.writePayloadBytes,
+    archiveBytes.length,
+    "transfers compressed .tgz bytes",
+  );
   assert.equal(flipper.files.has("/ext/.flipware-ext-restore.tgz"), false, "temp .tgz removed");
-  assert.deepEqual(flipper.extracted, [{ tarPath: "/ext/.flipware-ext-restore.tgz", outPath: "/ext" }]);
+  assert.deepEqual(flipper.extracted, [
+    { tarPath: "/ext/.flipware-ext-restore.tgz", outPath: "/ext" },
+  ]);
   for (const [fullPath, expectedText] of expectedFiles) {
     assert.equal(new TextDecoder().decode(flipper.files.get(fullPath)), expectedText);
   }
@@ -1180,10 +1573,17 @@ test("benchmark: /ext .tgz restore uses tarExtract with O(1) RPCs and compressed
   // Second restore in same session reuses cached protobuf version (3 RPCs)
   const startIdx2 = flipper.received.length;
   await runRestoreFlow(window, $, "big-backup-2.tgz", archiveBytes);
-  await until(() => !$("restore-btn").disabled && flipper.extracted.length === 2, "second tarExtract restore complete");
+  await until(
+    () => !$("restore-btn").disabled && flipper.extracted.length === 2,
+    "second tarExtract restore complete",
+  );
   const secondStats = summarizeRestoreRpcs(flipper.received.slice(startIdx2));
   assert.equal(secondStats.protobufVersionCalls, 0, "protobufVersion cached across restores");
-  assert.equal(secondStats.total, 3, "subsequent restore uses 3 RPCs (write + tarExtract + delete)");
+  assert.equal(
+    secondStats.total,
+    3,
+    "subsequent restore uses 3 RPCs (write + tarExtract + delete)",
+  );
 
   // Baseline comparison on older firmware (protobuf 0.22): sequential O(D + F) loop
   const legacy = await openFilesPage({
@@ -1191,20 +1591,35 @@ test("benchmark: /ext .tgz restore uses tarExtract with O(1) RPCs and compressed
     flipperOpts: { protoMajor: 0, protoMinor: 22 },
   });
   legacy.$("connect").click();
-  await until(() => !legacy.$("explorer").hidden && legacy.$("file-list").children.length > 0, "legacy connected");
+  await until(
+    () => !legacy.$("explorer").hidden && legacy.$("file-list").children.length > 0,
+    "legacy connected",
+  );
   const legacyStart = legacy.flipper.received.length;
   await runRestoreFlow(legacy.window, legacy.$, "big-backup.tgz", archiveBytes);
-  await until(() => legacy.$("files-status").textContent.includes("Restored 50 files to /ext"), "legacy sequential restore complete", 20000);
+  await until(
+    () => legacy.$("files-status").textContent.includes("Restored 50 files to /ext"),
+    "legacy sequential restore complete",
+    20000,
+  );
   const legacyStats = summarizeRestoreRpcs(legacy.flipper.received.slice(legacyStart));
   assert.equal(legacyStats.mkdirCalls, 10, "legacy restore sends 10 mkdir RPCs");
   assert.equal(legacyStats.writeCalls, 50, "legacy restore sends 50 writeFile RPCs");
   assert.equal(legacyStats.tarExtractCalls, 0, "legacy restore does not call tarExtract");
-  assert.equal(legacyStats.writePayloadBytes, uncompressedTotal, "legacy restore transfers uncompressed bytes");
+  assert.equal(
+    legacyStats.writePayloadBytes,
+    uncompressedTotal,
+    "legacy restore transfers uncompressed bytes",
+  );
 });
 
 test("restores uncompressed .tar archive to /ext via /ext/.flipware-ext-restore.tar and creates missing parent dirs", async () => {
   const tarBytes = tar([
-    { name: "implicit/nested/note.txt", type: "file", data: new TextEncoder().encode("plain-tar-body") },
+    {
+      name: "implicit/nested/note.txt",
+      type: "file",
+      data: new TextEncoder().encode("plain-tar-body"),
+    },
   ]);
   const { window, $, flipper } = await openFilesPage({
     seed: seedSampleSd,
@@ -1215,14 +1630,24 @@ test("restores uncompressed .tar archive to /ext via /ext/.flipware-ext-restore.
 
   const startIdx = flipper.received.length;
   await runRestoreFlow(window, $, "plain-backup.tar", tarBytes);
-  await until(() => $("files-status").textContent.includes("Restored 1 file to /ext"), "uncompressed tar restore complete");
+  await until(
+    () => $("files-status").textContent.includes("Restored 1 file to /ext"),
+    "uncompressed tar restore complete",
+  );
 
   const slice = flipper.received.slice(startIdx);
-  const mkdirPaths = slice.filter((m) => m.content === "storageMkdirRequest").map((m) => m.storageMkdirRequest.path);
+  const mkdirPaths = slice
+    .filter((m) => m.content === "storageMkdirRequest")
+    .map((m) => m.storageMkdirRequest.path);
   assert.deepEqual(mkdirPaths, ["/ext/implicit", "/ext/implicit/nested"]);
-  assert.deepEqual(flipper.extracted, [{ tarPath: "/ext/.flipware-ext-restore.tar", outPath: "/ext" }]);
+  assert.deepEqual(flipper.extracted, [
+    { tarPath: "/ext/.flipware-ext-restore.tar", outPath: "/ext" },
+  ]);
   assert.equal(flipper.files.has("/ext/.flipware-ext-restore.tar"), false, "temp .tar removed");
-  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/implicit/nested/note.txt")), "plain-tar-body");
+  assert.equal(
+    new TextDecoder().decode(flipper.files.get("/ext/implicit/nested/note.txt")),
+    "plain-tar-body",
+  );
 });
 
 test("falls back to sequential mkdir and writeFile on protobuf < 0.23, unimplemented protobufVersion, or ERROR_NOT_IMPLEMENTED", async () => {
@@ -1238,12 +1663,24 @@ test("falls back to sequential mkdir and writeFile on protobuf < 0.23, unimpleme
     flipperOpts: { protobufVersion: null },
   });
   noProto.$("connect").click();
-  await until(() => !noProto.$("explorer").hidden && noProto.$("file-list").children.length > 0, "noProto connected");
+  await until(
+    () => !noProto.$("explorer").hidden && noProto.$("file-list").children.length > 0,
+    "noProto connected",
+  );
   await runRestoreFlow(noProto.window, noProto.$, "fallback.tgz", archive);
-  await until(() => noProto.$("files-status").textContent.includes("Restored 2 files to /ext"), "noProto fallback complete");
+  await until(
+    () => noProto.$("files-status").textContent.includes("Restored 2 files to /ext"),
+    "noProto fallback complete",
+  );
   assert.equal(noProto.flipper.extracted.length, 0);
-  assert.equal(new TextDecoder().decode(noProto.flipper.files.get("/ext/fallback_dir/a.txt")), "alpha");
-  assert.equal(new TextDecoder().decode(noProto.flipper.files.get("/ext/fallback_dir/b.txt")), "beta");
+  assert.equal(
+    new TextDecoder().decode(noProto.flipper.files.get("/ext/fallback_dir/a.txt")),
+    "alpha",
+  );
+  assert.equal(
+    new TextDecoder().decode(noProto.flipper.files.get("/ext/fallback_dir/b.txt")),
+    "beta",
+  );
 
   // 2. protobuf >= 0.23, but storageTarExtractRequest returns ERROR_NOT_IMPLEMENTED
   const notImpl = await openFilesPage({
@@ -1251,18 +1688,34 @@ test("falls back to sequential mkdir and writeFile on protobuf < 0.23, unimpleme
     flipperOpts: { protoMajor: 0, protoMinor: 25, tarExtractError: "ERROR_NOT_IMPLEMENTED" },
   });
   notImpl.$("connect").click();
-  await until(() => !notImpl.$("explorer").hidden && notImpl.$("file-list").children.length > 0, "notImpl connected");
+  await until(
+    () => !notImpl.$("explorer").hidden && notImpl.$("file-list").children.length > 0,
+    "notImpl connected",
+  );
   const startIdx = notImpl.flipper.received.length;
   await runRestoreFlow(notImpl.window, notImpl.$, "fallback.tgz", archive);
-  await until(() => notImpl.$("files-status").textContent.includes("Restored 2 files to /ext"), "notImpl fallback complete");
+  await until(
+    () => notImpl.$("files-status").textContent.includes("Restored 2 files to /ext"),
+    "notImpl fallback complete",
+  );
 
   const stats = summarizeRestoreRpcs(notImpl.flipper.received.slice(startIdx));
   assert.equal(stats.tarExtractCalls, 1, "attempted tarExtract once");
   assert.equal(stats.deleteCalls, 1, "cleaned up temp archive before sequential fallback");
   assert.equal(stats.writeCalls, 3, "1 temp archive write + 2 sequential file writes");
-  assert.equal(notImpl.flipper.files.has("/ext/.flipware-ext-restore.tgz"), false, "temp archive deleted");
-  assert.equal(new TextDecoder().decode(notImpl.flipper.files.get("/ext/fallback_dir/a.txt")), "alpha");
-  assert.equal(new TextDecoder().decode(notImpl.flipper.files.get("/ext/fallback_dir/b.txt")), "beta");
+  assert.equal(
+    notImpl.flipper.files.has("/ext/.flipware-ext-restore.tgz"),
+    false,
+    "temp archive deleted",
+  );
+  assert.equal(
+    new TextDecoder().decode(notImpl.flipper.files.get("/ext/fallback_dir/a.txt")),
+    "alpha",
+  );
+  assert.equal(
+    new TextDecoder().decode(notImpl.flipper.files.get("/ext/fallback_dir/b.txt")),
+    "beta",
+  );
 });
 
 test("cleans up temp archive on tarExtract ERROR_STORAGE_INTERNAL and blocks unsafe paths before upload", async () => {
@@ -1280,7 +1733,13 @@ test("cleans up temp archive on tarExtract ERROR_STORAGE_INTERNAL and blocks uns
   ]);
   $("restore-btn").click();
   Object.defineProperty($("restore-input"), "files", {
-    value: [{ name: "traversal.tgz", size: traversalArchive.length, arrayBuffer: async () => traversalArchive.buffer }],
+    value: [
+      {
+        name: "traversal.tgz",
+        size: traversalArchive.length,
+        arrayBuffer: async () => traversalArchive.buffer,
+      },
+    ],
     configurable: true,
   });
   $("restore-input").dispatchEvent(new window.Event("change"));
@@ -1293,11 +1752,20 @@ test("cleans up temp archive on tarExtract ERROR_STORAGE_INTERNAL and blocks uns
     { name: "caf\u00e9/file.txt", type: "file", data: new TextEncoder().encode("bad") },
   ]);
   Object.defineProperty($("restore-input"), "files", {
-    value: [{ name: "nonascii.tgz", size: nonAsciiArchive.length, arrayBuffer: async () => nonAsciiArchive.buffer }],
+    value: [
+      {
+        name: "nonascii.tgz",
+        size: nonAsciiArchive.length,
+        arrayBuffer: async () => nonAsciiArchive.buffer,
+      },
+    ],
     configurable: true,
   });
   $("restore-input").dispatchEvent(new window.Event("change"));
-  await until(() => $("restore-error").textContent.includes("non-ASCII"), "non-ASCII path rejected");
+  await until(
+    () => $("restore-error").textContent.includes("non-ASCII"),
+    "non-ASCII path rejected",
+  );
   assert.equal($("restore-start").disabled, true);
   assert.equal(flipper.received.length, startUnsafe, "no RPCs sent for non-ASCII path");
 
@@ -1308,39 +1776,85 @@ test("cleans up temp archive on tarExtract ERROR_STORAGE_INTERNAL and blocks uns
   ]);
   const startErr = flipper.received.length;
   await runRestoreFlow(window, $, "fail-extract.tgz", validArchive);
-  await until(() => $("files-status").className.includes("bad") && !$("restore-btn").disabled, "extract failure reported");
+  await until(
+    () => $("files-status").className.includes("bad") && !$("restore-btn").disabled,
+    "extract failure reported",
+  );
 
   const stats = summarizeRestoreRpcs(flipper.received.slice(startErr));
   assert.equal(stats.tarExtractCalls, 1);
   assert.equal(stats.deleteCalls, 1, "temp archive deleted in finally block on error");
-  assert.equal(flipper.files.has("/ext/.flipware-ext-restore.tgz"), false, "temp archive must not remain on /ext");
+  assert.equal(
+    flipper.files.has("/ext/.flipware-ext-restore.tgz"),
+    false,
+    "temp archive must not remain on /ext",
+  );
 });
 
 test("row actions expose Open for .fap on /ext, Inspect+Edit for .sub/.ir, and Inspect for .ask.raw/.psk.raw", async () => {
   const { $, flipper } = await openFilesPage({
     seed: (f) => {
       f.files.set("/ext/demo_app.fap", new Uint8Array([0x7f, 0x45, 0x4c, 0x46]));
-      f.files.set("/ext/garage_door.sub", new TextEncoder().encode("Filetype: Flipper SubGhz RAW File\nRAW_Data: 512 -504\n"));
-      f.files.set("/ext/tv.ir", new TextEncoder().encode("Filetype: IR signals file\nname: Power\ntype: raw\nfrequency: 38000\ndata: 9000 4500\n"));
+      f.files.set(
+        "/ext/garage_door.sub",
+        new TextEncoder().encode("Filetype: Flipper SubGhz RAW File\nRAW_Data: 512 -504\n"),
+      );
+      f.files.set(
+        "/ext/tv.ir",
+        new TextEncoder().encode(
+          "Filetype: IR signals file\nname: Power\ntype: raw\nfrequency: 38000\ndata: 9000 4500\n",
+        ),
+      );
       f.files.set("/ext/raw1.ask.raw", new TextEncoder().encode("500 -500 1000 -500"));
       f.files.set("/ext/raw2.psk.raw", new TextEncoder().encode("400 800 400 800"));
       f.files.set("/ext/readme.txt", new TextEncoder().encode("plain text"));
     },
   });
   $("connect").click();
-  await until(() => !$("explorer").hidden && $("file-list").children.length === 6, "connected with seeded files");
+  await until(
+    () => !$("explorer").hidden && $("file-list").children.length === 6,
+    "connected with seeded files",
+  );
 
   const actionsFor = (name) => {
-    const row = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes(name));
+    const row = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+      tr.textContent.includes(name),
+    );
     assert.ok(row, `row rendered for ${name}`);
     return [...row.querySelectorAll(".action-link")].map((b) => b.textContent);
   };
 
   assert.deepEqual(actionsFor("demo_app.fap"), ["Open", "Download", "Rename", "Delete"]);
-  assert.deepEqual(actionsFor("garage_door.sub"), ["Inspect", "Open in Pulse Plotter", "Edit", "Download", "Rename", "Delete"]);
-  assert.deepEqual(actionsFor("tv.ir"), ["Inspect", "Open in Pulse Plotter", "Edit", "Download", "Rename", "Delete"]);
-  assert.deepEqual(actionsFor("raw1.ask.raw"), ["Inspect", "Open in Pulse Plotter", "Download", "Rename", "Delete"]);
-  assert.deepEqual(actionsFor("raw2.psk.raw"), ["Inspect", "Open in Pulse Plotter", "Download", "Rename", "Delete"]);
+  assert.deepEqual(actionsFor("garage_door.sub"), [
+    "Inspect",
+    "Open in Pulse Plotter",
+    "Edit",
+    "Download",
+    "Rename",
+    "Delete",
+  ]);
+  assert.deepEqual(actionsFor("tv.ir"), [
+    "Inspect",
+    "Open in Pulse Plotter",
+    "Edit",
+    "Download",
+    "Rename",
+    "Delete",
+  ]);
+  assert.deepEqual(actionsFor("raw1.ask.raw"), [
+    "Inspect",
+    "Open in Pulse Plotter",
+    "Download",
+    "Rename",
+    "Delete",
+  ]);
+  assert.deepEqual(actionsFor("raw2.psk.raw"), [
+    "Inspect",
+    "Open in Pulse Plotter",
+    "Download",
+    "Rename",
+    "Delete",
+  ]);
   assert.deepEqual(actionsFor("readme.txt"), ["Edit", "Download", "Rename", "Delete"]);
   assert.equal(flipper.startedApps.length, 0);
 });
@@ -1354,12 +1868,15 @@ test("clicking Open on a .fap file sends appStartRequest and opens the Live scre
   $("connect").click();
   await until(() => !$("explorer").hidden && $("file-list").children.length === 1, "connected");
 
-  const openBtn = [...$("file-list").querySelectorAll(".action-link")].find((b) => b.textContent === "Open");
+  const openBtn = [...$("file-list").querySelectorAll(".action-link")].find(
+    (b) => b.textContent === "Open",
+  );
   assert.ok(openBtn, "Open button rendered for .fap");
   openBtn.click();
 
   await until(
-    () => flipper.startedApps.length === 1 && window.document.querySelector(".live-screen-modal[open]"),
+    () =>
+      flipper.startedApps.length === 1 && window.document.querySelector(".live-screen-modal[open]"),
     "app launched and live screen modal opened",
   );
   assert.deepEqual(flipper.startedApps[0], { name: "/ext/subghz_remote.fap", args: "" });
@@ -1377,12 +1894,21 @@ test("launching a .fap when another app is running shows ERROR_APP_SYSTEM_LOCKED
   $("connect").click();
   await until(() => !$("explorer").hidden && $("file-list").children.length === 1, "connected");
 
-  const openBtn = [...$("file-list").querySelectorAll(".action-link")].find((b) => b.textContent === "Open");
+  const openBtn = [...$("file-list").querySelectorAll(".action-link")].find(
+    (b) => b.textContent === "Open",
+  );
   openBtn.click();
 
-  await until(() => $("files-status").className.includes("bad") && !$("upload-btn").disabled, "error shown and busy cleared");
+  await until(
+    () => $("files-status").className.includes("bad") && !$("upload-btn").disabled,
+    "error shown and busy cleared",
+  );
   assert.match($("files-status").textContent, /Another app is already running/i);
-  assert.equal(window.document.querySelector(".live-screen-modal[open]"), null, "live screen modal does not open on error");
+  assert.equal(
+    window.document.querySelector(".live-screen-modal[open]"),
+    null,
+    "live screen modal does not open on error",
+  );
   assert.equal(flipper.startedApps.length, 1);
 });
 
@@ -1416,15 +1942,27 @@ test("Inspect and Edit on raw .sub and .ir files render waveform preview, syntax
   await until(() => !$("explorer").hidden && $("file-list").children.length === 2, "connected");
 
   // Click Inspect on garage_door.sub
-  const subRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("garage_door.sub"));
-  const inspectSubBtn = [...subRow.querySelectorAll(".action-link")].find((b) => b.textContent === "Inspect");
+  const subRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("garage_door.sub"),
+  );
+  const inspectSubBtn = [...subRow.querySelectorAll(".action-link")].find(
+    (b) => b.textContent === "Inspect",
+  );
   inspectSubBtn.click();
 
   await until(() => $("editor-dialog").hasAttribute("open"), "sub editor opened");
   assert.equal($("editor-waveform-section").hidden, false, "waveform section shown for raw .sub");
   assert.equal($("waveform-meta").textContent, "RAW · 433.92 MHz · OOK 650 · 4 pulses");
-  assert.equal(window.document.activeElement, $("waveform-canvas"), "Inspect focuses waveform canvas");
-  assert.equal($("editor-code-wrap").dataset.highlighted, "true", "syntax highlighting enabled for .sub");
+  assert.equal(
+    window.document.activeElement,
+    $("waveform-canvas"),
+    "Inspect focuses waveform canvas",
+  );
+  assert.equal(
+    $("editor-code-wrap").dataset.highlighted,
+    "true",
+    "syntax highlighting enabled for .sub",
+  );
   assert.match($("editor-highlight-code").innerHTML, /syn-key/);
   assert.match($("editor-highlight-code").innerHTML, /syn-number/);
 
@@ -1450,12 +1988,21 @@ test("Inspect and Edit on raw .sub and .ir files render waveform preview, syntax
   assert.equal($("editor-code-wrap").dataset.highlightPending, undefined);
 
   $("editor-save").click();
-  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved garage_door.sub"), "saved updated .sub");
+  await until(
+    () =>
+      !$("editor-dialog").hasAttribute("open") &&
+      $("files-status").textContent.includes("Saved garage_door.sub"),
+    "saved updated .sub",
+  );
   assert.equal(new TextDecoder().decode(flipper.files.get("/ext/garage_door.sub")), updatedSub);
 
   // Open tv.ir via Inspect
-  const irRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("tv.ir"));
-  const inspectIrBtn = [...irRow.querySelectorAll(".action-link")].find((b) => b.textContent === "Inspect");
+  const irRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("tv.ir"),
+  );
+  const inspectIrBtn = [...irRow.querySelectorAll(".action-link")].find(
+    (b) => b.textContent === "Inspect",
+  );
   inspectIrBtn.click();
   await until(() => $("editor-dialog").hasAttribute("open"), "ir editor opened");
   assert.equal($("editor-waveform-section").hidden, false);
@@ -1512,8 +2059,12 @@ test("coalesces multi-chunk download and upload progress per animation frame and
     await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
 
     // 1. Multi-chunk download: 128 raw 512-byte RPC chunks coalesce to <= 1 DOM flush per animation frame
-    const row = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("large.bin"));
-    const dlBtn = [...row.querySelectorAll(".action-link")].find((b) => b.textContent === "Download");
+    const row = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+      tr.textContent.includes("large.bin"),
+    );
+    const dlBtn = [...row.querySelectorAll(".action-link")].find(
+      (b) => b.textContent === "Download",
+    );
 
     // Pause mid-read after 64 chunks to flush exactly one animation frame during the transfer
     const origHandle = flipper._handle.bind(flipper);
@@ -1529,13 +2080,23 @@ test("coalesces multi-chunk download and upload progress per animation frame and
 
     const cancelsBeforeDl = rafCancels;
     dlBtn.click();
-    await until(() => downloads.length === 1 && $("files-status").textContent.includes("Downloaded large.bin"), "large download finished");
+    await until(
+      () =>
+        downloads.length === 1 && $("files-status").textContent.includes("Downloaded large.bin"),
+      "large download finished",
+    );
 
     assert.equal(downloads[0].blob.size, payload.length);
-    assert.ok(ariaWrites <= 2, `expected <= 2 coalesced progress DOM writes for 128 chunks, got ${ariaWrites}`);
+    assert.ok(
+      ariaWrites <= 2,
+      `expected <= 2 coalesced progress DOM writes for 128 chunks, got ${ariaWrites}`,
+    );
     assert.ok(ariaWrites >= 1, "expected at least 1 flushed progress DOM write");
     assert.equal(frames.size, 0, "no pending animation frame after runBusy finishes");
-    assert.ok(rafCancels > cancelsBeforeDl, "setProgress(null) should cancel pending animation frame");
+    assert.ok(
+      rafCancels > cancelsBeforeDl,
+      "setProgress(null) should cancel pending animation frame",
+    );
     assert.equal($("progress").hidden, true, "#progress hidden after download completes");
     assert.equal($("stage").textContent, "", "#stage cleared after download completes");
 
@@ -1544,13 +2105,24 @@ test("coalesces multi-chunk download and upload progress per animation frame and
     const cancelsBeforeUl = rafCancels;
     const uploadBytes = new Uint8Array(64 * 1024);
     uploadBytes.fill(0x5a);
-    const fakeFile = { name: "upload.bin", size: uploadBytes.length, arrayBuffer: async () => uploadBytes.buffer };
+    const fakeFile = {
+      name: "upload.bin",
+      size: uploadBytes.length,
+      arrayBuffer: async () => uploadBytes.buffer,
+    };
     Object.defineProperty($("upload-input"), "files", { value: [fakeFile], configurable: true });
     $("upload-input").dispatchEvent(new window.Event("change"));
-    await until(() => $("files-status").textContent.includes("Uploaded 1 file"), "large upload finished");
+    await until(
+      () => $("files-status").textContent.includes("Uploaded 1 file"),
+      "large upload finished",
+    );
 
     assert.equal(flipper.files.get("/ext/upload.bin").length, uploadBytes.length);
-    assert.equal(ariaWrites, 0, "without frame tick before completion, all 8 write batches coalesce and cancel cleanly");
+    assert.equal(
+      ariaWrites,
+      0,
+      "without frame tick before completion, all 8 write batches coalesce and cancel cleanly",
+    );
     assert.equal(frames.size, 0, "no pending animation frame after upload finishes");
     assert.ok(rafCancels > cancelsBeforeUl, "pending upload frame cancelled on completion");
     assert.equal($("progress").hidden, true);
@@ -1564,8 +2136,12 @@ test("coalesces multi-chunk download and upload progress per animation frame and
       return origHandle(m);
     };
     const cancelsBeforeErr = rafCancels;
-    const row2 = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("large.bin"));
-    const dlBtn2 = [...row2.querySelectorAll(".action-link")].find((b) => b.textContent === "Download");
+    const row2 = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+      tr.textContent.includes("large.bin"),
+    );
+    const dlBtn2 = [...row2.querySelectorAll(".action-link")].find(
+      (b) => b.textContent === "Download",
+    );
     dlBtn2.click();
     await until(() => $("files-status").classList.contains("bad"), "download error shown");
     assert.equal(frames.size, 0, "no pending animation frame after RPC error");
@@ -1583,10 +2159,17 @@ test("coalesces multi-chunk download and upload progress per animation frame and
       return origHandle(m);
     };
     const cancelsBeforeDisc = rafCancels;
-    const row3 = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("large.bin"));
-    const dlBtn3 = [...row3.querySelectorAll(".action-link")].find((b) => b.textContent === "Download");
+    const row3 = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+      tr.textContent.includes("large.bin"),
+    );
+    const dlBtn3 = [...row3.querySelectorAll(".action-link")].find(
+      (b) => b.textContent === "Download",
+    );
     dlBtn3.click();
-    await until(() => holdReadCommandId !== null && frames.size === 1, "transfer active with pending frame");
+    await until(
+      () => holdReadCommandId !== null && frames.size === 1,
+      "transfer active with pending frame",
+    );
 
     getPort().disconnect();
     await until(() => $("explorer").hidden, "disconnected");
@@ -1627,7 +2210,10 @@ test("benchmark: /ext multi-item folder upload packs .tgz and uses tarExtract wi
 
   const batch1 = buildFolderFiles("pack");
   assert.equal(batch1.files.length, 50);
-  assert.ok(batch1.uncompressedTotal >= 190 * 1024, `expected ~200 KB uncompressed, got ${batch1.uncompressedTotal}`);
+  assert.ok(
+    batch1.uncompressedTotal >= 190 * 1024,
+    `expected ~200 KB uncompressed, got ${batch1.uncompressedTotal}`,
+  );
 
   // Modern firmware (protobuf 0.25): O(1) RPCs via tarExtract
   const { window, $, flipper } = await openFilesPage({
@@ -1638,10 +2224,15 @@ test("benchmark: /ext multi-item folder upload packs .tgz and uses tarExtract wi
   await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
 
   const startIdx1 = flipper.received.length;
-  Object.defineProperty($("upload-folder-input"), "files", { value: batch1.files, configurable: true });
+  Object.defineProperty($("upload-folder-input"), "files", {
+    value: batch1.files,
+    configurable: true,
+  });
   $("upload-folder-input").dispatchEvent(new window.Event("change"));
   await until(
-    () => $("files-status").textContent.includes("Uploaded 50 files to /ext") && !$("upload-folder-btn").disabled,
+    () =>
+      $("files-status").textContent.includes("Uploaded 50 files to /ext") &&
+      !$("upload-folder-btn").disabled,
     "first tarExtract upload complete",
   );
 
@@ -1651,13 +2242,22 @@ test("benchmark: /ext multi-item folder upload packs .tgz and uses tarExtract wi
   assert.equal(firstStats.mkdirCalls, 0, "no mkdir needed when archive includes dir entries");
   assert.equal(firstStats.tarExtractCalls, 1, "extracts archive in 1 storageTarExtractRequest");
   assert.equal(firstStats.deleteCalls, 1, "deletes temp archive in 1 storageDeleteRequest");
-  assert.ok(firstStats.total <= 4, `expected <= 4 upload RPCs on first upload, got ${firstStats.total}`);
+  assert.ok(
+    firstStats.total <= 4,
+    `expected <= 4 upload RPCs on first upload, got ${firstStats.total}`,
+  );
   assert.ok(
     firstStats.writePayloadBytes < batch1.uncompressedTotal / 10,
     `expected compressed payload < 10% of uncompressed (${firstStats.writePayloadBytes} vs ${batch1.uncompressedTotal})`,
   );
-  assert.equal(flipper.files.has("/ext/.flipware-ext-upload.tgz"), false, "temp upload .tgz removed");
-  assert.deepEqual(flipper.extracted, [{ tarPath: "/ext/.flipware-ext-upload.tgz", outPath: "/ext" }]);
+  assert.equal(
+    flipper.files.has("/ext/.flipware-ext-upload.tgz"),
+    false,
+    "temp upload .tgz removed",
+  );
+  assert.deepEqual(flipper.extracted, [
+    { tarPath: "/ext/.flipware-ext-upload.tgz", outPath: "/ext" },
+  ]);
   for (const [fullPath, expectedText] of batch1.expectedFiles) {
     assert.equal(new TextDecoder().decode(flipper.files.get(fullPath)), expectedText);
   }
@@ -1665,9 +2265,15 @@ test("benchmark: /ext multi-item folder upload packs .tgz and uses tarExtract wi
   // Second upload in same session reuses cached protobuf version (3 RPCs)
   const batch2 = buildFolderFiles("pack2");
   const startIdx2 = flipper.received.length;
-  Object.defineProperty($("upload-folder-input"), "files", { value: batch2.files, configurable: true });
+  Object.defineProperty($("upload-folder-input"), "files", {
+    value: batch2.files,
+    configurable: true,
+  });
   $("upload-folder-input").dispatchEvent(new window.Event("change"));
-  await until(() => !$("upload-folder-btn").disabled && flipper.extracted.length === 2, "second tarExtract upload complete");
+  await until(
+    () => !$("upload-folder-btn").disabled && flipper.extracted.length === 2,
+    "second tarExtract upload complete",
+  );
 
   const secondStats = summarizeRestoreRpcs(flipper.received.slice(startIdx2));
   assert.equal(secondStats.protobufVersionCalls, 0, "protobufVersion cached across uploads");
@@ -1683,17 +2289,31 @@ test("benchmark: /ext multi-item folder upload packs .tgz and uses tarExtract wi
     flipperOpts: { protoMajor: 0, protoMinor: 22 },
   });
   legacy.$("connect").click();
-  await until(() => !legacy.$("explorer").hidden && legacy.$("file-list").children.length > 0, "legacy connected");
+  await until(
+    () => !legacy.$("explorer").hidden && legacy.$("file-list").children.length > 0,
+    "legacy connected",
+  );
   const legacyStart = legacy.flipper.received.length;
-  Object.defineProperty(legacy.$("upload-folder-input"), "files", { value: batch1.files, configurable: true });
+  Object.defineProperty(legacy.$("upload-folder-input"), "files", {
+    value: batch1.files,
+    configurable: true,
+  });
   legacy.$("upload-folder-input").dispatchEvent(new legacy.window.Event("change"));
-  await until(() => legacy.$("files-status").textContent.includes("Uploaded 50 files to /ext"), "legacy sequential upload complete", 20000);
+  await until(
+    () => legacy.$("files-status").textContent.includes("Uploaded 50 files to /ext"),
+    "legacy sequential upload complete",
+    20000,
+  );
 
   const legacyStats = summarizeRestoreRpcs(legacy.flipper.received.slice(legacyStart));
   assert.equal(legacyStats.mkdirCalls, 10, "legacy upload sends 10 mkdir RPCs");
   assert.equal(legacyStats.writeCalls, 50, "legacy upload sends 50 writeFile RPCs");
   assert.equal(legacyStats.tarExtractCalls, 0, "legacy upload does not call tarExtract");
-  assert.equal(legacyStats.writePayloadBytes, batch1.uncompressedTotal, "legacy upload transfers uncompressed bytes");
+  assert.equal(
+    legacyStats.writePayloadBytes,
+    batch1.uncompressedTotal,
+    "legacy upload transfers uncompressed bytes",
+  );
 });
 
 test("packed /ext upload archive emits explicit top-down dir entries before files (including empty dirs) with zero mkdir RPCs", async () => {
@@ -1714,7 +2334,9 @@ test("packed /ext upload archive emits explicit top-down dir entries before file
   await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
 
   // Navigate into /ext/subghz to verify non-root /ext extraction target
-  const subghzBtn = [...window.document.querySelectorAll(".entry-link")].find((b) => b.textContent === "subghz/");
+  const subghzBtn = [...window.document.querySelectorAll(".entry-link")].find(
+    (b) => b.textContent === "subghz/",
+  );
   subghzBtn.click();
   await until(
     () => $("dropzone").textContent.includes("/ext/subghz") && !$("upload-btn").disabled,
@@ -1723,9 +2345,7 @@ test("packed /ext upload archive emits explicit top-down dir entries before file
 
   const droppedTree = makeDirEntry("signals", [
     makeFileEntry("top.sub", "top-body"),
-    makeDirEntry("nested", [
-      makeDirEntry("deep", [makeFileEntry("leaf.sub", "leaf-body")]),
-    ]),
+    makeDirEntry("nested", [makeDirEntry("deep", [makeFileEntry("leaf.sub", "leaf-body")])]),
     makeDirEntry("empty_folder", []),
   ]);
 
@@ -1738,12 +2358,17 @@ test("packed /ext upload archive emits explicit top-down dir entries before file
     },
   });
   $("dropzone").dispatchEvent(dropEvent);
-  await until(() => $("files-status").textContent.includes("Uploaded 2 files to /ext/subghz"), "dropped folder uploaded");
+  await until(
+    () => $("files-status").textContent.includes("Uploaded 2 files to /ext/subghz"),
+    "dropped folder uploaded",
+  );
 
   const stats = summarizeRestoreRpcs(flipper.received.slice(startIdx));
   assert.equal(stats.mkdirCalls, 0, "zero storageMkdirRequest calls");
   assert.equal(stats.tarExtractCalls, 1);
-  assert.deepEqual(flipper.extracted, [{ tarPath: "/ext/.flipware-ext-upload.tgz", outPath: "/ext/subghz" }]);
+  assert.deepEqual(flipper.extracted, [
+    { tarPath: "/ext/.flipware-ext-upload.tgz", outPath: "/ext/subghz" },
+  ]);
   assert.equal(flipper.files.has("/ext/.flipware-ext-upload.tgz"), false, "temp archive deleted");
   assert.ok(capturedArchive, "archive bytes captured before cleanup");
 
@@ -1753,7 +2378,12 @@ test("packed /ext upload archive emits explicit top-down dir entries before file
   const firstFileIdx = entries.findIndex((e) => e.type === "file");
   const lastDirIdx = entries.map((e) => e.type).lastIndexOf("dir");
   assert.ok(lastDirIdx < firstFileIdx, "all dir entries must appear before any file entry");
-  assert.deepEqual(dirEntries, ["signals", "signals/empty_folder", "signals/nested", "signals/nested/deep"]);
+  assert.deepEqual(dirEntries, [
+    "signals",
+    "signals/empty_folder",
+    "signals/nested",
+    "signals/nested/deep",
+  ]);
   assert.deepEqual(fileEntries, ["signals/top.sub", "signals/nested/deep/leaf.sub"]);
 });
 
@@ -1773,7 +2403,9 @@ test("keeps 1-3 item /ext uploads and all /int uploads on sequential path with z
   });
   $("upload-input").dispatchEvent(new window.Event("change"));
   await until(
-    () => $("files-status").textContent.includes("Uploaded 1 file to /ext") && !$("upload-btn").disabled,
+    () =>
+      $("files-status").textContent.includes("Uploaded 1 file to /ext") &&
+      !$("upload-btn").disabled,
     "single file upload",
   );
   const singleStats = summarizeRestoreRpcs(flipper.received.slice(startSingle));
@@ -1790,7 +2422,9 @@ test("keeps 1-3 item /ext uploads and all /int uploads on sequential path with z
   });
   $("upload-input").dispatchEvent(new window.Event("change"));
   await until(
-    () => $("files-status").textContent.includes("Uploaded 3 files to /ext") && !$("upload-btn").disabled,
+    () =>
+      $("files-status").textContent.includes("Uploaded 3 files to /ext") &&
+      !$("upload-btn").disabled,
     "3-file upload",
   );
   const threeStats = summarizeRestoreRpcs(flipper.received.slice(startThree));
@@ -1802,7 +2436,10 @@ test("keeps 1-3 item /ext uploads and all /int uploads on sequential path with z
   await until(() => !$("root-int").disabled, "ready to switch root");
   $("root-int").click();
   await until(
-    () => $("root-int").getAttribute("aria-pressed") === "true" && !$("upload-btn").disabled && $("dropzone").textContent.endsWith("to /int"),
+    () =>
+      $("root-int").getAttribute("aria-pressed") === "true" &&
+      !$("upload-btn").disabled &&
+      $("dropzone").textContent.endsWith("to /int"),
     "switched to /int",
   );
   const startInt = flipper.received.length;
@@ -1818,7 +2455,10 @@ test("keeps 1-3 item /ext uploads and all /int uploads on sequential path with z
   $("upload-input").dispatchEvent(new window.Event("change"));
   await until(() => $("confirm-dialog").hasAttribute("open"), "/int confirm dialog");
   $("confirm-ok").click();
-  await until(() => $("files-status").textContent.includes("Uploaded 4 files to /int"), "/int upload complete");
+  await until(
+    () => $("files-status").textContent.includes("Uploaded 4 files to /int"),
+    "/int upload complete",
+  );
   const intStats = summarizeRestoreRpcs(flipper.received.slice(startInt));
   assert.equal(intStats.writeCalls, 4);
   assert.equal(intStats.tarExtractCalls, 0);
@@ -1840,10 +2480,19 @@ test("upload falls back on unimplemented protobufVersion, tarExtract ERROR_NOT_I
     flipperOpts: { protobufVersion: null },
   });
   noProto.$("connect").click();
-  await until(() => !noProto.$("explorer").hidden && noProto.$("file-list").children.length > 0, "noProto connected");
-  Object.defineProperty(noProto.$("upload-folder-input"), "files", { value: fourFiles, configurable: true });
+  await until(
+    () => !noProto.$("explorer").hidden && noProto.$("file-list").children.length > 0,
+    "noProto connected",
+  );
+  Object.defineProperty(noProto.$("upload-folder-input"), "files", {
+    value: fourFiles,
+    configurable: true,
+  });
   noProto.$("upload-folder-input").dispatchEvent(new noProto.window.Event("change"));
-  await until(() => noProto.$("files-status").textContent.includes("Uploaded 4 files to /ext"), "noProto fallback complete");
+  await until(
+    () => noProto.$("files-status").textContent.includes("Uploaded 4 files to /ext"),
+    "noProto fallback complete",
+  );
   assert.equal(noProto.flipper.extracted.length, 0);
   assert.equal(noProto.flipper.files.has("/ext/.flipware-ext-upload.tgz"), false);
   assert.equal(new TextDecoder().decode(noProto.flipper.files.get("/ext/fb/f4.txt")), "four");
@@ -1854,17 +2503,30 @@ test("upload falls back on unimplemented protobufVersion, tarExtract ERROR_NOT_I
     flipperOpts: { protoMajor: 0, protoMinor: 25, tarExtractError: "ERROR_NOT_IMPLEMENTED" },
   });
   notImpl.$("connect").click();
-  await until(() => !notImpl.$("explorer").hidden && notImpl.$("file-list").children.length > 0, "notImpl connected");
+  await until(
+    () => !notImpl.$("explorer").hidden && notImpl.$("file-list").children.length > 0,
+    "notImpl connected",
+  );
   const startNotImpl = notImpl.flipper.received.length;
-  Object.defineProperty(notImpl.$("upload-folder-input"), "files", { value: fourFiles, configurable: true });
+  Object.defineProperty(notImpl.$("upload-folder-input"), "files", {
+    value: fourFiles,
+    configurable: true,
+  });
   notImpl.$("upload-folder-input").dispatchEvent(new notImpl.window.Event("change"));
-  await until(() => notImpl.$("files-status").textContent.includes("Uploaded 4 files to /ext"), "notImpl fallback complete");
+  await until(
+    () => notImpl.$("files-status").textContent.includes("Uploaded 4 files to /ext"),
+    "notImpl fallback complete",
+  );
 
   const notImplStats = summarizeRestoreRpcs(notImpl.flipper.received.slice(startNotImpl));
   assert.equal(notImplStats.tarExtractCalls, 1, "attempted tarExtract once");
   assert.equal(notImplStats.deleteCalls, 1, "cleaned up temp archive before sequential fallback");
   assert.equal(notImplStats.writeCalls, 5, "1 temp archive write + 4 sequential file writes");
-  assert.equal(notImpl.flipper.files.has("/ext/.flipware-ext-upload.tgz"), false, "temp archive deleted");
+  assert.equal(
+    notImpl.flipper.files.has("/ext/.flipware-ext-upload.tgz"),
+    false,
+    "temp archive deleted",
+  );
   assert.equal(new TextDecoder().decode(notImpl.flipper.files.get("/ext/fb/f1.txt")), "one");
   assert.equal(new TextDecoder().decode(notImpl.flipper.files.get("/ext/fb/f4.txt")), "four");
 
@@ -1874,18 +2536,30 @@ test("upload falls back on unimplemented protobufVersion, tarExtract ERROR_NOT_I
     flipperOpts: { protoMajor: 0, protoMinor: 25, tarExtractError: "ERROR_STORAGE_INTERNAL" },
   });
   storageErr.$("connect").click();
-  await until(() => !storageErr.$("explorer").hidden && storageErr.$("file-list").children.length > 0, "storageErr connected");
+  await until(
+    () => !storageErr.$("explorer").hidden && storageErr.$("file-list").children.length > 0,
+    "storageErr connected",
+  );
   const startErr = storageErr.flipper.received.length;
-  Object.defineProperty(storageErr.$("upload-folder-input"), "files", { value: fourFiles, configurable: true });
+  Object.defineProperty(storageErr.$("upload-folder-input"), "files", {
+    value: fourFiles,
+    configurable: true,
+  });
   storageErr.$("upload-folder-input").dispatchEvent(new storageErr.window.Event("change"));
   await until(
-    () => storageErr.$("files-status").className.includes("bad") && !storageErr.$("upload-folder-btn").disabled,
+    () =>
+      storageErr.$("files-status").className.includes("bad") &&
+      !storageErr.$("upload-folder-btn").disabled,
     "storage error reported",
   );
   const errStats = summarizeRestoreRpcs(storageErr.flipper.received.slice(startErr));
   assert.equal(errStats.tarExtractCalls, 1);
   assert.equal(errStats.deleteCalls, 1, "temp archive deleted in finally block on error");
-  assert.equal(storageErr.flipper.files.has("/ext/.flipware-ext-upload.tgz"), false, "temp archive must not remain on /ext");
+  assert.equal(
+    storageErr.flipper.files.has("/ext/.flipware-ext-upload.tgz"),
+    false,
+    "temp archive must not remain on /ext",
+  );
 
   // 4. Low SD freeSpace (< archive + uncompressed bytes) falls back to sequential without tarExtract
   const lowSpace = await openFilesPage({
@@ -1893,11 +2567,20 @@ test("upload falls back on unimplemented protobufVersion, tarExtract ERROR_NOT_I
     flipperOpts: { protoMajor: 0, protoMinor: 25, freeSpace: 50 },
   });
   lowSpace.$("connect").click();
-  await until(() => !lowSpace.$("explorer").hidden && lowSpace.$("file-list").children.length > 0, "lowSpace connected");
+  await until(
+    () => !lowSpace.$("explorer").hidden && lowSpace.$("file-list").children.length > 0,
+    "lowSpace connected",
+  );
   const startLow = lowSpace.flipper.received.length;
-  Object.defineProperty(lowSpace.$("upload-folder-input"), "files", { value: fourFiles, configurable: true });
+  Object.defineProperty(lowSpace.$("upload-folder-input"), "files", {
+    value: fourFiles,
+    configurable: true,
+  });
   lowSpace.$("upload-folder-input").dispatchEvent(new lowSpace.window.Event("change"));
-  await until(() => lowSpace.$("files-status").textContent.includes("Uploaded 4 files to /ext"), "lowSpace fallback complete");
+  await until(
+    () => lowSpace.$("files-status").textContent.includes("Uploaded 4 files to /ext"),
+    "lowSpace fallback complete",
+  );
   const lowStats = summarizeRestoreRpcs(lowSpace.flipper.received.slice(startLow));
   assert.equal(lowStats.tarExtractCalls, 0, "low freeSpace skips tarExtract");
   assert.equal(lowStats.deleteCalls, 0, "no temp archive written when freeSpace is too low");
@@ -1926,7 +2609,10 @@ test("Open in Pulse Plotter hands off device signal from file row and #editor-di
   page.window.__navigateToPlotter = (url) => navigated.push(url);
 
   page.$("connect").click();
-  await until(() => !page.$("explorer").hidden && page.$("file-list").children.length > 0, "connected");
+  await until(
+    () => !page.$("explorer").hidden && page.$("file-list").children.length > 0,
+    "connected",
+  );
 
   // Navigate into /ext/subghz
   const folderBtn = [...page.$("file-list").querySelectorAll("button.entry-link")].find((b) =>
@@ -1935,7 +2621,10 @@ test("Open in Pulse Plotter hands off device signal from file row and #editor-di
   assert.ok(folderBtn, "subghz folder button exists");
   folderBtn.click();
   await until(
-    () => [...page.$("file-list").querySelectorAll("button.action-link")].some((b) => b.textContent === "Open in Pulse Plotter"),
+    () =>
+      [...page.$("file-list").querySelectorAll("button.action-link")].some(
+        (b) => b.textContent === "Open in Pulse Plotter",
+      ),
     "gate.sub listed with Open in Pulse Plotter action",
   );
 
@@ -1958,7 +2647,10 @@ test("Open in Pulse Plotter hands off device signal from file row and #editor-di
     (b) => b.textContent === "Inspect",
   );
   inspectBtn.click();
-  await until(() => page.$("editor-dialog").open && !page.$("waveform-open-plotter").hidden, "editor opened with waveform");
+  await until(
+    () => page.$("editor-dialog").open && !page.$("waveform-open-plotter").hidden,
+    "editor opened with waveform",
+  );
   page.$("waveform-open-plotter").click();
   assert.equal(navigated.length, 2);
   assert.equal(navigated[1], "/pulse-plotter/");
@@ -1987,8 +2679,12 @@ test("debounces editor highlight, gutter, byte-count, and waveform updates while
   await until(() => !$("explorer").hidden && $("file-list").children.length === 1, "connected");
 
   const openInspect = async () => {
-    const subRow = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("garage_door.sub"));
-    const inspectBtn = [...subRow.querySelectorAll(".action-link")].find((b) => b.textContent === "Inspect");
+    const subRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+      tr.textContent.includes("garage_door.sub"),
+    );
+    const inspectBtn = [...subRow.querySelectorAll(".action-link")].find(
+      (b) => b.textContent === "Inspect",
+    );
     inspectBtn.click();
     await until(() => $("editor-dialog").hasAttribute("open"), "sub editor opened");
   };
@@ -2038,12 +2734,19 @@ test("debounces editor highlight, gutter, byte-count, and waveform updates while
     $("editor-textarea").dispatchEvent(new window.Event("input"));
   }
   assert.equal($("editor-dirty").hidden, false, "dirty badge updates synchronously");
-  assert.equal($("editor-code-wrap").dataset.highlightPending, "true", "highlight pending during debounce");
+  assert.equal(
+    $("editor-code-wrap").dataset.highlightPending,
+    "true",
+    "highlight pending during debounce",
+  );
   assert.equal($("editor-meta").textContent, initialMeta, "byte count deferred until debounce");
   assert.equal(highlightRenders, 0, "no synchronous highlight rebuild on burst");
   assert.equal(gutterUpdates, 0, "no synchronous gutter rebuild on burst");
 
-  await until(() => $("editor-code-wrap").dataset.highlightPending === undefined, "debounced flush completed");
+  await until(
+    () => $("editor-code-wrap").dataset.highlightPending === undefined,
+    "debounced flush completed",
+  );
   assert.equal(highlightRenders, 1, "burst coalesced into a single highlight render");
   assert.equal(gutterUpdates, 0, "gutter rebuild skipped when line count is unchanged");
   assert.equal($("waveform-meta").textContent, "RAW · 433.92 MHz · OOK 650 · 6 pulses");
@@ -2054,7 +2757,10 @@ test("debounces editor highlight, gutter, byte-count, and waveform updates while
   const multiLineSub = rawSub + "\nRAW_Data: 256 -256";
   $("editor-textarea").value = multiLineSub;
   $("editor-textarea").dispatchEvent(new window.Event("input"));
-  await until(() => $("editor-code-wrap").dataset.highlightPending === undefined, "multiline debounced flush");
+  await until(
+    () => $("editor-code-wrap").dataset.highlightPending === undefined,
+    "multiline debounced flush",
+  );
   assert.equal(highlightRenders, 2);
   assert.equal(gutterUpdates, 1, "gutter rebuilt when line count changed");
   assert.equal(gutterEl.textContent, "1\n2\n3\n4\n5\n6\n7");
@@ -2069,7 +2775,10 @@ test("debounces editor highlight, gutter, byte-count, and waveform updates while
   ].join("\n");
   $("editor-textarea").value = noPulseSub;
   $("editor-textarea").dispatchEvent(new window.Event("input"));
-  await until(() => $("waveform-stage").hidden === true && $("waveform-empty").hidden === false, "empty waveform shown");
+  await until(
+    () => $("waveform-stage").hidden === true && $("waveform-empty").hidden === false,
+    "empty waveform shown",
+  );
 
   // Saving during a pending debounce writes latest text and cancels pending timer
   const savedSub = rawSub + "\nRAW_Data: 300 -300";
@@ -2078,7 +2787,12 @@ test("debounces editor highlight, gutter, byte-count, and waveform updates while
   $("editor-textarea").dispatchEvent(new window.Event("input"));
   assert.equal($("editor-code-wrap").dataset.highlightPending, "true");
   $("editor-save").click();
-  await until(() => !$("editor-dialog").hasAttribute("open") && $("files-status").textContent.includes("Saved garage_door.sub"), "saved during debounce");
+  await until(
+    () =>
+      !$("editor-dialog").hasAttribute("open") &&
+      $("files-status").textContent.includes("Saved garage_door.sub"),
+    "saved during debounce",
+  );
   assert.equal(new TextDecoder().decode(flipper.files.get("/ext/garage_door.sub")), savedSub);
   assert.equal($("editor-code-wrap").dataset.highlightPending, undefined);
   await new Promise((r) => setTimeout(r, 220));
@@ -2120,7 +2834,9 @@ test("saveEditor flushes pending highlight, byte-count, and waveform updates whe
   await until(() => !$("explorer").hidden && $("file-list").children.length === 1, "connected");
 
   const openEditRow = async (name) => {
-    const row = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes(name));
+    const row = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+      tr.textContent.includes(name),
+    );
     const editBtn = [...row.querySelectorAll(".action-link")].find((b) => b.textContent === "Edit");
     editBtn.click();
     await until(() => $("editor-dialog").hasAttribute("open"), `${name} editor opened`);
@@ -2137,9 +2853,16 @@ test("saveEditor flushes pending highlight, byte-count, and waveform updates whe
   $("editor-save").click();
   await until(() => $("editor-error").textContent.includes("512 KB"), "oversized error shown");
   assert.equal($("editor-dialog").hasAttribute("open"), true, "editor remains open on size error");
-  assert.equal($("editor-code-wrap").dataset.highlightPending, undefined, "highlightPending cleared on size error");
+  assert.equal(
+    $("editor-code-wrap").dataset.highlightPending,
+    undefined,
+    "highlightPending cleared on size error",
+  );
   assert.notEqual($("editor-meta").textContent, initialMeta, "byte count flushed on size error");
-  assert.ok($("editor-highlight-code").textContent.includes("AAAA"), "highlight HTML refreshed on size error");
+  assert.ok(
+    $("editor-highlight-code").textContent.includes("AAAA"),
+    "highlight HTML refreshed on size error",
+  );
 
   // 2. writeFile failure within debounce window flushes pending highlight, byte count, and waveform
   const origHandle = flipper._handle.bind(flipper);
@@ -2156,18 +2879,35 @@ test("saveEditor flushes pending highlight, byte-count, and waveform updates whe
   assert.equal($("editor-code-wrap").dataset.highlightPending, "true");
   $("editor-save").click();
   await until(
-    () => $("editor-error").classList.contains("bad") && !$("editor-error").textContent.includes("512 KB"),
+    () =>
+      $("editor-error").classList.contains("bad") &&
+      !$("editor-error").textContent.includes("512 KB"),
     "write error shown",
   );
-  assert.equal($("editor-dialog").hasAttribute("open"), true, "editor remains open on write failure");
-  assert.equal($("editor-code-wrap").dataset.highlightPending, undefined, "highlightPending cleared on write failure");
+  assert.equal(
+    $("editor-dialog").hasAttribute("open"),
+    true,
+    "editor remains open on write failure",
+  );
+  assert.equal(
+    $("editor-code-wrap").dataset.highlightPending,
+    undefined,
+    "highlightPending cleared on write failure",
+  );
   assert.equal(
     $("editor-meta").textContent,
     `${new TextEncoder().encode(writeFailText).length} B · UTF-8`,
     "byte count flushed on write failure",
   );
-  assert.ok($("editor-highlight-code").textContent.includes("222 -222"), "highlight HTML refreshed on write failure");
-  assert.equal($("waveform-meta").textContent, "RAW · 433.92 MHz · OOK 650 · 6 pulses", "waveform flushed on write failure");
+  assert.ok(
+    $("editor-highlight-code").textContent.includes("222 -222"),
+    "highlight HTML refreshed on write failure",
+  );
+  assert.equal(
+    $("waveform-meta").textContent,
+    "RAW · 433.92 MHz · OOK 650 · 6 pulses",
+    "waveform flushed on write failure",
+  );
 
   // Restore normal write handling and close /ext editor
   flipper._handle = origHandle;
@@ -2179,7 +2919,9 @@ test("saveEditor flushes pending highlight, byte-count, and waveform updates whe
   // 3. /int save confirmation cancelled within debounce window flushes pending highlight, byte count, and waveform
   $("root-int").click();
   await until(
-    () => $("root-int").getAttribute("aria-pressed") === "true" && $("file-list").textContent.includes("abort_int.sub"),
+    () =>
+      $("root-int").getAttribute("aria-pressed") === "true" &&
+      $("file-list").textContent.includes("abort_int.sub"),
     "switched to /int",
   );
   await openEditRow("abort_int.sub");
@@ -2193,15 +2935,30 @@ test("saveEditor flushes pending highlight, byte-count, and waveform updates whe
   await until(() => $("confirm-dialog").hasAttribute("open"), "/int confirm dialog opened");
   $("confirm-cancel").click();
   await until(() => !$("confirm-dialog").hasAttribute("open"), "/int confirm dialog cancelled");
-  assert.equal($("editor-dialog").hasAttribute("open"), true, "editor remains open after cancelling /int confirm");
-  assert.equal($("editor-code-wrap").dataset.highlightPending, undefined, "highlightPending cleared on /int cancel");
+  assert.equal(
+    $("editor-dialog").hasAttribute("open"),
+    true,
+    "editor remains open after cancelling /int confirm",
+  );
+  assert.equal(
+    $("editor-code-wrap").dataset.highlightPending,
+    undefined,
+    "highlightPending cleared on /int cancel",
+  );
   assert.equal(
     $("editor-meta").textContent,
     `${new TextEncoder().encode(intEditedText).length} B · UTF-8`,
     "byte count flushed on /int cancel",
   );
-  assert.ok($("editor-highlight-code").textContent.includes("333 -333"), "highlight HTML refreshed on /int cancel");
-  assert.equal($("waveform-meta").textContent, "RAW · 433.92 MHz · OOK 650 · 6 pulses", "waveform flushed on /int cancel");
+  assert.ok(
+    $("editor-highlight-code").textContent.includes("333 -333"),
+    "highlight HTML refreshed on /int cancel",
+  );
+  assert.equal(
+    $("waveform-meta").textContent,
+    "RAW · 433.92 MHz · OOK 650 · 6 pulses",
+    "waveform flushed on /int cancel",
+  );
 });
 
 test("waveform preview exposes WCAG 2.2 pan buttons, keyboard pulse stepping, Escape dismissal, ARIA, and polite status", async () => {
@@ -2216,8 +2973,12 @@ test("waveform preview exposes WCAG 2.2 pan buttons, keyboard pulse stepping, Es
   await until(() => !$("explorer").hidden && $("file-list").children.length === 1, "connected");
 
   // Open inspect-only .ask.raw file
-  const row = [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes("capture.ask.raw"));
-  const inspectBtn = [...row.querySelectorAll(".action-link")].find((b) => b.textContent === "Inspect");
+  const row = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("capture.ask.raw"),
+  );
+  const inspectBtn = [...row.querySelectorAll(".action-link")].find(
+    (b) => b.textContent === "Inspect",
+  );
   inspectBtn.click();
 
   await until(() => $("editor-dialog").hasAttribute("open"), "ask.raw dialog opened");
@@ -2232,12 +2993,20 @@ test("waveform preview exposes WCAG 2.2 pan buttons, keyboard pulse stepping, Es
   assert.ok($("waveform-hint").classList.contains("sr-only"));
 
   const tooltip = $("waveform-tooltip");
-  assert.equal($("waveform-stage").contains(tooltip), false, "readout bar sits outside waveform-stage");
+  assert.equal(
+    $("waveform-stage").contains(tooltip),
+    false,
+    "readout bar sits outside waveform-stage",
+  );
   assert.equal(tooltip.getAttribute("role"), null, "readout bar avoids hover live-region spam");
   assert.equal(tooltip.getAttribute("aria-live"), null);
 
   const statusEl = $("waveform-status");
-  assert.equal($("editor-dialog").contains(statusEl), true, "status live region lives inside editor-dialog");
+  assert.equal(
+    $("editor-dialog").contains(statusEl),
+    true,
+    "status live region lives inside editor-dialog",
+  );
   assert.equal(statusEl.getAttribute("role"), "status");
   assert.equal(statusEl.getAttribute("aria-live"), "polite");
   assert.equal(statusEl.getAttribute("aria-atomic"), "true");
@@ -2260,34 +3029,54 @@ test("waveform preview exposes WCAG 2.2 pan buttons, keyboard pulse stepping, Es
   assert.match(statusEl.textContent, /^Panned to \d+%$/);
 
   // Keyboard pulse stepping on inspect-only file (SC 2.1.1)
-  canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "]", bubbles: true, cancelable: true }));
+  canvas.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "]", bubbles: true, cancelable: true }),
+  );
   assert.equal(tooltip.hidden, false, "readout visible after stepping to first pulse");
   assert.equal($("waveform-tooltip-text").textContent, "Pulse 1 of 12 · High +500 µs");
   assert.equal($("waveform-tooltip-dot").classList.contains("is-high"), true);
   assert.equal(statusEl.textContent, "Pulse 1 of 12, high, +500 µs");
 
-  canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "]", bubbles: true, cancelable: true }));
+  canvas.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "]", bubbles: true, cancelable: true }),
+  );
   assert.equal($("waveform-tooltip-text").textContent, "Pulse 2 of 12 · Low -500 µs");
   assert.equal($("waveform-tooltip-dot").classList.contains("is-low"), true);
 
-  canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
+  canvas.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }),
+  );
   assert.equal($("waveform-tooltip-text").textContent, "Pulse 12 of 12 · Low -700 µs");
 
   // Debounced announcePolite routes to the active modal polite live region inside #editor-dialog
   await until(
-    () => $("editor-dialog").querySelector('[data-a11y-announce="polite"]')?.textContent === "Pulse 12 of 12, low, -700 µs",
+    () =>
+      $("editor-dialog").querySelector('[data-a11y-announce="polite"]')?.textContent ===
+      "Pulse 12 of 12, low, -700 µs",
     "debounced polite announcement",
   );
 
   // First Escape dismisses pulse readout without closing #editor-dialog (SC 1.4.13)
-  const firstEsc = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  const firstEsc = new window.KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  });
   canvas.dispatchEvent(firstEsc);
   assert.equal(firstEsc.defaultPrevented, true, "first Escape is consumed to dismiss readout");
   assert.equal(tooltip.hidden, true, "readout hidden after first Escape");
-  assert.equal($("editor-dialog").hasAttribute("open"), true, "editor dialog stays open on first Escape");
+  assert.equal(
+    $("editor-dialog").hasAttribute("open"),
+    true,
+    "editor dialog stays open on first Escape",
+  );
 
   // Second Escape is not consumed so dialog cancel closes the modal
-  const secondEsc = new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  const secondEsc = new window.KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  });
   canvas.dispatchEvent(secondEsc);
   assert.equal(secondEsc.defaultPrevented, false, "second Escape bubbles to close dialog");
   $("editor-dialog").dispatchEvent(new window.Event("cancel", { cancelable: true }));
@@ -2311,7 +3100,10 @@ test("Refresh button reloads current directory and storage info while preserving
 
   $("refresh-btn").focus();
   $("refresh-btn").click();
-  await until(() => $("file-list").textContent.includes("added_externally.txt") && !$("refresh-btn").disabled, "refreshed listing");
+  await until(
+    () => $("file-list").textContent.includes("added_externally.txt") && !$("refresh-btn").disabled,
+    "refreshed listing",
+  );
 
   const rpcs = flipper.received.slice(beforeRpcCount).map((m) => m.content);
   assert.ok(rpcs.includes("storageInfoRequest"), "refresh requests updated storage info");
@@ -2333,8 +3125,16 @@ test("Hidden files toggle filters dotfiles, scopes select-all, prunes selection,
   const toggleBtn = $("toggle-hidden-btn");
   assert.equal(toggleBtn.dataset.focusKey, "toolbar:toggle-hidden-btn");
   assert.equal(toggleBtn.getAttribute("aria-pressed"), "false");
-  assert.equal($("file-list").textContent.includes(".secret.txt"), false, "dotfiles hidden by default");
-  assert.equal($("file-list").textContent.includes(".hidden_dir"), false, "dotdirs hidden by default");
+  assert.equal(
+    $("file-list").textContent.includes(".secret.txt"),
+    false,
+    "dotfiles hidden by default",
+  );
+  assert.equal(
+    $("file-list").textContent.includes(".hidden_dir"),
+    false,
+    "dotdirs hidden by default",
+  );
 
   // #select-all selects only visible items (subghz/ and readme.txt)
   $("select-all").checked = true;
@@ -2345,8 +3145,16 @@ test("Hidden files toggle filters dotfiles, scopes select-all, prunes selection,
   toggleBtn.click();
   assert.equal(toggleBtn.getAttribute("aria-pressed"), "true");
   assert.equal(window.localStorage.getItem("flipware.files.showHidden"), "true");
-  assert.equal($("file-list").textContent.includes(".secret.txt"), true, "hidden file visible when enabled");
-  assert.equal($("file-list").textContent.includes(".hidden_dir/"), true, "hidden dir visible when enabled");
+  assert.equal(
+    $("file-list").textContent.includes(".secret.txt"),
+    true,
+    "hidden file visible when enabled",
+  );
+  assert.equal(
+    $("file-list").textContent.includes(".hidden_dir/"),
+    true,
+    "hidden dir visible when enabled",
+  );
   assert.equal($("select-all").checked, false);
   assert.equal($("select-all").indeterminate, true);
 
@@ -2365,10 +3173,19 @@ test("Hidden files toggle filters dotfiles, scopes select-all, prunes selection,
 
   // Folder containing only dotfiles shows a hidden-items hint rather than claiming empty
   $("root-int").click();
-  await until(() => $("root-int").getAttribute("aria-pressed") === "true" && $("dropzone").textContent.endsWith("to /int") && !$("toggle-hidden-btn").disabled, "on /int");
+  await until(
+    () =>
+      $("root-int").getAttribute("aria-pressed") === "true" &&
+      $("dropzone").textContent.endsWith("to /int") &&
+      !$("toggle-hidden-btn").disabled,
+    "on /int",
+  );
   const emptyRow = $("file-list").querySelector("tr.empty-row");
   assert.ok(emptyRow, "empty-row rendered on /int with only dotfiles");
-  assert.match(emptyRow.textContent, /No visible items \(1 hidden item\)\. Enable Hidden files to view them\./);
+  assert.match(
+    emptyRow.textContent,
+    /No visible items \(1 hidden item\)\. Enable Hidden files to view them\./,
+  );
   assert.equal($("select-all").disabled, true);
 
   // Reloading with localStorage showHidden="true" restores pressed state and shows dotfiles immediately
@@ -2377,7 +3194,10 @@ test("Hidden files toggle filters dotfiles, scopes select-all, prunes selection,
     beforeInit: (w) => w.localStorage.setItem("flipware.files.showHidden", "true"),
   });
   page2.$("connect").click();
-  await until(() => !page2.$("explorer").hidden && page2.$("file-list").children.length > 0, "page2 connected");
+  await until(
+    () => !page2.$("explorer").hidden && page2.$("file-list").children.length > 0,
+    "page2 connected",
+  );
   assert.equal(page2.$("toggle-hidden-btn").getAttribute("aria-pressed"), "true");
   assert.equal(page2.$("file-list").textContent.includes(".secret.txt"), true);
 
@@ -2394,7 +3214,10 @@ test("Hidden files toggle filters dotfiles, scopes select-all, prunes selection,
     },
   });
   page3.$("connect").click();
-  await until(() => !page3.$("explorer").hidden && page3.$("file-list").children.length > 0, "page3 connected with blocked storage");
+  await until(
+    () => !page3.$("explorer").hidden && page3.$("file-list").children.length > 0,
+    "page3 connected with blocked storage",
+  );
   assert.equal(page3.$("toggle-hidden-btn").getAttribute("aria-pressed"), "false");
   page3.$("toggle-hidden-btn").click();
   assert.equal(page3.$("toggle-hidden-btn").getAttribute("aria-pressed"), "true");
@@ -2404,12 +3227,20 @@ test("persists last directory in localStorage and safely falls back to /ext when
   // 1. Navigating saves path to localStorage
   const page1 = await openFilesPage({ seed: seedSampleSd });
   page1.$("connect").click();
-  await until(() => !page1.$("explorer").hidden && page1.$("file-list").children.length > 0, "page1 connected");
+  await until(
+    () => !page1.$("explorer").hidden && page1.$("file-list").children.length > 0,
+    "page1 connected",
+  );
   assert.equal(page1.window.localStorage.getItem("flipware.files.lastPath"), "/ext");
 
-  const subghzBtn = [...page1.window.document.querySelectorAll(".entry-link")].find((b) => b.textContent === "subghz/");
+  const subghzBtn = [...page1.window.document.querySelectorAll(".entry-link")].find(
+    (b) => b.textContent === "subghz/",
+  );
   subghzBtn.click();
-  await until(() => page1.$("dropzone").textContent.includes("/ext/subghz"), "navigated to /ext/subghz");
+  await until(
+    () => page1.$("dropzone").textContent.includes("/ext/subghz"),
+    "navigated to /ext/subghz",
+  );
   assert.equal(page1.window.localStorage.getItem("flipware.files.lastPath"), "/ext/subghz");
 
   // 2. Reconnecting restores saved /ext/subghz path
@@ -2418,7 +3249,10 @@ test("persists last directory in localStorage and safely falls back to /ext when
     beforeInit: (w) => w.localStorage.setItem("flipware.files.lastPath", "/ext/subghz"),
   });
   page2.$("connect").click();
-  await until(() => !page2.$("explorer").hidden && page2.$("dropzone").textContent.endsWith("to /ext/subghz"), "restored /ext/subghz");
+  await until(
+    () => !page2.$("explorer").hidden && page2.$("dropzone").textContent.endsWith("to /ext/subghz"),
+    "restored /ext/subghz",
+  );
   assert.equal(page2.$("root-ext").getAttribute("aria-pressed"), "true");
   assert.ok(page2.$("file-list").textContent.includes("garage_door.sub"));
 
@@ -2428,7 +3262,10 @@ test("persists last directory in localStorage and safely falls back to /ext when
     beforeInit: (w) => w.localStorage.setItem("flipware.files.lastPath", "/int"),
   });
   pageInt.$("connect").click();
-  await until(() => !pageInt.$("explorer").hidden && pageInt.$("dropzone").textContent.endsWith("to /int"), "restored /int");
+  await until(
+    () => !pageInt.$("explorer").hidden && pageInt.$("dropzone").textContent.endsWith("to /int"),
+    "restored /int",
+  );
   assert.equal(pageInt.$("root-int").getAttribute("aria-pressed"), "true");
   assert.match(pageInt.$("d-storage").textContent, /Internal: .* free/);
 
@@ -2438,7 +3275,12 @@ test("persists last directory in localStorage and safely falls back to /ext when
     beforeInit: (w) => w.localStorage.setItem("flipware.files.lastPath", "/ext/does_not_exist"),
   });
   pageStale.$("connect").click();
-  await until(() => !pageStale.$("explorer").hidden && pageStale.$("file-list").textContent.includes("readme.txt"), "fallback to /ext");
+  await until(
+    () =>
+      !pageStale.$("explorer").hidden &&
+      pageStale.$("file-list").textContent.includes("readme.txt"),
+    "fallback to /ext",
+  );
   assert.equal(pageStale.$("explorer").hidden, false, "stays connected after stale path fallback");
   assert.equal(pageStale.$("connect-status").textContent, "Connected.");
   assert.equal(pageStale.$("dropzone").textContent, "Drop files or folders here to upload to /ext");
@@ -2450,9 +3292,17 @@ test("persists last directory in localStorage and safely falls back to /ext when
     beforeInit: (w) => w.localStorage.setItem("flipware.files.lastPath", "/ext/../int"),
   });
   pageInvalid.$("connect").click();
-  await until(() => !pageInvalid.$("explorer").hidden && pageInvalid.$("file-list").textContent.includes("readme.txt"), "invalid path defaults to /ext");
+  await until(
+    () =>
+      !pageInvalid.$("explorer").hidden &&
+      pageInvalid.$("file-list").textContent.includes("readme.txt"),
+    "invalid path defaults to /ext",
+  );
   assert.equal(pageInvalid.$("root-ext").getAttribute("aria-pressed"), "true");
-  assert.equal(pageInvalid.$("dropzone").textContent, "Drop files or folders here to upload to /ext");
+  assert.equal(
+    pageInvalid.$("dropzone").textContent,
+    "Drop files or folders here to upload to /ext",
+  );
 });
 
 test("supports scoped ArrowUp, ArrowDown, Enter, and Backspace table navigation without hijacking open dialogs or action buttons", async () => {
@@ -2472,12 +3322,20 @@ test("supports scoped ArrowUp, ArrowDown, Enter, and Backspace table navigation 
   firstCb.focus();
   assert.equal(doc.activeElement, firstCb);
 
-  const downEvt = new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+  const downEvt = new window.KeyboardEvent("keydown", {
+    key: "ArrowDown",
+    bubbles: true,
+    cancelable: true,
+  });
   firstCb.dispatchEvent(downEvt);
   assert.equal(downEvt.defaultPrevented, true);
   assert.equal(doc.activeElement, secondCb, "ArrowDown moves focus to next row");
 
-  const upEvt = new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true });
+  const upEvt = new window.KeyboardEvent("keydown", {
+    key: "ArrowUp",
+    bubbles: true,
+    cancelable: true,
+  });
   secondCb.dispatchEvent(upEvt);
   assert.equal(upEvt.defaultPrevented, true);
   assert.equal(doc.activeElement, firstCb, "ArrowUp moves focus to previous row");
@@ -2485,14 +3343,22 @@ test("supports scoped ArrowUp, ArrowDown, Enter, and Backspace table navigation 
   // Enter on an action button must NOT hijack it to activate .entry-link
   const subghzRenameBtn = doc.querySelector('[data-focus-key="entry:/ext/subghz:rename"]');
   subghzRenameBtn.focus();
-  const actionEnterEvt = new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+  const actionEnterEvt = new window.KeyboardEvent("keydown", {
+    key: "Enter",
+    bubbles: true,
+    cancelable: true,
+  });
   subghzRenameBtn.dispatchEvent(actionEnterEvt);
   assert.equal(actionEnterEvt.defaultPrevented, false, "Enter on action button is not hijacked");
   assert.equal($("dropzone").textContent, "Drop files or folders here to upload to /ext");
 
   // Enter on row checkbox activates primary .entry-link and navigates into /ext/subghz
   firstCb.focus();
-  const enterDirEvt = new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+  const enterDirEvt = new window.KeyboardEvent("keydown", {
+    key: "Enter",
+    bubbles: true,
+    cancelable: true,
+  });
   firstCb.dispatchEvent(enterDirEvt);
   assert.equal(enterDirEvt.defaultPrevented, true);
   await until(() => $("dropzone").textContent.endsWith("to /ext/subghz"), "Enter opened subghz/");
@@ -2500,7 +3366,11 @@ test("supports scoped ArrowUp, ArrowDown, Enter, and Backspace table navigation 
   // Open a dialog: Backspace and ArrowDown must be ignored while <dialog open> is active
   $("mkdir-btn").click();
   assert.equal($("mkdir-dialog").hasAttribute("open"), true);
-  const dialogBackEvt = new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
+  const dialogBackEvt = new window.KeyboardEvent("keydown", {
+    key: "Backspace",
+    bubbles: true,
+    cancelable: true,
+  });
   table.dispatchEvent(dialogBackEvt);
   assert.equal(dialogBackEvt.defaultPrevented, false, "Backspace ignored when dialog is open");
   assert.equal($("dropzone").textContent, "Drop files or folders here to upload to /ext/subghz");
@@ -2510,15 +3380,984 @@ test("supports scoped ArrowUp, ArrowDown, Enter, and Backspace table navigation 
   // Backspace while focused inside #file-list navigates to parent folder /ext
   const parentLink = doc.querySelector('[data-focus-key="entry:..:open"]');
   parentLink.focus();
-  const backEvt = new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
+  const backEvt = new window.KeyboardEvent("keydown", {
+    key: "Backspace",
+    bubbles: true,
+    cancelable: true,
+  });
   parentLink.dispatchEvent(backEvt);
   assert.equal(backEvt.defaultPrevented, true);
-  await until(() => $("dropzone").textContent.endsWith("to /ext"), "Backspace navigated to parent /ext");
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext"),
+    "Backspace navigated to parent /ext",
+  );
 
   // Backspace at root /ext does nothing
   const rootFirstCb = rows()[0].querySelector('input[type="checkbox"]');
   rootFirstCb.focus();
-  const rootBackEvt = new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
+  const rootBackEvt = new window.KeyboardEvent("keydown", {
+    key: "Backspace",
+    bubbles: true,
+    cancelable: true,
+  });
   rootFirstCb.dispatchEvent(rootBackEvt);
   assert.equal(rootBackEvt.defaultPrevented, false, "Backspace at root is a no-op");
+});
+
+test("select-all toggles update checkboxes and row-selected in place without rebuilding rows", async () => {
+  const { window, $ } = await openFilesPage({ seed: seedSampleSd });
+  const doc = window.document;
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Navigate into /ext/subghz so a parent ".." row (without checkbox) is present
+  const subghzBtn = [...doc.querySelectorAll(".entry-link")].find(
+    (b) => b.textContent === "subghz/",
+  );
+  subghzBtn.click();
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext/subghz"),
+    "navigated to /ext/subghz",
+  );
+
+  const initialRows = [...$("file-list").querySelectorAll("tr")];
+  const initialCbs = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
+  assert.equal(initialRows.length, 4, "parent .. row + 3 entries");
+  assert.equal(initialCbs.length, 3, "3 entry checkboxes (parent row has none)");
+  assert.equal(initialRows[0].querySelector('input[type="checkbox"]'), null);
+
+  // Select all
+  $("select-all").checked = true;
+  $("select-all").dispatchEvent(new window.Event("change"));
+
+  const rowsAfterSelect = [...$("file-list").querySelectorAll("tr")];
+  const cbsAfterSelect = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
+  assert.equal(rowsAfterSelect.length, initialRows.length);
+  for (let i = 0; i < initialRows.length; i++) {
+    assert.strictEqual(
+      rowsAfterSelect[i],
+      initialRows[i],
+      `row ${i} element reference preserved on select-all`,
+    );
+  }
+  for (let i = 0; i < initialCbs.length; i++) {
+    assert.strictEqual(
+      cbsAfterSelect[i],
+      initialCbs[i],
+      `checkbox ${i} element reference preserved on select-all`,
+    );
+    assert.equal(cbsAfterSelect[i].checked, true);
+    assert.equal(cbsAfterSelect[i].closest("tr").classList.contains("row-selected"), true);
+  }
+  assert.equal(
+    initialRows[0].classList.contains("row-selected"),
+    false,
+    "parent .. row is skipped",
+  );
+  assert.equal($("delete-selected-btn").hidden, false);
+  assert.equal($("delete-selected-btn").textContent, "Delete selected (3)");
+
+  // Deselect all
+  $("select-all").checked = false;
+  $("select-all").dispatchEvent(new window.Event("change"));
+
+  const rowsAfterDeselect = [...$("file-list").querySelectorAll("tr")];
+  const cbsAfterDeselect = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
+  for (let i = 0; i < initialRows.length; i++) {
+    assert.strictEqual(
+      rowsAfterDeselect[i],
+      initialRows[i],
+      `row ${i} element reference preserved on deselect-all`,
+    );
+  }
+  for (let i = 0; i < initialCbs.length; i++) {
+    assert.strictEqual(
+      cbsAfterDeselect[i],
+      initialCbs[i],
+      `checkbox ${i} element reference preserved on deselect-all`,
+    );
+    assert.equal(cbsAfterDeselect[i].checked, false);
+    assert.equal(cbsAfterDeselect[i].closest("tr").classList.contains("row-selected"), false);
+  }
+  assert.equal($("delete-selected-btn").hidden, true);
+});
+
+test("read-only runBusy download disables controls in place and preserves row element references", async () => {
+  const { window, $, flipper, downloads } = await openFilesPage({ seed: seedSampleSd });
+  const doc = window.document;
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const initialRows = [...$("file-list").querySelectorAll("tr")];
+  const initialCbs = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
+  const dlBtn = doc.querySelector('[data-focus-key="entry:/ext/readme.txt:download"]');
+  assert.ok(dlBtn);
+
+  // Hold storageReadRequest to inspect DOM mid-flight while busy
+  const origHandle = flipper._handle.bind(flipper);
+  let releaseRead = null;
+  flipper._handle = (m) => {
+    if (m.content === "storageReadRequest" && !releaseRead) {
+      releaseRead = () => origHandle(m);
+      return;
+    }
+    return origHandle(m);
+  };
+
+  dlBtn.focus();
+  dlBtn.click();
+  await until(() => releaseRead !== null, "storageReadRequest intercepted");
+
+  // While busy: same row/input references, all controls disabled in place
+  const busyRows = [...$("file-list").querySelectorAll("tr")];
+  const busyCbs = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
+  assert.equal(busyRows.length, initialRows.length);
+  for (let i = 0; i < initialRows.length; i++) {
+    assert.strictEqual(busyRows[i], initialRows[i], `row ${i} preserved while download is busy`);
+  }
+  for (let i = 0; i < initialCbs.length; i++) {
+    assert.strictEqual(busyCbs[i], initialCbs[i], `checkbox ${i} preserved while download is busy`);
+  }
+  for (const el of $("file-list").querySelectorAll("button, input")) {
+    assert.equal(el.disabled, true, "row controls disabled while busy");
+  }
+  assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true);
+
+  // Release download and verify completion preserves exact references and focus
+  releaseRead();
+  await until(() => downloads.length === 1 && !dlBtn.disabled, "download finished");
+
+  const afterRows = [...$("file-list").querySelectorAll("tr")];
+  const afterCbs = [...$("file-list").querySelectorAll('input[type="checkbox"]')];
+  for (let i = 0; i < initialRows.length; i++) {
+    assert.strictEqual(afterRows[i], initialRows[i], `row ${i} preserved after read-only download`);
+  }
+  for (let i = 0; i < initialCbs.length; i++) {
+    assert.strictEqual(
+      afterCbs[i],
+      initialCbs[i],
+      `checkbox ${i} preserved after read-only download`,
+    );
+  }
+  for (const el of $("file-list").querySelectorAll("button, input")) {
+    assert.equal(el.disabled, false, "row controls re-enabled after download");
+  }
+  assert.equal(
+    doc.querySelector('.crumb-btn[aria-current="location"]').disabled,
+    true,
+    "current breadcrumb stays disabled",
+  );
+  assert.strictEqual(doc.activeElement, dlBtn, "focus restored to exact same download button node");
+});
+
+test("navigateTo and switchRoot disable controls in place while busy, rebuild once on success, and recover in place on error", async () => {
+  const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
+  const doc = window.document;
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Navigate into /ext/subghz first so we have both ancestor and current breadcrumbs
+  const subghzBtn = [...doc.querySelectorAll(".entry-link")].find(
+    (b) => b.textContent === "subghz/",
+  );
+  subghzBtn.click();
+  await until(() => $("dropzone").textContent.endsWith("to /ext/subghz"), "in /ext/subghz");
+
+  const origHandle = flipper._handle.bind(flipper);
+  let mode = "passthrough";
+  let releasePending = null;
+  let listBuildCount = 0;
+  const origReplaceChildren = window.Element.prototype.replaceChildren;
+  $("file-list").replaceChildren = function (...args) {
+    listBuildCount++;
+    return origReplaceChildren.apply(this, args);
+  };
+
+  flipper._handle = (m) => {
+    if (m.content === "storageListRequest") {
+      if (mode === "hold") {
+        releasePending = () => origHandle(m);
+        return;
+      }
+      if (mode === "fail") {
+        flipper._reply(m.commandId, { empty: {} }, { status: 1 });
+        return;
+      }
+    }
+    return origHandle(m);
+  };
+
+  // 1. navigateTo success: disables in place while loading, rebuilds exactly once after loadDirectory resolves
+  const rowsBeforeNav = [...$("file-list").querySelectorAll("tr")];
+  const extCrumb = doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext"]');
+  const subghzCrumb = doc.querySelector('.crumb-btn[aria-current="location"]');
+  assert.equal(extCrumb.disabled, false);
+  assert.equal(subghzCrumb.disabled, true);
+
+  listBuildCount = 0;
+  mode = "hold";
+  releasePending = null;
+  const capturedBtn = [...doc.querySelectorAll(".entry-link")].find(
+    (b) => b.textContent === "captured/",
+  );
+  capturedBtn.click();
+  await until(() => releasePending !== null, "navigateTo list request held");
+
+  assert.equal(listBuildCount, 0, "navigateTo does not rebuild table while busy");
+  const rowsWhileNavBusy = [...$("file-list").querySelectorAll("tr")];
+  assert.equal(rowsWhileNavBusy.length, rowsBeforeNav.length);
+  for (let i = 0; i < rowsBeforeNav.length; i++) {
+    assert.strictEqual(
+      rowsWhileNavBusy[i],
+      rowsBeforeNav[i],
+      `row ${i} preserved while navigateTo is busy`,
+    );
+  }
+  assert.equal(extCrumb.disabled, true, "ancestor breadcrumb disabled while navigateTo is busy");
+  assert.equal(subghzCrumb.disabled, true, "current breadcrumb stays disabled while busy");
+  for (const el of $("file-list").querySelectorAll("button, input")) {
+    assert.equal(el.disabled, true, "row controls disabled while navigateTo is busy");
+  }
+
+  mode = "passthrough";
+  releasePending();
+  await until(
+    () =>
+      $("dropzone").textContent.endsWith("to /ext/subghz/captured") && !$("refresh-btn").disabled,
+    "navigated to /ext/subghz/captured",
+  );
+  assert.equal(
+    listBuildCount,
+    1,
+    "navigateTo rebuilds table exactly once after loadDirectory resolves",
+  );
+  assert.equal(doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext"]').disabled, false);
+  assert.equal(doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext/subghz"]').disabled, false);
+  assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true);
+
+  // 2. navigateTo error: re-enables existing controls in place without rebuilding table
+  const rowsBeforeNavErr = [...$("file-list").querySelectorAll("tr")];
+  listBuildCount = 0;
+  mode = "fail";
+  doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext/subghz"]').click();
+  await until(
+    () => $("files-status").classList.contains("bad") && !$("refresh-btn").disabled,
+    "navigateTo error handled",
+  );
+
+  assert.equal(listBuildCount, 0, "failed navigateTo does not rebuild table");
+  const rowsAfterNavErr = [...$("file-list").querySelectorAll("tr")];
+  for (let i = 0; i < rowsBeforeNavErr.length; i++) {
+    assert.strictEqual(
+      rowsAfterNavErr[i],
+      rowsBeforeNavErr[i],
+      `row ${i} preserved after failed navigateTo`,
+    );
+  }
+  assert.equal(
+    doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext/subghz"]').disabled,
+    false,
+    "ancestor breadcrumb re-enabled after failed navigateTo",
+  );
+  assert.equal(
+    doc.querySelector('.crumb-btn[aria-current="location"]').disabled,
+    true,
+    "current breadcrumb stays disabled after failed navigateTo",
+  );
+  for (const el of $("file-list").querySelectorAll("button, input")) {
+    assert.equal(el.disabled, false, "row controls re-enabled after failed navigateTo");
+  }
+
+  // 3. switchRoot error: restores state.root and re-enables controls in place without rebuilding table
+  listBuildCount = 0;
+  mode = "fail";
+  $("root-int").click();
+  await until(
+    () => $("files-status").classList.contains("bad") && !$("root-ext").disabled,
+    "switchRoot error handled",
+  );
+
+  assert.equal(listBuildCount, 0, "failed switchRoot does not rebuild table");
+  assert.equal(
+    $("root-ext").getAttribute("aria-pressed"),
+    "true",
+    "root restored to /ext after failed switchRoot",
+  );
+  assert.equal($("root-int").getAttribute("aria-pressed"), "false");
+  const rowsAfterRootErr = [...$("file-list").querySelectorAll("tr")];
+  for (let i = 0; i < rowsBeforeNavErr.length; i++) {
+    assert.strictEqual(
+      rowsAfterRootErr[i],
+      rowsBeforeNavErr[i],
+      `row ${i} preserved after failed switchRoot`,
+    );
+  }
+  assert.equal(
+    doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext"]').disabled,
+    false,
+    "ancestor breadcrumb re-enabled after failed switchRoot",
+  );
+  assert.equal(
+    doc.querySelector('.crumb-btn[aria-current="location"]').disabled,
+    true,
+    "current breadcrumb stays disabled after failed switchRoot",
+  );
+
+  // 4. switchRoot success: disables controls in place while busy, then rebuilds once
+  listBuildCount = 0;
+  mode = "hold";
+  releasePending = null;
+  $("root-int").click();
+  await until(() => releasePending !== null, "switchRoot list request held");
+
+  assert.equal(listBuildCount, 0, "switchRoot does not rebuild table while busy");
+  for (let i = 0; i < rowsBeforeNavErr.length; i++) {
+    assert.strictEqual(
+      $("file-list").querySelectorAll("tr")[i],
+      rowsBeforeNavErr[i],
+      `row ${i} preserved while switchRoot is busy`,
+    );
+  }
+  assert.equal(doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext"]').disabled, true);
+  assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true);
+  for (const el of $("file-list").querySelectorAll("button, input")) {
+    assert.equal(el.disabled, true, "row controls disabled while switchRoot is busy");
+  }
+
+  mode = "passthrough";
+  releasePending();
+  await until(
+    () => $("dropzone").textContent.endsWith("to /int") && !$("refresh-btn").disabled,
+    "switched to /int",
+  );
+  assert.equal(
+    listBuildCount,
+    1,
+    "switchRoot rebuilds table exactly once after loadDirectory resolves",
+  );
+  assert.equal($("root-int").getAttribute("aria-pressed"), "true");
+  assert.equal(doc.querySelector('.crumb-btn[aria-current="location"]').disabled, true);
+});
+
+test("announces polite directory status for refresh, repeated refresh, hidden toggle, navigation, Backspace, and root switches", async () => {
+  const seedDirectoryStates = (flipper) => {
+    seedSampleSd(flipper);
+    flipper.dirs.add("/ext/empty_dir");
+    flipper.dirs.add("/ext/single_dir");
+    flipper.files.set("/ext/single_dir/one.txt", new TextEncoder().encode("one"));
+    flipper.dirs.add("/ext/hidden_only");
+    flipper.files.set("/ext/hidden_only/.dot1", new TextEncoder().encode("1"));
+    flipper.files.set("/ext/hidden_only/.dot2", new TextEncoder().encode("2"));
+    flipper.files.set("/ext/.secret.txt", new TextEncoder().encode("hidden"));
+    flipper.dirs.add("/ext/.hidden_dir");
+  };
+
+  const { window, $ } = await openFilesPage({ seed: seedDirectoryStates });
+  const doc = window.document;
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Initial connection must not emit a polite directory announcement
+  const initialPolite = $("a11y-announce-polite");
+  assert.equal(
+    initialPolite ? initialPolite.textContent : "",
+    "",
+    "no polite directory announcement on initial connect",
+  );
+
+  // 1. Refresh announces current path and visible item count while preserving focus
+  $("refresh-btn").focus();
+  $("refresh-btn").click();
+  await until(
+    () =>
+      !$("refresh-btn").disabled &&
+      $("a11y-announce-polite")?.textContent === "Refreshed /ext. 5 items.",
+    "first refresh announced",
+  );
+  const politeEl = $("a11y-announce-polite");
+  assert.equal(politeEl.getAttribute("role"), "status");
+  assert.equal(politeEl.getAttribute("aria-live"), "polite");
+  assert.equal(politeEl.getAttribute("aria-atomic"), "true");
+  assert.equal(doc.activeElement, $("refresh-btn"), "focus preserved on #refresh-btn");
+
+  // Repeated refresh with unchanged contents still forces a clear-and-rewrite announcement
+  const refreshMutations = [];
+  const refreshObserver = new window.MutationObserver(() => {
+    refreshMutations.push(politeEl.textContent);
+  });
+  refreshObserver.observe(politeEl, { childList: true, characterData: true, subtree: true });
+  $("refresh-btn").click();
+  await until(
+    () =>
+      !$("refresh-btn").disabled &&
+      refreshMutations.includes("") &&
+      politeEl.textContent === "Refreshed /ext. 5 items.",
+    "repeated refresh forced re-announcement",
+  );
+  refreshObserver.disconnect();
+  assert.deepEqual(
+    refreshMutations.slice(-2),
+    ["", "Refreshed /ext. 5 items."],
+    "forced refresh clears then rewrites status text",
+  );
+  assert.equal(
+    doc.activeElement,
+    $("refresh-btn"),
+    "focus remains on #refresh-btn after second refresh",
+  );
+
+  // 2. Hidden files toggle announces shown/hidden state, visible count, and deselected hidden items
+  $("toggle-hidden-btn").click();
+  assert.equal(politeEl.textContent, "Hidden files shown. 7 items.");
+
+  // Select 1 hidden item and hide hidden files -> singular deselected count
+  const secretCb = doc.querySelector('[data-focus-key="entry:/ext/.secret.txt:select"]');
+  secretCb.checked = true;
+  secretCb.dispatchEvent(new window.Event("change"));
+  $("toggle-hidden-btn").click();
+  assert.equal(politeEl.textContent, "Hidden files hidden. 5 items. 1 hidden item deselected.");
+
+  // Show hidden files again, select 2 hidden items + 1 visible item, then hide -> plural deselected count
+  $("toggle-hidden-btn").click();
+  assert.equal(politeEl.textContent, "Hidden files shown. 7 items.");
+  for (const key of [
+    "entry:/ext/.secret.txt:select",
+    "entry:/ext/.hidden_dir:select",
+    "entry:/ext/readme.txt:select",
+  ]) {
+    const cb = doc.querySelector(`[data-focus-key="${key}"]`);
+    cb.checked = true;
+    cb.dispatchEvent(new window.Event("change"));
+  }
+  $("toggle-hidden-btn").click();
+  assert.equal(politeEl.textContent, "Hidden files hidden. 5 items. 2 hidden items deselected.");
+
+  // 3. Navigating into a subfolder, pressing Backspace, opening singular/empty/hidden-only folders, and clicking breadcrumb
+  doc.querySelector('[data-focus-key="entry:/ext/subghz:open"]').click();
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext/subghz") && !$("refresh-btn").disabled,
+    "opened /ext/subghz",
+  );
+  assert.equal(politeEl.textContent, "Opened /ext/subghz. 3 items.");
+
+  // Backspace navigates back to parent folder and announces it
+  const parentLink = doc.querySelector('[data-focus-key="entry:..:open"]');
+  parentLink.focus();
+  parentLink.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }),
+  );
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled,
+    "Backspace to /ext",
+  );
+  assert.equal(politeEl.textContent, "Opened /ext. 5 items.");
+
+  // Single-item folder uses singular "1 item."
+  doc.querySelector('[data-focus-key="entry:/ext/single_dir:open"]').click();
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext/single_dir") && !$("refresh-btn").disabled,
+    "opened /ext/single_dir",
+  );
+  assert.equal(politeEl.textContent, "Opened /ext/single_dir. 1 item.");
+  doc.querySelector('[data-focus-key="entry:..:open"]').click();
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled,
+    "parent row from single_dir to /ext",
+  );
+  assert.equal(politeEl.textContent, "Opened /ext. 5 items.");
+
+  // Empty folder announcement matches visible tr.empty-row text
+  doc.querySelector('[data-focus-key="entry:/ext/empty_dir:open"]').click();
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext/empty_dir") && !$("refresh-btn").disabled,
+    "opened /ext/empty_dir",
+  );
+  const emptyRowText = $("file-list").querySelector("tr.empty-row").textContent;
+  assert.equal(emptyRowText, "This folder is empty.");
+  assert.equal(politeEl.textContent, `Opened /ext/empty_dir. ${emptyRowText}`);
+
+  // Parent row ".." navigates back to /ext
+  doc.querySelector('[data-focus-key="entry:..:open"]').click();
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled,
+    "parent row to /ext",
+  );
+  assert.equal(politeEl.textContent, "Opened /ext. 5 items.");
+
+  // Hidden-only folder announcement matches visible tr.empty-row text
+  doc.querySelector('[data-focus-key="entry:/ext/hidden_only:open"]').click();
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext/hidden_only") && !$("refresh-btn").disabled,
+    "opened /ext/hidden_only",
+  );
+  const hiddenOnlyRowText = $("file-list").querySelector("tr.empty-row").textContent;
+  assert.equal(
+    hiddenOnlyRowText,
+    "No visible items (2 hidden items). Enable Hidden files to view them.",
+  );
+  assert.equal(politeEl.textContent, `Opened /ext/hidden_only. ${hiddenOnlyRowText}`);
+
+  // Toggling hidden files inside hidden-only folder reveals items and then restores hidden hint
+  $("toggle-hidden-btn").click();
+  assert.equal(politeEl.textContent, "Hidden files shown. 2 items.");
+  $("toggle-hidden-btn").click();
+  assert.equal(politeEl.textContent, `Hidden files hidden. ${hiddenOnlyRowText}`);
+
+  // Breadcrumb click navigates to /ext and announces it
+  doc.querySelector('[data-focus-key="crumb:/ext"]').click();
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled,
+    "breadcrumb to /ext",
+  );
+  assert.equal(politeEl.textContent, "Opened /ext. 5 items.");
+
+  // 4. Switching storage roots announces root name and item summary
+  $("root-int").click();
+  await until(
+    () => $("root-int").getAttribute("aria-pressed") === "true" && !$("refresh-btn").disabled,
+    "switched to /int",
+  );
+  assert.equal(
+    politeEl.textContent,
+    "Switched to Internal (/int). No visible items (1 hidden item). Enable Hidden files to view them.",
+  );
+
+  $("root-ext").click();
+  await until(
+    () => $("root-ext").getAttribute("aria-pressed") === "true" && !$("refresh-btn").disabled,
+    "switched back to /ext",
+  );
+  assert.equal(politeEl.textContent, "Switched to SD card (/ext). 5 items.");
+});
+
+test("does not emit polite success announcements when refresh, navigation, or root switch fails with an RPC error", async () => {
+  const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
+  const doc = window.document;
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Perform one successful refresh to ensure #a11y-announce-polite is mounted
+  $("refresh-btn").click();
+  await until(
+    () =>
+      !$("refresh-btn").disabled &&
+      $("a11y-announce-polite")?.textContent === "Refreshed /ext. 2 items.",
+    "baseline refresh",
+  );
+  const politeEl = $("a11y-announce-polite");
+
+  const errorPhaseMutations = [];
+  const observer = new window.MutationObserver(() => {
+    errorPhaseMutations.push(politeEl.textContent);
+  });
+  observer.observe(politeEl, { childList: true, characterData: true, subtree: true });
+
+  // Inject ERROR_STORAGE_INTERNAL for all subsequent storageListRequest RPCs
+  const origHandle = flipper._handle.bind(flipper);
+  flipper._handle = (m) => {
+    if (m.content === "storageListRequest") {
+      flipper._reply(m.commandId, undefined, { status: 6 }); // ERROR_STORAGE_INTERNAL
+      return;
+    }
+    return origHandle(m);
+  };
+
+  // 1. Refresh RPC error
+  $("refresh-btn").click();
+  await until(
+    () => !$("refresh-btn").disabled && $("files-status").classList.contains("bad"),
+    "refresh error shown",
+  );
+  assert.equal(
+    errorPhaseMutations.length,
+    0,
+    "refresh error must not emit polite success announcement",
+  );
+
+  // 2. Folder navigation RPC error
+  doc.querySelector('[data-focus-key="entry:/ext/subghz:open"]').click();
+  await until(
+    () => !$("refresh-btn").disabled && $("files-status").classList.contains("bad"),
+    "navigate error shown",
+  );
+  assert.equal(
+    errorPhaseMutations.length,
+    0,
+    "navigate error must not emit polite success announcement",
+  );
+
+  // 3. Storage root switch RPC error
+  $("root-int").click();
+  await until(
+    () => !$("refresh-btn").disabled && $("files-status").classList.contains("bad"),
+    "switchRoot error shown",
+  );
+  assert.equal(
+    $("root-ext").getAttribute("aria-pressed"),
+    "true",
+    "root reverted to /ext after error",
+  );
+  assert.equal(
+    errorPhaseMutations.length,
+    0,
+    "switchRoot error must not emit polite success announcement",
+  );
+
+  observer.disconnect();
+});
+
+test("unexpected USB disconnect keeps dirty editor open with Download copy, Copy text, and Reconnect-to-save recovery", async () => {
+  const { window, $, flipper, downloads, getPort } = await openFilesPage({ seed: seedSampleSd });
+  const copiedTexts = [];
+  globalThis.navigator.clipboard = {
+    writeText: async (text) => {
+      copiedTexts.push(text);
+    },
+  };
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Open /ext/readme.txt and make unsaved edits
+  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("readme.txt"),
+  );
+  readmeRow.querySelector(".entry-file-link").click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "editor opened");
+  assert.equal($("editor-disconnect-banner").hidden, true);
+
+  const editedText = "hello flipware — edited before cable bump";
+  $("editor-textarea").value = editedText;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  $("editor-textarea").focus();
+  assert.equal($("editor-dirty").hidden, false);
+
+  // Trigger unexpected USB disconnect (simulates USB cable loss / device reset to CLI mode)
+  getPort().disconnect();
+  flipper.mode = "text";
+  await until(
+    () => !$("empty-state").hidden && !$("editor-disconnect-banner").hidden,
+    "unexpected disconnect banner shown",
+  );
+
+  // Editor stays open with unsaved text intact, Save disabled, and beforeunload guard still active
+  assert.equal($("editor-dialog").hasAttribute("open"), true);
+  assert.equal($("editor-textarea").value, editedText);
+  assert.equal($("editor-save").disabled, true);
+  assert.equal($("editor-close").disabled, false);
+  assert.equal(
+    $("editor-dialog").contains(window.document.activeElement),
+    true,
+    "focus stays inside editor dialog on disconnect",
+  );
+
+  const unloadEvt = new window.Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(unloadEvt);
+  assert.equal(
+    unloadEvt.defaultPrevented,
+    true,
+    "beforeunload guard stays active while disconnected dirty editor is open",
+  );
+
+  // Download copy exports exact UTF-8 text using original filename
+  $("editor-download-copy").click();
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].filename, "readme.txt");
+  assert.equal(await downloads[0].blob.text(), editedText);
+  assert.match($("editor-status").textContent, /Downloaded local copy as readme\.txt/);
+
+  // Copy text copies textarea content and shows visible confirmation
+  $("editor-copy-text").click();
+  await until(() => copiedTexts.length === 1, "clipboard writeText called");
+  assert.equal(copiedTexts[0], editedText);
+  assert.match($("editor-status").textContent, /Copied editor text to clipboard/);
+
+  // Reconnect from banner keeps editor open, hides banner, re-enables Save, keeps focus inside dialog
+  $("editor-reconnect").focus();
+  $("editor-reconnect").click();
+  await until(
+    () => $("editor-disconnect-banner").hidden && !$("editor-save").disabled,
+    "reconnected from editor banner",
+  );
+  assert.equal($("editor-dialog").hasAttribute("open"), true);
+  assert.equal($("editor-textarea").value, editedText);
+  assert.equal(
+    $("editor-dialog").contains(window.document.activeElement),
+    true,
+    "focus remains inside editor dialog after reconnect",
+  );
+
+  // Save now writes directly to original fullPath (/ext/readme.txt)
+  $("editor-save").click();
+  await until(
+    () =>
+      !$("editor-dialog").hasAttribute("open") &&
+      $("files-status").textContent.includes("Saved readme.txt"),
+    "saved after reconnect",
+  );
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/readme.txt")), editedText);
+});
+
+test("manual disconnect keeps dirty editor open and closes clean or read-only editors", async () => {
+  const { window, $, flipper, getPort } = await openFilesPage({
+    seed: (f) => {
+      seedSampleSd(f);
+      f.files.set("/ext/raw.ask.raw", new Uint8Array([0x00, 0x01, 0x02, 0x03]));
+    },
+  });
+
+  // 1. Clean editor closes on disconnect
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected 1");
+  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("readme.txt"),
+  );
+  readmeRow.querySelector(".entry-file-link").click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "clean editor opened");
+  getPort().disconnect();
+  flipper.mode = "text";
+  await until(
+    () => !$("empty-state").hidden && !$("editor-dialog").hasAttribute("open"),
+    "clean editor closed on disconnect",
+  );
+
+  // 2. Read-only binary signal inspector closes on disconnect
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected 2");
+  const rawRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("raw.ask.raw"),
+  );
+  const inspectBtn = [...rawRow.querySelectorAll(".action-link")].find(
+    (b) => b.textContent === "Inspect",
+  );
+  inspectBtn.click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "read-only inspector opened");
+  getPort().disconnect();
+  flipper.mode = "text";
+  await until(
+    () => !$("empty-state").hidden && !$("editor-dialog").hasAttribute("open"),
+    "read-only editor closed on disconnect",
+  );
+
+  // 3. Manual disconnect keeps dirty editor open; discarding while disconnected restores focus to #connect
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected 3");
+  const readmeRow2 = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("readme.txt"),
+  );
+  readmeRow2.querySelector(".entry-file-link").click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "dirty editor opened");
+  $("editor-textarea").value = "unsaved manual disconnect edit";
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+
+  $("disconnect").click();
+  await until(
+    () => !$("empty-state").hidden && !$("editor-disconnect-banner").hidden,
+    "manual disconnect kept dirty editor open",
+  );
+  assert.equal($("editor-dialog").hasAttribute("open"), true);
+  assert.equal($("editor-textarea").value, "unsaved manual disconnect edit");
+  assert.equal($("editor-save").disabled, true);
+
+  // Closing via #editor-close still prompts to discard; confirming closes and focuses #connect
+  $("editor-close").click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  $("confirm-ok").click();
+  await until(() => !$("editor-dialog").hasAttribute("open"), "discarded disconnected editor");
+  assert.equal(
+    window.document.activeElement,
+    $("connect"),
+    "focus falls back to #connect after closing disconnected editor",
+  );
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/readme.txt")), "hello flipware");
+});
+
+test("Open in Pulse Plotter from dirty editor prompts Save and open, Open without saving, and Cancel", async () => {
+  const rawSub = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    "RAW_Data: 350 -1050 1050 -350",
+  ].join("\n");
+  const editedSub = rawSub.replace("350 -1050 1050 -350", "500 -1000 1000 -500");
+  const unsavedSub = rawSub.replace("350 -1050 1050 -350", "700 -700 700 -700");
+
+  const page = await openFilesPage({
+    seed: (flipper) => {
+      flipper.dirs.add("/ext/subghz");
+      flipper.files.set("/ext/subghz/gate.sub", new TextEncoder().encode(rawSub));
+    },
+  });
+  const { window, $, flipper } = page;
+  const navigated = [];
+  window.__navigateToPlotter = (url) => navigated.push(url);
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+  const folderBtn = [...$("file-list").querySelectorAll("button.entry-link")].find((b) =>
+    b.textContent.includes("subghz"),
+  );
+  folderBtn.click();
+  await until(() => $("file-list").textContent.includes("gate.sub"), "listed gate.sub");
+
+  const editBtn = [...$("file-list").querySelectorAll("button.action-link")].find(
+    (b) => b.textContent === "Edit",
+  );
+  editBtn.click();
+  await until(
+    () => $("editor-dialog").hasAttribute("open") && !$("waveform-open-plotter").hidden,
+    "opened gate.sub editor",
+  );
+
+  // Make editor dirty
+  $("editor-textarea").value = editedSub;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  assert.equal($("editor-dirty").hidden, false);
+
+  // Clicking #waveform-open-plotter opens inline 3-choice prompt without navigating
+  $("waveform-open-plotter").click();
+  assert.equal($("waveform-plotter-prompt").hidden, false);
+  assert.equal(navigated.length, 0);
+
+  // 1. Cancel hides prompt, keeps dirty & beforeunload active, does not navigate
+  $("waveform-plotter-cancel").click();
+  assert.equal($("waveform-plotter-prompt").hidden, true);
+  assert.equal(navigated.length, 0);
+  const cancelUnload = new window.Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(cancelUnload);
+  assert.equal(cancelUnload.defaultPrevented, true, "beforeunload still active after Cancel");
+
+  // 2. Save and open aborts navigation when save fails (>512 KB limit)
+  $("editor-textarea").value = "A".repeat(513 * 1024);
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  $("waveform-open-plotter").click();
+  assert.equal($("waveform-plotter-prompt").hidden, false);
+  $("waveform-plotter-save-open").click();
+  await until(() => $("editor-error").textContent.includes("512 KB"), "512 KB error shown");
+  assert.equal(navigated.length, 0, "did not navigate when save failed");
+
+  // 3. Save and open writes to Flipper first and navigates cleanly without beforeunload warning
+  $("editor-textarea").value = editedSub;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  $("waveform-open-plotter").click();
+  $("waveform-plotter-save-open").click();
+  await until(() => navigated.length === 1, "saved and navigated to Pulse Plotter");
+  assert.equal(navigated[0], "/pulse-plotter/");
+  assert.equal(new TextDecoder().decode(flipper.files.get("/ext/subghz/gate.sub")), editedSub);
+  const savedPayload = JSON.parse(window.sessionStorage.getItem(PLOTTER_HANDOFF_KEY));
+  assert.equal(savedPayload.text, editedSub);
+  const afterSaveUnload = new window.Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(afterSaveUnload);
+  assert.equal(
+    afterSaveUnload.defaultPrevented,
+    false,
+    "no beforeunload warning after Save and open",
+  );
+
+  // 4. Open without saving clears beforeunload dirty block and hands off unsaved text without writing to Flipper
+  $("editor-textarea").value = unsavedSub;
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+  assert.equal($("editor-dirty").hidden, false);
+  $("waveform-open-plotter").click();
+  assert.equal($("waveform-plotter-prompt").hidden, false);
+  $("waveform-plotter-open-unsaved").click();
+  assert.equal(navigated.length, 2);
+  assert.equal(navigated[1], "/pulse-plotter/");
+  assert.equal(
+    new TextDecoder().decode(flipper.files.get("/ext/subghz/gate.sub")),
+    editedSub,
+    "Flipper file unchanged on Open without saving",
+  );
+  const unsavedPayload = JSON.parse(window.sessionStorage.getItem(PLOTTER_HANDOFF_KEY));
+  assert.equal(unsavedPayload.text, unsavedSub);
+  const afterBypassUnload = new window.Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(afterBypassUnload);
+  assert.equal(
+    afterBypassUnload.defaultPrevented,
+    false,
+    "beforeunload cleared on explicit Open without saving",
+  );
+});
+
+test("cancelling a full SD backup via #cancel-transfer-btn waits for in-flight RPC, stops cleanly, and leaves session usable", async () => {
+  const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  // Gate the first storageReadRequest during backup so we can click Cancel mid-RPC
+  let releaseRead;
+  let readPaused = false;
+  let readCount = 0;
+  const origHandle = flipper._handle.bind(flipper);
+  flipper._handle = (msg) => {
+    if (msg.content === "storageReadRequest") {
+      readCount++;
+      if (readCount === 1) {
+        readPaused = true;
+        new Promise((r) => {
+          releaseRead = r;
+        }).then(() => origHandle(msg));
+        return;
+      }
+    }
+    return origHandle(msg);
+  };
+
+  // Start full SD backup
+  $("backup-btn").click();
+  await until(() => $("backup-dialog").hasAttribute("open"), "backup dialog open");
+  $("backup-dialog").querySelector("button[type='submit']").click();
+
+  await until(
+    () => readPaused && !$("cancel-transfer-btn").hidden,
+    "backup read paused with cancel button visible",
+  );
+  assert.equal($("cancel-transfer-btn").disabled, false);
+  assert.equal($("disconnect").disabled, true, "Disconnect locked while transfer is active");
+
+  // Click Cancel while RPC is in flight -> shows Cancelling… and waits for reply
+  $("cancel-transfer-btn").focus();
+  $("cancel-transfer-btn").click();
+  assert.equal($("cancel-transfer-btn").disabled, true);
+  assert.equal($("cancel-transfer-btn").textContent, "Cancelling…");
+  assert.match($("stage").textContent, /Cancelling/);
+  assert.equal(
+    $("disconnect").disabled,
+    true,
+    "Disconnect stays locked until in-flight RPC replies",
+  );
+
+  // Release the in-flight RPC reply -> backup stops at next boundary without reading remaining files
+  releaseRead();
+  await until(
+    () => $("cancel-transfer-btn").hidden && !$("disconnect").disabled,
+    "backup cancelled cleanly",
+  );
+
+  assert.equal(readCount, 1, "must stop after the in-flight RPC without reading additional files");
+  assert.equal($("files-status").textContent, "Transfer cancelled.");
+  assert.equal(
+    $("files-status").classList.contains("bad"),
+    false,
+    "cancelled status must not be a red error banner",
+  );
+  assert.equal($("disconnect").disabled, false);
+  assert.equal($("backup-btn").disabled, false);
+
+  // Verify RPC session is still healthy by navigating into subghz/
+  const subghzBtn = [...window.document.querySelectorAll(".entry-link")].find(
+    (b) => b.textContent === "subghz/",
+  );
+  subghzBtn.click();
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext/subghz"),
+    "session remains usable after cancel",
+  );
 });

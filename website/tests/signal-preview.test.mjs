@@ -147,9 +147,18 @@ test("isSyntaxHighlightedFile covers .sub, .ir, .nfc, .rfid, .ibtn only", () => 
 
 test("tokenizeFlipperText preserves exact character-for-character text across all Flipper formats", () => {
   const samples = [
-    [".sub", "# comment\nFiletype: Flipper SubGhz RAW File\nFrequency: 433920000\nPreset: FuriHalSubGhzPresetOok650Async\nProtocol: RAW\nRAW_Data: 512 -504 1024\n"],
-    [".ir", "Filetype: IR signals file\nname: Power\ntype: raw\nfrequency: 38000\ndata: 9000 4500 560\naddress: 04 00 00 00\n"],
-    [".nfc", "Filetype: Flipper NFC device\nDevice type: Mifare Classic\nUID: 04 1A 2B 3C\nBlock 0: FF FF FF FF ?? ??\n"],
+    [
+      ".sub",
+      "# comment\nFiletype: Flipper SubGhz RAW File\nFrequency: 433920000\nPreset: FuriHalSubGhzPresetOok650Async\nProtocol: RAW\nRAW_Data: 512 -504 1024\n",
+    ],
+    [
+      ".ir",
+      "Filetype: IR signals file\nname: Power\ntype: raw\nfrequency: 38000\ndata: 9000 4500 560\naddress: 04 00 00 00\n",
+    ],
+    [
+      ".nfc",
+      "Filetype: Flipper NFC device\nDevice type: Mifare Classic\nUID: 04 1A 2B 3C\nBlock 0: FF FF FF FF ?? ??\n",
+    ],
     [".rfid", "Filetype: Flipper RFID key\nKey type: EM4100\nData: 01 02 03 04 05\n"],
     [".ibtn", "Filetype: Flipper iButton key\nKey type: Dallas\nData: 01 1A 2B 3C 4D 5E 6F 70\n"],
   ];
@@ -311,7 +320,9 @@ test("createWaveformViewer preserves zoom and clamps panUs and activeIndex when 
 
     // Empty parsed result hides stage and shows emptyEl even when preserveView is true
     viewer.setZoom(2);
-    viewer.setParsed(parseSignalFile("Filetype: IR signals file\nVersion: 1\n", "remote.ir"), { preserveView: true });
+    viewer.setParsed(parseSignalFile("Filetype: IR signals file\nVersion: 1\n", "remote.ir"), {
+      preserveView: true,
+    });
     assert.equal(stage.hidden, true);
     assert.equal(emptyEl.hidden, false);
     assert.equal(viewer.getState().zoom, 1);
@@ -326,6 +337,8 @@ function createViewerHarness({
   supportOffscreen = true,
   supportDrawImage = true,
   supportRaf = true,
+  minimalCtx = false,
+  onSignalChange = null,
   themeVars = {
     "--wave-stroke": "#2f6f4e",
     "--wave-grid": "rgba(47, 111, 78, 0.14)",
@@ -335,8 +348,15 @@ function createViewerHarness({
   let currentRect = { ...rect };
   let currentTheme = { ...themeVars };
   const stats = {
+    mainRenders: 0,
     mainLineTo: 0,
     baseLineTo: 0,
+    mainFillRect: 0,
+    baseFillRect: 0,
+    mainFillText: 0,
+    baseFillText: 0,
+    mainStroke: 0,
+    baseStroke: 0,
     drawImage: 0,
     getRect: 0,
     getStyle: 0,
@@ -344,6 +364,9 @@ function createViewerHarness({
     rafCancelled: 0,
     mainStrokeStyles: [],
     baseStrokeStyles: [],
+    baseFillStyles: [],
+    baseFillTexts: [],
+    baseRects: [],
     baseMovesAndLines: [],
     lastMainMoveX: null,
   };
@@ -351,6 +374,7 @@ function createViewerHarness({
   const listeners = new Map();
   const makeCtx = (isBase) => {
     let strokeStyle = "";
+    let fillStyle = "";
     const ctx = {
       get strokeStyle() {
         return strokeStyle;
@@ -360,10 +384,22 @@ function createViewerHarness({
         if (isBase) stats.baseStrokeStyles.push(v);
         else stats.mainStrokeStyles.push(v);
       },
+      get fillStyle() {
+        return fillStyle;
+      },
+      set fillStyle(v) {
+        fillStyle = v;
+        if (isBase) stats.baseFillStyles.push(v);
+      },
       lineWidth: 1,
       lineJoin: "miter",
+      font: "",
+      textAlign: "",
+      textBaseline: "",
       setTransform() {},
-      clearRect() {},
+      clearRect() {
+        if (!isBase) stats.mainRenders++;
+      },
       beginPath() {},
       moveTo(x, y) {
         if (isBase) stats.baseMovesAndLines.push({ op: "M", x, y });
@@ -377,9 +413,30 @@ function createViewerHarness({
           stats.mainLineTo++;
         }
       },
-      stroke() {},
-      setLineDash() {},
+      stroke() {
+        if (isBase) stats.baseStroke++;
+        else stats.mainStroke++;
+      },
     };
+    if (!minimalCtx) {
+      ctx.setLineDash = () => {};
+      ctx.fillRect = (x, y, w, h) => {
+        if (isBase) {
+          stats.baseFillRect++;
+          stats.baseRects.push({ x, y, w, h, fillStyle });
+        } else {
+          stats.mainFillRect++;
+        }
+      };
+      ctx.fillText = (text, x, y) => {
+        if (isBase) {
+          stats.baseFillText++;
+          stats.baseFillTexts.push({ text, x, y, fillStyle });
+        } else {
+          stats.mainFillText++;
+        }
+      };
+    }
     if (!isBase && supportDrawImage) {
       ctx.drawImage = () => {
         stats.drawImage++;
@@ -437,9 +494,27 @@ function createViewerHarness({
   const tooltipText = { textContent: "" };
   const metaEl = { textContent: "" };
   const emptyEl = { hidden: true, textContent: "" };
-  const zoomInBtn = { disabled: false, listeners: {}, addEventListener(e, fn) { this.listeners[e] = fn; } };
-  const zoomOutBtn = { disabled: false, listeners: {}, addEventListener(e, fn) { this.listeners[e] = fn; } };
-  const resetBtn = { disabled: false, listeners: {}, addEventListener(e, fn) { this.listeners[e] = fn; } };
+  const zoomInBtn = {
+    disabled: false,
+    listeners: {},
+    addEventListener(e, fn) {
+      this.listeners[e] = fn;
+    },
+  };
+  const zoomOutBtn = {
+    disabled: false,
+    listeners: {},
+    addEventListener(e, fn) {
+      this.listeners[e] = fn;
+    },
+  };
+  const resetBtn = {
+    disabled: false,
+    listeners: {},
+    addEventListener(e, fn) {
+      this.listeners[e] = fn;
+    },
+  };
 
   const rafQueue = [];
   let nextRafId = 1;
@@ -498,11 +573,19 @@ function createViewerHarness({
     zoomInBtn,
     zoomOutBtn,
     resetBtn,
+    onSignalChange,
   });
 
   function resetStats() {
+    stats.mainRenders = 0;
     stats.mainLineTo = 0;
     stats.baseLineTo = 0;
+    stats.mainFillRect = 0;
+    stats.baseFillRect = 0;
+    stats.mainFillText = 0;
+    stats.baseFillText = 0;
+    stats.mainStroke = 0;
+    stats.baseStroke = 0;
     stats.drawImage = 0;
     stats.getRect = 0;
     stats.getStyle = 0;
@@ -510,6 +593,9 @@ function createViewerHarness({
     stats.rafCancelled = 0;
     stats.mainStrokeStyles.length = 0;
     stats.baseStrokeStyles.length = 0;
+    stats.baseFillStyles.length = 0;
+    stats.baseFillTexts.length = 0;
+    stats.baseRects.length = 0;
     stats.baseMovesAndLines.length = 0;
     stats.lastMainMoveX = null;
   }
@@ -587,7 +673,10 @@ test("createWaveformViewer caches base layer, decimates 50,000 pulses to O(plotW
     h.viewer.setParsed(makeLargeParsedSub(50000));
     const plotW = 600 - 24; // PAD_X = 12 on both sides
     assert.ok(h.stats.baseLineTo > 0, "base layer should render decimated waveform");
-    assert.ok(h.stats.baseLineTo <= plotW * 3 + 3, `expected O(plotW) lineTo calls, got ${h.stats.baseLineTo}`);
+    assert.ok(
+      h.stats.baseLineTo <= plotW * 3 + 3,
+      `expected O(plotW) lineTo calls, got ${h.stats.baseLineTo}`,
+    );
     assert.equal(h.stats.drawImage, 1);
     assert.equal(h.stats.getRect, 1);
     assert.equal(h.stats.getStyle, 1);
@@ -610,10 +699,19 @@ test("createWaveformViewer caches base layer, decimates 50,000 pulses to O(plotW
     // Wheel zoom redraw on 50,000 pulses: decimated to O(plotW), 0 layout/style reads
     h.resetStats();
     let prevented = false;
-    h.dispatch("wheel", { clientX: 300, deltaY: -100, preventDefault() { prevented = true; } });
+    h.dispatch("wheel", {
+      clientX: 300,
+      deltaY: -100,
+      preventDefault() {
+        prevented = true;
+      },
+    });
     assert.equal(prevented, true, "wheel must call preventDefault() synchronously");
     h.flushRaf();
-    assert.ok(h.stats.baseLineTo <= plotW * 3 + 3, `expected O(plotW) wheel lineTo calls, got ${h.stats.baseLineTo}`);
+    assert.ok(
+      h.stats.baseLineTo <= plotW * 3 + 3,
+      `expected O(plotW) wheel lineTo calls, got ${h.stats.baseLineTo}`,
+    );
     assert.equal(h.stats.getRect, 0);
     assert.equal(h.stats.getStyle, 0);
     assert.equal(h.viewer.getState().zoom, 1.5);
@@ -624,7 +722,11 @@ test("createWaveformViewer caches base layer, decimates 50,000 pulses to O(plotW
 
 test("createWaveformViewer keeps exact step drawing for sparse pulses and falls back when offscreen canvas is unavailable", () => {
   const sparse = parseSignalFile("RAW_Data: 512 -504 1024 -512 512 -1016 508 -512\n", "sparse.sub");
-  const h = createViewerHarness({ supportOffscreen: false, supportDrawImage: false, supportRaf: false });
+  const h = createViewerHarness({
+    supportOffscreen: false,
+    supportDrawImage: false,
+    supportRaf: false,
+  });
   try {
     h.viewer.setParsed(sparse);
     // 3 horizontal grid lines + (2 * 8 - 1) = 15 exact waveform lineTo calls = 18
@@ -662,7 +764,13 @@ test("createWaveformViewer coalesces rapid pointermove and wheel events and canc
     h.resetStats();
     let preventCount = 0;
     for (let i = 0; i < 3; i++) {
-      h.dispatch("wheel", { clientX: 300, deltaY: -100, preventDefault() { preventCount++; } });
+      h.dispatch("wheel", {
+        clientX: 300,
+        deltaY: -100,
+        preventDefault() {
+          preventCount++;
+        },
+      });
     }
     assert.equal(preventCount, 3);
     assert.equal(h.stats.rafScheduled, 1);
@@ -770,7 +878,10 @@ test("createWaveformViewer does not lock zero-sized bounds while modal is hidden
     h.resetStats();
     h.triggerThemeChange();
     assert.equal(h.stats.getStyle, 1);
-    assert.ok(h.stats.baseStrokeStyles.includes("#63c08c"), "base layer should re-render with dark-mode stroke");
+    assert.ok(
+      h.stats.baseStrokeStyles.includes("#63c08c"),
+      "base layer should re-render with dark-mode stroke",
+    );
     assert.equal(h.stats.drawImage, 1);
   } finally {
     h.cleanup();
@@ -904,9 +1015,17 @@ test("createWaveformViewer supports pan button states, keyboard pulse stepping, 
     // Pointer hover + leave while keyboard pulse is active does not spam announcements or trap Escape
     const countBeforeHover = announcements.length;
     canvas.dispatchEvent(new window.MouseEvent("pointermove", { clientX: 300, bubbles: true }));
-    assert.equal(announcements.length, countBeforeHover, "pointer hover must not trigger live announcements");
+    assert.equal(
+      announcements.length,
+      countBeforeHover,
+      "pointer hover must not trigger live announcements",
+    );
     canvas.dispatchEvent(new window.MouseEvent("pointerleave", { bubbles: true }));
-    assert.equal($("tooltip").hidden, false, "keyboard pulse readout remains visible after pointer leaves");
+    assert.equal(
+      $("tooltip").hidden,
+      false,
+      "keyboard pulse readout remains visible after pointer leaves",
+    );
 
     // First Escape consumes event and stops propagation; second Escape bubbles
     let parentEscCount = 0;
@@ -940,7 +1059,9 @@ test("createWaveformViewer handles zero-pulse files and multi-signal IR selectio
     assert.equal($("pan-left").disabled, true);
     assert.equal($("pan-right").disabled, true);
     assert.equal($("zoom-in").disabled, true);
-    $("canvas").dispatchEvent(new window.KeyboardEvent("keydown", { key: "]", bubbles: true, cancelable: true }));
+    $("canvas").dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "]", bubbles: true, cancelable: true }),
+    );
     assert.equal($("tooltip").hidden, true);
     assert.equal(announcements.length, 0);
 
@@ -969,6 +1090,325 @@ test("createWaveformViewer handles zero-pulse files and multi-signal IR selectio
     $("signal-select").dispatchEvent(new window.Event("change"));
     assert.match($("status").textContent, /Selected signal Vol_Up/);
     assert.match(announcements.at(-1), /Selected signal Vol_Up/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("createWaveformViewer caches sliceOverlay in baseCanvas with zero main-canvas overlay draws on hover and invalidates on overlay and theme changes", () => {
+  const h = createViewerHarness({
+    themeVars: {
+      "--wave-stroke": "#2f6f4e",
+      "--wave-grid": "rgba(47, 111, 78, 0.14)",
+      "--wave-marker": "rgba(20, 20, 19, 0.35)",
+      "--wave-overlay-gap": "rgba(180, 83, 9, 0.12)",
+      "--wave-overlay-divider": "rgba(29, 78, 216, 0.35)",
+      "--wave-overlay-bit": "#1d4ed8",
+      "--wave-overlay-bit-bg": "rgba(29, 78, 216, 0.08)",
+    },
+  });
+  try {
+    const parsed = parseSignalFile(
+      "RAW_Data: 500 -500 500 -500 500 -500 500 -500\n",
+      "overlay.sub",
+    );
+    h.viewer.setParsed(parsed);
+
+    const overlayA = {
+      gapSpans: [{ startUs: 1500, endUs: 2000, pulseIdx: 3 }],
+      packetBoundariesUs: [2000],
+      bitSpans: [
+        { startUs: 0, endUs: 1000, bit: "0" },
+        { startUs: 1000, endUs: 1500, bit: "1" },
+        { startUs: 2000, endUs: 3000, bit: "0" },
+        { startUs: 3000, endUs: 4000, bit: "1" },
+      ],
+    };
+
+    h.resetStats();
+    h.viewer.setSliceOverlay(overlayA);
+    assert.equal(h.stats.drawImage, 1, "setting overlay should rebuild and composite baseCanvas");
+    assert.ok(
+      h.stats.baseFillRect > 0,
+      "overlay gaps/bit backgrounds should render into baseCanvas",
+    );
+    assert.equal(h.stats.baseFillText, 4, "overlay bit labels should render into baseCanvas");
+    assert.equal(h.stats.mainFillRect, 0, "overlay rects should not draw on main canvas");
+    assert.equal(h.stats.mainFillText, 0, "overlay bit labels should not draw on main canvas");
+
+    // Hover frame: zero overlay draws on main or base canvas, only 1 marker line + 1 drawImage
+    h.resetStats();
+    h.dispatch("pointermove", { clientX: 250 });
+    h.flushRaf();
+    assert.equal(h.stats.drawImage, 1);
+    assert.equal(h.stats.mainLineTo, 1, "hover frame should draw only the active marker line");
+    assert.equal(h.stats.mainFillRect, 0, "hover frame must not draw overlay rects on main canvas");
+    assert.equal(h.stats.mainFillText, 0, "hover frame must not draw overlay text on main canvas");
+    assert.equal(h.stats.baseLineTo, 0, "hover frame must reuse cached baseCanvas");
+    assert.equal(h.stats.baseFillRect, 0, "hover frame must not redraw overlay into baseCanvas");
+    assert.equal(
+      h.stats.baseFillText,
+      0,
+      "hover frame must not redraw overlay text into baseCanvas",
+    );
+
+    // Same overlay reference is a no-op
+    h.resetStats();
+    h.viewer.setSliceOverlay(overlayA);
+    assert.equal(h.stats.mainRenders, 0);
+    assert.equal(h.stats.drawImage, 0);
+    assert.equal(h.stats.baseFillRect, 0);
+
+    // Changing only overlay theme colors invalidates baseCacheKey on theme change
+    h.setTheme({
+      "--wave-stroke": "#2f6f4e",
+      "--wave-grid": "rgba(47, 111, 78, 0.14)",
+      "--wave-marker": "rgba(20, 20, 19, 0.35)",
+      "--wave-overlay-gap": "rgba(251, 191, 36, 0.25)",
+      "--wave-overlay-divider": "rgba(96, 165, 250, 0.6)",
+      "--wave-overlay-bit": "#93c5fd",
+      "--wave-overlay-bit-bg": "rgba(96, 165, 250, 0.18)",
+    });
+    h.resetStats();
+    h.triggerThemeChange();
+    assert.equal(h.stats.drawImage, 1);
+    assert.ok(h.stats.baseFillStyles.includes("rgba(251, 191, 36, 0.25)"));
+    assert.ok(h.stats.baseStrokeStyles.includes("rgba(96, 165, 250, 0.6)"));
+    assert.ok(h.stats.baseFillStyles.includes("#93c5fd"));
+    assert.ok(h.stats.baseFillStyles.includes("rgba(96, 165, 250, 0.18)"));
+
+    // Clearing overlay to null invalidates cache and removes overlay draws; repeating null is a no-op
+    h.resetStats();
+    h.viewer.setSliceOverlay(null);
+    assert.equal(h.stats.drawImage, 1);
+    assert.equal(h.stats.baseFillRect, 0);
+    assert.equal(h.stats.baseFillText, 0);
+
+    h.resetStats();
+    h.viewer.setSliceOverlay(null);
+    assert.equal(h.stats.mainRenders, 0);
+    assert.equal(h.stats.drawImage, 0);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("createWaveformViewer binary-search culls off-screen sliceOverlay items on zoom/pan and preserves alternating bit parity", () => {
+  const h = createViewerHarness({ supportRaf: false });
+  try {
+    // 128 equal bits across 128,000 us (1000 us per bit), with 127 dividers and 128 gaps
+    const parsed = makeLargeParsedSub(256); // 256 * 500 = 128,000 us
+    const bitSpans = [];
+    const gapSpans = [];
+    const packetBoundariesUs = [];
+    for (let i = 0; i < 128; i++) {
+      bitSpans.push({ startUs: i * 1000, endUs: (i + 1) * 1000, bit: i % 2 === 0 ? "0" : "1" });
+      gapSpans.push({ startUs: i * 1000, endUs: i * 1000 + 200, pulseIdx: i * 2 });
+      if (i > 0) packetBoundariesUs.push(i * 1000);
+    }
+
+    h.viewer.setParsed(parsed);
+    h.viewer.setSliceOverlay({ gapSpans, packetBoundariesUs, bitSpans });
+
+    // Zoom 32x centered at 50% -> visible span is 4000 us (62,000 us .. 66,000 us): 4 bits (indices 62..65)
+    h.resetStats();
+    h.viewer.setZoom(32, 0.5);
+    const state = h.viewer.getState();
+    assert.equal(state.zoom, 32);
+    assert.equal(state.panUs, 62000);
+
+    // Only the 4 visible bits should be labeled (not all 128)
+    assert.equal(h.stats.baseFillText, 4);
+    assert.deepEqual(
+      h.stats.baseFillTexts.map((t) => t.text),
+      ["0", "1", "0", "1"],
+    );
+
+    // Alternating bit-bg shading uses original index i % 2 === 1 (indices 63 and 65 -> 2 bit-bg rects)
+    const bitBgRects = h.stats.baseRects.filter((r) => r.y === 20);
+    assert.equal(
+      bitBgRects.length,
+      2,
+      "odd-indexed visible bits (63, 65) should receive alternating shading",
+    );
+    const gapRects = h.stats.baseRects.filter((r) => r.y === 0);
+    assert.equal(gapRects.length, 4, "only visible gapSpans should be drawn");
+
+    // 3 grid lines + 1 waveform + 5 visible boundaries (62000..66000 inclusive) = 9 strokes (not 127+)
+    assert.equal(h.stats.baseStroke, 3 + 1 + 5);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("createWaveformViewer deduplicates setSliceOverlay during onSignalChange to 1 render and recovers if onSignalChange throws", () => {
+  const overlay = {
+    gapSpans: [{ startUs: 0, endUs: 500, pulseIdx: 0 }],
+    packetBoundariesUs: [],
+    bitSpans: [{ startUs: 0, endUs: 1000, bit: "1" }],
+  };
+  let shouldThrow = false;
+  let viewerRef = null;
+  const h = createViewerHarness({
+    onSignalChange() {
+      if (shouldThrow) throw new Error("boom");
+      if (viewerRef) viewerRef.setSliceOverlay(overlay);
+    },
+  });
+  viewerRef = h.viewer;
+
+  try {
+    const parsed = parseSignalFile("RAW_Data: 500 -500 500 -500\n", "single.sub");
+    h.viewer.setParsed(parsed);
+    assert.equal(
+      h.stats.mainRenders,
+      1,
+      "setParsed with synchronous setSliceOverlay must render only once",
+    );
+    assert.equal(h.stats.drawImage, 1);
+    assert.equal(h.stats.baseFillText, 1);
+
+    // If onSignalChange throws, suppressOverlayRender must reset via finally
+    shouldThrow = true;
+    assert.throws(() => h.viewer.setParsed(parsed), /boom/);
+    shouldThrow = false;
+
+    h.resetStats();
+    h.viewer.setSliceOverlay({ gapSpans: [], packetBoundariesUs: [], bitSpans: [] });
+    assert.equal(
+      h.stats.mainRenders,
+      1,
+      "subsequent setSliceOverlay should still render after thrown callback",
+    );
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("createWaveformViewer draws sliceOverlay directly when offscreen canvas is unavailable and tolerates minimal mock contexts", () => {
+  const overlay = {
+    gapSpans: [{ startUs: 0, endUs: 500, pulseIdx: 0 }],
+    packetBoundariesUs: [1000],
+    bitSpans: [
+      { startUs: 0, endUs: 1000, bit: "0" },
+      { startUs: 1000, endUs: 2000, bit: "1" },
+    ],
+  };
+  const parsed = parseSignalFile("RAW_Data: 500 -500 500 -500\n", "fallback.sub");
+
+  const fallback = createViewerHarness({
+    supportOffscreen: false,
+    supportDrawImage: false,
+    supportRaf: false,
+  });
+  try {
+    fallback.viewer.setParsed(parsed);
+    fallback.resetStats();
+    fallback.viewer.setSliceOverlay(overlay);
+    assert.equal(fallback.stats.drawImage, 0);
+    assert.ok(
+      fallback.stats.mainFillRect > 0,
+      "fallback mode should draw overlay rects on main context",
+    );
+    assert.equal(
+      fallback.stats.mainFillText,
+      2,
+      "fallback mode should draw bit labels on main context",
+    );
+  } finally {
+    fallback.cleanup();
+  }
+
+  const minimal = createViewerHarness({ minimalCtx: true, supportRaf: false });
+  try {
+    minimal.viewer.setParsed(parsed);
+    assert.doesNotThrow(() => {
+      minimal.viewer.setSliceOverlay(overlay);
+      minimal.dispatch("pointermove", { clientX: 200 });
+    });
+  } finally {
+    minimal.cleanup();
+  }
+});
+
+test("createWaveformViewer transfers focus to enabled sibling or canvas when controls disable at limits", () => {
+  const { window, $, viewer, cleanup } = setupWaveformDom();
+  try {
+    const doc = window.document;
+    const outsideBtn = doc.createElement("button");
+    outsideBtn.id = "outside-btn";
+    doc.body.append(outsideBtn);
+
+    const parsed = parseSignalFile(
+      "Filetype: Flipper SubGhz RAW File\nVersion: 1\nFrequency: 433920000\nPreset: FuriHalSubGhzPresetOok650Async\nProtocol: RAW\nRAW_Data: 500 -500 1000 -500 500 -1000 500 -500\n",
+      "sample.sub",
+    );
+    viewer.setParsed(parsed);
+
+    // 1. Zoom in to MAX_ZOOM -> disables zoom-in and moves focus to zoom-out
+    $("zoom-in").focus();
+    for (let i = 0; i < 10; i++) {
+      if (!$("zoom-in").disabled) $("zoom-in").click();
+    }
+    assert.equal($("zoom-in").disabled, true);
+    assert.equal(doc.activeElement, $("zoom-out"), "focus moves to zoom-out at max zoom");
+
+    // 2. Zoom out to 2x, then pan right to end -> disables pan-right and moves focus to pan-left
+    for (let i = 0; i < 5; i++) $("zoom-out").click();
+    assert.equal(viewer.getState().zoom, 2);
+    $("pan-right").focus();
+    for (let i = 0; i < 20; i++) {
+      if (!$("pan-right").disabled) $("pan-right").click();
+    }
+    assert.equal($("pan-right").disabled, true);
+    assert.equal(doc.activeElement, $("pan-left"), "focus moves to pan-left at right pan limit");
+
+    // 3. Pan left to start -> disables pan-left and moves focus to pan-right
+    $("pan-left").focus();
+    for (let i = 0; i < 20; i++) {
+      if (!$("pan-left").disabled) $("pan-left").click();
+    }
+    assert.equal($("pan-left").disabled, true);
+    assert.equal(doc.activeElement, $("pan-right"), "focus moves to pan-right at left pan limit");
+
+    // 4. Reset -> disables reset and moves focus to zoom-in
+    $("reset").focus();
+    $("reset").click();
+    assert.equal($("reset").disabled, true);
+    assert.equal(doc.activeElement, $("zoom-in"), "focus moves to zoom-in after reset");
+
+    // 5. Zoom in once then zoom out to MIN_ZOOM -> disables zoom-out and moves focus to zoom-in
+    $("zoom-in").click();
+    $("zoom-out").focus();
+    $("zoom-out").click();
+    assert.equal($("zoom-out").disabled, true);
+    assert.equal(doc.activeElement, $("zoom-in"), "focus moves to zoom-in at min zoom");
+
+    // 6. When no sibling toolbar buttons are focusable, disabling active control falls back to canvas
+    $("zoom-in").hidden = true;
+    $("reset").hidden = true;
+    $("pan-left").hidden = true;
+    $("pan-right").hidden = true;
+    $("zoom-in").disabled = false;
+    $("zoom-in").click(); // zoom to 2x
+    $("zoom-out").focus();
+    $("zoom-out").click(); // back to 1x -> zoom-out disables, only canvas is focusable
+    assert.equal($("zoom-out").disabled, true);
+    assert.equal(
+      doc.activeElement,
+      $("canvas"),
+      "focus falls back to canvas when no sibling buttons are focusable",
+    );
+    $("zoom-in").hidden = false;
+    $("reset").hidden = false;
+    $("pan-left").hidden = false;
+    $("pan-right").hidden = false;
+
+    // 7. External focus is never stolen when controls disable
+    viewer.setParsed(parsed);
+    outsideBtn.focus();
+    viewer.setParsed(parseSignalFile("Protocol: Princeton\nFrequency: 315000000\n", "empty.sub"));
+    assert.equal(doc.activeElement, outsideBtn, "external focus is preserved");
   } finally {
     cleanup();
   }

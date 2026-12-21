@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Optional, Tuple, Dict, ClassVar
+from typing import ClassVar
 import struct
 import posixpath
 import zlib
@@ -44,11 +44,11 @@ class AppState:
     name: str
     text_address: int = 0
     entry_address: int = 0
-    other_sections: Dict[str, int] = None
+    other_sections: dict[str, int] = None
     debug_link_elf: str = ""
     debug_link_crc: int = 0
 
-    DEBUG_ELF_ROOT: ClassVar[Optional[str]] = None
+    DEBUG_ELF_ROOT: ClassVar[str | None] = None
 
     def __post_init__(self):
         if self.other_sections is None:
@@ -97,7 +97,7 @@ class AppState:
         return int(app["state"]["entry"])
 
     @staticmethod
-    def parse_debug_link_data(section_data: bytes) -> Tuple[str, int]:
+    def parse_debug_link_data(section_data: bytes) -> tuple[str, int]:
         # Debug link format: a null-terminated string with debuggable file name
         # Padded with 0's to multiple of 4 bytes
         # Followed by 4 bytes of CRC32 checksum of that file

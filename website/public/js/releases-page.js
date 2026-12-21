@@ -2,6 +2,8 @@
 import { render } from "./markdown.js";
 import { loadReleases, buildMobileInstallUrl } from "./releases-api.js";
 import { announcePolite } from "./a11y-announce.js";
+import { preserveFocus } from "./flipper/focus.js";
+import { setStatus } from "./status-banner.js";
 
 const box = document.getElementById("releases");
 const status = document.getElementById("releases-status");
@@ -98,7 +100,9 @@ function buildHostAuthPanel(release) {
     {
       type: "button",
       class: "copy-inline",
-      "aria-label": relLabel ? `Copy host sign-in CLI command for ${relLabel}` : "Copy host sign-in CLI command",
+      "aria-label": relLabel
+        ? `Copy host sign-in CLI command for ${relLabel}`
+        : "Copy host sign-in CLI command",
     },
     "Copy",
   );
@@ -130,7 +134,9 @@ function buildHostAuthPanel(release) {
       {
         tabindex: "0",
         role: "group",
-        "aria-label": relLabel ? `Host sign-in CLI command for ${relLabel}` : "Host sign-in CLI command",
+        "aria-label": relLabel
+          ? `Host sign-in CLI command for ${relLabel}`
+          : "Host sign-in CLI command",
       },
       HOSTAUTH_CMD,
     ),
@@ -141,7 +147,9 @@ function buildHostAuthPanel(release) {
     "section",
     {
       class: "hostauth-panel",
-      "aria-label": relLabel ? `Host sign-in desktop CLI for ${relLabel}` : "Host sign-in desktop CLI",
+      "aria-label": relLabel
+        ? `Host sign-in desktop CLI for ${relLabel}`
+        : "Host sign-in desktop CLI",
     },
     el("h3", { class: "hostauth-title" }, "Host sign-in desktop CLI (flipware-auth)"),
     el(
@@ -161,19 +169,30 @@ function isDevRelease(r) {
 function show(releases) {
   box.removeAttribute("aria-busy");
   box.textContent = "";
-  status?.classList.remove("bad");
   const tagged = releases.filter((r) => !isDevRelease(r));
   if (!tagged.length) {
-    if (status) status.textContent = "No releases yet.";
+    setStatus(status, "No releases yet.", "", { extraClass: "note" });
     return;
   }
   for (const r of tagged) {
-    const date = r.date ? new Date(r.date).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) : "";
+    const date = r.date
+      ? new Date(r.date).toLocaleDateString(undefined, {
+          year: "numeric",
+          month: "long",
+          day: "numeric",
+        })
+      : "";
     const head = el(
       "header",
       {},
       el("h2", {}, r.name),
-      el("span", { class: "meta" }, [r.tag !== r.name ? r.tag : "", date, r.prerelease ? "pre-release" : ""].filter(Boolean).join(" · ")),
+      el(
+        "span",
+        { class: "meta" },
+        [r.tag !== r.name ? r.tag : "", date, r.prerelease ? "pre-release" : ""]
+          .filter(Boolean)
+          .join(" · "),
+      ),
     );
     const notes = el("div", { class: "notes" });
     // render() escapes everything and keeps only http(s) links.
@@ -214,9 +233,17 @@ function show(releases) {
     }
     const hasUf2 = (r.assets || []).some((a) => /\.uf2$/i.test(a.name));
     if (hasUf2) {
-      assets.append(el("a", { class: "btn", href: "/vgm/", "data-cta": "release_vgm_viewer" }, "Open VGM Viewer"));
+      assets.append(
+        el(
+          "a",
+          { class: "btn", href: "/vgm/", "data-cta": "release_vgm_viewer" },
+          "Open VGM Viewer",
+        ),
+      );
     }
-    for (const a of [...(r.assets || [])].filter((a) => rank(a.name) < 99).sort((x, y) => rank(x.name) - rank(y.name))) {
+    for (const a of [...(r.assets || [])]
+      .filter((a) => rank(a.name) < 99)
+      .sort((x, y) => rank(x.name) - rank(y.name))) {
       const assetText = `${a.name}${a.size && a.size >= 104858 ? ` (${mb(a.size)})` : ""}`;
       const assetAttrs = { class: "btn", href: a.url };
       if (label && (!r.tag || !a.name.includes(r.tag))) {
@@ -249,21 +276,57 @@ function show(releases) {
       box.append(el("div", { class: "release-entry" }, article));
     }
   }
-  if (status) status.textContent = `Loaded ${tagged.length} ${tagged.length === 1 ? "release" : "releases"}.`;
-  if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
+  setStatus(
+    status,
+    `Loaded ${tagged.length} ${tagged.length === 1 ? "release" : "releases"}.`,
+    "",
+    {
+      extraClass: "note",
+    },
+  );
+  if (location.hash)
+    document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
 }
 
-loadReleases()
-  .then((data) => show(data.releases))
-  .catch(() => {
-    box.removeAttribute("aria-busy");
-    box.textContent = "";
-    if (status) {
-      status.classList.add("bad");
-      status.textContent = "Couldn't load the releases right now.";
-    }
-    box.append(
-      el("p", { class: "note" },
-        el("a", { href: "https://github.com/calvingunther66/flipware/releases" }, "See them on GitHub"), "."),
-    );
-  });
+let loadingReleases = false;
+
+function fetchReleases() {
+  if (loadingReleases) return Promise.resolve();
+  loadingReleases = true;
+  const main = document.getElementById("main") || document.body;
+  return preserveFocus(
+    main,
+    async () => {
+      box.setAttribute("aria-busy", "true");
+      setStatus(status, "Loading releases…", "", { extraClass: "note" });
+      try {
+        const data = await loadReleases({ view: "releases" });
+        show(data.releases);
+      } catch {
+        box.removeAttribute("aria-busy");
+        box.textContent = "";
+        setStatus(status, "Couldn't load the releases right now.", "bad", {
+          extraClass: "note",
+          actions: [{ label: "Retry", onClick: () => fetchReleases() }],
+        });
+        box.append(
+          el(
+            "p",
+            { class: "note" },
+            el(
+              "a",
+              { href: "https://github.com/calvingunther66/flipware/releases" },
+              "See them on GitHub",
+            ),
+            ".",
+          ),
+        );
+      } finally {
+        loadingReleases = false;
+      }
+    },
+    { fallback: () => [box.querySelector("a[href]"), document.getElementById("main")] },
+  );
+}
+
+fetchReleases();

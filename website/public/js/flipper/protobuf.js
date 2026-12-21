@@ -447,7 +447,9 @@ const DECODE = {
     if (!f[1]) return { file: null };
     return { file: decodeFile(f[1]) };
   },
-  storageMd5sumResponse: (b) => ({ md5sum: decodeFields(b)[1] ? utf8d.decode(decodeFields(b)[1]) : "" }),
+  storageMd5sumResponse: (b) => ({
+    md5sum: decodeFields(b)[1] ? utf8d.decode(decodeFields(b)[1]) : "",
+  }),
   guiScreenFrame: (b) => {
     const f = decodeFields(b);
     return { data: f[1] || new Uint8Array(0), orientation: f[2] || 0 };

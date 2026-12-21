@@ -45,7 +45,8 @@ function createMockTransport() {
       if (this.onWrite) this.onWrite(new Uint8Array(bytes));
     },
     emitData(data) {
-      const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
+      const bytes =
+        typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
       for (const cb of dataListeners) cb(bytes);
     },
     emitClose() {
@@ -208,7 +209,8 @@ test("stripAnsi removes ANSI CSI/OSC sequences and pushHistory deduplicates and 
   Object.assign(globalThis, { window: dom.window, document: dom.window.document });
   const mod = await import(`../public/js/cli-page.js?helpers=${Math.random()}`);
 
-  const ansi = "\x1b[32m>:\x1b[0m device_info\r\n\x1b[1;34mhardware_model\x1b[0m : Flipper Zero\r\n";
+  const ansi =
+    "\x1b[32m>:\x1b[0m device_info\r\n\x1b[1;34mhardware_model\x1b[0m : Flipper Zero\r\n";
   assert.equal(mod.stripAnsi(ansi), ">: device_info\nhardware_model : Flipper Zero\n");
 
   let hist = [];
@@ -506,6 +508,7 @@ test("/cli/ connects, streams commands, persists history, sends Ctrl+C, refits o
   assert.equal(downloads[0].filename, "cli-dump.txt");
   const dumpText = await downloads[0].blob.text();
   assert.match(dumpText, /hardware_model : Flipper Zero/);
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: verify ANSI ESC sequences were stripped
   assert.doesNotMatch(dumpText, /\x1b\[/);
 
   // Clear terminal
@@ -530,6 +533,8 @@ test("/cli/ auto-connects to previously granted Flipper port via WebSerialTransp
   assert.match($("connect-status").textContent, /Auto-connected/);
   assert.equal(ctrl.state.keyboardCaptured, false, "auto-connect must not trap keyboard focus");
   assert.equal($("btn-capture-keys").getAttribute("aria-pressed"), "false");
+  assert.equal($("cli-capture-badge").dataset.state, "uncaptured");
+  assert.equal($("cli-capture-badge").classList.contains("is-captured"), false);
 });
 
 test("/cli/ keeps Tab/Shift+Tab/Escape unblocked before capture, toggles capture via Enter/Space/click/button, releases on Alt+Shift+E/blur/disconnect, and announces changes", async () => {
@@ -563,7 +568,11 @@ test("/cli/ keeps Tab/Shift+Tab/Escape unblocked before capture, toggles capture
   assert.equal(term.customKeyEventHandler(tabEvt), false);
   assert.equal(tabEvt.defaultPrevented, false);
 
-  const shiftTabEvt = new window.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, cancelable: true });
+  const shiftTabEvt = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    shiftKey: true,
+    cancelable: true,
+  });
   assert.equal(term.customKeyEventHandler(shiftTabEvt), false);
   assert.equal(shiftTabEvt.defaultPrevented, false);
 
@@ -620,7 +629,11 @@ test("/cli/ keeps Tab/Shift+Tab/Escape unblocked before capture, toggles capture
   assert.equal(ctrl.state.keyboardCaptured, false);
 
   // Unmodified Space enables capture, and Alt+Shift+E with key === "e" releases it
-  const spaceEnable = new window.KeyboardEvent("keydown", { key: " ", code: "Space", cancelable: true });
+  const spaceEnable = new window.KeyboardEvent("keydown", {
+    key: " ",
+    code: "Space",
+    cancelable: true,
+  });
   assert.equal(term.customKeyEventHandler(spaceEnable), false);
   assert.equal(spaceEnable.defaultPrevented, true);
   assert.equal(ctrl.state.keyboardCaptured, true);
@@ -655,16 +668,129 @@ test("/cli/ keeps Tab/Shift+Tab/Escape unblocked before capture, toggles capture
   btnCapture.click();
   assert.equal(ctrl.state.keyboardCaptured, false);
 
-  // Connect, enable capture, then disconnect: capture resets to false
+  // Manual Connect enables capture automatically, and disconnect resets capture to false
   $("connect").click();
   await until(() => !$("connected-bar").hidden, "connected");
-  btnCapture.click();
   assert.equal(ctrl.state.keyboardCaptured, true);
+  assert.equal(btnCapture.getAttribute("aria-pressed"), "true");
+  assert.equal(mount.classList.contains("is-captured"), true);
+  assert.equal($("cli-capture-badge").dataset.state, "captured");
+  assert.equal($("cli-capture-badge").classList.contains("is-captured"), true);
   $("disconnect").click();
   await until(() => $("connected-bar").hidden, "disconnected");
   assert.equal(ctrl.state.keyboardCaptured, false);
   assert.equal(btnCapture.getAttribute("aria-pressed"), "false");
   assert.equal(mount.classList.contains("is-captured"), false);
+  assert.equal($("cli-capture-badge").dataset.state, "uncaptured");
+  assert.equal($("cli-capture-badge").classList.contains("is-captured"), false);
+});
+
+test("/cli/ enables keyboard capture and focuses terminal after manual Connect, Clear, Send Ctrl+C, and History click", async () => {
+  const port = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit(">: "), 5);
+      return;
+    }
+    const str = new TextDecoder().decode(bytes);
+    if (str.includes("\r")) {
+      setTimeout(() => p.emit("ok\r\n>: "), 5);
+    }
+  });
+
+  const { window, $, ctrl, fakeDeps } = await openCliPage({
+    requestPortFn: async () => port,
+    initialHistory: ["uptime"],
+  });
+
+  const term = fakeDeps.instances[0];
+  const mount = $("terminal-mount");
+  const badge = $("cli-capture-badge");
+  const btnCapture = $("btn-capture-keys");
+
+  const assertCaptured = (actionLabel) => {
+    assert.equal(
+      ctrl.state.keyboardCaptured,
+      true,
+      `${actionLabel}: keyboardCaptured should be true`,
+    );
+    assert.equal(term.focused, true, `${actionLabel}: terminal should be focused`);
+    assert.equal(
+      btnCapture.getAttribute("aria-pressed"),
+      "true",
+      `${actionLabel}: aria-pressed should be true`,
+    );
+    assert.equal(
+      mount.classList.contains("is-captured"),
+      true,
+      `${actionLabel}: mount should have .is-captured`,
+    );
+    assert.equal(
+      badge.dataset.state,
+      "captured",
+      `${actionLabel}: badge data-state should be captured`,
+    );
+    assert.equal(
+      badge.classList.contains("is-captured"),
+      true,
+      `${actionLabel}: badge should have .is-captured`,
+    );
+    const keyEvt = new window.KeyboardEvent("keydown", { key: "a", cancelable: true });
+    assert.equal(
+      term.customKeyEventHandler(keyEvt),
+      true,
+      `${actionLabel}: printable keys must pass through to xterm`,
+    );
+  };
+
+  // 1. Manual Connect activates capture so typing works immediately
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden, "manual connect completed");
+  assertCaptured("manual Connect");
+
+  // Simulate blur when clicking toolbar buttons
+  const blurTerminal = () => {
+    term.focused = false;
+    term.textarea.dispatchEvent(new window.FocusEvent("blur"));
+    assert.equal(ctrl.state.keyboardCaptured, false);
+  };
+
+  // 2. Clear activates capture and focuses terminal
+  blurTerminal();
+  $("btn-clear").click();
+  assertCaptured("Clear");
+
+  // 3. Send Ctrl+C activates capture and focuses terminal
+  blurTerminal();
+  $("btn-ctrl-c").click();
+  await until(() => port.writes.some((w) => w.length === 1 && w[0] === 0x03), "Ctrl+C sent");
+  assertCaptured("Send Ctrl+C");
+
+  // 4. Selecting a History item activates capture and focuses terminal
+  blurTerminal();
+  $("btn-history").click();
+  const histItem = $("history-list").querySelector(".cli-history-item");
+  assert.ok(histItem, "history item rendered");
+  histItem.click();
+  await until(
+    () => port.writes.some((w) => new TextDecoder().decode(w).includes("uptime\r")),
+    "history command written",
+  );
+  assertCaptured("History click");
+});
+
+test("/cli/ distinguishes #btn-download label from #download-log while exporting cli-dump.txt", async () => {
+  const { $, downloads, fakeDeps } = await openCliPage();
+  const terminalDownloadBtn = $("btn-download");
+  const bugLogDownloadBtn = $("download-log");
+
+  assert.equal(terminalDownloadBtn.textContent.trim(), "Download terminal output");
+  assert.equal(bugLogDownloadBtn.textContent.trim(), "Download log");
+  assert.notEqual(terminalDownloadBtn.textContent.trim(), bugLogDownloadBtn.textContent.trim());
+
+  fakeDeps.instances[0].write("sample output\r\n");
+  terminalDownloadBtn.click();
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].filename, "cli-dump.txt");
 });
 
 test("/cli/ CSS defines :focus-within ring, forced-colors fallback, active button, and footer hint styles", () => {
@@ -677,7 +803,10 @@ test("/cli/ CSS defines :focus-within ring, forced-colors fallback, active butto
     css,
     /@media\s*\(forced-colors:\s*active\)\s*\{[^}]*\.cli-terminal-mount:focus-within\s*\{[^}]*outline:\s*2px solid Highlight;/s,
   );
+  assert.match(css, /\.cli-terminal-mount:focus-within:not\(\.is-captured\)\s*\{/);
   assert.match(css, /\.cli-terminal-mount\.is-captured\s*\{/);
+  assert.match(css, /\.cli-capture-badge\s*\{/);
+  assert.match(css, /\.cli-capture-badge\.is-captured\s*\{/);
   assert.match(css, /\.cli-tool-btn\.is-active/);
   assert.match(css, /\.cli-footer-bar\s*\{[^}]*border-top:\s*1px solid var\(--line\);/s);
   assert.match(css, /\.cli-hint\s*\{/);
@@ -709,7 +838,10 @@ test("/cli/index.html satisfies Flipware accessibility and consent dialog struct
   assert.equal(firstEl.className, "skip-link");
   assert.equal(firstEl.getAttribute("href"), "#main");
   assert.equal(doc.querySelector("header.top nav").getAttribute("aria-label"), "Primary");
-  assert.equal(doc.querySelector('header.top nav a[href="/cli/"]').getAttribute("aria-current"), "page");
+  assert.equal(
+    doc.querySelector('header.top nav a[href="/cli/"]').getAttribute("aria-current"),
+    "page",
+  );
   assert.equal(doc.querySelector("main").getAttribute("id"), "main");
   assert.equal(doc.querySelector("main").getAttribute("tabindex"), "-1");
   assert.equal(doc.querySelectorAll("h1").length, 1);
@@ -759,9 +891,16 @@ test("/cli/ anchors history menu to .cli-toolbar on narrow viewports to prevent 
   assert.ok(toolbarRule, "expected .cli-toolbar rule in style.css");
   assert.match(toolbarRule[1], /position:\s*relative\b/);
 
-  const mediaBlocks = [...css.matchAll(/@media\s*\(max-width:\s*720px\)\s*\{((?:[^{}]|\{[^}]*\})*)\}/g)];
-  const cliMedia = mediaBlocks.find((m) => m[1].includes(".cli-history-wrap") && m[1].includes(".cli-history-menu"));
-  assert.ok(cliMedia, "expected @media (max-width: 720px) block for .cli-history-wrap and .cli-history-menu");
+  const mediaBlocks = [
+    ...css.matchAll(/@media\s*\(max-width:\s*720px\)\s*\{((?:[^{}]|\{[^}]*\})*)\}/g),
+  ];
+  const cliMedia = mediaBlocks.find(
+    (m) => m[1].includes(".cli-history-wrap") && m[1].includes(".cli-history-menu"),
+  );
+  assert.ok(
+    cliMedia,
+    "expected @media (max-width: 720px) block for .cli-history-wrap and .cli-history-menu",
+  );
 
   const wrapRule = cliMedia[1].match(/\.cli-history-wrap\s*\{([^}]*)\}/);
   const menuRule = cliMedia[1].match(/\.cli-history-menu\s*\{([^}]*)\}/);
@@ -810,7 +949,10 @@ test("/cli/ transfers focus on history clear, history close, disconnect, and Ctr
   $("disconnect").focus();
   assert.equal(window.document.activeElement, $("disconnect"));
   $("disconnect").click();
-  await until(() => $("connected-bar").hidden && !$("connect-bar").hidden, "disconnected via button");
+  await until(
+    () => $("connected-bar").hidden && !$("connect-bar").hidden,
+    "disconnected via button",
+  );
   assert.equal(window.document.activeElement, $("connect"));
 
   // 4. Disconnecting while #btn-ctrl-c is focused transfers focus to #connect.
@@ -857,7 +999,8 @@ test("/cli/ retries port-busy errors during auto-reconnect and connects when por
   flakyPort.open = async () => {
     openAttempts++;
     if (openAttempts === 1) throw Object.assign(new Error("Port busy"), { name: "NetworkError" });
-    if (openAttempts === 2) throw Object.assign(new Error("Port open"), { name: "InvalidStateError" });
+    if (openAttempts === 2)
+      throw Object.assign(new Error("Port open"), { name: "InvalidStateError" });
     return origOpen();
   };
 
@@ -961,7 +1104,10 @@ test("/cli/ displays cached device name and updates #cli-device-name from hardwa
   assert.equal($("cli-device-name").textContent, "Flippy");
 
   fakeDeps.instances[0].simulateInput("device_info\r");
-  await until(() => $("cli-device-name").textContent === "Mochi", "device name updated from output");
+  await until(
+    () => $("cli-device-name").textContent === "Mochi",
+    "device name updated from output",
+  );
   assert.equal(window.sessionStorage.getItem("flipware_device_name"), "Mochi");
 });
 
@@ -1003,7 +1149,11 @@ test("/cli/ restores previous session from cli-dump, announces politely, preserv
 
   const term = fakeDeps.instances[0];
   const restoreBtn = $("btn-restore-session");
-  assert.equal(restoreBtn.hidden, false, "Restore previous session button visible when cli-dump is non-empty");
+  assert.equal(
+    restoreBtn.hidden,
+    false,
+    "Restore previous session button visible when cli-dump is non-empty",
+  );
 
   restoreBtn.focus();
   restoreBtn.click();
@@ -1092,3 +1242,76 @@ test("/cli/ transfers focus between #btn-font-dec and #btn-font-inc at font limi
   assert.notEqual(clearBtn, null);
 });
 
+test("/cli/ announces history clear, terminal clear, and log download outcomes via polite live region", async () => {
+  const { $, fakeDeps, downloads } = await openCliPage({
+    initialHistory: ["device_info", "uptime"],
+  });
+  // Allow tryAutoConnect() microtasks to settle so the welcome banner is not written mid-test.
+  await new Promise((r) => setTimeout(r, 10));
+
+  const term = fakeDeps.instances[0];
+  const polite = () => $("a11y-announce-polite");
+
+  // 1. Clear command history
+  $("btn-history").click();
+  $("btn-history-clear").click();
+  assert.equal(polite().textContent, "Command history cleared.");
+
+  // 2. Download non-empty transcript and repeat click re-announces after microtask tick
+  term.write("hardware_model : Flipper Zero\r\n");
+  $("btn-download").click();
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].filename, "cli-dump.txt");
+  assert.equal(polite().textContent, "Downloaded cli-dump.txt.");
+
+  $("btn-download").click();
+  assert.equal(downloads.length, 2);
+  assert.equal(
+    polite().textContent,
+    "",
+    "repeat click clears live region before microtask re-insert",
+  );
+  await Promise.resolve();
+  assert.equal(polite().textContent, "Downloaded cli-dump.txt.");
+
+  // 3. Clear terminal and repeat click re-announces after microtask tick
+  $("btn-clear").click();
+  assert.equal(term.buffer.length, 0);
+  assert.equal(polite().textContent, "Terminal cleared.");
+
+  $("btn-clear").click();
+  assert.equal(
+    polite().textContent,
+    "",
+    "repeat clear resets live region before microtask re-insert",
+  );
+  await Promise.resolve();
+  assert.equal(polite().textContent, "Terminal cleared.");
+
+  // 4. Download empty transcript skips file creation and announces empty state
+  $("btn-download").click();
+  assert.equal(downloads.length, 2, "empty transcript must not trigger a download");
+  assert.equal(polite().textContent, "No terminal output to download.");
+
+  $("btn-download").click();
+  assert.equal(downloads.length, 2, "repeat empty download still skips file creation");
+  assert.equal(
+    polite().textContent,
+    "",
+    "repeat empty download resets live region before microtask re-insert",
+  );
+  await Promise.resolve();
+  assert.equal(polite().textContent, "No terminal output to download.");
+
+  // 5. Whitespace-only transcript is also treated as empty
+  term.write("   \r\n\t  ");
+  $("btn-download").click();
+  assert.equal(downloads.length, 2, "whitespace-only transcript must not trigger a download");
+  assert.equal(
+    polite().textContent,
+    "",
+    "whitespace-only download resets live region before microtask re-insert",
+  );
+  await Promise.resolve();
+  assert.equal(polite().textContent, "No terminal output to download.");
+});

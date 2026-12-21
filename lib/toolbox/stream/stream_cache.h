@@ -6,7 +6,8 @@
 extern "C" {
 #endif
 
-#define STREAM_CACHE_MAX_SIZE 1024U
+#define STREAM_CACHE_MAX_SIZE     1024U
+#define STREAM_CACHE_OVERLAP_SIZE 64U
 
 typedef struct StreamCache StreamCache;
 
@@ -56,6 +57,17 @@ size_t stream_cache_pos(StreamCache* cache);
  * @return Size of newly cached data.
  */
 size_t stream_cache_fill(StreamCache* cache, Stream* stream);
+
+/**
+ * Load the cache with new data from a stream while preserving a trailing
+ * sliding overlap window of up to STREAM_CACHE_OVERLAP_SIZE bytes so small
+ * backward seeks across refill boundaries stay in RAM. Preserves existing
+ * cache contents on EOF (when the underlying stream returns 0).
+ * @param cache Pointer to a StreamCache instance
+ * @param stream Pointer to a Stream instance
+ * @return Size of newly read data.
+ */
+size_t stream_cache_fill_sliding(StreamCache* cache, Stream* stream);
 
 /**
  * Write as much cached data as possible to a stream.

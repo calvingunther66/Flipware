@@ -41,8 +41,7 @@ const SAMPLE_IR = [
 ].join("\n");
 
 function makeFakeFile(name, content) {
-  const bytes =
-    content instanceof Uint8Array ? content : new TextEncoder().encode(String(content));
+  const bytes = content instanceof Uint8Array ? content : new TextEncoder().encode(String(content));
   return {
     name,
     size: bytes.length,
@@ -52,7 +51,15 @@ function makeFakeFile(name, content) {
   };
 }
 
-async function openPlotterPage({ handoff = null } = {}) {
+async function openPlotterPage({
+  handoff = null,
+  clipboard = {
+    lastWritten: "",
+    async writeText(text) {
+      this.lastWritten = text;
+    },
+  },
+} = {}) {
   const dom = new JSDOM(html, { url: "https://flipware-fw.dev/pulse-plotter/" });
   const { window } = dom;
   if (handoff !== null) {
@@ -63,14 +70,7 @@ async function openPlotterPage({ handoff = null } = {}) {
   }
 
   // Deliberately omit navigator.serial to verify zero Web Serial dependency
-  const nav = {
-    clipboard: {
-      lastWritten: "",
-      async writeText(text) {
-        this.lastWritten = text;
-      },
-    },
-  };
+  const nav = clipboard ? { clipboard } : {};
 
   Object.assign(globalThis, {
     window,
@@ -108,10 +108,13 @@ test("/pulse-plotter/ loads a local .sub file via file picker, auto-detects OOK/
     fileInput.dispatchEvent(new window.Event("change"));
     await new Promise((r) => setTimeout(r, 20));
 
+    assert.equal(fileInput.value, "");
     assert.equal($("plotter-workspace").hidden, false);
     assert.equal($("plotter-file-name").textContent, "garage.sub");
     assert.equal($("plotter-file-source").textContent, "Local file");
     assert.match($("waveform-meta").textContent, /RAW · 433\.92 MHz · OOK 650 · 16 pulses/);
+    assert.equal($("slicer-form").hasAttribute("novalidate"), false);
+    assert.equal($("slicer-form").checkValidity(), true);
     assert.equal($("slicer-modulation").value, "OOK/PWM");
     assert.equal($("slicer-binary").querySelector("code").textContent, "01011001");
     assert.equal($("slicer-hex").querySelector("code").textContent, "59");
@@ -124,11 +127,12 @@ test("/pulse-plotter/ loads a local .sub file via file picker, auto-detects OOK/
     assert.equal(nav.clipboard.lastWritten, "01011001");
     assert.equal($("copy-binary-status").textContent, "Copied");
 
-    // Editing timing thresholds and submitting Slice updates output
+    // Editing timing thresholds and submitting Slice via native form validation updates output
     $("slicer-modulation").value = "PPM";
     $("slicer-short").value = "350";
     $("slicer-long").value = "1050";
-    $("slicer-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    assert.equal($("slicer-form").checkValidity(), true);
+    $("slicer-run").click();
     assert.equal($("slicer-binary").querySelector("code").textContent, "10100110");
     assert.equal($("slicer-hex").querySelector("code").textContent, "A6");
     assert.equal($("slicer-detected-badge").textContent, "Manual: PPM");
@@ -148,6 +152,7 @@ test("/pulse-plotter/ supports drag-and-drop and multi-signal .ir switching", as
     assert.equal($("plotter-workspace").hidden, false);
     assert.equal($("waveform-signal-select").hidden, false);
     assert.equal($("waveform-signal-select").options.length, 2);
+    assert.equal($("slicer-form").checkValidity(), true);
     assert.equal($("slicer-modulation").value, "PPM");
     assert.equal($("slicer-binary").querySelector("code").textContent, "01011001");
     assert.equal($("slicer-hex").querySelector("code").textContent, "59");
@@ -155,6 +160,7 @@ test("/pulse-plotter/ supports drag-and-drop and multi-signal .ir switching", as
     // Switch to second IR signal (Vol_Up)
     $("waveform-signal-select").value = "1";
     $("waveform-signal-select").dispatchEvent(new window.Event("change"));
+    assert.equal($("slicer-form").checkValidity(), true);
     assert.match($("waveform-meta").textContent, /Vol_Up · IR RAW · 36 kHz/);
     assert.equal($("slicer-modulation").value, "OOK/PWM");
     assert.equal($("slicer-binary").querySelector("code").textContent, "10110010");
@@ -230,10 +236,26 @@ test("/pulse-plotter/ waveform markup matches /files/ accessibility parity", asy
     const panRight = $("waveform-pan-right");
 
     assert.ok(stage && canvas && tooltip && status && shortcuts && panLeft && panRight);
-    assert.equal(stage.contains(tooltip), false, "#waveform-tooltip must sit outside #waveform-stage");
-    assert.equal(stage.nextElementSibling, tooltip, "#waveform-tooltip should immediately follow #waveform-stage");
-    assert.equal(tooltip.getAttribute("role"), null, "#waveform-tooltip must not duplicate role=status");
-    assert.equal(tooltip.getAttribute("aria-live"), null, "#waveform-tooltip must not duplicate aria-live");
+    assert.equal(
+      stage.contains(tooltip),
+      false,
+      "#waveform-tooltip must sit outside #waveform-stage",
+    );
+    assert.equal(
+      stage.nextElementSibling,
+      tooltip,
+      "#waveform-tooltip should immediately follow #waveform-stage",
+    );
+    assert.equal(
+      tooltip.getAttribute("role"),
+      null,
+      "#waveform-tooltip must not duplicate role=status",
+    );
+    assert.equal(
+      tooltip.getAttribute("aria-live"),
+      null,
+      "#waveform-tooltip must not duplicate aria-live",
+    );
 
     assert.equal(canvas.getAttribute("role"), "group");
     assert.equal(canvas.getAttribute("aria-roledescription"), "interactive waveform viewer");
@@ -244,7 +266,20 @@ test("/pulse-plotter/ waveform markup matches /files/ accessibility parity", asy
     assert.equal(status.getAttribute("aria-live"), "polite");
     assert.equal(status.getAttribute("aria-atomic"), "true");
 
-    for (const token of ["+", "-", "←", "→", "[", "]", "PageUp", "PageDown", "Home", "End", "0", "Escape"]) {
+    for (const token of [
+      "+",
+      "-",
+      "←",
+      "→",
+      "[",
+      "]",
+      "PageUp",
+      "PageDown",
+      "Home",
+      "End",
+      "0",
+      "Escape",
+    ]) {
       assert.ok(
         shortcuts.textContent.includes(token),
         `#plotter-shortcuts should document "${token}"`,
@@ -315,23 +350,18 @@ test("/pulse-plotter/ announces manual re-slice results even when modulation doe
   });
   try {
     // Initial auto-detect is OOK/PWM (1 packet, 8 bits); submit without changing modulation
-    $("slicer-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    assert.equal($("slicer-form").checkValidity(), true);
+    $("slicer-form").requestSubmit();
     const politeRegion = window.document.getElementById("a11y-announce-polite");
     assert.ok(politeRegion, "Shared polite live region should be mounted");
-    assert.equal(
-      politeRegion.textContent,
-      "Sliced with OOK/PWM: 1 packet, 8 decoded bits.",
-    );
+    assert.equal(politeRegion.textContent, "Sliced with OOK/PWM: 1 packet, 8 decoded bits.");
 
     // Submitting a second time with the exact same modulation and counts still re-announces
     // via force:true (clears synchronously and restores on microtask)
-    $("slicer-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    $("slicer-form").requestSubmit();
     assert.equal(politeRegion.textContent, "");
     await Promise.resolve();
-    assert.equal(
-      politeRegion.textContent,
-      "Sliced with OOK/PWM: 1 packet, 8 decoded bits.",
-    );
+    assert.equal(politeRegion.textContent, "Sliced with OOK/PWM: 1 packet, 8 decoded bits.");
   } finally {
     dom.window.close();
   }
@@ -394,6 +424,459 @@ test("/pulse-plotter/ dropzone avoids nested interactive semantics and preserves
 
     assert.equal(dropzone.hidden, true);
     assert.equal(window.document.activeElement, outsideLink);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("/pulse-plotter/ reports Copy failed without textarea when clipboard is missing or rejects", async () => {
+  for (const clipboard of [
+    null,
+    {
+      async writeText() {
+        throw new Error("clipboard denied");
+      },
+    },
+  ]) {
+    const { dom, window, $ } = await openPlotterPage({ clipboard });
+    try {
+      const fileInput = $("plotter-file-input");
+      const fakeFile = makeFakeFile("garage.sub", SAMPLE_SUB);
+      Object.defineProperty(fileInput, "files", { value: [fakeFile], configurable: true });
+      fileInput.dispatchEvent(new window.Event("change"));
+      await new Promise((r) => setTimeout(r, 20));
+
+      $("copy-binary-btn").click();
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal($("copy-binary-status").textContent, "Copy failed");
+      assert.equal(window.document.querySelectorAll("textarea").length, 0);
+
+      $("copy-hex-btn").click();
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal($("copy-hex-status").textContent, "Copy failed");
+      assert.equal(window.document.querySelectorAll("textarea").length, 0);
+    } finally {
+      dom.window.close();
+    }
+  }
+});
+
+test("/pulse-plotter/ passes native HTML5 validation for all canonical fixtures and arbitrary integer timings", async () => {
+  const SAMPLE_OOK_MULTI = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    "RAW_Data: 350 -1050 1050 -350 350 -1050 1050 -350 -11000 1050 -350 350 -1050 1050 -350 350 -1050",
+  ].join("\n");
+
+  const SAMPLE_MANCHESTER = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    "RAW_Data: -500 1000 -1000 500 -500 500 -1000 1000 -500 500 -500 1000 -1000 500 -500 500",
+  ].join("\n");
+
+  const SAMPLE_DIFF_MANCHESTER = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    "RAW_Data: 400 -400 800 -400 400 -400 400 -800 800 -400 400 -800",
+  ].join("\n");
+
+  const fixtures = [
+    { filename: "ook-multi.sub", text: SAMPLE_OOK_MULTI },
+    { filename: "nec.ir", text: SAMPLE_IR },
+    { filename: "manchester.sub", text: SAMPLE_MANCHESTER },
+    { filename: "diff-manchester.sub", text: SAMPLE_DIFF_MANCHESTER },
+  ];
+
+  for (const fixture of fixtures) {
+    const { dom, $ } = await openPlotterPage({
+      handoff: { filename: fixture.filename, text: fixture.text, source: "files" },
+    });
+    try {
+      const form = $("slicer-form");
+      assert.equal(form.hasAttribute("novalidate"), false);
+      assert.equal(
+        form.checkValidity(),
+        true,
+        `${fixture.filename} should pass #slicer-form checkValidity() after auto-detect`,
+      );
+      form.requestSubmit();
+      assert.match($("slicer-detected-badge").textContent, /^Manual: /);
+    } finally {
+      dom.window.close();
+    }
+  }
+
+  // Round multiples of 10 and arbitrary positive integer timings submit cleanly
+  const { dom, $ } = await openPlotterPage({
+    handoff: { filename: "garage.sub", text: SAMPLE_SUB, source: "files" },
+  });
+  try {
+    const form = $("slicer-form");
+    const timingCases = [
+      { modulation: "OOK/PWM", shortUs: "350", longUs: "1050", syncUs: "0", gapUs: "0" },
+      { modulation: "PPM", shortUs: "560", longUs: "1690", syncUs: "7650", gapUs: "8800" },
+      { modulation: "PPM", shortUs: "353", longUs: "1047", syncUs: "7651", gapUs: "8803" },
+    ];
+    for (const tc of timingCases) {
+      $("slicer-modulation").value = tc.modulation;
+      $("slicer-short").value = tc.shortUs;
+      $("slicer-long").value = tc.longUs;
+      $("slicer-sync").value = tc.syncUs;
+      $("slicer-gap").value = tc.gapUs;
+      assert.equal(
+        form.checkValidity(),
+        true,
+        `timings ${JSON.stringify(tc)} should pass checkValidity()`,
+      );
+      $("slicer-run").click();
+      assert.equal($("slicer-detected-badge").textContent, `Manual: ${tc.modulation}`);
+    }
+    assert.equal($("slicer-binary").querySelector("code").textContent, "10100110");
+    assert.equal($("slicer-hex").querySelector("code").textContent, "A6");
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("/pulse-plotter/ blocks #slicer-form submission for zero, negative, or empty timings", async () => {
+  const { dom, $ } = await openPlotterPage({
+    handoff: { filename: "garage.sub", text: SAMPLE_SUB, source: "files" },
+  });
+  try {
+    const form = $("slicer-form");
+    let submitCount = 0;
+    form.addEventListener("submit", () => {
+      submitCount += 1;
+    });
+
+    const invalidCases = [
+      { shortUs: "0", longUs: "1050", syncUs: "0", gapUs: "0", label: "zero shortUs" },
+      { shortUs: "-10", longUs: "1050", syncUs: "0", gapUs: "0", label: "negative shortUs" },
+      { shortUs: "", longUs: "1050", syncUs: "0", gapUs: "0", label: "blank shortUs" },
+      { shortUs: "350", longUs: "0", syncUs: "0", gapUs: "0", label: "zero longUs" },
+      { shortUs: "350", longUs: "", syncUs: "0", gapUs: "0", label: "blank longUs" },
+      { shortUs: "350", longUs: "1050", syncUs: "-1", gapUs: "0", label: "negative syncUs" },
+      { shortUs: "350", longUs: "1050", syncUs: "0", gapUs: "-5", label: "negative gapUs" },
+    ];
+
+    for (const ic of invalidCases) {
+      $("slicer-short").value = ic.shortUs;
+      $("slicer-long").value = ic.longUs;
+      $("slicer-sync").value = ic.syncUs;
+      $("slicer-gap").value = ic.gapUs;
+      assert.equal(form.checkValidity(), false, `${ic.label} must fail checkValidity()`);
+      $("slicer-run").click();
+      form.requestSubmit();
+      assert.equal(submitCount, 0, `${ic.label} must block form submission`);
+      assert.equal($("slicer-detected-badge").textContent, "Auto-detected: OOK/PWM");
+    }
+
+    // Restoring valid timings allows submission again
+    $("slicer-short").value = "350";
+    $("slicer-long").value = "1050";
+    $("slicer-sync").value = "0";
+    $("slicer-gap").value = "0";
+    assert.equal(form.checkValidity(), true);
+    $("slicer-run").click();
+    assert.equal(submitCount, 1);
+    assert.equal($("slicer-detected-badge").textContent, "Manual: OOK/PWM");
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("/pulse-plotter/ resets #plotter-file-input so re-selecting the same filename reloads updated contents", async () => {
+  const { dom, window, $ } = await openPlotterPage();
+  try {
+    const fileInput = $("plotter-file-input");
+
+    // Track whether the change handler explicitly clears fileInput.value
+    const valueSetterCalls = [];
+    const origDesc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
+    Object.defineProperty(fileInput, "value", {
+      configurable: true,
+      get() {
+        return origDesc.get.call(this);
+      },
+      set(v) {
+        valueSetterCalls.push(v);
+        origDesc.set.call(this, v);
+      },
+    });
+
+    const firstFile = makeFakeFile("garage.sub", SAMPLE_SUB);
+    Object.defineProperty(fileInput, "files", { value: [firstFile], configurable: true });
+    fileInput.dispatchEvent(new window.Event("change"));
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.deepEqual(valueSetterCalls, [""]);
+    assert.equal(fileInput.value, "");
+    assert.equal($("plotter-file-name").textContent, "garage.sub");
+    assert.equal($("slicer-binary").querySelector("code").textContent, "01011001");
+    assert.equal($("slicer-hex").querySelector("code").textContent, "59");
+
+    // Simulate editing the same file on disk and re-selecting "garage.sub"
+    const updatedSub = [
+      "Filetype: Flipper SubGhz RAW File",
+      "Version: 1",
+      "Frequency: 433920000",
+      "Preset: FuriHalSubGhzPresetOok650Async",
+      "Protocol: RAW",
+      "RAW_Data: 1050 -350 350 -1050 1050 -350 350 -1050 350 -1050 1050 -350 1050 -350 350 -1050",
+    ].join("\n");
+    const secondFile = makeFakeFile("garage.sub", updatedSub);
+    Object.defineProperty(fileInput, "files", { value: [secondFile], configurable: true });
+    fileInput.dispatchEvent(new window.Event("change"));
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.deepEqual(valueSetterCalls, ["", ""]);
+    assert.equal(fileInput.value, "");
+    assert.equal($("plotter-file-name").textContent, "garage.sub");
+    assert.equal($("slicer-binary").querySelector("code").textContent, "10100110");
+    assert.equal($("slicer-hex").querySelector("code").textContent, "A6");
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("/pulse-plotter/ renders once per file load and signal switch and updates overlay on toggle", async () => {
+  const { dom, window, $ } = await openPlotterPage();
+  try {
+    const counts = { mainRenders: 0, drawImage: 0, baseFillText: 0, mainFillText: 0 };
+    const makeCtx = (isBase) => ({
+      strokeStyle: "",
+      fillStyle: "",
+      lineWidth: 1,
+      lineJoin: "miter",
+      font: "",
+      textAlign: "",
+      textBaseline: "",
+      setTransform() {},
+      clearRect() {
+        if (!isBase) counts.mainRenders++;
+      },
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      stroke() {},
+      setLineDash() {},
+      fillRect() {},
+      fillText() {
+        if (isBase) counts.baseFillText++;
+        else counts.mainFillText++;
+      },
+      ...(isBase
+        ? {}
+        : {
+            drawImage() {
+              counts.drawImage++;
+            },
+          }),
+    });
+
+    const mainCanvas = $("waveform-canvas");
+    const mainCtx = makeCtx(false);
+    mainCanvas.getContext = (kind) => (kind === "2d" ? mainCtx : null);
+    mainCanvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 108 });
+
+    const origCreateElement = window.document.createElement.bind(window.document);
+    window.document.createElement = (tag, ...args) => {
+      const el = origCreateElement(tag, ...args);
+      if (String(tag).toLowerCase() === "canvas") {
+        const baseCtx = makeCtx(true);
+        el.getContext = (kind) => (kind === "2d" ? baseCtx : null);
+      }
+      return el;
+    };
+
+    const resetCounts = () => {
+      counts.mainRenders = 0;
+      counts.drawImage = 0;
+      counts.baseFillText = 0;
+      counts.mainFillText = 0;
+    };
+
+    // Loading a .sub file should execute exactly 1 synchronous render with overlay cached in baseCanvas
+    const fileInput = $("plotter-file-input");
+    Object.defineProperty(fileInput, "files", {
+      value: [makeFakeFile("garage.sub", SAMPLE_SUB)],
+      configurable: true,
+    });
+    fileInput.dispatchEvent(new window.Event("change"));
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(counts.mainRenders, 1, "initial .sub load should render exactly once");
+    assert.equal(counts.drawImage, 1);
+    assert.ok(counts.baseFillText > 0, "slice overlay bit labels should render into baseCanvas");
+    assert.equal(counts.mainFillText, 0, "slice overlay bit labels should not draw on main canvas");
+
+    // Toggling overlay off and back on renders once each time
+    resetCounts();
+    const toggle = $("plotter-overlay-toggle");
+    toggle.checked = false;
+    toggle.dispatchEvent(new window.Event("change"));
+    assert.equal(counts.mainRenders, 1);
+    assert.equal(counts.baseFillText, 0);
+
+    resetCounts();
+    toggle.checked = true;
+    toggle.dispatchEvent(new window.Event("change"));
+    assert.equal(counts.mainRenders, 1);
+    assert.ok(counts.baseFillText > 0);
+
+    // Loading a multi-signal .ir file renders once, and switching signals renders once
+    resetCounts();
+    const dropEvent = new window.Event("drop", { bubbles: true, cancelable: true });
+    dropEvent.dataTransfer = { files: [makeFakeFile("tv.ir", SAMPLE_IR)] };
+    $("plotter-dropzone").dispatchEvent(dropEvent);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(counts.mainRenders, 1, "multi-signal .ir load should render exactly once");
+
+    resetCounts();
+    $("waveform-signal-select").value = "1";
+    $("waveform-signal-select").dispatchEvent(new window.Event("change"));
+    assert.equal(counts.mainRenders, 1, "switching IR signal should render exactly once");
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("/pulse-plotter/ exposes all 8 modulations, adapts field labels/hints, and slices PCM, NRZI, CMI, and PIWM", async () => {
+  const PCM_SUB = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    // PCM for 1100101110001100 (CB 8C) at T = 500 us
+    "RAW_Data: 1000 -1000 500 -500 1500 -1500 1000 -1000",
+  ].join("\n");
+
+  const PIWM_SUB = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    // PIWM for 0110100111000101 (69 C5) at 400/1100 us
+    "RAW_Data: 400 -1100 1100 -400 1100 -400 400 -1100 1100 -1100 400 -400 400 -1100 400 -1100",
+  ].join("\n");
+
+  const CMI_SUB = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    // CMI for 10110010 (B2) at T = 500 us
+    "RAW_Data: 1000 -500 500 -1000 1000 -500 500 -500 500 -1500 500",
+  ].join("\n");
+
+  const NRZI_SUB = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    // NRZI for 1111011100111011 (F7 3B) at T = 500 us
+    "RAW_Data: 500 -500 500 -1000 500 -500 1500 -500 500 -1000 500 -500",
+  ].join("\n");
+
+  const { dom, window, $, nav } = await openPlotterPage({
+    handoff: {
+      filename: "pcm.sub",
+      text: PCM_SUB,
+      source: "files",
+    },
+  });
+
+  try {
+    const modSelect = $("slicer-modulation");
+    const optionValues = Array.from(modSelect.options).map((o) => o.value);
+    assert.deepEqual(optionValues, [
+      "OOK/PWM",
+      "PPM",
+      "Manchester",
+      "Differential Manchester",
+      "PCM",
+      "NRZI",
+      "CMI",
+      "PIWM",
+    ]);
+
+    // Auto-detected PCM capture updates labels, hint, and outputs
+    assert.equal(modSelect.value, "PCM");
+    assert.equal($("slicer-detected-badge").textContent, "Auto-detected: PCM");
+    assert.equal($("slicer-short-label").textContent, "Bit period T (µs)");
+    assert.equal($("slicer-long-label").textContent, "2T reference (µs)");
+    assert.equal($("slicer-long").required, false);
+    assert.match($("slicer-modulation-hint").textContent, /Clocked NRZ/i);
+    assert.equal($("slicer-binary").querySelector("code").textContent, "1100101110001100");
+    assert.equal($("slicer-hex").querySelector("code").textContent, "CB 8C");
+
+    // Copy hex works for PCM output
+    $("copy-hex-btn").click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(nav.clipboard.lastWritten, "CB 8C");
+    assert.equal($("copy-hex-status").textContent, "Copied");
+
+    // Switching modulation dropdown adapts labels immediately
+    modSelect.value = "PIWM";
+    modSelect.dispatchEvent(new window.Event("change"));
+    assert.equal($("slicer-short-label").textContent, "Short (µs)");
+    assert.equal($("slicer-long-label").textContent, "Long (µs)");
+    assert.equal($("slicer-long").required, true);
+    assert.match($("slicer-modulation-hint").textContent, /Pulse interval/i);
+
+    modSelect.value = "CMI";
+    modSelect.dispatchEvent(new window.Event("change"));
+    assert.equal($("slicer-short-label").textContent, "Half-bit T (µs)");
+    assert.equal($("slicer-long-label").textContent, "Full-bit 2T (µs)");
+    assert.match($("slicer-modulation-hint").textContent, /Coded Mark Inversion/i);
+
+    modSelect.value = "NRZI";
+    modSelect.dispatchEvent(new window.Event("change"));
+    assert.equal($("slicer-short-label").textContent, "Bit period T (µs)");
+    assert.match($("slicer-modulation-hint").textContent, /non-return-to-zero inverted/i);
+
+    const loadViaDrop = async (name, text) => {
+      const ev = new window.Event("drop", { bubbles: true, cancelable: true });
+      ev.dataTransfer = { files: [makeFakeFile(name, text)] };
+      $("plotter-dropzone").dispatchEvent(ev);
+      await new Promise((r) => setTimeout(r, 20));
+    };
+
+    // Load PIWM capture -> auto-detects PIWM and decodes
+    await loadViaDrop("piwm.sub", PIWM_SUB);
+    assert.equal(modSelect.value, "PIWM");
+    assert.equal($("slicer-binary").querySelector("code").textContent, "0110100111000101");
+    assert.equal($("slicer-hex").querySelector("code").textContent, "69 C5");
+
+    // Load CMI capture -> auto-detects CMI and decodes
+    await loadViaDrop("cmi.sub", CMI_SUB);
+    assert.equal(modSelect.value, "CMI");
+    assert.equal($("slicer-binary").querySelector("code").textContent, "10110010");
+    assert.equal($("slicer-hex").querySelector("code").textContent, "B2");
+
+    // Load NRZI capture -> auto-detects NRZI, manual re-slice announces bit count
+    await loadViaDrop("nrzi.sub", NRZI_SUB);
+    assert.equal(modSelect.value, "NRZI");
+    assert.equal($("slicer-binary").querySelector("code").textContent, "1111011100111011");
+    assert.equal($("slicer-hex").querySelector("code").textContent, "F7 3B");
+
+    $("slicer-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    const politeRegion = window.document.getElementById("a11y-announce-polite");
+    assert.ok(politeRegion);
+    assert.equal(politeRegion.textContent, "Sliced with NRZI: 1 packet, 16 decoded bits.");
   } finally {
     dom.window.close();
   }

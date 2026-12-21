@@ -2,6 +2,8 @@
 // for Flipper Zero raw Sub-GHz (.sub, .ask.raw, .psk.raw) and Infrared (.ir) files.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { setDisabledWithFocus } from "./focus.js";
+
 export function isInspectableSignalFile(name) {
   if (typeof name !== "string") return false;
   const lower = name.toLowerCase();
@@ -24,7 +26,10 @@ export function formatFrequency(hz, kind = "sub") {
     return `${n} Hz`;
   }
   const mhz = n / 1_000_000;
-  return `${mhz.toFixed(2).replace(/\.00$/, "").replace(/(\.\d)0$/, "$1")} MHz`;
+  return `${mhz
+    .toFixed(2)
+    .replace(/\.00$/, "")
+    .replace(/(\.\d)0$/, "$1")} MHz`;
 }
 
 export function formatPreset(preset) {
@@ -160,7 +165,14 @@ function parseIrFile(text) {
       finishBlock();
     }
     if (!current) {
-      current = { name: "", type: "", protocol: "", frequencyHz: null, dutyCycle: null, dataLines: [] };
+      current = {
+        name: "",
+        type: "",
+        protocol: "",
+        frequencyHz: null,
+        dutyCycle: null,
+        dataLines: [],
+      };
     }
     if (key === "name") current.name = val;
     else if (key === "type") current.type = val.toLowerCase();
@@ -227,7 +239,10 @@ function parseIrFile(text) {
     pulses: [],
     totalDurationUs: 0,
     hasWaveform: false,
-    metadataText: buildMetadataText([parsedProto, blocks.length ? `${blocks.length} parsed signal${blocks.length === 1 ? "" : "s"}` : ""]),
+    metadataText: buildMetadataText([
+      parsedProto,
+      blocks.length ? `${blocks.length} parsed signal${blocks.length === 1 ? "" : "s"}` : "",
+    ]),
     signals: [],
   };
 }
@@ -262,7 +277,15 @@ function parseRawPulseFile(text, lowerName) {
     hasWaveform: pulses.length > 0,
     metadataText: buildMetadataText([label, pulseLabel]),
     signals: pulses.length
-      ? [{ name: label, protocol: label, pulses, totalDurationUs, metadataText: buildMetadataText([label, pulseLabel]) }]
+      ? [
+          {
+            name: label,
+            protocol: label,
+            pulses,
+            totalDurationUs,
+            metadataText: buildMetadataText([label, pulseLabel]),
+          },
+        ]
       : [],
   };
 }
@@ -271,7 +294,8 @@ export function parseSignalFile(text, filename = "") {
   const safeText = typeof text === "string" ? text : "";
   const lower = String(filename || "").toLowerCase();
   if (lower.endsWith(".ir")) return parseIrFile(safeText);
-  if (lower.endsWith(".ask.raw") || lower.endsWith(".psk.raw")) return parseRawPulseFile(safeText, lower);
+  if (lower.endsWith(".ask.raw") || lower.endsWith(".psk.raw"))
+    return parseRawPulseFile(safeText, lower);
   return parseSubFile(safeText);
 }
 
@@ -337,6 +361,8 @@ export function createWaveformViewer({
   let pulseIndex = buildPulseIndex([]);
   let sliceOverlay = null;
   let dataVersion = 0;
+  let overlayVersion = 0;
+  let suppressOverlayRender = false;
   let zoom = 1;
   let panUs = 0; // left edge of viewport in microseconds
   let hover = null; // { x, pulseIdx }
@@ -459,11 +485,53 @@ export function createWaveformViewer({
   function updateControls() {
     const hasData = pulses.length > 0;
     const maxPan = getMaxPanUs();
-    if (panLeftBtn) panLeftBtn.disabled = !hasData || zoom <= MIN_ZOOM || panUs <= 0;
-    if (panRightBtn) panRightBtn.disabled = !hasData || zoom <= MIN_ZOOM || panUs >= maxPan;
-    if (zoomInBtn) zoomInBtn.disabled = !hasData || zoom >= MAX_ZOOM;
-    if (zoomOutBtn) zoomOutBtn.disabled = !hasData || zoom <= MIN_ZOOM;
-    if (resetBtn) resetBtn.disabled = !hasData || (zoom <= MIN_ZOOM && panUs === 0);
+    const disablePanLeft = !hasData || zoom <= MIN_ZOOM || panUs <= 0;
+    const disablePanRight = !hasData || zoom <= MIN_ZOOM || panUs >= maxPan;
+    const disableZoomIn = !hasData || zoom >= MAX_ZOOM;
+    const disableZoomOut = !hasData || zoom <= MIN_ZOOM;
+    const disableReset = !hasData || (zoom <= MIN_ZOOM && panUs === 0);
+
+    if (panLeftBtn && !disablePanLeft) panLeftBtn.disabled = false;
+    if (panRightBtn && !disablePanRight) panRightBtn.disabled = false;
+    if (zoomInBtn && !disableZoomIn) zoomInBtn.disabled = false;
+    if (zoomOutBtn && !disableZoomOut) zoomOutBtn.disabled = false;
+    if (resetBtn && !disableReset) resetBtn.disabled = false;
+
+    setDisabledWithFocus(panLeftBtn, disablePanLeft, [
+      panRightBtn,
+      zoomInBtn,
+      zoomOutBtn,
+      resetBtn,
+      canvas,
+    ]);
+    setDisabledWithFocus(panRightBtn, disablePanRight, [
+      panLeftBtn,
+      zoomInBtn,
+      zoomOutBtn,
+      resetBtn,
+      canvas,
+    ]);
+    setDisabledWithFocus(zoomInBtn, disableZoomIn, [
+      zoomOutBtn,
+      resetBtn,
+      panRightBtn,
+      panLeftBtn,
+      canvas,
+    ]);
+    setDisabledWithFocus(zoomOutBtn, disableZoomOut, [
+      zoomInBtn,
+      resetBtn,
+      panRightBtn,
+      panLeftBtn,
+      canvas,
+    ]);
+    setDisabledWithFocus(resetBtn, disableReset, [
+      zoomInBtn,
+      zoomOutBtn,
+      panRightBtn,
+      panLeftBtn,
+      canvas,
+    ]);
     if (stage) {
       stage.classList.toggle("is-pannable", hasData && zoom > 1);
       stage.classList.toggle("is-dragging", dragging);
@@ -491,7 +559,8 @@ export function createWaveformViewer({
     const val = pulses[idx];
     tooltip.hidden = false;
     if (tooltipText) tooltipText.textContent = formatPulseReadout(idx);
-    if (tooltipDot) tooltipDot.className = "waveform-tooltip-dot " + (val > 0 ? "is-high" : "is-low");
+    if (tooltipDot)
+      tooltipDot.className = "waveform-tooltip-dot " + (val > 0 ? "is-high" : "is-low");
   }
 
   function getActiveMarkerX(w) {
@@ -509,7 +578,8 @@ export function createWaveformViewer({
   function getThemeColors() {
     if (cachedColors) return cachedColors;
     const style = typeof getComputedStyle === "function" && stage ? getComputedStyle(stage) : null;
-    const read = (prop, fallback) => (style ? style.getPropertyValue(prop).trim() || fallback : fallback);
+    const read = (prop, fallback) =>
+      style ? style.getPropertyValue(prop).trim() || fallback : fallback;
     cachedColors = {
       wave: read("--wave-stroke", "#2f6f4e"),
       grid: read("--wave-grid", "rgba(47, 111, 78, 0.14)"),
@@ -524,7 +594,8 @@ export function createWaveformViewer({
 
   function ensureBaseCanvas(targetW, targetH) {
     if (!baseCanvas) {
-      const doc = (canvas && canvas.ownerDocument) || (typeof document !== "undefined" ? document : null);
+      const doc =
+        (canvas && canvas.ownerDocument) || (typeof document !== "undefined" ? document : null);
       let candidate = null;
       try {
         if (doc && typeof doc.createElement === "function") {
@@ -567,7 +638,10 @@ export function createWaveformViewer({
 
   function drawWaveformPath(targetCtx, plotW, dpr, highY, lowY, viewStartUs, viewEndUs, spanUs) {
     const startIdx = Math.max(0, findPulseAtTime(pulseIndex, viewStartUs));
-    const endIdx = Math.min(pulses.length - 1, Math.max(startIdx, findPulseAtTime(pulseIndex, viewEndUs)));
+    const endIdx = Math.min(
+      pulses.length - 1,
+      Math.max(startIdx, findPulseAtTime(pulseIndex, viewEndUs)),
+    );
     const visibleCount = endIdx - startIdx + 1;
     const maxColumns = Math.max(1, Math.ceil(plotW * dpr));
 
@@ -634,7 +708,10 @@ export function createWaveformViewer({
       const pEnd = Math.min(viewEndUs, pulseIndex.ends[i]);
       if (pEnd <= pStart) continue;
       const y = pulses[i] > 0 ? highY : lowY;
-      const c0 = Math.max(0, Math.min(maxColumns - 1, Math.floor((pStart - viewStartUs) * colScale)));
+      const c0 = Math.max(
+        0,
+        Math.min(maxColumns - 1, Math.floor((pStart - viewStartUs) * colScale)),
+      );
       const c1 = Math.max(0, Math.min(maxColumns - 1, Math.floor((pEnd - viewStartUs) * colScale)));
 
       if (curCol < 0) {
@@ -655,6 +732,94 @@ export function createWaveformViewer({
     }
     flushColumn();
     targetCtx.stroke();
+  }
+
+  function lowerBound(arr, target, getValue) {
+    let lo = 0;
+    let hi = arr.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (getValue(arr[mid]) < target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  function drawSliceOverlay(
+    targetCtx,
+    h,
+    highY,
+    lowY,
+    plotW,
+    viewStartUs,
+    viewEndUs,
+    spanUs,
+    colors,
+  ) {
+    const { gapSpans = [], packetBoundariesUs = [], bitSpans = [] } = sliceOverlay;
+    const canFillRect = typeof targetCtx.fillRect === "function";
+    const canFillText = typeof targetCtx.fillText === "function";
+    const canSetLineDash = typeof targetCtx.setLineDash === "function";
+
+    if (gapSpans.length && canFillRect) {
+      const startIdx = lowerBound(gapSpans, viewStartUs, (g) => g.endUs);
+      if (startIdx < gapSpans.length && gapSpans[startIdx].startUs <= viewEndUs) {
+        targetCtx.fillStyle = colors.overlayGap;
+        for (let i = startIdx; i < gapSpans.length; i++) {
+          const g = gapSpans[i];
+          if (g.startUs > viewEndUs) break;
+          if (g.endUs < viewStartUs) continue;
+          const x0 = PAD_X + ((Math.max(viewStartUs, g.startUs) - viewStartUs) / spanUs) * plotW;
+          const x1 = PAD_X + ((Math.min(viewEndUs, g.endUs) - viewStartUs) / spanUs) * plotW;
+          if (x1 > x0) targetCtx.fillRect(x0, 0, x1 - x0, h);
+        }
+      }
+    }
+
+    if (packetBoundariesUs.length) {
+      const startIdx = lowerBound(packetBoundariesUs, viewStartUs, (t) => t);
+      if (startIdx < packetBoundariesUs.length && packetBoundariesUs[startIdx] <= viewEndUs) {
+        targetCtx.strokeStyle = colors.overlayDivider;
+        targetCtx.lineWidth = 1;
+        if (canSetLineDash) targetCtx.setLineDash([4, 3]);
+        for (let i = startIdx; i < packetBoundariesUs.length; i++) {
+          const tUs = packetBoundariesUs[i];
+          if (tUs > viewEndUs) break;
+          const x = PAD_X + ((tUs - viewStartUs) / spanUs) * plotW;
+          targetCtx.beginPath();
+          targetCtx.moveTo(x, 0);
+          targetCtx.lineTo(x, h);
+          targetCtx.stroke();
+        }
+        if (canSetLineDash) targetCtx.setLineDash([]);
+      }
+    }
+
+    if (bitSpans.length && (canFillRect || canFillText)) {
+      const startIdx = lowerBound(bitSpans, viewStartUs, (b) => b.endUs);
+      if (startIdx < bitSpans.length && bitSpans[startIdx].startUs <= viewEndUs) {
+        targetCtx.font = '600 10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+        targetCtx.textAlign = "center";
+        targetCtx.textBaseline = "top";
+        for (let i = startIdx; i < bitSpans.length; i++) {
+          const b = bitSpans[i];
+          if (b.startUs > viewEndUs) break;
+          if (b.endUs < viewStartUs) continue;
+          const x0 = PAD_X + ((Math.max(viewStartUs, b.startUs) - viewStartUs) / spanUs) * plotW;
+          const x1 = PAD_X + ((Math.min(viewEndUs, b.endUs) - viewStartUs) / spanUs) * plotW;
+          const bw = x1 - x0;
+          if (bw < 12) continue;
+          if (i % 2 === 1 && canFillRect) {
+            targetCtx.fillStyle = colors.overlayBitBg;
+            targetCtx.fillRect(x0, highY - 4, bw, lowY - highY + 8);
+          }
+          if (canFillText) {
+            targetCtx.fillStyle = colors.overlayBit;
+            targetCtx.fillText(b.bit, (x0 + x1) / 2, 6);
+          }
+        }
+      }
+    }
   }
 
   function drawBaseLayer(targetCtx, w, h, dpr, colors) {
@@ -685,6 +850,11 @@ export function createWaveformViewer({
     targetCtx.lineWidth = 1.75;
     targetCtx.lineJoin = "miter";
     drawWaveformPath(targetCtx, plotW, dpr, highY, lowY, viewStartUs, viewEndUs, spanUs);
+
+    // Optional slice overlay (gap shading, packet boundaries, and bit labels when legible)
+    if (sliceOverlay && spanUs > 0) {
+      drawSliceOverlay(targetCtx, h, highY, lowY, plotW, viewStartUs, viewEndUs, spanUs, colors);
+    }
   }
 
   function render(rect = getCanvasRect()) {
@@ -711,7 +881,7 @@ export function createWaveformViewer({
     const colors = getThemeColors();
     const canCacheBase = typeof ctx.drawImage === "function" && ensureBaseCanvas(targetW, targetH);
     if (canCacheBase) {
-      const nextKey = `${dataVersion}|${zoom}|${panUs}|${w}|${h}|${dpr}|${colors.wave}|${colors.grid}`;
+      const nextKey = `${dataVersion}|${overlayVersion}|${zoom}|${panUs}|${w}|${h}|${dpr}|${colors.wave}|${colors.grid}|${colors.overlayGap}|${colors.overlayDivider}|${colors.overlayBit}|${colors.overlayBitBg}`;
       if (baseCacheKey !== nextKey) {
         drawBaseLayer(baseCtx, w, h, dpr, colors);
         baseCacheKey = nextKey;
@@ -725,77 +895,18 @@ export function createWaveformViewer({
 
     if (!pulses.length || pulseIndex.totalUs <= 0) return;
 
-    // Optional slice overlay (gap shading, packet boundaries, and bit labels when legible)
-    if (sliceOverlay) {
-      const highY = 24;
-      const lowY = h - 20;
-      const plotW = Math.max(1, w - PAD_X * 2);
-      const spanUs = visibleSpanUs();
-      const viewStartUs = panUs;
-      const viewEndUs = panUs + spanUs;
-
-      if (spanUs > 0) {
-        const { gapSpans = [], packetBoundariesUs = [], bitSpans = [] } = sliceOverlay;
-
-        if (gapSpans.length) {
-          ctx.fillStyle = colors.overlayGap;
-          for (let i = 0; i < gapSpans.length; i++) {
-            const g = gapSpans[i];
-            if (g.endUs < viewStartUs || g.startUs > viewEndUs) continue;
-            const x0 = PAD_X + ((Math.max(viewStartUs, g.startUs) - viewStartUs) / spanUs) * plotW;
-            const x1 = PAD_X + ((Math.min(viewEndUs, g.endUs) - viewStartUs) / spanUs) * plotW;
-            if (x1 > x0) ctx.fillRect(x0, 0, x1 - x0, h);
-          }
-        }
-
-        if (packetBoundariesUs.length) {
-          ctx.strokeStyle = colors.overlayDivider;
-          ctx.lineWidth = 1;
-          ctx.setLineDash([4, 3]);
-          for (let i = 0; i < packetBoundariesUs.length; i++) {
-            const tUs = packetBoundariesUs[i];
-            if (tUs < viewStartUs || tUs > viewEndUs) continue;
-            const x = PAD_X + ((tUs - viewStartUs) / spanUs) * plotW;
-            ctx.beginPath();
-            ctx.moveTo(x, 0);
-            ctx.lineTo(x, h);
-            ctx.stroke();
-          }
-          ctx.setLineDash([]);
-        }
-
-        if (bitSpans.length) {
-          ctx.font = '600 10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
-          ctx.textAlign = "center";
-          ctx.textBaseline = "top";
-          for (let i = 0; i < bitSpans.length; i++) {
-            const b = bitSpans[i];
-            if (b.endUs < viewStartUs || b.startUs > viewEndUs) continue;
-            const x0 = PAD_X + ((Math.max(viewStartUs, b.startUs) - viewStartUs) / spanUs) * plotW;
-            const x1 = PAD_X + ((Math.min(viewEndUs, b.endUs) - viewStartUs) / spanUs) * plotW;
-            const bw = x1 - x0;
-            if (bw < 12) continue;
-            if (i % 2 === 1) {
-              ctx.fillStyle = colors.overlayBitBg;
-              ctx.fillRect(x0, highY - 4, bw, lowY - highY + 8);
-            }
-            ctx.fillStyle = colors.overlayBit;
-            ctx.fillText(b.bit, (x0 + x1) / 2, 6);
-          }
-        }
-      }
-    }
     // Active pulse marker line (pointer hover or keyboard selection)
     const markerX = getActiveMarkerX(w);
     if (markerX !== null && markerX >= PAD_X && markerX <= w - PAD_X) {
       ctx.strokeStyle = colors.marker;
       ctx.lineWidth = 1;
-      ctx.setLineDash([3, 3]);
+      const canSetLineDash = typeof ctx.setLineDash === "function";
+      if (canSetLineDash) ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(markerX, 0);
       ctx.lineTo(markerX, h);
       ctx.stroke();
-      ctx.setLineDash([]);
+      if (canSetLineDash) ctx.setLineDash([]);
     }
   }
 
@@ -899,14 +1010,24 @@ export function createWaveformViewer({
       );
     }
     if (typeof onSignalChange === "function") {
-      onSignalChange(sig, activeIndex);
+      suppressOverlayRender = true;
+      try {
+        onSignalChange(sig, activeIndex);
+      } finally {
+        suppressOverlayRender = false;
+      }
     }
     render();
   }
 
   function setSliceOverlay(overlay) {
-    sliceOverlay = overlay || null;
-    render();
+    const nextOverlay = overlay || null;
+    if (nextOverlay === sliceOverlay) return;
+    sliceOverlay = nextOverlay;
+    overlayVersion++;
+    if (!suppressOverlayRender) {
+      render();
+    }
   }
 
   function setParsed(parsed, { emptyMessage = "", preserveView = false } = {}) {
@@ -951,7 +1072,8 @@ export function createWaveformViewer({
       if (stage) stage.hidden = true;
       if (emptyEl) {
         emptyEl.textContent =
-          emptyMessage || "No raw pulse timings found in this file. Only RAW captures can be plotted.";
+          emptyMessage ||
+          "No raw pulse timings found in this file. Only RAW captures can be plotted.";
         emptyEl.hidden = false;
       }
       updateControls();
@@ -1073,7 +1195,11 @@ export function createWaveformViewer({
         const sig = signals[activeIndex];
         if (sig) {
           const name = sig.name || `Signal ${activeIndex + 1}`;
-          announce(sig.metadataText ? `Selected signal ${name}: ${sig.metadataText}` : `Selected signal ${name}`);
+          announce(
+            sig.metadataText
+              ? `Selected signal ${name}: ${sig.metadataText}`
+              : `Selected signal ${name}`,
+          );
         }
       }
     });

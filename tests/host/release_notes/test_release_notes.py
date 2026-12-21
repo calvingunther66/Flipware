@@ -6,6 +6,7 @@ SHA256SUMS lists the release files.
 
 import importlib.util
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -146,13 +147,17 @@ class NotesBody(unittest.TestCase):
             "### Added\n- Not released yet",
         )
         self.assertEqual(
-            release.release_notes_body("## Unreleased\n\n## flpw-001 - d\n- a\n", "flpw-dev"),
+            release.release_notes_body(
+                "## Unreleased\n\n## flpw-001 - d\n- a\n", "flpw-dev"
+            ),
             "No unreleased changelog entries yet.",
         )
         with open(os.path.join(ROOT, ".github", "workflow_data", "release.md")) as f:
             template = f.read()
         sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
-        notes = release.render_notes(template, "flpw-dev", "### Added\n- Dev change", commit=sha)
+        notes = release.render_notes(
+            template, "flpw-dev", "### Added\n- Dev change", commit=sha
+        )
         self.assertTrue(notes.startswith("> **Development build.**"))
         self.assertIn("a1b2c3d4", notes)
         self.assertIn(f"commit/{sha}", notes)
@@ -179,6 +184,7 @@ class NotesBody(unittest.TestCase):
         ):
             self.assertIn(f"releases/download/flpw-dev/{archive}", notes)
         self.assertIn("releases/download/flpw-dev/SHA256SUMS", notes)
+        self.assertIn("gh attestation verify", notes)
         self.assertIn("blob/dev/CHANGELOG.md#unreleased", notes)
         self.assertIn("- Dev change", notes)
         for urlpart in notes.split("https://")[1:]:
@@ -206,6 +212,7 @@ class NotesBody(unittest.TestCase):
         )
         self.assertIn("releases/download/flpw-001/flipper-z-f7-sdk-flpw-001.zip", final)
         self.assertIn("releases/download/flpw-001/SHA256SUMS", final)
+        self.assertIn("gh attestation verify", final)
         self.assertIn("- changes {with braces}", final)
         self.assertNotIn("Release candidate", final)
         self.assertNotIn("{", final.replace("{with braces}", ""))
@@ -331,18 +338,72 @@ class BuildWorkflow(unittest.TestCase):
     def test_dev_release_includes_hostauth(self):
         dev_idx = self.build_yml.index("\n  dev-release:\n")
         dev_job = self.build_yml[dev_idx:]
-        self.assertIn("needs: [build, hostauth, emulator]", dev_job)
-        self.assertIn('--name "flipware-auth-$os_name"', dev_job)
+        self.assertIn("needs: [build, hostauth, emulator, catalog-build]", dev_job)
+        self.assertIn("uses: ./.github/actions/package-release", dev_job)
+        self.assertIn("tag: flpw-dev", dev_job)
+        self.assertIn("artifact_suffix: ${{ needs.build.outputs.suffix }}", dev_job)
+        self.assertIn("commit: ${{ github.sha }}", dev_job)
+        self.assertIn('include_vgm: "false"', dev_job)
+        self.assertIn("gh_token: ${{ github.token }}", dev_job)
+        self.assertNotIn("release.py sums", dev_job)
+
+        action_path = os.path.join(
+            ROOT, ".github", "actions", "package-release", "action.yml"
+        )
+        with open(action_path) as f:
+            action = f.read()
+        self.assertIn('--name "flipware-auth-$os_name"', action)
+        self.assertIn("verify-catalog", action)
+        self.assertNotIn("pip install", action)
         for archive in (
             "flipware-auth-macos.tar.gz",
             "flipware-auth-windows.zip",
             "flipware-auth-linux.tar.gz",
         ):
-            self.assertIn(f'"{archive}"', dev_job)
-        self.assertIn('sum_inputs+=("release-files/$file")', dev_job)
-        self.assertIn("release.py sums --out release-files/SHA256SUMS", dev_job)
-        self.assertIn('"${sum_inputs[@]}"', dev_job)
-        self.assertIn("(cd release-files && sha256sum --check SHA256SUMS)", dev_job)
+            self.assertIn(f'"{archive}"', action)
+        self.assertEqual(
+            action.count("release.py sums --out release-files/SHA256SUMS"), 1
+        )
+        self.assertIn("release-files/flipper-z-f7-*", action)
+        self.assertIn("release-files/flipper-z-any-*", action)
+        self.assertIn("release-files/flipware-auth-*", action)
+        self.assertIn("(cd release-files && sha256sum --check SHA256SUMS)", action)
+        self.assertIn("Files in release-files/ missing from SHA256SUMS:", action)
+
+    def test_attestation_permissions_and_dev_release_step(self):
+        # Top-level workflow permissions stay contents: read.
+        jobs_idx = self.build_yml.index("\njobs:\n")
+        top_section = self.build_yml[:jobs_idx]
+        self.assertIn("permissions:\n  contents: read\n", top_section)
+        self.assertNotIn("id-token: write", top_section)
+        self.assertNotIn("attestations: write", top_section)
+
+        # Caller job for reusable release.yml grants attestation permissions.
+        release_idx = self.build_yml.index("\n  release:\n")
+        emulator_idx = self.build_yml.index("\n  emulator:\n")
+        release_caller = self.build_yml[release_idx:emulator_idx]
+        self.assertIn("contents: write", release_caller)
+        self.assertIn("actions: read", release_caller)
+        self.assertIn("id-token: write", release_caller)
+        self.assertIn("attestations: write", release_caller)
+
+        # Rolling dev-release job grants attestation permissions and attests release-files/*
+        # using a 40-character SHA-pinned actions/attest-build-provenance step after SHA256SUMS.
+        dev_idx = self.build_yml.index("\n  dev-release:\n")
+        dev_job = self.build_yml[dev_idx:]
+        self.assertIn("id-token: write", dev_job)
+        self.assertIn("attestations: write", dev_job)
+        self.assertRegex(
+            dev_job,
+            r"uses: actions/attest-build-provenance@[0-9a-f]{40}\b",
+        )
+        sums_idx = dev_job.index('name: "Package dev release assets"')
+        attest_idx = dev_job.index('name: "Attest build provenance"')
+        publish_idx = dev_job.index('name: "Publish rolling flpw-dev pre-release"')
+        self.assertLess(sums_idx, attest_idx)
+        self.assertLess(attest_idx, publish_idx)
+        attest_step = dev_job[attest_idx:publish_idx]
+        self.assertIn('subject-path: "release-files/*"', attest_step)
 
     def test_hostauth_macos_signing_notarization_and_cleanup(self):
         hostauth_idx = self.build_yml.index("\n  hostauth:\n")
@@ -350,7 +411,9 @@ class BuildWorkflow(unittest.TestCase):
         job = self.build_yml[hostauth_idx:release_idx]
 
         sign_idx = job.index('name: "Sign and notarize macOS flipware-auth"')
-        cleanup_idx = job.index('name: "Clean up macOS signing keychain and certificate"')
+        cleanup_idx = job.index(
+            'name: "Clean up macOS signing keychain and certificate"'
+        )
         smoke_idx = job.index('name: "Smoke test and package macOS flipware-auth"')
         self.assertLess(sign_idx, cleanup_idx)
         self.assertLess(cleanup_idx, smoke_idx)
@@ -374,7 +437,9 @@ class BuildWorkflow(unittest.TestCase):
         self.assertIn("if: always() && matrix.os_name == 'macos'", cleanup_step)
         self.assertIn("security delete-keychain", cleanup_step)
 
-        smoke_step = job[smoke_idx : job.index('name: "Build standalone Linux flipware-auth"')]
+        smoke_step = job[
+            smoke_idx : job.index('name: "Build standalone Linux flipware-auth"')
+        ]
         self.assertIn("dist/hostauth/bin/flipware-auth --help", smoke_step)
         self.assertIn("dist/hostauth/bin/flipware-auth selftest", smoke_step)
         self.assertIn("flipware-auth-macos.tar.gz", smoke_step)
@@ -397,8 +462,12 @@ class BuildWorkflow(unittest.TestCase):
         self.assertIn('if ($env:GITHUB_REF -like "refs/tags/flpw-*") {', sign_step)
         self.assertIn("::error::Missing required Windows signing secret(s):", sign_step)
         self.assertIn("::notice::Missing Windows signing secret(s)", sign_step)
-        self.assertIn("$signtool sign /fd SHA256 /tr $timestampUrl /td SHA256", sign_step)
-        self.assertIn("$signtool verify /pa /v dist\\hostauth\\bin\\flipware-auth.exe", sign_step)
+        self.assertIn(
+            "$signtool sign /fd SHA256 /tr $timestampUrl /td SHA256", sign_step
+        )
+        self.assertIn(
+            "$signtool verify /pa /v dist\\hostauth\\bin\\flipware-auth.exe", sign_step
+        )
 
         cleanup_step = job[cleanup_idx:smoke_idx]
         self.assertIn("if: always() && matrix.os_name == 'windows'", cleanup_step)
@@ -411,52 +480,94 @@ class BuildWorkflow(unittest.TestCase):
 
 
 class VgmTagPin(unittest.TestCase):
+    SAMPLE_SHA256 = "a" * 64
+
     def test_reads_repo_vgm_tag_file(self):
         tag_file = os.path.join(ROOT, ".github", "workflow_data", "vgm_tag.txt")
-        tag = release.read_vgm_tag(tag_file)
+        tag, digest = release.read_vgm_pin(tag_file)
         self.assertRegex(tag, r"^[A-Za-z0-9._-]+$")
+        self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        self.assertEqual(release.read_vgm_tag(tag_file), tag)
+        self.assertEqual(release.read_vgm_sha256(tag_file), digest)
 
     def test_ignores_comments_and_blank_lines(self):
+        upper_sha = "ABCDEF0123456789" * 4
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "vgm_tag.txt")
             with open(p, "w") as f:
-                f.write("# comment\n\n  v1.2.3  # inline comment\n")
+                f.write(f"# comment\n\n  v1.2.3   {upper_sha}  # inline comment\n")
+            self.assertEqual(release.read_vgm_pin(p), ("v1.2.3", upper_sha.lower()))
             self.assertEqual(release.read_vgm_tag(p), "v1.2.3")
+            self.assertEqual(release.read_vgm_sha256(p), upper_sha.lower())
 
-    def test_rejects_missing_empty_or_multi_tag_files(self):
+    def test_rejects_missing_empty_or_malformed_pin_files(self):
         with tempfile.TemporaryDirectory() as d:
             missing = os.path.join(d, "missing.txt")
             with self.assertRaises(ValueError):
-                release.read_vgm_tag(missing)
+                release.read_vgm_pin(missing)
 
-            empty = os.path.join(d, "empty.txt")
-            with open(empty, "w") as f:
-                f.write("# only comments\n\n")
+            bad_cases = {
+                "empty.txt": "# only comments\n\n",
+                "tag_only.txt": "v1.0.0\n",
+                "short_hash.txt": "v1.0.0 abcdef\n",
+                "long_hash.txt": f"v1.0.0 {'a' * 65}\n",
+                "non_hex.txt": f"v1.0.0 {'g' * 64}\n",
+                "extra_token.txt": f"v1.0.0 {self.SAMPLE_SHA256} extra\n",
+                "multi.txt": (
+                    f"v1.0.0 {self.SAMPLE_SHA256}\n" f"v1.0.1 {self.SAMPLE_SHA256}\n"
+                ),
+                "bad_tag.txt": f"v1.0.0/bad {self.SAMPLE_SHA256}\n",
+            }
+            for name, content in bad_cases.items():
+                path = os.path.join(d, name)
+                with open(path, "w") as f:
+                    f.write(content)
+                with self.assertRaises(ValueError, msg=name):
+                    release.read_vgm_pin(path)
+                with self.assertRaises(ValueError, msg=name):
+                    release.read_vgm_tag(path)
+
+    def test_verify_sha256_accepts_match_and_rejects_mismatch(self):
+        with tempfile.TemporaryDirectory() as d:
+            uf2 = os.path.join(d, "vgm.uf2")
+            payload = b"UF2-vgm-firmware-payload"
+            with open(uf2, "wb") as f:
+                f.write(payload)
+            expected = hashlib.sha256(payload).hexdigest()
+
+            self.assertEqual(release.verify_sha256(uf2, expected), expected)
+            self.assertEqual(release.verify_sha256(uf2, expected.upper()), expected)
+
+            # Flip a single hex character in the expected digest.
+            flipped_first = "0" if expected[0] != "0" else "1"
+            tampered = flipped_first + expected[1:]
             with self.assertRaises(ValueError):
-                release.read_vgm_tag(empty)
+                release.verify_sha256(uf2, tampered)
 
-            multi = os.path.join(d, "multi.txt")
-            with open(multi, "w") as f:
-                f.write("v1.0.0\nv1.0.1\n")
             with self.assertRaises(ValueError):
-                release.read_vgm_tag(multi)
+                release.verify_sha256(uf2, "not-a-sha256")
 
-            spaced = os.path.join(d, "spaced.txt")
-            with open(spaced, "w") as f:
-                f.write("v1.0.0 extra\n")
             with self.assertRaises(ValueError):
-                release.read_vgm_tag(spaced)
+                release.verify_sha256(os.path.join(d, "missing.uf2"), expected)
 
-    def test_cli_vgm_tag_subcommand(self):
+    def test_cli_vgm_pin_and_verify_subcommands(self):
         script = os.path.join(ROOT, ".github", "workflow_data", "release.py")
         tag_file = os.path.join(ROOT, ".github", "workflow_data", "vgm_tag.txt")
-        res = subprocess.run(
+        res_tag = subprocess.run(
             [sys.executable, "-I", script, "vgm-tag", "--file", tag_file],
             capture_output=True,
             text=True,
             check=True,
         )
-        self.assertEqual(res.stdout.strip(), release.read_vgm_tag(tag_file))
+        self.assertEqual(res_tag.stdout.strip(), release.read_vgm_tag(tag_file))
+
+        res_sha = subprocess.run(
+            [sys.executable, "-I", script, "vgm-sha256", "--file", tag_file],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(res_sha.stdout.strip(), release.read_vgm_sha256(tag_file))
 
         with tempfile.TemporaryDirectory() as d:
             empty = os.path.join(d, "empty.txt")
@@ -470,20 +581,190 @@ class VgmTagPin(unittest.TestCase):
             self.assertNotEqual(fail.returncode, 0)
             self.assertIn("does not specify a release tag", fail.stderr)
 
-    def test_release_workflow_requires_vgm_uf2(self):
+            tag_only = os.path.join(d, "tag_only.txt")
+            with open(tag_only, "w") as f:
+                f.write("v1.0.0\n")
+            fail_missing_hash = subprocess.run(
+                [sys.executable, "-I", script, "vgm-sha256", "--file", tag_only],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(fail_missing_hash.returncode, 0)
+
+            uf2 = os.path.join(d, "vgm.uf2")
+            with open(uf2, "wb") as f:
+                f.write(b"vgm-binary")
+            expected = hashlib.sha256(b"vgm-binary").hexdigest()
+            ok = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    script,
+                    "verify-sha256",
+                    "--expected",
+                    expected,
+                    uf2,
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            wrong = ("0" if expected[0] != "0" else "1") + expected[1:]
+            bad = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    script,
+                    "verify-sha256",
+                    "--expected",
+                    wrong,
+                    uf2,
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("SHA-256 mismatch", bad.stderr)
+
+    def test_release_workflow_requires_vgm_uf2_and_attestations(self):
         workflow_path = os.path.join(ROOT, ".github", "workflows", "release.yml")
         with open(workflow_path, "r") as f:
             workflow = f.read()
-        self.assertIn(".github/workflow_data/vgm_tag.txt", workflow)
-        self.assertIn('cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"', workflow)
-        self.assertIn("release-files/flipware-vgm-*.uf2", workflow)
+        # Top-level permissions stay contents: read.
+        jobs_idx = workflow.index("\njobs:\n")
+        top_section = workflow[:jobs_idx]
+        self.assertIn("permissions:\n  contents: read\n", top_section)
+        self.assertNotIn("id-token: write", top_section)
+        self.assertNotIn("attestations: write", top_section)
+
+        # Release job grants attestation permissions and delegates packaging to action.yml.
+        job_section = workflow[jobs_idx:]
+        self.assertIn("id-token: write", job_section)
+        self.assertIn("attestations: write", job_section)
+        self.assertIn("uses: ./.github/actions/package-release", workflow)
+        self.assertIn('include_vgm: "true"', workflow)
+        self.assertIn("vgm_repo:", workflow)
+        self.assertIn("vgm_tag:", workflow)
+        self.assertIn("vgm_sha256:", workflow)
+        self.assertIn("VGM_SHA256: ${{ inputs.vgm_sha256 }}", workflow)
+        self.assertIn("gh_token: ${{ github.token }}", workflow)
         self.assertNotIn("|| true", workflow)
         self.assertNotIn("sed -i '/flipware-vgm-/d'", workflow)
+
+        # Composite action enforces VGM tag + SHA-256 pin and override rules.
+        action_path = os.path.join(
+            ROOT, ".github", "actions", "package-release", "action.yml"
+        )
+        with open(action_path, "r") as f:
+            action = f.read()
+        self.assertIn("vgm_sha256:", action)
+        self.assertIn("VGM_SHA256: ${{ inputs.vgm_sha256 }}", action)
+        self.assertIn(".github/workflow_data/vgm_tag.txt", action)
+        self.assertIn("vgm-sha256 --file .github/workflow_data/vgm_tag.txt", action)
+        verify_idx = action.index('verify-sha256 --expected "$vgm_sha256" "$vgm_uf2"')
+        copy_idx = action.index('cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"')
+        self.assertLess(verify_idx, copy_idx)
+        self.assertIn("release-files/flipware-vgm-*.uf2", action)
+        self.assertNotIn("|| true", action)
+        self.assertNotIn("sed -i '/flipware-vgm-/d'", action)
+
+        # SHA-pinned actions/attest-build-provenance step runs after packaging and before publish.
+        self.assertRegex(
+            job_section,
+            r"uses: actions/attest-build-provenance@[0-9a-f]{40}\b",
+        )
+        pkg_idx = job_section.index('name: "Package release assets"')
+        attest_idx = job_section.index('name: "Attest build provenance"')
+        publish_idx = job_section.index('name: "Publish the release"')
+        self.assertLess(pkg_idx, attest_idx)
+        self.assertLess(attest_idx, publish_idx)
+        attest_step = job_section[attest_idx:publish_idx]
+        self.assertIn('subject-path: "release-files/*"', attest_step)
 
         template_path = os.path.join(ROOT, ".github", "workflow_data", "release.md")
         with open(template_path, "r") as f:
             template = f.read()
         self.assertIn("flipware-vgm-{VERSION_TAG}.uf2", template)
+        self.assertIn("gh attestation verify", template)
+
+
+class VerifyCatalog(unittest.TestCase):
+    def _write_valid_catalog(self, directory, tag="flpw-003", payload=b"\x7fELF-demo"):
+        fap_path = os.path.join(directory, "demo.fap")
+        with open(fap_path, "wb") as f:
+            f.write(payload)
+        catalog = {
+            "schema_version": 1,
+            "tag": tag,
+            "api_version": "88.3",
+            "sdk_asset": f"flipper-z-f7-sdk-{tag}.zip",
+            "apps": [
+                {
+                    "id": "demo",
+                    "file": "demo.fap",
+                    "size": len(payload),
+                    "sha256": hashlib.sha256(payload).hexdigest(),
+                    "md5": hashlib.md5(payload).hexdigest(),
+                }
+            ],
+        }
+        with open(os.path.join(directory, "catalog.json"), "w", encoding="utf-8") as f:
+            json.dump(catalog, f)
+        return catalog
+
+    def test_verify_catalog_succeeds_for_valid_artifact(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._write_valid_catalog(d, tag="flpw-003")
+            verified = release.verify_catalog(d, expected_tag="flpw-003")
+            self.assertEqual(len(verified["apps"]), 1)
+
+            script = os.path.join(ROOT, ".github", "workflow_data", "release.py")
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    script,
+                    "verify-catalog",
+                    "--dir",
+                    d,
+                    "--tag",
+                    "flpw-003",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("Verified catalog.json (1 app(s))", res.stdout)
+
+    def test_verify_catalog_rejects_tampered_or_empty_catalog(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError):
+                release.verify_catalog(d)
+
+            self._write_valid_catalog(d, tag="flpw-003")
+            with self.assertRaises(ValueError):
+                release.verify_catalog(d, expected_tag="flpw-004")
+
+            # Tamper with .fap bytes
+            with open(os.path.join(d, "demo.fap"), "wb") as f:
+                f.write(b"\x7fELF-tampered")
+            with self.assertRaises(ValueError):
+                release.verify_catalog(d, expected_tag="flpw-003")
+
+        with tempfile.TemporaryDirectory() as d:
+            self._write_valid_catalog(d, tag="flpw-dev")
+            # Add an unlisted .fap file
+            with open(os.path.join(d, "extra.fap"), "wb") as f:
+                f.write(b"\x7fELF-extra")
+            with self.assertRaises(ValueError):
+                release.verify_catalog(d, expected_tag="flpw-dev")
+
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "catalog.json"), "w", encoding="utf-8") as f:
+                json.dump({"schema_version": 1, "tag": "flpw-dev", "apps": []}, f)
+            with self.assertRaises(ValueError):
+                release.verify_catalog(d, expected_tag="flpw-dev")
 
 
 if __name__ == "__main__":

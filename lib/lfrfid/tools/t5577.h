@@ -58,6 +58,34 @@ void t5577_write_with_pass(LFRFIDT5577* data, uint32_t password);
 
 void t5577_write_with_mask(LFRFIDT5577* data, uint8_t page, bool with_pass, uint32_t password);
 
+/**
+ * @brief Direct-read a single 32-bit block from a T5577 tag
+ *
+ * @param page      Page number (0 or 1)
+ * @param block     Block index (0..7 for page 0, 0..3 for page 1)
+ * @param with_pass True to include the 32-bit password in the read command
+ * @param password  32-bit password (ignored when with_pass is false)
+ * @param[out] data Decoded 32-bit block value
+ * @return true if the block was demodulated and verified, false otherwise
+ */
+bool t5577_read_block(
+    uint8_t page,
+    uint8_t block,
+    bool with_pass,
+    uint32_t password,
+    uint32_t* data);
+
+/**
+ * @brief Direct-read all blocks of a T5577 page into data->block[] and data->mask
+ *
+ * @param[out] data Output structure; bit i in data->mask is set for each valid block i
+ * @param page      Page number (0 or 1)
+ * @param with_pass True to include the 32-bit password in read commands
+ * @param password  32-bit password (ignored when with_pass is false)
+ * @return true if at least one block was read successfully, false otherwise
+ */
+bool t5577_read_page(LFRFIDT5577* data, uint8_t page, bool with_pass, uint32_t password);
+
 #ifdef __cplusplus
 }
 #endif

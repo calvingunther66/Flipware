@@ -3,7 +3,7 @@ import operator
 import os
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Any, ClassVar, Set
+from typing import Any, ClassVar
 
 from ansi.color import fg
 
@@ -78,8 +78,9 @@ class SdkCache:
         )
 
     def get_valid_names(self):
-        syms = set(map(lambda e: e.name, self.get_functions()))
-        syms.update(map(lambda e: e.name, self.get_variables()))
+        disabled = self.disabled_entries
+        syms = {e.name for e in self.sdk.functions if e not in disabled}
+        syms.update(e.name for e in self.sdk.variables if e not in disabled)
         return syms
 
     def get_disabled_names(self):
@@ -226,7 +227,7 @@ class SdkCache:
         )
 
     def sync_sets(
-        self, known_set: Set[Any], new_set: Set[Any], update_version: bool = True
+        self, known_set: set[Any], new_set: set[Any], update_version: bool = True
     ):
         new_entries = new_set - known_set
         if new_entries:

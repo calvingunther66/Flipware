@@ -16,8 +16,12 @@ import {
   encodeImageDataToXbm,
   formatXbmFile,
   encodeXbmToBm,
+  decodeXbmToPixels,
+  parseXbmFile,
+  decodeBmToPixels,
 } from "../public/js/flipper/screen.js";
 import {
+  DITHER_MODES,
   createPixelBuffer,
   setPixel,
   getPixel,
@@ -29,10 +33,14 @@ import {
   ditherThreshold,
   ditherFloydSteinberg,
   ditherAtkinson,
+  ditherJJN,
+  ditherStucki,
+  ditherBayer,
+  applyDither,
   createFrameThrottler,
 } from "../public/js/flipper/paint.js";
 import { RpcSession, RpcError } from "../public/js/flipper/rpc.js";
-import { initPaintPage } from "../public/js/paint-page.js";
+import { initPaintPage, PAINT_DRAFT_STORAGE_KEY } from "../public/js/paint-page.js";
 import { loadProto, MockFlipper } from "./mock-flipper.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -139,8 +147,173 @@ test("dithering modes produce 128x64 monochrome bitmaps and respond to threshold
     if (fsMid[32 * SCREEN_WIDTH + x] !== fsMid[32 * SCREEN_WIDTH + x - 1]) fsTransitions++;
     if (atkMid[32 * SCREEN_WIDTH + x] !== atkMid[32 * SCREEN_WIDTH + x - 1]) atkTransitions++;
   }
-  assert.ok(fsTransitions > 10, `expected Floyd-Steinberg error diffusion transitions, got ${fsTransitions}`);
-  assert.ok(atkTransitions > 10, `expected Atkinson error diffusion transitions, got ${atkTransitions}`);
+  assert.ok(
+    fsTransitions > 10,
+    `expected Floyd-Steinberg error diffusion transitions, got ${fsTransitions}`,
+  );
+  assert.ok(
+    atkTransitions > 10,
+    `expected Atkinson error diffusion transitions, got ${atkTransitions}`,
+  );
+});
+
+test("applyDither covers all DITHER_MODES on solid black, solid white, mid-gray, gradients, threshold extremes, and invert", () => {
+  assert.deepEqual(DITHER_MODES, [
+    "floyd-steinberg",
+    "atkinson",
+    "jjn",
+    "stucki",
+    "bayer-2x2",
+    "bayer-4x4",
+    "bayer-8x8",
+    "threshold",
+  ]);
+
+  const len = SCREEN_WIDTH * SCREEN_HEIGHT;
+  const solidBlack = new Float32Array(len).fill(0);
+  const solidWhite = new Float32Array(len).fill(255);
+  const midGray = new Float32Array(len).fill(128);
+  const gradient = new Float32Array(len);
+  for (let y = 0; y < SCREEN_HEIGHT; y++) {
+    for (let x = 0; x < SCREEN_WIDTH; x++) {
+      gradient[y * SCREEN_WIDTH + x] = (x / (SCREEN_WIDTH - 1)) * 255;
+    }
+  }
+  const countInk = (buf) => buf.reduce((s, v) => s + v, 0);
+
+  for (const mode of DITHER_MODES) {
+    // Solid black -> all 1s, solid white -> all 0s at default threshold 128
+    const blackOut = applyDither(mode, solidBlack, SCREEN_WIDTH, SCREEN_HEIGHT, 128);
+    const whiteOut = applyDither(mode, solidWhite, SCREEN_WIDTH, SCREEN_HEIGHT, 128);
+    assert.equal(blackOut.length, len, `${mode} output length matches 128x64`);
+    assert.equal(countInk(blackOut), len, `${mode} solid black at threshold 128 is all ink`);
+    assert.equal(countInk(whiteOut), 0, `${mode} solid white at threshold 128 is all blank`);
+
+    // Threshold shift: higher threshold produces strictly more dark ink on gradient
+    const low = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 64);
+    const high = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 192);
+    assert.ok(
+      countInk(high) > countInk(low),
+      `${mode} threshold 192 has more ink than threshold 64`,
+    );
+
+    // Invert toggles every single pixel cleanly
+    const normal = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 128, { invert: false });
+    const inverted = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 128, {
+      invert: true,
+    });
+    for (let i = 0; i < len; i++) {
+      assert.ok(normal[i] === 0 || normal[i] === 1, `${mode} pixel is binary`);
+      assert.equal(normal[i] + inverted[i], 1, `${mode} invert flips pixel ${i}`);
+    }
+  }
+
+  // Ordered Bayer and threshold modes match ditherThreshold at extremes (0 -> all-white, 255 -> all-black)
+  for (const mode of ["bayer-2x2", "bayer-4x4", "bayer-8x8", "threshold"]) {
+    assert.equal(
+      countInk(applyDither(mode, midGray, SCREEN_WIDTH, SCREEN_HEIGHT, 0)),
+      0,
+      `${mode} midGray@0 is all-white`,
+    );
+    assert.equal(
+      countInk(applyDither(mode, midGray, SCREEN_WIDTH, SCREEN_HEIGHT, 255)),
+      len,
+      `${mode} midGray@255 is all-black`,
+    );
+    assert.equal(
+      countInk(applyDither(mode, solidBlack, SCREEN_WIDTH, SCREEN_HEIGHT, 0)),
+      0,
+      `${mode} black@0 is all-white`,
+    );
+    assert.equal(
+      countInk(applyDither(mode, solidWhite, SCREEN_WIDTH, SCREEN_HEIGHT, 255)),
+      0,
+      `${mode} white@255 matches ditherThreshold`,
+    );
+  }
+
+  // Ordered Bayer patterns are deterministic and periodic with exact 50% density on mid-gray (128)
+  for (const [mode, size] of [
+    ["bayer-2x2", 2],
+    ["bayer-4x4", 4],
+    ["bayer-8x8", 8],
+  ]) {
+    const out = applyDither(mode, midGray, SCREEN_WIDTH, SCREEN_HEIGHT, 128);
+    assert.equal(countInk(out), len / 2, `${mode} produces 50% ink on mid-gray`);
+    for (let y = 0; y < SCREEN_HEIGHT; y++) {
+      for (let x = 0; x < SCREEN_WIDTH; x++) {
+        const expected = out[(y % size) * SCREEN_WIDTH + (x % size)];
+        assert.equal(
+          out[y * SCREEN_WIDTH + x],
+          expected,
+          `${mode} repeats cleanly every ${size}x${size}`,
+        );
+      }
+    }
+  }
+
+  // Bayer 2x2 at mid-gray produces exact [[0, 1], [1, 0]] checkerboard
+  const b2 = ditherBayer(midGray, 4, 4, 128, { size: 2 });
+  assert.deepEqual(Array.from(b2.subarray(0, 8)), [0, 1, 0, 1, 1, 0, 1, 0]);
+
+  // JJN and Stucki produce rich error-diffusion transitions on mid-gray gradients
+  const jjnMid = ditherJJN(gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 128);
+  const stuckiMid = ditherStucki(gradient, SCREEN_WIDTH, SCREEN_HEIGHT, 128);
+  let jjnTransitions = 0;
+  let stuckiTransitions = 0;
+  for (let x = 40; x < 88; x++) {
+    if (jjnMid[32 * SCREEN_WIDTH + x] !== jjnMid[32 * SCREEN_WIDTH + x - 1]) jjnTransitions++;
+    if (stuckiMid[32 * SCREEN_WIDTH + x] !== stuckiMid[32 * SCREEN_WIDTH + x - 1])
+      stuckiTransitions++;
+  }
+  assert.ok(jjnTransitions > 10, `expected JJN error diffusion transitions, got ${jjnTransitions}`);
+  assert.ok(
+    stuckiTransitions > 10,
+    `expected Stucki error diffusion transitions, got ${stuckiTransitions}`,
+  );
+
+  // Unknown dither mode and unsupported Bayer size throw
+  assert.throws(() => applyDither("unknown-mode", midGray), /Unknown dither mode/);
+  assert.throws(
+    () => ditherBayer(midGray, 4, 4, 128, { size: 3 }),
+    /Unsupported Bayer matrix size/,
+  );
+});
+
+test("/paint/ dither modal renders a card and preview canvas for every mode in DITHER_MODES and applies newly added modes", () => {
+  const { document, ctrl, cleanup } = setupPaintDom({ serialSupported: false });
+  try {
+    for (const mode of DITHER_MODES) {
+      const card = document.querySelector(`.paint-dither-card[data-dither="${mode}"]`);
+      const preview = document.querySelector(`canvas[data-dither-canvas="${mode}"]`);
+      assert.ok(card, `missing .paint-dither-card for ${mode}`);
+      assert.ok(preview, `missing preview canvas for ${mode}`);
+      assert.equal(preview.width, SCREEN_WIDTH);
+      assert.equal(preview.height, SCREEN_HEIGHT);
+    }
+
+    // Open modal with mid-gray RGBA, select bayer-2x2, and apply
+    const midRgba = new Uint8ClampedArray(SCREEN_WIDTH * SCREEN_HEIGHT * 4);
+    for (let i = 0; i < midRgba.length; i += 4) {
+      midRgba[i] = 128;
+      midRgba[i + 1] = 128;
+      midRgba[i + 2] = 128;
+      midRgba[i + 3] = 255;
+    }
+    ctrl.openDitherWithRgba(midRgba);
+    const bayerCard = document.querySelector('.paint-dither-card[data-dither="bayer-2x2"]');
+    bayerCard.click();
+    assert.equal(bayerCard.getAttribute("aria-pressed"), "true");
+    document.getElementById("dither-apply").click();
+
+    const loaded = ctrl.getPixels();
+    assert.equal(getPixel(loaded, 0, 0), 0);
+    assert.equal(getPixel(loaded, 1, 0), 1);
+    assert.equal(getPixel(loaded, 0, 1), 1);
+    assert.equal(getPixel(loaded, 1, 1), 0);
+  } finally {
+    cleanup();
+  }
 });
 
 // ---- 3. Drawing tools, history & throttler ------------------------------
@@ -252,7 +425,11 @@ test("RpcSession Virtual Display lifecycle encodes valid protobufs and sends fra
 
   // Outbound guiScreenFrame does not wait for a reply (MockFlipper sends none)
   await session.sendVirtualDisplayFrame(frame2);
-  assert.equal(session.pending.size, 0, "sendVirtualDisplayFrame must not leave pending RPC entries");
+  assert.equal(
+    session.pending.size,
+    0,
+    "sendVirtualDisplayFrame must not leave pending RPC entries",
+  );
   assert.equal(mock.virtualDisplayFrames.length, 2);
   assert.deepEqual(mock.virtualDisplayFrames[1], frame2);
 
@@ -269,10 +446,22 @@ test("RpcSession Virtual Display lifecycle encodes valid protobufs and sends fra
 
 // ---- 5. /paint/ page DOM interactions & offline/live flows --------------
 
-function setupPaintDom({ serialSupported = false, mockFlipper = null, stageWidth = null } = {}) {
+function setupPaintDom({
+  serialSupported = false,
+  mockFlipper = null,
+  stageWidth = null,
+  requestImpl = null,
+  draftStorage = undefined,
+  autosaveDebounceMs = undefined,
+  loadImageToRgba = undefined,
+  initialDraft = undefined,
+} = {}) {
   const dom = new JSDOM(paintHtml, { url: "https://flipware-fw.dev/paint/" });
   const { window } = dom;
   window.HTMLCanvasElement.prototype.getContext = () => null;
+  if (initialDraft !== undefined) {
+    window.localStorage.setItem(PAINT_DRAFT_STORAGE_KEY, initialDraft);
+  }
   if (stageWidth !== null) {
     const stage = window.document.querySelector(".paint-stage");
     if (stage) {
@@ -289,6 +478,7 @@ function setupPaintDom({ serialSupported = false, mockFlipper = null, stageWidth
       return serialSupported;
     }
     static async request() {
+      if (requestImpl) return requestImpl();
       return new FakeTransport();
     }
     static async findKnown() {
@@ -305,7 +495,11 @@ function setupPaintDom({ serialSupported = false, mockFlipper = null, stageWidth
     async close() {}
   }
 
-  const prev = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
 
   const ctrl = initPaintPage(window.document, {
@@ -313,6 +507,9 @@ function setupPaintDom({ serialSupported = false, mockFlipper = null, stageWidth
     nav: window.navigator,
     transportClass: FakeTransport,
     throttleMs: 0,
+    draftStorage,
+    autosaveDebounceMs,
+    loadImageToRgba,
     downloadDataUrl: (dataUrl, filename) => downloads.push({ type: "dataUrl", dataUrl, filename }),
     downloadBlob: (blob, filename) => downloads.push({ type: "blob", blob, filename }),
   });
@@ -348,9 +545,15 @@ test("/paint/ works offline when Web Serial is unsupported: tools, zoom, keyboar
     // Keyboard drawing on focused canvas
     const canvas = document.getElementById("paint-canvas");
     canvas.focus();
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 1, 1), 1, "Space drew pixel at (1, 1)");
     assert.equal(document.getElementById("paint-undo").disabled, false);
 
@@ -402,7 +605,10 @@ test("/paint/ works offline when Web Serial is unsupported: tools, zoom, keyboar
 test("/paint/ connects to MockFlipper, starts Virtual Display, streams edits, and stops cleanly on disconnect", async () => {
   const root = await loadProto();
   const mock = new MockFlipper(root);
-  const { window, document, ctrl, cleanup } = setupPaintDom({ serialSupported: true, mockFlipper: mock });
+  const { window, document, ctrl, cleanup } = setupPaintDom({
+    serialSupported: true,
+    mockFlipper: mock,
+  });
 
   try {
     document.getElementById("paint-connect").click();
@@ -418,7 +624,9 @@ test("/paint/ connects to MockFlipper, starts Virtual Display, streams edits, an
     // Draw a pixel via keyboard and confirm live frame is pushed
     const canvas = document.getElementById("paint-canvas");
     canvas.focus();
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
     await new Promise((r) => setTimeout(r, 20));
 
     assert.ok(mock.virtualDisplayFrames.length >= 2, "edit streamed to Virtual Display");
@@ -491,7 +699,11 @@ test("/paint/ selects responsive initial zoom for narrow stages while keeping 4x
   ]) {
     const { ctrl, cleanup } = setupPaintDom({ stageWidth });
     try {
-      assert.equal(ctrl.getZoom(), expectedZoom, `stageWidth ${stageWidth}px should initialize at ${expectedZoom}x`);
+      assert.equal(
+        ctrl.getZoom(),
+        expectedZoom,
+        `stageWidth ${stageWidth}px should initialize at ${expectedZoom}x`,
+      );
     } finally {
       cleanup();
     }
@@ -531,7 +743,11 @@ test("/paint/ routes dither import confirmation to #a11y-announce-polite after c
     const dialog = document.getElementById("dither-dialog");
     dialog.setAttribute("open", "");
     document.getElementById("dither-apply").click();
-    assert.equal(dialog.hasAttribute("open"), false, "dialog closes even when no preview is loaded");
+    assert.equal(
+      dialog.hasAttribute("open"),
+      false,
+      "dialog closes even when no preview is loaded",
+    );
     assert.equal(politeEl.textContent, "Canvas cleared", "no false import confirmation emitted");
 
     // Open dither dialog with an image, choose threshold, and apply.
@@ -567,9 +783,15 @@ test("/paint/ announces keyboard canvas navigation, edits, and tool shortcuts wi
 
     // Rapid arrow moves debounce into a single polite cursor announcement.
     canvas.focus();
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
 
     const politeEl = document.getElementById("a11y-announce-polite");
     assert.ok(politeEl, "polite live region mounted before debounce fires");
@@ -579,11 +801,15 @@ test("/paint/ announces keyboard canvas navigation, edits, and tool shortcuts wi
     assert.equal(politeEl.textContent, "Cursor 2, 1, blank");
 
     // Space draws and Enter erases immediately.
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 2, 1), 1);
     assert.equal(politeEl.textContent, "Pixel 2, 1 drawn");
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 2, 1), 0);
     assert.equal(politeEl.textContent, "Pixel 2, 1 erased");
 
@@ -598,22 +824,42 @@ test("/paint/ announces keyboard canvas navigation, edits, and tool shortcuts wi
       ["c", "Checkerboard pattern off"],
     ];
     for (const [key, expected] of shortcutCases) {
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
       assert.equal(politeEl.textContent, expected);
     }
 
     // Repeated identical edit with eraser still re-announces via force: true.
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "e", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "e", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(politeEl.textContent, "Pixel 2, 1 erased");
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
-    assert.equal(politeEl.textContent, "", "force: true clears identical text synchronously before re-writing");
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
+    assert.equal(
+      politeEl.textContent,
+      "",
+      "force: true clears identical text synchronously before re-writing",
+    );
     await Promise.resolve();
-    assert.equal(politeEl.textContent, "Pixel 2, 1 erased", "force: true re-emits repeated identical edit");
+    assert.equal(
+      politeEl.textContent,
+      "Pixel 2, 1 erased",
+      "force: true re-emits repeated identical edit",
+    );
 
     // Flood fill commit via keyboard announces politely.
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "f", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "f", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(politeEl.textContent, "Filled area at 2, 1");
 
     // Toolbar button clicks update aria-pressed without emitting duplicate live announcements.
@@ -621,18 +867,32 @@ test("/paint/ announces keyboard canvas navigation, edits, and tool shortcuts wi
     const checkerBtn = document.getElementById("paint-checkerboard");
     eraserBtn.click();
     assert.equal(eraserBtn.getAttribute("aria-pressed"), "true");
-    assert.equal(politeEl.textContent, "Filled area at 2, 1", "toolbar tool click does not duplicate speech");
+    assert.equal(
+      politeEl.textContent,
+      "Filled area at 2, 1",
+      "toolbar tool click does not duplicate speech",
+    );
 
     checkerBtn.click();
     assert.equal(checkerBtn.getAttribute("aria-pressed"), "true");
-    assert.equal(politeEl.textContent, "Filled area at 2, 1", "checkerboard click does not duplicate speech");
+    assert.equal(
+      politeEl.textContent,
+      "Filled area at 2, 1",
+      "checkerboard click does not duplicate speech",
+    );
 
     // Pointer hover updates #paint-coords visually without writing to #a11y-announce-polite.
     canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 512, height: 256 });
-    canvas.dispatchEvent(new window.MouseEvent("pointermove", { clientX: 40, clientY: 20, bubbles: true }));
+    canvas.dispatchEvent(
+      new window.MouseEvent("pointermove", { clientX: 40, clientY: 20, bubbles: true }),
+    );
     assert.equal(coords.textContent, "10, 5 · 128×64");
     await new Promise((r) => setTimeout(r, 160));
-    assert.equal(politeEl.textContent, "Filled area at 2, 1", "pointer hover emits no live announcement");
+    assert.equal(
+      politeEl.textContent,
+      "Filled area at 2, 1",
+      "pointer hover emits no live announcement",
+    );
   } finally {
     cleanup();
   }
@@ -640,9 +900,18 @@ test("/paint/ announces keyboard canvas navigation, edits, and tool shortcuts wi
 
 function attachMockCanvas2d(canvas) {
   let lastImageData = null;
-  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: SCREEN_WIDTH, height: SCREEN_HEIGHT });
+  canvas.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    width: SCREEN_WIDTH,
+    height: SCREEN_HEIGHT,
+  });
   canvas.getContext = () => ({
-    createImageData: (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
+    createImageData: (width, height) => ({
+      width,
+      height,
+      data: new Uint8ClampedArray(width * height * 4),
+    }),
     putImageData: (img) => {
       lastImageData = img;
     },
@@ -679,57 +948,130 @@ test("/paint/ scopes single-character shortcuts to #paint-canvas focus and annou
     // Focus on header navigation link: unmodified single-key shortcuts must not switch tools or checkerboard
     docsLink.focus();
     for (const key of ["e", "l", "r", "f", "c"]) {
-      docsLink.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      docsLink.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
     }
-    assert.equal(ctrl.getTool(), "pencil", "header link focus must ignore single-character tool shortcuts");
-    assert.equal(checkerBtn.getAttribute("aria-pressed"), "false", "header link focus must ignore C shortcut");
+    assert.equal(
+      ctrl.getTool(),
+      "pencil",
+      "header link focus must ignore single-character tool shortcuts",
+    );
+    assert.equal(
+      checkerBtn.getAttribute("aria-pressed"),
+      "false",
+      "header link focus must ignore C shortcut",
+    );
 
     // Focus on toolbar button: unmodified single-key shortcuts must not activate
     checkerBtn.focus();
-    checkerBtn.dispatchEvent(new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }));
-    checkerBtn.dispatchEvent(new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }));
-    assert.equal(ctrl.getTool(), "pencil", "toolbar button focus must ignore single-character tool shortcuts");
-    assert.equal(checkerBtn.getAttribute("aria-pressed"), "false", "toolbar button focus must ignore C shortcut");
+    checkerBtn.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }),
+    );
+    checkerBtn.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }),
+    );
+    assert.equal(
+      ctrl.getTool(),
+      "pencil",
+      "toolbar button focus must ignore single-character tool shortcuts",
+    );
+    assert.equal(
+      checkerBtn.getAttribute("aria-pressed"),
+      "false",
+      "toolbar button focus must ignore C shortcut",
+    );
 
     // Focus on #paint-canvas: single-key shortcuts work and announce via polite live region
     canvas.focus();
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.getTool(), "line");
-    assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Line tool selected");
+    assert.equal(
+      document.getElementById("a11y-announce-polite")?.textContent,
+      "Line tool selected",
+    );
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "r", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "r", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.getTool(), "rect");
-    assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Rectangle tool selected");
+    assert.equal(
+      document.getElementById("a11y-announce-polite")?.textContent,
+      "Rectangle tool selected",
+    );
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "e", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "e", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.getTool(), "eraser");
-    assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Eraser tool selected");
+    assert.equal(
+      document.getElementById("a11y-announce-polite")?.textContent,
+      "Eraser tool selected",
+    );
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "f", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "f", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.getTool(), "fill");
-    assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Fill tool selected");
+    assert.equal(
+      document.getElementById("a11y-announce-polite")?.textContent,
+      "Fill tool selected",
+    );
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "p", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "p", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.getTool(), "pencil");
-    assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Pencil tool selected");
+    assert.equal(
+      document.getElementById("a11y-announce-polite")?.textContent,
+      "Pencil tool selected",
+    );
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }),
+    );
     assert.equal(checkerBtn.getAttribute("aria-pressed"), "true");
-    assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Checkerboard pattern on");
+    assert.equal(
+      document.getElementById("a11y-announce-polite")?.textContent,
+      "Checkerboard pattern on",
+    );
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }),
+    );
     assert.equal(checkerBtn.getAttribute("aria-pressed"), "false");
-    assert.equal(document.getElementById("a11y-announce-polite")?.textContent, "Checkerboard pattern off");
+    assert.equal(
+      document.getElementById("a11y-announce-polite")?.textContent,
+      "Checkerboard pattern off",
+    );
 
     // Draw a pixel, blur to header link, and verify global Ctrl+Z / Ctrl+Y still work
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 0, 0), 1);
 
     docsLink.focus();
-    docsLink.dispatchEvent(new window.KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    docsLink.dispatchEvent(
+      new window.KeyboardEvent("keydown", {
+        key: "z",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 0, 0), 0, "Ctrl+Z undo remains active globally");
 
-    docsLink.dispatchEvent(new window.KeyboardEvent("keydown", { key: "y", ctrlKey: true, bubbles: true, cancelable: true }));
+    docsLink.dispatchEvent(
+      new window.KeyboardEvent("keydown", {
+        key: "y",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 0, 0), 1, "Ctrl+Y redo remains active globally");
   } finally {
     cleanup();
@@ -744,63 +1086,121 @@ test("/paint/ supports keyboard two-point line & rect drawing with live preview 
     canvas.focus();
 
     // Line tool via keyboard: (0,0) -> (5,0)
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }),
+    );
     assert.equal(ctrl.getTool(), "line");
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
-    assert.equal(getPixel(ctrl.getPixels(), 0, 0), 0, "first Space sets anchor without committing yet");
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
+    assert.equal(
+      getPixel(ctrl.getPixels(), 0, 0),
+      0,
+      "first Space sets anchor without committing yet",
+    );
     assert.equal(mock2d.getRenderedPixel(0, 0), 1, "anchor preview is rendered");
 
     for (let i = 0; i < 5; i++) {
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
     }
     assert.equal(mock2d.getRenderedPixel(3, 0), 1, "live line preview updates as arrow keys move");
-    assert.equal(getPixel(ctrl.getPixels(), 3, 0), 0, "preview is not committed before second Space");
+    assert.equal(
+      getPixel(ctrl.getPixels(), 3, 0),
+      0,
+      "preview is not committed before second Space",
+    );
 
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     for (let x = 0; x <= 5; x++) {
       assert.equal(getPixel(ctrl.getPixels(), x, 0), 1, `committed line pixel (${x}, 0)`);
     }
 
     // Rectangle tool via keyboard: (5,2) -> (8,5)
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "r", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "r", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
     for (let i = 0; i < 3; i++) {
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+      );
     }
-    assert.equal(mock2d.getRenderedPixel(8, 5), 1, "live rectangle preview updates as arrow keys move");
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    assert.equal(
+      mock2d.getRenderedPixel(8, 5),
+      1,
+      "live rectangle preview updates as arrow keys move",
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 5, 2), 1);
     assert.equal(getPixel(ctrl.getPixels(), 8, 5), 1);
     assert.equal(getPixel(ctrl.getPixels(), 6, 3), 0, "rectangle interior remains empty");
 
     // Escape cancels active anchor and clears preview
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })); // anchor at (8, 6)
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); // (10, 6)
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    ); // anchor at (8, 6)
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    ); // (10, 6)
     assert.equal(mock2d.getRenderedPixel(10, 6), 1, "preview visible before Escape");
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
     assert.equal(mock2d.getRenderedPixel(10, 6), 0, "Escape clears preview");
     assert.equal(getPixel(ctrl.getPixels(), 10, 6), 0, "Escape does not commit pixels");
 
     // Blur cancels active anchor
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })); // anchor at (10, 6)
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); // (11, 6)
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    ); // anchor at (10, 6)
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    ); // (11, 6)
     assert.equal(mock2d.getRenderedPixel(11, 6), 1);
     canvas.blur();
     assert.equal(mock2d.getRenderedPixel(11, 6), 0, "blur clears active anchor preview");
 
     // Opening dither dialog cancels active anchor
     canvas.focus();
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })); // anchor at (11, 6)
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); // (12, 6)
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    ); // anchor at (11, 6)
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    ); // (12, 6)
     assert.equal(mock2d.getRenderedPixel(12, 6), 1);
     ctrl.openDitherWithRgba(new Uint8ClampedArray(SCREEN_WIDTH * SCREEN_HEIGHT * 4));
-    assert.equal(mock2d.getRenderedPixel(12, 6), 0, "opening dither dialog clears active anchor preview");
+    assert.equal(
+      mock2d.getRenderedPixel(12, 6),
+      0,
+      "opening dither dialog clears active anchor preview",
+    );
     document.getElementById("dither-cancel").click();
   } finally {
     cleanup();
@@ -829,7 +1229,11 @@ test("/paint/ supports single-pointer two-point line & rect drawing while preser
     dispatchPointer(window, canvas, "pointerdown", 6, 2);
     dispatchPointer(window, canvas, "pointerup", 6, 2);
     for (let x = 2; x <= 6; x++) {
-      assert.equal(getPixel(ctrl.getPixels(), x, 2), 1, `two-point click committed line pixel (${x}, 2)`);
+      assert.equal(
+        getPixel(ctrl.getPixels(), x, 2),
+        1,
+        `two-point click committed line pixel (${x}, 2)`,
+      );
     }
 
     // Same-pixel double-click commits a 1-pixel point and clears anchorPt
@@ -837,16 +1241,30 @@ test("/paint/ supports single-pointer two-point line & rect drawing while preser
     dispatchPointer(window, canvas, "pointerup", 20, 20);
     dispatchPointer(window, canvas, "pointerdown", 20, 20);
     dispatchPointer(window, canvas, "pointerup", 20, 20);
-    assert.equal(getPixel(ctrl.getPixels(), 20, 20), 1, "same-pixel double-click commits 1-pixel point");
+    assert.equal(
+      getPixel(ctrl.getPixels(), 20, 20),
+      1,
+      "same-pixel double-click commits 1-pixel point",
+    );
 
     // Next click at (25, 20) starts a fresh anchor (does not draw from (20, 20)), and Escape cancels it
     dispatchPointer(window, canvas, "pointerdown", 25, 20);
     dispatchPointer(window, canvas, "pointerup", 25, 20);
-    assert.equal(getPixel(ctrl.getPixels(), 22, 20), 0, "previous anchor was cleared after double-click");
+    assert.equal(
+      getPixel(ctrl.getPixels(), 22, 20),
+      0,
+      "previous anchor was cleared after double-click",
+    );
     dispatchPointer(window, canvas, "pointermove", 28, 20);
     assert.equal(mock2d.getRenderedPixel(27, 20), 1, "new anchor preview active");
-    document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    assert.equal(mock2d.getRenderedPixel(27, 20), 0, "Escape cancels pointer anchor preview even without canvas focus");
+    document.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    assert.equal(
+      mock2d.getRenderedPixel(27, 20),
+      0,
+      "Escape cancels pointer anchor preview even without canvas focus",
+    );
 
     // Preserved press-drag-release drawing for Rectangle
     document.querySelector('.paint-tool[data-tool="rect"]').click();
@@ -880,37 +1298,695 @@ test("/paint/ honors checkerboard in keyboard pencil and line drawing without pu
     canvas.focus();
 
     // Enable checkerboard via canvas-focused C shortcut
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }));
-    assert.equal(document.getElementById("paint-checkerboard").getAttribute("aria-pressed"), "true");
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }),
+    );
+    assert.equal(
+      document.getElementById("paint-checkerboard").getAttribute("aria-pressed"),
+      "true",
+    );
 
     // Move to odd-parity pixel (7, 0) and press Space -> skipped, no history pushed
     for (let i = 0; i < 7; i++) {
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
     }
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
-    assert.equal(getPixel(ctrl.getPixels(), 7, 0), 0, "odd-parity pixel skipped when checkerboard is enabled");
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
+    assert.equal(
+      getPixel(ctrl.getPixels(), 7, 0),
+      0,
+      "odd-parity pixel skipped when checkerboard is enabled",
+    );
     assert.equal(undoBtn.disabled, true, "skipped pixel does not push empty snapshot to history");
 
     // Move to even-parity pixel (6, 0) and press Space -> drawn, history pushed
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
-    assert.equal(getPixel(ctrl.getPixels(), 6, 0), 1, "even-parity pixel drawn when checkerboard is enabled");
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
+    assert.equal(
+      getPixel(ctrl.getPixels(), 6, 0),
+      1,
+      "even-parity pixel drawn when checkerboard is enabled",
+    );
     assert.equal(undoBtn.disabled, false, "drawn pixel pushes snapshot to history");
 
     // Keyboard line with checkerboard enabled draws only even-parity pixels along (6, 2)..(10, 2)
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     for (let i = 0; i < 4; i++) {
-      canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
     }
-    canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
     assert.equal(getPixel(ctrl.getPixels(), 6, 2), 1);
     assert.equal(getPixel(ctrl.getPixels(), 7, 2), 0);
     assert.equal(getPixel(ctrl.getPixels(), 8, 2), 1);
     assert.equal(getPixel(ctrl.getPixels(), 9, 2), 0);
     assert.equal(getPixel(ctrl.getPixels(), 10, 2), 1);
+  } finally {
+    cleanup();
+  }
+});
+
+test("/paint/ reports USB picker failure and full PIN/Bad USB/U2F guidance on NoCliError", async () => {
+  {
+    const { document, cleanup } = setupPaintDom({
+      serialSupported: true,
+      requestImpl: async () => {
+        throw new Error("Picker blocked");
+      },
+    });
+    try {
+      document.getElementById("paint-connect").click();
+      for (
+        let i = 0;
+        i < 30 &&
+        !document.getElementById("paint-device-status").textContent.includes("USB devices");
+        i++
+      ) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.equal(
+        document.getElementById("paint-device-status").textContent,
+        "Couldn't open the list of USB devices: Picker blocked",
+      );
+    } finally {
+      cleanup();
+    }
+  }
+
+  {
+    const root = await loadProto();
+    const lockedMock = new MockFlipper(root, { locked: true });
+    const { document, cleanup } = setupPaintDom({
+      serialSupported: true,
+      mockFlipper: lockedMock,
+    });
+    try {
+      document.getElementById("paint-connect").click();
+      const deadline = Date.now() + 15000;
+      while (
+        Date.now() < deadline &&
+        !document.getElementById("paint-device-status").textContent.includes("PIN")
+      ) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const statusText = document.getElementById("paint-device-status").textContent;
+      assert.match(statusText, /If it has a PIN, unlock it/);
+      assert.match(statusText, /Bad USB or U2F/);
+    } finally {
+      cleanup();
+    }
+  }
+});
+
+// ---- 6. Native XBM & BM decoding ----------------------------------------
+
+test("decodeXbmToPixels, parseXbmFile, and decodeBmToPixels roundtrip 128x64 bitmaps losslessly and reject invalid inputs", () => {
+  const pixels = createPixelBuffer();
+  drawLine(pixels, 0, 0, 127, 63, 1);
+  drawRect(pixels, 12, 8, 50, 30, 1);
+  setPixel(pixels, 127, 0, 1);
+  setPixel(pixels, 0, 63, 1);
+
+  const xbmBytes = encodePixelsToXbm(pixels);
+  assert.deepEqual(
+    decodeXbmToPixels(xbmBytes),
+    pixels,
+    "decodeXbmToPixels is exact inverse of encodePixelsToXbm",
+  );
+
+  // XBM C-header roundtrip (with comments and trailing comma)
+  const xbmText = `/* Flipper bitmap */\n${formatXbmFile(xbmBytes, "icon_test")}`;
+  const parsedXbm = parseXbmFile(xbmText);
+  assert.equal(parsedXbm.width, 128);
+  assert.equal(parsedXbm.height, 64);
+  assert.deepEqual(parsedXbm.xbmBytes, xbmBytes);
+  assert.deepEqual(parsedXbm.pixels, pixels);
+
+  // Uncompressed .bm binary roundtrip
+  const bmBytes = encodeXbmToBm(xbmBytes);
+  const parsedBm = decodeBmToPixels(bmBytes);
+  assert.equal(parsedBm.width, 128);
+  assert.equal(parsedBm.height, 64);
+  assert.deepEqual(parsedBm.xbmBytes, xbmBytes);
+  assert.deepEqual(parsedBm.pixels, pixels);
+
+  // Malformed XBM errors
+  assert.throws(() => parseXbmFile(""), /empty/i);
+  assert.throws(() => parseXbmFile("static unsigned char a_bits[] = { 0x00 };"), /_width|_height/i);
+  assert.throws(
+    () =>
+      parseXbmFile(
+        "#define a_width 64\n#define a_height 32\nstatic unsigned char a_bits[] = { 0x00 };",
+      ),
+    /Unsupported XBM dimensions \(64×32\)/,
+  );
+  assert.throws(
+    () =>
+      parseXbmFile(
+        "#define a_width 128\n#define a_height 64\nstatic unsigned char a_bits[] = { 0x01, 0x02 };",
+      ),
+    /expected 1024 bytes, got 2/i,
+  );
+  assert.throws(
+    () => parseXbmFile("#define a_width 128\n#define a_height 64\nno braces here"),
+    /missing bitmap byte array/i,
+  );
+
+  // Invalid / compressed BM errors
+  assert.throws(() => decodeBmToPixels(new Uint8Array(0)), /empty/i);
+  const compressedBm = new Uint8Array(1025);
+  compressedBm[0] = 0x01;
+  assert.throws(() => decodeBmToPixels(compressedBm), /Heatshrink|Compressed/i);
+  const unknownHeaderBm = new Uint8Array(1025);
+  unknownHeaderBm[0] = 0x02;
+  assert.throws(() => decodeBmToPixels(unknownHeaderBm), /0x02/);
+  assert.throws(() => decodeBmToPixels(new Uint8Array(500)), /Invalid BM file size \(500 bytes\)/);
+  assert.throws(
+    () => decodeBmToPixels(new Uint8Array(1026)),
+    /Invalid BM file size \(1026 bytes\)/,
+  );
+});
+
+// ---- 7. Draft autosave, recovery banner, and unload guard ---------------
+
+test("/paint/ autosaves drafts after debounce, flushes on pagehide/visibilitychange, and survives storage errors", async () => {
+  // 1. Debounced autosave & compact schema (< 2 KB)
+  {
+    const { window, document, ctrl, cleanup } = setupPaintDom({ autosaveDebounceMs: 30 });
+    try {
+      const canvas = document.getElementById("paint-canvas");
+      canvas.focus();
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+      );
+      assert.equal(
+        window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+        null,
+        "not saved synchronously before debounce",
+      );
+
+      await new Promise((r) => setTimeout(r, 60));
+      const raw = window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY);
+      assert.ok(raw, "draft saved to localStorage after debounce");
+      assert.ok(raw.length < 2048, `serialized draft stays under 2 KB (got ${raw.length} bytes)`);
+      const parsed = JSON.parse(raw);
+      assert.equal(parsed.v, 1);
+      assert.equal(parsed.width, 128);
+      assert.equal(parsed.height, 64);
+      assert.equal(typeof parsed.savedAt, "number");
+      assert.equal(typeof parsed.xbm, "string");
+
+      // Undo back to empty clears draft after debounce
+      document.getElementById("paint-undo").click();
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(
+        window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+        null,
+        "empty canvas clears stored draft",
+      );
+
+      // Redo re-saves draft
+      document.getElementById("paint-redo").click();
+      await new Promise((r) => setTimeout(r, 60));
+      assert.ok(window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY), "redo persists draft again");
+      assert.equal(getPixel(ctrl.getPixels(), 0, 0), 1);
+    } finally {
+      cleanup();
+    }
+  }
+
+  // 2. Immediate flush on pagehide and hidden visibilitychange
+  {
+    const { window, document, cleanup } = setupPaintDom({ autosaveDebounceMs: 5000 });
+    try {
+      const canvas = document.getElementById("paint-canvas");
+      canvas.focus();
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+      );
+      assert.equal(window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY), null);
+
+      window.dispatchEvent(new window.Event("pagehide"));
+      const afterPageHide = window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY);
+      assert.ok(afterPageHide, "pagehide flushes draft immediately");
+
+      // Draw another pixel and flush via hidden visibilitychange
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+      );
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      document.dispatchEvent(new window.Event("visibilitychange"));
+      const afterVis = window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY);
+      assert.notEqual(
+        afterVis,
+        afterPageHide,
+        "hidden visibilitychange flushes latest draft immediately",
+      );
+    } finally {
+      cleanup();
+    }
+  }
+
+  // 3. Throwing localStorage never breaks drawing or exporting
+  {
+    const brokenStorage = {
+      getItem() {
+        throw new Error("SecurityError");
+      },
+      setItem() {
+        throw new Error("QuotaExceededError");
+      },
+      removeItem() {
+        throw new Error("SecurityError");
+      },
+    };
+    const { window, document, ctrl, downloads, cleanup } = setupPaintDom({
+      draftStorage: brokenStorage,
+      autosaveDebounceMs: 0,
+    });
+    try {
+      const canvas = document.getElementById("paint-canvas");
+      canvas.focus();
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+      );
+      assert.equal(getPixel(ctrl.getPixels(), 0, 0), 1);
+      ctrl.exportXbm();
+      assert.ok(downloads.some((d) => d.filename.endsWith(".xbm")));
+    } finally {
+      cleanup();
+    }
+  }
+});
+
+test("/paint/ shows draft recovery banner on reload, restores with undo history, and discards cleanly", async () => {
+  // Produce a real saved draft from session 1
+  let savedRaw = null;
+  const expectedPixels = createPixelBuffer();
+  drawRect(expectedPixels, 4, 4, 20, 12, 1);
+  {
+    const { window, ctrl, cleanup } = setupPaintDom({ autosaveDebounceMs: 0 });
+    try {
+      ctrl.setPixels(expectedPixels);
+      savedRaw = window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY);
+      assert.ok(savedRaw);
+    } finally {
+      cleanup();
+    }
+  }
+
+  // Session 2: banner appears without auto-overwriting blank canvas; pagehide before restore preserves draft
+  {
+    const { window, document, ctrl, cleanup } = setupPaintDom({
+      initialDraft: savedRaw,
+      autosaveDebounceMs: 0,
+    });
+    try {
+      const banner = document.getElementById("paint-draft-banner");
+      assert.equal(banner.hidden, false, "recovery banner is visible when a valid draft exists");
+      assert.equal(getPixel(ctrl.getPixels(), 4, 4), 0, "canvas stays blank until user restores");
+      assert.equal(ctrl.isDirty(), false, "fresh canvas is not dirty before restore");
+
+      window.dispatchEvent(new window.Event("pagehide"));
+      assert.equal(
+        window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+        savedRaw,
+        "pagehide before user edits does not clobber stored draft",
+      );
+
+      // Click Restore draft
+      const restoreBtn = document.getElementById("paint-draft-restore");
+      restoreBtn.focus();
+      restoreBtn.click();
+      assert.equal(banner.hidden, true, "banner hides after restoring");
+      assert.deepEqual(ctrl.getPixels(), expectedPixels, "exact 128x64 pixels restored");
+      assert.equal(
+        document.getElementById("paint-undo").disabled,
+        false,
+        "restore pushes an undoable history entry",
+      );
+      assert.equal(
+        document.getElementById("a11y-announce-polite")?.textContent,
+        "Draft restored onto canvas",
+      );
+
+      // Undo reverts the restore cleanly
+      document.getElementById("paint-undo").click();
+      assert.equal(getPixel(ctrl.getPixels(), 4, 4), 0, "undo reverts restored draft");
+    } finally {
+      cleanup();
+    }
+  }
+
+  // Session 3: Discard clears stored draft and hides banner
+  {
+    const { window, document, ctrl, cleanup } = setupPaintDom({
+      initialDraft: savedRaw,
+      autosaveDebounceMs: 0,
+    });
+    try {
+      const banner = document.getElementById("paint-draft-banner");
+      assert.equal(banner.hidden, false);
+      document.getElementById("paint-draft-discard").click();
+      assert.equal(banner.hidden, true, "banner hides after discard");
+      assert.equal(
+        window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+        null,
+        "stored draft removed",
+      );
+      assert.equal(ctrl.isDirty(), false);
+      assert.equal(
+        document.getElementById("a11y-announce-polite")?.textContent,
+        "Saved draft discarded",
+      );
+    } finally {
+      cleanup();
+    }
+  }
+
+  // Corrupt draft is ignored without showing banner
+  {
+    const { document, cleanup } = setupPaintDom({
+      initialDraft: "{not-valid-json",
+      autosaveDebounceMs: 0,
+    });
+    try {
+      assert.equal(document.getElementById("paint-draft-banner").hidden, true);
+    } finally {
+      cleanup();
+    }
+  }
+});
+
+test("/paint/ guards navigation with beforeunload when dirty and clears on export, clear, or destroy", () => {
+  const { window, document, ctrl, cleanup } = setupPaintDom({ autosaveDebounceMs: 5000 });
+  try {
+    // Stub toDataURL so exportPng(1) and exportPng(4) succeed in JSDOM
+    window.HTMLCanvasElement.prototype.toDataURL = () => "data:image/png;base64,AA==";
+
+    const fireBeforeUnload = () => {
+      const ev = new window.Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+
+    assert.equal(ctrl.isDirty(), false);
+    assert.equal(fireBeforeUnload(), false, "unmodified canvas does not trigger beforeunload");
+
+    // Draw a pixel -> dirty
+    const canvas = document.getElementById("paint-canvas");
+    canvas.focus();
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
+    assert.equal(ctrl.isDirty(), true);
+    assert.equal(fireBeforeUnload(), true, "dirty canvas triggers beforeunload warning");
+
+    // Exporting XBM clears dirty flag
+    ctrl.exportXbm();
+    assert.equal(ctrl.isDirty(), false);
+    assert.equal(fireBeforeUnload(), false, "no beforeunload after XBM export");
+
+    // Draw again -> export BM clears dirty flag
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
+    assert.equal(ctrl.isDirty(), true);
+    ctrl.exportBm();
+    assert.equal(ctrl.isDirty(), false);
+    assert.equal(fireBeforeUnload(), false, "no beforeunload after BM export");
+
+    // Draw again -> export PNG 1x and 4x clear dirty flag
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
+    assert.equal(ctrl.isDirty(), true);
+    ctrl.exportPng(1);
+    assert.equal(ctrl.isDirty(), false);
+
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
+    assert.equal(ctrl.isDirty(), true);
+    ctrl.exportPng(4);
+    assert.equal(ctrl.isDirty(), false);
+
+    // Draw again -> Clear clears dirty flag; Undo restores dirty flag
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+    );
+    canvas.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
+    assert.equal(ctrl.isDirty(), true);
+    document.getElementById("paint-clear").click();
+    assert.equal(ctrl.isDirty(), false);
+    assert.equal(fireBeforeUnload(), false, "clearing canvas resets dirty flag");
+
+    document.getElementById("paint-undo").click();
+    assert.equal(ctrl.isDirty(), true, "undoing clear restores dirty state");
+    assert.equal(fireBeforeUnload(), true);
+
+    // destroy() removes beforeunload listener and cancels timers cleanly
+    ctrl.destroy();
+    assert.equal(fireBeforeUnload(), false, "destroy removes beforeunload listener");
+  } finally {
+    cleanup();
+  }
+});
+
+// ---- 8. Native .xbm and .bm file upload routing -------------------------
+
+function triggerFileUpload(window, input, file) {
+  Object.defineProperty(input, "files", { value: [file], configurable: true });
+  input.dispatchEvent(new window.Event("change", { bubbles: true }));
+}
+
+test("/paint/ imports exported .xbm and .bm files 1:1 without dither dialog, routes rasters to dither, and reports errors safely", async () => {
+  const root = await loadProto();
+  const mock = new MockFlipper(root);
+  let rasterLoaded = false;
+  const { window, document, ctrl, cleanup } = setupPaintDom({
+    serialSupported: true,
+    mockFlipper: mock,
+    autosaveDebounceMs: 0,
+    loadImageToRgba: async () => {
+      rasterLoaded = true;
+      return new Uint8ClampedArray(SCREEN_WIDTH * SCREEN_HEIGHT * 4);
+    },
+  });
+
+  try {
+    const uploadInput = document.getElementById("paint-upload-input");
+    const uploadBtn = document.getElementById("paint-upload-btn");
+    const ditherDialog = document.getElementById("dither-dialog");
+    const statusEl = document.getElementById("paint-device-status");
+
+    assert.ok(uploadInput.accept.includes(".xbm"), "file input accepts .xbm");
+    assert.ok(uploadInput.accept.includes(".bm"), "file input accepts .bm");
+    assert.match(uploadBtn.textContent, /XBM|BM/i, "upload button label reflects bitmap import");
+
+    // Connect MockFlipper to verify Live Preview sync on import
+    document.getElementById("paint-connect").click();
+    for (let i = 0; i < 30 && !ctrl.isVirtualDisplayActive(); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(ctrl.isVirtualDisplayActive(), true);
+
+    // Draw a pattern and export XBM + BM
+    const pattern = createPixelBuffer();
+    drawLine(pattern, 2, 2, 120, 60, 1);
+    drawRect(pattern, 10, 10, 30, 25, 1);
+    ctrl.setPixels(pattern);
+    const xbmText = ctrl.exportXbm();
+    const bmBytes = ctrl.exportBm();
+
+    // Clear canvas, then re-import .xbm
+    document.getElementById("paint-clear").click();
+    assert.equal(getPixel(ctrl.getPixels(), 10, 10), 0);
+
+    const framesBeforeXbm = mock.virtualDisplayFrames.length;
+    const xbmFile = { name: "icon.xbm", text: async () => xbmText };
+    triggerFileUpload(window, uploadInput, xbmFile);
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(ditherDialog.hasAttribute("open"), false, ".xbm import bypasses dither dialog");
+    assert.deepEqual(ctrl.getPixels(), pattern, ".xbm import restores exact 128x64 pixels");
+    assert.equal(
+      document.getElementById("paint-undo").disabled,
+      false,
+      ".xbm import pushes undo step",
+    );
+    assert.ok(
+      mock.virtualDisplayFrames.length > framesBeforeXbm,
+      ".xbm import updates Live Preview",
+    );
+
+    // Clear canvas, then re-import .bm
+    document.getElementById("paint-clear").click();
+    assert.equal(getPixel(ctrl.getPixels(), 10, 10), 0);
+
+    const bmFile = {
+      name: "frame.bm",
+      arrayBuffer: async () =>
+        bmBytes.buffer.slice(bmBytes.byteOffset, bmBytes.byteOffset + bmBytes.byteLength),
+    };
+    triggerFileUpload(window, uploadInput, bmFile);
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(ditherDialog.hasAttribute("open"), false, ".bm import bypasses dither dialog");
+    assert.deepEqual(ctrl.getPixels(), pattern, ".bm import restores exact 128x64 pixels");
+
+    // Error cases preserve existing canvas and display actionable error in #paint-device-status
+    const malformedXbm = {
+      name: "broken.xbm",
+      text: async () => "#define bad_width 128\nnot valid",
+    };
+    triggerFileUpload(window, uploadInput, malformedXbm);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(ctrl.getPixels(), pattern, "malformed .xbm preserves existing canvas");
+    assert.match(statusEl.textContent, /Import failed:.*Invalid XBM/i);
+
+    const truncatedBm = { name: "short.bm", arrayBuffer: async () => new Uint8Array(100).buffer };
+    triggerFileUpload(window, uploadInput, truncatedBm);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(ctrl.getPixels(), pattern, "truncated .bm preserves existing canvas");
+    assert.match(statusEl.textContent, /Import failed:.*100 bytes/i);
+
+    const compressedBytes = new Uint8Array(1025);
+    compressedBytes[0] = 0x01;
+    const compressedBm = { name: "compressed.bm", arrayBuffer: async () => compressedBytes.buffer };
+    triggerFileUpload(window, uploadInput, compressedBm);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(ctrl.getPixels(), pattern, "compressed 0x01 .bm preserves existing canvas");
+    assert.match(statusEl.textContent, /Import failed:.*Heatshrink|Compressed/i);
+
+    // Raster PNG still opens the dither dialog
+    const pngFile = { name: "photo.png", type: "image/png" };
+    triggerFileUpload(window, uploadInput, pngFile);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(rasterLoaded, true, "raster PNG routes to loadImageToRgba");
+    assert.equal(ditherDialog.hasAttribute("open"), true, "raster PNG opens dither dialog");
+    document.getElementById("dither-cancel").click();
+  } finally {
+    cleanup();
+  }
+});
+
+test("/paint/ preserves keyboard focus across zoom limits, undo/redo limits, disconnect, and dither dialog Escape", async () => {
+  const root = await loadProto();
+  const mock = new MockFlipper(root);
+  const { window, document, ctrl, cleanup } = setupPaintDom({
+    serialSupported: true,
+    mockFlipper: mock,
+  });
+  try {
+    const zoomInBtn = document.getElementById("paint-zoom-in");
+    const zoomOutBtn = document.getElementById("paint-zoom-out");
+    const undoBtn = document.getElementById("paint-undo");
+    const redoBtn = document.getElementById("paint-redo");
+    const connectBtn = document.getElementById("paint-connect");
+    const disconnectBtn = document.getElementById("paint-disconnect");
+    const uploadBtn = document.getElementById("paint-upload-btn");
+    const ditherDialog = document.getElementById("dither-dialog");
+    const ditherCancelBtn = document.getElementById("dither-cancel");
+
+    // 1. Zoom in to max -> disables zoomInBtn and transfers focus to zoomOutBtn
+    zoomInBtn.focus();
+    for (let i = 0; i < 8; i++) {
+      if (!zoomInBtn.disabled) zoomInBtn.click();
+    }
+    assert.equal(zoomInBtn.disabled, true);
+    assert.equal(document.activeElement, zoomOutBtn, "focus moves to zoom-out at max zoom");
+
+    // 2. Zoom out to min -> disables zoomOutBtn and transfers focus to zoomInBtn
+    zoomOutBtn.focus();
+    for (let i = 0; i < 8; i++) {
+      if (!zoomOutBtn.disabled) zoomOutBtn.click();
+    }
+    assert.equal(zoomOutBtn.disabled, true);
+    assert.equal(document.activeElement, zoomInBtn, "focus moves to zoom-in at min zoom");
+
+    // 3. Undo to empty history -> disables undoBtn and transfers focus to redoBtn
+    const nextBuf = createPixelBuffer();
+    setPixel(nextBuf, 1, 1, 1);
+    ctrl.setPixels(nextBuf);
+    assert.equal(undoBtn.disabled, false);
+    undoBtn.focus();
+    undoBtn.click();
+    assert.equal(undoBtn.disabled, true);
+    assert.equal(document.activeElement, redoBtn, "focus moves to redo when undo disables");
+
+    // 4. Redo to tip -> disables redoBtn and transfers focus to undoBtn
+    redoBtn.focus();
+    redoBtn.click();
+    assert.equal(redoBtn.disabled, true);
+    assert.equal(document.activeElement, undoBtn, "focus moves to undo when redo disables");
+
+    // 5. Connect (disables connectBtn while connecting -> moves to canvas), then Disconnect while focused on disconnectBtn -> focus moves to connectBtn
+    const canvas = document.getElementById("paint-canvas");
+    connectBtn.focus();
+    connectBtn.click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(disconnectBtn.hidden, false);
+    assert.equal(
+      document.activeElement,
+      canvas,
+      "focus moves to canvas instead of body while connecting",
+    );
+    disconnectBtn.focus();
+    disconnectBtn.click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(disconnectBtn.hidden, true);
+    assert.equal(document.activeElement, connectBtn, "focus moves to connect on disconnect");
+
+    // 6. Native cancel event (Escape) on #dither-dialog closes dialog and restores focus to #paint-upload-btn
+    const rgba = new Uint8ClampedArray(128 * 64 * 4).fill(200);
+    ctrl.openDitherWithRgba(rgba);
+    assert.equal(ditherDialog.hasAttribute("open"), true);
+    ditherCancelBtn.focus();
+    const cancelEv = new window.Event("cancel", { cancelable: true });
+    ditherDialog.dispatchEvent(cancelEv);
+    assert.equal(cancelEv.defaultPrevented, true);
+    assert.equal(ditherDialog.hasAttribute("open"), false);
+    assert.equal(
+      document.activeElement,
+      uploadBtn,
+      "focus returns to upload trigger on dither dialog cancel",
+    );
   } finally {
     cleanup();
   }

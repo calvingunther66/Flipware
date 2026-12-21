@@ -25,6 +25,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      CCACHE_MAXSIZE: 500M
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPRESS: 1
     outputs:
       suffix: ${{ steps.names.outputs.suffix }}
       commit_sha: ${{ steps.names.outputs.commit_sha }}
@@ -51,7 +55,7 @@ jobs:
           BUILD_TYPE='DEBUG=0 COMPACT=1'
           if [[ ${{ github.event_name }} == 'pull_request' ]]; then
             TYPE="pull"
-          elif [[ "${{ github.ref }}" == "refs/tags/"* ]]; then
+          elif [[ "$GITHUB_REF" == "refs/tags/"* ]]; then
             TYPE="tag"
           else
             TYPE="other"
@@ -102,11 +106,41 @@ jobs:
           path: toolchain
           key: fbt-toolchain-${{ runner.os }}-${{ hashFiles('scripts/toolchain/fbtenv.sh') }}
 
+      - name: "Install ccache"
+        run: |
+          if ! command -v ccache >/dev/null 2>&1 ; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ccache
+          fi
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+
+      - name: "Restore ccache"
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-${{ matrix.target }}-release-${{ hashFiles('scripts/toolchain/fbtenv.sh') }}-${{ github.event.pull_request.head.sha || github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-${{ matrix.target }}-release-${{ hashFiles('scripts/toolchain/fbtenv.sh') }}-
+
       - name: "Build the firmware and apps"
         id: build-fw
         run: |
+          ccache --zero-stats
           ./fbt TARGET_HW=$TARGET_HW $FBT_BUILD_TYPE copro_dist updater_package fap_dist
           echo "firmware_api=$(./fbt TARGET_HW=$TARGET_HW get_apiversion)" >> $GITHUB_OUTPUT
+
+      - name: "Show ccache statistics"
+        if: ${{ !cancelled() }}
+        run: |
+          command -v ccache >/dev/null 2>&1 || exit 0
+          stats="$(ccache -s)"
+          printf '%s\n' "$stats"
+          {
+            echo "#### ccache (${TARGET})"
+            echo '```'
+            printf '%s\n' "$stats"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: "Check for uncommitted changes"
         run: |
@@ -205,10 +239,12 @@ jobs:
             dist/${{ env.TARGET }}-*/flipper-z-${{ env.TARGET }}-resources-*.tgz
 
       - name: "Write build summary"
+        env:
+          FIRMWARE_API: ${{ steps.build-fw.outputs.firmware_api }}
         run: |
           {
             echo "### ${TARGET} firmware for \`${COMMIT_SHA}\`"
-            echo "- API version: \`${{ steps.build-fw.outputs.firmware_api }}\`"
+            echo "- API version: \`${FIRMWARE_API}\`"
             echo "- Update package and SDK: artifact \`flipper-z-${TARGET}-${SUFFIX}\` on this run"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -386,6 +422,113 @@ jobs:
             gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$file"
           fi
 
+  # Checks whether a pull request modifies hostauth sources or this workflow so
+  # unrelated PRs skip the macOS/Windows/Linux hostauth matrix and avoid macOS
+  # runner queue waits. Non-PR events (pushes to dev and tags) always run it.
+  hostauth-changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - name: "Detect hostauth changes"
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "Non-PR event ($EVENT); running hostauth unconditionally."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename')
+          run="false"
+          while IFS= read -r path; do
+            case "$path" in
+              scripts/hostauth-mac/*|scripts/hostauth-fido2/*|.github/workflows/build.yml)
+                run="true"
+                break
+                ;;
+            esac
+          done <<< "$changed"
+          if [ "$run" = "true" ]; then
+            echo "Hostauth-relevant changes detected; running hostauth."
+          else
+            echo "No hostauth-relevant changes detected; skipping hostauth."
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  # Compiles curated external .fap apps in an isolated read-only job so no
+  # third-party code or ufbt process ever runs with write permissions or a
+  # write-scoped token. Runs only on dev pushes and flpw-* tags (excluding
+  # flpw-dev), leaving pull request checks unchanged.
+  catalog-build:
+    needs: build
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/dev' ||
+       (startsWith(github.ref, 'refs/tags/flpw-') && github.ref != 'refs/tags/flpw-dev'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SUFFIX: ${{ needs.build.outputs.suffix }}
+    steps:
+      - name: "Checkout code"
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          ref: ${{ github.sha }}
+
+      - name: "Download SDK artifact"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "flipper-z-f7-$SUFFIX" --dir packages
+
+      - name: "Build curated .fap catalog"
+        run: |
+          set -euo pipefail
+          sdk_zip=$(find packages -type f -name "flipper-z-f7-sdk-$SUFFIX.zip" | head -n1)
+          if [ -z "$sdk_zip" ] ; then
+            echo "::error::The Build artifact for $SUFFIX is missing flipper-z-f7-sdk-$SUFFIX.zip"
+            find packages -type f
+            exit 1
+          fi
+          python3 -m venv "$RUNNER_TEMP/catalog-venv"
+          "$RUNNER_TEMP/catalog-venv/bin/pip" install --quiet --require-hashes \
+            -r .github/workflow_data/catalog-requirements.txt
+          export PATH="$RUNNER_TEMP/catalog-venv/bin:$PATH"
+          extra_args=()
+          if [ "$GITHUB_REF" = "refs/heads/dev" ] ; then
+            catalog_tag="flpw-dev"
+            extra_args+=(--allow-partial)
+          else
+            catalog_tag="$GITHUB_REF_NAME"
+          fi
+          python3 .github/workflow_data/build_catalog.py \
+            --tag "$catalog_tag" \
+            --api-csv targets/f7/api_symbols.csv \
+            --manifest .github/workflow_data/catalog_apps.json \
+            --sdk "$sdk_zip" \
+            --out-dir catalog-out \
+            "${extra_args[@]}"
+
+      - name: "Upload catalog artifact"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: flipware-catalog-${{ needs.build.outputs.suffix }}
+          path: catalog-out/
+
   # Builds standalone flipware-auth desktop binaries for macOS, Windows, and Linux.
   # On pushes to dev and flpw-* tags, macOS and Windows binaries are signed (and
   # notarized on macOS) using repository secrets. Missing credentials fail tagged
@@ -394,8 +537,11 @@ jobs:
   #            APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
   #   Windows: WINDOWS_CERT_P12_BASE64, WINDOWS_CERT_PASSWORD,
   #            WINDOWS_TIMESTAMP_URL (optional, defaults to http://timestamp.digicert.com)
-  # Pull requests build and run selftest unsigned without accessing signing secrets.
+  # Pull requests only run this job when hostauth sources or this workflow change,
+  # and build and run selftest unsigned without accessing signing secrets.
   hostauth:
+    needs: hostauth-changes
+    if: github.event_name != 'pull_request' || needs.hostauth-changes.outputs.run == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
@@ -432,6 +578,13 @@ jobs:
           mkdir -p ../../dist/hostauth/bin
           cp "$bin" ../../dist/hostauth/bin/flipware-auth
           chmod +x ../../dist/hostauth/bin/flipware-auth
+
+      - name: "Test macOS flipware-auth"
+        if: matrix.os_name == 'macos'
+        run: |
+          set -e
+          cd scripts/hostauth-mac
+          swift test
 
       - name: "Sign and notarize macOS flipware-auth"
         if: >-
@@ -544,6 +697,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/hostauth-venv"
           "$RUNNER_TEMP/hostauth-venv/bin/pip" install --quiet \
             "fido2>=2.2,<3" pyserial "cryptography>=42,<51" pyinstaller
+          "$RUNNER_TEMP/hostauth-venv/bin/python" -m unittest discover -s scripts/hostauth-fido2 -p 'test_*.py' -v
           "$RUNNER_TEMP/hostauth-venv/bin/pyinstaller" \
             --onefile --clean --name flipware-auth \
             --collect-submodules fido2 \
@@ -573,6 +727,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP\hostauth-venv\Scripts\pip.exe" install --quiet `
             "fido2>=2.2,<3" pyserial "cryptography>=42,<51" pyinstaller
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP\hostauth-venv\Scripts\python.exe" -m unittest discover -s scripts/hostauth-fido2 -p 'test_*.py' -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP\hostauth-venv\Scripts\pyinstaller.exe" `
             --onefile --clean --name flipware-auth `
@@ -666,11 +822,13 @@ jobs:
           path: dist/hostauth/${{ matrix.archive }}
 
   release:
-    needs: [build, hostauth]
+    needs: [build, hostauth, catalog-build]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/flpw-') && github.ref != 'refs/tags/flpw-dev'
     permissions:
       contents: write
       actions: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/release.yml
 
   # Boots the update package in FlipperEmu and runs its checks (boot, update,
@@ -690,17 +848,18 @@ jobs:
     uses: ./.github/workflows/emulator.yml
 
   # Maintains the rolling flpw-dev pre-release on GitHub after build, hostauth,
-  # and emulator checks pass on a push to dev.
+  # emulator, and catalog-build checks pass on a push to dev.
   dev-release:
-    needs: [build, hostauth, emulator]
+    needs: [build, hostauth, emulator, catalog-build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: write
       actions: read
+      id-token: write
+      attestations: write
     env:
-      GH_TOKEN: ${{ github.token }}
       TAG: flpw-dev
       SUFFIX: ${{ needs.build.outputs.suffix }}
     steps:
@@ -710,77 +869,23 @@ jobs:
           fetch-depth: 1
           ref: ${{ github.sha }}
 
-      - name: "Download dev assets"
-        run: |
-          set -e
-          python3 .github/workflow_data/release.py check-tag "$TAG"
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
-            --name "flipper-z-f7-$SUFFIX" --dir packages
-          for os_name in macos windows linux ; do
-            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
-              --name "flipware-auth-$os_name" --dir "packages/hostauth-$os_name"
-          done
-          mkdir -p release-files
-          files=(
-            "flipper-z-f7-update-$SUFFIX.tgz"
-            "flipper-z-f7-update-$SUFFIX.zip"
-            "flipper-z-f7-full-$SUFFIX.dfu"
-            "flipper-z-f7-sdk-$SUFFIX.zip"
-            "flipper-z-any-core2_firmware-$SUFFIX.tgz"
-            "flipper-z-any-scripts-$SUFFIX.tgz"
-            "flipper-z-f7-resources-$SUFFIX.tgz"
-            "flipware-auth-macos.tar.gz"
-            "flipware-auth-windows.zip"
-            "flipware-auth-linux.tar.gz"
-          )
-          sum_inputs=()
-          for file in "${files[@]}" ; do
-            found=$(find packages -type f -name "$file" | head -n1)
-            if [ -z "$found" ] ; then
-              echo "::error::The Build artifact for $SUFFIX is missing $file"
-              find packages -type f
-              exit 1
-            fi
-            cp "$found" "release-files/$file"
-            sum_inputs+=("release-files/$file")
-          done
-          python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
-            "${sum_inputs[@]}"
-          (cd release-files && sha256sum --check SHA256SUMS)
-          cat release-files/SHA256SUMS
+      - name: "Package dev release assets"
+        uses: ./.github/actions/package-release
+        with:
+          tag: flpw-dev
+          artifact_suffix: ${{ needs.build.outputs.suffix }}
+          commit: ${{ github.sha }}
+          include_vgm: "false"
+          gh_token: ${{ github.token }}
 
-      - name: "Build curated .fap catalog"
-        run: |
-          set -e
-          python3 -m pip install --quiet --upgrade ufbt
-          python3 .github/workflow_data/build_catalog.py \
-            --tag "$TAG" \
-            --api-csv targets/f7/api_symbols.csv \
-            --manifest .github/workflow_data/catalog_apps.json \
-            --sdk "release-files/flipper-z-f7-sdk-$SUFFIX.zip" \
-            --out-dir release-files \
-            --allow-partial
-
-      - name: "Add the curated catalog to SHA256SUMS"
-        run: |
-          set -e
-          shopt -s nullglob
-          python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
-            release-files/flipper-z-f7-* \
-            release-files/flipware-auth-* \
-            release-files/catalog.json release-files/*.fap
-          (cd release-files && sha256sum --check SHA256SUMS)
-          cat release-files/SHA256SUMS
-
-      - name: "Write dev release notes"
-        run: |
-          python3 .github/workflow_data/release.py notes --tag "$TAG" \
-            --commit "$GITHUB_SHA" \
-            --changelog CHANGELOG.md \
-            --template .github/workflow_data/release.md \
-            --out release-notes.md
+      - name: "Attest build provenance"
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "release-files/*"
 
       - name: "Publish rolling flpw-dev pre-release"
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -e
           git tag -f "$TAG" "$GITHUB_SHA"

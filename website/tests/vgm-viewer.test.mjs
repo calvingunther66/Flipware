@@ -67,9 +67,18 @@ function makeFrameMarker(seq) {
 
 test("vgm-protocol: encodes REFRESH, KEY, CLICK, and WHEEL packets accurately", () => {
   assert.deepEqual([...encodeRefresh()], [0xa5, 0x5a, MSG_REFRESH, 0x00, 0x00]);
-  assert.deepEqual([...encodeKey(USB_DISPLAY_KEY.ENTER, false)], [0xa5, 0x5a, MSG_KEY, 0x02, 0x00, 5, 0]);
-  assert.deepEqual([...encodeKey(USB_DISPLAY_KEY.ENTER, true)], [0xa5, 0x5a, MSG_KEY, 0x02, 0x00, 5, 1]);
-  assert.deepEqual([...encodeClick(300, 200, 0)], [0xa5, 0x5a, MSG_CLICK, 0x05, 0x00, 0x2c, 0x01, 0xc8, 0x00, 0x00]);
+  assert.deepEqual(
+    [...encodeKey(USB_DISPLAY_KEY.ENTER, false)],
+    [0xa5, 0x5a, MSG_KEY, 0x02, 0x00, 5, 0],
+  );
+  assert.deepEqual(
+    [...encodeKey(USB_DISPLAY_KEY.ENTER, true)],
+    [0xa5, 0x5a, MSG_KEY, 0x02, 0x00, 5, 1],
+  );
+  assert.deepEqual(
+    [...encodeClick(300, 200, 0)],
+    [0xa5, 0x5a, MSG_CLICK, 0x05, 0x00, 0x2c, 0x01, 0xc8, 0x00, 0x00],
+  );
   assert.deepEqual([...encodeWheel(1)], [0xa5, 0x5a, MSG_WHEEL, 0x01, 0x00, 0x01]);
   assert.deepEqual([...encodeWheel(-1)], [0xa5, 0x5a, MSG_WHEEL, 0x01, 0x00, 0xff]);
 });
@@ -88,7 +97,9 @@ test("vgm-protocol: parses HELLO, RLE ROW, and FRAME across split chunks and res
   const frame = makeFrameMarker(7);
 
   const garbage = new Uint8Array([0x00, 0xa5, 0x01, 0x99]);
-  const stream = new Uint8Array(garbage.length + hello.length + row0.length + row1.length + frame.length);
+  const stream = new Uint8Array(
+    garbage.length + hello.length + row0.length + row1.length + frame.length,
+  );
   let off = 0;
   for (const part of [garbage, hello, row0, row1, frame]) {
     stream.set(part, off);
@@ -106,22 +117,38 @@ test("vgm-protocol: parses HELLO, RLE ROW, and FRAME across split chunks and res
   ]);
 
   // Row 0: pixels 0,1 = #ff8c24, pixels 2,3 = #1c1c1a
-  assert.deepEqual([...parser.rgba.slice(0, 16)], [
-    0xff, 0x8c, 0x24, 0xff,
-    0xff, 0x8c, 0x24, 0xff,
-    0x1c, 0x1c, 0x1a, 0xff,
-    0x1c, 0x1c, 0x1a, 0xff,
-  ]);
+  assert.deepEqual(
+    [...parser.rgba.slice(0, 16)],
+    [
+      0xff, 0x8c, 0x24, 0xff, 0xff, 0x8c, 0x24, 0xff, 0x1c, 0x1c, 0x1a, 0xff, 0x1c, 0x1c, 0x1a,
+      0xff,
+    ],
+  );
   // Row 1: all 4 pixels = #1c1c1a
   assert.deepEqual([...parser.rgba.slice(16, 20)], [0x1c, 0x1c, 0x1a, 0xff]);
 });
 
 test("vgm-protocol: maps keyboard events and pointer coordinates cleanly", () => {
-  assert.deepEqual(mapKeyboardEvent({ key: "ArrowUp" }), { key: USB_DISPLAY_KEY.UP, longPress: false });
-  assert.deepEqual(mapKeyboardEvent({ key: "Tab", shiftKey: false }), { key: USB_DISPLAY_KEY.TAB, longPress: false });
-  assert.deepEqual(mapKeyboardEvent({ key: "Tab", shiftKey: true }), { key: USB_DISPLAY_KEY.SHIFT_TAB, longPress: false });
-  assert.deepEqual(mapKeyboardEvent({ key: "Escape" }), { key: USB_DISPLAY_KEY.ESC, longPress: false });
-  assert.deepEqual(mapKeyboardEvent({ key: "Backspace" }), { key: USB_DISPLAY_KEY.BACKSPACE, longPress: false });
+  assert.deepEqual(mapKeyboardEvent({ key: "ArrowUp" }), {
+    key: USB_DISPLAY_KEY.UP,
+    longPress: false,
+  });
+  assert.deepEqual(mapKeyboardEvent({ key: "Tab", shiftKey: false }), {
+    key: USB_DISPLAY_KEY.TAB,
+    longPress: false,
+  });
+  assert.deepEqual(mapKeyboardEvent({ key: "Tab", shiftKey: true }), {
+    key: USB_DISPLAY_KEY.SHIFT_TAB,
+    longPress: false,
+  });
+  assert.deepEqual(mapKeyboardEvent({ key: "Escape" }), {
+    key: USB_DISPLAY_KEY.ESC,
+    longPress: false,
+  });
+  assert.deepEqual(mapKeyboardEvent({ key: "Backspace" }), {
+    key: USB_DISPLAY_KEY.BACKSPACE,
+    longPress: false,
+  });
   assert.equal(mapKeyboardEvent({ key: "ArrowUp", ctrlKey: true }), null);
   assert.equal(mapKeyboardEvent({ key: "a" }), null);
 
@@ -148,7 +175,16 @@ async function openVgmPage({ serial, releases = [], fetchImpl } = {}) {
       return { width: w, height: h, data };
     },
     putImageData: (img, x, y, dirtyX, dirtyY, dirtyWidth, dirtyHeight) =>
-      putImageCalls.push({ width: img.width, height: img.height, x, y, dirtyX, dirtyY, dirtyWidth, dirtyHeight }),
+      putImageCalls.push({
+        width: img.width,
+        height: img.height,
+        x,
+        y,
+        dirtyX,
+        dirtyY,
+        dirtyWidth,
+        dirtyHeight,
+      }),
   });
   canvasEl.getBoundingClientRect = () => ({ left: 0, top: 0, width: 640, height: 480 });
 
@@ -163,6 +199,7 @@ async function openVgmPage({ serial, releases = [], fetchImpl } = {}) {
     configurable: true,
     writable: true,
   });
+  const fetchCalls = [];
   Object.assign(globalThis, {
     window,
     document: window.document,
@@ -170,14 +207,15 @@ async function openVgmPage({ serial, releases = [], fetchImpl } = {}) {
     fetch:
       fetchImpl ||
       (async (url) => {
-        if (url === "/api/releases") return Response.json({ releases });
+        fetchCalls.push(String(url));
+        if (url === "/api/releases?view=vgm") return Response.json({ releases });
         return new Response("{}", { status: 404 });
       }),
   });
 
   await import(`../public/js/vgm-page.js?${Math.random()}`);
   const $ = (id) => window.document.getElementById(id);
-  return { window, $, putImageCalls, imageDataCopySizes };
+  return { window, $, putImageCalls, imageDataCopySizes, fetchCalls };
 }
 
 test("/vgm/ shows compatibility warning without throwing in browsers lacking Web Serial", async () => {
@@ -235,7 +273,7 @@ test("/vgm/ connects via Web Serial, renders frames, and forwards CLICK, WHEEL, 
     addEventListener() {},
   };
 
-  const { window, $, putImageCalls } = await openVgmPage({
+  const { window, $, putImageCalls, fetchCalls } = await openVgmPage({
     serial: mockSerial,
     releases: [
       {
@@ -283,7 +321,11 @@ test("/vgm/ connects via Web Serial, renders frames, and forwards CLICK, WHEEL, 
   const statusObserver = new window.MutationObserver(() => {
     statusMutated = true;
   });
-  statusObserver.observe($("connection-status"), { childList: true, characterData: true, subtree: true });
+  statusObserver.observe($("connection-status"), {
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
 
   await new Promise((r) => setTimeout(r, 520));
   pushChunk(makeFrameMarker(2));
@@ -315,7 +357,8 @@ test("/vgm/ connects via Web Serial, renders frames, and forwards CLICK, WHEEL, 
   assert.equal(canvas.style.width, "960px");
   assert.equal(canvas.style.aspectRatio, "320 / 240");
 
-  // UF2 download link resolved to latest release asset
+  // UF2 download link resolved to latest release asset via ?view=vgm
+  assert.deepEqual(fetchCalls, ["/api/releases?view=vgm"]);
   assert.equal(
     $("vgm-download-uf2").getAttribute("href"),
     "https://github.com/calvingunther66/Flipware/releases/download/flpw-003/flipware-vgm-flpw-003.uf2",
@@ -398,7 +441,11 @@ test("/vgm/ keeps Tab unblocked before capture, toggles capture via Enter/Space/
   canvas.dispatchEvent(tabBefore);
   assert.equal(tabBefore.defaultPrevented, false);
 
-  const shiftTabBefore = new window.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, cancelable: true });
+  const shiftTabBefore = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    shiftKey: true,
+    cancelable: true,
+  });
   canvas.dispatchEvent(shiftTabBefore);
   assert.equal(shiftTabBefore.defaultPrevented, false);
 
@@ -443,7 +490,11 @@ test("/vgm/ keeps Tab unblocked before capture, toggles capture via Enter/Space/
   assert.equal(written.length, 2);
 
   // Space enables capture, and canvas blur releases capture
-  const spaceEnable = new window.KeyboardEvent("keydown", { key: " ", code: "Space", cancelable: true });
+  const spaceEnable = new window.KeyboardEvent("keydown", {
+    key: " ",
+    code: "Space",
+    cancelable: true,
+  });
   canvas.dispatchEvent(spaceEnable);
   assert.equal(spaceEnable.defaultPrevented, true);
   assert.equal(btnCapture.getAttribute("aria-pressed"), "true");
@@ -533,13 +584,21 @@ test("/vgm/ transfers focus between #btn-connect, #btn-disconnect, and #btn-refr
   $("btn-connect").focus();
   $("btn-connect").click();
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(doc.activeElement, $("btn-disconnect"), "focus transfers from #btn-connect to #btn-disconnect");
+  assert.equal(
+    doc.activeElement,
+    $("btn-disconnect"),
+    "focus transfers from #btn-connect to #btn-disconnect",
+  );
 
   // Disconnect transfers focus from #btn-disconnect back to #btn-connect
   $("btn-disconnect").focus();
   $("btn-disconnect").click();
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(doc.activeElement, $("btn-connect"), "focus transfers from #btn-disconnect to #btn-connect");
+  assert.equal(
+    doc.activeElement,
+    $("btn-connect"),
+    "focus transfers from #btn-disconnect to #btn-connect",
+  );
 
   // Reconnect and focus #btn-refresh, then disconnect over USB -> focus moves to #btn-connect
   $("btn-connect").focus();
@@ -548,7 +607,11 @@ test("/vgm/ transfers focus between #btn-connect, #btn-disconnect, and #btn-refr
   $("btn-refresh").focus();
   onSerialDisconnect({ target: mockPort });
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(doc.activeElement, $("btn-connect"), "focus transfers from #btn-refresh to #btn-connect on disconnect");
+  assert.equal(
+    doc.activeElement,
+    $("btn-connect"),
+    "focus transfers from #btn-refresh to #btn-connect on disconnect",
+  );
 
   // Reconnect and focus #btn-capture-keys, then disconnect over USB -> focus moves to #btn-connect
   $("btn-connect").focus();
@@ -557,13 +620,21 @@ test("/vgm/ transfers focus between #btn-connect, #btn-disconnect, and #btn-refr
   $("btn-capture-keys").focus();
   onSerialDisconnect({ target: mockPort });
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(doc.activeElement, $("btn-connect"), "focus transfers from #btn-capture-keys to #btn-connect on disconnect");
+  assert.equal(
+    doc.activeElement,
+    $("btn-connect"),
+    "focus transfers from #btn-capture-keys to #btn-connect on disconnect",
+  );
 
   // Does not steal focus when another control is focused
   $("btn-fullscreen").focus();
   $("btn-connect").click();
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(doc.activeElement, $("btn-fullscreen"), "focus is not stolen from unrelated control");
+  assert.equal(
+    doc.activeElement,
+    $("btn-fullscreen"),
+    "focus is not stolen from unrelated control",
+  );
   onSerialDisconnect({ target: mockPort });
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(doc.activeElement, $("btn-fullscreen"), "focus is not stolen on disconnect either");
@@ -651,12 +722,13 @@ test("vgm-protocol: reuses scratch buffer and tracks dirty row bounds across HEL
 
   // Verify 32-bit RLE output matches exact RGBA bytes (including out-of-range palette index -> opaque black)
   const row2Off = 2 * 4 * 4;
-  assert.deepEqual([...parser.rgba.slice(row2Off, row2Off + 16)], [
-    0x10, 0x20, 0x30, 0xff,
-    0x10, 0x20, 0x30, 0xff,
-    0x00, 0x00, 0x00, 0xff,
-    0x00, 0x00, 0x00, 0xff,
-  ]);
+  assert.deepEqual(
+    [...parser.rgba.slice(row2Off, row2Off + 16)],
+    [
+      0x10, 0x20, 0x30, 0xff, 0x10, 0x20, 0x30, 0xff, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00,
+      0xff,
+    ],
+  );
 
   // Empty frame (no rows since last frame) reports -1..-1
   parser.feed(makeFrameMarker(3));
@@ -668,13 +740,21 @@ test("vgm-protocol: reuses scratch buffer and tracks dirty row bounds across HEL
   const zeroPayloads = dispatchedPayloads.filter((p) => p.type === 0x7f);
   assert.equal(zeroPayloads.length, 2);
   assert.equal(zeroPayloads[0].payload.length, 0);
-  assert.equal(zeroPayloads[0].payload, zeroPayloads[1].payload, "zero-length packets must share one empty Uint8Array");
+  assert.equal(
+    zeroPayloads[0].payload,
+    zeroPayloads[1].payload,
+    "zero-length packets must share one empty Uint8Array",
+  );
 
   // All non-empty packets reused the exact same pre-allocated scratch buffer
   const nonEmptyPayloads = dispatchedPayloads.filter((p) => p.len > 0);
   assert.ok(nonEmptyPayloads.length >= 6);
   for (const item of nonEmptyPayloads) {
-    assert.equal(item.payload, initialScratch, "parser must reuse its pre-allocated scratch buffer");
+    assert.equal(
+      item.payload,
+      initialScratch,
+      "parser must reuse its pre-allocated scratch buffer",
+    );
   }
 
   // resetBuffer preserves pre-allocated buffers and clears dirty bounds
@@ -748,7 +828,9 @@ test("/vgm/ opens Web Serial with 64 KiB bufferSize, coalesces dirty rows via rA
   };
 
   try {
-    const { window, $, putImageCalls, imageDataCopySizes } = await openVgmPage({ serial: mockSerial });
+    const { window, $, putImageCalls, imageDataCopySizes } = await openVgmPage({
+      serial: mockSerial,
+    });
 
     $("btn-connect").click();
     await new Promise((r) => setTimeout(r, 20));
@@ -791,7 +873,11 @@ test("/vgm/ opens Web Serial with 64 KiB bufferSize, coalesces dirty rows via rA
     const metaObserver = new window.MutationObserver(() => {
       metaMutations++;
     });
-    metaObserver.observe($("vgm-meta-stream"), { childList: true, characterData: true, subtree: true });
+    metaObserver.observe($("vgm-meta-stream"), {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
 
     // Send two partial frames before the next rAF: row 10 (frame #2) and row 25 (frame #3)
     pushChunk(concat(makeRowFrame(10, [160, 0, 160, 1]), makeFrameMarker(2)));
@@ -835,7 +921,10 @@ test("/vgm/ opens Web Serial with 64 KiB bufferSize, coalesces dirty rows via rA
     const pendingId = [...rafQueue.keys()][0];
     $("btn-disconnect").click();
     await new Promise((r) => setTimeout(r, 20));
-    assert.ok(cancelledRafIds.includes(pendingId), "disconnect must cancel pending requestAnimationFrame");
+    assert.ok(
+      cancelledRafIds.includes(pendingId),
+      "disconnect must cancel pending requestAnimationFrame",
+    );
     assert.equal(rafQueue.size, 0);
     assert.equal(putImageCalls.length, 2, "cancelled rAF must not paint after disconnect");
     assert.equal($("vgm-meta-stream").textContent, "Row-diffed RLE (idle)");
@@ -846,4 +935,3 @@ test("/vgm/ opens Web Serial with 64 KiB bufferSize, coalesces dirty rows via rA
     else globalThis.cancelAnimationFrame = prevCaf;
   }
 });
-

@@ -12,6 +12,9 @@
 #include <nfc/protocols/iso14443_3a/iso14443_3a.h>
 #include <nfc/protocols/iso14443_3a/iso14443_3a_poller.h>
 #include <nfc/protocols/iso14443_3a/iso14443_3a_poller_sync.h>
+#include <nfc/protocols/iso14443_4a/iso14443_4a.h>
+#include <nfc/protocols/mf_desfire/mf_desfire.h>
+#include <nfc/protocols/iso15693_3/iso15693_3.h>
 #include <nfc/protocols/mf_ultralight/mf_ultralight.h>
 #include <nfc/protocols/mf_ultralight/mf_ultralight_poller_sync.h>
 #include <nfc/protocols/mf_classic/mf_classic_poller_sync.h>
@@ -1658,6 +1661,270 @@ MU_TEST(texkom_file_tests) {
     texkom_file_test(TexkomTypeMmbit, mmbit);
 }
 
+static void mf_desfire_file_round_trip_case(bool with_free_mem, bool with_payloads) {
+    NfcDevice* nfc_device = nfc_device_alloc();
+    MfDesfireData* data = mf_desfire_alloc();
+    mf_desfire_reset(data);
+
+    const uint8_t uid[7] = {0x04, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
+    iso14443_4a_set_uid(data->iso14443_4a_data, uid, sizeof(uid));
+    data->iso14443_4a_data->iso14443_3a_data->atqa[0] = 0x44;
+    data->iso14443_4a_data->iso14443_3a_data->atqa[1] = 0x03;
+    data->iso14443_4a_data->iso14443_3a_data->sak = 0x20;
+    data->iso14443_4a_data->ats_data.t0 = 0x75;
+    data->iso14443_4a_data->ats_data.ta_1 = 0x77;
+    data->iso14443_4a_data->ats_data.tb_1 = 0x81;
+    data->iso14443_4a_data->ats_data.tc_1 = 0x02;
+    const uint8_t hist[4] = {0x80, 0x01, 0x02, 0x03};
+    simple_array_init(data->iso14443_4a_data->ats_data.t1_tk, sizeof(hist));
+    memcpy(simple_array_get_data(data->iso14443_4a_data->ats_data.t1_tk), hist, sizeof(hist));
+    data->iso14443_4a_data->ats_data.tl = 1 + 1 + 3 + sizeof(hist);
+
+    data->version.hw_vendor = 0x04;
+    data->version.hw_major = 0x01;
+    data->version.hw_storage = 0x1A;
+    memcpy(data->version.uid, uid, sizeof(uid));
+
+    data->free_memory.is_present = with_free_mem;
+    data->free_memory.bytes_free = with_free_mem ? 4096 : 0;
+
+    data->master_key_settings.change_key_id = 0x00;
+    data->master_key_settings.is_config_changeable = true;
+    data->master_key_settings.is_free_create_delete = true;
+    data->master_key_settings.is_free_directory_list = true;
+    data->master_key_settings.is_master_key_changeable = true;
+    data->master_key_settings.flags = 0x01;
+    data->master_key_settings.max_keys = 1;
+    simple_array_init(data->master_key_versions, 1);
+    *(MfDesfireKeyVersion*)simple_array_get(data->master_key_versions, 0) = 0x00;
+
+    const uint32_t app_count = 3;
+    simple_array_init(data->application_ids, app_count);
+    simple_array_init(data->applications, app_count);
+
+    for(uint32_t a = 0; a < app_count; a++) {
+        MfDesfireApplicationId* app_id = simple_array_get(data->application_ids, a);
+        app_id->data[0] = 0xA0;
+        app_id->data[1] = 0x00;
+        app_id->data[2] = (uint8_t)(a + 1);
+
+        MfDesfireApplication* app = simple_array_get(data->applications, a);
+        app->key_settings.change_key_id = 0x00;
+        app->key_settings.is_config_changeable = true;
+        app->key_settings.is_free_create_delete = false;
+        app->key_settings.is_free_directory_list = true;
+        app->key_settings.is_master_key_changeable = true;
+        app->key_settings.flags = 0x02;
+        app->key_settings.max_keys = 1;
+        simple_array_init(app->key_versions, 1);
+        *(MfDesfireKeyVersion*)simple_array_get(app->key_versions, 0) = (uint8_t)(a + 1);
+
+        // Leave middle application without files to verify forward-only File IDs probe
+        if(a == 1) continue;
+
+        const uint32_t file_count = 2;
+        simple_array_init(app->file_ids, file_count);
+        simple_array_init(app->file_settings, file_count);
+        simple_array_init(app->file_data, file_count);
+
+        for(uint32_t f = 0; f < file_count; f++) {
+            *(MfDesfireFileId*)simple_array_get(app->file_ids, f) = (MfDesfireFileId)f;
+            MfDesfireFileSettings* fs = simple_array_get(app->file_settings, f);
+            fs->type = MfDesfireFileTypeStandard;
+            fs->comm = MfDesfireFileCommunicationSettingsPlaintext;
+            fs->access_rights_len = 1;
+            fs->access_rights[0] = 0xEEEE;
+            fs->data.size = 8;
+
+            if(with_payloads) {
+                MfDesfireFileData* fd = simple_array_get(app->file_data, f);
+                simple_array_init(fd->data, 8);
+                uint8_t* p = simple_array_get_data(fd->data);
+                for(uint32_t b = 0; b < 8; b++) {
+                    p[b] = (uint8_t)((a << 4) | (f << 2) | b);
+                }
+            }
+        }
+    }
+
+    nfc_device_set_data(nfc_device, NfcProtocolMfDesfire, data);
+    nfc_test_save_and_load(nfc_device);
+
+    mf_desfire_free(data);
+    nfc_device_free(nfc_device);
+}
+
+MU_TEST(mf_desfire_file_round_trip_test) {
+    mf_desfire_file_round_trip_case(true, true);
+    mf_desfire_file_round_trip_case(false, false);
+}
+
+MU_TEST(iso14443_4a_file_round_trip_test) {
+    NfcDevice* nfc_device = nfc_device_alloc();
+    Iso14443_4aData* data = iso14443_4a_alloc();
+    iso14443_4a_reset(data);
+
+    const uint8_t uid[4] = {0x11, 0x22, 0x33, 0x44};
+    iso14443_4a_set_uid(data, uid, sizeof(uid));
+    data->iso14443_3a_data->atqa[0] = 0x04;
+    data->iso14443_3a_data->atqa[1] = 0x00;
+    data->iso14443_3a_data->sak = 0x20;
+    data->ats_data.t0 = 0x75;
+    data->ats_data.ta_1 = 0x77;
+    data->ats_data.tb_1 = 0x81;
+    data->ats_data.tc_1 = 0x02;
+    const uint8_t hist[3] = {0xAA, 0xBB, 0xCC};
+    simple_array_init(data->ats_data.t1_tk, sizeof(hist));
+    memcpy(simple_array_get_data(data->ats_data.t1_tk), hist, sizeof(hist));
+    data->ats_data.tl = 1 + 1 + 3 + sizeof(hist);
+
+    nfc_device_set_data(nfc_device, NfcProtocolIso14443_4a, data);
+    nfc_test_save_and_load(nfc_device);
+
+    // Also test minimal ATS without T0/TA1/TB1/TC1/T1..Tk
+    iso14443_4a_reset(data);
+    iso14443_4a_set_uid(data, uid, sizeof(uid));
+    data->iso14443_3a_data->atqa[0] = 0x04;
+    data->iso14443_3a_data->atqa[1] = 0x00;
+    data->iso14443_3a_data->sak = 0x20;
+    nfc_device_set_data(nfc_device, NfcProtocolIso14443_4a, data);
+    nfc_test_save_and_load(nfc_device);
+
+    iso14443_4a_free(data);
+    nfc_device_free(nfc_device);
+}
+
+MU_TEST(iso15693_3_file_round_trip_test) {
+    NfcDevice* nfc_device = nfc_device_alloc();
+    Iso15693_3Data* data = iso15693_3_alloc();
+    iso15693_3_reset(data);
+
+    const uint8_t uid[8] = {0xE0, 0x04, 0x01, 0x00, 0x11, 0x22, 0x33, 0x44};
+    iso15693_3_set_uid(data, uid, sizeof(uid));
+    data->system_info.flags = ISO15693_3_SYSINFO_FLAG_DSFID | ISO15693_3_SYSINFO_FLAG_AFI |
+                              ISO15693_3_SYSINFO_FLAG_IC_REF | ISO15693_3_SYSINFO_FLAG_MEMORY;
+    data->system_info.dsfid = 0x12;
+    data->system_info.afi = 0x34;
+    data->system_info.ic_ref = 0x03;
+    data->system_info.block_count = 4;
+    data->system_info.block_size = 4;
+    data->settings.lock_bits.dsfid = true;
+    data->settings.lock_bits.afi = false;
+    simple_array_init(data->block_data, 16);
+    for(size_t i = 0; i < 16; i++) {
+        ((uint8_t*)simple_array_get_data(data->block_data))[i] = (uint8_t)i;
+    }
+    simple_array_init(data->block_security, 4);
+    for(size_t i = 0; i < 4; i++) {
+        ((uint8_t*)simple_array_get_data(data->block_security))[i] = (uint8_t)(i & 1);
+    }
+
+    nfc_device_set_data(nfc_device, NfcProtocolIso15693_3, data);
+    nfc_test_save_and_load(nfc_device);
+
+    iso15693_3_free(data);
+    nfc_device_free(nfc_device);
+}
+
+MU_TEST(slix_file_round_trip_test) {
+    NfcDevice* nfc_device = nfc_device_alloc();
+    SlixData* data = slix_alloc();
+    slix_reset(data);
+
+    const uint8_t uid[8] = {0xE0, 0x04, 0x01, 0x08, 0x11, 0x22, 0x33, 0x44};
+    slix_set_uid(data, uid, sizeof(uid));
+    data->iso15693_3_data->system_info.flags = ISO15693_3_SYSINFO_FLAG_DSFID;
+    data->iso15693_3_data->system_info.dsfid = 0x05;
+    data->capabilities = SlixCapabilitiesAcceptAllPasswords;
+    data->passwords[SlixPasswordTypeRead] = 0x11223344U;
+    data->passwords[SlixPasswordTypeWrite] = 0x55667788U;
+    data->passwords[SlixPasswordTypePrivacy] = 0x99AABBCCU;
+    data->passwords[SlixPasswordTypeDestroy] = 0xDDEEFF00U;
+    data->passwords[SlixPasswordTypeEasAfi] = 0x12345678U;
+    data->privacy = true;
+    data->system_info.protection.pointer = 0x10;
+    data->system_info.protection.condition = 0x03;
+    data->system_info.lock_bits.eas = true;
+    data->system_info.lock_bits.ppl = true;
+
+    nfc_device_set_data(nfc_device, NfcProtocolSlix, data);
+    nfc_test_save_and_load(nfc_device);
+
+    slix_free(data);
+    nfc_device_free(nfc_device);
+}
+
+MU_TEST(nfc_out_of_order_file_load_test) {
+    static const char ooo_desfire[] =
+        "Filetype: Flipper NFC device\n"
+        "Version: 4\n"
+        "Device type: Mifare DESFire\n"
+        "UID: 04 11 22 33 44 55 66\n"
+        "ATQA: 03 44\n"
+        "SAK: 20\n"
+        "T0: 75\n"
+        "TA(1): 77\n"
+        "TB(1): 81\n"
+        "TC(1): 02\n"
+        "PICC Version: 04 01 01 01 00 1A 05 04 01 01 01 04 1A 05 04 11 22 33 44 55 66 00 00 00 00 00 01 23\n"
+        "PICC Change Key ID: 00\n"
+        "PICC Config Changeable: true\n"
+        "PICC Free Create Delete: true\n"
+        "PICC Free Directory List: true\n"
+        "PICC Key Changeable: true\n"
+        "PICC Max Keys: 01\n"
+        "PICC Key 0 Version: 00\n"
+        "Application Count: 1\n"
+        "Application IDs: 01 02 03\n"
+        "Application 010203 Change Key ID: 00\n"
+        "Application 010203 Config Changeable: true\n"
+        "Application 010203 Free Create Delete: false\n"
+        "Application 010203 Free Directory List: true\n"
+        "Application 010203 Key Changeable: true\n"
+        "Application 010203 Max Keys: 01\n"
+        "Application 010203 Key 0 Version: 01\n"
+        "Application 010203 File IDs: 00\n"
+        "Application 010203 File 0: DE AD BE EF\n"
+        "Application 010203 File 0 Type: 00\n"
+        "Application 010203 File 0 Communication Settings: 00\n"
+        "Application 010203 File 0 Access Rights: EE EE\n"
+        "Application 010203 File 0 Size: 4\n"
+        "PICC Free Memory: 2048\n";
+
+    File* file = storage_file_alloc(nfc_test->storage);
+    mu_assert(
+        storage_file_open(file, NFC_TEST_NFC_DEV_PATH, FSAM_WRITE, FSOM_CREATE_ALWAYS),
+        "storage_file_open() failed\r\n");
+    mu_assert(
+        storage_file_write(file, ooo_desfire, sizeof(ooo_desfire) - 1) == sizeof(ooo_desfire) - 1,
+        "storage_file_write() failed\r\n");
+    storage_file_close(file);
+    storage_file_free(file);
+
+    NfcDevice* dev = nfc_device_alloc();
+    mu_assert(
+        nfc_device_load(dev, NFC_TEST_NFC_DEV_PATH),
+        "nfc_device_load() failed on out-of-order DESFire\r\n");
+
+    const MfDesfireData* loaded = nfc_device_get_data(dev, NfcProtocolMfDesfire);
+    mu_assert(loaded->free_memory.is_present, "out-of-order PICC Free Memory not loaded\r\n");
+    mu_assert_int_eq(2048, loaded->free_memory.bytes_free);
+
+    const MfDesfireApplication* app = simple_array_cget(loaded->applications, 0);
+    const MfDesfireFileData* fd = simple_array_cget(app->file_data, 0);
+    mu_assert_int_eq(4, simple_array_get_count(fd->data));
+    const uint8_t expected_fd[4] = {0xDE, 0xAD, 0xBE, 0xEF};
+    mu_assert(
+        memcmp(simple_array_cget_data(fd->data), expected_fd, sizeof(expected_fd)) == 0,
+        "out-of-order DESFire file payload mismatch\r\n");
+
+    mu_assert(
+        storage_simply_remove(nfc_test->storage, NFC_TEST_NFC_DEV_PATH),
+        "storage_simply_remove() failed\r\n");
+
+    nfc_device_free(dev);
+}
+
 MU_TEST_SUITE(nfc) {
     nfc_test_alloc();
 
@@ -1719,6 +1986,12 @@ MU_TEST_SUITE(nfc) {
     MU_RUN_TEST(texkom_make_blank_frames);
     MU_RUN_TEST(texkom_uid_accessors);
     MU_RUN_TEST(texkom_file_tests);
+
+    MU_RUN_TEST(mf_desfire_file_round_trip_test);
+    MU_RUN_TEST(iso14443_4a_file_round_trip_test);
+    MU_RUN_TEST(iso15693_3_file_round_trip_test);
+    MU_RUN_TEST(slix_file_round_trip_test);
+    MU_RUN_TEST(nfc_out_of_order_file_load_test);
 
     nfc_test_free();
 }

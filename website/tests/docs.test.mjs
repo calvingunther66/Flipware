@@ -46,8 +46,14 @@ test("markdown parser strips Doxygen {#anchor} attributes and generates heading 
   assert.deepEqual(headings[2], { level: 2, id: "basic-combos-2", text: "Basic combos" });
   assert.doesNotMatch(html, /\{#key_combos\}/);
   assert.doesNotMatch(html, /<h1\b/);
-  assert.match(html, /<h2 id="basic-combos">Basic combos<a class="heading-anchor" href="#basic-combos"/);
-  assert.match(html, /<h2 id="basic-combos-2">Basic combos<a class="heading-anchor" href="#basic-combos-2"/);
+  assert.match(
+    html,
+    /<h2 id="basic-combos">Basic combos<a class="heading-anchor" href="#basic-combos"/,
+  );
+  assert.match(
+    html,
+    /<h2 id="basic-combos-2">Basic combos<a class="heading-anchor" href="#basic-combos-2"/,
+  );
 });
 
 test("heading anchors omit aria-hidden on links and expose escaped aria-label names", () => {
@@ -58,7 +64,7 @@ test("heading anchors omit aria-hidden on links and expose escaped aria-label na
     "",
     "### Inline `code`, **bold**, *italic*, and [link](https://example.com)",
     "",
-    '## Special & "Quoted" <Chars> & \'Single\'',
+    "## Special & \"Quoted\" <Chars> & 'Single'",
     "",
     "## ![](icon.png)",
   ].join("\n");
@@ -79,9 +85,15 @@ test("heading anchors omit aria-hidden on links and expose escaped aria-label na
   assert.equal(anchors[0].getAttribute("href"), "#plain-heading");
   assert.equal(anchors[0].getAttribute("aria-label"), "Link to section: Plain Heading");
 
-  assert.equal(anchors[1].getAttribute("aria-label"), "Link to section: Inline code, bold, italic, and link");
+  assert.equal(
+    anchors[1].getAttribute("aria-label"),
+    "Link to section: Inline code, bold, italic, and link",
+  );
 
-  assert.equal(anchors[2].getAttribute("aria-label"), "Link to section: Special & \"Quoted\" <Chars> & 'Single'");
+  assert.equal(
+    anchors[2].getAttribute("aria-label"),
+    "Link to section: Special & \"Quoted\" <Chars> & 'Single'",
+  );
 
   assert.equal(anchors[3].getAttribute("aria-label"), "Link to section");
 
@@ -103,7 +115,10 @@ test("rewriteDocHref rewrites curated .md links to /docs/<slug>/ and resolves ot
   assert.equal(rewriteDocHref("javascript:alert(1)"), null);
 
   // Uncurated repo links fall back to GitHub blob URLs
-  assert.equal(rewriteDocHref("HostAuthHardwareTest.md"), `${REPO_BLOB_BASE}documentation/HostAuthHardwareTest.md`);
+  assert.equal(
+    rewriteDocHref("HostAuthHardwareTest.md"),
+    `${REPO_BLOB_BASE}documentation/HostAuthHardwareTest.md`,
+  );
   assert.equal(rewriteDocHref("../CONTRIBUTING.md"), `${REPO_BLOB_BASE}CONTRIBUTING.md`);
   assert.equal(rewriteDocHref("/ReadMe.md"), `${REPO_BLOB_BASE}ReadMe.md`);
   assert.equal(
@@ -116,9 +131,12 @@ test("markdown image rewriter maps documentation/images/ references and copies f
   const referenced = new Set();
   const rewriter = createImageRewriter(referenced);
 
-  const html = render("Diagram:\n\n![Submenu](images/submenu.png)\n![Dialog](./images/dialog.png)", {
-    rewriteImageSrc: rewriter,
-  });
+  const html = render(
+    "Diagram:\n\n![Submenu](images/submenu.png)\n![Dialog](./images/dialog.png)",
+    {
+      rewriteImageSrc: rewriter,
+    },
+  );
 
   assert.match(html, /<img src="\/docs\/images\/submenu\.png" alt="Submenu" loading="lazy">/);
   assert.match(html, /<img src="\/docs\/images\/dialog\.png" alt="Dialog" loading="lazy">/);
@@ -141,9 +159,21 @@ test("generated docs pages, hub, and search-index.json meet all requirements and
   const hubDoc = new JSDOM(hubHtml, { url: "https://flipware-fw.dev/docs/" }).window.document;
   const hubSearchInput = hubDoc.getElementById("docs-search-input");
   assert.ok(hubSearchInput, "/docs/ has search input");
-  assert.match(hubSearchInput.getAttribute("placeholder") || "", /\(Ctrl\+K\)/, "/docs/ placeholder advertises Ctrl+K");
+  assert.equal(
+    hubSearchInput.getAttribute("placeholder"),
+    "Search docs, tools, and guides...",
+    "/docs/ placeholder omits redundant (Ctrl+K) suffix",
+  );
   assert.doesNotMatch(hubHtml, /Press \//, "/docs/ does not advertise bare / shortcut");
-  assert.equal(hubDoc.querySelector(".docs-search-kbd")?.textContent.trim(), "Ctrl+K", "/docs/ kbd badge shows Ctrl+K");
+  assert.equal(
+    hubDoc.querySelector(".docs-search-kbd")?.textContent.trim(),
+    "Ctrl+K",
+    "/docs/ kbd badge shows Ctrl+K",
+  );
+  assert.ok(
+    hubDoc.querySelector('[data-docs-category="Contributor"]'),
+    "/docs/ has Contributor category filter button",
+  );
 
   const webToolsSection = hubDoc.getElementById("web-tools");
   assert.ok(webToolsSection, "/docs/ has #web-tools section");
@@ -151,29 +181,120 @@ test("generated docs pages, hub, and search-index.json meet all requirements and
   for (const tool of WEB_TOOLS) {
     assert.ok(toolHrefs.includes(tool.url), `/docs/ #web-tools includes ${tool.url}`);
   }
+  const sidebarToolHrefs = [...hubDoc.querySelectorAll("#group-web-tools a")].map((a) =>
+    a.getAttribute("href"),
+  );
+  assert.deepEqual(
+    toolHrefs,
+    WEB_TOOLS.map((t) => t.url),
+    "/docs/ #web-tools matches WEB_TOOLS order",
+  );
+  assert.deepEqual(
+    sidebarToolHrefs,
+    WEB_TOOLS.map((t) => t.url),
+    "/docs/ #group-web-tools matches WEB_TOOLS order",
+  );
+  assert.equal(
+    toolHrefs.indexOf("/pulse-plotter/"),
+    toolHrefs.indexOf("/files/") + 1,
+    "Pulse Plotter appears directly after File manager",
+  );
+
+  // Reference and Contributor sidebar groups and hub sections
+  const refSidebar = hubDoc.getElementById("group-reference");
+  assert.ok(refSidebar, "/docs/ has #group-reference");
+  assert.equal(
+    refSidebar.classList.contains("docs-nav-mono"),
+    false,
+    "#group-reference omits docs-nav-mono",
+  );
+  const refSidebarLabels = [...refSidebar.querySelectorAll("a")].map((a) => a.textContent.trim());
+  assert.equal(refSidebarLabels.length, 7, "#group-reference lists 7 user-facing Reference docs");
+  for (const label of refSidebarLabels) {
+    assert.doesNotMatch(
+      label,
+      /\.md$/i,
+      `Reference sidebar label "${label}" does not end with .md`,
+    );
+  }
+
+  const refHubLinks = [...hubDoc.querySelectorAll("#reference a[href^='/docs/']")].map((a) =>
+    a.textContent.trim(),
+  );
+  assert.equal(refHubLinks.length, 7, "#reference hub section lists 7 user-facing Reference docs");
+  for (const label of refHubLinks) {
+    assert.doesNotMatch(label, /\.md$/i, `Reference hub label "${label}" does not end with .md`);
+  }
+
+  const contributorToggle = hubDoc.querySelector('[data-toggle-group="contributor"]');
+  const contributorSidebar = hubDoc.getElementById("group-contributor");
+  assert.ok(
+    contributorToggle && contributorSidebar,
+    "/docs/ has collapsible Contributor sidebar group",
+  );
+  assert.equal(
+    contributorToggle.getAttribute("aria-expanded"),
+    "false",
+    "Contributor group starts collapsed on /docs/",
+  );
+  assert.equal(contributorSidebar.hidden, true, "#group-contributor starts hidden on /docs/");
+  const contributorSidebarLabels = [...contributorSidebar.querySelectorAll("a")].map((a) =>
+    a.textContent.trim(),
+  );
+  assert.deepEqual(contributorSidebarLabels, [
+    "Module slots",
+    "Firmware bug triage",
+    "Upstream sync",
+  ]);
+
+  const contributorHubLabels = [...hubDoc.querySelectorAll("#contributor a")].map((a) =>
+    a.textContent.trim(),
+  );
+  assert.deepEqual(contributorHubLabels, ["Module slots", "Firmware bug triage", "Upstream sync"]);
 
   // Check all 15 generated doc pages
   for (const doc of DOCS) {
     const filePath = path.join(docsDir, doc.slug, "index.html");
     assert.ok(fs.existsSync(filePath), `generated ${doc.slug}/index.html exists`);
     const html = fs.readFileSync(filePath, "utf8");
-    const dom = new JSDOM(html, { url: `https://flipware-fw.dev/docs/${doc.slug}/` }).window.document;
+    const dom = new JSDOM(html, { url: `https://flipware-fw.dev/docs/${doc.slug}/` }).window
+      .document;
     assert.ok(dom.querySelector("aside.docs-sidebar"), `${doc.slug}: has sidebar`);
     assert.ok(dom.querySelector("aside.docs-toc"), `${doc.slug}: has right-rail TOC`);
     const editLink = dom.querySelector("a.docs-edit-link");
     assert.ok(editLink, `${doc.slug}: has Edit on GitHub link`);
-    assert.match(editLink.getAttribute("href"), new RegExp(`documentation/${doc.file.replace(".", "\\.")}$`));
-    assert.doesNotMatch(dom.querySelector("h1").textContent, /\{#/, `${doc.slug}: h1 has no raw {#anchor}`);
     assert.match(
-      dom.getElementById("docs-search-input")?.getAttribute("placeholder") || "",
-      /\(Ctrl\+K\)/,
-      `${doc.slug}: search placeholder advertises Ctrl+K`,
+      editLink.getAttribute("href"),
+      new RegExp(`documentation/${doc.file.replace(".", "\\.")}$`),
+    );
+    assert.doesNotMatch(
+      dom.querySelector("h1").textContent,
+      /\{#/,
+      `${doc.slug}: h1 has no raw {#anchor}`,
+    );
+    assert.equal(
+      dom.getElementById("docs-search-input")?.getAttribute("placeholder"),
+      "Search docs, tools, and guides...",
+      `${doc.slug}: search placeholder omits redundant (Ctrl+K) suffix`,
     );
     assert.doesNotMatch(html, /Press \//, `${doc.slug}: does not advertise bare / shortcut`);
     assert.equal(
       dom.querySelector(".docs-search-kbd")?.textContent.trim(),
       "Ctrl+K",
       `${doc.slug}: kbd badge shows Ctrl+K`,
+    );
+    const pageContributorToggle = dom.querySelector('[data-toggle-group="contributor"]');
+    const pageContributorList = dom.getElementById("group-contributor");
+    const expectExpanded = doc.category === "Contributor";
+    assert.equal(
+      pageContributorToggle?.getAttribute("aria-expanded"),
+      String(expectExpanded),
+      `${doc.slug}: Contributor group aria-expanded is ${expectExpanded}`,
+    );
+    assert.equal(
+      pageContributorList?.hidden,
+      !expectExpanded,
+      `${doc.slug}: #group-contributor hidden is ${!expectExpanded}`,
     );
   }
 
@@ -196,7 +317,10 @@ test("generated docs pages, hub, and search-index.json meet all requirements and
   for (const doc of DOCS) {
     assert.ok(urls.has(`/docs/${doc.slug}/`), `search-index.json includes doc /docs/${doc.slug}/`);
   }
-  assert.ok(parsed.entries.some((e) => e.category === "FAQ"), "search-index.json includes FAQ entries");
+  assert.ok(
+    parsed.entries.some((e) => e.category === "FAQ"),
+    "search-index.json includes FAQ entries",
+  );
   assert.ok(urls.has("/docs/#rebuild-fap"), "search-index.json includes rebuild .fap guide");
 });
 
@@ -212,7 +336,10 @@ test("searchDocs returns fast ranked matches for passkey, DFU, VGM, and rebuild"
     const t0 = performance.now();
     const results = searchDocs(entries, query);
     const elapsed = performance.now() - t0;
-    assert.ok(elapsed < 100, `search for "${query}" completed in ${elapsed.toFixed(2)} ms (< 100 ms)`);
+    assert.ok(
+      elapsed < 100,
+      `search for "${query}" completed in ${elapsed.toFixed(2)} ms (< 100 ms)`,
+    );
     assert.ok(results.length > 0, `search for "${query}" returned results`);
     assert.ok(
       results.some((r) => r.entry.url === expectedUrl),
@@ -225,8 +352,41 @@ test("searchDocs returns fast ranked matches for passkey, DFU, VGM, and rebuild"
   assert.ok(toolOnly.length > 0);
   assert.ok(toolOnly.every((r) => r.entry.category === "Web tools"));
 
+  // Pulse Plotter discoverability under Web tools
+  for (const q of ["pulse", "sub-ghz"]) {
+    const toolHits = searchDocs(entries, q, { category: "Web tools" });
+    assert.ok(
+      toolHits.some((r) => r.entry.url === "/pulse-plotter/" && r.entry.title === "Pulse Plotter"),
+      `search for "${q}" under Web tools returns Pulse Plotter`,
+    );
+  }
+
+  // Contributor category filter and exact .md filename searchability
+  const contributorAll = searchDocs(entries, "", { category: "Contributor" });
+  assert.equal(contributorAll.length, 3);
+  assert.ok(contributorAll.every((r) => r.entry.category === "Contributor"));
+  assert.ok(
+    searchDocs(entries, "OTA.md").some((r) => r.entry.url === "/docs/ota/"),
+    "searching by raw filename OTA.md still matches /docs/ota/",
+  );
+  assert.ok(
+    searchDocs(entries, "ModuleSlots.md").some((r) => r.entry.url === "/docs/module-slots/"),
+    "searching by raw filename ModuleSlots.md still matches /docs/module-slots/",
+  );
+
+  // Mobile / coarse-pointer CSS hides .docs-search-kbd and reduces input right padding
+  const styleCss = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+  assert.match(
+    styleCss,
+    /@media\s*\(max-width:\s*640px\),\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\.docs-search-kbd\s*\{[\s\S]*?display:\s*none;[\s\S]*?#docs-search-input\s*\{[\s\S]*?padding-right:\s*14px;/,
+    "style.css hides .docs-search-kbd and sets #docs-search-input padding-right: 14px on mobile/coarse-pointer",
+  );
+
   // Snippet extraction
-  const snippet = buildSnippet("Prefix ".repeat(30) + "passkey enclave vault" + " suffix".repeat(30), ["passkey"]);
+  const snippet = buildSnippet(
+    "Prefix ".repeat(30) + "passkey enclave vault" + " suffix".repeat(30),
+    ["passkey"],
+  );
   assert.match(snippet, /passkey/);
   assert.ok(snippet.length <= 185);
 });
@@ -249,10 +409,22 @@ test("docs-page.js handles Ctrl+K / Cmd+K shortcut, category filters, sidebar co
     assert.equal(kbd.textContent, "Ctrl+K", "non-macOS platform keeps Ctrl+K badge");
 
     // Bare "/" must not steal focus or cancel the event (WCAG 2.1.4)
-    const slashEv = new dom.window.KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+    const slashEv = new dom.window.KeyboardEvent("keydown", {
+      key: "/",
+      bubbles: true,
+      cancelable: true,
+    });
     doc.dispatchEvent(slashEv);
-    assert.notEqual(doc.activeElement, input, 'Pressing bare "/" does not focus #docs-search-input');
-    assert.equal(slashEv.defaultPrevented, false, 'Pressing bare "/" does not call preventDefault()');
+    assert.notEqual(
+      doc.activeElement,
+      input,
+      'Pressing bare "/" does not focus #docs-search-input',
+    );
+    assert.equal(
+      slashEv.defaultPrevented,
+      false,
+      'Pressing bare "/" does not call preventDefault()',
+    );
 
     // Ctrl+Shift+K and Ctrl+Alt+K must not steal focus
     for (const mods of [
@@ -266,7 +438,11 @@ test("docs-page.js handles Ctrl+K / Cmd+K shortcut, category filters, sidebar co
         cancelable: true,
       });
       doc.dispatchEvent(modEv);
-      assert.notEqual(doc.activeElement, input, "Ctrl+K with extra modifiers does not focus #docs-search-input");
+      assert.notEqual(
+        doc.activeElement,
+        input,
+        "Ctrl+K with extra modifiers does not focus #docs-search-input",
+      );
       assert.equal(modEv.defaultPrevented, false);
     }
 
@@ -281,7 +457,11 @@ test("docs-page.js handles Ctrl+K / Cmd+K shortcut, category filters, sidebar co
       cancelable: true,
     });
     editable.dispatchEvent(editableEv);
-    assert.equal(doc.activeElement, editable, "Ctrl+K inside an editable field does not steal focus");
+    assert.equal(
+      doc.activeElement,
+      editable,
+      "Ctrl+K inside an editable field does not steal focus",
+    );
     assert.equal(editableEv.defaultPrevented, false);
     editable.blur();
     editable.remove();
@@ -323,7 +503,10 @@ test("docs-page.js handles Ctrl+K / Cmd+K shortcut, category filters, sidebar co
     await runSearch();
     assert.equal(resultsEl.hidden, false);
     assert.ok(resultsEl.querySelectorAll(".docs-result-item").length > 0);
-    assert.ok(resultsEl.querySelector("mark"), "Search results highlight matching terms with <mark>");
+    assert.ok(
+      resultsEl.querySelector("mark"),
+      "Search results highlight matching terms with <mark>",
+    );
 
     await new Promise((r) => setTimeout(r, 150));
     const liveRegion = doc.getElementById("a11y-announce-polite");
@@ -365,7 +548,9 @@ test("SECURITY.md, ReadMe.md, and faq/index.html have no stale contradictions", 
 });
 
 test("extractPlainTextExcerpt strips fenced code blocks", () => {
-  const excerpt = extractPlainTextExcerpt("# Title\n\nIntro paragraph.\n\n```c\nint secret_code_block = 42;\n```\n\nOutro.");
+  const excerpt = extractPlainTextExcerpt(
+    "# Title\n\nIntro paragraph.\n\n```c\nint secret_code_block = 42;\n```\n\nOutro.",
+  );
   assert.match(excerpt, /Intro paragraph/);
   assert.match(excerpt, /Outro/);
   assert.doesNotMatch(excerpt, /secret_code_block/);
@@ -382,7 +567,11 @@ test("parseFaqItems decodes HTML entities in a single pass without double-unesca
 
 test("generated docs pages expose unique landmarks, role=group code/table wrappers, and matching copy labels", () => {
   const docsPages = [
-    { name: "docs/index.html", filePath: path.join(docsDir, "index.html"), url: "https://flipware-fw.dev/docs/" },
+    {
+      name: "docs/index.html",
+      filePath: path.join(docsDir, "index.html"),
+      url: "https://flipware-fw.dev/docs/",
+    },
     ...DOCS.map((doc) => ({
       name: `docs/${doc.slug}/index.html`,
       filePath: path.join(docsDir, doc.slug, "index.html"),
@@ -408,12 +597,24 @@ test("generated docs pages expose unique landmarks, role=group code/table wrappe
 
     // 1. No docs tables or code blocks use role="region"; all use role="group" with tabindex="0" and unique aria-labels.
     const regionBlocks = doc.querySelectorAll('.table[role="region"], pre[role="region"]');
-    assert.equal(regionBlocks.length, 0, `${page.name}: tables and code blocks must not use role="region"`);
+    assert.equal(
+      regionBlocks.length,
+      0,
+      `${page.name}: tables and code blocks must not use role="region"`,
+    );
 
     const seenGroupLabels = new Set();
     for (const el of doc.querySelectorAll(".table, pre")) {
-      assert.equal(el.getAttribute("role"), "group", `${page.name}: ${el.tagName} uses role="group"`);
-      assert.equal(el.getAttribute("tabindex"), "0", `${page.name}: ${el.tagName} keeps tabindex="0"`);
+      assert.equal(
+        el.getAttribute("role"),
+        "group",
+        `${page.name}: ${el.tagName} uses role="group"`,
+      );
+      assert.equal(
+        el.getAttribute("tabindex"),
+        "0",
+        `${page.name}: ${el.tagName} keeps tabindex="0"`,
+      );
       const label = (el.getAttribute("aria-label") || "").trim();
       assert.ok(label.length > 0, `${page.name}: ${el.tagName} has a non-empty aria-label`);
       const key = label.toLowerCase();
@@ -421,7 +622,8 @@ test("generated docs pages expose unique landmarks, role=group code/table wrappe
       seenGroupLabels.add(key);
     }
 
-    // 2. Generated doc copy buttons declare data-copy-label matching their sibling <pre>'s aria-label.
+    // 2. Generated doc copy buttons declare unique Copy aria-labels and data-copy-label matching their sibling <pre>'s aria-label.
+    const seenCopyButtonLabels = new Set();
     for (const btn of doc.querySelectorAll(".doc-copy-btn")) {
       const copyLabel = (btn.getAttribute("data-copy-label") || "").trim();
       assert.ok(copyLabel.length > 0, `${page.name}: .doc-copy-btn has non-empty data-copy-label`);
@@ -431,6 +633,28 @@ test("generated docs pages expose unique landmarks, role=group code/table wrappe
         copyLabel,
         pre.getAttribute("aria-label"),
         `${page.name}: data-copy-label matches sibling <pre> aria-label`,
+      );
+      const ariaLabel = (btn.getAttribute("aria-label") || "").trim();
+      assert.equal(
+        ariaLabel,
+        `Copy ${copyLabel}`,
+        `${page.name}: .doc-copy-btn aria-label starts with "Copy " and matches data-copy-label`,
+      );
+      const key = ariaLabel.toLowerCase();
+      assert.ok(
+        !seenCopyButtonLabels.has(key),
+        `${page.name}: duplicate .doc-copy-btn aria-label "${ariaLabel}"`,
+      );
+      seenCopyButtonLabels.add(key);
+    }
+
+    if (page.name === "docs/index.html") {
+      const rebuildCopyBtn = doc.querySelector('[data-copy="rebuild-fap-cmd"]');
+      assert.ok(rebuildCopyBtn, `${page.name}: [data-copy="rebuild-fap-cmd"] exists`);
+      assert.equal(
+        rebuildCopyBtn.getAttribute("aria-label"),
+        "Copy Rebuild .fap commands",
+        `${page.name}: [data-copy="rebuild-fap-cmd"] has contextual aria-label`,
       );
     }
 
@@ -445,13 +669,25 @@ test("generated docs pages expose unique landmarks, role=group code/table wrappe
       const explicitRole = (el.getAttribute("role") || "").trim().toLowerCase();
       const tag = el.tagName.toLowerCase();
       if (explicitRole) {
-        if (["banner", "navigation", "main", "complementary", "contentinfo", "region", "search"].includes(explicitRole)) {
+        if (
+          [
+            "banner",
+            "navigation",
+            "main",
+            "complementary",
+            "contentinfo",
+            "region",
+            "search",
+          ].includes(explicitRole)
+        ) {
           recordLandmark(explicitRole, el);
         }
         continue;
       }
-      if (tag === "header" && !el.closest("article, aside, main, nav, section")) recordLandmark("banner", el);
-      else if (tag === "footer" && !el.closest("article, aside, main, nav, section")) recordLandmark("contentinfo", el);
+      if (tag === "header" && !el.closest("article, aside, main, nav, section"))
+        recordLandmark("banner", el);
+      else if (tag === "footer" && !el.closest("article, aside, main, nav, section"))
+        recordLandmark("contentinfo", el);
       else if (tag === "nav") recordLandmark("navigation", el);
       else if (tag === "main") recordLandmark("main", el);
       else if (tag === "aside") recordLandmark("complementary", el);
@@ -461,11 +697,112 @@ test("generated docs pages expose unique landmarks, role=group code/table wrappe
       if (names.length <= 1) continue;
       const seen = new Set();
       for (const name of names) {
-        assert.ok(name.length > 0, `${page.name}: repeated "${role}" landmark must have an accessible name`);
+        assert.ok(
+          name.length > 0,
+          `${page.name}: repeated "${role}" landmark must have an accessible name`,
+        );
         const key = name.toLowerCase();
         assert.ok(!seen.has(key), `${page.name}: duplicate "${role}" landmark label "${name}"`);
         seen.add(key);
       }
     }
   }
+});
+
+test("docs TOC emits initial aria-current='location' and scroll-spy keeps .active and aria-current in sync", () => {
+  // Every generated doc page starts with #overview marked active and aria-current="location".
+  for (const doc of DOCS) {
+    const html = fs.readFileSync(path.join(docsDir, doc.slug, "index.html"), "utf8");
+    const dom = new JSDOM(html, { url: `https://flipware-fw.dev/docs/${doc.slug}/` }).window
+      .document;
+    const tocLinks = [...dom.querySelectorAll(".docs-toc nav a")];
+    assert.ok(tocLinks.length >= 1, `${doc.slug}: has at least one TOC link`);
+
+    const overviewLink = tocLinks[0];
+    assert.equal(
+      overviewLink.getAttribute("href"),
+      "#overview",
+      `${doc.slug}: first TOC link targets #overview`,
+    );
+    assert.ok(
+      overviewLink.classList.contains("active"),
+      `${doc.slug}: #overview starts with .active`,
+    );
+    assert.equal(
+      overviewLink.getAttribute("aria-current"),
+      "location",
+      `${doc.slug}: #overview starts with aria-current="location"`,
+    );
+
+    for (const link of tocLinks.slice(1)) {
+      assert.equal(
+        link.classList.contains("active"),
+        false,
+        `${doc.slug}: non-overview TOC link starts inactive`,
+      );
+      assert.equal(
+        link.getAttribute("aria-current"),
+        null,
+        `${doc.slug}: non-overview TOC link omits aria-current`,
+      );
+    }
+  }
+
+  // Scroll-spy IntersectionObserver moves .active and aria-current="location" together.
+  const html = fs.readFileSync(path.join(docsDir, "app-manifests/index.html"), "utf8");
+  const { entries } = JSON.parse(fs.readFileSync(path.join(docsDir, "search-index.json"), "utf8"));
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/docs/app-manifests/" });
+  const observed = [];
+  let ioCallback = null;
+
+  dom.window.IntersectionObserver = class MockIntersectionObserver {
+    constructor(cb) {
+      ioCallback = cb;
+    }
+    observe(el) {
+      observed.push(el);
+    }
+    disconnect() {}
+  };
+
+  initDocsPage(dom.window.document, { entries });
+  assert.ok(ioCallback, "initDocsPage registers an IntersectionObserver for multi-item TOC");
+  assert.ok(observed.length >= 2, "IntersectionObserver observes multiple TOC heading targets");
+
+  const doc = dom.window.document;
+  const tocLinks = [...doc.querySelectorAll(".docs-toc nav a[href^='#']")];
+  const overviewLink = tocLinks[0];
+  const secondLink = tocLinks[1];
+  const secondTarget = doc.getElementById(secondLink.getAttribute("href").slice(1));
+  assert.ok(secondTarget, "second TOC link points to an in-page target");
+
+  // Non-intersecting callback leaves initial state intact.
+  ioCallback([{ target: secondTarget, isIntersecting: false }]);
+  assert.equal(overviewLink.getAttribute("aria-current"), "location");
+  assert.equal(secondLink.getAttribute("aria-current"), null);
+
+  // Intersecting second section moves .active and aria-current="location" to secondLink.
+  ioCallback([{ target: secondTarget, isIntersecting: true }]);
+  for (const link of tocLinks) {
+    const expectedActive = link === secondLink;
+    assert.equal(link.classList.contains("active"), expectedActive);
+    assert.equal(link.getAttribute("aria-current"), expectedActive ? "location" : null);
+  }
+
+  // Intersecting a nested .toc-sub section (if present) and then returning to #overview.
+  const subLink = tocLinks.find((a) => a.classList.contains("toc-sub"));
+  if (subLink) {
+    const subTarget = doc.getElementById(subLink.getAttribute("href").slice(1));
+    ioCallback([{ target: subTarget, isIntersecting: true }]);
+    assert.ok(subLink.classList.contains("active"));
+    assert.equal(subLink.getAttribute("aria-current"), "location");
+    assert.equal(secondLink.classList.contains("active"), false);
+    assert.equal(secondLink.getAttribute("aria-current"), null);
+  }
+
+  const overviewTarget = doc.getElementById("overview");
+  ioCallback([{ target: overviewTarget, isIntersecting: true }]);
+  assert.ok(overviewLink.classList.contains("active"));
+  assert.equal(overviewLink.getAttribute("aria-current"), "location");
+  assert.equal(secondLink.getAttribute("aria-current"), null);
 });

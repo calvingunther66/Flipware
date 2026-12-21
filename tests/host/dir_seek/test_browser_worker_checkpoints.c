@@ -233,7 +233,8 @@ static void capture_item_cb(void* ctx, FuriString* item_path, bool is_folder, bo
         return;
     }
     assert(c->count < 128);
-    snprintf(c->items[c->count], sizeof(c->items[c->count]), "%s", furi_string_get_cstr(item_path));
+    snprintf(
+        c->items[c->count], sizeof(c->items[c->count]), "%s", furi_string_get_cstr(item_path));
     c->count++;
 }
 
@@ -270,7 +271,8 @@ static void verify_page_matches(
     browser->list_load_cb = capture_list_cb;
     browser->list_item_cb = capture_item_cb;
 
-    uint32_t expected_count = (offset + page_size <= total_matching) ? page_size : (total_matching - offset);
+    uint32_t expected_count = (offset + page_size <= total_matching) ? page_size :
+                                                                       (total_matching - offset);
     uint32_t reads_before = mock_dir_read_calls;
     bool ok = browser_folder_load_chunked(browser, path, offset, page_size);
     uint32_t page_reads = mock_dir_read_calls - reads_before;
@@ -440,7 +442,8 @@ static void test_invalidation_seek_failure_and_cancellation(void) {
     assert(mock_open_dirs == 0);
     mock_thread_flags = 0;
 
-    printf("  [PASS] Timestamp invalidation, seek failure fallback, cancellation, and zero idle handles\n");
+    printf(
+        "  [PASS] Timestamp invalidation, seek failure fallback, cancellation, and zero idle handles\n");
 
     file_browser_worker_free(browser);
     furi_string_free(filename);

@@ -62,6 +62,8 @@ static LfRfid* lfrfid_alloc(void) {
     LfRfid* lfrfid = malloc(sizeof(LfRfid));
 
     lfrfid->variable_item_list = NULL;
+    lfrfid_t5577_dump_reset(&lfrfid->t5577_dump);
+    lfrfid->t5577_dump_is_write = false;
     lfrfid->storage = furi_record_open(RECORD_STORAGE);
     lfrfid->dialogs = furi_record_open(RECORD_DIALOGS);
 
@@ -309,6 +311,30 @@ bool lfrfid_load_raw_key_from_file_select(LfRfid* app) {
         // Extract .raw
         path_extract_filename(app->file_path, app->file_name, true);
         //path_extract_filename(app->file_name, app->file_name, true);
+    }
+
+    return result;
+}
+
+bool lfrfid_load_t5577_dump_from_file_select(LfRfid* app) {
+    furi_assert(app);
+
+    DialogsFileBrowserOptions browser_options;
+    dialog_file_browser_set_basic_options(
+        &browser_options, LFRFID_APP_T5577_DUMP_EXTENSION, &I_125_10px);
+    browser_options.base_path = LFRFID_APP_FOLDER;
+
+    furi_string_set(app->file_path, LFRFID_APP_FOLDER);
+    bool result =
+        dialog_file_browser_show(app->dialogs, app->file_path, app->file_path, &browser_options);
+
+    if(result) {
+        result = lfrfid_t5577_dump_load(&app->t5577_dump, furi_string_get_cstr(app->file_path));
+        if(result) {
+            path_extract_filename(app->file_path, app->file_name, true);
+        } else {
+            dialog_message_show_storage_error(app->dialogs, "Invalid T5577\ndump file");
+        }
     }
 
     return result;

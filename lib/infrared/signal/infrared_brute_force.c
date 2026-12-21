@@ -14,6 +14,7 @@
 #define INFRARED_LIBRARY_VERSION (1)
 
 ARRAY_DEF(SignalPositionArray, size_t, M_DEFAULT_OPLIST); //-V658
+ARRAY_DEF(ButtonNameArray, FuriString*, FURI_STRING_OPLIST); //-V658
 
 typedef struct {
     size_t index;
@@ -65,6 +66,7 @@ struct InfraredBruteForce {
     InfraredBruteForceRecord current_record;
     InfraredSignal* current_signal;
     InfraredBruteForceRecordDict_t records;
+    ButtonNameArray_t button_names;
     bool is_started;
 };
 
@@ -76,12 +78,14 @@ InfraredBruteForce* infrared_brute_force_alloc(void) {
     brute_force->is_started = false;
     brute_force->current_record_name = furi_string_alloc();
     InfraredBruteForceRecordDict_init(brute_force->records);
+    ButtonNameArray_init(brute_force->button_names);
     return brute_force;
 }
 
 void infrared_brute_force_free(InfraredBruteForce* brute_force) {
     furi_check(brute_force);
     furi_assert(!brute_force->is_started);
+    ButtonNameArray_clear(brute_force->button_names);
     InfraredBruteForceRecordDict_clear(brute_force->records);
     furi_string_free(brute_force->current_record_name);
     free(brute_force);
@@ -273,14 +277,33 @@ void infrared_brute_force_add_record(
     InfraredBruteForceRecord value;
     ir_bf_record_init(&value);
     value.index = index;
-    FuriString* key;
-    key = furi_string_alloc_set(name);
+    FuriString* key = furi_string_alloc_set(name);
+
+    const InfraredBruteForceRecord* existing =
+        InfraredBruteForceRecordDict_cget(brute_force->records, key);
+    if(existing && existing->index != index &&
+       existing->index < ButtonNameArray_size(brute_force->button_names)) {
+        FuriString* old_slot = *ButtonNameArray_get(brute_force->button_names, existing->index);
+        if(furi_string_equal(old_slot, key)) {
+            furi_string_reset(old_slot);
+        }
+    }
+
     InfraredBruteForceRecordDict_set_at(brute_force->records, key, value);
+
+    const size_t array_size = ButtonNameArray_size(brute_force->button_names);
+    if(index == array_size) {
+        ButtonNameArray_push_back(brute_force->button_names, key);
+    } else if(index < array_size) {
+        furi_string_set(*ButtonNameArray_get(brute_force->button_names, index), key);
+    }
+
     furi_string_free(key);
 }
 
 void infrared_brute_force_reset(InfraredBruteForce* brute_force) {
     furi_assert(!brute_force->is_started);
+    ButtonNameArray_reset(brute_force->button_names);
     InfraredBruteForceRecordDict_reset(brute_force->records);
 }
 
@@ -293,6 +316,13 @@ const char*
     infrared_brute_force_get_button_name(const InfraredBruteForce* brute_force, size_t index) {
     if(index >= infrared_brute_force_get_button_count(brute_force)) {
         return NULL;
+    }
+
+    if(index < ButtonNameArray_size(brute_force->button_names)) {
+        const FuriString* button_name = *ButtonNameArray_cget(brute_force->button_names, index);
+        if(!furi_string_empty(button_name)) {
+            return furi_string_get_cstr(button_name);
+        }
     }
 
     InfraredBruteForceRecordDict_it_t it;

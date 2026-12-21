@@ -2,7 +2,11 @@
 // emphasis, links and tables. Everything is escaped first; links are kept
 // only when they are http(s). Anything it doesn't know stays plain text.
 
-const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const esc = (s) =>
+  s.replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
 
 function safeUrl(u, base) {
   try {
@@ -17,7 +21,10 @@ function isAllowedHref(href) {
   return (
     typeof href === "string" &&
     href.length > 0 &&
-    (href.startsWith("/") || href.startsWith("#") || href.startsWith("https://") || href.startsWith("http://"))
+    (href.startsWith("/") ||
+      href.startsWith("#") ||
+      href.startsWith("https://") ||
+      href.startsWith("http://"))
   );
 }
 
@@ -65,6 +72,7 @@ export function inline(text, base, opts = {}) {
     links.push(html);
     return `\u0000a${links.length - 1}\u0000`;
   };
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional NUL sentinel placeholder
   let s = text.replace(/\u0000/g, "").replace(/`([^`]+)`/g, (_, c) => {
     codes.push(c);
     return `\u0000c${codes.length - 1}\u0000`;
@@ -84,15 +92,22 @@ export function inline(text, base, opts = {}) {
     const rawHref = href.replace(/&amp;/g, "&");
     const rewritten = rewriteHref ? rewriteHref(rawHref) : null;
     const url = isAllowedHref(rewritten) ? rewritten : safeUrl(rawHref, base);
-    return url ? stashLink(`<a href="${esc(url)}">${formatEmphasis(label)}</a>`) : formatEmphasis(label);
+    return url
+      ? stashLink(`<a href="${esc(url)}">${formatEmphasis(label)}</a>`)
+      : formatEmphasis(label);
   });
-  s = s.replace(/(^|[\s(])(https:\/\/[^\s<)]+)/g, (m, pre, href) => `${pre}${stashLink(`<a href="${href}">${href}</a>`)}`);
+  s = s.replace(
+    /(^|[\s(])(https:\/\/[^\s<)]+)/g,
+    (m, pre, href) => `${pre}${stashLink(`<a href="${href}">${href}</a>`)}`,
+  );
   s = formatEmphasis(s);
   s = s.replace(/(^|\W)@([A-Za-z0-9-]{1,39})\b/g, '$1<a href="https://github.com/$2">@$2</a>');
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional NUL sentinel placeholder
   s = s.replace(/\u0000a(\d+)\u0000/g, (m, i) => {
     const idx = Number(i);
     return idx >= 0 && idx < links.length ? links[idx] : m;
   });
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional NUL sentinel placeholder
   s = s.replace(/\u0000c(\d+)\u0000/g, (m, i) => {
     const idx = Number(i);
     return idx >= 0 && idx < codes.length ? `<code>${esc(codes[idx])}</code>` : m;
@@ -200,10 +215,12 @@ export function render(
         const codeId = `doc-code-${codeCounter}`;
         const labelText = lang || "code";
         out.push(
-          `<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">${esc(labelText)}</span><button class="copy doc-copy-btn" type="button" data-copy="${codeId}" data-copy-label="${esc(ariaLabel)}">Copy</button></div><pre tabindex="0" role="group" aria-label="${esc(ariaLabel)}"><code id="${codeId}">${esc(code.join("\n"))}</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>`,
+          `<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">${esc(labelText)}</span><button class="copy doc-copy-btn" type="button" data-copy="${codeId}" data-copy-label="${esc(ariaLabel)}" aria-label="Copy ${esc(ariaLabel)}">Copy</button></div><pre tabindex="0" role="group" aria-label="${esc(ariaLabel)}"><code id="${codeId}">${esc(code.join("\n"))}</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>`,
         );
       } else {
-        out.push(`<pre tabindex="0" role="group" aria-label="${esc(ariaLabel)}"><code>${esc(code.join("\n"))}</code></pre>`);
+        out.push(
+          `<pre tabindex="0" role="group" aria-label="${esc(ariaLabel)}"><code>${esc(code.join("\n"))}</code></pre>`,
+        );
       }
       continue;
     }
@@ -249,20 +266,32 @@ export function render(
           level >= 2
             ? `<a class="heading-anchor" href="#${esc(id)}" aria-label="${esc(anchorLabel)}"><span aria-hidden="true">#</span></a>`
             : "";
-        out.push(`<h${level} id="${esc(id)}">${inline(text, base, inlineOpts)}${anchor}</h${level}>`);
+        out.push(
+          `<h${level} id="${esc(id)}">${inline(text, base, inlineOpts)}${anchor}</h${level}>`,
+        );
       } else {
         out.push(`<h${level}>${inline(text, base, inlineOpts)}</h${level}>`);
       }
       continue;
     }
-    if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+    if (
+      /^\s*\|.*\|\s*$/.test(line) &&
+      i + 1 < lines.length &&
+      /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])
+    ) {
       flushPara();
       closeList();
-      const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim(), base, inlineOpts));
+      const cells = (l) =>
+        l
+          .trim()
+          .replace(/^\||\|$/g, "")
+          .split("|")
+          .map((c) => inline(c.trim(), base, inlineOpts));
       const head = cells(line);
       i++;
       const rows = [];
-      while (i + 1 < lines.length && /^\s*\|.*\|\s*$/.test(lines[i + 1])) rows.push(cells(lines[++i]));
+      while (i + 1 < lines.length && /^\s*\|.*\|\s*$/.test(lines[i + 1]))
+        rows.push(cells(lines[++i]));
       const tableLabel = nextBlockLabel(currentHeading ? `${currentHeading} table` : "Table");
       out.push(
         `<div class="table" tabindex="0" role="group" aria-label="${esc(tableLabel)}"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>` +
@@ -290,7 +319,10 @@ export function render(
     }
     if (list && /^\s{2,}\S/.test(line)) {
       // continuation of the last list item
-      out[out.length - 1] = out[out.length - 1].replace(/<\/li>$/, ` ${inline(line.trim(), base, inlineOpts)}</li>`);
+      out[out.length - 1] = out[out.length - 1].replace(
+        /<\/li>$/,
+        ` ${inline(line.trim(), base, inlineOpts)}</li>`,
+      );
       continue;
     }
     closeList();

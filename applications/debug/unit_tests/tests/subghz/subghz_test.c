@@ -6,11 +6,16 @@
 #include <lib/subghz/subghz_keystore.h>
 #include <lib/subghz/subghz_file_encoder_worker.h>
 #include <lib/subghz/protocols/protocol_items.h>
+#include <lib/subghz/blocks/custom_btn_i.h>
 #include <flipper_format/flipper_format_i.h>
 #include <lib/subghz/devices/devices.h>
 #include <lib/subghz/devices/cc1101_configs.h>
 #include <flipper_application/plugins/plugin_manager.h>
 #include <loader/firmware_api/firmware_api.h>
+#include <gui/gui.h>
+#include <gui/canvas.h>
+#include <gui/elements.h>
+#include <applications/main/subghz/helpers/subghz_receiver_row.c>
 #include <string.h>
 
 #define TAG "SubGhzTest"
@@ -1092,6 +1097,303 @@ MU_TEST(subghz_plugins_decoders_test) {
     subghz_test_plugin_set_free(set);
 }
 
+static void subghz_test_assert_btn_table(
+    const SubGhzCustomBtnMap* table,
+    size_t count,
+    bool use_inline,
+    uint8_t orig,
+    uint8_t exp_up,
+    uint8_t exp_down,
+    uint8_t exp_left,
+    uint8_t exp_right) {
+    const uint8_t expected[5] = {orig, exp_up, exp_down, exp_left, exp_right};
+    subghz_custom_btns_reset();
+    subghz_custom_btn_set_max(4);
+    subghz_custom_btn_set_original(orig);
+
+    for(uint8_t btn_id = SUBGHZ_CUSTOM_BTN_OK; btn_id <= SUBGHZ_CUSTOM_BTN_RIGHT; btn_id++) {
+        subghz_custom_btn_set(btn_id);
+        uint8_t actual = use_inline ? subghz_custom_btn_remap_inline(table, count) :
+                                      subghz_custom_btn_remap(table, count);
+        mu_assert_int_eq(expected[btn_id], actual);
+    }
+}
+
+MU_TEST(subghz_custom_btn_remap_test) {
+    // Shared {0x1, 0x2, 0x4, 0x8} table (Jarolift, Somfy Telis)
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8),
+        false,
+        0x1,
+        0x2,
+        0x4,
+        0x8,
+        0x1);
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8),
+        false,
+        0x2,
+        0x1,
+        0x4,
+        0x8,
+        0x2);
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8),
+        false,
+        0x4,
+        0x1,
+        0x2,
+        0x8,
+        0x4);
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8),
+        false,
+        0x8,
+        0x1,
+        0x4,
+        0x2,
+        0x8);
+    // Unmatched code falls back to original
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8),
+        false,
+        0x99,
+        0x99,
+        0x99,
+        0x99,
+        0x99);
+
+    // Shared {0x1, 0x2, 0x4, 0x8, 0x3} table (Nice Flor-S, Phoenix V2)
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8_3,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8_3),
+        false,
+        0x1,
+        0x2,
+        0x4,
+        0x8,
+        0x3);
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8_3,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8_3),
+        false,
+        0x3,
+        0x1,
+        0x4,
+        0x8,
+        0x2);
+    subghz_test_assert_btn_table(
+        subghz_custom_btn_map_1_2_4_8_3,
+        COUNT_OF(subghz_custom_btn_map_1_2_4_8_3),
+        false,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00);
+
+    // 0x00 as valid original and mapped button code (Beninca ARC)
+    static const SubGhzCustomBtnMap beninca_table[] = {
+        {0x02, {0x04, 0x00, 0x02, 0x02}},
+        {0x04, {0x02, 0x00, 0x04, 0x04}},
+        {0x00, {0x04, 0x02, 0x00, 0x00}},
+    };
+    subghz_test_assert_btn_table(
+        beninca_table, COUNT_OF(beninca_table), false, 0x00, 0x04, 0x02, 0x00, 0x00);
+    subghz_test_assert_btn_table(
+        beninca_table, COUNT_OF(beninca_table), false, 0x02, 0x04, 0x00, 0x02, 0x02);
+    subghz_test_assert_btn_table(
+        beninca_table, COUNT_OF(beninca_table), false, 0x04, 0x02, 0x00, 0x04, 0x04);
+
+    // 0xFF as valid original and mapped button code (Alutech AT-4N)
+    static const SubGhzCustomBtnMap alutech_table[] = {
+        {0x11, {0x22, 0x44, 0x33, 0xFF}},
+        {0xFF, {0x11, 0x44, 0x33, 0x22}},
+    };
+    subghz_test_assert_btn_table(
+        alutech_table, COUNT_OF(alutech_table), false, 0x11, 0x22, 0x44, 0x33, 0xFF);
+    subghz_test_assert_btn_table(
+        alutech_table, COUNT_OF(alutech_table), false, 0xFF, 0x11, 0x44, 0x33, 0x22);
+
+    // Extended helper with per-direction fallback and dynamic code substitution (KeeLoq)
+    static const SubGhzCustomBtnMap keeloq_table[] = {
+        {0x1, {0x2, 0x4, 0x8, 0xFF}},
+        {0x4, {0x1, 0xFF, 0x8, 0x2}},
+        {0x9, {0x2, 0x4, 0x6, 0xFF}},
+    };
+    static const uint8_t keeloq_fallback[4] = {0x1, 0x4, 0x8, 0xFF};
+
+    subghz_custom_btns_reset();
+    subghz_custom_btn_set_max(4);
+    subghz_custom_btn_set_original(0x4);
+    subghz_custom_btn_set(SUBGHZ_CUSTOM_BTN_OK);
+    mu_assert_int_eq(
+        0x4,
+        subghz_custom_btn_remap_ext(
+            keeloq_table, COUNT_OF(keeloq_table), keeloq_fallback, 0xFF, 0xF));
+    subghz_custom_btn_set(SUBGHZ_CUSTOM_BTN_DOWN);
+    mu_assert_int_eq(
+        0xF,
+        subghz_custom_btn_remap_ext(
+            keeloq_table, COUNT_OF(keeloq_table), keeloq_fallback, 0xFF, 0xF));
+    subghz_custom_btn_set(SUBGHZ_CUSTOM_BTN_RIGHT);
+    mu_assert_int_eq(
+        0x2,
+        subghz_custom_btn_remap_ext(
+            keeloq_table, COUNT_OF(keeloq_table), keeloq_fallback, 0xFF, 0xF));
+
+    // KeeLoq unmatched original hits per-direction fallback including dynamic RIGHT
+    subghz_custom_btn_set_original(0x5);
+    subghz_custom_btn_set(SUBGHZ_CUSTOM_BTN_UP);
+    mu_assert_int_eq(
+        0x1,
+        subghz_custom_btn_remap_ext(
+            keeloq_table, COUNT_OF(keeloq_table), keeloq_fallback, 0xFF, 0xB));
+    subghz_custom_btn_set(SUBGHZ_CUSTOM_BTN_DOWN);
+    mu_assert_int_eq(
+        0x4,
+        subghz_custom_btn_remap_ext(
+            keeloq_table, COUNT_OF(keeloq_table), keeloq_fallback, 0xFF, 0xB));
+    subghz_custom_btn_set(SUBGHZ_CUSTOM_BTN_LEFT);
+    mu_assert_int_eq(
+        0x8,
+        subghz_custom_btn_remap_ext(
+            keeloq_table, COUNT_OF(keeloq_table), keeloq_fallback, 0xFF, 0xB));
+    subghz_custom_btn_set(SUBGHZ_CUSTOM_BTN_RIGHT);
+    mu_assert_int_eq(
+        0xB,
+        subghz_custom_btn_remap_ext(
+            keeloq_table, COUNT_OF(keeloq_table), keeloq_fallback, 0xFF, 0xB));
+
+    // Inline helper for SD plugins: Princeton dual encoding groups
+    static const SubGhzCustomBtnMap princeton_table[] = {
+        {0x1, {0x2, 0x4, 0x8, 0xF}},
+        {0xF, {0x2, 0x1, 0x4, 0x8}},
+        {0x30, {0xC0, 0xF3, 0xFC, 0x30}},
+        {0xFC, {0xC0, 0xF3, 0x30, 0xFC}},
+    };
+    subghz_test_assert_btn_table(
+        princeton_table, COUNT_OF(princeton_table), true, 0x1, 0x2, 0x4, 0x8, 0xF);
+    subghz_test_assert_btn_table(
+        princeton_table, COUNT_OF(princeton_table), true, 0xF, 0x2, 0x1, 0x4, 0x8);
+    subghz_test_assert_btn_table(
+        princeton_table, COUNT_OF(princeton_table), true, 0x30, 0xC0, 0xF3, 0xFC, 0x30);
+    subghz_test_assert_btn_table(
+        princeton_table, COUNT_OF(princeton_table), true, 0xFC, 0xC0, 0xF3, 0x30, 0xFC);
+    subghz_test_assert_btn_table(
+        princeton_table, COUNT_OF(princeton_table), true, 0x77, 0x77, 0x77, 0x77, 0x77);
+
+    subghz_custom_btns_reset();
+}
+
+static bool subghz_test_str_ends_with(const char* str, const char* suffix) {
+    size_t str_len = strlen(str);
+    size_t suffix_len = strlen(suffix);
+    if(suffix_len > str_len) {
+        return false;
+    }
+    return strcmp(str + (str_len - suffix_len), suffix) == 0;
+}
+
+MU_TEST(subghz_receiver_row_display_test) {
+    Gui* gui = furi_record_open(RECORD_GUI);
+    Canvas* canvas = gui_direct_draw_acquire(gui);
+    canvas_set_font(canvas, FontSecondary);
+
+    FuriString* formatted = furi_string_alloc();
+    FuriString* fitted = furi_string_alloc();
+
+    // Compact label formatting for long protocol names with 32-bit and 64-bit keys
+    subghz_receiver_row_format_item(formatted, "KingGates Stylo4k", 0x1A2B3C4DULL);
+    mu_assert_string_eq("Stylo4k 1A2B3C4D", furi_string_get_cstr(formatted));
+
+    subghz_receiver_row_format_item(formatted, "Security+ 2.0", 0x123456789ABCDEF0ULL);
+    mu_assert_string_eq("Sec+2 123456789ABCDEF0", furi_string_get_cstr(formatted));
+
+    // Signals without a Key field (data == 0) preserve the full protocol name
+    subghz_receiver_row_format_item(formatted, "Allstar Firefly", 0);
+    mu_assert_string_eq("Allstar Firefly", furi_string_get_cstr(formatted));
+
+    static const size_t widths[] = {104, 111};
+    for(size_t w = 0; w < COUNT_OF(widths); w++) {
+        const size_t max_w = widths[w];
+
+        // Long protocol name + 32-bit hex key preserves full trailing key
+        subghz_receiver_row_fit(canvas, fitted, "VeryLongProtocolName 1A2B3C4D", 0, max_w);
+        mu_assert(
+            canvas_string_width(canvas, furi_string_get_cstr(fitted)) <= max_w,
+            "Long protocol + 32-bit key overflowed");
+        mu_assert(
+            subghz_test_str_ends_with(furi_string_get_cstr(fitted), "1A2B3C4D"),
+            "32-bit key suffix was clipped");
+
+        // Long protocol name + 64-bit hex key without repeats preserves trailing key digits
+        subghz_receiver_row_format_item(formatted, "KingGates Stylo4k", 0x123456789ABCDEF0ULL);
+        subghz_receiver_row_fit(canvas, fitted, furi_string_get_cstr(formatted), 0, max_w);
+        mu_assert(
+            canvas_string_width(canvas, furi_string_get_cstr(fitted)) <= max_w,
+            "64-bit key row overflowed");
+        mu_assert(
+            subghz_test_str_ends_with(furi_string_get_cstr(fitted), "9ABCDEF0"),
+            "64-bit key trailing digits were clipped");
+
+        // Long protocol name + 64-bit hex key + repeat counter preserves repeat prefix and trailing key
+        subghz_receiver_row_fit(canvas, fitted, furi_string_get_cstr(formatted), 11, max_w);
+        mu_assert(
+            canvas_string_width(canvas, furi_string_get_cstr(fitted)) <= max_w,
+            "64-bit key row with repeats overflowed");
+        mu_assert(
+            strncmp(furi_string_get_cstr(fitted), "x12: ", 5) == 0, "Repeat prefix was lost");
+        mu_assert(
+            subghz_test_str_ends_with(furi_string_get_cstr(fitted), "9ABCDEF0"),
+            "64-bit key trailing digits with repeats were clipped");
+
+        // Unshortened long protocol + 64-bit key + repeat counter
+        subghz_receiver_row_fit(
+            canvas, fitted, "CustomVeryLongProtocolName 123456789ABCDEF0", 3, max_w);
+        mu_assert(
+            canvas_string_width(canvas, furi_string_get_cstr(fitted)) <= max_w,
+            "Unshortened long protocol + 64-bit key overflowed");
+        mu_assert(
+            strncmp(furi_string_get_cstr(fitted), "x4: ", 4) == 0,
+            "Repeat prefix was lost on unshortened protocol");
+        mu_assert(
+            subghz_test_str_ends_with(furi_string_get_cstr(fitted), "9ABCDEF0"),
+            "Trailing key digits lost on unshortened protocol");
+
+        // get_string_brief formats (Hormann BiSecur) render without overflow
+        subghz_receiver_row_fit(canvas, fitted, "HBS 1C84A55B:A1B2", 2, max_w);
+        mu_assert(
+            canvas_string_width(canvas, furi_string_get_cstr(fitted)) <= max_w,
+            "HBS brief row overflowed");
+        mu_assert(
+            subghz_test_str_ends_with(furi_string_get_cstr(fitted), "A1B2"),
+            "HBS brief trailing ID was clipped");
+
+        subghz_receiver_row_fit(canvas, fitted, "HBS Bad checksum", 2, max_w);
+        mu_assert(
+            canvas_string_width(canvas, furi_string_get_cstr(fitted)) <= max_w,
+            "HBS bad checksum row overflowed");
+
+        // Signal without Key field uses standard right-side fitting
+        subghz_receiver_row_fit(canvas, fitted, "Allstar Firefly", 0, max_w);
+        mu_assert(
+            canvas_string_width(canvas, furi_string_get_cstr(fitted)) <= max_w,
+            "No-key row overflowed");
+        mu_assert_string_eq("Allstar Firefly", furi_string_get_cstr(fitted));
+    }
+
+    furi_string_free(fitted);
+    furi_string_free(formatted);
+    gui_direct_draw_release(gui);
+    furi_record_close(RECORD_GUI);
+}
+
 MU_TEST(subghz_random_test) {
     mu_assert(subghz_decode_random_test(TEST_RANDOM_DIR_NAME), "Random test error\r\n");
 }
@@ -1099,6 +1401,7 @@ MU_TEST(subghz_random_test) {
 MU_TEST_SUITE(subghz) {
     subghz_test_init();
     MU_RUN_TEST(subghz_keystore_test);
+    MU_RUN_TEST(subghz_custom_btn_remap_test);
 
     MU_RUN_TEST(subghz_hal_async_tx_test);
 
@@ -1186,6 +1489,7 @@ MU_TEST_SUITE(subghz) {
     MU_RUN_TEST(subghz_encoder_reversrb2_test);
     MU_RUN_TEST(subghz_encoder_legrand_test);
 
+    MU_RUN_TEST(subghz_receiver_row_display_test);
     MU_RUN_TEST(subghz_random_test);
     subghz_test_deinit();
     // Run after subghz_test_deinit so plugins are not loaded twice in RAM simultaneously

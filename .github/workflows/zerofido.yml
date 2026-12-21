@@ -1,32 +1,108 @@
 name: 'ZeroFIDO (non-required)'
 
 on:
+  push:
+    branches:
+      - dev
+    paths:
+      - 'applications/system/zerofido/**'
+      - '.github/workflows/zerofido.yml'
   pull_request:
     paths:
       - 'applications/system/zerofido/**'
       - '.github/workflows/zerofido.yml'
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 env:
-  ZEROFIDO_COMMIT: 358ef94
+  ZEROFIDO_COMMIT: 358ef94d1047bc98e189c68f350c1e45010598f9
 
 jobs:
   zerofido_native_tests:
     name: 'zerofido-native-tests'
     runs-on: ubuntu-latest
-    continue-on-error: true
+    timeout-minutes: 15
     steps:
-      - name: 'Fetch upstream at pinned commit'
+      - name: 'Checkout code'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+
+      - name: 'Fetch upstream harness and overlay PR sources'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir up
-          gh api repos/MinorGlitch/zerofido/tarball/$ZEROFIDO_COMMIT | tar xz -C up --strip-components=1
+          mkdir -p up
+          gh api "repos/MinorGlitch/zerofido/tarball/$ZEROFIDO_COMMIT" | tar xz -C up --strip-components=1
+          rm -rf up/src
+          cp -a applications/system/zerofido/src up/src
+          python3 - <<'PY'
+          from pathlib import Path
 
-      - name: 'Run upstream native C tests'
+          # Provide host-test stubs for Flipware-patched symbols (see VENDORED.md).
+          storage_h = Path("up/tests/native/include/storage/storage.h")
+          storage_text = storage_h.read_text()
+          if "INT_PATH" not in storage_text:
+              storage_h.write_text(
+                  storage_text
+                  + '\n#ifndef INT_PATH\n#define INT_PATH(x) "/int/" x\n#endif\n'
+              )
+
+          rtc_h = Path("up/tests/native/include/furi_hal_rtc.h")
+          rtc_text = rtc_h.read_text()
+          if "furi_hal_rtc_is_flag_set" not in rtc_text:
+              rtc_h.write_text(
+                  rtc_text
+                  + "\n#include <stdbool.h>\n"
+                  + "typedef enum {\n"
+                  + "    FuriHalRtcFlagLock = (1 << 5),\n"
+                  + "} FuriHalRtcFlag;\n"
+                  + "static inline bool furi_hal_rtc_is_flag_set(FuriHalRtcFlag flag) {\n"
+                  + "    (void)flag;\n"
+                  + "    return false;\n"
+                  + "}\n"
+              )
+
+          hal_h = Path("up/tests/native/include/furi_hal.h")
+          hal_text = hal_h.read_text()
+          if "furi_hal_rtc.h" not in hal_text:
+              hal_h.write_text(hal_text + "\n#include <furi_hal_rtc.h>\n")
+
+          # Flipware's state_store.c rejects NULL Storage*; initialize storage in the one
+          # upstream test that left app.storage unset.
+          pin_tests = Path("up/tests/native/protocol/subsystems/pin/tests.inc")
+          pin_tests_text = pin_tests.read_text()
+          old_test = (
+              "static void test_get_pin_token_wrong_pin_regenerates_key_agreement(void) {\n"
+              "    ZerofidoApp app = {0};"
+          )
+          new_test = (
+              "static void test_get_pin_token_wrong_pin_regenerates_key_agreement(void) {\n"
+              "    Storage storage = {0};\n"
+              "    ZerofidoApp app = {0};\n"
+              "    test_storage_reset();\n"
+              "    app.storage = &storage;"
+          )
+          assert old_test in pin_tests_text, "expected upstream PIN test signature"
+          pin_tests.write_text(pin_tests_text.replace(old_test, new_test, 1))
+
+          # Flipware intentionally removes the insecure deletion fallback in
+          # zf_pin_state_store_fail_closed (covered by tests/host/zerofido_pin_anchor).
+          runner_c = Path("up/tests/native/protocol/runner.c")
+          runner_text = runner_c.read_text()
+          old_call = "test_pin_persist_failure_falls_back_to_remove_when_poison_write_fails();"
+          new_call = "(void)test_pin_persist_failure_falls_back_to_remove_when_poison_write_fails;"
+          assert old_call in runner_text, "expected upstream fallback test call"
+          runner_c.write_text(runner_text.replace(old_call, new_call, 1))
+          PY
+
+      - name: 'Run native C protocol tests'
         run: |
           CC_BIN="$(mktemp -d)"
           ln -sf "$(command -v clang)" "$CC_BIN/cc"
@@ -35,13 +111,19 @@ jobs:
   zerofido_build:
     name: 'zerofido-build-f7'
     runs-on: ubuntu-latest
-    continue-on-error: true
+    timeout-minutes: 30
     steps:
       - name: 'Checkout code'
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 1
           submodules: recursive
+
+      - name: 'Restore toolchain'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: toolchain
+          key: fbt-toolchain-${{ runner.os }}-${{ hashFiles('scripts/toolchain/fbtenv.sh') }}
 
       - name: 'Build ZeroFIDO .fap for f7'
         run: ./fbt TARGET_HW=7 SKIP_EXTERNAL=1 --extra-ext-apps=zerofido COMPACT=1 DEBUG=0 fap_zerofido

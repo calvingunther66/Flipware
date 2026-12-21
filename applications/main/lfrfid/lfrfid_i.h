@@ -38,6 +38,7 @@
 
 #include <lfrfid/scenes/lfrfid_scene.h>
 #include "helpers/lfrfid_manual_format.h"
+#include "t5577_dump.h"
 
 #define LFRFID_TEXT_STORE_SIZE 40
 
@@ -71,6 +72,10 @@ enum LfRfidCustomEvent {
     LfRfidEventRpcLoadFile,
     LfRfidEventRpcSessionClose,
     LfRfidEventEmulationTimeExpired,
+    LfRfidEventT5577ReadOK,
+    LfRfidEventT5577ReadError,
+    LfRfidEventT5577WriteOK,
+    LfRfidEventT5577WriteError,
 };
 
 typedef enum {
@@ -104,6 +109,8 @@ struct LfRfid {
     uint8_t* new_key_data;
 
     uint8_t password[4];
+    LfRfidT5577Dump t5577_dump;
+    bool t5577_dump_is_write;
 
     uint32_t manual_format; // Add Manually entry, see lfrfid_manual_format.h
     uint64_t field_values[LFRFID_MANUAL_FORMAT_FIELDS_MAX]; // its fields entered so far
@@ -152,6 +159,8 @@ bool lfrfid_save_key(LfRfid* app);
 bool lfrfid_load_key_from_file_select(LfRfid* app);
 
 bool lfrfid_load_raw_key_from_file_select(LfRfid* app);
+
+bool lfrfid_load_t5577_dump_from_file_select(LfRfid* app);
 
 bool lfrfid_delete_key(LfRfid* app);
 

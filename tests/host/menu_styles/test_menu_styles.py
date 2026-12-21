@@ -83,9 +83,15 @@ def parse_fam():
             targets_m = re.search(r"targets=\[(.*?)\]", block, re.S)
             plugins[appid] = {
                 "entry": entry_m.group(1) if entry_m else None,
-                "sources": re.findall(r'"([^"]+)"', sources_m.group(1)) if sources_m else [],
-                "requires": re.findall(r'"([^"]+)"', requires_m.group(1)) if requires_m else [],
-                "targets": re.findall(r'"([^"]+)"', targets_m.group(1)) if targets_m else [],
+                "sources": (
+                    re.findall(r'"([^"]+)"', sources_m.group(1)) if sources_m else []
+                ),
+                "requires": (
+                    re.findall(r'"([^"]+)"', requires_m.group(1)) if requires_m else []
+                ),
+                "targets": (
+                    re.findall(r'"([^"]+)"', targets_m.group(1)) if targets_m else []
+                ),
                 "type_plugin": "FlipperAppType.PLUGIN" in block,
                 "embedded": "fal_embedded=True" in block,
             }
@@ -126,12 +132,14 @@ def main():
             fail(f"{style}: expected plugin name, got NULL")
             continue
         if plugin_id in seen_plugins:
-            fail(f"duplicate plugin id {plugin_id} for {seen_plugins[plugin_id]} and {style}")
+            fail(
+                f"duplicate plugin id {plugin_id} for {seen_plugins[plugin_id]} and {style}"
+            )
         seen_plugins[plugin_id] = style
 
         app = fam_plugins.get(plugin_id)
         if not app:
-            fail(f"{style}: missing App(appid=\"{plugin_id}\") in application.fam")
+            fail(f'{style}: missing App(appid="{plugin_id}") in application.fam')
             continue
         if not app["type_plugin"]:
             fail(f"{plugin_id}: apptype must be FlipperAppType.PLUGIN")
@@ -143,7 +151,9 @@ def main():
             fail(f"{plugin_id}: targets must include 'f7'")
         expected_src = f"modules/menu_styles/{plugin_id}.c"
         if app["sources"] != [expected_src]:
-            fail(f"{plugin_id}: sources must be [{expected_src!r}], got {app['sources']}")
+            fail(
+                f"{plugin_id}: sources must be [{expected_src!r}], got {app['sources']}"
+            )
 
         src_path = GUI_DIR / expected_src
         if not src_path.is_file():
@@ -151,22 +161,33 @@ def main():
             continue
         src_text = src_path.read_text()
         entry = app["entry"]
-        if not entry or not re.search(rf"\b{re.escape(entry)}\s*\(\s*void\s*\)", src_text):
+        if not entry or not re.search(
+            rf"\b{re.escape(entry)}\s*\(\s*void\s*\)", src_text
+        ):
             fail(f"{plugin_id}: entry_point {entry!r} not defined in {expected_src}")
-        if "MENU_STYLE_PLUGIN_APP_ID" not in src_text or "MENU_STYLE_PLUGIN_API_VERSION" not in src_text:
-            fail(f"{plugin_id}: descriptor must use MENU_STYLE_PLUGIN_APP_ID and MENU_STYLE_PLUGIN_API_VERSION")
+        if (
+            "MENU_STYLE_PLUGIN_APP_ID" not in src_text
+            or "MENU_STYLE_PLUGIN_API_VERSION" not in src_text
+        ):
+            fail(
+                f"{plugin_id}: descriptor must use MENU_STYLE_PLUGIN_APP_ID and MENU_STYLE_PLUGIN_API_VERSION"
+            )
 
     if PLUGIN_DIR.is_dir():
         disk_sources = sorted(p.stem for p in PLUGIN_DIR.glob("*.c"))
         for stem in disk_sources:
             if stem not in seen_plugins:
-                fail(f"orphan plugin source modules/menu_styles/{stem}.c not in menu.c table")
+                fail(
+                    f"orphan plugin source modules/menu_styles/{stem}.c not in menu.c table"
+                )
     else:
         fail(f"missing directory {PLUGIN_DIR}")
 
     extra_fam = set(fam_plugins) - set(seen_plugins)
     if extra_fam:
-        fail(f"extra menu_style_* apps in application.fam not in menu.c table: {sorted(extra_fam)}")
+        fail(
+            f"extra menu_style_* apps in application.fam not in menu.c table: {sorted(extra_fam)}"
+        )
 
     if errors:
         for message in errors:

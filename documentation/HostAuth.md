@@ -279,11 +279,11 @@ This fails safe.
 
 | Situation | What to do |
 | --- | --- |
-| Lost or wiped computer, new Mac | Unlock with the **PIN**. Then **Settings > Desktop > PIN Code > Forget Computers**, or `hostauth revoke <fp>` / `revoke all` from any unlocked CLI. Enroll the new computer. No lockout is possible: the PIN always works. |
+| Lost or wiped computer, new Mac | Unlock with the **PIN**. Then **Settings > Desktop > PIN Code > Enrolled Computers** to revoke that computer (or **Forget All Computers**), or `hostauth revoke <fp>` / `revoke all` from any unlocked CLI. Enroll the new computer. No lockout is possible: the PIN always works. |
 | Revoke from the computer | `flipware-auth forget` (or `revoke-all`) with the Flipper unlocked. `forget --local-only` deletes only the local key, when the Flipper is lost or its list is already reset. |
-| Revoke on the device | **Forget Computers** (needs no PIN, since it only removes access). It also kills copies in updater backups. |
+| Revoke on the device | **Settings > Desktop > PIN Code > Enrolled Computers** lists each enrolled computer by label so you can review its fingerprint and revoke one computer at a time, or choose **Forget All Computers** to wipe all keys (needs no PIN, since it only removes access). Every revocation advances the RTC epoch, killing copies in updater backups. |
 | Touch ID fingers changed (default Mac policy) | PIN, `forget`, `enroll`. Or enroll with `--allow-password` to avoid this. |
-| `integrity` (edited file, other device's file, radio-core key store reset) | PIN, then `revoke all` (works even when the file doesn't verify), then enroll. |
+| `integrity` (edited file, other device's file, radio-core key store reset) | PIN, then **Settings > Desktop > PIN Code > Enrolled Computers > Forget All Computers** or `hostauth revoke all` (both work even when the file doesn't verify), then enroll. |
 | `rollback` (older backup restored, RTC registers cleared) | Same as above. |
 | `backoff` | Wait (at most 1 h), or unlock with the PIN, which clears it. |
 | `counter` (signCount went backwards) | Possibly a cloned security key. Revoke that key. |
@@ -343,7 +343,7 @@ They only do symmetric AES (CBC, CTR, GCM). There is no ECC and no signing in th
 - `applications/services/desktop/desktop.c`: keeps USB up in locked mode when a key is enrolled, and clears the backoff on unlock.
 - `applications/services/input/input_cli.c`: `input send` events are marked as software.
 - `applications/services/crypto/crypto_cli.c`: the slot-11 refusal.
-- `applications/settings/desktop_settings/scenes/desktop_settings_scene_pin_menu.c`: Forget Computers.
+- `applications/settings/desktop_settings/scenes/desktop_settings_scene_pin_menu.c`, `desktop_settings_scene_enrolled_hosts.c`: Enrolled Computers list, per-host revocation, and Forget All Computers.
 - `tests/host/host_auth/`: host test (`./run.sh`; set `PYTHON` to an interpreter with `fido2` to cross-check the client data).
 - `scripts/hostauth-mac/`: Swift CLI `flipware-auth`.
 - `scripts/hostauth-fido2/`: Windows/Linux tool.

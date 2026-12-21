@@ -31,6 +31,10 @@ FORWARDED_ENV_VARIABLES = [
     "LOCALAPPDATA",
     # ccache
     "CCACHE_DISABLE",
+    "CCACHE_DIR",
+    "CCACHE_MAXSIZE",
+    "CCACHE_BASEDIR",
+    "CCACHE_COMPRESS",
     # Colors for tools
     "TERM",
     # Toolchain

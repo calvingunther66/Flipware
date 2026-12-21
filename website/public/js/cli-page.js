@@ -8,7 +8,8 @@ import { WebSerialTransport, NoCliError } from "./flipper/rpc.js";
 import { CliSession } from "./flipper/cli.js";
 import {
   FlipperConnection,
-  describePortOpenError,
+  describeConnectError,
+  clearStaleReconnectStatus,
   getCachedDeviceName,
   setCachedDeviceName,
 } from "./flipper/connection.js";
@@ -34,7 +35,7 @@ const MONO_FONT = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 // ANSI escape sequence stripper for plain-text cli-dump.txt export.
 // Matches CSI, OSC, and 2-byte ESC sequences.
 const ANSI_RE =
-  // eslint-disable-next-line no-control-regex
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional ANSI escape sequence matching
   /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g;
 
 export function stripAnsi(text) {
@@ -78,7 +79,9 @@ export function loadHistory(storage = globalThis.localStorage) {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((item) => typeof item === "string" && item.trim().length > 0).slice(0, MAX_HISTORY);
+    return parsed
+      .filter((item) => typeof item === "string" && item.trim().length > 0)
+      .slice(0, MAX_HISTORY);
   } catch (e) {
     return [];
   }
@@ -183,7 +186,10 @@ const track = (name, params) => {
 };
 
 function prefersDarkMode() {
-  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  return (
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+  );
 }
 
 function triggerTextDownload(text, filename) {
@@ -241,7 +247,9 @@ export function initCliPage(overrides = {}) {
       `baud_rate: 230400`,
       `scrollback_limit: ${SCROLLBACK_LINES} lines`,
     ];
-    el.textContent = header.join("\n") + (state.logLines.length ? "\n\n" + state.logLines.join("\n") + "\n" : "\n");
+    el.textContent =
+      header.join("\n") +
+      (state.logLines.length ? "\n\n" + state.logLines.join("\n") + "\n" : "\n");
   }
 
   function log(level, msg) {
@@ -283,7 +291,10 @@ export function initCliPage(overrides = {}) {
   function persistScrollback() {
     if (!state.hasSessionOutput || !state.serializeAddon) return;
     try {
-      const serialized = state.serializeAddon.serialize({ excludeModes: true, excludeAltBuffer: true });
+      const serialized = state.serializeAddon.serialize({
+        excludeModes: true,
+        excludeAltBuffer: true,
+      });
       if (serialized && serialized.trim().length > 0) {
         saveSessionDump(serialized);
       }
@@ -294,6 +305,14 @@ export function initCliPage(overrides = {}) {
 
   function updateInputHint({ announce = false } = {}) {
     const hintEl = $("cli-input-hint");
+    const badgeEl = $("cli-capture-badge");
+    if (badgeEl) {
+      badgeEl.textContent = state.keyboardCaptured
+        ? "Capturing keys · Alt+Shift+E to release"
+        : "Not capturing · Click or Enter to type";
+      badgeEl.classList.toggle("is-captured", state.keyboardCaptured);
+      badgeEl.dataset.state = state.keyboardCaptured ? "captured" : "uncaptured";
+    }
     if (!hintEl) return;
     const hintText = state.keyboardCaptured
       ? "Keyboard captured: keys including Tab and Esc go to the Flipper CLI. Press Alt+Shift+E to release keyboard capture."
@@ -316,6 +335,11 @@ export function initCliPage(overrides = {}) {
       mount.classList.toggle("is-captured", state.keyboardCaptured);
     }
     updateInputHint({ announce: announce && changed });
+  }
+
+  function focusTerminal({ capture = false, announce = false } = {}) {
+    setKeyboardCaptured(capture, { announce });
+    if (state.term) state.term.focus();
   }
 
   function fitTerminal() {
@@ -410,7 +434,7 @@ export function initCliPage(overrides = {}) {
         state.lineBuffer = "";
         recordCommand(cmd);
         state.session.write(cmd + "\r").catch((e) => log("error", e.message));
-        if (state.term) state.term.focus();
+        focusTerminal({ capture: true, announce: true });
       });
       listEl.append(item);
     }
@@ -499,7 +523,10 @@ export function initCliPage(overrides = {}) {
           !event.ctrlKey &&
           !event.metaKey &&
           !event.shiftKey &&
-          (event.key === "Enter" || event.key === " " || event.key === "Spacebar" || event.code === "Space");
+          (event.key === "Enter" ||
+            event.key === " " ||
+            event.key === "Spacebar" ||
+            event.code === "Space");
         if (isCaptureTrigger) {
           event.preventDefault?.();
           setKeyboardCaptured(true, { announce: true });
@@ -511,8 +538,7 @@ export function initCliPage(overrides = {}) {
     });
   }
   terminalMount?.addEventListener("click", () => {
-    setKeyboardCaptured(true, { announce: true });
-    term.focus();
+    focusTerminal({ capture: true, announce: true });
   });
   term.textarea?.addEventListener("blur", (event) => {
     if (event.relatedTarget === $("btn-capture-keys")) return;
@@ -585,7 +611,7 @@ export function initCliPage(overrides = {}) {
       state.busy = false;
       refreshControls();
       fitTerminal();
-      term.focus();
+      focusTerminal({ capture: !auto, announce: !auto });
     },
     onBeforeDisconnect: () => {
       persistScrollback();
@@ -623,21 +649,9 @@ export function initCliPage(overrides = {}) {
     setStatus("");
     const res = await connection.connect();
     if (res.ok || res.cancelled) return res.ok;
-    const e = res.error;
-    if (res.stage === "request") {
-      setStatus("Couldn't open the list of USB devices: " + (e?.message || String(e)), "bad");
-    } else if (res.stage === "open") {
-      setStatus(describePortOpenError(e), "bad");
-    } else {
-      if (e instanceof NoCliError) {
-        setStatus(
-          "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.",
-          "bad",
-        );
-      } else {
-        setStatus(e?.message || String(e), "bad");
-      }
-      track("cli_connect", { result: e instanceof NoCliError ? "no_answer" : "error" });
+    setStatus(describeConnectError(res), "bad");
+    if (res.stage !== "request" && res.stage !== "open") {
+      track("cli_connect", { result: res.error instanceof NoCliError ? "no_answer" : "error" });
     }
     refreshControls();
     return false;
@@ -645,9 +659,7 @@ export function initCliPage(overrides = {}) {
 
   async function tryAutoConnect() {
     const res = await connection.tryAutoReconnect();
-    if (!res.ok && !connection.connected && $("connect-status")?.textContent === "Reconnecting to Flipper…") {
-      setStatus("");
-    }
+    clearStaleReconnectStatus(res, connection, $("connect-status"), () => setStatus(""));
     return res.ok;
   }
 
@@ -693,8 +705,11 @@ export function initCliPage(overrides = {}) {
   $("disconnect").addEventListener("click", () => disconnect({ manual: true }));
   $("btn-capture-keys")?.addEventListener("click", () => {
     const next = !state.keyboardCaptured;
-    setKeyboardCaptured(next, { announce: true });
-    if (next) term.focus();
+    if (next) {
+      focusTerminal({ capture: true, announce: true });
+    } else {
+      setKeyboardCaptured(false, { announce: true });
+    }
   });
   $("btn-font-dec").addEventListener("click", () => changeFontSize(-1));
   $("btn-font-inc").addEventListener("click", () => changeFontSize(1));
@@ -707,6 +722,7 @@ export function initCliPage(overrides = {}) {
     state.history = [];
     saveHistory(state.history);
     renderHistoryMenu();
+    announcePolite("Command history cleared.", { force: true });
   });
   document.addEventListener("click", (e) => {
     if (!state.historyOpen) return;
@@ -724,19 +740,25 @@ export function initCliPage(overrides = {}) {
     if (!state.session) return;
     state.lineBuffer = "";
     state.session.sendCtrlC().catch((e) => log("error", "Send Ctrl+C failed: " + e.message));
-    term.focus();
+    focusTerminal({ capture: true, announce: true });
   });
 
   $("btn-clear").addEventListener("click", () => {
     term.clear();
-    term.focus();
+    focusTerminal({ capture: true, announce: true });
+    announcePolite("Terminal cleared.", { force: true });
   });
 
   $("btn-download").addEventListener("click", () => {
     const serialized = serializeAddon.serialize({ excludeModes: true, excludeAltBuffer: true });
     const plain = stripAnsi(serialized);
+    if (plain.trim().length === 0) {
+      announcePolite("No terminal output to download.", { force: true });
+      return;
+    }
     triggerTextDownload(plain, "cli-dump.txt");
     track("cli_download_log", { bytes: plain.length });
+    announcePolite("Downloaded cli-dump.txt.", { force: true });
   });
 
   const unbindLifecycle = connection.bindLifecycle(window, navigator);
@@ -768,6 +790,7 @@ export function initCliPage(overrides = {}) {
     tryAutoConnect,
     changeFontSize,
     fitTerminal,
+    focusTerminal,
     setKeyboardCaptured,
     restorePreviousSession,
     persistScrollback,

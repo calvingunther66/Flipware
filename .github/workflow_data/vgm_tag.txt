@@ -1,6 +1,9 @@
-# Pinned calvingunther66/video-game-module release tag bundled into tagged
-# Flipware releases (.github/workflows/release.yml).
+# Pinned calvingunther66/video-game-module release tag and expected `.uf2`
+# SHA-256 digest bundled into tagged Flipware releases
+# (.github/workflows/release.yml).
 #
-# Blank lines and `#` comments are ignored. Update this tag before cutting a
-# Flipware release whenever a newer Video Game Module firmware release ships.
-v1.0.0
+# Format: <tag> <64-hex-sha256>
+# Blank lines and `#` comments are ignored. Update both the tag and the
+# SHA-256 digest of the published `.uf2` asset before cutting a Flipware
+# release whenever a newer Video Game Module firmware release ships.
+v1.0.0 0000000000000000000000000000000000000000000000000000000000000000

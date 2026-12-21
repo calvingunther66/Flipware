@@ -4,17 +4,18 @@ import argparse
 import datetime
 import json
 import os
-import random
 import re
+import secrets
 import shlex
-import ssl
-import string
 import urllib.parse
 import urllib.request
 
 
-def id_gen(size=5, chars=string.ascii_uppercase + string.digits):
-    return "".join(random.choice(chars) for _ in range(size))
+def make_delimiter(value):
+    while True:
+        delimiter = secrets.token_hex(16)
+        if delimiter not in value:
+            return delimiter
 
 
 def parse_args():
@@ -31,7 +32,6 @@ def parse_args():
 
 
 def get_commit_json(event):
-    context = ssl._create_unverified_context()
     commit_url = event["pull_request"]["base"]["repo"]["commits_url"].replace(
         "{/sha}", f"/{event['pull_request']['head']['sha']}"
     )
@@ -39,14 +39,14 @@ def get_commit_json(event):
     if "GH_TOKEN" in os.environ:
         request.add_header("Authorization", "Bearer %s" % (os.environ["GH_TOKEN"]))
 
-    with urllib.request.urlopen(request, context=context) as commit_file:
+    with urllib.request.urlopen(request) as commit_file:
         commit_json = json.loads(commit_file.read().decode("utf-8"))
     return commit_json
 
 
 def get_details(event, args):
     data = {}
-    current_time = datetime.datetime.utcnow().date()
+    current_time = datetime.datetime.now(datetime.timezone.utc).date()
     if args.type == "pull":
         commit_json = get_commit_json(event)
         data["commit_comment"] = shlex.quote(commit_json["commit"]["message"])
@@ -63,7 +63,7 @@ def get_details(event, args):
         data["commit_hash"] = event["commits"][-1]["id"]
         ref = event["ref"]
     data["commit_sha"] = data["commit_hash"][:8]
-    data["branch_name"] = re.sub("refs/\w+/", "", ref)
+    data["branch_name"] = re.sub(r"refs/\w+/", "", ref)
     data["branch_name_urlencoded"] = urllib.parse.quote_plus(data["branch_name"])
     data["suffix"] = (
         "flpw-"
@@ -76,15 +76,20 @@ def get_details(event, args):
     return data
 
 
-def add_env(name, value, file):
-    delimiter = id_gen()
+def write_multiline_var(name, value, file):
+    text = "" if value is None else str(value)
+    delimiter = make_delimiter(text)
     print(f"{name}<<{delimiter}", file=file)
-    print(f"{value}", file=file)
-    print(f"{delimiter}", file=file)
+    print(text, file=file)
+    print(delimiter, file=file)
+
+
+def add_env(name, value, file):
+    write_multiline_var(name, value, file)
 
 
 def add_set_output_var(name, value, file):
-    print(f"{name}={value}", file=file)
+    write_multiline_var(name, value, file)
 
 
 def add_envs(data, gh_env_file, gh_out_file, args):

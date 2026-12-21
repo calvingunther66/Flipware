@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from collections.abc import Callable
 
 DEFAULT_REPO = "calvingunther66/Flipware"
 DEFAULT_DOCS = [

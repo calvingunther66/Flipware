@@ -91,49 +91,15 @@ void subghz_protocol_encoder_hay21_free(void* context) {
     free(instance);
 }
 
+static const SubGhzCustomBtnMap hay21_btn_map[] = {
+    {0x5A, {0xC3, 0x88, 0x5A, 0x5A}},
+    {0xC3, {0x5A, 0x88, 0xC3, 0xC3}},
+    {0x88, {0x5A, 0xC3, 0x88, 0x88}},
+};
+
 // Get custom button code
 static uint8_t subghz_protocol_hay21_get_btn_code(void) {
-    uint8_t custom_btn_id = subghz_custom_btn_get();
-    uint8_t original_btn_code = subghz_custom_btn_get_original();
-    uint8_t btn = original_btn_code;
-
-    // Set custom button
-    if((custom_btn_id == SUBGHZ_CUSTOM_BTN_OK) && (original_btn_code != 0)) {
-        // Restore original button code
-        btn = original_btn_code;
-    } else if(custom_btn_id == SUBGHZ_CUSTOM_BTN_UP) {
-        switch(original_btn_code) {
-        case 0x5A:
-            btn = 0xC3;
-            break;
-        case 0xC3:
-            btn = 0x5A;
-            break;
-        case 0x88:
-            btn = 0x5A;
-            break;
-
-        default:
-            break;
-        }
-    } else if(custom_btn_id == SUBGHZ_CUSTOM_BTN_DOWN) {
-        switch(original_btn_code) {
-        case 0x5A:
-            btn = 0x88;
-            break;
-        case 0xC3:
-            btn = 0x88;
-            break;
-        case 0x88:
-            btn = 0xC3;
-            break;
-
-        default:
-            break;
-        }
-    }
-
-    return btn;
+    return subghz_custom_btn_remap_inline(hay21_btn_map, COUNT_OF(hay21_btn_map));
 }
 
 /**

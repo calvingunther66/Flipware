@@ -1,0 +1,12 @@
+# Pinned uFBT and transitive dependencies for the isolated catalog-build job.
+# Install with:
+#   pip install --require-hashes -r .github/workflow_data/catalog-requirements.txt
+mslex==1.3.0 \
+    --hash=sha256:c7074b347201b3466fc077c5692fbce9b5f62a63a51f537a53fbbd02eff2eea4 \
+    --hash=sha256:641c887d1d3db610eee2af37a8e5abda3f70b3006cdfd2d0d29dc0d1ae28a85d
+oslex==2.0.0 \
+    --hash=sha256:f1c2944072aafcb06b6ee8a6c018d9ebb8a7f43d7cf0b6630b4f5d7be45f6ae4 \
+    --hash=sha256:30d9f4a7201bdce3ab7d9cfc0f9ee9e18c423b2b1d1668141b0dd3594b368ffe
+ufbt==0.2.6 \
+    --hash=sha256:ee3b5788b4034694aea594fd44777eab4049968d94c5f39ad93df8b05d8c8849 \
+    --hash=sha256:4f1a858858598ed2e25bbab69e2ea604bc00758c3b1e8ecf897a29866157363b

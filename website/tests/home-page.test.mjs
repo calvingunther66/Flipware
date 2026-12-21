@@ -71,6 +71,10 @@ test("#build code block has keyboard focus attributes and live status region", (
   assert.equal(pre.getAttribute("role"), "region");
   assert.equal(pre.getAttribute("aria-label"), "Build commands");
 
+  const copyBtn = document.querySelector('#build [data-copy="build-cmd"]');
+  assert.ok(copyBtn, '#build [data-copy="build-cmd"] exists');
+  assert.equal(copyBtn.getAttribute("aria-label"), "Copy build commands");
+
   const status = document.querySelector("#build .code [data-copy-status]");
   assert.ok(status, "[data-copy-status] exists inside .code");
   assert.equal(status.classList.contains("sr-only"), true);
@@ -82,6 +86,26 @@ test("#build code block has keyboard focus attributes and live status region", (
   assert.match(css, /pre:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)/);
   assert.match(css, /pre:focus-visible\s*\{[^}]*outline-offset:\s*2px/);
   assert.match(css, /\.sr-only\s*\{/);
+
+  const codeBlock = document.querySelector("#build .doc-code.code");
+  assert.ok(codeBlock, "#build uses .doc-code.code wrapper");
+  const headerBar = codeBlock.querySelector(":scope > .doc-code-bar");
+  assert.ok(headerBar, "#build .doc-code.code has a direct .doc-code-bar header");
+  const headerCopyBtn = headerBar.querySelector('button.copy.doc-copy-btn[data-copy="build-cmd"]');
+  assert.ok(headerCopyBtn, "#build .doc-code-bar contains button.copy.doc-copy-btn");
+  assert.equal(headerCopyBtn.getAttribute("data-copy-label"), "Build commands");
+  assert.ok(
+    Boolean(headerBar.compareDocumentPosition(pre) & 4),
+    "#build .doc-code-bar precedes <pre> in document order",
+  );
+
+  const copyRule = css.match(/(?:^|\n)\.copy\s*\{([^}]*)\}/);
+  assert.ok(copyRule, "style.css defines .copy rule");
+  assert.doesNotMatch(
+    copyRule[1],
+    /\bposition\s*:\s*absolute\b/,
+    ".copy must stay in normal flow and not declare position: absolute",
+  );
 });
 
 test("copy button announces success asynchronously, tracks analytics, and resets after 1500ms", async () => {
@@ -112,7 +136,7 @@ test("copy button announces success asynchronously, tracks analytics, and resets
   assert.equal(status.textContent, "Build commands copied to clipboard");
 
   const copyEvents = window.dataLayer.filter(
-    (args) => args[0] === "event" && args[1] === "copy_command"
+    (args) => args[0] === "event" && args[1] === "copy_command",
   );
   assert.equal(copyEvents.length, 1);
   assert.equal(copyEvents[0][2].command, "build-cmd");
@@ -245,4 +269,35 @@ test("setupCopy uses data-copy-label, falls back to Code, and supports custom fa
   await Promise.resolve();
   runPendingTimeouts(0);
   assert.equal(status3.textContent, "Manual copy required.");
+});
+
+test("home page Browser tools directory links to and describes all 10 browser utilities", () => {
+  const { document } = openHomePage();
+  const section = document.querySelector("section#tools");
+  assert.ok(section, 'index.html has <section id="tools">');
+  assert.equal(section.querySelector("h2")?.textContent.trim(), "Browser tools");
+
+  const expected = [
+    ["Install", "/update/"],
+    ["Apps", "/apps/"],
+    ["Files", "/files/"],
+    ["Pulse Plotter", "/pulse-plotter/"],
+    ["CLI", "/cli/"],
+    ["NFC", "/nfc/"],
+    ["Asset Packs", "/asset-packs/"],
+    ["Paint", "/paint/"],
+    ["Demo", "/demo/"],
+    ["VGM Viewer", "/vgm/"],
+  ];
+
+  const cards = [...section.querySelectorAll("a.tool-card")];
+  assert.equal(cards.length, expected.length, "lists all 10 browser utilities");
+
+  for (const [title, href] of expected) {
+    const card = cards.find((el) => el.getAttribute("href") === href);
+    assert.ok(card, `Browser tools directory links to ${href}`);
+    assert.equal(card.querySelector(".tool-card-title")?.textContent.trim(), title);
+    const desc = card.querySelector(".tool-card-desc")?.textContent.trim() || "";
+    assert.ok(desc.length >= 20, `${title} card includes a meaningful description`);
+  }
 });

@@ -30,7 +30,7 @@ typedef struct FuriString {
     size_t cap;
 } FuriString;
 
-#define FURI_STRING_FAILURE ((size_t)-1)
+#define FURI_STRING_FAILURE ((size_t) - 1)
 
 FuriString* furi_string_alloc(void);
 FuriString* furi_string_alloc_printf(const char* fmt, ...);

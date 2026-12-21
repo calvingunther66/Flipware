@@ -4,10 +4,14 @@
 // firmware update directory feeds:
 //   GET /firmware/directory.json   qFlipper / Flipper Lab update channel feed
 //   GET /directory.json            alias for /firmware/directory.json
-//   GET /api/releases[?view=installer]
+//   GET /api/releases[?view=full|installer|releases|vgm]
 //                                  trimmed list of GitHub releases (full view
-//                                  includes assets; installer view includes
-//                                  only what /update/ needs, plus hasSums)
+//                                  includes all assets; installer view includes
+//                                  only what /update/ needs, plus hasSums;
+//                                  releases view excludes flpw-dev and keeps
+//                                  only downloadable firmware/hostauth assets;
+//                                  vgm view returns at most one release with
+//                                  the latest .uf2 asset)
 //   GET /api/releases/<tag>/notes  single release { tag, url, notes } derived
 //                                  from cached fullReleases()
 //   GET /api/download/<tag>/<file> the update package (.tgz/.zip/.dfu), SDK
@@ -24,7 +28,26 @@
 // It only ever fetches this repository's own release assets or allowlisted
 // asset pack archives from the cached catalog.
 
-export const REPO = "calvingunther66/flipware";
+import {
+  REPO,
+  PACKAGE_RE,
+  selectAsset,
+  parseSums,
+  classifyChannel,
+  trimRelease,
+  toInstallerRelease,
+} from "../public/js/releases-shared.js";
+import { safeHttpUrl } from "../public/js/url.js";
+
+export {
+  REPO,
+  selectAsset,
+  parseSums,
+  classifyChannel,
+  trimRelease,
+  toInstallerRelease,
+  safeHttpUrl,
+};
 export const ASSET_PACKS_URL = "https://up.momentum-fw.dev/asset-packs/directory.json";
 export const ASSET_PACKS_ORIGIN = new URL(ASSET_PACKS_URL).origin;
 export const FLIPPER_CATALOG_ORIGIN = "https://catalog.flipperzero.one";
@@ -46,7 +69,6 @@ export const FLIPPER_CATEGORIES = [
 const GITHUB_API = "https://api.github.com";
 const UA = "flipware-site (+https://flipware-fw.dev)";
 
-const PACKAGE_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.tgz$/;
 const UPDATE_ZIP_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.zip$/;
 const FULL_DFU_RE = /^flipper-z-f7-full-[A-Za-z0-9._-]+\.dfu$/;
 const SDK_RE = /^flipper-z-f7-sdk-[A-Za-z0-9._-]+\.zip$/;
@@ -72,7 +94,6 @@ const PREFLIGHT_HEADERS = {
   "access-control-max-age": "86400",
 };
 const DEV_SUMS_TTL = 60;
-const SHA256_DIGEST_RE = /^sha256:([0-9a-fA-F]{64})$/;
 const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
 const MAX_SUMS_CONCURRENCY = 6;
 const MAX_UNCACHED_SUMS_FETCHES = 20;
@@ -81,12 +102,6 @@ const inFlight = new Map();
 
 function isValidSha256(value) {
   return typeof value === "string" && SHA256_HEX_RE.test(value);
-}
-
-function parseAssetDigest(digest) {
-  if (typeof digest !== "string") return null;
-  const m = SHA256_DIGEST_RE.exec(digest);
-  return m ? m[1].toLowerCase() : null;
 }
 
 function matchedDirectoryAssets(release) {
@@ -122,33 +137,6 @@ function downloadContentType(file) {
   if (FULL_DFU_RE.test(file)) return "application/octet-stream";
   if (file === "SHA256SUMS") return "text/plain; charset=utf-8";
   return null;
-}
-
-function assetTimestamp(asset) {
-  const raw = asset?.updated_at || asset?.created_at || "";
-  const ts = raw ? Date.parse(raw) : NaN;
-  return Number.isFinite(ts) ? ts : -Infinity;
-}
-
-/** Deterministically pick a matching asset: prefer one listed in sums, else newest by timestamp. */
-export function selectAsset(assets, re, sums = null) {
-  if (!Array.isArray(assets)) return null;
-  const matches = assets.filter((a) => a && typeof a.name === "string" && re.test(a.name));
-  if (!matches.length) return null;
-  const checksummed = sums
-    ? matches.filter((a) => Object.prototype.hasOwnProperty.call(sums, a.name) && Boolean(sums[a.name]))
-    : [];
-  const candidates = checksummed.length ? checksummed : matches;
-  let best = candidates[0];
-  let bestTs = assetTimestamp(best);
-  for (let i = 1; i < candidates.length; i++) {
-    const ts = assetTimestamp(candidates[i]);
-    if (ts > bestTs) {
-      best = candidates[i];
-      bestTs = ts;
-    }
-  }
-  return best;
 }
 
 function isDirectoryPath(pathname) {
@@ -249,69 +237,77 @@ function json(data, status = 200, extra = {}) {
   });
 }
 
-/** Parse a SHA256SUMS file ("<hex>  <name>" per line) into a map. */
-export function parseSums(text) {
-  const out = {};
-  for (const line of text.split(/\r?\n/)) {
-    const m = /^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$/.exec(line);
-    if (m) out[m[2]] = m[1].toLowerCase();
-  }
-  return out;
+const RELEASE_VIEWS = new Set(["full", "installer", "releases", "vgm"]);
+const RELEASES_PAGE_ASSET_RES = [
+  /\.tgz$/,
+  /\.zip$/,
+  /\.uf2$/i,
+  /\.dfu$/,
+  /^SHA256SUMS$/,
+  /^flipware-auth-macos(?:-[A-Za-z0-9._-]+)?\.tar\.gz$/,
+  /^flipware-auth-windows(?:-[A-Za-z0-9._-]+)?\.zip$/,
+  /^flipware-auth-linux(?:-[A-Za-z0-9._-]+)?\.tar\.gz$/,
+];
+
+function isReleasesPageAsset(name) {
+  return typeof name === "string" && RELEASES_PAGE_ASSET_RES.some((re) => re.test(name));
 }
 
-/** Classify a release into "dev", "rc", or "release". */
-export function classifyChannel(r) {
-  const tag = r?.tag_name ?? r?.tag ?? "";
-  if (tag === "flpw-dev") return "dev";
-  if (r?.prerelease || /-rc\d+$/.test(tag)) return "rc";
-  return "release";
-}
-
-/** Keep what the site needs from one GitHub release. */
-export function trimRelease(r) {
-  const assets = r.assets || [];
-  const pkg = selectAsset(assets, PACKAGE_RE);
-  return {
-    tag: r.tag_name,
-    name: r.name || r.tag_name,
-    prerelease: !!r.prerelease,
-    channel: classifyChannel(r),
-    date: r.published_at || r.created_at,
-    url: r.html_url,
-    notes: (r.body || "").slice(0, 20000),
-    package: pkg ? { name: pkg.name, size: pkg.size } : null,
-    assets: assets.map((a) => {
-      const sha256 = parseAssetDigest(a.digest);
-      return {
-        name: a.name,
-        size: a.size,
-        url: a.browser_download_url,
-        ...(sha256 ? { sha256 } : {}),
-        ...(a.updated_at ? { updated_at: a.updated_at } : {}),
-        ...(a.created_at ? { created_at: a.created_at } : {}),
-      };
-    }),
-  };
-}
-
-/** Keep only what the /update/ web installer reads from a trimmed release. */
-export function toInstallerRelease(r) {
+/** Keep only tagged releases and downloadable firmware/hostauth assets for /releases/. */
+export function toReleasesPageRelease(r) {
+  const channel = r?.channel || classifyChannel(r);
+  if (channel === "dev") return null;
+  const assets = Array.isArray(r?.assets)
+    ? r.assets
+        .filter((a) => a && isReleasesPageAsset(a.name))
+        .map((a) => ({ name: a.name, size: a.size, url: a.url }))
+    : [];
   return {
     tag: r.tag,
     name: r.name,
     prerelease: r.prerelease,
-    channel: r.channel || classifyChannel(r),
+    channel,
     date: r.date,
+    url: r.url,
+    notes: r.notes,
     package: r.package,
-    hasSums: Array.isArray(r.assets) ? r.assets.some((a) => a.name === "SHA256SUMS") : !!r.hasSums,
+    assets,
   };
 }
 
+/** Keep only the first .uf2 asset link from a trimmed release for /vgm/, or null if absent. */
+export function toVgmRelease(r) {
+  const uf2 = (r?.assets || []).find(
+    (a) =>
+      a &&
+      typeof a.name === "string" &&
+      /\.uf2$/i.test(a.name) &&
+      typeof a.url === "string" &&
+      a.url.length > 0,
+  );
+  if (!uf2) return null;
+  return {
+    tag: r.tag,
+    name: r.name,
+    assets: [{ name: uf2.name, url: uf2.url }],
+  };
+}
+
+function toVgmReleases(list) {
+  for (const r of list || []) {
+    const vgm = toVgmRelease(r);
+    if (vgm) return [vgm];
+  }
+  return [];
+}
 function canonicalCacheUrl(requestOrUrl) {
   const u = new URL(typeof requestOrUrl === "string" ? requestOrUrl : requestOrUrl.url);
   const clean = new URL(u.pathname, u.origin);
-  if (u.pathname === "/api/releases" && u.searchParams.get("view") === "installer") {
-    clean.searchParams.set("view", "installer");
+  if (u.pathname === "/api/releases") {
+    const view = u.searchParams.get("view");
+    if (view && view !== "full" && RELEASE_VIEWS.has(view)) {
+      clean.searchParams.set("view", view);
+    }
   } else if (u.pathname === "/api/apps" && u.searchParams.has("tag")) {
     clean.searchParams.set("tag", u.searchParams.get("tag"));
   } else if (u.pathname === "/api/asset-packs/download" && u.searchParams.has("url")) {
@@ -334,7 +330,11 @@ async function cached(request, ctx, ttl, make) {
     entry.promise = (async () => {
       try {
         const res = await make();
-        if (cache && res.status === 200 && !/\bno-store\b/i.test(res.headers.get("cache-control") || "")) {
+        if (
+          cache &&
+          res.status === 200 &&
+          !/\bno-store\b/i.test(res.headers.get("cache-control") || "")
+        ) {
           const copy = new Response(res.clone().body, res);
           const cc = res.headers.get("cache-control") || "";
           const maxAgeMatch = /\bmax-age=(\d+)\b/i.exec(cc);
@@ -366,7 +366,9 @@ async function ghJson(path, env) {
   const res = await fetch(`${GITHUB_API}${path}`, { headers });
   if (!res.ok) {
     const limited = res.headers.get("x-ratelimit-remaining") === "0";
-    throw new Error(`GitHub answered ${res.status}${limited ? " (rate limit used up; set GITHUB_TOKEN)" : ""}`);
+    throw new Error(
+      `GitHub answered ${res.status}${limited ? " (rate limit used up; set GITHUB_TOKEN)" : ""}`,
+    );
   }
   return res.json();
 }
@@ -388,18 +390,33 @@ async function releases(request, env, ctx) {
   const url = new URL(request.url);
   const views = url.searchParams.getAll("view");
   if (views.length > 1) {
-    return json({ error: "Unsupported view parameter. Use 'full' or 'installer'." }, 400);
+    return json(
+      { error: "Unsupported view parameter. Use 'full', 'installer', 'releases', or 'vgm'." },
+      400,
+    );
   }
   const view = views.length === 0 ? "full" : views[0];
-  if (view !== "full" && view !== "installer") {
-    return json({ error: "Unsupported view parameter. Use 'full' or 'installer'." }, 400);
+  if (!RELEASE_VIEWS.has(view)) {
+    return json(
+      { error: "Unsupported view parameter. Use 'full', 'installer', 'releases', or 'vgm'." },
+      400,
+    );
   }
   if (view === "full") return fullReleases(url.origin, env, ctx);
-  return cached(`${url.origin}/api/releases?view=installer`, ctx, LIST_TTL, async () => {
+  return cached(`${url.origin}/api/releases?view=${view}`, ctx, LIST_TTL, async () => {
     const full = await fullReleases(url.origin, env, ctx);
     if (full.status !== 200) return full;
     const data = await full.json();
-    return json({ repo: data.repo, releases: data.releases.map(toInstallerRelease) });
+    if (view === "installer") {
+      return json({ repo: data.repo, releases: data.releases.map(toInstallerRelease) });
+    }
+    if (view === "releases") {
+      return json({
+        repo: data.repo,
+        releases: data.releases.map(toReleasesPageRelease).filter(Boolean),
+      });
+    }
+    return json({ repo: data.repo, releases: toVgmReleases(data.releases) });
   });
 }
 
@@ -408,21 +425,29 @@ async function releaseNotes(request, env, ctx, tag) {
     return json({ error: "Invalid release tag." }, 400);
   }
   const url = new URL(request.url);
-  return cached(`${url.origin}/api/releases/${encodeURIComponent(tag)}/notes`, ctx, LIST_TTL, async () => {
-    const full = await fullReleases(url.origin, env, ctx);
-    if (full.status !== 200) return full;
-    const data = await full.json();
-    const rel = (data.releases || []).find((r) => r.tag === tag);
-    if (!rel) return json({ error: `Release '${tag}' not found.` }, 404);
-    return json({ tag: rel.tag, url: rel.url || "", notes: rel.notes ?? "" });
-  });
+  return cached(
+    `${url.origin}/api/releases/${encodeURIComponent(tag)}/notes`,
+    ctx,
+    LIST_TTL,
+    async () => {
+      const full = await fullReleases(url.origin, env, ctx);
+      if (full.status !== 200) return full;
+      const data = await full.json();
+      const rel = (data.releases || []).find((r) => r.tag === tag);
+      if (!rel) return json({ error: `Release '${tag}' not found.` }, 404);
+      return json({ tag: rel.tag, url: rel.url || "", notes: rel.notes ?? "" });
+    },
+  );
 }
 
 async function download(request, env, ctx, tag, file) {
   const contentType = downloadContentType(file);
   if (!TAG_RE.test(tag) || !contentType) {
     return json(
-      { error: "Only update packages (.tgz, .zip), repair archives (.tgz), full .dfu images, SDK archives (.zip), and SHA256SUMS of flipware releases can be downloaded here." },
+      {
+        error:
+          "Only update packages (.tgz, .zip), repair archives (.tgz), full .dfu images, SDK archives (.zip), and SHA256SUMS of flipware releases can be downloaded here.",
+      },
       400,
       CORS_HEADERS,
     );
@@ -432,7 +457,11 @@ async function download(request, env, ctx, tag, file) {
     const url = `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(file)}`;
     const res = await fetch(url, { headers: { "user-agent": UA }, redirect: "follow" });
     if (!res.ok) {
-      return json({ error: `GitHub answered ${res.status} for ${file}` }, res.status === 404 ? 404 : 502, CORS_HEADERS);
+      return json(
+        { error: `GitHub answered ${res.status} for ${file}` },
+        res.status === 404 ? 404 : 502,
+        CORS_HEADERS,
+      );
     }
     const headers = new Headers({
       "content-type": contentType,
@@ -509,17 +538,6 @@ async function firmwareDirectory(request, env, ctx) {
   });
 }
 
-/** Validate that a candidate value is an absolute http: or https: URL. */
-export function safeHttpUrl(value) {
-  if (typeof value !== "string") return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
 function sanitizeAssetPack(pack) {
   if (!pack || typeof pack !== "object") return pack;
   const out = { ...pack };
@@ -542,7 +560,9 @@ async function assetPacksCatalog(request, ctx) {
   return cached(catalogReq, ctx, LIST_TTL, async () => {
     let res;
     try {
-      res = await fetch(ASSET_PACKS_URL, { headers: { "user-agent": UA, accept: "application/json" } });
+      res = await fetch(ASSET_PACKS_URL, {
+        headers: { "user-agent": UA, accept: "application/json" },
+      });
     } catch (e) {
       return json({ error: `Couldn't reach asset packs catalog: ${e.message}` }, 502);
     }
@@ -590,7 +610,10 @@ async function downloadAssetPack(request, ctx) {
     return json({ error: "Missing url query parameter." }, 400);
   }
   if (!isAllowedPackOrigin(target)) {
-    return json({ error: `Only asset packs hosted on ${ASSET_PACKS_ORIGIN} can be downloaded here.` }, 400);
+    return json(
+      { error: `Only asset packs hosted on ${ASSET_PACKS_ORIGIN} can be downloaded here.` },
+      400,
+    );
   }
   return cached(request, ctx, FILE_TTL, async () => {
     const catalogRes = await assetPacksCatalog(request, ctx);
@@ -601,13 +624,21 @@ async function downloadAssetPack(request, ctx) {
     const allowed = new Set();
     for (const pack of catalog.packs || []) {
       for (const file of pack.files || []) {
-        if (file && file.type === "pack_targz" && typeof file.url === "string" && isAllowedPackOrigin(file.url)) {
+        if (
+          file &&
+          file.type === "pack_targz" &&
+          typeof file.url === "string" &&
+          isAllowedPackOrigin(file.url)
+        ) {
           allowed.add(file.url);
         }
       }
     }
     if (!allowed.has(target)) {
-      return json({ error: "Only allowlisted .tar.gz asset packs from the catalog can be downloaded here." }, 400);
+      return json(
+        { error: "Only allowlisted .tar.gz asset packs from the catalog can be downloaded here." },
+        400,
+      );
     }
     let res;
     try {
@@ -618,7 +649,11 @@ async function downloadAssetPack(request, ctx) {
     if (!res) {
       return json({ error: `Asset pack download redirected outside ${ASSET_PACKS_ORIGIN}` }, 502);
     }
-    if (!res.ok) return json({ error: `Asset pack host answered ${res.status}` }, res.status === 404 ? 404 : 502);
+    if (!res.ok)
+      return json(
+        { error: `Asset pack host answered ${res.status}` },
+        res.status === 404 ? 404 : 502,
+      );
     const rawName = new URL(target).pathname.split("/").pop() || "pack.tar.gz";
     const safeName = rawName.replace(/[^A-Za-z0-9._-]/g, "_");
     const headers = new Headers({
@@ -648,7 +683,10 @@ function safeCatalogAssetUrl(value) {
 async function fetchFlipperCatalog(target, { accept } = {}) {
   let url = target;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error("Flipper Lab catalog request timed out")), UPSTREAM_TIMEOUT_MS);
+  const timer = setTimeout(
+    () => controller.abort(new Error("Flipper Lab catalog request timed out")),
+    UPSTREAM_TIMEOUT_MS,
+  );
   timer?.unref?.();
   try {
     for (let hops = 0; hops <= 3; hops++) {
@@ -675,7 +713,9 @@ async function fetchUpstreamCategories(qs) {
     accept: "application/json",
   });
   if (!catRes || !catRes.ok) {
-    throw new Error(`Flipper Lab category API answered ${catRes ? catRes.status : "invalid redirect"}`);
+    throw new Error(
+      `Flipper Lab category API answered ${catRes ? catRes.status : "invalid redirect"}`,
+    );
   }
   const rawCategories = await catRes.json();
   if (!Array.isArray(rawCategories)) {
@@ -691,7 +731,9 @@ async function fetchUpstreamAppsPage(qs, page) {
     { accept: "application/json" },
   );
   if (!appRes || !appRes.ok) {
-    throw new Error(`Flipper Lab application API answered ${appRes ? appRes.status : "invalid redirect"}`);
+    throw new Error(
+      `Flipper Lab application API answered ${appRes ? appRes.status : "invalid redirect"}`,
+    );
   }
   const batch = await appRes.json();
   if (!Array.isArray(batch)) {
@@ -719,10 +761,18 @@ async function fetchUpstreamCatalog() {
   let expectedAppCount = 0;
   for (const cat of rawCategories) {
     if (!cat || typeof cat !== "object") continue;
-    if (typeof cat._id === "string" && typeof cat.name === "string" && FLIPPER_CATEGORY_SET.has(cat.name)) {
+    if (
+      typeof cat._id === "string" &&
+      typeof cat.name === "string" &&
+      FLIPPER_CATEGORY_SET.has(cat.name)
+    ) {
       categoryById.set(cat._id, cat.name);
     }
-    if (typeof cat.applications === "number" && Number.isFinite(cat.applications) && cat.applications > 0) {
+    if (
+      typeof cat.applications === "number" &&
+      Number.isFinite(cat.applications) &&
+      cat.applications > 0
+    ) {
       expectedAppCount += cat.applications;
     }
   }
@@ -748,7 +798,11 @@ async function fetchUpstreamCatalog() {
     rawApps.push(...lastBatch);
   }
 
-  for (let page = pagePromises.length; lastBatch.length === UPSTREAM_PAGE_LIMIT && page < UPSTREAM_MAX_PAGES; page++) {
+  for (
+    let page = pagePromises.length;
+    lastBatch.length === UPSTREAM_PAGE_LIMIT && page < UPSTREAM_MAX_PAGES;
+    page++
+  ) {
     lastBatch = await fetchUpstreamAppsPage(qs, page);
     rawApps.push(...lastBatch);
   }
@@ -778,7 +832,10 @@ async function fetchUpstreamCatalog() {
       name: typeof cv.name === "string" && cv.name.trim() ? cv.name.trim() : alias,
       category,
       version: typeof cv.version === "string" ? cv.version : "",
-      api_version: typeof cv.current_build?.sdk?.api === "string" ? cv.current_build.sdk.api : FLIPPER_CATALOG_API,
+      api_version:
+        typeof cv.current_build?.sdk?.api === "string"
+          ? cv.current_build.sdk.api
+          : FLIPPER_CATALOG_API,
       description: typeof cv.short_description === "string" ? cv.short_description : "",
       author: typeof item.author === "string" ? item.author : "",
       downloads: Number(item.downloads) || 0,
@@ -854,7 +911,10 @@ function buildCategoryCounts(apps) {
 
 async function fetchReleaseCatalog(rel) {
   const catalogUrl = `https://github.com/${REPO}/releases/download/${encodeURIComponent(rel.tag)}/catalog.json`;
-  const res = await fetch(catalogUrl, { headers: { "user-agent": UA, accept: "application/json" }, redirect: "follow" });
+  const res = await fetch(catalogUrl, {
+    headers: { "user-agent": UA, accept: "application/json" },
+    redirect: "follow",
+  });
   if (!res.ok) {
     const err = new Error(`GitHub answered ${res.status} for catalog.json`);
     err.status = res.status === 404 ? 404 : 502;
@@ -901,7 +961,10 @@ async function fetchLatestReleaseCatalog(origin, env, ctx) {
 
   const data = await full.json();
   const releaseList = Array.isArray(data.releases) ? data.releases : [];
-  const rel = releaseList.find((r) => Array.isArray(r.assets) && r.assets.some((a) => a.name === "catalog.json")) || null;
+  const rel =
+    releaseList.find(
+      (r) => Array.isArray(r.assets) && r.assets.some((a) => a.name === "catalog.json"),
+    ) || null;
   let curatedCatalog = null;
   if (rel) {
     try {
@@ -930,7 +993,11 @@ async function appsCatalog(request, env, ctx) {
       const rel = list.find((r) => r.tag === requestedTag);
       if (!rel) return json({ error: `Release '${requestedTag}' not found.` }, 404, CORS_HEADERS);
       if (!rel.assets?.some((a) => a.name === "catalog.json")) {
-        return json({ error: `Release '${requestedTag}' does not include catalog.json.` }, 404, CORS_HEADERS);
+        return json(
+          { error: `Release '${requestedTag}' does not include catalog.json.` },
+          404,
+          CORS_HEADERS,
+        );
       }
       let catalog;
       try {
@@ -1026,7 +1093,11 @@ async function downloadUpstreamApp(request, env, ctx, versionId, file) {
       return json({ error: `Couldn't reach Flipper Lab catalog: ${e.message}` }, 502, CORS_HEADERS);
     }
     if (!res) {
-      return json({ error: `Upstream app download redirected outside ${FLIPPER_CATALOG_ORIGIN}` }, 502, CORS_HEADERS);
+      return json(
+        { error: `Upstream app download redirected outside ${FLIPPER_CATALOG_ORIGIN}` },
+        502,
+        CORS_HEADERS,
+      );
     }
     if (!res.ok) {
       return json(
@@ -1061,10 +1132,18 @@ async function appDetail(request, env, ctx, uid) {
       return json({ error: `Couldn't reach Flipper Lab catalog: ${e.message}` }, 502, CORS_HEADERS);
     }
     if (!res) {
-      return json({ error: `Upstream app detail redirected outside ${FLIPPER_CATALOG_ORIGIN}` }, 502, CORS_HEADERS);
+      return json(
+        { error: `Upstream app detail redirected outside ${FLIPPER_CATALOG_ORIGIN}` },
+        502,
+        CORS_HEADERS,
+      );
     }
     if (!res.ok) {
-      return json({ error: `Flipper Lab catalog answered ${res.status}` }, res.status === 404 ? 404 : 502, CORS_HEADERS);
+      return json(
+        { error: `Flipper Lab catalog answered ${res.status}` },
+        res.status === 404 ? 404 : 502,
+        CORS_HEADERS,
+      );
     }
     let data;
     try {
@@ -1081,7 +1160,8 @@ async function appDetail(request, env, ctx, uid) {
         uid,
         description: typeof cv.description === "string" ? cv.description : "",
         changelog: typeof cv.changelog === "string" ? cv.changelog : "",
-        source_url: safeHttpUrl(cv.links?.source_code?.uri) || safeHttpUrl(cv.links?.manifest_uri) || null,
+        source_url:
+          safeHttpUrl(cv.links?.source_code?.uri) || safeHttpUrl(cv.links?.manifest_uri) || null,
         size: Number(cv.current_build?.metadata?.length) || 0,
         screenshots,
       },
@@ -1093,11 +1173,18 @@ async function appDetail(request, env, ctx, uid) {
 
 async function downloadApp(request, env, ctx, tag, file) {
   if (!TAG_RE.test(tag) || !FAP_RE.test(file)) {
-    return json({ error: "Only signed .fap assets of Flipware releases can be downloaded here." }, 400, CORS_HEADERS);
+    return json(
+      { error: "Only signed .fap assets of Flipware releases can be downloaded here." },
+      400,
+      CORS_HEADERS,
+    );
   }
   return cached(request, ctx, FILE_TTL, async () => {
     const url = new URL(request.url);
-    const sumsReq = new Request(`${url.origin}/api/download/${encodeURIComponent(tag)}/SHA256SUMS`, { method: "GET" });
+    const sumsReq = new Request(
+      `${url.origin}/api/download/${encodeURIComponent(tag)}/SHA256SUMS`,
+      { method: "GET" },
+    );
     const sumsRes = await download(sumsReq, env, ctx, tag, "SHA256SUMS");
     if (sumsRes.status !== 200) {
       return json(
@@ -1109,7 +1196,10 @@ async function downloadApp(request, env, ctx, tag, file) {
     const sums = parseSums(await sumsRes.text());
     if (!Object.prototype.hasOwnProperty.call(sums, file)) {
       return json(
-        { error: "Only signed .fap assets listed in SHA256SUMS for this Flipware release can be downloaded here." },
+        {
+          error:
+            "Only signed .fap assets listed in SHA256SUMS for this Flipware release can be downloaded here.",
+        },
         400,
         CORS_HEADERS,
       );
@@ -1117,7 +1207,11 @@ async function downloadApp(request, env, ctx, tag, file) {
     const assetUrl = `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(file)}`;
     const res = await fetch(assetUrl, { headers: { "user-agent": UA }, redirect: "follow" });
     if (!res.ok) {
-      return json({ error: `GitHub answered ${res.status} for ${file}` }, res.status === 404 ? 404 : 502, CORS_HEADERS);
+      return json(
+        { error: `GitHub answered ${res.status} for ${file}` },
+        res.status === 404 ? 404 : 502,
+        CORS_HEADERS,
+      );
     }
     const headers = new Headers({
       "content-type": "application/octet-stream",
@@ -1138,7 +1232,10 @@ export async function handleApi(request, env, ctx) {
   }
   if (request.method !== "GET" && request.method !== "HEAD") {
     const allow = isCorsPath(url.pathname) ? "GET, HEAD, OPTIONS" : "GET, HEAD";
-    return json({ error: "Method not allowed" }, 405, { allow, ...(isCorsPath(url.pathname) ? CORS_HEADERS : {}) });
+    return json({ error: "Method not allowed" }, 405, {
+      allow,
+      ...(isCorsPath(url.pathname) ? CORS_HEADERS : {}),
+    });
   }
   if (isDirectoryPath(url.pathname)) return firmwareDirectory(request, env, ctx);
   if (url.pathname === "/api/releases") return releases(request, env, ctx);
@@ -1154,10 +1251,23 @@ export async function handleApi(request, env, ctx) {
   }
   if (url.pathname === "/api/apps") return appsCatalog(request, env, ctx);
   const appDl = /^\/api\/apps\/download\/([^/]+)\/([^/]+)$/.exec(url.pathname);
-  if (appDl) return downloadApp(request, env, ctx, decodeURIComponent(appDl[1]), decodeURIComponent(appDl[2]));
+  if (appDl)
+    return downloadApp(
+      request,
+      env,
+      ctx,
+      decodeURIComponent(appDl[1]),
+      decodeURIComponent(appDl[2]),
+    );
   const upstreamDl = /^\/api\/apps\/upstream\/([^/]+)\/([^/]+)$/.exec(url.pathname);
   if (upstreamDl) {
-    return downloadUpstreamApp(request, env, ctx, decodeURIComponent(upstreamDl[1]), decodeURIComponent(upstreamDl[2]));
+    return downloadUpstreamApp(
+      request,
+      env,
+      ctx,
+      decodeURIComponent(upstreamDl[1]),
+      decodeURIComponent(upstreamDl[2]),
+    );
   }
   const detailMatch = /^\/api\/apps\/detail\/([^/]+)$/.exec(url.pathname);
   if (detailMatch) return appDetail(request, env, ctx, decodeURIComponent(detailMatch[1]));
@@ -1171,7 +1281,8 @@ export async function handleApi(request, env, ctx) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/api/") || isDirectoryPath(url.pathname)) return handleApi(request, env, ctx);
+    if (url.pathname.startsWith("/api/") || isDirectoryPath(url.pathname))
+      return handleApi(request, env, ctx);
     return env.ASSETS.fetch(request);
   },
 };

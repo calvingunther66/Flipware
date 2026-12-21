@@ -332,6 +332,186 @@ static void test_overflow_and_edge_cases(void) {
     printf("[PASS] test_overflow_and_edge_cases\n");
 }
 
+static void test_validate_and_hardened_icon_decode(void) {
+    Compress* comp = compress_alloc(CompressTypeHeatshrink, &compress_config_heatshrink_default);
+    ASSERT_TRUE(comp != NULL, "compress_alloc failed");
+
+    CompressIcon* validator = compress_icon_alloc(COMPRESS_ICON_MAX_DECODED_SIZE);
+    ASSERT_TRUE(validator != NULL, "compress_icon_alloc failed");
+
+    /* Valid 16x16 (32-byte) compressed and uncompressed frames */
+    uint8_t raw_16x16[32];
+    fill_icon_pattern(raw_16x16, sizeof(raw_16x16), 0);
+    uint8_t enc_16x16[96];
+    size_t enc_16x16_size = 0;
+    ASSERT_TRUE(
+        compress_encode(
+            comp, raw_16x16, sizeof(raw_16x16), enc_16x16, sizeof(enc_16x16), &enc_16x16_size),
+        "encode 16x16 failed");
+    ASSERT_TRUE(enc_16x16[0] == 0x01, "expected compressed 16x16 frame");
+    ASSERT_TRUE(
+        compress_icon_validate(
+            validator, enc_16x16, enc_16x16_size, 16, 16, COMPRESS_ICON_MAX_DECODED_SIZE),
+        "valid compressed 16x16 frame must pass validation");
+
+    uint8_t uncomp_16x16[1 + 32];
+    uncomp_16x16[0] = 0x00;
+    memcpy(&uncomp_16x16[1], raw_16x16, sizeof(raw_16x16));
+    ASSERT_TRUE(
+        compress_icon_validate(
+            validator, uncomp_16x16, sizeof(uncomp_16x16), 16, 16, COMPRESS_ICON_MAX_DECODED_SIZE),
+        "valid uncompressed 16x16 frame must pass validation");
+
+    /* Valid 128x64 (1024-byte) compressed and uncompressed frames */
+    uint8_t raw_128x64[COMPRESS_ICON_MAX_DECODED_SIZE];
+    fill_icon_pattern(raw_128x64, sizeof(raw_128x64), 0);
+    uint8_t enc_128x64[COMPRESS_ICON_MAX_DECODED_SIZE + 64];
+    size_t enc_128x64_size = 0;
+    ASSERT_TRUE(
+        compress_encode(
+            comp, raw_128x64, sizeof(raw_128x64), enc_128x64, sizeof(enc_128x64), &enc_128x64_size),
+        "encode 128x64 failed");
+    ASSERT_TRUE(
+        compress_icon_validate(
+            validator, enc_128x64, enc_128x64_size, 128, 64, COMPRESS_ICON_MAX_DECODED_SIZE),
+        "valid compressed 128x64 frame must pass validation");
+
+    uint8_t uncomp_128x64[1 + COMPRESS_ICON_MAX_DECODED_SIZE];
+    uncomp_128x64[0] = 0x00;
+    memcpy(&uncomp_128x64[1], raw_128x64, sizeof(raw_128x64));
+    ASSERT_TRUE(
+        compress_icon_validate(
+            validator,
+            uncomp_128x64,
+            sizeof(uncomp_128x64),
+            128,
+            64,
+            COMPRESS_ICON_MAX_DECODED_SIZE),
+        "valid uncompressed 128x64 frame must pass validation");
+
+    /* Malformed: 4-byte frame claiming compressed_buff_size = 65535 (exact CWE-125 PoC) */
+    uint8_t* poc_frame = malloc(4);
+    poc_frame[0] = 0x01;
+    poc_frame[1] = 0x00;
+    poc_frame[2] = 0xFF;
+    poc_frame[3] = 0xFF;
+    ASSERT_TRUE(
+        !compress_icon_validate(validator, poc_frame, 4, 16, 16, COMPRESS_ICON_MAX_DECODED_SIZE),
+        "oversized compressed_buff_size must be rejected without over-read");
+    free(poc_frame);
+
+    /* Malformed: 3-byte truncated compressed header */
+    uint8_t* trunc_hdr = malloc(3);
+    trunc_hdr[0] = 0x01;
+    trunc_hdr[1] = 0x00;
+    trunc_hdr[2] = 0x00;
+    ASSERT_TRUE(
+        !compress_icon_validate(validator, trunc_hdr, 3, 16, 16, COMPRESS_ICON_MAX_DECODED_SIZE),
+        "3-byte truncated compressed frame must be rejected");
+    free(trunc_hdr);
+
+    /* Malformed: 1-byte truncated uncompressed frame for 128x64 */
+    uint8_t* trunc_uncomp = malloc(1);
+    trunc_uncomp[0] = 0x00;
+    ASSERT_TRUE(
+        !compress_icon_validate(
+            validator, trunc_uncomp, 1, 128, 64, COMPRESS_ICON_MAX_DECODED_SIZE),
+        "1-byte uncompressed frame must be rejected");
+    free(trunc_uncomp);
+
+    /* Malformed: uncompressed frame 1 byte short */
+    ASSERT_TRUE(
+        !compress_icon_validate(
+            validator,
+            uncomp_16x16,
+            sizeof(uncomp_16x16) - 1,
+            16,
+            16,
+            COMPRESS_ICON_MAX_DECODED_SIZE),
+        "uncompressed frame 1 byte short must be rejected");
+
+    /* Malformed: zero-length compressed payload */
+    const uint8_t zero_comp[4] = {0x01, 0x00, 0x00, 0x00};
+    ASSERT_TRUE(
+        !compress_icon_validate(
+            validator, zero_comp, sizeof(zero_comp), 16, 16, COMPRESS_ICON_MAX_DECODED_SIZE),
+        "zero-length compressed frame must be rejected when bitmap bytes > 0");
+
+    /* Malformed: compressed payload decodes to fewer bytes than width x height expects */
+    ASSERT_TRUE(
+        !compress_icon_validate(
+            validator, enc_16x16, enc_16x16_size, 128, 64, COMPRESS_ICON_MAX_DECODED_SIZE),
+        "under-decoded compressed frame must be rejected");
+
+    /* Malformed: compressed payload decodes to > max_decoded_size (2048 > 1024) */
+    uint8_t raw_2048[2048];
+    fill_icon_pattern(raw_2048, sizeof(raw_2048), 0);
+    uint8_t enc_2048[2048 + 64];
+    size_t enc_2048_size = 0;
+    ASSERT_TRUE(
+        compress_encode(
+            comp, raw_2048, sizeof(raw_2048), enc_2048, sizeof(enc_2048), &enc_2048_size),
+        "encode 2048 failed");
+    ASSERT_TRUE(enc_2048[0] == 0x01, "expected compressed 2048 payload");
+    ASSERT_TRUE(
+        !compress_icon_validate(
+            validator, enc_2048, enc_2048_size, 128, 64, COMPRESS_ICON_MAX_DECODED_SIZE),
+        "oversized decompressed payload must be rejected");
+
+    /* Malformed: dimensions requiring > max_decoded_size */
+    ASSERT_TRUE(
+        !compress_icon_validate(
+            validator, enc_128x64, enc_128x64_size, 129, 64, COMPRESS_ICON_MAX_DECODED_SIZE),
+        "dimensions exceeding max_decoded_size must be rejected");
+    ASSERT_TRUE(
+        !compress_icon_validate(
+            validator,
+            enc_128x64,
+            enc_128x64_size,
+            UINT16_MAX,
+            UINT16_MAX,
+            COMPRESS_ICON_MAX_DECODED_SIZE),
+        "UINT16_MAX dimensions must be rejected");
+
+    /* Invalid arguments */
+    ASSERT_TRUE(
+        !compress_icon_validate(
+            NULL, enc_16x16, enc_16x16_size, 16, 16, COMPRESS_ICON_MAX_DECODED_SIZE),
+        "NULL instance must be rejected");
+    ASSERT_TRUE(
+        !compress_icon_validate(
+            validator, NULL, enc_16x16_size, 16, 16, COMPRESS_ICON_MAX_DECODED_SIZE),
+        "NULL frame must be rejected");
+    ASSERT_TRUE(
+        !compress_icon_validate(validator, enc_16x16, 0, 16, 16, COMPRESS_ICON_MAX_DECODED_SIZE),
+        "zero frame_size must be rejected");
+    ASSERT_TRUE(
+        !compress_icon_validate(
+            validator, enc_16x16, enc_16x16_size, 0, 16, COMPRESS_ICON_MAX_DECODED_SIZE),
+        "zero width must be rejected");
+    ASSERT_TRUE(
+        !compress_icon_validate(
+            validator, enc_16x16, enc_16x16_size, 16, 0, COMPRESS_ICON_MAX_DECODED_SIZE),
+        "zero height must be rejected");
+
+    /* Hardened compress_icon_decode(): overflowing payload must set *output = NULL without abort */
+    uint8_t* decoded_out = (uint8_t*)0x1;
+    compress_icon_decode(validator, enc_2048, &decoded_out);
+    ASSERT_TRUE(
+        decoded_out == NULL, "compress_icon_decode must set *output = NULL on decode failure");
+
+    /* Decoder remains healthy and reusable for valid icons after a failed decode */
+    compress_icon_decode(validator, enc_128x64, &decoded_out);
+    ASSERT_TRUE(decoded_out != NULL, "subsequent valid compress_icon_decode failed");
+    ASSERT_TRUE(
+        memcmp(decoded_out, raw_128x64, sizeof(raw_128x64)) == 0,
+        "subsequent valid compress_icon_decode output mismatch");
+
+    compress_icon_free(validator);
+    compress_free(comp);
+    printf("[PASS] test_validate_and_hardened_icon_decode\n");
+}
+
 #ifdef WRAP_ALLOCATORS
 static void test_zero_heap_allocations(void) {
     const size_t raw_size = 1024;
@@ -366,6 +546,18 @@ static void test_zero_heap_allocations(void) {
     ASSERT_TRUE(
         g_malloc_calls == 0 && g_calloc_calls == 0 && g_free_calls == 0,
         "compress_icon_decode must perform zero heap allocations/frees");
+
+    /* Verify compress_icon_validate performs zero malloc/calloc/free calls */
+    alloc_counter_reset();
+    for(int i = 0; i < 100; i++) {
+        ASSERT_TRUE(
+            compress_icon_validate(icon, encoded, encoded_size, 128, 64, raw_size),
+            "compress_icon_validate failed");
+    }
+    alloc_counter_stop();
+    ASSERT_TRUE(
+        g_malloc_calls == 0 && g_calloc_calls == 0 && g_free_calls == 0,
+        "compress_icon_validate must perform zero heap allocations/frees");
 
     /* Verify compress_decode performs zero malloc/calloc/free calls */
     alloc_counter_reset();
@@ -483,6 +675,7 @@ static void run_benchmark(void) {
 int main(int argc, char** argv) {
     test_parity_and_icon_decode();
     test_overflow_and_edge_cases();
+    test_validate_and_hardened_icon_decode();
 #ifdef WRAP_ALLOCATORS
     test_zero_heap_allocations();
 #endif

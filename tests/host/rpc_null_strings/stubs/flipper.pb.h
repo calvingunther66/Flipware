@@ -133,4 +133,10 @@ typedef struct {
 } PB_Main;
 
 #define PB_Main_init_default \
-    { 0, PB_CommandStatus_OK, false, 0, {{NULL}}, }
+    {                        \
+        0,                   \
+        PB_CommandStatus_OK, \
+        false,               \
+        0,                   \
+        {{NULL}},            \
+    }

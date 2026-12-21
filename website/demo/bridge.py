@@ -41,10 +41,10 @@ from websockets.exceptions import ConnectionClosed
 KEYS = ("up", "down", "left", "right", "ok", "back")
 LCD_BYTES = 128 * 64 // 8
 FRAME = 0x01
-MAX_MESSAGE = 32            # bytes of a browser's message
-MAX_RATE = 40               # messages a second, a flood is dropped
-SEND_EVERY = 0.05           # s: at most 20 pictures a second, the latest one
-PANEL_WAIT = 90             # s for the emulator's panel socket to appear
+MAX_MESSAGE = 32  # bytes of a browser's message
+MAX_RATE = 40  # messages a second, a flood is dropped
+SEND_EVERY = 0.05  # s: at most 20 pictures a second, the latest one
+PANEL_WAIT = 90  # s for the emulator's panel socket to appear
 
 HOME = pathlib.Path(os.environ.get("FLIPPEREMU_HOME", "/opt/flipperemu"))
 DEVICE = os.environ.get("DEMO_DEVICE", "demo")
@@ -60,8 +60,7 @@ def parse_input(text):
     if not isinstance(text, str) or len(text) > MAX_MESSAGE:
         return None
     parts = text.split()
-    if len(parts) != 2 or parts[0] not in ("press", "release") \
-            or parts[1] not in KEYS:
+    if len(parts) != 2 or parts[0] not in ("press", "release") or parts[1] not in KEYS:
         return None
     return parts[0], parts[1]
 
@@ -107,18 +106,23 @@ class Emulator:
 
     def __init__(self):
         self.reader = self.writer = None
-        self.frame = None           # the latest LCD picture
+        self.frame = None  # the latest LCD picture
         self.backlight = 255
-        self.state = "starting"     # starting running off halted failed
+        self.state = "starting"  # starting running off halted failed
         self.changed = asyncio.Event()
         self.held = set()
         self._task = None
 
     def _launcher(self, *args):
         return asyncio.create_subprocess_exec(
-            str(HOME / "flipperemu"), "-d", DEVICE, *args,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-            cwd=str(HOME))
+            str(HOME / "flipperemu"),
+            "-d",
+            DEVICE,
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            cwd=str(HOME),
+        )
 
     async def _run(self, *args, timeout=240):
         proc = await self._launcher(*args)
@@ -136,12 +140,20 @@ class Emulator:
         try:
             snaps = HOME / "devices" / DEVICE / "snapshots" / SNAPSHOT
             if snaps.exists():
-                await self._run("snapshot", "load", SNAPSHOT, "--headless",
-                                "--detach", "--audio", "none")
+                await self._run(
+                    "snapshot",
+                    "load",
+                    SNAPSHOT,
+                    "--headless",
+                    "--detach",
+                    "--audio",
+                    "none",
+                )
             else:
                 print("no snapshot: booting the firmware from cold", flush=True)
-                await self._run("run", "-f", FIRMWARE, "--headless", "--detach",
-                                "--audio", "none")
+                await self._run(
+                    "run", "-f", FIRMWARE, "--headless", "--detach", "--audio", "none"
+                )
             await self._connect()
         except Exception as e:  # noqa: BLE001
             print(f"emulator did not start: {e}", flush=True)
@@ -156,7 +168,8 @@ class Emulator:
         while True:
             try:
                 self.reader, self.writer = await asyncio.open_unix_connection(
-                    str(path), limit=1 << 20)
+                    str(path), limit=1 << 20
+                )
                 break
             except OSError:
                 if time.monotonic() > end:
@@ -263,8 +276,9 @@ class Session:
                     deadline = now + self.seconds
                 left = deadline - now
                 if left <= 0:
-                    await ws.send(json.dumps({"t": "state", "state": "ended",
-                                              "reason": "time"}))
+                    await ws.send(
+                        json.dumps({"t": "state", "state": "ended", "reason": "time"})
+                    )
                     await ws.close(1000, "time is up")
                     return
                 if emu.state != sent_state:
@@ -316,8 +330,14 @@ async def main():
     session = Session(emulator)
     # The emulator boots while the page connects.
     boot = asyncio.create_task(emulator.start())
-    async with serve(session.handle, "0.0.0.0", PORT, process_request=health,
-                     max_size=MAX_MESSAGE * 4, ping_interval=20) as server:
+    async with serve(
+        session.handle,
+        "0.0.0.0",
+        PORT,
+        process_request=health,
+        max_size=MAX_MESSAGE * 4,
+        ping_interval=20,
+    ) as server:
         print(f"demo bridge on :{PORT}", flush=True)
         try:
             # Nobody comes, or the browser has gone: the end of this container.

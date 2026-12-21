@@ -33,11 +33,54 @@ export function transferFocus(fromEl, toEl) {
   const doc = getDoc(fromEl) || getDoc(toEl);
   const active = doc?.activeElement;
   if (!active) return false;
-  const withinFrom = active === fromEl || (typeof fromEl.contains === "function" && fromEl.contains(active));
+  const withinFrom =
+    active === fromEl || (typeof fromEl.contains === "function" && fromEl.contains(active));
   if (!withinFrom) return false;
   if (!isFocusable(toEl)) return false;
   toEl.focus();
   return true;
+}
+
+function moveFocusOut(el, fallback) {
+  if (!el) return false;
+  const doc = getDoc(el);
+  const active = doc?.activeElement || null;
+  if (!isWithin(el, active)) return false;
+  for (const candidate of resolveFallbacks(fallback)) {
+    if (candidate && !isWithin(el, candidate) && isFocusable(candidate)) {
+      candidate.focus();
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Sets `el.disabled = Boolean(disabled)`. When disabling an element that
+ * currently owns or contains focus, moves focus to the first focusable
+ * fallback (Element, Array<Element>, or getter function) before disabling.
+ * Returns true if focus was moved, false otherwise.
+ */
+export function setDisabledWithFocus(el, disabled, fallback = null) {
+  if (!el) return false;
+  const next = Boolean(disabled);
+  const moved = next ? moveFocusOut(el, fallback) : false;
+  el.disabled = next;
+  return moved;
+}
+
+/**
+ * Sets `el.hidden = Boolean(hidden)`. When hiding an element that currently
+ * owns or contains focus, moves focus to the first focusable fallback
+ * (Element, Array<Element>, or getter function) before hiding.
+ * Returns true if focus was moved, false otherwise.
+ */
+export function setHiddenWithFocus(el, hidden, fallback = null) {
+  if (!el) return false;
+  const next = Boolean(hidden);
+  const moved = next ? moveFocusOut(el, fallback) : false;
+  el.hidden = next;
+  return moved;
 }
 
 /**
@@ -50,7 +93,9 @@ export function captureFocusKey(container) {
   const doc = getDoc(container);
   const active = doc?.activeElement;
   if (!active) return null;
-  const within = active === container || (typeof container.contains === "function" && container.contains(active));
+  const within =
+    active === container ||
+    (typeof container.contains === "function" && container.contains(active));
   if (!within) return null;
   if (active.dataset?.focusKey) return active.dataset.focusKey;
   if (typeof active.getAttribute === "function") {
@@ -145,17 +190,46 @@ export function createDialogFocus({ container = null, fallback = null } = {}) {
     closeListeners.delete(dialog);
   }
 
+  function restoreDialogRecord(
+    dialog,
+    { focusInDialog, fallback: overrideFallback = null, restoreFocus = true } = {},
+  ) {
+    const doc = getDoc(dialog);
+    const record = records.get(dialog);
+    records.delete(dialog);
+    if (!restoreFocus || !focusInDialog || !record) return false;
+
+    if (record.trigger && isFocusable(record.trigger)) {
+      record.trigger.focus();
+      return true;
+    }
+
+    const fallbacks = resolveFallbacks(overrideFallback ?? fallback);
+    return restoreFocusKey(record.container || doc, record.focusKey, fallbacks);
+  }
+
   function attachCloseListener(dialog) {
     if (closeListeners.has(dialog) || typeof dialog.addEventListener !== "function") return;
     const onClose = () => {
       closeListeners.delete(dialog);
       popAnnouncementHost(dialog);
+      const doc = getDoc(dialog);
+      const active = doc?.activeElement || null;
+      const focusInDialog =
+        !active ||
+        active === doc?.body ||
+        active === doc?.documentElement ||
+        isWithin(dialog, active);
+      restoreDialogRecord(dialog, { focusInDialog, restoreFocus: true });
     };
     closeListeners.set(dialog, onClose);
     dialog.addEventListener("close", onClose, { once: true });
   }
 
-  function capture(dialog, { container: overrideContainer = null, trigger = null, focusKey: explicitFocusKey = null } = {}) {
+  function capture(
+    dialog,
+    { container: overrideContainer = null, trigger = null, focusKey: explicitFocusKey = null } = {},
+  ) {
     if (!dialog) return null;
     const doc = getDoc(dialog);
     const preferredContainer = resolveTarget(overrideContainer ?? container);
@@ -209,7 +283,12 @@ export function createDialogFocus({ container = null, fallback = null } = {}) {
     const doc = getDoc(dialog);
     const active = doc?.activeElement || null;
     const focusInDialog =
-      !active || active === doc?.body || active === doc?.documentElement || isWithin(dialog, active);
+      !active ||
+      active === doc?.body ||
+      active === doc?.documentElement ||
+      isWithin(dialog, active);
+
+    detachCloseListener(dialog);
 
     if (typeof dialog.close === "function") {
       if (dialog.open) {
@@ -225,20 +304,13 @@ export function createDialogFocus({ container = null, fallback = null } = {}) {
       dialog.hidden = true;
     }
 
-    detachCloseListener(dialog);
     popAnnouncementHost(dialog);
 
-    const record = records.get(dialog);
-    records.delete(dialog);
-    if (!restoreFocus || !focusInDialog || !record) return false;
-
-    if (record.trigger && isFocusable(record.trigger)) {
-      record.trigger.focus();
-      return true;
-    }
-
-    const fallbacks = resolveFallbacks(overrideFallback ?? fallback);
-    return restoreFocusKey(record.container || doc, record.focusKey, fallbacks);
+    return restoreDialogRecord(dialog, {
+      focusInDialog,
+      fallback: overrideFallback,
+      restoreFocus,
+    });
   }
 
   return { capture, open, close };

@@ -5,8 +5,9 @@
 #include <stdio.h>
 #include <string.h>
 
-#define UV_PIN_MIN_LEN 4U
-#define UV_PIN_MAX_LEN 8U
+#define UV_PIN_MIN_LEN                 4U
+#define UV_PIN_MAX_LEN                 8U
+#define U2F_VIEW_PROMPT_TEXT_MAX_WIDTH 120U
 
 struct U2fView {
     View* view;
@@ -25,19 +26,28 @@ typedef struct {
     bool uv_retry_warning;
 } U2fModel;
 
+static void u2f_view_draw_fitted_line(Canvas* canvas, int32_t y, const char* text) {
+    if(!text || !text[0]) return;
+    FuriString* fitted = furi_string_alloc_set_str(text);
+    elements_string_fit_width(canvas, fitted, U2F_VIEW_PROMPT_TEXT_MAX_WIDTH);
+    canvas_draw_str_aligned(canvas, 64, y, AlignCenter, AlignTop, furi_string_get_cstr(fitted));
+    furi_string_free(fitted);
+}
+
+static void u2f_view_draw_back_hint(Canvas* canvas, const char* label) {
+    canvas_draw_icon(canvas, 0, 54, &I_Pin_back_arrow_10x8);
+    canvas_draw_str_aligned(canvas, 12, 61, AlignLeft, AlignBottom, label);
+}
+
 static void
     u2f_view_draw_prompt(Canvas* canvas, const char* title, const char* line1, const char* line2) {
     canvas_set_font(canvas, FontPrimary);
     canvas_draw_str_aligned(canvas, 64, 4, AlignCenter, AlignTop, title);
 
     canvas_set_font(canvas, FontSecondary);
-    if(line1 && line1[0]) {
-        canvas_draw_str_aligned(canvas, 64, 20, AlignCenter, AlignTop, line1);
-    }
-    if(line2 && line2[0]) {
-        canvas_draw_str_aligned(canvas, 64, 33, AlignCenter, AlignTop, line2);
-    }
-    elements_button_left(canvas, "Deny");
+    u2f_view_draw_fitted_line(canvas, 20, line1);
+    u2f_view_draw_fitted_line(canvas, 33, line2);
+    u2f_view_draw_back_hint(canvas, "Deny");
     elements_button_center(canvas, "OK");
 }
 
@@ -72,7 +82,7 @@ static void u2f_view_draw_callback(Canvas* canvas, void* _model) {
             snprintf(warn, sizeof(warn), "Wrong PIN! (%u left)", (unsigned)model->uv_retries);
             canvas_draw_str_aligned(canvas, 64, 18, AlignCenter, AlignTop, warn);
         } else if(model->rp_id[0]) {
-            canvas_draw_str_aligned(canvas, 64, 18, AlignCenter, AlignTop, model->rp_id);
+            u2f_view_draw_fitted_line(canvas, 18, model->rp_id);
         }
 
         char dots[32] = {0};
@@ -85,7 +95,7 @@ static void u2f_view_draw_callback(Canvas* canvas, void* _model) {
         canvas_draw_str_aligned(canvas, 64, 32, AlignCenter, AlignTop, dots);
 
         canvas_set_font(canvas, FontSecondary);
-        elements_button_left(canvas, model->uv_len > 0 ? "Del" : "Deny");
+        u2f_view_draw_back_hint(canvas, model->uv_len > 0 ? "Del" : "Deny");
         elements_button_center(canvas, model->uv_len >= UV_PIN_MIN_LEN ? "Hold OK" : "4-8 keys");
         return;
     }

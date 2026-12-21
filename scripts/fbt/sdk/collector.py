@@ -1,4 +1,3 @@
-from typing import List
 from .hashes import gnu_sym_hash
 
 from cxxheaderparser.parser import CxxParser
@@ -197,7 +196,7 @@ class SdkCxxVisitor:
     def on_typedef(self, state: State, typedef: Typedef) -> None:
         pass
 
-    def on_using_namespace(self, state: State, namespace: List[str]) -> None:
+    def on_using_namespace(self, state: State, namespace: list[str]) -> None:
         pass
 
     def on_using_alias(self, state: State, using: UsingAlias) -> None:

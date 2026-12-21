@@ -8,26 +8,59 @@
   <link rel="icon" href="/img/favicon.png">
   <link rel="stylesheet" href="/style.css">
   <script src="/analytics.js"></script>
+  <script type="module" src="/js/nav.js"></script>
 </head>
 <body class="docs-page">
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top">
     <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
-    <nav aria-label="Primary">
-      <a href="/update/">Install</a>
-      <a href="/apps/">Apps</a>
-      <a href="/files/">Files</a>
-      <a href="/pulse-plotter/">Pulse Plotter</a>
-      <a href="/cli/">CLI</a>
-      <a href="/nfc/">NFC</a>
-      <a href="/asset-packs/">Asset Packs</a>
-      <a href="/paint/">Paint</a>
-      <a href="/demo/">Demo</a>
-      <a href="/vgm/">VGM Viewer</a>
-      <a href="/#features">Features</a>
-      <a href="/releases/">Releases</a>
-      <a href="/docs/" aria-current="page">Docs</a>
-      <a href="/faq/">FAQ</a>
+    <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav">
+      <svg class="nav-toggle-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square">
+        <path d="M2 4h12M2 8h12M2 12h12"></path>
+      </svg>
+      <span class="nav-toggle-label">Menu</span>
+    </button>
+    <nav id="primary-nav" aria-label="Primary">
+      <a href="/update/" data-cta="nav_install">Install</a>
+      <div class="nav-tools">
+        <button type="button" class="nav-tools-btn" id="nav-tools-btn" aria-expanded="false" aria-controls="nav-tools-menu">
+          <span>Tools</span>
+          <svg class="nav-tools-chevron" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square">
+            <path d="M2.5 4.5L6 8L9.5 4.5"></path>
+          </svg>
+        </button>
+        <div class="nav-tools-panel" id="nav-tools-menu" aria-labelledby="nav-tools-btn" hidden>
+          <div class="nav-tools-grid">
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Device &amp; Files</p>
+              <ul class="nav-tools-list">
+                <li><a href="/apps/" data-cta="nav_apps">Apps</a><span class="nav-tool-desc">Browse ABI-matched .fap catalog</span></li>
+                <li><a href="/files/" data-cta="nav_files">Files</a><span class="nav-tool-desc">Manage SD card files over USB</span></li>
+                <li><a href="/cli/" data-cta="nav_cli">CLI</a><span class="nav-tool-desc">Interactive serial terminal</span></li>
+                <li><a href="/asset-packs/" data-cta="nav_asset_packs">Asset Packs</a><span class="nav-tool-desc">Install custom icons and fonts</span></li>
+              </ul>
+            </div>
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Signals &amp; Hardware</p>
+              <ul class="nav-tools-list">
+                <li><a href="/pulse-plotter/" data-cta="nav_pulse_plotter">Pulse Plotter</a><span class="nav-tool-desc">Inspect Sub-GHz and IR waveforms</span></li>
+                <li><a href="/nfc/" data-cta="nav_nfc">NFC</a><span class="nav-tool-desc">Read and decode NFC dumps</span></li>
+                <li><a href="/vgm/" data-cta="nav_vgm">VGM Viewer</a><span class="nav-tool-desc">Live USB display stream</span></li>
+              </ul>
+            </div>
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Creative &amp; Sandbox</p>
+              <ul class="nav-tools-list">
+                <li><a href="/paint/" data-cta="nav_paint">Paint</a><span class="nav-tool-desc">Draw 128x64 Flipper graphics</span></li>
+                <li><a href="/demo/" data-cta="nav_demo">Demo</a><span class="nav-tool-desc">Try Flipware in your browser</span></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+      <a href="/releases/" data-cta="nav_releases">Releases</a>
+      <a href="/docs/" data-cta="nav_docs" aria-current="page">Docs</a>
+      <a href="/faq/" data-cta="nav_faq">FAQ</a>
       <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
     </nav>
   </header>
@@ -42,7 +75,7 @@
           </svg>
           <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
             aria-label="Search docs, tools, and guides"
-            placeholder="Search docs, tools, and guides... (Ctrl+K)">
+            placeholder="Search docs, tools, and guides...">
           <kbd class="docs-search-kbd" aria-hidden="true">Ctrl+K</kbd>
         </div>
         <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
@@ -53,6 +86,7 @@
         <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
         <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
         <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Contributor" aria-pressed="false">Contributor</button>
         <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
       </div>
       <div id="docs-search-results" class="docs-search-results" hidden></div>
@@ -71,6 +105,7 @@
             <li><a href="/update/">Install</a></li>
             <li><a href="/apps/">Apps catalog</a></li>
             <li><a href="/files/">File manager</a></li>
+            <li><a href="/pulse-plotter/">Pulse Plotter</a></li>
             <li><a href="/cli/">Serial CLI</a></li>
             <li><a href="/nfc/">NFC Mfkey32</a></li>
             <li><a href="/asset-packs/">Asset packs</a></li>
@@ -95,17 +130,24 @@
           <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
             <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
           </button>
-          <ul id="group-reference" class="docs-nav-list docs-nav-mono">
-            <li><a href="/docs/passkey-security/">PasskeySecurity.md</a></li>
-            <li><a href="/docs/ota/">OTA.md</a></li>
-            <li><a href="/docs/expansion-modules/">ExpansionModules.md</a></li>
-            <li><a href="/docs/app-manifests/">AppManifests.md</a></li>
-            <li><a href="/docs/apps-on-sd-card/">AppsOnSDCard.md</a></li>
-            <li><a href="/docs/fbt/">fbt.md</a></li>
-            <li><a href="/docs/subghz-supported-systems/">SubGHzSupportedSystems.md</a></li>
-            <li><a href="/docs/module-slots/">ModuleSlots.md</a></li>
-            <li><a href="/docs/firmware-bug-triage/">FirmwareBugTriage.md</a></li>
-            <li><a href="/docs/upstream-sync/">UpstreamSync.md</a></li>
+          <ul id="group-reference" class="docs-nav-list">
+            <li><a href="/docs/passkey-security/">Passkey security</a></li>
+            <li><a href="/docs/ota/">OTA updates</a></li>
+            <li><a href="/docs/expansion-modules/">Expansion modules</a></li>
+            <li><a href="/docs/app-manifests/">App manifests (FAM)</a></li>
+            <li><a href="/docs/apps-on-sd-card/">Apps on SD card (FAP)</a></li>
+            <li><a href="/docs/fbt/">Flipper Build Tool (fbt)</a></li>
+            <li><a href="/docs/subghz-supported-systems/">Sub-GHz supported systems</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="contributor" aria-expanded="false" aria-controls="group-contributor">
+            <span>Contributor</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-contributor" class="docs-nav-list" hidden>
+            <li><a href="/docs/module-slots/">Module slots</a></li>
+            <li><a href="/docs/firmware-bug-triage/">Firmware bug triage</a></li>
+            <li><a href="/docs/upstream-sync/">Upstream sync</a></li>
           </ul>
         </div>
       </aside>
@@ -132,7 +174,7 @@
 <ul>
 <li><strong>Charge the Flipper</strong> to at least 50%. An update that loses power halfway can leave it needing recovery.</li>
 <li><strong>Copy your SD card to your computer</strong> if it holds anything you would miss. The update leaves your own files alone (see <a href="#what-the-update-changes">What the update changes</a>), but a backup costs two minutes.</li>
-<li><strong>Optional: check the download</strong> (releases from <code>flpw-002</code> on). Put <code>SHA256SUMS</code> next to the files and run <code>sha256sum --check --ignore-missing SHA256SUMS</code> (on a Mac: <code>shasum -a 256 -c SHA256SUMS --ignore-missing</code>).</li>
+<li><strong>Optional: verify the download</strong> (releases from <code>flpw-002</code> on). Put <code>SHA256SUMS</code> next to the files and run <code>sha256sum --check --ignore-missing SHA256SUMS</code> (on a Mac: <code>shasum -a 256 -c SHA256SUMS --ignore-missing</code>). To also cryptographically verify that a release archive, <code>.fap</code> app, or <code>flipware-auth</code> package came from an official <code>calvingunther66/Flipware</code> GitHub Actions build, run <code>gh attestation verify &lt;file&gt; --owner calvingunther66</code> (for example, <code>gh attestation verify flipper-z-f7-update-&lt;tag&gt;.tgz --owner calvingunther66</code>).</li>
 <li>Flipware is built for the Flipper Zero (hardware target <code>f7</code>). There is no package for other devices.</li>
 </ul>
 <h2 id="install-on-mobile-ios-android-bluetooth">Install on mobile (iOS &amp; Android, Bluetooth)<a class="heading-anchor" href="#install-on-mobile-ios-android-bluetooth" aria-label="Link to section: Install on mobile (iOS &amp; Android, Bluetooth)"><span aria-hidden="true">#</span></a></h2>
@@ -153,7 +195,7 @@
 </ol>
 <h3 id="subscribe-to-the-update-channel-directoryjson">Subscribe to the update channel (<code>directory.json</code>)<a class="heading-anchor" href="#subscribe-to-the-update-channel-directoryjson" aria-label="Link to section: Subscribe to the update channel (directory.json)"><span aria-hidden="true">#</span></a></h3>
 <p>qFlipper and custom updaters that support the Flipper update directory format can subscribe directly to Flipware&#39;s <code>release</code> and <code>development</code> channels using:</p>
-<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">text</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-1" data-copy-label="Subscribe to the update channel (directory.json) text code block">Copy</button></div><pre tabindex="0" role="group" aria-label="Subscribe to the update channel (directory.json) text code block"><code id="doc-code-1">https://flipware-fw.dev/firmware/directory.json</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>
+<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">text</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-1" data-copy-label="Subscribe to the update channel (directory.json) text code block" aria-label="Copy Subscribe to the update channel (directory.json) text code block">Copy</button></div><pre tabindex="0" role="group" aria-label="Subscribe to the update channel (directory.json) text code block"><code id="doc-code-1">https://flipware-fw.dev/firmware/directory.json</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>
 <p>(Also available at <code>https://flipware-fw.dev/directory.json</code>.)</p>
 <h2 id="install-from-the-sd-card">Install from the SD card<a class="heading-anchor" href="#install-from-the-sd-card" aria-label="Link to section: Install from the SD card"><span aria-hidden="true">#</span></a></h2>
 <p>For when you have no computer handy, or qFlipper will not talk to the Flipper.</p>
@@ -168,7 +210,7 @@
 <blockquote><p><strong>Stock VGM compatibility:</strong> You do not need to flash the VGM just to mirror your Flipper screen over HDMI. Stock VGM firmware (<code>0.1.0</code>) continues to work with Flipware for standard HDMI mirroring over RPC, while USB display streaming and coprocessor offload require Flipware VGM firmware.</p></blockquote>
 <ol>
 <li>Download <code>flipware-vgm-&lt;tag&gt;.uf2</code> (and optionally <code>SHA256SUMS</code>) from the <a href="https://github.com/calvingunther66/Flipware/releases/latest">latest Flipware release</a> or directly from <a href="https://flipware-fw.dev/vgm/">flipware-fw.dev/vgm</a>.</li>
-<li><strong>Optional: check the download.</strong> Put <code>SHA256SUMS</code> in the same folder as the <code>.uf2</code> file and run <code>sha256sum --check --ignore-missing SHA256SUMS</code> (on a Mac: <code>shasum -a 256 -c SHA256SUMS --ignore-missing</code>).</li>
+<li><strong>Optional: verify the download.</strong> Put <code>SHA256SUMS</code> in the same folder as the <code>.uf2</code> file and run <code>sha256sum --check --ignore-missing SHA256SUMS</code> (on a Mac: <code>shasum -a 256 -c SHA256SUMS --ignore-missing</code>), and verify official CI build provenance with <code>gh attestation verify flipware-vgm-&lt;tag&gt;.uf2 --owner calvingunther66</code>.</li>
 <li>Disconnect the Video Game Module from your Flipper Zero (or turn the Flipper off).</li>
 <li>Put the Video Game Module into <strong>BOOTSEL</strong> mode: hold down the <strong>BOOT</strong> button on the module, plug it into your computer with a USB-C data cable, and release the button once a removable USB drive named <strong><code>RPI-RP2</code></strong> appears.</li>
 <li>Copy <code>flipware-vgm-&lt;tag&gt;.uf2</code> onto the <strong><code>RPI-RP2</code></strong> drive. The module flashes the firmware and reboots automatically (the <code>RPI-RP2</code> drive disconnects when flashing finishes).</li>
@@ -225,7 +267,7 @@
       <aside class="docs-toc" aria-label="On this page">
         <h2 class="docs-toc-heading">On this page</h2>
         <nav aria-label="Table of contents">
-          <a href="#overview" class="active">Overview</a>
+          <a href="#overview" class="active" aria-current="location">Overview</a>
           <a href="#before-you-start">Before you start</a>
           <a href="#install-on-mobile-ios-android-bluetooth">Install on mobile (iOS &amp; Android, Bluetooth)</a>
           <a href="#install-with-qflipper">Install with qFlipper</a>

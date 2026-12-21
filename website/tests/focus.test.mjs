@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import {
   transferFocus,
+  setDisabledWithFocus,
+  setHiddenWithFocus,
   captureFocusKey,
   restoreFocusKey,
   isFocusable,
@@ -313,7 +315,11 @@ test("createDialogFocus mounts modal live regions on open and pops on close even
     assert.ok(dlg.querySelector('[role="status"][aria-live="polite"]'));
     dlg.removeAttribute("open");
     dlg.dispatchEvent(new window.Event("close"));
-    assert.equal(dlg.querySelector('[role="status"]'), null, "native close event cleans up modal live regions");
+    assert.equal(
+      dlg.querySelector('[role="status"]'),
+      null,
+      "native close event cleans up modal live regions",
+    );
 
     announcePolite("After native Escape");
     assert.equal(bodyPolite.textContent, "After native Escape");
@@ -380,3 +386,117 @@ test("createDialogFocus restores explicit focusKey or fallback when opened with 
   assert.notEqual(doc.activeElement, fallbackSearch);
 });
 
+test("setDisabledWithFocus and setHiddenWithFocus move focus before disabling/hiding without stealing external focus", () => {
+  const doc = makeDom(`
+    <div id="panel">
+      <button id="btn-a">A</button>
+      <button id="btn-b">B</button>
+      <button id="btn-disabled" disabled>Disabled</button>
+      <button id="btn-hidden" hidden>Hidden</button>
+    </div>
+    <button id="outside">Outside</button>
+  `);
+  const panel = doc.getElementById("panel");
+  const btnA = doc.getElementById("btn-a");
+  const btnB = doc.getElementById("btn-b");
+  const btnDisabled = doc.getElementById("btn-disabled");
+  const btnHidden = doc.getElementById("btn-hidden");
+  const outside = doc.getElementById("outside");
+
+  // Disabling focused button skips non-focusable and self candidates, moves to btnB
+  btnA.focus();
+  assert.equal(setDisabledWithFocus(btnA, true, [btnA, btnDisabled, btnHidden, btnB]), true);
+  assert.equal(btnA.disabled, true);
+  assert.equal(doc.activeElement, btnB);
+
+  // Enabling does not move focus
+  assert.equal(setDisabledWithFocus(btnA, false, btnB), false);
+  assert.equal(btnA.disabled, false);
+  assert.equal(doc.activeElement, btnB);
+
+  // Disabling when focus is outside does not steal focus
+  outside.focus();
+  assert.equal(setDisabledWithFocus(btnA, true, btnB), false);
+  assert.equal(btnA.disabled, true);
+  assert.equal(doc.activeElement, outside);
+
+  // Hiding container while descendant is focused moves focus to getter fallback
+  btnB.focus();
+  assert.equal(
+    setHiddenWithFocus(panel, true, () => [btnB, outside]),
+    true,
+  );
+  assert.equal(panel.hidden, true);
+  assert.equal(doc.activeElement, outside);
+
+  // Unhiding does not steal focus
+  assert.equal(setHiddenWithFocus(panel, false, btnB), false);
+  assert.equal(panel.hidden, false);
+  assert.equal(doc.activeElement, outside);
+});
+
+test("createDialogFocus restores focus on native close event (Escape dismissal) without stealing external focus", () => {
+  const dom = new JSDOM(
+    `<!doctype html><html><body>
+      <div id="list">
+        <button id="trigger" data-focus-key="item:1">Open</button>
+      </div>
+      <button id="fallback">Fallback</button>
+      <input id="outside" type="text">
+      <dialog id="dlg"><button id="dlg-cancel">Cancel</button></dialog>
+    </body></html>`,
+    { url: "https://flipware-fw.dev/" },
+  );
+  const { window } = dom;
+  const doc = window.document;
+  const list = doc.getElementById("list");
+  const trigger = doc.getElementById("trigger");
+  const fallback = doc.getElementById("fallback");
+  const outside = doc.getElementById("outside");
+  const dlg = doc.getElementById("dlg");
+  const dlgCancel = doc.getElementById("dlg-cancel");
+
+  const dialogFocus = createDialogFocus({
+    container: () => list,
+    fallback: () => [fallback],
+  });
+
+  // 1. Native close event after browser resets focus to body restores connected trigger
+  trigger.focus();
+  dialogFocus.open(dlg);
+  dlgCancel.focus();
+  dlg.removeAttribute("open");
+  dlgCancel.blur();
+  assert.equal(doc.activeElement, doc.body);
+  dlg.dispatchEvent(new window.Event("close"));
+  assert.equal(doc.activeElement, trigger);
+
+  // 2. Native close event after trigger detached restores by data-focus-key
+  trigger.focus();
+  dialogFocus.open(dlg);
+  dlgCancel.focus();
+  list.innerHTML = `<button id="trigger-rebuilt" data-focus-key="item:1">Open</button>`;
+  dlg.removeAttribute("open");
+  dlg.dispatchEvent(new window.Event("close"));
+  assert.equal(doc.activeElement, doc.getElementById("trigger-rebuilt"));
+
+  // 3. Native close event after key removed falls back to fallback button
+  doc.getElementById("trigger-rebuilt").focus();
+  dialogFocus.open(dlg);
+  dlgCancel.focus();
+  list.innerHTML = "";
+  dlg.removeAttribute("open");
+  dlgCancel.blur();
+  dlg.dispatchEvent(new window.Event("close"));
+  assert.equal(doc.activeElement, fallback);
+
+  // 4. Native close event does not steal focus when user focused an external control
+  fallback.focus();
+  dialogFocus.open(dlg);
+  outside.focus();
+  dlg.removeAttribute("open");
+  dlg.dispatchEvent(new window.Event("close"));
+  assert.equal(doc.activeElement, outside);
+
+  window.close();
+});

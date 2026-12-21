@@ -120,7 +120,11 @@ export class MockFlipper {
     const n = this.opts.chunkOut;
     for (let i = 0; i < b.length; i += n) {
       const piece = b.slice(i, i + n);
-      setImmediate(() => this.listeners.forEach((cb) => cb(piece)));
+      setImmediate(() => {
+        this.listeners.forEach((cb) => {
+          cb(piece);
+        });
+      });
     }
   }
 
@@ -186,10 +190,17 @@ export class MockFlipper {
           ["hardware_region", String(this.opts.region)],
           ["firmware_origin_fork", this.opts.firmware_origin_fork ?? this.opts.firmwareOrigin],
           ["firmware_version", this.opts.firmware_version ?? this.opts.firmwareVersion],
-          ["firmware_api_major", String(this.opts.firmware_api_major ?? this.opts.firmwareApiMajor)],
-          ["firmware_api_minor", String(this.opts.firmware_api_minor ?? this.opts.firmwareApiMinor)],
+          [
+            "firmware_api_major",
+            String(this.opts.firmware_api_major ?? this.opts.firmwareApiMajor),
+          ],
+          [
+            "firmware_api_minor",
+            String(this.opts.firmware_api_minor ?? this.opts.firmwareApiMinor),
+          ],
         ];
-        if (this.opts.firmwareBuildDate) kv.push(["firmware_build_date", this.opts.firmwareBuildDate]);
+        if (this.opts.firmwareBuildDate)
+          kv.push(["firmware_build_date", this.opts.firmwareBuildDate]);
         if (this.opts.radioAlive === true) {
           kv.push(
             ["radio_alive", "true"],
@@ -201,22 +212,31 @@ export class MockFlipper {
         } else if (this.opts.radioAlive === false) {
           kv.push(["radio_alive", "false"]);
         }
-        kv.forEach(([key, value], i) =>
-          this._reply(id, { systemDeviceInfoResponse: { key, value } }, { hasNext: i < kv.length - 1 })
-        );
+        kv.forEach(([key, value], i) => {
+          this._reply(
+            id,
+            { systemDeviceInfoResponse: { key, value } },
+            { hasNext: i < kv.length - 1 },
+          );
+        });
         return;
       }
       case "systemPowerInfoRequest": {
-        if (this.opts.powerInfoNotImplemented) return this._reply(id, undefined, { status: 3 /* NOT_IMPLEMENTED */ });
+        if (this.opts.powerInfoNotImplemented)
+          return this._reply(id, undefined, { status: 3 /* NOT_IMPLEMENTED */ });
         const kv = [
           ["charge_level", String(this.opts.batteryLevel)],
           ["charge_state", String(this.opts.chargeState)],
           ["battery_health", "99"],
           ["battery_cycles", "42"],
         ];
-        kv.forEach(([key, value], i) =>
-          this._reply(id, { systemPowerInfoResponse: { key, value } }, { hasNext: i < kv.length - 1 })
-        );
+        kv.forEach(([key, value], i) => {
+          this._reply(
+            id,
+            { systemPowerInfoResponse: { key, value } },
+            { hasNext: i < kv.length - 1 },
+          );
+        });
         return;
       }
       case "systemProtobufVersionRequest":
@@ -235,16 +255,25 @@ export class MockFlipper {
         if (p === "/int" || p.startsWith("/int/")) {
           if (this.opts.intFail) return this._reply(id, undefined, { status: STATUS.NOT_READY });
           return this._reply(id, {
-            storageInfoResponse: { totalSpace: this.opts.intTotal, freeSpace: this.opts.intFreeSpace ?? this.opts.intFree },
+            storageInfoResponse: {
+              totalSpace: this.opts.intTotal,
+              freeSpace: this.opts.intFreeSpace ?? this.opts.intFree,
+            },
           });
         }
         if (!this.opts.sd) return this._reply(id, undefined, { status: STATUS.NOT_READY });
-        return this._reply(id, { storageInfoResponse: { totalSpace: this.opts.totalSpace, freeSpace: this.opts.freeSpace } });
+        return this._reply(id, {
+          storageInfoResponse: { totalSpace: this.opts.totalSpace, freeSpace: this.opts.freeSpace },
+        });
       }
       case "storageStatRequest": {
         const p = m.storageStatRequest.path;
-        if (this.dirs.has(p)) return this._reply(id, { storageStatResponse: { file: { type: 1, name: p } } });
-        if (this.files.has(p)) return this._reply(id, { storageStatResponse: { file: { type: 0, name: p, size: this.files.get(p).length } } });
+        if (this.dirs.has(p))
+          return this._reply(id, { storageStatResponse: { file: { type: 1, name: p } } });
+        if (this.files.has(p))
+          return this._reply(id, {
+            storageStatResponse: { file: { type: 0, name: p, size: this.files.get(p).length } },
+          });
         return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
       }
       case "storageListRequest": {
@@ -301,7 +330,11 @@ export class MockFlipper {
         // Split across multiple responses (2 per message) to exercise has_next handling.
         for (let i = 0; i < entries.length; i += 2) {
           const slice = entries.slice(i, i + 2);
-          this._reply(id, { storageListResponse: { file: slice } }, { hasNext: i + 2 < entries.length });
+          this._reply(
+            id,
+            { storageListResponse: { file: slice } },
+            { hasNext: i + 2 < entries.length },
+          );
         }
         return;
       }
@@ -311,11 +344,17 @@ export class MockFlipper {
         const data = this.files.get(p);
         if (!data) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
         if (!data.length) {
-          return this._reply(id, { storageReadResponse: { file: { type: 0, data: new Uint8Array(0) } } });
+          return this._reply(id, {
+            storageReadResponse: { file: { type: 0, data: new Uint8Array(0) } },
+          });
         }
         for (let off = 0; off < data.length; off += 512) {
           const chunk = data.subarray(off, off + 512);
-          this._reply(id, { storageReadResponse: { file: { type: 0, data: chunk } } }, { hasNext: off + 512 < data.length });
+          this._reply(
+            id,
+            { storageReadResponse: { file: { type: 0, data: chunk } } },
+            { hasNext: off + 512 < data.length },
+          );
         }
         return;
       }
@@ -346,7 +385,8 @@ export class MockFlipper {
       }
       case "storageRenameRequest": {
         const { oldPath, newPath } = m.storageRenameRequest;
-        if (!oldPath || !newPath) return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
+        if (!oldPath || !newPath)
+          return this._reply(id, undefined, { status: STATUS.INVALID_PARAMETERS });
         if (!isAscii(newPath)) return this._reply(id, undefined, { status: STATUS.INVALID_NAME });
         if (this.files.has(newPath) || this.dirs.has(newPath)) {
           return this._reply(id, undefined, { status: STATUS.EXIST });
@@ -384,7 +424,9 @@ export class MockFlipper {
         if (this.opts.backupCreateError) {
           const errStatus =
             typeof this.opts.backupCreateError === "string"
-              ? this.Main.root.lookupEnum("PB.CommandStatus").values[this.opts.backupCreateError] ?? STATUS.ERROR
+              ? (this.Main.root.lookupEnum("PB.CommandStatus").values[
+                  this.opts.backupCreateError
+                ] ?? STATUS.ERROR)
               : this.opts.backupCreateError;
           return this._reply(id, undefined, { status: errStatus });
         }
@@ -396,7 +438,8 @@ export class MockFlipper {
           if (d.startsWith("/int/")) entries.push({ name: d.slice("/int/".length), type: "dir" });
         }
         for (const [f, data] of this.files) {
-          if (f.startsWith("/int/")) entries.push({ name: f.slice("/int/".length), type: "file", data });
+          if (f.startsWith("/int/"))
+            entries.push({ name: f.slice("/int/".length), type: "file", data });
         }
         this.files.set(archivePath, tar(entries));
         return this._reply(id);
@@ -406,7 +449,9 @@ export class MockFlipper {
         if (this.opts.backupRestoreError) {
           const errStatus =
             typeof this.opts.backupRestoreError === "string"
-              ? this.Main.root.lookupEnum("PB.CommandStatus").values[this.opts.backupRestoreError] ?? STATUS.ERROR
+              ? (this.Main.root.lookupEnum("PB.CommandStatus").values[
+                  this.opts.backupRestoreError
+                ] ?? STATUS.ERROR)
               : this.opts.backupRestoreError;
           return this._reply(id, undefined, { status: errStatus });
         }
@@ -442,14 +487,19 @@ export class MockFlipper {
         if (this.opts.tarExtractError) {
           const errStatus =
             typeof this.opts.tarExtractError === "string"
-              ? this.Main.root.lookupEnum("PB.CommandStatus").values[this.opts.tarExtractError] ?? STATUS.ERROR
+              ? (this.Main.root.lookupEnum("PB.CommandStatus").values[this.opts.tarExtractError] ??
+                STATUS.ERROR)
               : this.opts.tarExtractError;
           return this._reply(id, undefined, { status: errStatus });
         }
         this.extracted.push({ tarPath, outPath });
         if (this.opts.onTarExtract) {
           this.opts.onTarExtract({ tarPath, outPath, flipper: this });
-        } else if (tarPath.endsWith(".tgz") || tarPath.endsWith(".tar.gz") || tarPath.endsWith(".tar")) {
+        } else if (
+          tarPath.endsWith(".tgz") ||
+          tarPath.endsWith(".tar.gz") ||
+          tarPath.endsWith(".tar")
+        ) {
           try {
             const raw = this.files.get(tarPath);
             const isGz = raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b;
@@ -484,7 +534,8 @@ export class MockFlipper {
           return this._reply(id, undefined, { status: STATUS.NOT_READY });
         }
         if (this.dirs.has(p)) return this._reply(id, undefined, { status: STATUS.EXIST });
-        if (!this.dirs.has(path.posix.dirname(p))) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
+        if (!this.dirs.has(path.posix.dirname(p)))
+          return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
         this.dirs.add(p);
         return this._reply(id);
       }
@@ -529,13 +580,20 @@ export class MockFlipper {
       case "storageMd5sumRequest": {
         const f = this.files.get(m.storageMd5sumRequest.path);
         if (!f) return this._reply(id, undefined, { status: STATUS.NOT_EXIST });
-        return this._reply(id, { storageMd5sumResponse: { md5sum: createHash("md5").update(f).digest("hex") } });
+        return this._reply(id, {
+          storageMd5sumResponse: { md5sum: createHash("md5").update(f).digest("hex") },
+        });
       }
       case "systemUpdateRequest": {
         const p = m.systemUpdateRequest.updateManifest;
         this.updateRequested = p;
-        const code = this.opts.updateResult !== null ? this.opts.updateResult : this.files.has(p) ? 0 : 2;
-        return this._reply(id, { systemUpdateResponse: { code } }, { status: code === 0 ? 0 : STATUS.INVALID_PARAMETERS });
+        const code =
+          this.opts.updateResult !== null ? this.opts.updateResult : this.files.has(p) ? 0 : 2;
+        return this._reply(
+          id,
+          { systemUpdateResponse: { code } },
+          { status: code === 0 ? 0 : STATUS.INVALID_PARAMETERS },
+        );
       }
       case "systemRebootRequest":
         this.rebooted = m.systemRebootRequest.mode || 0;
@@ -557,7 +615,8 @@ export class MockFlipper {
         if (this.opts.appStartError) {
           const errStatus =
             typeof this.opts.appStartError === "string"
-              ? this.Main.root.lookupEnum("PB.CommandStatus").values[this.opts.appStartError] ?? STATUS.ERROR
+              ? (this.Main.root.lookupEnum("PB.CommandStatus").values[this.opts.appStartError] ??
+                STATUS.ERROR)
               : this.opts.appStartError;
           return this._reply(id, undefined, { status: errStatus });
         }
@@ -570,7 +629,10 @@ export class MockFlipper {
         this.streaming = true;
         this._reply(id);
         if (this.opts.initialFrame !== false) {
-          const frame = this.opts.initialFrame || { data: Buffer.alloc(1024, 0x55), orientation: 0 };
+          const frame = this.opts.initialFrame || {
+            data: Buffer.alloc(1024, 0x55),
+            orientation: 0,
+          };
           this.sendScreenFrame(frame.data, frame.orientation || 0);
         }
         return;
@@ -620,18 +682,6 @@ export class MockFlipper {
           this.sendScreenFrame(updated, 0);
         }
         return;
-      }
-      case "appStartRequest": {
-        if (this.opts.appStartError) {
-          const errStatus =
-            typeof this.opts.appStartError === "string"
-              ? this.Main.root.lookupEnum("PB.CommandStatus").values[this.opts.appStartError] ?? STATUS.ERROR
-              : this.opts.appStartError;
-          return this._reply(id, undefined, { status: errStatus });
-        }
-        const req = m.appStartRequest || {};
-        this.startedApps.push({ name: req.name || "", args: req.args || "" });
-        return this._reply(id);
       }
       case "stopSession":
         this.mode = "text";

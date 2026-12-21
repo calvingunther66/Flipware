@@ -148,6 +148,7 @@ class TestWatchLoop(unittest.TestCase):
         )
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix domain socket IPC tests require POSIX")
 class TestGrantServerIPC(unittest.TestCase):
     def _start_server(
         self, sock_path: Path, uid: str, deadline: float, max_unlocks: int, signer
@@ -540,7 +541,7 @@ class TestLinuxServiceLifecycle(unittest.TestCase):
             ), mock.patch.object(
                 fa.platform, "system", return_value="Linux"
             ), mock.patch.object(
-                fa.os, "geteuid", return_value=1000
+                fa.os, "geteuid", return_value=1000, create=True
             ), mock.patch.object(
                 fa.shutil, "which", return_value="/usr/bin/systemctl"
             ), mock.patch.object(
@@ -572,10 +573,11 @@ class TestLinuxServiceLifecycle(unittest.TestCase):
                 self.assertIn("udevadm control --reload-rules", out)
 
                 # Verify user-private 0700 directory and 0600 log file
-                self.assertEqual(stat.S_IMODE(fa.store_dir().stat().st_mode), 0o700)
-                self.assertEqual(
-                    stat.S_IMODE(fa.service_log_path().stat().st_mode), 0o600
-                )
+                if sys.platform != "win32":
+                    self.assertEqual(stat.S_IMODE(fa.store_dir().stat().st_mode), 0o700)
+                    self.assertEqual(
+                        stat.S_IMODE(fa.service_log_path().stat().st_mode), 0o600
+                    )
 
                 # Verify systemctl calls include daemon-reload, enable --now, restart
                 self.assertIn(["systemctl", "--user", "daemon-reload"], recorded)
@@ -596,7 +598,7 @@ class TestLinuxServiceLifecycle(unittest.TestCase):
         args = types.SimpleNamespace(port=None, no_grant=False)
         with mock.patch.object(
             fa.platform, "system", return_value="Linux"
-        ), mock.patch.object(fa.os, "geteuid", return_value=0):
+        ), mock.patch.object(fa.os, "geteuid", return_value=0, create=True):
             with self.assertRaises(fa.Fail) as ctx:
                 fa.service_install(args)
         self.assertIn("root", str(ctx.exception).lower())
@@ -722,7 +724,7 @@ class TestGuidedSetup(unittest.TestCase):
             with mock.patch.object(
                 fa, "store_dir", return_value=Path(tmp)
             ), mock.patch.object(
-                fa.os, "geteuid", return_value=1000
+                fa.os, "geteuid", return_value=1000, create=True
             ), mock.patch.object(
                 fa, "Flipper", FakeFlipper
             ), mock.patch.object(
@@ -768,7 +770,7 @@ class TestGuidedSetup(unittest.TestCase):
             with mock.patch.object(
                 fa, "store_dir", return_value=Path(tmp)
             ), mock.patch.object(
-                fa.os, "geteuid", return_value=1000
+                fa.os, "geteuid", return_value=1000, create=True
             ), mock.patch.object(
                 fa, "Flipper", FakeFlipper
             ), mock.patch.object(

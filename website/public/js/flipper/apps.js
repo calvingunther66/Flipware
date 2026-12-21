@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { md5Async } from "./md5.js";
-import { sha256Hex } from "./packs.js";
+import { sha256Hex, throwIfAborted } from "./packs.js";
 
 export const APPS_DIR = "/ext/apps";
 export const SD_FREE_SPACE_MARGIN = 32 * 1024; // 32 KiB FAT cluster margin
@@ -124,7 +124,8 @@ function getSearchHaystack(app) {
   if (!app || typeof app !== "object") return "";
   let hay = searchHaystackCache.get(app);
   if (hay === undefined) {
-    hay = `${app.name || ""} ${app.description || ""} ${app.category || ""} ${app.file || ""} ${app.author || ""} ${app.alias || ""}`.toLowerCase();
+    hay =
+      `${app.name || ""} ${app.description || ""} ${app.category || ""} ${app.file || ""} ${app.author || ""} ${app.alias || ""}`.toLowerCase();
     searchHaystackCache.set(app, hay);
   }
   return hay;
@@ -133,8 +134,13 @@ function getSearchHaystack(app) {
 /**
  * Filter catalog apps by category, install status, and search query.
  */
-export function filterApps(apps, { query = "", category = "All", status = "all", installedMap = null } = {}) {
-  const q = String(query || "").trim().toLowerCase();
+export function filterApps(
+  apps,
+  { query = "", category = "All", status = "all", installedMap = null } = {},
+) {
+  const q = String(query || "")
+    .trim()
+    .toLowerCase();
   const cat = category || "All";
   const st = status || "all";
   return (apps || []).filter((app) => {
@@ -220,8 +226,13 @@ export async function scanInstalledApps(session, apps) {
  * Remove a single catalog .fap file at /ext/apps/<sd_category>/<file> over RPC.
  * Never touches user data directories under /ext/apps_data/.
  */
-export async function uninstallApp(session, app, { onProgress = () => {}, log = () => {} } = {}) {
+export async function uninstallApp(
+  session,
+  app,
+  { onProgress = () => {}, log = () => {}, signal = null } = {},
+) {
   const path = appSdPath(app);
+  throwIfAborted(signal);
   onProgress({ stage: "Uninstalling…", percent: 50 });
   await session.deletePath(path);
   log("info", `${app.file}: uninstalled from ${path}`);
@@ -236,25 +247,37 @@ export async function uninstallApp(session, app, { onProgress = () => {}, log = 
 export async function installApp(
   session,
   app,
-  { fetchBinary, sdFree = null, getFreeSpace = null, onProgress = () => {}, log = () => {} } = {},
+  {
+    fetchBinary,
+    sdFree = null,
+    getFreeSpace = null,
+    onProgress = () => {},
+    log = () => {},
+    signal = null,
+  } = {},
 ) {
   const cat = appSdCategory(app);
   const path = appSdPath(app);
   if (!app?.sha256 || !SHA256_RE.test(app.sha256)) {
-    throw new AppInstallError(`Catalog entry for ${app?.name || "app"} is missing a valid SHA-256 checksum.`);
+    throw new AppInstallError(
+      `Catalog entry for ${app?.name || "app"} is missing a valid SHA-256 checksum.`,
+    );
   }
   if (typeof fetchBinary !== "function") {
     throw new AppInstallError("Missing fetchBinary implementation.");
   }
 
+  throwIfAborted(signal);
   onProgress({ stage: "Downloading…", percent: 10 });
-  const bytes = await fetchBinary(app);
+  const bytes = await fetchBinary(app, signal);
+  throwIfAborted(signal);
   if (!(bytes instanceof Uint8Array) || bytes.length === 0) {
     throw new AppInstallError(`Downloaded ${app.file} was empty.`);
   }
 
   onProgress({ stage: "Verifying SHA-256…", percent: 30 });
   const actualSha = await sha256Hex(bytes);
+  throwIfAborted(signal);
   const expectedSha = app.sha256.toLowerCase();
   if (actualSha !== expectedSha) {
     throw new AppInstallError(
@@ -264,11 +287,13 @@ export async function installApp(
   log("info", `${app.file}: SHA-256 verified (${actualSha.slice(0, 12)}…)`);
 
   const expectedMd5 = (await md5Async(bytes)).toLowerCase();
+  throwIfAborted(signal);
   if (app.md5 && app.md5.toLowerCase() !== expectedMd5) {
     throw new AppInstallError(`MD5 mismatch against catalog for ${app.file}.`);
   }
 
   const resolvedSdFree = typeof getFreeSpace === "function" ? await getFreeSpace() : sdFree;
+  throwIfAborted(signal);
   if (typeof resolvedSdFree === "number" && Number.isFinite(resolvedSdFree)) {
     const required = bytes.length + SD_FREE_SPACE_MARGIN;
     if (resolvedSdFree < required) {
@@ -281,12 +306,17 @@ export async function installApp(
 
   onProgress({ stage: "Preparing SD folder…", percent: 40 });
   await session.mkdir(APPS_DIR);
+  throwIfAborted(signal);
   await session.mkdir(`${APPS_DIR}/${cat}`);
+  throwIfAborted(signal);
 
   onProgress({ stage: "Writing to SD…", percent: 50 });
   await session.writeFile(path, bytes, (written, total) => {
     const pct = total > 0 ? 50 + Math.round((written / total) * 35) : 70;
-    onProgress({ stage: `Writing (${Math.min(100, Math.round((written / Math.max(1, total)) * 100))}%)…`, percent: pct });
+    onProgress({
+      stage: `Writing (${Math.min(100, Math.round((written / Math.max(1, total)) * 100))}%)…`,
+      percent: pct,
+    });
   });
 
   onProgress({ stage: "Verifying MD5 on Flipper…", percent: 90 });

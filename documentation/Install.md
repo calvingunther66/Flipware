@@ -32,9 +32,14 @@ the `.zip` and the SDK zip, but **no `.dfu` and no `SHA256SUMS`**. Releases from
 - **Copy your SD card to your computer** if it holds anything you would miss.
   The update leaves your own files alone (see [What the update changes](#what-the-update-changes)),
   but a backup costs two minutes.
-- **Optional: check the download** (releases from `flpw-002` on). Put `SHA256SUMS` next to the files and run
+- **Optional: verify the download** (releases from `flpw-002` on). Put
+  `SHA256SUMS` next to the files and run
   `sha256sum --check --ignore-missing SHA256SUMS` (on a Mac:
-  `shasum -a 256 -c SHA256SUMS --ignore-missing`).
+  `shasum -a 256 -c SHA256SUMS --ignore-missing`). To also cryptographically
+  verify that a release archive, `.fap` app, or `flipware-auth` package came
+  from an official `calvingunther66/Flipware` GitHub Actions build, run
+  `gh attestation verify <file> --owner calvingunther66` (for example,
+  `gh attestation verify flipper-z-f7-update-<tag>.tgz --owner calvingunther66`).
 - Flipware is built for the Flipper Zero (hardware target `f7`). There is no
   package for other devices.
 
@@ -107,9 +112,11 @@ RP2040 coprocessor offload over UART.
 1. Download `flipware-vgm-<tag>.uf2` (and optionally `SHA256SUMS`) from the
    [latest Flipware release](https://github.com/calvingunther66/Flipware/releases/latest)
    or directly from [flipware-fw.dev/vgm](https://flipware-fw.dev/vgm/).
-2. **Optional: check the download.** Put `SHA256SUMS` in the same folder as the
-   `.uf2` file and run `sha256sum --check --ignore-missing SHA256SUMS` (on a
-   Mac: `shasum -a 256 -c SHA256SUMS --ignore-missing`).
+2. **Optional: verify the download.** Put `SHA256SUMS` in the same folder as
+   the `.uf2` file and run `sha256sum --check --ignore-missing SHA256SUMS` (on
+   a Mac: `shasum -a 256 -c SHA256SUMS --ignore-missing`), and verify official
+   CI build provenance with
+   `gh attestation verify flipware-vgm-<tag>.uf2 --owner calvingunther66`.
 3. Disconnect the Video Game Module from your Flipper Zero (or turn the Flipper
    off).
 4. Put the Video Game Module into **BOOTSEL** mode: hold down the **BOOT**

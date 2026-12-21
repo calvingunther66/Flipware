@@ -7,6 +7,7 @@ and runs one test; a non-zero exit means it failed.
 | Test | What it covers |
 | --- | --- |
 | `host_auth` | Host sign-in core: known-answer vectors, parser and DER fuzzing, ASan and UBSan |
+| `hostauth_fido2` | `scripts/hostauth-fido2/flipware_auth_fido2.py`: grant validation, IPC timeouts, Linux udev remediation, headless prompts, service lifecycle, guided setup, and event-driven serial reads |
 | `lfrfid_manual_format` | 125 kHz RFID "Add Manually" formats and the protocols behind them |
 | `subghz_plugins` | The Sub-GHz plugin bundle table matches the plugin sources and the app manifest |
 | `subghz_receiver` | Cached `active_slots` decoder dispatch array in `lib/subghz/receiver.c`: dispatch order, `filter`/`ignore_filter` toggles, empty registry and `NULL` feed edge cases, zero-allocation filter updates, unchanged reset/callback/name lookup, and 86-slot benchmark (ASan and UBSan) |

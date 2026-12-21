@@ -148,7 +148,7 @@ def _proto_ver_generator(target, source, env):
 
         try:
             __invoke_git(git_args, source_dir=src_dir)
-        except (subprocess.CalledProcessError, EnvironmentError):
+        except (OSError, subprocess.CalledProcessError):
             # Not great, not terrible
             print(fg.boldred("Git: fetch failed"))
 
@@ -158,7 +158,7 @@ def _proto_ver_generator(target, source, env):
                 ["describe", "--tags", "--abbrev=0"],
                 source_dir=src_dir,
             )
-        except (subprocess.CalledProcessError, EnvironmentError):
+        except (OSError, subprocess.CalledProcessError):
             return None
 
     fetch()

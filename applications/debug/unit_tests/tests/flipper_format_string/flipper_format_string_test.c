@@ -1,4 +1,8 @@
 #include <furi.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <flipper_format/flipper_format.h>
 #include <flipper_format/flipper_format_i.h>
 #include <toolbox/stream/stream.h>
@@ -327,9 +331,128 @@ MU_TEST(flipper_format_file_test) {
     furi_record_close(RECORD_STORAGE);
 }
 
+static bool flipper_format_test_stream_equals(Stream* stream, const char* expected) {
+    const size_t expected_len = strlen(expected);
+    if(stream_size(stream) != expected_len) {
+        return false;
+    }
+
+    char* actual = malloc(expected_len + 1U);
+    furi_check(actual);
+
+    bool ok = stream_rewind(stream) &&
+              (stream_read(stream, (uint8_t*)actual, expected_len) == expected_len);
+    actual[expected_len] = '\0';
+    ok = ok && (memcmp(actual, expected, expected_len) == 0);
+
+    free(actual);
+    return ok;
+}
+
+MU_TEST(flipper_format_write_boundaries_test) {
+    FlipperFormat* flipper_format = flipper_format_string_alloc();
+    Stream* stream = flipper_format_get_raw_stream(flipper_format);
+
+    const int32_t int32_vals[] = {INT32_MIN, -1, 0, 1, INT32_MAX};
+    const uint32_t uint32_vals[] = {0U, 1U, UINT32_MAX};
+    const uint8_t hex_vals[] = {0x00U, 0x0AU, 0xA0U, 0xFFU};
+    const uint64_t hex64_vals[] = {0ULL, 0x0123456789ABCDEFULL, UINT64_MAX};
+    const bool bool_vals[] = {true, false, true};
+    const float float_vals[] = {0.0f, -1.5f, 1000.25f};
+
+    mu_check(flipper_format_write_int32(flipper_format, "Int32", ARRAY_W_COUNT(int32_vals)));
+    mu_check(flipper_format_write_uint32(flipper_format, "Uint32", ARRAY_W_COUNT(uint32_vals)));
+    mu_check(flipper_format_write_hex(flipper_format, "Hex", ARRAY_W_COUNT(hex_vals)));
+    mu_check(flipper_format_write_hex_uint64(flipper_format, "Hex64", ARRAY_W_COUNT(hex64_vals)));
+    mu_check(flipper_format_write_bool(flipper_format, "Bool", ARRAY_W_COUNT(bool_vals)));
+    mu_check(flipper_format_write_float(flipper_format, "Float", ARRAY_W_COUNT(float_vals)));
+    mu_check(flipper_format_write_int32(flipper_format, "EmptyInt32", int32_vals, 0U));
+    mu_check(flipper_format_write_uint32(flipper_format, "EmptyUint32", uint32_vals, 0U));
+    mu_check(flipper_format_write_hex(flipper_format, "EmptyHex", hex_vals, 0U));
+    mu_check(flipper_format_write_hex_uint64(flipper_format, "EmptyHex64", hex64_vals, 0U));
+    mu_check(flipper_format_write_bool(flipper_format, "EmptyBool", bool_vals, 0U));
+    mu_check(flipper_format_write_float(flipper_format, "EmptyFloat", float_vals, 0U));
+
+    static const char* expected = "Int32: -2147483648 -1 0 1 2147483647\n"
+                                  "Uint32: 0 1 4294967295\n"
+                                  "Hex: 00 0A A0 FF\n"
+                                  "Hex64: 0000000000000000 0123456789ABCDEF FFFFFFFFFFFFFFFF\n"
+                                  "Bool: true false true\n"
+                                  "Float: 0.000000 -1.500000 1000.250000\n"
+                                  "EmptyInt32: \n"
+                                  "EmptyUint32: \n"
+                                  "EmptyHex: \n"
+                                  "EmptyHex64: \n"
+                                  "EmptyBool: \n"
+                                  "EmptyFloat: \n";
+    mu_check(flipper_format_test_stream_equals(stream, expected));
+
+    // 512-element int32_t array spanning multiple 128-byte chunk flushes
+    const uint16_t raw_count = 512U;
+    int32_t* raw_write = malloc(sizeof(int32_t) * raw_count);
+    int32_t* raw_read = malloc(sizeof(int32_t) * raw_count);
+    furi_check(raw_write && raw_read);
+
+    for(uint16_t i = 0; i < raw_count; i++) {
+        raw_write[i] = (i % 2U == 0U) ? (int32_t)(300 + i * 7) : -(int32_t)(250 + i * 11);
+    }
+    raw_write[0] = INT32_MIN;
+    raw_write[raw_count - 1U] = INT32_MAX;
+
+    stream_clean(stream);
+    mu_check(flipper_format_write_int32(flipper_format, "RAW_Data", raw_write, raw_count));
+
+    FuriString* expected_raw = furi_string_alloc_set("RAW_Data: ");
+    for(uint16_t i = 0; i < raw_count; i++) {
+        furi_string_cat_printf(
+            expected_raw, "%ld%s", (long)raw_write[i], (i + 1U < raw_count) ? " " : "\n");
+    }
+    mu_check(flipper_format_test_stream_equals(stream, furi_string_get_cstr(expected_raw)));
+    furi_string_free(expected_raw);
+
+    mu_check(flipper_format_rewind(flipper_format));
+    mu_check(flipper_format_read_int32(flipper_format, "RAW_Data", raw_read, raw_count));
+    mu_check(memcmp(raw_write, raw_read, sizeof(int32_t) * raw_count) == 0);
+
+    free(raw_write);
+    free(raw_read);
+    flipper_format_free(flipper_format);
+}
+
+MU_TEST(flipper_format_write_long_string_test) {
+    FlipperFormat* flipper_format = flipper_format_string_alloc();
+    Stream* stream = flipper_format_get_raw_stream(flipper_format);
+
+    const size_t long_len = 300U;
+    char* long_str = malloc(long_len + 1U);
+    furi_check(long_str);
+    for(size_t i = 0; i < long_len; i++) {
+        long_str[i] = (char)('A' + (i % 26U));
+    }
+    long_str[long_len] = '\0';
+
+    mu_check(flipper_format_write_string_cstr(flipper_format, "LongStr", long_str));
+
+    FuriString* expected = furi_string_alloc_printf("LongStr: %s\n", long_str);
+    mu_check(flipper_format_test_stream_equals(stream, furi_string_get_cstr(expected)));
+    furi_string_free(expected);
+
+    FuriString* read_back = furi_string_alloc();
+    mu_check(flipper_format_rewind(flipper_format));
+    mu_check(flipper_format_read_string(flipper_format, "LongStr", read_back));
+    mu_assert_int_eq(long_len, furi_string_size(read_back));
+    mu_assert_string_eq(long_str, furi_string_get_cstr(read_back));
+
+    furi_string_free(read_back);
+    free(long_str);
+    flipper_format_free(flipper_format);
+}
+
 MU_TEST_SUITE(flipper_format_string_suite) {
     MU_RUN_TEST(flipper_format_string_test);
     MU_RUN_TEST(flipper_format_file_test);
+    MU_RUN_TEST(flipper_format_write_boundaries_test);
+    MU_RUN_TEST(flipper_format_write_long_string_test);
 }
 
 int run_minunit_test_flipper_format_string(void) {

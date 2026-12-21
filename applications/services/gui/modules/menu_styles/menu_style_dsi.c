@@ -58,42 +58,7 @@ static void menu_style_dsi_input(
     const InputEvent* event,
     MenuModel* model,
     const MenuStyleHelpers* helpers) {
-    size_t count = helpers->items_count(model);
-    if(count == 0) return;
-
-    size_t position = helpers->get_position(model);
-    size_t vertical_offset = helpers->get_vertical_offset(model);
-
-    switch(event->key) {
-    case InputKeyLeft:
-        if(position > 0) {
-            position--;
-            if(vertical_offset && vertical_offset == position) {
-                vertical_offset--;
-            }
-        } else {
-            position = count - 1;
-            vertical_offset = count - 8;
-        }
-        helpers->set_vertical_offset(model, vertical_offset);
-        break;
-    case InputKeyRight:
-        if(position < count - 1) {
-            position++;
-            if(vertical_offset < count - 8 && vertical_offset == position - 7) {
-                vertical_offset++;
-            }
-        } else {
-            position = 0;
-            vertical_offset = 0;
-        }
-        helpers->set_vertical_offset(model, vertical_offset);
-        break;
-    default:
-        break;
-    }
-
-    helpers->set_position(model, position);
+    helpers->input_horizontal(model, event->key);
 }
 
 static const MenuStylePlugin menu_style_dsi_plugin = {

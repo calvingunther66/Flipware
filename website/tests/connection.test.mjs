@@ -8,12 +8,17 @@ import {
   FlipperConnection,
   MANUAL_DISCONNECT_KEY,
   DEVICE_NAME_KEY,
+  RECONNECTING_STATUS,
   isManualDisconnect,
   setManualDisconnect,
   getCachedDeviceName,
   setCachedDeviceName,
   isPortBusyError,
+  describePortOpenError,
+  describeConnectError,
+  clearStaleReconnectStatus,
 } from "../public/js/flipper/connection.js";
+import { NoCliError } from "../public/js/flipper/rpc.js";
 
 function memoryStorage() {
   const map = new Map();
@@ -372,4 +377,118 @@ test("getCachedDeviceName and setCachedDeviceName persist trimmed name and handl
   assert.equal(getCachedDeviceName(brokenStorage), "");
   assert.doesNotThrow(() => setCachedDeviceName("Mochi", brokenStorage));
   assert.doesNotThrow(() => setCachedDeviceName("", brokenStorage));
+});
+
+test("describeConnectError maps request, open, NoCliError, custom formatError, and missing errors safely", () => {
+  // request stage
+  assert.equal(
+    describeConnectError({
+      ok: false,
+      stage: "request",
+      error: new Error("User gesture required"),
+    }),
+    "Couldn't open the list of USB devices: User gesture required",
+  );
+  assert.equal(
+    describeConnectError({ ok: false, stage: "request", error: "Permission denied" }),
+    "Couldn't open the list of USB devices: Permission denied",
+  );
+  assert.equal(
+    describeConnectError({ ok: false, stage: "request" }),
+    "Couldn't open the list of USB devices: unknown error",
+  );
+
+  // open stage delegates to describePortOpenError
+  const busyErr = Object.assign(new Error("Port busy"), { name: "NetworkError" });
+  assert.equal(
+    describeConnectError({ ok: false, stage: "open", error: busyErr }),
+    describePortOpenError(busyErr),
+  );
+  assert.equal(
+    describeConnectError({ ok: false, stage: "open" }),
+    describePortOpenError(undefined),
+  );
+
+  // NoCliError returns full PIN + Bad USB / U2F recovery guidance
+  const noCli = new NoCliError("no answer");
+  const expectedNoCli =
+    "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.";
+  assert.equal(describeConnectError({ ok: false, stage: "session", error: noCli }), expectedNoCli);
+  assert.equal(
+    describeConnectError(
+      { ok: false, stage: "session", error: noCli },
+      { formatError: () => "custom" },
+    ),
+    expectedNoCli,
+  );
+
+  // Custom formatError callback handles non-NoCliError session failures
+  const customErr = new Error("ERROR_BUSY");
+  assert.equal(
+    describeConnectError(
+      { ok: false, stage: "session", error: customErr },
+      { formatError: (e) => `RPC: ${e.message}` },
+    ),
+    "RPC: ERROR_BUSY",
+  );
+
+  // Default fallback and missing/empty error objects
+  assert.equal(
+    describeConnectError({ ok: false, stage: "session", error: new Error("timeout") }),
+    "Connecting failed: timeout",
+  );
+  assert.equal(
+    describeConnectError({ ok: false, stage: "session", error: {} }),
+    "Connecting failed: unknown error",
+  );
+  assert.equal(
+    describeConnectError({ ok: false, stage: "session" }, null),
+    "Connecting failed: unknown error",
+  );
+  assert.equal(describeConnectError(null), "Connecting failed: unknown error");
+});
+
+test("clearStaleReconnectStatus clears stale banner only when auto-reconnect failed and status element matches", () => {
+  let cleared = 0;
+  const clearStatus = () => {
+    cleared++;
+  };
+
+  // Clears when not ok, not connected, and element text matches RECONNECTING_STATUS
+  const staleEl = { textContent: RECONNECTING_STATUS };
+  assert.equal(
+    clearStaleReconnectStatus({ ok: false }, { connected: false }, staleEl, clearStatus),
+    true,
+  );
+  assert.equal(cleared, 1);
+
+  // Safely handles null / undefined statusEl without throwing
+  assert.equal(
+    clearStaleReconnectStatus({ ok: false }, { connected: false }, null, clearStatus),
+    false,
+  );
+  assert.equal(
+    clearStaleReconnectStatus({ ok: false }, { connected: false }, undefined, clearStatus),
+    false,
+  );
+  assert.equal(cleared, 1);
+
+  // Does not clear when reconnect succeeded or connection is already connected
+  assert.equal(
+    clearStaleReconnectStatus({ ok: true }, { connected: false }, staleEl, clearStatus),
+    false,
+  );
+  assert.equal(
+    clearStaleReconnectStatus({ ok: false }, { connected: true }, staleEl, clearStatus),
+    false,
+  );
+  assert.equal(cleared, 1);
+
+  // Does not clear when status element shows a different message
+  const otherEl = { textContent: "Disconnected." };
+  assert.equal(
+    clearStaleReconnectStatus({ ok: false }, { connected: false }, otherEl, clearStatus),
+    false,
+  );
+  assert.equal(cleared, 1);
 });

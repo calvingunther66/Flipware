@@ -6,11 +6,11 @@
 #endif
 
 #ifndef FURI_SWAP
-#define FURI_SWAP(a, b) \
-    do {                \
+#define FURI_SWAP(a, b)         \
+    do {                        \
         __typeof__(a) _t = (a); \
-        (a) = (b);      \
-        (b) = _t;       \
+        (a) = (b);              \
+        (b) = _t;               \
     } while(0)
 #endif
 

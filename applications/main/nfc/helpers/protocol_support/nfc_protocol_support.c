@@ -1075,6 +1075,14 @@ static void nfc_protocol_support_scene_emulate_stop_listener(NfcApp* instance) {
 static void nfc_protocol_support_scene_emulate_on_exit(NfcApp* instance) {
     nfc_protocol_support_scene_emulate_stop_listener(instance);
 
+    if(instance->mfkey32_logger) {
+        if(mfkey32_logger_get_params_num(instance->mfkey32_logger) > 0) {
+            mfkey32_logger_save_params(instance->mfkey32_logger, NFC_APP_MFKEY32_LOGS_FILE_PATH);
+        }
+        mfkey32_logger_free(instance->mfkey32_logger);
+        instance->mfkey32_logger = NULL;
+    }
+
     // Clear view
     widget_reset(instance->widget);
     text_box_reset(instance->text_box);

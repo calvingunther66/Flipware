@@ -10,6 +10,7 @@ import {
 import {
   PLOTTER_HANDOFF_KEY,
   MAX_PLOTTER_BYTES,
+  getSlicerConfig,
   hasNulByte,
   autoDetectPulseSettings,
   slicePulses,
@@ -57,20 +58,12 @@ function setMessage(id, text, cls = "") {
 async function copyText(text, statusId) {
   const statusEl = $(statusId);
   if (!text) return;
+  if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+    if (statusEl) statusEl.textContent = "Copy failed";
+    return;
+  }
   try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      await navigator.clipboard.writeText(text);
-    } else {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.append(ta);
-      ta.select();
-      document.execCommand("copy");
-      ta.remove();
-    }
+    await navigator.clipboard.writeText(text);
     if (statusEl) statusEl.textContent = "Copied";
   } catch {
     if (statusEl) statusEl.textContent = "Copy failed";
@@ -109,7 +102,9 @@ function init() {
     const binCode = $("slicer-binary").querySelector("code");
     const hexCode = $("slicer-hex").querySelector("code");
     const hasBits = result.totalBits > 0;
-    binCode.textContent = hasBits ? result.binary : "No bits decoded with current timing thresholds.";
+    binCode.textContent = hasBits
+      ? result.binary
+      : "No bits decoded with current timing thresholds.";
     hexCode.textContent = hasBits ? result.hex : "—";
 
     $("copy-binary-btn").disabled = !hasBits;
@@ -122,9 +117,27 @@ function init() {
     }
   }
 
+  function updateSlicerFieldLabels(modulation) {
+    const cfg = getSlicerConfig(modulation);
+    const shortLabel = $("slicer-short-label");
+    const longLabel = $("slicer-long-label");
+    const syncLabel = $("slicer-sync-label");
+    const gapLabel = $("slicer-gap-label");
+    const longInput = $("slicer-long");
+    const hintEl = $("slicer-modulation-hint");
+
+    if (shortLabel) shortLabel.textContent = cfg.params.shortLabel;
+    if (longLabel) longLabel.textContent = cfg.params.longLabel;
+    if (syncLabel) syncLabel.textContent = cfg.params.syncLabel;
+    if (gapLabel) gapLabel.textContent = cfg.params.gapLabel;
+    if (longInput) longInput.required = Boolean(cfg.params.longRequired);
+    if (hintEl) hintEl.textContent = cfg.params.hint;
+  }
+
   function applyDetectedDefaults(pulses) {
     const detected = autoDetectPulseSettings(pulses);
     $("slicer-modulation").value = detected.modulation;
+    updateSlicerFieldLabels(detected.modulation);
     $("slicer-short").value = String(detected.shortUs || 0);
     $("slicer-long").value = String(detected.longUs || 0);
     $("slicer-sync").value = String(detected.syncUs || 0);
@@ -241,7 +254,6 @@ function init() {
       );
     }
 
-    viewer.draw();
     track("pulse_plotter_load", {
       kind: parsed.kind,
       has_waveform: parsed.hasWaveform,
@@ -374,6 +386,7 @@ function init() {
   fileInput.addEventListener("change", () => {
     const file = fileInput.files && fileInput.files[0];
     if (file) loadLocalFile(file);
+    fileInput.value = "";
   });
 
   const loaderEl = document.querySelector(".plotter-loader");
@@ -399,6 +412,10 @@ function init() {
   }
 
   // Slicer controls
+  $("slicer-modulation").addEventListener("change", () => {
+    updateSlicerFieldLabels($("slicer-modulation").value);
+  });
+
   $("slicer-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const modulation = $("slicer-modulation").value;
@@ -447,6 +464,7 @@ function init() {
     }
   });
 
+  updateSlicerFieldLabels($("slicer-modulation").value);
   tryLoadSessionHandoff();
 }
 

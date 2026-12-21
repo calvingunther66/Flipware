@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 import time
-from typing import Optional
 
 from serial.serialutil import SerialException
 
@@ -32,7 +31,7 @@ class Main(App):
         )
         self.parser_reboot2dfu.set_defaults(func=self.reboot2dfu)
 
-    def _get_flipper(self, retry_count: Optional[int] = 1):
+    def _get_flipper(self, retry_count: int | None = 1):
         port = None
         for i in range(retry_count):
             time.sleep(1)
@@ -54,7 +53,7 @@ class Main(App):
                 flipper.start()
                 self.logger.info("Flipper successfully started.")
                 return flipper
-            except IOError as e:
+            except OSError as e:
                 self.logger.info(
                     f"Failed to start flipper (Attempt {i + 1}/{retry_count}): {e}"
                 )

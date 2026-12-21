@@ -457,7 +457,10 @@ export function createLiveScreenController({
     fallback: () => [triggerBtn, fallbackFocusEl],
   });
   const resolvedInlineScreen =
-    inlineScreen || (inlineCanvas && typeof inlineCanvas.closest === "function" ? inlineCanvas.closest(".lcd-screen") : null);
+    inlineScreen ||
+    (inlineCanvas && typeof inlineCanvas.closest === "function"
+      ? inlineCanvas.closest(".lcd-screen")
+      : null);
 
   function restoreModalFocus(preferredEl) {
     const candidates = [preferredEl, triggerBtn, fallbackFocusEl];
@@ -575,6 +578,10 @@ export function createLiveScreenController({
       triggerBtn.disabled = locked;
     }
     if (modalDom) {
+      if (modalDom.bezel) {
+        if (locked) modalDom.bezel.setAttribute("aria-disabled", "true");
+        else modalDom.bezel.removeAttribute("aria-disabled");
+      }
       for (const btn of modalDom.keyButtons) btn.disabled = locked;
       modalDom.themeSelect.disabled = !connected || isUpdating();
       modalDom.rotateBtn.disabled = !connected || !hasFrame || isUpdating();
@@ -591,7 +598,10 @@ export function createLiveScreenController({
     if (!url) return;
     const a = document.createElement("a");
     a.href = url;
-    a.download = typeof getScreenshotFilename === "function" ? getScreenshotFilename() : formatScreenshotFilename();
+    a.download =
+      typeof getScreenshotFilename === "function"
+        ? getScreenshotFilename()
+        : formatScreenshotFilename();
     document.body.append(a);
     a.click();
     a.remove();
@@ -603,7 +613,11 @@ export function createLiveScreenController({
     if (!canvas) return false;
     const clipboard = navigator?.clipboard;
     const ClipboardItemCtor = globalThis.ClipboardItem || window?.ClipboardItem;
-    if (!clipboard || typeof clipboard.write !== "function" || typeof ClipboardItemCtor !== "function") {
+    if (
+      !clipboard ||
+      typeof clipboard.write !== "function" ||
+      typeof ClipboardItemCtor !== "function"
+    ) {
       announceStatus("Clipboard image copy is unavailable in this browser. Use Save PNG instead.");
       return false;
     }
@@ -652,7 +666,9 @@ export function createLiveScreenController({
       cleanups.push(bindRemoteButton(btn, btn.dataset.key, input));
     }
     modalDom.closeBtn.addEventListener("click", () => closeModal());
-    modalDom.themeSelect.addEventListener("change", (e) => applyLcdTheme(e.target.value, { persist: true }));
+    modalDom.themeSelect.addEventListener("change", (e) =>
+      applyLcdTheme(e.target.value, { persist: true }),
+    );
     modalDom.rotateBtn.addEventListener("click", () => {
       rotationSteps = (rotationSteps + 1) % 4;
       modalDom.rotateBtn.setAttribute("aria-label", `Rotate (${rotationSteps * 90}°)`);
@@ -674,7 +690,9 @@ export function createLiveScreenController({
     });
     if (modalDom.bezel) {
       modalDom.bezel.addEventListener("blur", onBlur);
-      cleanups.push(() => modalDom && modalDom.bezel && modalDom.bezel.removeEventListener("blur", onBlur));
+      cleanups.push(
+        () => modalDom && modalDom.bezel && modalDom.bezel.removeEventListener("blur", onBlur),
+      );
     }
     applyLcdTheme(lcdTheme, { persist: false });
     syncDisabled();
@@ -854,7 +872,10 @@ export function createLiveScreenController({
 
   function isTargetInside(container, target) {
     if (!container || !target) return false;
-    return target === container || (typeof container.contains === "function" && container.contains(target));
+    return (
+      target === container ||
+      (typeof container.contains === "function" && container.contains(target))
+    );
   }
 
   function isKeyboardCaptureAllowed(e) {
@@ -882,7 +903,13 @@ export function createLiveScreenController({
       typeof e.key === "string" &&
       e.key.toLowerCase() === "c"
     ) {
-      if (modalOpen && hasFrame && !isUpdating() && !isFormControl(e.target) && !hasSelectedText()) {
+      if (
+        modalOpen &&
+        hasFrame &&
+        !isUpdating() &&
+        !isFormControl(e.target) &&
+        !hasSelectedText()
+      ) {
         e.preventDefault();
         if (!e.repeat) copyPng(modalDom?.canvas);
       }
@@ -894,7 +921,12 @@ export function createLiveScreenController({
     if (!key) return;
     if (!isKeyboardCaptureAllowed(e)) return;
     if (isFormControl(e.target)) return;
-    if ((e.key === "Enter" || e.key === " ") && e.target && e.target.closest && e.target.closest("button, a, summary")) {
+    if (
+      (e.key === "Enter" || e.key === " ") &&
+      e.target &&
+      e.target.closest &&
+      e.target.closest("button, a, summary")
+    ) {
       return;
     }
     e.preventDefault();

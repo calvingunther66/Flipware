@@ -5,6 +5,7 @@
 #include <core/dangerous_defines.h>
 #include <storage/storage.h>
 #include <gui/icon_i.h>
+#include <toolbox/compress.h>
 
 #include "animation_manager.h"
 #include "animation_storage.h"
@@ -281,14 +282,18 @@ static bool animation_storage_cast_align(FuriString* align_str, Align* align) {
 static void animation_storage_free_frames(BubbleAnimation* animation) {
     furi_assert(animation);
 
-    const Icon* icon = &animation->icon_animation;
-    for(int i = 0; i < icon->frame_count; ++i) {
-        if(icon->frames[i]) {
-            free((void*)icon->frames[i]);
+    Icon* icon = (Icon*)&animation->icon_animation;
+    if(icon->frames) {
+        for(int i = 0; i < icon->frame_count; ++i) {
+            if(icon->frames[i]) {
+                free((void*)icon->frames[i]);
+            }
         }
-    }
 
-    free((void*)icon->frames);
+        free((void*)icon->frames);
+        icon->frames = NULL;
+    }
+    FURI_CONST_ASSIGN(icon->frame_count, 0);
 }
 
 static bool animation_storage_load_frames(
@@ -298,15 +303,19 @@ static bool animation_storage_load_frames(
     uint32_t* frame_order,
     uint8_t width,
     uint8_t height) {
-    uint16_t frame_order_count = animation->passive_frames + animation->active_frames;
+    uint16_t frame_order_count =
+        (uint16_t)animation->passive_frames + (uint16_t)animation->active_frames;
+    if((frame_order_count == 0) || (frame_order_count > UINT8_MAX)) {
+        return false;
+    }
 
     /* The frames should go in order (0...N), without omissions */
     size_t max_frame_count = 0;
-    for(int i = 0; i < frame_order_count; ++i) {
+    for(uint16_t i = 0; i < frame_order_count; ++i) {
         max_frame_count = MAX(max_frame_count, frame_order[i]);
     }
 
-    if((max_frame_count >= frame_order_count) || (max_frame_count >= 256 /* max uint8_t */)) {
+    if((max_frame_count >= frame_order_count) || (max_frame_count >= UINT8_MAX)) {
         return false;
     }
 
@@ -319,6 +328,7 @@ static bool animation_storage_load_frames(
 
     bool frames_ok = false;
     File* file = storage_file_alloc(storage);
+    CompressIcon* icon_decoder = compress_icon_alloc(COMPRESS_ICON_MAX_DECODED_SIZE);
     uint64_t file_size = 0;
     FuriString* filename;
     filename = furi_string_alloc();
@@ -355,6 +365,16 @@ static bool animation_storage_load_frames(
             break;
         }
         storage_file_close(file);
+        if(!compress_icon_validate(
+               icon_decoder,
+               icon->frames[i],
+               (size_t)file_size,
+               width,
+               height,
+               COMPRESS_ICON_MAX_DECODED_SIZE)) {
+            FURI_LOG_E(TAG, "Invalid frame: \'%s\'", furi_string_get_cstr(filename));
+            break;
+        }
         frames_ok = true;
     }
 
@@ -374,6 +394,9 @@ static bool animation_storage_load_frames(
         }
     }
 
+    if(icon_decoder) {
+        compress_icon_free(icon_decoder);
+    }
     storage_file_free(file);
     furi_string_free(filename);
 
@@ -406,8 +429,10 @@ static bool animation_storage_load_bubbles(BubbleAnimation* animation, FlipperFo
 
         const FrameBubble* bubble = animation->frame_bubble_sequences[0];
         int8_t index = -1;
+        bool parse_error = false;
         for(;;) {
             if(!flipper_format_read_int32(ff, "Slot", &current_slot, 1)) break;
+            parse_error = true;
             if((current_slot != 0) && (index == -1)) break;
 
             if(current_slot == index) {
@@ -415,13 +440,13 @@ static bool animation_storage_load_bubbles(BubbleAnimation* animation, FlipperFo
                 bubble = bubble->next_bubble;
             } else if(current_slot == index + 1) {
                 ++index;
+                if(index >= animation->frame_bubble_sequences_count) break;
                 bubble = animation->frame_bubble_sequences[index];
             } else {
                 /* slots have to start from 0, be ascending sorted, and
                  * have exact number of slots as specified in "Bubble slots" */
                 break;
             }
-            if(index >= animation->frame_bubble_sequences_count) break;
 
             if(!flipper_format_read_uint32(ff, "X", &u32value, 1)) break;
             FURI_CONST_ASSIGN(bubble->bubble.x, u32value);
@@ -444,8 +469,9 @@ static bool animation_storage_load_bubbles(BubbleAnimation* animation, FlipperFo
             FURI_CONST_ASSIGN(bubble->start_frame, u32value);
             if(!flipper_format_read_uint32(ff, "EndFrame", &u32value, 1)) break;
             FURI_CONST_ASSIGN(bubble->end_frame, u32value);
+            parse_error = false;
         }
-        success = (index + 1) == animation->frame_bubble_sequences_count;
+        success = !parse_error && ((index + 1) == animation->frame_bubble_sequences_count);
     } while(0);
 
     if(!success) {
@@ -488,22 +514,32 @@ static BubbleAnimation* animation_storage_load_animation(const char* name) {
         if(!flipper_format_read_uint32(ff, "Width", &width, 1)) break;
         if(!flipper_format_read_uint32(ff, "Height", &height, 1)) break;
 
-        if(!flipper_format_read_uint32(ff, "Passive frames", &u32value, 1)) break;
-        animation->passive_frames = u32value;
-        if(!flipper_format_read_uint32(ff, "Active frames", &u32value, 1)) break;
-        animation->active_frames = u32value;
+        uint32_t passive_frames = 0;
+        uint32_t active_frames = 0;
+        if(!flipper_format_read_uint32(ff, "Passive frames", &passive_frames, 1)) break;
+        if(!flipper_format_read_uint32(ff, "Active frames", &active_frames, 1)) break;
+        if((passive_frames > UINT8_MAX) || (active_frames > UINT8_MAX)) {
+            FURI_LOG_E(TAG, "Error loading animation: frame count out of range");
+            break;
+        }
+        uint32_t total_frames = passive_frames + active_frames;
+        if((total_frames == 0) || (total_frames > UINT8_MAX)) {
+            FURI_LOG_E(TAG, "Error loading animation: total frame count out of range");
+            break;
+        }
+        animation->passive_frames = (uint8_t)passive_frames;
+        animation->active_frames = (uint8_t)active_frames;
 
-        uint8_t frames = animation->passive_frames + animation->active_frames;
         uint32_t count = 0;
         if(!flipper_format_get_value_count(ff, "Frames order", &count)) break;
-        if(count != frames) {
+        if(count != total_frames) {
             FURI_LOG_E(TAG, "Error loading animation: frames order");
             break;
         }
-        u32array = malloc(sizeof(uint32_t) * frames);
-        if(!flipper_format_read_uint32(ff, "Frames order", u32array, frames)) break;
-        animation->frame_order = malloc(sizeof(uint8_t) * frames);
-        for(int i = 0; i < frames; ++i) {
+        u32array = malloc(sizeof(uint32_t) * total_frames);
+        if(!flipper_format_read_uint32(ff, "Frames order", u32array, total_frames)) break;
+        animation->frame_order = malloc(sizeof(uint8_t) * total_frames);
+        for(uint32_t i = 0; i < total_frames; ++i) {
             FURI_CONST_ASSIGN(animation->frame_order[i], u32array[i]);
         }
 
@@ -533,11 +569,7 @@ static BubbleAnimation* animation_storage_load_animation(const char* name) {
     }
 
     if(!success) { //-V547
-        if(animation->frame_order) {
-            free((void*)animation->frame_order);
-        }
-        free(animation);
-        animation = NULL;
+        animation_storage_free_animation(&animation);
     }
 
     return animation;

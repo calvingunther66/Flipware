@@ -31,6 +31,9 @@ CompressIcon* compress_icon_alloc(size_t decode_buf_size);
  */
 void compress_icon_free(CompressIcon* instance);
 
+/** Maximum decoded icon bitmap size in bytes (128x64 @ 1bpp) */
+#define COMPRESS_ICON_MAX_DECODED_SIZE (128u * 64u / 8u)
+
 /** Decompress icon
  *
  * @warning    output pointer set by this function is valid till next
@@ -40,9 +43,32 @@ void compress_icon_free(CompressIcon* instance);
  * @param      icon_data  pointer to icon data.
  * @param[in]  output     pointer to decoded buffer pointer. Data in buffer is
  *                        valid till next call. If icon data was not compressed,
- *                        pointer within icon_data is returned
+ *                        pointer within icon_data is returned. Set to NULL if
+ *                        decompression fails.
  */
 void compress_icon_decode(CompressIcon* instance, const uint8_t* icon_data, uint8_t** output);
+
+/** Validate an icon frame buffer before accepting it for rendering
+ *
+ * Verifies uncompressed bitmap length or test-decodes a compressed frame
+ * using the real input buffer size without reading past `frame_size`.
+ *
+ * @param      instance          The Compress Icon instance
+ * @param      frame             pointer to raw icon frame data
+ * @param      frame_size        size of raw icon frame data in bytes
+ * @param      width             icon width in pixels
+ * @param      height            icon height in pixels
+ * @param      max_decoded_size  maximum allowed decoded bitmap size in bytes
+ *
+ * @return     true if the frame is valid and safe to decode, false otherwise
+ */
+bool compress_icon_validate(
+    CompressIcon* instance,
+    const uint8_t* frame,
+    size_t frame_size,
+    uint16_t width,
+    uint16_t height,
+    size_t max_decoded_size);
 
 //////////////////////////////////////////////////////////////////////////
 

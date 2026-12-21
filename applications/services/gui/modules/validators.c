@@ -21,7 +21,17 @@ bool validator_is_file_callback(const char* text, FuriString* error, void* conte
     FuriString* path = furi_string_alloc_printf(
         "%s/%s%s", instance->app_path_folder, text, instance->app_extension);
     Storage* storage = furi_record_open(RECORD_STORAGE);
-    const bool ret = storage_common_stat(storage, furi_string_get_cstr(path), NULL) != FSE_OK;
+    bool ret = false;
+    if(instance->current_name != NULL) {
+        FuriString* current_path = furi_string_alloc_printf(
+            "%s/%s%s", instance->app_path_folder, instance->current_name, instance->app_extension);
+        ret = storage_common_equivalent_path(
+            storage, furi_string_get_cstr(current_path), furi_string_get_cstr(path));
+        furi_string_free(current_path);
+    }
+    if(!ret) {
+        ret = storage_common_stat(storage, furi_string_get_cstr(path), NULL) != FSE_OK;
+    }
     if(!ret) {
         furi_string_printf(error, "This name\nexists!\nChoose\nanother one.");
     }

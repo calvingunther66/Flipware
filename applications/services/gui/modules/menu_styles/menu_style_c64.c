@@ -53,38 +53,7 @@ static void menu_style_c64_input(
     const InputEvent* event,
     MenuModel* model,
     const MenuStyleHelpers* helpers) {
-    size_t count = helpers->items_count(model);
-    if(count == 0) return;
-
-    size_t position = helpers->get_position(model);
-    switch(event->key) {
-    case InputKeyUp:
-        if(position > 0) {
-            position--;
-        } else {
-            position = count - 1;
-        }
-        break;
-    case InputKeyDown:
-        if(position < count - 1) {
-            position++;
-        } else {
-            position = 0;
-        }
-        break;
-    case InputKeyLeft:
-    case InputKeyRight:
-        if((position % 10) < 5) {
-            position = position + 5;
-        } else {
-            position = position - 5;
-        }
-        break;
-    default:
-        break;
-    }
-
-    helpers->set_position(model, position);
+    helpers->input_two_column(model, event->key, 5);
 }
 
 static const MenuStylePlugin menu_style_c64_plugin = {

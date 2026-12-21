@@ -1,6 +1,7 @@
 // Flipware /paint/ pixel editor engine: pure 128x64 monochrome drawing
-// operations, undo/redo history, Floyd-Steinberg / Atkinson / Threshold
-// dithering, and trailing-edge frame throttling for Virtual Display streaming.
+// operations, undo/redo history, error-diffusion (Floyd-Steinberg / Atkinson /
+// JJN / Stucki), ordered Bayer (2x2 / 4x4 / 8x8), and Threshold dithering,
+// plus trailing-edge frame throttling for Virtual Display streaming.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -8,7 +9,16 @@ import { SCREEN_WIDTH, SCREEN_HEIGHT } from "./screen.js";
 
 export const PAINT_WIDTH = SCREEN_WIDTH;
 export const PAINT_HEIGHT = SCREEN_HEIGHT;
-export const DITHER_MODES = ["floyd-steinberg", "atkinson", "threshold"];
+export const DITHER_MODES = [
+  "floyd-steinberg",
+  "atkinson",
+  "jjn",
+  "stucki",
+  "bayer-2x2",
+  "bayer-4x4",
+  "bayer-8x8",
+  "threshold",
+];
 
 const DEFAULT_INK = [0x11, 0x11, 0x11, 0xff];
 
@@ -38,7 +48,13 @@ export function getPixel(buf, x, y, width = PAINT_WIDTH, height = PAINT_HEIGHT) 
   return buf[y * width + x] ? 1 : 0;
 }
 
-export function setPixel(buf, x, y, value, { checkerboard = false, width = PAINT_WIDTH, height = PAINT_HEIGHT } = {}) {
+export function setPixel(
+  buf,
+  x,
+  y,
+  value,
+  { checkerboard = false, width = PAINT_WIDTH, height = PAINT_HEIGHT } = {},
+) {
   if (x < 0 || y < 0 || x >= width || y >= height) return false;
   if (checkerboard && value && ((x + y) & 1) !== 0) return false;
   const v = value ? 1 : 0;
@@ -256,7 +272,13 @@ export function rgbaToGrayscale(rgba, width = PAINT_WIDTH, height = PAINT_HEIGHT
 }
 
 // Returns 1 for dark ink pixel, 0 for bright background pixel.
-export function ditherThreshold(gray, width = PAINT_WIDTH, height = PAINT_HEIGHT, threshold = 128, { invert = false } = {}) {
+export function ditherThreshold(
+  gray,
+  width = PAINT_WIDTH,
+  height = PAINT_HEIGHT,
+  threshold = 128,
+  { invert = false } = {},
+) {
   const out = new Uint8Array(width * height);
   for (let i = 0; i < out.length; i++) {
     const dark = gray[i] < threshold ? 1 : 0;
@@ -265,15 +287,59 @@ export function ditherThreshold(gray, width = PAINT_WIDTH, height = PAINT_HEIGHT
   return out;
 }
 
-export function ditherFloydSteinberg(
-  gray,
-  width = PAINT_WIDTH,
-  height = PAINT_HEIGHT,
-  threshold = 128,
-  { invert = false } = {},
-) {
+// Precomputed error-diffusion kernels as [dx, dy, weight / divisor] taps.
+const ERROR_DIFFUSION_KERNELS = {
+  "floyd-steinberg": [
+    [1, 0, 7 / 16],
+    [-1, 1, 3 / 16],
+    [0, 1, 5 / 16],
+    [1, 1, 1 / 16],
+  ],
+  // Atkinson diffuses 6/8 of the error (1/8 to each of 6 neighbors).
+  atkinson: [
+    [1, 0, 1 / 8],
+    [2, 0, 1 / 8],
+    [-1, 1, 1 / 8],
+    [0, 1, 1 / 8],
+    [1, 1, 1 / 8],
+    [0, 2, 1 / 8],
+  ],
+  // Jarvis, Judice, and Ninke (divisor 48).
+  jjn: [
+    [1, 0, 7 / 48],
+    [2, 0, 5 / 48],
+    [-2, 1, 3 / 48],
+    [-1, 1, 5 / 48],
+    [0, 1, 7 / 48],
+    [1, 1, 5 / 48],
+    [2, 1, 3 / 48],
+    [-2, 2, 1 / 48],
+    [-1, 2, 3 / 48],
+    [0, 2, 5 / 48],
+    [1, 2, 3 / 48],
+    [2, 2, 1 / 48],
+  ],
+  // Stucki (divisor 42).
+  stucki: [
+    [1, 0, 8 / 42],
+    [2, 0, 4 / 42],
+    [-2, 1, 2 / 42],
+    [-1, 1, 4 / 42],
+    [0, 1, 8 / 42],
+    [1, 1, 4 / 42],
+    [2, 1, 2 / 42],
+    [-2, 2, 1 / 42],
+    [-1, 2, 2 / 42],
+    [0, 2, 4 / 42],
+    [1, 2, 2 / 42],
+    [2, 2, 1 / 42],
+  ],
+};
+
+function ditherErrorDiffusion(gray, width, height, threshold, kernel, { invert = false } = {}) {
   const work = Float32Array.from(gray);
   const out = new Uint8Array(width * height);
+  const tapCount = kernel.length;
 
   for (let y = 0; y < height; y++) {
     const row = y * width;
@@ -285,16 +351,34 @@ export function ditherFloydSteinberg(
       out[idx] = invert ? 1 - dark : dark;
       const err = oldVal - newVal;
 
-      if (x + 1 < width) work[idx + 1] += (err * 7) / 16;
-      if (y + 1 < height) {
-        const nextRow = idx + width;
-        if (x > 0) work[nextRow - 1] += (err * 3) / 16;
-        work[nextRow] += (err * 5) / 16;
-        if (x + 1 < width) work[nextRow + 1] += err / 16;
+      for (let t = 0; t < tapCount; t++) {
+        const tap = kernel[t];
+        const nx = x + tap[0];
+        const ny = y + tap[1];
+        if (nx >= 0 && nx < width && ny < height) {
+          work[ny * width + nx] += err * tap[2];
+        }
       }
     }
   }
   return out;
+}
+
+export function ditherFloydSteinberg(
+  gray,
+  width = PAINT_WIDTH,
+  height = PAINT_HEIGHT,
+  threshold = 128,
+  opts = {},
+) {
+  return ditherErrorDiffusion(
+    gray,
+    width,
+    height,
+    threshold,
+    ERROR_DIFFUSION_KERNELS["floyd-steinberg"],
+    opts,
+  );
 }
 
 export function ditherAtkinson(
@@ -302,44 +386,126 @@ export function ditherAtkinson(
   width = PAINT_WIDTH,
   height = PAINT_HEIGHT,
   threshold = 128,
-  { invert = false } = {},
+  opts = {},
 ) {
-  const work = Float32Array.from(gray);
+  return ditherErrorDiffusion(
+    gray,
+    width,
+    height,
+    threshold,
+    ERROR_DIFFUSION_KERNELS.atkinson,
+    opts,
+  );
+}
+
+export function ditherJJN(
+  gray,
+  width = PAINT_WIDTH,
+  height = PAINT_HEIGHT,
+  threshold = 128,
+  opts = {},
+) {
+  return ditherErrorDiffusion(gray, width, height, threshold, ERROR_DIFFUSION_KERNELS.jjn, opts);
+}
+
+export function ditherStucki(
+  gray,
+  width = PAINT_WIDTH,
+  height = PAINT_HEIGHT,
+  threshold = 128,
+  opts = {},
+) {
+  return ditherErrorDiffusion(gray, width, height, threshold, ERROR_DIFFUSION_KERNELS.stucki, opts);
+}
+
+// Build normalized Bayer threshold matrix in (0, 1) using recursive quadrant construction.
+function buildNormalizedBayerMatrix(size) {
+  let m = [[0]];
+  for (let n = 1; n < size; n *= 2) {
+    const next = Array.from({ length: n * 2 }, () => new Array(n * 2));
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const v = 4 * m[y][x];
+        next[y][x] = v;
+        next[y][x + n] = v + 2;
+        next[y + n][x] = v + 3;
+        next[y + n][x + n] = v + 1;
+      }
+    }
+    m = next;
+  }
+  const denom = size * size;
+  const flat = new Float32Array(denom);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      flat[y * size + x] = (m[y][x] + 0.5) / denom - 0.5;
+    }
+  }
+  return flat;
+}
+
+const BAYER_MATRICES = {
+  2: buildNormalizedBayerMatrix(2),
+  4: buildNormalizedBayerMatrix(4),
+  8: buildNormalizedBayerMatrix(8),
+};
+
+// Ordered Bayer dithering (2x2, 4x4, or 8x8). Clamps and scales the threshold
+// envelope so threshold=0 produces all-white and threshold=255 produces
+// all-black (for gray < 255), matching ditherThreshold while remaining
+// monotonically increasing across 0..255.
+export function ditherBayer(
+  gray,
+  width = PAINT_WIDTH,
+  height = PAINT_HEIGHT,
+  threshold = 128,
+  { size = 4, invert = false } = {},
+) {
+  const matrix = BAYER_MATRICES[size];
+  if (!matrix) {
+    throw new Error("Unsupported Bayer matrix size: " + size);
+  }
+  const mask = size - 1;
+  const t = Math.max(0, Math.min(255, threshold));
+  const spread = Math.min(t, 255 - t) * 2;
   const out = new Uint8Array(width * height);
 
   for (let y = 0; y < height; y++) {
     const row = y * width;
+    const mRow = (y & mask) * size;
     for (let x = 0; x < width; x++) {
       const idx = row + x;
-      const oldVal = work[idx];
-      const newVal = oldVal < threshold ? 0 : 255;
-      const dark = newVal === 0 ? 1 : 0;
+      const pixelThreshold = t + matrix[mRow + (x & mask)] * spread;
+      const dark = gray[idx] < pixelThreshold ? 1 : 0;
       out[idx] = invert ? 1 - dark : dark;
-      // Atkinson diffuses 6/8 of the error (1/8 to each of 6 neighbors).
-      const err = (oldVal - newVal) / 8;
-
-      if (x + 1 < width) work[idx + 1] += err;
-      if (x + 2 < width) work[idx + 2] += err;
-      if (y + 1 < height) {
-        const r1 = idx + width;
-        if (x > 0) work[r1 - 1] += err;
-        work[r1] += err;
-        if (x + 1 < width) work[r1 + 1] += err;
-      }
-      if (y + 2 < height) {
-        work[idx + width * 2] += err;
-      }
     }
   }
   return out;
 }
 
-export function applyDither(mode, gray, width = PAINT_WIDTH, height = PAINT_HEIGHT, threshold = 128, opts = {}) {
+export function applyDither(
+  mode,
+  gray,
+  width = PAINT_WIDTH,
+  height = PAINT_HEIGHT,
+  threshold = 128,
+  opts = {},
+) {
   switch (mode) {
     case "floyd-steinberg":
       return ditherFloydSteinberg(gray, width, height, threshold, opts);
     case "atkinson":
       return ditherAtkinson(gray, width, height, threshold, opts);
+    case "jjn":
+      return ditherJJN(gray, width, height, threshold, opts);
+    case "stucki":
+      return ditherStucki(gray, width, height, threshold, opts);
+    case "bayer-2x2":
+      return ditherBayer(gray, width, height, threshold, { ...opts, size: 2 });
+    case "bayer-4x4":
+      return ditherBayer(gray, width, height, threshold, { ...opts, size: 4 });
+    case "bayer-8x8":
+      return ditherBayer(gray, width, height, threshold, { ...opts, size: 8 });
     case "threshold":
       return ditherThreshold(gray, width, height, threshold, opts);
     default:
@@ -351,7 +517,11 @@ export function applyDither(mode, gray, width = PAINT_WIDTH, height = PAINT_HEIG
 
 // Trailing-edge throttler that rate-limits Virtual Display frame writes during
 // pointer drags while guaranteeing the most recent frame is always sent.
-export function createFrameThrottler(sendFn, intervalMs = 40, { now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+export function createFrameThrottler(
+  sendFn,
+  intervalMs = 40,
+  { now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout } = {},
+) {
   let lastSentAt = 0;
   let timer = null;
   let pending = null;

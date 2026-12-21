@@ -1,0 +1,179 @@
+name: "Package Flipware release"
+description: "Validate tag, render release notes, stage verified build/hostauth/catalog/VGM assets, and generate verified SHA256SUMS."
+
+inputs:
+  tag:
+    description: "Release tag (for example flpw-dev, flpw-001, or flpw-001-rc1)"
+    required: true
+  artifact_suffix:
+    description: "Artifact filename suffix produced by the Build job"
+    required: true
+  commit:
+    description: "Optional commit SHA passed to release.py notes --commit"
+    required: false
+    default: ""
+  include_vgm:
+    description: "Whether to download and stage flipware-vgm-<tag>.uf2 ('true' or 'false')"
+    required: false
+    default: "false"
+  vgm_repo:
+    description: "Repository hosting Flipware VGM firmware .uf2 releases"
+    required: false
+    default: "calvingunther66/video-game-module"
+  vgm_tag:
+    description: "Optional VGM release tag override (defaults to .github/workflow_data/vgm_tag.txt; requires vgm_sha256)"
+    required: false
+    default: ""
+  vgm_sha256:
+    description: "Expected 64-character hex SHA-256 digest for the VGM .uf2 when vgm_tag is overridden"
+    required: false
+    default: ""
+  gh_token:
+    description: "GitHub token used by gh CLI calls"
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Validate tag and write release notes"
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        set -e
+        if ! python3 .github/workflow_data/release.py check-tag "$TAG" ; then
+          echo "::error::Release tags look like flpw-001, flpw-001-rc1, or flpw-dev, not '$TAG'."
+          exit 1
+        fi
+        notes_args=(
+          --tag "$TAG"
+          --changelog CHANGELOG.md
+          --template .github/workflow_data/release.md
+          --out release-notes.md
+        )
+        if [ -n "$COMMIT" ] ; then
+          notes_args+=(--commit "$COMMIT")
+        fi
+        python3 .github/workflow_data/release.py notes "${notes_args[@]}"
+
+    - name: "Download and stage build, hostauth, and catalog assets"
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.gh_token }}
+        TAG: ${{ inputs.tag }}
+        ARTIFACT_SUFFIX: ${{ inputs.artifact_suffix }}
+      run: |
+        set -e
+        shopt -s nullglob
+        gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+          --name "flipper-z-f7-$ARTIFACT_SUFFIX" --dir packages
+        for os_name in macos windows linux ; do
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "flipware-auth-$os_name" --dir "packages/hostauth-$os_name"
+        done
+        gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+          --name "flipware-catalog-$ARTIFACT_SUFFIX" --dir packages/catalog
+        python3 .github/workflow_data/release.py verify-catalog \
+          --dir packages/catalog --tag "$TAG"
+        # Gather the files in one flat folder, whatever folders the artifact kept.
+        mkdir -p release-files
+        files=(
+          "flipper-z-f7-update-$ARTIFACT_SUFFIX.tgz"
+          "flipper-z-f7-update-$ARTIFACT_SUFFIX.zip"
+          "flipper-z-f7-full-$ARTIFACT_SUFFIX.dfu"
+          "flipper-z-f7-sdk-$ARTIFACT_SUFFIX.zip"
+          "flipper-z-any-core2_firmware-$ARTIFACT_SUFFIX.tgz"
+          "flipper-z-any-scripts-$ARTIFACT_SUFFIX.tgz"
+          "flipper-z-f7-resources-$ARTIFACT_SUFFIX.tgz"
+          "flipware-auth-macos.tar.gz"
+          "flipware-auth-windows.zip"
+          "flipware-auth-linux.tar.gz"
+        )
+        for file in "${files[@]}" ; do
+          found=$(find packages -type f -name "$file" | head -n1)
+          if [ -z "$found" ] ; then
+            echo "::error::The Build artifact for $ARTIFACT_SUFFIX is missing $file"
+            find packages -type f
+            exit 1
+          fi
+          cp "$found" "release-files/$file"
+        done
+        cp packages/catalog/catalog.json release-files/catalog.json
+        for fap in packages/catalog/*.fap ; do
+          cp "$fap" "release-files/$(basename "$fap")"
+        done
+
+    - name: "Download and stage VGM firmware"
+      if: inputs.include_vgm == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.gh_token }}
+        TAG: ${{ inputs.tag }}
+        VGM_REPO: ${{ inputs.vgm_repo || 'calvingunther66/video-game-module' }}
+        VGM_TAG: ${{ inputs.vgm_tag }}
+        VGM_SHA256: ${{ inputs.vgm_sha256 }}
+      run: |
+        set -e
+        # Download the pinned Flipware VGM .uf2 firmware release and verify its
+        # SHA-256 digest. Tagged Flipware releases require a matching .uf2
+        # binary and fail fast if the pinned tag, digest, or asset is missing
+        # or mismatched.
+        vgm_tag="$VGM_TAG"
+        vgm_sha256="$VGM_SHA256"
+        if [ -n "$vgm_tag" ] ; then
+          if [ -z "$vgm_sha256" ] ; then
+            echo "::error::vgm_sha256 input is required when vgm_tag override ('$vgm_tag') is specified."
+            exit 1
+          fi
+        elif [ -n "$vgm_sha256" ] ; then
+          echo "::error::vgm_sha256 input cannot be specified without vgm_tag."
+          exit 1
+        else
+          if ! vgm_tag=$(python3 .github/workflow_data/release.py vgm-tag --file .github/workflow_data/vgm_tag.txt) ; then
+            echo "::error::Failed to read pinned VGM release tag from .github/workflow_data/vgm_tag.txt"
+            exit 1
+          fi
+          if ! vgm_sha256=$(python3 .github/workflow_data/release.py vgm-sha256 --file .github/workflow_data/vgm_tag.txt) ; then
+            echo "::error::Failed to read pinned VGM SHA-256 digest from .github/workflow_data/vgm_tag.txt"
+            exit 1
+          fi
+        fi
+        mkdir -p packages/vgm
+        if ! gh release download "$vgm_tag" --repo "$VGM_REPO" --pattern '*.uf2' --dir packages/vgm ; then
+          echo "::error::Failed to download a .uf2 firmware asset from $VGM_REPO release '$vgm_tag'. Publish that release tag in $VGM_REPO or update .github/workflow_data/vgm_tag.txt."
+          exit 1
+        fi
+        vgm_uf2=$(find packages/vgm -type f -name '*.uf2' | sort | head -n1)
+        if [ -z "$vgm_uf2" ] ; then
+          echo "::error::No .uf2 firmware asset found in $VGM_REPO release '$vgm_tag'."
+          exit 1
+        fi
+        if ! python3 .github/workflow_data/release.py verify-sha256 --expected "$vgm_sha256" "$vgm_uf2" ; then
+          echo "::error::VGM firmware '$vgm_uf2' from $VGM_REPO release '$vgm_tag' failed SHA-256 verification against expected digest '$vgm_sha256'."
+          exit 1
+        fi
+        cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"
+
+    - name: "Generate SHA256SUMS"
+      shell: bash
+      run: |
+        set -e
+        shopt -s nullglob
+        python3 .github/workflow_data/release.py sums --out release-files/SHA256SUMS \
+          release-files/flipper-z-f7-* \
+          release-files/flipper-z-any-* \
+          release-files/flipware-auth-* \
+          release-files/flipware-vgm-*.uf2 \
+          release-files/catalog.json \
+          release-files/*.fap
+        (cd release-files && sha256sum --check SHA256SUMS)
+        missing=$(LC_ALL=C comm -23 \
+          <(find release-files -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort) \
+          <(sed 's/^[^ ]*  //' release-files/SHA256SUMS | LC_ALL=C sort))
+        if [ -n "$missing" ] ; then
+          echo "::error::Files in release-files/ missing from SHA256SUMS:"
+          printf '%s\n' "$missing"
+          exit 1
+        fi
+        cat release-files/SHA256SUMS

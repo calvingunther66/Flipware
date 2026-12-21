@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { WebSerialTransport, NoCliError, RpcError } from "./flipper/rpc.js";
-import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
+import { FlipperConnection, clearStaleReconnectStatus } from "./flipper/connection.js";
 import { createTgz } from "./flipper/tar.js";
 import {
   isAsciiPath,
@@ -13,15 +13,32 @@ import {
   restoreInternalStorage,
 } from "./flipper/backup.js";
 import { inspectDevice } from "./flipper/installer.js";
-import { supportsTarExtract } from "./flipper/packs.js";
-import { transferFocus, captureFocusKey, restoreFocusKey, isFocusable, createDialogFocus, preserveFocus } from "./flipper/focus.js";
+import {
+  supportsTarExtract,
+  createAbortError,
+  isAbortError,
+  throwIfAborted,
+} from "./flipper/packs.js";
+import {
+  transferFocus,
+  captureFocusKey,
+  restoreFocusKey,
+  isFocusable,
+  createDialogFocus,
+  preserveFocus,
+} from "./flipper/focus.js";
 import { createLiveScreenController } from "./flipper/remote.js";
-import { isInspectableSignalFile, parseSignalFile, createWaveformViewer } from "./flipper/signal-preview.js";
+import {
+  isInspectableSignalFile,
+  parseSignalFile,
+  createWaveformViewer,
+} from "./flipper/signal-preview.js";
 import { PLOTTER_HANDOFF_KEY } from "./flipper/pulse-slicer.js";
 import { isSyntaxHighlightedFile, renderHighlightedHtml } from "./flipper/syntax-highlight.js";
 import { announcePolite } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 import { initLogToolbar } from "./log-toolbar.js";
+import { setStatus, renderConnectError } from "./status-banner.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -38,13 +55,25 @@ export const LAST_PATH_STORAGE_KEY = "flipware.files.lastPath";
 const EDITOR_UPDATE_DEBOUNCE_MS = 150;
 const textEncoder = new TextEncoder();
 export const EDITABLE_EXTENSIONS = new Set([
-  ".sub", ".ir", ".nfc", ".rfid", ".ibtn",
-  ".txt", ".js", ".json", ".md", ".log", ".cfg", ".ini",
+  ".sub",
+  ".ir",
+  ".nfc",
+  ".rfid",
+  ".ibtn",
+  ".txt",
+  ".js",
+  ".json",
+  ".md",
+  ".log",
+  ".cfg",
+  ".ini",
 ]);
 
 function readStorageItem(key) {
   try {
-    return typeof window !== "undefined" && window.localStorage ? window.localStorage.getItem(key) : null;
+    return typeof window !== "undefined" && window.localStorage
+      ? window.localStorage.getItem(key)
+      : null;
   } catch {
     return null;
   }
@@ -101,6 +130,7 @@ const state = {
   sortDir: "asc",
   showHidden: readStorageItem(HIDDEN_FILES_STORAGE_KEY) === "true",
   busy: false,
+  activeAbort: null, // { controller, cancelling }
   pendingRestore: null, // { fileName, rawBytes, entries }
   editor: null, // { entry, fullPath, originalText, dirty }
 };
@@ -109,6 +139,7 @@ let remote = null;
 let waveformViewer = null;
 let editorUpdateTimer = null;
 let lastEditorGutterLineCount = -1;
+let allowDirtyUnload = false;
 
 // ---- Helpers -------------------------------------------------------------
 
@@ -122,7 +153,8 @@ export function validateEntryName(name) {
   if (!name || !name.trim()) return "Name cannot be empty.";
   if (name === "." || name === "..") return "Name cannot be '.' or '..'.";
   if (name.includes("/") || name.includes("\\")) return "Name cannot contain '/' or '\\'.";
-  if (!/^[\x20-\x7e]+$/.test(name)) return "Flipper storage only supports ASCII characters in names.";
+  if (!/^[\x20-\x7e]+$/.test(name))
+    return "Flipper storage only supports ASCII characters in names.";
   return null;
 }
 
@@ -298,13 +330,32 @@ function log(level, msg) {
   el.textContent += `[${new Date().toISOString().slice(11, 19)}] ${level}: ${msg}\n`;
 }
 
-function setStatus(id, text, kind = "") {
-  const el = $(id);
-  if (!el) return;
-  el.textContent = text;
-  el.className = "status" + (kind ? " " + kind : "");
+function syncCancelTransferButton() {
+  const btn = $("cancel-transfer-btn");
+  if (!btn) return;
+  const active = state.activeAbort;
+  const progressWrap = $("progress");
+  const show = Boolean(active && progressWrap && !progressWrap.hidden);
+  btn.hidden = !show;
+  if (!show) {
+    btn.disabled = false;
+    btn.textContent = "Cancel";
+    return;
+  }
+  btn.disabled = Boolean(active.cancelling);
+  btn.textContent = active.cancelling ? "Cancelling…" : "Cancel";
 }
 
+function cancelActiveTransfer() {
+  if (!state.activeAbort || state.activeAbort.cancelling) return;
+  state.activeAbort.cancelling = true;
+  state.activeAbort.controller.abort(createAbortError());
+  progressScheduler.cancel("transfer");
+  const stageEl = $("stage");
+  if (stageEl) stageEl.textContent = "Cancelling…";
+  syncCancelTransferButton();
+  announcePolite("Cancelling transfer…", { force: true });
+}
 const progressScheduler = createProgressScheduler((_id, { stage, percent }) => {
   const wrap = $("progress");
   if (!wrap) return;
@@ -315,8 +366,11 @@ const progressScheduler = createProgressScheduler((_id, { stage, percent }) => {
   bar.setAttribute("aria-valuenow", String(rounded));
   bar.setAttribute("aria-valuetext", `${rounded}%`);
   const stageEl = $("stage");
-  if (stageEl) stageEl.textContent = stage;
-  if (stage) announcePolite(stage, { throttleMs: 1000 });
+  const displayStage = state.activeAbort?.cancelling ? "Cancelling…" : stage;
+  if (stageEl) stageEl.textContent = displayStage;
+  syncCancelTransferButton();
+  if (displayStage && !state.activeAbort?.cancelling)
+    announcePolite(displayStage, { throttleMs: 1000 });
 });
 
 function setProgress(percent, stageText = "") {
@@ -326,6 +380,14 @@ function setProgress(percent, stageText = "") {
     if (wrap) wrap.hidden = true;
     const stage = $("stage");
     if (stage) stage.textContent = "";
+    syncCancelTransferButton();
+    return;
+  }
+  if (state.activeAbort?.cancelling) {
+    if (wrap) wrap.hidden = false;
+    const stage = $("stage");
+    if (stage) stage.textContent = "Cancelling…";
+    syncCancelTransferButton();
     return;
   }
   const clamped = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
@@ -338,7 +400,7 @@ function setProgress(percent, stageText = "") {
 
 const dialogFocus = createDialogFocus({
   container: () => $("explorer"),
-  fallback: () => [firstInteractiveRowControl(), $("mkdir-btn")],
+  fallback: () => [firstInteractiveRowControl(), $("mkdir-btn"), $("connect")],
 });
 
 function openDialog(dialog, options) {
@@ -424,7 +486,11 @@ function refreshControls() {
   connectBtn.disabled = false;
   if (connectBlocked) connectBtn.setAttribute("aria-disabled", "true");
   else connectBtn.removeAttribute("aria-disabled");
-  connectBtn.textContent = connection.reconnecting ? "Reconnecting…" : connection.connecting ? "Connecting…" : "Connect";
+  connectBtn.textContent = connection.reconnecting
+    ? "Reconnecting…"
+    : connection.connecting
+      ? "Connecting…"
+      : "Connect";
   disconnectBtn.disabled = state.busy || connection.connecting;
   $("root-ext").disabled = state.busy || !connected;
   $("root-int").disabled = state.busy || !connected;
@@ -439,16 +505,21 @@ function refreshControls() {
   $("backup-btn").disabled = state.busy || !connected;
   $("restore-btn").disabled = state.busy || !connected;
 
+  const editorDialog = $("editor-dialog");
+  const editorOpen = Boolean(
+    state.editor && editorDialog && (editorDialog.open || editorDialog.hasAttribute("open")),
+  );
+
   if (connected) {
     connectedBar.hidden = false;
     explorer.hidden = false;
-    transferFocus(connectBar, disconnectBtn);
+    if (!editorOpen) transferFocus(connectBar, disconnectBtn);
     connectBar.hidden = true;
     $("empty-state").hidden = true;
   } else {
     connectBar.hidden = false;
     $("empty-state").hidden = false;
-    transferFocus(connectedBar, connectBtn) || transferFocus(explorer, connectBtn);
+    if (!editorOpen) transferFocus(connectedBar, connectBtn) || transferFocus(explorer, connectBtn);
     connectedBar.hidden = true;
     explorer.hidden = true;
   }
@@ -456,12 +527,55 @@ function refreshControls() {
   if (remote) remote.syncDisabled();
   const editorSave = $("editor-save");
   const editorClose = $("editor-close");
-  if (editorSave) editorSave.disabled = state.busy || !connected;
+  const editorDisconnectBanner = $("editor-disconnect-banner");
+  const editorDownloadCopy = $("editor-download-copy");
+  const editorCopyText = $("editor-copy-text");
+  const editorReconnect = $("editor-reconnect");
+  const plotterSaveOpen = $("waveform-plotter-save-open");
+  const plotterOpenUnsaved = $("waveform-plotter-open-unsaved");
+  const plotterCancel = $("waveform-plotter-cancel");
+  const showDisconnectBanner = Boolean(state.editor && !connected);
+
+  if (editorSave) {
+    const saveDisabled = state.busy || !connected;
+    if (saveDisabled && document.activeElement === editorSave) {
+      const target =
+        (showDisconnectBanner && isFocusable(editorReconnect) && editorReconnect) ||
+        (isFocusable($("editor-textarea")) && $("editor-textarea")) ||
+        editorClose;
+      if (isFocusable(target)) target.focus();
+    }
+    editorSave.disabled = saveDisabled;
+  }
   if (editorClose) editorClose.disabled = state.busy;
+  if (editorDownloadCopy) editorDownloadCopy.disabled = state.busy;
+  if (editorCopyText) editorCopyText.disabled = state.busy;
+  if (editorReconnect) {
+    editorReconnect.disabled = false;
+    if (connectBlocked) editorReconnect.setAttribute("aria-disabled", "true");
+    else editorReconnect.removeAttribute("aria-disabled");
+    editorReconnect.textContent = connection.reconnecting
+      ? "Reconnecting…"
+      : connection.connecting
+        ? "Connecting…"
+        : "Reconnect";
+  }
+  if (editorDisconnectBanner) {
+    if (!showDisconnectBanner && !editorDisconnectBanner.hidden) {
+      transferFocus(editorDisconnectBanner, editorSave) ||
+        transferFocus(editorDisconnectBanner, $("editor-textarea")) ||
+        transferFocus(editorDisconnectBanner, editorClose);
+    }
+    editorDisconnectBanner.hidden = !showDisconnectBanner;
+  }
+  if (plotterSaveOpen) plotterSaveOpen.disabled = state.busy || !connected;
+  if (plotterOpenUnsaved) plotterOpenUnsaved.disabled = state.busy;
+  if (plotterCancel) plotterCancel.disabled = state.busy;
 
   $("root-ext").setAttribute("aria-pressed", String(state.root === "/ext"));
   $("root-int").setAttribute("aria-pressed", String(state.root === "/int"));
-  $("backup-btn").textContent = state.root === "/int" ? "Back up Internal (.tgz)" : "Back up SD (.tgz)";
+  $("backup-btn").textContent =
+    state.root === "/int" ? "Back up Internal (.tgz)" : "Back up SD (.tgz)";
   $("dropzone").textContent = `Drop files or folders here to upload to ${state.path}`;
   syncSelectAll();
 
@@ -471,7 +585,8 @@ function refreshControls() {
     const label = state.root === "/int" ? "Internal" : "SD card";
     if (state.storageInfo) {
       $("d-storage").textContent = `${label}: ${formatBytes(state.storageInfo.freeSpace)} free`;
-      $("storage-detail").textContent = `${formatBytes(state.storageInfo.freeSpace)} free of ${formatBytes(state.storageInfo.totalSpace)}`;
+      $("storage-detail").textContent =
+        `${formatBytes(state.storageInfo.freeSpace)} free of ${formatBytes(state.storageInfo.totalSpace)}`;
     } else {
       $("d-storage").textContent = `${label}: unavailable`;
       $("storage-detail").textContent = "";
@@ -514,6 +629,50 @@ function visibleEntries() {
   return state.showHidden ? state.entries : state.entries.filter((entry) => !isHiddenEntry(entry));
 }
 
+function formatEmptyDirectoryMessage() {
+  const hiddenCount = state.entries.length;
+  if (!state.showHidden && hiddenCount > 0) {
+    return `No visible items (${hiddenCount} hidden item${hiddenCount === 1 ? "" : "s"}). Enable Hidden files to view them.`;
+  }
+  return "This folder is empty.";
+}
+
+function formatDirectorySummary() {
+  const visibleCount = visibleEntries().length;
+  if (visibleCount === 0) {
+    return formatEmptyDirectoryMessage();
+  }
+  return `${visibleCount} item${visibleCount === 1 ? "" : "s"}.`;
+}
+
+function formatStorageRootLabel(root = state.root) {
+  return root === "/int" ? "Internal (/int)" : "SD card (/ext)";
+}
+
+function announceDirectoryStatus(action, { deselectedCount = 0 } = {}) {
+  const summary = formatDirectorySummary();
+  if (action === "refresh") {
+    announcePolite(`Refreshed ${state.path}. ${summary}`, { force: true });
+    return;
+  }
+  if (action === "toggleHidden") {
+    const toggleLabel = state.showHidden ? "Hidden files shown." : "Hidden files hidden.";
+    const deselectedSuffix =
+      deselectedCount > 0
+        ? ` ${deselectedCount} hidden item${deselectedCount === 1 ? "" : "s"} deselected.`
+        : "";
+    announcePolite(`${toggleLabel} ${summary}${deselectedSuffix}`);
+    return;
+  }
+  if (action === "navigate") {
+    announcePolite(`Opened ${state.path}. ${summary}`);
+    return;
+  }
+  if (action === "switchRoot") {
+    announcePolite(`Switched to ${formatStorageRootLabel(state.root)}. ${summary}`);
+  }
+}
+
 function sortedEntries() {
   const dir = state.sortDir === "asc" ? 1 : -1;
   return [...visibleEntries()].sort((a, b) => {
@@ -538,7 +697,10 @@ function updateSortHeaders() {
     const btn = th.querySelector(".sort-btn");
     if (!btn) continue;
     const col = btn.dataset.sort;
-    th.setAttribute("aria-sort", col === state.sortBy ? (state.sortDir === "asc" ? "ascending" : "descending") : "none");
+    th.setAttribute(
+      "aria-sort",
+      col === state.sortBy ? (state.sortDir === "asc" ? "ascending" : "descending") : "none",
+    );
   }
 }
 
@@ -546,7 +708,7 @@ function renderTable() {
   const tbody = $("file-list");
   const prevKey = !state.busy ? captureFocusKey(tbody) : null;
   const prevRowIdx = prevKey ? focusedRowIndex() : -1;
-  tbody.innerHTML = "";
+  const frag = document.createDocumentFragment();
   updateSortHeaders();
 
   if (state.path !== state.root) {
@@ -561,7 +723,7 @@ function renderTable() {
     btn.disabled = state.busy;
     btn.addEventListener("click", () => navigateTo(parentPath(state.path, state.root)));
     tr.children[1].append(btn);
-    tbody.append(tr);
+    frag.append(tr);
   }
 
   const list = sortedEntries();
@@ -570,14 +732,9 @@ function renderTable() {
     tr.className = "empty-row";
     const td = document.createElement("td");
     td.colSpan = 5;
-    const hiddenCount = state.entries.length;
-    if (!state.showHidden && hiddenCount > 0) {
-      td.textContent = `No visible items (${hiddenCount} hidden item${hiddenCount === 1 ? "" : "s"}). Enable Hidden files to view them.`;
-    } else {
-      td.textContent = "This folder is empty.";
-    }
+    td.textContent = formatEmptyDirectoryMessage();
     tr.append(td);
-    tbody.append(tr);
+    frag.append(tr);
   }
 
   for (const entry of list) {
@@ -591,6 +748,7 @@ function renderTable() {
     const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.dataset.focusKey = `entry:${fullPath}:select`;
+    cb.dataset.entryPath = fullPath;
     cb.checked = state.selected.has(fullPath);
     if (cb.checked) tr.classList.add("row-selected");
     cb.disabled = state.busy;
@@ -689,11 +847,45 @@ function renderTable() {
       addAction("Delete", () => deleteEntry(entry), true);
     }
     tr.append(tdAct);
-    tbody.append(tr);
+    frag.append(tr);
   }
+  tbody.replaceChildren(frag);
   syncSelectAll();
   if (prevKey) {
-    restoreFocusKey(tbody, prevKey, [nearestRowControl(prevRowIdx), firstInteractiveRowControl(), $("mkdir-btn")]);
+    restoreFocusKey(tbody, prevKey, [
+      nearestRowControl(prevRowIdx),
+      firstInteractiveRowControl(),
+      $("mkdir-btn"),
+    ]);
+  }
+}
+
+function syncRowSelection() {
+  const tbody = $("file-list");
+  if (tbody) {
+    for (const cb of tbody.querySelectorAll('input[type="checkbox"]')) {
+      const selected = state.selected.has(cb.dataset.entryPath);
+      cb.checked = selected;
+      cb.closest("tr")?.classList.toggle("row-selected", selected);
+    }
+  }
+  syncSelectAll();
+}
+
+function syncBusyState() {
+  refreshControls();
+  if (!state.session) return;
+  const nav = $("breadcrumbs");
+  if (nav) {
+    for (const btn of nav.querySelectorAll('.crumb-btn:not([aria-current="location"])')) {
+      btn.disabled = state.busy;
+    }
+  }
+  const tbody = $("file-list");
+  if (tbody) {
+    for (const el of tbody.querySelectorAll("button, input")) {
+      el.disabled = state.busy;
+    }
   }
 }
 
@@ -733,8 +925,9 @@ function clearSessionState() {
   state.entries = [];
   state.selected.clear();
   if (remote) remote.detachSession();
-  if (state.editor) {
+  if (state.editor && !state.editor.dirty) {
     cancelPendingEditorUpdate();
+    hidePlotterPrompt();
     state.editor = null;
     const editorDialog = $("editor-dialog");
     if (editorDialog) closeDialog(editorDialog);
@@ -785,9 +978,27 @@ const connection = new FlipperConnection({
       await loadDirectory("/ext", { refreshStorage: true });
     }
     setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
+    if (state.editor) {
+      setStatus("editor-error", "");
+      setStatus("editor-status", "Reconnected. You can now save your changes.", "ok");
+    }
     renderAll();
+    const editorDialog = $("editor-dialog");
+    if (state.editor && editorDialog && (editorDialog.open || editorDialog.hasAttribute("open"))) {
+      if (!editorDialog.contains(document.activeElement)) {
+        const target =
+          (isFocusable($("editor-save")) && $("editor-save")) ||
+          (isFocusable($("editor-textarea")) && $("editor-textarea")) ||
+          $("editor-close");
+        if (isFocusable(target)) target.focus();
+      }
+    }
   },
   onBeforeDisconnect: async () => {
+    if (state.activeAbort && !state.activeAbort.cancelling) {
+      state.activeAbort.cancelling = true;
+      state.activeAbort.controller.abort(createAbortError("The Flipper was disconnected."));
+    }
     if (remote) await remote.detachSession();
   },
   onDisconnected: ({ reason }) => {
@@ -808,33 +1019,44 @@ async function disconnect({ quiet = false, manual = true } = {}) {
 
 async function tryAutoConnect() {
   const res = await connection.tryAutoReconnect();
-  if (!res.ok && !connection.connected && $("connect-status").textContent === "Reconnecting to Flipper…") {
-    setStatus("connect-status", "");
-  }
+  clearStaleReconnectStatus(res, connection, $("connect-status"), () =>
+    setStatus("connect-status", ""),
+  );
   renderAll();
   return res.ok;
 }
 
 async function connect() {
   if (state.busy || connection.connecting) return;
-  setStatus("connect-status", "");
-  setStatus("files-status", "");
-  const res = await connection.connect();
-  if (res.ok || res.cancelled) {
-    renderAll();
-    return;
-  }
-  const e = res.error;
-  if (res.stage === "request") {
-    setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad");
-  } else if (res.stage === "open") {
-    setStatus("connect-status", describePortOpenError(e), "bad");
-  } else {
-    clearSessionState();
-    setStatus("connect-status", formatRpcError(e), "bad");
-    track("files_connect", { result: e instanceof NoCliError ? "no_answer" : "error" });
-  }
-  renderAll();
+  const container = $("connect-status")?.closest(".device-bar") || $("file-manager");
+  return preserveFocus(
+    container,
+    async () => {
+      setStatus("connect-status", "");
+      setStatus("files-status", "");
+      const res = await connection.connect();
+      if (res.ok || res.cancelled) {
+        renderAll();
+        return;
+      }
+      if (res.stage !== "request" && res.stage !== "open") {
+        clearSessionState();
+      }
+      const { reason } = renderConnectError("connect-status", res, {
+        onRetry: connect,
+        formatError: formatRpcError,
+      });
+      if (reason === "no_answer" || reason === "error") {
+        track("files_connect", { result: reason });
+      }
+      if (state.editor) {
+        const errMsg = $("connect-status")?.textContent || "";
+        if (errMsg) setStatus("editor-error", errMsg, "bad");
+      }
+      renderAll();
+    },
+    { fallback: () => [$("disconnect"), $("connect")] },
+  );
 }
 
 // ---- Directory Navigation & Storage --------------------------------------
@@ -861,49 +1083,69 @@ async function loadDirectory(targetPath, { refreshStorage = false } = {}) {
 
 async function refreshCurrentDirectory() {
   if (!state.session || state.busy) return;
+  let refreshed = false;
   await runBusy(async () => {
     await loadDirectory(state.path, { refreshStorage: true });
+    refreshed = true;
   });
+  if (refreshed && state.session) {
+    announceDirectoryStatus("refresh");
+  }
 }
 
 function toggleHiddenFiles() {
   if (!state.session || state.busy) return;
   state.showHidden = !state.showHidden;
   writeStorageItem(HIDDEN_FILES_STORAGE_KEY, String(state.showHidden));
+  let deselectedCount = 0;
   if (!state.showHidden) {
     for (const entry of state.entries) {
-      if (isHiddenEntry(entry)) {
-        state.selected.delete(joinPath(state.path, entry.name));
+      if (isHiddenEntry(entry) && state.selected.delete(joinPath(state.path, entry.name))) {
+        deselectedCount++;
       }
     }
   }
   const btn = $("toggle-hidden-btn");
   if (btn) btn.setAttribute("aria-pressed", String(state.showHidden));
   renderTable();
+  announceDirectoryStatus("toggleHidden", { deselectedCount });
 }
 
 async function navigateTo(targetPath) {
   if (!state.session || state.busy) return;
   const explorer = $("explorer");
   const hadExplorerFocus = Boolean(
-    explorer && document.activeElement && (document.activeElement === explorer || explorer.contains(document.activeElement)),
+    explorer &&
+      document.activeElement &&
+      (document.activeElement === explorer || explorer.contains(document.activeElement)),
   );
+  const prevEntries = state.entries;
+  const prevPath = state.path;
   state.busy = true;
   setStatus("files-status", "");
-  renderAll();
+  syncBusyState();
   if (remote && (remote.streaming || remote.input.isHolding())) {
     await remote.pauseForBusy("Paused during transfer…");
   }
+  let loaded = false;
   try {
     await loadDirectory(targetPath);
+    loaded = true;
   } catch (e) {
     log("error", `list(${targetPath}): ${e.message}`);
     setStatus("files-status", formatRpcError(e), "bad");
   }
   state.busy = false;
-  renderAll();
+  if (state.entries !== prevEntries || state.path !== prevPath) {
+    renderAll();
+  } else {
+    syncBusyState();
+  }
   if (hadExplorerFocus) {
     restoreFocusKey(null, null, [firstInteractiveRowControl(), activeRootButton()]);
+  }
+  if (loaded && state.session) {
+    announceDirectoryStatus("navigate");
   }
   if (remote && remote.modalOpen) await remote.resumeAfterBusy();
 }
@@ -912,55 +1154,83 @@ async function switchRoot(root) {
   if (!state.session || state.busy || state.root === root) return;
   const explorer = $("explorer");
   const hadExplorerFocus = Boolean(
-    explorer && document.activeElement && (document.activeElement === explorer || explorer.contains(document.activeElement)),
+    explorer &&
+      document.activeElement &&
+      (document.activeElement === explorer || explorer.contains(document.activeElement)),
   );
+  const prevEntries = state.entries;
+  const prevPath = state.path;
   state.busy = true;
   setStatus("files-status", "");
   const prevRoot = state.root;
   state.root = root;
-  renderAll();
+  syncBusyState();
   if (remote && (remote.streaming || remote.input.isHolding())) {
     await remote.pauseForBusy("Paused during transfer…");
   }
+  let switched = false;
   try {
     await loadDirectory(root, { refreshStorage: true });
+    switched = true;
   } catch (e) {
     log("error", `switchRoot(${root}): ${e.message}`);
     state.root = prevRoot;
     setStatus("files-status", formatRpcError(e), "bad");
   }
   state.busy = false;
-  renderAll();
+  if (state.entries !== prevEntries || state.path !== prevPath) {
+    renderAll();
+  } else {
+    syncBusyState();
+  }
   if (hadExplorerFocus) {
     restoreFocusKey(null, null, [firstInteractiveRowControl(), activeRootButton()]);
+  }
+  if (switched && state.session) {
+    announceDirectoryStatus("switchRoot");
   }
   if (remote && remote.modalOpen) await remote.resumeAfterBusy();
 }
 
 // ---- File Operations -----------------------------------------------------
 
-async function runBusy(fn) {
+async function runBusy(fn, { cancellable = true } = {}) {
   if (!state.session || state.busy) return;
   const explorer = $("explorer");
   const rowIndex = focusedRowIndex();
   await preserveFocus(
     explorer,
     async () => {
+      const prevEntries = state.entries;
+      const prevPath = state.path;
+      const controller = cancellable ? new AbortController() : null;
       state.busy = true;
+      state.activeAbort = controller ? { controller, cancelling: false } : null;
       setStatus("files-status", "");
-      renderAll();
+      syncBusyState();
       if (remote && (remote.streaming || remote.input.isHolding())) {
         await remote.pauseForBusy("Paused during transfer…");
       }
       try {
-        await fn();
+        await fn(controller ? controller.signal : null);
       } catch (e) {
-        log("error", e.stack || e.message);
-        setStatus("files-status", formatRpcError(e), "bad");
+        if (isAbortError(e)) {
+          log("info", "Transfer cancelled.");
+          setStatus("files-status", "Transfer cancelled.");
+          announcePolite("Transfer cancelled.", { force: true });
+        } else {
+          log("error", e.stack || e.message);
+          setStatus("files-status", formatRpcError(e), "bad");
+        }
       } finally {
+        state.activeAbort = null;
         setProgress(null);
         state.busy = false;
-        renderAll();
+        if (state.entries !== prevEntries || state.path !== prevPath) {
+          renderAll();
+        } else {
+          syncBusyState();
+        }
       }
     },
     { fallback: () => [nearestRowControl(rowIndex), firstInteractiveRowControl(), $("mkdir-btn")] },
@@ -981,21 +1251,27 @@ async function launchApp(entry) {
     launched = true;
   });
   if (launched && remote && state.session) {
-    const opener = document.activeElement && document.activeElement !== document.body
-      ? document.activeElement
-      : $("live-screen-btn");
+    const opener =
+      document.activeElement && document.activeElement !== document.body
+        ? document.activeElement
+        : $("live-screen-btn");
     await remote.openModal(opener);
   }
 }
 
 async function downloadEntry(entry) {
   const fullPath = joinPath(state.path, entry.name);
-  await runBusy(async () => {
+  await runBusy(async (signal) => {
+    throwIfAborted(signal);
     setProgress(0, `Downloading ${entry.name}…`);
     const bytes = await state.session.readFile(fullPath, (received) => {
       const pct = entry.size > 0 ? (received / entry.size) * 100 : 100;
-      setProgress(pct, `Downloading ${entry.name} (${formatBytes(received)}${entry.size ? " / " + formatBytes(entry.size) : ""})`);
+      setProgress(
+        pct,
+        `Downloading ${entry.name} (${formatBytes(received)}${entry.size ? " / " + formatBytes(entry.size) : ""})`,
+      );
     });
+    throwIfAborted(signal);
     setProgress(100, `Downloaded ${entry.name}`);
     triggerDownload(bytes, entry.name);
     setStatus("files-status", `Downloaded ${entry.name} (${formatBytes(bytes.length)}).`, "ok");
@@ -1005,11 +1281,19 @@ async function downloadEntry(entry) {
 
 async function downloadFolder(entry) {
   const fullPath = joinPath(state.path, entry.name);
-  await runBusy(async () => {
+  await runBusy(async (signal) => {
     const plan = [];
     setProgress(0, `Scanning ${entry.name}/…`);
-    await collectTree(state.session, fullPath, entry.name, plan, (p) => setProgress(0, `Scanning ${p}…`));
-    const { tgz, fileCount } = await archiveTreePlan(plan);
+    await collectTree(
+      state.session,
+      fullPath,
+      entry.name,
+      plan,
+      (p) => setProgress(0, `Scanning ${p}…`),
+      signal,
+    );
+    const { tgz, fileCount } = await archiveTreePlan(plan, signal);
+    throwIfAborted(signal);
     const filename = `${entry.name}.tgz`;
     triggerDownload(tgz, filename, "application/gzip");
     setProgress(100, "Download complete");
@@ -1054,7 +1338,9 @@ async function uploadSequential(normalizedDirs, normalizedFiles, preloadedBytes 
   }
 
   const totalBytes = normalizedFiles.reduce(
-    (sum, item, idx) => sum + (preloadedBytes && preloadedBytes[idx] ? preloadedBytes[idx].length : item.file.size || 0),
+    (sum, item, idx) =>
+      sum +
+      (preloadedBytes && preloadedBytes[idx] ? preloadedBytes[idx].length : item.file.size || 0),
     0,
   );
   let sentBefore = 0;
@@ -1062,7 +1348,10 @@ async function uploadSequential(normalizedDirs, normalizedFiles, preloadedBytes 
     const { file, relPath } = normalizedFiles[i];
     const slash = relPath.lastIndexOf("/");
     if (slash > 0) await ensureDir(relPath.slice(0, slash));
-    const bytes = preloadedBytes && preloadedBytes[i] ? preloadedBytes[i] : new Uint8Array(await file.arrayBuffer());
+    const bytes =
+      preloadedBytes && preloadedBytes[i]
+        ? preloadedBytes[i]
+        : new Uint8Array(await file.arrayBuffer());
     const target = joinPath(state.path, relPath);
     setProgress(
       totalBytes > 0 ? (sentBefore / totalBytes) * 100 : 0,
@@ -1081,7 +1370,9 @@ async function uploadEntries({ files = [], dirs = [] }) {
 
   const normalizedDirs = [];
   for (const d of dirs) {
-    const clean = String(d || "").replace(/^\/+/, "").replace(/\/+$/, "");
+    const clean = String(d || "")
+      .replace(/^\/+/, "")
+      .replace(/\/+$/, "");
     const err = validateRelativePath(clean);
     if (err) {
       setStatus("files-status", `Cannot upload "${d}": ${err}`, "bad");
@@ -1092,7 +1383,8 @@ async function uploadEntries({ files = [], dirs = [] }) {
 
   const normalizedFiles = [];
   for (const item of files) {
-    const rawRel = item.relPath != null ? item.relPath : item.file.webkitRelativePath || item.file.name;
+    const rawRel =
+      item.relPath != null ? item.relPath : item.file.webkitRelativePath || item.file.name;
     const clean = String(rawRel || "").replace(/^\/+/, "");
     const err = validateRelativePath(clean);
     if (err) {
@@ -1148,7 +1440,9 @@ async function uploadEntries({ files = [], dirs = [] }) {
     let usedTarExtract = false;
     let preloadedBytes = null;
     const knownFreeSpace =
-      state.storageInfo && typeof state.storageInfo.freeSpace === "number" ? state.storageInfo.freeSpace : null;
+      state.storageInfo && typeof state.storageInfo.freeSpace === "number"
+        ? state.storageInfo.freeSpace
+        : null;
     const estimatedBytes = normalizedFiles.reduce((sum, item) => sum + (item.file.size || 0), 0);
     const hasSpaceForEstimate = knownFreeSpace === null || knownFreeSpace >= estimatedBytes;
 
@@ -1168,7 +1462,10 @@ async function uploadEntries({ files = [], dirs = [] }) {
       const archiveBytes = await createTgz(tarEntries);
 
       if (knownFreeSpace !== null && knownFreeSpace < archiveBytes.length + uncompressedBytes) {
-        log("info", "SD free space too low for temporary upload archive; falling back to per-file upload");
+        log(
+          "info",
+          "SD free space too low for temporary upload archive; falling back to per-file upload",
+        );
       } else {
         setProgress(15, "Uploading archive to Flipper…");
         try {
@@ -1360,7 +1657,9 @@ async function deleteSelected() {
   const intWarn = isProtectedIntPath(state.path)
     ? " Warning: these items are inside internal storage (/int) and deleting them may affect Flipper system settings or keys."
     : "";
-  const dirNote = hasDirs ? " Selected folders and all of their contents will be removed recursively." : "";
+  const dirNote = hasDirs
+    ? " Selected folders and all of their contents will be removed recursively."
+    : "";
   const ok = await confirmAction({
     title: `Delete ${targets.length} selected item${targets.length === 1 ? "" : "s"}?`,
     message: `This will permanently delete ${targets.length} item${targets.length === 1 ? "" : "s"} from ${state.path}.${dirNote}${intWarn}`,
@@ -1371,12 +1670,19 @@ async function deleteSelected() {
   await runBusy(async () => {
     for (let i = 0; i < targets.length; i++) {
       const { entry, fullPath } = targets[i];
-      setProgress((i / targets.length) * 100, `Deleting ${entry.name} (${i + 1}/${targets.length})…`);
+      setProgress(
+        (i / targets.length) * 100,
+        `Deleting ${entry.name} (${i + 1}/${targets.length})…`,
+      );
       await state.session.delete(fullPath, entry.type === "DIR");
     }
     setProgress(100, "Delete complete");
     await loadDirectory(state.path, { refreshStorage: true });
-    setStatus("files-status", `Deleted ${targets.length} item${targets.length === 1 ? "" : "s"}.`, "ok");
+    setStatus(
+      "files-status",
+      `Deleted ${targets.length} item${targets.length === 1 ? "" : "s"}.`,
+      "ok",
+    );
     track("files_batch_delete", { count: targets.length });
   });
 }
@@ -1474,7 +1780,82 @@ function updateEditorWaveform(
   }
 }
 
-function handoffToPulsePlotter({ filename, path, text }) {
+function hidePlotterPrompt({ restoreFocus = false } = {}) {
+  const prompt = $("waveform-plotter-prompt");
+  if (!prompt || prompt.hidden) return;
+  if (restoreFocus) {
+    transferFocus(prompt, $("waveform-open-plotter")) ||
+      transferFocus(prompt, $("editor-textarea"));
+  }
+  prompt.hidden = true;
+}
+
+function showPlotterPrompt() {
+  const prompt = $("waveform-plotter-prompt");
+  if (!prompt) return;
+  prompt.hidden = false;
+  const saveOpenBtn = $("waveform-plotter-save-open");
+  const openUnsavedBtn = $("waveform-plotter-open-unsaved");
+  const cancelBtn = $("waveform-plotter-cancel");
+  if (saveOpenBtn) saveOpenBtn.disabled = state.busy || !state.session;
+  if (openUnsavedBtn) openUnsavedBtn.disabled = state.busy;
+  if (cancelBtn) cancelBtn.disabled = state.busy;
+  const target =
+    (isFocusable(saveOpenBtn) && saveOpenBtn) ||
+    (isFocusable(openUnsavedBtn) && openUnsavedBtn) ||
+    cancelBtn;
+  if (isFocusable(target)) target.focus();
+}
+
+function downloadEditorCopy() {
+  if (!state.editor || state.busy) return;
+  const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
+  const bytes = textEncoder.encode(text);
+  triggerDownload(bytes, state.editor.entry.name, "text/plain;charset=utf-8");
+  setStatus("editor-error", "");
+  setStatus("editor-status", `Downloaded local copy as ${state.editor.entry.name}.`, "ok");
+}
+
+async function copyEditorText() {
+  if (!state.editor || state.busy) return;
+  const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
+  setStatus("editor-error", "");
+  const nav = typeof navigator !== "undefined" ? navigator : null;
+  if (nav && nav.clipboard && typeof nav.clipboard.writeText === "function") {
+    try {
+      await nav.clipboard.writeText(text);
+      setStatus("editor-status", "Copied editor text to clipboard.", "ok");
+      return true;
+    } catch {
+      // Fall through to execCommand fallback below.
+    }
+  }
+  let copied = false;
+  if (typeof document.execCommand === "function") {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.append(ta);
+    ta.select();
+    try {
+      copied = Boolean(document.execCommand("copy"));
+    } catch {
+      copied = false;
+    }
+    ta.remove();
+  }
+  if (copied) {
+    setStatus("editor-status", "Copied editor text to clipboard.", "ok");
+    return true;
+  }
+  setStatus("editor-status", "");
+  setStatus("editor-error", "Could not copy text to clipboard. Use Download copy instead.", "bad");
+  return false;
+}
+
+function handoffToPulsePlotter({ filename, path, text, bypassUnloadGuard = false }) {
   try {
     window.sessionStorage.setItem(
       PLOTTER_HANDOFF_KEY,
@@ -1487,6 +1868,9 @@ function handoffToPulsePlotter({ filename, path, text }) {
       "bad",
     );
     return false;
+  }
+  if (bypassUnloadGuard) {
+    allowDirtyUnload = true;
   }
   track("files_open_pulse_plotter", {});
   if (typeof window.__navigateToPlotter === "function") {
@@ -1562,10 +1946,12 @@ function flushEditorUi() {
 
 function updateEditorUi() {
   if (!state.editor) return;
+  allowDirtyUnload = false;
   const text = $("editor-textarea").value;
   const dirty = state.editor.editable && text !== state.editor.originalText;
   state.editor.dirty = dirty;
   $("editor-dirty").hidden = !dirty;
+  if (!dirty) hidePlotterPrompt();
   if (state.editor.highlighted) {
     const wrap = $("editor-code-wrap");
     if (wrap) wrap.dataset.highlightPending = "true";
@@ -1630,6 +2016,7 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
   if (loadedText === null) return;
 
   cancelPendingEditorUpdate();
+  allowDirtyUnload = false;
   lastEditorGutterLineCount = -1;
   const canEdit = editable && !isBinary;
   state.editor = {
@@ -1647,7 +2034,10 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
   $("editor-path").textContent = fullPath;
   $("editor-textarea").value = loadedText;
   $("editor-dirty").hidden = true;
+  setStatus("editor-status", "");
   setStatus("editor-error", "");
+  hidePlotterPrompt();
+  if ($("editor-disconnect-banner")) $("editor-disconnect-banner").hidden = Boolean(state.session);
   $("editor-meta").textContent = isBinary
     ? `${formatBytes(loadedBytesLen)} · Binary`
     : `${formatBytes(loadedBytesLen)} · UTF-8`;
@@ -1671,7 +2061,12 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
   if (waveformViewer && !$("editor-waveform-section").hidden) {
     waveformViewer.draw();
   }
-  if (focusWaveform && !$("editor-waveform-section").hidden && !$("waveform-stage").hidden && $("waveform-canvas")) {
+  if (
+    focusWaveform &&
+    !$("editor-waveform-section").hidden &&
+    !$("waveform-stage").hidden &&
+    $("waveform-canvas")
+  ) {
     $("waveform-canvas").focus();
   } else if (canEdit) {
     $("editor-textarea").focus();
@@ -1695,12 +2090,17 @@ async function requestCloseEditor() {
     }
   }
   cancelPendingEditorUpdate();
+  allowDirtyUnload = false;
+  hidePlotterPrompt();
+  setStatus("editor-status", "");
+  setStatus("editor-error", "");
   state.editor = null;
+  if ($("editor-disconnect-banner")) $("editor-disconnect-banner").hidden = true;
   closeDialog($("editor-dialog"));
 }
 
-async function saveEditor() {
-  if (!state.editor || !state.session || state.busy) return;
+async function saveEditor({ closeOnSuccess = true } = {}) {
+  if (!state.editor || !state.session || state.busy) return false;
   const hadPendingUpdate =
     editorUpdateTimer !== null || $("editor-code-wrap")?.dataset.highlightPending === "true";
   cancelPendingEditorUpdate({ clearPending: false });
@@ -1714,13 +2114,18 @@ async function saveEditor() {
       flushEditorUi();
     }
   };
+  setStatus("editor-status", "");
   setStatus("editor-error", "");
   const text = $("editor-textarea").value;
   const bytes = textEncoder.encode(text);
   if (bytes.length > MAX_EDITOR_BYTES) {
-    setStatus("editor-error", `File exceeds the 512 KB editor limit (${formatBytes(bytes.length)}).`, "bad");
+    setStatus(
+      "editor-error",
+      `File exceeds the 512 KB editor limit (${formatBytes(bytes.length)}).`,
+      "bad",
+    );
     flushPendingIfNeeded();
-    return;
+    return false;
   }
 
   const { entry, fullPath } = state.editor;
@@ -1732,7 +2137,7 @@ async function saveEditor() {
     });
     if (!ok) {
       flushPendingIfNeeded();
-      return;
+      return false;
     }
   }
 
@@ -1755,16 +2160,26 @@ async function saveEditor() {
 
   if (saved) {
     cancelPendingEditorUpdate();
-    state.editor = null;
-    closeDialog($("editor-dialog"));
+    hidePlotterPrompt();
+    if (closeOnSuccess) {
+      state.editor = null;
+      if ($("editor-disconnect-banner")) $("editor-disconnect-banner").hidden = true;
+      closeDialog($("editor-dialog"));
+    } else if (state.editor) {
+      state.editor.originalText = text;
+      state.editor.dirty = false;
+      $("editor-dirty").hidden = true;
+    }
     setStatus("files-status", `Saved ${entry.name} (${formatBytes(bytes.length)}).`, "ok");
     track("files_editor_save", { bytes: bytes.length });
+    return true;
   } else {
     flushPendingIfNeeded();
     if (!document.activeElement || document.activeElement === document.body) {
       const target = isFocusable($("editor-save")) ? $("editor-save") : $("editor-textarea");
       if (isFocusable(target)) target.focus();
     }
+    return false;
   }
 }
 
@@ -1773,7 +2188,9 @@ async function saveEditor() {
 function openBackupDialog() {
   if (!state.session || state.busy) return;
   const isInt = state.root === "/int";
-  $("backup-title").textContent = isInt ? "Back up internal storage (.tgz)" : "Back up SD card (.tgz)";
+  $("backup-title").textContent = isInt
+    ? "Back up internal storage (.tgz)"
+    : "Back up SD card (.tgz)";
   $("backup-ext-options").hidden = isInt;
   $("backup-int-note").hidden = !isInt;
   if (!isInt) {
@@ -1788,28 +2205,38 @@ function openBackupDialog() {
   openDialog($("backup-dialog"));
 }
 
-async function collectTree(session, remotePath, archivePrefix, out, onScan) {
+async function collectTree(session, remotePath, archivePrefix, out, onScan, signal = null) {
+  throwIfAborted(signal);
   const items = await session.list(remotePath);
+  throwIfAborted(signal);
   if (archivePrefix) out.push({ type: "dir", archiveName: archivePrefix, remotePath, size: 0 });
   for (const item of items) {
+    throwIfAborted(signal);
     const childRemote = joinPath(remotePath, item.name);
     const childArchive = archivePrefix ? `${archivePrefix}/${item.name}` : item.name;
     if (item.type === "DIR") {
       onScan(childRemote);
-      await collectTree(session, childRemote, childArchive, out, onScan);
+      await collectTree(session, childRemote, childArchive, out, onScan, signal);
     } else {
-      out.push({ type: "file", archiveName: childArchive, remotePath: childRemote, size: item.size || 0 });
+      out.push({
+        type: "file",
+        archiveName: childArchive,
+        remotePath: childRemote,
+        size: item.size || 0,
+      });
     }
   }
 }
 
-async function archiveTreePlan(plan) {
+async function archiveTreePlan(plan, signal = null) {
+  throwIfAborted(signal);
   const fileItems = plan.filter((x) => x.type === "file");
   const totalBytes = fileItems.reduce((sum, f) => sum + f.size, 0);
   let readBefore = 0;
   const tarEntries = [];
 
   for (const item of plan) {
+    throwIfAborted(signal);
     if (item.type === "dir") {
       tarEntries.push({ name: item.archiveName, type: "dir" });
       continue;
@@ -1819,12 +2246,15 @@ async function archiveTreePlan(plan) {
       const pct = totalBytes > 0 ? ((readBefore + got) / totalBytes) * 90 : 50;
       setProgress(pct, `Reading ${item.remotePath}`);
     });
+    throwIfAborted(signal);
     readBefore += data.length;
     tarEntries.push({ name: item.archiveName, type: "file", data });
   }
 
+  throwIfAborted(signal);
   setProgress(95, "Compressing archive (.tgz)…");
   const tgz = await createTgz(tarEntries);
+  throwIfAborted(signal);
   return { tgz, fileCount: fileItems.length };
 }
 
@@ -1832,18 +2262,27 @@ async function submitBackup(e) {
   e.preventDefault();
   closeDialog($("backup-dialog"));
   const stamp = new Date().toISOString().slice(0, 10);
-  const devName = (state.device && state.device.name ? state.device.name : "flipper").replace(/[^A-Za-z0-9_-]+/g, "_");
+  const devName = (state.device && state.device.name ? state.device.name : "flipper").replace(
+    /[^A-Za-z0-9_-]+/g,
+    "_",
+  );
 
   if (state.root === "/int") {
-    await runBusy(async () => {
+    await runBusy(async (signal) => {
       const { tgz, filename } = await backupInternalStorage(state.session, {
         deviceName: state.device && state.device.name ? state.device.name : "flipper",
         onProgress: (pct, stage) => setProgress(pct, stage),
         onLog: log,
+        signal,
       });
+      throwIfAborted(signal);
       triggerDownload(tgz, filename, "application/gzip");
       setProgress(100, "Backup complete");
-      setStatus("files-status", `Saved internal storage backup as ${filename} (${formatBytes(tgz.length)}).`, "ok");
+      setStatus(
+        "files-status",
+        `Saved internal storage backup as ${filename} (${formatBytes(tgz.length)}).`,
+        "ok",
+      );
       track("files_backup", { scope: "int" });
     });
     return;
@@ -1852,32 +2291,69 @@ async function submitBackup(e) {
   const scopeEl = document.querySelector('input[name="backup-scope"]:checked');
   const scope = scopeEl ? scopeEl.value : "current";
 
-  await runBusy(async () => {
+  await runBusy(async (signal) => {
     const plan = [];
     setProgress(0, "Scanning folders…");
     if (scope === "full") {
-      await collectTree(state.session, "/ext", "", plan, (p) => setProgress(0, `Scanning ${p}…`));
+      await collectTree(
+        state.session,
+        "/ext",
+        "",
+        plan,
+        (p) => setProgress(0, `Scanning ${p}…`),
+        signal,
+      );
     } else if (scope === "selected") {
       for (const fullPath of state.selected) {
+        throwIfAborted(signal);
         const entry = state.entries.find((item) => joinPath(state.path, item.name) === fullPath);
         if (!entry) continue;
         if (entry.type === "DIR") {
-          await collectTree(state.session, fullPath, entry.name, plan, (p) => setProgress(0, `Scanning ${p}…`));
+          await collectTree(
+            state.session,
+            fullPath,
+            entry.name,
+            plan,
+            (p) => setProgress(0, `Scanning ${p}…`),
+            signal,
+          );
         } else {
-          plan.push({ type: "file", archiveName: entry.name, remotePath: fullPath, size: entry.size || 0 });
+          plan.push({
+            type: "file",
+            archiveName: entry.name,
+            remotePath: fullPath,
+            size: entry.size || 0,
+          });
         }
       }
     } else {
       const prefix = state.path === "/ext" ? "" : state.path.slice(state.path.lastIndexOf("/") + 1);
-      await collectTree(state.session, state.path, prefix, plan, (p) => setProgress(0, `Scanning ${p}…`));
+      await collectTree(
+        state.session,
+        state.path,
+        prefix,
+        plan,
+        (p) => setProgress(0, `Scanning ${p}…`),
+        signal,
+      );
     }
 
-    const { tgz, fileCount } = await archiveTreePlan(plan);
-    const label = scope === "full" ? "ext-backup" : scope === "selected" ? "selected-backup" : (state.path.split("/").pop() || "ext") + "-backup";
+    const { tgz, fileCount } = await archiveTreePlan(plan, signal);
+    throwIfAborted(signal);
+    const label =
+      scope === "full"
+        ? "ext-backup"
+        : scope === "selected"
+          ? "selected-backup"
+          : (state.path.split("/").pop() || "ext") + "-backup";
     const filename = `${devName}-${label}-${stamp}.tgz`;
     triggerDownload(tgz, filename, "application/gzip");
     setProgress(100, "Backup complete");
-    setStatus("files-status", `Saved backup ${filename} (${fileCount} file${fileCount === 1 ? "" : "s"}, ${formatBytes(tgz.length)}).`, "ok");
+    setStatus(
+      "files-status",
+      `Saved backup ${filename} (${fileCount} file${fileCount === 1 ? "" : "s"}, ${formatBytes(tgz.length)}).`,
+      "ok",
+    );
     track("files_backup", { scope, files: fileCount });
   });
 }
@@ -1942,7 +2418,10 @@ async function canUseTarExtract() {
       throw e;
     }
   }
-  return supportsTarExtract({ major: state.device.protobufMajor, minor: state.device.protobufMinor });
+  return supportsTarExtract({
+    major: state.device.protobufMajor,
+    minor: state.device.protobufMinor,
+  });
 }
 
 async function restoreSequential(pending) {
@@ -1957,7 +2436,10 @@ async function restoreSequential(pending) {
     const slash = f.name.lastIndexOf("/");
     if (slash > 0) await ensureDir(f.name.slice(0, slash));
     const target = joinPath(state.path, f.name);
-    setProgress(totalBytes > 0 ? (sentBefore / totalBytes) * 100 : 0, `Restoring ${f.name} (${i + 1}/${pending.files.length})…`);
+    setProgress(
+      totalBytes > 0 ? (sentBefore / totalBytes) * 100 : 0,
+      `Restoring ${f.name} (${i + 1}/${pending.files.length})…`,
+    );
     await state.session.writeFile(target, f.data, (sent) => {
       const pct = totalBytes > 0 ? ((sentBefore + sent) / totalBytes) * 100 : 100;
       setProgress(pct, `Restoring ${f.name} (${i + 1}/${pending.files.length})`);
@@ -2015,7 +2497,10 @@ async function submitRestore(e) {
       setProgress(0, "Uploading backup archive to Flipper…");
       try {
         await state.session.writeFile(tempPath, pending.rawBytes, (sent, total) => {
-          setProgress(total > 0 ? (sent / total) * 80 : 50, `Uploading archive (${formatBytes(sent)} / ${formatBytes(total)})`);
+          setProgress(
+            total > 0 ? (sent / total) * 80 : 50,
+            `Uploading archive (${formatBytes(sent)} / ${formatBytes(total)})`,
+          );
         });
         setProgress(85, "Extracting archive on Flipper…");
         await state.session.tarExtract(tempPath, state.path);
@@ -2041,7 +2526,11 @@ async function submitRestore(e) {
 
     await loadDirectory(state.path, { refreshStorage: true });
     setProgress(100, "Restore complete");
-    setStatus("files-status", `Restored ${pending.files.length} file${pending.files.length === 1 ? "" : "s"} to ${state.path}.`, "ok");
+    setStatus(
+      "files-status",
+      `Restored ${pending.files.length} file${pending.files.length === 1 ? "" : "s"} to ${state.path}.`,
+      "ok",
+    );
     track("files_restore", { scope: "ext", files: pending.files.length });
   });
 }
@@ -2106,7 +2595,9 @@ function init() {
     $("upload-folder-input").value = "";
     $("upload-folder-input").click();
   });
-  $("upload-folder-input").addEventListener("change", () => uploadFiles($("upload-folder-input").files));
+  $("upload-folder-input").addEventListener("change", () =>
+    uploadFiles($("upload-folder-input").files),
+  );
 
   $("mkdir-btn").addEventListener("click", openMkdirDialog);
   $("mkdir-form").addEventListener("submit", submitMkdir);
@@ -2156,18 +2647,58 @@ function init() {
       if (state.editor && state.editor.editable) saveEditor();
     }
   });
-  $("editor-save").addEventListener("click", saveEditor);
+  $("editor-save").addEventListener("click", () => saveEditor());
   $("editor-close").addEventListener("click", requestCloseEditor);
+  if ($("editor-download-copy"))
+    $("editor-download-copy").addEventListener("click", downloadEditorCopy);
+  if ($("editor-copy-text")) $("editor-copy-text").addEventListener("click", copyEditorText);
+  if ($("editor-reconnect")) $("editor-reconnect").addEventListener("click", connect);
   const openPlotterBtn = $("waveform-open-plotter");
   if (openPlotterBtn) {
     openPlotterBtn.addEventListener("click", () => {
       if (!state.editor || state.editor.isBinary) return;
+      if (state.editor.dirty) {
+        showPlotterPrompt();
+        return;
+      }
       const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
       handoffToPulsePlotter({
         filename: state.editor.entry.name,
         path: state.editor.fullPath,
         text,
       });
+    });
+  }
+  if ($("waveform-plotter-save-open")) {
+    $("waveform-plotter-save-open").addEventListener("click", async () => {
+      if (!state.editor || state.editor.isBinary || state.busy) return;
+      const { entry, fullPath, editable } = state.editor;
+      const text = editable ? $("editor-textarea").value : state.editor.originalText;
+      const saved = await saveEditor({ closeOnSuccess: false });
+      if (!saved) return;
+      handoffToPulsePlotter({
+        filename: entry.name,
+        path: fullPath,
+        text,
+      });
+    });
+  }
+  if ($("waveform-plotter-open-unsaved")) {
+    $("waveform-plotter-open-unsaved").addEventListener("click", () => {
+      if (!state.editor || state.editor.isBinary || state.busy) return;
+      const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
+      hidePlotterPrompt();
+      handoffToPulsePlotter({
+        filename: state.editor.entry.name,
+        path: state.editor.fullPath,
+        text,
+        bypassUnloadGuard: true,
+      });
+    });
+  }
+  if ($("waveform-plotter-cancel")) {
+    $("waveform-plotter-cancel").addEventListener("click", () => {
+      hidePlotterPrompt({ restoreFocus: true });
     });
   }
   $("editor-dialog").addEventListener("cancel", (e) => {
@@ -2177,6 +2708,9 @@ function init() {
 
   $("backup-btn").addEventListener("click", openBackupDialog);
   $("backup-form").addEventListener("submit", submitBackup);
+  if ($("cancel-transfer-btn")) {
+    $("cancel-transfer-btn").addEventListener("click", cancelActiveTransfer);
+  }
 
   $("restore-btn").addEventListener("click", openRestoreDialog);
   $("restore-input").addEventListener("change", onRestoreFileChange);
@@ -2195,7 +2729,7 @@ function init() {
     if (checked) {
       for (const e of visibleEntries()) state.selected.add(joinPath(state.path, e.name));
     }
-    renderTable();
+    syncRowSelection();
   });
 
   const fileTable = $("file-explorer-table");
@@ -2285,12 +2819,17 @@ function init() {
         }
       } catch (err) {
         log("error", err.stack || err.message);
-        setStatus("files-status", "Couldn't read dropped files: " + (err.message || String(err)), "bad");
+        setStatus(
+          "files-status",
+          "Couldn't read dropped files: " + (err.message || String(err)),
+          "bad",
+        );
       }
     });
   }
 
   window.addEventListener("beforeunload", (e) => {
+    if (allowDirtyUnload) return;
     if (state.busy || (state.editor && state.editor.dirty)) e.preventDefault();
   });
 

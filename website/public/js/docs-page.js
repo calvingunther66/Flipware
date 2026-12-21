@@ -186,7 +186,8 @@ export function initDocsPage(doc = document, opts = {}) {
   const sidebarToggle = doc.getElementById("docs-sidebar-toggle");
   const sidebar = doc.getElementById("docs-sidebar");
 
-  const nav = opts.navigator ?? win?.navigator ?? (typeof navigator !== "undefined" ? navigator : null);
+  const nav =
+    opts.navigator ?? win?.navigator ?? (typeof navigator !== "undefined" ? navigator : null);
   if (kbd && isMacPlatform(nav)) {
     kbd.textContent = "⌘K";
   }
@@ -429,7 +430,13 @@ export function initDocsPage(doc = document, opts = {}) {
           for (const entry of entries) {
             if (entry.isIntersecting) {
               for (const t of targets) {
-                t.link.classList.toggle("active", t.el === entry.target);
+                const isActive = t.el === entry.target;
+                t.link.classList.toggle("active", isActive);
+                if (isActive) {
+                  t.link.setAttribute("aria-current", "location");
+                } else {
+                  t.link.removeAttribute("aria-current");
+                }
               }
               break;
             }

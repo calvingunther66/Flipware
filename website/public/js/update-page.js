@@ -1,12 +1,25 @@
 // The /update/ page: wires the installer (js/flipper/*) to the page.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { WebSerialTransport, RpcSession, NoCliError, RpcError } from "./flipper/rpc.js";
-import { FlipperConnection, describePortOpenError } from "./flipper/connection.js";
+import { WebSerialTransport, RpcSession, RpcError } from "./flipper/rpc.js";
+import { FlipperConnection } from "./flipper/connection.js";
 import { gunzip, untar, readPackage } from "./flipper/tar.js";
-import { inspectDevice, checkFit, installPackage, InstallError, MIN_BATTERY_LEVEL, describeStatus, removeUpdateFolder } from "./flipper/installer.js";
+import {
+  inspectDevice,
+  checkFit,
+  installPackage,
+  InstallError,
+  MIN_BATTERY_LEVEL,
+  describeStatus,
+  removeUpdateFolder,
+} from "./flipper/installer.js";
 import { createLiveScreenController } from "./flipper/remote.js";
-import { transferFocus, preserveFocus, createDialogFocus } from "./flipper/focus.js";
+import {
+  transferFocus,
+  preserveFocus,
+  createDialogFocus,
+  setHiddenWithFocus,
+} from "./flipper/focus.js";
 import {
   readRestoreArchive,
   triggerDownload,
@@ -27,6 +40,7 @@ import { render } from "./markdown.js";
 import { announcePolite } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 import { initLogToolbar } from "./log-toolbar.js";
+import { setStatus, renderConnectError } from "./status-banner.js";
 
 const STORAGE_KEY = "flipware_selected_release";
 
@@ -41,7 +55,8 @@ export const pollConfig = {
 };
 
 const CHANNEL_STORAGE_KEY = "flipware-channel";
-const UNRELEASED_CHANGELOG_URL = "https://github.com/calvingunther66/flipware/blob/dev/CHANGELOG.md#unreleased";
+const UNRELEASED_CHANGELOG_URL =
+  "https://github.com/calvingunther66/flipware/blob/dev/CHANGELOG.md#unreleased";
 
 function readSavedChannel() {
   try {
@@ -74,7 +89,11 @@ const state = {
   updating: false,
   busy: false,
   requestedTag: "",
+  requestedChannel: "",
+  invalidChannel: "",
   missingTag: "",
+  customUrl: "",
+  customUrlError: "",
   userDisconnected: false,
   polling: false,
   pollTimer: null,
@@ -101,19 +120,82 @@ function saveSelectedRelease(tag) {
   }
 }
 
-function updateUrlTag(tag) {
+function parseChannelParam(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return { channel: "", invalid: "" };
+  const normalized = trimmed.toLowerCase();
+  if (normalized === "release" || normalized === "dev") {
+    return { channel: normalized, invalid: "" };
+  }
+  return { channel: "", invalid: trimmed };
+}
+
+function validateCustomPackageUrl(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return { url: "", error: "" };
+  let parsed;
   try {
-    const url = new URL(window.location.href);
-    if (tag) url.searchParams.set("tag", tag);
-    else url.searchParams.delete("tag");
-    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      url: "",
+      error:
+        "The custom package URL is invalid. Use an HTTPS link to a .tgz update package, or upload a local .tgz file instead.",
+    };
+  }
+  const isHttps = parsed.protocol === "https:";
+  const isLocalHttp =
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "[::1]");
+  if (!isHttps && !isLocalHttp) {
+    return {
+      url: "",
+      error: `Custom package URL must use HTTPS (got "${parsed.protocol}"). Choose a release or upload a local .tgz file instead.`,
+    };
+  }
+  return { url: parsed.href, error: "" };
+}
+
+function customPackageLabel(url) {
+  try {
+    const parsed = new URL(url);
+    const segment = parsed.pathname.split("/").filter(Boolean).pop();
+    if (segment) return decodeURIComponent(segment);
+  } catch {
+    // Fall back to a generic label if decoding fails.
+  }
+  return "custom package";
+}
+
+function updateUrlParams({ channel, tag, url } = {}) {
+  try {
+    const nextUrl = new URL(window.location.href);
+    const entries = [
+      ["channel", channel],
+      ["tag", tag],
+      ["url", url],
+    ];
+    for (const [key, value] of entries) {
+      if (value === undefined) continue;
+      if (value) nextUrl.searchParams.set(key, value);
+      else nextUrl.searchParams.delete(key);
+    }
+    window.history.replaceState(null, "", nextUrl.pathname + nextUrl.search + nextUrl.hash);
   } catch {
     // Ignore history errors in restricted environments.
   }
 }
 
+function updateUrlTag(tag) {
+  updateUrlParams({ channel: null, tag: tag || null, url: null });
+}
+
 function parseVersion(tag) {
-  const clean = String(tag || "").trim().replace(/^(?:flpw-|v)/i, "");
+  const clean = String(tag || "")
+    .trim()
+    .replace(/^(?:flpw-|v)/i, "");
   const m = /^(\d+(?:\.\d+)*)(?:[-.](.+))?$/.exec(clean);
   if (!m) return null;
   return {
@@ -181,42 +263,6 @@ function formatBytes(n) {
 function log(level, msg) {
   const line = `[${new Date().toISOString().slice(11, 19)}] ${level}: ${msg}\n`;
   $("log").textContent += line;
-}
-
-function setStatus(id, text, kind = "", options = {}) {
-  const el = $(id);
-  el.textContent = "";
-  el.className = "status" + (kind ? " " + kind : "");
-  const actions = options.actions || [];
-  const link = options.link || null;
-  if (!text && !actions.length && !link) return;
-  if (text) el.append(document.createTextNode(text));
-  if (actions.length || link) {
-    const wrap = document.createElement("span");
-    wrap.className = "status-actions" + (options.blockActions ? " status-actions-row" : "");
-    for (const act of actions) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "btn-inline";
-      const slug = String(act.label || "action")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "");
-      btn.dataset.focusKey = act.focusKey || `status:${id}:${slug || "action"}`;
-      btn.textContent = act.label;
-      if (act.disabled) btn.disabled = true;
-      btn.addEventListener("click", act.onClick);
-      wrap.append(btn);
-    }
-    if (link) {
-      const a = document.createElement("a");
-      a.className = "status-link";
-      a.href = link.href;
-      a.textContent = link.text;
-      wrap.append(a);
-    }
-    el.append(wrap);
-  }
 }
 
 function applyInstallProgress(percent) {
@@ -288,9 +334,14 @@ let remote = null;
 function refresh() {
   const problems = state.device ? checkFit(state.device, state.pkg) : [];
   if (state.device && problems.length) setStatus("install-status", problems.join(" "), "bad");
-  else if (!state.busy && !state.polling && !$("install-status").dataset.sticky) setStatus("install-status", "");
-  const ready = state.pkg || (fromRelease() && selectedRelease());
-  const cmp = state.device && fromRelease() ? compareFirmware(state.device, selectedRelease()) : null;
+  else if (!state.busy && !state.polling && !$("install-status").dataset.sticky)
+    setStatus("install-status", "");
+  const usingCustomUrl = !!(fromRelease() && (state.customUrl || state.customUrlError));
+  const ready = state.pkg || (fromRelease() && !usingCustomUrl && selectedRelease());
+  const cmp =
+    state.device && fromRelease() && !usingCustomUrl
+      ? compareFirmware(state.device, selectedRelease())
+      : null;
   const vs = $("version-status");
   if (vs) {
     if (cmp) {
@@ -344,7 +395,13 @@ function isDevRelease(r) {
 }
 
 function formatDate(iso) {
-  return iso ? new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
+  return iso
+    ? new Date(iso).toLocaleDateString(undefined, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      })
+    : "";
 }
 
 function releaseLabel(r) {
@@ -525,13 +582,21 @@ function setChannel(channel, { persist = true } = {}) {
 
 const notesPromises = new Map();
 function beginReleaseNotesLoad(release) {
-  const notesBody = $("release-notes-body");
-  if (notesBody) {
-    notesBody.setAttribute("aria-busy", "true");
-    notesBody.innerHTML = "<p>Loading release notes…</p>";
-  }
-  announcePolite("Loading release notes…");
-  return loadReleaseNotes(release);
+  if (!release?.tag) return Promise.resolve();
+  if (notesPromises.has(release.tag)) return notesPromises.get(release.tag);
+  return preserveFocus(
+    $("release-notes"),
+    () => {
+      const notesBody = $("release-notes-body");
+      if (notesBody) {
+        notesBody.setAttribute("aria-busy", "true");
+        notesBody.innerHTML = "<p>Loading release notes…</p>";
+      }
+      announcePolite("Loading release notes…");
+      return loadReleaseNotes(release);
+    },
+    { fallback: () => [$("release-notes")?.querySelector("summary"), $("release")] },
+  );
 }
 
 async function loadReleaseNotes(release = selectedRelease()) {
@@ -550,7 +615,9 @@ async function loadReleaseNotes(release = selectedRelease()) {
         if (state.channel !== "dev" && selectedRelease()?.tag === tag) {
           showReleaseInfo();
           if ($("release-notes")?.open) {
-            announcePolite(release.notes.trim() ? "Release notes loaded." : "No release notes provided.");
+            announcePolite(
+              release.notes.trim() ? "Release notes loaded." : "No release notes provided.",
+            );
           }
         }
       })
@@ -560,7 +627,13 @@ async function loadReleaseNotes(release = selectedRelease()) {
           const notesBody = $("release-notes-body");
           if (notesBody) {
             notesBody.removeAttribute("aria-busy");
-            notesBody.innerHTML = "<p>Couldn't load release notes.</p>";
+            notesBody.textContent = "";
+            const p = document.createElement("p");
+            setStatus(p, "Couldn't load release notes.", "bad", {
+              focusKeyPrefix: "status:release-notes",
+              actions: [{ label: "Retry", onClick: () => beginReleaseNotesLoad(release) }],
+            });
+            notesBody.append(p);
           }
           if ($("release-notes")?.open) {
             announcePolite("Couldn't load release notes.");
@@ -592,7 +665,8 @@ function showReleaseInfo() {
     return;
   }
   info.append(`${r.package.name}, ${mb(r.package.size)}`);
-  const releaseUrl = r.url || (r.tag ? `https://github.com/${REPO}/releases/tag/${encodeURIComponent(r.tag)}` : "");
+  const releaseUrl =
+    r.url || (r.tag ? `https://github.com/${REPO}/releases/tag/${encodeURIComponent(r.tag)}` : "");
   if (releaseUrl) {
     info.append(" · ");
     const a = document.createElement("a");
@@ -606,7 +680,9 @@ function showReleaseInfo() {
     notesBox.hidden = false;
     if (typeof r.notes === "string") {
       notesBody.removeAttribute("aria-busy");
-      notesBody.innerHTML = r.notes.trim() ? render(r.notes, { headingOffset: 1 }) : "<p>No release notes provided.</p>";
+      notesBody.innerHTML = r.notes.trim()
+        ? render(r.notes, { headingOffset: 1 })
+        : "<p>No release notes provided.</p>";
     } else if (notesBox.open) {
       beginReleaseNotesLoad(r);
     } else {
@@ -617,15 +693,18 @@ function showReleaseInfo() {
   updateBluetoothLinks();
 }
 
+let releasesPromise = null;
 async function loadReleases() {
-  return preserveFocus(
+  if (releasesPromise) return releasesPromise;
+  const run = preserveFocus(
     $("step-firmware"),
     async () => {
       state.releasesError = false;
       setStatus("package-status", "");
       try {
         const { releases, source } = await fetchReleases({ view: "installer" });
-        if (source !== "site") log("info", "Release list came straight from GitHub; the site's copy wasn't available.");
+        if (source !== "site")
+          log("info", "Release list came straight from GitHub; the site's copy wasn't available.");
         state.releases = releases;
         state.releasesLoaded = true;
         fillReleases({ initial: true });
@@ -636,14 +715,34 @@ async function loadReleases() {
         log("error", "Loading releases: " + e.message);
         $("release").innerHTML = "<option>Couldn't load the releases</option>";
         renderChannel();
-        setStatus("package-status", "Couldn't load the list of releases from GitHub. Try again or use a local package.", "bad", {
-          actions: [{ label: "Retry", onClick: () => loadReleases().then((ok) => ok && preparePackage()) }],
-        });
+        setStatus(
+          "package-status",
+          "Couldn't load the list of releases from GitHub. Try again or use a local package.",
+          "bad",
+          {
+            actions: [
+              {
+                label: "Retry",
+                onClick: () => loadReleases().then((ok) => ok && preparePackage()),
+              },
+            ],
+          },
+        );
         return false;
       }
     },
-    { fallback: () => [state.channel === "dev" ? $("channel-dev") : $("release"), $("channel-release"), $("file")] },
-  );
+    {
+      fallback: () => [
+        state.channel === "dev" ? $("channel-dev") : $("release"),
+        $("channel-release"),
+        $("file"),
+      ],
+    },
+  ).finally(() => {
+    if (releasesPromise === run) releasesPromise = null;
+  });
+  releasesPromise = run;
+  return run;
 }
 
 async function sha256(bytes) {
@@ -653,7 +752,10 @@ async function sha256(bytes) {
 
 async function fetchWithProgress(url, size, onProgress) {
   const res = await fetch(url);
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `download failed (HTTP ${res.status})`);
+  if (!res.ok)
+    throw new Error(
+      (await res.json().catch(() => ({}))).error || `download failed (HTTP ${res.status})`,
+    );
   const total = Number(res.headers.get("content-length")) || size || 0;
   if (!res.body) return new Uint8Array(await res.arrayBuffer());
   const reader = res.body.getReader();
@@ -679,7 +781,10 @@ async function unpack(bytes, label) {
   setStatus("package-status", `Unpacking ${label}…`);
   const pkg = readPackage(untar(await gunzip(bytes)));
   pkg.label = label;
-  log("info", `Package ${label}: folder ${pkg.folder}, ${pkg.files.length} files, target ${pkg.manifest.Target || "?"}`);
+  log(
+    "info",
+    `Package ${label}: folder ${pkg.folder}, ${pkg.files.length} files, target ${pkg.manifest.Target || "?"}`,
+  );
   return pkg;
 }
 
@@ -704,7 +809,9 @@ async function prepareRelease() {
       r.package.sha256
         ? Promise.resolve(r.package.sha256)
         : loadPackageSha256(r).catch((e) => {
-            throw new InstallError(`Couldn't fetch the release's checksum (${e.message}). Try again; nothing was flashed.`);
+            throw new InstallError(
+              `Couldn't fetch the release's checksum (${e.message}). Try again; nothing was flashed.`,
+            );
           }),
     ]);
   } finally {
@@ -715,11 +822,14 @@ async function prepareRelease() {
   if (expectedSha) {
     const got = await sha256(bytes);
     if (got !== expectedSha) {
-      throw new InstallError(`The download doesn't match the release's checksum (got ${got.slice(0, 12)}…, expected ${expectedSha.slice(0, 12)}…). Try again; if it keeps happening, tell us on GitHub.`);
+      throw new InstallError(
+        `The download doesn't match the release's checksum (got ${got.slice(0, 12)}…, expected ${expectedSha.slice(0, 12)}…). Try again; if it keeps happening, tell us on GitHub.`,
+      );
     }
     checked = " Checksum matches the release.";
   } else if (releaseHasSums(r)) {
-    checked = " The release's checksum file doesn't list this package, so the download couldn't be checked against it.";
+    checked =
+      " The release's checksum file doesn't list this package, so the download couldn't be checked against it.";
   } else {
     checked = " This release has no checksum file, so the download couldn't be checked against it.";
   }
@@ -731,10 +841,52 @@ async function prepareRelease() {
   return pkg;
 }
 
+async function prepareCustomUrlPackage(url) {
+  const label = customPackageLabel(url);
+  const cacheKey = `url:${url}`;
+  const readyMsg = `Custom package ${label} ready from ${url}. Unverified source: packages from custom URLs aren't checked against an official release checksum.`;
+  if (state.downloaded.has(cacheKey)) {
+    const cached = state.downloaded.get(cacheKey);
+    setStatus("package-status", readyMsg, "warn");
+    return cached;
+  }
+  let downloadActive = true;
+  let bytes;
+  try {
+    bytes = await fetchWithProgress(url, 0, (got, total) => {
+      if (!downloadActive) return;
+      const pct = total ? Math.floor((got / total) * 100) : null;
+      const text = `Downloading ${label}: ${total ? pct + "%" : mb(got)}`;
+      progressScheduler.schedule("download", { stage: text, percent: pct });
+    });
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new InstallError(
+        `Couldn't download custom package from ${url} (blocked by CORS or network error). Download the .tgz file and upload it as a local package instead.`,
+      );
+    }
+    throw new InstallError(
+      `Couldn't download custom package from ${url} (${err.message}). Check the URL, or download the .tgz file and upload it as a local package instead.`,
+    );
+  } finally {
+    downloadActive = false;
+    progressScheduler.cancel("download");
+  }
+  const pkg = await unpack(bytes, label);
+  setStatus("package-status", readyMsg, "warn");
+  track("installer_package", { source: "url" });
+  state.downloaded.set(cacheKey, pkg);
+  return pkg;
+}
+
 async function prepareFile(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const pkg = await unpack(bytes, file.name);
-  setStatus("package-status", `${file.name} is ready. Packages from your own computer aren't checked against a release.`, "warn");
+  setStatus(
+    "package-status",
+    `${file.name} is ready. Packages from your own computer aren't checked against a release.`,
+    "warn",
+  );
   track("installer_package", { source: "file" });
   return pkg;
 }
@@ -751,13 +903,29 @@ async function preparePackage() {
       const f = $("file").files[0];
       if (!f) return;
       pkg = await prepareFile(f);
+    } else if (state.customUrlError) {
+      setStatus("package-status", state.customUrlError, "bad");
+      return;
+    } else if (state.customUrl) {
+      pkg = await prepareCustomUrlPackage(state.customUrl);
     } else {
       const r = selectedRelease();
       pkg = r ? state.downloaded.get(packageCacheKey(r)) || null : null;
       if (r && !pkg) {
+        const warnings = [];
+        if (state.invalidChannel) {
+          warnings.push(
+            `Unknown channel "${state.invalidChannel}" ignored; using ${state.channel} channel.`,
+          );
+        }
         if (state.missingTag && state.channel !== "dev") {
-          const suffix = state.usbSupported ? " It's downloaded and checked when you press Install." : "";
-          setStatus("package-status", `Release "${state.missingTag}" wasn't found; showing ${r.name} instead.${suffix}`, "warn");
+          warnings.push(`Release "${state.missingTag}" wasn't found; showing ${r.name} instead.`);
+        }
+        if (warnings.length) {
+          const suffix = state.usbSupported
+            ? " It's downloaded and checked when you press Install."
+            : "";
+          setStatus("package-status", `${warnings.join(" ")}${suffix}`, "warn");
         } else if (state.usbSupported) {
           setStatus("package-status", "It's downloaded and checked when you press Install.");
         }
@@ -768,7 +936,11 @@ async function preparePackage() {
   } catch (e) {
     if (job !== packageJob) return;
     log("error", e.stack || e.message);
-    setStatus("package-status", e.message, "bad");
+    const options =
+      fromRelease() && state.customUrl
+        ? { actions: [{ label: "Retry", onClick: () => preparePackage() }] }
+        : {};
+    setStatus("package-status", e.message, "bad", options);
   }
   refresh();
 }
@@ -781,13 +953,15 @@ function hideDevice() {
   progressScheduler.cancel("install");
   if (remote) remote.detachSession();
   const confirmDlg = $("maint-confirm-dialog");
-  if (confirmDlg && (confirmDlg.open || confirmDlg.hasAttribute("open"))) dialogFocus.close(confirmDlg);
+  if (confirmDlg && (confirmDlg.open || confirmDlg.hasAttribute("open")))
+    dialogFocus.close(confirmDlg);
   const restoreDlg = $("maint-restore-dialog");
-  if (restoreDlg && (restoreDlg.open || restoreDlg.hasAttribute("open"))) dialogFocus.close(restoreDlg);
+  if (restoreDlg && (restoreDlg.open || restoreDlg.hasAttribute("open")))
+    dialogFocus.close(restoreDlg);
   if ($("maint-progress")) $("maint-progress").hidden = true;
   if ($("maint-stage")) $("maint-stage").textContent = "";
   if ($("maint-status")) setStatus("maint-status", "");
-  $("device").hidden = true;
+  setHiddenWithFocus($("device"), true, [$("connect"), $("install")]);
   const ws = $("workspace");
   if (ws) ws.classList.remove("connected");
 }
@@ -863,6 +1037,7 @@ async function manualDisconnect() {
 }
 
 async function connect() {
+  if (state.busy || connection.connecting) return;
   return preserveFocus(
     $("step-connect"),
     async () => {
@@ -875,34 +1050,9 @@ async function connect() {
         refresh();
         return;
       }
-      const e = res.error;
-      if (res.stage === "request") {
-        setStatus("connect-status", "Couldn't open the list of USB devices: " + e.message, "bad", {
-          actions: [{ label: "Retry", onClick: connect }],
-          link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
-        });
-      } else if (res.stage === "open") {
-        setStatus("connect-status", describePortOpenError(e), "bad", {
-          actions: [{ label: "Retry", onClick: connect }],
-          link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
-        });
-      } else if (e instanceof NoCliError) {
-        setStatus(
-          "connect-status",
-          "The Flipper didn't answer. If it has a PIN, unlock it, then connect again. If it's on a screen that uses USB (like Bad USB or U2F), go back to the desktop first.",
-          "bad",
-          {
-            actions: [{ label: "Retry", onClick: connect }],
-            link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
-          },
-        );
-        track("installer_connect", { result: "no_answer" });
-      } else {
-        setStatus("connect-status", "Connecting failed: " + e.message, "bad", {
-          actions: [{ label: "Retry", onClick: connect }],
-          link: { href: "/faq/#no-answer", text: "Troubleshooting FAQ" },
-        });
-        track("installer_connect", { result: "error" });
+      const { reason } = renderConnectError("connect-status", res, { onRetry: connect });
+      if (reason === "no_answer" || reason === "error") {
+        track("installer_connect", { result: reason });
       }
       refresh();
     },
@@ -931,13 +1081,19 @@ function showDevice(d) {
   if (Number.isFinite(d.batteryLevel)) {
     const stateText = d.chargeState ? ` (${d.chargeState})` : "";
     const low = d.batteryLevel < MIN_BATTERY_LEVEL;
-    setDeviceField("d-battery", `${d.batteryLevel}%${stateText}${low ? `, below ${MIN_BATTERY_LEVEL}% minimum` : ""}`, low ? "bad" : "");
+    setDeviceField(
+      "d-battery",
+      `${d.batteryLevel}%${stateText}${low ? `, below ${MIN_BATTERY_LEVEL}% minimum` : ""}`,
+      low ? "bad" : "",
+    );
   } else {
     setDeviceField("d-battery", "Unavailable");
   }
 
   if (d.radioAlive === true) {
-    const label = d.radioVersion ? `${d.radioVersion}${d.radioStackType ? ` (${d.radioStackType})` : ""}` : "Alive";
+    const label = d.radioVersion
+      ? `${d.radioVersion}${d.radioStackType ? ` (${d.radioStackType})` : ""}`
+      : "Alive";
     setDeviceField("d-radio", label);
   } else if (d.radioAlive === false) {
     setDeviceField("d-radio", "Corrupt (radio stack not running)", "bad");
@@ -1155,7 +1311,9 @@ function cancelPolling() {
 
 async function install() {
   if (!state.session) return;
-  const shouldBackup = !!($("backup-before-install")?.checked && !$("backup-before-install")?.disabled);
+  const shouldBackup = !!(
+    $("backup-before-install")?.checked && !$("backup-before-install")?.disabled
+  );
   return preserveFocus(
     $("step-install"),
     async () => {
@@ -1166,8 +1324,13 @@ async function install() {
       refresh();
       try {
         if (!state.pkg && fromRelease()) {
-          setStatus("install-status", "Downloading the release…");
-          state.pkg = await prepareRelease();
+          if (state.customUrl) {
+            setStatus("install-status", "Downloading the custom package…");
+            state.pkg = await prepareCustomUrlPackage(state.customUrl);
+          } else {
+            setStatus("install-status", "Downloading the release…");
+            state.pkg = await prepareRelease();
+          }
         }
         if (!state.pkg) throw new InstallError("Choose the firmware first.");
         const problems = checkFit(state.device, state.pkg);
@@ -1198,10 +1361,14 @@ async function install() {
               onLog: log,
             });
             triggerDownload(tgz, filename, "application/gzip");
-            log("info", `Saved pre-flash internal storage backup as ${filename} (${formatBytes(tgz.length)}).`);
+            log(
+              "info",
+              `Saved pre-flash internal storage backup as ${filename} (${formatBytes(tgz.length)}).`,
+            );
             track("installer_preflash_backup", { bytes: tgz.length });
           } catch (backupErr) {
-            const detail = backupErr instanceof RpcError ? describeStatus(backupErr.status) : backupErr.message;
+            const detail =
+              backupErr instanceof RpcError ? describeStatus(backupErr.status) : backupErr.message;
             throw new InstallError(
               `Pre-flash internal storage backup failed (${detail}). Nothing was flashed. Check your SD card and try again, or uncheck pre-flash backup to continue without backing up.`,
             );
@@ -1209,7 +1376,9 @@ async function install() {
           setProgress(0, { immediate: true });
         }
         setStatus("install-status", "Installing. Keep the Flipper plugged in and this tab open.");
-        track("installer_start", { source: fromRelease() ? "release" : "file" });
+        track("installer_start", {
+          source: !fromRelease() ? "file" : state.customUrl ? "url" : "release",
+        });
         await installPackage(state.session, state.pkg, {
           hardwareRegion: state.device.region,
           onStage: (s) => {
@@ -1246,13 +1415,19 @@ async function install() {
         }
         let msg;
         if (e instanceof InstallError) msg = e.message;
-        else if (e instanceof RpcError) msg = `The Flipper stopped the copy (${describeStatus(e.status)}). Nothing was flashed. Check the SD card has room and works, then try again.`;
-        else msg = `The install stopped: ${e.message} Nothing was flashed; the Flipper still runs what it had.`;
-        msg += " If the Flipper stops responding, hold LEFT + BACK for 5 seconds to enter DFU mode.";
+        else if (e instanceof RpcError)
+          msg = `The Flipper stopped the copy (${describeStatus(e.status)}). Nothing was flashed. Check the SD card has room and works, then try again.`;
+        else
+          msg = `The install stopped: ${e.message} Nothing was flashed; the Flipper still runs what it had.`;
+        msg +=
+          " If the Flipper stops responding, hold LEFT + BACK for 5 seconds to enter DFU mode.";
         const actions = [{ label: "Retry", onClick: install }];
         if (e instanceof InstallError && e.staleFolder) {
           const folder = e.staleFolder;
-          actions.push({ label: "Clean stale update", onClick: (ev) => cleanStaleUpdate(folder, ev.currentTarget) });
+          actions.push({
+            label: "Clean stale update",
+            onClick: (ev) => cleanStaleUpdate(folder, ev.currentTarget),
+          });
         }
         $("install-status").dataset.sticky = "1";
         setStatus("install-status", msg, "bad", {
@@ -1260,12 +1435,21 @@ async function install() {
           link: { href: "/faq/#stuck", text: "Recovery FAQ" },
           blockActions: true,
         });
-        track("installer_error", { kind: e instanceof InstallError ? "install" : e instanceof RpcError ? e.status : "other" });
+        track("installer_error", {
+          kind: e instanceof InstallError ? "install" : e instanceof RpcError ? e.status : "other",
+        });
       }
       state.busy = false;
       refresh();
     },
-    { fallback: () => [$("stop-wait"), $("install"), $("install-status")?.querySelector("button"), $("connect")] },
+    {
+      fallback: () => [
+        $("stop-wait"),
+        $("install"),
+        $("install-status")?.querySelector("button"),
+        $("connect"),
+      ],
+    },
   );
 }
 
@@ -1276,7 +1460,11 @@ async function cleanStaleUpdate(folder, btn) {
     async () => {
       if (!state.session) {
         $("install-status").dataset.sticky = "1";
-        setStatus("install-status", "Connect your Flipper first to clean the stale update folder.", "warn");
+        setStatus(
+          "install-status",
+          "Connect your Flipper first to clean the stale update folder.",
+          "warn",
+        );
         return;
       }
       state.busy = true;
@@ -1307,7 +1495,12 @@ async function cleanStaleUpdate(folder, btn) {
           `Couldn't remove SD/update/${folder}: ${e instanceof RpcError ? describeStatus(e.status) : e.message}. If the Flipper stops responding, hold LEFT + BACK for 5 seconds to enter DFU mode.`,
           "bad",
           {
-            actions: [{ label: "Clean stale update", onClick: (ev) => cleanStaleUpdate(folder, ev.currentTarget) }],
+            actions: [
+              {
+                label: "Clean stale update",
+                onClick: (ev) => cleanStaleUpdate(folder, ev.currentTarget),
+              },
+            ],
             link: { href: "/faq/#stuck", text: "Recovery FAQ" },
             blockActions: true,
           },
@@ -1368,7 +1561,8 @@ async function runMaintenanceBackup() {
 }
 
 function openMaintenanceRestoreDialog() {
-  if (!state.session || !state.device || state.busy || state.polling || !state.device.sdPresent) return;
+  if (!state.session || !state.device || state.busy || state.polling || !state.device.sdPresent)
+    return;
   state.pendingRestore = null;
   const input = $("maint-restore-input");
   input.value = "";
@@ -1475,7 +1669,11 @@ async function runMaintenanceRebootOs() {
         setStatus("connect-status", "");
         $("stage").textContent = "Waiting for Flipper to reboot and reconnect…";
         $("install-status").dataset.sticky = "1";
-        setStatus("install-status", "The Flipper is rebooting into OS. Waiting for it to reconnect…", "ok");
+        setStatus(
+          "install-status",
+          "The Flipper is rebooting into OS. Waiting for it to reconnect…",
+          "ok",
+        );
         state.busy = false;
         startPostRebootPolling({ reason: "reboot" });
         return;
@@ -1574,7 +1772,11 @@ async function runMaintenanceFactoryReset() {
         setStatus("connect-status", "");
         $("stage").textContent = "Waiting for Flipper to finish factory reset and reconnect…";
         $("install-status").dataset.sticky = "1";
-        setStatus("install-status", "Factory reset started. Waiting for the Flipper to reboot and reconnect…", "warn");
+        setStatus(
+          "install-status",
+          "Factory reset started. Waiting for the Flipper to reboot and reconnect…",
+          "warn",
+        );
         state.busy = false;
         startPostRebootPolling({ reason: "factory-reset" });
         return;
@@ -1630,13 +1832,6 @@ async function copyChannelUrl({
   if (!copied && input) {
     input.focus();
     input.select();
-    if (typeof document.execCommand === "function") {
-      try {
-        copied = document.execCommand("copy");
-      } catch {
-        copied = false;
-      }
-    }
   }
   if (copied && btn) {
     btn.textContent = "Copied";
@@ -1649,7 +1844,10 @@ async function copyChannelUrl({
     if (timer && typeof timer.unref === "function") timer.unref();
     copyChannelTimers.set(buttonId, timer);
   }
-  if (status) status.textContent = copied ? "Update channel URL copied." : "Select the update channel URL to copy.";
+  if (status)
+    status.textContent = copied
+      ? "Update channel URL copied."
+      : "Select the update channel URL to copy.";
 }
 
 // ---- Page setup ----------------------------------------------------------
@@ -1696,7 +1894,14 @@ function init() {
     if ($("step-install")) $("step-install").hidden = true;
     track("installer_unsupported", { client: mobile ? "mobile" : "desktop" });
   }
-  state.requestedTag = new URLSearchParams(window.location.search).get("tag") || "";
+  const params = new URLSearchParams(window.location.search);
+  state.requestedTag = params.get("tag") || "";
+  const parsedChannel = parseChannelParam(params.get("channel"));
+  state.requestedChannel = parsedChannel.channel;
+  state.invalidChannel = parsedChannel.invalid;
+  const parsedUrl = validateCustomPackageUrl(params.get("url"));
+  state.customUrl = parsedUrl.url;
+  state.customUrlError = parsedUrl.error;
   for (const r of document.querySelectorAll('input[name="source"]')) {
     r.addEventListener("change", () => {
       const file = r.value === "file" && r.checked;
@@ -1708,16 +1913,30 @@ function init() {
   }
   for (const btn of document.querySelectorAll(".channel-btn")) {
     btn.addEventListener("click", () => {
-      if (state.busy || btn.dataset.channel === state.channel) return;
+      const targetChannel = btn.dataset.channel === "dev" ? "dev" : "release";
+      const hadCustomUrl = !!(state.customUrl || state.customUrlError);
+      if (state.busy || (targetChannel === state.channel && !hadCustomUrl)) return;
       state.missingTag = "";
-      setChannel(btn.dataset.channel, { persist: true });
+      state.invalidChannel = "";
+      state.customUrl = "";
+      state.customUrlError = "";
+      setChannel(targetChannel, { persist: true });
+      if (targetChannel === "dev") {
+        updateUrlParams({ channel: "dev", tag: null, url: null });
+      } else {
+        const r = selectedRelease();
+        updateUrlParams({ channel: "release", tag: r?.tag || null, url: null });
+      }
       preparePackage();
     });
   }
-  setChannel(readSavedChannel(), { persist: false });
+  setChannel(state.requestedChannel || readSavedChannel(), { persist: false });
   $("show-pre").addEventListener("change", () => {
     const before = $("release").value;
     state.missingTag = "";
+    state.invalidChannel = "";
+    state.customUrl = "";
+    state.customUrlError = "";
     fillReleases();
     const after = selectedRelease()?.tag || "";
     if (after && after !== before) {
@@ -1728,6 +1947,9 @@ function init() {
   });
   $("release").addEventListener("change", () => {
     state.missingTag = "";
+    state.invalidChannel = "";
+    state.customUrl = "";
+    state.customUrlError = "";
     const r = selectedRelease();
     if (r) {
       saveSelectedRelease(r.tag);
@@ -1750,7 +1972,8 @@ function init() {
       }
     });
   }
-  if ($("copy-channel-url")) $("copy-channel-url").addEventListener("click", () => copyChannelUrl());
+  if ($("copy-channel-url"))
+    $("copy-channel-url").addEventListener("click", () => copyChannelUrl());
   if ($("copy-desktop-channel-url")) {
     $("copy-desktop-channel-url").addEventListener("click", () =>
       copyChannelUrl({
@@ -1769,11 +1992,16 @@ function init() {
     });
   }
   if ($("maint-backup")) $("maint-backup").addEventListener("click", runMaintenanceBackup);
-  if ($("maint-restore")) $("maint-restore").addEventListener("click", openMaintenanceRestoreDialog);
-  if ($("maint-restore-input")) $("maint-restore-input").addEventListener("change", onMaintenanceRestoreFileChange);
-  if ($("maint-restore-form")) $("maint-restore-form").addEventListener("submit", submitMaintenanceRestore);
+  if ($("maint-restore"))
+    $("maint-restore").addEventListener("click", openMaintenanceRestoreDialog);
+  if ($("maint-restore-input"))
+    $("maint-restore-input").addEventListener("change", onMaintenanceRestoreFileChange);
+  if ($("maint-restore-form"))
+    $("maint-restore-form").addEventListener("submit", submitMaintenanceRestore);
   if ($("maint-restore-cancel")) {
-    $("maint-restore-cancel").addEventListener("click", () => dialogFocus.close($("maint-restore-dialog")));
+    $("maint-restore-cancel").addEventListener("click", () =>
+      dialogFocus.close($("maint-restore-dialog")),
+    );
   }
   if ($("maint-restore-dialog")) {
     $("maint-restore-dialog").addEventListener("cancel", (e) => {
@@ -1782,8 +2010,10 @@ function init() {
     });
   }
   if ($("maint-reboot-os")) $("maint-reboot-os").addEventListener("click", runMaintenanceRebootOs);
-  if ($("maint-reboot-dfu")) $("maint-reboot-dfu").addEventListener("click", runMaintenanceRebootDfu);
-  if ($("maint-factory-reset")) $("maint-factory-reset").addEventListener("click", runMaintenanceFactoryReset);
+  if ($("maint-reboot-dfu"))
+    $("maint-reboot-dfu").addEventListener("click", runMaintenanceRebootDfu);
+  if ($("maint-factory-reset"))
+    $("maint-factory-reset").addEventListener("click", runMaintenanceFactoryReset);
   remote = createLiveScreenController({
     autoStream: true,
     keyboardOnlyWhenModalOpen: false,
@@ -1813,7 +2043,9 @@ function init() {
   });
   connection.bindLifecycle();
   refresh();
-  loadReleases().then((ok) => ok && preparePackage());
+  loadReleases().then((ok) => {
+    if (ok || state.customUrl || state.customUrlError) preparePackage();
+  });
   if (state.usbSupported) tryAutoConnect();
 }
 

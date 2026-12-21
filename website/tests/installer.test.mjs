@@ -20,7 +20,15 @@ import { SCREEN_ORIENTATION, INPUT_KEY, INPUT_TYPE } from "../public/js/flipper/
 import { decodeFrameToRgba, renderScreenFrame, clearScreen } from "../public/js/flipper/screen.js";
 import { gunzip, untar, readPackage } from "../public/js/flipper/tar.js";
 import { md5, md5Async } from "../public/js/flipper/md5.js";
-import { inspectDevice, installPackage, checkFit, InstallError, removeUpdateFolder, describeUpdateResult, describeStatus } from "../public/js/flipper/installer.js";
+import {
+  inspectDevice,
+  installPackage,
+  checkFit,
+  InstallError,
+  removeUpdateFolder,
+  describeUpdateResult,
+  describeStatus,
+} from "../public/js/flipper/installer.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -29,7 +37,9 @@ function findRealPackage() {
   const dist = path.resolve(here, "../../dist");
   if (!fs.existsSync(dist)) return null;
   const walk = (d) =>
-    fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+    fs
+      .readdirSync(d, { withFileTypes: true })
+      .flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
   return walk(dist).find((f) => /flipper-z-f7-update-.*\.tgz$/.test(f)) || null;
 }
 
@@ -48,7 +58,9 @@ test("md5 matches node's", () => {
 });
 
 test("md5 and md5Async match node's across boundary lengths and non-zero byteOffset subarrays", async () => {
-  const lengths = [0, 1, 55, 56, 63, 64, 65, 119, 120, 127, 128, 129, 1000, 70001, 262143, 262144, 262145];
+  const lengths = [
+    0, 1, 55, 56, 63, 64, 65, 119, 120, 127, 128, 129, 1000, 70001, 262143, 262144, 262145,
+  ];
   for (const n of lengths) {
     const pad = 7;
     const backing = new Uint8Array(n + pad * 2);
@@ -60,19 +72,28 @@ test("md5 and md5Async match node's across boundary lengths and non-zero byteOff
     assert.equal(await md5Async(view), expected, `async subarray length ${n}`);
   }
   const small = new Uint8Array(5000).map((_, i) => (i * 17) & 255);
-  assert.equal(await md5Async(small, { chunkSize: 1024 }), createHash("md5").update(small).digest("hex"));
+  assert.equal(
+    await md5Async(small, { chunkSize: 1024 }),
+    createHash("md5").update(small).digest("hex"),
+  );
 });
 
 test("md5Async aborts cleanly via AbortSignal", async () => {
   const preAborted = new AbortController();
   preAborted.abort(new Error("already cancelled"));
-  await assert.rejects(md5Async(new Uint8Array(1024), { signal: preAborted.signal }), /already cancelled/);
+  await assert.rejects(
+    md5Async(new Uint8Array(1024), { signal: preAborted.signal }),
+    /already cancelled/,
+  );
 
   const ac = new AbortController();
   const data = new Uint8Array(2 * 1024 * 1024);
   const timer = setTimeout(() => ac.abort(new Error("cancelled mid-hash")), 0);
   try {
-    await assert.rejects(md5Async(data, { chunkSize: 64 * 1024, signal: ac.signal }), /cancelled mid-hash/);
+    await assert.rejects(
+      md5Async(data, { chunkSize: 64 * 1024, signal: ac.signal }),
+      /cancelled mid-hash/,
+    );
   } finally {
     clearTimeout(timer);
   }
@@ -114,7 +135,10 @@ test("md5Async bounds event-loop timer latency and ArrayBuffer allocation on 10 
   assert.equal(digest, expected);
   assert.ok(ticks > 0, "expected timer ticks to run during md5Async");
   assert.ok(maxDelay < 15, `expected max 1 ms timer delay < 15 ms, got ${maxDelay.toFixed(2)} ms`);
-  assert.ok(abAfter - abBefore < 1024, `expected arrayBuffers delta < 1024 bytes, got ${abAfter - abBefore}`);
+  assert.ok(
+    abAfter - abBefore < 1024,
+    `expected arrayBuffers delta < 1024 bytes, got ${abAfter - abBefore}`,
+  );
 });
 
 test("package reader: the sample package", async () => {
@@ -122,7 +146,14 @@ test("package reader: the sample package", async () => {
   const pkg = readPackage(entries);
   assert.equal(pkg.folder, "f7-update-test");
   assert.equal(pkg.manifest.Target, "7");
-  assert.deepEqual(pkg.files.map((f) => f.name).sort(), ["firmware.dfu", "radio.bin", "resources.tar.gz", "splash.bin", "update.fuf", "updater.bin"]);
+  assert.deepEqual(pkg.files.map((f) => f.name).sort(), [
+    "firmware.dfu",
+    "radio.bin",
+    "resources.tar.gz",
+    "splash.bin",
+    "update.fuf",
+    "updater.bin",
+  ]);
 });
 
 test("package reader: refuses what is not an update package", async () => {
@@ -131,7 +162,10 @@ test("package reader: refuses what is not an update package", async () => {
   const bad = Buffer.from(makeTar([["x/update.fuf", Buffer.from("Target: 7\n")]]));
   bad[0] ^= 1; // breaks the header checksum
   assert.throws(() => untar(bad), /damaged/);
-  const evil = makeTar([["x/update.fuf", Buffer.from("Target: 7\n")], ["x/../../int/boom", Buffer.from("x")]]);
+  const evil = makeTar([
+    ["x/update.fuf", Buffer.from("Target: 7\n")],
+    ["x/../../int/boom", Buffer.from("x")],
+  ]);
   assert.throws(() => readPackage(untar(evil)), /bad name/);
   const dotDotSlash = makeTar([["././update.fuf", Buffer.from("Target: 7\n")]]);
   assert.throws(() => readPackage(untar(dotDotSlash)), /unsafe folder name/);
@@ -139,11 +173,19 @@ test("package reader: refuses what is not an update package", async () => {
   assert.throws(() => readPackage(untar(parentFolder)), /unsafe folder name/);
   const backslashFolder = makeTar([["a\\b/update.fuf", Buffer.from("Target: 7\n")]]);
   assert.throws(() => readPackage(untar(backslashFolder)), /unsafe folder name/);
-  assert.throws(() => readPackage([{ name: "./update.fuf", type: "file", size: 10, data: Buffer.from("Target: 7\n") }]), /unsafe folder name/);
+  assert.throws(
+    () =>
+      readPackage([
+        { name: "./update.fuf", type: "file", size: 10, data: Buffer.from("Target: 7\n") },
+      ]),
+    /unsafe folder name/,
+  );
 });
 
 test("package reader: rejects traversal, dot, backslash, and unsafe folder or entry paths", async () => {
-  const fuf = Buffer.from("Filetype: Flipper firmware upgrade configuration\nVersion: 2\nTarget: 7\n");
+  const fuf = Buffer.from(
+    "Filetype: Flipper firmware upgrade configuration\nVersion: 2\nTarget: 7\n",
+  );
 
   // Crafted .tgz with ../update.fuf and ../canary.txt (parent traversal via folder)
   const parentTraversalTgz = new Uint8Array(
@@ -158,7 +200,10 @@ test("package reader: rejects traversal, dot, backslash, and unsafe folder or en
   assert.throws(() => readPackage(parentEntries), /unsafe folder name/);
 
   // Direct ./update.fuf entry (or ././update.fuf through untar) produces folder "."
-  assert.throws(() => readPackage([{ name: "./update.fuf", type: "file", size: fuf.length, data: fuf }]), /unsafe folder name/);
+  assert.throws(
+    () => readPackage([{ name: "./update.fuf", type: "file", size: fuf.length, data: fuf }]),
+    /unsafe folder name/,
+  );
   const doubleDotSlash = makeTar([["././update.fuf", fuf]]);
   assert.throws(() => readPackage(untar(doubleDotSlash)), /unsafe folder name/);
 
@@ -224,7 +269,10 @@ test("package reader: rejects traversal, dot, backslash, and unsafe folder or en
     ),
   );
   assert.equal(dotSlashFolderPkg.folder, "f7-update-0.105.0");
-  assert.deepEqual(dotSlashFolderPkg.files.map((f) => f.name).sort(), ["firmware.dfu", "update.fuf"]);
+  assert.deepEqual(dotSlashFolderPkg.files.map((f) => f.name).sort(), [
+    "firmware.dfu",
+    "update.fuf",
+  ]);
 });
 
 test("install: rejects unsafe package folder or file names before any RPC storage calls", async () => {
@@ -235,21 +283,42 @@ test("install: rejects unsafe package folder or file names before any RPC storag
 
   for (const folder of ["", ".", "..", "a/b", "a\\b", "bad folder", "../escape"]) {
     await assert.rejects(
-      installPackage(session, { folder, manifest: { Target: "7" }, files: [{ name: "update.fuf", data: fufData }] }),
+      installPackage(session, {
+        folder,
+        manifest: { Target: "7" },
+        files: [{ name: "update.fuf", data: fufData }],
+      }),
       (err) => err instanceof InstallError && /unsafe folder name/.test(err.message),
       `expected folder ${JSON.stringify(folder)} to be rejected`,
     );
   }
 
-  for (const name of ["", ".", "..", "../canary.txt", "sub/./a.bin", "sub\\..\\a.bin", "/abs.bin", "a//b.bin"]) {
+  for (const name of [
+    "",
+    ".",
+    "..",
+    "../canary.txt",
+    "sub/./a.bin",
+    "sub\\..\\a.bin",
+    "/abs.bin",
+    "a//b.bin",
+  ]) {
     await assert.rejects(
-      installPackage(session, { folder: "f7-update-safe", manifest: { Target: "7" }, files: [{ name, data: fufData }] }),
+      installPackage(session, {
+        folder: "f7-update-safe",
+        manifest: { Target: "7" },
+        files: [{ name, data: fufData }],
+      }),
       (err) => err instanceof InstallError && /bad name/.test(err.message),
       `expected file name ${JSON.stringify(name)} to be rejected`,
     );
   }
 
-  assert.equal(flipper.received.length, baseReceived, "expected no RPC calls when package paths are unsafe");
+  assert.equal(
+    flipper.received.length,
+    baseReceived,
+    "expected no RPC calls when package paths are unsafe",
+  );
   assert.equal(flipper.files.size, 0);
   assert.equal(flipper.rebooted, null);
 });
@@ -322,7 +391,9 @@ test("install: copies every file intact, checks the manifest and restarts into t
   for (const w of writes) byId.set(w.commandId, [...(byId.get(w.commandId) || []), w]);
   assert.equal(byId.size, pkg.files.length);
   for (const list of byId.values()) {
-    list.forEach((w, i) => assert.equal(!!w.hasNext, i < list.length - 1));
+    list.forEach((w, i) => {
+      assert.equal(!!w.hasNext, i < list.length - 1);
+    });
   }
 });
 
@@ -333,7 +404,10 @@ test("install: a file that arrives damaged is sent again", async () => {
 });
 
 test("install: a write error stops the install before anything is flashed", async () => {
-  await assert.rejects(install({ failWriteAt: 30000 }), (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_INTERNAL");
+  await assert.rejects(
+    install({ failWriteAt: 30000 }),
+    (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_INTERNAL",
+  );
 });
 
 test("install: the updater refusing the package is reported, no restart", async () => {
@@ -361,7 +435,10 @@ test("RPC session: remove deletes files and directories recursively and ignores 
   await session.mkdir("/ext/update/stale");
   await session.writeFile("/ext/update/stale/a.bin", new Uint8Array([1, 2, 3]));
   // Non-recursive delete of non-empty dir fails with ERROR_STORAGE_DIR_NOT_EMPTY
-  await assert.rejects(session.remove("/ext/update/stale"), (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_DIR_NOT_EMPTY");
+  await assert.rejects(
+    session.remove("/ext/update/stale"),
+    (e) => e instanceof RpcError && e.status === "ERROR_STORAGE_DIR_NOT_EMPTY",
+  );
   // Recursive cleanup via removeUpdateFolder succeeds and removes children
   await removeUpdateFolder(session, "stale");
   assert.equal(flipper.dirs.has("/ext/update/stale"), false);
@@ -371,13 +448,33 @@ test("RPC session: remove deletes files and directories recursively and ignores 
   // Rejects path traversal, dot folders, and non-single-segment folder names
   await session.mkdir("/ext/update/keep");
   await session.writeFile("/ext/update/keep/a.bin", new Uint8Array([9]));
-  for (const bad of ["", ".", "..", "...", "../int", "a/b", "a\\b", " stale", "stale ", "a\x00b", null]) {
-    await assert.rejects(removeUpdateFolder(session, bad), InstallError, `expected removeUpdateFolder to reject ${JSON.stringify(bad)}`);
+  for (const bad of [
+    "",
+    ".",
+    "..",
+    "...",
+    "../int",
+    "a/b",
+    "a\\b",
+    " stale",
+    "stale ",
+    "a\x00b",
+    null,
+  ]) {
+    await assert.rejects(
+      removeUpdateFolder(session, bad),
+      InstallError,
+      `expected removeUpdateFolder to reject ${JSON.stringify(bad)}`,
+    );
   }
   assert.equal(flipper.dirs.has("/ext/update/keep"), true);
   assert.equal(flipper.files.has("/ext/update/keep/a.bin"), true);
   await assert.rejects(
-    installPackage(session, { folder: ".", manifest: { Target: "7" }, files: [{ name: "update.fuf", data: new Uint8Array([1]) }] }),
+    installPackage(session, {
+      folder: ".",
+      manifest: { Target: "7" },
+      files: [{ name: "update.fuf", data: new Uint8Array([1]) }],
+    }),
     InstallError,
   );
 });
@@ -420,13 +517,22 @@ test("protobuf pre-flight: inspectDevice records version and checkFit gates belo
   // Transient RPC errors (e.g. ERROR_BUSY = 4) propagate instead of being misreported as firmware too old.
   const { session: busySession } = await connect({ protobufVersion: 4 });
   await busySession.start();
-  await assert.rejects(inspectDevice(busySession), (e) => e instanceof RpcError && e.status === "ERROR_BUSY");
+  await assert.rejects(
+    inspectDevice(busySession),
+    (e) => e instanceof RpcError && e.status === "ERROR_BUSY",
+  );
 });
 
 test("error descriptions map UPDATE_RESULT and STATUS codes to plain sentences", () => {
-  assert.equal(describeUpdateResult("TargetMismatch"), "package is for a different hardware target");
+  assert.equal(
+    describeUpdateResult("TargetMismatch"),
+    "package is for a different hardware target",
+  );
   assert.equal(describeUpdateResult("IntFull"), "internal storage is full");
-  assert.equal(describeStatus("ERROR_STORAGE_NOT_READY"), "the SD card is not ready or was removed");
+  assert.equal(
+    describeStatus("ERROR_STORAGE_NOT_READY"),
+    "the SD card is not ready or was removed",
+  );
   assert.equal(describeStatus("ERROR_STORAGE_INTERNAL"), "an SD card read/write error occurred");
 });
 
@@ -470,12 +576,21 @@ test("diagnostics: healthy device reports power, radio, SD, internal storage, an
 
 test("fit check: blocks battery below 50% and allows 50% or unavailable", async () => {
   const pkg = readPackage(untar(await gunzip(samplePackage())));
-  assert.deepEqual(checkFit({ target: "7", sdPresent: true, sdFree: 2 ** 31, batteryLevel: 50 }, pkg), []);
-  assert.deepEqual(checkFit({ target: "7", sdPresent: true, sdFree: 2 ** 31, batteryLevel: null }, pkg), []);
+  assert.deepEqual(
+    checkFit({ target: "7", sdPresent: true, sdFree: 2 ** 31, batteryLevel: 50 }, pkg),
+    [],
+  );
+  assert.deepEqual(
+    checkFit({ target: "7", sdPresent: true, sdFree: 2 ** 31, batteryLevel: null }, pkg),
+    [],
+  );
   const low = checkFit({ target: "7", sdPresent: true, sdFree: 2 ** 31, batteryLevel: 49 }, pkg);
   assert.equal(low.length, 1);
   assert.match(low[0], /Battery is at 49%\. Charge the Flipper to at least 50% before updating\./);
-  const lowNoPkg = checkFit({ target: "7", sdPresent: true, sdFree: 2 ** 31, batteryLevel: 0 }, null);
+  const lowNoPkg = checkFit(
+    { target: "7", sdPresent: true, sdFree: 2 ** 31, batteryLevel: 0 },
+    null,
+  );
   assert.match(lowNoPkg[0], /Battery is at 0%/);
 });
 
@@ -547,8 +662,15 @@ test("install: dispatches session.md5 before md5Async completes", async () => {
     },
   });
 
-  assert.equal(dispatchedBeforeMicrotask, true, "expected session.md5 to dispatch synchronously before awaiting md5Async");
-  assert.ok(dispatchDelayMs < 15, `expected session.md5 to dispatch immediately (< 15 ms), got ${dispatchDelayMs.toFixed(2)} ms`);
+  assert.equal(
+    dispatchedBeforeMicrotask,
+    true,
+    "expected session.md5 to dispatch synchronously before awaiting md5Async",
+  );
+  assert.ok(
+    dispatchDelayMs < 15,
+    `expected session.md5 to dispatch immediately (< 15 ms), got ${dispatchDelayMs.toFixed(2)} ms`,
+  );
   assert.equal(flipper.rebooted, 2);
 });
 
@@ -604,7 +726,11 @@ test("install: corrupted file retry caches host digest and keeps f.data intact",
 
   assert.equal(fwMd5Calls, 2);
   assert.ok(stages.some((s) => /firmware\.dfu arrived damaged/.test(s)));
-  assert.equal(timerFiredBeforeNextFile, false, "expected retry to reuse cached host MD5 without rehashing f.data");
+  assert.equal(
+    timerFiredBeforeNextFile,
+    false,
+    "expected retry to reuse cached host MD5 without rehashing f.data",
+  );
   assert.equal(fwData.buffer, originalBuffer);
   assert.equal(fwData.byteLength, snapshot.length);
   assert.deepEqual(Buffer.from(fwData), Buffer.from(snapshot));
@@ -651,7 +777,11 @@ test("install: a real release package, if one is around", async (t) => {
   const { flipper, pkg } = await install({ chunkOut: 64 }, fs.readFileSync(real));
   for (const f of pkg.files) {
     const got = flipper.files.get(`/ext/update/${pkg.folder}/${f.name}`);
-    assert.equal(createHash("sha256").update(got).digest("hex"), createHash("sha256").update(f.data).digest("hex"), f.name);
+    assert.equal(
+      createHash("sha256").update(got).digest("hex"),
+      createHash("sha256").update(f.data).digest("hex"),
+      f.name,
+    );
   }
   assert.equal(flipper.rebooted, 2);
 });

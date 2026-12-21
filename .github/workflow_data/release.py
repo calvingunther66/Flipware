@@ -6,6 +6,9 @@
   release.py check-tag TAG        (exit 1 if TAG is not a release tag)
   release.py is-prerelease TAG    (prints "true" or "false")
   release.py vgm-tag --file FILE  (prints the pinned VGM release tag)
+  release.py vgm-sha256 --file FILE (prints the pinned VGM .uf2 SHA-256 digest)
+  release.py verify-sha256 --expected HASH FILE (exit 1 on mismatch)
+  release.py verify-catalog --dir DIR [--tag TAG]  (verify catalog.json and .fap digests)
 
 Release tags look like `flpw-001`; release candidates add `-rcN`, for example
 `flpw-001-rc1`, and are published as pre-releases. The rolling `flpw-dev` tag
@@ -14,12 +17,18 @@ is also published as a pre-release from `dev` pushes using `## Unreleased`.
 
 import argparse
 import hashlib
+import hmac
+import json
 import os
 import re
 import sys
 
 DEV_TAG = "flpw-dev"
 TAG_RE = re.compile(r"flpw-(?P<number>[0-9]+)(?P<rc>-rc[0-9]+)?")
+VGM_TAG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+FAP_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.fap$")
+SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+MD5_RE = re.compile(r"^[0-9a-f]{32}$")
 
 
 def parse_tag(tag):
@@ -85,7 +94,9 @@ def release_notes_body(changelog, tag):
 def render_dev_notes(changelog_body, commit=None):
     short_sha = commit[:8] if commit else None
     suffix = f"{DEV_TAG}-{short_sha}" if short_sha else DEV_TAG
-    base_url = f"https://github.com/calvingunther66/Flipware/releases/download/{DEV_TAG}"
+    base_url = (
+        f"https://github.com/calvingunther66/Flipware/releases/download/{DEV_TAG}"
+    )
     commit_line = (
         f"Built from `dev` commit [`{short_sha}`](https://github.com/calvingunther66/Flipware/commit/{commit}). "
         if commit
@@ -114,7 +125,9 @@ def render_dev_notes(changelog_body, commit=None):
         "Linux x86_64 standalone executable + `70-flipware-hostauth.rules` udev rules "
         "(FIDO2 USB key, `watch`, timed `grant`)\n"
         f"- [`SHA256SUMS`]({base_url}/SHA256SUMS): checksums of all the files above. "
-        "Check a download with `sha256sum --check --ignore-missing SHA256SUMS`\n\n"
+        "Check integrity with `sha256sum --check --ignore-missing SHA256SUMS` "
+        "and verify official CI build provenance with "
+        "`gh attestation verify <file> --owner calvingunther66`\n\n"
         "See all unreleased changes in [`CHANGELOG.md`](https://github.com/calvingunther66/Flipware/blob/dev/CHANGELOG.md#unreleased). "
         "Questions or problems: [open an issue](https://github.com/calvingunther66/Flipware/issues/new/choose).\n\n"
         "## 🚀 Changelog\n"
@@ -183,36 +196,196 @@ def cmd_check_tag(args):
         )
 
 
-def read_vgm_tag(path):
-    """Return the pinned VGM release tag from `path`, ignoring comments and blank lines."""
+def validate_sha256(digest):
+    """Return lowercase 64-character hex SHA-256 digest or raise ValueError."""
+    if not isinstance(digest, str) or SHA256_RE.fullmatch(digest) is None:
+        raise ValueError(
+            f"Invalid SHA-256 digest '{digest}': expected 64 hexadecimal characters."
+        )
+    return digest.lower()
+
+
+def read_vgm_pin(path):
+    """Return (tag, sha256) from `path`, ignoring comments and blank lines."""
     try:
         with open(path, "r") as f:
             raw = f.read()
     except OSError as exc:
         raise ValueError(f"Could not read VGM tag file '{path}': {exc}") from exc
 
-    tags = []
+    entries = []
     for line in raw.splitlines():
         cleaned = line.split("#", 1)[0].strip()
         if cleaned:
-            tags.append(cleaned)
+            entries.append(cleaned)
 
-    if not tags:
-        raise ValueError(f"VGM tag file '{path}' does not specify a release tag.")
-    if len(tags) > 1 or any(ch.isspace() for ch in tags[0]):
+    if not entries:
         raise ValueError(
-            f"VGM tag file '{path}' must contain a single tag without whitespace."
+            f"VGM tag file '{path}' does not specify a release tag and SHA-256 digest."
         )
-    return tags[0]
+    if len(entries) > 1:
+        raise ValueError(
+            f"VGM tag file '{path}' must contain a single '<tag> <sha256>' entry."
+        )
+
+    parts = entries[0].split()
+    if len(parts) != 2:
+        raise ValueError(f"VGM tag file '{path}' must contain '<tag> <64-hex-sha256>'.")
+
+    tag, digest = parts
+    if VGM_TAG_RE.fullmatch(tag) is None:
+        raise ValueError(f"Invalid VGM release tag '{tag}' in '{path}'.")
+    return tag, validate_sha256(digest)
+
+
+def read_vgm_tag(path):
+    """Return the pinned VGM release tag from `path`, requiring a valid SHA-256 pin."""
+    return read_vgm_pin(path)[0]
+
+
+def read_vgm_sha256(path):
+    """Return the pinned VGM .uf2 SHA-256 digest from `path`."""
+    return read_vgm_pin(path)[1]
+
+
+def verify_sha256(path, expected_sha256):
+    """Verify `path` matches `expected_sha256` (64-char hex), raising ValueError on mismatch."""
+    expected = validate_sha256(expected_sha256)
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError as exc:
+        raise ValueError(
+            f"Could not read '{path}' for SHA-256 verification: {exc}"
+        ) from exc
+    actual = digest.hexdigest()
+    if not hmac.compare_digest(actual, expected):
+        raise ValueError(
+            f"SHA-256 mismatch for '{path}': expected {expected}, got {actual}."
+        )
+    return actual
 
 
 def cmd_is_prerelease(args):
     print("true" if is_prerelease(args.tag) else "false")
 
 
+def verify_catalog(catalog_dir, expected_tag=None):
+    """Verify catalog.json and every listed .fap file's SHA-256 digest in `catalog_dir`."""
+    catalog_path = os.path.join(catalog_dir, "catalog.json")
+    if not os.path.isfile(catalog_path):
+        raise ValueError(f"Missing catalog.json in '{catalog_dir}'.")
+    try:
+        with open(catalog_path, "r", encoding="utf-8") as f:
+            catalog = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Failed to parse '{catalog_path}': {exc}") from exc
+
+    if not isinstance(catalog, dict):
+        raise ValueError(f"'{catalog_path}' must contain a JSON object.")
+    if catalog.get("schema_version") != 1:
+        raise ValueError(
+            f"Unsupported catalog schema_version: {catalog.get('schema_version')!r}"
+        )
+    if expected_tag is not None and catalog.get("tag") != expected_tag:
+        raise ValueError(
+            f"Catalog tag mismatch: expected {expected_tag!r}, got {catalog.get('tag')!r}"
+        )
+
+    apps = catalog.get("apps")
+    if not isinstance(apps, list) or not apps:
+        raise ValueError(f"Catalog '{catalog_path}' contains zero apps.")
+
+    expected_files = set()
+    for entry in apps:
+        if not isinstance(entry, dict):
+            raise ValueError(f"Invalid catalog app entry: {entry!r}")
+        filename = entry.get("file")
+        if not isinstance(filename, str) or not FAP_NAME_RE.fullmatch(filename):
+            raise ValueError(f"Invalid catalog .fap filename: {filename!r}")
+        if filename in expected_files:
+            raise ValueError(f"Duplicate catalog .fap filename: {filename!r}")
+        expected_files.add(filename)
+
+        expected_sha256 = entry.get("sha256")
+        if not isinstance(expected_sha256, str) or not SHA256_RE.fullmatch(
+            expected_sha256
+        ):
+            raise ValueError(
+                f"Invalid sha256 digest for {filename!r}: {expected_sha256!r}"
+            )
+
+        fap_path = os.path.join(catalog_dir, filename)
+        if not os.path.isfile(fap_path):
+            raise ValueError(f"Catalog lists missing .fap file: {filename!r}")
+
+        sha = hashlib.sha256()
+        md5 = hashlib.md5()
+        size = 0
+        with open(fap_path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                size += len(chunk)
+                sha.update(chunk)
+                md5.update(chunk)
+
+        actual_sha256 = sha.hexdigest()
+        if actual_sha256 != expected_sha256:
+            raise ValueError(
+                f"SHA-256 mismatch for {filename}: expected {expected_sha256}, got {actual_sha256}"
+            )
+        if "size" in entry and entry["size"] != size:
+            raise ValueError(
+                f"Size mismatch for {filename}: expected {entry['size']}, got {size}"
+            )
+        if "md5" in entry:
+            expected_md5 = entry["md5"]
+            if not isinstance(expected_md5, str) or not MD5_RE.fullmatch(expected_md5):
+                raise ValueError(
+                    f"Invalid md5 digest for {filename!r}: {expected_md5!r}"
+                )
+            actual_md5 = md5.hexdigest()
+            if actual_md5 != expected_md5:
+                raise ValueError(
+                    f"MD5 mismatch for {filename}: expected {expected_md5}, got {actual_md5}"
+                )
+
+    actual_faps = {name for name in os.listdir(catalog_dir) if name.endswith(".fap")}
+    unexpected = sorted(actual_faps - expected_files)
+    if unexpected:
+        raise ValueError(
+            f"Unexpected unlisted .fap file(s) in '{catalog_dir}': {unexpected}"
+        )
+
+    return catalog
+
+
+def cmd_verify_catalog(args):
+    try:
+        catalog = verify_catalog(args.dir, expected_tag=args.tag)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    print(f"Verified catalog.json ({len(catalog['apps'])} app(s)) in {args.dir}")
+
+
 def cmd_vgm_tag(args):
     try:
         print(read_vgm_tag(args.file))
+    except ValueError as exc:
+        sys.exit(str(exc))
+
+
+def cmd_vgm_sha256(args):
+    try:
+        print(read_vgm_sha256(args.file))
+    except ValueError as exc:
+        sys.exit(str(exc))
+
+
+def cmd_verify_sha256(args):
+    try:
+        verify_sha256(args.file, args.expected)
     except ValueError as exc:
         sys.exit(str(exc))
 
@@ -245,6 +418,20 @@ def main():
     p = sub.add_parser("vgm-tag")
     p.add_argument("--file", required=True)
     p.set_defaults(func=cmd_vgm_tag)
+
+    p = sub.add_parser("vgm-sha256")
+    p.add_argument("--file", required=True)
+    p.set_defaults(func=cmd_vgm_sha256)
+
+    p = sub.add_parser("verify-sha256")
+    p.add_argument("--expected", required=True)
+    p.add_argument("file")
+    p.set_defaults(func=cmd_verify_sha256)
+
+    p = sub.add_parser("verify-catalog")
+    p.add_argument("--dir", required=True)
+    p.add_argument("--tag", default=None)
+    p.set_defaults(func=cmd_verify_catalog)
 
     args = parser.parse_args()
     args.func(args)

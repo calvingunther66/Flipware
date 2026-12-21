@@ -70,7 +70,15 @@ function installDialogShim(window, dialog) {
 async function loadPage(
   t,
   relPath,
-  { storedChoice = null, nativeDialog = true, dialogRect = null, resizeObserver = null, initialFocusSelector = null } = {},
+  {
+    storedChoice = null,
+    sessionDismissed = false,
+    blockSessionStorage = false,
+    nativeDialog = true,
+    dialogRect = null,
+    resizeObserver = null,
+    initialFocusSelector = null,
+  } = {},
 ) {
   const html = fs.readFileSync(path.join(publicDir, relPath), "utf8");
   const dom = new JSDOM(html, {
@@ -93,6 +101,17 @@ async function loadPage(
   if (storedChoice !== null) {
     window.localStorage.setItem("flipware-analytics-consent", storedChoice);
   }
+  if (sessionDismissed) {
+    window.sessionStorage.setItem("flipware-analytics-consent-dismissed", "1");
+  }
+  if (blockSessionStorage) {
+    Object.defineProperty(window, "sessionStorage", {
+      configurable: true,
+      get() {
+        throw new window.DOMException("Storage is disabled", "SecurityError");
+      },
+    });
+  }
   const dialog = window.document.getElementById("consent");
   if (dialogRect) {
     dialog.getBoundingClientRect = () =>
@@ -113,7 +132,9 @@ async function loadPage(
 
   const ready =
     window.document.readyState === "loading"
-      ? new Promise((resolve) => window.document.addEventListener("DOMContentLoaded", resolve, { once: true }))
+      ? new Promise((resolve) =>
+          window.document.addEventListener("DOMContentLoaded", resolve, { once: true }),
+        )
       : Promise.resolve();
 
   window.eval(analyticsScript);
@@ -136,7 +157,11 @@ test("all six pages render native <dialog> and <button id='consent-open'> with C
     const trigger = doc.getElementById("consent-open");
     assert.ok(trigger, `${page}: #consent-open exists`);
     assert.equal(trigger.tagName, "BUTTON", `${page}: #consent-open is a <button>`);
-    assert.equal(trigger.getAttribute("type"), "button", `${page}: #consent-open has type="button"`);
+    assert.equal(
+      trigger.getAttribute("type"),
+      "button",
+      `${page}: #consent-open has type="button"`,
+    );
     assert.ok(trigger.classList.contains("link-btn"), `${page}: #consent-open has link-btn class`);
 
     const dialog = doc.getElementById("consent");
@@ -144,7 +169,11 @@ test("all six pages render native <dialog> and <button id='consent-open'> with C
     assert.equal(dialog.tagName, "DIALOG", `${page}: #consent is a <dialog>`);
     assert.equal(dialog.getAttribute("aria-label"), "Analytics consent", `${page}: aria-label set`);
     assert.equal(dialog.hasAttribute("hidden"), false, `${page}: no hidden attribute on <dialog>`);
-    assert.equal(dialog.getAttribute("role"), null, `${page}: redundant role removed from <dialog>`);
+    assert.equal(
+      dialog.getAttribute("role"),
+      null,
+      `${page}: redundant role removed from <dialog>`,
+    );
 
     assert.ok(dialog.querySelector('[data-consent="granted"]'), `${page}: Allow button exists`);
     assert.ok(dialog.querySelector('[data-consent="denied"]'), `${page}: No thanks button exists`);
@@ -162,20 +191,26 @@ test("first visit opens non-modal dialog via show(), preserves initial focus, an
   assert.equal(shim.isModal(), false);
   assert.equal(window.document.activeElement, window.document.body);
 
-  window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  window.document.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
   assert.equal(dialog.open, false);
   assert.equal(window.localStorage.getItem("flipware-analytics-consent"), null);
 });
 
 test("Close button dismisses dialog without changing stored consent choice or calling gtag update", async (t) => {
   const { window, dialog, closeBtn } = await loadPage(t, "index.html");
-  const updatesBefore = window.dataLayer.filter((args) => args[0] === "consent" && args[1] === "update");
+  const updatesBefore = window.dataLayer.filter(
+    (args) => args[0] === "consent" && args[1] === "update",
+  );
   assert.equal(updatesBefore.length, 0);
 
   closeBtn.click();
   assert.equal(dialog.open, false);
   assert.equal(window.localStorage.getItem("flipware-analytics-consent"), null);
-  const updatesAfter = window.dataLayer.filter((args) => args[0] === "consent" && args[1] === "update");
+  const updatesAfter = window.dataLayer.filter(
+    (args) => args[0] === "consent" && args[1] === "update",
+  );
   assert.equal(updatesAfter.length, 0);
 });
 
@@ -253,7 +288,9 @@ test("legacy fallback without showModal still opens, closes with Escape, and res
   assert.equal(dialog.hidden, false);
   assert.equal(window.document.activeElement, allowBtn);
 
-  window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  window.document.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
   assert.equal(dialog.hasAttribute("open"), false);
   assert.equal(dialog.hidden, true);
   assert.equal(window.document.activeElement, reopen);
@@ -263,7 +300,10 @@ test("style.css defines --consent-clearance, html scroll-padding-bottom, and dyn
   const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
   assert.match(css, /--consent-clearance:\s*0px;/);
   assert.match(css, /html\s*\{[^}]*scroll-padding-bottom:\s*var\(--consent-clearance,\s*0px\);/);
-  assert.match(css, /footer\s*\{[^}]*padding:\s*24px 16px calc\(24px \+ var\(--consent-clearance,\s*0px\)\);/);
+  assert.match(
+    css,
+    /footer\s*\{[^}]*padding:\s*24px 16px calc\(24px \+ var\(--consent-clearance,\s*0px\)\);/,
+  );
 });
 
 test("openNonModal sets --consent-clearance and closeBanner/Escape/native close/openModal clear it", async (t) => {
@@ -272,7 +312,10 @@ test("openNonModal sets --consent-clearance and closeBanner/Escape/native close/
   // Close button clears --consent-clearance
   {
     const { window, closeBtn } = await loadPage(t, "index.html", { dialogRect: desktopRect });
-    assert.equal(window.document.documentElement.style.getPropertyValue("--consent-clearance"), "204px");
+    assert.equal(
+      window.document.documentElement.style.getPropertyValue("--consent-clearance"),
+      "204px",
+    );
     closeBtn.click();
     assert.equal(window.document.documentElement.style.getPropertyValue("--consent-clearance"), "");
   }
@@ -280,7 +323,10 @@ test("openNonModal sets --consent-clearance and closeBanner/Escape/native close/
   // Allow button clears --consent-clearance
   {
     const { window, allowBtn } = await loadPage(t, "index.html", { dialogRect: desktopRect });
-    assert.equal(window.document.documentElement.style.getPropertyValue("--consent-clearance"), "204px");
+    assert.equal(
+      window.document.documentElement.style.getPropertyValue("--consent-clearance"),
+      "204px",
+    );
     allowBtn.click();
     assert.equal(window.document.documentElement.style.getPropertyValue("--consent-clearance"), "");
   }
@@ -288,7 +334,10 @@ test("openNonModal sets --consent-clearance and closeBanner/Escape/native close/
   // No thanks button clears --consent-clearance
   {
     const { window, denyBtn } = await loadPage(t, "index.html", { dialogRect: desktopRect });
-    assert.equal(window.document.documentElement.style.getPropertyValue("--consent-clearance"), "204px");
+    assert.equal(
+      window.document.documentElement.style.getPropertyValue("--consent-clearance"),
+      "204px",
+    );
     denyBtn.click();
     assert.equal(window.document.documentElement.style.getPropertyValue("--consent-clearance"), "");
   }
@@ -296,15 +345,23 @@ test("openNonModal sets --consent-clearance and closeBanner/Escape/native close/
   // Escape key clears --consent-clearance
   {
     const { window } = await loadPage(t, "index.html", { dialogRect: desktopRect });
-    assert.equal(window.document.documentElement.style.getPropertyValue("--consent-clearance"), "204px");
-    window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    assert.equal(
+      window.document.documentElement.style.getPropertyValue("--consent-clearance"),
+      "204px",
+    );
+    window.document.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
     assert.equal(window.document.documentElement.style.getPropertyValue("--consent-clearance"), "");
   }
 
   // Native close event clears --consent-clearance
   {
     const { window, dialog } = await loadPage(t, "index.html", { dialogRect: desktopRect });
-    assert.equal(window.document.documentElement.style.getPropertyValue("--consent-clearance"), "204px");
+    assert.equal(
+      window.document.documentElement.style.getPropertyValue("--consent-clearance"),
+      "204px",
+    );
     dialog.close();
     assert.equal(window.document.documentElement.style.getPropertyValue("--consent-clearance"), "");
   }
@@ -312,7 +369,10 @@ test("openNonModal sets --consent-clearance and closeBanner/Escape/native close/
   // Transitioning to modal via #consent-open clears --consent-clearance
   {
     const { window, reopen, shim } = await loadPage(t, "index.html", { dialogRect: desktopRect });
-    assert.equal(window.document.documentElement.style.getPropertyValue("--consent-clearance"), "204px");
+    assert.equal(
+      window.document.documentElement.style.getPropertyValue("--consent-clearance"),
+      "204px",
+    );
     reopen.click();
     assert.equal(shim.isModal(), true);
     assert.equal(window.document.documentElement.style.getPropertyValue("--consent-clearance"), "");
@@ -354,12 +414,18 @@ test("ResizeObserver and window resize fallback keep --consent-clearance updated
   });
 
   assert.equal(observedTarget, dialog);
-  assert.equal(window.document.documentElement.style.getPropertyValue("--consent-clearance"), "204px");
+  assert.equal(
+    window.document.documentElement.style.getPropertyValue("--consent-clearance"),
+    "204px",
+  );
 
   // Simulate viewport narrowing / 200% zoom increasing dialog height
   currentHeight = 269;
   observerCallback();
-  assert.equal(window.document.documentElement.style.getPropertyValue("--consent-clearance"), "301px");
+  assert.equal(
+    window.document.documentElement.style.getPropertyValue("--consent-clearance"),
+    "301px",
+  );
 
   // Closing disconnects observer and stops resize updates
   closeBtn.click();
@@ -376,11 +442,17 @@ test("ResizeObserver and window resize fallback keep --consent-clearance updated
     dialogRect: () => ({ top: 600, bottom: 600 + fallbackHeight, height: fallbackHeight }),
     resizeObserver: undefined,
   });
-  assert.equal(fallback.window.document.documentElement.style.getPropertyValue("--consent-clearance"), "212px");
+  assert.equal(
+    fallback.window.document.documentElement.style.getPropertyValue("--consent-clearance"),
+    "212px",
+  );
 
   fallbackHeight = 250;
   fallback.window.dispatchEvent(new fallback.window.Event("resize"));
-  assert.equal(fallback.window.document.documentElement.style.getPropertyValue("--consent-clearance"), "282px");
+  assert.equal(
+    fallback.window.document.documentElement.style.getPropertyValue("--consent-clearance"),
+    "282px",
+  );
 });
 
 test("focusin scrolls obscured focused elements above dialog.consent and stops when closed or modal", async (t) => {
@@ -439,7 +511,9 @@ test("non-modal dismiss via Allow, No thanks, Close, and Escape restores last fo
       name: "Escape",
       run: ({ window, closeBtn }) => {
         closeBtn.focus();
-        window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        window.document.dispatchEvent(
+          new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        );
       },
     },
   ];
@@ -450,7 +524,10 @@ test("non-modal dismiss via Allow, No thanks, Close, and Escape restores last fo
     // Simulate native browser behavior where dialog.close() resets focus to body before firing close
     const origClose = dialog.close;
     dialog.close = function () {
-      if (dialog.contains(window.document.activeElement) && typeof window.document.activeElement.blur === "function") {
+      if (
+        dialog.contains(window.document.activeElement) &&
+        typeof window.document.activeElement.blur === "function"
+      ) {
         window.document.activeElement.blur();
       }
       return origClose.call(this);
@@ -587,7 +664,9 @@ test("Escape while focused on an external control closes non-modal banner withou
     return origFocus(...args);
   };
 
-  window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  window.document.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
   assert.equal(dialog.open, false);
   assert.equal(window.document.activeElement, navLink);
   assert.equal(focusCalls, 0);
@@ -611,11 +690,156 @@ test("legacy non-dialog fallback restores prior external focus or #consent-open 
 
   // Fallback to #consent-open when no prior external control exists
   {
-    const { window, dialog, allowBtn, reopen } = await loadPage(t, "index.html", { nativeDialog: false });
+    const { window, dialog, allowBtn, reopen } = await loadPage(t, "index.html", {
+      nativeDialog: false,
+    });
     allowBtn.focus();
-    window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    window.document.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
     assert.equal(dialog.hasAttribute("open"), false);
     assert.equal(dialog.hidden, true);
     assert.equal(window.document.activeElement, reopen);
   }
+});
+
+test("Close and Escape persist session dismissal in sessionStorage without modifying localStorage or gtag", async (t) => {
+  // Close button on / writes sessionStorage dismissal flag and prevents reopening on /docs/
+  {
+    const { window, dialog, closeBtn } = await loadPage(t, "index.html");
+    assert.equal(dialog.open, true);
+    closeBtn.click();
+    assert.equal(dialog.open, false);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), "1");
+    assert.equal(window.localStorage.getItem("flipware-analytics-consent"), null);
+    const updates = window.dataLayer.filter(
+      (args) => args[0] === "consent" && args[1] === "update",
+    );
+    assert.equal(updates.length, 0);
+
+    const docs = await loadPage(t, "docs/index.html", { sessionDismissed: true });
+    assert.equal(docs.dialog.open, false);
+    assert.deepEqual(docs.shim.calls, []);
+    assert.equal(
+      docs.window.document.documentElement.style.getPropertyValue("--consent-clearance"),
+      "",
+    );
+  }
+
+  // Escape on / writes sessionStorage dismissal flag and prevents reopening on /docs/
+  {
+    const { window, dialog } = await loadPage(t, "index.html");
+    assert.equal(dialog.open, true);
+    window.document.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    assert.equal(dialog.open, false);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), "1");
+    assert.equal(window.localStorage.getItem("flipware-analytics-consent"), null);
+    const updates = window.dataLayer.filter(
+      (args) => args[0] === "consent" && args[1] === "update",
+    );
+    assert.equal(updates.length, 0);
+  }
+});
+
+test("#consent-open opens centered modal even when session-dismissed, and Allow/No thanks clear session dismissal", async (t) => {
+  for (const [btnKey, expectedChoice] of [
+    ["allowBtn", "granted"],
+    ["denyBtn", "denied"],
+  ]) {
+    const ctx = await loadPage(t, "index.html", { sessionDismissed: true });
+    const { window, dialog, reopen, closeBtn, shim } = ctx;
+    assert.equal(dialog.open, false);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), "1");
+
+    // Reopen as modal, then close without choosing: focus restores and session flag remains
+    reopen.focus();
+    reopen.click();
+    assert.equal(dialog.open, true);
+    assert.equal(shim.isModal(), true);
+    closeBtn.click();
+    assert.equal(dialog.open, false);
+    assert.equal(window.document.activeElement, reopen);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), "1");
+
+    // Reopen as modal and make a choice: saves to localStorage, updates gtag, clears sessionStorage flag
+    reopen.click();
+    assert.equal(dialog.open, true);
+    ctx[btnKey].click();
+    assert.equal(dialog.open, false);
+    assert.equal(window.localStorage.getItem("flipware-analytics-consent"), expectedChoice);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), null);
+    const updates = window.dataLayer.filter(
+      (args) => args[0] === "consent" && args[1] === "update",
+    );
+    assert.equal(updates.length, 1);
+    assert.deepEqual({ ...updates[0][2] }, { analytics_storage: expectedChoice });
+  }
+});
+
+test("blocked sessionStorage does not throw during load, Close, Escape, Allow, or No thanks", async (t) => {
+  {
+    const { dialog, closeBtn } = await loadPage(t, "index.html", { blockSessionStorage: true });
+    assert.equal(dialog.open, true);
+    assert.doesNotThrow(() => closeBtn.click());
+    assert.equal(dialog.open, false);
+  }
+  {
+    const { window, dialog } = await loadPage(t, "index.html", { blockSessionStorage: true });
+    assert.equal(dialog.open, true);
+    assert.doesNotThrow(() => {
+      window.document.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    assert.equal(dialog.open, false);
+  }
+  {
+    const { window, dialog, allowBtn } = await loadPage(t, "index.html", {
+      blockSessionStorage: true,
+    });
+    assert.equal(dialog.open, true);
+    assert.doesNotThrow(() => allowBtn.click());
+    assert.equal(dialog.open, false);
+    assert.equal(window.localStorage.getItem("flipware-analytics-consent"), "granted");
+  }
+});
+
+test("legacy non-dialog fallback persists session dismissal on Close and Escape and skips reopening", async (t) => {
+  {
+    const { window, dialog, closeBtn } = await loadPage(t, "index.html", { nativeDialog: false });
+    assert.equal(dialog.hasAttribute("open"), true);
+    closeBtn.click();
+    assert.equal(dialog.hasAttribute("open"), false);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), "1");
+  }
+  {
+    const { window, dialog } = await loadPage(t, "index.html", { nativeDialog: false });
+    assert.equal(dialog.hasAttribute("open"), true);
+    window.document.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    assert.equal(dialog.hasAttribute("open"), false);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), "1");
+  }
+  {
+    const { dialog } = await loadPage(t, "docs/index.html", {
+      nativeDialog: false,
+      sessionDismissed: true,
+    });
+    assert.equal(dialog.hasAttribute("open"), false);
+  }
+});
+
+test("style.css docks non-modal dialog.consent as a full-width bottom bar and keeps centered dialog.consent:modal", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+  assert.match(
+    css,
+    /dialog\.consent\s*\{[^}]*left:\s*0;[^}]*right:\s*0;[^}]*bottom:\s*0;[^}]*width:\s*100%;/s,
+  );
+  assert.match(
+    css,
+    /dialog\.consent:modal\s*\{[^}]*display:\s*block;[^}]*margin:\s*auto;[^}]*border:\s*2px solid var\(--ink\);/s,
+  );
 });

@@ -47,8 +47,8 @@ void desktop_settings_scene_pin_menu_on_enter(void* context) {
     if(hosts_enrolled) {
         submenu_add_item(
             submenu,
-            "Forget Computers",
-            DesktopSettingsCustomEventForgetHosts,
+            "Enrolled Computers",
+            DesktopSettingsCustomEventEnrolledHosts,
             desktop_settings_scene_pin_menu_submenu_callback,
             app);
     }
@@ -82,28 +82,10 @@ bool desktop_settings_scene_pin_menu_on_event(void* context, SceneManagerEvent e
             scene_manager_next_scene(app->scene_manager, DesktopSettingsAppScenePinAuth);
             consumed = true;
             break;
-        case DesktopSettingsCustomEventForgetHosts: {
-            DialogMessage* message = dialog_message_alloc();
-            dialog_message_set_header(message, "Forget Computers?", 64, 0, AlignCenter, AlignTop);
-            dialog_message_set_text(
-                message,
-                "Computers you enrolled\nwill no longer be able\nto unlock this Flipper.",
-                64,
-                34,
-                AlignCenter,
-                AlignCenter);
-            dialog_message_set_buttons(message, "Cancel", NULL, "Forget");
-            if(dialog_message_show(app->dialogs, message) == DialogMessageButtonRight) {
-                // Also invalidates copies in updater backups
-                host_auth_forget_all();
-            }
-            dialog_message_free(message);
-            // Rebuild the menu so the item disappears
-            desktop_settings_scene_pin_menu_on_exit(app);
-            desktop_settings_scene_pin_menu_on_enter(app);
+        case DesktopSettingsCustomEventEnrolledHosts:
+            scene_manager_next_scene(app->scene_manager, DesktopSettingsAppSceneEnrolledHosts);
             consumed = true;
             break;
-        }
         default:
             consumed = true;
             break;
