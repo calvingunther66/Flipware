@@ -68,6 +68,7 @@ export function createConfirmModal({ dialog, titleEl, messageEl, cancelBtn, okBt
       const onKeyDown = (e) => {
         if (e.key === "Escape") {
           e.preventDefault();
+          e.stopPropagation();
           finish(false);
           return;
         }
