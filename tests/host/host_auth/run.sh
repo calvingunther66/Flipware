@@ -26,7 +26,7 @@ for f in bignum bignum_core ecdsa ecp ecp_curves md md5 platform_util sha1 sha25
 done
 
 # Drop unused mbedtls code: GNU ld and Apple ld spell this differently
-if [ "$(uname -s)" = "Darwin" ]; then GC_FLAGS=(-Wl,-dead_strip); else GC_FLAGS=(-Wl,--gc-sections); fi
+if [ "$(uname -s)" = "Darwin" ]; then GC_FLAGS=("-Wl,-dead_strip"); else GC_FLAGS=("-Wl,--gc-sections"); fi
 
 gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror \
     -fsanitize=address,undefined -fno-sanitize-recover=all \

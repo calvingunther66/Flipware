@@ -574,13 +574,18 @@ static void test_clear_t5577_workflows(void) {
     assert((g_tag.page0[0] & LFRFID_T5577_PWD) == 0);
     assert(g_tag.page0[7] == 0);
 
-    // 3. Tag already unprotected -> returns AlreadyClear without password-mode blasting
+    // 3. Tag already unprotected -> returns AlreadyClear and leaves the tag untouched, even
+    //    when its configuration and block 7 differ from the values a clear would write
     virtual_tag_reset();
-    g_tag.page0[0] = 0x00148040U;
+    g_tag.page0[0] = 0x00148060U;
+    g_tag.page0[7] = 0x12345678U;
     running = true;
     res = t5577_clear_password_run(&running, 0x01020304U, user_path, sys_path, NULL, NULL, &info);
     assert(res == T5577ClearResultAlreadyClear);
     assert(info.attempts == 0);
+    assert(g_tag.write_count == 0);
+    assert(g_tag.page0[0] == 0x00148060U);
+    assert(g_tag.page0[7] == 0x12345678U);
 
     // 4. Cancellation via running flag
     virtual_tag_reset();

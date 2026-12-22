@@ -25,7 +25,6 @@ typedef struct {
 typedef struct {
     FSKOsc* fsk_osc;
     uint8_t encoded_index;
-    uint32_t pulse;
 } ProtocolPyramidEncoder;
 
 typedef struct {
@@ -180,39 +179,22 @@ static void protocol_pyramid_encode(ProtocolPyramid* protocol) {
 
 bool protocol_pyramid_encoder_start(ProtocolPyramid* protocol) {
     protocol->encoder.encoded_index = 0;
-    protocol->encoder.pulse = 0;
+    fsk_osc_reset(protocol->encoder.fsk_osc);
     protocol_pyramid_encode(protocol);
 
     return true;
 }
 
 LevelDuration protocol_pyramid_encoder_yield(ProtocolPyramid* protocol) {
-    bool level = 0;
-    uint32_t duration = 0;
+    bool level;
+    uint32_t duration;
 
-    // if pulse is zero, we need to output high, otherwise we need to output low
-    if(protocol->encoder.pulse == 0) {
-        // get bit
-        uint8_t bit = bit_lib_get_bit(protocol->encoded_data, protocol->encoder.encoded_index);
+    bool bit = bit_lib_get_bit(protocol->encoded_data, protocol->encoder.encoded_index);
+    bool advance = fsk_osc_next_half(protocol->encoder.fsk_osc, bit, &level, &duration);
 
-        // get pulse from oscillator
-        bool advance = fsk_osc_next(protocol->encoder.fsk_osc, bit, &duration);
-
-        if(advance) {
-            bit_lib_increment_index(protocol->encoder.encoded_index, PYRAMID_ENCODED_BIT_SIZE);
-        }
-
-        // duration diveded by 2 because we need to output high and low
-        duration = duration / 2;
-        protocol->encoder.pulse = duration;
-        level = true;
-    } else {
-        // output low half and reset pulse
-        duration = protocol->encoder.pulse;
-        protocol->encoder.pulse = 0;
-        level = false;
+    if(advance) {
+        bit_lib_increment_index(protocol->encoder.encoded_index, PYRAMID_ENCODED_BIT_SIZE);
     }
-
     return level_duration_make(level, duration);
 }
 

@@ -377,11 +377,88 @@
     });
     banner.addEventListener("close", restoreFocus);
 
-    document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && isOpen() && (!isModalOpen || !hasDialogApi)) {
-        if (isNonModalOpen()) saveDismissed();
-        closeBanner();
+    function hasOtherOpenDialog() {
+      var dialogs;
+      var i;
+      var dialog;
+      try {
+        dialogs = document.querySelectorAll("dialog:modal");
+        for (i = 0; i < dialogs.length; i++) {
+          if (dialogs[i] !== banner) return true;
+        }
+      } catch (e) {}
+      dialogs = document.querySelectorAll("dialog");
+      for (i = 0; i < dialogs.length; i++) {
+        dialog = dialogs[i];
+        if (dialog === banner || dialog.hidden) continue;
+        if (dialog.open || dialog.hasAttribute("open")) return true;
       }
+      return false;
+    }
+
+    function hasExpandedExternalDisclosure() {
+      var expanded = document.querySelectorAll('[aria-expanded="true"]');
+      var i;
+      var el;
+      for (i = 0; i < expanded.length; i++) {
+        el = expanded[i];
+        if (banner.contains(el)) continue;
+        if (el.hasAttribute("data-toggle-group")) continue;
+        return true;
+      }
+      return false;
+    }
+
+    function isEditableControl(el) {
+      var tag;
+      var type;
+      var editableAncestor;
+      var attr;
+      if (!el || el.nodeType !== 1 || banner.contains(el)) return false;
+      tag = el.tagName ? el.tagName.toUpperCase() : "";
+      if (tag === "TEXTAREA" || tag === "SELECT") return true;
+      if (tag === "INPUT") {
+        type = (el.getAttribute("type") || "text").toLowerCase();
+        return (
+          type !== "button" &&
+          type !== "submit" &&
+          type !== "reset" &&
+          type !== "checkbox" &&
+          type !== "radio" &&
+          type !== "file" &&
+          type !== "image" &&
+          type !== "hidden"
+        );
+      }
+      if (el.isContentEditable) return true;
+      if (typeof el.closest === "function") {
+        editableAncestor = el.closest("[contenteditable]");
+        if (editableAncestor && !banner.contains(editableAncestor)) {
+          attr = editableAncestor.getAttribute("contenteditable");
+          if (attr !== null && attr.toLowerCase() !== "false") return true;
+        }
+      }
+      return false;
+    }
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || e.defaultPrevented || !isOpen()) return;
+      if (isModalOpen) {
+        if (!hasDialogApi) {
+          closeBanner();
+        }
+        return;
+      }
+      if (
+        hasOtherOpenDialog() ||
+        hasExpandedExternalDisclosure() ||
+        isEditableControl(e.target) ||
+        isEditableControl(document.activeElement)
+      ) {
+        return;
+      }
+      saveDismissed();
+      closeBanner();
     });
 
     if (reopen) {

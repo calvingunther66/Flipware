@@ -303,26 +303,57 @@ export function initCliPage(overrides = {}) {
     }
   }
 
+  let actionStatusTimer = null;
+
+  function setActionStatus(text) {
+    const el = $("cli-action-status");
+    if (!el) return;
+    if (actionStatusTimer !== null) {
+      clearTimeout(actionStatusTimer);
+      actionStatusTimer = null;
+    }
+    el.textContent = text || "";
+    if (text) {
+      actionStatusTimer = setTimeout(() => {
+        actionStatusTimer = null;
+        if (el.textContent === text) el.textContent = "";
+      }, 5000);
+      if (typeof actionStatusTimer?.unref === "function") {
+        actionStatusTimer.unref();
+      }
+    }
+  }
+
   function updateInputHint({ announce = false } = {}) {
     const hintEl = $("cli-input-hint");
     const badgeEl = $("cli-capture-badge");
+    const connected = Boolean(state.session);
+    const captured = connected && state.keyboardCaptured;
     if (badgeEl) {
-      badgeEl.textContent = state.keyboardCaptured
-        ? "Capturing keys · Alt+Shift+E to release"
-        : "Not capturing · Click or Enter to type";
-      badgeEl.classList.toggle("is-captured", state.keyboardCaptured);
-      badgeEl.dataset.state = state.keyboardCaptured ? "captured" : "uncaptured";
+      if (!connected) {
+        badgeEl.textContent = "Disconnected · Connect to type";
+        badgeEl.classList.toggle("is-captured", false);
+        badgeEl.dataset.state = "disconnected";
+      } else {
+        badgeEl.textContent = captured
+          ? "Capturing keys · Alt+Shift+E to release"
+          : "Not capturing · Click or Enter to type";
+        badgeEl.classList.toggle("is-captured", captured);
+        badgeEl.dataset.state = captured ? "captured" : "uncaptured";
+      }
     }
     if (!hintEl) return;
-    const hintText = state.keyboardCaptured
-      ? "Keyboard captured: keys including Tab and Esc go to the Flipper CLI. Press Alt+Shift+E to release keyboard capture."
-      : "Keyboard not captured (Tab navigates the page). Click the terminal, press Enter or Space, or use Capture keys to type (Alt+Shift+E to release).";
+    const hintText = !connected
+      ? "Connect a Flipper to type in the terminal (Tab navigates the page)."
+      : captured
+        ? "Keyboard captured: keys including Tab and Esc go to the Flipper CLI. Press Alt+Shift+E to release keyboard capture."
+        : "Keyboard not captured (Tab navigates the page). Click the terminal, press Enter or Space, or use Capture keys to type (Alt+Shift+E to release).";
     hintEl.textContent = hintText;
     if (announce) announcePolite(hintText);
   }
 
   function setKeyboardCaptured(captured, { announce = false } = {}) {
-    const next = Boolean(captured);
+    const next = Boolean(captured) && Boolean(state.session);
     const changed = next !== state.keyboardCaptured;
     state.keyboardCaptured = next;
     const btnCapture = $("btn-capture-keys");
@@ -338,7 +369,7 @@ export function initCliPage(overrides = {}) {
   }
 
   function focusTerminal({ capture = false, announce = false } = {}) {
-    setKeyboardCaptured(capture, { announce });
+    setKeyboardCaptured(Boolean(capture) && Boolean(state.session), { announce });
     if (state.term) state.term.focus();
   }
 
@@ -358,6 +389,9 @@ export function initCliPage(overrides = {}) {
     const connectBtn = $("connect");
     const disconnectBtn = $("disconnect");
     const ctrlCBtn = $("btn-ctrl-c");
+    const captureBtn = $("btn-capture-keys");
+    const downloadBtn = $("btn-download");
+    const clearBtn = $("btn-clear");
 
     connectBtn.disabled = state.busy;
     disconnectBtn.disabled = state.busy;
@@ -370,10 +404,28 @@ export function initCliPage(overrides = {}) {
       connectBar.hidden = false;
       transferFocus(connectedBar, connectBtn);
       transferFocus(ctrlCBtn, connectBtn);
+      transferFocus(captureBtn, connectBtn);
       connectedBar.hidden = true;
     }
 
-    ctrlCBtn.disabled = !connected || state.busy;
+    const canSend = connected && !state.busy;
+    if (!canSend) {
+      if (!transferFocus(ctrlCBtn, connected ? disconnectBtn : connectBtn)) {
+        transferFocus(ctrlCBtn, clearBtn);
+      }
+      if (!transferFocus(captureBtn, connected ? disconnectBtn : connectBtn)) {
+        transferFocus(captureBtn, clearBtn);
+      }
+    }
+    ctrlCBtn.disabled = !canSend;
+    if (captureBtn) captureBtn.disabled = !canSend;
+
+    const canDownload = Boolean(state.hasSessionOutput);
+    if (!canDownload) {
+      transferFocus(downloadBtn, clearBtn);
+    }
+    if (downloadBtn) downloadBtn.disabled = !canDownload;
+
     const decBtn = $("btn-font-dec");
     const incBtn = $("btn-font-inc");
     const atMinFont = state.fontSize <= MIN_FONT_SIZE;
@@ -388,6 +440,7 @@ export function initCliPage(overrides = {}) {
     }
     if (decBtn) decBtn.disabled = atMinFont;
     if (incBtn) incBtn.disabled = atMaxFont;
+    updateInputHint();
     renderHistoryMenu();
     renderDiagnosticLog();
   }
@@ -518,6 +571,7 @@ export function initCliPage(overrides = {}) {
         return false;
       }
       if (!state.keyboardCaptured) {
+        if (!state.session) return false;
         const isCaptureTrigger =
           !event.altKey &&
           !event.ctrlKey &&
@@ -538,6 +592,7 @@ export function initCliPage(overrides = {}) {
     });
   }
   terminalMount?.addEventListener("click", () => {
+    if (!state.session) return;
     focusTerminal({ capture: true, announce: true });
   });
   term.textarea?.addEventListener("blur", (event) => {
@@ -595,9 +650,11 @@ export function initCliPage(overrides = {}) {
         term.reset();
       }
       session.onData((text) => {
+        const wasEmpty = !state.hasSessionOutput;
         state.hasSessionOutput = true;
         scanOutputForDeviceName(text);
         term.write(text);
+        if (wasEmpty) refreshControls();
       });
     },
     onConnected: ({ session, transport, auto }) => {
@@ -688,8 +745,16 @@ export function initCliPage(overrides = {}) {
     state.pendingRestoreDump = "";
     state.restoredSession = true;
     state.hasSessionOutput = true;
+    refreshControls();
     if (btn) {
-      transferFocus(btn, $("btn-capture-keys") || $("terminal-mount"));
+      const captureBtn = $("btn-capture-keys");
+      const fallback =
+        (captureBtn && !captureBtn.disabled ? captureBtn : null) ||
+        $("btn-download") ||
+        $("connect") ||
+        $("btn-clear") ||
+        $("terminal-mount");
+      transferFocus(btn, fallback);
       btn.hidden = true;
     }
     announcePolite("Previous terminal session restored.");
@@ -704,6 +769,7 @@ export function initCliPage(overrides = {}) {
   $("connect").addEventListener("click", connect);
   $("disconnect").addEventListener("click", () => disconnect({ manual: true }));
   $("btn-capture-keys")?.addEventListener("click", () => {
+    if (!state.session) return;
     const next = !state.keyboardCaptured;
     if (next) {
       focusTerminal({ capture: true, announce: true });
@@ -745,7 +811,20 @@ export function initCliPage(overrides = {}) {
 
   $("btn-clear").addEventListener("click", () => {
     term.clear();
-    focusTerminal({ capture: true, announce: true });
+    saveSessionDump("");
+    state.hasSessionOutput = false;
+    state.restoredSession = false;
+    state.pendingRestoreDump = "";
+    const restoreBtnEl = $("btn-restore-session");
+    if (restoreBtnEl) {
+      transferFocus(restoreBtnEl, $("btn-clear"));
+      restoreBtnEl.hidden = true;
+    }
+    refreshControls();
+    if (state.session) {
+      focusTerminal({ capture: true, announce: true });
+    }
+    setActionStatus("Terminal cleared.");
     announcePolite("Terminal cleared.", { force: true });
   });
 
@@ -753,11 +832,13 @@ export function initCliPage(overrides = {}) {
     const serialized = serializeAddon.serialize({ excludeModes: true, excludeAltBuffer: true });
     const plain = stripAnsi(serialized);
     if (plain.trim().length === 0) {
+      setActionStatus("No terminal output to download.");
       announcePolite("No terminal output to download.", { force: true });
       return;
     }
     triggerTextDownload(plain, "cli-dump.txt");
     track("cli_download_log", { bytes: plain.length });
+    setActionStatus("Downloaded cli-dump.txt.");
     announcePolite("Downloaded cli-dump.txt.", { force: true });
   });
 

@@ -46,20 +46,12 @@ T5577ClearResult t5577_clear_password_run(
         .mask = 0x80U,
     };
 
-    // If the tag is already readable without a password, do not blast password-mode frames.
+    // A tag that reads without a password has nothing to clear. Leave it untouched: writing
+    // the default configuration here would break a working tag that uses another modulation.
     if(t5577_clear_verify_unprotected()) {
-        LFRFIDT5577 clear_both = {
-            .block[0] = T5577_CLEAR_DEFAULT_BLOCK0,
-            .block[7] = 0,
-            .mask = 0x81U,
-        };
-        t5577_write_with_mask(&clear_both, 0, false, 0);
-        furi_delay_ms(8);
-        if(t5577_clear_verify_unprotected()) {
-            local_info.result = T5577ClearResultAlreadyClear;
-            if(info) *info = local_info;
-            return local_info.result;
-        }
+        local_info.result = T5577ClearResultAlreadyClear;
+        if(info) *info = local_info;
+        return local_info.result;
     }
 
     T5577PasswordIter* iter =

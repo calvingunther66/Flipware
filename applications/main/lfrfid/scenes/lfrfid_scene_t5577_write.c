@@ -94,10 +94,24 @@ static int32_t lfrfid_t5577_write_worker(void* context) {
     return 0;
 }
 
-void lfrfid_scene_t5577_write_on_enter(void* context) {
+static void lfrfid_scene_t5577_write_dialog_callback(DialogExResult result, void* context) {
     LfRfid* app = context;
+    view_dispatcher_send_custom_event(app->view_dispatcher, result);
+}
+
+static void lfrfid_t5577_write_stop_worker(void) {
+    if(t5577_write_state) {
+        furi_thread_join(t5577_write_state->thread);
+        furi_thread_free(t5577_write_state->thread);
+        free(t5577_write_state);
+        t5577_write_state = NULL;
+    }
+}
+
+static void lfrfid_t5577_write_start(LfRfid* app) {
     Popup* popup = app->popup;
 
+    popup_reset(popup);
     popup_set_header(popup, "Writing\nT5577 Dump", 90, 26, AlignCenter, AlignCenter);
     popup_set_icon(popup, 0, 3, &I_RFIDDolphinSend_97x61);
     popup_set_text(popup, "Don't move tag", 90, 52, AlignCenter, AlignCenter);
@@ -113,6 +127,11 @@ void lfrfid_scene_t5577_write_on_enter(void* context) {
     furi_thread_start(t5577_write_state->thread);
 }
 
+void lfrfid_scene_t5577_write_on_enter(void* context) {
+    LfRfid* app = context;
+    lfrfid_t5577_write_start(app);
+}
+
 bool lfrfid_scene_t5577_write_on_event(void* context, SceneManagerEvent event) {
     LfRfid* app = context;
     Popup* popup = app->popup;
@@ -125,7 +144,7 @@ bool lfrfid_scene_t5577_write_on_event(void* context, SceneManagerEvent event) {
             notification_message_block(app->notifications, &sequence_set_green_255);
 
             popup_reset(popup);
-            popup_set_header(popup, "Write Success!", 75, 10, AlignLeft, AlignTop);
+            popup_set_header(popup, "Success!", 75, 10, AlignLeft, AlignTop);
             popup_set_icon(popup, 0, 9, &I_DolphinSuccess_91x55);
             popup_set_context(popup, app);
             popup_set_callback(popup, lfrfid_popup_timeout_callback);
@@ -138,13 +157,36 @@ bool lfrfid_scene_t5577_write_on_event(void* context, SceneManagerEvent event) {
             notification_message(app->notifications, &sequence_blink_start_red);
 
             popup_reset(popup);
-            popup_set_icon(popup, 83, 22, &I_WarningDolphinFlip_45x42);
-            popup_set_header(popup, "Write Failed", 64, 3, AlignCenter, AlignTop);
-            popup_set_text(popup, "Verify failed.\nCheck tag & pass", 3, 17, AlignLeft, AlignTop);
+            DialogEx* dialog_ex = app->dialog_ex;
+            dialog_ex_reset(dialog_ex);
+            dialog_ex_set_header(dialog_ex, "Write Failed", 3, 3, AlignLeft, AlignTop);
+            dialog_ex_set_text(
+                dialog_ex, "Verify failed.\nCheck tag & pass", 3, 17, AlignLeft, AlignTop);
+            dialog_ex_set_icon(dialog_ex, 83, 8, &I_WarningDolphinFlip_45x42);
+            dialog_ex_set_left_button_text(dialog_ex, "Back");
+            dialog_ex_set_right_button_text(dialog_ex, "Retry");
+            dialog_ex_set_context(dialog_ex, app);
+            dialog_ex_set_result_callback(dialog_ex, lfrfid_scene_t5577_write_dialog_callback);
+            view_dispatcher_switch_to_view(app->view_dispatcher, LfRfidViewDialogEx);
+            consumed = true;
+        } else if(event.event == DialogExResultLeft) {
+            scene_manager_search_and_switch_to_previous_scene(
+                app->scene_manager, LfRfidSceneT5577DumpMode);
+            consumed = true;
+        } else if(event.event == DialogExResultRight) {
+            if(!t5577_write_state || t5577_write_state->finished) {
+                lfrfid_t5577_write_stop_worker();
+                notification_message(app->notifications, &sequence_blink_stop);
+                dialog_ex_reset(app->dialog_ex);
+                lfrfid_t5577_write_start(app);
+            }
             consumed = true;
         } else if(event.event == LfRfidEventPopupClosed) {
-            scene_manager_search_and_switch_to_previous_scene(
-                app->scene_manager, LfRfidSceneExtraActions);
+            if(!scene_manager_search_and_switch_to_previous_scene(
+                   app->scene_manager, LfRfidSceneExtraActions)) {
+                scene_manager_search_and_switch_to_previous_scene(
+                    app->scene_manager, LfRfidSceneT5577DumpView);
+            }
             consumed = true;
         }
     } else if(event.type == SceneManagerEventTypeBack) {
@@ -152,7 +194,7 @@ bool lfrfid_scene_t5577_write_on_event(void* context, SceneManagerEvent event) {
             consumed = true; // Wait for active RFID write to finish cleanly
         } else {
             scene_manager_search_and_switch_to_previous_scene(
-                app->scene_manager, LfRfidSceneExtraActions);
+                app->scene_manager, LfRfidSceneT5577DumpMode);
             consumed = true;
         }
     }
@@ -163,14 +205,10 @@ bool lfrfid_scene_t5577_write_on_event(void* context, SceneManagerEvent event) {
 void lfrfid_scene_t5577_write_on_exit(void* context) {
     LfRfid* app = context;
 
-    if(t5577_write_state) {
-        furi_thread_join(t5577_write_state->thread);
-        furi_thread_free(t5577_write_state->thread);
-        free(t5577_write_state);
-        t5577_write_state = NULL;
-    }
+    lfrfid_t5577_write_stop_worker();
 
     notification_message(app->notifications, &sequence_blink_stop);
     notification_message_block(app->notifications, &sequence_reset_green);
     popup_reset(app->popup);
+    dialog_ex_reset(app->dialog_ex);
 }
