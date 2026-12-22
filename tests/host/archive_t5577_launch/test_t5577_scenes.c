@@ -278,12 +278,15 @@ static void test_direct_launch_write_and_cancel_navigation(void) {
     assert(scene_manager_get_current_scene(app.scene_manager) == LfRfidSceneT5577DumpView);
     assert(g_right_button != NULL && strcmp(g_right_button, "Write") == 0);
 
-    /* Go Write -> Without Password -> WriteConfirm -> Cancel returns to T5577DumpView */
+    /* Go Write -> Without Password -> WriteConfirm -> Cancel returns to the mode menu, then Back to
+     * T5577DumpView */
     assert(scene_manager_handle_custom_event(app.scene_manager, GuiButtonTypeRight));
     assert(scene_manager_handle_custom_event(app.scene_manager, 0)); // T5577DumpModeNoPass
     assert(scene_manager_get_current_scene(app.scene_manager) == LfRfidSceneT5577WriteConfirm);
     assert(strstr(g_scroll_text, "my_badge") != NULL);
     assert(scene_manager_handle_custom_event(app.scene_manager, GuiButtonTypeLeft)); // Cancel
+    assert(scene_manager_get_current_scene(app.scene_manager) == LfRfidSceneT5577DumpMode);
+    assert(scene_manager_handle_back_event(app.scene_manager));
     assert(scene_manager_get_current_scene(app.scene_manager) == LfRfidSceneT5577DumpView);
 
     /* Back from T5577DumpView still exits cleanly */
