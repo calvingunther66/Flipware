@@ -15,6 +15,7 @@ import {
   autoDetectPulseSettings,
   slicePulses,
 } from "./flipper/pulse-slicer.js";
+import { analyzePulses } from "./flipper/pulse-analyzer.js";
 import { announcePolite } from "./a11y-announce.js";
 import { transferFocus } from "./flipper/focus.js";
 
@@ -79,6 +80,7 @@ function init() {
     parsed: null,
     activePulses: [],
     lastSlice: null,
+    lastAnalysis: null,
     showOverlay: true,
   };
 
@@ -115,6 +117,156 @@ function init() {
     if (viewer) {
       viewer.setSliceOverlay(state.showOverlay ? result.overlay : null);
     }
+  }
+
+  function renderDiagnostics(analysis) {
+    state.lastAnalysis = analysis;
+    const badge = $("diagnostics-dc-bias-badge");
+    const summaryMeta = $("diagnostics-summary-meta");
+    const biasEl = $("diagnostics-dc-bias");
+    const biasDetail = $("diagnostics-dc-bias-detail");
+    const modSummary = $("diagnostics-modulation-summary");
+    const modNotes = $("diagnostics-modulation-notes");
+    const tbody = $("diagnostics-histogram-body");
+    const rfrawNote = $("diagnostics-rfraw-note");
+    const aab1Code = $("diagnostics-rfraw-aab1")?.querySelector("code");
+    const aab0Code = $("diagnostics-rfraw-aab0")?.querySelector("code");
+    const aab1Btn = $("copy-rfraw-aab1-btn");
+    const aab0Btn = $("copy-rfraw-aab0-btn");
+    const aab1Status = $("copy-rfraw-aab1-status");
+    const aab0Status = $("copy-rfraw-aab0-status");
+
+    if (aab1Status) aab1Status.textContent = "";
+    if (aab0Status) aab0Status.textContent = "";
+
+    if (!analysis || !analysis.pulseCount) {
+      if (badge) {
+        badge.textContent = "";
+        badge.className = "plotter-badge";
+      }
+      if (summaryMeta) summaryMeta.textContent = "";
+      if (biasEl) biasEl.textContent = "—";
+      if (biasDetail) biasDetail.textContent = "";
+      if (modSummary) modSummary.textContent = "—";
+      if (modNotes) modNotes.replaceChildren();
+      if (tbody) tbody.replaceChildren();
+      if (rfrawNote) {
+        rfrawNote.textContent = "";
+        rfrawNote.hidden = true;
+      }
+      if (aab1Code) aab1Code.textContent = "—";
+      if (aab0Code) aab0Code.textContent = "—";
+      if (aab1Btn) aab1Btn.disabled = true;
+      if (aab0Btn) aab0Btn.disabled = true;
+      return;
+    }
+
+    const { dcBias, modulation, histograms, rfraw } = analysis;
+
+    if (badge) {
+      badge.textContent = dcBias.percent !== null ? `DC bias ${dcBias.label}` : "";
+      badge.className =
+        dcBias.severity && dcBias.severity !== "none"
+          ? `plotter-badge diagnostics-bias-${dcBias.severity}`
+          : "plotter-badge";
+    }
+
+    if (summaryMeta) {
+      const totalBins = histograms.timings.length;
+      const binLabel = totalBins === 1 ? "timing bin" : "timing bins";
+      summaryMeta.textContent = `${totalBins} ${binLabel}`;
+    }
+
+    if (biasEl) biasEl.textContent = dcBias.label;
+    if (biasDetail) {
+      biasDetail.textContent =
+        dcBias.percent !== null
+          ? `Mean mark ${dcBias.markMeanUs} µs vs mean gap ${dcBias.spaceMeanUs} µs (${dcBias.skewUs >= 0 ? "+" : ""}${dcBias.skewUs} µs skew)`
+          : "Requires both marks and spaces to compute pulse/gap skew.";
+    }
+
+    if (modSummary) modSummary.textContent = modulation.summary || "—";
+    if (modNotes) {
+      modNotes.replaceChildren();
+      for (const noteText of modulation.notes || []) {
+        const li = document.createElement("li");
+        li.textContent = noteText;
+        modNotes.appendChild(li);
+      }
+    }
+
+    if (tbody) {
+      tbody.replaceChildren();
+      const categories = [
+        { label: "Pulses (marks)", bins: histograms.pulses },
+        { label: "Gaps (spaces)", bins: histograms.gaps },
+        { label: "Periods", bins: histograms.periods },
+        { label: "All timings", bins: histograms.timings },
+      ];
+      let renderedRows = 0;
+      for (const cat of categories) {
+        const maxRows = 12;
+        const shown = cat.bins.slice(0, maxRows);
+        for (const bin of shown) {
+          const tr = document.createElement("tr");
+          const cells = [
+            cat.label,
+            `${bin.count} (${bin.share}%)`,
+            String(bin.meanUs),
+            String(bin.stdDevUs),
+            String(bin.minUs),
+            String(bin.maxUs),
+          ];
+          for (const text of cells) {
+            const td = document.createElement("td");
+            td.textContent = text;
+            tr.appendChild(td);
+          }
+          tbody.appendChild(tr);
+          renderedRows += 1;
+        }
+        if (cat.bins.length > maxRows) {
+          const tr = document.createElement("tr");
+          tr.className = "diagnostics-more-row";
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.textContent = `${cat.label}: ${cat.bins.length - maxRows} additional bins omitted`;
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+        }
+      }
+      if (!renderedRows) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 6;
+        td.textContent = "No timing clusters available.";
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+      }
+    }
+
+    if (rfrawNote) {
+      if (rfraw.note) {
+        rfrawNote.textContent = rfraw.note;
+        rfrawNote.hidden = false;
+      } else {
+        rfrawNote.textContent = "";
+        rfrawNote.hidden = true;
+      }
+    }
+
+    if (aab1Code) {
+      aab1Code.textContent = rfraw.aab1Available
+        ? rfraw.aab1
+        : rfraw.aab1Note || "Unavailable for this capture.";
+    }
+    if (aab0Code) {
+      aab0Code.textContent = rfraw.aab0Available
+        ? rfraw.aab0
+        : rfraw.aab0Note || "Unavailable for this capture.";
+    }
+    if (aab1Btn) aab1Btn.disabled = !rfraw.aab1Available;
+    if (aab0Btn) aab0Btn.disabled = !rfraw.aab0Available;
   }
 
   function updateSlicerFieldLabels(modulation) {
@@ -176,8 +328,10 @@ function init() {
     if (state.activePulses.length) {
       applyDetectedDefaults(state.activePulses);
       runSliceFromInputs();
+      renderDiagnostics(analyzePulses(state.activePulses, { meta: sig }));
     } else {
       renderSliceOutput(slicePulses([], {}));
+      renderDiagnostics(null);
     }
   }
 
@@ -208,6 +362,10 @@ function init() {
     state.parsed = null;
     state.activePulses = [];
     state.lastSlice = null;
+    state.lastAnalysis = null;
+    const diagPanel = $("diagnostics-panel");
+    if (diagPanel) diagPanel.open = false;
+    renderDiagnostics(null);
     $("plotter-dropzone").hidden = false;
     transferFocus($("plotter-file-bar"), $("plotter-pick-btn"));
     $("plotter-file-bar").hidden = true;
@@ -455,6 +613,18 @@ function init() {
   $("copy-hex-btn").addEventListener("click", () => {
     if (state.lastSlice && state.lastSlice.hex) {
       copyText(state.lastSlice.hex, "copy-hex-status");
+    }
+  });
+
+  $("copy-rfraw-aab1-btn").addEventListener("click", () => {
+    if (state.lastAnalysis && state.lastAnalysis.rfraw && state.lastAnalysis.rfraw.aab1) {
+      copyText(state.lastAnalysis.rfraw.aab1, "copy-rfraw-aab1-status");
+    }
+  });
+
+  $("copy-rfraw-aab0-btn").addEventListener("click", () => {
+    if (state.lastAnalysis && state.lastAnalysis.rfraw && state.lastAnalysis.rfraw.aab0) {
+      copyText(state.lastAnalysis.rfraw.aab0, "copy-rfraw-aab0-status");
     }
   });
 
