@@ -881,3 +881,112 @@ test("/pulse-plotter/ exposes all 8 modulations, adapts field labels/hints, and 
     dom.window.close();
   }
 });
+
+test("/pulse-plotter/ disables #slicer-long for single-clock modulations, re-slices on modulation change, and preserves shortUs > leftover longUs", async () => {
+  const SINGLE_CLOCK_SUB = [
+    "Filetype: Flipper SubGhz RAW File",
+    "Version: 1",
+    "Frequency: 433920000",
+    "Preset: FuriHalSubGhzPresetOok650Async",
+    "Protocol: RAW",
+    "RAW_Data: 1000 -1000 2000 -1000 1000 -2000",
+  ].join("\n");
+
+  const { dom, window, $ } = await openPlotterPage({
+    handoff: {
+      filename: "clock.sub",
+      text: SINGLE_CLOCK_SUB,
+      source: "files",
+    },
+  });
+
+  try {
+    const modSelect = $("slicer-modulation");
+    const shortInput = $("slicer-short");
+    const longInput = $("slicer-long");
+    const form = $("slicer-form");
+    const binCode = $("slicer-binary").querySelector("code");
+    const hexCode = $("slicer-hex").querySelector("code");
+
+    // Track canvas redraws on modulation change to verify waveform overlay updates
+    let overlayRedraws = 0;
+    const makeCtx = () => ({
+      strokeStyle: "",
+      fillStyle: "",
+      lineWidth: 1,
+      lineJoin: "miter",
+      font: "",
+      textAlign: "",
+      textBaseline: "",
+      setTransform() {},
+      clearRect() {
+        overlayRedraws++;
+      },
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      stroke() {},
+      setLineDash() {},
+      fillRect() {},
+      fillText() {},
+      drawImage() {},
+    });
+    const mainCanvas = $("waveform-canvas");
+    const mainCtx = makeCtx();
+    mainCanvas.getContext = (kind) => (kind === "2d" ? mainCtx : null);
+    mainCanvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 108 });
+
+    // Verify #slicer-long disabled/required/min toggles across all 8 modulations
+    for (const mod of ["PCM", "NRZI", "CMI"]) {
+      modSelect.value = mod;
+      modSelect.dispatchEvent(new window.Event("change"));
+      assert.equal(longInput.disabled, true, `${mod} must disable #slicer-long`);
+      assert.equal(longInput.required, false, `${mod} must set #slicer-long required=false`);
+      assert.equal(
+        longInput.hasAttribute("min"),
+        false,
+        `${mod} must remove min from #slicer-long`,
+      );
+      assert.equal($("slicer-detected-badge").textContent, `Manual: ${mod}`);
+    }
+
+    for (const mod of ["OOK/PWM", "PPM", "Manchester", "Differential Manchester", "PIWM"]) {
+      modSelect.value = mod;
+      modSelect.dispatchEvent(new window.Event("change"));
+      assert.equal(longInput.disabled, false, `${mod} must enable #slicer-long`);
+      assert.equal(longInput.required, true, `${mod} must set #slicer-long required=true`);
+      assert.equal(
+        longInput.getAttribute("min"),
+        "1",
+        `${mod} must restore min="1" on #slicer-long`,
+      );
+      assert.equal($("slicer-detected-badge").textContent, `Manual: ${mod}`);
+    }
+
+    // Set a smaller leftover longUs (800) while enabled, then switch to PCM, NRZI, and CMI
+    // with shortUs=1000 and verify immediate re-slicing and no timing swap
+    longInput.value = "800";
+    shortInput.value = "1000";
+
+    const expected = [
+      { mod: "PCM", bits: "10110100", hex: "B4" },
+      { mod: "NRZI", bits: "11101110", hex: "EE" },
+      { mod: "CMI", bits: "001", hex: "2" },
+    ];
+
+    for (const { mod, bits, hex } of expected) {
+      overlayRedraws = 0;
+      modSelect.value = mod;
+      modSelect.dispatchEvent(new window.Event("change"));
+
+      assert.equal(longInput.disabled, true);
+      assert.equal(form.checkValidity(), true, `${mod} form must be valid even with leftover long`);
+      assert.equal($("slicer-detected-badge").textContent, `Manual: ${mod}`);
+      assert.equal(binCode.textContent, bits, `${mod} immediate re-slice binary`);
+      assert.equal(hexCode.textContent, hex, `${mod} immediate re-slice hex`);
+      assert.ok(overlayRedraws > 0, `${mod} change must redraw waveform overlay`);
+    }
+  } finally {
+    dom.window.close();
+  }
+});

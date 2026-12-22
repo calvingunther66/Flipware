@@ -847,7 +847,7 @@ export const SLICER_REGISTRY = Object.freeze({
       longLabel: "Full-bit 2T (µs)",
       syncLabel: "Sync (µs)",
       gapLabel: "Gap (µs)",
-      longRequired: true,
+      longRequired: false,
       hint: "Coded Mark Inversion: low-to-high (0,1) = 0; alternating steady 2T high/low = 1.",
     }),
   }),
@@ -889,6 +889,7 @@ export function slicePulses(pulses, options = {}) {
   const spaceStats = computeStats(spaces);
 
   const modulation = MODULATIONS.includes(options.modulation) ? options.modulation : "OOK/PWM";
+  const slicer = getSlicerConfig(modulation);
   const rawShort = Number(options.shortUs);
   const rawLong = Number(options.longUs);
   const rawSync = Number(options.syncUs);
@@ -899,12 +900,16 @@ export function slicePulses(pulses, options = {}) {
   const syncUs = Number.isFinite(rawSync) && rawSync > 0 ? Math.round(rawSync) : 0;
   const gapUs = Number.isFinite(rawGap) && rawGap > 0 ? Math.round(rawGap) : 0;
 
-  if (shortUs > 0 && longUs === 0) longUs = shortUs * 2;
-  if (longUs > 0 && shortUs === 0) shortUs = Math.max(1, Math.round(longUs / 2));
-  if (shortUs > longUs) {
-    const tmp = shortUs;
-    shortUs = longUs;
-    longUs = tmp;
+  if (slicer.params.longRequired) {
+    if (shortUs > 0 && longUs === 0) longUs = shortUs * 2;
+    if (longUs > 0 && shortUs === 0) shortUs = Math.max(1, Math.round(longUs / 2));
+    if (shortUs > longUs) {
+      const tmp = shortUs;
+      shortUs = longUs;
+      longUs = tmp;
+    }
+  } else {
+    longUs = shortUs > 0 ? shortUs * 2 : 0;
   }
 
   const emptyResult = {
@@ -979,7 +984,6 @@ export function slicePulses(pulses, options = {}) {
     }
     if (dataStart > seg.endIdx) continue;
 
-    const slicer = getSlicerConfig(modulation);
     const decoded = slicer.decode(safePulses, dataStart, seg.endIdx, index, {
       shortUs,
       longUs,
