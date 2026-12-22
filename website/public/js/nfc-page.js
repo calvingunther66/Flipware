@@ -424,7 +424,130 @@ export function initNfcPage({
     }
   }
 
-  function renderResults() {
+  let renderedResultsRef = state.results;
+  const renderedRows = [];
+  const uniqueKeys = new Set();
+
+  function recomputeUniqueKeys() {
+    uniqueKeys.clear();
+    for (const row of state.results) {
+      if (row.key) uniqueKeys.add(row.key.toUpperCase());
+    }
+  }
+
+  function patchRowView(view, row, index) {
+    if (view.source !== row.source) {
+      view.tdSource.textContent = row.source;
+      view.source = row.source;
+      if (view.copyBtn) {
+        view.copyBtn.dataset.focusKey = `nfc:copy:${index}:${row.source}`;
+      }
+    }
+
+    const sectorLabel = row.sectorLabel || "—";
+    if (view.sectorLabel !== sectorLabel) {
+      view.tdSector.textContent = sectorLabel;
+      view.sectorLabel = sectorLabel;
+    }
+
+    const badgeClass = `nfc-badge ${row.statusKind || ""}`.trim();
+    if (view.statusKind !== badgeClass) {
+      view.badge.className = badgeClass;
+      view.statusKind = badgeClass;
+    }
+    if (view.status !== row.status) {
+      view.badge.textContent = row.status;
+      view.status = row.status;
+    }
+
+    const detail = row.detail || "";
+    if (view.detail !== detail) {
+      if (detail) {
+        if (!view.detailEl) {
+          view.detailEl = document.createElement("div");
+          view.detailEl.className = "note small";
+          view.tdStatus.append(view.detailEl);
+        }
+        view.detailEl.textContent = detail;
+      } else if (view.detailEl) {
+        view.detailEl.remove();
+        view.detailEl = null;
+      }
+      view.detail = detail;
+    }
+
+    const key = row.key || null;
+    if (view.key !== key) {
+      if (key) {
+        if (!view.keyCodeEl) {
+          view.tdKey.textContent = "";
+          view.keyCodeEl = document.createElement("code");
+          view.keyCodeEl.className = "nfc-key-code";
+          view.tdKey.append(view.keyCodeEl);
+        }
+        view.keyCodeEl.textContent = key;
+
+        if (!view.copyBtn) {
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.className = "btn-inline";
+          copyBtn.textContent = "Copy";
+          view.tdActions.append(copyBtn);
+          view.copyBtn = copyBtn;
+        }
+        view.copyBtn.dataset.focusKey = `nfc:copy:${index}:${row.source}`;
+        view.copyBtn.dataset.resultIndex = String(index);
+        view.copyBtn.setAttribute("aria-label", `Copy key ${key}`);
+      } else {
+        if (view.keyCodeEl) {
+          view.keyCodeEl.remove();
+          view.keyCodeEl = null;
+        }
+        view.tdKey.textContent = "—";
+        if (view.copyBtn) {
+          view.copyBtn.remove();
+          view.copyBtn = null;
+        }
+      }
+      view.key = key;
+    }
+  }
+
+  function createRowView(row, index) {
+    const tr = document.createElement("tr");
+    const tdSource = document.createElement("td");
+    const tdSector = document.createElement("td");
+    const tdStatus = document.createElement("td");
+    const badge = document.createElement("span");
+    tdStatus.append(badge);
+    const tdKey = document.createElement("td");
+    const tdActions = document.createElement("td");
+    tdActions.className = "col-actions";
+    tr.append(tdSource, tdSector, tdStatus, tdKey, tdActions);
+
+    const view = {
+      tr,
+      tdSource,
+      tdSector,
+      tdStatus,
+      badge,
+      detailEl: null,
+      tdKey,
+      keyCodeEl: null,
+      tdActions,
+      copyBtn: null,
+      source: null,
+      sectorLabel: null,
+      status: null,
+      statusKind: null,
+      detail: "",
+      key: undefined,
+    };
+    patchRowView(view, row, index);
+    return view;
+  }
+
+  function renderResults(updatedIndex) {
     const panel = $("results-panel");
     const tbody = $("results-body");
     const summary = $("results-summary");
@@ -446,6 +569,9 @@ export function initNfcPage({
     if (state.results.length === 0) {
       setHiddenWithFocus(panel, true, resultFallbacks);
       tbody.textContent = "";
+      renderedRows.length = 0;
+      uniqueKeys.clear();
+      renderedResultsRef = state.results;
       if (copyAllBtn) copyAllBtn.hidden = true;
       if (downloadDictBtn) downloadDictBtn.hidden = true;
       if (saveFlipperBtn) {
@@ -456,80 +582,72 @@ export function initNfcPage({
       return;
     }
 
-    const focusKey = captureFocusKey(tbody);
+    const isReset =
+      renderedResultsRef !== state.results || renderedRows.length > state.results.length;
+    const focusKey = isReset ? captureFocusKey(tbody) : null;
     const active = document.activeElement;
-    const focusInTbody = Boolean(active && tbody.contains(active));
+    const focusInTbody = Boolean(isReset && active && tbody.contains(active));
 
     panel.hidden = false;
-    tbody.textContent = "";
 
-    const uniqueKeys = [];
-    const seen = new Set();
-
-    for (let i = 0; i < state.results.length; i++) {
-      const row = state.results[i];
-      if (row.key) {
-        const normalized = row.key.toUpperCase();
-        if (!seen.has(normalized)) {
-          seen.add(normalized);
-          uniqueKeys.push(normalized);
-        }
-      }
-
-      const tr = document.createElement("tr");
-
-      const tdSource = document.createElement("td");
-      tdSource.textContent = row.source;
-
-      const tdSector = document.createElement("td");
-      tdSector.textContent = row.sectorLabel || "—";
-
-      const tdStatus = document.createElement("td");
-      const badge = document.createElement("span");
-      badge.className = `nfc-badge ${row.statusKind || ""}`.trim();
-      badge.textContent = row.status;
-      tdStatus.append(badge);
-      if (row.detail) {
-        const detailEl = document.createElement("div");
-        detailEl.className = "note small";
-        detailEl.textContent = row.detail;
-        tdStatus.append(detailEl);
-      }
-
-      const tdKey = document.createElement("td");
-      if (row.key) {
-        const code = document.createElement("code");
-        code.className = "nfc-key-code";
-        code.textContent = row.key;
-        tdKey.append(code);
-      } else {
-        tdKey.textContent = "—";
-      }
-
-      const tdActions = document.createElement("td");
-      tdActions.className = "col-actions";
-      if (row.key) {
-        const copyBtn = document.createElement("button");
-        copyBtn.type = "button";
-        copyBtn.className = "btn-inline";
-        copyBtn.dataset.focusKey = `nfc:copy:${i}:${row.source}`;
-        copyBtn.textContent = "Copy";
-        copyBtn.setAttribute("aria-label", `Copy key ${row.key}`);
-        copyBtn.addEventListener("click", () => copyText(row.key, copyBtn));
-        tdActions.append(copyBtn);
-      }
-
-      tr.append(tdSource, tdSector, tdStatus, tdKey, tdActions);
-      tbody.append(tr);
+    if (isReset) {
+      tbody.textContent = "";
+      renderedRows.length = 0;
+      uniqueKeys.clear();
+      renderedResultsRef = state.results;
     }
 
-    const hasUniqueKeys = uniqueKeys.length > 0;
+    const appended = renderedRows.length < state.results.length;
+    if (appended) {
+      const fragment = document.createDocumentFragment();
+      for (let i = renderedRows.length; i < state.results.length; i++) {
+        const row = state.results[i];
+        if (row.key) uniqueKeys.add(row.key.toUpperCase());
+        const view = createRowView(row, i);
+        renderedRows.push(view);
+        fragment.append(view.tr);
+      }
+      tbody.append(fragment);
+    }
+
+    if (
+      typeof updatedIndex === "number" &&
+      updatedIndex >= 0 &&
+      updatedIndex < renderedRows.length
+    ) {
+      const view = renderedRows[updatedIndex];
+      const row = state.results[updatedIndex];
+      const prevKey = view.key;
+      const nextKey = row.key || null;
+      if (prevKey && prevKey !== nextKey) {
+        recomputeUniqueKeys();
+      } else if (!prevKey && nextKey) {
+        uniqueKeys.add(nextKey.toUpperCase());
+      }
+      patchRowView(view, row, updatedIndex);
+    } else if (!isReset && !appended && updatedIndex === undefined) {
+      let keysDirty = false;
+      for (let i = 0; i < renderedRows.length; i++) {
+        const view = renderedRows[i];
+        const row = state.results[i];
+        const prevKey = view.key;
+        const nextKey = row.key || null;
+        if (prevKey && prevKey !== nextKey) {
+          keysDirty = true;
+        } else if (!prevKey && nextKey) {
+          uniqueKeys.add(nextKey.toUpperCase());
+        }
+        patchRowView(view, row, i);
+      }
+      if (keysDirty) recomputeUniqueKeys();
+    }
+
+    const hasUniqueKeys = uniqueKeys.size > 0;
     if (summary) {
-      summary.textContent = `${uniqueKeys.length} unique key${uniqueKeys.length === 1 ? "" : "s"} recovered across ${state.results.length} row${state.results.length === 1 ? "" : "s"}.`;
+      summary.textContent = `${uniqueKeys.size} unique key${uniqueKeys.size === 1 ? "" : "s"} recovered across ${state.results.length} row${state.results.length === 1 ? "" : "s"}.`;
     }
     if (copyAllBtn) {
       setHiddenWithFocus(copyAllBtn, !hasUniqueKeys, resultFallbacks);
-      copyAllBtn.onclick = () => copyText(uniqueKeys.join("\n"), copyAllBtn);
     }
     if (downloadDictBtn) {
       setHiddenWithFocus(downloadDictBtn, !hasUniqueKeys, resultFallbacks);
@@ -637,22 +755,16 @@ export function initNfcPage({
     const timeoutMs = getTimeoutMs();
     const total = entries.length;
     let done = 0;
-    let pendingInvalidRender = false;
     const recoveredKeys = [];
 
     state.results = [];
     renderResults();
     setProgress(0, total);
 
-    for (let i = 0; i < entries.length; i++) {
+    for (let i = 0; i < total; i++) {
       const entry = entries[i];
-
       if (state.cancelled) {
-        if (pendingInvalidRender) {
-          setProgress(done, total);
-          pendingInvalidRender = false;
-        }
-        for (let j = i; j < entries.length; j++) {
+        for (let j = i; j < total; j++) {
           const remaining = entries[j];
           state.results.push({
             source: `${sourceLabel} line ${remaining.lineNumber}`,
@@ -667,22 +779,23 @@ export function initNfcPage({
       }
 
       if (!entry.ok) {
-        done++;
-        state.results.push({
-          source: `${sourceLabel} line ${entry.lineNumber}`,
-          sectorLabel: "—",
-          status: "Invalid line",
-          statusKind: "bad",
-          key: null,
-          detail: entry.error,
-        });
-        pendingInvalidRender = true;
-        continue;
-      }
-
-      if (pendingInvalidRender) {
+        while (i < total && !entries[i].ok) {
+          const invalid = entries[i];
+          done++;
+          state.results.push({
+            source: `${sourceLabel} line ${invalid.lineNumber}`,
+            sectorLabel: "—",
+            status: "Invalid line",
+            statusKind: "bad",
+            key: null,
+            detail: invalid.error,
+          });
+          i++;
+        }
+        i--;
         setProgress(done, total);
-        pendingInvalidRender = false;
+        renderResults();
+        continue;
       }
 
       const row = {
@@ -692,6 +805,7 @@ export function initNfcPage({
         statusKind: "",
         key: null,
       };
+      const rowIndex = state.results.length;
       state.results.push(row);
       renderResults();
       const progressMsg = `Cracking nonce ${done + 1} of ${total} (${row.sectorLabel})…`;
@@ -736,14 +850,7 @@ export function initNfcPage({
 
       done++;
       setProgress(done, total);
-      if (!state.cancelled || i === entries.length - 1) {
-        renderResults();
-      }
-    }
-
-    if (pendingInvalidRender) {
-      setProgress(done, total);
-      renderResults();
+      renderResults(rowIndex);
     }
 
     return recoveredKeys;
@@ -952,12 +1059,12 @@ export function initNfcPage({
         setStatus("solver-status", "No matching key found.", "bad");
       }
       setProgress(1, 1);
-      renderResults();
+      renderResults(0);
     } catch (e) {
       row.status = "Error";
       row.statusKind = "bad";
       row.detail = e instanceof Error ? e.message : String(e);
-      renderResults();
+      renderResults(0);
       setStatus("manual-status", `Recovery failed: ${e.message}`, "bad");
       setStatus("solver-status", `Recovery failed: ${e.message}`, "bad");
     } finally {
@@ -1243,6 +1350,31 @@ export function initNfcPage({
       if (state.busy) return;
       const file = e.dataTransfer?.files?.[0];
       if (file) runLogFileRecovery(file);
+    });
+  }
+
+  const resultsBody = $("results-body");
+  if (resultsBody) {
+    resultsBody.addEventListener("click", (event) => {
+      const target = event.target;
+      const el =
+        target && typeof target.closest === "function" ? target : target?.parentElement || null;
+      const copyBtn = el ? el.closest("button.btn-inline[data-result-index]") : null;
+      if (!copyBtn || !resultsBody.contains(copyBtn)) return;
+      const index = Number.parseInt(copyBtn.dataset.resultIndex || "", 10);
+      if (!Number.isInteger(index) || index < 0 || index >= state.results.length) return;
+      const key = state.results[index]?.key;
+      if (key) {
+        copyText(key, copyBtn);
+      }
+    });
+  }
+
+  const copyAllBtn = $("copy-all-btn");
+  if (copyAllBtn) {
+    copyAllBtn.addEventListener("click", () => {
+      if (uniqueKeys.size === 0) return;
+      copyText([...uniqueKeys].join("\n"), copyAllBtn);
     });
   }
 
