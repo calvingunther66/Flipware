@@ -127,6 +127,23 @@ test("all pages have a skip link before header.top, named primary nav, consisten
       `${page.file}: #nav-tools-btn controls #nav-tools-menu`,
     );
     assert.equal(toolsMenu.hidden, true, `${page.file}: #nav-tools-menu starts hidden`);
+    assert.ok(
+      toolsMenu.classList.contains("nav-tools-panel"),
+      `${page.file}: #nav-tools-menu keeps .nav-tools-panel class`,
+    );
+    const toolsMenuRole = (toolsMenu.getAttribute("role") || "").trim().toLowerCase();
+    if (!toolsMenuRole || toolsMenuRole === "generic") {
+      assert.equal(
+        toolsMenu.hasAttribute("aria-labelledby"),
+        false,
+        `${page.file}: #nav-tools-menu omits prohibited aria-labelledby when lacking an explicit role`,
+      );
+      assert.equal(
+        toolsMenu.hasAttribute("aria-label"),
+        false,
+        `${page.file}: #nav-tools-menu omits prohibited aria-label when lacking an explicit role`,
+      );
+    }
 
     const navLinks = getPrimaryNavLinks(doc);
     const expectedNav = canonicalNav.map(({ label, href }) => ({ label, href }));
@@ -1313,4 +1330,24 @@ test("style.css defines non-color left borders and forced-colors Highlight rules
     "forced-colors block preserves Highlight focus outline on docs nav links",
   );
   assert.match(forcedDocsFocusMatch[1], /\boutline\s*:\s*2px solid Highlight\b/);
+});
+
+test("header.top generic containers (div/span) never carry aria-label or aria-labelledby without an explicit non-generic role", () => {
+  const prohibitedRoles = new Set(["", "generic", "none", "presentation"]);
+  for (const page of pages) {
+    const doc = loadPage(page);
+    const header = doc.querySelector("header.top");
+    assert.ok(header, `${page.file}: has <header class="top">`);
+
+    for (const el of header.querySelectorAll("div, span")) {
+      const hasAriaName = el.hasAttribute("aria-label") || el.hasAttribute("aria-labelledby");
+      if (!hasAriaName) continue;
+
+      const role = (el.getAttribute("role") || "").trim().toLowerCase();
+      assert.ok(
+        !prohibitedRoles.has(role),
+        `${page.file}: <${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}> in header.top must not carry aria-label or aria-labelledby without an explicit non-generic role (found role=${JSON.stringify(role || null)})`,
+      );
+    }
+  }
 });

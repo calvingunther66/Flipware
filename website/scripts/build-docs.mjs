@@ -387,7 +387,7 @@ function renderHeader() {
             <path d="M2.5 4.5L6 8L9.5 4.5"></path>
           </svg>
         </button>
-        <div class="nav-tools-panel" id="nav-tools-menu" aria-labelledby="nav-tools-btn" hidden>
+        <div class="nav-tools-panel" id="nav-tools-menu" hidden>
           <div class="nav-tools-grid">
             <div class="nav-tools-group">
               <p class="nav-tools-heading">Device &amp; Files</p>
