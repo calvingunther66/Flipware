@@ -37,11 +37,11 @@ compile_and_run() {
     local extra_ldflags=()
 
     if [ "$mode" = "asan" ]; then
-        extra_cflags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined)
-        extra_ldflags=(-fsanitize=address,undefined)
+        extra_cflags=(-O1 -g "-fsanitize=address,undefined" -fno-sanitize-recover=undefined)
+        extra_ldflags=("-fsanitize=address,undefined")
     else
         extra_cflags=(-O2 -DWRAP_ALLOCATORS)
-        extra_ldflags=(-Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free)
+        extra_ldflags=("-Wl,--wrap=malloc" "-Wl,--wrap=calloc" "-Wl,--wrap=realloc" "-Wl,--wrap=free")
     fi
 
     ${CC:-gcc} -std=gnu17 "${extra_cflags[@]}" "${COMMON_DEFS[@]}" "${INCS[@]}" \
