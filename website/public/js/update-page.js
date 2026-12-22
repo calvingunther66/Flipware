@@ -893,56 +893,72 @@ async function prepareFile(file) {
 
 let packageJob = 0;
 async function preparePackage() {
-  const job = ++packageJob;
-  state.pkg = null;
-  refresh();
-  setStatus("package-status", "");
-  try {
-    let pkg = null;
-    if (!fromRelease()) {
-      const f = $("file").files[0];
-      if (!f) return;
-      pkg = await prepareFile(f);
-    } else if (state.customUrlError) {
-      setStatus("package-status", state.customUrlError, "bad");
-      return;
-    } else if (state.customUrl) {
-      pkg = await prepareCustomUrlPackage(state.customUrl);
-    } else {
-      const r = selectedRelease();
-      pkg = r ? state.downloaded.get(packageCacheKey(r)) || null : null;
-      if (r && !pkg) {
-        const warnings = [];
-        if (state.invalidChannel) {
-          warnings.push(
-            `Unknown channel "${state.invalidChannel}" ignored; using ${state.channel} channel.`,
-          );
+  return preserveFocus(
+    $("package-status"),
+    async () => {
+      const job = ++packageJob;
+      state.pkg = null;
+      refresh();
+      setStatus("package-status", "");
+      try {
+        let pkg = null;
+        if (!fromRelease()) {
+          const f = $("file").files[0];
+          if (!f) return;
+          pkg = await prepareFile(f);
+        } else if (state.customUrlError) {
+          setStatus("package-status", state.customUrlError, "bad");
+          return;
+        } else if (state.customUrl) {
+          pkg = await prepareCustomUrlPackage(state.customUrl);
+        } else {
+          const r = selectedRelease();
+          pkg = r ? state.downloaded.get(packageCacheKey(r)) || null : null;
+          if (r && !pkg) {
+            const warnings = [];
+            if (state.invalidChannel) {
+              warnings.push(
+                `Unknown channel "${state.invalidChannel}" ignored; using ${state.channel} channel.`,
+              );
+            }
+            if (state.missingTag && state.channel !== "dev") {
+              warnings.push(
+                `Release "${state.missingTag}" wasn't found; showing ${r.name} instead.`,
+              );
+            }
+            if (warnings.length) {
+              const suffix = state.usbSupported
+                ? " It's downloaded and checked when you press Install."
+                : "";
+              setStatus("package-status", `${warnings.join(" ")}${suffix}`, "warn");
+            } else if (state.usbSupported) {
+              setStatus("package-status", "It's downloaded and checked when you press Install.");
+            }
+          }
         }
-        if (state.missingTag && state.channel !== "dev") {
-          warnings.push(`Release "${state.missingTag}" wasn't found; showing ${r.name} instead.`);
-        }
-        if (warnings.length) {
-          const suffix = state.usbSupported
-            ? " It's downloaded and checked when you press Install."
-            : "";
-          setStatus("package-status", `${warnings.join(" ")}${suffix}`, "warn");
-        } else if (state.usbSupported) {
-          setStatus("package-status", "It's downloaded and checked when you press Install.");
-        }
+        if (job !== packageJob) return; // the choice changed meanwhile
+        state.pkg = pkg;
+      } catch (e) {
+        if (job !== packageJob) return;
+        log("error", e.stack || e.message);
+        const options =
+          fromRelease() && state.customUrl
+            ? { actions: [{ label: "Retry", onClick: () => preparePackage() }] }
+            : {};
+        setStatus("package-status", e.message, "bad", options);
       }
-    }
-    if (job !== packageJob) return; // the choice changed meanwhile
-    state.pkg = pkg;
-  } catch (e) {
-    if (job !== packageJob) return;
-    log("error", e.stack || e.message);
-    const options =
-      fromRelease() && state.customUrl
-        ? { actions: [{ label: "Retry", onClick: () => preparePackage() }] }
-        : {};
-    setStatus("package-status", e.message, "bad", options);
-  }
-  refresh();
+      refresh();
+    },
+    {
+      fallback: () => [
+        $("install"),
+        $("connect"),
+        state.channel === "dev" ? $("channel-dev") : $("release"),
+        $("channel-release"),
+        $("file"),
+      ],
+    },
+  );
 }
 
 // ---- Step 2: the Flipper -------------------------------------------------

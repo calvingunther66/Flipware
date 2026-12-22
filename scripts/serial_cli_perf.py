@@ -1,7 +1,6 @@
 import argparse
 import logging
 from serial import Serial
-from random import randint
 from time import time
 
 from flipper.utils.cdc import resolve_port

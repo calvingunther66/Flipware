@@ -5,7 +5,6 @@ from ansi.color import fg
 from SCons.Action import Action
 from SCons.Builder import Builder
 from SCons.Errors import StopError
-from SCons.Node.FS import File
 
 
 def _icons_emitter(target, source, env):

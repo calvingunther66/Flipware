@@ -914,6 +914,23 @@ test("/cli/ anchors history menu to .cli-toolbar on narrow viewports to prevent 
   assert.match(menuRule[1], /max-width:\s*none\b/);
 });
 
+test("/cli/ allows .cli-toolbar-heading and .cli-capture-badge to shrink and wrap on narrow viewports", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  const headingRule = css.match(/\.cli-toolbar-heading\s*\{([^}]*)\}/);
+  assert.ok(headingRule, "expected .cli-toolbar-heading rule in style.css");
+  assert.match(headingRule[1], /min-width:\s*0\b/);
+  assert.match(headingRule[1], /max-width:\s*100%/);
+
+  const badgeRule = css.match(/\.cli-capture-badge\s*\{([^}]*)\}/);
+  assert.ok(badgeRule, "expected .cli-capture-badge rule in style.css");
+  assert.doesNotMatch(badgeRule[1], /white-space:\s*nowrap\b/);
+  assert.match(badgeRule[1], /white-space:\s*normal\b/);
+  assert.match(badgeRule[1], /min-width:\s*0\b/);
+  assert.match(badgeRule[1], /max-width:\s*100%/);
+  assert.match(badgeRule[1], /overflow-wrap:\s*anywhere\b/);
+});
+
 test("/cli/ transfers focus on history clear, history close, disconnect, and Ctrl+C disable without stealing unrelated focus", async () => {
   const port = createFakeSerialPort((bytes, p) => {
     if (bytes.length === 1 && bytes[0] === 0x01) {
