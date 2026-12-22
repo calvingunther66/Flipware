@@ -102,7 +102,9 @@ struct U2fApp {
     uint16_t selected_passkey;
     char pin_input_buf[68];
     char pin_confirm_buf[68];
+    char pin_header_buf[32];
     uint8_t pin_stage;
+    bool pending_always_uv;
     U2fResetMode reset_mode;
     uint8_t reset_confirm_step;
 };

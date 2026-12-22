@@ -90,7 +90,8 @@ bool u2f_scene_main_on_event(void* context, SceneManagerEvent event) {
                 "Enter Device PIN",
                 app->fido2_prompt_rp,
                 app->uv_prompt_retries,
-                app->uv_prompt_retry_warning);
+                app->uv_prompt_retry_warning,
+                "Deny");
             notification_message(app->notifications, &sequence_display_backlight_on);
             notification_message(app->notifications, &sequence_single_vibro);
             notification_message(app->notifications, &sequence_blink_magenta_10);
