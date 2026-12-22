@@ -651,6 +651,10 @@ test("/cli/ gates keyboard capture on active session, keeps Tab/Shift+Tab/Escape
   assert.equal(badge.dataset.state, "uncaptured");
   assert.match(hint.textContent, /Alt\+Shift\+E/);
   await new Promise((r) => setTimeout(r, 70)); // the first announcement waits for the live region to register
+  await until(
+    () => /Keyboard not captured/i.test($("a11y-announce-polite").textContent),
+    "announcement",
+  );
   assert.match($("a11y-announce-polite").textContent, /Keyboard not captured/i);
 
   // Subsequent keyup of Alt+Shift+E or Enter does not re-toggle
@@ -675,6 +679,10 @@ test("/cli/ gates keyboard capture on active session, keeps Tab/Shift+Tab/Escape
   assert.equal(term.customKeyEventHandler(enterEnable), false);
   assert.equal(enterEnable.defaultPrevented, true);
   assert.equal(ctrl.state.keyboardCaptured, true);
+  await until(
+    () => /Keyboard captured/i.test($("a11y-announce-polite").textContent),
+    "announcement",
+  );
   assert.match($("a11y-announce-polite").textContent, /Keyboard captured/i);
 
   // Alt+Shift+E with key === "e" releases it
@@ -891,6 +899,7 @@ test("/cli/ Clear wipes persisted cli-dump, hides restore button, disables downl
   ]);
   assert.equal($("cli-action-status").textContent, "Terminal cleared.");
   await new Promise((r) => setTimeout(r, 70)); // the first announcement waits for the live region to register
+  await until(() => $("a11y-announce-polite").textContent === "Terminal cleared.", "announcement");
   assert.equal($("a11y-announce-polite").textContent, "Terminal cleared.");
 
   // pagehide and visibilitychange after Clear must NOT re-save cleared output
@@ -1421,6 +1430,7 @@ test("/cli/ announces history clear, terminal clear, and log download outcomes v
   $("btn-history").click();
   $("btn-history-clear").click();
   await new Promise((r) => setTimeout(r, 70)); // the first announcement waits for the live region to register
+  await until(() => polite().textContent === "Command history cleared.", "announcement");
   assert.equal(polite().textContent, "Command history cleared.");
 
   // 2. Restore session to enable Download, export non-empty transcript, and verify repeat re-announce
@@ -1431,6 +1441,7 @@ test("/cli/ announces history clear, terminal clear, and log download outcomes v
   $("btn-download").click();
   assert.equal(downloads.length, 1);
   assert.equal(downloads[0].filename, "cli-dump.txt");
+  await until(() => polite().textContent === "Downloaded cli-dump.txt.", "announcement");
   assert.equal(polite().textContent, "Downloaded cli-dump.txt.");
   assert.equal(actionStatus().textContent, "Downloaded cli-dump.txt.");
 
@@ -1442,6 +1453,7 @@ test("/cli/ announces history clear, terminal clear, and log download outcomes v
     "repeat click clears live region before microtask re-insert",
   );
   await Promise.resolve();
+  await until(() => polite().textContent === "Downloaded cli-dump.txt.", "announcement");
   assert.equal(polite().textContent, "Downloaded cli-dump.txt.");
   assert.equal(actionStatus().textContent, "Downloaded cli-dump.txt.");
 
@@ -1449,6 +1461,7 @@ test("/cli/ announces history clear, terminal clear, and log download outcomes v
   $("btn-clear").click();
   assert.equal(term.buffer.length, 0);
   assert.equal($("btn-download").disabled, true);
+  await until(() => polite().textContent === "Terminal cleared.", "announcement");
   assert.equal(polite().textContent, "Terminal cleared.");
   assert.equal(actionStatus().textContent, "Terminal cleared.");
 
@@ -1459,6 +1472,7 @@ test("/cli/ announces history clear, terminal clear, and log download outcomes v
     "repeat clear resets live region before microtask re-insert",
   );
   await Promise.resolve();
+  await until(() => polite().textContent === "Terminal cleared.", "announcement");
   assert.equal(polite().textContent, "Terminal cleared.");
   assert.equal(actionStatus().textContent, "Terminal cleared.");
 
@@ -1472,6 +1486,7 @@ test("/cli/ announces history clear, terminal clear, and log download outcomes v
 
   $("btn-download").click();
   assert.equal(downloads.length, 2, "whitespace-only transcript must not trigger a download");
+  await until(() => polite().textContent === "No terminal output to download.", "announcement");
   assert.equal(polite().textContent, "No terminal output to download.");
   assert.equal(actionStatus().textContent, "No terminal output to download.");
 
@@ -1483,6 +1498,7 @@ test("/cli/ announces history clear, terminal clear, and log download outcomes v
     "whitespace-only download resets live region before microtask re-insert",
   );
   await Promise.resolve();
+  await until(() => polite().textContent === "No terminal output to download.", "announcement");
   assert.equal(polite().textContent, "No terminal output to download.");
   assert.equal(actionStatus().textContent, "No terminal output to download.");
 });

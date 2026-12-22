@@ -1588,7 +1588,7 @@ test("clicking Disconnect stops the RPC session, closes the port, and resets Ste
 
   $("connect").click();
   await until(() => $("connect").textContent === "Connect", "disconnect");
-  assert.equal(port.closed, true, "serial port should be closed");
+  await until(() => port.closed === true, "serial port should be closed");
   assert.ok(
     knownFlipper.received.some((m) => m.content === "stopSession"),
     "session.stop() should send stopSession",
@@ -2376,6 +2376,7 @@ test("/update/ announces #version-status and #screen-overlay via shared polite a
   // Changing selected release updates #version-status and announces the new status
   $("release").value = "flpw-001";
   $("release").dispatchEvent(new window.Event("change"));
+  await until(() => /Up to date \(flpw-001\)/.test(polite.textContent), "announcement");
   assert.match(polite.textContent, /Up to date \(flpw-001\)/);
 });
 
@@ -3520,18 +3521,30 @@ test("release notes announce loading, loaded, empty, and HTTP 500 states with ar
   assert.equal(notesBody.querySelector("h4"), null);
   const stepHeading = $("step-firmware").querySelector("h2");
   assert.ok(stepHeading, "step-firmware has h2 heading");
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "Release notes loaded.",
+    "announcement",
+  );
   assert.equal($("a11y-announce-polite")?.textContent, "Release notes loaded.");
 
   // 3. Switching to a release with empty notes announces empty state and clears aria-busy.
   $("release").value = "flpw-001";
   $("release").dispatchEvent(new window.Event("change"));
   assert.equal(notesBody.getAttribute("aria-busy"), "true");
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "Loading release notes…",
+    "announcement",
+  );
   assert.equal($("a11y-announce-polite")?.textContent, "Loading release notes…");
   await until(
     () => notesBody.textContent.trim() === "No release notes provided.",
     "empty notes rendered",
   );
   assert.equal(notesBody.getAttribute("aria-busy"), null);
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "No release notes provided.",
+    "announcement",
+  );
   assert.equal($("a11y-announce-polite")?.textContent, "No release notes provided.");
 
   // 4. HTTP 500 error clears aria-busy, renders fallback error with inline Retry button, and announces failure.
@@ -3541,6 +3554,10 @@ test("release notes announce loading, loaded, empty, and HTTP 500 states with ar
   $("release").value = "flpw-003-rc1";
   $("release").dispatchEvent(new window.Event("change"));
   assert.equal(notesBody.getAttribute("aria-busy"), "true");
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "Loading release notes…",
+    "announcement",
+  );
   assert.equal($("a11y-announce-polite")?.textContent, "Loading release notes…");
   await until(
     () => notesBody.querySelector("button.btn-inline")?.textContent === "Retry",
@@ -3548,6 +3565,10 @@ test("release notes announce loading, loaded, empty, and HTTP 500 states with ar
   );
   assert.match(notesBody.textContent, /Couldn't load release notes\./);
   assert.equal(notesBody.getAttribute("aria-busy"), null);
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "Couldn't load release notes.",
+    "announcement",
+  );
   assert.equal($("a11y-announce-polite")?.textContent, "Couldn't load release notes.");
 
   // 5. Clicking inline Retry reloads release notes in place and restores focus cleanly.

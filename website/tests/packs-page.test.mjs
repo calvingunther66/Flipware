@@ -399,6 +399,7 @@ test("exposes visible form labels, dot aria-current, contextual link names, pack
   assert.equal(polite.textContent, "", "clicking active dot must not emit duplicate announcement");
 
   prevBtn.click();
+  await until(() => polite.textContent === "Alpha Pack preview 1 of 2", "announcement");
   assert.equal(polite.textContent, "Alpha Pack preview 1 of 2");
 
   // Connect and inspect pack-scoped aria-label across Install, Update, Remove, Queued…, and Reflash
@@ -834,6 +835,7 @@ test("/asset-packs/ omits aria-live on #packs-grid, debounces counts, and routes
   assert.equal(polite.textContent, "", "count announcement debounced while typing");
 
   await new Promise((r) => setTimeout(r, 360));
+  await until(() => /Showing 1 asset pack.*alpha/i.test(polite.textContent), "announcement");
   assert.match(polite.textContent, /Showing 1 asset pack.*alpha/i);
 
   $("connect").click();
