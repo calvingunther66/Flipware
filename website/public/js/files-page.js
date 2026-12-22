@@ -27,18 +27,20 @@ import {
   createDialogFocus,
   preserveFocus,
 } from "./flipper/focus.js";
+import { createConfirmModal } from "./flipper/confirm-modal.js";
 import { createLiveScreenController } from "./flipper/remote.js";
 import {
   isInspectableSignalFile,
+  isRiflBinary,
   parseSignalFile,
   createWaveformViewer,
 } from "./flipper/signal-preview.js";
 import { PLOTTER_HANDOFF_KEY } from "./flipper/pulse-slicer.js";
 import { isSyntaxHighlightedFile, renderHighlightedHtml } from "./flipper/syntax-highlight.js";
-import { announcePolite } from "./a11y-announce.js";
+import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 import { initLogToolbar } from "./log-toolbar.js";
-import { setStatus, renderConnectError } from "./status-banner.js";
+import { setStatus, renderConnectError, TROUBLESHOOTING_FAQ_LINK } from "./status-banner.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -330,6 +332,34 @@ function log(level, msg) {
   el.textContent += `[${new Date().toISOString().slice(11, 19)}] ${level}: ${msg}\n`;
 }
 
+function clearEditorError() {
+  setStatus("editor-error", "");
+  const actionsEl = $("editor-error-actions");
+  if (actionsEl) {
+    actionsEl.textContent = "";
+    actionsEl.hidden = true;
+  }
+}
+
+function setEditorError(message, { link = null } = {}) {
+  setStatus("editor-error", message, "bad");
+  const actionsEl = $("editor-error-actions");
+  if (!actionsEl) return;
+  actionsEl.textContent = "";
+  if (link && link.href && link.text) {
+    const a = document.createElement("a");
+    a.className = link.className ? `status-link ${link.className}` : "status-link";
+    a.href = link.href;
+    if (link.target) a.target = link.target;
+    if (link.rel) a.rel = link.rel;
+    a.textContent = link.text;
+    actionsEl.append(a);
+    actionsEl.hidden = false;
+  } else {
+    actionsEl.hidden = true;
+  }
+}
+
 function syncCancelTransferButton() {
   const btn = $("cancel-transfer-btn");
   if (!btn) return;
@@ -417,30 +447,7 @@ function closeDialog(dialog, options) {
   dialogFocus.close(dialog, options);
 }
 
-function confirmAction({ title, message, confirmText = "Confirm" }) {
-  const dialog = $("confirm-dialog");
-  $("confirm-title").textContent = title;
-  $("confirm-message").textContent = message;
-  $("confirm-ok").textContent = confirmText;
-  return new Promise((resolve) => {
-    const cleanup = (result) => {
-      $("confirm-ok").removeEventListener("click", onOk);
-      $("confirm-cancel").removeEventListener("click", onCancel);
-      dialog.removeEventListener("cancel", onCancel);
-      closeDialog(dialog);
-      resolve(result);
-    };
-    const onOk = () => cleanup(true);
-    const onCancel = (e) => {
-      if (e && e.type === "cancel") e.preventDefault();
-      cleanup(false);
-    };
-    $("confirm-ok").addEventListener("click", onOk);
-    $("confirm-cancel").addEventListener("click", onCancel);
-    dialog.addEventListener("cancel", onCancel);
-    openDialog(dialog);
-  });
-}
+let confirmAction = () => Promise.resolve(false);
 
 // ---- UI Rendering --------------------------------------------------------
 
@@ -567,12 +574,19 @@ function refreshControls() {
         : "Reconnect";
   }
   if (editorDisconnectBanner) {
-    if (!showDisconnectBanner && !editorDisconnectBanner.hidden) {
+    const wasHidden = editorDisconnectBanner.hidden;
+    if (!showDisconnectBanner && !wasHidden) {
       transferFocus(editorDisconnectBanner, editorSave) ||
         transferFocus(editorDisconnectBanner, $("editor-textarea")) ||
         transferFocus(editorDisconnectBanner, editorClose);
     }
     editorDisconnectBanner.hidden = !showDisconnectBanner;
+    if (showDisconnectBanner && wasHidden && editorOpen) {
+      announceAssertive(
+        "Flipper disconnected. Your unsaved edits are still here. Reconnect to save back to your Flipper, or keep a local copy.",
+        { force: true },
+      );
+    }
   }
   if (plotterSaveOpen) plotterSaveOpen.disabled = state.busy || !connected;
   if (plotterOpenUnsaved) plotterOpenUnsaved.disabled = state.busy;
@@ -934,6 +948,7 @@ function clearSessionState() {
   if (state.editor && !state.editor.dirty) {
     cancelPendingEditorUpdate();
     hidePlotterPrompt();
+    clearEditorError();
     state.editor = null;
     const editorDialog = $("editor-dialog");
     if (editorDialog) closeDialog(editorDialog);
@@ -985,7 +1000,7 @@ const connection = new FlipperConnection({
     }
     setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
     if (state.editor) {
-      setStatus("editor-error", "");
+      clearEditorError();
       setStatus("editor-status", "Reconnected. You can now save your changes.", "ok");
     }
     renderAll();
@@ -1040,6 +1055,7 @@ async function connect() {
     async () => {
       setStatus("connect-status", "");
       setStatus("files-status", "");
+      if (state.editor) clearEditorError();
       const res = await connection.connect();
       if (res.ok || res.cancelled) {
         renderAll();
@@ -1048,7 +1064,7 @@ async function connect() {
       if (res.stage !== "request" && res.stage !== "open") {
         clearSessionState();
       }
-      const { reason } = renderConnectError("connect-status", res, {
+      const { reason, message } = renderConnectError("connect-status", res, {
         onRetry: connect,
         formatError: formatRpcError,
       });
@@ -1056,8 +1072,8 @@ async function connect() {
         track("files_connect", { result: reason });
       }
       if (state.editor) {
-        const errMsg = $("connect-status")?.textContent || "";
-        if (errMsg) setStatus("editor-error", errMsg, "bad");
+        if (message) setEditorError(message, { link: TROUBLESHOOTING_FAQ_LINK });
+        else clearEditorError();
       }
       renderAll();
     },
@@ -1346,6 +1362,33 @@ function collectUploadDirs(normalizedDirs, normalizedFiles) {
   });
 }
 
+// Write one file; if the user cancels partway, delete the truncated file and record it in stats.
+async function writeFileOrCleanUp(target, name, bytes, onSent, signal, stats) {
+  try {
+    await state.session.writeFile(target, bytes, onSent, { signal });
+  } catch (e) {
+    if (isAbortError(e)) {
+      stats.partial = { name, removed: false };
+      if (state.session && !state.session.closed) {
+        try {
+          await state.session.deletePath(target);
+          stats.partial.removed = true;
+        } catch (err) {
+          log("warn", `cleanup ${target}: ${err.message}`);
+        }
+      }
+    }
+    throw e;
+  }
+}
+
+function describePartialFile({ partial }) {
+  if (!partial) return "";
+  return partial.removed
+    ? ` Deleted the incomplete "${partial.name}".`
+    : ` "${partial.name}" is incomplete on the Flipper; delete it or copy it again.`;
+}
+
 async function uploadSequential(
   normalizedDirs,
   normalizedFiles,
@@ -1389,14 +1432,16 @@ async function uploadSequential(
       `Uploading ${relPath} (${i + 1}/${normalizedFiles.length})…`,
     );
     stats.modified = true;
-    await state.session.writeFile(
+    await writeFileOrCleanUp(
       target,
+      relPath,
       bytes,
       (sent) => {
         const pct = totalBytes > 0 ? ((sentBefore + sent) / totalBytes) * 100 : 100;
         setProgress(pct, `Uploading ${relPath} (${i + 1}/${normalizedFiles.length})`);
       },
-      { signal },
+      signal,
+      stats,
     );
     sentBefore += bytes.length;
     stats.files++;
@@ -1585,11 +1630,11 @@ async function uploadEntries({ files = [], dirs = [] }) {
             }
           }
           const msg =
-            stats.files > 0
+            (stats.files > 0
               ? `Cancelled after uploading ${stats.files} of ${normalizedFiles.length} file${normalizedFiles.length === 1 ? "" : "s"}.`
               : stats.dirs > 0
                 ? `Cancelled after creating ${stats.dirs} of ${normalizedDirs.length} folder${normalizedDirs.length === 1 ? "" : "s"}.`
-                : "Transfer cancelled.";
+                : "Transfer cancelled.") + describePartialFile(stats);
           log("info", msg);
           setStatus("files-status", msg);
           announcePolite(msg, { force: true });
@@ -1920,17 +1965,21 @@ function showPlotterPrompt() {
 
 function downloadEditorCopy() {
   if (!state.editor || state.busy) return;
-  const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
-  const bytes = textEncoder.encode(text);
-  triggerDownload(bytes, state.editor.entry.name, "text/plain;charset=utf-8");
-  setStatus("editor-error", "");
+  if (state.editor.rawBytes) {
+    triggerDownload(state.editor.rawBytes, state.editor.entry.name, "application/octet-stream");
+  } else {
+    const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
+    const bytes = textEncoder.encode(text);
+    triggerDownload(bytes, state.editor.entry.name, "text/plain;charset=utf-8");
+  }
+  clearEditorError();
   setStatus("editor-status", `Downloaded local copy as ${state.editor.entry.name}.`, "ok");
 }
 
 async function copyEditorText() {
   if (!state.editor || state.busy) return;
   const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
-  setStatus("editor-error", "");
+  clearEditorError();
   const nav = typeof navigator !== "undefined" ? navigator : null;
   if (nav && nav.clipboard && typeof nav.clipboard.writeText === "function") {
     try {
@@ -1938,46 +1987,36 @@ async function copyEditorText() {
       setStatus("editor-status", "Copied editor text to clipboard.", "ok");
       return true;
     } catch {
-      // Fall through to execCommand fallback below.
+      // Clipboard access denied or unavailable; report error below.
     }
-  }
-  let copied = false;
-  if (typeof document.execCommand === "function") {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.append(ta);
-    ta.select();
-    try {
-      copied = Boolean(document.execCommand("copy"));
-    } catch {
-      copied = false;
-    }
-    ta.remove();
-  }
-  if (copied) {
-    setStatus("editor-status", "Copied editor text to clipboard.", "ok");
-    return true;
   }
   setStatus("editor-status", "");
-  setStatus("editor-error", "Could not copy text to clipboard. Use Download copy instead.", "bad");
+  setEditorError("Could not copy text to clipboard. Use Download copy instead.");
   return false;
 }
 
-function handoffToPulsePlotter({ filename, path, text, bypassUnloadGuard = false }) {
+function bytesToBase64(bytes) {
+  const CHUNK = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
+function handoffToPulsePlotter({ filename, path, text, bytes = null, bypassUnloadGuard = false }) {
   try {
-    window.sessionStorage.setItem(
-      PLOTTER_HANDOFF_KEY,
-      JSON.stringify({ filename, path, text, source: "files" }),
-    );
+    const payload =
+      bytes instanceof Uint8Array
+        ? { filename, path, base64: bytesToBase64(bytes), encoding: "base64", source: "files" }
+        : { filename, path, text, source: "files" };
+    window.sessionStorage.setItem(PLOTTER_HANDOFF_KEY, JSON.stringify(payload));
   } catch (err) {
-    setStatus(
-      "files-status",
-      `Could not hand off "${filename}" to Pulse Plotter: ${err && err.message ? err.message : "sessionStorage unavailable"}.`,
-      "bad",
-    );
+    const msg = `Could not hand off "${filename}" to Pulse Plotter: ${err && err.message ? err.message : "sessionStorage unavailable"}.`;
+    setStatus("files-status", msg, "bad");
+    if (state.editor) {
+      setStatus("editor-error", msg, "bad");
+    }
     return false;
   }
   if (bypassUnloadGuard) {
@@ -2005,6 +2044,7 @@ async function openEntryInPulsePlotter(entry) {
   }
 
   let loadedText = null;
+  let loadedBytes = null;
   await runBusy(
     async (signal) => {
       throwIfAborted(signal);
@@ -2026,7 +2066,8 @@ async function openEntryInPulsePlotter(entry) {
         );
         return;
       }
-      if (hasNulByte(bytes)) {
+      const rifl = isRiflBinary(bytes);
+      if (!rifl && hasNulByte(bytes)) {
         setStatus(
           "files-status",
           `Cannot open "${entry.name}" in Pulse Plotter: binary file detected (contains NUL bytes).`,
@@ -2034,11 +2075,19 @@ async function openEntryInPulsePlotter(entry) {
         );
         return;
       }
-      loadedText = new TextDecoder("utf-8").decode(bytes);
+      if (rifl) {
+        loadedBytes = bytes;
+      } else {
+        loadedText = new TextDecoder("utf-8").decode(bytes);
+      }
     },
     { cancellable: true },
   );
 
+  if (loadedBytes !== null) {
+    handoffToPulsePlotter({ filename: entry.name, path: fullPath, bytes: loadedBytes });
+    return;
+  }
   if (loadedText === null) return;
   handoffToPulsePlotter({ filename: entry.name, path: fullPath, text: loadedText });
 }
@@ -2099,8 +2148,10 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
   }
 
   let loadedText = null;
+  let loadedBytes = null;
   let loadedBytesLen = 0;
   let isBinary = false;
+  let isRifl = false;
   await runBusy(
     async (signal) => {
       throwIfAborted(signal);
@@ -2122,7 +2173,8 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
         );
         return;
       }
-      if (hasNulByte(bytes)) {
+      const rifl = isRiflBinary(bytes);
+      if (rifl || hasNulByte(bytes)) {
         if (!inspectable || editable) {
           setStatus(
             "files-status",
@@ -2132,6 +2184,8 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
           return;
         }
         isBinary = true;
+        isRifl = rifl;
+        loadedBytes = rifl ? bytes : null;
         loadedText = "";
         loadedBytesLen = bytes.length;
         return;
@@ -2152,10 +2206,12 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
     entry,
     fullPath,
     originalText: loadedText,
+    rawBytes: loadedBytes,
     dirty: false,
     editable: canEdit,
     inspectable,
     isBinary,
+    isRifl,
     inspectMode: focusWaveform,
     highlighted,
   };
@@ -2164,12 +2220,14 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
   $("editor-textarea").value = loadedText;
   $("editor-dirty").hidden = true;
   setStatus("editor-status", "");
-  setStatus("editor-error", "");
+  clearEditorError();
   hidePlotterPrompt();
   if ($("editor-disconnect-banner")) $("editor-disconnect-banner").hidden = Boolean(state.session);
-  $("editor-meta").textContent = isBinary
-    ? `${formatBytes(loadedBytesLen)} · Binary`
-    : `${formatBytes(loadedBytesLen)} · UTF-8`;
+  $("editor-meta").textContent = isRifl
+    ? `${formatBytes(loadedBytesLen)} · Binary RIFL`
+    : isBinary
+      ? `${formatBytes(loadedBytesLen)} · Binary`
+      : `${formatBytes(loadedBytesLen)} · UTF-8`;
 
   const codeWrap = $("editor-code-wrap");
   if (codeWrap) codeWrap.hidden = !canEdit;
@@ -2177,13 +2235,15 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
   if (saveBtn) saveBtn.hidden = !canEdit;
 
   renderEditorHighlight(loadedText, entry.name, canEdit && highlighted);
-  const binaryMsg = isBinary
-    ? "Binary raw capture detected. Only text-encoded RAW_Data / IR raw pulse timings can be plotted inline."
-    : "";
-  updateEditorWaveform(loadedText, entry.name, {
+  const binaryMsg = isRifl
+    ? "Could not decode binary RIFL pulse timings from this file."
+    : isBinary
+      ? "Binary raw capture detected. Only text-encoded RAW_Data / IR raw pulse timings or binary RIFL captures can be plotted inline."
+      : "";
+  updateEditorWaveform(isRifl ? loadedBytes : loadedText, entry.name, {
     forceShow: focusWaveform,
     emptyMessage: binaryMsg,
-    canOpenPlotter: !isBinary,
+    canOpenPlotter: !isBinary || isRifl,
   });
 
   openDialog($("editor-dialog"));
@@ -2222,7 +2282,7 @@ async function requestCloseEditor() {
   allowDirtyUnload = false;
   hidePlotterPrompt();
   setStatus("editor-status", "");
-  setStatus("editor-error", "");
+  clearEditorError();
   state.editor = null;
   if ($("editor-disconnect-banner")) $("editor-disconnect-banner").hidden = true;
   closeDialog($("editor-dialog"));
@@ -2244,15 +2304,11 @@ async function saveEditor({ closeOnSuccess = true } = {}) {
     }
   };
   setStatus("editor-status", "");
-  setStatus("editor-error", "");
+  clearEditorError();
   const text = $("editor-textarea").value;
   const bytes = textEncoder.encode(text);
   if (bytes.length > MAX_EDITOR_BYTES) {
-    setStatus(
-      "editor-error",
-      `File exceeds the 512 KB editor limit (${formatBytes(bytes.length)}).`,
-      "bad",
-    );
+    setEditorError(`File exceeds the 512 KB editor limit (${formatBytes(bytes.length)}).`);
     flushPendingIfNeeded();
     return false;
   }
@@ -2282,7 +2338,7 @@ async function saveEditor({ closeOnSuccess = true } = {}) {
       await loadDirectory(state.path, { refreshStorage: true });
       saved = true;
     } catch (e) {
-      setStatus("editor-error", formatRpcError(e), "bad");
+      setEditorError(formatRpcError(e));
       throw e;
     }
   });
@@ -2596,14 +2652,16 @@ async function restoreSequential(
       `Restoring ${f.name} (${i + 1}/${pending.files.length})…`,
     );
     stats.modified = true;
-    await state.session.writeFile(
+    await writeFileOrCleanUp(
       target,
+      f.name,
       f.data,
       (sent) => {
         const pct = totalBytes > 0 ? ((sentBefore + sent) / totalBytes) * 100 : 100;
         setProgress(pct, `Restoring ${f.name} (${i + 1}/${pending.files.length})`);
       },
-      { signal },
+      signal,
+      stats,
     );
     sentBefore += f.data.length;
     stats.files++;
@@ -2727,11 +2785,11 @@ async function submitRestore(e) {
             }
           }
           const msg =
-            stats.files > 0
+            (stats.files > 0
               ? `Cancelled after restoring ${stats.files} of ${pending.files.length} file${pending.files.length === 1 ? "" : "s"}.`
               : stats.dirs > 0
                 ? `Cancelled after creating ${stats.dirs} folder${stats.dirs === 1 ? "" : "s"}.`
-                : "Transfer cancelled.";
+                : "Transfer cancelled.") + describePartialFile(stats);
           log("info", msg);
           setStatus("files-status", msg);
           announcePolite(msg, { force: true });
@@ -2865,7 +2923,16 @@ function init() {
   const openPlotterBtn = $("waveform-open-plotter");
   if (openPlotterBtn) {
     openPlotterBtn.addEventListener("click", () => {
-      if (!state.editor || state.editor.isBinary) return;
+      if (!state.editor) return;
+      if (state.editor.isBinary) {
+        if (!state.editor.rawBytes) return;
+        handoffToPulsePlotter({
+          filename: state.editor.entry.name,
+          path: state.editor.fullPath,
+          bytes: state.editor.rawBytes,
+        });
+        return;
+      }
       if (state.editor.dirty) {
         showPlotterPrompt();
         return;
@@ -3040,6 +3107,15 @@ function init() {
   window.addEventListener("beforeunload", (e) => {
     if (allowDirtyUnload) return;
     if (state.busy || (state.editor && state.editor.dirty)) e.preventDefault();
+  });
+
+  confirmAction = createConfirmModal({
+    dialog: $("confirm-dialog"),
+    titleEl: $("confirm-title"),
+    messageEl: $("confirm-message"),
+    cancelBtn: $("confirm-cancel"),
+    okBtn: $("confirm-ok"),
+    dialogFocus,
   });
 
   connection.bindLifecycle();

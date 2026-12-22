@@ -293,6 +293,11 @@ export function initPaintPage(root = document, opts = {}) {
   const ditherThresholdVal = doc.getElementById("dither-threshold-val");
   const ditherInvertInput = doc.getElementById("dither-invert");
   const ditherCards = [...doc.querySelectorAll(".paint-dither-card[data-dither]")];
+  const ditherPreviewCanvases = new Map();
+  for (const mode of DITHER_MODES) {
+    const previewCanvas = doc.querySelector(`[data-dither-canvas="${mode}"]`);
+    if (previewCanvas) ditherPreviewCanvases.set(mode, previewCanvas);
+  }
 
   const dialogFocus = createDialogFocus({ fallback: uploadBtn });
 
@@ -318,7 +323,9 @@ export function initPaintPage(root = document, opts = {}) {
   // Dither dialog state
   let ditherGray = null;
   let selectedDitherMode = "floyd-steinberg";
-  let ditherPreviews = new Map();
+  const ditherPreviews = new Map();
+  const ditherWorkBuffer = new Float32Array(PAINT_WIDTH * PAINT_HEIGHT);
+  let ditherRenderFrame = null;
 
   // Virtual Display state
   let virtualDisplayActive = false;
@@ -379,6 +386,15 @@ export function initPaintPage(root = document, opts = {}) {
     }
   }
 
+  function clearExportedDraftState() {
+    setDirty(false);
+    // An unanswered recovery banner still offers the stored draft, so exporting must not delete it.
+    if (pendingDraft) return;
+    clearAutosaveTimer();
+    clearSavedDraft();
+    hasLocalEdits = false;
+  }
+
   function writeSavedDraft(buf) {
     if (!draftStorage) return;
     try {
@@ -419,7 +435,7 @@ export function initPaintPage(root = document, opts = {}) {
     if (!hasLocalEdits) return;
     if (isPixelBufferEmpty(pixels)) {
       clearSavedDraft();
-    } else {
+    } else if (isDirty) {
       writeSavedDraft(pixels);
     }
   }
@@ -1140,27 +1156,67 @@ export function initPaintPage(root = document, opts = {}) {
     }
   }
 
+  function cancelDitherPreviewRender() {
+    if (ditherRenderFrame !== null) {
+      if (win && typeof win.cancelAnimationFrame === "function") {
+        win.cancelAnimationFrame(ditherRenderFrame);
+      }
+      ditherRenderFrame = null;
+    }
+  }
+
   function renderDitherPreviews() {
     if (!ditherGray) return;
     const threshold = Number(ditherThresholdInput?.value ?? 128);
     const invert = Boolean(ditherInvertInput?.checked);
     if (ditherThresholdVal) ditherThresholdVal.textContent = String(threshold);
 
-    ditherPreviews.clear();
     for (const mode of DITHER_MODES) {
+      let out = ditherPreviews.get(mode);
+      if (!out) {
+        out = createPixelBuffer(PAINT_WIDTH, PAINT_HEIGHT);
+        ditherPreviews.set(mode, out);
+      }
       const result = applyDither(mode, ditherGray, PAINT_WIDTH, PAINT_HEIGHT, threshold, {
         invert,
+        work: ditherWorkBuffer,
+        out,
       });
-      ditherPreviews.set(mode, result);
-      const previewCanvas = doc.querySelector(`[data-dither-canvas="${mode}"]`);
+      if (result !== out) {
+        ditherPreviews.set(mode, result);
+      }
+      const previewCanvas = ditherPreviewCanvases.get(mode);
       if (previewCanvas) {
         renderPixelsToCanvas(previewCanvas, result);
       }
     }
   }
 
+  function scheduleDitherPreviewRender() {
+    if (!ditherGray) return;
+    const threshold = Number(ditherThresholdInput?.value ?? 128);
+    if (ditherThresholdVal) ditherThresholdVal.textContent = String(threshold);
+    if (ditherRenderFrame !== null) return;
+    if (win && typeof win.requestAnimationFrame === "function") {
+      ditherRenderFrame = win.requestAnimationFrame(() => {
+        ditherRenderFrame = null;
+        renderDitherPreviews();
+      });
+    } else {
+      renderDitherPreviews();
+    }
+  }
+
+  function flushDitherPreviewRender() {
+    if (ditherRenderFrame !== null) {
+      cancelDitherPreviewRender();
+      renderDitherPreviews();
+    }
+  }
+
   function openDitherWithRgba(rgba) {
     clearAnchor();
+    cancelDitherPreviewRender();
     ditherGray = rgbaToGrayscale(rgba, PAINT_WIDTH, PAINT_HEIGHT);
     if (ditherThresholdInput) ditherThresholdInput.value = "128";
     if (ditherInvertInput) ditherInvertInput.checked = false;
@@ -1172,10 +1228,12 @@ export function initPaintPage(root = document, opts = {}) {
   }
 
   function closeDitherDialog() {
+    cancelDitherPreviewRender();
     if (ditherDialog) dialogFocus.close(ditherDialog);
   }
 
   function applySelectedDither() {
+    flushDitherPreviewRender();
     const chosen = ditherPreviews.get(selectedDitherMode);
     if (!chosen) {
       closeDitherDialog();
@@ -1198,7 +1256,7 @@ export function initPaintPage(root = document, opts = {}) {
     const dataUrl = exportScaledPngDataUrl(tmp, scale, { bg });
     if (dataUrl) {
       downloadDataUrl(dataUrl, `Paint_${exportTimestamp()}_${scale}x.png`);
-      setDirty(false);
+      clearExportedDraftState();
       announcePolite(`Exported ${scale}x PNG`);
     }
     return dataUrl;
@@ -1209,7 +1267,7 @@ export function initPaintPage(root = document, opts = {}) {
     const text = formatXbmFile(xbmBytes, "flipware_paint", PAINT_WIDTH, PAINT_HEIGHT);
     const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
     downloadBlob(blob, `Paint_${exportTimestamp()}.xbm`);
-    setDirty(false);
+    clearExportedDraftState();
     announcePolite("Exported XBM file");
     return text;
   }
@@ -1219,7 +1277,7 @@ export function initPaintPage(root = document, opts = {}) {
     const bmBytes = encodeXbmToBm(xbmBytes);
     const blob = new Blob([bmBytes], { type: "application/octet-stream" });
     downloadBlob(blob, `Paint_${exportTimestamp()}.bm`);
-    setDirty(false);
+    clearExportedDraftState();
     announcePolite("Exported BM file");
     return bmBytes;
   }
@@ -1291,8 +1349,11 @@ export function initPaintPage(root = document, opts = {}) {
   for (const card of ditherCards) {
     card.addEventListener("click", () => selectDitherMode(card.dataset.dither));
   }
-  ditherThresholdInput?.addEventListener("input", renderDitherPreviews);
-  ditherInvertInput?.addEventListener("change", renderDitherPreviews);
+  ditherThresholdInput?.addEventListener("input", scheduleDitherPreviewRender);
+  ditherInvertInput?.addEventListener("change", () => {
+    cancelDitherPreviewRender();
+    renderDitherPreviews();
+  });
   ditherCloseBtn?.addEventListener("click", closeDitherDialog);
   ditherCancelBtn?.addEventListener("click", closeDitherDialog);
   ditherApplyBtn?.addEventListener("click", applySelectedDither);
@@ -1341,6 +1402,7 @@ export function initPaintPage(root = document, opts = {}) {
 
   function destroy() {
     clearAutosaveTimer();
+    cancelDitherPreviewRender();
     setDirty(false);
     win?.removeEventListener("pagehide", onPageHide);
     doc.removeEventListener("visibilitychange", onVisibilityChange);

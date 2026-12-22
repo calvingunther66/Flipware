@@ -925,7 +925,10 @@ test("/files/ keeps #stage outside #progress[hidden] without aria-live and annou
   const restoreDialog = $("restore-dialog");
   const modalPolite = restoreDialog.querySelector('[role="status"][aria-live="polite"]');
   assert.ok(modalPolite, "modal polite announcer mounted inside open #restore-dialog");
-  assert.equal(modalPolite.textContent, $("restore-summary").textContent);
+  await until(
+    () => modalPolite.textContent === $("restore-summary").textContent,
+    "modal polite announcement flushed",
+  );
   assert.match(modalPolite.textContent, /Ready: 1 file, 1 folder/);
 
   // Closing #restore-dialog cleans up modal regions so future announcements return to document.body.
@@ -4765,4 +4768,457 @@ test("#cancel-transfer-btn stays hidden during non-cancellable operations (launc
   gateType = "storageListRequest";
   $("refresh-btn").click();
   await waitGateAndAssertHidden("refreshCurrentDirectory");
+});
+
+test("binary RIFL .ask.raw previews inline and hands off base64 to Pulse Plotter while non-RIFL binary is still rejected", async () => {
+  const encodeVarint = (value) => {
+    const out = [];
+    let v = value >>> 0;
+    while (v >= 0x80) {
+      out.push((v & 0x7f) | 0x80);
+      v >>>= 7;
+    }
+    out.push(v);
+    return out;
+  };
+  const payload = [
+    // Pairs are (pulse, period): 350 high / 1050 low, then 1050 high / 350 low
+    ...encodeVarint(350),
+    ...encodeVarint(1400),
+    ...encodeVarint(1050),
+    ...encodeVarint(1400),
+  ];
+  const riflBytes = new Uint8Array(20 + 4 + payload.length);
+  const view = new DataView(riflBytes.buffer);
+  view.setUint32(0, 0x4c464952, true); // RIFL
+  view.setUint32(4, 1, true);
+  view.setFloat32(8, 125000, true);
+  view.setFloat32(12, 0.5, true);
+  view.setUint32(16, 512, true);
+  view.setUint32(20, payload.length, true);
+  riflBytes.set(payload, 24);
+
+  const nonRiflBytes = new Uint8Array([0x01, 0x00, 0x02, 0x03]);
+  const navigated = [];
+
+  const page = await openFilesPage({
+    seed: (f) => {
+      f.files.set("/ext/card.ask.raw", riflBytes);
+      f.files.set("/ext/junk.ask.raw", nonRiflBytes);
+    },
+  });
+  page.window.__navigateToPlotter = (url) => navigated.push(url);
+
+  const { $, window } = page;
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length === 2, "connected");
+
+  const rowFor = (name) =>
+    [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes(name));
+  const actionBtn = (row, label) =>
+    [...row.querySelectorAll("button.action-link")].find((b) => b.textContent === label);
+
+  // 1. Row action "Open in Pulse Plotter" on binary RIFL encodes base64 and navigates
+  actionBtn(rowFor("card.ask.raw"), "Open in Pulse Plotter").click();
+  await until(() => navigated.length === 1, "navigated to /pulse-plotter/ for RIFL row");
+  assert.equal(navigated[0], "/pulse-plotter/");
+  const rowPayload = JSON.parse(window.sessionStorage.getItem(PLOTTER_HANDOFF_KEY));
+  assert.equal(rowPayload.filename, "card.ask.raw");
+  assert.equal(rowPayload.path, "/ext/card.ask.raw");
+  assert.equal(rowPayload.encoding, "base64");
+  assert.deepEqual(new Uint8Array(Buffer.from(rowPayload.base64, "base64")), riflBytes);
+  window.sessionStorage.removeItem(PLOTTER_HANDOFF_KEY);
+  await until(() => !$("refresh-btn").disabled, "idle after the handoff");
+
+  // 2. Row action "Open in Pulse Plotter" on non-RIFL binary still rejects with NUL-byte error
+  actionBtn(rowFor("junk.ask.raw"), "Open in Pulse Plotter").click();
+  await until(
+    () => $("files-status").textContent.includes("binary file detected"),
+    "non-RIFL binary rejected from Pulse Plotter handoff",
+  );
+  assert.equal(navigated.length, 1);
+  await until(() => !$("refresh-btn").disabled, "idle after the rejected handoff");
+
+  // 3. Inspecting binary RIFL renders waveform with hidden text editor and hands off via #waveform-open-plotter
+  actionBtn(rowFor("card.ask.raw"), "Inspect").click();
+  await until(
+    () => $("editor-dialog").hasAttribute("open") && !$("editor-waveform-section").hidden,
+    "RIFL inspect dialog opened with waveform",
+  );
+  assert.equal($("editor-code-wrap").hidden, true, "text editor stays hidden for binary RIFL");
+  assert.match($("editor-meta").textContent, /Binary RIFL/);
+  assert.match($("waveform-meta").textContent, /ASK RAW · RIFL · 125 kHz · 50% duty · 4 pulses/);
+  assert.equal($("waveform-open-plotter").hidden, false);
+
+  $("waveform-open-plotter").click();
+  assert.equal(navigated.length, 2);
+  const editorPayload = JSON.parse(window.sessionStorage.getItem(PLOTTER_HANDOFF_KEY));
+  assert.equal(editorPayload.encoding, "base64");
+  assert.deepEqual(new Uint8Array(Buffer.from(editorPayload.base64, "base64")), riflBytes);
+  window.sessionStorage.removeItem(PLOTTER_HANDOFF_KEY);
+
+  // 4. Graceful fallback if sessionStorage quota rejects the base64 handoff
+  const origStorageDesc = Object.getOwnPropertyDescriptor(window, "sessionStorage");
+  Object.defineProperty(window, "sessionStorage", {
+    configurable: true,
+    value: {
+      setItem() {
+        throw new Error("QuotaExceededError");
+      },
+      getItem: () => null,
+      removeItem: () => {},
+    },
+  });
+  try {
+    $("waveform-open-plotter").click();
+    assert.equal(navigated.length, 2, "must not navigate when sessionStorage fails");
+    assert.match($("editor-error").textContent, /QuotaExceededError/);
+  } finally {
+    if (origStorageDesc) Object.defineProperty(window, "sessionStorage", origStorageDesc);
+  }
+});
+
+test("/files/ #confirm-dialog focuses Cancel, traps Tab/Shift+Tab, and dismisses on Escape and backdrop click", async () => {
+  const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
+  const doc = window.document;
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").textContent.includes("readme.txt"));
+
+  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("readme.txt"),
+  );
+  const deleteBtn = [...readmeRow.querySelectorAll(".action-link")].find(
+    (b) => b.textContent === "Delete",
+  );
+  assert.ok(deleteBtn, "readme.txt has Delete action");
+
+  // 1. Open via trigger -> focuses Cancel, wraps Shift+Tab / Tab, Escape closes & restores focus
+  deleteBtn.focus();
+  deleteBtn.click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  assert.equal(doc.activeElement, $("confirm-cancel"), "Cancel receives initial focus");
+
+  const shiftTab = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  $("confirm-dialog").dispatchEvent(shiftTab);
+  assert.equal(shiftTab.defaultPrevented, true);
+  assert.equal(doc.activeElement, $("confirm-ok"), "Shift+Tab wraps from Cancel to OK");
+
+  const fwdTab = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    bubbles: true,
+    cancelable: true,
+  });
+  $("confirm-dialog").dispatchEvent(fwdTab);
+  assert.equal(fwdTab.defaultPrevented, true);
+  assert.equal(doc.activeElement, $("confirm-cancel"), "Tab wraps from OK to Cancel");
+
+  const esc = new window.KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  });
+  $("confirm-dialog").dispatchEvent(esc);
+  assert.equal($("confirm-dialog").hasAttribute("open"), false);
+  assert.equal(doc.activeElement, deleteBtn, "focus restored to Delete trigger on Escape");
+  assert.equal(flipper.files.has("/ext/readme.txt"), true, "file not deleted on Escape");
+
+  // 2. Backdrop click dismisses and restores focus
+  deleteBtn.focus();
+  deleteBtn.click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  $("confirm-dialog").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  assert.equal($("confirm-dialog").hasAttribute("open"), false);
+  assert.equal(doc.activeElement, deleteBtn, "focus restored to Delete trigger on backdrop click");
+  assert.equal(flipper.files.has("/ext/readme.txt"), true, "file not deleted on backdrop click");
+});
+
+test("editor disconnect banner uses named region role and announces unexpected disconnect inside modal assertive live region", async () => {
+  const { window, $, flipper, getPort } = await openFilesPage({ seed: seedSampleSd });
+
+  const banner = $("editor-disconnect-banner");
+  assert.equal(banner.getAttribute("role"), "region");
+  assert.equal(banner.getAttribute("aria-labelledby"), "editor-disconnect-title");
+  assert.equal($("editor-disconnect-title").textContent.trim(), "Flipper disconnected");
+  for (const id of ["editor-download-copy", "editor-copy-text", "editor-reconnect"]) {
+    assert.equal(
+      $(id).closest('[role="alert"]'),
+      null,
+      `#${id} must not be nested inside a role="alert" container`,
+    );
+  }
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("readme.txt"),
+  );
+  readmeRow.querySelector(".entry-file-link").click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "editor opened");
+
+  const dialog = $("editor-dialog");
+  const modalAssertive = dialog.querySelector(':scope > [data-a11y-announce="assertive"]');
+  assert.ok(modalAssertive, "modal assertive live region is pre-mounted inside #editor-dialog");
+  assert.equal(modalAssertive.textContent, "");
+
+  $("editor-textarea").value = "unsaved edits for disconnect announcement";
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+
+  const mutations = [];
+  const observer = new window.MutationObserver(() => {
+    mutations.push(modalAssertive.textContent);
+  });
+  observer.observe(modalAssertive, { childList: true, characterData: true, subtree: true });
+
+  // Unexpected USB disconnect announces once in the modal assertive region
+  getPort().disconnect();
+  flipper.mode = "text";
+  await until(
+    () => !banner.hidden && modalAssertive.textContent.length > 0,
+    "disconnect banner shown and announced inside modal",
+  );
+  assert.match(modalAssertive.textContent, /Flipper disconnected/i);
+  const firstCount = mutations.filter((t) => t.trim().length > 0).length;
+  assert.equal(firstCount, 1, "disconnect must be announced once per transition");
+
+  // Reconnect and trigger a second unexpected disconnect -> re-announces inside modal
+  $("editor-reconnect").click();
+  await until(() => banner.hidden && !$("editor-save").disabled, "reconnected from editor");
+  getPort().disconnect();
+  flipper.mode = "text";
+  await until(() => !banner.hidden, "second disconnect banner shown");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(modalAssertive.textContent, /Flipper disconnected/i);
+  assert.ok(
+    mutations.filter((t) => t.trim().length > 0).length >= 2,
+    "subsequent disconnect transition re-announces inside modal",
+  );
+
+  observer.disconnect();
+});
+
+test("failed reconnect inside editor writes clean text to #editor-error and renders separate Troubleshooting FAQ link", async () => {
+  const { window, $, flipper, getPort } = await openFilesPage({ seed: seedSampleSd });
+  const origRequestPort = globalThis.navigator.serial.requestPort;
+  const copiedTexts = [];
+  globalThis.navigator.clipboard = {
+    writeText: async (text) => {
+      copiedTexts.push(text);
+    },
+  };
+
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("readme.txt"),
+  );
+  readmeRow.querySelector(".entry-file-link").click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "editor opened");
+
+  $("editor-textarea").value = "unsaved edits for reconnect error test";
+  $("editor-textarea").dispatchEvent(new window.Event("input"));
+
+  getPort().disconnect();
+  flipper.mode = "text";
+  await until(() => !$("editor-disconnect-banner").hidden, "disconnect banner shown");
+
+  // Simulate failed reconnect (device busy / port open failure)
+  globalThis.navigator.serial.requestPort = async () => ({
+    getInfo: () => USB_FILTER,
+    async open() {
+      const err = new Error("Failed to open serial port.");
+      err.name = "NetworkError";
+      throw err;
+    },
+    async close() {},
+  });
+
+  $("editor-reconnect").click();
+  await until(() => $("editor-error").textContent.length > 0, "editor-error populated");
+
+  const errEl = $("editor-error");
+  const actionsEl = $("editor-error-actions");
+  assert.equal(errEl.getAttribute("role"), "alert");
+  assert.equal(
+    errEl.querySelectorAll("button, a").length,
+    0,
+    "#editor-error must not contain interactive buttons or links",
+  );
+  assert.equal(
+    errEl.textContent.includes("Retry"),
+    false,
+    "#editor-error must not have flattened Retry label",
+  );
+  assert.equal(
+    errEl.textContent.includes("Troubleshooting FAQ"),
+    false,
+    "#editor-error must not have flattened Troubleshooting FAQ label",
+  );
+
+  assert.equal(actionsEl.hidden, false, "#editor-error-actions shown on reconnect failure");
+  assert.equal(
+    actionsEl.closest('[role="alert"]'),
+    null,
+    "#editor-error-actions must sit outside role=alert",
+  );
+  const faqLink = actionsEl.querySelector("a");
+  assert.ok(faqLink, "Troubleshooting FAQ link rendered in #editor-error-actions");
+  assert.equal(faqLink.textContent, "Troubleshooting FAQ");
+  assert.equal(faqLink.getAttribute("href"), "/faq/#no-answer");
+
+  // Download copy clears both #editor-error and #editor-error-actions
+  $("editor-download-copy").click();
+  assert.equal(errEl.textContent, "");
+  assert.equal(actionsEl.hidden, true);
+  assert.equal(actionsEl.querySelector("a"), null);
+
+  // Trigger reconnect failure again, then verify Copy text clears both
+  $("editor-reconnect").click();
+  await until(() => errEl.textContent.length > 0 && !actionsEl.hidden, "second reconnect error");
+  $("editor-copy-text").click();
+  await until(() => copiedTexts.length === 1, "copied editor text");
+  assert.equal(errEl.textContent, "");
+  assert.equal(actionsEl.hidden, true);
+
+  // Trigger reconnect failure again, then verify successful reconnect clears both
+  $("editor-reconnect").click();
+  await until(() => errEl.textContent.length > 0 && !actionsEl.hidden, "third reconnect error");
+  globalThis.navigator.serial.requestPort = origRequestPort;
+  $("editor-reconnect").click();
+  await until(
+    () => $("editor-disconnect-banner").hidden && !$("editor-save").disabled,
+    "reconnected successfully",
+  );
+  assert.equal(errEl.textContent, "");
+  assert.equal(actionsEl.hidden, true);
+  assert.equal(actionsEl.querySelector("a"), null);
+
+  // Disconnect and fail reconnect once more, then verify closing editor clears both
+  getPort().disconnect();
+  flipper.mode = "text";
+  await until(() => !$("editor-disconnect-banner").hidden, "disconnected again");
+  globalThis.navigator.serial.requestPort = async () => {
+    throw new Error("USB chooser failed");
+  };
+  $("editor-reconnect").click();
+  await until(() => errEl.textContent.length > 0 && !actionsEl.hidden, "fourth reconnect error");
+
+  $("editor-close").click();
+  assert.equal($("confirm-dialog").hasAttribute("open"), true);
+  $("confirm-ok").click();
+  await until(() => !$("editor-dialog").hasAttribute("open"), "editor closed");
+  assert.equal(errEl.textContent, "");
+  assert.equal(actionsEl.hidden, true);
+  assert.equal(actionsEl.querySelector("a"), null);
+});
+
+test("editor-copy-text sets editor-error when navigator.clipboard.writeText rejects or clipboard is absent", async () => {
+  const { window, $ } = await openFilesPage({ seed: seedSampleSd });
+  const prevClipboard = globalThis.navigator.clipboard;
+  let execCommandCalls = 0;
+  window.document.execCommand = () => {
+    execCommandCalls++;
+    return true;
+  };
+
+  try {
+    $("connect").click();
+    await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+    const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+      tr.textContent.includes("readme.txt"),
+    );
+    readmeRow.querySelector(".entry-file-link").click();
+    await until(() => $("editor-dialog").hasAttribute("open"), "editor opened");
+
+    // 1. writeText rejects -> clears editor-status, sets editor-error, never calls execCommand
+    $("editor-download-copy").click();
+    assert.match($("editor-status").textContent, /Downloaded local copy as readme\.txt/);
+
+    let rejectCalled = false;
+    globalThis.navigator.clipboard = {
+      writeText: async () => {
+        rejectCalled = true;
+        throw new Error("NotAllowedError");
+      },
+    };
+    $("editor-copy-text").click();
+    await until(
+      () => rejectCalled && $("editor-error").textContent.includes("Download copy"),
+      "editor-error set when writeText rejects",
+    );
+    assert.equal($("editor-status").textContent, "");
+    assert.equal(
+      $("editor-error").textContent,
+      "Could not copy text to clipboard. Use Download copy instead.",
+    );
+    assert.equal($("editor-error").classList.contains("bad"), true);
+    assert.equal(execCommandCalls, 0, "must not fall back to deprecated document.execCommand");
+
+    // 2. navigator.clipboard absent -> clears editor-status, sets editor-error, never calls execCommand
+    $("editor-download-copy").click();
+    assert.match($("editor-status").textContent, /Downloaded local copy as readme\.txt/);
+
+    globalThis.navigator.clipboard = undefined;
+    $("editor-copy-text").click();
+    await until(
+      () => $("editor-error").textContent.includes("Download copy"),
+      "editor-error set when clipboard is absent",
+    );
+    assert.equal($("editor-status").textContent, "");
+    assert.equal(
+      $("editor-error").textContent,
+      "Could not copy text to clipboard. Use Download copy instead.",
+    );
+    assert.equal($("editor-error").classList.contains("bad"), true);
+    assert.equal(execCommandCalls, 0, "must not fall back to deprecated document.execCommand");
+  } finally {
+    globalThis.navigator.clipboard = prevClipboard;
+  }
+});
+
+test("cancelling partway through a file deletes the truncated copy and says so", async () => {
+  const { window, $, flipper } = await openFilesPage();
+  $("connect").click();
+  await until(() => !$("explorer").hidden, "connected");
+
+  const origWrite = flipper.write.bind(flipper);
+  let release;
+  let paused = false;
+  flipper.write = async (chunk) => {
+    await origWrite(chunk);
+    if (!paused && flipper.writing?.path === "/ext/big.bin") {
+      paused = true;
+      await new Promise((r) => {
+        release = r;
+      });
+    }
+  };
+
+  const bytes = new Uint8Array(64 * 1024).fill(7);
+  const input = $("upload-input");
+  Object.defineProperty(input, "files", {
+    value: [{ name: "big.bin", size: bytes.length, arrayBuffer: async () => bytes.buffer }],
+    configurable: true,
+  });
+  input.dispatchEvent(new window.Event("change"));
+  await until(() => Boolean(release) && !$("cancel-transfer-btn").hidden, "upload paused mid-file");
+  $("cancel-transfer-btn").click();
+  release();
+  await until(
+    () => $("cancel-transfer-btn").hidden && !$("disconnect").disabled,
+    "upload cancelled cleanly",
+  );
+
+  assert.equal(flipper.files.has("/ext/big.bin"), false, "no truncated file is left behind");
+  assert.equal(
+    $("files-status").textContent,
+    'Transfer cancelled. Deleted the incomplete "big.bin".',
+  );
 });

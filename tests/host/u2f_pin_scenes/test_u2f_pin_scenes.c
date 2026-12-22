@@ -35,9 +35,11 @@ struct U2fView {
     void* callback_ctx;
     char uv_title[48];
     char uv_subtitle[48];
+    char uv_back_hint[16];
     uint8_t uv_retries;
     bool uv_retry_warning;
     char next_uv_seq[16];
+    unsigned clear_uv_seq_calls;
 };
 
 #define SUBMENU_MAX_ITEMS 16
@@ -80,6 +82,7 @@ struct SceneManager {
     U2fApp* app;
     uint32_t stack[SCENE_STACK_MAX];
     size_t depth;
+    uint32_t scene_state[U2fSceneNum];
 };
 
 struct NotificationApp {
@@ -260,9 +263,15 @@ void u2f_view_set_uv_prompt(
     const char* title,
     const char* rp_id,
     uint8_t retries_left,
-    bool retry_warning) {
+    bool retry_warning,
+    const char* back_hint) {
     snprintf(u2f->uv_title, sizeof(u2f->uv_title), "%s", title ? title : "");
     snprintf(u2f->uv_subtitle, sizeof(u2f->uv_subtitle), "%s", rp_id ? rp_id : "");
+    snprintf(
+        u2f->uv_back_hint,
+        sizeof(u2f->uv_back_hint),
+        "%s",
+        (back_hint && back_hint[0]) ? back_hint : "Deny");
     u2f->uv_retries = retries_left;
     u2f->uv_retry_warning = retry_warning;
 }
@@ -270,6 +279,12 @@ void u2f_view_set_uv_prompt(
 void u2f_view_get_uv_seq(U2fView* u2f, char* out_seq, size_t cap) {
     memset(out_seq, 0, cap);
     strncpy(out_seq, u2f->next_uv_seq, cap - 1);
+    memset(u2f->next_uv_seq, 0, sizeof(u2f->next_uv_seq));
+}
+
+void u2f_view_clear_uv_seq(U2fView* u2f) {
+    if(!u2f) return;
+    u2f->clear_uv_seq_calls++;
     memset(u2f->next_uv_seq, 0, sizeof(u2f->next_uv_seq));
 }
 
@@ -428,6 +443,16 @@ bool scene_manager_previous_scene(SceneManager* sm) {
     return true;
 }
 
+void scene_manager_set_scene_state(SceneManager* sm, uint32_t scene_id, uint32_t state) {
+    assert(scene_id < U2fSceneNum);
+    sm->scene_state[scene_id] = state;
+}
+
+uint32_t scene_manager_get_scene_state(const SceneManager* sm, uint32_t scene_id) {
+    assert(scene_id < U2fSceneNum);
+    return sm->scene_state[scene_id];
+}
+
 uint32_t scene_manager_get_current_scene(SceneManager* sm) {
     assert(sm->depth > 0);
     return sm->stack[sm->depth - 1];
@@ -510,8 +535,10 @@ bool fido2_uv_pin_clear(Fido2PinState* state, const char* store_dir) {
 }
 
 uint8_t fido2_engine_get_min_pin_length(const Fido2Engine* engine) {
-    UNUSED(engine);
-    return FIDO2_MIN_PIN_LENGTH;
+    if(!engine || engine->state.min_pin_length < FIDO2_MIN_PIN_LENGTH) {
+        return FIDO2_MIN_PIN_LENGTH;
+    }
+    return engine->state.min_pin_length;
 }
 
 bool fido2_engine_get_always_uv(const Fido2Engine* engine) {
@@ -520,6 +547,9 @@ bool fido2_engine_get_always_uv(const Fido2Engine* engine) {
 
 bool fido2_engine_set_always_uv(Fido2Engine* engine, bool always_uv) {
     if(!engine) return false;
+    if(always_uv && !fido2_pin_is_set(&engine->pin) && !fido2_uv_pin_is_set(&engine->pin)) {
+        return false;
+    }
     engine->state.always_uv = always_uv;
     return true;
 }
@@ -801,6 +831,7 @@ static void test_uv_pin_lockout_hides_clear_change_and_opens_reset(void) {
 static void test_menu_require_pin_label_and_focus_preservation(void) {
     TestFixture f;
     fixture_init(&f);
+    f.engine.pin.pin_set = true;
     f.engine.state.always_uv = false;
 
     u2f_scene_menu_on_enter(&f.app);
@@ -808,7 +839,7 @@ static void test_menu_require_pin_label_and_focus_preservation(void) {
     assert(label != NULL);
     assert(strcmp(label, "Require PIN: OFF") == 0);
 
-    // Move cursor to MenuAlwaysUv and toggle it
+    // Move cursor to MenuAlwaysUv and toggle it (with PIN configured)
     submenu_set_selected_item(&f.submenu, MenuAlwaysUv);
     unsigned resets_before = f.submenu.reset_count;
 
@@ -830,6 +861,182 @@ static void test_menu_require_pin_label_and_focus_preservation(void) {
     assert(strcmp(submenu_find_label(&f.submenu, MenuAlwaysUv), "Require PIN: OFF") == 0);
 }
 
+static void test_require_pin_redirects_to_setup_and_enables_on_save(void) {
+    TestFixture f;
+    fixture_init(&f);
+    f.engine.state.always_uv = false;
+
+    u2f_scene_menu_on_enter(&f.app);
+    assert(scene_manager_handle_custom_event(&f.sm, MenuAlwaysUv));
+
+    // Must redirect to U2fScenePin instead of enabling always_uv
+    assert(scene_manager_get_current_scene(&f.sm) == U2fScenePin);
+    assert(f.app.pending_always_uv == true);
+    assert(f.engine.state.always_uv == false);
+    assert(strstr(f.widget.scroll_text, "Require PIN") != NULL);
+
+    // Complete PIN setup -> enables always_uv and clears pending flag
+    f.widget.right_button_cb(GuiButtonTypeRight, InputTypeShort, f.widget.right_button_ctx);
+    submit_text_input(&f, "246810");
+    submit_text_input(&f, "246810");
+    assert(g_mock.pin_set_calls == 1);
+    assert(f.engine.state.always_uv == true);
+    assert(f.app.pending_always_uv == false);
+    assert(strstr(f.widget.scroll_text, "Require PIN: ON") != NULL);
+
+    // Return to menu -> Require PIN: ON with cursor restored to MenuAlwaysUv
+    assert(scene_manager_handle_back_event(&f.sm));
+    assert(scene_manager_get_current_scene(&f.sm) == U2fSceneMenu);
+    assert(submenu_get_selected_item(&f.submenu) == MenuAlwaysUv);
+    assert(strcmp(submenu_find_label(&f.submenu, MenuAlwaysUv), "Require PIN: ON") == 0);
+}
+
+static void test_require_pin_redirect_cancel_leaves_always_uv_off(void) {
+    TestFixture f;
+    fixture_init(&f);
+    f.engine.state.always_uv = false;
+
+    u2f_scene_menu_on_enter(&f.app);
+    assert(scene_manager_handle_custom_event(&f.sm, MenuAlwaysUv));
+    assert(scene_manager_get_current_scene(&f.sm) == U2fScenePin);
+    assert(f.app.pending_always_uv == true);
+
+    // Start entering PIN, press Back to return to PinStageInfo, then Back to exit to menu
+    f.widget.right_button_cb(GuiButtonTypeRight, InputTypeShort, f.widget.right_button_ctx);
+    assert(scene_manager_handle_back_event(&f.sm));
+    assert(scene_manager_get_current_scene(&f.sm) == U2fScenePin);
+    assert(f.app.pin_stage == PinStageInfo);
+
+    assert(scene_manager_handle_back_event(&f.sm));
+    assert(scene_manager_get_current_scene(&f.sm) == U2fSceneMenu);
+    assert(f.app.pending_always_uv == false);
+    assert(f.engine.state.always_uv == false);
+    assert(submenu_get_selected_item(&f.submenu) == MenuAlwaysUv);
+    assert(strcmp(submenu_find_label(&f.submenu, MenuAlwaysUv), "Require PIN: OFF") == 0);
+
+    // Later manual PIN setup must NOT enable always_uv
+    assert(scene_manager_handle_custom_event(&f.sm, MenuPin));
+    f.widget.right_button_cb(GuiButtonTypeRight, InputTypeShort, f.widget.right_button_ctx);
+    submit_text_input(&f, "135790");
+    submit_text_input(&f, "135790");
+    assert(g_mock.pin_set_calls == 1);
+    assert(f.engine.state.always_uv == false);
+    assert(strstr(f.widget.scroll_text, "Require PIN: ON") == NULL);
+}
+
+static void test_uv_pin_clear_disables_always_uv_when_no_fido2_pin(void) {
+    TestFixture f;
+    fixture_init(&f);
+    f.engine.pin.uv_pin_set = true;
+    f.engine.pin.pin_set = false;
+    f.engine.state.always_uv = true;
+
+    scene_manager_next_scene(&f.sm, U2fSceneUvPin);
+    assert(f.widget.has_left_button);
+    assert(strcmp(f.widget.left_button_text, "Clear") == 0);
+
+    f.widget.left_button_cb(GuiButtonTypeLeft, InputTypeShort, f.widget.left_button_ctx);
+    assert(f.app.pin_stage == UvPinStageVerifyClear);
+    assert(strcmp(f.u2f_view.uv_back_hint, "Cancel") == 0);
+
+    submit_uv_seq(&f, "UDLR");
+    assert(g_mock.uv_clear_calls == 1);
+    assert(!f.engine.pin.uv_pin_set);
+    assert(!f.engine.state.always_uv);
+    assert(strstr(f.widget.scroll_text, "Require PIN: OFF") != NULL);
+
+    // When FIDO2 PIN is set, clearing Device PIN keeps always_uv ON
+    fixture_init(&f);
+    f.engine.pin.uv_pin_set = true;
+    f.engine.pin.pin_set = true;
+    f.engine.state.always_uv = true;
+
+    scene_manager_next_scene(&f.sm, U2fSceneUvPin);
+    f.widget.left_button_cb(GuiButtonTypeLeft, InputTypeShort, f.widget.left_button_ctx);
+    submit_uv_seq(&f, "UDLR");
+    assert(g_mock.uv_clear_calls == 1);
+    assert(!f.engine.pin.uv_pin_set);
+    assert(f.engine.state.always_uv == true);
+    assert(strstr(f.widget.scroll_text, "Require PIN: OFF") == NULL);
+}
+
+static void test_fido2_pin_dynamic_min_length_copy(void) {
+    TestFixture f;
+    fixture_init(&f);
+    f.engine.state.min_pin_length = 8;
+
+    scene_manager_next_scene(&f.sm, U2fScenePin);
+    assert(strstr(f.widget.scroll_text, "Min 8 characters.") != NULL);
+
+    // New PIN header uses dynamic minimum length
+    f.widget.right_button_cb(GuiButtonTypeRight, InputTypeShort, f.widget.right_button_ctx);
+    assert(strcmp(f.text_input.header, "Enter new PIN (8+ chars)") == 0);
+    assert(f.text_input.min_len == 8);
+
+    // Change PIN path also uses dynamic minimum length
+    submit_text_input(&f, "12345678");
+    submit_text_input(&f, "12345678");
+    assert(f.engine.pin.pin_set == true);
+
+    f.widget.right_button_cb(GuiButtonTypeRight, InputTypeShort, f.widget.right_button_ctx);
+    submit_text_input(&f, "12345678");
+    assert(f.app.pin_stage == PinStageEnterNew);
+    assert(strcmp(f.text_input.header, "Enter new PIN (8+ chars)") == 0);
+    assert(f.text_input.min_len == 8);
+}
+
+static void test_uv_pin_scene_back_event_returns_to_info_and_clears_buffers(void) {
+    TestFixture f;
+    fixture_init(&f);
+    scene_manager_next_scene(&f.sm, U2fSceneUvPin);
+
+    // Start setup -> verify Cancel back hint
+    f.widget.right_button_cb(GuiButtonTypeRight, InputTypeShort, f.widget.right_button_ctx);
+    assert(f.app.pin_stage == UvPinStageEnterNew);
+    assert(strcmp(f.u2f_view.uv_back_hint, "Cancel") == 0);
+
+    // Move to confirm stage so pin_confirm_buf is populated
+    submit_uv_seq(&f, "UUDD");
+    assert(f.app.pin_stage == UvPinStageConfirmNew);
+    assert(strcmp(f.app.pin_confirm_buf, "UUDD") == 0);
+    snprintf(f.u2f_view.next_uv_seq, sizeof(f.u2f_view.next_uv_seq), "LR");
+    unsigned clears_before = f.u2f_view.clear_uv_seq_calls;
+
+    // SceneManagerEventTypeBack during PIN entry returns to UvPinStageInfo, not menu
+    assert(scene_manager_handle_back_event(&f.sm));
+    assert(scene_manager_get_current_scene(&f.sm) == U2fSceneUvPin);
+    assert(f.app.pin_stage == UvPinStageInfo);
+    assert(f.vd.current_view == U2fAppViewWidget);
+    assert(f.u2f_view.clear_uv_seq_calls > clears_before);
+    assert(buffer_is_all_zero(f.app.pin_input_buf, sizeof(f.app.pin_input_buf)));
+    assert(buffer_is_all_zero(f.app.pin_confirm_buf, sizeof(f.app.pin_confirm_buf)));
+    assert(buffer_is_all_zero(f.u2f_view.next_uv_seq, sizeof(f.u2f_view.next_uv_seq)));
+
+    // Second Back from UvPinStageInfo exits back to U2fSceneMenu
+    assert(scene_manager_handle_back_event(&f.sm));
+    assert(scene_manager_get_current_scene(&f.sm) == U2fSceneMenu);
+}
+
+static void test_menu_restores_selected_item_on_return(void) {
+    TestFixture f;
+    fixture_init(&f);
+    u2f_scene_menu_on_enter(&f.app);
+
+    assert(scene_manager_handle_custom_event(&f.sm, MenuUvPin));
+    assert(scene_manager_get_current_scene(&f.sm) == U2fSceneUvPin);
+
+    assert(scene_manager_handle_back_event(&f.sm));
+    assert(scene_manager_get_current_scene(&f.sm) == U2fSceneMenu);
+    assert(submenu_get_selected_item(&f.submenu) == MenuUvPin);
+
+    assert(scene_manager_handle_custom_event(&f.sm, MenuDeletePasskeys));
+    assert(scene_manager_get_current_scene(&f.sm) == U2fSceneReset);
+
+    assert(scene_manager_handle_back_event(&f.sm));
+    assert(scene_manager_get_current_scene(&f.sm) == U2fSceneMenu);
+    assert(submenu_get_selected_item(&f.submenu) == MenuDeletePasskeys);
+}
+
 int main(void) {
     test_fido2_pin_two_step_confirm_and_mismatch();
     test_fido2_pin_cancel_and_exit_zero_buffers();
@@ -837,6 +1044,12 @@ int main(void) {
     test_uv_pin_two_step_confirm_mismatch_and_cancel();
     test_uv_pin_lockout_hides_clear_change_and_opens_reset();
     test_menu_require_pin_label_and_focus_preservation();
+    test_require_pin_redirects_to_setup_and_enables_on_save();
+    test_require_pin_redirect_cancel_leaves_always_uv_off();
+    test_uv_pin_clear_disables_always_uv_when_no_fido2_pin();
+    test_fido2_pin_dynamic_min_length_copy();
+    test_uv_pin_scene_back_event_returns_to_info_and_clears_buffers();
+    test_menu_restores_selected_item_on_return();
     puts("u2f_pin_scenes: ok");
     return 0;
 }

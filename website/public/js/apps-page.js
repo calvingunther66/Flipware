@@ -2202,8 +2202,9 @@ function setupDetailDialog() {
     if (e.target === dialog) closeAppDetail();
   });
   document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented) return;
     if (e.key === "Escape" && isDialogOpen(dialog)) {
-      if (remote?.modalOpen) return;
+      if (remote?.modalOpen || isDialogOpen($("confirm-dialog"))) return;
       e.preventDefault();
       closeAppDetail();
     }

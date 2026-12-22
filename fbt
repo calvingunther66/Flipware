@@ -6,7 +6,7 @@ set -eu;
 
 # private variables
 N_CORES="$(getconf _NPROCESSORS_ONLN)";
-N_GIT_THREADS="$(($N_CORES * 2))";
+N_GIT_THREADS="$((N_CORES * 2))";
 SCRIPT_PATH="$(cd "$(dirname "$0")" && pwd -P)";
 SCONS_DEFAULT_FLAGS="--warn=target-not-built";
 SCONS_EP="python3 -m SCons";
@@ -29,7 +29,7 @@ if [ -z "$FBT_NO_SYNC" ]; then
         exit 1;
     fi
     _FBT_CLONE_FLAGS="--jobs $N_GIT_THREADS";
-    if [ ! -z "$FBT_GIT_SUBMODULE_SHALLOW" ]; then
+    if [ -n "$FBT_GIT_SUBMODULE_SHALLOW" ]; then
         _FBT_CLONE_FLAGS="$_FBT_CLONE_FLAGS --depth 1";
     fi
 

@@ -10,10 +10,13 @@ import {
   transferFocus,
   captureFocusKey,
   restoreFocusKey,
+  setDisabledWithFocus,
   setHiddenWithFocus,
 } from "./flipper/focus.js";
+import { createConfirmModal } from "./flipper/confirm-modal.js";
 import { announcePolite } from "./a11y-announce.js";
 import { parseMfkey32Log, validateManualNonces, mergeUserDictionary } from "./flipper/mfkey32.js";
+import { hasNulByte } from "./flipper/binary-check.js";
 
 export const MFKEY32_LOG_PATH = "/ext/nfc/.mfkey32.log";
 export const USER_DICT_DIR_ROOT = "/ext/nfc";
@@ -38,6 +41,16 @@ const MANUAL_FIELD_IDS = {
   ar1: "m-ar1",
 };
 
+const MANUAL_FIELD_ERROR_IDS = {
+  cuid: "m-cuid-error",
+  nt0: "m-nt0-error",
+  nr0: "m-nr0-error",
+  ar0: "m-ar0-error",
+  nt1: "m-nt1-error",
+  nr1: "m-nr1-error",
+  ar1: "m-ar1-error",
+};
+
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
@@ -56,20 +69,35 @@ function defaultDownloadBlob(blob, filename) {
   }
 }
 
+const BINARY_FILE_ERROR =
+  "Binary file detected (contains NUL bytes). Only text .mfkey32.log files are supported.";
+
 async function readLocalTextFile(file) {
-  if (typeof file.text === "function") {
-    return await file.text();
-  }
   if (typeof file.arrayBuffer === "function") {
-    return decoder.decode(await file.arrayBuffer());
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (hasNulByte(bytes)) {
+      throw new Error(BINARY_FILE_ERROR);
+    }
+    return decoder.decode(bytes);
+  }
+  if (typeof file.text === "function") {
+    const text = await file.text();
+    if (text.includes("\0")) {
+      throw new Error(BINARY_FILE_ERROR);
+    }
+    return text;
   }
   if (typeof FileReader !== "undefined") {
-    return await new Promise((resolve, reject) => {
+    const text = await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
       reader.onerror = () => reject(reader.error || new Error("Could not read file."));
       reader.readAsText(file, "utf-8");
     });
+    if (text.includes("\0")) {
+      throw new Error(BINARY_FILE_ERROR);
+    }
+    return text;
   }
   throw new Error("File reading is not supported in this browser.");
 }
@@ -181,6 +209,7 @@ export function initNfcPage({
     session: null,
     device: null,
     busy: false,
+    busyTrigger: null,
     cancelled: false,
     writeVerified: false,
     results: [], // { source, sectorLabel, status, statusKind, key, detail }
@@ -211,25 +240,72 @@ export function initNfcPage({
     if (text && !isLiveRegion(el)) announcePolite(text);
   }
 
-  function transferFocusToFirst(fromEl, candidates) {
-    if (!fromEl) return false;
-    for (const candidate of candidates) {
-      if (candidate && transferFocus(fromEl, candidate)) return true;
+  function setBusy(busy) {
+    const next = Boolean(busy);
+    if (next && !state.busy) {
+      const active = document.activeElement;
+      const busyTriggers = [
+        $("recover-btn"),
+        $("manual-solve-btn"),
+        $("paste-solve-btn"),
+        $("log-pick-btn"),
+        $("log-file-input"),
+        $("save-flipper-btn"),
+        $("clear-log-btn"),
+      ];
+      state.busyTrigger = busyTriggers.includes(active) ? active : null;
     }
-    return false;
+    state.busy = next;
+    updateControls();
+    if (!next) {
+      state.busyTrigger = null;
+    }
   }
 
-  function clearFieldError(input, statusId) {
+  function addDescribedByToken(el, token) {
+    if (!el || !token) return;
+    const tokens = (el.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
+    if (!tokens.includes(token)) {
+      tokens.push(token);
+    }
+    el.setAttribute("aria-describedby", tokens.join(" "));
+  }
+
+  function removeDescribedByToken(el, token) {
+    if (!el || !token) return;
+    const raw = el.getAttribute("aria-describedby");
+    if (!raw) return;
+    const remaining = raw.split(/\s+/).filter((id) => id && id !== token);
+    if (remaining.length > 0) {
+      el.setAttribute("aria-describedby", remaining.join(" "));
+    } else {
+      el.removeAttribute("aria-describedby");
+    }
+  }
+
+  function clearFieldError(input, describedById) {
     if (!input) return;
     input.removeAttribute("aria-invalid");
-    if (input.getAttribute("aria-describedby") === statusId) {
-      input.removeAttribute("aria-describedby");
+    removeDescribedByToken(input, describedById);
+  }
+
+  function clearManualFieldError(fieldName) {
+    const input = $(MANUAL_FIELD_IDS[fieldName]);
+    const errorId = MANUAL_FIELD_ERROR_IDS[fieldName];
+    const errorEl = errorId ? $(errorId) : null;
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.hidden = true;
+    }
+    if (input) {
+      clearFieldError(input, errorId);
+      removeDescribedByToken(input, "manual-status");
     }
   }
 
   function clearAllManualFieldErrors() {
-    for (const id of Object.values(MANUAL_FIELD_IDS)) {
-      clearFieldError($(id), "manual-status");
+    for (const fieldName of Object.keys(MANUAL_FIELD_IDS)) {
+      clearManualFieldError(fieldName);
     }
   }
 
@@ -276,38 +352,55 @@ export function initNfcPage({
   function updateControls() {
     const connected = Boolean(state.session && !state.session.closed);
     const hasUniqueKeys = getUniqueRecoveredKeys().length > 0;
-    if ($("recover-btn")) $("recover-btn").disabled = !connected || state.busy;
-    if ($("manual-solve-btn")) $("manual-solve-btn").disabled = state.busy;
-    if ($("paste-solve-btn")) $("paste-solve-btn").disabled = state.busy;
-    if ($("log-pick-btn")) $("log-pick-btn").disabled = state.busy;
-    if ($("log-file-input")) $("log-file-input").disabled = state.busy;
-    if ($("log-dropzone")) $("log-dropzone").classList.toggle("is-disabled", state.busy);
-    if ($("save-flipper-btn")) {
-      $("save-flipper-btn").disabled = !connected || state.busy || !hasUniqueKeys;
+    const cancelBtn = $("cancel-btn");
+    const recoverBtn = $("recover-btn");
+    const manualSolveBtn = $("manual-solve-btn");
+    const pasteSolveBtn = $("paste-solve-btn");
+    const logPickBtn = $("log-pick-btn");
+    const logFileInput = $("log-file-input");
+    const logDropzone = $("log-dropzone");
+    const saveFlipperBtn = $("save-flipper-btn");
+    const clearLogBtn = $("clear-log-btn");
+    const timeoutSec = $("timeout-sec");
+    const disconnectBtn = $("disconnect");
+    const connectBtn = $("connect");
+
+    if (cancelBtn && state.busy) {
+      cancelBtn.hidden = false;
     }
 
-    const fallbacks = [
-      $("recover-btn"),
-      $("manual-solve-btn"),
-      $("paste-solve-btn"),
-      $("log-pick-btn"),
-      $("timeout-sec"),
-      $("disconnect"),
-      $("connect"),
+    const busyFallbacks = [cancelBtn, timeoutSec, disconnectBtn, connectBtn];
+    const idleFallbacks = [
+      state.busyTrigger,
+      recoverBtn,
+      manualSolveBtn,
+      pasteSolveBtn,
+      logPickBtn,
+      timeoutSec,
+      disconnectBtn,
+      connectBtn,
     ];
+    const disableFallbacks = state.busy ? busyFallbacks : idleFallbacks;
 
-    const hideCancel = !state.busy;
-    const cancelBtn = $("cancel-btn");
-    if (cancelBtn) {
-      if (hideCancel) transferFocusToFirst(cancelBtn, fallbacks);
-      cancelBtn.hidden = hideCancel;
+    setDisabledWithFocus(recoverBtn, !connected || state.busy, disableFallbacks);
+    setDisabledWithFocus(manualSolveBtn, state.busy, disableFallbacks);
+    setDisabledWithFocus(pasteSolveBtn, state.busy, disableFallbacks);
+    setDisabledWithFocus(logPickBtn, state.busy, disableFallbacks);
+    setDisabledWithFocus(logFileInput, state.busy, disableFallbacks);
+    if (logDropzone) logDropzone.classList.toggle("is-disabled", state.busy);
+    setDisabledWithFocus(
+      saveFlipperBtn,
+      !connected || state.busy || !hasUniqueKeys,
+      disableFallbacks,
+    );
+
+    if (cancelBtn && !state.busy) {
+      setHiddenWithFocus(cancelBtn, true, idleFallbacks);
     }
 
     const hideClearLog = !connected || !state.writeVerified || state.busy;
-    const clearLogBtn = $("clear-log-btn");
     if (clearLogBtn) {
-      if (hideClearLog) transferFocusToFirst(clearLogBtn, fallbacks);
-      clearLogBtn.hidden = hideClearLog;
+      setHiddenWithFocus(clearLogBtn, hideClearLog, state.busy ? busyFallbacks : idleFallbacks);
     }
   }
 
@@ -331,7 +424,130 @@ export function initNfcPage({
     }
   }
 
-  function renderResults() {
+  let renderedResultsRef = state.results;
+  const renderedRows = [];
+  const uniqueKeys = new Set();
+
+  function recomputeUniqueKeys() {
+    uniqueKeys.clear();
+    for (const row of state.results) {
+      if (row.key) uniqueKeys.add(row.key.toUpperCase());
+    }
+  }
+
+  function patchRowView(view, row, index) {
+    if (view.source !== row.source) {
+      view.tdSource.textContent = row.source;
+      view.source = row.source;
+      if (view.copyBtn) {
+        view.copyBtn.dataset.focusKey = `nfc:copy:${index}:${row.source}`;
+      }
+    }
+
+    const sectorLabel = row.sectorLabel || "—";
+    if (view.sectorLabel !== sectorLabel) {
+      view.tdSector.textContent = sectorLabel;
+      view.sectorLabel = sectorLabel;
+    }
+
+    const badgeClass = `nfc-badge ${row.statusKind || ""}`.trim();
+    if (view.statusKind !== badgeClass) {
+      view.badge.className = badgeClass;
+      view.statusKind = badgeClass;
+    }
+    if (view.status !== row.status) {
+      view.badge.textContent = row.status;
+      view.status = row.status;
+    }
+
+    const detail = row.detail || "";
+    if (view.detail !== detail) {
+      if (detail) {
+        if (!view.detailEl) {
+          view.detailEl = document.createElement("div");
+          view.detailEl.className = "note small";
+          view.tdStatus.append(view.detailEl);
+        }
+        view.detailEl.textContent = detail;
+      } else if (view.detailEl) {
+        view.detailEl.remove();
+        view.detailEl = null;
+      }
+      view.detail = detail;
+    }
+
+    const key = row.key || null;
+    if (view.key !== key) {
+      if (key) {
+        if (!view.keyCodeEl) {
+          view.tdKey.textContent = "";
+          view.keyCodeEl = document.createElement("code");
+          view.keyCodeEl.className = "nfc-key-code";
+          view.tdKey.append(view.keyCodeEl);
+        }
+        view.keyCodeEl.textContent = key;
+
+        if (!view.copyBtn) {
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.className = "btn-inline";
+          copyBtn.textContent = "Copy";
+          view.tdActions.append(copyBtn);
+          view.copyBtn = copyBtn;
+        }
+        view.copyBtn.dataset.focusKey = `nfc:copy:${index}:${row.source}`;
+        view.copyBtn.dataset.resultIndex = String(index);
+        view.copyBtn.setAttribute("aria-label", `Copy key ${key}`);
+      } else {
+        if (view.keyCodeEl) {
+          view.keyCodeEl.remove();
+          view.keyCodeEl = null;
+        }
+        view.tdKey.textContent = "—";
+        if (view.copyBtn) {
+          view.copyBtn.remove();
+          view.copyBtn = null;
+        }
+      }
+      view.key = key;
+    }
+  }
+
+  function createRowView(row, index) {
+    const tr = document.createElement("tr");
+    const tdSource = document.createElement("td");
+    const tdSector = document.createElement("td");
+    const tdStatus = document.createElement("td");
+    const badge = document.createElement("span");
+    tdStatus.append(badge);
+    const tdKey = document.createElement("td");
+    const tdActions = document.createElement("td");
+    tdActions.className = "col-actions";
+    tr.append(tdSource, tdSector, tdStatus, tdKey, tdActions);
+
+    const view = {
+      tr,
+      tdSource,
+      tdSector,
+      tdStatus,
+      badge,
+      detailEl: null,
+      tdKey,
+      keyCodeEl: null,
+      tdActions,
+      copyBtn: null,
+      source: null,
+      sectorLabel: null,
+      status: null,
+      statusKind: null,
+      detail: "",
+      key: undefined,
+    };
+    patchRowView(view, row, index);
+    return view;
+  }
+
+  function renderResults(updatedIndex) {
     const panel = $("results-panel");
     const tbody = $("results-body");
     const summary = $("results-summary");
@@ -353,6 +569,9 @@ export function initNfcPage({
     if (state.results.length === 0) {
       setHiddenWithFocus(panel, true, resultFallbacks);
       tbody.textContent = "";
+      renderedRows.length = 0;
+      uniqueKeys.clear();
+      renderedResultsRef = state.results;
       if (copyAllBtn) copyAllBtn.hidden = true;
       if (downloadDictBtn) downloadDictBtn.hidden = true;
       if (saveFlipperBtn) {
@@ -363,80 +582,72 @@ export function initNfcPage({
       return;
     }
 
-    const focusKey = captureFocusKey(tbody);
+    const isReset =
+      renderedResultsRef !== state.results || renderedRows.length > state.results.length;
+    const focusKey = isReset ? captureFocusKey(tbody) : null;
     const active = document.activeElement;
-    const focusInTbody = Boolean(active && tbody.contains(active));
+    const focusInTbody = Boolean(isReset && active && tbody.contains(active));
 
     panel.hidden = false;
-    tbody.textContent = "";
 
-    const uniqueKeys = [];
-    const seen = new Set();
-
-    for (let i = 0; i < state.results.length; i++) {
-      const row = state.results[i];
-      if (row.key) {
-        const normalized = row.key.toUpperCase();
-        if (!seen.has(normalized)) {
-          seen.add(normalized);
-          uniqueKeys.push(normalized);
-        }
-      }
-
-      const tr = document.createElement("tr");
-
-      const tdSource = document.createElement("td");
-      tdSource.textContent = row.source;
-
-      const tdSector = document.createElement("td");
-      tdSector.textContent = row.sectorLabel || "—";
-
-      const tdStatus = document.createElement("td");
-      const badge = document.createElement("span");
-      badge.className = `nfc-badge ${row.statusKind || ""}`.trim();
-      badge.textContent = row.status;
-      tdStatus.append(badge);
-      if (row.detail) {
-        const detailEl = document.createElement("div");
-        detailEl.className = "note small";
-        detailEl.textContent = row.detail;
-        tdStatus.append(detailEl);
-      }
-
-      const tdKey = document.createElement("td");
-      if (row.key) {
-        const code = document.createElement("code");
-        code.className = "nfc-key-code";
-        code.textContent = row.key;
-        tdKey.append(code);
-      } else {
-        tdKey.textContent = "—";
-      }
-
-      const tdActions = document.createElement("td");
-      tdActions.className = "col-actions";
-      if (row.key) {
-        const copyBtn = document.createElement("button");
-        copyBtn.type = "button";
-        copyBtn.className = "btn-inline";
-        copyBtn.dataset.focusKey = `nfc:copy:${i}:${row.source}`;
-        copyBtn.textContent = "Copy";
-        copyBtn.setAttribute("aria-label", `Copy key ${row.key}`);
-        copyBtn.addEventListener("click", () => copyText(row.key, copyBtn));
-        tdActions.append(copyBtn);
-      }
-
-      tr.append(tdSource, tdSector, tdStatus, tdKey, tdActions);
-      tbody.append(tr);
+    if (isReset) {
+      tbody.textContent = "";
+      renderedRows.length = 0;
+      uniqueKeys.clear();
+      renderedResultsRef = state.results;
     }
 
-    const hasUniqueKeys = uniqueKeys.length > 0;
+    const appended = renderedRows.length < state.results.length;
+    if (appended) {
+      const fragment = document.createDocumentFragment();
+      for (let i = renderedRows.length; i < state.results.length; i++) {
+        const row = state.results[i];
+        if (row.key) uniqueKeys.add(row.key.toUpperCase());
+        const view = createRowView(row, i);
+        renderedRows.push(view);
+        fragment.append(view.tr);
+      }
+      tbody.append(fragment);
+    }
+
+    if (
+      typeof updatedIndex === "number" &&
+      updatedIndex >= 0 &&
+      updatedIndex < renderedRows.length
+    ) {
+      const view = renderedRows[updatedIndex];
+      const row = state.results[updatedIndex];
+      const prevKey = view.key;
+      const nextKey = row.key || null;
+      if (prevKey && prevKey !== nextKey) {
+        recomputeUniqueKeys();
+      } else if (!prevKey && nextKey) {
+        uniqueKeys.add(nextKey.toUpperCase());
+      }
+      patchRowView(view, row, updatedIndex);
+    } else if (!isReset && !appended && updatedIndex === undefined) {
+      let keysDirty = false;
+      for (let i = 0; i < renderedRows.length; i++) {
+        const view = renderedRows[i];
+        const row = state.results[i];
+        const prevKey = view.key;
+        const nextKey = row.key || null;
+        if (prevKey && prevKey !== nextKey) {
+          keysDirty = true;
+        } else if (!prevKey && nextKey) {
+          uniqueKeys.add(nextKey.toUpperCase());
+        }
+        patchRowView(view, row, i);
+      }
+      if (keysDirty) recomputeUniqueKeys();
+    }
+
+    const hasUniqueKeys = uniqueKeys.size > 0;
     if (summary) {
-      summary.textContent = `${uniqueKeys.length} unique key${uniqueKeys.length === 1 ? "" : "s"} recovered across ${state.results.length} row${state.results.length === 1 ? "" : "s"}.`;
+      summary.textContent = `${uniqueKeys.size} unique key${uniqueKeys.size === 1 ? "" : "s"} recovered across ${state.results.length} row${state.results.length === 1 ? "" : "s"}.`;
     }
     if (copyAllBtn) {
       setHiddenWithFocus(copyAllBtn, !hasUniqueKeys, resultFallbacks);
-      copyAllBtn.onclick = () => copyText(uniqueKeys.join("\n"), copyAllBtn);
     }
     if (downloadDictBtn) {
       setHiddenWithFocus(downloadDictBtn, !hasUniqueKeys, resultFallbacks);
@@ -444,7 +655,11 @@ export function initNfcPage({
     if (saveFlipperBtn) {
       const connected = Boolean(state.session && !state.session.closed);
       setHiddenWithFocus(saveFlipperBtn, !hasUniqueKeys, resultFallbacks);
-      saveFlipperBtn.disabled = !connected || state.busy || !hasUniqueKeys;
+      setDisabledWithFocus(
+        saveFlipperBtn,
+        !connected || state.busy || !hasUniqueKeys,
+        resultFallbacks,
+      );
     }
 
     if (focusKey || focusInTbody) {
@@ -505,8 +720,7 @@ export function initNfcPage({
     const uniqueKeys = getUniqueRecoveredKeys();
     if (uniqueKeys.length === 0) return;
 
-    state.busy = true;
-    updateControls();
+    setBusy(true);
     try {
       const { addedCount, uniqueRecoveredCount, summaryMsg } = await saveKeysToFlipperDictionary(
         uniqueKeys,
@@ -521,48 +735,19 @@ export function initNfcPage({
       log("error", e.stack || e.message);
       setStatus("results-status", `Could not save to Flipper: ${e.message}`, "bad");
     } finally {
-      state.busy = false;
-      updateControls();
+      setBusy(false);
     }
   }
 
   // ---- Confirm dialog for deleting .mfkey32.log --------------------------
 
-  let confirmResolve = null;
-  const confirmDialog = $("confirm-dialog");
   const dialogFocus = createDialogFocus({ fallback: () => $("recover-btn") });
-
-  function openConfirmDelete() {
-    if (!confirmDialog) return Promise.resolve(false);
-    return new Promise((resolve) => {
-      confirmResolve = resolve;
-      dialogFocus.open(confirmDialog);
-    });
-  }
-
-  function closeConfirm(value) {
-    if (confirmDialog && confirmDialog.open) {
-      dialogFocus.close(confirmDialog);
-    }
-    if (confirmResolve) {
-      const r = confirmResolve;
-      confirmResolve = null;
-      r(value);
-    }
-  }
-
-  if ($("confirm-cancel")) {
-    $("confirm-cancel").addEventListener("click", () => closeConfirm(false));
-  }
-  if ($("confirm-ok")) {
-    $("confirm-ok").addEventListener("click", () => closeConfirm(true));
-  }
-  if (confirmDialog) {
-    confirmDialog.addEventListener("cancel", (e) => {
-      e.preventDefault();
-      closeConfirm(false);
-    });
-  }
+  const confirmDelete = createConfirmModal({
+    dialog: $("confirm-dialog"),
+    cancelBtn: $("confirm-cancel"),
+    okBtn: $("confirm-ok"),
+    dialogFocus,
+  });
 
   // ---- Shared batch solver for parsed log entries ------------------------
 
@@ -576,29 +761,38 @@ export function initNfcPage({
     renderResults();
     setProgress(0, total);
 
-    for (const entry of entries) {
+    for (let i = 0; i < total; i++) {
+      const entry = entries[i];
       if (state.cancelled) {
-        state.results.push({
-          source: `${sourceLabel} line ${entry.lineNumber}`,
-          sectorLabel: entry.ok ? `Sec ${entry.sector} Key ${entry.keyType}` : "—",
-          status: "Cancelled",
-          statusKind: "warn",
-          key: null,
-        });
+        for (let j = i; j < total; j++) {
+          const remaining = entries[j];
+          state.results.push({
+            source: `${sourceLabel} line ${remaining.lineNumber}`,
+            sectorLabel: remaining.ok ? `Sec ${remaining.sector} Key ${remaining.keyType}` : "—",
+            status: "Cancelled",
+            statusKind: "warn",
+            key: null,
+          });
+        }
         renderResults();
-        continue;
+        break;
       }
 
       if (!entry.ok) {
-        done++;
-        state.results.push({
-          source: `${sourceLabel} line ${entry.lineNumber}`,
-          sectorLabel: "—",
-          status: "Invalid line",
-          statusKind: "bad",
-          key: null,
-          detail: entry.error,
-        });
+        while (i < total && !entries[i].ok) {
+          const invalid = entries[i];
+          done++;
+          state.results.push({
+            source: `${sourceLabel} line ${invalid.lineNumber}`,
+            sectorLabel: "—",
+            status: "Invalid line",
+            statusKind: "bad",
+            key: null,
+            detail: invalid.error,
+          });
+          i++;
+        }
+        i--;
         setProgress(done, total);
         renderResults();
         continue;
@@ -611,6 +805,7 @@ export function initNfcPage({
         statusKind: "",
         key: null,
       };
+      const rowIndex = state.results.length;
       state.results.push(row);
       renderResults();
       const progressMsg = `Cracking nonce ${done + 1} of ${total} (${row.sectorLabel})…`;
@@ -655,7 +850,7 @@ export function initNfcPage({
 
       done++;
       setProgress(done, total);
-      renderResults();
+      renderResults(rowIndex);
     }
 
     return recoveredKeys;
@@ -665,10 +860,9 @@ export function initNfcPage({
 
   async function runUsbRecovery() {
     if (!state.session || state.session.closed || state.busy) return;
-    state.busy = true;
     state.cancelled = false;
     state.writeVerified = false;
-    updateControls();
+    setBusy(true);
     setProgress(0, 0);
 
     try {
@@ -743,22 +937,20 @@ export function initNfcPage({
       setStatus("recover-status", `Recovery failed: ${e.message}`, "bad");
       setStatus("solver-status", `Recovery failed: ${e.message}`, "bad");
     } finally {
-      state.busy = false;
-      updateControls();
+      setBusy(false);
     }
   }
 
   async function clearDeviceLog() {
     if (!state.session || state.session.closed || !state.writeVerified || state.busy) return;
-    const confirmed = await openConfirmDelete();
+    const confirmed = await confirmDelete();
     if (!confirmed) return;
     if (!state.session || state.session.closed) {
       setStatus("recover-status", "Flipper Zero disconnected before log could be cleared.", "warn");
       return;
     }
 
-    state.busy = true;
-    updateControls();
+    setBusy(true);
     try {
       await state.session.deletePath(MFKEY32_LOG_PATH);
       state.writeVerified = false;
@@ -768,8 +960,7 @@ export function initNfcPage({
       log("error", e.stack || e.message);
       setStatus("recover-status", `Could not clear ${MFKEY32_LOG_PATH}: ${e.message}`, "bad");
     } finally {
-      state.busy = false;
-      updateControls();
+      setBusy(false);
     }
   }
 
@@ -794,23 +985,37 @@ export function initNfcPage({
     if (!validation.ok) {
       let firstInvalid = null;
       const invalidFields = Array.isArray(validation.invalidFields) ? validation.invalidFields : [];
-      for (const fieldName of invalidFields) {
+      const errors = Array.isArray(validation.errors) ? validation.errors : [];
+      for (let i = 0; i < invalidFields.length; i++) {
+        const fieldName = invalidFields[i];
         const input = $(MANUAL_FIELD_IDS[fieldName]);
         if (!input) continue;
+        const errorId = MANUAL_FIELD_ERROR_IDS[fieldName];
+        const errorEl = errorId ? $(errorId) : null;
+        const message = errors[i] || errors[0] || `${fieldName} is invalid.`;
         input.setAttribute("aria-invalid", "true");
-        input.setAttribute("aria-describedby", "manual-status");
+        if (errorEl) {
+          errorEl.textContent = message;
+          errorEl.hidden = false;
+          addDescribedByToken(input, errorId);
+        } else {
+          addDescribedByToken(input, "manual-status");
+        }
         if (!firstInvalid) firstInvalid = input;
       }
-      setStatus("manual-status", validation.errors[0], "bad");
+      const summary =
+        invalidFields.length <= 1
+          ? errors[0] || "Check the highlighted nonce field."
+          : `${invalidFields.length} fields need valid 1 to 8 character hex values: ${invalidFields.join(", ")}.`;
+      setStatus("manual-status", summary, "bad");
       if (firstInvalid && typeof firstInvalid.focus === "function") {
         firstInvalid.focus();
       }
       return;
     }
 
-    state.busy = true;
     state.cancelled = false;
-    updateControls();
+    setBusy(true);
     setProgress(0, 1);
 
     const row = {
@@ -854,17 +1059,16 @@ export function initNfcPage({
         setStatus("solver-status", "No matching key found.", "bad");
       }
       setProgress(1, 1);
-      renderResults();
+      renderResults(0);
     } catch (e) {
       row.status = "Error";
       row.statusKind = "bad";
       row.detail = e instanceof Error ? e.message : String(e);
-      renderResults();
+      renderResults(0);
       setStatus("manual-status", `Recovery failed: ${e.message}`, "bad");
       setStatus("solver-status", `Recovery failed: ${e.message}`, "bad");
     } finally {
-      state.busy = false;
-      updateControls();
+      setBusy(false);
     }
   }
 
@@ -898,20 +1102,23 @@ export function initNfcPage({
       return;
     }
 
+    const entries = parseMfkey32Log(raw);
+    if (!entries.some((entry) => entry.ok)) {
+      setStatus(
+        "file-status",
+        `No valid mfkey32 nonce entries found in ${fileName}. Expected lines like "Sec 0 key A cuid …".`,
+        "warn",
+      );
+      return;
+    }
+
     if ($("paste-log")) {
       $("paste-log").value = raw;
     }
     setStatus("paste-status", "");
 
-    const entries = parseMfkey32Log(raw);
-    if (entries.length === 0) {
-      setStatus("file-status", `No nonce entries found in ${fileName}.`, "warn");
-      return;
-    }
-
-    state.busy = true;
     state.cancelled = false;
-    updateControls();
+    setBusy(true);
 
     try {
       const recovered = await solveEntries(entries, {
@@ -933,8 +1140,7 @@ export function initNfcPage({
         setStatus("solver-status", msg, "warn");
       }
     } finally {
-      state.busy = false;
-      updateControls();
+      setBusy(false);
     }
   }
 
@@ -949,7 +1155,7 @@ export function initNfcPage({
     if (entries.length === 0) {
       if (pasteLog) {
         pasteLog.setAttribute("aria-invalid", "true");
-        pasteLog.setAttribute("aria-describedby", "paste-status");
+        addDescribedByToken(pasteLog, "paste-status");
       }
       setStatus("paste-status", "Paste at least one line from .mfkey32.log first.", "warn");
       if (pasteLog && typeof pasteLog.focus === "function") {
@@ -958,9 +1164,8 @@ export function initNfcPage({
       return;
     }
 
-    state.busy = true;
     state.cancelled = false;
-    updateControls();
+    setBusy(true);
 
     try {
       const recovered = await solveEntries(entries, {
@@ -981,8 +1186,7 @@ export function initNfcPage({
         setStatus("solver-status", "No keys recovered from pasted log lines.", "warn");
       }
     } finally {
-      state.busy = false;
-      updateControls();
+      setBusy(false);
     }
   }
 
@@ -1076,10 +1280,10 @@ export function initNfcPage({
   if ($("manual-form")) {
     $("manual-form").addEventListener("submit", runManualRecovery);
   }
-  for (const id of Object.values(MANUAL_FIELD_IDS)) {
+  for (const [fieldName, id] of Object.entries(MANUAL_FIELD_IDS)) {
     const input = $(id);
     if (input) {
-      input.addEventListener("input", () => clearFieldError(input, "manual-status"));
+      input.addEventListener("input", () => clearManualFieldError(fieldName));
     }
   }
   if ($("manual-clear-btn")) {
@@ -1146,6 +1350,31 @@ export function initNfcPage({
       if (state.busy) return;
       const file = e.dataTransfer?.files?.[0];
       if (file) runLogFileRecovery(file);
+    });
+  }
+
+  const resultsBody = $("results-body");
+  if (resultsBody) {
+    resultsBody.addEventListener("click", (event) => {
+      const target = event.target;
+      const el =
+        target && typeof target.closest === "function" ? target : target?.parentElement || null;
+      const copyBtn = el ? el.closest("button.btn-inline[data-result-index]") : null;
+      if (!copyBtn || !resultsBody.contains(copyBtn)) return;
+      const index = Number.parseInt(copyBtn.dataset.resultIndex || "", 10);
+      if (!Number.isInteger(index) || index < 0 || index >= state.results.length) return;
+      const key = state.results[index]?.key;
+      if (key) {
+        copyText(key, copyBtn);
+      }
+    });
+  }
+
+  const copyAllBtn = $("copy-all-btn");
+  if (copyAllBtn) {
+    copyAllBtn.addEventListener("click", () => {
+      if (uniqueKeys.size === 0) return;
+      copyText([...uniqueKeys].join("\n"), copyAllBtn);
     });
   }
 

@@ -22,6 +22,7 @@ permissions:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: "Checkout code"
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -37,6 +38,37 @@ jobs:
 
       - name: "Check formatting"
         run: ./fbt lint_all
+
+      - name: "Lint GitHub Actions workflows (actionlint)"
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends shellcheck
+          fi
+          case "$(uname -m)" in
+            x86_64)
+              archive="actionlint_1.7.9_linux_amd64.tar.gz"
+              sha256="233b280d05e100837f4af1433c7b40a5dcb306e3aa68fb4f17f8a7f45a7df7b4"
+              ;;
+            aarch64|arm64)
+              archive="actionlint_1.7.9_linux_arm64.tar.gz"
+              sha256="6b82a3b8c808bf1bcd39a95aced22fc1a026eef08ede410f81e274af8deadbbc"
+              ;;
+            *)
+              echo "::error::Unsupported architecture for actionlint: $(uname -m)"
+              exit 1
+              ;;
+          esac
+          tmpdir="$(mktemp -d)"
+          trap 'rm -rf "$tmpdir"' EXIT
+          curl -fsSL -o "$tmpdir/$archive" "https://github.com/rhysd/actionlint/releases/download/v1.7.9/$archive"
+          echo "$sha256  $tmpdir/$archive" | sha256sum -c -
+          tar -xzf "$tmpdir/$archive" -C "$tmpdir" actionlint
+          "$tmpdir/actionlint"
+
+      - name: "Lint shell scripts (shellcheck)"
+        run: |
+          git ls-files -z -- fbt '*.sh' ':!applications/external/**' ':!lib/**' | xargs -0 shellcheck -S style
 
       - name: "Check Python deprecations"
         uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0

@@ -10,6 +10,7 @@ import {
   clearScreen,
   exportScaledPngDataUrl,
   exportScaledPngBlob,
+  resolveForcedColorsPalette,
 } from "./screen.js";
 import { isFocusable, createDialogFocus } from "./focus.js";
 import { announcePolite } from "../a11y-announce.js";
@@ -35,7 +36,7 @@ export function formatScreenshotFilename(date = new Date()) {
 }
 
 export function normalizeLcdTheme(theme) {
-  if (typeof theme === "string" && Object.prototype.hasOwnProperty.call(LCD_THEMES, theme)) {
+  if (typeof theme === "string" && Object.hasOwn(LCD_THEMES, theme)) {
     return theme;
   }
   return DEFAULT_LCD_THEME;
@@ -510,6 +511,23 @@ export function createLiveScreenController({
     return LCD_THEMES[lcdTheme] || LCD_THEMES[DEFAULT_LCD_THEME];
   }
 
+  function activeScreenColors() {
+    const forced = resolveForcedColorsPalette();
+    if (forced) {
+      return {
+        ink: forced.ink,
+        bgRgba: forced.bg,
+        exportBg: forced.bgCss,
+      };
+    }
+    const theme = activeTheme();
+    return {
+      ink: theme.ink,
+      bgRgba: null,
+      exportBg: theme.bg,
+    };
+  }
+
   function announceStatus(message) {
     const normalized = String(message ?? "").trim();
     if (!normalized) return;
@@ -541,14 +559,15 @@ export function createLiveScreenController({
   // true when it was drawn, and null when there is nowhere to draw it.
   function renderFrameToTargets(frame) {
     if (!frame || !frame.data) return false;
-    const ink = activeTheme().ink;
+    const { ink, bgRgba } = activeScreenColors();
     let result = null;
     if (inlineCanvas) {
-      result = renderScreenFrame(inlineCanvas, frame.data, frame.orientation, ink) !== false;
+      result =
+        renderScreenFrame(inlineCanvas, frame.data, frame.orientation, ink, bgRgba) !== false;
     }
     if (modalDom && modalOpen) {
       const oriented = rotateOrientation(frame.orientation, rotationSteps);
-      const ok = renderScreenFrame(modalDom.canvas, frame.data, oriented, ink) !== false;
+      const ok = renderScreenFrame(modalDom.canvas, frame.data, oriented, ink, bgRgba) !== false;
       result = result === null ? ok : result && ok;
     }
     return result;
@@ -594,7 +613,7 @@ export function createLiveScreenController({
     if (!hasFrame || isUpdating()) return;
     const canvas = canvasOverride || (modalOpen && modalDom ? modalDom.canvas : inlineCanvas);
     if (!canvas) return;
-    const url = exportScaledPngDataUrl(canvas, 4, { bg: activeTheme().bg });
+    const url = exportScaledPngDataUrl(canvas, 4, { bg: activeScreenColors().exportBg });
     if (!url) return;
     const a = document.createElement("a");
     a.href = url;
@@ -621,7 +640,7 @@ export function createLiveScreenController({
       announceStatus("Clipboard image copy is unavailable in this browser. Use Save PNG instead.");
       return false;
     }
-    const blob = await exportScaledPngBlob(canvas, 4, { bg: activeTheme().bg });
+    const blob = await exportScaledPngBlob(canvas, 4, { bg: activeScreenColors().exportBg });
     if (!blob) {
       announceStatus("Could not copy screenshot to clipboard. Use Save PNG instead.");
       return false;
@@ -952,6 +971,36 @@ export function createLiveScreenController({
   if (inlineKeyboardTarget) {
     inlineKeyboardTarget.addEventListener("blur", onBlur);
     cleanups.push(() => inlineKeyboardTarget.removeEventListener("blur", onBlur));
+  }
+
+  const matchMediaFn =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia.bind(window)
+      : typeof matchMedia === "function"
+        ? matchMedia
+        : null;
+  if (matchMediaFn) {
+    const onColorSchemeChange = () => {
+      if (lastFrame) renderFrameToTargets(lastFrame);
+    };
+    for (const query of ["(forced-colors: active)", "(prefers-color-scheme: dark)"]) {
+      try {
+        const mql = matchMediaFn(query);
+        if (mql && typeof mql.addEventListener === "function") {
+          mql.addEventListener("change", onColorSchemeChange);
+          cleanups.push(() => mql.removeEventListener("change", onColorSchemeChange));
+        } else if (mql && typeof mql.addListener === "function") {
+          mql.addListener(onColorSchemeChange);
+          cleanups.push(() => {
+            if (typeof mql.removeListener === "function") {
+              mql.removeListener(onColorSchemeChange);
+            }
+          });
+        }
+      } catch {
+        /* ignore in minimal test mocks */
+      }
+    }
   }
 
   function destroy() {
