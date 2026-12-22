@@ -126,76 +126,112 @@ bool flipper_format_stream_seek_to_key(Stream* stream, const char* key, bool str
     return found;
 }
 
-static bool flipper_format_stream_read_value(Stream* stream, FuriString* value, bool* last) {
+#define FLIPPER_FORMAT_STREAM_READ_BUF_SIZE  128U
+#define FLIPPER_FORMAT_STREAM_TOKEN_BUF_SIZE 64U
+
+typedef struct {
+    Stream* stream;
+    uint8_t buf[FLIPPER_FORMAT_STREAM_READ_BUF_SIZE];
+    size_t pos;
+    size_t len;
+} FlipperFormatLineScanner;
+
+static void flipper_format_line_scanner_init(FlipperFormatLineScanner* scanner, Stream* stream) {
+    scanner->stream = stream;
+    scanner->pos = 0U;
+    scanner->len = 0U;
+}
+
+static bool flipper_format_line_scanner_finish(FlipperFormatLineScanner* scanner) {
+    if(scanner->pos < scanner->len) {
+        const int32_t offset = (int32_t)scanner->pos - (int32_t)scanner->len;
+        scanner->pos = scanner->len;
+        return stream_seek(scanner->stream, offset, StreamOffsetFromCurrent);
+    }
+    return true;
+}
+
+static bool flipper_format_line_scanner_next_token(
+    FlipperFormatLineScanner* scanner,
+    char* token,
+    size_t token_cap,
+    size_t* token_len,
+    bool* last) {
     enum {
         LeadingSpace,
         ReadValue,
         TrailingSpace
     } state = LeadingSpace;
-    const size_t buffer_size = 32;
-    uint8_t buffer[buffer_size];
-    bool result = false;
-    bool error = false;
-
-    furi_string_reset(value);
+    size_t out_len = 0U;
+    bool overflow = false;
 
     while(true) {
-        size_t was_read = stream_read(stream, buffer, buffer_size);
-
-        if(was_read == 0) {
-            if(state != LeadingSpace && stream_eof(stream)) {
-                result = true;
-                *last = true;
-            } else {
-                error = true;
+        if(scanner->pos == scanner->len) {
+            scanner->len = stream_read(scanner->stream, scanner->buf, sizeof(scanner->buf));
+            scanner->pos = 0U;
+            if(scanner->len == 0U) {
+                if(state != LeadingSpace && stream_eof(scanner->stream)) {
+                    token[out_len] = '\0';
+                    *token_len = out_len;
+                    *last = true;
+                    return !overflow;
+                }
+                return false;
             }
         }
 
-        for(uint16_t i = 0; i < was_read; i++) {
-            const uint8_t data = buffer[i];
+        while(scanner->pos < scanner->len) {
+            const uint8_t data = scanner->buf[scanner->pos];
 
             if(state == LeadingSpace) {
                 if(flipper_format_stream_is_space(data)) {
-                    continue;
+                    scanner->pos++;
                 } else if(data == flipper_format_eoln) {
-                    stream_seek(stream, i - was_read, StreamOffsetFromCurrent);
-                    error = true;
-                    break;
+                    return false;
                 } else {
                     state = ReadValue;
-                    furi_string_push_back(value, data);
+                    if(out_len + 1U < token_cap) {
+                        token[out_len++] = (char)data;
+                    } else {
+                        overflow = true;
+                    }
+                    scanner->pos++;
                 }
             } else if(state == ReadValue) {
                 if(flipper_format_stream_is_space(data)) {
                     state = TrailingSpace;
+                    scanner->pos++;
                 } else if(data == flipper_format_eoln) {
-                    if(!stream_seek(stream, i - was_read, StreamOffsetFromCurrent)) {
-                        error = true;
+                    token[out_len] = '\0';
+                    *token_len = out_len;
+                    *last = true;
+                    return !overflow;
+                } else {
+                    if(out_len + 1U < token_cap) {
+                        token[out_len++] = (char)data;
                     } else {
-                        result = true;
-                        *last = true;
+                        overflow = true;
                     }
-                    break;
-                } else {
-                    furi_string_push_back(value, data);
+                    scanner->pos++;
                 }
-            } else if(state == TrailingSpace) {
+            } else {
                 if(flipper_format_stream_is_space(data)) {
-                    continue;
-                } else if(!stream_seek(stream, i - was_read, StreamOffsetFromCurrent)) {
-                    error = true;
+                    scanner->pos++;
                 } else {
+                    token[out_len] = '\0';
+                    *token_len = out_len;
                     *last = (data == flipper_format_eoln);
-                    result = true;
+                    return !overflow;
                 }
-                break;
             }
         }
-
-        if(error || result) break;
     }
+}
 
-    return result;
+static bool flipper_format_stream_is_true_token(const char* token, size_t len) {
+    if(len != 4U) return false;
+    return ((uint8_t)token[0] | 0x20U) == 't' && ((uint8_t)token[1] | 0x20U) == 'r' &&
+           ((uint8_t)token[2] | 0x20U) == 'u' && ((uint8_t)token[3] | 0x20U) == 'e';
 }
 
 static bool flipper_format_stream_read_line(Stream* stream, FuriString* str_result) {
@@ -462,24 +498,24 @@ bool flipper_format_stream_read_value_line(
             }
         } else {
             result = true;
-            FuriString* value;
-            value = furi_string_alloc();
+            FlipperFormatLineScanner scanner;
+            flipper_format_line_scanner_init(&scanner, stream);
+            char token[FLIPPER_FORMAT_STREAM_TOKEN_BUF_SIZE];
 
             for(size_t i = 0; i < data_size; i++) {
+                size_t token_len = 0U;
                 bool last = false;
-                result = flipper_format_stream_read_value(stream, value, &last);
+                result = flipper_format_line_scanner_next_token(
+                    &scanner, token, sizeof(token), &token_len, &last);
                 if(result) {
                     int scan_values = 0;
 
                     switch(type) {
                     case FlipperStreamValueHex: {
                         uint8_t* data = _data;
-                        if(furi_string_size(value) >= 2) {
+                        if(token_len >= 2U) {
                             // sscanf "%02X" does not work here
-                            if(hex_char_to_uint8(
-                                   furi_string_get_char(value, 0),
-                                   furi_string_get_char(value, 1),
-                                   &data[i])) {
+                            if(hex_char_to_uint8(token[0], token[1], &data[i])) {
                                 scan_values = 1;
                             }
                         }
@@ -488,9 +524,9 @@ bool flipper_format_stream_read_value_line(
                     case FlipperStreamValueFloat: {
                         float* data = _data;
                         // newlib-nano does not have sscanf for floats
-                        // scan_values = sscanf(furi_string_get_cstr(value), "%f", &data[i]);
+                        // scan_values = sscanf(token, "%f", &data[i]);
                         char* end_char;
-                        data[i] = strtof(furi_string_get_cstr(value), &end_char);
+                        data[i] = strtof(token, &end_char);
                         if(*end_char == 0) {
                             // most likely ok
                             scan_values = 1;
@@ -499,29 +535,27 @@ bool flipper_format_stream_read_value_line(
 #endif
                     case FlipperStreamValueInt32: {
                         int32_t* data = _data;
-                        if(strint_to_int32(furi_string_get_cstr(value), NULL, &data[i], 10) ==
-                           StrintParseNoError) {
+                        if(strint_to_int32(token, NULL, &data[i], 10) == StrintParseNoError) {
                             scan_values = 1;
                         }
                     }; break;
                     case FlipperStreamValueUint32: {
                         uint32_t* data = _data;
-                        if(strint_to_uint32(furi_string_get_cstr(value), NULL, &data[i], 10) ==
-                           StrintParseNoError) {
+                        if(strint_to_uint32(token, NULL, &data[i], 10) == StrintParseNoError) {
                             scan_values = 1;
                         }
                     }; break;
                     case FlipperStreamValueHexUint64: {
                         uint64_t* data = _data;
-                        if(furi_string_size(value) >= 16) {
-                            if(hex_chars_to_uint64(furi_string_get_cstr(value), &data[i])) {
+                        if(token_len >= 16U) {
+                            if(hex_chars_to_uint64(token, &data[i])) {
                                 scan_values = 1;
                             }
                         }
                     }; break;
                     case FlipperStreamValueBool: {
                         bool* data = _data;
-                        data[i] = !furi_string_cmpi(value, "true");
+                        data[i] = flipper_format_stream_is_true_token(token, token_len);
                         scan_values = 1;
                     }; break;
                     default:
@@ -542,7 +576,9 @@ bool flipper_format_stream_read_value_line(
                 }
             }
 
-            furi_string_free(value);
+            if(!flipper_format_line_scanner_finish(&scanner)) {
+                result = false;
+            }
         }
     } while(false);
 
@@ -555,34 +591,47 @@ bool flipper_format_stream_get_value_count(
     uint32_t* count,
     bool strict_mode) {
     bool result = false;
-    bool last = false;
 
-    FuriString* value;
-    value = furi_string_alloc();
-
-    uint32_t position = stream_tell(stream);
+    const size_t position = stream_tell(stream);
     do {
         if(!flipper_format_stream_seek_to_key(stream, key, strict_mode)) break;
-        *count = 0;
 
-        result = true;
-        while(true) {
-            if(!flipper_format_stream_read_value(stream, value, &last)) {
-                result = false;
+        uint32_t token_count = 0U;
+        bool in_token = false;
+        bool line_done = false;
+        uint8_t buffer[FLIPPER_FORMAT_STREAM_READ_BUF_SIZE];
+
+        while(!line_done) {
+            const size_t was_read = stream_read(stream, buffer, sizeof(buffer));
+            if(was_read == 0U) {
+                if(stream_eof(stream) && token_count > 0U) {
+                    result = true;
+                }
                 break;
             }
 
-            *count = *count + 1;
-            if(last) break;
+            for(size_t i = 0; i < was_read; i++) {
+                const uint8_t data = buffer[i];
+                if(data == flipper_format_eoln) {
+                    result = (token_count > 0U);
+                    line_done = true;
+                    break;
+                } else if(flipper_format_stream_is_space(data)) {
+                    in_token = false;
+                } else if(!in_token) {
+                    in_token = true;
+                    token_count++;
+                }
+            }
         }
 
+        *count = token_count;
     } while(false);
 
-    if(!stream_seek(stream, position, StreamOffsetFromStart)) {
+    if(!stream_seek(stream, (int32_t)position, StreamOffsetFromStart)) {
         result = false;
     }
 
-    furi_string_free(value);
     return result;
 }
 
