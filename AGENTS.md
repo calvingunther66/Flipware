@@ -16,7 +16,7 @@ Optional staged-file hooks are configured in `.pre-commit-config.yaml`:
 pre-commit install
 ```
 
-This installs both `pre-commit` (offline formatting, C/C++ lint, image lint, `actionlint`, and API docs checks) and `pre-push` (network-dependent support link checks) hooks. To run all commit-stage hooks across the repository:
+This installs both `pre-commit` (offline formatting, C/C++ lint, image lint, `actionlint`, `shellcheck`, and API docs checks) and `pre-push` (network-dependent support link checks) hooks. To run all commit-stage hooks across the repository:
 
 ```bash
 pre-commit run --all-files
@@ -29,6 +29,8 @@ Run these before committing and pushing (they match `.github/workflows/lint.yml`
 ```bash
 ./fbt format_all                         # Auto-format C/C++, Python (black), and 1-bit PNG assets
 ./fbt lint_all                           # Check C/C++ (scripts/lint.py), Python (black), and images (scripts/imglint.py)
+actionlint                               # Lint GitHub Actions workflows (with shellcheck on PATH)
+git ls-files -z -- fbt '*.sh' ':!applications/external/**' ':!lib/**' | xargs -0 shellcheck -S style
 python3 scripts/check_api_docs.py        # Verify compatibility docs match targets/f7/api_symbols.csv
 python3 scripts/check_support_links.py   # Verify GitHub support links in docs (requires network)
 ```

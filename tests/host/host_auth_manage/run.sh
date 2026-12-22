@@ -23,7 +23,7 @@ for f in bignum bignum_core ecdsa ecp ecp_curves md md5 platform_util sha1 sha25
     [ -f "$MBED/library/$f.c" ] && SRCS+=("$MBED/library/$f.c")
 done
 
-if [ "$(uname -s)" = "Darwin" ]; then GC_FLAGS=(-Wl,-dead_strip); else GC_FLAGS=(-Wl,--gc-sections); fi
+if [ "$(uname -s)" = "Darwin" ]; then GC_FLAGS=("-Wl,-dead_strip"); else GC_FLAGS=("-Wl,--gc-sections"); fi
 
 gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-function \
     -fsanitize=address,undefined -fno-sanitize-recover=all \
