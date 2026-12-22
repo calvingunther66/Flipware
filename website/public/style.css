@@ -2097,10 +2097,54 @@ th {
   border-radius: 10px;
   padding: 14px 18px;
   margin-bottom: 10px;
+  scroll-margin-top: 24px;
+}
+.faq details:target {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: linear-gradient(var(--mark-bg), var(--mark-bg)), var(--surface);
+}
+.faq details:target p,
+.faq details:target ul {
+  color: var(--ink);
 }
 .faq summary {
   cursor: pointer;
   font: 700 16px var(--mono);
+}
+.faq summary:focus-visible,
+.faq-anchor:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.faq-anchor {
+  margin-left: 8px;
+  padding: 0 4px;
+  color: var(--muted);
+  text-decoration: none;
+  font-weight: 400;
+  border-radius: 4px;
+  opacity: 0.45;
+  transition:
+    opacity 0.15s ease,
+    color 0.15s ease;
+}
+.faq summary:hover .faq-anchor,
+.faq details[open] .faq-anchor,
+.faq details:target .faq-anchor,
+.faq-anchor:hover,
+.faq-anchor:focus-visible {
+  opacity: 1;
+}
+.faq-anchor:hover,
+.faq-anchor:focus-visible {
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .faq-anchor {
+    transition: none;
+  }
 }
 .faq details p,
 .faq details ul {
