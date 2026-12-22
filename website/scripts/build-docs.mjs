@@ -8,7 +8,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { render, stripMarkdownInline } from "../public/js/markdown.js";
+import {
+  parseHeadingAnchor,
+  render,
+  slugifyHeading,
+  stripMarkdownInline,
+} from "../public/js/markdown.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../..");
@@ -295,6 +300,17 @@ export function createImageRewriter(referencedImages) {
   };
 }
 
+export const TARGET_INDEX_BYTES = 140 * 1024;
+export const MAX_INDEX_BYTES = 150 * 1024;
+
+function truncatePlainText(plain, maxChars) {
+  if (maxChars <= 0) return "";
+  if (plain.length <= maxChars) return plain;
+  const cut = plain.slice(0, maxChars);
+  const lastSpace = cut.lastIndexOf(" ");
+  return (lastSpace > maxChars * 0.7 ? cut.slice(0, lastSpace) : cut).trim() + "…";
+}
+
 /**
  * Extract a concise plain-text search excerpt from Markdown, omitting fenced
  * code blocks so search-index.json stays compact and focused on prose.
@@ -312,10 +328,172 @@ export function extractPlainTextExcerpt(md, maxChars = 900) {
     .replace(/^\s*\d+\.\s+/gm, " ");
 
   const plain = stripMarkdownInline(withoutCode).replace(/\s+/g, " ").trim();
-  if (plain.length <= maxChars) return plain;
-  const cut = plain.slice(0, maxChars);
-  const lastSpace = cut.lastIndexOf(" ");
-  return (lastSpace > maxChars * 0.7 ? cut.slice(0, lastSpace) : cut).trim() + "…";
+  return truncatePlainText(plain, maxChars);
+}
+
+/**
+ * Split a curated Markdown guide into heading-anchored sections for H2 and H3
+ * headings, plus an optional intro section for prose before the first H2/H3.
+ * Heading IDs mirror markdown.js render({ headingIds: true, stripFirstH1: true }).
+ */
+export function extractDocSections(md) {
+  const lines = String(md ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n");
+  const usedIds = new Map();
+  let seenH1 = false;
+  let inFence = false;
+
+  const nextHeadingId = (rawText) => {
+    const { text, explicitId } = parseHeadingAnchor(rawText);
+    const baseId = explicitId || slugifyHeading(text);
+    const count = usedIds.get(baseId) || 0;
+    usedIds.set(baseId, count + 1);
+    const id = count === 0 ? baseId : `${baseId}-${count + 1}`;
+    return { text: stripMarkdownInline(text), id };
+  };
+
+  const rawSections = [];
+  let current = { id: "", text: "", lines: [], isIntro: true };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      inFence = !inFence;
+      current.lines.push(line);
+      continue;
+    }
+    if (inFence) {
+      current.lines.push(line);
+      continue;
+    }
+
+    const h = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (h) {
+      let rawLevel = h[1].length;
+      const { text, id } = nextHeadingId(h[2]);
+      if (rawLevel === 1) {
+        if (!seenH1) {
+          seenH1 = true;
+          continue;
+        }
+        rawLevel = 2;
+      }
+      if (rawLevel === 2 || rawLevel === 3) {
+        rawSections.push(current);
+        current = { id, text, lines: [], isIntro: false };
+        continue;
+      }
+    }
+    current.lines.push(line);
+  }
+  rawSections.push(current);
+
+  const sections = [];
+  for (const sec of rawSections) {
+    const plain = extractPlainTextExcerpt(sec.lines.join("\n"), Number.POSITIVE_INFINITY);
+    if (sec.isIntro && !plain) continue;
+    sections.push({
+      id: sec.id,
+      text: sec.text,
+      fullText: plain,
+    });
+  }
+  return sections;
+}
+
+/**
+ * Proportionally allocate section excerpt budgets across all curated doc sections
+ * so the serialized search-index.json stays within targetBytes (default 140 KB,
+ * leaving a safety buffer below the 150 KB hard cap).
+ */
+export function allocateSectionBudgets(searchEntries, targetBytes = TARGET_INDEX_BYTES) {
+  const sectionRefs = [];
+  for (const entry of searchEntries) {
+    if (!Array.isArray(entry.sections)) continue;
+    for (const sec of entry.sections) {
+      sectionRefs.push({
+        sec,
+        fullText: String(sec.fullText ?? sec.excerpt ?? ""),
+      });
+      sec.excerpt = "";
+      delete sec.fullText;
+    }
+  }
+
+  const measureBytes = () =>
+    Buffer.byteLength(`${JSON.stringify({ version: 1, entries: searchEntries })}\n`, "utf8");
+
+  if (sectionRefs.length === 0) return measureBytes();
+
+  // Fast path: if all full texts fit within targetBytes, keep them untruncated.
+  for (const ref of sectionRefs) {
+    ref.sec.excerpt = ref.fullText;
+  }
+  let currentBytes = measureBytes();
+  if (currentBytes <= targetBytes) return currentBytes;
+
+  // Measure base overhead with empty section excerpts.
+  for (const ref of sectionRefs) {
+    ref.sec.excerpt = "";
+  }
+  const baseBytes = measureBytes();
+  const availableBytes = Math.max(0, targetBytes - baseBytes);
+
+  const nonEmpty = sectionRefs.filter((r) => r.fullText.length > 0);
+  const totalFullChars = nonEmpty.reduce((sum, r) => sum + r.fullText.length, 0);
+  if (availableBytes === 0 || totalFullChars === 0) return baseBytes;
+
+  const applyBudget = (charBudget) => {
+    const budget = Math.max(0, Math.floor(charBudget));
+    const allocations = new Array(nonEmpty.length).fill(0);
+
+    // First pass: guarantee a modest floor for short sections so they stay intact.
+    const floor = Math.min(120, Math.floor(budget / nonEmpty.length));
+    let used = 0;
+    for (let i = 0; i < nonEmpty.length; i++) {
+      const grant = Math.min(nonEmpty[i].fullText.length, floor);
+      allocations[i] = grant;
+      used += grant;
+    }
+
+    // Second pass: water-fill remaining budget proportionally to remaining length.
+    let remainingBudget = Math.max(0, budget - used);
+    for (let pass = 0; pass < 4 && remainingBudget > 0; pass++) {
+      const deficitTotal = nonEmpty.reduce(
+        (sum, r, i) => sum + Math.max(0, r.fullText.length - allocations[i]),
+        0,
+      );
+      if (deficitTotal === 0) break;
+      let distributed = 0;
+      for (let i = 0; i < nonEmpty.length; i++) {
+        const deficit = nonEmpty[i].fullText.length - allocations[i];
+        if (deficit <= 0) continue;
+        const share = Math.min(deficit, Math.floor((remainingBudget * deficit) / deficitTotal));
+        allocations[i] += share;
+        distributed += share;
+      }
+      remainingBudget -= distributed;
+      if (distributed === 0) break;
+    }
+
+    for (let i = 0; i < nonEmpty.length; i++) {
+      nonEmpty[i].sec.excerpt = truncatePlainText(nonEmpty[i].fullText, allocations[i]);
+    }
+  };
+
+  // Start with a slight safety factor for JSON escaping and multi-byte UTF-8 chars,
+  // then tighten if serialized size still exceeds targetBytes.
+  let charBudget = Math.floor(availableBytes * 0.96);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    applyBudget(charBudget);
+    currentBytes = measureBytes();
+    if (currentBytes <= targetBytes) break;
+    const excerptBytes = Math.max(1, currentBytes - baseBytes);
+    charBudget = Math.floor(charBudget * (availableBytes / excerptBytes) * 0.98);
+  }
+
+  return currentBytes;
 }
 
 const HTML_ENTITIES = {
@@ -387,7 +565,7 @@ function renderHeader() {
             <path d="M2.5 4.5L6 8L9.5 4.5"></path>
           </svg>
         </button>
-        <div class="nav-tools-panel" id="nav-tools-menu" aria-labelledby="nav-tools-btn" hidden>
+        <div class="nav-tools-panel" id="nav-tools-menu" hidden>
           <div class="nav-tools-grid">
             <div class="nav-tools-group">
               <p class="nav-tools-heading">Device &amp; Files</p>
@@ -458,7 +636,7 @@ function renderSearchSection() {
           <kbd class="docs-search-kbd" aria-hidden="true">Ctrl+K</kbd>
         </div>
         <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
-          aria-expanded="false" aria-controls="docs-sidebar">Menu</button>
+          aria-expanded="false" aria-controls="docs-sidebar">Docs menu</button>
       </div>
       <div class="docs-filter-row" role="group" aria-label="Filter search by category">
         <button type="button" class="docs-filter-btn" data-docs-category="All" aria-pressed="true">All</button>
@@ -832,7 +1010,7 @@ export function buildDocs({
 
     docEntries.push({ ...doc, title });
 
-    const excerpt = extractPlainTextExcerpt(md, 900);
+    const sections = extractDocSections(md);
     searchEntries.push({
       id: `doc-${doc.slug}`,
       title,
@@ -841,9 +1019,9 @@ export function buildDocs({
       summary: doc.summary,
       headings: headings
         .filter((h) => h.level >= 2 && h.level <= 3)
-        .slice(0, 24)
         .map((h) => ({ text: h.text, id: h.id })),
-      excerpt: `${doc.summary} ${doc.file} ${excerpt}`.trim(),
+      excerpt: `${doc.summary} ${doc.file}`.trim(),
+      sections,
     });
   }
 
@@ -874,13 +1052,14 @@ export function buildDocs({
   // 6. Copy any referenced images from documentation/images/
   const copiedImages = copyReferencedImages(referencedImages, docsSourceDir, outDocsDir);
 
-  // 7. Write website/public/docs/search-index.json
+  // 7. Allocate section excerpt budgets and write website/public/docs/search-index.json
+  allocateSectionBudgets(searchEntries, TARGET_INDEX_BYTES);
   const indexJson = JSON.stringify({ version: 1, entries: searchEntries });
   const indexPath = path.join(outDocsDir, "search-index.json");
   fs.writeFileSync(indexPath, indexJson + "\n", "utf8");
 
   const indexBytes = Buffer.byteLength(indexJson + "\n", "utf8");
-  if (indexBytes >= 150 * 1024) {
+  if (indexBytes >= MAX_INDEX_BYTES) {
     throw new Error(`search-index.json exceeded 150 KB budget (${indexBytes} bytes)`);
   }
 

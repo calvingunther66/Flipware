@@ -482,6 +482,7 @@ test("/apps/ omits aria-live on #app-list, debounces catalog count, and routes w
   assert.equal(polite.textContent, "", "debounced announcement has not fired yet");
 
   await new Promise((r) => setTimeout(r, 360));
+  await until(() => /Showing 1 app.*nfc/i.test(polite.textContent), "announcement");
   assert.match(polite.textContent, /Showing 1 app.*nfc/i);
 
   // Connecting an incompatible Flipper announces #api-warning assertively.
@@ -493,6 +494,7 @@ test("/apps/ omits aria-live on #app-list, debounces catalog count, and routes w
   const assertive = document.getElementById("a11y-announce-assertive");
   assert.ok(assertive, "shared assertive region mounted");
   assert.equal(assertive.getAttribute("role"), "alert");
+  await until(() => /87\.1/.test(assertive.textContent), "announcement");
   assert.match(assertive.textContent, /87\.1/);
 });
 
@@ -1059,6 +1061,10 @@ test("/apps/ Update all updates multiple outdated apps sequentially and prevents
     document.querySelector('.status-filter-btn[data-status="installed"]').textContent,
     "Installed (2)",
   );
+  await until(
+    () => /Updated 2 apps/i.test(document.getElementById("a11y-announce-polite").textContent),
+    "announcement",
+  );
   assert.match(document.getElementById("a11y-announce-polite").textContent, /Updated 2 apps/i);
 });
 
@@ -1272,6 +1278,7 @@ test("/apps/ announces queued, throttled progress, and completion via polite liv
 
   // Queue second app while first is active
   document.querySelector('[data-app-id="uart_terminal"] [data-action="install"]').click();
+  await until(() => polite.textContent === "UART Terminal queued for install", "announcement");
   assert.equal(polite.textContent, "UART Terminal queued for install");
 
   // Focus must remain on the search input rather than moving to the live region
@@ -1308,6 +1315,7 @@ test("/apps/ announces queued, throttled progress, and completion via polite liv
   assert.ok(assertive, "assertive announcer mounted");
   assert.equal(assertive.getAttribute("role"), "alert");
   assert.equal(assertive.getAttribute("aria-live"), "assertive");
+  await until(() => /Sub-GHz Remote: download failed/.test(assertive.textContent), "announcement");
   assert.match(assertive.textContent, /Sub-GHz Remote: download failed/);
 });
 
@@ -1954,6 +1962,7 @@ test("/apps/ uninstall on installed app disables row buttons, sets aria-busy, an
   const polite = document.getElementById("a11y-announce-polite");
   assert.ok(polite, "polite live region must be mounted");
   assert.equal(polite.getAttribute("role"), "status");
+  await until(() => polite.textContent === "NFC Magic: Uninstalling…", "announcement");
   assert.equal(polite.textContent, "NFC Magic: Uninstalling…");
 
   // Filter away and back mid-uninstall -> restores disabled uninstall button with aria-busy="true"
@@ -1978,6 +1987,7 @@ test("/apps/ uninstall on installed app disables row buttons, sets aria-busy, an
   assert.equal(flipper.files.has(`${APPS_DIR}/NFC/nfc_magic.fap`), false);
   const reconciledBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]');
   assert.equal(reconciledBtn.getAttribute("aria-busy"), null);
+  await until(() => /NFC Magic uninstalled/i.test(polite.textContent), "announcement");
   assert.match(polite.textContent, /NFC Magic uninstalled/i);
 });
 
@@ -2078,6 +2088,7 @@ test("/apps/ uninstall on outdated app targets Uninstall without mutating Update
   );
 
   const polite = document.getElementById("a11y-announce-polite");
+  await until(() => polite.textContent === "Sub-GHz Remote: Uninstalling…", "announcement");
   assert.equal(polite.textContent, "Sub-GHz Remote: Uninstalling…");
 
   // Queue a second uninstall while the first is active -> polite queued announcement and enabled Cancel button
@@ -2087,6 +2098,7 @@ test("/apps/ uninstall on outdated app targets Uninstall without mutating Update
     () => document.querySelector('[data-app-id="nfc_magic"] [data-action="cancel"]'),
     "nfc_magic queued",
   );
+  await until(() => polite.textContent === "NFC Magic queued for uninstall", "announcement");
   assert.equal(polite.textContent, "NFC Magic queued for uninstall");
   const queuedNfcBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="cancel"]');
   assert.ok(queuedNfcBtn, "queued uninstall should render enabled Cancel button");
@@ -2945,6 +2957,7 @@ test("/apps/ debounces #app-search input, cancels pending timer on immediate fil
   );
 
   await new Promise((r) => setTimeout(r, 250));
+  await until(() => /Showing 1 app.*nfc/i.test(polite.textContent), "announcement");
   assert.match(polite.textContent, /Showing 1 app.*nfc/i);
 
   // Typing and immediately clicking a category button must cancel the pending debounce timer and render with latest query
@@ -3190,6 +3203,86 @@ test("/apps/ Escape over stacked #app-detail-dialog closes only #live-screen-dia
   assert.equal(document.activeElement?.hidden, false, "restored focus target must not be hidden");
 });
 
+test("/apps/ Escape over stacked #app-detail-dialog closes only #confirm-dialog and restores focus", async (t) => {
+  const { window, document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(
+    () => document.getElementById("device-summary").textContent.includes("Connected:"),
+    "connected",
+  );
+
+  const detailTrigger = document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger');
+  detailTrigger.focus();
+  detailTrigger.click();
+  const detailDialog = document.getElementById("app-detail-dialog");
+  assert.equal(detailDialog.hasAttribute("open"), true, "detail dialog opened");
+
+  const uninstallBtn = detailDialog.querySelector('#app-detail-actions [data-action="uninstall"]');
+  assert.ok(uninstallBtn, "uninstall button present in #app-detail-actions");
+  uninstallBtn.focus();
+  uninstallBtn.click();
+
+  const confirmDialog = document.getElementById("confirm-dialog");
+  const confirmCancel = document.getElementById("confirm-cancel");
+  assert.equal(confirmDialog.hasAttribute("open"), true, "confirm dialog opened");
+  assert.equal(
+    detailDialog.hasAttribute("open"),
+    true,
+    "detail dialog remains open behind confirm",
+  );
+  assert.equal(document.activeElement, confirmCancel, "focus moved to confirm cancel button");
+
+  // Document-level Escape while #confirm-dialog is open must not close #app-detail-dialog
+  document.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  assert.equal(
+    detailDialog.hasAttribute("open"),
+    true,
+    "#app-detail-dialog stays open on document Escape while #confirm-dialog is open",
+  );
+
+  // Escape inside #confirm-dialog closes only #confirm-dialog and restores focus to #app-detail-actions
+  confirmCancel.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  assert.equal(confirmDialog.hasAttribute("open"), false, "#confirm-dialog closed on Escape");
+  assert.equal(
+    detailDialog.hasAttribute("open"),
+    true,
+    "#app-detail-dialog remains open after #confirm-dialog closes on Escape",
+  );
+  assert.equal(
+    document.activeElement,
+    detailDialog.querySelector('#app-detail-actions [data-action="uninstall"]'),
+    "focus returns to uninstall button inside #app-detail-actions",
+  );
+
+  // A second Escape now closes #app-detail-dialog
+  document.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  assert.equal(detailDialog.hasAttribute("open"), false, "second Escape closes #app-detail-dialog");
+  assert.equal(
+    document.activeElement,
+    document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger'),
+    "focus returns to app detail trigger after closing #app-detail-dialog",
+  );
+});
+
 test("/apps/ PackQueue install and uninstall transfers pause and resume live screen streaming", async (t) => {
   let releaseDownload;
   const downloadGate = new Promise((r) => (releaseDownload = r));
@@ -3423,6 +3516,10 @@ test("/apps/ blocks install pre-write on low sdFree and renders /files/ link in 
   assert.equal(rowLink.textContent, "Open Files to free space");
 
   const assertive = document.getElementById("a11y-announce-assertive");
+  await until(
+    () => /NFC Magic:.*Not enough free space/i.test(assertive.textContent),
+    "announcement",
+  );
   assert.match(assertive.textContent, /NFC Magic:.*Not enough free space/i);
 
   // Open detail modal and verify #app-detail-error also renders the message and /files/ link

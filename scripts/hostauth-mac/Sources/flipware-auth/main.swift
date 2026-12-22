@@ -53,6 +53,16 @@ struct DeviceInfo {
     let pinSet: Bool
     let keys: Int
     let fingerprints: [String]
+    let status: String
+
+    init(uid: String, locked: Bool, pinSet: Bool, keys: Int, fingerprints: [String], status: String = "ok") {
+        self.uid = uid
+        self.locked = locked
+        self.pinSet = pinSet
+        self.keys = keys
+        self.fingerprints = fingerprints
+        self.status = status
+    }
 }
 
 func fail(_ message: String) -> Never {
@@ -90,7 +100,8 @@ func info(_ port: SerialPort) throws -> DeviceInfo {
     return DeviceInfo(
         uid: uid, locked: line.fields["locked"] == "1", pinSet: line.fields["pin"] == "1",
         keys: Int(line.fields["keys"] ?? "0") ?? 0,
-        fingerprints: replies.filter { $0.kind == "key" }.compactMap { $0.fields["fp"] })
+        fingerprints: replies.filter { $0.kind == "key" }.compactMap { $0.fields["fp"] },
+        status: line.fields["status"] ?? "ok")
 }
 
 func openPort(_ options: Options) throws -> SerialPort {
@@ -264,11 +275,21 @@ func enrollGrant(_ options: Options) throws {
     print("Grant key enrolled with Flipper \(device.uid). `flipware-auth grant` can now be used.")
 }
 
-/// Revoke one fingerprint on the Flipper. "not-found" counts as done.
+/// Returns true when a `hostauth revoke` reply indicates the key is no longer on the Flipper.
+func isRevokeComplete(_ replies: [ReplyLine]) -> Bool {
+    if replies.contains(where: { $0.kind == "ok" }) { return true }
+    if let code = replies.first(where: { $0.kind == "error" })?.words.first,
+        code == "not-found" || code == "no-keys"
+    {
+        return true
+    }
+    return false
+}
+
+/// Revoke one fingerprint on the Flipper. "not-found" and "no-keys" count as done.
 func revoke(_ fingerprint: String, on port: SerialPort) throws {
     let replies = try port.command("hostauth revoke \(fingerprint)")
-    if replies.contains(where: { $0.kind == "ok" }) { return }
-    if replies.first(where: { $0.kind == "error" })?.words.first == "not-found" { return }
+    if isRevokeComplete(replies) { return }
     fail("The Flipper did not revoke the key (\(errorText(replies))); the local key was kept.")
 }
 

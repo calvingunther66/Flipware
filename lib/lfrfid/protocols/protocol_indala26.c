@@ -2,6 +2,7 @@
 #include <toolbox/protocols/protocol.h>
 #include <bit_lib/bit_lib.h>
 #include "lfrfid_protocols.h"
+#include "../tools/psk_codec.h"
 
 #define INDALA26_PREAMBLE_BIT_SIZE  (33)
 #define INDALA26_PREAMBLE_DATA_SIZE (5)
@@ -18,21 +19,13 @@
 #define INDALA26_ENCODER_PULSES_PER_BIT (16)
 
 typedef struct {
-    uint8_t data_index;
-    uint8_t bit_clock_index;
-    bool last_bit;
-    bool current_polarity;
-    bool pulse_phase;
-} ProtocolIndalaEncoder;
-
-typedef struct {
     uint8_t encoded_data[INDALA26_ENCODED_DATA_SIZE];
     uint8_t negative_encoded_data[INDALA26_ENCODED_DATA_SIZE];
     uint8_t corrupted_encoded_data[INDALA26_ENCODED_DATA_SIZE];
     uint8_t corrupted_negative_encoded_data[INDALA26_ENCODED_DATA_SIZE];
 
     uint8_t data[INDALA26_DECODED_DATA_SIZE];
-    ProtocolIndalaEncoder encoder;
+    LfrfidPskEncoder encoder;
 } ProtocolIndala;
 
 ProtocolIndala* protocol_indala26_alloc(void) {
@@ -55,38 +48,19 @@ void protocol_indala26_decoder_start(ProtocolIndala* protocol) {
     memset(protocol->corrupted_negative_encoded_data, 0, INDALA26_ENCODED_DATA_SIZE);
 }
 
-static bool protocol_indala26_check_preamble(uint8_t* data, size_t bit_index) {
+static bool protocol_indala26_check_preamble(const uint8_t* data, size_t bit_index) {
     // Preamble 10100000 00000000 00000000 00000000 1
-    if(*(uint32_t*)&data[bit_index / 8] != 0b00000000000000000000000010100000) return false;
+    if(*(const uint32_t*)&data[bit_index / 8] != 0b00000000000000000000000010100000) return false;
     if(bit_lib_get_bit(data, bit_index + 32) != 1) return false;
     return true;
 }
 
-static bool protocol_indala26_can_be_decoded(uint8_t* data) {
+static bool protocol_indala26_can_be_decoded(const uint8_t* data) {
     if(!protocol_indala26_check_preamble(data, 0)) return false;
     if(!protocol_indala26_check_preamble(data, 64)) return false;
     if(bit_lib_get_bit(data, 61) != 0) return false;
     if(bit_lib_get_bit(data, 60) != 0) return false;
     return true;
-}
-
-static bool protocol_indala26_decoder_feed_internal(bool polarity, uint32_t time, uint8_t* data) {
-    time += (INDALA26_US_PER_BIT / 2);
-
-    size_t bit_count = (time / INDALA26_US_PER_BIT);
-    bool result = false;
-
-    if(bit_count < INDALA26_ENCODED_BIT_SIZE) {
-        for(size_t i = 0; i < bit_count; i++) {
-            bit_lib_push_bit(data, INDALA26_ENCODED_DATA_SIZE, polarity);
-            if(protocol_indala26_can_be_decoded(data)) {
-                result = true;
-                break;
-            }
-        }
-    }
-
-    return result;
 }
 
 static void protocol_indala26_decoder_save(uint8_t* data_to, const uint8_t* data_from) {
@@ -95,57 +69,25 @@ static void protocol_indala26_decoder_save(uint8_t* data_to, const uint8_t* data
     bit_lib_copy_bits(data_to, 27, 2, data_from, 62);
 }
 
+static const LfrfidPskDecoderConfig protocol_indala26_decoder_config = {
+    .us_per_bit = INDALA26_US_PER_BIT,
+    .encoded_bit_size = INDALA26_ENCODED_BIT_SIZE,
+    .encoded_data_size = INDALA26_ENCODED_DATA_SIZE,
+    .can_be_decoded = protocol_indala26_can_be_decoded,
+    .save = protocol_indala26_decoder_save,
+    .log_tag = "Indala26",
+};
+
 bool protocol_indala26_decoder_feed(ProtocolIndala* protocol, bool level, uint32_t duration) {
-    bool result = false;
-
-    if(duration > (INDALA26_US_PER_BIT / 2)) {
-        if(protocol_indala26_decoder_feed_internal(level, duration, protocol->encoded_data)) {
-            protocol_indala26_decoder_save(protocol->data, protocol->encoded_data);
-            FURI_LOG_D("Indala26", "Positive");
-            result = true;
-            return result;
-        }
-
-        if(protocol_indala26_decoder_feed_internal(
-               !level, duration, protocol->negative_encoded_data)) {
-            protocol_indala26_decoder_save(protocol->data, protocol->negative_encoded_data);
-            FURI_LOG_D("Indala26", "Negative");
-            result = true;
-            return result;
-        }
-    }
-
-    if(duration > (INDALA26_US_PER_BIT / 4)) {
-        // Try to decode wrong phase synced data
-        if(level) {
-            duration += 120;
-        } else {
-            if(duration > 120) {
-                duration -= 120;
-            }
-        }
-
-        if(protocol_indala26_decoder_feed_internal(
-               level, duration, protocol->corrupted_encoded_data)) {
-            protocol_indala26_decoder_save(protocol->data, protocol->corrupted_encoded_data);
-            FURI_LOG_D("Indala26", "Positive Corrupted");
-
-            result = true;
-            return result;
-        }
-
-        if(protocol_indala26_decoder_feed_internal(
-               !level, duration, protocol->corrupted_negative_encoded_data)) {
-            protocol_indala26_decoder_save(
-                protocol->data, protocol->corrupted_negative_encoded_data);
-            FURI_LOG_D("Indala26", "Negative Corrupted");
-
-            result = true;
-            return result;
-        }
-    }
-
-    return result;
+    return lfrfid_psk_decoder_feed(
+        &protocol_indala26_decoder_config,
+        protocol->encoded_data,
+        protocol->negative_encoded_data,
+        protocol->corrupted_encoded_data,
+        protocol->corrupted_negative_encoded_data,
+        protocol->data,
+        level,
+        duration);
 }
 
 bool protocol_indala26_encoder_start(ProtocolIndala* protocol) {
@@ -156,44 +98,19 @@ bool protocol_indala26_encoder_start(ProtocolIndala* protocol) {
     bit_lib_copy_bits(protocol->encoded_data, 55, 5, protocol->data, 22);
     bit_lib_copy_bits(protocol->encoded_data, 62, 2, protocol->data, 27);
 
-    protocol->encoder.last_bit =
-        bit_lib_get_bit(protocol->encoded_data, INDALA26_ENCODED_BIT_SIZE - 1);
-    protocol->encoder.data_index = 0;
-    protocol->encoder.current_polarity = true;
-    protocol->encoder.pulse_phase = true;
-    protocol->encoder.bit_clock_index = 0;
+    lfrfid_psk_encoder_start(
+        &protocol->encoder, protocol->encoded_data, INDALA26_ENCODED_BIT_SIZE, LfrfidPskMode1);
 
     return true;
 }
 
 LevelDuration protocol_indala26_encoder_yield(ProtocolIndala* protocol) {
-    LevelDuration level_duration;
-    ProtocolIndalaEncoder* encoder = &protocol->encoder;
-
-    if(encoder->pulse_phase) {
-        level_duration = level_duration_make(encoder->current_polarity, 1);
-        encoder->pulse_phase = false;
-    } else {
-        level_duration = level_duration_make(!encoder->current_polarity, 1);
-        encoder->pulse_phase = true;
-
-        encoder->bit_clock_index++;
-        if(encoder->bit_clock_index >= INDALA26_ENCODER_PULSES_PER_BIT) {
-            encoder->bit_clock_index = 0;
-
-            bool current_bit = bit_lib_get_bit(protocol->encoded_data, encoder->data_index);
-
-            if(current_bit != encoder->last_bit) {
-                encoder->current_polarity = !encoder->current_polarity;
-            }
-
-            encoder->last_bit = current_bit;
-
-            bit_lib_increment_index(encoder->data_index, INDALA26_ENCODED_BIT_SIZE);
-        }
-    }
-
-    return level_duration;
+    return lfrfid_psk_encoder_yield(
+        &protocol->encoder,
+        protocol->encoded_data,
+        INDALA26_ENCODED_BIT_SIZE,
+        INDALA26_ENCODER_PULSES_PER_BIT,
+        LfrfidPskMode1);
 }
 
 // factory code

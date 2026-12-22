@@ -80,6 +80,7 @@ bool u2f_scene_reset_on_event(void* context, SceneManagerEvent event) {
                 if(app->fido2_engine) {
                     fido2_engine_wipe_and_reset(app->fido2_engine);
                 }
+                app->management_unlocked = false;
             } else {
                 if(app->u2f_instance) {
                     u2f_reset_legacy_key(app->u2f_instance);

@@ -1,15 +1,21 @@
 // Shared ARIA live-region announcer for Flipware web tools.
-// Mounts persistent polite (role="status") and assertive (role="alert")
-// visually-hidden regions on document.body on first use, and pre-mounts
+// Eagerly mounts persistent polite (role="status") and assertive (role="alert")
+// visually-hidden regions on document.body on module load, pre-mounts
 // modal-scoped regions inside open <dialog> hosts so announcements remain
-// accessible when dialog.showModal() makes document.body siblings inert.
+// accessible when dialog.showModal() makes document.body siblings inert, and
+// defers writes on newly inserted nodes across a paint boundary so assistive
+// technologies register the live region before text is injected.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 const POLITE_ID = "a11y-announce-polite";
 const ASSERTIVE_ID = "a11y-announce-assertive";
 const MODAL_REGION_ATTR = "data-a11y-announce";
+const READY_FALLBACK_MS = 50;
+const READY_NO_RAF_MS = 32;
 
 const stateByDoc = new WeakMap();
+const readyRegions = new WeakSet();
+const pendingReadiness = new WeakMap();
 
 function createChannelState() {
   return {
@@ -36,6 +42,111 @@ function getDocState(doc) {
   return state;
 }
 
+function scheduleTimer(fn, ms) {
+  const timer = setTimeout(fn, ms);
+  if (timer && typeof timer === "object" && typeof timer.unref === "function") {
+    timer.unref();
+  }
+  return timer;
+}
+
+function applyText(el, channel, text, force) {
+  if (force && el.textContent === text) {
+    el.textContent = "";
+    queueMicrotask(() => {
+      if (el.isConnected && channel.lastText === text) {
+        el.textContent = text;
+      }
+    });
+  } else {
+    el.textContent = text;
+  }
+}
+
+function cancelRegionReadiness(el) {
+  if (!el) return;
+  const entry = pendingReadiness.get(el);
+  if (!entry) return;
+  if (entry.timer !== null) {
+    clearTimeout(entry.timer);
+    entry.timer = null;
+  }
+  if (entry.win && typeof entry.win.cancelAnimationFrame === "function") {
+    try {
+      if (entry.raf1 !== null) entry.win.cancelAnimationFrame(entry.raf1);
+      if (entry.raf2 !== null) entry.win.cancelAnimationFrame(entry.raf2);
+    } catch {
+      // Ignore errors if the window was already closed in test environments.
+    }
+    entry.raf1 = null;
+    entry.raf2 = null;
+  }
+  entry.pendingWrite = null;
+  pendingReadiness.delete(el);
+}
+
+function scheduleRegionReadiness(doc, el) {
+  const existing = pendingReadiness.get(el);
+  if (existing) return existing;
+
+  const win = doc?.defaultView || (typeof window !== "undefined" ? window : null);
+  const hasRaf = Boolean(win && typeof win.requestAnimationFrame === "function");
+  const entry = {
+    timer: null,
+    raf1: null,
+    raf2: null,
+    win: hasRaf ? win : null,
+    pendingWrite: null,
+  };
+  pendingReadiness.set(el, entry);
+
+  const complete = () => {
+    if (pendingReadiness.get(el) !== entry) return;
+    const pendingWrite = entry.pendingWrite;
+    cancelRegionReadiness(el);
+    if (!el.isConnected) return;
+    readyRegions.add(el);
+    if (pendingWrite) {
+      applyText(el, pendingWrite.channel, pendingWrite.text, pendingWrite.force);
+    }
+  };
+
+  if (hasRaf) {
+    try {
+      entry.raf1 = win.requestAnimationFrame(() => {
+        entry.raf1 = null;
+        if (pendingReadiness.get(el) !== entry) return;
+        if (!el.isConnected) {
+          cancelRegionReadiness(el);
+          return;
+        }
+        try {
+          entry.raf2 = win.requestAnimationFrame(() => {
+            entry.raf2 = null;
+            complete();
+          });
+        } catch {
+          // Fallback timer will complete readiness.
+        }
+      });
+    } catch {
+      // Fallback timer will complete readiness.
+    }
+    entry.timer = scheduleTimer(complete, READY_FALLBACK_MS);
+  } else {
+    entry.timer = scheduleTimer(complete, READY_NO_RAF_MS);
+  }
+
+  return entry;
+}
+
+function markPreexistingReady(el) {
+  if (el && !readyRegions.has(el) && !pendingReadiness.has(el)) {
+    readyRegions.add(el);
+  }
+  return el;
+}
+
 function createRegion(doc, { id = null, kind, role, politeness, parent }) {
   const el = doc.createElement("div");
   if (id) el.id = id;
@@ -45,35 +156,38 @@ function createRegion(doc, { id = null, kind, role, politeness, parent }) {
   el.setAttribute("aria-atomic", "true");
   if (!id) el.setAttribute(MODAL_REGION_ATTR, kind);
   parent.append(el);
+  scheduleRegionReadiness(doc, el);
   return el;
 }
 
 function ensureBodyMounted(doc, state) {
   if (!state.polite.el || state.polite.el.ownerDocument !== doc || !state.polite.el.isConnected) {
-    state.polite.el =
-      doc.getElementById(POLITE_ID) ||
-      createRegion(doc, {
-        id: POLITE_ID,
-        kind: "polite",
-        role: "status",
-        politeness: "polite",
-        parent: doc.body,
-      });
+    const existingPolite = doc.getElementById(POLITE_ID);
+    state.polite.el = existingPolite
+      ? markPreexistingReady(existingPolite)
+      : createRegion(doc, {
+          id: POLITE_ID,
+          kind: "polite",
+          role: "status",
+          politeness: "polite",
+          parent: doc.body,
+        });
   }
   if (
     !state.assertive.el ||
     state.assertive.el.ownerDocument !== doc ||
     !state.assertive.el.isConnected
   ) {
-    state.assertive.el =
-      doc.getElementById(ASSERTIVE_ID) ||
-      createRegion(doc, {
-        id: ASSERTIVE_ID,
-        kind: "assertive",
-        role: "alert",
-        politeness: "assertive",
-        parent: doc.body,
-      });
+    const existingAssertive = doc.getElementById(ASSERTIVE_ID);
+    state.assertive.el = existingAssertive
+      ? markPreexistingReady(existingAssertive)
+      : createRegion(doc, {
+          id: ASSERTIVE_ID,
+          kind: "assertive",
+          role: "alert",
+          politeness: "assertive",
+          parent: doc.body,
+        });
   }
   return state;
 }
@@ -84,28 +198,32 @@ function ensureHostRegions(doc, entry) {
     entry.politeEl.ownerDocument !== doc ||
     entry.politeEl.parentNode !== entry.host
   ) {
-    entry.politeEl =
-      entry.host.querySelector(`:scope > [${MODAL_REGION_ATTR}="polite"]`) ||
-      createRegion(doc, {
-        kind: "polite",
-        role: "status",
-        politeness: "polite",
-        parent: entry.host,
-      });
+    const existingPolite = entry.host.querySelector(`:scope > [${MODAL_REGION_ATTR}="polite"]`);
+    entry.politeEl = existingPolite
+      ? markPreexistingReady(existingPolite)
+      : createRegion(doc, {
+          kind: "polite",
+          role: "status",
+          politeness: "polite",
+          parent: entry.host,
+        });
   }
   if (
     !entry.assertiveEl ||
     entry.assertiveEl.ownerDocument !== doc ||
     entry.assertiveEl.parentNode !== entry.host
   ) {
-    entry.assertiveEl =
-      entry.host.querySelector(`:scope > [${MODAL_REGION_ATTR}="assertive"]`) ||
-      createRegion(doc, {
-        kind: "assertive",
-        role: "alert",
-        politeness: "assertive",
-        parent: entry.host,
-      });
+    const existingAssertive = entry.host.querySelector(
+      `:scope > [${MODAL_REGION_ATTR}="assertive"]`,
+    );
+    entry.assertiveEl = existingAssertive
+      ? markPreexistingReady(existingAssertive)
+      : createRegion(doc, {
+          kind: "assertive",
+          role: "alert",
+          politeness: "assertive",
+          parent: entry.host,
+        });
   }
   return entry;
 }
@@ -115,6 +233,8 @@ function pruneDisconnectedHosts(state) {
   for (let i = state.hosts.length - 1; i >= 0; i--) {
     const entry = state.hosts[i];
     if (!entry.host || !entry.host.isConnected) {
+      cancelRegionReadiness(entry.politeEl);
+      cancelRegionReadiness(entry.assertiveEl);
       if (i === state.hosts.length - 1) removedTop = true;
       state.hosts.splice(i, 1);
     }
@@ -196,10 +316,12 @@ export function popAnnouncementHost(dialog) {
   const [entry] = state.hosts.splice(idx, 1);
 
   if (entry.politeEl) {
+    cancelRegionReadiness(entry.politeEl);
     entry.politeEl.textContent = "";
     entry.politeEl.remove();
   }
   if (entry.assertiveEl) {
+    cancelRegionReadiness(entry.assertiveEl);
     entry.assertiveEl.textContent = "";
     entry.assertiveEl.remove();
   }
@@ -208,14 +330,6 @@ export function popAnnouncementHost(dialog) {
     state.polite.lastText = "";
     state.assertive.lastText = "";
   }
-}
-
-function scheduleTimer(fn, ms) {
-  const timer = setTimeout(fn, ms);
-  if (timer && typeof timer === "object" && typeof timer.unref === "function") {
-    timer.unref();
-  }
-  return timer;
 }
 
 function clearChannelTimers(channel) {
@@ -246,15 +360,11 @@ function writeAnnouncement(doc, state, kind, text, opts) {
   channel.lastText = text;
   channel.lastSentAt = Date.now();
 
-  if (force && el.textContent === text) {
-    el.textContent = "";
-    queueMicrotask(() => {
-      if (el.isConnected && channel.lastText === text) {
-        el.textContent = text;
-      }
-    });
+  if (readyRegions.has(el)) {
+    applyText(el, channel, text, force);
   } else {
-    el.textContent = text;
+    const pending = scheduleRegionReadiness(doc, el);
+    pending.pendingWrite = { channel, text, force };
   }
 }
 
@@ -354,15 +464,41 @@ export function clearAnnouncements() {
     channel.lastText = "";
     channel.lastSentAt = 0;
     if (channel.el && channel.el.ownerDocument === document) {
+      cancelRegionReadiness(channel.el);
       channel.el.textContent = "";
     }
   }
   for (const entry of state.hosts) {
     if (entry.politeEl && entry.politeEl.ownerDocument === document) {
+      cancelRegionReadiness(entry.politeEl);
       entry.politeEl.textContent = "";
     }
     if (entry.assertiveEl && entry.assertiveEl.ownerDocument === document) {
+      cancelRegionReadiness(entry.assertiveEl);
       entry.assertiveEl.textContent = "";
     }
   }
+}
+
+function initBodyRegions(doc) {
+  if (!doc) return;
+  if (doc.body) {
+    ensureBodyMounted(doc, getDocState(doc));
+    return;
+  }
+  if (typeof doc.addEventListener === "function") {
+    doc.addEventListener(
+      "DOMContentLoaded",
+      () => {
+        if (doc.body) {
+          ensureBodyMounted(doc, getDocState(doc));
+        }
+      },
+      { once: true },
+    );
+  }
+}
+
+if (typeof document !== "undefined") {
+  initBodyRegions(document);
 }

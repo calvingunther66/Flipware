@@ -8,6 +8,7 @@
 
 #include <furi.h>
 #include <furi_hal_stub.h>
+#include <gui/elements.h>
 #include <gui/gui.h>
 #include <gui/view_port.h>
 #include <input/input.h>
@@ -161,6 +162,13 @@ FuriStatus furi_message_queue_get(FuriMessageQueue* q, void* m, uint32_t t) {
     UNUSED(t);
     return FuriStatusError;
 }
+FuriString* furi_string_alloc_set_str(const char* cstr) {
+    UNUSED(cstr);
+    return NULL;
+}
+void furi_string_free(FuriString* s) {
+    UNUSED(s);
+}
 const char* furi_string_get_cstr(const FuriString* s) {
     UNUSED(s);
     return "";
@@ -171,7 +179,15 @@ size_t furi_string_size(const FuriString* s) {
 }
 
 // Storage stubs
+static bool g_sd_missing = false;
+
+FS_Error storage_sd_status(Storage* s) {
+    (void)s;
+    return g_sd_missing ? FSE_INTERNAL : FSE_OK;
+}
+
 bool storage_file_exists(Storage* s, const char* path) {
+    if(g_sd_missing) return false;
     UNUSED(s);
     MemFile* f = resolve_path(path);
     return f && f->exists;
@@ -334,6 +350,15 @@ void view_port_enabled_set(ViewPort* v, bool e) {
     UNUSED(v);
     UNUSED(e);
 }
+size_t canvas_width(const Canvas* c) {
+    UNUSED(c);
+    return 128;
+}
+void elements_string_fit_width(Canvas* c, FuriString* s, size_t w) {
+    UNUSED(c);
+    UNUSED(s);
+    UNUSED(w);
+}
 void canvas_clear(Canvas* c) {
     UNUSED(c);
 }
@@ -414,6 +439,12 @@ int main(void) {
     CHECK(g_last_mutex->acquire_count == 1);
     CHECK(g_last_mutex->release_count == 1);
     CHECK(g_last_mutex->lock_depth == 0);
+
+    // Without an SD card the key file is unreachable: a storage error, not "no keys"
+    g_sd_missing = true;
+    CHECK(host_auth_list_hosts(hosts, HOST_AUTH_MAX_HOSTS, &count) == HostAuthStatusStorage);
+    CHECK(count == 0);
+    g_sd_missing = false;
 
     // 2. Enroll two computers and list them
     HostAuthRecord rec;

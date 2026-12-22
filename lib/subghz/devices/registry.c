@@ -65,12 +65,3 @@ const SubGhzDevice* subghz_device_registry_get_by_name(const char* name) {
     }
     return NULL;
 }
-
-const SubGhzDevice* subghz_device_registry_get_by_index(size_t index) {
-    furi_assert(subghz_device_registry);
-    if(index < subghz_device_registry->size) {
-        return subghz_device_registry->items[index];
-    } else {
-        return NULL;
-    }
-}
