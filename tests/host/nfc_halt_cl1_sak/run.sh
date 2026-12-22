@@ -8,11 +8,11 @@ R="$(cd "$HERE/../../.." && pwd -P)"
 OUT_HAL="${TMPDIR:-/tmp}/nfc_halt_cl1_sak_hal_test"
 OUT_LST="${TMPDIR:-/tmp}/nfc_halt_cl1_sak_listeners_test"
 
-CFLAGS="-std=gnu17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+set -- -std=gnu17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -Wall -Wextra -Werror -Wno-format -Wno-incompatible-pointer-types \
-    -Wno-unused-parameter -Wno-unused-variable -Wno-unused-function"
+    -Wno-unused-parameter -Wno-unused-variable -Wno-unused-function
 
-${CC:-gcc} $CFLAGS \
+${CC:-gcc} "$@" \
     '-D_ATTRIBUTE(x)=__attribute__(x)' \
     '-DM_ASSERT(x)=((void)0)' \
     -I "$HERE/stub" -I "$HERE/../shim" -I "$R/targets/furi_hal_include" \
@@ -23,7 +23,7 @@ ${CC:-gcc} $CFLAGS \
     -o "$OUT_HAL"
 "$OUT_HAL"
 
-${CC:-gcc} $CFLAGS -ffunction-sections -fdata-sections -Wl,--gc-sections \
+${CC:-gcc} "$@" -ffunction-sections -fdata-sections -Wl,--gc-sections \
     '-D_ATTRIBUTE(x)=__attribute__(x)' \
     '-DM_ASSERT(x)=((void)0)' \
     '-DFURI_BIT_SET(x,n)=((x)|=(1ULL<<(n)))' \
