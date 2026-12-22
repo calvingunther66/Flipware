@@ -483,15 +483,27 @@ static void test_per_tag_bounds(void) {
     name_bad[21] = 0x00;
     assert_ppse_rejects_and_preserves_app(name_bad, sizeof(name_bad));
 
-    // EMV_TAG_CARDHOLDER_NAME >= 25
-    uint8_t ch_bad[3 + 25 + 2];
-    ch_bad[0] = 0x5F;
-    ch_bad[1] = 0x20;
-    ch_bad[2] = 25;
-    memset(&ch_bad[3], 'C', 25);
-    ch_bad[28] = 0x90;
-    ch_bad[29] = 0x00;
-    assert_ppse_rejects_and_preserves_app(ch_bad, sizeof(ch_bad));
+    // EMV_TAG_CARDHOLDER_NAME of 26 bytes, the EMV maximum -> truncated, and the PAN after it is kept
+    {
+        uint8_t ch_long[3 + 26 + 2 + 8 + 2];
+        ch_long[0] = 0x5F;
+        ch_long[1] = 0x20;
+        ch_long[2] = 26;
+        memset(&ch_long[3], 'C', 26);
+        ch_long[29] = EMV_TAG_PAN;
+        ch_long[30] = 8;
+        memset(&ch_long[31], 0x41, 8);
+        ch_long[39] = 0x90;
+        ch_long[40] = 0x00;
+
+        TestHarness h;
+        harness_init(&h);
+        mock_push_response(ch_long, sizeof(ch_long));
+        assert(emv_poller_select_ppse(&h.poller) == EmvErrorNone);
+        assert(strlen(h.data.emv_application.cardholder_name) == 24);
+        assert(h.data.emv_application.pan_len == 8);
+        harness_deinit(&h);
+    }
 
     // EMV_TAG_PAN > 10
     uint8_t pan_bad[2 + 11 + 2];
@@ -555,14 +567,22 @@ static void test_per_tag_bounds(void) {
 
 /* 6. PDOL preparation bounds (emv_prepare_pdol via emv_poller_get_processing_options) */
 static void test_pdol_bounds(void) {
-    // Known tag 9F1A (2 bytes in terminal table) requested with length 10 -> must reject, not OOB read
+    // Known tags requested longer than the terminal table (9F1A as 10 bytes) or at the full EMV
+    // length (9F40 as 5 bytes) -> zero padded, no OOB read
     {
         TestHarness h;
         harness_init(&h);
-        const uint8_t bad_pdol[] = {0x9F, 0x1A, 0x0A};
-        memcpy(h.data.emv_application.pdol.data, bad_pdol, sizeof(bad_pdol));
-        h.data.emv_application.pdol.size = sizeof(bad_pdol);
-        assert(emv_poller_get_processing_options(&h.poller) == EmvErrorProtocol);
+        const uint8_t long_pdol[] = {0x9F, 0x1A, 0x0A, 0x9F, 0x40, 0x05};
+        const uint8_t expected[] = {
+            0x01, 0x24, 0, 0, 0, 0, 0, 0, 0, 0, 0x79, 0x00, 0x40, 0x80, 0x00};
+        const uint8_t gpo_resp[] = {0x80, 0x06, 0x00, 0x00, 0x08, 0x01, 0x01, 0x00, 0x90, 0x00};
+        memcpy(h.data.emv_application.pdol.data, long_pdol, sizeof(long_pdol));
+        h.data.emv_application.pdol.size = sizeof(long_pdol);
+        mock_push_response(gpo_resp, sizeof(gpo_resp));
+        assert(emv_poller_get_processing_options(&h.poller) == EmvErrorNone);
+        assert(g_last_tx[6] == sizeof(expected));
+        assert(memcmp(&g_last_tx[7], expected, sizeof(expected)) == 0);
+        assert(h.data.emv_application.afl.size == 4);
         harness_deinit(&h);
     }
 

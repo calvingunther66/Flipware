@@ -11,10 +11,11 @@ typedef struct {
     const uint8_t* data;
 } EmvPdolEntry;
 
-#define EMV_PDOL_ENTRY(tag_val, ...)                                     \
-    {                                                                    \
-        .tag = (tag_val), .len = sizeof((const uint8_t[]){__VA_ARGS__}), \
-        .data = (const uint8_t[]){__VA_ARGS__},                          \
+#define EMV_PDOL_ENTRY(tag_val, ...)                   \
+    {                                                  \
+        .tag = (tag_val),                              \
+        .len = sizeof((const uint8_t[]){__VA_ARGS__}), \
+        .data = (const uint8_t[]){__VA_ARGS__},        \
     }
 
 // "Terminal" parameters, which could be requested by card
@@ -23,7 +24,7 @@ static const EmvPdolEntry pdol_values[] = {
     EMV_PDOL_ENTRY(0x9F5A, 0x00), // Terminal transaction type
     EMV_PDOL_ENTRY(0x9F58, 0x01), // Merchant type indicator
     EMV_PDOL_ENTRY(0x9F66, 0x79, 0x00, 0x40, 0x80), // Terminal transaction qualifiers
-    EMV_PDOL_ENTRY(0x9F40, 0x79, 0x00, 0x40, 0x80), // Additional terminal qualifiers
+    EMV_PDOL_ENTRY(0x9F40, 0x79, 0x00, 0x40, 0x80, 0x00), // Additional terminal capabilities
     EMV_PDOL_ENTRY(0x9F02, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00), // Amount, authorised
     EMV_PDOL_ENTRY(0x9F03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00), // Amount
     EMV_PDOL_ENTRY(0x9F1A, 0x01, 0x24), // Terminal country code
@@ -186,7 +187,8 @@ static bool
         break;
     }
     case EMV_TAG_CARDHOLDER_NAME: {
-        if(tlen >= sizeof(app->cardholder_name)) return false;
+        // Cards may send up to 26 bytes, usually space padded: keep what fits
+        if(tlen >= sizeof(app->cardholder_name)) tlen = sizeof(app->cardholder_name) - 1;
         if(strlen(app->cardholder_name) > tlen) break;
         if(tlen > 0) memcpy(app->cardholder_name, buff, tlen);
         app->cardholder_name[tlen] = '\0';
@@ -433,11 +435,10 @@ static bool emv_prepare_pdol(APDU* dest, const APDU* src) {
 
         for(size_t j = 0; j < COUNT_OF(pdol_values); j++) {
             if(tag == pdol_values[j].tag) {
-                if(tlen > pdol_values[j].len) {
-                    dest->size = 0;
-                    return false;
-                }
-                if(tlen > 0) memcpy(dest->data + dest->size, pdol_values[j].data, tlen);
+                // The card may ask for more bytes than we have: pad the rest with zeros
+                size_t known = MIN(tlen, (size_t)pdol_values[j].len);
+                if(known > 0) memcpy(dest->data + dest->size, pdol_values[j].data, known);
+                if(tlen > known) memset(dest->data + dest->size + known, 0, tlen - known);
                 dest->size += tlen;
                 tag_found = true;
                 break;
