@@ -1,7 +1,9 @@
 #include <furi.h>
 #include <flipper_format/flipper_format.h>
 #include <flipper_format/flipper_format_i.h>
+#include <flipper_format/flipper_format_stream.h>
 #include <toolbox/stream/stream.h>
+#include <toolbox/stream/stream_i.h>
 #include "../test.h" // IWYU pragma: keep
 
 #define TEST_DIR_NAME EXT_PATH(".tmp/unit_tests/ff")
@@ -605,6 +607,275 @@ MU_TEST(flipper_format_oddities_test) {
     mu_assert(test_read(test_file_linux), "Read test error [Oddities]");
 }
 
+typedef struct {
+    Stream base;
+    const uint8_t* data;
+    size_t size;
+    size_t pos;
+    size_t read_calls;
+    size_t seek_calls;
+    size_t backward_seek_calls;
+} FlipperFormatMockStream;
+
+static void ff_mock_free(Stream* stream) {
+    UNUSED(stream);
+}
+
+static bool ff_mock_eof(Stream* stream) {
+    FlipperFormatMockStream* ms = (FlipperFormatMockStream*)stream;
+    return ms->pos >= ms->size;
+}
+
+static void ff_mock_clean(Stream* stream) {
+    FlipperFormatMockStream* ms = (FlipperFormatMockStream*)stream;
+    ms->pos = 0;
+    ms->size = 0;
+}
+
+static bool ff_mock_seek(Stream* stream, int32_t offset, StreamOffset offset_type) {
+    FlipperFormatMockStream* ms = (FlipperFormatMockStream*)stream;
+    ms->seek_calls++;
+    if(offset_type == StreamOffsetFromCurrent && offset < 0) {
+        ms->backward_seek_calls++;
+    }
+
+    int32_t target = 0;
+    if(offset_type == StreamOffsetFromStart) {
+        target = offset;
+    } else if(offset_type == StreamOffsetFromCurrent) {
+        target = (int32_t)ms->pos + offset;
+    } else if(offset_type == StreamOffsetFromEnd) {
+        target = (int32_t)ms->size + offset;
+    } else {
+        return false;
+    }
+
+    if(target < 0 || (size_t)target > ms->size) {
+        return false;
+    }
+    ms->pos = (size_t)target;
+    return true;
+}
+
+static size_t ff_mock_tell(Stream* stream) {
+    FlipperFormatMockStream* ms = (FlipperFormatMockStream*)stream;
+    return ms->pos;
+}
+
+static size_t ff_mock_size(Stream* stream) {
+    FlipperFormatMockStream* ms = (FlipperFormatMockStream*)stream;
+    return ms->size;
+}
+
+static size_t ff_mock_write(Stream* stream, const uint8_t* data, size_t size) {
+    UNUSED(stream);
+    UNUSED(data);
+    UNUSED(size);
+    return 0;
+}
+
+static size_t ff_mock_read(Stream* stream, uint8_t* data, size_t count) {
+    FlipperFormatMockStream* ms = (FlipperFormatMockStream*)stream;
+    ms->read_calls++;
+    if(ms->pos >= ms->size) {
+        return 0;
+    }
+    size_t avail = ms->size - ms->pos;
+    if(count > avail) {
+        count = avail;
+    }
+    memcpy(data, ms->data + ms->pos, count);
+    ms->pos += count;
+    return count;
+}
+
+static bool ff_mock_delete_and_insert(
+    Stream* stream,
+    size_t delete_size,
+    StreamWriteCB write_cb,
+    const void* ctx) {
+    UNUSED(stream);
+    UNUSED(delete_size);
+    UNUSED(write_cb);
+    UNUSED(ctx);
+    return false;
+}
+
+static const StreamVTable ff_mock_vtable = {
+    .free = ff_mock_free,
+    .eof = ff_mock_eof,
+    .clean = ff_mock_clean,
+    .seek = ff_mock_seek,
+    .tell = ff_mock_tell,
+    .size = ff_mock_size,
+    .write = ff_mock_write,
+    .read = ff_mock_read,
+    .delete_and_insert = ff_mock_delete_and_insert,
+};
+
+static void ff_mock_init(FlipperFormatMockStream* ms, const char* text) {
+    memset(ms, 0, sizeof(*ms));
+    ms->base.vtable = &ff_mock_vtable;
+    ms->data = (const uint8_t*)text;
+    ms->size = strlen(text);
+}
+
+MU_TEST(flipper_format_chunk_boundary_test) {
+    char* doc = malloc(256);
+    mu_assert(doc != NULL, "OOM");
+
+    for(size_t pad = 118; pad <= 134; pad++) {
+        size_t pos = 0;
+        pos += (size_t)snprintf(doc + pos, 256 - pos, "Data: ");
+        for(size_t i = 0; i < pad; i++) {
+            doc[pos++] = (i % 3 == 0) ? '\t' : ' ';
+        }
+        snprintf(doc + pos, 256 - pos, "1234567890 42 987654321\r\nAfter: 77\n");
+
+        FlipperFormatMockStream ms;
+        ff_mock_init(&ms, doc);
+        Stream* s = &ms.base;
+
+        uint32_t count = 0;
+        mu_assert(
+            flipper_format_stream_get_value_count(s, "Data", &count, false),
+            "Boundary count failed");
+        mu_assert_int_eq(3, (int)count);
+        mu_assert_int_eq(0, (int)stream_tell(s));
+
+        uint32_t vals[3] = {0};
+        mu_assert(
+            flipper_format_stream_read_value_line(
+                s, "Data", FlipperStreamValueUint32, vals, 3, false),
+            "Boundary read failed");
+        mu_assert_int_eq(1234567890, (int)vals[0]);
+        mu_assert_int_eq(42, (int)vals[1]);
+        mu_assert_int_eq(987654321, (int)vals[2]);
+
+        uint32_t after = 0;
+        mu_assert(
+            flipper_format_stream_read_value_line(
+                s, "After", FlipperStreamValueUint32, &after, 1, false),
+            "Boundary next key failed");
+        mu_assert_int_eq(77, (int)after);
+    }
+
+    free(doc);
+}
+
+MU_TEST(flipper_format_512_array_io_count_test) {
+    const size_t array_len = 512;
+    const size_t doc_cap = 4096;
+    char* doc = malloc(doc_cap);
+    uint32_t* values = malloc(array_len * sizeof(uint32_t));
+    mu_assert(doc != NULL && values != NULL, "OOM");
+
+    size_t pos = (size_t)snprintf(doc, doc_cap, "Raw_data: ");
+    for(size_t i = 0; i < array_len; i++) {
+        uint32_t timing = 500U + ((uint32_t)i * 17U);
+        pos += (size_t)snprintf(
+            doc + pos, doc_cap - pos, "%s%lu", (i == 0) ? "" : " ", (unsigned long)timing);
+    }
+    snprintf(doc + pos, doc_cap - pos, "\nNext: 42\n");
+
+    FlipperFormatMockStream ms;
+    ff_mock_init(&ms, doc);
+    Stream* s = &ms.base;
+
+    uint32_t count = 0;
+    mu_assert(
+        flipper_format_stream_get_value_count(s, "Raw_data", &count, false),
+        "512-element count failed");
+    mu_assert_int_eq((int)array_len, (int)count);
+    mu_assert_int_eq(0, (int)stream_tell(s));
+    mu_assert(ms.read_calls <= 40, "Too many stream_read calls in get_value_count");
+    mu_assert(ms.backward_seek_calls <= 1, "Per-token seeking detected in get_value_count");
+
+    ms.read_calls = 0;
+    ms.seek_calls = 0;
+    ms.backward_seek_calls = 0;
+
+    mu_assert(
+        flipper_format_stream_read_value_line(
+            s, "Raw_data", FlipperStreamValueUint32, values, array_len, false),
+        "512-element read failed");
+    mu_assert(ms.read_calls <= 40, "Too many stream_read calls in read_value_line");
+    mu_assert(ms.backward_seek_calls <= 2, "Per-token seeking detected in read_value_line");
+
+    for(size_t i = 0; i < array_len; i++) {
+        mu_assert_int_eq((int)(500U + ((uint32_t)i * 17U)), (int)values[i]);
+    }
+
+    uint32_t next_val = 0;
+    mu_assert(
+        flipper_format_stream_read_value_line(
+            s, "Next", FlipperStreamValueUint32, &next_val, 1, false),
+        "Next key after 512-element array failed");
+    mu_assert_int_eq(42, (int)next_val);
+
+    free(values);
+    free(doc);
+}
+
+MU_TEST(flipper_format_edge_cases_test) {
+    /* Empty value line + cursor recovery */
+    {
+        const char* doc = "Empty:   \t\r\nNext: 12\n";
+        FlipperFormatMockStream ms;
+        ff_mock_init(&ms, doc);
+        Stream* s = &ms.base;
+
+        uint32_t count = 99;
+        mu_assert(
+            !flipper_format_stream_get_value_count(s, "Empty", &count, false),
+            "Empty line count should fail");
+        mu_assert_int_eq(0, (int)count);
+        mu_assert_int_eq(0, (int)stream_tell(s));
+
+        uint32_t val = 0;
+        mu_assert(
+            !flipper_format_stream_read_value_line(
+                s, "Empty", FlipperStreamValueUint32, &val, 1, false),
+            "Empty line read should fail");
+        mu_assert(
+            flipper_format_stream_read_value_line(
+                s, "Next", FlipperStreamValueUint32, &val, 1, false),
+            "Next key after empty line failed");
+        mu_assert_int_eq(12, (int)val);
+    }
+
+    /* Malformed token, short array, and EOF without newline */
+    {
+        const char* doc = "Bad: 10 xyz 30\nShort: 1 2\nTail: 7 8 9";
+        FlipperFormatMockStream ms;
+        ff_mock_init(&ms, doc);
+        Stream* s = &ms.base;
+
+        int32_t vals[3] = {0};
+        mu_assert(
+            !flipper_format_stream_read_value_line(
+                s, "Bad", FlipperStreamValueInt32, vals, 3, false),
+            "Malformed int token should fail");
+        mu_assert(
+            !flipper_format_stream_read_value_line(
+                s, "Short", FlipperStreamValueInt32, vals, 3, false),
+            "Short array read should fail");
+
+        uint32_t tail_count = 0;
+        mu_assert(
+            flipper_format_stream_get_value_count(s, "Tail", &tail_count, false),
+            "EOF without newline count failed");
+        mu_assert_int_eq(3, (int)tail_count);
+        mu_assert(
+            flipper_format_stream_read_value_line(
+                s, "Tail", FlipperStreamValueInt32, vals, 3, false),
+            "EOF without newline read failed");
+        mu_assert_int_eq(7, (int)vals[0]);
+        mu_assert_int_eq(8, (int)vals[1]);
+        mu_assert_int_eq(9, (int)vals[2]);
+    }
+}
+
 MU_TEST_SUITE(flipper_format) {
     tests_setup();
     MU_RUN_TEST(flipper_format_write_test);
@@ -620,6 +891,9 @@ MU_TEST_SUITE(flipper_format) {
     MU_RUN_TEST(flipper_format_multikey_test);
     MU_RUN_TEST(flipper_format_buffered_append_test);
     MU_RUN_TEST(flipper_format_oddities_test);
+    MU_RUN_TEST(flipper_format_chunk_boundary_test);
+    MU_RUN_TEST(flipper_format_512_array_io_count_test);
+    MU_RUN_TEST(flipper_format_edge_cases_test);
     tests_teardown();
 }
 
