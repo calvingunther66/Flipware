@@ -93,6 +93,26 @@ static void ArchiveFile_t_clear(ArchiveFile_t* obj) {
     furi_string_free(obj->custom_name);
 }
 
+static void ArchiveFile_t_init_move(ArchiveFile_t* obj, ArchiveFile_t* src) {
+    *obj = *src;
+    src->path = NULL;
+    src->custom_icon_data = NULL;
+    src->custom_name = NULL;
+}
+
+static void ArchiveFile_t_move(ArchiveFile_t* obj, ArchiveFile_t* src) {
+    if(obj != src) {
+        ArchiveFile_t_clear(obj);
+        ArchiveFile_t_init_move(obj, src);
+    }
+}
+
+static void ArchiveFile_t_swap(ArchiveFile_t* a, ArchiveFile_t* b) {
+    ArchiveFile_t tmp = *a;
+    *a = *b;
+    *b = tmp;
+}
+
 static int ArchiveFile_t_cmp(const ArchiveFile_t* a, const ArchiveFile_t* b) {
     if(momentum_settings.sort_dirs_first) {
         if(a->type == ArchiveFileTypeFolder && b->type != ArchiveFileTypeFolder) {
@@ -108,13 +128,15 @@ static int ArchiveFile_t_cmp(const ArchiveFile_t* a, const ArchiveFile_t* b) {
         furi_string_empty(b->custom_name) ? b->path : b->custom_name);
 }
 
-#define M_OPL_ArchiveFile_t()                 \
-    (INIT(API_2(ArchiveFile_t_init)),         \
-     SET(API_6(ArchiveFile_t_set)),           \
-     INIT_SET(API_6(ArchiveFile_t_init_set)), \
-     CLEAR(API_2(ArchiveFile_t_clear)),       \
-     CMP(API_6(ArchiveFile_t_cmp)),           \
-     SWAP(M_SWAP_DEFAULT),                    \
+#define M_OPL_ArchiveFile_t()                   \
+    (INIT(API_2(ArchiveFile_t_init)),           \
+     SET(API_6(ArchiveFile_t_set)),             \
+     INIT_SET(API_6(ArchiveFile_t_init_set)),   \
+     INIT_MOVE(API_6(ArchiveFile_t_init_move)), \
+     MOVE(API_6(ArchiveFile_t_move)),           \
+     SWAP(API_6(ArchiveFile_t_swap)),           \
+     CLEAR(API_2(ArchiveFile_t_clear)),         \
+     CMP(API_6(ArchiveFile_t_cmp)),             \
      EQUAL(API_6(M_EQUAL_DEFAULT)))
 
 ARRAY_DEF(files_array, ArchiveFile_t)

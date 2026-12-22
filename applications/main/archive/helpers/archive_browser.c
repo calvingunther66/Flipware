@@ -87,6 +87,7 @@ static void
                                 break;
                             }
                         }
+                        furi_string_free(selected);
                     }
                 }
                 if(model->item_idx < 0) {
@@ -466,9 +467,8 @@ void archive_add_file_item(ArchiveBrowserView* browser, bool is_folder, const ch
     with_view_model(
         browser->view,
         ArchiveBrowserViewModel * model,
-        { files_array_push_back(model->files, item); },
+        { files_array_push_move(model->files, &item); },
         false);
-    ArchiveFile_t_clear(&item);
 }
 
 void archive_show_file_menu(ArchiveBrowserView* browser, bool show, bool manage) {
