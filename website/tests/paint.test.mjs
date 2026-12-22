@@ -1788,6 +1788,148 @@ test("/paint/ guards navigation with beforeunload when dirty and clears on expor
   }
 });
 
+test("/paint/ clears saved draft on export, prevents lifecycle re-save, and resumes autosave on new edits", async () => {
+  const exporters = [
+    { name: "exportPng(1)", run: (ctrl) => ctrl.exportPng(1) },
+    { name: "exportPng(4)", run: (ctrl) => ctrl.exportPng(4) },
+    { name: "exportXbm", run: (ctrl) => ctrl.exportXbm() },
+    { name: "exportBm", run: (ctrl) => ctrl.exportBm() },
+  ];
+
+  for (const exporter of exporters) {
+    let persistedAfterLeave = null;
+    {
+      const { window, document, ctrl, cleanup } = setupPaintDom({ autosaveDebounceMs: 25 });
+      try {
+        window.HTMLCanvasElement.prototype.toDataURL = () => "data:image/png;base64,AA==";
+
+        const buf = createPixelBuffer();
+        drawRect(buf, 2, 2, 10, 10, 1);
+        ctrl.setPixels(buf);
+        ctrl.flushAutosave();
+        assert.ok(
+          window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+          `${exporter.name}: draft exists in localStorage before export`,
+        );
+
+        // Make one more edit with a pending debounce timer to verify timer cancellation
+        const canvas = document.getElementById("paint-canvas");
+        canvas.focus();
+        canvas.dispatchEvent(
+          new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+        );
+        assert.equal(ctrl.isDirty(), true);
+
+        exporter.run(ctrl);
+        assert.equal(ctrl.isDirty(), false, `${exporter.name}: clears dirty flag`);
+        assert.equal(
+          window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+          null,
+          `${exporter.name}: clears saved draft from localStorage`,
+        );
+
+        // Wait past debounce window to ensure cancelled timer does not re-write draft
+        await new Promise((r) => setTimeout(r, 40));
+        assert.equal(
+          window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+          null,
+          `${exporter.name}: cancelled autosave timer does not re-save draft`,
+        );
+
+        // Lifecycle flushes after export must not re-save the exported canvas
+        Object.defineProperty(document, "visibilityState", {
+          value: "hidden",
+          configurable: true,
+        });
+        document.dispatchEvent(new window.Event("visibilitychange"));
+        window.dispatchEvent(new window.Event("pagehide"));
+        persistedAfterLeave = window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY);
+        assert.equal(
+          persistedAfterLeave,
+          null,
+          `${exporter.name}: pagehide and hidden visibilitychange do not re-save draft`,
+        );
+      } finally {
+        cleanup();
+      }
+    }
+
+    // Simulated reload: no draft banner should appear
+    {
+      const { window, document, cleanup } = setupPaintDom({
+        initialDraft: persistedAfterLeave ?? undefined,
+        autosaveDebounceMs: 0,
+      });
+      try {
+        assert.equal(
+          window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+          null,
+          `${exporter.name}: localStorage remains empty on reload`,
+        );
+        assert.equal(
+          document.getElementById("paint-draft-banner").hidden,
+          true,
+          `${exporter.name}: draft recovery banner stays hidden on reload`,
+        );
+      } finally {
+        cleanup();
+      }
+    }
+  }
+
+  // Subsequent edit after export sets isDirty and hasLocalEdits again so autosave persists new work,
+  // and a failed PNG export (empty dataUrl) preserves the draft state.
+  {
+    const { window, document, ctrl, cleanup } = setupPaintDom({ autosaveDebounceMs: 0 });
+    try {
+      window.HTMLCanvasElement.prototype.toDataURL = () => "data:image/png;base64,AA==";
+
+      const canvas = document.getElementById("paint-canvas");
+      canvas.focus();
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+      );
+      assert.ok(window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY));
+
+      ctrl.exportXbm();
+      assert.equal(ctrl.isDirty(), false);
+      assert.equal(window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY), null);
+
+      // Make a new edit after export
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+      );
+      assert.equal(ctrl.isDirty(), true, "new edit after export marks canvas dirty again");
+      const savedAfterNewEdit = window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY);
+      assert.ok(savedAfterNewEdit, "new edit after export persists a fresh draft");
+
+      // Failed PNG export (empty dataUrl) must preserve dirty state and stored draft
+      window.HTMLCanvasElement.prototype.toDataURL = () => "";
+      assert.equal(ctrl.exportPng(1), "");
+      assert.equal(ctrl.isDirty(), true, "failed PNG export keeps dirty flag");
+      assert.equal(
+        window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+        savedAfterNewEdit,
+        "failed PNG export preserves saved draft",
+      );
+
+      // Clear canvas and undo-to-blank still remove stored draft even when isDirty becomes false
+      document.getElementById("paint-clear").click();
+      assert.equal(ctrl.isDirty(), false);
+      assert.equal(
+        window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+        null,
+        "clearing canvas removes saved draft",
+      );
+    } finally {
+      cleanup();
+    }
+  }
+});
+
 // ---- 8. Native .xbm and .bm file upload routing -------------------------
 
 function triggerFileUpload(window, input, file) {
