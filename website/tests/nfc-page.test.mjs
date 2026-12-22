@@ -975,7 +975,7 @@ test("Save to Flipper enables only when connected and idle, and merges recovered
   assert.equal($("save-flipper-btn").disabled, true);
 });
 
-test("renderResults preserves focus on row Copy button across batch rebuilds and transfers focus out when panel hides", async () => {
+test("renderResults reuses row Copy button node to preserve focus across batch updates and transfers focus out when panel hides", async () => {
   let solveCall = 0;
 
   const { window, $ } = await openNfcPage({
@@ -1011,22 +1011,22 @@ test("renderResults preserves focus on row Copy button across batch rebuilds and
   firstCopyBtn.focus();
   assert.equal(doc.activeElement, firstCopyBtn);
 
-  // Wait for second entry to finish -> renderResults() rebuilds tbody, focus must remain on matching row Copy button
+  // Wait for second entry to finish -> first row Copy button node stays reused and keeps focus
   await until(
     () => $("results-body").querySelectorAll("button.btn-inline").length === 2,
     "second row Copy button rendered",
   );
-  const rebuiltFirstCopyBtn = $("results-body").querySelector("button.btn-inline");
-  assert.notEqual(rebuiltFirstCopyBtn, firstCopyBtn, "tbody was rebuilt");
-  assert.equal(rebuiltFirstCopyBtn.dataset.focusKey, expectedKey);
+  const reusedFirstCopyBtn = $("results-body").querySelector("button.btn-inline");
+  assert.equal(reusedFirstCopyBtn, firstCopyBtn, "first row Copy button node was reused");
+  assert.equal(reusedFirstCopyBtn.dataset.focusKey, expectedKey);
   assert.equal(
     doc.activeElement,
-    rebuiltFirstCopyBtn,
-    "focus restored to matching row Copy button after rebuild",
+    firstCopyBtn,
+    "focus stayed on reused first row Copy button across batch update",
   );
 
   // Starting a new batch clears results and hides #results-panel -> focus must transfer out (never drop to body)
-  rebuiltFirstCopyBtn.focus();
+  reusedFirstCopyBtn.focus();
   $("paste-log").value =
     "Sec 2 key A cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678";
   $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
@@ -1039,4 +1039,180 @@ test("renderResults preserves focus on row Copy button across batch rebuilds and
     () => $("results-body").querySelectorAll("button.btn-inline").length === 1,
     "third batch completed",
   );
+});
+
+test("delegated #results-body Copy buttons and #copy-all-btn copy expected keys without per-row listeners", async () => {
+  const copied = [];
+  let solveCall = 0;
+
+  const { window, $ } = await openNfcPage({
+    serial: false,
+    workerDelayMs: 5,
+    customSolve: () => {
+      solveCall++;
+      if (solveCall === 1) return { key: "a0a1a2a3a4a5", timedOut: false };
+      if (solveCall === 2) return { key: "A0A1A2A3A4A5", timedOut: false };
+      return { key: "B0B1B2B3B4B5", timedOut: false };
+    },
+  });
+
+  navigator.clipboard.writeText = async (text) => {
+    copied.push(text);
+  };
+
+  $("paste-log").value = [
+    "Sec 0 key A cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678",
+    "Sec 1 key A cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678",
+    "Sec 2 key B cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678",
+  ].join("\n");
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+
+  await until(
+    () => $("paste-status").textContent.includes("Recovered 2 unique keys"),
+    "batch completed",
+  );
+
+  const buttons = [...$("results-body").querySelectorAll("button.btn-inline")];
+  assert.equal(buttons.length, 3);
+  assert.equal(buttons[0].getAttribute("aria-label"), "Copy key a0a1a2a3a4a5");
+  assert.equal(buttons[2].getAttribute("aria-label"), "Copy key B0B1B2B3B4B5");
+
+  buttons[0].click();
+  buttons[2].click();
+  $("copy-all-btn").click();
+
+  await until(() => copied.length === 3, "all three clipboard writes completed");
+  assert.deepEqual(copied, ["a0a1a2a3a4a5", "B0B1B2B3B4B5", "A0A1A2A3A4A5\nB0B1B2B3B4B5"]);
+  assert.equal(buttons[0].textContent, "Copied");
+  assert.equal(buttons[2].textContent, "Copied");
+});
+
+test("500-entry mid-batch cancellation creates rows linearly and flushes remaining rows in one batch", async () => {
+  let solveCall = 0;
+  let cancelBtn;
+
+  const { window, $ } = await openNfcPage({
+    serial: false,
+    workerDelayMs: 1,
+    customSolve: () => {
+      solveCall++;
+      if (solveCall === 5) {
+        setTimeout(() => cancelBtn.click(), 0);
+      }
+      return { key: `A0A1A2A3${String(solveCall).padStart(4, "0")}`, timedOut: false };
+    },
+  });
+  cancelBtn = $("cancel-btn");
+
+  let trCreations = 0;
+  const origCreateElement = window.document.createElement.bind(window.document);
+  window.document.createElement = (tagName, ...rest) => {
+    if (String(tagName).toLowerCase() === "tr") trCreations++;
+    return origCreateElement(tagName, ...rest);
+  };
+
+  const lines = Array.from(
+    { length: 500 },
+    (_, i) =>
+      `Sec ${i % 16} key A cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678`,
+  );
+  $("paste-log").value = lines.join("\n");
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+
+  await until(
+    () => $("paste-status").textContent.includes("cancelled"),
+    "500-entry batch cancelled",
+  );
+
+  const rows = [...$("results-body").querySelectorAll("tr")];
+  assert.equal(rows.length, 500, "all 500 rows rendered after cancellation");
+  assert.equal(trCreations, 500, "tr elements created linearly (once per entry)");
+  assert.match(rows[0].textContent, /Recovered/);
+  assert.match(rows[499].textContent, /Cancelled/);
+  assert.match($("results-summary").textContent, /across 500 rows\./);
+});
+
+test("consecutive invalid lines batch cleanly and consecutive batches reset rows and unique keys", async () => {
+  const copied = [];
+  let solveCall = 0;
+
+  const { window, $ } = await openNfcPage({
+    serial: false,
+    workerDelayMs: 5,
+    customSolve: () => {
+      solveCall++;
+      if (solveCall === 1) return { key: "111111111111", timedOut: false };
+      if (solveCall === 2) return { key: "222222222222", timedOut: false };
+      return { key: "333333333333", timedOut: false };
+    },
+  });
+
+  navigator.clipboard.writeText = async (text) => {
+    copied.push(text);
+  };
+
+  let trCreations = 0;
+  const origCreateElement = window.document.createElement.bind(window.document);
+  window.document.createElement = (tagName, ...rest) => {
+    if (String(tagName).toLowerCase() === "tr") trCreations++;
+    return origCreateElement(tagName, ...rest);
+  };
+
+  // Batch 1: 3 consecutive invalid lines followed by 1 valid line
+  $("paste-log").value = [
+    "bad line 1",
+    "bad line 2",
+    "bad line 3",
+    "Sec 0 key A cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678",
+  ].join("\n");
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+
+  await until(
+    () => $("paste-status").textContent.includes("Recovered 1 unique key"),
+    "batch 1 completed",
+  );
+  assert.equal($("results-body").querySelectorAll("tr").length, 4);
+  assert.equal(trCreations, 4);
+  assert.match($("results-summary").textContent, /1 unique key recovered across 4 rows\./);
+
+  // Batch 2: Manual recovery replaces state.results directly without going through empty []
+  $("m-cuid").value = "1a2b3c4d";
+  $("m-nt0").value = "01020304";
+  $("m-nr0").value = "11223344";
+  $("m-ar0").value = "55667788";
+  $("m-nt1").value = "99aabbcc";
+  $("m-nr1").value = "ddeeff00";
+  $("m-ar1").value = "12345678";
+  $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+
+  await until(
+    () => $("manual-status").textContent.includes("222222222222"),
+    "manual recovery completed",
+  );
+  assert.equal($("results-body").querySelectorAll("tr").length, 1);
+  assert.equal(trCreations, 5);
+  assert.match($("results-summary").textContent, /1 unique key recovered across 1 row\./);
+  assert.doesNotMatch($("results-body").textContent, /111111111111/);
+
+  // Copy all should only contain the new batch's key (no stale keys from Batch 1)
+  $("copy-all-btn").click();
+  await until(() => copied.length === 1, "copy-all after manual batch");
+  assert.equal(copied[0], "222222222222");
+
+  // Batch 3: Second pasted batch replaces manual row cleanly
+  $("paste-log").value =
+    "Sec 4 key B cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678";
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+
+  await until(
+    () => $("paste-status").textContent.includes("Recovered 1 unique key"),
+    "batch 3 completed",
+  );
+  assert.equal($("results-body").querySelectorAll("tr").length, 1);
+  assert.equal(trCreations, 6);
+  assert.match($("results-body").textContent, /333333333333/);
+  assert.doesNotMatch($("results-body").textContent, /222222222222/);
+  $("copy-all-btn").click();
+  await until(() => copied.length === 2, "copy-all after batch 3");
+  assert.equal(copied[1], "333333333333");
 });
