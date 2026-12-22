@@ -938,6 +938,7 @@ test("setOverlay routes through shared announcePolite in both modal and inline m
     assert.equal(polite.getAttribute("role"), "status");
     assert.equal(polite.getAttribute("aria-live"), "polite");
     assert.equal(polite.getAttribute("aria-atomic"), "true");
+    await new Promise((r) => setTimeout(r, 70));
     assert.equal(polite.textContent, "Paused during transfer…");
 
     // Open modal: shared announcer mounts polite region inside <dialog> without local .live-modal-status
@@ -954,6 +955,7 @@ test("setOverlay routes through shared announcePolite in both modal and inline m
     assert.equal(modalStatus.getAttribute("aria-live"), "polite");
     assert.equal(modalStatus.getAttribute("aria-atomic"), "true");
     assert.equal(modalStatus.hidden, false);
+    await new Promise((r) => setTimeout(r, 70));
     assert.equal(modalStatus.textContent, "Connecting live screen…");
     // Shared body announcer must not be overwritten while modal is open
     assert.equal(polite.textContent, "Paused during transfer…");
@@ -1311,6 +1313,7 @@ test("copyPng writes PNG Blob via ClipboardItem, announces status, and handles u
     assert.equal(writtenItems.length, 1);
     assert.ok(writtenItems[0] instanceof FakeClipboardItem);
     assert.ok(writtenItems[0].items["image/png"] instanceof Blob);
+    await new Promise((r) => setTimeout(r, 70));
     assert.equal(
       window.document.getElementById("a11y-announce-polite")?.textContent,
       "Screenshot copied to clipboard.",
@@ -1329,6 +1332,7 @@ test("copyPng writes PNG Blob via ClipboardItem, announces status, and handles u
     const okModal = await remote.copyPng();
     assert.equal(okModal, true);
     assert.equal(writtenItems.length, 1);
+    await new Promise((r) => setTimeout(r, 70));
     assert.equal(modalStatus.textContent, "Screenshot copied to clipboard.");
 
     // 3. Clipboard write denied/rejected -> fallback message directing to Save PNG, no throw

@@ -2368,7 +2368,10 @@ test("/update/ announces #version-status and #screen-overlay via shared polite a
 
   const polite = $("a11y-announce-polite");
   assert.ok(polite, "shared polite announcer mounted");
-  assert.match(polite.textContent, /Update available: flpw-001 → flpw-002/);
+  await until(
+    () => /Update available: flpw-001 → flpw-002/.test(polite.textContent),
+    "initial version status announced",
+  );
 
   // Changing selected release updates #version-status and announces the new status
   $("release").value = "flpw-001";
@@ -3501,7 +3504,10 @@ test("release notes announce loading, loaded, empty, and HTTP 500 states with ar
   notesBox.open = true;
   notesBox.dispatchEvent(new window.Event("toggle"));
   assert.equal(notesBody.getAttribute("aria-busy"), "true");
-  assert.equal($("a11y-announce-polite")?.textContent, "Loading release notes…");
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "Loading release notes…",
+    "loading release notes announced",
+  );
 
   // 2. Successful load clears aria-busy, renders <h3> under step <h2>, and announces completion.
   resolveNotes();
@@ -3614,7 +3620,10 @@ test("release notes stay silent for stale tag, closed details, and dev channel r
   const notesBody = $("release-notes-body");
   notesBox.open = true;
   notesBox.dispatchEvent(new window.Event("toggle"));
-  assert.equal($("a11y-announce-polite")?.textContent, "Loading release notes…");
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "Loading release notes…",
+    "loading release notes announced",
+  );
 
   // Closing #release-notes clears aria-busy and suppresses announcement when the fetch settles.
   notesBox.open = false;
