@@ -29,6 +29,7 @@ static const char* const known_ext[] = {
     [ArchiveFileTypeNFC] = ".nfc",
     [ArchiveFileTypeSubGhz] = ".sub",
     [ArchiveFileTypeLFRFID] = ".rfid",
+    [ArchiveFileTypeLFRFIDT5577] = ".t5577",
     [ArchiveFileTypeInfrared] = ".ir",
     [ArchiveFileTypeSubghzPlaylist] = ".txt",
     [ArchiveFileTypeSubghzRemote] = ".txt",
@@ -48,6 +49,7 @@ static const char* const known_ext[] = {
     [ArchiveFileTypeProtoPirate] = ".psf",
     [ArchiveFileTypeUnknown] = "*",
     [ArchiveFileTypeAppOrJs] = ".fap|.js",
+    [ArchiveFileTypeLFRFIDOrT5577] = ".rfid|.t5577",
     [ArchiveFileTypeSetting] = "?",
     // clang-format on
 };
@@ -57,7 +59,7 @@ static const ArchiveFileTypeEnum known_type[] = {
     [ArchiveTabIButton] = ArchiveFileTypeIButton,
     [ArchiveTabNFC] = ArchiveFileTypeNFC,
     [ArchiveTabSubGhz] = ArchiveFileTypeSubGhz,
-    [ArchiveTabLFRFID] = ArchiveFileTypeLFRFID,
+    [ArchiveTabLFRFID] = ArchiveFileTypeLFRFIDOrT5577,
     [ArchiveTabInfrared] = ArchiveFileTypeInfrared,
     [ArchiveTabBadUsb] = ArchiveFileTypeBadUsb,
     [ArchiveTabU2f] = ArchiveFileTypeU2f,

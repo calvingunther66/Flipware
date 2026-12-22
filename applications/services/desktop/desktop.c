@@ -542,11 +542,6 @@ FuriPubSub* desktop_api_get_status_pubsub(Desktop* instance) {
     return instance->status_pubsub;
 }
 
-void desktop_api_reload_settings(Desktop* instance) {
-    furi_assert(instance);
-    view_dispatcher_send_custom_event(instance->view_dispatcher, DesktopGlobalReloadSettings);
-}
-
 void desktop_api_get_settings(Desktop* instance, DesktopSettings* settings) {
     furi_assert(instance);
     furi_assert(settings);

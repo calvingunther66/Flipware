@@ -29,6 +29,7 @@ import {
   drawRect,
   floodFill,
   createHistory,
+  renderPixelsToCanvas,
   rgbaToGrayscale,
   ditherThreshold,
   ditherFloydSteinberg,
@@ -737,6 +738,7 @@ test("/paint/ routes dither import confirmation to #a11y-announce-polite after c
     document.getElementById("paint-clear").click();
     const politeEl = document.getElementById("a11y-announce-polite");
     assert.ok(politeEl, "polite live region exists on document.body");
+    await new Promise((r) => setTimeout(r, 70));
     assert.equal(politeEl.textContent, "Canvas cleared");
 
     // Clicking apply when no dither preview exists closes without emitting a false import notice.
@@ -938,7 +940,7 @@ function dispatchPointer(window, target, type, x, y, pointerId = 1) {
   target.dispatchEvent(ev);
 }
 
-test("/paint/ scopes single-character shortcuts to #paint-canvas focus and announces changes", () => {
+test("/paint/ scopes single-character shortcuts to #paint-canvas focus and announces changes", async () => {
   const { window, document, ctrl, cleanup } = setupPaintDom({ serialSupported: false });
   try {
     const canvas = document.getElementById("paint-canvas");
@@ -988,6 +990,7 @@ test("/paint/ scopes single-character shortcuts to #paint-canvas focus and annou
       new window.KeyboardEvent("keydown", { key: "l", bubbles: true, cancelable: true }),
     );
     assert.equal(ctrl.getTool(), "line");
+    await new Promise((r) => setTimeout(r, 70));
     assert.equal(
       document.getElementById("a11y-announce-polite")?.textContent,
       "Line tool selected",
@@ -1638,6 +1641,13 @@ test("/paint/ shows draft recovery banner on reload, restores with undo history,
         "pagehide before user edits does not clobber stored draft",
       );
 
+      ctrl.exportXbm();
+      assert.equal(
+        window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+        savedRaw,
+        "exporting while the recovery banner is unanswered keeps the stored draft",
+      );
+
       // Click Restore draft
       const restoreBtn = document.getElementById("paint-draft-restore");
       restoreBtn.focus();
@@ -1649,6 +1659,7 @@ test("/paint/ shows draft recovery banner on reload, restores with undo history,
         false,
         "restore pushes an undoable history entry",
       );
+      await new Promise((r) => setTimeout(r, 70));
       assert.equal(
         document.getElementById("a11y-announce-polite")?.textContent,
         "Draft restored onto canvas",
@@ -1679,6 +1690,7 @@ test("/paint/ shows draft recovery banner on reload, restores with undo history,
         "stored draft removed",
       );
       assert.equal(ctrl.isDirty(), false);
+      await new Promise((r) => setTimeout(r, 70));
       assert.equal(
         document.getElementById("a11y-announce-polite")?.textContent,
         "Saved draft discarded",
@@ -1785,6 +1797,148 @@ test("/paint/ guards navigation with beforeunload when dirty and clears on expor
     assert.equal(fireBeforeUnload(), false, "destroy removes beforeunload listener");
   } finally {
     cleanup();
+  }
+});
+
+test("/paint/ clears saved draft on export, prevents lifecycle re-save, and resumes autosave on new edits", async () => {
+  const exporters = [
+    { name: "exportPng(1)", run: (ctrl) => ctrl.exportPng(1) },
+    { name: "exportPng(4)", run: (ctrl) => ctrl.exportPng(4) },
+    { name: "exportXbm", run: (ctrl) => ctrl.exportXbm() },
+    { name: "exportBm", run: (ctrl) => ctrl.exportBm() },
+  ];
+
+  for (const exporter of exporters) {
+    let persistedAfterLeave = null;
+    {
+      const { window, document, ctrl, cleanup } = setupPaintDom({ autosaveDebounceMs: 25 });
+      try {
+        window.HTMLCanvasElement.prototype.toDataURL = () => "data:image/png;base64,AA==";
+
+        const buf = createPixelBuffer();
+        drawRect(buf, 2, 2, 10, 10, 1);
+        ctrl.setPixels(buf);
+        ctrl.flushAutosave();
+        assert.ok(
+          window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+          `${exporter.name}: draft exists in localStorage before export`,
+        );
+
+        // Make one more edit with a pending debounce timer to verify timer cancellation
+        const canvas = document.getElementById("paint-canvas");
+        canvas.focus();
+        canvas.dispatchEvent(
+          new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+        );
+        assert.equal(ctrl.isDirty(), true);
+
+        exporter.run(ctrl);
+        assert.equal(ctrl.isDirty(), false, `${exporter.name}: clears dirty flag`);
+        assert.equal(
+          window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+          null,
+          `${exporter.name}: clears saved draft from localStorage`,
+        );
+
+        // Wait past debounce window to ensure cancelled timer does not re-write draft
+        await new Promise((r) => setTimeout(r, 40));
+        assert.equal(
+          window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+          null,
+          `${exporter.name}: cancelled autosave timer does not re-save draft`,
+        );
+
+        // Lifecycle flushes after export must not re-save the exported canvas
+        Object.defineProperty(document, "visibilityState", {
+          value: "hidden",
+          configurable: true,
+        });
+        document.dispatchEvent(new window.Event("visibilitychange"));
+        window.dispatchEvent(new window.Event("pagehide"));
+        persistedAfterLeave = window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY);
+        assert.equal(
+          persistedAfterLeave,
+          null,
+          `${exporter.name}: pagehide and hidden visibilitychange do not re-save draft`,
+        );
+      } finally {
+        cleanup();
+      }
+    }
+
+    // Simulated reload: no draft banner should appear
+    {
+      const { window, document, cleanup } = setupPaintDom({
+        initialDraft: persistedAfterLeave ?? undefined,
+        autosaveDebounceMs: 0,
+      });
+      try {
+        assert.equal(
+          window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+          null,
+          `${exporter.name}: localStorage remains empty on reload`,
+        );
+        assert.equal(
+          document.getElementById("paint-draft-banner").hidden,
+          true,
+          `${exporter.name}: draft recovery banner stays hidden on reload`,
+        );
+      } finally {
+        cleanup();
+      }
+    }
+  }
+
+  // Subsequent edit after export sets isDirty and hasLocalEdits again so autosave persists new work,
+  // and a failed PNG export (empty dataUrl) preserves the draft state.
+  {
+    const { window, document, ctrl, cleanup } = setupPaintDom({ autosaveDebounceMs: 0 });
+    try {
+      window.HTMLCanvasElement.prototype.toDataURL = () => "data:image/png;base64,AA==";
+
+      const canvas = document.getElementById("paint-canvas");
+      canvas.focus();
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+      );
+      assert.ok(window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY));
+
+      ctrl.exportXbm();
+      assert.equal(ctrl.isDirty(), false);
+      assert.equal(window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY), null);
+
+      // Make a new edit after export
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+      );
+      assert.equal(ctrl.isDirty(), true, "new edit after export marks canvas dirty again");
+      const savedAfterNewEdit = window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY);
+      assert.ok(savedAfterNewEdit, "new edit after export persists a fresh draft");
+
+      // Failed PNG export (empty dataUrl) must preserve dirty state and stored draft
+      window.HTMLCanvasElement.prototype.toDataURL = () => "";
+      assert.equal(ctrl.exportPng(1), "");
+      assert.equal(ctrl.isDirty(), true, "failed PNG export keeps dirty flag");
+      assert.equal(
+        window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+        savedAfterNewEdit,
+        "failed PNG export preserves saved draft",
+      );
+
+      // Clear canvas and undo-to-blank still remove stored draft even when isDirty becomes false
+      document.getElementById("paint-clear").click();
+      assert.equal(ctrl.isDirty(), false);
+      assert.equal(
+        window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+        null,
+        "clearing canvas removes saved draft",
+      );
+    } finally {
+      cleanup();
+    }
   }
 });
 
@@ -1989,5 +2143,266 @@ test("/paint/ preserves keyboard focus across zoom limits, undo/redo limits, dis
     );
   } finally {
     cleanup();
+  }
+});
+
+test("renderPixelsToCanvas reuses ImageData per context and clears previously dark pixels when redrawn blank", () => {
+  let createImageDataCalls = 0;
+  let putImageDataCalls = 0;
+  let lastImg = null;
+  const ctx = {
+    createImageData(w, h) {
+      createImageDataCalls++;
+      return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+    },
+    putImageData(img) {
+      putImageDataCalls++;
+      lastImg = img;
+    },
+  };
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext(type) {
+      return type === "2d" ? ctx : null;
+    },
+  };
+
+  const darkPixels = createPixelBuffer();
+  setPixel(darkPixels, 0, 0, 1);
+  setPixel(darkPixels, SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1, 1);
+
+  assert.equal(renderPixelsToCanvas(canvas, darkPixels), true);
+  assert.equal(createImageDataCalls, 1);
+  assert.equal(putImageDataCalls, 1);
+  assert.deepEqual(Array.from(lastImg.data.subarray(0, 4)), [0x11, 0x11, 0x11, 0xff]);
+  const lastOff = (SCREEN_WIDTH * SCREEN_HEIGHT - 1) * 4;
+  assert.deepEqual(
+    Array.from(lastImg.data.subarray(lastOff, lastOff + 4)),
+    [0x11, 0x11, 0x11, 0xff],
+  );
+
+  // Redraw with all-blank pixels and bg=null: reuses ImageData and zeroes previously dark pixels
+  const blankPixels = createPixelBuffer();
+  assert.equal(renderPixelsToCanvas(canvas, blankPixels), true);
+  assert.equal(createImageDataCalls, 1, "ImageData is reused when dimensions match");
+  assert.equal(putImageDataCalls, 2);
+  assert.deepEqual(
+    Array.from(lastImg.data.subarray(0, 4)),
+    [0, 0, 0, 0],
+    "top-left dark pixel is cleared to transparent",
+  );
+  assert.deepEqual(
+    Array.from(lastImg.data.subarray(lastOff, lastOff + 4)),
+    [0, 0, 0, 0],
+    "bottom-right dark pixel is cleared to transparent",
+  );
+
+  // Dimension change allocates a new ImageData matching the new size
+  const smallPixels = createPixelBuffer(16, 8);
+  assert.equal(renderPixelsToCanvas(canvas, smallPixels, { width: 16, height: 8 }), true);
+  assert.equal(createImageDataCalls, 2, "new ImageData is allocated when dimensions change");
+  assert.equal(lastImg.width, 16);
+  assert.equal(lastImg.height, 8);
+});
+
+test("applyDither with reusable work and out buffers produces bit-identical output across all DITHER_MODES", () => {
+  const len = SCREEN_WIDTH * SCREEN_HEIGHT;
+  const gradient = new Float32Array(len);
+  for (let y = 0; y < SCREEN_HEIGHT; y++) {
+    for (let x = 0; x < SCREEN_WIDTH; x++) {
+      gradient[y * SCREEN_WIDTH + x] = (x + y * 2) % 256;
+    }
+  }
+
+  const work = new Float32Array(len);
+  const out = new Uint8Array(len);
+
+  for (const mode of DITHER_MODES) {
+    for (const threshold of [64, 128, 192]) {
+      for (const invert of [false, true]) {
+        work.fill(999);
+        out.fill(0xff);
+        const reused = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, threshold, {
+          invert,
+          work,
+          out,
+        });
+        const fresh = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, threshold, {
+          invert,
+        });
+        assert.equal(reused, out, `${mode} returns the provided out buffer`);
+        assert.deepEqual(
+          reused,
+          fresh,
+          `${mode} (t=${threshold}, invert=${invert}) matches fresh allocation bit-for-bit`,
+        );
+      }
+    }
+  }
+});
+
+test("/paint/ coalesces burst dither threshold input to one animation frame, flushes on apply, and cancels on invert/close", () => {
+  const dom = new JSDOM(paintHtml, { url: "https://flipware-fw.dev/paint/" });
+  const { window } = dom;
+  const { document } = window;
+
+  let previewCreateImageDataCalls = 0;
+  let previewPutImageDataCalls = 0;
+  const ctxMap = new WeakMap();
+
+  window.HTMLCanvasElement.prototype.getContext = function getContext(type) {
+    if (type !== "2d") return null;
+    let ctx = ctxMap.get(this);
+    if (!ctx) {
+      const isPreview = Boolean(this.dataset?.ditherCanvas);
+      ctx = {
+        createImageData(w, h) {
+          if (isPreview) previewCreateImageDataCalls++;
+          return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+        },
+        putImageData() {
+          if (isPreview) previewPutImageDataCalls++;
+        },
+      };
+      ctxMap.set(this, ctx);
+    }
+    return ctx;
+  };
+
+  let nextRafId = 1;
+  const rafQueue = new Map();
+  window.requestAnimationFrame = (cb) => {
+    const id = nextRafId++;
+    rafQueue.set(id, cb);
+    return id;
+  };
+  window.cancelAnimationFrame = (id) => {
+    rafQueue.delete(id);
+  };
+  const flushRaf = () => {
+    const entries = [...rafQueue.entries()];
+    rafQueue.clear();
+    for (const [, cb] of entries) cb(0);
+  };
+
+  // Newly mounted live regions also use two animation frames, so run those out and check that no
+  // preview was drawn, instead of expecting an empty queue.
+  const assertNoPreviewFrame = (message) => {
+    const before = previewPutImageDataCalls;
+    flushRaf();
+    flushRaf();
+    assert.equal(previewPutImageDataCalls, before, message);
+    assert.equal(rafQueue.size, 0, message);
+  };
+
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
+  Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement });
+
+  const ctrl = initPaintPage(document, {
+    win: window,
+    nav: window.navigator,
+    throttleMs: 0,
+  });
+
+  try {
+    const rgba = new Uint8ClampedArray(SCREEN_WIDTH * SCREEN_HEIGHT * 4);
+    for (let y = 0; y < SCREEN_HEIGHT; y++) {
+      for (let x = 0; x < SCREEN_WIDTH; x++) {
+        const v = Math.round((x / (SCREEN_WIDTH - 1)) * 255);
+        const off = (y * SCREEN_WIDTH + x) * 4;
+        rgba[off] = v;
+        rgba[off + 1] = v;
+        rgba[off + 2] = v;
+        rgba[off + 3] = 255;
+      }
+    }
+    const gray = rgbaToGrayscale(rgba, SCREEN_WIDTH, SCREEN_HEIGHT);
+
+    // Opening the dialog renders all 8 previews synchronously
+    ctrl.openDitherWithRgba(rgba);
+    assert.equal(previewCreateImageDataCalls, DITHER_MODES.length);
+    assert.equal(previewPutImageDataCalls, DITHER_MODES.length);
+    assertNoPreviewFrame("opening leaves no preview frame pending");
+
+    previewCreateImageDataCalls = 0;
+    previewPutImageDataCalls = 0;
+
+    // Burst slider input events update readout immediately and coalesce into 1 rAF
+    const slider = document.getElementById("dither-threshold");
+    const sliderVal = document.getElementById("dither-threshold-val");
+    for (const val of ["40", "80", "120", "160", "200"]) {
+      slider.value = val;
+      slider.dispatchEvent(new window.Event("input", { bubbles: true }));
+      assert.equal(sliderVal.textContent, val, "threshold readout updates immediately");
+    }
+    assert.equal(rafQueue.size, 1, "burst input events schedule only one animation frame");
+    assert.equal(previewPutImageDataCalls, 0, "preview canvases do not redraw before rAF fires");
+
+    flushRaf();
+    assert.equal(
+      previewPutImageDataCalls,
+      DITHER_MODES.length,
+      "single animation frame renders each preview once",
+    );
+    assert.equal(
+      previewCreateImageDataCalls,
+      0,
+      "ImageData buffers are reused with zero allocations after warm-up",
+    );
+
+    // Clicking apply while a frame is pending flushes synchronously before copying pixels
+    previewPutImageDataCalls = 0;
+    document.querySelector('.paint-dither-card[data-dither="threshold"]').click();
+    slider.value = "240";
+    slider.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.equal(rafQueue.size, 1);
+    assert.equal(previewPutImageDataCalls, 0);
+
+    document.getElementById("dither-apply").click();
+    assertNoPreviewFrame("apply cancels/flushes pending animation frame");
+    assert.equal(previewPutImageDataCalls, DITHER_MODES.length, "apply flushes pending render");
+    assert.deepEqual(
+      ctrl.getPixels(),
+      applyDither("threshold", gray, SCREEN_WIDTH, SCREEN_HEIGHT, 240),
+      "applied pixels reflect the flushed threshold value",
+    );
+
+    // Changing invert cancels any pending frame and renders immediately
+    ctrl.openDitherWithRgba(rgba);
+    assertNoPreviewFrame("reopening leaves no preview frame pending");
+    previewPutImageDataCalls = 0;
+    slider.value = "64";
+    slider.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.equal(rafQueue.size, 1);
+
+    const invertInput = document.getElementById("dither-invert");
+    invertInput.checked = true;
+    invertInput.dispatchEvent(new window.Event("change", { bubbles: true }));
+    assertNoPreviewFrame("invert change cancels pending animation frame");
+    assert.equal(
+      previewPutImageDataCalls,
+      DITHER_MODES.length,
+      "invert change renders immediately",
+    );
+
+    // Closing the dialog cancels any pending frame without rendering
+    previewPutImageDataCalls = 0;
+    slider.value = "96";
+    slider.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.equal(rafQueue.size, 1);
+    document.getElementById("dither-cancel").click();
+    assertNoPreviewFrame("closing dialog cancels pending animation frame");
+    assert.equal(previewPutImageDataCalls, 0, "closing dialog does not render pending frame");
+  } finally {
+    ctrl?.destroy();
+    window.close();
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.HTMLElement = prev.HTMLElement;
   }
 });

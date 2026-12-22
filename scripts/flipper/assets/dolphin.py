@@ -1,14 +1,29 @@
-import multiprocessing
+import concurrent.futures
 import logging
 import os
 from collections import Counter
 
 from flipper.utils.fff import FlipperFormatFile
 from flipper.utils.templite import Templite
-from .icon import ImageTools, file2image
+from .icon import file2image
 
 
-def _convert_image_to_bm(pair: set):
+def _worker_count(task_count: int) -> int:
+    return min(os.cpu_count() or 1, task_count)
+
+
+def _map_parallel(func, items: list):
+    if not items:
+        return []
+    workers = _worker_count(len(items))
+    if workers <= 1:
+        return [func(item) for item in items]
+    chunksize = max(1, len(items) // (workers * 4))
+    with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as executor:
+        return list(executor.map(func, items, chunksize=chunksize))
+
+
+def _convert_image_to_bm(pair: tuple[str, str]):
     source_filename, destination_filename = pair
     image = file2image(source_filename)
     image.write(destination_filename)
@@ -180,7 +195,7 @@ class DolphinBubbleAnimation:
             if bubbles_in_slots[slot] != 0:
                 bubble["_NextBubbleIndex"] = bubble_index + 1
 
-    def save(self, output_directory: str):
+    def _prepare_save_tasks(self, output_directory: str) -> list[tuple[str, str]]:
         animation_directory = os.path.join(output_directory, self.name)
         os.makedirs(animation_directory, exist_ok=True)
         meta_filename = os.path.join(animation_directory, "meta.txt")
@@ -218,25 +233,17 @@ class DolphinBubbleAnimation:
 
         file.save(meta_filename)
 
-        to_pack = []
-        for index, frame in enumerate(self.frames):
-            to_pack.append(
-                (frame, os.path.join(animation_directory, f"frame_{index}.bm"))
-            )
+        return [
+            (frame, os.path.join(animation_directory, f"frame_{index}.bm"))
+            for index, frame in enumerate(self.frames)
+        ]
 
-        if ImageTools.is_processing_slow():
-            pool = multiprocessing.Pool()
-            pool.map(_convert_image_to_bm, to_pack)
-        else:
-            for image in to_pack:
-                _convert_image_to_bm(image)
+    def save(self, output_directory: str):
+        to_pack = self._prepare_save_tasks(output_directory)
+        _map_parallel(_convert_image_to_bm, to_pack)
 
     def process(self):
-        if ImageTools.is_processing_slow():
-            pool = multiprocessing.Pool()
-            self.frames = pool.map(_convert_image, self.frames)
-        else:
-            self.frames = list(_convert_image(frame) for frame in self.frames)
+        self.frames = _map_parallel(_convert_image, self.frames)
 
 
 class DolphinManifest:
@@ -302,9 +309,16 @@ class DolphinManifest:
             file.write(output)
 
     def save2code(self, output_directory: str, symbol_name: str):
-        # Process frames
+        # Process all frames across all animations in a single bounded worker pool
+        all_frames = [
+            frame for animation in self.animations for frame in animation.frames
+        ]
+        converted_frames = _map_parallel(_convert_image, all_frames)
+        offset = 0
         for animation in self.animations:
-            animation.process()
+            count = len(animation.frames)
+            animation.frames = converted_frames[offset : offset + count]
+            offset += count
 
         # Prepare substitution data
         for animation in self.animations:
@@ -331,6 +345,7 @@ class DolphinManifest:
         file.setHeader(self.FILE_TYPE, self.FILE_VERSION)
         file.writeEmptyLine()
 
+        to_pack: list[tuple[str, str]] = []
         for animation in self.animations:
             file.writeKey("Name", animation.name)
             file.writeKey("Min butthurt", animation.min_butthurt)
@@ -340,8 +355,9 @@ class DolphinManifest:
             file.writeKey("Weight", animation.weight)
             file.writeEmptyLine()
 
-            animation.save(output_directory)
+            to_pack.extend(animation._prepare_save_tasks(output_directory))
 
+        _map_parallel(_convert_image_to_bm, to_pack)
         file.save(manifest_filename)
 
     def save(self, output_directory: str, symbol_name: str):

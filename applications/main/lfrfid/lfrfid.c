@@ -232,7 +232,17 @@ int32_t lfrfid_app(char* args) {
             dolphin_deed(DolphinDeedRfidEmulate);
         } else {
             furi_string_set(app->file_path, args);
-            if(lfrfid_load_key_data(app, app->file_path, true)) {
+            if(furi_string_end_withi(app->file_path, LFRFID_APP_T5577_DUMP_EXTENSION)) {
+                if(lfrfid_t5577_dump_load(&app->t5577_dump, furi_string_get_cstr(app->file_path))) {
+                    path_extract_filename(app->file_path, app->file_name, true);
+                    view_dispatcher_attach_to_gui(
+                        app->view_dispatcher, app->gui, ViewDispatcherTypeFullscreen);
+                    scene_manager_next_scene(app->scene_manager, LfRfidSceneT5577DumpView);
+                } else {
+                    dialog_message_show_storage_error(app->dialogs, "Invalid T5577\ndump file");
+                    view_dispatcher_stop(app->view_dispatcher);
+                }
+            } else if(lfrfid_load_key_data(app, app->file_path, true)) {
                 view_dispatcher_attach_to_gui(
                     app->view_dispatcher, app->gui, ViewDispatcherTypeFullscreen);
                 app->fav_timeout = is_favorite;

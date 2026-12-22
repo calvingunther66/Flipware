@@ -45,7 +45,9 @@ export function buildSnippet(text, terms, maxLen = 170) {
   return slice;
 }
 
-export function searchDocs(entries, query, { category = "All", limit = 12 } = {}) {
+const DEFAULT_QUERY_LIMIT = 12;
+
+export function searchDocs(entries, query, { category = "All", limit = DEFAULT_QUERY_LIMIT } = {}) {
   const list = Array.isArray(entries) ? entries : [];
   const terms = tokenizeQuery(query);
   const filtered =
@@ -53,7 +55,7 @@ export function searchDocs(entries, query, { category = "All", limit = 12 } = {}
 
   if (terms.length === 0) {
     if (category && category !== "All") {
-      return filtered.slice(0, limit).map((entry) => ({
+      return filtered.map((entry) => ({
         entry,
         score: 1,
         matchedHeading: null,
@@ -71,32 +73,96 @@ export function searchDocs(entries, query, { category = "All", limit = 12 } = {}
     const summaryLower = String(entry.summary || "").toLowerCase();
     const excerptLower = String(entry.excerpt || "").toLowerCase();
     const categoryLower = String(entry.category || "").toLowerCase();
+    const sections =
+      Array.isArray(entry.sections) && entry.sections.length > 0 ? entry.sections : null;
     const headings = Array.isArray(entry.headings) ? entry.headings : [];
-    const headingsLower = headings.map((h) => ({
-      heading: h,
-      lower: String(h.text || "").toLowerCase(),
-    }));
+    const headingsLower = !sections
+      ? headings.map((h) => ({
+          heading: h,
+          lower: String(h.text || "").toLowerCase(),
+        }))
+      : [];
 
     let score = 0;
     let matchedTerms = 0;
     let matchedHeading = null;
+    let bestSection = null;
+    let bestSectionMatchedTerms = 0;
+    let bestSectionScore = 0;
+    let bestSectionExcerptHit = false;
 
     if (titleLower === fullQuery) score += 120;
     else if (titleLower.startsWith(fullQuery)) score += 70;
     else if (titleLower.includes(fullQuery)) score += 45;
 
-    for (const term of terms) {
+    let sectionTermHits = null;
+    if (sections) {
+      sectionTermHits = new Array(terms.length).fill(false);
+      for (const sec of sections) {
+        const secTextLower = String(sec.text || "").toLowerCase();
+        const secExcerptLower = String(sec.excerpt || "").toLowerCase();
+        let secScore = 0;
+        let secMatched = 0;
+        let secExcerptHit = false;
+
+        if (secTextLower) {
+          if (secTextLower === fullQuery) secScore += 30;
+          else if (secTextLower.includes(fullQuery)) secScore += 16;
+        }
+        if (secExcerptLower && terms.length > 1 && secExcerptLower.includes(fullQuery)) {
+          secScore += 10;
+        }
+
+        for (let i = 0; i < terms.length; i++) {
+          const term = terms[i];
+          let hit = false;
+          if (secTextLower && secTextLower.includes(term)) {
+            secScore += 18;
+            hit = true;
+          }
+          if (secExcerptLower && secExcerptLower.includes(term)) {
+            secScore += 8;
+            hit = true;
+            secExcerptHit = true;
+          }
+          if (hit) {
+            secMatched++;
+            sectionTermHits[i] = true;
+          }
+        }
+
+        if (
+          secScore > 0 &&
+          (secMatched > bestSectionMatchedTerms ||
+            (secMatched === bestSectionMatchedTerms && secScore > bestSectionScore))
+        ) {
+          bestSection = sec;
+          bestSectionMatchedTerms = secMatched;
+          bestSectionScore = secScore;
+          bestSectionExcerptHit = secExcerptHit;
+        }
+      }
+    }
+
+    for (let i = 0; i < terms.length; i++) {
+      const term = terms[i];
       let termHit = false;
       if (titleLower.includes(term)) {
         score += titleLower.startsWith(term) ? 35 : 25;
         termHit = true;
       }
-      for (const h of headingsLower) {
-        if (h.lower.includes(term)) {
-          score += 18;
-          if (!matchedHeading) matchedHeading = h.heading;
+      if (sections) {
+        if (sectionTermHits[i]) {
           termHit = true;
-          break;
+        }
+      } else {
+        for (const h of headingsLower) {
+          if (h.lower.includes(term)) {
+            score += 18;
+            if (!matchedHeading) matchedHeading = h.heading;
+            termHit = true;
+            break;
+          }
         }
       }
       if (summaryLower.includes(term)) {
@@ -116,10 +182,24 @@ export function searchDocs(entries, query, { category = "All", limit = 12 } = {}
 
     if (matchedTerms < terms.length) continue;
 
-    const snippetSource =
-      terms.some((t) => summaryLower.includes(t)) && !terms.every((t) => excerptLower.includes(t))
-        ? entry.summary
-        : entry.excerpt || entry.summary;
+    if (bestSection) {
+      score += bestSectionScore;
+      if (bestSection.id && bestSection.text) {
+        matchedHeading = { id: bestSection.id, text: bestSection.text };
+      }
+    }
+
+    let snippetSource;
+    if (bestSection && bestSection.excerpt && bestSectionExcerptHit) {
+      snippetSource = bestSection.excerpt;
+    } else if (bestSection && bestSection.excerpt && !terms.some((t) => summaryLower.includes(t))) {
+      snippetSource = bestSection.excerpt;
+    } else {
+      snippetSource =
+        terms.some((t) => summaryLower.includes(t)) && !terms.every((t) => excerptLower.includes(t))
+          ? entry.summary
+          : entry.excerpt || entry.summary;
+    }
 
     results.push({
       entry,
@@ -130,7 +210,7 @@ export function searchDocs(entries, query, { category = "All", limit = 12 } = {}
   }
 
   results.sort((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title));
-  return results.slice(0, limit);
+  return Number.isFinite(limit) ? results.slice(0, limit) : results;
 }
 
 function appendHighlightedText(doc, parent, text, terms) {
@@ -195,6 +275,8 @@ export function initDocsPage(doc = document, opts = {}) {
   let activeCategory = "All";
   let cachedEntries = Array.isArray(opts.entries) ? opts.entries : null;
   let loadPromise = null;
+  let showAllResults = false;
+  let searchSeq = 0;
 
   async function ensureIndex() {
     if (cachedEntries) return cachedEntries;
@@ -207,20 +289,21 @@ export function initDocsPage(doc = document, opts = {}) {
           const data = await res.json();
           return Array.isArray(data?.entries) ? data.entries : [];
         });
-      loadPromise = loader()
+      loadPromise = Promise.resolve()
+        .then(() => loader())
         .then((entries) => {
-          cachedEntries = entries;
-          return entries;
+          cachedEntries = Array.isArray(entries) ? entries : [];
+          return cachedEntries;
         })
-        .catch(() => {
+        .catch((err) => {
           loadPromise = null;
-          return [];
+          throw err;
         });
     }
     return loadPromise;
   }
 
-  function renderResults(matches, query) {
+  function renderResults(matches, query, { error = null } = {}) {
     if (!resultsEl) return;
     const trimmed = String(query ?? "").trim();
     const shouldShow = trimmed.length > 0 || activeCategory !== "All";
@@ -236,18 +319,6 @@ export function initDocsPage(doc = document, opts = {}) {
 
     const header = doc.createElement("div");
     header.className = "docs-results-header";
-    const summaryText =
-      matches.length === 0
-        ? trimmed
-          ? `No documentation results for "${trimmed}"`
-          : `No documentation entries in ${activeCategory}`
-        : trimmed
-          ? `${matches.length} ${matches.length === 1 ? "result" : "results"} for "${trimmed}"`
-          : `${matches.length} ${activeCategory} ${matches.length === 1 ? "entry" : "entries"}`;
-
-    const countSpan = doc.createElement("span");
-    countSpan.textContent = summaryText;
-    header.append(countSpan);
 
     const clearBtn = doc.createElement("button");
     clearBtn.type = "button";
@@ -256,12 +327,63 @@ export function initDocsPage(doc = document, opts = {}) {
     clearBtn.addEventListener("click", () => {
       if (input) input.value = "";
       activeCategory = "All";
+      showAllResults = false;
+      searchSeq++;
       syncCategoryButtons();
       renderResults([], "");
       announcePolite("Search cleared");
       if (input) input.focus();
     });
-    header.append(clearBtn);
+
+    if (error) {
+      const errorTitle = "Could not load search index";
+      const countSpan = doc.createElement("span");
+      countSpan.textContent = errorTitle;
+      header.append(countSpan, clearBtn);
+      resultsEl.append(header);
+
+      const errorBox = doc.createElement("div");
+      errorBox.className = "docs-results-error";
+
+      const errorMsg = doc.createElement("p");
+      errorMsg.className = "docs-results-error-msg";
+      errorMsg.textContent =
+        "Unable to load the documentation search index. Check your connection and try again.";
+
+      const retryBtn = doc.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "btn-inline docs-results-retry";
+      retryBtn.textContent = "Retry";
+      retryBtn.addEventListener("click", () => {
+        retryBtn.disabled = true;
+        loadPromise = null;
+        cachedEntries = null;
+        void runSearch();
+      });
+
+      errorBox.append(errorMsg, retryBtn);
+      resultsEl.append(errorBox);
+      announcePolite(`${errorTitle}. Check your connection and try again.`, { debounceMs: 0 });
+      return;
+    }
+
+    const isCapped = trimmed.length > 0 && !showAllResults && matches.length > DEFAULT_QUERY_LIMIT;
+    const visibleMatches = isCapped ? matches.slice(0, DEFAULT_QUERY_LIMIT) : matches;
+
+    const summaryText =
+      matches.length === 0
+        ? trimmed
+          ? `No documentation results for "${trimmed}"`
+          : `No documentation entries in ${activeCategory}`
+        : trimmed
+          ? isCapped
+            ? `Showing ${visibleMatches.length} of ${matches.length} results for "${trimmed}"`
+            : `${matches.length} ${matches.length === 1 ? "result" : "results"} for "${trimmed}"`
+          : `${matches.length} ${activeCategory} ${matches.length === 1 ? "entry" : "entries"}`;
+
+    const countSpan = doc.createElement("span");
+    countSpan.textContent = summaryText;
+    header.append(countSpan, clearBtn);
     resultsEl.append(header);
 
     if (matches.length === 0) {
@@ -276,7 +398,7 @@ export function initDocsPage(doc = document, opts = {}) {
     const ul = doc.createElement("ul");
     ul.className = "docs-results-list";
 
-    for (const match of matches) {
+    for (const match of visibleMatches) {
       const { entry, matchedHeading, snippet } = match;
       const li = doc.createElement("li");
       li.className = "docs-result-item";
@@ -325,19 +447,45 @@ export function initDocsPage(doc = document, opts = {}) {
     }
 
     resultsEl.append(ul);
+
+    if (isCapped) {
+      const footer = doc.createElement("div");
+      footer.className = "docs-results-footer";
+      const moreBtn = doc.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "btn-inline docs-results-more";
+      moreBtn.textContent = `Show all (${matches.length})`;
+      moreBtn.addEventListener("click", () => {
+        showAllResults = true;
+        renderResults(matches, query);
+      });
+      footer.append(moreBtn);
+      resultsEl.append(footer);
+    }
+
     announcePolite(summaryText, { debounceMs: 120 });
   }
 
   async function runSearch() {
     if (!input) return;
     const query = input.value;
+    const seq = ++searchSeq;
     if (!query.trim() && activeCategory === "All") {
       renderResults([], "");
       return;
     }
-    const entries = await ensureIndex();
-    const matches = searchDocs(entries, query, { category: activeCategory });
-    renderResults(matches, query);
+    try {
+      const entries = await ensureIndex();
+      if (seq !== searchSeq) return;
+      const matches = searchDocs(entries, query, {
+        category: activeCategory,
+        limit: Number.POSITIVE_INFINITY,
+      });
+      renderResults(matches, query);
+    } catch (err) {
+      if (seq !== searchSeq) return;
+      renderResults([], query, { error: err instanceof Error ? err : new Error(String(err)) });
+    }
   }
 
   function syncCategoryButtons() {
@@ -349,9 +497,10 @@ export function initDocsPage(doc = document, opts = {}) {
 
   if (input) {
     input.addEventListener("focus", () => {
-      void ensureIndex();
+      void ensureIndex().catch(() => {});
     });
     input.addEventListener("input", () => {
+      showAllResults = false;
       void runSearch();
     });
     input.addEventListener("keydown", (e) => {
@@ -360,6 +509,8 @@ export function initDocsPage(doc = document, opts = {}) {
           e.preventDefault();
           input.value = "";
           activeCategory = "All";
+          showAllResults = false;
+          searchSeq++;
           syncCategoryButtons();
           renderResults([], "");
           announcePolite("Search cleared");
@@ -373,6 +524,7 @@ export function initDocsPage(doc = document, opts = {}) {
   for (const btn of filterBtns) {
     btn.addEventListener("click", () => {
       activeCategory = btn.getAttribute("data-docs-category") || "All";
+      showAllResults = false;
       syncCategoryButtons();
       void runSearch();
     });
@@ -391,7 +543,7 @@ export function initDocsPage(doc = document, opts = {}) {
       if (doc.activeElement !== input && !isEditableElement(doc.activeElement)) {
         e.preventDefault();
         input.focus();
-        void ensureIndex();
+        void ensureIndex().catch(() => {});
       }
     }
   });

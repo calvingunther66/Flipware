@@ -24,6 +24,7 @@ typedef enum {
 typedef struct Storage Storage;
 typedef struct File File;
 
+FS_Error storage_sd_status(Storage* storage);
 bool storage_file_exists(Storage* storage, const char* path);
 File* storage_file_alloc(Storage* storage);
 void storage_file_free(File* file);

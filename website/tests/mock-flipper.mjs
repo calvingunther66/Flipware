@@ -199,6 +199,24 @@ export class MockFlipper {
             String(this.opts.firmware_api_minor ?? this.opts.firmwareApiMinor),
           ],
         ];
+        if (this.opts.hardwareModel) kv.push(["hardware_model", String(this.opts.hardwareModel)]);
+        if (this.opts.hardwareUid) kv.push(["hardware_uid", String(this.opts.hardwareUid)]);
+        if (this.opts.hardwareVer !== undefined)
+          kv.push(["hardware_ver", String(this.opts.hardwareVer)]);
+        if (this.opts.hardwareBody !== undefined)
+          kv.push(["hardware_body", String(this.opts.hardwareBody)]);
+        if (this.opts.hardwareConnect !== undefined)
+          kv.push(["hardware_connect", String(this.opts.hardwareConnect)]);
+        if (this.opts.hardwareRegionProvisioned)
+          kv.push(["hardware_region_provisioned", String(this.opts.hardwareRegionProvisioned)]);
+        if (this.opts.firmwareCommit)
+          kv.push(["firmware_commit", String(this.opts.firmwareCommit)]);
+        if (this.opts.firmwareCommitDirty !== undefined)
+          kv.push(["firmware_commit_dirty", String(this.opts.firmwareCommitDirty)]);
+        if (this.opts.firmwareBranch)
+          kv.push(["firmware_branch", String(this.opts.firmwareBranch)]);
+        if (this.opts.firmwareOriginGit)
+          kv.push(["firmware_origin_git", String(this.opts.firmwareOriginGit)]);
         if (this.opts.firmwareBuildDate)
           kv.push(["firmware_build_date", this.opts.firmwareBuildDate]);
         if (this.opts.radioAlive === true) {
@@ -211,6 +229,14 @@ export class MockFlipper {
           );
         } else if (this.opts.radioAlive === false) {
           kv.push(["radio_alive", "false"]);
+        }
+        if (this.opts.extraDeviceInfo && typeof this.opts.extraDeviceInfo === "object") {
+          const entries = Array.isArray(this.opts.extraDeviceInfo)
+            ? this.opts.extraDeviceInfo
+            : Object.entries(this.opts.extraDeviceInfo);
+          for (const [k, v] of entries) {
+            kv.push([String(k), String(v)]);
+          }
         }
         kv.forEach(([key, value], i) => {
           this._reply(
