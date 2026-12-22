@@ -3,7 +3,9 @@
 
 #define TAG "EMVPoller"
 
-#define EMV_TLV_MAX_DEPTH (8U)
+#define EMV_TLV_MAX_DEPTH   (8U)
+#define EMV_TRACK_1_MAX_LEN (79U)
+#define EMV_TRACK_2_MAX_LEN (20U)
 
 typedef struct {
     uint16_t tag;
@@ -70,12 +72,13 @@ static void emv_trace(EmvPoller* instance, const char* message) {
 
 static bool
     emv_decode_tlv_tag(const uint8_t* buff, uint16_t tag, size_t tlen, EmvApplication* app) {
+    FURI_LOG_T(TAG, "tag %X, len %zu", tag, tlen);
+
     switch(tag) {
     case EMV_TAG_LOG_FMT:
         if(tlen > sizeof(app->log_fmt)) return false;
         if(tlen > 0) memcpy(app->log_fmt, buff, tlen);
         app->log_fmt_len = tlen;
-        FURI_LOG_T(TAG, "found EMV_TAG_LOG_FMT %X: len %zu", tag, tlen);
         break;
     case EMV_TAG_GPO_FMT1: {
         // skip 2-byte AIP
@@ -84,80 +87,54 @@ static bool
         if(afl_len > sizeof(app->afl.data)) return false;
         if(afl_len > 0) memcpy(app->afl.data, buff + 2, afl_len);
         app->afl.size = afl_len;
-        FURI_LOG_T(TAG, "found EMV_TAG_GPO_FMT1 %X: ", tag);
         break;
     }
     case EMV_TAG_AID:
         if(tlen > sizeof(app->aid)) return false;
         app->aid_len = tlen;
         if(tlen > 0) memcpy(app->aid, buff, tlen);
-        FURI_LOG_T(TAG, "found EMV_TAG_AID %X: ", tag);
-        for(size_t x = 0; x < tlen; x++) {
-            FURI_LOG_RAW_T("%02X ", app->aid[x]);
-        }
-        FURI_LOG_RAW_T("\r\n");
         break;
     case EMV_TAG_PRIORITY:
         if(tlen != sizeof(app->priority)) return false;
         app->priority = buff[0];
-        FURI_LOG_T(TAG, "found EMV_TAG_APP_PRIORITY %X: %d", tag, app->priority);
         break;
     case EMV_TAG_APPL_INTERCHANGE_PROFILE:
         if(tlen != sizeof(app->application_interchange_profile)) return false;
         memcpy(app->application_interchange_profile, buff, tlen);
-        FURI_LOG_T(TAG, "found EMV_TAG_APPL_INTERCHANGE_PROFILE %x: ", tag);
-        for(size_t x = 0; x < tlen; x++) {
-            FURI_LOG_RAW_T("%02X ", app->application_interchange_profile[x]);
-        }
-        FURI_LOG_RAW_T("\r\n");
         break;
     case EMV_TAG_APPL_LABEL:
         if(tlen >= sizeof(app->application_label)) return false;
         if(tlen > 0) memcpy(app->application_label, buff, tlen);
         app->application_label[tlen] = '\0';
-        FURI_LOG_T(TAG, "found EMV_TAG_APPL_LABEL %x: %s", tag, app->application_label);
         break;
     case EMV_TAG_APPL_NAME:
         if(tlen >= sizeof(app->application_name)) return false;
         if(tlen > 0) memcpy(app->application_name, buff, tlen);
         app->application_name[tlen] = '\0';
-        FURI_LOG_T(TAG, "found EMV_TAG_APPL_NAME %x: %s", tag, app->application_name);
         break;
     case EMV_TAG_APPL_EFFECTIVE:
         if(tlen != 3) return false;
         app->effective_year = buff[0];
         app->effective_month = buff[1];
         app->effective_day = buff[2];
-        FURI_LOG_T(TAG, "found EMV_TAG_APPL_ISSUE %x:", tag);
         break;
     case EMV_TAG_PDOL:
         if(tlen > sizeof(app->pdol.data)) return false;
         if(tlen > 0) memcpy(app->pdol.data, buff, tlen);
         app->pdol.size = tlen;
-        FURI_LOG_T(TAG, "found EMV_TAG_PDOL %x (len=%zu)", tag, tlen);
         break;
     case EMV_TAG_AFL:
         if(tlen > sizeof(app->afl.data)) return false;
         if(tlen > 0) memcpy(app->afl.data, buff, tlen);
         app->afl.size = tlen;
-        FURI_LOG_T(TAG, "found EMV_TAG_AFL %x (len=%zu)", tag, tlen);
         break;
     // Tracks data https://murdoch.is/papers/defcon20emvdecode.pdf
-    case EMV_TAG_TRACK_1_EQUIV: {
-        // Contain PAN and expire date
-        char track_1_equiv[80];
-        if(tlen >= sizeof(track_1_equiv)) return false;
-        if(tlen > 0) memcpy(track_1_equiv, buff, tlen);
-        track_1_equiv[tlen] = '\0';
-        FURI_LOG_T(TAG, "found EMV_TAG_TRACK_1_EQUIV %x : %s", tag, track_1_equiv);
+    case EMV_TAG_TRACK_1_EQUIV:
+        if(tlen > EMV_TRACK_1_MAX_LEN) return false;
         break;
-    }
     case EMV_TAG_TRACK_2_DATA:
-    case EMV_TAG_TRACK_2_EQUIV: {
-        char track_2_equiv[41];
-        if(tlen * 2 >= sizeof(track_2_equiv)) return false;
-
-        FURI_LOG_T(TAG, "found EMV_TAG_TRACK_2 %X", tag);
+    case EMV_TAG_TRACK_2_EQUIV:
+        if(tlen > EMV_TRACK_2_MAX_LEN) return false;
         // 0xD0 delimits PAN from expiry (YYMM)
         for(size_t x = 1; x + 3 < tlen; x++) {
             if(buff[x + 1] > 0xD0) {
@@ -169,23 +146,7 @@ static bool
                 break;
             }
         }
-
-        // Convert 4-bit to ASCII representation
-        size_t track_2_equiv_len = 0;
-        for(size_t x = 0; x < tlen; x++) {
-            char top = (buff[x] >> 4) + '0';
-            char bottom = (buff[x] & 0x0F) + '0';
-            track_2_equiv[x * 2] = top;
-            track_2_equiv_len++;
-            if(top == '?') break;
-            track_2_equiv[x * 2 + 1] = bottom;
-            track_2_equiv_len++;
-            if(bottom == '?') break;
-        }
-        track_2_equiv[track_2_equiv_len] = '\0';
-        FURI_LOG_T(TAG, "found EMV_TAG_TRACK_2 %X : %s", tag, track_2_equiv);
         break;
-    }
     case EMV_TAG_CARDHOLDER_NAME: {
         // Cards may send up to 26 bytes, usually space padded: keep what fits
         if(tlen >= sizeof(app->cardholder_name)) tlen = sizeof(app->cardholder_name) - 1;
@@ -200,43 +161,31 @@ static bool
                 break;
             }
         }
-
-        FURI_LOG_T(TAG, "found EMV_TAG_CARDHOLDER_NAME %x: %s", tag, app->cardholder_name);
         break;
     }
     case EMV_TAG_PAN:
         if(tlen > sizeof(app->pan)) return false;
         if(tlen > 0) memcpy(app->pan, buff, tlen);
         app->pan_len = tlen;
-        FURI_LOG_T(TAG, "found EMV_TAG_PAN %x", tag);
         break;
     case EMV_TAG_EXP_DATE:
         if(tlen != 3) return false;
         app->exp_year = buff[0];
         app->exp_month = buff[1];
         app->exp_day = buff[2];
-        FURI_LOG_T(TAG, "found EMV_TAG_EXP_DATE %x", tag);
         break;
     case EMV_TAG_CURRENCY_CODE:
         if(tlen != 2) return false;
         app->currency_code = ((uint16_t)buff[0] << 8) | buff[1];
-        FURI_LOG_T(TAG, "found EMV_TAG_CURRENCY_CODE %x", tag);
         break;
     case EMV_TAG_COUNTRY_CODE:
         if(tlen != 2) return false;
         app->country_code = ((uint16_t)buff[0] << 8) | buff[1];
-        FURI_LOG_T(TAG, "found EMV_TAG_COUNTRY_CODE %x", tag);
         break;
     case EMV_TAG_LOG_ENTRY:
         if(tlen != 2) return false;
         app->log_sfi = buff[0];
         app->log_records = buff[1];
-        FURI_LOG_T(
-            TAG,
-            "found EMV_TAG_LOG_ENTRY %x: sfi 0x%x, records %d",
-            tag,
-            app->log_sfi,
-            app->log_records);
         break;
     case EMV_TAG_LAST_ONLINE_ATC:
         if(tlen != 2) return false;
@@ -283,7 +232,6 @@ static bool
     case EMV_TAG_PIN_TRY_COUNTER:
         if(tlen != 1) return false;
         app->pin_try_counter = buff[0];
-        FURI_LOG_T(TAG, "found EMV_TAG_PIN_TRY_COUNTER %x: %d", tag, app->pin_try_counter);
         break;
     default:
         break;
