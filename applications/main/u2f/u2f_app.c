@@ -37,9 +37,10 @@ static void u2f_app_event_callback(U2fNotifyEvent evt, void* context) {
         view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventWink);
     else if(evt == U2fNotifyConnect)
         view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventConnect);
-    else if(evt == U2fNotifyDisconnect)
+    else if(evt == U2fNotifyDisconnect) {
+        app->management_unlocked = false;
         view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventDisconnect);
-    else if(evt == U2fNotifyError)
+    } else if(evt == U2fNotifyError)
         view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventDataError);
     else if(evt == U2fNotifyLocked)
         view_dispatcher_send_custom_event(app->view_dispatcher, U2fCustomEventFido2Locked);
@@ -280,6 +281,10 @@ U2fApp* u2f_app_alloc(void) {
 
 void u2f_app_free(U2fApp* app) {
     furi_assert(app);
+
+    app->management_unlocked = false;
+    memset(app->pin_input_buf, 0, sizeof(app->pin_input_buf));
+    memset(app->pin_confirm_buf, 0, sizeof(app->pin_confirm_buf));
 
     if(app->ctaphid) {
         ctaphid_stop(app->ctaphid);

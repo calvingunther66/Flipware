@@ -319,6 +319,34 @@ func serviceCommand(_ options: Options) throws {
     }
 }
 
+enum SetupEnrollmentAction: Equatable {
+    case alreadyEnrolled
+    case needsEnroll
+    case reenrollStaleKey
+    case lockedNeedsPin(hasLocalKey: Bool)
+    case deviceStorageError
+}
+
+func evaluateSetupEnrollment(device: DeviceInfo, localKey: StoredKey?) -> SetupEnrollmentAction {
+    if let local = localKey {
+        if device.locked {
+            return .lockedNeedsPin(hasLocalKey: true)
+        }
+        if device.status == "error" {
+            return .deviceStorageError
+        }
+        if device.fingerprints.contains(local.fingerprint) {
+            return .alreadyEnrolled
+        }
+        return .reenrollStaleKey
+    } else {
+        if device.locked {
+            return .lockedNeedsPin(hasLocalKey: false)
+        }
+        return .needsEnroll
+    }
+}
+
 func setupCommand(_ options: Options) throws {
     guard geteuid() != 0 else { throw ServiceError.rootNotAllowed }
 
@@ -336,12 +364,26 @@ func setupCommand(_ options: Options) throws {
     do {
         let port = try openPort(options)
         let device = try info(port)
-        if (try? KeyStore.load(uid: device.uid)) != nil {
+        let local = try? KeyStore.load(uid: device.uid)
+        switch evaluateSetupEnrollment(device: device, localKey: local) {
+        case .alreadyEnrolled:
             print("Flipper \(device.uid) is already enrolled on this Mac; skipping enrollment.")
-        } else {
-            if device.locked {
-                fail("Unlock Flipper \(device.uid) with its PIN first, then run `flipware-auth setup` again.")
+        case .lockedNeedsPin(hasLocalKey: true):
+            fail("Flipper \(device.uid) is locked; unlock it with its PIN first so active enrollment can be verified, then run `flipware-auth setup` again.")
+        case .lockedNeedsPin(hasLocalKey: false):
+            fail("Unlock Flipper \(device.uid) with its PIN first, then run `flipware-auth setup` again.")
+        case .deviceStorageError:
+            fail("Flipper \(device.uid) reported a key storage or integrity error; keeping this Mac's local key. Clear enrolled computers on the Flipper (or run `flipware-auth revoke-all`), then run `flipware-auth setup` again.")
+        case .reenrollStaleKey:
+            print("Local key for Flipper \(device.uid) is no longer enrolled on the Flipper; removing stale local key and re-enrolling...")
+            // A grant key revoked along with it would keep signing refused unlocks
+            if let grantKey = try? GrantKey.load(uid: device.uid), !device.fingerprints.contains(grantKey.fingerprint) {
+                _ = GrantClient.revoke()
+                try GrantKey.delete(uid: device.uid)
             }
+            try KeyStore.delete(uid: device.uid)
+            try enroll(options, port: port)
+        case .needsEnroll:
             try enroll(options, port: port)
         }
     }

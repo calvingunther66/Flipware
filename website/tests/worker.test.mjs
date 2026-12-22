@@ -1,6 +1,7 @@
 // Tests for the site Worker (src/worker.js) with GitHub mocked out.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { selectAsset } from "../public/js/releases-shared.js";
 import worker, {
   parseSums,
   trimRelease,
@@ -3346,4 +3347,45 @@ test("non-200 JSON responses return public, max-age=0 and are not written to edg
       },
     );
   });
+});
+
+test("Object.hasOwn rejects prototype keys in selectAsset and /api/apps/download", async () => {
+  const validName = "flipper-z-f7-update-flpw-003.tgz";
+  const plainSums = { [validName]: SHA };
+  const nullProtoSums = Object.assign(Object.create(null), { [validName]: SHA });
+
+  for (const sums of [plainSums, nullProtoSums]) {
+    for (const protoKey of ["toString", "__proto__", "constructor", "hasOwnProperty"]) {
+      const picked = selectAsset(
+        [
+          { name: validName, updated_at: "2026-12-01T00:00:00Z" },
+          { name: protoKey, updated_at: "2026-12-31T00:00:00Z" },
+        ],
+        /.+/,
+        sums,
+      );
+      assert.equal(
+        picked?.name,
+        validName,
+        `selectAsset must ignore prototype key "${protoKey}" in sums`,
+      );
+    }
+  }
+
+  await withFetch(
+    (url) => {
+      if (url === `https://github.com/${REPO}/releases/download/flpw-003/SHA256SUMS`) {
+        return new Response(`${SHA}  nfc_magic.fap\n`);
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      for (const protoKey of ["toString", "__proto__", "constructor", "hasOwnProperty"]) {
+        const res = await call(`/api/apps/download/flpw-003/${protoKey}`);
+        assert.equal(res.status, 400, protoKey);
+      }
+      const unlistedFap = await call("/api/apps/download/flpw-003/toString.fap");
+      assert.equal(unlistedFap.status, 400);
+    },
+  );
 });

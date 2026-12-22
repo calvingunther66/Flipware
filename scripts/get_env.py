@@ -35,8 +35,9 @@ def get_commit_json(event):
         "{/sha}", f"/{event['pull_request']['head']['sha']}"
     )
     request = urllib.request.Request(commit_url)
-    if "GH_TOKEN" in os.environ:
-        request.add_header("Authorization", "Bearer %s" % (os.environ["GH_TOKEN"]))
+    token = os.environ.get("GH_TOKEN")
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
 
     with urllib.request.urlopen(request) as commit_file:
         commit_json = json.loads(commit_file.read().decode("utf-8"))

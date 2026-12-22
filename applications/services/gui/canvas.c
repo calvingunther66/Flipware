@@ -276,6 +276,35 @@ uint16_t canvas_string_width(Canvas* canvas, const char* str) {
     return u8g2_GetUTF8Width(&canvas->fb, str);
 }
 
+uint16_t canvas_string_width_n(Canvas* canvas, const char* str, size_t len) {
+    furi_check(canvas);
+    if(!str || len == 0) return 0;
+
+    u8g2_t* u8g2 = &canvas->fb;
+    u8g2->font_decode.glyph_width = 0;
+    u8x8_utf8_init(u8g2_GetU8x8(u8g2));
+
+    u8g2_long_t w = 0;
+    u8g2_uint_t dx = 0;
+
+    for(size_t i = 0; i < len; i++) {
+        const uint16_t e = u8x8_utf8_next(u8g2_GetU8x8(u8g2), (uint8_t)str[i]);
+        if(e == 0x0ffff) break;
+        if(e != 0x0fffe) {
+            dx = u8g2_GetGlyphWidth(u8g2, e);
+            w += dx;
+        }
+    }
+
+    if(u8g2->font_decode.glyph_width != 0) {
+        w -= dx;
+        w += u8g2->font_decode.glyph_width;
+        w += u8g2->glyph_x_offset;
+    }
+
+    return (uint16_t)w;
+}
+
 bool canvas_string_fit_width(
     Canvas* canvas,
     const char* str,
