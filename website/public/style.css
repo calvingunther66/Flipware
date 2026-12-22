@@ -2442,6 +2442,83 @@ dialog.modal::backdrop {
   gap: 8px;
   margin-top: 16px;
 }
+.connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.dfu-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-border, var(--ink));
+  border-radius: 6px;
+  background: var(--warn-bg, var(--bg));
+  font-size: 13px;
+}
+.dfu-banner[hidden] {
+  display: none;
+}
+dialog.modal.dfu-repair-modal {
+  width: min(560px, calc(100% - 32px));
+  max-width: 560px;
+}
+.dfu-stage {
+  margin: 8px 0 4px;
+  min-height: 1.2em;
+  color: var(--ink);
+  font-family: var(--mono);
+}
+.dfu-fallback-help {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 13px;
+}
+.dfu-fallback-help[hidden] {
+  display: none;
+}
+.dfu-fallback-heading {
+  margin: 0 0 8px;
+  font: 700 13px var(--mono);
+}
+.dfu-fallback-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--muted);
+}
+.dfu-fallback-list code {
+  word-break: break-word;
+}
+.dfu-log {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 12px / 1.45 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.dfu-log:empty {
+  display: none;
+}
+.dfu-modal-actions {
+  flex-wrap: wrap;
+}
 .editor-header {
   flex-shrink: 0;
   padding: 16px 20px 14px;
