@@ -5129,6 +5129,35 @@ dialog.modal.app-detail-modal {
   color: var(--muted);
 }
 
+.docs-results-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+}
+
+.docs-results-error-msg {
+  margin: 0;
+  font-size: 14px;
+  color: var(--danger);
+}
+
+.docs-results-retry:focus-visible,
+.docs-results-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.docs-results-footer {
+  display: flex;
+  justify-content: center;
+  padding: 10px 14px;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+
 .docs-results-list {
   list-style: none;
   margin: 0;
