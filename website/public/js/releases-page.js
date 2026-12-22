@@ -45,11 +45,110 @@ function isHostAuthAsset(name) {
   return HOSTAUTH_PLATFORMS.some((p) => p.match.test(name));
 }
 
-const ORDER = [/\.tgz$/, /\.zip$/, /\.uf2$/, /\.dfu$/, /^SHA256SUMS$/];
-function rank(name) {
-  if (isHostAuthAsset(name)) return 99;
-  const i = ORDER.findIndex((re) => re.test(name));
-  return i < 0 ? 99 : i;
+const RELEASE_ASSET_RULES = [
+  {
+    key: "qflipper-tgz",
+    group: "primary",
+    title: "qFlipper update (.tgz)",
+    desc: "Install over USB with the qFlipper desktop app",
+    shortLabel: "qFlipper .tgz",
+    match: /^flipper-z-f7-update-.*\.tgz$/i,
+  },
+  {
+    key: "sd-zip",
+    group: "primary",
+    title: "SD card update (.zip)",
+    desc: "Copy to your SD card to update without a computer app",
+    shortLabel: "SD card .zip",
+    match: /^flipper-z-f7-update-.*\.zip$/i,
+  },
+  {
+    key: "vgm-uf2",
+    group: "primary",
+    title: "Video Game Module firmware (.uf2)",
+    desc: "Firmware for HDMI and USB desktop streaming",
+    shortLabel: "VGM .uf2",
+    match: /\.uf2$/i,
+  },
+  {
+    key: "recovery-dfu",
+    group: "advanced",
+    title: "Recovery image (.dfu)",
+    desc: "Recovery only, when the Flipper does not boot",
+    shortLabel: "Recovery .dfu",
+    match: /\.dfu$/i,
+  },
+  {
+    key: "sdk-zip",
+    group: "advanced",
+    title: "App SDK (.zip)",
+    desc: "Building apps against this release",
+    shortLabel: "App SDK",
+    match: /^flipper-z-f7-sdk-.*\.zip$/i,
+  },
+  {
+    key: "checksums",
+    group: "advanced",
+    title: "Checksums (SHA256SUMS)",
+    desc: "Checking that a download is intact",
+    shortLabel: "SHA256SUMS",
+    match: /^SHA256SUMS$/,
+  },
+];
+
+const QUALIFYING_ASSET_RE = /\.(?:tgz|zip|uf2|dfu)$/i;
+const FALLBACK_ASSET_META = {
+  key: "other",
+  group: "advanced",
+  rank: RELEASE_ASSET_RULES.length,
+  title: "Additional file",
+  desc: "Other release archive",
+  shortLabel: "Other files",
+};
+
+function classifyReleaseAsset(name) {
+  if (typeof name !== "string" || isHostAuthAsset(name)) return null;
+  const idx = RELEASE_ASSET_RULES.findIndex((rule) => rule.match.test(name));
+  if (idx >= 0) return { ...RELEASE_ASSET_RULES[idx], rank: idx };
+  if (QUALIFYING_ASSET_RE.test(name)) return FALLBACK_ASSET_META;
+  return null;
+}
+
+function buildChevronIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "release-advanced-chevron");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("fill", "currentColor");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("fill-rule", "evenodd");
+  path.setAttribute("clip-rule", "evenodd");
+  path.setAttribute(
+    "d",
+    "M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z",
+  );
+  svg.append(path);
+  return svg;
+}
+
+function buildDownloadRow(asset, meta, release, label, qualify) {
+  const assetText = `${asset.name}${asset.size && asset.size >= 104858 ? ` (${mb(asset.size)})` : ""}`;
+  const assetAttrs = { class: "btn release-download-btn", href: asset.url };
+  if (label && (!release.tag || !asset.name.includes(release.tag))) {
+    assetAttrs["aria-label"] = qualify(assetText);
+  }
+  return el(
+    "div",
+    { class: "release-download-row" },
+    el(
+      "div",
+      { class: "release-download-info" },
+      el("div", { class: "release-download-title" }, meta.title),
+      el("p", { class: "release-download-desc" }, meta.desc),
+    ),
+    el("a", assetAttrs, assetText),
+  );
 }
 
 const HOSTAUTH_CMD = "flipware-auth setup";
@@ -200,8 +299,10 @@ function show(releases) {
     const label = releaseLabel(r);
     const qualify = (text) => (label ? `${text} for ${label}` : text);
     const assets = el("div", { class: "assets" });
+    const actionsBar = el("div", { class: "release-actions" });
+    const primaryActions = el("div", { class: "release-actions-primary" });
     if (r.package) {
-      assets.append(
+      primaryActions.append(
         el(
           "a",
           {
@@ -215,7 +316,7 @@ function show(releases) {
       );
       const mobileUrl = buildMobileInstallUrl(r, window.location?.origin);
       if (mobileUrl) {
-        assets.append(
+        primaryActions.append(
           el(
             "a",
             {
@@ -233,7 +334,7 @@ function show(releases) {
     }
     const hasUf2 = (r.assets || []).some((a) => /\.uf2$/i.test(a.name));
     if (hasUf2) {
-      assets.append(
+      primaryActions.append(
         el(
           "a",
           { class: "btn", href: "/vgm/", "data-cta": "release_vgm_viewer" },
@@ -241,27 +342,60 @@ function show(releases) {
         ),
       );
     }
-    for (const a of [...(r.assets || [])]
-      .filter((a) => rank(a.name) < 99)
-      .sort((x, y) => rank(x.name) - rank(y.name))) {
-      const assetText = `${a.name}${a.size && a.size >= 104858 ? ` (${mb(a.size)})` : ""}`;
-      const assetAttrs = { class: "btn", href: a.url };
-      if (label && (!r.tag || !a.name.includes(r.tag))) {
-        assetAttrs["aria-label"] = qualify(assetText);
-      }
-      assets.append(el("a", assetAttrs, assetText));
+    if (primaryActions.childElementCount > 0) {
+      actionsBar.append(primaryActions);
     }
-    assets.append(
+    actionsBar.append(
       el(
         "a",
         {
-          class: "btn",
+          class: "btn release-github-link",
           href: r.url,
           ...(label ? { "aria-label": qualify("On GitHub") } : {}),
         },
         "On GitHub",
       ),
     );
+    assets.append(actionsBar);
+
+    const classified = (r.assets || [])
+      .map((asset) => {
+        const meta = classifyReleaseAsset(asset?.name);
+        return meta ? { asset, meta } : null;
+      })
+      .filter(Boolean)
+      .sort((x, y) => x.meta.rank - y.meta.rank);
+
+    const primaryDownloads = classified.filter((entry) => entry.meta.group === "primary");
+    const advancedDownloads = classified.filter((entry) => entry.meta.group === "advanced");
+
+    if (primaryDownloads.length > 0) {
+      const downloadsList = el("div", { class: "release-downloads" });
+      for (const { asset, meta } of primaryDownloads) {
+        downloadsList.append(buildDownloadRow(asset, meta, r, label, qualify));
+      }
+      assets.append(downloadsList);
+    }
+
+    if (advancedDownloads.length > 0) {
+      const previewLabels = [...new Set(advancedDownloads.map((entry) => entry.meta.shortLabel))];
+      const summary = el(
+        "summary",
+        { class: "release-advanced-summary" },
+        el(
+          "span",
+          { class: "release-advanced-title" },
+          buildChevronIcon(),
+          el("span", {}, `Advanced files and checksums (${advancedDownloads.length})`),
+        ),
+        el("span", { class: "release-advanced-preview" }, previewLabels.join(", ")),
+      );
+      const advancedList = el("div", { class: "release-downloads release-advanced-list" });
+      for (const { asset, meta } of advancedDownloads) {
+        advancedList.append(buildDownloadRow(asset, meta, r, label, qualify));
+      }
+      assets.append(el("details", { class: "release-advanced" }, summary, advancedList));
+    }
     const firmwareBlock = el(
       "div",
       { class: "firmware-packages" },

@@ -1,12 +1,88 @@
+import json
 import logging
 import os
 import posixpath
+import tempfile
 from pathlib import Path
 
 from flipper.utils import timestamp, file_md5
 from flipper.utils.fstree import FsNode, compare_fs_trees
 
 MANIFEST_VERSION = 0
+HASH_CACHE_VERSION = 1
+
+
+def _load_hash_cache(cache_path, logger):
+    if not cache_path:
+        return {}
+    try:
+        with open(cache_path, "r", encoding="utf-8") as fd:
+            data = json.load(fd)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        logger.warning(
+            f'Ignoring unreadable or corrupt hash cache "{cache_path}": {exc}'
+        )
+        return {}
+
+    if (
+        not isinstance(data, dict)
+        or data.get("version") != HASH_CACHE_VERSION
+        or not isinstance(data.get("entries"), dict)
+    ):
+        logger.warning(f'Ignoring invalid hash cache schema in "{cache_path}"')
+        return {}
+
+    cache = {}
+    for rel_path, entry in data["entries"].items():
+        if not isinstance(rel_path, str) or not isinstance(entry, dict):
+            continue
+        size = entry.get("size")
+        mtime_ns = entry.get("mtime_ns")
+        md5 = entry.get("md5")
+        if (
+            isinstance(size, int)
+            and not isinstance(size, bool)
+            and size >= 0
+            and isinstance(mtime_ns, int)
+            and not isinstance(mtime_ns, bool)
+            and isinstance(md5, str)
+            and len(md5) == 32
+        ):
+            cache[(rel_path, size, mtime_ns)] = md5
+    return cache
+
+
+def _save_hash_cache(cache_path, entries, logger):
+    if not cache_path:
+        return
+    cache_dir = os.path.dirname(os.path.abspath(cache_path))
+    tmp_path = None
+    try:
+        if cache_dir:
+            os.makedirs(cache_dir, exist_ok=True)
+        payload = {
+            "version": HASH_CACHE_VERSION,
+            "entries": entries,
+        }
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=".manifest_cache_",
+            suffix=".tmp",
+            dir=cache_dir or None,
+        )
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as tmp_file:
+            json.dump(payload, tmp_file, sort_keys=True)
+        os.replace(tmp_path, cache_path)
+        tmp_path = None
+    except OSError as exc:
+        logger.warning(f'Failed to write hash cache "{cache_path}": {exc}')
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 class ManifestRecord:
@@ -133,7 +209,11 @@ class Manifest:
     def addFile(self, path, md5, size):
         self.records.append(ManifestRecordFile(path, md5, size))
 
-    def create(self, directory_path, ignore_files=["Manifest"]):
+    def create(self, directory_path, ignore_files=["Manifest"], hash_cache_path=None):
+        hash_cache = (
+            _load_hash_cache(hash_cache_path, self.logger) if hash_cache_path else {}
+        )
+        new_cache_entries = {}
         for root, dirs, files in os.walk(directory_path):
             dirs.sort()
             files.sort()
@@ -154,12 +234,26 @@ class Manifest:
                     self.logger.info(f'Skipping file "{relative_file_path}"')
                     continue
                 full_file_path = posixpath.join(root, file)
+                st = os.stat(full_file_path)
+                size = st.st_size
+                mtime_ns = st.st_mtime_ns
+                md5 = hash_cache.get((relative_file_path, size, mtime_ns))
+                if md5 is None:
+                    md5 = file_md5(full_file_path)
+                if hash_cache_path:
+                    new_cache_entries[relative_file_path] = {
+                        "size": size,
+                        "mtime_ns": mtime_ns,
+                        "md5": md5,
+                    }
                 self.logger.debug(f'Adding file: "{relative_file_path}"')
                 self.addFile(
                     relative_file_path,
-                    file_md5(full_file_path),
-                    os.path.getsize(full_file_path),
+                    md5,
+                    size,
                 )
+        if hash_cache_path:
+            _save_hash_cache(hash_cache_path, new_cache_entries, self.logger)
 
     def toFsTree(self):
         root = FsNode("", FsNode.NodeType.Directory)

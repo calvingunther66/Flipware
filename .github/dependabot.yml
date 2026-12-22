@@ -1,4 +1,4 @@
-# Keeps the pinned commit SHAs of the actions used in .github/workflows current.
+# Keeps GitHub Actions, npm packages, Docker base images, and pip requirements current.
 version: 2
 updates:
   - package-ecosystem: "github-actions"
@@ -7,3 +7,68 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "ci"
+
+  - package-ecosystem: "npm"
+    directory: "/website"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    groups:
+      website-npm:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/website/demo"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    groups:
+      demo-npm:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "docker"
+    directory: "/.github/emulator"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "ci"
+    groups:
+      emulator-docker:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "docker"
+    directory: "/website/demo"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "deps"
+    groups:
+      demo-docker:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "pip"
+    directory: "/.github/workflow_data"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "ci"
+    groups:
+      catalog-pip:
+        patterns:
+          - "*"

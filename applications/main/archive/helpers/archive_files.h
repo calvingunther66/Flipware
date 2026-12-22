@@ -14,6 +14,7 @@ typedef enum {
     ArchiveFileTypeNFC,
     ArchiveFileTypeSubGhz,
     ArchiveFileTypeLFRFID,
+    ArchiveFileTypeLFRFIDT5577,
     ArchiveFileTypeInfrared,
     ArchiveFileTypeSubghzPlaylist,
     ArchiveFileTypeSubghzRemote,
@@ -34,6 +35,7 @@ typedef enum {
     ArchiveFileTypeProtoPirate,
     ArchiveFileTypeUnknown,
     ArchiveFileTypeAppOrJs,
+    ArchiveFileTypeLFRFIDOrT5577,
     ArchiveFileTypeLoading,
 } ArchiveFileTypeEnum;
 

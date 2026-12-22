@@ -196,13 +196,6 @@ void ibutton_worker_switch_mode(iButtonWorker* worker, iButtonWorkerMode mode) {
     ibutton_worker_modes[worker->mode_index].start(worker);
 }
 
-void ibutton_worker_notify_emulate(iButtonWorker* worker) {
-    iButtonMessage message = {.type = iButtonMessageNotifyEmulate};
-    // we're running in an interrupt context, so we can't wait
-    // and we can drop message if queue is full, that's ok for that message
-    furi_message_queue_put(worker->messages, &message, 0);
-}
-
 void ibutton_worker_set_key_p(iButtonWorker* worker, iButtonKey* key) {
     worker->key = key;
 }

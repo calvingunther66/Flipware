@@ -22,6 +22,7 @@ enum {
 static void u2f_scene_uv_pin_clear_buffers(U2fApp* app) {
     memset(app->pin_input_buf, 0, sizeof(app->pin_input_buf));
     memset(app->pin_confirm_buf, 0, sizeof(app->pin_confirm_buf));
+    u2f_view_clear_uv_seq(app->u2f_view);
 }
 
 static void u2f_scene_uv_pin_btn_cb(GuiButtonType result, InputType type, void* context) {
@@ -99,7 +100,7 @@ static void u2f_scene_uv_pin_start_entry(
     uint8_t retries,
     bool retry_warning) {
     u2f_view_set_action_callback(app->u2f_view, u2f_scene_uv_pin_view_cb, app);
-    u2f_view_set_uv_prompt(app->u2f_view, title, subtitle, retries, retry_warning);
+    u2f_view_set_uv_prompt(app->u2f_view, title, subtitle, retries, retry_warning, "Cancel");
     view_dispatcher_switch_to_view(app->view_dispatcher, U2fAppViewMain);
 }
 
@@ -112,6 +113,12 @@ void u2f_scene_uv_pin_on_enter(void* context) {
 
 bool u2f_scene_uv_pin_on_event(void* context, SceneManagerEvent event) {
     U2fApp* app = context;
+    if(event.type == SceneManagerEventTypeBack && app->pin_stage != UvPinStageInfo) {
+        u2f_scene_uv_pin_clear_buffers(app);
+        app->pin_stage = UvPinStageInfo;
+        u2f_scene_uv_pin_show_info(app, "");
+        return true;
+    }
     if(event.type == SceneManagerEventTypeCustom) {
         if(event.event == UvPinEvtReset) {
             u2f_scene_uv_pin_clear_buffers(app);
@@ -162,9 +169,20 @@ bool u2f_scene_uv_pin_on_event(void* context, SceneManagerEvent event) {
                 u2f_scene_uv_pin_clear_buffers(app);
                 if(st == FIDO2_OK) {
                     if(app->pin_stage == UvPinStageVerifyClear) {
-                        fido2_uv_pin_clear(&app->fido2_engine->pin, app->fido2_engine->store_dir);
+                        bool cleared = fido2_uv_pin_clear(
+                            &app->fido2_engine->pin, app->fido2_engine->store_dir);
                         app->pin_stage = UvPinStageInfo;
-                        u2f_scene_uv_pin_show_info(app, "Device PIN cleared");
+                        if(!cleared) {
+                            u2f_scene_uv_pin_show_info(app, "Clear failed");
+                        } else if(
+                            !fido2_pin_is_set(&app->fido2_engine->pin) &&
+                            fido2_engine_get_always_uv(app->fido2_engine)) {
+                            fido2_engine_set_always_uv(app->fido2_engine, false);
+                            u2f_scene_uv_pin_show_info(
+                                app, "Device PIN cleared.\nRequire PIN: OFF");
+                        } else {
+                            u2f_scene_uv_pin_show_info(app, "Device PIN cleared");
+                        }
                     } else {
                         app->pin_stage = UvPinStageEnterNew;
                         u2f_scene_uv_pin_start_entry(

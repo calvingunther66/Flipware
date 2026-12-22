@@ -51,6 +51,15 @@ static void u2f_scene_pin_start_text_input(U2fApp* app, const char* header) {
     view_dispatcher_switch_to_view(app->view_dispatcher, U2fAppViewTextInput);
 }
 
+static void u2f_scene_pin_start_new_pin_input(U2fApp* app) {
+    snprintf(
+        app->pin_header_buf,
+        sizeof(app->pin_header_buf),
+        "Enter new PIN (%u+ chars)",
+        (unsigned)fido2_engine_get_min_pin_length(app->fido2_engine));
+    u2f_scene_pin_start_text_input(app, app->pin_header_buf);
+}
+
 static void u2f_scene_pin_show_info(U2fApp* app, const char* status_line) {
     widget_reset(app->widget);
     char msg[160];
@@ -82,7 +91,8 @@ static void u2f_scene_pin_show_info(U2fApp* app, const char* status_line) {
         snprintf(
             msg,
             sizeof(msg),
-            "FIDO2 PIN: Not set\nMin 4 characters.\n%s",
+            "FIDO2 PIN: Not set\nMin %u characters.\n%s",
+            (unsigned)fido2_engine_get_min_pin_length(app->fido2_engine),
             status_line ? status_line : "");
         widget_add_button_element(
             app->widget, GuiButtonTypeRight, "Set PIN", u2f_scene_pin_btn_cb, app);
@@ -95,7 +105,8 @@ void u2f_scene_pin_on_enter(void* context) {
     U2fApp* app = context;
     u2f_scene_pin_clear_buffers(app);
     app->pin_stage = PinStageInfo;
-    u2f_scene_pin_show_info(app, "");
+    u2f_scene_pin_show_info(
+        app, app->pending_always_uv ? "Set a PIN to enable\nRequire PIN." : "");
 }
 
 bool u2f_scene_pin_on_event(void* context, SceneManagerEvent event) {
@@ -104,7 +115,8 @@ bool u2f_scene_pin_on_event(void* context, SceneManagerEvent event) {
         u2f_scene_pin_clear_buffers(app);
         text_input_reset(app->text_input);
         app->pin_stage = PinStageInfo;
-        u2f_scene_pin_show_info(app, "");
+        u2f_scene_pin_show_info(
+            app, app->pending_always_uv ? "Set a PIN to enable\nRequire PIN." : "");
         return true;
     }
     if(event.type == SceneManagerEventTypeCustom) {
@@ -124,7 +136,7 @@ bool u2f_scene_pin_on_event(void* context, SceneManagerEvent event) {
                 u2f_scene_pin_start_text_input(app, "Enter current PIN");
             } else {
                 app->pin_stage = PinStageEnterNew;
-                u2f_scene_pin_start_text_input(app, "Enter new PIN (4+ chars)");
+                u2f_scene_pin_start_new_pin_input(app);
             }
             return true;
         } else if(event.event == PinEvtTextDone) {
@@ -135,7 +147,7 @@ bool u2f_scene_pin_on_event(void* context, SceneManagerEvent event) {
                 u2f_scene_pin_clear_buffers(app);
                 if(st == FIDO2_OK) {
                     app->pin_stage = PinStageEnterNew;
-                    u2f_scene_pin_start_text_input(app, "Enter new PIN (4+ chars)");
+                    u2f_scene_pin_start_new_pin_input(app);
                 } else {
                     app->pin_stage = PinStageInfo;
                     const char* err_msg = "Wrong PIN!";
@@ -162,8 +174,17 @@ bool u2f_scene_pin_on_event(void* context, SceneManagerEvent event) {
                         &app->fido2_engine->pin, app->fido2_engine->store_dir, app->pin_input_buf);
                     u2f_scene_pin_clear_buffers(app);
                     app->pin_stage = PinStageInfo;
-                    u2f_scene_pin_show_info(
-                        app, st == FIDO2_OK ? "PIN saved!" : "PIN save failed");
+                    const char* status = "PIN save failed";
+                    if(st == FIDO2_OK) {
+                        if(app->pending_always_uv) {
+                            bool enabled = fido2_engine_set_always_uv(app->fido2_engine, true);
+                            app->pending_always_uv = false;
+                            status = enabled ? "PIN saved!\nRequire PIN: ON" : "PIN saved!";
+                        } else {
+                            status = "PIN saved!";
+                        }
+                    }
+                    u2f_scene_pin_show_info(app, status);
                 }
             }
             return true;
@@ -174,6 +195,7 @@ bool u2f_scene_pin_on_event(void* context, SceneManagerEvent event) {
 
 void u2f_scene_pin_on_exit(void* context) {
     U2fApp* app = context;
+    app->pending_always_uv = false;
     u2f_scene_pin_clear_buffers(app);
     text_input_reset(app->text_input);
     widget_reset(app->widget);

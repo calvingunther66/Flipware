@@ -18,18 +18,6 @@ extern "C" {
 bool iso_3166_get_two_letter(Storage* storage, uint16_t country_code, FuriString* out_two_letter);
 
 /**
- * @brief Look up a country's 3-letter code (ISO 3166-1 Alpha-3).
- * 
- * @param storage       Pointer to a valid Storage.
- * @param country_code  Numeric ISO3166 code.
- * @param out_three_letter A caller-allocated FuriString to fill with the 3-letter code, if found.
- */
-bool iso_3166_get_three_letter(
-    Storage* storage,
-    uint16_t country_code,
-    FuriString* out_three_letter);
-
-/**
  * @brief Look up a country's full name.
  * 
  * @param storage       Pointer to a valid Storage.

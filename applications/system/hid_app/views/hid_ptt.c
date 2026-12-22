@@ -57,7 +57,13 @@ struct HidPushToTalk {
     FuriTimer* left_hold_timer;
 };
 
-typedef void (*PushToTalkActionCallback)(HidPushToTalk* hid_ptt);
+typedef struct {
+    uint16_t mute_key;
+    uint16_t camera_key;
+    uint16_t hand_key;
+    uint16_t ptt_press_key;
+    uint16_t ptt_release_key;
+} HidPushToTalkShortcuts;
 
 typedef struct {
     bool left_pressed;
@@ -74,11 +80,7 @@ typedef struct {
     size_t appIndex;
     size_t window_position;
     uint8_t left_hold_progress;
-    PushToTalkActionCallback callback_trigger_mute;
-    PushToTalkActionCallback callback_trigger_camera;
-    PushToTalkActionCallback callback_trigger_hand;
-    PushToTalkActionCallback callback_start_ptt;
-    PushToTalkActionCallback callback_stop_ptt;
+    const HidPushToTalkShortcuts* shortcuts;
 } HidPushToTalkModel;
 
 enum HidPushToTalkAppIndex {
@@ -161,332 +163,229 @@ static void hid_ptt_draw_zoom_enter_hint(
     canvas_set_color(canvas, ColorBlack);
 }
 
-// meet, zoom
-static void hid_ptt_start_ptt_meet_zoom(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, HID_KEYBOARD_SPACEBAR);
-}
-static void hid_ptt_stop_ptt_meet_zoom(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_release(hid_ptt->hid, HID_KEYBOARD_SPACEBAR);
-}
-static void hid_ptt_trigger_mute_macos_meet(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | HID_KEYBOARD_D);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | HID_KEYBOARD_D);
-}
-static void hid_ptt_trigger_mute_linux_meet(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_CTRL | HID_KEYBOARD_D);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_CTRL | HID_KEYBOARD_D);
-}
-static void hid_ptt_trigger_camera_macos_meet(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | HID_KEYBOARD_E);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | HID_KEYBOARD_E);
-}
-static void hid_ptt_trigger_camera_linux_meet(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_CTRL | HID_KEYBOARD_E);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_CTRL | HID_KEYBOARD_E);
-}
-static void hid_ptt_trigger_hand_macos_meet(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_CTRL | HID_KEYBOARD_H);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_CTRL | HID_KEYBOARD_H);
-}
-static void hid_ptt_trigger_hand_linux_meet(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_ALT | HID_KEYBOARD_H);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_ALT | HID_KEYBOARD_H);
+static const HidPushToTalkShortcuts hid_ptt_shortcuts[2][HidPushToTalkAppIndexSize] =
+    {
+        [HidPushToTalkMacOS] =
+            {
+                [HidPushToTalkAppIndexDiscord] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_GUI | KEY_MOD_RIGHT_ALT |
+                                    KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_M,
+                        .ptt_press_key = KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_GUI | KEY_MOD_RIGHT_ALT |
+                                         KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_P,
+                        .ptt_release_key = KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_GUI |
+                                           KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_P,
+                    },
+                [HidPushToTalkAppIndexFaceTime] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_M,
+                    },
+                [HidPushToTalkAppIndexGather] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_A,
+                        .camera_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V,
+                        .hand_key = HID_KEYBOARD_H,
+                    },
+                [HidPushToTalkAppIndexGoogleMeet] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_GUI | HID_KEYBOARD_D,
+                        .camera_key = KEY_MOD_LEFT_GUI | HID_KEYBOARD_E,
+                        .hand_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_CTRL | HID_KEYBOARD_H,
+                        .ptt_press_key = HID_KEYBOARD_SPACEBAR,
+                        .ptt_release_key = HID_KEYBOARD_SPACEBAR,
+                    },
+                [HidPushToTalkAppIndexGoogleMeetGlobal] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_CTRL | HID_KEYBOARD_7,
+                        .camera_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_CTRL | HID_KEYBOARD_8,
+                        .hand_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_CTRL | HID_KEYBOARD_9,
+                    },
+                [HidPushToTalkAppIndexGoogleHangouts] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_GUI | HID_KEYBOARD_D,
+                        .camera_key = KEY_MOD_LEFT_GUI | HID_KEYBOARD_E,
+                    },
+                [HidPushToTalkAppIndexJamulus] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_ALT | HID_KEYBOARD_M,
+                    },
+                [HidPushToTalkAppIndexSignal] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_M,
+                        .camera_key = KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V,
+                    },
+                [HidPushToTalkAppIndexSkype] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_M,
+                        .camera_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_K,
+                    },
+                [HidPushToTalkAppIndexSlackCall] =
+                    {
+                        .mute_key = HID_KEYBOARD_M,
+                        .camera_key = HID_KEYBOARD_V,
+                    },
+                [HidPushToTalkAppIndexSlackHubble] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_SPACEBAR,
+                    },
+                [HidPushToTalkAppIndexTeams] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_M,
+                        .camera_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_O,
+                        .hand_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_K,
+                        // Preserve existing asymmetric modifier keys for macOS Teams PTT
+                        .ptt_press_key = KEY_MOD_LEFT_ALT | HID_KEYBOARD_SPACEBAR,
+                        .ptt_release_key = KEY_MOD_LEFT_GUI | HID_KEYBOARD_SPACEBAR,
+                    },
+                [HidPushToTalkAppIndexTeamSpeak] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_GUI |
+                                    KEY_MOD_RIGHT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_RIGHT_SHIFT |
+                                    HID_KEYBOARD_M,
+                        .ptt_press_key = KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_GUI | KEY_MOD_RIGHT_ALT |
+                                         KEY_MOD_RIGHT_SHIFT | HID_KEYBOARD_P,
+                        .ptt_release_key = KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_GUI |
+                                           KEY_MOD_RIGHT_ALT | KEY_MOD_RIGHT_SHIFT |
+                                           HID_KEYBOARD_P,
+                    },
+                [HidPushToTalkAppIndexWebex] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_M,
+                        .camera_key = KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V,
+                        .hand_key = KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_SHIFT | HID_KEYBOARD_R,
+                    },
+                [HidPushToTalkAppIndexZoom] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_A,
+                        .camera_key = KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V,
+                        .hand_key = KEY_MOD_LEFT_ALT | HID_KEYBOARD_Y,
+                        .ptt_press_key = HID_KEYBOARD_SPACEBAR,
+                        .ptt_release_key = HID_KEYBOARD_SPACEBAR,
+                    },
+                [HidPushToTalkAppIndexZoomGlobal] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT |
+                                    HID_KEYBOARD_N,
+                        .camera_key = KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT |
+                                      HID_KEYBOARD_U,
+                        .hand_key = KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT |
+                                    HID_KEYBOARD_Y,
+                    },
+            },
+        [HidPushToTalkLinux] =
+            {
+                [HidPushToTalkAppIndexDiscord] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL | KEY_MOD_RIGHT_ALT |
+                                    KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_M,
+                        .ptt_press_key = KEY_MOD_LEFT_CTRL |
+                                         KEY_MOD_RIGHT_CTRL | KEY_MOD_RIGHT_ALT |
+                                         KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_P,
+                        .ptt_release_key = KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL |
+                                           KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_P,
+                    },
+                [HidPushToTalkAppIndexGather] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_A,
+                        .camera_key = KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V,
+                        .hand_key = HID_KEYBOARD_H,
+                    },
+                [HidPushToTalkAppIndexGoogleMeet] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_CTRL | HID_KEYBOARD_D,
+                        .camera_key = KEY_MOD_LEFT_CTRL | HID_KEYBOARD_E,
+                        .hand_key = KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_ALT | HID_KEYBOARD_H,
+                        .ptt_press_key = HID_KEYBOARD_SPACEBAR,
+                        .ptt_release_key = HID_KEYBOARD_SPACEBAR,
+                    },
+                [HidPushToTalkAppIndexGoogleHangouts] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_CTRL | HID_KEYBOARD_D,
+                        .camera_key = KEY_MOD_LEFT_CTRL | HID_KEYBOARD_E,
+                    },
+                [HidPushToTalkAppIndexJamulus] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_ALT | HID_KEYBOARD_M,
+                    },
+                [HidPushToTalkAppIndexSignal] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_M,
+                        .camera_key = KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V,
+                    },
+                [HidPushToTalkAppIndexSkype] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_CTRL | HID_KEYBOARD_M,
+                        .camera_key = KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_K,
+                    },
+                [HidPushToTalkAppIndexSlackCall] =
+                    {
+                        .mute_key = HID_KEYBOARD_M,
+                        .camera_key = HID_KEYBOARD_V,
+                    },
+                [HidPushToTalkAppIndexSlackHubble] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_SPACEBAR,
+                    },
+                [HidPushToTalkAppIndexTeams] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_M,
+                        .camera_key = KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_O,
+                        .hand_key = KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_K,
+                        .ptt_press_key = KEY_MOD_LEFT_CTRL | HID_KEYBOARD_SPACEBAR,
+                        .ptt_release_key = KEY_MOD_LEFT_CTRL | HID_KEYBOARD_SPACEBAR,
+                    },
+                [HidPushToTalkAppIndexTeamSpeak] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL | KEY_MOD_RIGHT_ALT |
+                                    KEY_MOD_RIGHT_SHIFT | HID_KEYBOARD_M,
+                        .ptt_press_key = KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL |
+                                         KEY_MOD_RIGHT_ALT | KEY_MOD_RIGHT_SHIFT | HID_KEYBOARD_P,
+                        .ptt_release_key = KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL |
+                                           KEY_MOD_RIGHT_ALT | KEY_MOD_RIGHT_SHIFT |
+                                           HID_KEYBOARD_P,
+                    },
+                [HidPushToTalkAppIndexWebex] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_CTRL | HID_KEYBOARD_M,
+                        .camera_key = KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V,
+                        .hand_key = KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_SHIFT | HID_KEYBOARD_R,
+                    },
+                [HidPushToTalkAppIndexZoom] =
+                    {
+                        .mute_key = KEY_MOD_LEFT_ALT | HID_KEYBOARD_A,
+                        .camera_key = KEY_MOD_LEFT_ALT | HID_KEYBOARD_V,
+                        .hand_key = KEY_MOD_LEFT_ALT | HID_KEYBOARD_Y,
+                        .ptt_press_key = HID_KEYBOARD_SPACEBAR,
+                        .ptt_release_key = HID_KEYBOARD_SPACEBAR,
+                    },
+            },
+};
+
+static void hid_ptt_tap_key(HidPushToTalk* hid_ptt, uint16_t key) {
+    if(key != HID_KEYBOARD_NONE) {
+        hid_hal_keyboard_press(hid_ptt->hid, key);
+        hid_hal_keyboard_release(hid_ptt->hid, key);
+    }
 }
 
-// meet global macos
-static void hid_ptt_trigger_mute_macos_meet_global(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_CTRL | HID_KEYBOARD_7);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_CTRL | HID_KEYBOARD_7);
-}
-static void hid_ptt_trigger_camera_macos_meet_global(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_CTRL | HID_KEYBOARD_8);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_CTRL | HID_KEYBOARD_8);
-}
-static void hid_ptt_trigger_hand_macos_meet_global(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_CTRL | HID_KEYBOARD_9);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_CTRL | HID_KEYBOARD_9);
-}
-static void hid_ptt_trigger_mute_macos_zoom(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_A);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_A);
-}
-static void hid_ptt_trigger_mute_linux_zoom(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_ALT | HID_KEYBOARD_A);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_ALT | HID_KEYBOARD_A);
-}
-static void hid_ptt_trigger_camera_macos_zoom(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V);
-}
-static void hid_ptt_trigger_camera_linux_zoom(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_ALT | HID_KEYBOARD_V);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_ALT | HID_KEYBOARD_V);
-}
-static void hid_ptt_trigger_hand_zoom(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_ALT | HID_KEYBOARD_Y);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_ALT | HID_KEYBOARD_Y);
+static void hid_ptt_start_ptt(HidPushToTalk* hid_ptt, const HidPushToTalkShortcuts* shortcuts) {
+    if(!shortcuts) return;
+    if(shortcuts->ptt_press_key != HID_KEYBOARD_NONE) {
+        hid_hal_keyboard_press(hid_ptt->hid, shortcuts->ptt_press_key);
+    } else {
+        hid_ptt_tap_key(hid_ptt, shortcuts->mute_key);
+    }
 }
 
-// zoom global macos
-static void hid_ptt_trigger_mute_macos_zoom_global(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(
-        hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_N);
-    hid_hal_keyboard_release(
-        hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_N);
-}
-
-static void hid_ptt_trigger_camera_macos_zoom_global(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(
-        hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_U);
-    hid_hal_keyboard_release(
-        hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_U);
-}
-
-static void hid_ptt_trigger_hand_zoom_global(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(
-        hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_Y);
-    hid_hal_keyboard_release(
-        hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_Y);
-}
-
-// this one is widely used across different apps
-static void hid_ptt_trigger_cmd_shift_m(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_M);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_M);
-}
-
-// Hangouts HidPushToTalkAppIndexGoogleHangouts
-static void hid_ptt_trigger_mute_macos_hangouts(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | HID_KEYBOARD_D);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | HID_KEYBOARD_D);
-}
-static void hid_ptt_trigger_mute_linux_hangouts(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_CTRL | HID_KEYBOARD_D);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_CTRL | HID_KEYBOARD_D);
-}
-static void hid_ptt_trigger_camera_macos_hangouts(HidPushToTalk* hid_ptt) { // and hand in teams
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | HID_KEYBOARD_E);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | HID_KEYBOARD_E);
-}
-static void hid_ptt_trigger_camera_linux_hangouts(HidPushToTalk* hid_ptt) { // and hand in teams
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_CTRL | HID_KEYBOARD_E);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_CTRL | HID_KEYBOARD_E);
-}
-
-// Signal
-static void hid_ptt_trigger_mute_signal(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_M);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_M);
-}
-static void hid_ptt_trigger_camera_signal(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V);
-}
-
-// skype
-static void hid_ptt_trigger_mute_linux_skype(HidPushToTalk* hid_ptt) { // and webex
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_CTRL | HID_KEYBOARD_M);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_CTRL | HID_KEYBOARD_M);
-}
-static void hid_ptt_trigger_camera_macos_skype(HidPushToTalk* hid_ptt) { // and hand in teams
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_K);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_K);
-}
-static void hid_ptt_trigger_camera_linux_skype(HidPushToTalk* hid_ptt) { // and hand in teams
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_K);
-    hid_hal_keyboard_release(
-        hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_K);
-}
-
-// slack call
-static void hid_ptt_trigger_mute_slack_call(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, HID_KEYBOARD_M);
-    hid_hal_keyboard_release(hid_ptt->hid, HID_KEYBOARD_M);
-}
-static void hid_ptt_trigger_camera_slack_call(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, HID_KEYBOARD_V);
-    hid_hal_keyboard_release(hid_ptt->hid, HID_KEYBOARD_V);
-}
-
-// slack hubble
-static void hid_ptt_trigger_mute_macos_slack_hubble(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(
-        hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_SPACEBAR);
-    hid_hal_keyboard_release(
-        hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_SPACEBAR);
-}
-static void hid_ptt_trigger_mute_linux_slack_hubble(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(
-        hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_SPACEBAR);
-    hid_hal_keyboard_release(
-        hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_SPACEBAR);
-}
-
-// discord
-static void hid_ptt_trigger_mute_macos_discord(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT |
-            HID_KEYBOARD_M);
-    hid_hal_keyboard_release(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT |
-            HID_KEYBOARD_M);
-}
-static void hid_ptt_start_ptt_macos_discord(HidPushToTalk* hid_ptt) { // and TeamSpeak
-    hid_hal_keyboard_press(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT |
-            HID_KEYBOARD_P);
-}
-static void hid_ptt_stop_ptt_macos_discord(HidPushToTalk* hid_ptt) { // and TeamSpeak
-    hid_hal_keyboard_release(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT |
-            HID_KEYBOARD_P);
-}
-static void hid_ptt_trigger_mute_linux_discord(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT |
-            HID_KEYBOARD_M);
-    hid_hal_keyboard_release(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT |
-            HID_KEYBOARD_M);
-}
-static void hid_ptt_start_ptt_linux_discord(HidPushToTalk* hid_ptt) { // and TeamSpeak
-    hid_hal_keyboard_press(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT |
-            HID_KEYBOARD_P);
-}
-static void hid_ptt_stop_ptt_linux_discord(HidPushToTalk* hid_ptt) { // and TeamSpeak
-    hid_hal_keyboard_release(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL | KEY_MOD_RIGHT_ALT | KEY_MOD_LEFT_SHIFT |
-            HID_KEYBOARD_P);
-}
-
-// teamspeak
-static void hid_ptt_trigger_mute_macos_teamspeak(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_RIGHT_SHIFT |
-            HID_KEYBOARD_M);
-    hid_hal_keyboard_release(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_RIGHT_SHIFT |
-            HID_KEYBOARD_M);
-}
-static void hid_ptt_start_ptt_macos_teamspeak(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_RIGHT_SHIFT |
-            HID_KEYBOARD_P);
-}
-static void hid_ptt_stop_ptt_macos_teamspeak(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_release(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_GUI | KEY_MOD_RIGHT_ALT | KEY_MOD_RIGHT_SHIFT |
-            HID_KEYBOARD_P);
-}
-static void hid_ptt_trigger_mute_linux_teamspeak(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL | KEY_MOD_RIGHT_ALT | KEY_MOD_RIGHT_SHIFT |
-            HID_KEYBOARD_M);
-    hid_hal_keyboard_release(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL | KEY_MOD_RIGHT_ALT | KEY_MOD_RIGHT_SHIFT |
-            HID_KEYBOARD_M);
-}
-static void hid_ptt_start_ptt_linux_teamspeak(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL | KEY_MOD_RIGHT_ALT | KEY_MOD_RIGHT_SHIFT |
-            HID_KEYBOARD_P);
-}
-static void hid_ptt_stop_ptt_linux_teamspeak(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_release(
-        hid_ptt->hid,
-        KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL | KEY_MOD_RIGHT_ALT | KEY_MOD_RIGHT_SHIFT |
-            HID_KEYBOARD_P);
-}
-
-// teams
-static void hid_ptt_start_ptt_macos_teams(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_ALT | HID_KEYBOARD_SPACEBAR);
-}
-static void hid_ptt_start_ptt_linux_teams(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_CTRL | HID_KEYBOARD_SPACEBAR);
-}
-static void hid_ptt_stop_ptt_macos_teams(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | HID_KEYBOARD_SPACEBAR);
-}
-static void hid_ptt_stop_ptt_linux_teams(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_CTRL | HID_KEYBOARD_SPACEBAR);
-}
-static void hid_ptt_trigger_mute_linux_teams(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_M);
-    hid_hal_keyboard_release(
-        hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_M);
-}
-static void hid_ptt_trigger_camera_macos_teams(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_O);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_O);
-}
-static void hid_ptt_trigger_camera_linux_teams(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_O);
-    hid_hal_keyboard_release(
-        hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_O);
-}
-
-// Jamulus
-static void hid_ptt_trigger_mute_jamulus(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_ALT | HID_KEYBOARD_M);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_ALT | HID_KEYBOARD_M);
-}
-
-// webex
-static void hid_ptt_trigger_camera_webex(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V);
-    hid_hal_keyboard_release(
-        hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V);
-}
-static void hid_ptt_trigger_hand_macos_webex(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_SHIFT | HID_KEYBOARD_R);
-    hid_hal_keyboard_release(
-        hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_RIGHT_SHIFT | HID_KEYBOARD_R);
-}
-static void hid_ptt_trigger_hand_linux_webex(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_SHIFT | HID_KEYBOARD_R);
-    hid_hal_keyboard_release(
-        hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_SHIFT | HID_KEYBOARD_R);
-}
-
-// Gather
-static void hid_ptt_trigger_hand_gather(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, HID_KEYBOARD_H);
-    hid_hal_keyboard_release(hid_ptt->hid, HID_KEYBOARD_H);
-}
-static void hid_ptt_trigger_camera_macos_gather(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V);
-}
-static void hid_ptt_trigger_mute_macos_gather(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_A);
-    hid_hal_keyboard_release(hid_ptt->hid, KEY_MOD_LEFT_GUI | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_A);
-}
-static void hid_ptt_trigger_camera_linux_gather(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V);
-    hid_hal_keyboard_release(
-        hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_V);
-}
-static void hid_ptt_trigger_mute_linux_gather(HidPushToTalk* hid_ptt) {
-    hid_hal_keyboard_press(hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_A);
-    hid_hal_keyboard_release(
-        hid_ptt->hid, KEY_MOD_LEFT_CTRL | KEY_MOD_LEFT_SHIFT | HID_KEYBOARD_A);
+static void hid_ptt_stop_ptt(HidPushToTalk* hid_ptt, const HidPushToTalkShortcuts* shortcuts) {
+    if(!shortcuts) return;
+    if(shortcuts->ptt_press_key != HID_KEYBOARD_NONE) {
+        if(shortcuts->ptt_release_key != HID_KEYBOARD_NONE) {
+            hid_hal_keyboard_release(hid_ptt->hid, shortcuts->ptt_release_key);
+        }
+    } else {
+        hid_ptt_tap_key(hid_ptt, shortcuts->mute_key);
+    }
 }
 
 static void hid_ptt_populate_help(HidPushToTalk* hid_ptt, uint32_t appIndex) {
@@ -596,194 +495,17 @@ static void hid_ptt_menu_callback(
             furi_string_set(model->app, appLabel);
             model->osIndex = osIndex;
             model->appIndex = appIndex;
-            model->callback_trigger_mute = NULL;
-            model->callback_trigger_camera = NULL;
-            model->callback_trigger_hand = NULL;
-            model->callback_start_ptt = NULL;
-            model->callback_stop_ptt = NULL;
+            model->shortcuts = NULL;
             FURI_LOG_E(TAG, "appIndex: %lu", appIndex);
-            if(osIndex == HidPushToTalkMacOS) {
-                switch(appIndex) {
-                case HidPushToTalkAppIndexDiscord:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_macos_discord;
-                    model->callback_start_ptt = hid_ptt_start_ptt_macos_discord;
-                    model->callback_stop_ptt = hid_ptt_stop_ptt_macos_discord;
-                    break;
-                case HidPushToTalkAppIndexFaceTime:
-                    model->callback_trigger_mute = hid_ptt_trigger_cmd_shift_m;
-                    model->callback_start_ptt = hid_ptt_trigger_cmd_shift_m;
-                    model->callback_stop_ptt = hid_ptt_trigger_cmd_shift_m;
-                    break;
-                case HidPushToTalkAppIndexGather:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_macos_gather;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_macos_gather;
-                    model->callback_trigger_hand = hid_ptt_trigger_hand_gather;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_macos_gather;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_macos_gather;
-                    break;
-                case HidPushToTalkAppIndexGoogleHangouts:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_macos_hangouts;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_macos_hangouts;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_macos_hangouts;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_macos_hangouts;
-                    break;
-                case HidPushToTalkAppIndexGoogleMeet:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_macos_meet;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_macos_meet;
-                    model->callback_trigger_hand = hid_ptt_trigger_hand_macos_meet;
-                    model->callback_start_ptt = hid_ptt_start_ptt_meet_zoom;
-                    model->callback_stop_ptt = hid_ptt_stop_ptt_meet_zoom;
-                    break;
-                case HidPushToTalkAppIndexGoogleMeetGlobal:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_macos_meet_global;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_macos_meet_global;
-                    model->callback_trigger_hand = hid_ptt_trigger_hand_macos_meet_global;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_macos_meet_global;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_macos_meet_global;
-                    break;
-                case HidPushToTalkAppIndexJamulus:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_jamulus;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_jamulus;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_jamulus;
-                    break;
-                case HidPushToTalkAppIndexTeams:
-                    model->callback_trigger_mute = hid_ptt_trigger_cmd_shift_m;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_macos_teams;
-                    model->callback_trigger_hand = hid_ptt_trigger_camera_macos_skype;
-                    model->callback_start_ptt = hid_ptt_start_ptt_macos_teams;
-                    model->callback_stop_ptt = hid_ptt_stop_ptt_macos_teams;
-                    break;
-                case HidPushToTalkAppIndexTeamSpeak:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_macos_teamspeak;
-                    model->callback_start_ptt = hid_ptt_start_ptt_macos_teamspeak;
-                    model->callback_stop_ptt = hid_ptt_stop_ptt_macos_teamspeak;
-                    break;
-                case HidPushToTalkAppIndexSignal:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_signal;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_signal;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_signal;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_signal;
-                    break;
-                case HidPushToTalkAppIndexSkype:
-                    model->callback_trigger_mute = hid_ptt_trigger_cmd_shift_m;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_macos_skype;
-                    model->callback_start_ptt = hid_ptt_trigger_cmd_shift_m;
-                    model->callback_stop_ptt = hid_ptt_trigger_cmd_shift_m;
-                    break;
-                case HidPushToTalkAppIndexSlackCall:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_slack_call;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_slack_call;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_slack_call;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_slack_call;
-                    break;
-                case HidPushToTalkAppIndexSlackHubble:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_macos_slack_hubble;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_macos_slack_hubble;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_macos_slack_hubble;
-                    break;
-                case HidPushToTalkAppIndexWebex:
-                    model->callback_trigger_mute = hid_ptt_trigger_cmd_shift_m;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_webex;
-                    model->callback_trigger_hand = hid_ptt_trigger_hand_macos_webex;
-                    model->callback_start_ptt = hid_ptt_trigger_cmd_shift_m;
-                    model->callback_stop_ptt = hid_ptt_trigger_cmd_shift_m;
-                    break;
-                case HidPushToTalkAppIndexZoom:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_macos_zoom;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_macos_zoom;
-                    model->callback_trigger_hand = hid_ptt_trigger_hand_zoom;
-                    model->callback_start_ptt = hid_ptt_start_ptt_meet_zoom;
-                    model->callback_stop_ptt = hid_ptt_stop_ptt_meet_zoom;
-                    break;
-                case HidPushToTalkAppIndexZoomGlobal:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_macos_zoom_global;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_macos_zoom_global;
-                    model->callback_trigger_hand = hid_ptt_trigger_hand_zoom_global;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_macos_zoom_global;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_macos_zoom_global;
-                    break;
-                }
-            } else if(osIndex == HidPushToTalkLinux) {
-                switch(appIndex) {
-                case HidPushToTalkAppIndexDiscord:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_linux_discord;
-                    model->callback_start_ptt = hid_ptt_start_ptt_linux_discord;
-                    model->callback_stop_ptt = hid_ptt_stop_ptt_linux_discord;
-                    break;
-                case HidPushToTalkAppIndexGather:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_linux_gather;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_linux_gather;
-                    model->callback_trigger_hand = hid_ptt_trigger_hand_gather;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_linux_gather;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_linux_gather;
-                    break;
-                case HidPushToTalkAppIndexGoogleHangouts:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_linux_hangouts;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_linux_hangouts;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_linux_hangouts;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_linux_hangouts;
-                    break;
-                case HidPushToTalkAppIndexGoogleMeet:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_linux_meet;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_linux_meet;
-                    model->callback_trigger_hand = hid_ptt_trigger_hand_linux_meet;
-                    model->callback_start_ptt = hid_ptt_start_ptt_meet_zoom;
-                    model->callback_stop_ptt = hid_ptt_stop_ptt_meet_zoom;
-                    break;
-                case HidPushToTalkAppIndexJamulus:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_jamulus;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_jamulus;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_jamulus;
-                    break;
-                case HidPushToTalkAppIndexTeams:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_linux_teams;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_linux_teams;
-                    model->callback_trigger_hand = hid_ptt_trigger_camera_linux_skype;
-                    model->callback_start_ptt = hid_ptt_start_ptt_linux_teams;
-                    model->callback_stop_ptt = hid_ptt_stop_ptt_linux_teams;
-                    break;
-                case HidPushToTalkAppIndexTeamSpeak:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_linux_teamspeak;
-                    model->callback_start_ptt = hid_ptt_start_ptt_linux_teamspeak;
-                    model->callback_stop_ptt = hid_ptt_stop_ptt_linux_teamspeak;
-                    break;
-                case HidPushToTalkAppIndexSignal:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_signal;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_signal;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_signal;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_signal;
-                    break;
-                case HidPushToTalkAppIndexSkype:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_linux_skype;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_linux_skype;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_linux_skype;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_linux_skype;
-                    break;
-                case HidPushToTalkAppIndexSlackCall:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_slack_call;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_slack_call;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_slack_call;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_slack_call;
-                    break;
-                case HidPushToTalkAppIndexSlackHubble:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_linux_slack_hubble;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_linux_slack_hubble;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_linux_slack_hubble;
-                    break;
-                case HidPushToTalkAppIndexZoom:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_linux_zoom;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_linux_zoom;
-                    model->callback_trigger_hand = hid_ptt_trigger_hand_zoom;
-                    model->callback_start_ptt = hid_ptt_start_ptt_meet_zoom;
-                    model->callback_stop_ptt = hid_ptt_stop_ptt_meet_zoom;
-                    break;
-                case HidPushToTalkAppIndexWebex:
-                    model->callback_trigger_mute = hid_ptt_trigger_mute_linux_skype;
-                    model->callback_trigger_camera = hid_ptt_trigger_camera_webex;
-                    model->callback_trigger_hand = hid_ptt_trigger_hand_linux_webex;
-                    model->callback_start_ptt = hid_ptt_trigger_mute_linux_skype;
-                    model->callback_stop_ptt = hid_ptt_trigger_mute_linux_skype;
-                    break;
+            if(osIndex < COUNT_OF(hid_ptt_shortcuts) &&
+               appIndex < COUNT_OF(hid_ptt_shortcuts[0])) {
+                const HidPushToTalkShortcuts* entry = &hid_ptt_shortcuts[osIndex][appIndex];
+                if(entry->mute_key != HID_KEYBOARD_NONE ||
+                   entry->camera_key != HID_KEYBOARD_NONE ||
+                   entry->hand_key != HID_KEYBOARD_NONE ||
+                   entry->ptt_press_key != HID_KEYBOARD_NONE ||
+                   entry->ptt_release_key != HID_KEYBOARD_NONE) {
+                    model->shortcuts = entry;
                 }
             }
         },
@@ -973,7 +695,7 @@ static void hid_ptt_draw_callback(Canvas* canvas, void* context) {
         elements_slightly_rounded_box(canvas, x_1 + 3, y_2 + 2, 13, 13);
         canvas_set_color(canvas, ColorWhite);
     }
-    if(model->callback_trigger_hand) {
+    if(model->shortcuts && model->shortcuts->hand_key != HID_KEYBOARD_NONE) {
         canvas_draw_icon(canvas, x_1 + 4, y_2 + 3, &I_Hand_8x10);
     } else {
         canvas_draw_icon(canvas, x_1 + 2, y_2 + 1, &I_BrokenButton_15x15);
@@ -991,7 +713,7 @@ static void hid_ptt_draw_callback(Canvas* canvas, void* context) {
         elements_slightly_rounded_box(canvas, x_3 + 3, y_2 + 2, 13, 13);
         canvas_set_color(canvas, ColorWhite);
     }
-    if(model->callback_trigger_camera) {
+    if(model->shortcuts && model->shortcuts->camera_key != HID_KEYBOARD_NONE) {
         hid_ptt_draw_camera(canvas, x_3 + 4, y_2 + 5);
     } else {
         canvas_draw_icon(canvas, x_3 + 2, y_2 + 1, &I_BrokenButton_15x15);
@@ -1069,7 +791,7 @@ static void hid_ptt_process(HidPushToTalk* hid_ptt, InputEvent* event) {
                 } else if(event->key == InputKeyOk) {
                     model->ptt_pressed = true;
                     if(!model->mic_pressed && model->muted) {
-                        model->callback_start_ptt ? model->callback_start_ptt(hid_ptt) : 0;
+                        hid_ptt_start_ptt(hid_ptt, model->shortcuts);
                     }
                 } else if(event->key == InputKeyBack) {
                     model->mic_pressed = true;
@@ -1096,10 +818,11 @@ static void hid_ptt_process(HidPushToTalk* hid_ptt, InputEvent* event) {
                     model->ptt_pressed = false;
                     if(!model->mic_pressed) {
                         if(model->muted) {
-                            model->callback_stop_ptt ? model->callback_stop_ptt(hid_ptt) : 0;
+                            hid_ptt_stop_ptt(hid_ptt, model->shortcuts);
                         } else {
-                            model->callback_trigger_mute ? model->callback_trigger_mute(hid_ptt) :
-                                                           0;
+                            if(model->shortcuts) {
+                                hid_ptt_tap_key(hid_ptt, model->shortcuts->mute_key);
+                            }
                             model->muted = true;
                         }
                     }
@@ -1109,11 +832,17 @@ static void hid_ptt_process(HidPushToTalk* hid_ptt, InputEvent* event) {
             } else if(event->type == InputTypeShort && !model->ptt_pressed) {
                 if(event->key == InputKeyBack) { // no changes if PTT is pressed
                     model->muted = !model->muted;
-                    model->callback_trigger_mute ? model->callback_trigger_mute(hid_ptt) : 0;
+                    if(model->shortcuts) {
+                        hid_ptt_tap_key(hid_ptt, model->shortcuts->mute_key);
+                    }
                 } else if(event->key == InputKeyRight) {
-                    model->callback_trigger_camera ? model->callback_trigger_camera(hid_ptt) : 0;
+                    if(model->shortcuts) {
+                        hid_ptt_tap_key(hid_ptt, model->shortcuts->camera_key);
+                    }
                 } else if(event->key == InputKeyLeft) {
-                    model->callback_trigger_hand ? model->callback_trigger_hand(hid_ptt) : 0;
+                    if(model->shortcuts) {
+                        hid_ptt_tap_key(hid_ptt, model->shortcuts->hand_key);
+                    }
                 }
             } else if(event->type == InputTypeLong && event->key == InputKeyRight) {
                 model->muted = !model->muted;
