@@ -4728,6 +4728,11 @@ dialog.modal.app-detail-modal {
 }
 
 .cli-footer-bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
   padding: 12px 18px;
   border-top: 1px solid var(--line);
   background: var(--surface);
@@ -4738,6 +4743,20 @@ dialog.modal.app-detail-modal {
   margin: 0;
   font-size: 13px;
   color: var(--muted);
+  min-width: 0;
+}
+
+.cli-action-status {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cli-action-status:empty {
+  display: none;
 }
 
 /* ---- On-site Documentation (/docs/ & /docs/<slug>/) ---- */
