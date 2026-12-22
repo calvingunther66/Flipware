@@ -35,7 +35,7 @@ export function formatScreenshotFilename(date = new Date()) {
 }
 
 export function normalizeLcdTheme(theme) {
-  if (typeof theme === "string" && Object.prototype.hasOwnProperty.call(LCD_THEMES, theme)) {
+  if (typeof theme === "string" && Object.hasOwn(LCD_THEMES, theme)) {
     return theme;
   }
   return DEFAULT_LCD_THEME;

@@ -364,6 +364,9 @@ test("SLICER_REGISTRY exports metadata and decoders for all 8 modulations and st
     assert.ok(cfg.params.hint.length > 0);
   }
   assert.equal(getSlicerConfig("Unknown").id, "OOK/PWM");
+  for (const protoKey of ["toString", "__proto__", "constructor", "hasOwnProperty"]) {
+    assert.equal(getSlicerConfig(protoKey), SLICER_REGISTRY["OOK/PWM"], protoKey);
+  }
 
   // Responsive latency check on a 64k-pulse capture
   const largePulses = [];
