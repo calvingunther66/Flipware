@@ -1380,3 +1380,76 @@ test("docs pages give #nav-toggle and #docs-sidebar-toggle distinct non-empty ac
     ".docs-sidebar-toggle keeps its two-word label on a single line",
   );
 });
+
+test("buttons and links with visible text and aria-label satisfy WCAG 2.2 SC 2.5.3 Label in Name", () => {
+  function extractVisibleText(el) {
+    const clone = el.cloneNode(true);
+    for (const hidden of clone.querySelectorAll('[aria-hidden="true"], .sr-only, svg')) {
+      hidden.remove();
+    }
+    return clone.textContent.replace(/\s+/g, " ").trim();
+  }
+
+  function normalizeLabelText(text) {
+    return text
+      .toLowerCase()
+      .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  let checkedControls = 0;
+
+  for (const page of pages) {
+    const doc = loadPage(page);
+    for (const el of doc.querySelectorAll("button[aria-label], a[aria-label]")) {
+      const ariaLabel = (el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+      if (!ariaLabel) continue;
+
+      const visibleText = extractVisibleText(el);
+      const normalizedVisible = normalizeLabelText(visibleText);
+      if (!normalizedVisible) continue;
+
+      checkedControls += 1;
+      const normalizedAria = ariaLabel.toLowerCase();
+      const idSuffix = el.id ? `#${el.id}` : "";
+      assert.ok(
+        normalizedAria.includes(normalizedVisible),
+        `${page.file}: <${el.tagName.toLowerCase()}${idSuffix}> aria-label ${JSON.stringify(ariaLabel)} must contain visible label ${JSON.stringify(visibleText)} (WCAG 2.2 SC 2.5.3 Label in Name)`,
+      );
+    }
+  }
+
+  assert.ok(
+    checkedControls > 0,
+    "expected at least one button or link with both visible text and aria-label",
+  );
+
+  for (const file of ["pulse-plotter/index.html", "files/index.html"]) {
+    const doc = loadPage(pages.find((p) => p.file === file));
+    const panLeft = doc.getElementById("waveform-pan-left");
+    const panRight = doc.getElementById("waveform-pan-right");
+    assert.ok(panLeft, `${file}: has #waveform-pan-left`);
+    assert.ok(panRight, `${file}: has #waveform-pan-right`);
+    assert.equal(
+      panLeft.textContent.trim(),
+      "Pan left",
+      `${file}: #waveform-pan-left visible text`,
+    );
+    assert.equal(
+      panLeft.getAttribute("aria-label"),
+      "Pan left across waveform",
+      `${file}: #waveform-pan-left aria-label starts with visible label`,
+    );
+    assert.equal(
+      panRight.textContent.trim(),
+      "Pan right",
+      `${file}: #waveform-pan-right visible text`,
+    );
+    assert.equal(
+      panRight.getAttribute("aria-label"),
+      "Pan right across waveform",
+      `${file}: #waveform-pan-right aria-label starts with visible label`,
+    );
+  }
+});
