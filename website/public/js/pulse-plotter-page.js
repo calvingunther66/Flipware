@@ -4,6 +4,7 @@
 
 import {
   isInspectableSignalFile,
+  isRiflBinary,
   parseSignalFile,
   createWaveformViewer,
 } from "./flipper/signal-preview.js";
@@ -67,6 +68,20 @@ async function copyText(text, statusId) {
     if (statusEl) statusEl.textContent = "Copied";
   } catch {
     if (statusEl) statusEl.textContent = "Copy failed";
+  }
+}
+
+function base64ToBytes(base64) {
+  if (typeof base64 !== "string") return null;
+  try {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
   }
 }
 
@@ -218,9 +233,17 @@ function init() {
     viewer.setSliceOverlay(null);
   }
 
-  function loadSignalText({ filename, text, byteLength, source = "Local file", path = "" }) {
+  function loadSignalText({
+    filename,
+    text = "",
+    bytes = null,
+    byteLength,
+    source = "Local file",
+    path = "",
+  }) {
     setMessage("plotter-error", "");
-    const parsed = parseSignalFile(text, filename);
+    const isRifl = bytes instanceof Uint8Array && isRiflBinary(bytes);
+    const parsed = parseSignalFile(isRifl ? bytes : text, filename);
     state.filename = filename;
     state.path = path;
     state.source = source;
@@ -231,19 +254,24 @@ function init() {
     transferFocus($("plotter-dropzone"), $("plotter-replace-btn"));
     $("plotter-dropzone").hidden = true;
     $("plotter-file-name").textContent = path || filename;
-    $("plotter-file-meta").textContent = `${formatBytes(byteLength)} · UTF-8`;
+    $("plotter-file-meta").textContent = isRifl
+      ? `${formatBytes(byteLength)} · Binary RIFL`
+      : `${formatBytes(byteLength)} · UTF-8`;
     $("plotter-file-source").textContent = source;
     $("plotter-workspace").hidden = false;
 
-    const emptyMessage =
-      "No raw pulse timings found in this file. Only text-encoded RAW_Data (.sub), raw Infrared (.ir), or .ask.raw / .psk.raw pulse captures can be plotted and sliced.";
+    const emptyMessage = isRifl
+      ? parsed.error || "Could not decode binary RIFL pulse timings from this file."
+      : "No raw pulse timings found in this file. Only text-encoded RAW_Data (.sub), raw Infrared (.ir), or text/binary RIFL .ask.raw / .psk.raw pulse captures can be plotted and sliced.";
     viewer.setParsed(parsed, { emptyMessage });
 
     if (!parsed.hasWaveform) {
       handleSignalChange(null);
       setMessage(
         "plotter-status",
-        `Loaded "${filename}", but it does not contain RAW pulse timings.`,
+        isRifl
+          ? `Loaded "${filename}", but it does not contain valid RIFL pulse timings.`
+          : `Loaded "${filename}", but it does not contain RAW pulse timings.`,
         "",
       );
     } else {
@@ -303,11 +331,22 @@ function init() {
       return;
     }
 
-    if (hasNulByte(bytes)) {
+    const rifl = isRiflBinary(bytes);
+    if (!rifl && hasNulByte(bytes)) {
       setMessage(
         "plotter-error",
-        `Cannot plot "${filename}": binary file detected (contains NUL bytes). Only text-encoded RAW .sub, .ir, .ask.raw, and .psk.raw captures are supported.`,
+        `Cannot plot "${filename}": binary file detected (contains NUL bytes). Only text-encoded RAW .sub, .ir, .ask.raw, .psk.raw, or binary RIFL (.ask.raw / .psk.raw) captures are supported.`,
       );
+      return;
+    }
+
+    if (rifl) {
+      loadSignalText({
+        filename,
+        bytes,
+        byteLength: bytes.length,
+        source: "Local file",
+      });
       return;
     }
 
@@ -340,8 +379,45 @@ function init() {
       return;
     }
 
-    if (!payload || typeof payload.text !== "string" || typeof payload.filename !== "string") {
+    const hasText = payload && typeof payload.text === "string";
+    const hasBase64 = payload && typeof payload.base64 === "string";
+    if (!payload || typeof payload.filename !== "string" || (!hasText && !hasBase64)) {
       setMessage("plotter-error", "Incomplete signal payload handed off from File Manager.");
+      return;
+    }
+
+    if (hasBase64) {
+      const bytes = base64ToBytes(payload.base64);
+      if (!bytes) {
+        setMessage(
+          "plotter-error",
+          "Could not decode binary signal payload handed off from File Manager.",
+        );
+        return;
+      }
+      if (bytes.length > MAX_PLOTTER_BYTES) {
+        setMessage(
+          "plotter-error",
+          `Cannot open "${payload.filename}": capture exceeds the ${formatBytes(MAX_PLOTTER_BYTES)} local limit.`,
+        );
+        return;
+      }
+      const rifl = isRiflBinary(bytes);
+      if (!rifl && hasNulByte(bytes)) {
+        setMessage(
+          "plotter-error",
+          `Cannot plot "${payload.filename}": binary file detected (contains NUL bytes).`,
+        );
+        return;
+      }
+      loadSignalText({
+        filename: payload.filename,
+        path: typeof payload.path === "string" ? payload.path : "",
+        bytes: rifl ? bytes : null,
+        text: rifl ? "" : new TextDecoder("utf-8").decode(bytes),
+        byteLength: bytes.length,
+        source: "From File Manager",
+      });
       return;
     }
 
