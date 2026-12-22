@@ -401,3 +401,99 @@ test("edge cases: empty, single-pulse, and inverted timing thresholds do not thr
   assert.equal(swapped.binary, "1010");
   assert.equal(swapped.hex, "A");
 });
+
+test("single-clock modulations (PCM, NRZI, CMI) preserve shortUs without swapping against stale longUs", () => {
+  for (const mod of ["PCM", "NRZI", "CMI"]) {
+    assert.equal(
+      SLICER_REGISTRY[mod].params.longRequired,
+      false,
+      `${mod} must have longRequired: false`,
+    );
+  }
+
+  const pulses = [1000, -1000, 2000, -1000, 1000, -2000];
+  const expected = {
+    PCM: "10110100",
+    NRZI: "11101110",
+    CMI: "001",
+  };
+
+  for (const [modulation, expectedBits] of Object.entries(expected)) {
+    const res = slicePulses(pulses, { modulation, shortUs: 1000, longUs: 800 });
+    assert.equal(res.timings.shortUs, 1000, `${modulation} must preserve shortUs`);
+    assert.equal(res.timings.longUs, 2000, `${modulation} must derive longUs as shortUs * 2`);
+    assert.equal(res.binary, expectedBits, `${modulation} decoded bits`);
+
+    // Zero shortUs with stale longUs must not derive shortUs from longUs
+    const empty = slicePulses(pulses, { modulation, shortUs: 0, longUs: 800 });
+    assert.equal(empty.timings.shortUs, 0);
+    assert.equal(empty.timings.longUs, 0);
+    assert.equal(empty.totalBits, 0);
+  }
+});
+
+test("two-threshold modulations still swap inverted shortUs > longUs inputs", () => {
+  const cases = [
+    {
+      modulation: "OOK/PWM",
+      pulses: encodeOokPwm("1010", 300, 900),
+      shortUs: 900,
+      longUs: 300,
+      expectedShort: 300,
+      expectedLong: 900,
+      expectedBits: "1010",
+    },
+    {
+      modulation: "PPM",
+      pulses: encodePpm("0101", 560, 1690),
+      shortUs: 1690,
+      longUs: 560,
+      expectedShort: 560,
+      expectedLong: 1690,
+      expectedBits: "0101",
+    },
+    {
+      modulation: "Manchester",
+      pulses: encodeManchester("1010", 500),
+      shortUs: 1000,
+      longUs: 500,
+      expectedShort: 500,
+      expectedLong: 1000,
+      expectedBits: "1010",
+    },
+    {
+      modulation: "Differential Manchester",
+      pulses: encodeDiffManchester("1010", 400),
+      shortUs: 800,
+      longUs: 400,
+      expectedShort: 400,
+      expectedLong: 800,
+      expectedBits: "1010",
+    },
+    {
+      modulation: "PIWM",
+      pulses: encodePiwm("0110", 400, 1100),
+      shortUs: 1100,
+      longUs: 400,
+      expectedShort: 400,
+      expectedLong: 1100,
+      expectedBits: "0110",
+    },
+  ];
+
+  for (const tc of cases) {
+    assert.equal(
+      SLICER_REGISTRY[tc.modulation].params.longRequired,
+      true,
+      `${tc.modulation} must have longRequired: true`,
+    );
+    const res = slicePulses(tc.pulses, {
+      modulation: tc.modulation,
+      shortUs: tc.shortUs,
+      longUs: tc.longUs,
+    });
+    assert.equal(res.timings.shortUs, tc.expectedShort, `${tc.modulation} swapped shortUs`);
+    assert.equal(res.timings.longUs, tc.expectedLong, `${tc.modulation} swapped longUs`);
+    assert.equal(res.binary, tc.expectedBits, `${tc.modulation} decoded bits`);
+  }
+});

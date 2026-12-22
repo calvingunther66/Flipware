@@ -130,7 +130,16 @@ function init() {
     if (longLabel) longLabel.textContent = cfg.params.longLabel;
     if (syncLabel) syncLabel.textContent = cfg.params.syncLabel;
     if (gapLabel) gapLabel.textContent = cfg.params.gapLabel;
-    if (longInput) longInput.required = Boolean(cfg.params.longRequired);
+    if (longInput) {
+      const longRequired = Boolean(cfg.params.longRequired);
+      longInput.disabled = !longRequired;
+      longInput.required = longRequired;
+      if (longRequired) {
+        longInput.setAttribute("min", "1");
+      } else {
+        longInput.removeAttribute("min");
+      }
+    }
     if (hintEl) hintEl.textContent = cfg.params.hint;
   }
 
@@ -155,17 +164,21 @@ function init() {
     }
     const modulation = $("slicer-modulation").value;
     const shortUs = Number($("slicer-short").value);
-    const longUs = Number($("slicer-long").value);
+    const longInput = $("slicer-long");
     const syncUs = Number($("slicer-sync").value);
     const gapUs = Number($("slicer-gap").value);
 
-    const result = slicePulses(state.activePulses, {
+    const options = {
       modulation,
       shortUs,
-      longUs,
       syncUs,
       gapUs,
-    });
+    };
+    if (longInput && !longInput.disabled) {
+      options.longUs = Number(longInput.value);
+    }
+
+    const result = slicePulses(state.activePulses, options);
     renderSliceOutput(result);
   }
 
@@ -413,7 +426,12 @@ function init() {
 
   // Slicer controls
   $("slicer-modulation").addEventListener("change", () => {
-    updateSlicerFieldLabels($("slicer-modulation").value);
+    const modulation = $("slicer-modulation").value;
+    updateSlicerFieldLabels(modulation);
+    if (state.activePulses.length > 0) {
+      $("slicer-detected-badge").textContent = `Manual: ${modulation}`;
+      runSliceFromInputs();
+    }
   });
 
   $("slicer-form").addEventListener("submit", (e) => {

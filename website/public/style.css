@@ -5583,6 +5583,11 @@ dialog.modal.app-detail-modal {
   outline-offset: 2px;
 }
 
+.slicer-input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .slicer-actions {
   display: flex;
   flex-wrap: wrap;
