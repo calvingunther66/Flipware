@@ -3190,6 +3190,86 @@ test("/apps/ Escape over stacked #app-detail-dialog closes only #live-screen-dia
   assert.equal(document.activeElement?.hidden, false, "restored focus target must not be hidden");
 });
 
+test("/apps/ Escape over stacked #app-detail-dialog closes only #confirm-dialog and restores focus", async (t) => {
+  const { window, document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(
+    () => document.getElementById("device-summary").textContent.includes("Connected:"),
+    "connected",
+  );
+
+  const detailTrigger = document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger');
+  detailTrigger.focus();
+  detailTrigger.click();
+  const detailDialog = document.getElementById("app-detail-dialog");
+  assert.equal(detailDialog.hasAttribute("open"), true, "detail dialog opened");
+
+  const uninstallBtn = detailDialog.querySelector('#app-detail-actions [data-action="uninstall"]');
+  assert.ok(uninstallBtn, "uninstall button present in #app-detail-actions");
+  uninstallBtn.focus();
+  uninstallBtn.click();
+
+  const confirmDialog = document.getElementById("confirm-dialog");
+  const confirmCancel = document.getElementById("confirm-cancel");
+  assert.equal(confirmDialog.hasAttribute("open"), true, "confirm dialog opened");
+  assert.equal(
+    detailDialog.hasAttribute("open"),
+    true,
+    "detail dialog remains open behind confirm",
+  );
+  assert.equal(document.activeElement, confirmCancel, "focus moved to confirm cancel button");
+
+  // Document-level Escape while #confirm-dialog is open must not close #app-detail-dialog
+  document.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  assert.equal(
+    detailDialog.hasAttribute("open"),
+    true,
+    "#app-detail-dialog stays open on document Escape while #confirm-dialog is open",
+  );
+
+  // Escape inside #confirm-dialog closes only #confirm-dialog and restores focus to #app-detail-actions
+  confirmCancel.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  assert.equal(confirmDialog.hasAttribute("open"), false, "#confirm-dialog closed on Escape");
+  assert.equal(
+    detailDialog.hasAttribute("open"),
+    true,
+    "#app-detail-dialog remains open after #confirm-dialog closes on Escape",
+  );
+  assert.equal(
+    document.activeElement,
+    detailDialog.querySelector('#app-detail-actions [data-action="uninstall"]'),
+    "focus returns to uninstall button inside #app-detail-actions",
+  );
+
+  // A second Escape now closes #app-detail-dialog
+  document.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  assert.equal(detailDialog.hasAttribute("open"), false, "second Escape closes #app-detail-dialog");
+  assert.equal(
+    document.activeElement,
+    document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger'),
+    "focus returns to app detail trigger after closing #app-detail-dialog",
+  );
+});
+
 test("/apps/ PackQueue install and uninstall transfers pause and resume live screen streaming", async (t) => {
   let releaseDownload;
   const downloadGate = new Promise((r) => (releaseDownload = r));
