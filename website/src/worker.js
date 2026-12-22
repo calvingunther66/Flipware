@@ -36,6 +36,9 @@ import {
   classifyChannel,
   trimRelease,
   toInstallerRelease,
+  toReleasesPageRelease,
+  toVgmRelease,
+  toVgmReleases,
 } from "../public/js/releases-shared.js";
 import { safeHttpUrl } from "../public/js/url.js";
 
@@ -46,6 +49,8 @@ export {
   classifyChannel,
   trimRelease,
   toInstallerRelease,
+  toReleasesPageRelease,
+  toVgmRelease,
   safeHttpUrl,
 };
 export const ASSET_PACKS_URL = "https://up.momentum-fw.dev/asset-packs/directory.json";
@@ -238,68 +243,6 @@ function json(data, status = 200, extra = {}) {
 }
 
 const RELEASE_VIEWS = new Set(["full", "installer", "releases", "vgm"]);
-const RELEASES_PAGE_ASSET_RES = [
-  /\.tgz$/,
-  /\.zip$/,
-  /\.uf2$/i,
-  /\.dfu$/,
-  /^SHA256SUMS$/,
-  /^flipware-auth-macos(?:-[A-Za-z0-9._-]+)?\.tar\.gz$/,
-  /^flipware-auth-windows(?:-[A-Za-z0-9._-]+)?\.zip$/,
-  /^flipware-auth-linux(?:-[A-Za-z0-9._-]+)?\.tar\.gz$/,
-];
-
-function isReleasesPageAsset(name) {
-  return typeof name === "string" && RELEASES_PAGE_ASSET_RES.some((re) => re.test(name));
-}
-
-/** Keep only tagged releases and downloadable firmware/hostauth assets for /releases/. */
-export function toReleasesPageRelease(r) {
-  const channel = r?.channel || classifyChannel(r);
-  if (channel === "dev") return null;
-  const assets = Array.isArray(r?.assets)
-    ? r.assets
-        .filter((a) => a && isReleasesPageAsset(a.name))
-        .map((a) => ({ name: a.name, size: a.size, url: a.url }))
-    : [];
-  return {
-    tag: r.tag,
-    name: r.name,
-    prerelease: r.prerelease,
-    channel,
-    date: r.date,
-    url: r.url,
-    notes: r.notes,
-    package: r.package,
-    assets,
-  };
-}
-
-/** Keep only the first .uf2 asset link from a trimmed release for /vgm/, or null if absent. */
-export function toVgmRelease(r) {
-  const uf2 = (r?.assets || []).find(
-    (a) =>
-      a &&
-      typeof a.name === "string" &&
-      /\.uf2$/i.test(a.name) &&
-      typeof a.url === "string" &&
-      a.url.length > 0,
-  );
-  if (!uf2) return null;
-  return {
-    tag: r.tag,
-    name: r.name,
-    assets: [{ name: uf2.name, url: uf2.url }],
-  };
-}
-
-function toVgmReleases(list) {
-  for (const r of list || []) {
-    const vgm = toVgmRelease(r);
-    if (vgm) return [vgm];
-  }
-  return [];
-}
 function canonicalCacheUrl(requestOrUrl) {
   const u = new URL(typeof requestOrUrl === "string" ? requestOrUrl : requestOrUrl.url);
   const clean = new URL(u.pathname, u.origin);

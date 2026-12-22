@@ -45,10 +45,11 @@ jobs:
           src: >-
             scripts
             site_scons
+            .github/workflow_data
           args: >-
             check
             --target-version py311
-            --select UP006,UP007,UP008,UP024,UP035,UP045,DTZ003,DTZ004,W605
+            --select UP006,UP007,UP008,UP024,UP035,UP045,DTZ003,DTZ004,W605,F401,F841
             --exclude scripts/debug/PyCortexMDebug/**
             --exclude scripts/debug/FreeRTOS/**
 
