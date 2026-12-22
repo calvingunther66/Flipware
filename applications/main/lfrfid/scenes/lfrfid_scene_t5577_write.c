@@ -143,16 +143,22 @@ bool lfrfid_scene_t5577_write_on_event(void* context, SceneManagerEvent event) {
             popup_set_text(popup, "Verify failed.\nCheck tag & pass", 3, 17, AlignLeft, AlignTop);
             consumed = true;
         } else if(event.event == LfRfidEventPopupClosed) {
-            scene_manager_search_and_switch_to_previous_scene(
-                app->scene_manager, LfRfidSceneExtraActions);
+            if(!scene_manager_search_and_switch_to_previous_scene(
+                   app->scene_manager, LfRfidSceneExtraActions)) {
+                scene_manager_search_and_switch_to_previous_scene(
+                    app->scene_manager, LfRfidSceneT5577DumpView);
+            }
             consumed = true;
         }
     } else if(event.type == SceneManagerEventTypeBack) {
         if(t5577_write_state && !t5577_write_state->finished) {
             consumed = true; // Wait for active RFID write to finish cleanly
         } else {
-            scene_manager_search_and_switch_to_previous_scene(
-                app->scene_manager, LfRfidSceneExtraActions);
+            if(!scene_manager_search_and_switch_to_previous_scene(
+                   app->scene_manager, LfRfidSceneExtraActions)) {
+                scene_manager_search_and_switch_to_previous_scene(
+                    app->scene_manager, LfRfidSceneT5577DumpView);
+            }
             consumed = true;
         }
     }
