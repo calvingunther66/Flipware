@@ -51,7 +51,10 @@ jobs:
 
       - name: "Get commit details"
         id: names
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           BUILD_TYPE='DEBUG=0 COMPACT=1'
           if [[ ${{ github.event_name }} == 'pull_request' ]]; then
             TYPE="pull"
@@ -60,7 +63,7 @@ jobs:
           else
             TYPE="other"
           fi
-          python3 scripts/get_env.py "--event_file=${{ github.event_path }}" "--type=$TYPE" || cat "${{ github.event_path }}"
+          python3 scripts/get_env.py "--event_file=${{ github.event_path }}" "--type=$TYPE"
           echo "event_type=$TYPE" >> $GITHUB_OUTPUT
           echo "FBT_BUILD_TYPE=$BUILD_TYPE" >> $GITHUB_ENV
           echo "TARGET=${{ matrix.target }}" >> $GITHUB_ENV
