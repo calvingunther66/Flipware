@@ -27,6 +27,7 @@ tag with no section of its own fails the release job.
 ## Unreleased
 
 ### Fixed
+- Sub-GHz: Signal Settings now saves Edit Button changes to disk for static protocols and opens safely on static and RAW `.sub` files (ported from Unleashed `unlshd-096`)
 - 125 kHz RFID: the app no longer crashes with a BusFault while "Loading 125 kHz RFID library..." is on screen; the library is now written to internal flash with regular double-word writes instead of fast row programming, which is only safe from RAM (#405)
 - Releases: the dev release publishes again; its app catalog step no longer fails, and apps built with uFBT against a Flipware SDK no longer stop with a missing `nfc_app_api_table_i.h` (#353)
 - Mac sign-in tool: a timed unlock grant now lasts its full time instead of stopping after about 10 minutes; run `flipware-auth enroll-grant` once first (#213)
@@ -38,6 +39,7 @@ tag with no section of its own fails the release job.
 - The JavaScript engine (mJS, about 41 KB) is back in the firmware, with its 77 `mjs_*` functions exported again, so native apps built for API 87.x that call them (for example Fast JS) load again. JS Runner and the `js` command no longer carry their own copy, which should also free about 41 KB of RAM while a script runs. API 88.2 -> 88.3 (only adds exports). Reverses the mJS half of #119; the Infrared icons stay in the Infrared app.
 
 ### Added
+- Sub-GHz: manual frequency entry in Read and Read RAW Config (when Debug mode is enabled and Hopping is off) and Frequency/Modulation editing in Signal Settings for saved and RAW `.sub` files (ported from Unleashed `unlshd-098`)
 - BadUSB / HID: raised USB and BLE HID keyboard logical and usage maximum from 101 to 231 (16-bit descriptor items) so international keycodes above 101 work on host OSes, and bundled the Japanese (`jp-JP`) BadUSB keyboard layout with `jp`/`ja`/`ja-JP` aliases (ported from Official firmware `9148d50c`)
 - Sub-GHz: dedicated Signal Info view with Up/Down signal cycling, `idx/total` header, 1-based numbered Read list timestamps, and automatic Read preset restoration on return from Signal Info
 - Host sign-in: CI now builds and publishes prebuilt `flipware-auth` desktop binaries for macOS (Universal), Windows (64-bit), and Linux (x86_64, with bundled `70-flipware-hostauth.rules` udev rules) in every release and `SHA256SUMS`; added `watch`, `grant`, and `revoke-grant` parity to `scripts/hostauth-fido2` and direct OS download cards on `/releases/`

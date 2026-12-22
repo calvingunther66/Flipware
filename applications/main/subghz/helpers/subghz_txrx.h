@@ -81,6 +81,15 @@ uint8_t* subghz_txrx_set_tx_power(uint8_t* preset_data, size_t preset_data_size,
 const char* subghz_txrx_get_preset_name(SubGhzTxRx* instance, const char* preset);
 
 /**
+ * Get FlipperFormat preset string from short preset name
+ * 
+ * @param instance Pointer to a SubGhzTxRx
+ * @param preset_name Short name of preset (e.g. "AM650")
+ * @return const char* FlipperFormat preset string (e.g. "FuriHalSubGhzPresetOok650Async")
+ */
+const char* subghz_txrx_get_preset_name_long(SubGhzTxRx* instance, const char* preset_name);
+
+/**
  * Get of preset
  * 
  * @param instance Pointer to a SubGhzTxRx
