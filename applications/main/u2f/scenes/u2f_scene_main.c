@@ -38,6 +38,7 @@ bool u2f_scene_main_on_event(void* context, SceneManagerEvent event) {
             u2f_view_set_state(app->u2f_view, U2fMsgIdle);
         } else if(event.event == U2fCustomEventDisconnect) {
             app->usb_connected = false;
+            app->management_unlocked = false;
             furi_timer_stop(app->timer);
             app->event_cur = U2fCustomEventNone;
             u2f_view_set_state(app->u2f_view, U2fMsgNotConnected);
@@ -135,6 +136,7 @@ bool u2f_scene_main_on_event(void* context, SceneManagerEvent event) {
 void u2f_scene_main_on_enter(void* context) {
     U2fApp* app = context;
 
+    app->management_unlocked = false;
     app->timer = furi_timer_alloc(u2f_scene_main_timer_callback, FuriTimerTypeOnce, app);
 
     if(app->u2f_ready) {

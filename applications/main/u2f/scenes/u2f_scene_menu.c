@@ -74,12 +74,22 @@ void u2f_scene_menu_on_enter(void* context) {
     }
 }
 
+static bool u2f_scene_menu_needs_pin_gate(const U2fApp* app) {
+    return app->fido2_engine && fido2_pin_is_set(&app->fido2_engine->pin) &&
+           !app->management_unlocked;
+}
+
 bool u2f_scene_menu_on_event(void* context, SceneManagerEvent event) {
     U2fApp* app = context;
     if(event.type == SceneManagerEventTypeCustom) {
         switch(event.event) {
         case MenuPasskeys:
-            scene_manager_next_scene(app->scene_manager, U2fScenePasskeys);
+            if(u2f_scene_menu_needs_pin_gate(app)) {
+                app->pin_gate_target = U2fScenePasskeys;
+                scene_manager_next_scene(app->scene_manager, U2fScenePinGate);
+            } else {
+                scene_manager_next_scene(app->scene_manager, U2fScenePasskeys);
+            }
             return true;
         case MenuPin:
             scene_manager_next_scene(app->scene_manager, U2fScenePin);
@@ -100,7 +110,12 @@ bool u2f_scene_menu_on_event(void* context, SceneManagerEvent event) {
             return true;
         case MenuDeletePasskeys:
             app->reset_mode = U2fResetModePasskeys;
-            scene_manager_next_scene(app->scene_manager, U2fSceneReset);
+            if(u2f_scene_menu_needs_pin_gate(app)) {
+                app->pin_gate_target = U2fSceneReset;
+                scene_manager_next_scene(app->scene_manager, U2fScenePinGate);
+            } else {
+                scene_manager_next_scene(app->scene_manager, U2fSceneReset);
+            }
             return true;
         case MenuResetLegacyU2f:
             app->reset_mode = U2fResetModeLegacyKey;
