@@ -3,19 +3,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { buildPulseIndex } from "./signal-preview.js";
+export { hasNulByte } from "./binary-check.js";
 
 export const PLOTTER_HANDOFF_KEY = "flipware:pulse-plotter-handoff";
 export const MAX_PLOTTER_BYTES = 2 * 1024 * 1024; // 2 MiB local safety limit
 const MAX_RUN_BITS = 1024;
 const DETECT_SAMPLE_LIMIT = 2048;
-
-export function hasNulByte(bytes) {
-  if (!bytes || !bytes.length) return false;
-  for (let i = 0; i < bytes.length; i++) {
-    if (bytes[i] === 0) return true;
-  }
-  return false;
-}
 
 function computeStats(values) {
   const n = values.length;
