@@ -16,6 +16,7 @@ import {
 import { createConfirmModal } from "./flipper/confirm-modal.js";
 import { announcePolite } from "./a11y-announce.js";
 import { parseMfkey32Log, validateManualNonces, mergeUserDictionary } from "./flipper/mfkey32.js";
+import { hasNulByte } from "./flipper/binary-check.js";
 
 export const MFKEY32_LOG_PATH = "/ext/nfc/.mfkey32.log";
 export const USER_DICT_DIR_ROOT = "/ext/nfc";
@@ -68,20 +69,35 @@ function defaultDownloadBlob(blob, filename) {
   }
 }
 
+const BINARY_FILE_ERROR =
+  "Binary file detected (contains NUL bytes). Only text .mfkey32.log files are supported.";
+
 async function readLocalTextFile(file) {
-  if (typeof file.text === "function") {
-    return await file.text();
-  }
   if (typeof file.arrayBuffer === "function") {
-    return decoder.decode(await file.arrayBuffer());
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (hasNulByte(bytes)) {
+      throw new Error(BINARY_FILE_ERROR);
+    }
+    return decoder.decode(bytes);
+  }
+  if (typeof file.text === "function") {
+    const text = await file.text();
+    if (text.includes("\0")) {
+      throw new Error(BINARY_FILE_ERROR);
+    }
+    return text;
   }
   if (typeof FileReader !== "undefined") {
-    return await new Promise((resolve, reject) => {
+    const text = await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
       reader.onerror = () => reject(reader.error || new Error("Could not read file."));
       reader.readAsText(file, "utf-8");
     });
+    if (text.includes("\0")) {
+      throw new Error(BINARY_FILE_ERROR);
+    }
+    return text;
   }
   throw new Error("File reading is not supported in this browser.");
 }
@@ -621,23 +637,33 @@ export function initNfcPage({
     const timeoutMs = getTimeoutMs();
     const total = entries.length;
     let done = 0;
+    let pendingInvalidRender = false;
     const recoveredKeys = [];
 
     state.results = [];
     renderResults();
     setProgress(0, total);
 
-    for (const entry of entries) {
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+
       if (state.cancelled) {
-        state.results.push({
-          source: `${sourceLabel} line ${entry.lineNumber}`,
-          sectorLabel: entry.ok ? `Sec ${entry.sector} Key ${entry.keyType}` : "—",
-          status: "Cancelled",
-          statusKind: "warn",
-          key: null,
-        });
+        if (pendingInvalidRender) {
+          setProgress(done, total);
+          pendingInvalidRender = false;
+        }
+        for (let j = i; j < entries.length; j++) {
+          const remaining = entries[j];
+          state.results.push({
+            source: `${sourceLabel} line ${remaining.lineNumber}`,
+            sectorLabel: remaining.ok ? `Sec ${remaining.sector} Key ${remaining.keyType}` : "—",
+            status: "Cancelled",
+            statusKind: "warn",
+            key: null,
+          });
+        }
         renderResults();
-        continue;
+        break;
       }
 
       if (!entry.ok) {
@@ -650,9 +676,13 @@ export function initNfcPage({
           key: null,
           detail: entry.error,
         });
-        setProgress(done, total);
-        renderResults();
+        pendingInvalidRender = true;
         continue;
+      }
+
+      if (pendingInvalidRender) {
+        setProgress(done, total);
+        pendingInvalidRender = false;
       }
 
       const row = {
@@ -705,6 +735,13 @@ export function initNfcPage({
       }
 
       done++;
+      setProgress(done, total);
+      if (!state.cancelled || i === entries.length - 1) {
+        renderResults();
+      }
+    }
+
+    if (pendingInvalidRender) {
       setProgress(done, total);
       renderResults();
     }
@@ -958,16 +995,20 @@ export function initNfcPage({
       return;
     }
 
+    const entries = parseMfkey32Log(raw);
+    if (!entries.some((entry) => entry.ok)) {
+      setStatus(
+        "file-status",
+        `No valid mfkey32 nonce entries found in ${fileName}. Expected lines like "Sec 0 key A cuid …".`,
+        "warn",
+      );
+      return;
+    }
+
     if ($("paste-log")) {
       $("paste-log").value = raw;
     }
     setStatus("paste-status", "");
-
-    const entries = parseMfkey32Log(raw);
-    if (entries.length === 0) {
-      setStatus("file-status", `No nonce entries found in ${fileName}.`, "warn");
-      return;
-    }
 
     state.cancelled = false;
     setBusy(true);

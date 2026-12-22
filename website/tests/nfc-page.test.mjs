@@ -1106,6 +1106,209 @@ test("renderResults preserves focus on row Copy button across batch rebuilds and
   );
 });
 
+test("binary file uploads with NUL bytes are rejected via arrayBuffer, text(), and FileReader without modifying #paste-log, #paste-status, or results", async () => {
+  const validLine = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+  const { window, $, controller, workerCalls } = await openNfcPage({
+    serial: false,
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+
+  // Seed existing paste log and recovered results to verify they remain untouched.
+  $("paste-log").value = validLine;
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(
+    () => $("paste-status").textContent.includes("Recovered 1 unique key"),
+    "initial paste recovery",
+  );
+  const initialPasteStatus = $("paste-status").textContent;
+  const initialResultsSnapshot = [...controller.state.results];
+  assert.equal(workerCalls.length, 1);
+
+  // 1. Binary file with arrayBuffer() (preferred over text()) containing NUL byte
+  let textCalled = false;
+  const binBytes = new Uint8Array([0x53, 0x65, 0x63, 0x00, 0x30]);
+  await controller.runLogFileRecovery({
+    name: "card-dump.nfc",
+    size: binBytes.length,
+    arrayBuffer: async () => binBytes.buffer,
+    text: async () => {
+      textCalled = true;
+      return "should not be called";
+    },
+  });
+  assert.equal(textCalled, false, "arrayBuffer() should be preferred over text()");
+  assert.match($("file-status").textContent, /binary file/i);
+  assert.match($("file-status").className, /\bbad\b/);
+  assert.equal($("paste-log").value, validLine);
+  assert.equal($("paste-status").textContent, initialPasteStatus);
+  assert.deepEqual(controller.state.results, initialResultsSnapshot);
+  assert.equal(workerCalls.length, 1);
+
+  // 2. Fallback file with only text() containing NUL character
+  await controller.runLogFileRecovery({
+    name: "nul-text.log",
+    size: 16,
+    text: async () => `Sec 0\0key A`,
+  });
+  assert.match($("file-status").textContent, /binary file/i);
+  assert.match($("file-status").className, /\bbad\b/);
+  assert.equal($("paste-log").value, validLine);
+  assert.equal($("paste-status").textContent, initialPasteStatus);
+  assert.deepEqual(controller.state.results, initialResultsSnapshot);
+  assert.equal(workerCalls.length, 1);
+
+  // 3. Fallback FileReader path containing NUL character
+  const origFileReader = globalThis.FileReader;
+  globalThis.FileReader = class MockFileReader {
+    readAsText() {
+      this.result = "binary\0payload";
+      if (this.onload) this.onload();
+    }
+  };
+  try {
+    await controller.runLogFileRecovery({
+      name: "legacy.bin",
+      size: 14,
+    });
+  } finally {
+    globalThis.FileReader = origFileReader;
+  }
+  assert.match($("file-status").textContent, /binary file/i);
+  assert.match($("file-status").className, /\bbad\b/);
+  assert.equal($("paste-log").value, validLine);
+  assert.equal($("paste-status").textContent, initialPasteStatus);
+  assert.deepEqual(controller.state.results, initialResultsSnapshot);
+  assert.equal(workerCalls.length, 1);
+});
+
+test("all-invalid text file upload shows format warning and preserves #paste-log, #paste-status, and prior results", async () => {
+  const validLine = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+  const { window, $, controller, workerCalls } = await openNfcPage({
+    serial: false,
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+
+  // Seed existing paste log and recovered results
+  $("paste-log").value = validLine;
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(
+    () => $("paste-status").textContent.includes("Recovered 1 unique key"),
+    "initial paste recovery",
+  );
+  const initialPasteStatus = $("paste-status").textContent;
+  const initialResultsSnapshot = [...controller.state.results];
+  assert.equal(workerCalls.length, 1);
+
+  // Drop a 1,000-line plain-text file with zero valid mfkey32 entries
+  const invalidText = Array.from({ length: 1000 }, (_, i) => `Not a log line ${i + 1}`).join("\n");
+  const invalidBytes = new TextEncoder().encode(invalidText);
+  await controller.runLogFileRecovery({
+    name: "notes.txt",
+    size: invalidBytes.length,
+    arrayBuffer: async () => invalidBytes.buffer,
+  });
+
+  assert.match($("file-status").textContent, /No valid mfkey32/i);
+  assert.match($("file-status").className, /\bwarn\b/);
+  assert.equal($("paste-log").value, validLine);
+  assert.equal($("paste-status").textContent, initialPasteStatus);
+  assert.deepEqual(controller.state.results, initialResultsSnapshot);
+  assert.equal(workerCalls.length, 1);
+});
+
+test("solveEntries batches consecutive invalid lines into a single table render", async () => {
+  const validLine = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+  const { window, $, controller } = await openNfcPage({
+    serial: false,
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+
+  const getRenderCount = spyRenderCount(window, $("results-body"));
+
+  // Upload a mixed file: 500 invalid lines followed by 1 valid line
+  const mixedLines = [
+    ...Array.from({ length: 500 }, (_, i) => `corrupt line ${i + 1}`),
+    validLine,
+  ].join("\n");
+  const mixedBytes = new TextEncoder().encode(mixedLines);
+  await controller.runLogFileRecovery({
+    name: "mixed.mfkey32.log",
+    size: mixedBytes.length,
+    arrayBuffer: async () => mixedBytes.buffer,
+  });
+
+  assert.match($("file-status").textContent, /Recovered 1 unique key/);
+  assert.equal($("results-body").querySelectorAll("tr").length, 501);
+  // 1 initial clear + 1 batched render for 500 invalid rows + solving row + 1 post-solve render = 3
+  assert.equal(getRenderCount(), 3, "500 invalid lines must not trigger 500 table rebuilds");
+  assert.equal($("progress-bar").getAttribute("aria-valuenow"), "100");
+});
+
+test("cancelling a 200-entry batch renders the cancelled remainder in one pass", async () => {
+  const validLine = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+  const { window, $, workerCalls } = await openNfcPage({
+    serial: false,
+    workerDelayMs: 400,
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+
+  const getRenderCount = spyRenderCount(window, $("results-body"));
+
+  $("paste-log").value = Array.from({ length: 200 }, () => validLine).join("\n");
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+
+  await until(() => !$("cancel-btn").hidden, "cancel button visible");
+  $("cancel-btn").click();
+  await until(() => $("cancel-btn").hidden, "cancel button hidden after cancel");
+
+  assert.match($("paste-status").textContent, /cancelled/i);
+  assert.equal(workerCalls.length, 1, "worker must stop after the active entry");
+  const rows = [...$("results-body").querySelectorAll("tr")];
+  assert.equal(rows.length, 200);
+  assert.ok(
+    rows.every((row) => row.textContent.includes("Cancelled")),
+    "all 200 entries should be marked Cancelled",
+  );
+  // 1 initial clear + 1 start entry 0 + 1 single render for all 200 cancelled rows = 3
+  assert.equal(getRenderCount(), 3, "cancelling 200 entries must render remainder once");
+});
+
 test("/nfc/ #confirm-dialog preserves static markup, focuses Cancel, traps Tab/Shift+Tab, and dismisses on Escape/backdrop", async () => {
   const line = makeLogLine(
     0,
@@ -1436,4 +1639,20 @@ test("submitting #manual-form from an input keeps focus in place, user focus mov
     assert.equal(doc.activeElement.hidden, false);
   }
 });
+
+function spyRenderCount(window, tbody) {
+  const desc = Object.getOwnPropertyDescriptor(window.Node.prototype, "textContent");
+  let count = 0;
+  Object.defineProperty(tbody, "textContent", {
+    configurable: true,
+    get() {
+      return desc.get.call(this);
+    },
+    set(val) {
+      if (val === "") count++;
+      return desc.set.call(this, val);
+    },
+  });
+  return () => count;
+}
 
