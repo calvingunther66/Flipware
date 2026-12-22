@@ -15,6 +15,7 @@ typedef struct {
 
 void furi_hal_rtc_get_datetime(DateTime* datetime);
 size_t memmgr_get_free_heap(void);
+size_t memmgr_heap_get_max_free_block(void);
 void* furi_record_open(const char* name);
 void furi_record_close(const char* name);
 uint32_t furi_get_tick(void);

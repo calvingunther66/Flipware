@@ -372,7 +372,9 @@ void subghz_history_remove_duplicates(SubGhzHistory* instance) {
             size_t table_bytes = capacity * sizeof(SubGhzHistoryDedupSlot);
             size_t free_heap = memmgr_get_free_heap();
             if(free_heap > SUBGHZ_HISTORY_FREE_HEAP &&
-               (free_heap - SUBGHZ_HISTORY_FREE_HEAP) >= table_bytes) {
+               (free_heap - SUBGHZ_HISTORY_FREE_HEAP) >= table_bytes &&
+               // A failed allocation crashes, so one free block must hold the whole table
+               memmgr_heap_get_max_free_block() >= table_bytes + 64U) {
                 table = calloc(capacity, sizeof(SubGhzHistoryDedupSlot));
             }
         }

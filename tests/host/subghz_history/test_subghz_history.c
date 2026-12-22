@@ -19,6 +19,7 @@ struct FlipperFormat {
 };
 
 static size_t g_free_heap = 1024 * 1024;
+static size_t g_max_free_block = SIZE_MAX;
 static uint32_t g_tick = 1000;
 static uint32_t g_rtc_sec = 0;
 static size_t g_live_flipper_formats = 0;
@@ -34,6 +35,10 @@ void furi_hal_rtc_get_datetime(DateTime* datetime) {
 
 size_t memmgr_get_free_heap(void) {
     return g_free_heap;
+}
+
+size_t memmgr_heap_get_max_free_block(void) {
+    return g_max_free_block;
 }
 
 void* furi_record_open(const char* name) {
@@ -403,6 +408,10 @@ int main(int argc, char** argv) {
     run_duplicates_latest_and_order(4 * 1024);
     // Just barely above SUBGHZ_HISTORY_FREE_HEAP but too small for table_bytes
     run_duplicates_latest_and_order(8 * 1024 + 8);
+    // Plenty of heap in total, but no single block large enough for the table
+    g_max_free_block = 64;
+    run_duplicates_latest_and_order(1024 * 1024);
+    g_max_free_block = SIZE_MAX;
     test_same_hash_different_protocol();
     test_benchmark(bench, false);
     test_benchmark(bench, true);

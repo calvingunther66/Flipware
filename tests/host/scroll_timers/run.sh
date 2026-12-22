@@ -1,9 +1,9 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Host test for demand-gated scroll timers and VariableItemList lifecycle.
 # Compiles real canvas.c, elements.c, button_menu.c, variable_item_list.c,
 # file_browser.c, menu.c, and archive_browser_view.c under GCC ASan + UBSan.
 #   tests/host/scroll_timers/run.sh
-set -eu
+set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 R="$(cd "$HERE/../../.." && pwd -P)"
 GUI="$R/applications/services/gui"
@@ -46,21 +46,21 @@ if missing:
     sys.exit(f"Missing fonts in {src_path}: {sorted(missing)}")
 PY
 
-COMMON_FLAGS="-std=gnu17 -O1 -g -ffunction-sections -fdata-sections -DFURI_DEPRECATED= -fsanitize=address,undefined -fno-sanitize-recover=undefined --param asan-globals=0"
-INCLUDES="-I $HERE/stub -I $HERE/../shim -I $R/furi -I $R/lib -I $R/lib/mlib -I $R/lib/u8g2 -I $R/applications/services -I $R/applications/main -I $GUI -I $GUI/modules -I $R"
+COMMON_FLAGS=(-std=gnu17 -O1 -g -ffunction-sections -fdata-sections -DFURI_DEPRECATED= "-fsanitize=address,undefined" -fno-sanitize-recover=undefined --param asan-globals=0)
+INCLUDES=(-I "$HERE/stub" -I "$HERE/../shim" -I "$R/furi" -I "$R/lib" -I "$R/lib/mlib" -I "$R/lib/u8g2" -I "$R/applications/services" -I "$R/applications/main" -I "$GUI" -I "$GUI/modules" -I "$R")
 
 # Compile u8g2 font measurement
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare \
     "$R/lib/u8g2/u8g2_font.c" -o "$WORK/u8g2_font.o"
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     -Wno-unused-parameter -Wno-unused-function \
     "$R/lib/u8g2/u8x8_8x8.c" -o "$WORK/u8x8_8x8.o"
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     "$WORK/fonts_subset.c" -o "$WORK/fonts_subset.o"
 
 # Compile furi string
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     '-D_ATTRIBUTE(x)=__attribute__(x)' -Wno-incompatible-pointer-types -Wno-format \
     "$R/furi/core/string.c" -o "$WORK/string.o"
 
@@ -76,17 +76,17 @@ for src in \
     "$R/applications/main/archive/views/archive_browser_view.c"
 do
     base="$(basename "$src" .c)"
-    ${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+    "${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
         '-D_ATTRIBUTE(x)=__attribute__(x)' -Wall -Wextra -Wno-unused-parameter -Wno-format -Wno-incompatible-pointer-types \
         "$src" -o "$WORK/${base}.o"
 done
 
 # Compile test harness with -Wall -Wextra -Werror
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     '-D_ATTRIBUTE(x)=__attribute__(x)' -Wall -Wextra -Werror \
     "$HERE/test_scroll_timers.c" -o "$WORK/test_scroll_timers.o"
 
-${CC:-gcc} $COMMON_FLAGS -Wl,--gc-sections \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -Wl,--gc-sections \
     -Wl,--wrap=canvas_draw_str \
     -Wl,--wrap=canvas_draw_str_aligned \
     -Wl,--wrap=canvas_draw_icon \

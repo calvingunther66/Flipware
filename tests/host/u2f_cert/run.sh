@@ -24,7 +24,7 @@ for f in asn1parse bignum bignum_core constant_time ecdsa ecp ecp_curves md md5 
     [ -f "$MBED/library/$f.c" ] && SRCS+=("$MBED/library/$f.c")
 done
 
-if [ "$(uname -s)" = "Darwin" ]; then GC_FLAGS=(-Wl,-dead_strip); else GC_FLAGS=(-Wl,--gc-sections); fi
+if [ "$(uname -s)" = "Darwin" ]; then GC_FLAGS=("-Wl,-dead_strip"); else GC_FLAGS=("-Wl,--gc-sections"); fi
 
 gcc -std=gnu11 -O1 -g -Wall -Wextra -Werror \
     -fsanitize=address,undefined -fno-sanitize-recover=all \

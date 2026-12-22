@@ -164,11 +164,6 @@ bool lfrfid_worker_check_for_stop(LFRFIDWorker* worker) {
     return flags & LFRFIDEventStopMode;
 }
 
-size_t lfrfid_worker_dict_get_data_size(LFRFIDWorker* worker, LFRFIDProtocol protocol) {
-    furi_assert(worker->mode_index == LFRFIDWorkerIdle);
-    return protocol_dict_get_data_size(worker->protocols, protocol);
-}
-
 static int32_t lfrfid_worker_thread(void* thread_context) {
     LFRFIDWorker* worker = thread_context;
 

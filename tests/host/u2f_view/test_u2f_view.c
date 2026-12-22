@@ -275,7 +275,7 @@ static void test_uv_pin_requires_hardware_input(void) {
     u2f_view_set_action_callback(u2f, action_cb, &counts);
     View* view = u2f_view_get_view(u2f);
 
-    u2f_view_set_uv_prompt(u2f, "Enter Device PIN", "example.com", 5, false);
+    u2f_view_set_uv_prompt(u2f, "Enter Device PIN", "example.com", 5, false, "Deny");
 
     // Software key presses must not populate uv_seq, submit, or cancel
     reset_counts(&counts);
@@ -460,7 +460,7 @@ static void test_uv_pin_draws_back_hint_and_fits_rp_id(void) {
     u2f_view_set_action_callback(u2f, action_cb, &counts);
     View* view = u2f_view_get_view(u2f);
 
-    u2f_view_set_uv_prompt(u2f, "Enter Device PIN", long_rp, 5, false);
+    u2f_view_set_uv_prompt(u2f, "Enter Device PIN", long_rp, 5, false, "Deny");
 
     // Empty UV PIN: shows Back icon + "Deny", center "4-8 keys", fitted rp_id
     reset_draw_log();
@@ -509,12 +509,61 @@ static void test_uv_pin_draws_back_hint_and_fits_rp_id(void) {
     u2f_view_free(u2f);
 }
 
+static void test_uv_pin_cancel_hint_and_long_back_cleanup(void) {
+    ActionCounts counts;
+    Canvas canvas = {0};
+    U2fView* u2f = u2f_view_alloc();
+    u2f_view_set_action_callback(u2f, action_cb, &counts);
+    View* view = u2f_view_get_view(u2f);
+
+    // Setup prompt passes "Cancel" as the empty-input Back hint
+    u2f_view_set_uv_prompt(u2f, "New Device PIN", "4-8 keys, Hold OK", 5, false, "Cancel");
+
+    reset_draw_log();
+    view->draw_cb(&canvas, view->model);
+    const RecordedStr* back_label = find_recorded_str_at_y(61);
+    assert(back_label != NULL && strcmp(back_label->str, "Cancel") == 0);
+
+    // Entering keys switches Back hint to "Del"
+    reset_counts(&counts);
+    assert(send_event(view, INPUT_SEQUENCE_SOURCE_HARDWARE, InputKeyUp, InputTypeShort));
+    assert(send_event(view, INPUT_SEQUENCE_SOURCE_HARDWARE, InputKeyDown, InputTypeShort));
+    reset_draw_log();
+    view->draw_cb(&canvas, view->model);
+    back_label = find_recorded_str_at_y(61);
+    assert(back_label != NULL && strcmp(back_label->str, "Del") == 0);
+
+    // Long-press Back consumes event, clears uv_seq buffer, and emits U2fViewActionBack
+    assert(send_event(view, INPUT_SEQUENCE_SOURCE_HARDWARE, InputKeyBack, InputTypeLong));
+    assert(counts.back_count == 1);
+
+    char seq[16] = {0};
+    u2f_view_get_uv_seq(u2f, seq, sizeof(seq));
+    assert(strcmp(seq, "") == 0);
+
+    // After long-press Back, Back hint returns to "Cancel"
+    reset_draw_log();
+    view->draw_cb(&canvas, view->model);
+    back_label = find_recorded_str_at_y(61);
+    assert(back_label != NULL && strcmp(back_label->str, "Cancel") == 0);
+
+    // Explicit u2f_view_clear_uv_seq also zeroes entered digits
+    assert(send_event(view, INPUT_SEQUENCE_SOURCE_HARDWARE, InputKeyLeft, InputTypeShort));
+    assert(send_event(view, INPUT_SEQUENCE_SOURCE_HARDWARE, InputKeyRight, InputTypeShort));
+    u2f_view_clear_uv_seq(u2f);
+    u2f_view_get_uv_seq(u2f, seq, sizeof(seq));
+    assert(strcmp(seq, "") == 0);
+
+    u2f_view_free(u2f);
+}
+
 int main(void) {
     test_up_prompts_require_hardware_input();
     test_uv_pin_requires_hardware_input();
     test_idle_states_block_software_actions();
     test_fido2_prompts_draw_back_hint_and_fit_width();
     test_uv_pin_draws_back_hint_and_fits_rp_id();
+    test_uv_pin_cancel_hint_and_long_back_cleanup();
     puts("u2f_view: ok");
     return 0;
 }
