@@ -1,6 +1,6 @@
 # Emulator checks in CI
 
-Every Build run that is not for a tag, and not for a pull request from a fork, ends with
+Every Build run that is not for a tag ends with
 the **Emulator checks** workflow ([emulator.yml](../workflows/emulator.yml)). It takes the update package that Build
 made, starts it in [FlipperEmu](https://github.com/calvingunther66/FlipperEmu) (QEMU
 with the Flipper Zero board), and runs these checks, each in its own job with a
@@ -26,20 +26,25 @@ artifact `emulator-<check>` with the full output, the logs of the emulated devic
 
 ## The image
 
-QEMU takes about 6 minutes to build, so it is built once into a container image,
-`ghcr.io/calvingunther66/flipware-emulator`, tagged with a hash of `Dockerfile` and
-`flipperemu.pin`. A run that finds no image for the current hash builds and pushes it
-first (the `image` job, about 10 minutes); every other run only pulls it.
+QEMU takes about 6 minutes to build, so pushes to `dev` publish it once into a container
+image, `ghcr.io/calvingunther66/flipware-emulator`, tagged with a hash of `Dockerfile`
+and `flipperemu.pin` (the `emulator-image` job in `build.yml`, about 10 minutes on a
+cache miss). Pull requests and manual runs never push to GHCR (`packages: read` only):
+when the image for the current hash is already in GHCR they pull it directly, and on a
+cache miss they build the image locally and pass it to the `check` jobs through a
+short-lived (1-day) workflow artifact.
 
 - `flipperemu.pin` is the FlipperEmu commit the image is built from. To move to a newer
   FlipperEmu, put its commit hash there (the full 40 characters) in a pull request; that
-  pull request builds the new image. Nothing else changes by itself, so a FlipperEmu
-  push cannot turn Flipware's pull requests red.
+  pull request builds and tests an ephemeral local artifact without pushing to GHCR, and
+  merging to `dev` publishes the new image to GHCR for subsequent runs. Nothing else
+  changes by itself, so a FlipperEmu push cannot turn Flipware's pull requests red.
 - `run-check.sh` is not in the image: the workflow mounts it, so a change to how the
   checks are run does not rebuild QEMU.
 - The image is built on Python 3.13: FlipperEmu's launcher needs 3.13 or newer (3.12's
   argparse rejects commands such as `uart send --hex 41 42`).
-- Pull requests from forks are skipped: they cannot push the image.
+- Pull requests from forks run the emulator checks too: they only need read-only pulls
+  from GHCR or an ephemeral workflow artifact, never registry write access.
 
 ## Running it by hand
 

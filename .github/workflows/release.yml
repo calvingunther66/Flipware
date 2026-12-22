@@ -49,6 +49,7 @@ jobs:
       id-token: write # request OIDC token for build provenance attestations
       attestations: write # publish GitHub Artifact Attestations
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       TAG: ${{ github.ref_name }}
       VGM_REPO: ${{ inputs.vgm_repo || 'calvingunther66/video-game-module' }}

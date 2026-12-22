@@ -544,20 +544,6 @@ bool bq27220_get_operation_status(
     return bq27220_read_reg(handle, CommandOperationStatus, (uint8_t*)operation_status, 2);
 }
 
-bool bq27220_get_gauging_status(
-    const FuriHalI2cBusHandle* handle,
-    Bq27220GaugingStatus* gauging_status) {
-    // Request gauging data to be loaded to MAC
-    if(!bq27220_control(handle, Control_GAUGING_STATUS)) {
-        FURI_LOG_E(TAG, "DM SelectSubclass for read failed");
-        return false;
-    }
-    // Wait for data being loaded to MAC
-    furi_delay_us(BQ27220_SELECT_DELAY_US);
-    // Read id data from MAC scratch space
-    return bq27220_read_reg(handle, CommandMACData, (uint8_t*)gauging_status, 2);
-}
-
 uint16_t bq27220_get_temperature(const FuriHalI2cBusHandle* handle) {
     return bq27220_read_word(handle, CommandTemperature);
 }

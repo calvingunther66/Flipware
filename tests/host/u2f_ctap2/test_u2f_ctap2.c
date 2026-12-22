@@ -819,11 +819,16 @@ static void test_store_hardening(void) {
     lock_ctx.locked = false;
     engine.cb_context = &ctx;
 
-    /* always_uv requires PIN when no PIN is set */
-    assert(fido2_engine_set_always_uv(&engine, true));
+    /* always_uv cannot be enabled when no PIN or Device UV PIN is set */
+    assert(!fido2_engine_set_always_uv(&engine, true));
+    assert(!fido2_engine_get_always_uv(&engine));
+
+    /* Even if always_uv is forced on in persisted state, makeCredential rejects with PIN_REQUIRED */
+    engine.state.always_uv = true;
     rlen = fido2_engine_handle_cbor(&engine, req, qlen, resp, sizeof(resp));
     assert(rlen == 1 && resp[0] == FIDO2_ERR_PIN_REQUIRED);
     assert(fido2_engine_set_always_uv(&engine, false));
+    assert(!fido2_engine_get_always_uv(&engine));
 
     /* 4. Signature counter floor survives SD counter rollback */
     ctx.counter = 0; /* simulate rolled-back /ext/u2f/cnt.u2f */

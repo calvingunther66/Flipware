@@ -123,4 +123,81 @@ final class ServiceTests: XCTestCase {
             .stopped
         )
     }
+
+    func testEvaluateSetupEnrollmentDetectsActiveStaleLockedAndErrorStates() {
+        let uid = "0123456789abcdef"
+        let fp = "0011223344556677"
+        let localKey = StoredKey(
+            version: 2,
+            uid: uid,
+            label: "Mac",
+            fingerprint: fp,
+            policy: .biometryCurrentSet,
+            keyBlob: Data([1, 2, 3]),
+            biometryState: nil
+        )
+
+        let activeDevice = DeviceInfo(
+            uid: uid, locked: false, pinSet: true, keys: 1, fingerprints: [fp], status: "ok"
+        )
+        XCTAssertEqual(
+            evaluateSetupEnrollment(device: activeDevice, localKey: localKey),
+            .alreadyEnrolled
+        )
+
+        let staleDevice = DeviceInfo(
+            uid: uid, locked: false, pinSet: true, keys: 0, fingerprints: [], status: "none"
+        )
+        XCTAssertEqual(
+            evaluateSetupEnrollment(device: staleDevice, localKey: localKey),
+            .reenrollStaleKey
+        )
+
+        let lockedWithLocal = DeviceInfo(
+            uid: uid, locked: true, pinSet: true, keys: 1, fingerprints: [], status: "ok"
+        )
+        XCTAssertEqual(
+            evaluateSetupEnrollment(device: lockedWithLocal, localKey: localKey),
+            .lockedNeedsPin(hasLocalKey: true)
+        )
+
+        let lockedWithoutLocal = DeviceInfo(
+            uid: uid, locked: true, pinSet: true, keys: 0, fingerprints: [], status: "none"
+        )
+        XCTAssertEqual(
+            evaluateSetupEnrollment(device: lockedWithoutLocal, localKey: nil),
+            .lockedNeedsPin(hasLocalKey: false)
+        )
+
+        let errorDevice = DeviceInfo(
+            uid: uid, locked: false, pinSet: true, keys: 0, fingerprints: [], status: "error"
+        )
+        XCTAssertEqual(
+            evaluateSetupEnrollment(device: errorDevice, localKey: localKey),
+            .deviceStorageError
+        )
+
+        let freshDevice = DeviceInfo(
+            uid: uid, locked: false, pinSet: true, keys: 0, fingerprints: [], status: "none"
+        )
+        XCTAssertEqual(
+            evaluateSetupEnrollment(device: freshDevice, localKey: nil),
+            .needsEnroll
+        )
+    }
+
+    func testIsRevokeCompleteAcceptsOkNotFoundAndNoKeys() throws {
+        let okReply = try XCTUnwrap(ReplyLine("hostauth-ok revoked n=1 left=0"))
+        let notFoundReply = try XCTUnwrap(ReplyLine("hostauth-error not-found"))
+        let noKeysReply = try XCTUnwrap(ReplyLine("hostauth-error no-keys"))
+        let storageReply = try XCTUnwrap(ReplyLine("hostauth-error storage"))
+        let integrityReply = try XCTUnwrap(ReplyLine("hostauth-error integrity"))
+
+        XCTAssertTrue(isRevokeComplete([okReply]))
+        XCTAssertTrue(isRevokeComplete([notFoundReply]))
+        XCTAssertTrue(isRevokeComplete([noKeysReply]))
+        XCTAssertFalse(isRevokeComplete([storageReply]))
+        XCTAssertFalse(isRevokeComplete([integrityReply]))
+        XCTAssertFalse(isRevokeComplete([]))
+    }
 }

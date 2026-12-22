@@ -317,12 +317,9 @@ static size_t
         end = text + strlen(text);
     }
     size_t text_size = end - text;
-    FuriString* str;
-    str = furi_string_alloc_set(text);
-    furi_string_left(str, text_size);
     size_t result = 0;
 
-    size_t len_px = canvas_string_width(canvas, furi_string_get_cstr(str));
+    size_t len_px = canvas_string_width_n(canvas, text, text_size);
     size_t px_left = 0;
     if(horizontal == AlignCenter) {
         if(x > (int32_t)(canvas_width(canvas) / 2)) {
@@ -352,7 +349,6 @@ static size_t
         result = text_size;
     }
 
-    furi_string_free(str);
     return result;
 }
 
@@ -366,38 +362,76 @@ void elements_multiline_text_aligned(
     furi_check(canvas);
     furi_check(text);
 
-    size_t lines_count = 0;
+    if(text[0] == '\0') {
+        return;
+    }
+
     size_t font_height = canvas_current_font_height(canvas);
-    FuriString* line;
 
-    /* go through text line by line and count lines */
-    for(const char* start = text; start[0];) {
-        size_t chars_fit = elements_get_max_chars_to_fit(canvas, horizontal, start, x);
-        ++lines_count;
-        start += chars_fit;
-        start += start[0] == '\n' ? 1 : 0;
+    if(vertical == AlignBottom || vertical == AlignCenter) {
+        size_t lines_count = 0;
+        /* go through text line by line and count lines */
+        for(const char* start = text; start[0];) {
+            size_t chars_fit = elements_get_max_chars_to_fit(canvas, horizontal, start, x);
+            ++lines_count;
+            start += chars_fit;
+            start += start[0] == '\n' ? 1 : 0;
+        }
+
+        if(vertical == AlignBottom) {
+            y -= font_height * (lines_count - 1);
+        } else {
+            y -= (font_height * (lines_count - 1)) / 2;
+        }
     }
 
-    if(vertical == AlignBottom) {
-        y -= font_height * (lines_count - 1);
-    } else if(vertical == AlignCenter) {
-        y -= (font_height * (lines_count - 1)) / 2;
-    }
+    char line_buf[64];
+    FuriString* line_fallback = NULL;
 
     /* go through text line by line and print them */
     for(const char* start = text; start[0];) {
         size_t chars_fit = elements_get_max_chars_to_fit(canvas, horizontal, start, x);
+        const char* draw_str = NULL;
 
-        if((start[chars_fit] == '\n') || (start[chars_fit] == 0)) {
-            line = furi_string_alloc_printf("%.*s", chars_fit, start);
-        } else if((y + font_height) > canvas_height(canvas)) {
-            line = furi_string_alloc_printf("%.*s...\n", chars_fit, start);
+        if(start[chars_fit] == '\0') {
+            draw_str = start;
         } else {
-            chars_fit -= 1; // account for the dash
-            line = furi_string_alloc_printf("%.*s-\n", chars_fit, start);
+            const char* suffix = "";
+            size_t suffix_len = 0;
+
+            if(start[chars_fit] == '\n') {
+                // No suffix
+            } else if((y + font_height) > canvas_height(canvas)) {
+                suffix = "...\n";
+                suffix_len = 4;
+            } else {
+                chars_fit -= 1; // account for the dash
+                suffix = "-\n";
+                suffix_len = 2;
+            }
+
+            if(chars_fit < sizeof(line_buf) - suffix_len) {
+                if(chars_fit > 0) {
+                    memcpy(line_buf, start, chars_fit);
+                }
+                if(suffix_len > 0) {
+                    memcpy(line_buf + chars_fit, suffix, suffix_len);
+                }
+                line_buf[chars_fit + suffix_len] = '\0';
+                draw_str = line_buf;
+            } else {
+                if(!line_fallback) {
+                    line_fallback = furi_string_alloc();
+                }
+                furi_string_set_strn(line_fallback, start, chars_fit);
+                if(suffix_len > 0) {
+                    furi_string_cat_str(line_fallback, suffix);
+                }
+                draw_str = furi_string_get_cstr(line_fallback);
+            }
         }
-        canvas_draw_str_aligned(canvas, x, y, horizontal, vertical, furi_string_get_cstr(line));
-        furi_string_free(line);
+
+        canvas_draw_str_aligned(canvas, x, y, horizontal, vertical, draw_str);
         y += font_height;
         if(y > (int32_t)canvas_height(canvas)) {
             break;
@@ -405,6 +439,10 @@ void elements_multiline_text_aligned(
 
         start += chars_fit;
         start += start[0] == '\n' ? 1 : 0;
+    }
+
+    if(line_fallback) {
+        furi_string_free(line_fallback);
     }
 }
 

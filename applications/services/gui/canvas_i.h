@@ -132,6 +132,20 @@ void canvas_remove_framebuffer_callback(
     CanvasCommitCallback callback,
     void* context);
 
+/** Get width of bounded UTF-8 string slice in pixels
+ *
+ * Measures up to len bytes (stopping early at '\0' or '\n') using u8g2's UTF-8
+ * decoder and glyph width formula, matching canvas_string_width() on the
+ * corresponding null-terminated prefix.
+ *
+ * @param      canvas  Canvas instance
+ * @param      str     UTF-8 string buffer
+ * @param      len     Maximum number of bytes to measure
+ *
+ * @return     width in pixels
+ */
+uint16_t canvas_string_width_n(Canvas* canvas, const char* str, size_t len);
+
 /** Fit UTF-8 string prefix within max_width pixels in a single pass
  *
  * Scans the string once using u8g2's UTF-8 decoder and glyph width formula.

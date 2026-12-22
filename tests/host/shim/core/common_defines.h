@@ -29,6 +29,9 @@
 #ifndef FURI_BIT
 #define FURI_BIT(x, n) (((x) >> (n)) & 1)
 #endif
+#ifndef FURI_BIT_SET
+#define FURI_BIT_SET(x, n) ((x) |= (1U << (n)))
+#endif
 #ifndef FURI_SWAP
 #define FURI_SWAP(x, y)       \
     do {                      \

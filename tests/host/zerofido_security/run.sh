@@ -23,7 +23,7 @@ SRCS=(
     "$HERE/test_zerofido_security.c"
 )
 
-if [ "$(uname -s)" = "Darwin" ]; then GC_FLAGS=(-Wl,-dead_strip); else GC_FLAGS=(-Wl,--gc-sections); fi
+if [ "$(uname -s)" = "Darwin" ]; then GC_FLAGS=("-Wl,-dead_strip"); else GC_FLAGS=("-Wl,--gc-sections"); fi
 
 ${CC:-gcc} -std=gnu11 -O1 -g -Wall -Wextra -Werror \
     -DZF_HOST_TEST=1 -DZF_USB_ONLY=1 \

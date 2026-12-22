@@ -290,9 +290,190 @@ function parseRawPulseFile(text, lowerName) {
   };
 }
 
-export function parseSignalFile(text, filename = "") {
-  const safeText = typeof text === "string" ? text : "";
+const RIFL_MAGIC = 0x4c464952; // "RIFL" little-endian
+const RIFL_VERSION = 1;
+const RIFL_HEADER_BYTES = 20;
+
+export function isRiflBinary(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 4) return false;
+  return bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x4c;
+}
+
+function decodeVarintUint32(bytes, offset, end) {
+  let value = 0;
+  let shift = 0;
+  let pos = offset;
+
+  while (pos < end) {
+    const byte = bytes[pos++];
+    if (shift === 28 && (byte & 0xf0) !== 0) {
+      return null;
+    }
+    value = (value | ((byte & 0x7f) << shift)) >>> 0;
+    if ((byte & 0x80) === 0) {
+      return { value, nextOffset: pos };
+    }
+    shift += 7;
+    if (shift > 28) {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+function parseRiflFile(bytes, lowerName) {
+  const kind = lowerName.endsWith(".psk.raw")
+    ? "psk.raw"
+    : lowerName.endsWith(".ask.raw")
+      ? "ask.raw"
+      : "rifl";
+  const label = kind === "psk.raw" ? "PSK RAW" : kind === "ask.raw" ? "ASK RAW" : "RFID RAW";
+
+  const makeEmpty = ({
+    frequencyHz = null,
+    frequencyLabel = "",
+    dutyCycle = null,
+    error = "",
+  } = {}) => ({
+    kind,
+    protocol: label,
+    frequencyHz,
+    frequencyLabel,
+    dutyCycle,
+    preset: "",
+    presetLabel: "",
+    pulses: [],
+    totalDurationUs: 0,
+    hasWaveform: false,
+    isBinary: true,
+    error,
+    metadataText: buildMetadataText([label, "RIFL", frequencyLabel]),
+    signals: [],
+  });
+
+  if (!(bytes instanceof Uint8Array) || bytes.length < RIFL_HEADER_BYTES) {
+    return makeEmpty({ error: "Truncated RIFL header (expected at least 20 bytes)." });
+  }
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const magic = view.getUint32(0, true);
+  if (magic !== RIFL_MAGIC) {
+    return makeEmpty({ error: "Invalid RIFL magic header." });
+  }
+
+  const version = view.getUint32(4, true);
+  if (version !== RIFL_VERSION) {
+    return makeEmpty({ error: `Unsupported RIFL version ${version} (expected ${RIFL_VERSION}).` });
+  }
+
+  const rawFreq = view.getFloat32(8, true);
+  const rawDuty = view.getFloat32(12, true);
+  const maxBufferSize = view.getUint32(16, true);
+
+  const frequencyHz = Number.isFinite(rawFreq) && rawFreq > 0 ? rawFreq : null;
+  const frequencyLabel = formatFrequency(frequencyHz, "ir");
+  const dutyCycle = Number.isFinite(rawDuty) && rawDuty >= 0 && rawDuty <= 1 ? rawDuty : null;
+  const dutyLabel = dutyCycle != null ? `${Math.round(dutyCycle * 100)}% duty` : "";
+
+  const pulses = [];
+  let offset = RIFL_HEADER_BYTES;
+
+  while (offset < bytes.length) {
+    if (offset + 4 > bytes.length) {
+      return makeEmpty({
+        frequencyHz,
+        frequencyLabel,
+        dutyCycle,
+        error: "Truncated RIFL buffer size prefix.",
+      });
+    }
+    const bufferSize = view.getUint32(offset, true);
+    offset += 4;
+
+    if (bufferSize === 0 || bufferSize > maxBufferSize || offset + bufferSize > bytes.length) {
+      return makeEmpty({
+        frequencyHz,
+        frequencyLabel,
+        dutyCycle,
+        error: "Invalid RIFL buffer size.",
+      });
+    }
+
+    const bufferEnd = offset + bufferSize;
+    while (offset < bufferEnd) {
+      const highDecoded = decodeVarintUint32(bytes, offset, bufferEnd);
+      if (!highDecoded || highDecoded.nextOffset >= bufferEnd) {
+        return makeEmpty({
+          frequencyHz,
+          frequencyLabel,
+          dutyCycle,
+          error: "Malformed or truncated RIFL varint pulse pair.",
+        });
+      }
+      const periodDecoded = decodeVarintUint32(bytes, highDecoded.nextOffset, bufferEnd);
+      if (!periodDecoded) {
+        return makeEmpty({
+          frequencyHz,
+          frequencyLabel,
+          dutyCycle,
+          error: "Malformed or truncated RIFL varint pulse pair.",
+        });
+      }
+      offset = periodDecoded.nextOffset;
+      // The firmware stores each pair as (pulse, full period), so the low time is the difference.
+      const low = periodDecoded.value - highDecoded.value;
+      if (highDecoded.value > 0) pulses.push(highDecoded.value);
+      if (low > 0) pulses.push(-low);
+    }
+  }
+
+  const totalDurationUs = sumDurationUs(pulses);
+  const pulseLabel = pulses.length ? `${pulses.length} pulse${pulses.length === 1 ? "" : "s"}` : "";
+  const metadataText = buildMetadataText([label, "RIFL", frequencyLabel, dutyLabel, pulseLabel]);
+
+  return {
+    kind,
+    protocol: label,
+    frequencyHz,
+    frequencyLabel,
+    dutyCycle,
+    preset: "",
+    presetLabel: "",
+    pulses,
+    totalDurationUs,
+    hasWaveform: pulses.length > 0,
+    isBinary: true,
+    error: "",
+    metadataText,
+    signals: pulses.length
+      ? [
+          {
+            name: label,
+            protocol: label,
+            frequencyHz,
+            frequencyLabel,
+            dutyCycle,
+            pulses,
+            totalDurationUs,
+            metadataText,
+          },
+        ]
+      : [],
+  };
+}
+
+export function parseSignalFile(input, filename = "") {
   const lower = String(filename || "").toLowerCase();
+  if (input instanceof Uint8Array) {
+    if (isRiflBinary(input)) return parseRiflFile(input, lower);
+    const decoded = new TextDecoder("utf-8").decode(input);
+    if (lower.endsWith(".ir")) return parseIrFile(decoded);
+    if (lower.endsWith(".ask.raw") || lower.endsWith(".psk.raw"))
+      return parseRawPulseFile(decoded, lower);
+    return parseSubFile(decoded);
+  }
+  const safeText = typeof input === "string" ? input : "";
   if (lower.endsWith(".ir")) return parseIrFile(safeText);
   if (lower.endsWith(".ask.raw") || lower.endsWith(".psk.raw"))
     return parseRawPulseFile(safeText, lower);

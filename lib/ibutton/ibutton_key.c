@@ -46,7 +46,3 @@ void ibutton_key_set_protocol_id(iButtonKey* key, iButtonProtocolId protocol_id)
 iButtonProtocolData* ibutton_key_get_protocol_data(const iButtonKey* key) {
     return key->protocol_data;
 }
-
-size_t ibutton_key_get_protocol_data_size(const iButtonKey* key) {
-    return key->protocol_data_size;
-}
