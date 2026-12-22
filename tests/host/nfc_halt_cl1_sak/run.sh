@@ -26,7 +26,6 @@ ${CC:-gcc} $CFLAGS \
 ${CC:-gcc} $CFLAGS -ffunction-sections -fdata-sections -Wl,--gc-sections \
     '-D_ATTRIBUTE(x)=__attribute__(x)' \
     '-DM_ASSERT(x)=((void)0)' \
-    '-DFURI_LOG_RAW_T(...)=((void)0)' \
     '-DFURI_BIT_SET(x,n)=((x)|=(1ULL<<(n)))' \
     '-DFURI_BIT_CLEAR(x,n)=((x)&=~(1ULL<<(n)))' \
     -I "$HERE/stub" -I "$HERE/../buffered_stream_io" -I "$HERE/../shim" -I "$R/targets/furi_hal_include" \
