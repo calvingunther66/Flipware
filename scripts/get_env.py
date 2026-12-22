@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 import argparse
-import datetime
 import json
 import os
 import re
@@ -46,7 +45,6 @@ def get_commit_json(event):
 
 def get_details(event, args):
     data = {}
-    current_time = datetime.datetime.now(datetime.timezone.utc).date()
     if args.type == "pull":
         commit_json = get_commit_json(event)
         data["commit_comment"] = shlex.quote(commit_json["commit"]["message"])

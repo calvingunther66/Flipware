@@ -3,8 +3,6 @@ import re
 import time
 from datetime import datetime
 
-from serial.serialutil import SerialException
-
 from flipper.app import App
 from flipper.storage import FlipperStorage
 from flipper.utils.cdc import resolve_port

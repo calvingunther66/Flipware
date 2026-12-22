@@ -9,9 +9,6 @@ class FlipperFormatFile:
         # Logger
         self.logger = logging.getLogger("FlipperFormatFile")
 
-    def _resetCursor(self):
-        self.cursor = 0
-
     def nextLine(self):
         line = None
         while self.cursor < len(self.lines):
