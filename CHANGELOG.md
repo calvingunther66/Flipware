@@ -34,6 +34,7 @@ tag with no section of its own fails the release job.
 - Sub-GHz: `subghz decode_raw` on the USB CLI no longer reboots the Flipper with "out of memory" (#214)
 
 ### Updated
+- GUI: eliminated per-frame suffix copies and routine heap allocations in `elements_multiline_text_aligned` using bounded UTF-8 width measurement (`canvas_string_width_n`), single-pass `AlignTop` layout, and a 64-byte stack buffer with reusable fallback
 - Build: `./fbt updater_package` warns when `SKIP_EXTERNAL` is set, because installing a package without the bundled apps removes the previous package's apps and their folders (such as `apps/GPIO/ESP`) from the SD card; `documentation/Install.md` says the same
 - The JavaScript engine (mJS, about 41 KB) is back in the firmware, with its 77 `mjs_*` functions exported again, so native apps built for API 87.x that call them (for example Fast JS) load again. JS Runner and the `js` command no longer carry their own copy, which should also free about 41 KB of RAM while a script runs. API 88.2 -> 88.3 (only adds exports). Reverses the mJS half of #119; the Infrared icons stay in the Infrared app.
 
