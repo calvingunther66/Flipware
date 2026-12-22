@@ -376,6 +376,11 @@ func setupCommand(_ options: Options) throws {
             fail("Flipper \(device.uid) reported a key storage or integrity error; keeping this Mac's local key. Clear enrolled computers on the Flipper (or run `flipware-auth revoke-all`), then run `flipware-auth setup` again.")
         case .reenrollStaleKey:
             print("Local key for Flipper \(device.uid) is no longer enrolled on the Flipper; removing stale local key and re-enrolling...")
+            // A grant key revoked along with it would keep signing refused unlocks
+            if let grantKey = try? GrantKey.load(uid: device.uid), !device.fingerprints.contains(grantKey.fingerprint) {
+                _ = GrantClient.revoke()
+                try GrantKey.delete(uid: device.uid)
+            }
             try KeyStore.delete(uid: device.uid)
             try enroll(options, port: port)
         case .needsEnroll:

@@ -121,7 +121,11 @@ static bool
 static HostAuthStatus
     host_auth_read_file(Storage* storage, const char* path, HostAuthRecord* record) {
     memset(record, 0, sizeof(*record));
-    if(!storage_file_exists(storage, path)) return HostAuthStatusMissing;
+    if(!storage_file_exists(storage, path)) {
+        // /int lives on the SD card: without a card the keys are unreachable, not gone
+        return storage_sd_status(storage) == FSE_OK ? HostAuthStatusMissing :
+                                                      HostAuthStatusStorage;
+    }
 
     uint8_t* buf = malloc(HOST_AUTH_FILE_LEN);
     HostAuthStatus result = HostAuthStatusIntegrity;

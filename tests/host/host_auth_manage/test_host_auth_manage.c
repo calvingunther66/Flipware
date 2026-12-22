@@ -179,7 +179,15 @@ size_t furi_string_size(const FuriString* s) {
 }
 
 // Storage stubs
+static bool g_sd_missing = false;
+
+FS_Error storage_sd_status(Storage* s) {
+    (void)s;
+    return g_sd_missing ? FSE_INTERNAL : FSE_OK;
+}
+
 bool storage_file_exists(Storage* s, const char* path) {
+    if(g_sd_missing) return false;
     UNUSED(s);
     MemFile* f = resolve_path(path);
     return f && f->exists;
@@ -431,6 +439,12 @@ int main(void) {
     CHECK(g_last_mutex->acquire_count == 1);
     CHECK(g_last_mutex->release_count == 1);
     CHECK(g_last_mutex->lock_depth == 0);
+
+    // Without an SD card the key file is unreachable: a storage error, not "no keys"
+    g_sd_missing = true;
+    CHECK(host_auth_list_hosts(hosts, HOST_AUTH_MAX_HOSTS, &count) == HostAuthStatusStorage);
+    CHECK(count == 0);
+    g_sd_missing = false;
 
     // 2. Enroll two computers and list them
     HostAuthRecord rec;
