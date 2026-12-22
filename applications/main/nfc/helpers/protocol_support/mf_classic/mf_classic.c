@@ -243,6 +243,9 @@ static void nfc_scene_emulate_on_enter_mf_classic(NfcApp* instance) {
     instance->mfkey32_logger = mfkey32_logger_alloc(cuid);
 
     instance->listener = nfc_listener_alloc(instance->nfc, NfcProtocolMfClassic, data);
+    MfClassicListener* mfc_listener =
+        nfc_listener_get_protocol_listener(instance->listener, NfcProtocolMfClassic);
+    mf_classic_listener_set_prng_mode(mfc_listener, instance->settings->mfc_prng_mode);
     nfc_listener_start(
         instance->listener, nfc_scene_emulate_listener_callback_mf_classic, instance);
 }

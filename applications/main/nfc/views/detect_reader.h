@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <gui/view.h>
 #include <gui/modules/widget.h>
+#include <lib/nfc/protocols/mf_classic/mf_classic_listener.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -38,6 +39,8 @@ void detect_reader_set_nonces_collected(DetectReader* detect_reader, uint16_t no
 void detect_reader_set_state(DetectReader* detect_reader, DetectReaderState state);
 
 void detect_reader_set_uid(DetectReader* detect_reader, uint8_t* uid, uint8_t uid_len);
+
+void detect_reader_set_prng_mode(DetectReader* detect_reader, MfClassicListenerPrngMode prng_mode);
 
 #ifdef __cplusplus
 }
