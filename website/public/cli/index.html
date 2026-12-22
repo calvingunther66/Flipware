@@ -101,11 +101,11 @@
         <div class="cli-toolbar">
           <div class="cli-toolbar-heading">
             <span class="cli-toolbar-title">Terminal (10,000-line scrollback)</span>
-            <span id="cli-capture-badge" class="cli-capture-badge" data-state="uncaptured">Not capturing · Click or Enter to type</span>
+            <span id="cli-capture-badge" class="cli-capture-badge" data-state="disconnected">Disconnected · Connect to type</span>
           </div>
           <div class="cli-toolbar-actions">
             <button type="button" class="btn btn-sm cli-tool-btn" id="btn-restore-session" hidden>Restore previous session</button>
-            <button type="button" class="btn btn-sm cli-tool-btn" id="btn-capture-keys" aria-pressed="false">Capture keys</button>
+            <button type="button" class="btn btn-sm cli-tool-btn" id="btn-capture-keys" aria-pressed="false" disabled>Capture keys</button>
             <button type="button" class="btn btn-sm cli-tool-btn" id="btn-font-dec" aria-label="Decrease terminal font size">Font -</button>
             <button type="button" class="btn btn-sm cli-tool-btn" id="btn-font-inc" aria-label="Increase terminal font size">Font +</button>
             <div class="cli-history-wrap">
@@ -119,14 +119,15 @@
             </div>
             <button type="button" class="btn btn-sm cli-tool-btn" id="btn-ctrl-c" disabled>Send Ctrl+C</button>
             <button type="button" class="btn btn-sm cli-tool-btn" id="btn-clear">Clear</button>
-            <button type="button" class="btn btn-sm cli-tool-btn" id="btn-download">Download terminal output</button>
+            <button type="button" class="btn btn-sm cli-tool-btn" id="btn-download" disabled>Download terminal output</button>
           </div>
         </div>
         <div class="cli-terminal-shell">
           <div id="terminal-mount" class="cli-terminal-mount" role="region" aria-label="Flipper Zero Serial Terminal" aria-describedby="cli-input-hint"></div>
         </div>
         <div class="cli-footer-bar">
-          <p id="cli-input-hint" class="cli-hint">Keyboard not captured (Tab navigates the page). Click the terminal, press Enter or Space, or use Capture keys to type (Alt+Shift+E to release).</p>
+          <p id="cli-input-hint" class="cli-hint">Connect a Flipper to type in the terminal (Tab navigates the page).</p>
+          <p id="cli-action-status" class="cli-action-status"></p>
         </div>
       </section>
     </div>
