@@ -35,10 +35,10 @@ import {
 } from "./flipper/signal-preview.js";
 import { PLOTTER_HANDOFF_KEY } from "./flipper/pulse-slicer.js";
 import { isSyntaxHighlightedFile, renderHighlightedHtml } from "./flipper/syntax-highlight.js";
-import { announcePolite } from "./a11y-announce.js";
+import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 import { initLogToolbar } from "./log-toolbar.js";
-import { setStatus, renderConnectError } from "./status-banner.js";
+import { setStatus, renderConnectError, TROUBLESHOOTING_FAQ_LINK } from "./status-banner.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -330,6 +330,34 @@ function log(level, msg) {
   el.textContent += `[${new Date().toISOString().slice(11, 19)}] ${level}: ${msg}\n`;
 }
 
+function clearEditorError() {
+  setStatus("editor-error", "");
+  const actionsEl = $("editor-error-actions");
+  if (actionsEl) {
+    actionsEl.textContent = "";
+    actionsEl.hidden = true;
+  }
+}
+
+function setEditorError(message, { link = null } = {}) {
+  setStatus("editor-error", message, "bad");
+  const actionsEl = $("editor-error-actions");
+  if (!actionsEl) return;
+  actionsEl.textContent = "";
+  if (link && link.href && link.text) {
+    const a = document.createElement("a");
+    a.className = link.className ? `status-link ${link.className}` : "status-link";
+    a.href = link.href;
+    if (link.target) a.target = link.target;
+    if (link.rel) a.rel = link.rel;
+    a.textContent = link.text;
+    actionsEl.append(a);
+    actionsEl.hidden = false;
+  } else {
+    actionsEl.hidden = true;
+  }
+}
+
 function syncCancelTransferButton() {
   const btn = $("cancel-transfer-btn");
   if (!btn) return;
@@ -561,12 +589,19 @@ function refreshControls() {
         : "Reconnect";
   }
   if (editorDisconnectBanner) {
-    if (!showDisconnectBanner && !editorDisconnectBanner.hidden) {
+    const wasHidden = editorDisconnectBanner.hidden;
+    if (!showDisconnectBanner && !wasHidden) {
       transferFocus(editorDisconnectBanner, editorSave) ||
         transferFocus(editorDisconnectBanner, $("editor-textarea")) ||
         transferFocus(editorDisconnectBanner, editorClose);
     }
     editorDisconnectBanner.hidden = !showDisconnectBanner;
+    if (showDisconnectBanner && wasHidden && editorOpen) {
+      announceAssertive(
+        "Flipper disconnected. Your unsaved edits are still here. Reconnect to save back to your Flipper, or keep a local copy.",
+        { force: true },
+      );
+    }
   }
   if (plotterSaveOpen) plotterSaveOpen.disabled = state.busy || !connected;
   if (plotterOpenUnsaved) plotterOpenUnsaved.disabled = state.busy;
@@ -928,6 +963,7 @@ function clearSessionState() {
   if (state.editor && !state.editor.dirty) {
     cancelPendingEditorUpdate();
     hidePlotterPrompt();
+    clearEditorError();
     state.editor = null;
     const editorDialog = $("editor-dialog");
     if (editorDialog) closeDialog(editorDialog);
@@ -979,7 +1015,7 @@ const connection = new FlipperConnection({
     }
     setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
     if (state.editor) {
-      setStatus("editor-error", "");
+      clearEditorError();
       setStatus("editor-status", "Reconnected. You can now save your changes.", "ok");
     }
     renderAll();
@@ -1034,6 +1070,7 @@ async function connect() {
     async () => {
       setStatus("connect-status", "");
       setStatus("files-status", "");
+      if (state.editor) clearEditorError();
       const res = await connection.connect();
       if (res.ok || res.cancelled) {
         renderAll();
@@ -1042,7 +1079,7 @@ async function connect() {
       if (res.stage !== "request" && res.stage !== "open") {
         clearSessionState();
       }
-      const { reason } = renderConnectError("connect-status", res, {
+      const { reason, message } = renderConnectError("connect-status", res, {
         onRetry: connect,
         formatError: formatRpcError,
       });
@@ -1050,8 +1087,8 @@ async function connect() {
         track("files_connect", { result: reason });
       }
       if (state.editor) {
-        const errMsg = $("connect-status")?.textContent || "";
-        if (errMsg) setStatus("editor-error", errMsg, "bad");
+        if (message) setEditorError(message, { link: TROUBLESHOOTING_FAQ_LINK });
+        else clearEditorError();
       }
       renderAll();
     },
@@ -1812,14 +1849,14 @@ function downloadEditorCopy() {
   const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
   const bytes = textEncoder.encode(text);
   triggerDownload(bytes, state.editor.entry.name, "text/plain;charset=utf-8");
-  setStatus("editor-error", "");
+  clearEditorError();
   setStatus("editor-status", `Downloaded local copy as ${state.editor.entry.name}.`, "ok");
 }
 
 async function copyEditorText() {
   if (!state.editor || state.busy) return;
   const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
-  setStatus("editor-error", "");
+  clearEditorError();
   const nav = typeof navigator !== "undefined" ? navigator : null;
   if (nav && nav.clipboard && typeof nav.clipboard.writeText === "function") {
     try {
@@ -1851,7 +1888,7 @@ async function copyEditorText() {
     return true;
   }
   setStatus("editor-status", "");
-  setStatus("editor-error", "Could not copy text to clipboard. Use Download copy instead.", "bad");
+  setEditorError("Could not copy text to clipboard. Use Download copy instead.");
   return false;
 }
 
@@ -2035,7 +2072,7 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
   $("editor-textarea").value = loadedText;
   $("editor-dirty").hidden = true;
   setStatus("editor-status", "");
-  setStatus("editor-error", "");
+  clearEditorError();
   hidePlotterPrompt();
   if ($("editor-disconnect-banner")) $("editor-disconnect-banner").hidden = Boolean(state.session);
   $("editor-meta").textContent = isBinary
@@ -2093,7 +2130,7 @@ async function requestCloseEditor() {
   allowDirtyUnload = false;
   hidePlotterPrompt();
   setStatus("editor-status", "");
-  setStatus("editor-error", "");
+  clearEditorError();
   state.editor = null;
   if ($("editor-disconnect-banner")) $("editor-disconnect-banner").hidden = true;
   closeDialog($("editor-dialog"));
@@ -2115,15 +2152,11 @@ async function saveEditor({ closeOnSuccess = true } = {}) {
     }
   };
   setStatus("editor-status", "");
-  setStatus("editor-error", "");
+  clearEditorError();
   const text = $("editor-textarea").value;
   const bytes = textEncoder.encode(text);
   if (bytes.length > MAX_EDITOR_BYTES) {
-    setStatus(
-      "editor-error",
-      `File exceeds the 512 KB editor limit (${formatBytes(bytes.length)}).`,
-      "bad",
-    );
+    setEditorError(`File exceeds the 512 KB editor limit (${formatBytes(bytes.length)}).`);
     flushPendingIfNeeded();
     return false;
   }
@@ -2153,7 +2186,7 @@ async function saveEditor({ closeOnSuccess = true } = {}) {
       await loadDirectory(state.path, { refreshStorage: true });
       saved = true;
     } catch (e) {
-      setStatus("editor-error", formatRpcError(e), "bad");
+      setEditorError(formatRpcError(e));
       throw e;
     }
   });
