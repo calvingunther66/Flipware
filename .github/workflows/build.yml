@@ -64,16 +64,18 @@ jobs:
             TYPE="other"
           fi
           python3 scripts/get_env.py "--event_file=${{ github.event_path }}" "--type=$TYPE"
-          echo "event_type=$TYPE" >> $GITHUB_OUTPUT
-          echo "FBT_BUILD_TYPE=$BUILD_TYPE" >> $GITHUB_ENV
-          echo "TARGET=${{ matrix.target }}" >> $GITHUB_ENV
-          echo "TARGET_HW=$(echo "${{ matrix.target }}" | sed 's/f//')" >> $GITHUB_ENV
+          echo "event_type=$TYPE" >> "$GITHUB_OUTPUT"
+          {
+            echo "FBT_BUILD_TYPE=$BUILD_TYPE"
+            echo "TARGET=${{ matrix.target }}"
+            echo "TARGET_HW=$(echo "${{ matrix.target }}" | sed 's/f//')"
+          } >> "$GITHUB_ENV"
 
       - name: "Check API versions for consistency between targets"
         run: |
           set -e
-          N_API_HEADER_SIGNATURES=`ls -1 targets/f*/api_symbols.csv | xargs -I {} sh -c "head -n2 {} | md5sum" | sort -u | wc -l`
-          if [ $N_API_HEADER_SIGNATURES != 1 ] ; then
+          N_API_HEADER_SIGNATURES=$(find targets -maxdepth 2 -path 'targets/f*/api_symbols.csv' -exec sh -c 'for f do head -n2 "$f" | md5sum; done' _ {} + | sort -u | wc -l)
+          if [ "$N_API_HEADER_SIGNATURES" != 1 ] ; then
             echo API versions aren\'t matching for available targets. Please update!
             echo API versions are:
             head -n2 targets/f*/api_symbols.csv
@@ -129,8 +131,9 @@ jobs:
         id: build-fw
         run: |
           ccache --zero-stats
-          ./fbt TARGET_HW=$TARGET_HW $FBT_BUILD_TYPE copro_dist updater_package fap_dist
-          echo "firmware_api=$(./fbt TARGET_HW=$TARGET_HW get_apiversion)" >> $GITHUB_OUTPUT
+          read -r -a build_type_args <<< "$FBT_BUILD_TYPE"
+          ./fbt "TARGET_HW=$TARGET_HW" "${build_type_args[@]}" copro_dist updater_package fap_dist
+          echo "firmware_api=$(./fbt "TARGET_HW=$TARGET_HW" get_apiversion)" >> "$GITHUB_OUTPUT"
 
       - name: "Show ccache statistics"
         if: ${{ !cancelled() }}
@@ -154,19 +157,19 @@ jobs:
       - name: "Zip the update folder"
         run: |
           set -e
-          update_dir=$(ls -d dist/${TARGET}-*/${TARGET}-update-*/ | head -n1)
+          update_dir=$(find dist -mindepth 2 -maxdepth 2 -type d -path "dist/${TARGET}-*/${TARGET}-update-*" | sort | head -n1)
           python3 - "$update_dir" "$(dirname "$update_dir")/flipper-z-${TARGET}-update-${SUFFIX}" <<'PY'
           import shutil, sys
           shutil.make_archive(sys.argv[2], "zip", root_dir=sys.argv[1])
           PY
-          ls -l dist/${TARGET}-*/flipper-z-${TARGET}-update-*
+          ls -l dist/"${TARGET}"-*/flipper-z-"${TARGET}"-update-*
 
       # Package qFlipper repair archives (core2_firmware, scripts, resources)
       # using deterministic USTAR tar + gzip conventions.
       - name: "Package qFlipper repair archives"
         run: |
           set -e
-          update_dir=$(ls -d dist/${TARGET}-*/${TARGET}-update-*/ | head -n1)
+          update_dir=$(find dist -mindepth 2 -maxdepth 2 -type d -path "dist/${TARGET}-*/${TARGET}-update-*" | sort | head -n1)
           dist_dir=$(dirname "$update_dir")
           scripts_dst="${dist_dir}/flipper-z-any-scripts-${SUFFIX}.tgz"
           PYTHONPATH=scripts python3 -B -m flipper.assets.tarball \
@@ -205,9 +208,9 @@ jobs:
                   if not check_tar.getmembers():
                       raise RuntimeError(f"Empty repair archive: {archive}")
           PY
-          ls -l dist/${TARGET}-*/flipper-z-any-core2_firmware-* \
-                dist/${TARGET}-*/flipper-z-any-scripts-* \
-                dist/${TARGET}-*/flipper-z-${TARGET}-resources-*
+          ls -l dist/"${TARGET}"-*/flipper-z-any-core2_firmware-* \
+                dist/"${TARGET}"-*/flipper-z-any-scripts-* \
+                dist/"${TARGET}"-*/flipper-z-"${TARGET}"-resources-*
 
       - name: "Upload artifacts to GitHub"
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -317,21 +320,21 @@ jobs:
           # The growth limit is for pull requests. After a merge (push to dev) and
           # on tags it is skipped, so a PR that was allowed to grow by the
           # flash-budget label doesn't turn dev red; the free-flash minimum still applies.
-          growth="--growth-allowed"
+          growth_args=(--growth-allowed)
           if [ -n "$PR_NUMBER" ] ; then
             labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '.[].name' || true)
             if ! echo "$labels" | grep -qx flash-budget ; then
-              growth=""
+              growth_args=()
             fi
           fi
-          elf=$(ls dist/${TARGET}-*/flipper-z-${TARGET}-firmware-*.elf | head -n1)
-          update_dir=$(ls -d dist/${TARGET}-*/${TARGET}-update-*/ | head -n1)
+          elf=$(find dist -mindepth 2 -maxdepth 2 -type f -path "dist/${TARGET}-*/flipper-z-${TARGET}-firmware-*.elf" | sort | head -n1)
+          update_dir=$(find dist -mindepth 2 -maxdepth 2 -type d -path "dist/${TARGET}-*/${TARGET}-update-*" | sort | head -n1)
           # The linker map, for the flash-by-library table (and kept as an artifact).
-          map=$(ls build/${TARGET}-firmware-*/firmware.elf.map 2>/dev/null | head -n1 || true)
-          map_args=""
+          map=$(find build -mindepth 2 -maxdepth 2 -type f -path "build/${TARGET}-firmware-*/firmware.elf.map" 2>/dev/null | sort | head -n1 || true)
+          map_args=()
           if [ -n "$map" ] ; then
             cp "$map" "firmware-$TARGET.map"
-            map_args="--map $map"
+            map_args=(--map "$map")
           else
             echo "::warning::No linker map found; the report has no flash-by-library table."
           fi
@@ -345,8 +348,8 @@ jobs:
             echo "::endgroup::"
           fi
           status=0
-          python3 scripts/size_report.py --elf "$elf" --update-dir "$update_dir" $map_args \
-            --budget "$budget" --target "$TARGET" $growth \
+          python3 scripts/size_report.py --elf "$elf" --update-dir "$update_dir" "${map_args[@]}" \
+            --budget "$budget" --target "$TARGET" "${growth_args[@]}" \
             --baseline "size-baseline/size-$TARGET.json" \
             --baseline-note "${BASELINE_NOTE:-nothing (no earlier build to compare with)}" \
             --out-json "size-$TARGET.json" --out-md "size-report.md" || status=$?
@@ -394,7 +397,7 @@ jobs:
         run: |
           set -e
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'size-report-*' --dir report || { echo "No size report to post."; exit 0; }
-          file=$(ls report/*/size-report.md | head -n1)
+          file=$(find report -mindepth 2 -maxdepth 2 -type f -name 'size-report.md' | sort | head -n1)
           marker='<!-- flipware-size-report -->'
           head -n1 "$file" | grep -qxF "$marker" || { echo "Unexpected report format."; exit 1; }
           id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --paginate \

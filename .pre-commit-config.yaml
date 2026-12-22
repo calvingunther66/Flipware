@@ -31,6 +31,15 @@ repos:
       - id: actionlint
         name: Lint GitHub Actions workflows (actionlint)
 
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.10.0.1
+    hooks:
+      - id: shellcheck
+        name: Lint shell scripts (shellcheck)
+        args: ["-S", "style"]
+        files: (^fbt$|\.sh$)
+        exclude: ^(applications/external/|lib/)
+
   - repo: local
     hooks:
       - id: fbt-lint
