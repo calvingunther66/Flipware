@@ -73,18 +73,20 @@ npm run dev            # local preview with the Worker, at http://localhost:8787
 
 ## Deployment
 
-Pushes to `dev` that change `website/**` (or `assets/protobuf` /
-`.github/workflows/website.yml`) automatically deploy the `flipware-site` Worker
-to [flipware-fw.dev](https://flipware-fw.dev) via
+Pushes to `dev` on `calvingunther66/Flipware` that change `website/**` (or
+`assets/protobuf` / `.github/workflows/website.yml`) automatically deploy the
+`flipware-site` Worker to [flipware-fw.dev](https://flipware-fw.dev) via
 `.github/workflows/website.yml` after both `website-tests` and `demo-tests`
-pass. Pull requests run the test jobs only and never access Cloudflare
+pass. The `deploy` job runs only on `calvingunther66/Flipware` (forks skip it
+cleanly), and pull requests run the test jobs only and never access Cloudflare
 credentials. After `wrangler deploy` finishes, the workflow runs
 `npm run smoke-check` against `https://flipware-fw.dev` to verify HTTP 200 on
 `/`, `/apps/`, `/asset-packs/`, `/files/`, `/cli/`, `/vgm/`, `/demo/`, and
 `/firmware/directory.json`.
 
 Required GitHub Actions secrets (configured as repository secrets or on the
-`production` GitHub Environment):
+`production` GitHub Environment); the `deploy` job fails loudly if either is
+missing so skipped deploys never record a false-green `production` deployment:
 
 - `CLOUDFLARE_API_TOKEN`: Cloudflare API token scoped to deploy the
   `flipware-site` Worker (Workers Scripts: Edit).
