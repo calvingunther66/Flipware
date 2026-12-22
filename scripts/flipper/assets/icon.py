@@ -1,8 +1,26 @@
+import io
 import logging
 import subprocess
-import io
 
 ICONS_SUPPORTED_FORMATS = ["png"]
+
+BITREV_LUT = bytes(int(f"{b:08b}"[::-1], 2) for b in range(256))
+
+
+def image_to_xbm_bytes(im) -> bytes:
+    from PIL import ImageOps
+
+    bw = ImageOps.invert(im.convert("1"))
+    return bw.tobytes().translate(BITREV_LUT)
+
+
+def _parse_xbm(output: bytes) -> tuple[int, int, bytes]:
+    f = io.StringIO(output.decode().strip())
+    width = int(f.readline().strip().split(" ")[2])
+    height = int(f.readline().strip().split(" ")[2])
+    data = f.read().strip().replace("\n", "").replace(" ", "").split("=")[1][:-1]
+    data_str = data[1:-1].replace(",", " ").replace("0x", "")
+    return width, height, bytes(bytearray.fromhex(data_str))
 
 
 class Image:
@@ -30,33 +48,23 @@ class ImageTools:
     __pil_unavailable = False
     __hs2_unavailable = False
 
-    @staticmethod
-    def is_processing_slow():
-        try:
-            return False
-        except ImportError:
-            return True
-
     def __init__(self):
         self.logger = logging.getLogger()
 
-    def png2xbm(self, file):
-        if self.__pil_unavailable:
-            return subprocess.check_output(["convert", file, "xbm:-"])
+    def png2raw(self, file) -> tuple[int, int, bytes]:
+        if not self.__pil_unavailable:
+            try:
+                from PIL import Image as PILImage
+            except ImportError:
+                self.__pil_unavailable = True
+                self.logger.info("pillow module is missing, using convert cli util")
+            else:
+                with PILImage.open(file) as im:
+                    return im.width, im.height, image_to_xbm_bytes(im)
 
-        try:
-            from PIL import Image, ImageOps
-        except ImportError:
-            self.__pil_unavailable = True
-            self.logger.info("pillow module is missing, using convert cli util")
-            return self.png2xbm(file)
-
-        with Image.open(file) as im:
-            with io.BytesIO() as output:
-                bw = im.convert("1")
-                bw = ImageOps.invert(bw)
-                bw.save(output, format="XBM")
-                return output.getvalue()
+        output = subprocess.check_output(["convert", file, "xbm:-"])
+        assert output
+        return _parse_xbm(output)
 
     def xbm2hs(self, data):
         if self.__hs2_unavailable:
@@ -78,17 +86,7 @@ __tools = ImageTools()
 
 
 def file2image(file):
-    output = __tools.png2xbm(file)
-    assert output
-
-    # Extract data from text
-    f = io.StringIO(output.decode().strip())
-    width = int(f.readline().strip().split(" ")[2])
-    height = int(f.readline().strip().split(" ")[2])
-    data = f.read().strip().replace("\n", "").replace(" ", "").split("=")[1][:-1]
-    data_str = data[1:-1].replace(",", " ").replace("0x", "")
-
-    data_bin = bytearray.fromhex(data_str)
+    width, height, data_bin = __tools.png2raw(file)
 
     # Encode icon data with LZSS
     data_encoded_str = __tools.xbm2hs(data_bin)
