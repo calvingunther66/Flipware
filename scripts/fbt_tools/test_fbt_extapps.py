@@ -18,7 +18,7 @@ if SCRIPTS_DIR not in sys.path:
 
 
 def _install_test_stubs():
-    """Install minimal SCons and ansi stubs when running outside fbt's Python."""
+    """Install minimal SCons, ansi, and fastfap stubs when running outside fbt's Python."""
     try:
         import ansi.color  # noqa: F401
     except ModuleNotFoundError:
@@ -91,6 +91,13 @@ def _install_test_stubs():
             ("SCons.Subst", subst_mod),
         ):
             sys.modules[name] = mod
+
+    try:
+        import fastfap  # noqa: F401
+    except ModuleNotFoundError:
+        fastfap_mod = types.ModuleType("fastfap")
+        fastfap_mod.process_fap = None
+        sys.modules["fastfap"] = fastfap_mod
 
 
 _install_test_stubs()

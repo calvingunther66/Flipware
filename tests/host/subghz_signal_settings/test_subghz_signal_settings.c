@@ -1011,7 +1011,21 @@ static void test_receiver_config_manual_frequency(void) {
     SceneManagerEvent back_ev = {.type = SceneManagerEventTypeBack, .event = 0};
     assert(subghz_scene_receiver_config_on_event(&subghz, back_ev));
     assert(vd.current_view == SubGhzViewIdNumberInput);
+
+    // Popup timeout runs on the timer thread: it only posts an event, the scene switches the view
+    subghz.number_input->cb(subghz.number_input->ctx, 500000);
+    dispatch_pending_event(&subghz, subghz_scene_receiver_config_on_event);
+    assert(vd.current_view == SubGhzViewIdPopup);
+    subghz.popup->cb(subghz.popup->ctx);
+    assert(vd.current_view == SubGhzViewIdPopup);
+    assert(vd.has_event && vd.last_event == SubGhzCustomEventNumberInputRetry);
+    dispatch_pending_event(&subghz, subghz_scene_receiver_config_on_event);
+    assert(vd.current_view == SubGhzViewIdNumberInput);
     assert(subghz_scene_receiver_config_on_event(&subghz, back_ev));
+    // A late timeout after leaving the popup must not reopen the number input
+    SceneManagerEvent retry_ev = {
+        .type = SceneManagerEventTypeCustom, .event = SubGhzCustomEventNumberInputRetry};
+    assert(subghz_scene_receiver_config_on_event(&subghz, retry_ev));
     assert(vd.current_view == SubGhzViewIdVariableItemList);
     // Back from VariableItemList is NOT consumed (exits scene)
     assert(!subghz_scene_receiver_config_on_event(&subghz, back_ev));
@@ -1113,6 +1127,13 @@ static void test_signal_settings_full(const char* work_dir) {
     assert(txrx.preset.frequency == 434420000);
     SceneManagerEvent back_ev = {.type = SceneManagerEventTypeBack, .event = 0};
     assert(subghz_scene_signal_settings_on_event(&subghz, back_ev));
+    assert(vd.current_view == SubGhzViewIdNumberInput);
+    subghz.number_input->cb(subghz.number_input->ctx, 500000);
+    dispatch_pending_event(&subghz, subghz_scene_signal_settings_on_event);
+    subghz.popup->cb(subghz.popup->ctx);
+    assert(vd.current_view == SubGhzViewIdPopup);
+    assert(vd.has_event && vd.last_event == SubGhzCustomEventNumberInputRetry);
+    dispatch_pending_event(&subghz, subghz_scene_signal_settings_on_event);
     assert(vd.current_view == SubGhzViewIdNumberInput);
 
     // TX-blocked frequency -> freq error dialog, file untouched

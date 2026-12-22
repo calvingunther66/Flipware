@@ -221,17 +221,6 @@ bool bq27220_get_operation_status(
     const FuriHalI2cBusHandle* handle,
     Bq27220OperationStatus* operation_status);
 
-/** Get gauging status
- *
- * @param      handle          The handle
- * @param      gauging_status  The gauging status
- *
- * @return     true on success, false otherwise
- */
-bool bq27220_get_gauging_status(
-    const FuriHalI2cBusHandle* handle,
-    Bq27220GaugingStatus* gauging_status);
-
 /** Get temperature
  *
  * @param      handle  The I2C Bus handle

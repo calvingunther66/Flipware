@@ -6,8 +6,9 @@ name: "Emulator checks"
 # workflow by hand and give it that run's number.
 #
 # The emulator is built once into a container image in GitHub's container
-# registry, tagged with a hash of .github/emulator/ (see the README there), so a
-# pull request does not build QEMU again.
+# registry on pushes to dev, tagged with a hash of .github/emulator/ (see the
+# README there), so pull requests do not build QEMU again unless they change
+# the pin or Dockerfile (in which case they build an ephemeral artifact).
 on:
   workflow_call:
     inputs:
@@ -22,7 +23,7 @@ on:
         type: string
         required: true
 
-# Each job asks for what it needs: only the image job may push to the registry.
+# Each job asks for what it needs; none of them write to the registry.
 permissions:
   contents: read
 
@@ -35,9 +36,11 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      packages: write # push the emulator image when there is none for this pin
+      packages: read # check whether an image exists for this pin
     outputs:
       ref: ${{ steps.tag.outputs.ref }}
+      source: ${{ steps.build.outputs.source }}
+      artifact: ${{ steps.build.outputs.artifact }}
     steps:
       - name: "Checkout code"
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -51,6 +54,7 @@ jobs:
         run: |
           hash=$(cat .github/emulator/Dockerfile .github/emulator/flipperemu.pin | sha256sum | cut -c1-12)
           owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "hash=${hash}" >> "$GITHUB_OUTPUT"
           echo "ref=ghcr.io/${owner}/flipware-emulator:${hash}" >> "$GITHUB_OUTPUT"
 
       - name: "Log in to the registry"
@@ -58,22 +62,32 @@ jobs:
           TOKEN: ${{ github.token }}
         run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
-      - name: "Build the image if there is none for this pin"
+      - name: "Check registry or build local image"
+        id: build
         env:
           IMAGE: ${{ steps.tag.outputs.ref }}
+          HASH: ${{ steps.tag.outputs.hash }}
         run: |
           if docker manifest inspect "$IMAGE" > /dev/null 2>&1 ; then
-            echo "$IMAGE exists." >> "$GITHUB_STEP_SUMMARY"
+            echo "source=registry" >> "$GITHUB_OUTPUT"
+            echo "$IMAGE exists in registry." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          echo "No $IMAGE yet: building FlipperEmu $(cat .github/emulator/flipperemu.pin)."
+          echo "No $IMAGE in registry: building FlipperEmu $(cat .github/emulator/flipperemu.pin) locally."
           docker build --build-arg FLIPPEREMU_REF="$(cat .github/emulator/flipperemu.pin)" \
             -t "$IMAGE" .github/emulator
-          if ! docker push "$IMAGE" ; then
-            echo "::error title=Emulator image push denied::Could not push $IMAGE. If the package already exists, give this repository Write access under the package's settings (Manage Actions access), or use another image name in .github/workflows/emulator.yml."
-            exit 1
-          fi
-          echo "Built and pushed $IMAGE." >> "$GITHUB_STEP_SUMMARY"
+          docker save "$IMAGE" | gzip > emulator-image.tar.gz
+          echo "source=artifact" >> "$GITHUB_OUTPUT"
+          echo "artifact=emulator-image-${HASH}" >> "$GITHUB_OUTPUT"
+          echo "Built $IMAGE locally and saved as workflow artifact (not pushed to GHCR)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Upload the emulator image artifact"
+        if: steps.build.outputs.source == 'artifact'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.build.outputs.artifact }}
+          path: emulator-image.tar.gz
+          retention-days: 1
 
   check:
     name: "emulator (${{ matrix.check }})"
@@ -110,13 +124,25 @@ jobs:
           gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --pattern 'flipper-z-f7-*' --dir firmware
           find firmware -name 'flipper-z-f7-update-*.tgz'
 
-      - name: "Pull the emulator image"
+      - name: "Load the emulator image"
         env:
           TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           IMAGE: ${{ needs.image.outputs.ref }}
+          SOURCE: ${{ needs.image.outputs.source }}
+          ARTIFACT: ${{ needs.image.outputs.artifact }}
         run: |
-          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker pull --quiet "$IMAGE"
+          if [ "$SOURCE" = "registry" ] ; then
+            echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            docker pull --quiet "$IMAGE"
+          elif [ "$SOURCE" = "artifact" ] ; then
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT" --dir emulator-image
+            docker load -i emulator-image/emulator-image.tar.gz
+            rm -rf emulator-image
+          else
+            echo "::error title=Unknown emulator image source::Unexpected image source '$SOURCE'."
+            exit 1
+          fi
 
       # The step limit is longer than run-check.sh's own (11 minutes) and shorter
       # than the job's, so a hung check is stopped by the script, which still

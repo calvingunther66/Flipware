@@ -300,8 +300,8 @@ static void subghz_scene_signal_settings_number_input_callback(void* context, in
 
 static void subghz_scene_signal_settings_popup_callback(void* context) {
     SubGhz* subghz = context;
-    signal_settings_view = SignalSettingsViewNumberInput;
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdNumberInput);
+    // Runs on the timer thread, so let the scene switch the view
+    view_dispatcher_send_custom_event(subghz->view_dispatcher, SubGhzCustomEventNumberInputRetry);
 }
 
 void subghz_scene_signal_settings_variable_item_list_enter_callback(void* context, uint32_t index) {
@@ -632,6 +632,13 @@ bool subghz_scene_signal_settings_on_event(void* context, SceneManagerEvent even
             popup_enable_timeout(popup);
             signal_settings_view = SignalSettingsViewPopup;
             view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdPopup);
+            return true;
+        } else if(event.event == SubGhzCustomEventNumberInputRetry) {
+            // Back may have closed the popup before this event arrived
+            if(signal_settings_view == SignalSettingsViewPopup) {
+                signal_settings_view = SignalSettingsViewNumberInput;
+                view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdNumberInput);
+            }
             return true;
         }
     } else if(event.type == SceneManagerEventTypeBack) {

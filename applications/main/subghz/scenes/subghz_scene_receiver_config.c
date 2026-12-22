@@ -47,8 +47,8 @@ static void subghz_scene_receiver_config_number_input_callback(void* context, in
 
 static void subghz_scene_receiver_config_popup_callback(void* context) {
     SubGhz* subghz = context;
-    receiver_config_view = SubGhzReceiverConfigViewNumberInput;
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdNumberInput);
+    // Runs on the timer thread, so let the scene switch the view
+    view_dispatcher_send_custom_event(subghz->view_dispatcher, SubGhzCustomEventNumberInputRetry);
 }
 
 enum SubGhzSettingIndex {
@@ -900,6 +900,13 @@ bool subghz_scene_receiver_config_on_event(void* context, SceneManagerEvent even
             popup_enable_timeout(popup);
             receiver_config_view = SubGhzReceiverConfigViewPopup;
             view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdPopup);
+            consumed = true;
+        } else if(event.event == SubGhzCustomEventNumberInputRetry) {
+            // Back may have closed the popup before this event arrived
+            if(receiver_config_view == SubGhzReceiverConfigViewPopup) {
+                receiver_config_view = SubGhzReceiverConfigViewNumberInput;
+                view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdNumberInput);
+            }
             consumed = true;
         }
     } else if(event.type == SceneManagerEventTypeBack) {

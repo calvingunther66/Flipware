@@ -146,35 +146,6 @@ St25tbError st25tb_poller_select(St25tbPoller* instance, uint8_t* chip_id_ptr) {
     return ret;
 }
 
-St25tbError st25tb_poller_read(St25tbPoller* instance, St25tbData* data) {
-    furi_assert(instance);
-    furi_assert(instance->nfc);
-
-    St25tbError ret;
-
-    memcpy(data, instance->data, sizeof(St25tbData));
-
-    do {
-        bool read_blocks = true;
-        for(uint8_t i = 0; i < st25tb_get_block_count(data->type); i++) {
-            ret = st25tb_poller_read_block(instance, &data->blocks[i], i);
-            if(ret != St25tbErrorNone) {
-                read_blocks = false;
-                break;
-            }
-        }
-        if(!read_blocks) {
-            break;
-        }
-        ret = st25tb_poller_read_block(instance, &data->system_otp_block, ST25TB_SYSTEM_OTP_BLOCK);
-        if(ret != St25tbErrorNone) {
-            break;
-        }
-    } while(false);
-
-    return ret;
-}
-
 St25tbError st25tb_poller_get_uid(St25tbPoller* instance, uint8_t* uid) {
     furi_check(instance);
     furi_check(instance->nfc);

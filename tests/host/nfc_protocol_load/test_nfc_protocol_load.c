@@ -8,6 +8,7 @@
 #include <nfc/protocols/iso14443_3a/iso14443_3a.h>
 #include <nfc/protocols/iso14443_4a/iso14443_4a.h>
 #include <nfc/protocols/iso14443_4a/iso14443_4a_device_defs.h>
+#include <nfc/protocols/emv/emv.h>
 #include <nfc/protocols/mf_desfire/mf_desfire.h>
 #include <nfc/protocols/mf_desfire/mf_desfire_i.h>
 #include <nfc/protocols/iso15693_3/iso15693_3.h>
@@ -815,6 +816,267 @@ static void test_malformed_and_sub_loader_and_strict_restore(Storage* storage) {
     printf("PASS test_malformed_and_sub_loader_and_strict_restore\n");
 }
 
+static bool run_emv_load_fixture(Storage* storage, const char* content, EmvData* dut) {
+    const char* path = "/ext/emv_test.nfc";
+    mock_storage_write_file(storage, path, content);
+    FlipperFormat* ff = flipper_format_buffered_file_alloc(storage);
+    assert(flipper_format_buffered_file_open_existing(ff, path));
+    const bool ok = emv_load(dut, ff, 4);
+    flipper_format_buffered_file_close(ff);
+    flipper_format_free(ff);
+    return ok;
+}
+
+static void append_repeated_hex_bytes(FuriString* out, size_t count, const char* byte_hex) {
+    for(size_t i = 0; i < count; i++) {
+        if(i > 0) furi_string_push_back(out, ' ');
+        furi_string_cat_str(out, byte_hex);
+    }
+}
+
+static void test_emv_load_bounds(Storage* storage) {
+    // 1. Valid baseline EMV file must load cleanly
+    {
+        const char* valid_emv = "ATQA: 00 04\n"
+                                "SAK: 20\n"
+                                "T0: 75\n"
+                                "TA(1): 77\n"
+                                "TB(1): 81\n"
+                                "TC(1): 02\n"
+                                "Cardholder name: JANE DOE\n"
+                                "Application name: VISA CREDIT\n"
+                                "Application label: VISA\n"
+                                "PAN length: 8\n"
+                                "PAN: 41 11 11 11 11 11 11 11\n"
+                                "AID length: 7\n"
+                                "AID: A0 00 00 00 03 10 10\n"
+                                "Application interchange profile: 19 80\n"
+                                "Country code: 08 40\n"
+                                "Currency code: 08 40\n"
+                                "Expiration year: 28\n"
+                                "Expiration month: 12\n"
+                                "Expiration day: 31\n"
+                                "Effective year: 24\n"
+                                "Effective month: 01\n"
+                                "Effective day: 01\n"
+                                "PIN try counter: 3\n";
+        EmvData* dut = emv_alloc();
+        emv_reset(dut);
+        assert(run_emv_load_fixture(storage, valid_emv, dut));
+        const EmvApplication* app = &dut->emv_application;
+        assert(strcmp(app->cardholder_name, "JANE DOE") == 0);
+        assert(strcmp(app->application_name, "VISA CREDIT") == 0);
+        assert(strcmp(app->application_label, "VISA") == 0);
+        assert(app->pan_len == 8);
+        const uint8_t expected_pan[8] = {0x41, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11};
+        assert(memcmp(app->pan, expected_pan, sizeof(expected_pan)) == 0);
+        assert(app->aid_len == 7);
+        const uint8_t expected_aid[7] = {0xA0, 0x00, 0x00, 0x00, 0x03, 0x10, 0x10};
+        assert(memcmp(app->aid, expected_aid, sizeof(expected_aid)) == 0);
+        assert(app->application_interchange_profile[0] == 0x19);
+        assert(app->application_interchange_profile[1] == 0x80);
+        assert(app->exp_year == 0x28);
+        assert(app->exp_month == 0x12);
+        assert(app->exp_day == 0x31);
+        assert(app->effective_year == 0x24);
+        assert(app->effective_month == 0x01);
+        assert(app->effective_day == 0x01);
+        assert(app->pin_try_counter == 3);
+        emv_free(dut);
+    }
+
+    // 2. Empty and missing string fields must become "" without leaking previous temp_str
+    {
+        const char* empty_str_emv = "ATQA: 00 04\n"
+                                    "SAK: 20\n"
+                                    "T0: 75\n"
+                                    "TA(1): 77\n"
+                                    "TB(1): 81\n"
+                                    "TC(1): 02\n"
+                                    "Cardholder name: ALICE\n"
+                                    "Application name: \n"
+                                    "Application label: DEBIT\n"
+                                    "PAN length: 0\n"
+                                    "PAN: \n"
+                                    "AID length: 0\n"
+                                    "AID: \n"
+                                    "Application interchange profile: 00 00\n"
+                                    "Country code: 08 40\n"
+                                    "Currency code: 08 40\n"
+                                    "Expiration year: 28\n"
+                                    "Expiration month: 12\n"
+                                    "Expiration day: 31\n"
+                                    "Effective year: 24\n"
+                                    "Effective month: 01\n"
+                                    "Effective day: 01\n"
+                                    "PIN try counter: 3\n";
+        EmvData* dut = emv_alloc();
+        emv_reset(dut);
+        assert(run_emv_load_fixture(storage, empty_str_emv, dut));
+        assert(strcmp(dut->emv_application.cardholder_name, "ALICE") == 0);
+        assert(strcmp(dut->emv_application.application_name, "") == 0);
+        assert(strcmp(dut->emv_application.application_label, "DEBIT") == 0);
+        assert(dut->emv_application.pan_len == 0);
+        assert(dut->emv_application.aid_len == 0);
+        emv_free(dut);
+
+        const char* missing_str_emv = "ATQA: 00 04\n"
+                                      "SAK: 20\n"
+                                      "T0: 75\n"
+                                      "TA(1): 77\n"
+                                      "TB(1): 81\n"
+                                      "TC(1): 02\n"
+                                      "Cardholder name: ALICE\n"
+                                      "PAN length: 0\n";
+        dut = emv_alloc();
+        memset(&dut->emv_application, 0x5A, sizeof(dut->emv_application));
+        assert(!run_emv_load_fixture(storage, missing_str_emv, dut));
+        assert(strcmp(dut->emv_application.cardholder_name, "ALICE") == 0);
+        assert(dut->emv_application.application_name[0] == '\0');
+        assert(dut->emv_application.application_label[0] == '\0');
+        emv_free(dut);
+    }
+
+    // 3. Oversized string fields must truncate safely without ASan errors or struct corruption
+    {
+        FuriString* content = furi_string_alloc_set_str("ATQA: 00 04\n"
+                                                        "SAK: 20\n"
+                                                        "T0: 75\n"
+                                                        "TA(1): 77\n"
+                                                        "TB(1): 81\n"
+                                                        "TC(1): 02\n"
+                                                        "Cardholder name: ");
+        for(size_t i = 0; i < 700; i++)
+            furi_string_push_back(content, 'A');
+        furi_string_cat_str(content, "\nApplication name: ");
+        for(size_t i = 0; i < 700; i++)
+            furi_string_push_back(content, 'B');
+        furi_string_cat_str(content, "\nApplication label: ");
+        for(size_t i = 0; i < 700; i++)
+            furi_string_push_back(content, 'C');
+        furi_string_cat_str(
+            content,
+            "\nPAN length: 8\n"
+            "PAN: 41 11 11 11 11 11 11 11\n"
+            "AID length: 7\n"
+            "AID: A0 00 00 00 03 10 10\n"
+            "Application interchange profile: 19 80\n"
+            "Country code: 08 40\n"
+            "Currency code: 08 40\n"
+            "Expiration year: 28\n"
+            "Expiration month: 12\n"
+            "Expiration day: 31\n"
+            "Effective year: 24\n"
+            "Effective month: 01\n"
+            "Effective day: 01\n"
+            "PIN try counter: 3\n");
+
+        EmvData* dut = emv_alloc();
+        emv_reset(dut);
+        assert(run_emv_load_fixture(storage, furi_string_get_cstr(content), dut));
+        const EmvApplication* app = &dut->emv_application;
+        assert(strlen(app->cardholder_name) == sizeof(app->cardholder_name) - 1);
+        for(size_t i = 0; i < sizeof(app->cardholder_name) - 1; i++) {
+            assert(app->cardholder_name[i] == 'A');
+        }
+        assert(strlen(app->application_name) == sizeof(app->application_name) - 1);
+        for(size_t i = 0; i < sizeof(app->application_name) - 1; i++) {
+            assert(app->application_name[i] == 'B');
+        }
+        assert(strlen(app->application_label) == sizeof(app->application_label) - 1);
+        for(size_t i = 0; i < sizeof(app->application_label) - 1; i++) {
+            assert(app->application_label[i] == 'C');
+        }
+        assert(app->pan_len == 8);
+        assert(app->aid_len == 7);
+        assert(app->pin_try_counter == 3);
+        emv_free(dut);
+        furi_string_free(content);
+    }
+
+    // 4. Oversized PAN length (11 and 700) must be rejected without ASan error
+    const size_t bad_pan_lens[] = {11, 700};
+    for(size_t t = 0; t < sizeof(bad_pan_lens) / sizeof(bad_pan_lens[0]); t++) {
+        FuriString* content = furi_string_alloc_printf(
+            "ATQA: 00 04\n"
+            "SAK: 20\n"
+            "T0: 75\n"
+            "TA(1): 77\n"
+            "TB(1): 81\n"
+            "TC(1): 02\n"
+            "Cardholder name: JANE DOE\n"
+            "Application name: VISA\n"
+            "Application label: VISA\n"
+            "PAN length: %zu\n"
+            "PAN: ",
+            bad_pan_lens[t]);
+        append_repeated_hex_bytes(content, bad_pan_lens[t], "41");
+        furi_string_cat_str(
+            content,
+            "\nAID length: 7\n"
+            "AID: A0 00 00 00 03 10 10\n"
+            "Application interchange profile: 19 80\n"
+            "Country code: 08 40\n"
+            "Currency code: 08 40\n"
+            "Expiration year: 28\n"
+            "Expiration month: 12\n"
+            "Expiration day: 31\n"
+            "Effective year: 24\n"
+            "Effective month: 01\n"
+            "Effective day: 01\n"
+            "PIN try counter: 3\n");
+
+        EmvData* dut = emv_alloc();
+        emv_reset(dut);
+        assert(!run_emv_load_fixture(storage, furi_string_get_cstr(content), dut));
+        assert(dut->emv_application.pan_len == 0);
+        emv_free(dut);
+        furi_string_free(content);
+    }
+
+    // 5. Oversized AID length (17 and 750) must be rejected without ASan error
+    const size_t bad_aid_lens[] = {17, 750};
+    for(size_t t = 0; t < sizeof(bad_aid_lens) / sizeof(bad_aid_lens[0]); t++) {
+        FuriString* content = furi_string_alloc_printf(
+            "ATQA: 00 04\n"
+            "SAK: 20\n"
+            "T0: 75\n"
+            "TA(1): 77\n"
+            "TB(1): 81\n"
+            "TC(1): 02\n"
+            "Cardholder name: JANE DOE\n"
+            "Application name: VISA\n"
+            "Application label: VISA\n"
+            "PAN length: 8\n"
+            "PAN: 41 11 11 11 11 11 11 11\n"
+            "AID length: %zu\n"
+            "AID: ",
+            bad_aid_lens[t]);
+        append_repeated_hex_bytes(content, bad_aid_lens[t], "A0");
+        furi_string_cat_str(
+            content,
+            "\nApplication interchange profile: 19 80\n"
+            "Country code: 08 40\n"
+            "Currency code: 08 40\n"
+            "Expiration year: 28\n"
+            "Expiration month: 12\n"
+            "Expiration day: 31\n"
+            "Effective year: 24\n"
+            "Effective month: 01\n"
+            "Effective day: 01\n"
+            "PIN try counter: 3\n");
+
+        EmvData* dut = emv_alloc();
+        emv_reset(dut);
+        assert(!run_emv_load_fixture(storage, furi_string_get_cstr(content), dut));
+        assert(dut->emv_application.aid_len == 0);
+        emv_free(dut);
+        furi_string_free(content);
+    }
+
+    printf("PASS test_emv_load_bounds\n");
+}
+
 int main(int argc, char** argv) {
     bool enforce_regression = true;
     if(argc > 1 && strcmp(argv[1], "--baseline") == 0) {
@@ -831,6 +1093,7 @@ int main(int argc, char** argv) {
         test_desfire_variants_and_out_of_order(storage);
         test_iso14443_4a_iso15693_3_slix(storage);
         test_malformed_and_sub_loader_and_strict_restore(storage);
+        test_emv_load_bounds(storage);
     }
 
     mock_storage_free(storage);

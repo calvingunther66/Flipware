@@ -20,6 +20,7 @@ typedef struct {
     char rp_id[48];
     char account[48];
     char uv_title[32];
+    char uv_back_hint[16];
     char uv_seq[UV_PIN_MAX_LEN + 1];
     uint8_t uv_len;
     uint8_t uv_retries;
@@ -95,7 +96,8 @@ static void u2f_view_draw_callback(Canvas* canvas, void* _model) {
         canvas_draw_str_aligned(canvas, 64, 32, AlignCenter, AlignTop, dots);
 
         canvas_set_font(canvas, FontSecondary);
-        u2f_view_draw_back_hint(canvas, model->uv_len > 0 ? "Del" : "Deny");
+        const char* empty_back_hint = model->uv_back_hint[0] ? model->uv_back_hint : "Deny";
+        u2f_view_draw_back_hint(canvas, model->uv_len > 0 ? "Del" : empty_back_hint);
         elements_button_center(canvas, model->uv_len >= UV_PIN_MIN_LEN ? "Hold OK" : "4-8 keys");
         return;
     }
@@ -167,6 +169,20 @@ static bool u2f_view_input_callback(InputEvent* event, void* context) {
                 false);
             if(can_submit && u2f->callback) {
                 u2f->callback(U2fViewActionUvSubmit, u2f->context);
+            }
+            return true;
+        }
+        if(event->type == InputTypeLong && event->key == InputKeyBack) {
+            with_view_model(
+                u2f->view,
+                U2fModel * model,
+                {
+                    memset(model->uv_seq, 0, sizeof(model->uv_seq));
+                    model->uv_len = 0;
+                },
+                true);
+            if(u2f->callback) {
+                u2f->callback(U2fViewActionBack, u2f->context);
             }
             return true;
         }
@@ -270,7 +286,17 @@ void u2f_view_set_action_callback(U2fView* u2f, U2fViewActionCallback callback, 
 }
 
 void u2f_view_set_state(U2fView* u2f, U2fViewMsg msg) {
-    with_view_model(u2f->view, U2fModel * model, { model->display_msg = msg; }, true);
+    with_view_model(
+        u2f->view,
+        U2fModel * model,
+        {
+            if(model->display_msg == U2fMsgFido2UvPin && msg != U2fMsgFido2UvPin) {
+                memset(model->uv_seq, 0, sizeof(model->uv_seq));
+                model->uv_len = 0;
+            }
+            model->display_msg = msg;
+        },
+        true);
 }
 
 void u2f_view_set_prompt_info(U2fView* u2f, const char* rp_id, const char* account) {
@@ -291,18 +317,23 @@ void u2f_view_set_uv_prompt(
     const char* title,
     const char* rp_id,
     uint8_t retries_left,
-    bool retry_warning) {
+    bool retry_warning,
+    const char* back_hint) {
     with_view_model(
         u2f->view,
         U2fModel * model,
         {
             memset(model->uv_title, 0, sizeof(model->uv_title));
+            memset(model->uv_back_hint, 0, sizeof(model->uv_back_hint));
             memset(model->rp_id, 0, sizeof(model->rp_id));
             memset(model->uv_seq, 0, sizeof(model->uv_seq));
             model->uv_len = 0;
             model->uv_retries = retries_left;
             model->uv_retry_warning = retry_warning;
             if(title) strncpy(model->uv_title, title, sizeof(model->uv_title) - 1);
+            if(back_hint && back_hint[0]) {
+                strncpy(model->uv_back_hint, back_hint, sizeof(model->uv_back_hint) - 1);
+            }
             if(rp_id) strncpy(model->rp_id, rp_id, sizeof(model->rp_id) - 1);
             model->display_msg = U2fMsgFido2UvPin;
         },
@@ -317,6 +348,18 @@ void u2f_view_get_uv_seq(U2fView* u2f, char* out_seq, size_t cap) {
         {
             memset(out_seq, 0, cap);
             strncpy(out_seq, model->uv_seq, cap - 1);
+            memset(model->uv_seq, 0, sizeof(model->uv_seq));
+            model->uv_len = 0;
+        },
+        false);
+}
+
+void u2f_view_clear_uv_seq(U2fView* u2f) {
+    if(!u2f) return;
+    with_view_model(
+        u2f->view,
+        U2fModel * model,
+        {
             memset(model->uv_seq, 0, sizeof(model->uv_seq));
             model->uv_len = 0;
         },

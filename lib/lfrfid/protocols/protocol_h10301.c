@@ -22,7 +22,6 @@ typedef struct {
 typedef struct {
     FSKOsc* fsk_osc;
     uint8_t encoded_index;
-    uint32_t pulse;
 } ProtocolH10301Encoder;
 
 typedef struct {
@@ -292,44 +291,26 @@ void protocol_h10301_encode(const uint8_t* decoded_data, uint8_t* encoded_data) 
 bool protocol_h10301_encoder_start(ProtocolH10301* protocol) {
     protocol_h10301_encode(protocol->data, (uint8_t*)protocol->encoded_data);
     protocol->encoder.encoded_index = 0;
-    protocol->encoder.pulse = 0;
+    fsk_osc_reset(protocol->encoder.fsk_osc);
 
     return true;
 }
 
 LevelDuration protocol_h10301_encoder_yield(ProtocolH10301* protocol) {
-    bool level = 0;
-    uint32_t duration = 0;
+    bool level;
+    uint32_t duration;
 
-    // if pulse is zero, we need to output high, otherwise we need to output low
-    if(protocol->encoder.pulse == 0) {
-        // get bit
-        uint8_t bit =
-            (protocol->encoded_data[protocol->encoder.encoded_index / H10301_BIT_SIZE] >>
-             ((H10301_BIT_SIZE - 1) - (protocol->encoder.encoded_index % H10301_BIT_SIZE))) &
-            1;
+    bool bit = (protocol->encoded_data[protocol->encoder.encoded_index / H10301_BIT_SIZE] >>
+                ((H10301_BIT_SIZE - 1) - (protocol->encoder.encoded_index % H10301_BIT_SIZE))) &
+               1;
+    bool advance = fsk_osc_next_half(protocol->encoder.fsk_osc, bit, &level, &duration);
 
-        // get pulse from oscillator
-        bool advance = fsk_osc_next(protocol->encoder.fsk_osc, bit, &duration);
-
-        if(advance) {
-            protocol->encoder.encoded_index++;
-            if(protocol->encoder.encoded_index >= (H10301_BIT_MAX_SIZE)) {
-                protocol->encoder.encoded_index = 0;
-            }
+    if(advance) {
+        protocol->encoder.encoded_index++;
+        if(protocol->encoder.encoded_index >= H10301_BIT_MAX_SIZE) {
+            protocol->encoder.encoded_index = 0;
         }
-
-        // duration diveded by 2 because we need to output high and low
-        duration = duration / 2;
-        protocol->encoder.pulse = duration;
-        level = true;
-    } else {
-        // output low half and reset pulse
-        duration = protocol->encoder.pulse;
-        protocol->encoder.pulse = 0;
-        level = false;
     }
-
     return level_duration_make(level, duration);
 }
 

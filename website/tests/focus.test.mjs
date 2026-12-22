@@ -262,7 +262,7 @@ test("preserveFocus restores focus by key or fallback across async rebuilds and 
   assert.equal(doc.activeElement, primary);
 });
 
-test("createDialogFocus mounts modal live regions on open and pops on close event and programmatic close", () => {
+test("createDialogFocus mounts modal live regions on open and pops on close event and programmatic close", async () => {
   const dom = new JSDOM(
     `<!doctype html><html><body>
       <button id="open-btn">Open</button>
@@ -274,6 +274,7 @@ test("createDialogFocus mounts modal live regions on open and pops on close even
   const doc = window.document;
   const prev = { window: globalThis.window, document: globalThis.document };
   Object.assign(globalThis, { window, document: doc });
+  const waitReady = () => new Promise((r) => setTimeout(r, 70));
 
   try {
     const openBtn = doc.getElementById("open-btn");
@@ -281,9 +282,10 @@ test("createDialogFocus mounts modal live regions on open and pops on close even
     const dlgClose = doc.getElementById("dlg-close");
     const dialogFocus = createDialogFocus();
 
-    // Before opening, announcements go to document.body
+    // Before opening, announcements go to document.body (deferred on newly created node)
     announcePolite("Page ready");
     const bodyPolite = doc.getElementById("a11y-announce-polite");
+    await waitReady();
     assert.equal(bodyPolite.textContent, "Page ready");
 
     // Opening dialog immediately mounts polite and assertive live regions inside dialog
@@ -296,6 +298,7 @@ test("createDialogFocus mounts modal live regions on open and pops on close even
 
     announcePolite("Transferring 50%");
     announceAssertive("Storage full");
+    await waitReady();
     assert.equal(modalPolite.textContent, "Transferring 50%");
     assert.equal(modalAssertive.textContent, "Storage full");
     assert.equal(bodyPolite.textContent, "Page ready", "body region untouched while modal open");

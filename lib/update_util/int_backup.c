@@ -40,11 +40,6 @@ bool int_backup_create(Storage* storage, const char* destination) {
     return storage_int_backup(storage, final_destination) == FSE_OK;
 }
 
-bool int_backup_exists(Storage* storage, const char* source) {
-    const char* final_source = source && strlen(source) ? source : INT_BACKUP_DEFAULT_LOCATION;
-    return storage_common_stat(storage, final_source, NULL) == FSE_OK;
-}
-
 bool int_backup_unpack(Storage* storage, const char* source) {
     const char* final_source = source && strlen(source) ? source : INT_BACKUP_DEFAULT_LOCATION;
     return storage_int_restore(storage, final_source, backup_name_converter) == FSE_OK;
