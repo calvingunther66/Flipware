@@ -82,6 +82,26 @@ static void BrowserItem_t_clear(BrowserItem_t* obj) {
     }
 }
 
+static void BrowserItem_t_init_move(BrowserItem_t* obj, BrowserItem_t* src) {
+    *obj = *src;
+    src->name = NULL;
+    src->display_name = NULL;
+    src->custom_icon_data = NULL;
+}
+
+static void BrowserItem_t_move(BrowserItem_t* obj, BrowserItem_t* src) {
+    if(obj != src) {
+        BrowserItem_t_clear(obj);
+        BrowserItem_t_init_move(obj, src);
+    }
+}
+
+static void BrowserItem_t_swap(BrowserItem_t* a, BrowserItem_t* b) {
+    BrowserItem_t tmp = *a;
+    *a = *b;
+    *b = tmp;
+}
+
 static int BrowserItem_t_cmp(const BrowserItem_t* a, const BrowserItem_t* b) {
     // Back indicator comes before everything, then folders, then all other files.
     if(a->type == BrowserItemTypeBack) {
@@ -102,13 +122,15 @@ static int BrowserItem_t_cmp(const BrowserItem_t* a, const BrowserItem_t* b) {
     return furi_string_cmpi(a->display_name, b->display_name);
 }
 
-#define M_OPL_BrowserItem_t()                 \
-    (INIT(API_2(BrowserItem_t_init)),         \
-     SET(API_6(BrowserItem_t_set)),           \
-     INIT_SET(API_6(BrowserItem_t_init_set)), \
-     CLEAR(API_2(BrowserItem_t_clear)),       \
-     CMP(API_6(BrowserItem_t_cmp)),           \
-     SWAP(M_SWAP_DEFAULT),                    \
+#define M_OPL_BrowserItem_t()                   \
+    (INIT(API_2(BrowserItem_t_init)),           \
+     SET(API_6(BrowserItem_t_set)),             \
+     INIT_SET(API_6(BrowserItem_t_init_set)),   \
+     INIT_MOVE(API_6(BrowserItem_t_init_move)), \
+     MOVE(API_6(BrowserItem_t_move)),           \
+     SWAP(API_6(BrowserItem_t_swap)),           \
+     CLEAR(API_2(BrowserItem_t_clear)),         \
+     CMP(API_6(BrowserItem_t_cmp)),             \
      EQUAL(API_6(M_EQUAL_DEFAULT)))
 
 ARRAY_DEF(items_array, BrowserItem_t)
@@ -475,14 +497,8 @@ static void
         with_view_model(
             browser->view,
             FileBrowserModel * model,
-            { items_array_push_back(model->items, item); },
+            { items_array_push_move(model->items, &item); },
             false);
-
-        furi_string_free(item.display_name);
-        furi_string_free(item.name);
-        if(item.custom_icon_data) {
-            free(item.custom_icon_data);
-        }
     } else {
         bool load_again = false;
         int32_t load_offset = 0;
@@ -506,6 +522,7 @@ static void
                                 break;
                             }
                         }
+                        furi_string_free(selected);
                     }
                 }
                 if(browser_is_list_load_required(model)) {
