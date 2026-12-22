@@ -3918,6 +3918,165 @@ test("invalid ?url= schemes are rejected without fetching, and CORS or HTTP erro
   assert.match(httpErrPage.$("package-status").textContent, /local package/i);
 });
 
+test("/update/ ?url= custom package Retry preserves focus on repeated failure, falls back on success, and never steals external focus", async () => {
+  const tgz = samplePackage();
+  const customUrl = "https://builds.example.com/firmware/flipper-z-f7-update-retry.tgz";
+
+  // 1. Disconnected flow: initial failure does not steal focus; repeated failure keeps focus on recreated Retry;
+  //    success moves focus to #connect (since #install is disabled while disconnected).
+  {
+    let attempts = 0;
+    const { window, $ } = await openPage({
+      query: `?url=${encodeURIComponent(customUrl)}`,
+      customFetchHandler: async (reqUrl) => {
+        if (reqUrl !== customUrl) return null;
+        attempts++;
+        if (attempts <= 2) throw new TypeError("Failed to fetch");
+        return new Response(tgz, { headers: { "content-length": String(tgz.length) } });
+      },
+    });
+    const doc = window.document;
+
+    await until(() => $("package-status").className.includes("bad"), "initial custom URL failure");
+    assert.equal(doc.activeElement, doc.body, "initial custom URL failure does not steal focus");
+
+    const retry1 = $("package-status").querySelector("button");
+    assert.ok(retry1, "Retry button rendered on custom URL failure");
+    assert.equal(retry1.dataset.focusKey, "status:package-status:retry");
+
+    // Repeated failure restores focus to the recreated Retry button
+    retry1.focus();
+    retry1.click();
+    await until(() => {
+      const btn = $("package-status").querySelector("button");
+      return attempts === 2 && btn && btn !== retry1;
+    }, "Retry button recreated on second failure");
+    const retry2 = $("package-status").querySelector("button");
+    assert.equal(
+      doc.activeElement,
+      retry2,
+      "focus returns to recreated Retry button on repeated custom URL failure",
+    );
+
+    // Retry succeeds while disconnected -> focus moves to #connect
+    retry2.focus();
+    retry2.click();
+    await until(
+      () =>
+        $("package-status").className.includes("warn") &&
+        $("package-status").textContent.includes(customUrl),
+      "custom URL succeeded after retry while disconnected",
+    );
+    assert.equal($("install").disabled, true, "#install remains disabled when disconnected");
+    assert.equal(
+      doc.activeElement,
+      $("connect"),
+      "focus moves to #connect when custom URL retry succeeds while disconnected",
+    );
+  }
+
+  // 2. Connected flow: retry success enables #install via refresh() inside preserveFocus -> focus moves to #install.
+  {
+    let attempts = 0;
+    const { window, $ } = await openPage({
+      query: `?url=${encodeURIComponent(customUrl)}`,
+      customFetchHandler: async (reqUrl) => {
+        if (reqUrl !== customUrl) return null;
+        attempts++;
+        if (attempts === 1) return new Response("Server Error", { status: 503 });
+        return new Response(tgz, { headers: { "content-length": String(tgz.length) } });
+      },
+    });
+    const doc = window.document;
+
+    await until(() => $("package-status").className.includes("bad"), "initial custom URL 503");
+
+    $("connect").click();
+    await until(() => $("connect-status").textContent === "Connected.", "Flipper connected");
+
+    const retry = $("package-status").querySelector("button");
+    assert.ok(retry, "Retry button present while connected");
+    retry.focus();
+    retry.click();
+    await until(
+      () =>
+        $("package-status").className.includes("warn") &&
+        $("package-status").textContent.includes(customUrl),
+      "custom URL succeeded after retry while connected",
+    );
+    assert.equal($("install").disabled, false, "#install enabled after custom URL retry succeeds");
+    assert.equal(
+      doc.activeElement,
+      $("install"),
+      "focus moves to #install when custom URL retry succeeds while connected",
+    );
+  }
+
+  // 3. No focus stealing: moving focus outside #package-status during an in-flight download, or triggering
+  //    Retry while focus is outside #package-status, does not yank focus back.
+  {
+    let attempts = 0;
+    let releaseDownload;
+    const { window, $ } = await openPage({
+      query: `?url=${encodeURIComponent(customUrl)}`,
+      customFetchHandler: async (reqUrl) => {
+        if (reqUrl !== customUrl) return null;
+        attempts++;
+        if (attempts === 1) throw new TypeError("Failed to fetch");
+        if (attempts === 2) {
+          await new Promise((resolve) => {
+            releaseDownload = resolve;
+          });
+          throw new TypeError("Still failing");
+        }
+        return new Response(tgz, { headers: { "content-length": String(tgz.length) } });
+      },
+    });
+    const doc = window.document;
+
+    await until(
+      () => $("package-status").className.includes("bad"),
+      "initial failure for move test",
+    );
+    const retry1 = $("package-status").querySelector("button");
+    assert.ok(retry1);
+
+    // Focus Retry, start download, then tab away to #channel-dev before download settles
+    retry1.focus();
+    retry1.click();
+    await until(() => typeof releaseDownload === "function", "second attempt in flight");
+    $("channel-dev").focus();
+    assert.equal(doc.activeElement, $("channel-dev"));
+    releaseDownload();
+    await until(() => {
+      const btn = $("package-status").querySelector("button");
+      return btn && btn !== retry1;
+    }, "second attempt failed and re-rendered Retry");
+    assert.equal(
+      doc.activeElement,
+      $("channel-dev"),
+      "focus moved outside #package-status during download is not yanked back to Retry",
+    );
+
+    // Trigger Retry while focus is already outside #package-status -> focus stays on #channel-release
+    const retry2 = $("package-status").querySelector("button");
+    $("channel-release").focus();
+    assert.equal(doc.activeElement, $("channel-release"));
+    retry2.click();
+    await until(
+      () =>
+        $("package-status").className.includes("warn") &&
+        $("package-status").textContent.includes(customUrl),
+      "third attempt succeeded",
+    );
+    assert.equal(
+      doc.activeElement,
+      $("channel-release"),
+      "Retry clicked while focus started outside #package-status does not steal focus",
+    );
+  }
+});
+
 test("/update/ hideDevice transfers focus from #device to #connect on unexpected disconnect without stealing external focus", async () => {
   const { window, $, getPort } = await openPage();
   const doc = window.document;

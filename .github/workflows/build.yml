@@ -165,30 +165,17 @@ jobs:
           set -e
           update_dir=$(ls -d dist/${TARGET}-*/${TARGET}-update-*/ | head -n1)
           dist_dir=$(dirname "$update_dir")
-          python3 - "$update_dir" "$dist_dir" "$TARGET" "$SUFFIX" <<'PY'
+          scripts_dst="${dist_dir}/flipper-z-any-scripts-${SUFFIX}.tgz"
+          PYTHONPATH=scripts python3 -B -m flipper.assets.tarball \
+            scripts "$scripts_dst" --arcname scripts --exclude-pycache
+          python3 - "$update_dir" "$dist_dir" "$TARGET" "$SUFFIX" "$scripts_dst" <<'PY'
           import gzip
           import os
           import shutil
           import sys
           import tarfile
 
-          update_dir, dist_dir, target, suffix = sys.argv[1:5]
-
-          # Matches FLIPPER_TAR_FORMAT / tar_sanitizer_filter in scripts/flipper/assets/tarball.py
-          FLIPPER_TAR_FORMAT = tarfile.USTAR_FORMAT
-
-          def tar_sanitizer_filter(tarinfo):
-              parts = tarinfo.name.split("/")
-              if "__pycache__" in parts or tarinfo.name.endswith((".pyc", ".pyo")):
-                  return None
-              tarinfo.gid = tarinfo.uid = 0
-              tarinfo.mtime = 0
-              tarinfo.uname = tarinfo.gname = "furippa"
-              if tarinfo.type == tarfile.DIRTYPE:
-                  tarinfo.mode = 0o40755
-              else:
-                  tarinfo.mode = 0o644
-              return tarinfo
+          update_dir, dist_dir, target, suffix, scripts_dst = sys.argv[1:6]
 
           # 1. core2_firmware_tgz (built by `fbt copro_dist` as build/core2_firmware.tgz)
           core2_src = "build/core2_firmware.tgz"
@@ -197,14 +184,7 @@ jobs:
           core2_dst = os.path.join(dist_dir, f"flipper-z-any-core2_firmware-{suffix}.tgz")
           shutil.copyfile(core2_src, core2_dst)
 
-          # 2. scripts_tgz (deterministic USTAR tarball of scripts/)
-          scripts_dst = os.path.join(dist_dir, f"flipper-z-any-scripts-{suffix}.tgz")
-          with open(scripts_dst, "wb") as raw_f:
-              with gzip.GzipFile(filename="", mode="wb", fileobj=raw_f, compresslevel=9, mtime=0) as gz_f:
-                  with tarfile.open(fileobj=gz_f, mode="w:", format=FLIPPER_TAR_FORMAT) as tar:
-                      tar.add("scripts", arcname="scripts", filter=tar_sanitizer_filter)
-
-          # 3. resources_tgz (built by scripts/update.py as resources.tar.gz inside update_dir)
+          # 2. resources_tgz (built by scripts/update.py as resources.tar.gz inside update_dir)
           resources_dst = os.path.join(dist_dir, f"flipper-z-{target}-resources-{suffix}.tgz")
           resources_gz = os.path.join(update_dir, "resources.tar.gz")
           resources_tar = os.path.join(update_dir, "resources.tar")
