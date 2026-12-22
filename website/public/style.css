@@ -4851,6 +4851,7 @@ dialog.modal.app-detail-modal {
   align-items: center;
   min-height: 40px;
   padding: 6px 14px;
+  white-space: nowrap;
 }
 
 .docs-filter-row {
