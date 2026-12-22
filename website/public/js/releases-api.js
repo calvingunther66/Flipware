@@ -16,9 +16,21 @@ import {
   classifyChannel,
   trimRelease,
   toInstallerRelease,
+  toReleasesPageRelease,
+  toVgmRelease,
+  toVgmReleases,
 } from "./releases-shared.js";
 
-export { REPO, selectAsset, parseSums, classifyChannel, trimRelease, toInstallerRelease };
+export {
+  REPO,
+  selectAsset,
+  parseSums,
+  classifyChannel,
+  trimRelease,
+  toInstallerRelease,
+  toReleasesPageRelease,
+  toVgmRelease,
+};
 export const SITE_ORIGIN = "https://flipware-fw.dev";
 export const DIRECTORY_URL = `${SITE_ORIGIN}/firmware/directory.json`;
 
@@ -45,68 +57,6 @@ export function buildMobileInstallUrl(release, origin = SITE_ORIGIN) {
 }
 
 const SITE_VIEWS = new Set(["installer", "releases", "vgm"]);
-const RELEASES_PAGE_ASSET_RES = [
-  /\.tgz$/,
-  /\.zip$/,
-  /\.uf2$/i,
-  /\.dfu$/,
-  /^SHA256SUMS$/,
-  /^flipware-auth-macos(?:-[A-Za-z0-9._-]+)?\.tar\.gz$/,
-  /^flipware-auth-windows(?:-[A-Za-z0-9._-]+)?\.zip$/,
-  /^flipware-auth-linux(?:-[A-Za-z0-9._-]+)?\.tar\.gz$/,
-];
-
-function isReleasesPageAsset(name) {
-  return typeof name === "string" && RELEASES_PAGE_ASSET_RES.some((re) => re.test(name));
-}
-
-/** Release shape used by /releases/ (matches /api/releases?view=releases). */
-export function toReleasesPageRelease(r) {
-  const channel = r?.channel || classifyChannel(r);
-  if (channel === "dev") return null;
-  const assets = Array.isArray(r?.assets)
-    ? r.assets
-        .filter((a) => a && isReleasesPageAsset(a.name))
-        .map((a) => ({ name: a.name, size: a.size, url: a.url }))
-    : [];
-  return {
-    tag: r.tag,
-    name: r.name,
-    prerelease: r.prerelease,
-    channel,
-    date: r.date,
-    url: r.url,
-    notes: r.notes,
-    package: r.package,
-    assets,
-  };
-}
-
-/** Slim release shape used by /vgm/ (matches /api/releases?view=vgm), or null if no .uf2 asset exists. */
-export function toVgmRelease(r) {
-  const uf2 = (r?.assets || []).find(
-    (a) =>
-      a &&
-      typeof a.name === "string" &&
-      /\.uf2$/i.test(a.name) &&
-      typeof a.url === "string" &&
-      a.url.length > 0,
-  );
-  if (!uf2) return null;
-  return {
-    tag: r.tag,
-    name: r.name,
-    assets: [{ name: uf2.name, url: uf2.url }],
-  };
-}
-
-function toVgmReleases(list) {
-  for (const r of list || []) {
-    const vgm = toVgmRelease(r);
-    if (vgm) return [vgm];
-  }
-  return [];
-}
 /** Whether the release is known to include a SHA256SUMS asset (or null if unknown). */
 export function releaseHasSums(release) {
   if (typeof release?.hasSums === "boolean") return release.hasSums;
