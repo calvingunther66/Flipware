@@ -47,16 +47,28 @@ const NotificationSequence subghz_sequence_tx_beep = {
     NULL,
 };
 
+static bool subghz_scene_receiver_last_show_sats = false;
+static int subghz_scene_receiver_last_sats = 0;
+
 static void subghz_scene_receiver_update_statusbar(void* context) {
     SubGhz* subghz = context;
     FuriString* history_stat_str = furi_string_alloc();
-    bool show_sats = subghz->gps && furi_hal_rtc_get_timestamp() % 2;
+    bool show_sats = subghz->gps && (furi_hal_rtc_get_timestamp() % 2);
+    int sats = show_sats ? subghz->gps->satellites : 0;
+    subghz_scene_receiver_last_show_sats = show_sats;
+    subghz_scene_receiver_last_sats = sats;
+
+    SubGhzRadioDeviceType device_type = subghz_txrx_radio_device_get(subghz->txrx);
+    size_t plugins_skipped = subghz_txrx_plugins_get_skipped_count(subghz->txrx);
+    bool hopping_enabled = subghz_txrx_hopper_get_state(subghz->txrx) != SubGhzHopperStateOFF;
+    bool bin_raw_enabled = READ_BIT(subghz->filter, SubGhzProtocolFlag_BinRAW) > 0;
+
     if(!subghz_history_get_text_space_left(
            subghz->history,
            history_stat_str,
            subghz->last_settings->delete_old_signals,
            show_sats,
-           show_sats ? subghz->gps->satellites : 0)) {
+           sats)) {
         FuriString* frequency_str = furi_string_alloc();
         FuriString* modulation_str = furi_string_alloc();
 
@@ -71,9 +83,7 @@ static void subghz_scene_receiver_update_statusbar(void* context) {
             furi_string_printf(
                 modulation_str,
                 "%s        Mod: %s",
-                (subghz_txrx_radio_device_get(subghz->txrx) == SubGhzRadioDeviceTypeInternal) ?
-                    "Int" :
-                    "Ext",
+                (device_type == SubGhzRadioDeviceTypeInternal) ? "Int" : "Ext",
                 furi_string_get_cstr(temp_str));
             furi_string_free(temp_str);
         }
@@ -82,35 +92,34 @@ static void subghz_scene_receiver_update_statusbar(void* context) {
             subghz->txrx, frequency_str, modulation_str, false);
 #endif
 
-        subghz_view_receiver_add_data_statusbar(
+        subghz_view_receiver_update_statusbar(
             subghz->subghz_receiver,
             furi_string_get_cstr(frequency_str),
             furi_string_get_cstr(modulation_str),
             furi_string_get_cstr(history_stat_str),
-            subghz_txrx_hopper_get_state(subghz->txrx) != SubGhzHopperStateOFF,
-            READ_BIT(subghz->filter, SubGhzProtocolFlag_BinRAW) > 0,
+            hopping_enabled,
+            bin_raw_enabled,
             show_sats,
-            subghz->repeater);
+            subghz->repeater,
+            device_type,
+            plugins_skipped);
 
         furi_string_free(frequency_str);
         furi_string_free(modulation_str);
     } else {
-        subghz_view_receiver_add_data_statusbar(
+        subghz_view_receiver_update_statusbar(
             subghz->subghz_receiver,
             "",
             "",
             furi_string_get_cstr(history_stat_str),
-            subghz_txrx_hopper_get_state(subghz->txrx) != SubGhzHopperStateOFF,
-            READ_BIT(subghz->filter, SubGhzProtocolFlag_BinRAW) > 0,
+            hopping_enabled,
+            bin_raw_enabled,
             show_sats,
-            subghz->repeater);
+            subghz->repeater,
+            device_type,
+            plugins_skipped);
     }
     furi_string_free(history_stat_str);
-
-    subghz_view_receiver_set_radio_device_type(
-        subghz->subghz_receiver, subghz_txrx_radio_device_get(subghz->txrx));
-    subghz_view_receiver_set_plugins_skipped(
-        subghz->subghz_receiver, subghz_txrx_plugins_get_skipped_count(subghz->txrx));
 }
 
 void subghz_scene_receiver_callback(SubGhzCustomEvent event, void* context) {
@@ -501,9 +510,13 @@ bool subghz_scene_receiver_on_event(void* context, SceneManagerEvent event) {
         }
     } else if(event.type == SceneManagerEventTypeTick) {
         if(subghz_rx_key_state_get(subghz) != SubGhzRxKeyStateTX) {
+            bool need_statusbar_update = false;
             if(subghz_txrx_hopper_get_state(subghz->txrx) != SubGhzHopperStateOFF) {
+                uint32_t prev_freq = subghz_txrx_get_preset(subghz->txrx).frequency;
                 subghz_txrx_hopper_update(subghz->txrx, subghz->last_settings->hopping_threshold);
-                subghz_scene_receiver_update_statusbar(subghz);
+                if(subghz_txrx_get_preset(subghz->txrx).frequency != prev_freq) {
+                    need_statusbar_update = true;
+                }
             }
 
             SubGhzThresholdRssiData ret_rssi = subghz_threshold_get_rssi_data(
@@ -520,6 +533,15 @@ bool subghz_scene_receiver_on_event(void* context, SceneManagerEvent event) {
                     subghz->gps->fix_minute = 0;
                     subghz->gps->fix_second = 0;
                 }
+                bool show_sats = (furi_hal_rtc_get_timestamp() % 2) != 0;
+                int sats = show_sats ? subghz->gps->satellites : 0;
+                if(show_sats != subghz_scene_receiver_last_show_sats ||
+                   sats != subghz_scene_receiver_last_sats) {
+                    need_statusbar_update = true;
+                }
+            }
+
+            if(need_statusbar_update) {
                 subghz_scene_receiver_update_statusbar(subghz);
             }
 

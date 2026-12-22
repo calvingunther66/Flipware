@@ -339,6 +339,7 @@ test("/vgm/ connects via Web Serial, renders frames, and forwards CLICK, WHEEL, 
   const canvas = $("vgm-canvas");
   canvas.dispatchEvent(new window.MouseEvent("click", { clientX: 320, clientY: 240, button: 0 }));
   assert.equal($("input-hint").getAttribute("aria-live"), null);
+  await new Promise((r) => setTimeout(r, 70));
   assert.equal($("a11y-announce-polite")?.textContent, $("input-hint").textContent);
   canvas.dispatchEvent(new window.WheelEvent("wheel", { deltaY: 120 }));
   canvas.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown" }));

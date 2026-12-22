@@ -130,6 +130,9 @@ bool fido2_engine_get_always_uv(const Fido2Engine* engine) {
 
 bool fido2_engine_set_always_uv(Fido2Engine* engine, bool always_uv) {
     if(!engine) return false;
+    if(always_uv && !fido2_pin_is_set(&engine->pin) && !fido2_uv_pin_is_set(&engine->pin)) {
+        return false;
+    }
     engine->state.always_uv = always_uv;
     return passkey_state_save(&engine->state);
 }

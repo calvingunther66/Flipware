@@ -3,7 +3,7 @@
 #include <lib/toolbox/manchester_encoder.h>
 #include "../blocks/const.h"
 #include "../blocks/decoder.h"
-#include "../blocks/encoder.h"
+#include "../blocks/encoder_i.h"
 #include "../blocks/generic.h"
 #include "../blocks/math.h"
 
@@ -440,20 +440,7 @@ void subghz_protocol_encoder_came_atomo_stop(void* context) {
 
 LevelDuration subghz_protocol_encoder_came_atomo_yield(void* context) {
     SubGhzProtocolEncoderCameAtomo* instance = context;
-
-    if(instance->encoder.repeat == 0 || !instance->encoder.is_running) {
-        instance->encoder.is_running = false;
-        return level_duration_reset();
-    }
-
-    LevelDuration ret = instance->encoder.upload[instance->encoder.front];
-
-    if(++instance->encoder.front == instance->encoder.size_upload) {
-        if(!subghz_block_generic_global.endless_tx) instance->encoder.repeat--;
-        instance->encoder.front = 0;
-    }
-
-    return ret;
+    return subghz_protocol_blocks_encoder_yield(&instance->encoder);
 }
 
 void* subghz_protocol_decoder_came_atomo_alloc(SubGhzEnvironment* environment) {

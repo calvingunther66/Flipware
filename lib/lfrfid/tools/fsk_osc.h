@@ -34,16 +34,6 @@ void fsk_osc_free(FSKOsc* osc);
 void fsk_osc_reset(FSKOsc* osc);
 
 /**
- * @brief Get next duration sample from oscillator
- * 
- * @param osc 
- * @param bit 
- * @param period 
- * @return bool 
- */
-bool fsk_osc_next(FSKOsc* osc, bool bit, uint32_t* period);
-
-/**
  * @brief Get next half of sample from oscillator
  * Useful when encoding high and low levels separately.
  * 

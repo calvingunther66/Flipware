@@ -9,6 +9,7 @@
 #include <furi_hal_rtc.h>
 #include <furi_hal_version.h>
 #include <storage/storage.h>
+#include <gui/elements.h>
 #include <gui/gui.h>
 #include <gui/view_port.h>
 #include <input/input.h>
@@ -120,7 +121,11 @@ static bool
 static HostAuthStatus
     host_auth_read_file(Storage* storage, const char* path, HostAuthRecord* record) {
     memset(record, 0, sizeof(*record));
-    if(!storage_file_exists(storage, path)) return HostAuthStatusMissing;
+    if(!storage_file_exists(storage, path)) {
+        // /int lives on the SD card: without a card the keys are unreachable, not gone
+        return storage_sd_status(storage) == FSE_OK ? HostAuthStatusMissing :
+                                                      HostAuthStatusStorage;
+    }
 
     uint8_t* buf = malloc(HOST_AUTH_FILE_LEN);
     HostAuthStatus result = HostAuthStatusIntegrity;
@@ -461,7 +466,10 @@ static void host_auth_confirm_draw(Canvas* canvas, void* context) {
     canvas_set_font(canvas, FontPrimary);
     canvas_draw_str_aligned(canvas, 64, 0, AlignCenter, AlignTop, "Enroll this computer?");
     canvas_set_font(canvas, FontSecondary);
-    canvas_draw_str_aligned(canvas, 64, 13, AlignCenter, AlignTop, confirm->label);
+    FuriString* label = furi_string_alloc_set_str(confirm->label);
+    elements_string_fit_width(canvas, label, canvas_width(canvas));
+    canvas_draw_str_aligned(canvas, 64, 13, AlignCenter, AlignTop, furi_string_get_cstr(label));
+    furi_string_free(label);
     canvas_set_font(canvas, FontKeyboard);
     canvas_draw_str_aligned(canvas, 64, 25, AlignCenter, AlignTop, confirm->fp);
     canvas_set_font(canvas, FontSecondary);

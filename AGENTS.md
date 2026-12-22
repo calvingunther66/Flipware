@@ -16,7 +16,7 @@ Optional staged-file hooks are configured in `.pre-commit-config.yaml`:
 pre-commit install
 ```
 
-This installs both `pre-commit` (offline formatting, C/C++ lint, image lint, `actionlint`, and API docs checks) and `pre-push` (network-dependent support link checks) hooks. To run all commit-stage hooks across the repository:
+This installs both `pre-commit` (offline Python formatting with `black`, Python lint with `ruff`, C/C++ lint, image lint, `actionlint`, `shellcheck`, API docs checks, JS SDK `tsc` typechecking, and website Biome lint/format checks) and `pre-push` (network-dependent support link checks) hooks. The JS SDK `tsc` and website Biome hooks require installing website dependencies once (`npm --prefix website ci`). To run all commit-stage hooks across the repository:
 
 ```bash
 pre-commit run --all-files
@@ -24,13 +24,24 @@ pre-commit run --all-files
 
 ## Lint and Formatting Commands
 
-Run these before committing and pushing (they match `.github/workflows/lint.yml`):
+Run these before committing and pushing (they match `.github/workflows/lint.yml` and `.github/workflows/website.yml`):
 
 ```bash
 ./fbt format_all                         # Auto-format C/C++, Python (black), and 1-bit PNG assets
 ./fbt lint_all                           # Check C/C++ (scripts/lint.py), Python (black), and images (scripts/imglint.py)
+ruff check --target-version py311 \
+  --select UP006,UP007,UP008,UP024,UP035,UP045,DTZ003,DTZ004,W605,F401,F841 \
+  --exclude 'scripts/debug/PyCortexMDebug/**' \
+  --exclude 'scripts/debug/FreeRTOS/**' \
+  scripts site_scons .github/workflow_data  # Check Python deprecations and unused code (ruff)
+actionlint                               # Lint GitHub Actions workflows (with shellcheck on PATH)
+git ls-files -z -- fbt '*.sh' ':!applications/external/**' ':!lib/**' | xargs -0 shellcheck -S style
 python3 scripts/check_api_docs.py        # Verify compatibility docs match targets/f7/api_symbols.csv
 python3 scripts/check_support_links.py   # Verify GitHub support links in docs (requires network)
+npm --prefix website ci                  # Install Node dependencies for tsc and Biome (once)
+./website/node_modules/.bin/tsc --noEmit -p tsconfig.json  # Typecheck JS SDK scripts
+npm --prefix website run lint            # Check website JS/CSS/JSON with Biome
+npm --prefix website run format:check    # Check website formatting with Biome (or 'format' to auto-format)
 ```
 
 Individual targets are also available: `./fbt lint`, `./fbt format`, `./fbt lint_py`, `./fbt format_py`, `./fbt lint_img`, and `./fbt format_img`.

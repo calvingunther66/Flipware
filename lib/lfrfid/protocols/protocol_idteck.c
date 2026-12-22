@@ -2,6 +2,7 @@
 #include <toolbox/protocols/protocol.h>
 #include <bit_lib/bit_lib.h>
 #include "lfrfid_protocols.h"
+#include "../tools/psk_codec.h"
 
 // Example: 4944544B 351FBE4B
 // 01001001 01000100 01010100 01001011       00110101 00011111 10111110 01001011
@@ -22,21 +23,13 @@
 #define IDTECK_ENCODER_PULSES_PER_BIT (16)
 
 typedef struct {
-    uint8_t data_index;
-    uint8_t bit_clock_index;
-    bool last_bit;
-    bool current_polarity;
-    bool pulse_phase;
-} ProtocolIdteckEncoder;
-
-typedef struct {
     uint8_t encoded_data[IDTECK_ENCODED_DATA_SIZE];
     uint8_t negative_encoded_data[IDTECK_ENCODED_DATA_SIZE];
     uint8_t corrupted_encoded_data[IDTECK_ENCODED_DATA_SIZE];
     uint8_t corrupted_negative_encoded_data[IDTECK_ENCODED_DATA_SIZE];
 
     uint8_t data[IDTECK_DECODED_DATA_SIZE];
-    ProtocolIdteckEncoder encoder;
+    LfrfidPskEncoder encoder;
 } ProtocolIdteck;
 
 ProtocolIdteck* protocol_idteck_alloc(void) {
@@ -59,91 +52,40 @@ void protocol_idteck_decoder_start(ProtocolIdteck* protocol) {
     memset(protocol->corrupted_negative_encoded_data, 0, IDTECK_ENCODED_DATA_SIZE);
 }
 
-static bool protocol_idteck_check_preamble(uint8_t* data, size_t bit_index) {
+static bool protocol_idteck_check_preamble(const uint8_t* data, size_t bit_index) {
     // Preamble 01001001 01000100 01010100 01001011
-    if(*(uint32_t*)&data[bit_index / 8] != 0b01001011010101000100010001001001) return false;
+    if(*(const uint32_t*)&data[bit_index / 8] != 0b01001011010101000100010001001001) return false;
     return true;
 }
 
-static bool protocol_idteck_can_be_decoded(uint8_t* data) {
+static bool protocol_idteck_can_be_decoded(const uint8_t* data) {
     if(!protocol_idteck_check_preamble(data, 0)) return false;
     return true;
-}
-
-static bool protocol_idteck_decoder_feed_internal(bool polarity, uint32_t time, uint8_t* data) {
-    time += (IDTECK_US_PER_BIT / 2);
-
-    size_t bit_count = (time / IDTECK_US_PER_BIT);
-    bool result = false;
-
-    if(bit_count < IDTECK_ENCODED_BIT_SIZE) {
-        for(size_t i = 0; i < bit_count; i++) {
-            bit_lib_push_bit(data, IDTECK_ENCODED_DATA_SIZE, polarity);
-            if(protocol_idteck_can_be_decoded(data)) {
-                result = true;
-                break;
-            }
-        }
-    }
-
-    return result;
 }
 
 static void protocol_idteck_decoder_save(uint8_t* data_to, const uint8_t* data_from) {
     bit_lib_copy_bits(data_to, 0, 64, data_from, 0);
 }
 
+static const LfrfidPskDecoderConfig protocol_idteck_decoder_config = {
+    .us_per_bit = IDTECK_US_PER_BIT,
+    .encoded_bit_size = IDTECK_ENCODED_BIT_SIZE,
+    .encoded_data_size = IDTECK_ENCODED_DATA_SIZE,
+    .can_be_decoded = protocol_idteck_can_be_decoded,
+    .save = protocol_idteck_decoder_save,
+    .log_tag = "Idteck",
+};
+
 bool protocol_idteck_decoder_feed(ProtocolIdteck* protocol, bool level, uint32_t duration) {
-    bool result = false;
-
-    if(duration > (IDTECK_US_PER_BIT / 2)) {
-        if(protocol_idteck_decoder_feed_internal(level, duration, protocol->encoded_data)) {
-            protocol_idteck_decoder_save(protocol->data, protocol->encoded_data);
-            FURI_LOG_D("Idteck", "Positive");
-            result = true;
-            return result;
-        }
-
-        if(protocol_idteck_decoder_feed_internal(
-               !level, duration, protocol->negative_encoded_data)) {
-            protocol_idteck_decoder_save(protocol->data, protocol->negative_encoded_data);
-            FURI_LOG_D("Idteck", "Negative");
-            result = true;
-            return result;
-        }
-    }
-
-    if(duration > (IDTECK_US_PER_BIT / 4)) {
-        // Try to decode wrong phase synced data
-        if(level) {
-            duration += 120;
-        } else {
-            if(duration > 120) {
-                duration -= 120;
-            }
-        }
-
-        if(protocol_idteck_decoder_feed_internal(
-               level, duration, protocol->corrupted_encoded_data)) {
-            protocol_idteck_decoder_save(protocol->data, protocol->corrupted_encoded_data);
-            FURI_LOG_D("Idteck", "Positive Corrupted");
-
-            result = true;
-            return result;
-        }
-
-        if(protocol_idteck_decoder_feed_internal(
-               !level, duration, protocol->corrupted_negative_encoded_data)) {
-            protocol_idteck_decoder_save(
-                protocol->data, protocol->corrupted_negative_encoded_data);
-            FURI_LOG_D("Idteck", "Negative Corrupted");
-
-            result = true;
-            return result;
-        }
-    }
-
-    return result;
+    return lfrfid_psk_decoder_feed(
+        &protocol_idteck_decoder_config,
+        protocol->encoded_data,
+        protocol->negative_encoded_data,
+        protocol->corrupted_encoded_data,
+        protocol->corrupted_negative_encoded_data,
+        protocol->data,
+        level,
+        duration);
 }
 
 bool protocol_idteck_encoder_start(ProtocolIdteck* protocol) {
@@ -151,44 +93,19 @@ bool protocol_idteck_encoder_start(ProtocolIdteck* protocol) {
     *(uint32_t*)&protocol->encoded_data[0] = 0b01001011010101000100010001001001;
     bit_lib_copy_bits(protocol->encoded_data, 32, 32, protocol->data, 32);
 
-    protocol->encoder.last_bit =
-        bit_lib_get_bit(protocol->encoded_data, IDTECK_ENCODED_BIT_SIZE - 1);
-    protocol->encoder.data_index = 0;
-    protocol->encoder.current_polarity = true;
-    protocol->encoder.pulse_phase = true;
-    protocol->encoder.bit_clock_index = 0;
+    lfrfid_psk_encoder_start(
+        &protocol->encoder, protocol->encoded_data, IDTECK_ENCODED_BIT_SIZE, LfrfidPskMode1);
 
     return true;
 }
 
 LevelDuration protocol_idteck_encoder_yield(ProtocolIdteck* protocol) {
-    LevelDuration level_duration;
-    ProtocolIdteckEncoder* encoder = &protocol->encoder;
-
-    if(encoder->pulse_phase) {
-        level_duration = level_duration_make(encoder->current_polarity, 1);
-        encoder->pulse_phase = false;
-    } else {
-        level_duration = level_duration_make(!encoder->current_polarity, 1);
-        encoder->pulse_phase = true;
-
-        encoder->bit_clock_index++;
-        if(encoder->bit_clock_index >= IDTECK_ENCODER_PULSES_PER_BIT) {
-            encoder->bit_clock_index = 0;
-
-            bool current_bit = bit_lib_get_bit(protocol->encoded_data, encoder->data_index);
-
-            if(current_bit != encoder->last_bit) {
-                encoder->current_polarity = !encoder->current_polarity;
-            }
-
-            encoder->last_bit = current_bit;
-
-            bit_lib_increment_index(encoder->data_index, IDTECK_ENCODED_BIT_SIZE);
-        }
-    }
-
-    return level_duration;
+    return lfrfid_psk_encoder_yield(
+        &protocol->encoder,
+        protocol->encoded_data,
+        IDTECK_ENCODED_BIT_SIZE,
+        IDTECK_ENCODER_PULSES_PER_BIT,
+        LfrfidPskMode1);
 }
 
 // factory code

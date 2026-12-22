@@ -2,6 +2,7 @@
 #include <toolbox/protocols/protocol.h>
 #include <bit_lib/bit_lib.h>
 #include "lfrfid_protocols.h"
+#include "../tools/psk_codec.h"
 
 #define NEXWATCH_PREAMBLE_BIT_SIZE  (8)
 #define NEXWATCH_PREAMBLE_DATA_SIZE (1)
@@ -27,21 +28,13 @@ static const ProtocolNexwatchMagic magic_items[] = {
 };
 
 typedef struct {
-    uint8_t data_index;
-    uint8_t bit_clock_index;
-    bool last_bit;
-    bool current_polarity;
-    bool pulse_phase;
-} ProtocolNexwatchEncoder;
-
-typedef struct {
     uint8_t encoded_data[NEXWATCH_ENCODED_DATA_SIZE];
     uint8_t negative_encoded_data[NEXWATCH_ENCODED_DATA_SIZE];
     uint8_t corrupted_encoded_data[NEXWATCH_ENCODED_DATA_SIZE];
     uint8_t corrupted_negative_encoded_data[NEXWATCH_ENCODED_DATA_SIZE];
 
     uint8_t data[NEXWATCH_DECODED_DATA_SIZE];
-    ProtocolNexwatchEncoder encoder;
+    LfrfidPskEncoder encoder;
 } ProtocolNexwatch;
 
 ProtocolNexwatch* protocol_nexwatch_alloc(void) {
@@ -64,7 +57,7 @@ void protocol_nexwatch_decoder_start(ProtocolNexwatch* protocol) {
     memset(protocol->corrupted_negative_encoded_data, 0, NEXWATCH_ENCODED_DATA_SIZE);
 }
 
-static bool protocol_nexwatch_check_preamble(uint8_t* data, size_t bit_index) {
+static bool protocol_nexwatch_check_preamble(const uint8_t* data, size_t bit_index) {
     // 01010110
     if(bit_lib_get_bits(data, bit_index, 8) != 0b01010110) return false;
     return true;
@@ -97,7 +90,7 @@ static uint8_t protocol_nexwatch_checksum(uint8_t magic, uint32_t id, uint8_t pa
     return bit_lib_reverse_8_fast(a);
 }
 
-static bool protocol_nexwatch_can_be_decoded(uint8_t* data) {
+static bool protocol_nexwatch_can_be_decoded(const uint8_t* data) {
     if(!protocol_nexwatch_check_preamble(data, 0)) return false;
 
     // Check for reserved word (32-bit)
@@ -122,25 +115,6 @@ static bool protocol_nexwatch_can_be_decoded(uint8_t* data) {
     }
 
     return true;
-}
-
-static bool protocol_nexwatch_decoder_feed_internal(bool polarity, uint32_t time, uint8_t* data) {
-    time += (NEXWATCH_US_PER_BIT / 2);
-
-    size_t bit_count = (time / NEXWATCH_US_PER_BIT);
-    bool result = false;
-
-    if(bit_count < NEXWATCH_ENCODED_BIT_SIZE) {
-        for(size_t i = 0; i < bit_count; i++) {
-            bit_lib_push_bit(data, NEXWATCH_ENCODED_DATA_SIZE, polarity);
-            if(protocol_nexwatch_can_be_decoded(data)) {
-                result = true;
-                break;
-            }
-        }
-    }
-
-    return result;
 }
 
 static void protocol_nexwatch_descramble(uint32_t* id, uint32_t* scrambled) {
@@ -168,53 +142,25 @@ static void protocol_nexwatch_decoder_save(uint8_t* data_to, const uint8_t* data
     data_to[5] = (uint8_t)(check >>= 8);
 }
 
+static const LfrfidPskDecoderConfig protocol_nexwatch_decoder_config = {
+    .us_per_bit = NEXWATCH_US_PER_BIT,
+    .encoded_bit_size = NEXWATCH_ENCODED_BIT_SIZE,
+    .encoded_data_size = NEXWATCH_ENCODED_DATA_SIZE,
+    .can_be_decoded = protocol_nexwatch_can_be_decoded,
+    .save = protocol_nexwatch_decoder_save,
+    .log_tag = NULL,
+};
+
 bool protocol_nexwatch_decoder_feed(ProtocolNexwatch* protocol, bool level, uint32_t duration) {
-    bool result = false;
-
-    if(duration > (NEXWATCH_US_PER_BIT / 2)) {
-        if(protocol_nexwatch_decoder_feed_internal(level, duration, protocol->encoded_data)) {
-            protocol_nexwatch_decoder_save(protocol->data, protocol->encoded_data);
-            result = true;
-            return result;
-        }
-
-        if(protocol_nexwatch_decoder_feed_internal(
-               !level, duration, protocol->negative_encoded_data)) {
-            protocol_nexwatch_decoder_save(protocol->data, protocol->negative_encoded_data);
-            result = true;
-            return result;
-        }
-    }
-
-    if(duration > (NEXWATCH_US_PER_BIT / 4)) {
-        // Try to decode wrong phase synced data
-        if(level) {
-            duration += 120;
-        } else {
-            if(duration > 120) {
-                duration -= 120;
-            }
-        }
-
-        if(protocol_nexwatch_decoder_feed_internal(
-               level, duration, protocol->corrupted_encoded_data)) {
-            protocol_nexwatch_decoder_save(protocol->data, protocol->corrupted_encoded_data);
-
-            result = true;
-            return result;
-        }
-
-        if(protocol_nexwatch_decoder_feed_internal(
-               !level, duration, protocol->corrupted_negative_encoded_data)) {
-            protocol_nexwatch_decoder_save(
-                protocol->data, protocol->corrupted_negative_encoded_data);
-
-            result = true;
-            return result;
-        }
-    }
-
-    return result;
+    return lfrfid_psk_decoder_feed(
+        &protocol_nexwatch_decoder_config,
+        protocol->encoded_data,
+        protocol->negative_encoded_data,
+        protocol->corrupted_encoded_data,
+        protocol->corrupted_negative_encoded_data,
+        protocol->data,
+        level,
+        duration);
 }
 
 bool protocol_nexwatch_encoder_start(ProtocolNexwatch* protocol) {
@@ -223,44 +169,19 @@ bool protocol_nexwatch_encoder_start(ProtocolNexwatch* protocol) {
     bit_lib_copy_bits(protocol->encoded_data, 32, 32, protocol->data, 0);
     bit_lib_copy_bits(protocol->encoded_data, 64, 32, protocol->data, 32);
 
-    protocol->encoder.last_bit =
-        bit_lib_get_bit(protocol->encoded_data, NEXWATCH_ENCODED_BIT_SIZE - 1);
-    protocol->encoder.data_index = 0;
-    protocol->encoder.current_polarity = true;
-    protocol->encoder.pulse_phase = true;
-    protocol->encoder.bit_clock_index = 0;
+    lfrfid_psk_encoder_start(
+        &protocol->encoder, protocol->encoded_data, NEXWATCH_ENCODED_BIT_SIZE, LfrfidPskMode1);
 
     return true;
 }
 
 LevelDuration protocol_nexwatch_encoder_yield(ProtocolNexwatch* protocol) {
-    LevelDuration level_duration;
-    ProtocolNexwatchEncoder* encoder = &protocol->encoder;
-
-    if(encoder->pulse_phase) {
-        level_duration = level_duration_make(encoder->current_polarity, 1);
-        encoder->pulse_phase = false;
-    } else {
-        level_duration = level_duration_make(!encoder->current_polarity, 1);
-        encoder->pulse_phase = true;
-
-        encoder->bit_clock_index++;
-        if(encoder->bit_clock_index >= NEXWATCH_ENCODER_PULSES_PER_BIT) {
-            encoder->bit_clock_index = 0;
-
-            bool current_bit = bit_lib_get_bit(protocol->encoded_data, encoder->data_index);
-
-            if(current_bit != encoder->last_bit) {
-                encoder->current_polarity = !encoder->current_polarity;
-            }
-
-            encoder->last_bit = current_bit;
-
-            bit_lib_increment_index(encoder->data_index, NEXWATCH_ENCODED_BIT_SIZE);
-        }
-    }
-
-    return level_duration;
+    return lfrfid_psk_encoder_yield(
+        &protocol->encoder,
+        protocol->encoded_data,
+        NEXWATCH_ENCODED_BIT_SIZE,
+        NEXWATCH_ENCODER_PULSES_PER_BIT,
+        LfrfidPskMode1);
 }
 
 static void protocol_nexwatch_render_data_internal(
