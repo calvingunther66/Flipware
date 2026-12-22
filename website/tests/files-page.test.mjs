@@ -4361,3 +4361,408 @@ test("cancelling a full SD backup via #cancel-transfer-btn waits for in-flight R
     "session remains usable after cancel",
   );
 });
+
+test("clicking Cancel during deleteSelected stops remaining deletes, refreshes directory, and reports partial count", async () => {
+  const { window, $, flipper } = await openFilesPage({
+    seed: (f) => {
+      f.files.set("/ext/a.txt", new TextEncoder().encode("a"));
+      f.files.set("/ext/b.txt", new TextEncoder().encode("b"));
+      f.files.set("/ext/c.txt", new TextEncoder().encode("c"));
+    },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length === 3, "connected");
+
+  // Select all 3 files
+  $("select-all").checked = true;
+  $("select-all").dispatchEvent(new window.Event("change"));
+
+  let releaseFirstDelete;
+  let deleteCount = 0;
+  const origHandle = flipper._handle.bind(flipper);
+  flipper._handle = (msg) => {
+    if (msg.content === "storageDeleteRequest") {
+      deleteCount++;
+      if (deleteCount === 1) {
+        new Promise((r) => {
+          releaseFirstDelete = r;
+        }).then(() => origHandle(msg));
+        return;
+      }
+    }
+    return origHandle(msg);
+  };
+
+  $("delete-selected-btn").click();
+  await until(() => $("confirm-dialog").hasAttribute("open"), "confirm dialog open");
+  $("confirm-ok").click();
+
+  await until(
+    () => Boolean(releaseFirstDelete) && !$("cancel-transfer-btn").hidden,
+    "first delete paused with cancel button visible",
+  );
+
+  $("cancel-transfer-btn").click();
+  assert.equal($("cancel-transfer-btn").disabled, true);
+  assert.match($("stage").textContent, /Cancelling/);
+
+  releaseFirstDelete();
+  await until(
+    () => $("cancel-transfer-btn").hidden && !$("disconnect").disabled,
+    "batch delete cancelled cleanly",
+  );
+
+  assert.equal(deleteCount, 1, "remaining delete RPC calls must not run after Cancel");
+  assert.equal(flipper.files.size, 2, "only 1 of 3 files should be deleted on Flipper");
+  assert.equal(
+    $("file-list").children.length,
+    2,
+    "directory listing refreshed after partial delete",
+  );
+  assert.equal($("files-status").textContent, "Cancelled after deleting 1 of 3 items.");
+  assert.equal($("files-status").classList.contains("bad"), false);
+});
+
+test("clicking Cancel during uploadEntries stops remaining uploads, cleans up temp archive, and reports partial count", async () => {
+  const makeFakeFile = (name, bytes) => ({
+    name,
+    size: bytes.length,
+    arrayBuffer: async () =>
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  });
+
+  // 1) Tar-archive upload (>= 3 items on /ext): cancel mid-writeFile cleans up /ext/.flipware-upload.tgz
+  {
+    const { window, $, flipper } = await openFilesPage();
+    $("connect").click();
+    await until(() => !$("explorer").hidden, "connected");
+
+    const origHandle = flipper._handle.bind(flipper);
+    const origWrite = flipper.write.bind(flipper);
+    let tarExtractCalled = false;
+    let releaseBatch;
+    let pausedWrite = false;
+    flipper._handle = (msg) => {
+      if (msg.content === "storageTarExtractRequest") tarExtractCalled = true;
+      return origHandle(msg);
+    };
+    flipper.write = async (chunk) => {
+      await origWrite(chunk);
+      if (!pausedWrite && flipper.writing?.path === "/ext/.flipware-ext-upload.tgz") {
+        pausedWrite = true;
+        await new Promise((r) => {
+          releaseBatch = r;
+        });
+      }
+    };
+
+    // 4 pseudo-random incompressible files (>= TAR_UPLOAD_MIN_ITEMS) so the .tgz exceeds 8192 bytes
+    const mkFile = (name, seedByte) => {
+      const buf = new Uint8Array(4000);
+      let x = seedByte;
+      for (let i = 0; i < buf.length; i++) {
+        x = (x * 1664525 + 1013904223) >>> 0;
+        buf[i] = (x >>> 24) & 255;
+      }
+      return makeFakeFile(name, buf);
+    };
+    const input = $("upload-input");
+    Object.defineProperty(input, "files", {
+      value: [mkFile("f1.bin", 1), mkFile("f2.bin", 2), mkFile("f3.bin", 3), mkFile("f4.bin", 4)],
+      configurable: true,
+    });
+    input.dispatchEvent(new window.Event("change"));
+
+    await until(
+      () => Boolean(releaseBatch) && !$("cancel-transfer-btn").hidden,
+      "tar upload paused with cancel button visible",
+    );
+    $("cancel-transfer-btn").click();
+    releaseBatch();
+
+    await until(
+      () => $("cancel-transfer-btn").hidden && !$("disconnect").disabled,
+      "tar upload cancelled cleanly",
+    );
+    assert.equal(tarExtractCalled, false, "tarExtract must not run after cancelling upload");
+    assert.equal(
+      flipper.files.has("/ext/.flipware-ext-upload.tgz"),
+      false,
+      "temporary upload archive must be cleaned up on /ext",
+    );
+    assert.equal($("files-status").textContent, "Transfer cancelled.");
+  }
+
+  // 2) Sequential upload (2 files, below TAR_UPLOAD_MIN_ITEMS): cancel after 1st file stops 2nd & refreshes
+  {
+    const { window, $, flipper } = await openFilesPage();
+    $("connect").click();
+    await until(() => !$("explorer").hidden, "connected");
+
+    const origHandle = flipper._handle.bind(flipper);
+    let releaseFirstWrite;
+    const writtenPaths = new Set();
+    flipper._handle = (msg) => {
+      if (msg.content === "storageWriteRequest") {
+        writtenPaths.add(msg.storageWriteRequest.path);
+        if (msg.storageWriteRequest.path === "/ext/one.txt" && !msg.hasNext) {
+          new Promise((r) => {
+            releaseFirstWrite = r;
+          }).then(() => origHandle(msg));
+          return;
+        }
+      }
+      return origHandle(msg);
+    };
+
+    const input = $("upload-input");
+    Object.defineProperty(input, "files", {
+      value: [
+        makeFakeFile("one.txt", new TextEncoder().encode("first")),
+        makeFakeFile("two.txt", new TextEncoder().encode("second")),
+      ],
+      configurable: true,
+    });
+    input.dispatchEvent(new window.Event("change"));
+
+    await until(
+      () => Boolean(releaseFirstWrite) && !$("cancel-transfer-btn").hidden,
+      "first sequential upload paused",
+    );
+    $("cancel-transfer-btn").click();
+    releaseFirstWrite();
+
+    await until(
+      () => $("cancel-transfer-btn").hidden && !$("disconnect").disabled,
+      "sequential upload cancelled cleanly",
+    );
+    assert.equal(writtenPaths.has("/ext/one.txt"), true);
+    assert.equal(writtenPaths.has("/ext/two.txt"), false, "second file must not be uploaded");
+    assert.equal(flipper.files.has("/ext/one.txt"), true);
+    assert.equal(flipper.files.has("/ext/two.txt"), false);
+    assert.equal($("files-status").textContent, "Cancelled after uploading 1 of 2 files.");
+    assert.equal(
+      $("file-list").children.length,
+      1,
+      "directory listing refreshed after partial upload",
+    );
+  }
+});
+
+test("clicking Cancel during submitRestore stops restore, cleans up temp archive, and hides cancel during tarExtract", async () => {
+  // Build an incompressible .tgz archive > 8192 bytes so writeFile takes multiple batches
+  const bigBuf = new Uint8Array(12000);
+  let x = 42;
+  for (let i = 0; i < bigBuf.length; i++) {
+    x = (x * 1664525 + 1013904223) >>> 0;
+    bigBuf[i] = (x >>> 24) & 255;
+  }
+  const archiveBytes = await createTgz([{ name: "restored.bin", type: "file", data: bigBuf }]);
+  const makeArchiveFile = () => ({
+    name: "backup.tgz",
+    size: archiveBytes.length,
+    arrayBuffer: async () =>
+      archiveBytes.buffer.slice(
+        archiveBytes.byteOffset,
+        archiveBytes.byteOffset + archiveBytes.byteLength,
+      ),
+  });
+
+  // 1) Cancel mid-upload during /ext tar restore -> cleans up /ext/.flipware-restore.tgz and skips tarExtract
+  {
+    const { window, $, flipper } = await openFilesPage();
+    $("connect").click();
+    await until(() => !$("explorer").hidden, "connected");
+
+    const origHandle = flipper._handle.bind(flipper);
+    const origWrite = flipper.write.bind(flipper);
+    let tarExtractCalled = false;
+    let releaseBatch;
+    let pausedWrite = false;
+    flipper._handle = (msg) => {
+      if (msg.content === "storageTarExtractRequest") tarExtractCalled = true;
+      return origHandle(msg);
+    };
+    flipper.write = async (chunk) => {
+      await origWrite(chunk);
+      if (!pausedWrite && flipper.writing?.path === "/ext/.flipware-ext-restore.tgz") {
+        pausedWrite = true;
+        await new Promise((r) => {
+          releaseBatch = r;
+        });
+      }
+    };
+
+    $("restore-btn").click();
+    await until(() => $("restore-dialog").hasAttribute("open"), "restore dialog open");
+    const input = $("restore-input");
+    Object.defineProperty(input, "files", {
+      value: [makeArchiveFile()],
+      configurable: true,
+    });
+    input.dispatchEvent(new window.Event("change"));
+    await until(() => !$("restore-start").disabled, "restore ready");
+    $("restore-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await until(() => $("confirm-dialog").hasAttribute("open"), "confirm restore open");
+    $("confirm-ok").click();
+
+    await until(
+      () => Boolean(releaseBatch) && !$("cancel-transfer-btn").hidden,
+      "restore upload paused with cancel visible",
+    );
+    $("cancel-transfer-btn").click();
+    releaseBatch();
+
+    await until(
+      () => $("cancel-transfer-btn").hidden && !$("disconnect").disabled,
+      "restore cancelled cleanly",
+    );
+    assert.equal(tarExtractCalled, false, "tarExtract must not run after cancel");
+    assert.equal(
+      flipper.files.has("/ext/.flipware-ext-restore.tgz"),
+      false,
+      "temporary restore archive must be cleaned up on /ext",
+    );
+    assert.equal($("files-status").textContent, "Transfer cancelled.");
+  }
+
+  // 2) Cancel button is hidden once /ext restore enters non-interruptible tarExtract phase
+  {
+    const { window, $, flipper } = await openFilesPage();
+    $("connect").click();
+    await until(() => !$("explorer").hidden, "connected");
+
+    const origHandle = flipper._handle.bind(flipper);
+    let releaseExtract;
+    flipper._handle = (msg) => {
+      if (msg.content === "storageTarExtractRequest") {
+        new Promise((r) => {
+          releaseExtract = r;
+        }).then(() => origHandle(msg));
+        return;
+      }
+      return origHandle(msg);
+    };
+
+    $("restore-btn").click();
+    await until(() => $("restore-dialog").hasAttribute("open"), "restore dialog open");
+    const input = $("restore-input");
+    Object.defineProperty(input, "files", {
+      value: [makeArchiveFile()],
+      configurable: true,
+    });
+    input.dispatchEvent(new window.Event("change"));
+    await until(() => !$("restore-start").disabled, "restore ready");
+    $("restore-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await until(() => $("confirm-dialog").hasAttribute("open"), "confirm restore open");
+    $("confirm-ok").click();
+
+    await until(() => Boolean(releaseExtract), "entered tarExtract phase");
+    assert.equal(
+      $("cancel-transfer-btn").hidden,
+      true,
+      "#cancel-transfer-btn must be hidden during non-interruptible tarExtract",
+    );
+    releaseExtract();
+    await until(() => !$("disconnect").disabled, "restore finished");
+    assert.equal(flipper.files.has("/ext/restored.bin"), true);
+  }
+});
+
+test("#cancel-transfer-btn stays hidden during non-cancellable operations (launchApp, saveEditor, submitMkdir, submitRename, deleteEntry, refreshCurrentDirectory)", async () => {
+  const { window, $, flipper } = await openFilesPage({
+    seed: (f) => {
+      f.files.set("/ext/demo.fap", new Uint8Array([0x7f, 0x45, 0x4c, 0x46]));
+      f.files.set("/ext/note.txt", new TextEncoder().encode("hello"));
+      f.files.set("/ext/trash.txt", new TextEncoder().encode("bye"));
+    },
+  });
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length === 3, "connected");
+
+  const origHandle = flipper._handle.bind(flipper);
+  let gateType = null;
+  let releaseGate = null;
+  flipper._handle = (msg) => {
+    if (gateType && msg.content === gateType) {
+      gateType = null;
+      new Promise((r) => {
+        releaseGate = r;
+      }).then(() => origHandle(msg));
+      return;
+    }
+    return origHandle(msg);
+  };
+
+  const waitGateAndAssertHidden = async (label) => {
+    await until(() => Boolean(releaseGate), `${label} RPC paused`);
+    assert.equal(
+      $("cancel-transfer-btn").hidden,
+      true,
+      `#cancel-transfer-btn must stay hidden during ${label}`,
+    );
+    const r = releaseGate;
+    releaseGate = null;
+    r();
+    await until(() => !$("disconnect").disabled, `${label} finished`);
+  };
+
+  // 1. launchApp (.fap row has "Open" action)
+  gateType = "appStartRequest";
+  const fapRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("demo.fap"),
+  );
+  const launchBtn = [...fapRow.querySelectorAll("button")].find((b) => b.textContent === "Open");
+  launchBtn.click();
+  await waitGateAndAssertHidden("launchApp");
+  if ($("live-screen-dialog")?.hasAttribute("open")) {
+    $("live-screen-dialog").querySelector(".live-modal-close")?.click();
+  }
+
+  // 2. saveEditor
+  const noteRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("note.txt"),
+  );
+  const editBtn = [...noteRow.querySelectorAll("button")].find((b) => b.textContent === "Edit");
+  editBtn.click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "editor open");
+  $("editor-textarea").value = "hello updated";
+  gateType = "storageWriteRequest";
+  $("editor-save").click();
+  await waitGateAndAssertHidden("saveEditor");
+
+  // 3. submitMkdir
+  $("mkdir-btn").click();
+  await until(() => $("mkdir-dialog").hasAttribute("open"), "mkdir dialog open");
+  $("mkdir-name").value = "newdir";
+  gateType = "storageMkdirRequest";
+  $("mkdir-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+  await waitGateAndAssertHidden("submitMkdir");
+
+  // 4. submitRename
+  const renameRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("note.txt"),
+  );
+  const rnBtn = [...renameRow.querySelectorAll("button")].find((b) => b.textContent === "Rename");
+  rnBtn.click();
+  await until(() => $("rename-dialog").hasAttribute("open"), "rename dialog open");
+  $("rename-name").value = "note2.txt";
+  gateType = "storageRenameRequest";
+  $("rename-form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+  await waitGateAndAssertHidden("submitRename");
+
+  // 5. deleteEntry
+  const delRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("trash.txt"),
+  );
+  [...delRow.querySelectorAll("button")].find((b) => b.textContent === "Delete").click();
+  await until(() => $("confirm-dialog").hasAttribute("open"), "delete confirm open");
+  gateType = "storageDeleteRequest";
+  $("confirm-ok").click();
+  await waitGateAndAssertHidden("deleteEntry");
+
+  // 6. refreshCurrentDirectory
+  gateType = "storageListRequest";
+  $("refresh-btn").click();
+  await waitGateAndAssertHidden("refreshCurrentDirectory");
+});

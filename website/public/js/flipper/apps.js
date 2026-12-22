@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { md5Async } from "./md5.js";
-import { sha256Hex, throwIfAborted } from "./packs.js";
+import { isAbortError, sha256Hex, throwIfAborted } from "./packs.js";
 
 export const APPS_DIR = "/ext/apps";
 export const SD_FREE_SPACE_MARGIN = 32 * 1024; // 32 KiB FAT cluster margin
@@ -311,13 +311,29 @@ export async function installApp(
   throwIfAborted(signal);
 
   onProgress({ stage: "Writing to SD…", percent: 50 });
-  await session.writeFile(path, bytes, (written, total) => {
-    const pct = total > 0 ? 50 + Math.round((written / total) * 35) : 70;
-    onProgress({
-      stage: `Writing (${Math.min(100, Math.round((written / Math.max(1, total)) * 100))}%)…`,
-      percent: pct,
-    });
-  });
+  try {
+    await session.writeFile(
+      path,
+      bytes,
+      (written, total) => {
+        const pct = total > 0 ? 50 + Math.round((written / total) * 35) : 70;
+        onProgress({
+          stage: `Writing (${Math.min(100, Math.round((written / Math.max(1, total)) * 100))}%)…`,
+          percent: pct,
+        });
+      },
+      { signal },
+    );
+  } catch (err) {
+    if (isAbortError(err) && !session.closed) {
+      try {
+        await session.deletePath(path);
+      } catch {
+        /* best effort cleanup */
+      }
+    }
+    throw err;
+  }
 
   onProgress({ stage: "Verifying MD5 on Flipper…", percent: 90 });
   const deviceMd5 = (await session.md5(path)).toLowerCase();

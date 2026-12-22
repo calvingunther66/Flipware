@@ -275,3 +275,148 @@ test("shared backup.js: backupInternalStorage and restoreInternalStorage round-t
     "restore temp archive cleaned up on failure",
   );
 });
+
+test("RPC writeFile: aborts between 16-chunk batches, closes write stream cleanly, and leaves session usable", async () => {
+  const { flipper, session } = await connect();
+
+  // Pre-aborted signal sends no frames
+  const preAborted = new AbortController();
+  preAborted.abort();
+  const receivedBefore = flipper.received.length;
+  await assert.rejects(
+    session.writeFile("/ext/never.bin", new Uint8Array(1024), () => {}, {
+      signal: preAborted.signal,
+    }),
+    (e) => e && e.name === "AbortError",
+  );
+  assert.equal(flipper.received.length, receivedBefore, "pre-aborted writeFile sends no frames");
+  assert.equal(flipper.files.has("/ext/never.bin"), false);
+
+  // Multi-batch (> 16 * 512 = 8192 B) write aborted after batch 1
+  const payload = new Uint8Array(32768).map((_, i) => i & 255);
+  const controller = new AbortController();
+  const progress = [];
+  await assert.rejects(
+    session.writeFile(
+      "/ext/partial.bin",
+      payload,
+      (sent, total) => {
+        progress.push({ sent, total });
+        if (sent >= 8192) controller.abort();
+      },
+      { signal: controller.signal },
+    ),
+    (e) => e && e.name === "AbortError",
+  );
+
+  assert.equal(progress.length, 1, "aborted after first 16-chunk batch");
+  assert.equal(progress[0].sent, 8192);
+  assert.equal(flipper.writing, null, "Flipper write handle must be closed cleanly");
+
+  const writeFrames = flipper.received.filter(
+    (m) => m.content === "storageWriteRequest" && m.storageWriteRequest.path === "/ext/partial.bin",
+  );
+  assert.equal(writeFrames.length, 17, "16 data chunks + 1 zero-length closing frame");
+  const closeFrame = writeFrames.at(-1);
+  assert.equal(closeFrame.hasNext, false, "closing frame has hasNext=false");
+  assert.equal(
+    closeFrame.storageWriteRequest.file?.data?.length || 0,
+    0,
+    "closing frame carries 0 bytes",
+  );
+
+  // Subsequent RPC commands must succeed cleanly
+  await session.ping();
+  await session.deletePath("/ext/partial.bin");
+  assert.equal(flipper.files.has("/ext/partial.bin"), false);
+  assert.deepEqual(await session.list("/ext"), []);
+});
+
+test("RPC readFile: rejects with AbortError on signal abort, drains trailing frames, and leaves session usable", async () => {
+  const { flipper, session } = await connect();
+  const big = new Uint8Array(5120).map((_, i) => (i * 7 + 3) & 255); // 10 chunks
+  flipper.files.set("/ext/stream.bin", big);
+
+  // Pre-aborted signal sends no frames
+  const preAborted = new AbortController();
+  preAborted.abort();
+  const receivedBefore = flipper.received.length;
+  await assert.rejects(
+    session.readFile("/ext/stream.bin", () => {}, { signal: preAborted.signal }),
+    (e) => e && e.name === "AbortError",
+  );
+  assert.equal(flipper.received.length, receivedBefore, "pre-aborted readFile sends no frames");
+
+  // Intercept storageReadRequest to drip chunks asynchronously so we can abort mid-stream
+  // and verify trailing frames drain cleanly while a follow-up RPC is queued.
+  const origHandle = flipper._handle.bind(flipper);
+  let releaseRemaining;
+  const remainingGate = new Promise((r) => {
+    releaseRemaining = r;
+  });
+  let abortedReadCmdId = null;
+  flipper._handle = (m) => {
+    if (m.content === "storageReadRequest" && m.storageReadRequest.path === "/ext/stream.bin") {
+      abortedReadCmdId = m.commandId;
+      // Send first 2 chunks immediately
+      for (let i = 0; i < 2; i++) {
+        flipper._reply(
+          m.commandId,
+          {
+            storageReadResponse: { file: { type: 0, data: big.subarray(i * 512, (i + 1) * 512) } },
+          },
+          { hasNext: true },
+        );
+      }
+      // Send remaining 8 chunks after gate releases
+      remainingGate.then(() => {
+        for (let i = 2; i < 10; i++) {
+          flipper._reply(
+            m.commandId,
+            {
+              storageReadResponse: {
+                file: { type: 0, data: big.subarray(i * 512, (i + 1) * 512) },
+              },
+            },
+            { hasNext: i < 9 },
+          );
+        }
+      });
+      return;
+    }
+    return origHandle(m);
+  };
+
+  const controller = new AbortController();
+  const progress = [];
+  await assert.rejects(
+    session.readFile(
+      "/ext/stream.bin",
+      (got) => {
+        progress.push(got);
+        if (got >= 1024) controller.abort();
+      },
+      { signal: controller.signal },
+    ),
+    (e) => e && e.name === "AbortError",
+  );
+
+  assert.deepEqual(progress, [512, 1024], "stopped buffering/reporting progress on abort");
+  assert.equal(
+    session.draining.has(abortedReadCmdId),
+    true,
+    "aborted commandId tracked in draining set",
+  );
+
+  // Release trailing frames and issue a follow-up RPC command
+  releaseRemaining();
+  await remainingGate;
+  await session.ping();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(session.draining.size, 0, "draining set cleared after final trailing frame");
+  assert.deepEqual(progress, [512, 1024], "trailing frames did not invoke onProgress");
+
+  const items = await session.list("/ext");
+  assert.equal(items.length, 1);
+  assert.equal(items[0].name, "stream.bin");
+});
