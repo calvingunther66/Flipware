@@ -4423,6 +4423,7 @@ test("binary RIFL .ask.raw previews inline and hands off base64 to Pulse Plotter
   assert.equal(rowPayload.encoding, "base64");
   assert.deepEqual(new Uint8Array(Buffer.from(rowPayload.base64, "base64")), riflBytes);
   window.sessionStorage.removeItem(PLOTTER_HANDOFF_KEY);
+  await until(() => !$("refresh-btn").disabled, "idle after the handoff");
 
   // 2. Row action "Open in Pulse Plotter" on non-RIFL binary still rejects with NUL-byte error
   actionBtn(rowFor("junk.ask.raw"), "Open in Pulse Plotter").click();
@@ -4431,6 +4432,7 @@ test("binary RIFL .ask.raw previews inline and hands off base64 to Pulse Plotter
     "non-RIFL binary rejected from Pulse Plotter handoff",
   );
   assert.equal(navigated.length, 1);
+  await until(() => !$("refresh-btn").disabled, "idle after the rejected handoff");
 
   // 3. Inspecting binary RIFL renders waveform with hidden text editor and hands off via #waveform-open-plotter
   actionBtn(rowFor("card.ask.raw"), "Inspect").click();
