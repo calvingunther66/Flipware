@@ -7,6 +7,7 @@ import io
 import json
 import os
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -211,6 +212,71 @@ class TestGetCommitJsonTLS(unittest.TestCase):
         self.assertEqual(req.get_header("Authorization"), "Bearer tok_test")
         self.assertFalse(hasattr(get_env, "ssl"))
 
+    def test_empty_or_missing_gh_token_omits_authorization_header(self):
+        event = {
+            "pull_request": {
+                "head": {"sha": "abc123"},
+                "base": {
+                    "repo": {
+                        "commits_url": "https://api.github.com/repos/owner/repo/commits{/sha}"
+                    }
+                },
+            }
+        }
+        payload = json.dumps({"sha": "abc123", "commit": {"message": "hi"}}).encode(
+            "utf-8"
+        )
+        fake_response = mock.MagicMock()
+        fake_response.__enter__.return_value.read.return_value = payload
+
+        for env_value in ("", None):
+            with self.subTest(gh_token=env_value):
+                with (
+                    mock.patch.dict(os.environ, {}, clear=False),
+                    mock.patch.object(
+                        get_env.urllib.request, "urlopen", return_value=fake_response
+                    ) as mock_urlopen,
+                ):
+                    if env_value is None:
+                        os.environ.pop("GH_TOKEN", None)
+                    else:
+                        os.environ["GH_TOKEN"] = env_value
+                    result = get_env.get_commit_json(event)
+
+                self.assertEqual(result["sha"], "abc123")
+                req = mock_urlopen.call_args[0][0]
+                self.assertIsNone(req.get_header("Authorization"))
+
+    def test_http_error_propagates(self):
+        event = {
+            "pull_request": {
+                "head": {"sha": "abc123"},
+                "base": {
+                    "repo": {
+                        "commits_url": "https://api.github.com/repos/owner/repo/commits{/sha}"
+                    }
+                },
+            }
+        }
+        http_error = urllib.error.HTTPError(
+            url="https://api.github.com/repos/owner/repo/commits/abc123",
+            code=403,
+            msg="rate limit exceeded",
+            hdrs=None,
+            fp=None,
+        )
+
+        with (
+            mock.patch.dict(os.environ, {"GH_TOKEN": "tok_test"}, clear=False),
+            mock.patch.object(
+                get_env.urllib.request, "urlopen", side_effect=http_error
+            ),
+        ):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                get_env.get_commit_json(event)
+
+        self.assertEqual(ctx.exception.code, 403)
+
 
 class TestBuildWorkflowHardening(unittest.TestCase):
     def test_no_inline_untrusted_shell_expansions(self):
@@ -226,6 +292,20 @@ class TestBuildWorkflowHardening(unittest.TestCase):
             "API version: \\`${{ steps.build-fw.outputs.firmware_api }}\\`", workflow
         )
         self.assertIn("API version: \\`${FIRMWARE_API}\\`", workflow)
+
+    def test_get_commit_details_passes_gh_token_and_fails_fast(self):
+        workflow = (ROOT / ".github" / "workflows" / "build.yml").read_text(
+            encoding="utf-8"
+        )
+        step_marker = '- name: "Get commit details"'
+        self.assertIn(step_marker, workflow)
+        step_start = workflow.index(step_marker)
+        next_step = workflow.index("\n      - name:", step_start + len(step_marker))
+        step_block = workflow[step_start:next_step]
+
+        self.assertIn("GH_TOKEN: ${{ github.token }}", step_block)
+        self.assertIn("set -euo pipefail", step_block)
+        self.assertNotIn("|| cat", step_block)
 
 
 if __name__ == "__main__":

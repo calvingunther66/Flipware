@@ -654,6 +654,225 @@ MU_TEST(test_lfrfid_protocol_indala224_alternating_phase) {
     protocol_dict_free(dict);
 }
 
+#define PSK1_US_PER_BIT                (255U)
+#define PSK1_YIELDS_PER_BIT            (32U)
+#define PSK1_CORRUPTED_PHASE_OFFSET_US (140U)
+
+static void lfrfid_psk1_roundtrip_check(
+    ProtocolId expected_protocol,
+    const char* expected_name,
+    const char* expected_manufacturer,
+    const uint8_t* data,
+    size_t data_size,
+    size_t bits_per_frame,
+    size_t frames_to_decode,
+    bool invert_polarity,
+    bool corrupted_phase) {
+    ProtocolDict* dict = protocol_dict_alloc(lfrfid_protocols, LFRFIDProtocolMax);
+    mu_assert_int_eq(data_size, protocol_dict_get_data_size(dict, expected_protocol));
+    mu_assert_string_eq(expected_name, protocol_dict_get_name(dict, expected_protocol));
+    mu_assert_string_eq(
+        expected_manufacturer, protocol_dict_get_manufacturer(dict, expected_protocol));
+
+    protocol_dict_set_data(dict, expected_protocol, data, data_size);
+    mu_check(protocol_dict_encoder_start(dict, expected_protocol));
+
+    const size_t total_bits = bits_per_frame * frames_to_decode;
+    bool* bit_levels = malloc(total_bits);
+    mu_check(bit_levels != NULL);
+
+    for(size_t i = 0; i < total_bits; i++) {
+        LevelDuration ld = protocol_dict_encoder_yield(dict, expected_protocol);
+        bit_levels[i] = level_duration_get_level(ld);
+        for(size_t skip = 1; skip < PSK1_YIELDS_PER_BIT; skip++) {
+            protocol_dict_encoder_yield(dict, expected_protocol);
+        }
+    }
+
+    protocol_dict_decoders_start(dict);
+    ProtocolId protocol = PROTOCOL_NO;
+
+    size_t i = 0;
+    while(i < total_bits) {
+        bool cur = bit_levels[i];
+        size_t run = 1;
+        while(i + run < total_bits && bit_levels[i + run] == cur) {
+            run++;
+        }
+        bool feed_level = invert_polarity ? !cur : cur;
+        uint32_t duration = (uint32_t)(run * PSK1_US_PER_BIT);
+        if(corrupted_phase) {
+            if(feed_level) {
+                duration -= PSK1_CORRUPTED_PHASE_OFFSET_US;
+            } else {
+                duration += PSK1_CORRUPTED_PHASE_OFFSET_US;
+            }
+        }
+
+        protocol = protocol_dict_decoders_feed(dict, feed_level, duration);
+        if(protocol != PROTOCOL_NO) break;
+
+        i += run;
+    }
+
+    free(bit_levels);
+
+    mu_assert_int_eq(expected_protocol, protocol);
+    uint8_t received_data[8] = {0};
+    mu_check(data_size <= sizeof(received_data));
+    protocol_dict_get_data(dict, protocol, received_data, data_size);
+    mu_assert_mem_eq(data, received_data, data_size);
+
+    protocol_dict_free(dict);
+}
+
+#define IDTECK_TEST_DATA_SIZE   8
+#define IDTECK_TEST_DATA        {0x49, 0x44, 0x54, 0x4B, 0x35, 0x1F, 0xBE, 0x4B}
+#define IDTECK_BITS_PER_FRAME   64
+#define IDTECK_FRAMES_TO_DECODE 3
+
+MU_TEST(test_lfrfid_protocol_idteck_roundtrip) {
+    const uint8_t data[IDTECK_TEST_DATA_SIZE] = IDTECK_TEST_DATA;
+    lfrfid_psk1_roundtrip_check(
+        LFRFIDProtocolIdteck,
+        "Idteck",
+        "IDTECK",
+        data,
+        IDTECK_TEST_DATA_SIZE,
+        IDTECK_BITS_PER_FRAME,
+        IDTECK_FRAMES_TO_DECODE,
+        false,
+        false);
+    lfrfid_psk1_roundtrip_check(
+        LFRFIDProtocolIdteck,
+        "Idteck",
+        "IDTECK",
+        data,
+        IDTECK_TEST_DATA_SIZE,
+        IDTECK_BITS_PER_FRAME,
+        IDTECK_FRAMES_TO_DECODE,
+        true,
+        false);
+    lfrfid_psk1_roundtrip_check(
+        LFRFIDProtocolIdteck,
+        "Idteck",
+        "IDTECK",
+        data,
+        IDTECK_TEST_DATA_SIZE,
+        IDTECK_BITS_PER_FRAME,
+        IDTECK_FRAMES_TO_DECODE,
+        false,
+        true);
+    lfrfid_psk1_roundtrip_check(
+        LFRFIDProtocolIdteck,
+        "Idteck",
+        "IDTECK",
+        data,
+        IDTECK_TEST_DATA_SIZE,
+        IDTECK_BITS_PER_FRAME,
+        IDTECK_FRAMES_TO_DECODE,
+        true,
+        true);
+}
+
+#define KERI_TEST_DATA_SIZE   4
+#define KERI_TEST_DATA        {0x81, 0x23, 0x45, 0x67}
+#define KERI_BITS_PER_FRAME   64
+#define KERI_FRAMES_TO_DECODE 3
+
+MU_TEST(test_lfrfid_protocol_keri_roundtrip) {
+    const uint8_t data[KERI_TEST_DATA_SIZE] = KERI_TEST_DATA;
+    lfrfid_psk1_roundtrip_check(
+        LFRFIDProtocolKeri,
+        "Keri",
+        "Keri",
+        data,
+        KERI_TEST_DATA_SIZE,
+        KERI_BITS_PER_FRAME,
+        KERI_FRAMES_TO_DECODE,
+        false,
+        false);
+    lfrfid_psk1_roundtrip_check(
+        LFRFIDProtocolKeri,
+        "Keri",
+        "Keri",
+        data,
+        KERI_TEST_DATA_SIZE,
+        KERI_BITS_PER_FRAME,
+        KERI_FRAMES_TO_DECODE,
+        true,
+        false);
+    lfrfid_psk1_roundtrip_check(
+        LFRFIDProtocolKeri,
+        "Keri",
+        "Keri",
+        data,
+        KERI_TEST_DATA_SIZE,
+        KERI_BITS_PER_FRAME,
+        KERI_FRAMES_TO_DECODE,
+        false,
+        true);
+    lfrfid_psk1_roundtrip_check(
+        LFRFIDProtocolKeri,
+        "Keri",
+        "Keri",
+        data,
+        KERI_TEST_DATA_SIZE,
+        KERI_BITS_PER_FRAME,
+        KERI_FRAMES_TO_DECODE,
+        true,
+        true);
+}
+
+#define NEXWATCH_TEST_DATA_SIZE   8
+#define NEXWATCH_TEST_DATA        {0x00, 0x12, 0x34, 0x56, 0x78, 0x80, 0xAB, 0xCD}
+#define NEXWATCH_BITS_PER_FRAME   96
+#define NEXWATCH_FRAMES_TO_DECODE 3
+
+MU_TEST(test_lfrfid_protocol_nexwatch_roundtrip) {
+    const uint8_t data[NEXWATCH_TEST_DATA_SIZE] = NEXWATCH_TEST_DATA;
+    lfrfid_psk1_roundtrip_check(
+        LFRFIDProtocolNexwatch,
+        "Nexwatch",
+        "Honeywell",
+        data,
+        NEXWATCH_TEST_DATA_SIZE,
+        NEXWATCH_BITS_PER_FRAME,
+        NEXWATCH_FRAMES_TO_DECODE,
+        false,
+        false);
+    lfrfid_psk1_roundtrip_check(
+        LFRFIDProtocolNexwatch,
+        "Nexwatch",
+        "Honeywell",
+        data,
+        NEXWATCH_TEST_DATA_SIZE,
+        NEXWATCH_BITS_PER_FRAME,
+        NEXWATCH_FRAMES_TO_DECODE,
+        true,
+        false);
+    lfrfid_psk1_roundtrip_check(
+        LFRFIDProtocolNexwatch,
+        "Nexwatch",
+        "Honeywell",
+        data,
+        NEXWATCH_TEST_DATA_SIZE,
+        NEXWATCH_BITS_PER_FRAME,
+        NEXWATCH_FRAMES_TO_DECODE,
+        false,
+        true);
+    lfrfid_psk1_roundtrip_check(
+        LFRFIDProtocolNexwatch,
+        "Nexwatch",
+        "Honeywell",
+        data,
+        NEXWATCH_TEST_DATA_SIZE,
+        NEXWATCH_BITS_PER_FRAME,
+        NEXWATCH_FRAMES_TO_DECODE,
+        true,
+        true);
+}
+
 MU_TEST_SUITE(test_lfrfid_protocols_suite) {
     MU_RUN_TEST(test_lfrfid_protocol_em_read_simple);
     MU_RUN_TEST(test_lfrfid_protocol_em_emulate_simple);
@@ -668,6 +887,10 @@ MU_TEST_SUITE(test_lfrfid_protocols_suite) {
 
     MU_RUN_TEST(test_lfrfid_protocol_indala224_roundtrip);
     MU_RUN_TEST(test_lfrfid_protocol_indala224_alternating_phase);
+
+    MU_RUN_TEST(test_lfrfid_protocol_idteck_roundtrip);
+    MU_RUN_TEST(test_lfrfid_protocol_keri_roundtrip);
+    MU_RUN_TEST(test_lfrfid_protocol_nexwatch_roundtrip);
 
     MU_RUN_TEST(test_lfrfid_protocol_fdxb_read_simple);
     MU_RUN_TEST(test_lfrfid_protocol_fdxb_emulate_simple);

@@ -25,10 +25,6 @@
 #define BAD_USB_APP_SCRIPT_EXTENSION   ".txt"
 #define BAD_USB_APP_LAYOUT_EXTENSION   ".kl"
 
-typedef enum {
-    BadUsbAppErrorNoFiles,
-} BadUsbAppError;
-
 struct BadUsbApp {
     Gui* gui;
     ViewDispatcher* view_dispatcher;
@@ -47,7 +43,6 @@ struct BadUsbApp {
     char usb_name_buf[HID_MANUF_PRODUCT_NAME_LEN];
     uint16_t usb_vidpid_buf[2];
 
-    BadUsbAppError error;
     FuriString* file_path;
     FuriString* keyboard_layout;
     BadUsb* bad_usb_view;

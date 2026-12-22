@@ -8,12 +8,17 @@ void lfrfid_scene_t5577_dump_view_on_enter(void* context) {
     lfrfid_t5577_dump_format(&app->t5577_dump, display_text);
 
     widget_add_text_scroll_element(widget, 0, 0, 128, 50, furi_string_get_cstr(display_text));
-    widget_add_button_element(widget, GuiButtonTypeLeft, "Retry", lfrfid_widget_callback, app);
-    widget_add_button_element(widget, GuiButtonTypeRight, "Save", lfrfid_widget_callback, app);
+    if(scene_manager_has_previous_scene(app->scene_manager, LfRfidSceneExtraActions)) {
+        widget_add_button_element(widget, GuiButtonTypeLeft, "Retry", lfrfid_widget_callback, app);
+        widget_add_button_element(widget, GuiButtonTypeRight, "Save", lfrfid_widget_callback, app);
+        notification_message_block(app->notifications, &sequence_set_green_255);
+    } else {
+        widget_add_button_element(
+            widget, GuiButtonTypeRight, "Write", lfrfid_widget_callback, app);
+    }
 
     furi_string_free(display_text);
 
-    notification_message_block(app->notifications, &sequence_set_green_255);
     view_dispatcher_switch_to_view(app->view_dispatcher, LfRfidViewWidget);
 }
 
@@ -22,17 +27,24 @@ bool lfrfid_scene_t5577_dump_view_on_event(void* context, SceneManagerEvent even
     bool consumed = false;
 
     if(event.type == SceneManagerEventTypeCustom) {
-        if(event.event == GuiButtonTypeLeft) {
-            scene_manager_next_scene(app->scene_manager, LfRfidSceneT5577Read);
-            consumed = true;
+        if(scene_manager_has_previous_scene(app->scene_manager, LfRfidSceneExtraActions)) {
+            if(event.event == GuiButtonTypeLeft) {
+                scene_manager_next_scene(app->scene_manager, LfRfidSceneT5577Read);
+                consumed = true;
+            } else if(event.event == GuiButtonTypeRight) {
+                scene_manager_next_scene(app->scene_manager, LfRfidSceneT5577SaveName);
+                consumed = true;
+            }
         } else if(event.event == GuiButtonTypeRight) {
-            scene_manager_next_scene(app->scene_manager, LfRfidSceneT5577SaveName);
+            app->t5577_dump_is_write = true;
+            scene_manager_next_scene(app->scene_manager, LfRfidSceneT5577DumpMode);
             consumed = true;
         }
     } else if(event.type == SceneManagerEventTypeBack) {
-        scene_manager_search_and_switch_to_previous_scene(
-            app->scene_manager, LfRfidSceneExtraActions);
-        consumed = true;
+        if(scene_manager_search_and_switch_to_previous_scene(
+               app->scene_manager, LfRfidSceneExtraActions)) {
+            consumed = true;
+        }
     }
 
     return consumed;

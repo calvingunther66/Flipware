@@ -28,6 +28,7 @@ static const Icon* ArchiveItemIcons[] = {
     [ArchiveFileTypeNFC] = &I_Nfc_10px,
     [ArchiveFileTypeSubGhz] = &I_sub1_10px,
     [ArchiveFileTypeLFRFID] = &I_125_10px,
+    [ArchiveFileTypeLFRFIDT5577] = &I_125_10px,
     [ArchiveFileTypeInfrared] = &I_ir_10px,
     [ArchiveFileTypeSubghzPlaylist] = &I_subplaylist_10px,
     [ArchiveFileTypeSubghzRemote] = &I_subrem_10px,
@@ -49,6 +50,7 @@ static const Icon* ArchiveItemIcons[] = {
     [ArchiveFileTypeUnknown] = &I_unknown_10px,
     [ArchiveFileTypeLoading] = &I_loading_10px,
     [ArchiveFileTypeAppOrJs] = &I_unknown_10px,
+    [ArchiveFileTypeLFRFIDOrT5577] = &I_unknown_10px,
 };
 
 void archive_browser_set_callback(

@@ -41,6 +41,14 @@ export function initNav(doc = document, win = window) {
         navToggle.getAttribute("aria-expanded") === "true",
     );
 
+  const isWithinDrawer = (node) =>
+    Boolean(
+      node &&
+        typeof node === "object" &&
+        "nodeType" in node &&
+        (nav.contains(node) || navToggle?.contains(node)),
+    );
+
   const setToolsOpen = (open, { focusFirst = false, restoreFocus = false } = {}) => {
     if (!toolsBtn || !toolsPanel) return;
     toolsBtn.setAttribute("aria-expanded", open ? "true" : "false");
@@ -151,11 +159,29 @@ export function initNav(doc = document, win = window) {
     }
   };
 
+  const onHeaderFocusout = (e) => {
+    if (!isDrawerOpen()) return;
+    const nextFocus = e.relatedTarget;
+    if (nextFocus && !isWithinDrawer(nextFocus)) {
+      setDrawerOpen(false);
+    }
+  };
+
+  const onDocumentFocusin = (e) => {
+    if (!isDrawerOpen()) return;
+    const target = e.target || doc.activeElement;
+    if (target && !isWithinDrawer(target)) {
+      setDrawerOpen(false);
+    }
+  };
+
   const onDocumentKeydown = (e) => {
     if (e.key !== "Escape") return;
     if (isDrawerOpen()) {
       e.preventDefault();
-      setDrawerOpen(false, { restoreFocus: true });
+      const restoreFocus =
+        isWithinDrawer(doc.activeElement) || !doc.activeElement || doc.activeElement === doc.body;
+      setDrawerOpen(false, { restoreFocus });
     } else if (isToolsOpen()) {
       e.preventDefault();
       setToolsOpen(false, { restoreFocus: true });
@@ -168,6 +194,8 @@ export function initNav(doc = document, win = window) {
     }
   };
 
+  header.addEventListener("focusout", onHeaderFocusout);
+  doc.addEventListener("focusin", onDocumentFocusin);
   doc.addEventListener("click", onDocumentClick);
   doc.addEventListener("keydown", onDocumentKeydown);
   if (typeof win.addEventListener === "function") {
@@ -180,6 +208,8 @@ export function initNav(doc = document, win = window) {
     isToolsOpen,
     isDrawerOpen,
     destroy() {
+      header.removeEventListener("focusout", onHeaderFocusout);
+      doc.removeEventListener("focusin", onDocumentFocusin);
       doc.removeEventListener("click", onDocumentClick);
       doc.removeEventListener("keydown", onDocumentKeydown);
       if (typeof win.removeEventListener === "function") {
