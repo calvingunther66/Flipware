@@ -27,6 +27,7 @@ tag with no section of its own fails the release job.
 ## Unreleased
 
 ### Fixed
+- NFC: hardened Type 4 Tag emulation `UPDATE BINARY` handling against partial NLEN header writes, zero-length writes, oversized NLEN allocations, and writes to read-only tags
 - 125 kHz RFID: the app no longer crashes with a BusFault while "Loading 125 kHz RFID library..." is on screen; the library is now written to internal flash with regular double-word writes instead of fast row programming, which is only safe from RAM (#405)
 - Releases: the dev release publishes again; its app catalog step no longer fails, and apps built with uFBT against a Flipware SDK no longer stop with a missing `nfc_app_api_table_i.h` (#353)
 - Mac sign-in tool: a timed unlock grant now lasts its full time instead of stopping after about 10 minutes; run `flipware-auth enroll-grant` once first (#213)
