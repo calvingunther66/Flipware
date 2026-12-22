@@ -17,6 +17,174 @@ export const FRAME_BYTES = (SCREEN_WIDTH * SCREEN_HEIGHT) / 8;
 // bezel's --lcd background shows through in both light and dark modes.
 const INK = [0x11, 0x11, 0x11, 0xff];
 const LIGHT_INK = [0xff, 0xff, 0xff, 0xff];
+const BLACK_RGBA = Object.freeze([0x00, 0x00, 0x00, 0xff]);
+const WHITE_RGBA = Object.freeze([0xff, 0xff, 0xff, 0xff]);
+
+function isRgbaTuple(value) {
+  return (
+    value != null &&
+    typeof value !== "string" &&
+    (Array.isArray(value) || ArrayBuffer.isView(value)) &&
+    value.length >= 4
+  );
+}
+
+function clampByte(n) {
+  return Math.max(0, Math.min(255, Math.round(n)));
+}
+
+function parseAlphaChannel(raw) {
+  if (raw == null || raw === "") return 255;
+  const trimmed = String(raw).trim();
+  if (trimmed.endsWith("%")) {
+    const pct = Number.parseFloat(trimmed.slice(0, -1));
+    return Number.isFinite(pct) ? clampByte((pct / 100) * 255) : null;
+  }
+  const num = Number.parseFloat(trimmed);
+  return Number.isFinite(num) ? clampByte(num * 255) : null;
+}
+
+// Parse a computed CSS rgb()/rgba() or hex color string into an [r, g, b, a]
+// tuple of 0..255 integers. Returns null for unparsed keywords (e.g. "Canvas",
+// "CanvasText") or invalid values so minimal DOMs like jsdom fall back safely.
+export function parseCssColorToRgba(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  const rgbMatch =
+    /^rgba?\(\s*(\d+(?:\.\d+)?)\s*(?:,\s*|\s+)(\d+(?:\.\d+)?)\s*(?:,\s*|\s+)(\d+(?:\.\d+)?)(?:\s*(?:,|\/)\s*([0-9.]+%?))?\s*\)$/i.exec(
+      trimmed,
+    );
+  if (rgbMatch) {
+    const r = Number.parseFloat(rgbMatch[1]);
+    const g = Number.parseFloat(rgbMatch[2]);
+    const b = Number.parseFloat(rgbMatch[3]);
+    const a = parseAlphaChannel(rgbMatch[4]);
+    if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b) || a === null) {
+      return null;
+    }
+    return [clampByte(r), clampByte(g), clampByte(b), a];
+  }
+
+  const hexMatch = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(trimmed);
+  if (hexMatch) {
+    const hex = hexMatch[1];
+    if (hex.length === 3 || hex.length === 4) {
+      const r = Number.parseInt(hex[0] + hex[0], 16);
+      const g = Number.parseInt(hex[1] + hex[1], 16);
+      const b = Number.parseInt(hex[2] + hex[2], 16);
+      const a = hex.length === 4 ? Number.parseInt(hex[3] + hex[3], 16) : 255;
+      return [r, g, b, a];
+    }
+    const r = Number.parseInt(hex.slice(0, 2), 16);
+    const g = Number.parseInt(hex.slice(2, 4), 16);
+    const b = Number.parseInt(hex.slice(4, 6), 16);
+    const a = hex.length === 8 ? Number.parseInt(hex.slice(6, 8), 16) : 255;
+    return [r, g, b, a];
+  }
+
+  return null;
+}
+
+function rgbaToCss(rgba) {
+  if (rgba[3] >= 255) {
+    return `rgb(${rgba[0]}, ${rgba[1]}, ${rgba[2]})`;
+  }
+  return `rgba(${rgba[0]}, ${rgba[1]}, ${rgba[2]}, ${Number((rgba[3] / 255).toFixed(3))})`;
+}
+
+function getMatchMedia(win) {
+  if (win && typeof win.matchMedia === "function") {
+    return win.matchMedia.bind(win);
+  }
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia.bind(window);
+  }
+  if (typeof matchMedia === "function") {
+    return matchMedia;
+  }
+  return null;
+}
+
+export function isForcedColorsActive(win = typeof window !== "undefined" ? window : null) {
+  const matchMediaFn = getMatchMedia(win);
+  if (!matchMediaFn) return false;
+  try {
+    return Boolean(matchMediaFn("(forced-colors: active)")?.matches);
+  } catch {
+    return false;
+  }
+}
+
+// Resolve system CanvasText (active pixels) and Canvas (inactive pixels) into
+// RGBA tuples when forced-colors mode is active. Returns null when forced
+// colors are inactive. Falls back safely if computed styles are unparsed.
+export function resolveForcedColorsPalette(
+  doc = typeof document !== "undefined" ? document : null,
+  win = typeof window !== "undefined" ? window : null,
+) {
+  if (!isForcedColorsActive(win)) return null;
+
+  let ink = null;
+  let bg = null;
+
+  if (
+    doc &&
+    typeof doc.createElement === "function" &&
+    win &&
+    typeof win.getComputedStyle === "function"
+  ) {
+    const mount = doc.body || doc.documentElement;
+    if (mount && typeof mount.appendChild === "function") {
+      let probe = null;
+      try {
+        probe = doc.createElement("span");
+        probe.style.color = "CanvasText";
+        probe.style.backgroundColor = "Canvas";
+        probe.style.position = "absolute";
+        probe.style.visibility = "hidden";
+        probe.style.pointerEvents = "none";
+        mount.appendChild(probe);
+        const style = win.getComputedStyle(probe);
+        const parsedInk = parseCssColorToRgba(style?.color);
+        const parsedBg = parseCssColorToRgba(style?.backgroundColor);
+        if (parsedInk && parsedInk[3] > 0) ink = parsedInk;
+        if (parsedBg && parsedBg[3] > 0) bg = parsedBg;
+      } catch {
+        /* ignore in minimal test DOMs */
+      } finally {
+        if (probe && typeof probe.remove === "function") {
+          try {
+            probe.remove();
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    }
+  }
+
+  if (!ink || !bg) {
+    let prefersDark = false;
+    const matchMediaFn = getMatchMedia(win);
+    if (matchMediaFn) {
+      try {
+        prefersDark = Boolean(matchMediaFn("(prefers-color-scheme: dark)")?.matches);
+      } catch {
+        prefersDark = false;
+      }
+    }
+    ink = prefersDark ? [...WHITE_RGBA] : [...BLACK_RGBA];
+    bg = prefersDark ? [...BLACK_RGBA] : [...WHITE_RGBA];
+  }
+
+  return {
+    ink,
+    bg,
+    bgCss: rgbaToCss(bg),
+  };
+}
 
 export const LCD_THEMES = Object.freeze({
   monochrome: Object.freeze({
@@ -52,20 +220,33 @@ export function isVerticalOrientation(orientation) {
 }
 
 // Decode a 1024-byte Flipper framebuffer into an RGBA Uint8ClampedArray with
-// the oriented width and height.
+// the oriented width and height. Inactive pixels default to transparent
+// [0, 0, 0, 0] unless an optional 4-byte RGBA `bg` tuple is supplied.
 export function decodeFrameToRgba(
   data,
   orientation = SCREEN_ORIENTATION.HORIZONTAL,
   out = null,
   ink = INK,
+  bg = null,
 ) {
   const vertical = isVerticalOrientation(orientation);
   const width = vertical ? SCREEN_HEIGHT : SCREEN_WIDTH;
   const height = vertical ? SCREEN_WIDTH : SCREEN_HEIGHT;
   const rgba =
     out && out.length === width * height * 4 ? out : new Uint8ClampedArray(width * height * 4);
-  const pixelInk = ink && ink.length >= 4 ? ink : INK;
-  rgba.fill(0);
+  const pixelInk = isRgbaTuple(ink) ? ink : INK;
+  const pixelBg = isRgbaTuple(bg) ? bg : null;
+
+  if (pixelBg && (pixelBg[0] !== 0 || pixelBg[1] !== 0 || pixelBg[2] !== 0 || pixelBg[3] !== 0)) {
+    for (let i = 0; i < rgba.length; i += 4) {
+      rgba[i] = pixelBg[0];
+      rgba[i + 1] = pixelBg[1];
+      rgba[i + 2] = pixelBg[2];
+      rgba[i + 3] = pixelBg[3];
+    }
+  } else {
+    rgba.fill(0);
+  }
 
   if (!data || data.length < FRAME_BYTES) {
     return { width, height, rgba };
@@ -109,6 +290,7 @@ export function renderScreenFrame(
   data,
   orientation = SCREEN_ORIENTATION.HORIZONTAL,
   ink = INK,
+  bg = null,
 ) {
   if (!canvas || !data || data.length < FRAME_BYTES) return false;
   const vertical = isVerticalOrientation(orientation);
@@ -129,7 +311,8 @@ export function renderScreenFrame(
   }
   const pixelInk =
     ink && !Array.isArray(ink) && !ArrayBuffer.isView(ink) && ink.ink ? ink.ink : ink;
-  decodeFrameToRgba(data, orientation, cached.imageData.data, pixelInk);
+  const pixelBg = isRgbaTuple(bg) ? bg : null;
+  decodeFrameToRgba(data, orientation, cached.imageData.data, pixelInk, pixelBg);
   ctx.putImageData(cached.imageData, 0, 0);
   return true;
 }

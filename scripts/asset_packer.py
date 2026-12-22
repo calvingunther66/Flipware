@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 from PIL import Image, ImageOps
+import concurrent.futures
 import heatshrink2
 import pathlib
 import shutil
@@ -7,24 +8,24 @@ import struct
 import typing
 import time
 import re
-import io
 import os
+
+try:
+    from flipper.assets.icon import BITREV_LUT, image_to_xbm_bytes
+except ImportError:
+    BITREV_LUT = bytes(int(f"{b:08b}"[::-1], 2) for b in range(256))
+
+    def image_to_xbm_bytes(img: Image.Image) -> bytes:
+        bw = ImageOps.invert(img.convert("1"))
+        return bw.tobytes().translate(BITREV_LUT)
 
 
 def convert_bm(img: "Image.Image | pathlib.Path") -> bytes:
     if not isinstance(img, Image.Image):
-        img = Image.open(img)
-
-    with io.BytesIO() as output:
-        img = img.convert("1")
-        img = ImageOps.invert(img)
-        img.save(output, format="XBM")
-        xbm = output.getvalue()
-
-    f = io.StringIO(xbm.decode().strip())
-    data = f.read().strip().replace("\n", "").replace(" ", "").split("=")[1][:-1]
-    data_str = data[1:-1].replace(",", " ").replace("0x", "")
-    data_bin = bytearray.fromhex(data_str)
+        with Image.open(img) as opened:
+            data_bin = image_to_xbm_bytes(opened)
+    else:
+        data_bin = image_to_xbm_bytes(img)
 
     data_encoded_str = heatshrink2.compress(data_bin, window_sz2=8, lookahead_sz2=4)
     data_enc = bytearray(data_encoded_str)
@@ -38,35 +39,78 @@ def convert_bm(img: "Image.Image | pathlib.Path") -> bytes:
 
 def convert_bmx(img: "Image.Image | pathlib.Path") -> bytes:
     if not isinstance(img, Image.Image):
-        img = Image.open(img)
+        with Image.open(img) as opened:
+            data = struct.pack("<II", *opened.size)
+            data += convert_bm(opened)
+            return data
 
     data = struct.pack("<II", *img.size)
     data += convert_bm(img)
     return data
 
 
+def _run_pack_task(task: tuple[str, pathlib.Path, pathlib.Path]) -> None:
+    kind, src, dst = task
+    if kind == "bm":
+        dst.write_bytes(convert_bm(src))
+    elif kind == "bmx":
+        dst.write_bytes(convert_bmx(src))
+    else:
+        raise ValueError(f"Unknown pack task kind: {kind}")
+
+
+def _execute_pack_tasks(tasks: list[tuple[str, pathlib.Path, pathlib.Path]]) -> None:
+    if not tasks:
+        return
+    workers = min(os.cpu_count() or 1, len(tasks))
+    if workers <= 1:
+        for task in tasks:
+            _run_pack_task(task)
+        return
+    chunksize = max(1, len(tasks) // (workers * 4))
+    with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as executor:
+        list(executor.map(_run_pack_task, tasks, chunksize=chunksize))
+
+
 def copy_file_as_lf(src: "pathlib.Path", dst: "pathlib.Path"):
     dst.write_bytes(src.read_bytes().replace(b"\r\n", b"\n"))
 
 
-def pack_anim(src: pathlib.Path, dst: pathlib.Path):
+def pack_anim(
+    src: pathlib.Path,
+    dst: pathlib.Path,
+    _tasks: list[tuple[str, pathlib.Path, pathlib.Path]] | None = None,
+):
     if not (src / "meta.txt").is_file():
         return
     dst.mkdir(parents=True, exist_ok=True)
-    for frame in src.iterdir():
-        if not frame.is_file():
-            continue
+    files = [frame for frame in src.iterdir() if frame.is_file()]
+    png_names = {
+        frame.with_suffix(".bm").name
+        for frame in files
+        if frame.name.startswith("frame_") and frame.suffix == ".png"
+    }
+    local_tasks: list[tuple[str, pathlib.Path, pathlib.Path]] = []
+    for frame in sorted(files, key=lambda x: x.name):
         if frame.name == "meta.txt":
             copy_file_as_lf(frame, dst / frame.name)
         elif frame.name.startswith("frame_"):
             if frame.suffix == ".png":
-                (dst / frame.with_suffix(".bm").name).write_bytes(convert_bm(frame))
+                local_tasks.append(("bm", frame, dst / frame.with_suffix(".bm").name))
             elif frame.suffix == ".bm":
-                if not (dst / frame.name).is_file():
+                if frame.name not in png_names and not (dst / frame.name).is_file():
                     shutil.copyfile(frame, dst / frame.name)
+    if _tasks is not None:
+        _tasks.extend(local_tasks)
+    else:
+        _execute_pack_tasks(local_tasks)
 
 
-def pack_icon_animated(src: pathlib.Path, dst: pathlib.Path):
+def pack_icon_animated(
+    src: pathlib.Path,
+    dst: pathlib.Path,
+    _tasks: list[tuple[str, pathlib.Path, pathlib.Path]] | None = None,
+):
     if not (src / "frame_rate").is_file() and not (src / "meta").is_file():
         return
     dst.mkdir(parents=True, exist_ok=True)
@@ -74,9 +118,8 @@ def pack_icon_animated(src: pathlib.Path, dst: pathlib.Path):
     frame_rate = None
     size = None
     files = [file for file in src.iterdir() if file.is_file()]
+    local_tasks: list[tuple[str, pathlib.Path, pathlib.Path]] = []
     for frame in sorted(files, key=lambda x: x.name):
-        if not frame.is_file():
-            continue
         if frame.name == "frame_rate":
             frame_rate = int(frame.read_text().strip())
         elif frame.name == "meta":
@@ -85,8 +128,9 @@ def pack_icon_animated(src: pathlib.Path, dst: pathlib.Path):
             dst_frame = dst / f"frame_{frame_count:02}.bm"
             if frame.suffix == ".png":
                 if not size:
-                    size = Image.open(frame).size
-                dst_frame.write_bytes(convert_bm(frame))
+                    with Image.open(frame) as opened:
+                        size = opened.size
+                local_tasks.append(("bm", frame, dst_frame))
                 frame_count += 1
             elif frame.suffix == ".bm":
                 if frame.with_suffix(".png") not in files:
@@ -94,14 +138,26 @@ def pack_icon_animated(src: pathlib.Path, dst: pathlib.Path):
                     frame_count += 1
     if size is not None and frame_rate is not None:
         (dst / "meta").write_bytes(struct.pack("<IIII", *size, frame_rate, frame_count))
+    if _tasks is not None:
+        _tasks.extend(local_tasks)
+    else:
+        _execute_pack_tasks(local_tasks)
 
 
-def pack_icon_static(src: pathlib.Path, dst: pathlib.Path):
+def pack_icon_static(
+    src: pathlib.Path,
+    dst: pathlib.Path,
+    _tasks: list[tuple[str, pathlib.Path, pathlib.Path]] | None = None,
+):
     dst.parent.mkdir(parents=True, exist_ok=True)
     if src.suffix == ".png":
-        dst.with_suffix(".bmx").write_bytes(convert_bmx(src))
+        task = ("bmx", src, dst.with_suffix(".bmx"))
+        if _tasks is not None:
+            _tasks.append(task)
+        else:
+            _run_pack_task(task)
     elif src.suffix == ".bmx":
-        if not dst.is_file():
+        if not src.with_suffix(".png").is_file() and not dst.is_file():
             shutil.copyfile(src, dst)
 
 
@@ -131,6 +187,7 @@ def pack(
 ):
     input = pathlib.Path(input)
     output = pathlib.Path(output)
+    tasks: list[tuple[str, pathlib.Path, pathlib.Path]] = []
     for source in input.iterdir():
         if source == output:
             continue
@@ -164,7 +221,9 @@ def pack(
                     .strip()
                 )
                 logger(f"Compile: anim for pack '{source.name}': {anim}")
-                pack_anim(source / "Anims" / anim, packed / "Anims" / anim)
+                pack_anim(
+                    source / "Anims" / anim, packed / "Anims" / anim, _tasks=tasks
+                )
 
         if (source / "Icons").is_dir():
             for icons in (source / "Icons").iterdir():
@@ -178,14 +237,18 @@ def pack(
                             f"Compile: icon for pack '{source.name}': {icons.name}/{icon.name}"
                         )
                         pack_icon_animated(
-                            icon, packed / "Icons" / icons.name / icon.name
+                            icon,
+                            packed / "Icons" / icons.name / icon.name,
+                            _tasks=tasks,
                         )
                     elif icon.is_file() and icon.suffix in (".png", ".bmx"):
                         logger(
                             f"Compile: icon for pack '{source.name}': {icons.name}/{icon.name}"
                         )
                         pack_icon_static(
-                            icon, packed / "Icons" / icons.name / icon.name
+                            icon,
+                            packed / "Icons" / icons.name / icon.name,
+                            _tasks=tasks,
                         )
 
         if (source / "Fonts").is_dir():
@@ -198,6 +261,8 @@ def pack(
                     continue
                 logger(f"Compile: font for pack '{source.name}': {font.name}")
                 pack_font(font, packed / "Fonts" / font.name)
+
+    _execute_pack_tasks(tasks)
 
 
 if __name__ == "__main__":

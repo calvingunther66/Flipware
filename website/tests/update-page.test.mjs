@@ -1588,7 +1588,7 @@ test("clicking Disconnect stops the RPC session, closes the port, and resets Ste
 
   $("connect").click();
   await until(() => $("connect").textContent === "Connect", "disconnect");
-  assert.equal(port.closed, true, "serial port should be closed");
+  await until(() => port.closed === true, "serial port should be closed");
   assert.ok(
     knownFlipper.received.some((m) => m.content === "stopSession"),
     "session.stop() should send stopSession",
@@ -2368,11 +2368,15 @@ test("/update/ announces #version-status and #screen-overlay via shared polite a
 
   const polite = $("a11y-announce-polite");
   assert.ok(polite, "shared polite announcer mounted");
-  assert.match(polite.textContent, /Update available: flpw-001 → flpw-002/);
+  await until(
+    () => /Update available: flpw-001 → flpw-002/.test(polite.textContent),
+    "initial version status announced",
+  );
 
   // Changing selected release updates #version-status and announces the new status
   $("release").value = "flpw-001";
   $("release").dispatchEvent(new window.Event("change"));
+  await until(() => /Up to date \(flpw-001\)/.test(polite.textContent), "announcement");
   assert.match(polite.textContent, /Up to date \(flpw-001\)/);
 });
 
@@ -3268,6 +3272,7 @@ test("Device Maintenance drawer: gates controls by connection/SD state, backs up
   }
 
   // Restore /int: rejects unsafe archive before writing bytes
+  await until(() => !$("maint-restore").disabled, "controls re-enabled after backup");
   $("maint-restore").focus();
   $("maint-restore").click();
   assert.equal($("maint-restore-dialog").hasAttribute("open"), true);
@@ -3501,7 +3506,10 @@ test("release notes announce loading, loaded, empty, and HTTP 500 states with ar
   notesBox.open = true;
   notesBox.dispatchEvent(new window.Event("toggle"));
   assert.equal(notesBody.getAttribute("aria-busy"), "true");
-  assert.equal($("a11y-announce-polite")?.textContent, "Loading release notes…");
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "Loading release notes…",
+    "loading release notes announced",
+  );
 
   // 2. Successful load clears aria-busy, renders <h3> under step <h2>, and announces completion.
   resolveNotes();
@@ -3513,18 +3521,30 @@ test("release notes announce loading, loaded, empty, and HTTP 500 states with ar
   assert.equal(notesBody.querySelector("h4"), null);
   const stepHeading = $("step-firmware").querySelector("h2");
   assert.ok(stepHeading, "step-firmware has h2 heading");
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "Release notes loaded.",
+    "announcement",
+  );
   assert.equal($("a11y-announce-polite")?.textContent, "Release notes loaded.");
 
   // 3. Switching to a release with empty notes announces empty state and clears aria-busy.
   $("release").value = "flpw-001";
   $("release").dispatchEvent(new window.Event("change"));
   assert.equal(notesBody.getAttribute("aria-busy"), "true");
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "Loading release notes…",
+    "announcement",
+  );
   assert.equal($("a11y-announce-polite")?.textContent, "Loading release notes…");
   await until(
     () => notesBody.textContent.trim() === "No release notes provided.",
     "empty notes rendered",
   );
   assert.equal(notesBody.getAttribute("aria-busy"), null);
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "No release notes provided.",
+    "announcement",
+  );
   assert.equal($("a11y-announce-polite")?.textContent, "No release notes provided.");
 
   // 4. HTTP 500 error clears aria-busy, renders fallback error with inline Retry button, and announces failure.
@@ -3534,6 +3554,10 @@ test("release notes announce loading, loaded, empty, and HTTP 500 states with ar
   $("release").value = "flpw-003-rc1";
   $("release").dispatchEvent(new window.Event("change"));
   assert.equal(notesBody.getAttribute("aria-busy"), "true");
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "Loading release notes…",
+    "announcement",
+  );
   assert.equal($("a11y-announce-polite")?.textContent, "Loading release notes…");
   await until(
     () => notesBody.querySelector("button.btn-inline")?.textContent === "Retry",
@@ -3541,6 +3565,10 @@ test("release notes announce loading, loaded, empty, and HTTP 500 states with ar
   );
   assert.match(notesBody.textContent, /Couldn't load release notes\./);
   assert.equal(notesBody.getAttribute("aria-busy"), null);
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "Couldn't load release notes.",
+    "announcement",
+  );
   assert.equal($("a11y-announce-polite")?.textContent, "Couldn't load release notes.");
 
   // 5. Clicking inline Retry reloads release notes in place and restores focus cleanly.
@@ -3614,7 +3642,10 @@ test("release notes stay silent for stale tag, closed details, and dev channel r
   const notesBody = $("release-notes-body");
   notesBox.open = true;
   notesBox.dispatchEvent(new window.Event("toggle"));
-  assert.equal($("a11y-announce-polite")?.textContent, "Loading release notes…");
+  await until(
+    () => $("a11y-announce-polite")?.textContent === "Loading release notes…",
+    "loading release notes announced",
+  );
 
   // Closing #release-notes clears aria-busy and suppresses announcement when the fetch settles.
   notesBox.open = false;
@@ -4102,4 +4133,265 @@ test("/update/ hideDevice transfers focus from #device to #connect on unexpected
   getPort().disconnect();
   await until(() => $("device").hidden === true, "device hidden on second disconnect");
   assert.equal(doc.activeElement, $("release"), "external focus outside #device is preserved");
+});
+
+test("/update/ Device Info modal renders grouped RPC fields, copies formatted text, and restores focus on close", async () => {
+  let copiedText = "";
+  const { window, $ } = await openPage({
+    flipperOpts: {
+      hardwareModel: "Flipper Zero",
+      hardwareUid: "0123456789ABCDEF0123456789ABCDEF",
+      hardwareVer: "12",
+      target: "7",
+      hardwareBody: "9",
+      hardwareConnect: "6",
+      region: "2",
+      hardwareRegionProvisioned: "US",
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-1.2.3",
+      firmwareBranch: "dev",
+      firmwareCommit: "abc1234def",
+      firmwareCommitDirty: "false",
+      firmwareOriginGit: "https://github.com/calvingunther66/Flipware.git",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+      protoMajor: 0,
+      protoMinor: 25,
+      extraDeviceInfo: {
+        radio_ble_mac: "AABBCCDDEEFF",
+        enclave_valid: "true",
+        system_debug: "1",
+        custom_vendor_flag: "enabled",
+      },
+    },
+    clipboard: {
+      async writeText(text) {
+        copiedText = text;
+      },
+    },
+  });
+  const doc = window.document;
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+
+  assert.equal($("device-info-open").disabled, true, "#device-info-open starts disabled");
+  assert.equal($("device-info-open").dataset.focusKey, "update:device-info-open");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+  assert.equal($("device-info-open").disabled, false, "#device-info-open enabled after connect");
+
+  // Existing eight-row summary remains compact and unchanged
+  assert.equal(
+    $("device").querySelectorAll(":scope > dl.device-meta > .meta-row").length,
+    8,
+    "sidebar device-meta keeps 8 summary rows",
+  );
+
+  // Open Device Info modal
+  $("device-info-open").focus();
+  $("device-info-open").click();
+  const dialog = $("device-info-dialog");
+  assert.ok(dialog.open || dialog.hasAttribute("open"), "Device Info dialog opens");
+  assert.equal(dialog.getAttribute("aria-labelledby"), "device-info-title");
+
+  // Verify grouped sections and values
+  const sections = [...$("device-info-body").querySelectorAll(".device-info-section")];
+  const sectionTitles = sections.map(
+    (s) => s.querySelector(".device-info-section-title").textContent,
+  );
+  assert.deepEqual(sectionTitles, ["Hardware", "Firmware", "Radio Stack", "System", "Other"]);
+
+  const rowsBySection = Object.fromEntries(
+    sections.map((s) => [
+      s.querySelector(".device-info-section-title").textContent,
+      Object.fromEntries(
+        [...s.querySelectorAll(".meta-row")].map((row) => [
+          row.querySelector("dt").textContent.replace(/:$/, ""),
+          row.querySelector("dd").textContent,
+        ]),
+      ),
+    ]),
+  );
+
+  assert.equal(rowsBySection.Hardware.UID, "0123456789ABCDEF0123456789ABCDEF");
+  assert.equal(rowsBySection.Hardware["Hardware revision"], "12.7.9.6");
+  assert.equal(rowsBySection.Hardware.Region, "2");
+  assert.equal(rowsBySection.Hardware["Region provisioned"], "US");
+
+  assert.equal(rowsBySection.Firmware.Commit, "abc1234def");
+  assert.equal(rowsBySection.Firmware["Commit dirty"], "false");
+  assert.equal(rowsBySection.Firmware.Branch, "dev");
+  assert.equal(rowsBySection.Firmware["API version"], "88.3");
+  assert.equal(
+    rowsBySection.Firmware["Origin Git"],
+    "https://github.com/calvingunther66/Flipware.git",
+  );
+
+  assert.equal(rowsBySection["Radio Stack"]["BLE MAC"], "AABBCCDDEEFF");
+  assert.equal(rowsBySection["Radio Stack"]["Stack version"], "1.20.0");
+
+  assert.equal(rowsBySection.System["Protobuf version"], "0.25");
+  assert.equal(rowsBySection.System["Enclave valid"], "true");
+  assert.equal(rowsBySection.System.Debug, "1");
+
+  assert.equal(rowsBySection.Other.custom_vendor_flag, "enabled");
+
+  // Copy all writes formatted key: value lines and updates status
+  $("device-info-copy").click();
+  await until(() => copiedText.length > 0, "clipboard written");
+  assert.match(copiedText, /UID: 0123456789ABCDEF0123456789ABCDEF/);
+  assert.match(copiedText, /Hardware revision: 12\.7\.9\.6/);
+  assert.match(copiedText, /Commit: abc1234def/);
+  assert.match(copiedText, /API version: 88\.3/);
+  assert.match(copiedText, /Protobuf version: 0\.25/);
+  assert.match(copiedText, /custom_vendor_flag: enabled/);
+  assert.equal($("device-info-copy").textContent, "Copied");
+  assert.equal($("device-info-copy-status").textContent, "Device info copied.");
+
+  // Escape (cancel event) closes dialog and restores focus to #device-info-open
+  $("device-info-copy").focus();
+  dialog.dispatchEvent(new window.Event("cancel", { cancelable: true }));
+  assert.ok(!dialog.open && !dialog.hasAttribute("open"), "dialog closes on cancel");
+  assert.equal(doc.activeElement, $("device-info-open"), "focus returns to #device-info-open");
+
+  // Re-open and close via Close button
+  $("device-info-open").click();
+  assert.ok(dialog.open || dialog.hasAttribute("open"), "dialog re-opens");
+  assert.equal($("device-info-copy-status").textContent, "", "copy status resets on re-open");
+  $("device-info-close").focus();
+  $("device-info-close").click();
+  assert.ok(!dialog.open && !dialog.hasAttribute("open"), "dialog closes on Close button");
+  assert.equal(doc.activeElement, $("device-info-open"), "focus returns to #device-info-open");
+});
+
+test("/update/ Device Info modal handles missing fields and unavailable clipboard gracefully", async () => {
+  const { $ } = await openPage({
+    flipperOpts: {
+      protobufVersion: null,
+      target: "7",
+      region: "0",
+      firmwareBuildDate: "",
+    },
+    clipboard: undefined,
+  });
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  $("device-info-open").click();
+  const dialog = $("device-info-dialog");
+  assert.ok(dialog.open || dialog.hasAttribute("open"), "dialog opens for older firmware");
+
+  const bodyText = $("device-info-body").textContent;
+  assert.ok(!bodyText.includes("undefined"), "no undefined strings rendered");
+  assert.ok(!bodyText.includes("null"), "no null strings rendered");
+  assert.ok(!bodyText.includes(".."), "no broken dotted revision strings rendered");
+  assert.ok(!bodyText.includes(".7"), "no leading dot on incomplete revision");
+
+  const sectionTitles = [
+    ...$("device-info-body").querySelectorAll(".device-info-section-title"),
+  ].map((el) => el.textContent);
+  assert.ok(!sectionTitles.includes("Other"), "empty Other section is omitted");
+  assert.ok(bodyText.includes("Hardware target:7"), "individual hardware_target shown cleanly");
+  assert.ok(
+    bodyText.includes("Protobuf version:Unavailable"),
+    "missing protobufVersion shows Unavailable",
+  );
+
+  // Missing navigator.clipboard shows polite fallback status without throwing
+  $("device-info-copy").click();
+  await until(
+    () => $("device-info-copy-status").textContent.includes("Clipboard unavailable"),
+    "clipboard fallback status set",
+  );
+  assert.equal($("device-info-copy").textContent, "Copy all");
+});
+
+test("/update/ Device Info modal auto-closes when Flipper disconnects unexpectedly", async () => {
+  const { window, $, getPort } = await openPage();
+  const doc = window.document;
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  $("device-info-open").focus();
+  $("device-info-open").click();
+  const dialog = $("device-info-dialog");
+  assert.ok(dialog.open || dialog.hasAttribute("open"), "dialog opens before disconnect");
+  $("device-info-close").focus();
+
+  getPort().disconnect();
+  await until(() => $("device").hidden === true, "device hidden on disconnect");
+  assert.ok(
+    !dialog.open && !dialog.hasAttribute("open"),
+    "Device Info dialog closes on disconnect",
+  );
+  assert.equal($("device-info-open").disabled, true, "#device-info-open disabled on disconnect");
+  assert.equal(doc.activeElement, $("connect"), "focus moves safely to #connect on disconnect");
+});
+
+test("/update/ #maint-confirm-dialog preserves primary+btn-danger, traps Tab, dismisses on Escape/backdrop, and cancels on disconnect", async () => {
+  const { window, $, flipper, getPort } = await openPage();
+  const doc = window.document;
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+  $("maintenance-drawer").open = true;
+
+  // 1. Open DFU confirm -> preserves .primary.btn-danger, focuses Cancel, traps Tab, dismisses on Escape
+  $("maint-reboot-dfu").focus();
+  $("maint-reboot-dfu").click();
+  await until(() => $("maint-confirm-dialog").hasAttribute("open"), "DFU confirm opened");
+  assert.equal($("maint-confirm-ok").classList.contains("primary"), true);
+  assert.equal($("maint-confirm-ok").classList.contains("btn-danger"), true);
+  assert.equal(doc.activeElement, $("maint-confirm-cancel"), "Cancel receives initial focus");
+
+  const shiftTab = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  $("maint-confirm-dialog").dispatchEvent(shiftTab);
+  assert.equal(shiftTab.defaultPrevented, true);
+  assert.equal(doc.activeElement, $("maint-confirm-ok"));
+
+  const fwdTab = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    bubbles: true,
+    cancelable: true,
+  });
+  $("maint-confirm-dialog").dispatchEvent(fwdTab);
+  assert.equal(fwdTab.defaultPrevented, true);
+  assert.equal(doc.activeElement, $("maint-confirm-cancel"));
+
+  $("maint-confirm-dialog").dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  assert.equal($("maint-confirm-dialog").hasAttribute("open"), false);
+  assert.equal(doc.activeElement, $("maint-reboot-dfu"));
+  assert.equal(flipper.rebooted, null);
+
+  // 2. Backdrop click dismisses and restores focus
+  $("maint-reboot-dfu").focus();
+  $("maint-reboot-dfu").click();
+  await until(() => $("maint-confirm-dialog").hasAttribute("open"), "DFU confirm reopened");
+  $("maint-confirm-dialog").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  assert.equal($("maint-confirm-dialog").hasAttribute("open"), false);
+  assert.equal(doc.activeElement, $("maint-reboot-dfu"));
+
+  // 3. Disconnect while dialog is open calls .cancel(): closes dialog, resolves false, detaches listeners
+  $("maint-reboot-dfu").focus();
+  $("maint-reboot-dfu").click();
+  await until(() => $("maint-confirm-dialog").hasAttribute("open"), "DFU confirm opened 3");
+  getPort().disconnect();
+  await until(() => $("device").hidden === true, "device hidden on disconnect");
+  assert.equal($("maint-confirm-dialog").hasAttribute("open"), false);
+  assert.equal(flipper.rebooted, null, "disconnect cancels pending confirmation without rebooting");
+  // Clicking OK after disconnect must be a no-op (listeners detached)
+  $("maint-confirm-ok").click();
+  assert.equal(flipper.rebooted, null);
 });

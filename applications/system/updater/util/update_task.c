@@ -307,6 +307,10 @@ static void update_task_calc_completed_stages(UpdateTask* update_task) {
 }
 
 void update_task_set_progress(UpdateTask* update_task, UpdateTaskStage stage, uint8_t progress) {
+    if((stage == UpdateTaskStageProgress) && (progress == update_task->state.stage_progress)) {
+        return;
+    }
+
     if(stage != UpdateTaskStageProgress) {
         FURI_LOG_I(TAG, "Stage %d, progress %d", stage, progress);
         /* do not override more specific error states */

@@ -36,6 +36,10 @@ and runs one test; a non-zero exit means it failed.
 | `compress_icon` | Direct in-memory heatshrink icon decompression in `lib/toolbox/compress.c`: byte-identical parity, exact-fit/overflow/truncation checks, zero `malloc`/`calloc`/`free` calls via linker wrapping, and before/after throughput benchmark (ASan and UBSan) |
 | `storage_lazy_open` | Lazy `FuriEventFlag` allocation and `FuriPubSub` subscription on `FSE_ALREADY_OPEN` contention in `storage_file_open` and `storage_dir_open`: zero-allocation uncontended fast path, non-contention error preservation, subscribe-window release without lost wakeup, spurious close retries, and 100k open/close benchmark (ASan and UBSan) |
 | `animation_storage` | `animation_storage_load_frames` in `animation_storage.c`: valid/boundary, missing, directory, empty (0-byte), oversized, and short-read frame handling with zero handle/memory leaks and zero per-frame `storage_common_stat` (`f_stat`) calls on `L1_Sad_song_128x64` (63 frames) (ASan and UBSan) |
+| `fbt_extapps` | `scripts/fbt_tools/fbt_extapps.py`: SDK and NFC API symbol table caching, thread safety, invalidation, missing-header fallback, dependency/alias configuration, and 220-target parse-speedup benchmark |
+| `nfc_iso14443_3a_poller` | ISO 14443-3A poller cascade level and UID bounds in `iso14443_3a_poller_activate`: valid 4-, 7-, and 10-byte UIDs plus malformed 3-cascade `0x88` and 5-cascade overflow rejection (ASan and UBSan) |
+| `nfc_type_4_tag_write` | Type 4 Tag listener `UPDATE BINARY` NLEN header clamping, partial NLEN byte preservation, `ndef_max_len` bounds validation, `lc == 0` handling, multi-chunk NDEF writes, and `ndef_write_lock` enforcement in `type_4_tag_listener_i.c` (ASan and UBSan) |
+| `emv_tlv` | EMV NFC TLV parser and poller bounds, length, recursion depth, PDOL, AFL, and transaction log checks in `lib/nfc/protocols/emv/emv_poller_i.c` (ASan and UBSan) |
 
 Run them all with `./fbt test_host` (`ARGS="host_auth"` for one) or
 `tests/host/run.sh [name...]`. Needs `gcc`, Python 3 with `cryptography`
