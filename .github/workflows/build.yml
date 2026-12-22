@@ -434,7 +434,7 @@ jobs:
           run="false"
           while IFS= read -r path; do
             case "$path" in
-              scripts/hostauth-mac/*|scripts/hostauth-fido2/*|.github/workflows/build.yml)
+              scripts/hostauth-mac/*|scripts/hostauth-fido2/*|.github/workflows/build.yml|.github/workflow_data/hostauth-requirements-*.txt)
                 run="true"
                 break
                 ;;
@@ -679,8 +679,8 @@ jobs:
         run: |
           set -e
           python3 -m venv "$RUNNER_TEMP/hostauth-venv"
-          "$RUNNER_TEMP/hostauth-venv/bin/pip" install --quiet \
-            "fido2>=2.2,<3" pyserial "cryptography>=42,<51" pyinstaller
+          "$RUNNER_TEMP/hostauth-venv/bin/pip" install --quiet --require-hashes \
+            -r .github/workflow_data/hostauth-requirements-linux.txt
           "$RUNNER_TEMP/hostauth-venv/bin/python" -m unittest discover -s scripts/hostauth-fido2 -p 'test_*.py' -v
           "$RUNNER_TEMP/hostauth-venv/bin/pyinstaller" \
             --onefile --clean --name flipware-auth \
@@ -709,8 +709,8 @@ jobs:
           $ErrorActionPreference = "Stop"
           python -m venv "$env:RUNNER_TEMP\hostauth-venv"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$env:RUNNER_TEMP\hostauth-venv\Scripts\pip.exe" install --quiet `
-            "fido2>=2.2,<3" pyserial "cryptography>=42,<51" pyinstaller
+          & "$env:RUNNER_TEMP\hostauth-venv\Scripts\pip.exe" install --quiet --require-hashes `
+            -r .github/workflow_data/hostauth-requirements-windows.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP\hostauth-venv\Scripts\python.exe" -m unittest discover -s scripts/hostauth-fido2 -p 'test_*.py' -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
