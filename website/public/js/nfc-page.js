@@ -10,6 +10,7 @@ import {
   transferFocus,
   captureFocusKey,
   restoreFocusKey,
+  setDisabledWithFocus,
   setHiddenWithFocus,
 } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
@@ -181,6 +182,7 @@ export function initNfcPage({
     session: null,
     device: null,
     busy: false,
+    busyTrigger: null,
     cancelled: false,
     writeVerified: false,
     results: [], // { source, sectorLabel, status, statusKind, key, detail }
@@ -211,12 +213,26 @@ export function initNfcPage({
     if (text && !isLiveRegion(el)) announcePolite(text);
   }
 
-  function transferFocusToFirst(fromEl, candidates) {
-    if (!fromEl) return false;
-    for (const candidate of candidates) {
-      if (candidate && transferFocus(fromEl, candidate)) return true;
+  function setBusy(busy) {
+    const next = Boolean(busy);
+    if (next && !state.busy) {
+      const active = document.activeElement;
+      const busyTriggers = [
+        $("recover-btn"),
+        $("manual-solve-btn"),
+        $("paste-solve-btn"),
+        $("log-pick-btn"),
+        $("log-file-input"),
+        $("save-flipper-btn"),
+        $("clear-log-btn"),
+      ];
+      state.busyTrigger = busyTriggers.includes(active) ? active : null;
     }
-    return false;
+    state.busy = next;
+    updateControls();
+    if (!next) {
+      state.busyTrigger = null;
+    }
   }
 
   function clearFieldError(input, statusId) {
@@ -276,38 +292,55 @@ export function initNfcPage({
   function updateControls() {
     const connected = Boolean(state.session && !state.session.closed);
     const hasUniqueKeys = getUniqueRecoveredKeys().length > 0;
-    if ($("recover-btn")) $("recover-btn").disabled = !connected || state.busy;
-    if ($("manual-solve-btn")) $("manual-solve-btn").disabled = state.busy;
-    if ($("paste-solve-btn")) $("paste-solve-btn").disabled = state.busy;
-    if ($("log-pick-btn")) $("log-pick-btn").disabled = state.busy;
-    if ($("log-file-input")) $("log-file-input").disabled = state.busy;
-    if ($("log-dropzone")) $("log-dropzone").classList.toggle("is-disabled", state.busy);
-    if ($("save-flipper-btn")) {
-      $("save-flipper-btn").disabled = !connected || state.busy || !hasUniqueKeys;
+    const cancelBtn = $("cancel-btn");
+    const recoverBtn = $("recover-btn");
+    const manualSolveBtn = $("manual-solve-btn");
+    const pasteSolveBtn = $("paste-solve-btn");
+    const logPickBtn = $("log-pick-btn");
+    const logFileInput = $("log-file-input");
+    const logDropzone = $("log-dropzone");
+    const saveFlipperBtn = $("save-flipper-btn");
+    const clearLogBtn = $("clear-log-btn");
+    const timeoutSec = $("timeout-sec");
+    const disconnectBtn = $("disconnect");
+    const connectBtn = $("connect");
+
+    if (cancelBtn && state.busy) {
+      cancelBtn.hidden = false;
     }
 
-    const fallbacks = [
-      $("recover-btn"),
-      $("manual-solve-btn"),
-      $("paste-solve-btn"),
-      $("log-pick-btn"),
-      $("timeout-sec"),
-      $("disconnect"),
-      $("connect"),
+    const busyFallbacks = [cancelBtn, timeoutSec, disconnectBtn, connectBtn];
+    const idleFallbacks = [
+      state.busyTrigger,
+      recoverBtn,
+      manualSolveBtn,
+      pasteSolveBtn,
+      logPickBtn,
+      timeoutSec,
+      disconnectBtn,
+      connectBtn,
     ];
+    const disableFallbacks = state.busy ? busyFallbacks : idleFallbacks;
 
-    const hideCancel = !state.busy;
-    const cancelBtn = $("cancel-btn");
-    if (cancelBtn) {
-      if (hideCancel) transferFocusToFirst(cancelBtn, fallbacks);
-      cancelBtn.hidden = hideCancel;
+    setDisabledWithFocus(recoverBtn, !connected || state.busy, disableFallbacks);
+    setDisabledWithFocus(manualSolveBtn, state.busy, disableFallbacks);
+    setDisabledWithFocus(pasteSolveBtn, state.busy, disableFallbacks);
+    setDisabledWithFocus(logPickBtn, state.busy, disableFallbacks);
+    setDisabledWithFocus(logFileInput, state.busy, disableFallbacks);
+    if (logDropzone) logDropzone.classList.toggle("is-disabled", state.busy);
+    setDisabledWithFocus(
+      saveFlipperBtn,
+      !connected || state.busy || !hasUniqueKeys,
+      disableFallbacks,
+    );
+
+    if (cancelBtn && !state.busy) {
+      setHiddenWithFocus(cancelBtn, true, idleFallbacks);
     }
 
     const hideClearLog = !connected || !state.writeVerified || state.busy;
-    const clearLogBtn = $("clear-log-btn");
     if (clearLogBtn) {
-      if (hideClearLog) transferFocusToFirst(clearLogBtn, fallbacks);
-      clearLogBtn.hidden = hideClearLog;
+      setHiddenWithFocus(clearLogBtn, hideClearLog, state.busy ? busyFallbacks : idleFallbacks);
     }
   }
 
@@ -444,7 +477,11 @@ export function initNfcPage({
     if (saveFlipperBtn) {
       const connected = Boolean(state.session && !state.session.closed);
       setHiddenWithFocus(saveFlipperBtn, !hasUniqueKeys, resultFallbacks);
-      saveFlipperBtn.disabled = !connected || state.busy || !hasUniqueKeys;
+      setDisabledWithFocus(
+        saveFlipperBtn,
+        !connected || state.busy || !hasUniqueKeys,
+        resultFallbacks,
+      );
     }
 
     if (focusKey || focusInTbody) {
@@ -505,8 +542,7 @@ export function initNfcPage({
     const uniqueKeys = getUniqueRecoveredKeys();
     if (uniqueKeys.length === 0) return;
 
-    state.busy = true;
-    updateControls();
+    setBusy(true);
     try {
       const { addedCount, uniqueRecoveredCount, summaryMsg } = await saveKeysToFlipperDictionary(
         uniqueKeys,
@@ -521,8 +557,7 @@ export function initNfcPage({
       log("error", e.stack || e.message);
       setStatus("results-status", `Could not save to Flipper: ${e.message}`, "bad");
     } finally {
-      state.busy = false;
-      updateControls();
+      setBusy(false);
     }
   }
 
@@ -665,10 +700,9 @@ export function initNfcPage({
 
   async function runUsbRecovery() {
     if (!state.session || state.session.closed || state.busy) return;
-    state.busy = true;
     state.cancelled = false;
     state.writeVerified = false;
-    updateControls();
+    setBusy(true);
     setProgress(0, 0);
 
     try {
@@ -743,8 +777,7 @@ export function initNfcPage({
       setStatus("recover-status", `Recovery failed: ${e.message}`, "bad");
       setStatus("solver-status", `Recovery failed: ${e.message}`, "bad");
     } finally {
-      state.busy = false;
-      updateControls();
+      setBusy(false);
     }
   }
 
@@ -757,8 +790,7 @@ export function initNfcPage({
       return;
     }
 
-    state.busy = true;
-    updateControls();
+    setBusy(true);
     try {
       await state.session.deletePath(MFKEY32_LOG_PATH);
       state.writeVerified = false;
@@ -768,8 +800,7 @@ export function initNfcPage({
       log("error", e.stack || e.message);
       setStatus("recover-status", `Could not clear ${MFKEY32_LOG_PATH}: ${e.message}`, "bad");
     } finally {
-      state.busy = false;
-      updateControls();
+      setBusy(false);
     }
   }
 
@@ -808,9 +839,8 @@ export function initNfcPage({
       return;
     }
 
-    state.busy = true;
     state.cancelled = false;
-    updateControls();
+    setBusy(true);
     setProgress(0, 1);
 
     const row = {
@@ -863,8 +893,7 @@ export function initNfcPage({
       setStatus("manual-status", `Recovery failed: ${e.message}`, "bad");
       setStatus("solver-status", `Recovery failed: ${e.message}`, "bad");
     } finally {
-      state.busy = false;
-      updateControls();
+      setBusy(false);
     }
   }
 
@@ -909,9 +938,8 @@ export function initNfcPage({
       return;
     }
 
-    state.busy = true;
     state.cancelled = false;
-    updateControls();
+    setBusy(true);
 
     try {
       const recovered = await solveEntries(entries, {
@@ -933,8 +961,7 @@ export function initNfcPage({
         setStatus("solver-status", msg, "warn");
       }
     } finally {
-      state.busy = false;
-      updateControls();
+      setBusy(false);
     }
   }
 
@@ -958,9 +985,8 @@ export function initNfcPage({
       return;
     }
 
-    state.busy = true;
     state.cancelled = false;
-    updateControls();
+    setBusy(true);
 
     try {
       const recovered = await solveEntries(entries, {
@@ -981,8 +1007,7 @@ export function initNfcPage({
         setStatus("solver-status", "No keys recovered from pasted log lines.", "warn");
       }
     } finally {
-      state.busy = false;
-      updateControls();
+      setBusy(false);
     }
   }
 

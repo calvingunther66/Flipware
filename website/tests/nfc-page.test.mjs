@@ -1040,3 +1040,256 @@ test("renderResults preserves focus on row Copy button across batch rebuilds and
     "third batch completed",
   );
 });
+
+test("starting recovery from #paste-solve-btn, #manual-solve-btn, or #recover-btn moves focus to #cancel-btn and restores it on completion or cancel", async () => {
+  const validLine = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+
+  // 1. #paste-solve-btn: completion restores focus to #paste-solve-btn; cancel also restores focus to #paste-solve-btn
+  {
+    const { window, $ } = await openNfcPage({
+      serial: false,
+      workerDelayMs: 60,
+      customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+    });
+    const doc = window.document;
+
+    $("paste-log").value = validLine;
+    $("paste-solve-btn").focus();
+    assert.equal(doc.activeElement, $("paste-solve-btn"));
+
+    $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    assert.equal($("cancel-btn").hidden, false);
+    assert.equal($("paste-solve-btn").disabled, true);
+    assert.equal(
+      doc.activeElement,
+      $("cancel-btn"),
+      "focus moves from #paste-solve-btn to #cancel-btn when busy",
+    );
+
+    await until(() => $("cancel-btn").hidden, "paste solve completed");
+    assert.equal($("paste-solve-btn").disabled, false);
+    assert.equal(
+      doc.activeElement,
+      $("paste-solve-btn"),
+      "focus returns to #paste-solve-btn after completion",
+    );
+
+    // Cancel flow from #paste-solve-btn
+    $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    assert.equal(doc.activeElement, $("cancel-btn"));
+    $("cancel-btn").click();
+    await until(() => $("cancel-btn").hidden, "paste solve cancelled");
+    assert.equal(
+      doc.activeElement,
+      $("paste-solve-btn"),
+      "focus returns to #paste-solve-btn after cancel",
+    );
+  }
+
+  // 2. #manual-solve-btn: completion and cancel restore focus to #manual-solve-btn
+  {
+    const { window, $ } = await openNfcPage({
+      serial: false,
+      workerDelayMs: 60,
+      customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+    });
+    const doc = window.document;
+
+    $("m-cuid").value = "1a2b3c4d";
+    $("m-nt0").value = "01020304";
+    $("m-nr0").value = "11223344";
+    $("m-ar0").value = "55667788";
+    $("m-nt1").value = "99aabbcc";
+    $("m-nr1").value = "ddeeff00";
+    $("m-ar1").value = "12345678";
+
+    $("manual-solve-btn").focus();
+    assert.equal(doc.activeElement, $("manual-solve-btn"));
+
+    $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    assert.equal($("cancel-btn").hidden, false);
+    assert.equal($("manual-solve-btn").disabled, true);
+    assert.equal(
+      doc.activeElement,
+      $("cancel-btn"),
+      "focus moves from #manual-solve-btn to #cancel-btn when busy",
+    );
+
+    await until(() => $("cancel-btn").hidden, "manual solve completed");
+    assert.equal($("manual-solve-btn").disabled, false);
+    assert.equal(
+      doc.activeElement,
+      $("manual-solve-btn"),
+      "focus returns to #manual-solve-btn after completion",
+    );
+
+    // Cancel flow from #manual-solve-btn
+    $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    assert.equal(doc.activeElement, $("cancel-btn"));
+    $("cancel-btn").click();
+    await until(() => $("cancel-btn").hidden, "manual solve cancelled");
+    assert.equal(
+      doc.activeElement,
+      $("manual-solve-btn"),
+      "focus returns to #manual-solve-btn after cancel",
+    );
+  }
+
+  // 3. #recover-btn (USB): moves focus to #cancel-btn and restores to #recover-btn on completion and cancel
+  {
+    const { window, $ } = await openNfcPage({
+      serial: true,
+      workerDelayMs: 60,
+      seed: (f) => {
+        f.dirs.add("/ext/nfc");
+        f.dirs.add("/ext/nfc/assets");
+        f.files.set("/ext/nfc/.mfkey32.log", new TextEncoder().encode(`${validLine}\n`));
+      },
+      customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+    });
+    const doc = window.document;
+
+    $("connect").click();
+    await until(() => !$("connected-bar").hidden && !$("recover-btn").disabled, "USB connected");
+
+    $("recover-btn").focus();
+    assert.equal(doc.activeElement, $("recover-btn"));
+    $("recover-btn").click();
+    assert.equal($("cancel-btn").hidden, false);
+    assert.equal($("recover-btn").disabled, true);
+    assert.equal(
+      doc.activeElement,
+      $("cancel-btn"),
+      "focus moves from #recover-btn to #cancel-btn when busy",
+    );
+
+    await until(() => $("cancel-btn").hidden, "USB recovery completed");
+    assert.equal($("recover-btn").disabled, false);
+    assert.equal(
+      doc.activeElement,
+      $("recover-btn"),
+      "focus returns to #recover-btn after completion",
+    );
+
+    // Cancel flow from #recover-btn
+    $("recover-btn").click();
+    assert.equal(doc.activeElement, $("cancel-btn"));
+    $("cancel-btn").click();
+    await until(() => $("cancel-btn").hidden, "USB recovery cancelled");
+    assert.equal(doc.activeElement, $("recover-btn"), "focus returns to #recover-btn after cancel");
+  }
+});
+
+test("submitting #manual-form from an input keeps focus in place, user focus moves are not stolen, and mid-solve USB disconnect falls back safely", async () => {
+  const validLine = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+
+  // 1. Submitting #manual-form while focused on an input keeps focus on that input
+  {
+    const { window, $ } = await openNfcPage({
+      serial: false,
+      workerDelayMs: 60,
+      customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+    });
+    const doc = window.document;
+
+    $("m-cuid").value = "1a2b3c4d";
+    $("m-nt0").value = "01020304";
+    $("m-nr0").value = "11223344";
+    $("m-ar0").value = "55667788";
+    $("m-nt1").value = "99aabbcc";
+    $("m-nr1").value = "ddeeff00";
+    $("m-ar1").value = "12345678";
+
+    $("m-ar1").focus();
+    assert.equal(doc.activeElement, $("m-ar1"));
+    $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    assert.equal($("cancel-btn").hidden, false);
+    assert.equal(
+      doc.activeElement,
+      $("m-ar1"),
+      "focus stays on #m-ar1 while busy instead of jumping to #cancel-btn",
+    );
+
+    await until(() => $("cancel-btn").hidden, "manual input submit completed");
+    assert.equal(doc.activeElement, $("m-ar1"), "focus remains on #m-ar1 after completion");
+  }
+
+  // 2. If user moves focus to another enabled control mid-solve, completion does not steal it
+  {
+    const { window, $ } = await openNfcPage({
+      serial: false,
+      workerDelayMs: 60,
+      customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+    });
+    const doc = window.document;
+
+    $("paste-log").value = validLine;
+    $("paste-solve-btn").focus();
+    $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    assert.equal(doc.activeElement, $("cancel-btn"));
+
+    $("timeout-sec").focus();
+    assert.equal(doc.activeElement, $("timeout-sec"));
+
+    await until(() => $("cancel-btn").hidden, "paste solve finished after focus move");
+    assert.equal(
+      doc.activeElement,
+      $("timeout-sec"),
+      "completion must not steal focus from #timeout-sec",
+    );
+  }
+
+  // 3. Mid-solve USB disconnect while #cancel-btn is focused falls back safely when #recover-btn stays disabled
+  {
+    const { window, $, controller } = await openNfcPage({
+      serial: true,
+      workerDelayMs: 120,
+      seed: (f) => {
+        f.dirs.add("/ext/nfc");
+        f.files.set("/ext/nfc/.mfkey32.log", new TextEncoder().encode(`${validLine}\n`));
+      },
+      customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+    });
+    const doc = window.document;
+
+    $("connect").click();
+    await until(() => !$("connected-bar").hidden && !$("recover-btn").disabled, "USB connected");
+
+    $("recover-btn").focus();
+    $("recover-btn").click();
+    assert.equal($("cancel-btn").hidden, false);
+    assert.equal(doc.activeElement, $("cancel-btn"));
+
+    // Simulate an unexpected USB disconnect mid-solve (without clicking #disconnect)
+    await controller.conn.disconnect({ manual: false, reason: "unexpected" });
+    await until(() => $("cancel-btn").hidden, "USB recovery finished after disconnect");
+
+    assert.equal($("recover-btn").disabled, true);
+    assert.notEqual(
+      doc.activeElement,
+      doc.body,
+      "focus must not drop to document.body after mid-solve USB disconnect",
+    );
+    assert.equal(doc.activeElement, $("manual-solve-btn"));
+    assert.equal(doc.activeElement.disabled, false);
+    assert.equal(doc.activeElement.hidden, false);
+  }
+});
