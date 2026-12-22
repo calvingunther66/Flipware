@@ -92,6 +92,12 @@ class Main(App):
             type=int,
             required=False,
         )
+        self.parser_manifest.add_argument(
+            "--hash-cache",
+            help="Optional path to MD5 hash cache file",
+            default=None,
+            required=False,
+        )
         self.parser_manifest.set_defaults(func=self.manifest)
 
         self.parser_copro = self.subparsers.add_parser(
@@ -325,7 +331,7 @@ class Main(App):
             f'Creating temporary Manifest for directory "{directory_path}"'
         )
         new_manifest = Manifest(self.args.timestamp)
-        new_manifest.create(directory_path)
+        new_manifest.create(directory_path, hash_cache_path=self.args.hash_cache)
 
         self.logger.info("Comparing new manifest with existing")
         only_in_old, changed, only_in_new = Manifest.compare(old_manifest, new_manifest)
