@@ -583,9 +583,9 @@ export function createWaveformViewer({
     cachedColors = {
       wave: read("--wave-stroke", "#2f6f4e"),
       grid: read("--wave-grid", "rgba(47, 111, 78, 0.14)"),
-      marker: read("--wave-marker", "rgba(20, 20, 19, 0.35)"),
+      marker: read("--wave-marker", "rgba(20, 20, 19, 0.55)"),
       overlayGap: read("--wave-overlay-gap", "rgba(180, 83, 9, 0.12)"),
-      overlayDivider: read("--wave-overlay-divider", "rgba(29, 78, 216, 0.35)"),
+      overlayDivider: read("--wave-overlay-divider", "rgba(29, 78, 216, 0.72)"),
       overlayBit: read("--wave-overlay-bit", "#1d4ed8"),
       overlayBitBg: read("--wave-overlay-bit-bg", "rgba(29, 78, 216, 0.08)"),
     };
@@ -1164,20 +1164,22 @@ export function createWaveformViewer({
         ? matchMedia
         : null;
   if (matchMediaFn) {
-    try {
-      const mql = matchMediaFn("(prefers-color-scheme: dark)");
-      const onThemeChange = () => {
-        invalidateColors();
-        invalidateBaseCache();
-        if (pulses.length) render();
-      };
-      if (mql && typeof mql.addEventListener === "function") {
-        mql.addEventListener("change", onThemeChange);
-      } else if (mql && typeof mql.addListener === "function") {
-        mql.addListener(onThemeChange);
+    const onThemeChange = () => {
+      invalidateColors();
+      invalidateBaseCache();
+      if (pulses.length) render();
+    };
+    for (const query of ["(prefers-color-scheme: dark)", "(forced-colors: active)"]) {
+      try {
+        const mql = matchMediaFn(query);
+        if (mql && typeof mql.addEventListener === "function") {
+          mql.addEventListener("change", onThemeChange);
+        } else if (mql && typeof mql.addListener === "function") {
+          mql.addListener(onThemeChange);
+        }
+      } catch {
+        /* ignore in minimal test mocks */
       }
-    } catch {
-      /* ignore in minimal test mocks */
     }
   }
 
