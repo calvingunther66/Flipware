@@ -127,6 +127,23 @@ test("all pages have a skip link before header.top, named primary nav, consisten
       `${page.file}: #nav-tools-btn controls #nav-tools-menu`,
     );
     assert.equal(toolsMenu.hidden, true, `${page.file}: #nav-tools-menu starts hidden`);
+    assert.ok(
+      toolsMenu.classList.contains("nav-tools-panel"),
+      `${page.file}: #nav-tools-menu keeps .nav-tools-panel class`,
+    );
+    const toolsMenuRole = (toolsMenu.getAttribute("role") || "").trim().toLowerCase();
+    if (!toolsMenuRole || toolsMenuRole === "generic") {
+      assert.equal(
+        toolsMenu.hasAttribute("aria-labelledby"),
+        false,
+        `${page.file}: #nav-tools-menu omits prohibited aria-labelledby when lacking an explicit role`,
+      );
+      assert.equal(
+        toolsMenu.hasAttribute("aria-label"),
+        false,
+        `${page.file}: #nav-tools-menu omits prohibited aria-label when lacking an explicit role`,
+      );
+    }
 
     const navLinks = getPrimaryNavLinks(doc);
     const expectedNav = canonicalNav.map(({ label, href }) => ({ label, href }));
@@ -1313,4 +1330,163 @@ test("style.css defines non-color left borders and forced-colors Highlight rules
     "forced-colors block preserves Highlight focus outline on docs nav links",
   );
   assert.match(forcedDocsFocusMatch[1], /\boutline\s*:\s*2px solid Highlight\b/);
+});
+
+test("header.top generic containers (div/span) never carry aria-label or aria-labelledby without an explicit non-generic role", () => {
+  const prohibitedRoles = new Set(["", "generic", "none", "presentation"]);
+  for (const page of pages) {
+    const doc = loadPage(page);
+    const header = doc.querySelector("header.top");
+    assert.ok(header, `${page.file}: has <header class="top">`);
+
+    for (const el of header.querySelectorAll("div, span")) {
+      const hasAriaName = el.hasAttribute("aria-label") || el.hasAttribute("aria-labelledby");
+      if (!hasAriaName) continue;
+
+      const role = (el.getAttribute("role") || "").trim().toLowerCase();
+      assert.ok(
+        !prohibitedRoles.has(role),
+        `${page.file}: <${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}> in header.top must not carry aria-label or aria-labelledby without an explicit non-generic role (found role=${JSON.stringify(role || null)})`,
+      );
+    }
+  }
+});
+
+test("docs pages give #nav-toggle and #docs-sidebar-toggle distinct non-empty accessible names", () => {
+  const docsPages = pages.filter((p) => p.file === "docs/index.html" || p.file.startsWith("docs/"));
+  assert.equal(docsPages.length, 16, "expected 16 generated docs pages");
+
+  const getAccessibleName = (el) =>
+    (el.getAttribute("aria-label") || el.textContent || "").replace(/\s+/g, " ").trim();
+
+  for (const page of docsPages) {
+    const doc = loadPage(page);
+    const navToggle = doc.querySelector("#nav-toggle");
+    const sidebarToggle = doc.querySelector("#docs-sidebar-toggle");
+
+    assert.ok(navToggle, `${page.file}: has #nav-toggle`);
+    assert.ok(sidebarToggle, `${page.file}: has #docs-sidebar-toggle`);
+
+    const navName = getAccessibleName(navToggle);
+    const sidebarName = getAccessibleName(sidebarToggle);
+
+    assert.ok(navName.length > 0, `${page.file}: #nav-toggle has a non-empty accessible name`);
+    assert.ok(
+      sidebarName.length > 0,
+      `${page.file}: #docs-sidebar-toggle has a non-empty accessible name`,
+    );
+    assert.notEqual(
+      sidebarName.toLowerCase(),
+      navName.toLowerCase(),
+      `${page.file}: #docs-sidebar-toggle accessible name ("${sidebarName}") must differ from #nav-toggle ("${navName}")`,
+    );
+
+    assert.equal(
+      navToggle.textContent.replace(/\s+/g, " ").trim(),
+      "Menu",
+      `${page.file}: #nav-toggle keeps visible text "Menu"`,
+    );
+    assert.equal(
+      sidebarToggle.textContent.replace(/\s+/g, " ").trim(),
+      "Docs menu",
+      `${page.file}: #docs-sidebar-toggle has visible text "Docs menu"`,
+    );
+    assert.equal(
+      sidebarToggle.getAttribute("aria-label"),
+      null,
+      `${page.file}: #docs-sidebar-toggle omits conflicting aria-label`,
+    );
+    assert.equal(
+      sidebarToggle.getAttribute("aria-expanded"),
+      "false",
+      `${page.file}: #docs-sidebar-toggle starts collapsed`,
+    );
+    assert.equal(
+      sidebarToggle.getAttribute("aria-controls"),
+      "docs-sidebar",
+      `${page.file}: #docs-sidebar-toggle controls #docs-sidebar`,
+    );
+  }
+
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+  const sidebarToggleMatch = css.match(/(?:^|\n)\.docs-sidebar-toggle\s*\{([^}]*)\}/);
+  assert.ok(sidebarToggleMatch, "style.css defines .docs-sidebar-toggle");
+  assert.match(
+    sidebarToggleMatch[1],
+    /\bwhite-space\s*:\s*nowrap\b/,
+    ".docs-sidebar-toggle keeps its two-word label on a single line",
+  );
+});
+
+test("buttons and links with visible text and aria-label satisfy WCAG 2.2 SC 2.5.3 Label in Name", () => {
+  function extractVisibleText(el) {
+    const clone = el.cloneNode(true);
+    for (const hidden of clone.querySelectorAll('[aria-hidden="true"], .sr-only, svg')) {
+      hidden.remove();
+    }
+    return clone.textContent.replace(/\s+/g, " ").trim();
+  }
+
+  function normalizeLabelText(text) {
+    return text
+      .toLowerCase()
+      .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  let checkedControls = 0;
+
+  for (const page of pages) {
+    const doc = loadPage(page);
+    for (const el of doc.querySelectorAll("button[aria-label], a[aria-label]")) {
+      const ariaLabel = (el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+      if (!ariaLabel) continue;
+
+      const visibleText = extractVisibleText(el);
+      const normalizedVisible = normalizeLabelText(visibleText);
+      if (!normalizedVisible) continue;
+
+      checkedControls += 1;
+      const normalizedAria = ariaLabel.toLowerCase();
+      const idSuffix = el.id ? `#${el.id}` : "";
+      assert.ok(
+        normalizedAria.includes(normalizedVisible),
+        `${page.file}: <${el.tagName.toLowerCase()}${idSuffix}> aria-label ${JSON.stringify(ariaLabel)} must contain visible label ${JSON.stringify(visibleText)} (WCAG 2.2 SC 2.5.3 Label in Name)`,
+      );
+    }
+  }
+
+  assert.ok(
+    checkedControls > 0,
+    "expected at least one button or link with both visible text and aria-label",
+  );
+
+  for (const file of ["pulse-plotter/index.html", "files/index.html"]) {
+    const doc = loadPage(pages.find((p) => p.file === file));
+    const panLeft = doc.getElementById("waveform-pan-left");
+    const panRight = doc.getElementById("waveform-pan-right");
+    assert.ok(panLeft, `${file}: has #waveform-pan-left`);
+    assert.ok(panRight, `${file}: has #waveform-pan-right`);
+    assert.equal(
+      panLeft.textContent.trim(),
+      "Pan left",
+      `${file}: #waveform-pan-left visible text`,
+    );
+    assert.equal(
+      panLeft.getAttribute("aria-label"),
+      "Pan left across waveform",
+      `${file}: #waveform-pan-left aria-label starts with visible label`,
+    );
+    assert.equal(
+      panRight.textContent.trim(),
+      "Pan right",
+      `${file}: #waveform-pan-right visible text`,
+    );
+    assert.equal(
+      panRight.getAttribute("aria-label"),
+      "Pan right across waveform",
+      `${file}: #waveform-pan-right aria-label starts with visible label`,
+    );
+  }
 });

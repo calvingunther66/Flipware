@@ -843,3 +843,173 @@ test("style.css docks non-modal dialog.consent as a full-width bottom bar and ke
     /dialog\.consent:modal\s*\{[^}]*display:\s*block;[^}]*margin:\s*auto;[^}]*border:\s*2px solid var\(--ink\);/s,
   );
 });
+
+test("Escape with defaultPrevented leaves non-modal #consent open and sessionStorage unset", async (t) => {
+  const { window, dialog } = await loadPage(t, "index.html");
+  assert.equal(dialog.open, true);
+
+  const btn = window.document.getElementById("nav-tools-btn");
+  btn.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") e.preventDefault();
+  });
+
+  btn.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  assert.equal(dialog.open, true);
+  assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), null);
+});
+
+test("Escape while another modal <dialog> is open leaves non-modal #consent open and sessionStorage unset", async (t) => {
+  // Native/fallback open <dialog> on /apps/ (JSDOM lacks CSS :modal support, exercising safe try/catch fallback)
+  {
+    const { window, dialog } = await loadPage(t, "apps/index.html");
+    assert.equal(dialog.open, true);
+
+    const detailDialog = window.document.getElementById("app-detail-dialog");
+    assert.ok(detailDialog, "#app-detail-dialog exists");
+    installDialogShim(window, detailDialog);
+    detailDialog.hidden = false;
+    detailDialog.showModal();
+    assert.equal(detailDialog.open, true);
+
+    detailDialog.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    assert.equal(dialog.open, true);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), null);
+
+    // Once the other modal closes, Escape on idle document dismisses #consent
+    detailDialog.close();
+    window.document.body.focus();
+    window.document.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    assert.equal(dialog.open, false);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), "1");
+  }
+
+  // Browser environment where querySelectorAll("dialog:modal") succeeds
+  {
+    const { window, dialog } = await loadPage(t, "apps/index.html");
+    const detailDialog = window.document.getElementById("app-detail-dialog");
+    const origQsa = window.document.querySelectorAll.bind(window.document);
+    window.document.querySelectorAll = (selector) => {
+      if (selector === "dialog:modal") return [detailDialog];
+      return origQsa(selector);
+    };
+
+    window.document.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    assert.equal(dialog.open, true);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), null);
+  }
+});
+
+test("Escape while a non-consent disclosure, menu, or drawer is expanded leaves #consent open", async (t) => {
+  // Header Tools menu expanded (#nav-tools-btn aria-expanded="true")
+  {
+    const { window, dialog } = await loadPage(t, "index.html");
+    const toolsBtn = window.document.getElementById("nav-tools-btn");
+    toolsBtn.setAttribute("aria-expanded", "true");
+
+    window.document.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    assert.equal(dialog.open, true);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), null);
+
+    // Collapsing the menu restores idle Escape dismissal
+    toolsBtn.setAttribute("aria-expanded", "false");
+    window.document.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    assert.equal(dialog.open, false);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), "1");
+  }
+
+  // Mobile navigation drawer expanded (#nav-toggle aria-expanded="true")
+  {
+    const { window, dialog } = await loadPage(t, "index.html");
+    const navToggle = window.document.getElementById("nav-toggle");
+    navToggle.setAttribute("aria-expanded", "true");
+
+    window.document.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    assert.equal(dialog.open, true);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), null);
+  }
+
+  // Idle /docs/ page has static [data-toggle-group][aria-expanded="true"] groups by default;
+  // Escape on document.body must still dismiss #consent.
+  {
+    const { window, dialog } = await loadPage(t, "docs/index.html");
+    assert.ok(
+      window.document.querySelector('[data-toggle-group][aria-expanded="true"]'),
+      "docs page has default expanded sidebar groups",
+    );
+    window.document.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    assert.equal(dialog.open, false);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), "1");
+  }
+});
+
+test("Escape inside #docs-search-input or other editable controls leaves non-modal #consent open", async (t) => {
+  // Focused non-empty #docs-search-input
+  {
+    const { window, dialog } = await loadPage(t, "docs/index.html");
+    const searchInput = window.document.getElementById("docs-search-input");
+    searchInput.value = "passkey";
+    searchInput.focus();
+
+    searchInput.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    assert.equal(dialog.open, true);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), null);
+  }
+
+  // Focused empty #docs-search-input that blurs on Escape without preventDefault() (matches docs-page.js)
+  {
+    const { window, dialog } = await loadPage(t, "docs/index.html");
+    const searchInput = window.document.getElementById("docs-search-input");
+    searchInput.value = "";
+    searchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") searchInput.blur();
+    });
+    searchInput.focus();
+
+    searchInput.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    assert.equal(window.document.activeElement, window.document.body);
+    assert.equal(dialog.open, true);
+    assert.equal(window.sessionStorage.getItem("flipware-analytics-consent-dismissed"), null);
+  }
+
+  // Other editable controls: <textarea>, <select>, and [contenteditable="true"]
+  for (const tag of ["textarea", "select", "div"]) {
+    const { window, dialog } = await loadPage(t, "index.html");
+    const el = window.document.createElement(tag);
+    if (tag === "div") {
+      el.setAttribute("contenteditable", "true");
+      el.setAttribute("tabindex", "0");
+    }
+    window.document.querySelector("main").appendChild(el);
+    el.focus();
+
+    el.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    assert.equal(dialog.open, true, `${tag}: #consent stays open`);
+    assert.equal(
+      window.sessionStorage.getItem("flipware-analytics-consent-dismissed"),
+      null,
+      `${tag}: sessionStorage stays unset`,
+    );
+  }
+});

@@ -57,6 +57,8 @@ void furi_message_queue_free(FuriMessageQueue* q);
 FuriStatus furi_message_queue_put(FuriMessageQueue* q, const void* msg, uint32_t timeout);
 FuriStatus furi_message_queue_get(FuriMessageQueue* q, void* msg, uint32_t timeout);
 
+FuriString* furi_string_alloc_set_str(const char* cstr);
+void furi_string_free(FuriString* str);
 const char* furi_string_get_cstr(const FuriString* str);
 size_t furi_string_size(const FuriString* str);
 

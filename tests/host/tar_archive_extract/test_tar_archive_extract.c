@@ -35,6 +35,12 @@ struct Storage {
     size_t max_write_req;
     bool allow_large_write;
     size_t short_write_limit; /* 0 = disabled, otherwise cap bytes written per call */
+    size_t tell_calls;
+    size_t size_calls;
+    size_t read_calls;
+    size_t seek_calls;
+    bool fail_seek;
+    File* active_archive_file;
 };
 
 struct File {
@@ -133,10 +139,16 @@ bool storage_file_open(
     file->mem = mf;
     file->pos = 0;
     file->open = true;
+    if(access_mode == FSAM_READ) {
+        file->storage->active_archive_file = file;
+    }
     return true;
 }
 
 bool storage_file_close(File* file) {
+    if(file->storage && file->storage->active_archive_file == file) {
+        file->storage->active_archive_file = NULL;
+    }
     file->open = false;
     file->mem = NULL;
     file->pos = 0;
@@ -149,6 +161,7 @@ bool storage_file_is_open(File* file) {
 
 size_t storage_file_read(File* file, void* buff, size_t bytes_to_read) {
     if(!file || !file->open || !file->mem) return 0;
+    file->storage->read_calls++;
     if(file->pos >= file->mem->size) return 0;
     size_t avail = file->mem->size - file->pos;
     size_t to_copy = bytes_to_read < avail ? bytes_to_read : avail;
@@ -204,6 +217,8 @@ size_t storage_file_write(File* file, const void* buff, size_t bytes_to_write) {
 
 bool storage_file_seek(File* file, uint32_t offset, bool from_start) {
     if(!file || !file->open || !file->mem) return false;
+    file->storage->seek_calls++;
+    if(file->storage->fail_seek) return false;
     if(from_start) {
         file->pos = offset;
     } else {
@@ -213,10 +228,16 @@ bool storage_file_seek(File* file, uint32_t offset, bool from_start) {
 }
 
 uint64_t storage_file_tell(File* file) {
+    if(file && file->storage) {
+        file->storage->tell_calls++;
+    }
     return (file && file->open) ? file->pos : 0;
 }
 
 uint64_t storage_file_size(File* file) {
+    if(file && file->storage) {
+        file->storage->size_calls++;
+    }
     return (file && file->open && file->mem) ? file->mem->size : 0;
 }
 
@@ -247,9 +268,16 @@ bool storage_simply_mkdir(Storage* storage, const char* path) {
     return true;
 }
 
-/* ---- Mock CompressStreamDecoder for .tgz / .ths mid-stream error tests ---- */
+/* ---- Mock CompressStreamDecoder for .tgz / .ths tests ---- */
+
+#define MOCK_GZIP_HEADER_LEN 10
 
 struct CompressStreamDecoder {
+    CompressType type;
+    CompressIoCallback read_cb;
+    void* read_context;
+    bool use_read_cb;
+
     const uint8_t* stream_data;
     size_t stream_len;
     size_t pos;
@@ -260,6 +288,7 @@ static struct {
     const uint8_t* data;
     size_t len;
     bool fail_after_header;
+    bool use_read_cb;
 } g_mock_compressed;
 
 CompressStreamDecoder* compress_stream_decoder_alloc(
@@ -267,16 +296,26 @@ CompressStreamDecoder* compress_stream_decoder_alloc(
     const void* config,
     CompressIoCallback read_cb,
     void* read_context) {
-    UNUSED(type);
     UNUSED(config);
-    UNUSED(read_cb);
-    UNUSED(read_context);
     CompressStreamDecoder* dec = malloc(sizeof(CompressStreamDecoder));
     assert(dec != NULL);
+    dec->type = type;
+    dec->read_cb = read_cb;
+    dec->read_context = read_context;
+    dec->use_read_cb = g_mock_compressed.use_read_cb;
     dec->stream_data = g_mock_compressed.data;
     dec->stream_len = g_mock_compressed.len;
     dec->pos = 0;
     dec->fail_after_header = g_mock_compressed.fail_after_header;
+
+    if(dec->use_read_cb && type == CompressTypeGzip) {
+        uint8_t gz_hdr[MOCK_GZIP_HEADER_LEN];
+        int32_t n = dec->read_cb(dec->read_context, gz_hdr, sizeof(gz_hdr));
+        if(n != MOCK_GZIP_HEADER_LEN) {
+            free(dec);
+            return NULL;
+        }
+    }
     return dec;
 }
 
@@ -291,6 +330,19 @@ bool compress_stream_decoder_read(
     if(instance->fail_after_header && instance->pos >= TAR_HEADER_SIZE) {
         return false;
     }
+    if(instance->use_read_cb) {
+        size_t got = 0;
+        while(got < data_out_size) {
+            int32_t n =
+                instance->read_cb(instance->read_context, data_out + got, data_out_size - got);
+            if(n <= 0) {
+                return false;
+            }
+            got += (size_t)n;
+        }
+        instance->pos += data_out_size;
+        return true;
+    }
     if(instance->pos + data_out_size > instance->stream_len) {
         return false;
     }
@@ -300,6 +352,19 @@ bool compress_stream_decoder_read(
 }
 
 bool compress_stream_decoder_seek(CompressStreamDecoder* instance, size_t position) {
+    if(instance->use_read_cb) {
+        if(position == instance->pos) return true;
+        if(position < instance->pos) return false;
+        uint8_t discard[512];
+        while(instance->pos < position) {
+            size_t step = position - instance->pos;
+            if(step > sizeof(discard)) step = sizeof(discard);
+            if(!compress_stream_decoder_read(instance, discard, step)) {
+                return false;
+            }
+        }
+        return true;
+    }
     if(position > instance->stream_len) return false;
     instance->pos = position;
     return true;
@@ -311,6 +376,13 @@ size_t compress_stream_decoder_tell(CompressStreamDecoder* instance) {
 
 bool compress_stream_decoder_rewind(CompressStreamDecoder* instance) {
     instance->pos = 0;
+    if(instance->use_read_cb && instance->type == CompressTypeGzip) {
+        uint8_t gz_hdr[MOCK_GZIP_HEADER_LEN];
+        int32_t n = instance->read_cb(instance->read_context, gz_hdr, sizeof(gz_hdr));
+        if(n != MOCK_GZIP_HEADER_LEN) {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -495,6 +567,7 @@ static void test_compressed_stream_midstream_error(void) {
 
     /* 1) Gzip mode */
     mock_storage_reset();
+    memset(&g_mock_compressed, 0, sizeof(g_mock_compressed));
     const uint8_t dummy_gz[16] = {0x1f, 0x8b, 0x08};
     mock_put_file("/ext/bad.tgz", dummy_gz, sizeof(dummy_gz));
     g_mock_compressed.data = header_only;
@@ -509,6 +582,7 @@ static void test_compressed_stream_midstream_error(void) {
 
     /* 2) Heatshrink mode (7-byte HSDS header: magic 0x53445348, ver, win, lookahead) */
     mock_storage_reset();
+    memset(&g_mock_compressed, 0, sizeof(g_mock_compressed));
     const uint8_t hs_header[7] = {'H', 'S', 'D', 'S', 0x01, 0x08, 0x04};
     mock_put_file("/ext/bad.ths", hs_header, sizeof(hs_header));
     g_mock_compressed.data = header_only;
@@ -555,6 +629,253 @@ static void test_large_block_no_uint16_truncation(void) {
     printf("PASS: test_large_block_no_uint16_truncation\n");
 }
 
+typedef struct {
+    TarArchive* archive;
+    size_t cb_count;
+    size_t last_progress;
+    size_t last_total;
+    size_t expected_total;
+    bool monotonic;
+} ProgressTrace;
+
+static void progress_trace_cb(size_t progress, size_t total, void* context) {
+    ProgressTrace* trace = context;
+    trace->cb_count++;
+    assert(total == trace->expected_total);
+    assert(progress <= total);
+    assert(g_storage.active_archive_file != NULL);
+    assert(progress == g_storage.active_archive_file->pos);
+    if(trace->cb_count > 1 && progress < trace->last_progress) {
+        trace->monotonic = false;
+    }
+    trace->last_progress = progress;
+    trace->last_total = total;
+
+    int32_t api_processed = -1;
+    int32_t api_total = -1;
+    assert(tar_archive_get_read_progress(trace->archive, &api_processed, &api_total));
+    assert((size_t)api_processed == progress);
+    assert((size_t)api_total == total);
+}
+
+static void build_test_tar_file(const char* path, size_t payload_size) {
+    uint8_t* payload = malloc(payload_size);
+    assert(payload != NULL);
+    for(size_t i = 0; i < payload_size; i++) {
+        payload[i] = (uint8_t)((i * 17 + 3) & 0xFF);
+    }
+
+    TarArchive* writer = tar_archive_alloc(&g_storage);
+    assert(tar_archive_open(writer, path, TarOpenModeWrite));
+    assert(tar_archive_store_data(writer, "a.bin", payload, (int32_t)payload_size));
+    assert(tar_archive_store_data(writer, "b.txt", (const uint8_t*)"hello", 5));
+    assert(tar_archive_finalize(writer));
+    tar_archive_free(writer);
+    free(payload);
+}
+
+static void test_progress_uncompressed_and_rewind(void) {
+    mock_storage_reset();
+    memset(&g_mock_compressed, 0, sizeof(g_mock_compressed));
+
+    const size_t payload_size = 25 * 1024 + 321;
+    build_test_tar_file("/ext/prog.tar", payload_size);
+    MemFile* tar_mf = mock_find_file(&g_storage, "/ext/prog.tar");
+    assert(tar_mf != NULL);
+    const size_t tar_size = tar_mf->size;
+
+    g_storage.tell_calls = 0;
+    g_storage.size_calls = 0;
+
+    TarArchive* reader = tar_archive_alloc(&g_storage);
+    assert(tar_archive_open(reader, "/ext/prog.tar", TarOpenModeRead));
+    assert(g_storage.size_calls == 1);
+    assert(g_storage.tell_calls == 0);
+
+    int32_t processed = -1;
+    int32_t total = -1;
+    assert(tar_archive_get_read_progress(reader, &processed, &total));
+    assert(processed == 0);
+    assert((size_t)total == tar_size);
+
+    /* Count entries first (scans archive), then unpack (triggers rewind via seek(0)) */
+    assert(tar_archive_get_entries_count(reader) == 2);
+    assert(tar_archive_get_read_progress(reader, &processed, &total));
+    assert(processed > 0);
+    assert((size_t)total == tar_size);
+
+    ProgressTrace trace = {
+        .archive = reader,
+        .expected_total = tar_size,
+        .monotonic = true,
+    };
+    tar_archive_set_read_callback(reader, progress_trace_cb, &trace);
+    assert(tar_archive_unpack_to(reader, "/ext/out", NULL));
+    assert(trace.cb_count == 4); /* 3 chunks for 25 KiB + 1 chunk for 5 B */
+    assert(trace.monotonic);
+    assert(trace.last_progress > payload_size);
+    assert(g_storage.tell_calls == 0);
+    assert(g_storage.size_calls == 1);
+
+    /* Verify unpack_file rewinds and reports exact offset for b.txt */
+    assert(tar_archive_unpack_file(reader, "b.txt", "/ext/out/b_single.txt"));
+    assert(tar_archive_get_read_progress(reader, &processed, &total));
+    assert(processed > (int32_t)payload_size);
+    assert((size_t)total == tar_size);
+    assert(g_storage.tell_calls == 0);
+    assert(g_storage.size_calls == 1);
+
+    tar_archive_free(reader);
+    printf("PASS: test_progress_uncompressed_and_rewind\n");
+}
+
+static void test_progress_heatshrink_and_rewind(void) {
+    mock_storage_reset();
+    memset(&g_mock_compressed, 0, sizeof(g_mock_compressed));
+
+    const size_t payload_size = 22 * 1024 + 55;
+    build_test_tar_file("/ext/raw.tar", payload_size);
+    MemFile* raw_mf = mock_find_file(&g_storage, "/ext/raw.tar");
+    assert(raw_mf != NULL);
+
+    /* Prepend 7-byte HSDS header before raw tar bytes */
+    const uint8_t hs_header[7] = {'H', 'S', 'D', 'S', 0x01, 0x08, 0x04};
+    const size_t hs_size = sizeof(hs_header) + raw_mf->size;
+    uint8_t* hs_buf = malloc(hs_size);
+    assert(hs_buf != NULL);
+    memcpy(hs_buf, hs_header, sizeof(hs_header));
+    memcpy(hs_buf + sizeof(hs_header), raw_mf->data, raw_mf->size);
+    mock_put_file("/ext/prog.ths", hs_buf, hs_size);
+    free(hs_buf);
+
+    g_mock_compressed.use_read_cb = true;
+    g_storage.tell_calls = 0;
+    g_storage.size_calls = 0;
+
+    TarArchive* reader = tar_archive_alloc(&g_storage);
+    assert(tar_archive_open(reader, "/ext/prog.ths", TarOpenModeReadHeatshrink));
+    assert(g_storage.size_calls == 1);
+    assert(g_storage.tell_calls == 0);
+
+    int32_t processed = -1;
+    int32_t total = -1;
+    assert(tar_archive_get_read_progress(reader, &processed, &total));
+    assert(processed == 7); /* sizeof(HeatshrinkStreamHeader) */
+    assert((size_t)total == hs_size);
+
+    /* Scan entries, then rewind via unpack_to */
+    assert(tar_archive_get_entries_count(reader) == 2);
+    assert(tar_archive_get_read_progress(reader, &processed, &total));
+    assert(processed > 7);
+
+    ProgressTrace trace = {
+        .archive = reader,
+        .expected_total = hs_size,
+        .monotonic = true,
+    };
+    tar_archive_set_read_callback(reader, progress_trace_cb, &trace);
+    assert(tar_archive_unpack_to(reader, "/ext/out_hs", NULL));
+    assert(trace.cb_count == 4);
+    assert(trace.monotonic);
+    assert(g_storage.tell_calls == 0);
+    assert(g_storage.size_calls == 1);
+
+    /* Failed seek during rewind must not clobber stream_offset */
+    int32_t before_fail = -1;
+    assert(tar_archive_get_read_progress(reader, &before_fail, NULL));
+    g_storage.fail_seek = true;
+    assert(!tar_archive_unpack_to(reader, "/ext/out_hs_fail", NULL));
+    int32_t after_fail = -1;
+    assert(tar_archive_get_read_progress(reader, &after_fail, NULL));
+    assert(after_fail == before_fail);
+    g_storage.fail_seek = false;
+
+    tar_archive_free(reader);
+    printf("PASS: test_progress_heatshrink_and_rewind\n");
+}
+
+static void test_progress_gzip_and_rewind(void) {
+    mock_storage_reset();
+    memset(&g_mock_compressed, 0, sizeof(g_mock_compressed));
+
+    const size_t payload_size = 22 * 1024 + 99;
+    build_test_tar_file("/ext/raw.tar", payload_size);
+    MemFile* raw_mf = mock_find_file(&g_storage, "/ext/raw.tar");
+    assert(raw_mf != NULL);
+
+    /* Prepend 10-byte simulated gzip header before raw tar bytes */
+    const uint8_t gz_header[MOCK_GZIP_HEADER_LEN] = {
+        0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03};
+    const size_t gz_size = sizeof(gz_header) + raw_mf->size;
+    uint8_t* gz_buf = malloc(gz_size);
+    assert(gz_buf != NULL);
+    memcpy(gz_buf, gz_header, sizeof(gz_header));
+    memcpy(gz_buf + sizeof(gz_header), raw_mf->data, raw_mf->size);
+    mock_put_file("/ext/prog.tgz", gz_buf, gz_size);
+    free(gz_buf);
+
+    g_mock_compressed.use_read_cb = true;
+    g_storage.tell_calls = 0;
+    g_storage.size_calls = 0;
+
+    TarArchive* reader = tar_archive_alloc(&g_storage);
+    assert(tar_archive_open(reader, "/ext/prog.tgz", TarOpenModeReadGzip));
+    assert(g_storage.size_calls == 1);
+    assert(g_storage.tell_calls == 0);
+
+    int32_t processed = -1;
+    int32_t total = -1;
+    assert(tar_archive_get_read_progress(reader, &processed, &total));
+    assert(processed == MOCK_GZIP_HEADER_LEN);
+    assert((size_t)total == gz_size);
+
+    /* Scan entries, then rewind via unpack_to (resets to 0 then re-reads 10-byte header) */
+    assert(tar_archive_get_entries_count(reader) == 2);
+
+    ProgressTrace trace = {
+        .archive = reader,
+        .expected_total = gz_size,
+        .monotonic = true,
+    };
+    tar_archive_set_read_callback(reader, progress_trace_cb, &trace);
+    assert(tar_archive_unpack_to(reader, "/ext/out_gz", NULL));
+    assert(trace.cb_count == 4);
+    assert(trace.monotonic);
+    /* Final offset after unpacking last entry + reading trailer must not exceed gz_size */
+    assert(tar_archive_get_read_progress(reader, &processed, &total));
+    assert((size_t)processed <= gz_size);
+    assert((size_t)processed > MOCK_GZIP_HEADER_LEN + payload_size);
+    assert(g_storage.tell_calls == 0);
+    assert(g_storage.size_calls == 1);
+
+    tar_archive_free(reader);
+    printf("PASS: test_progress_gzip_and_rewind\n");
+}
+
+static void test_short_read_updates_stream_offset(void) {
+    mock_storage_reset();
+    memset(&g_mock_compressed, 0, sizeof(g_mock_compressed));
+
+    /* 512-byte header declaring 1024-byte file, followed by only 16 bytes */
+    uint8_t truncated[TAR_HEADER_SIZE + 16];
+    build_ustar_header(truncated, "short.bin", 1024, '0');
+    memset(truncated + TAR_HEADER_SIZE, 'X', 16);
+    mock_put_file("/ext/short.tar", truncated, sizeof(truncated));
+
+    TarArchive* reader = tar_archive_alloc(&g_storage);
+    assert(tar_archive_open(reader, "/ext/short.tar", TarOpenModeRead));
+    assert(!tar_archive_unpack_to(reader, "/ext/out", NULL));
+
+    int32_t processed = -1;
+    int32_t total = -1;
+    assert(tar_archive_get_read_progress(reader, &processed, &total));
+    assert((size_t)processed == sizeof(truncated));
+    assert((size_t)total == sizeof(truncated));
+
+    tar_archive_free(reader);
+    printf("PASS: test_short_read_updates_stream_offset\n");
+}
+
 int main(void) {
     test_truncated_ustar_unpack_to();
     test_truncated_ustar_unpack_file();
@@ -563,6 +884,10 @@ int main(void) {
     test_valid_multiblock_extraction();
     test_compressed_stream_midstream_error();
     test_large_block_no_uint16_truncation();
+    test_progress_uncompressed_and_rewind();
+    test_progress_heatshrink_and_rewind();
+    test_progress_gzip_and_rewind();
+    test_short_read_updates_stream_offset();
     mock_storage_reset();
     printf("All tar_archive_extract tests passed!\n");
     return 0;

@@ -695,29 +695,36 @@ class TestWindowsServiceLifecycle(unittest.TestCase):
 
 
 class TestGuidedSetup(unittest.TestCase):
-    def test_setup_skips_enroll_when_key_exists_and_installs_service(self):
+    def _make_flipper_cls(self, info_dict):
+        class FakeFlipper:
+            def __init__(self, _port=None):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def info(self):
+                return dict(info_dict)
+
+        return FakeFlipper
+
+    def test_setup_skips_enroll_when_key_active_and_installs_service(self):
         uid = "0123456789abcdef"
+        fp = "0011223344556677"
         with tempfile.TemporaryDirectory() as tmp:
-
-            class FakeFlipper:
-                def __init__(self, _port=None):
-                    pass
-
-                def __enter__(self):
-                    return self
-
-                def __exit__(self, *exc):
-                    return False
-
-                def info(self):
-                    return {
-                        "uid": uid,
-                        "locked": "0",
-                        "pin": "1",
-                        "keys": "1",
-                        "fps": [],
-                    }
-
+            fake_flipper = self._make_flipper_cls(
+                {
+                    "uid": uid,
+                    "locked": "0",
+                    "pin": "1",
+                    "keys": "1",
+                    "status": "ok",
+                    "fps": [fp],
+                }
+            )
             args = types.SimpleNamespace(
                 port=None, label="Test", require_uv=False, no_grant=False
             )
@@ -726,7 +733,7 @@ class TestGuidedSetup(unittest.TestCase):
             ), mock.patch.object(
                 fa.os, "geteuid", return_value=1000, create=True
             ), mock.patch.object(
-                fa, "Flipper", FakeFlipper
+                fa, "Flipper", fake_flipper
             ), mock.patch.object(
                 fa, "cmd_selftest"
             ) as selftest_mock, mock.patch.object(
@@ -734,15 +741,175 @@ class TestGuidedSetup(unittest.TestCase):
             ) as enroll_mock, mock.patch.object(
                 fa, "service_install", return_value={"state": "active"}
             ) as install_mock:
-                fa.store_save(uid, {"uid": uid, "fingerprint": "0011223344556677"})
+                fa.store_save(uid, {"uid": uid, "fingerprint": fp})
                 fa.cmd_setup(args)
+                self.assertTrue(fa.store_path(uid).exists())
 
             selftest_mock.assert_called_once()
             enroll_mock.assert_not_called()
             install_mock.assert_called_once()
 
+    def test_setup_reenrolls_when_local_key_is_stale(self):
+        uid = "0123456789abcdef"
+        stale_fp = "0011223344556677"
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_flipper = self._make_flipper_cls(
+                {
+                    "uid": uid,
+                    "locked": "0",
+                    "pin": "1",
+                    "keys": "0",
+                    "status": "none",
+                    "fps": [],
+                }
+            )
+            args = types.SimpleNamespace(
+                port=None, label="Test", require_uv=False, no_grant=False
+            )
+            existed_at_enroll = []
+
+            def fake_enroll(_args, flipper=None):
+                existed_at_enroll.append(fa.store_path(uid).exists())
+
+            with mock.patch.object(
+                fa, "store_dir", return_value=Path(tmp)
+            ), mock.patch.object(
+                fa.os, "geteuid", return_value=1000, create=True
+            ), mock.patch.object(
+                fa, "Flipper", fake_flipper
+            ), mock.patch.object(
+                fa, "cmd_selftest"
+            ) as selftest_mock, mock.patch.object(
+                fa, "cmd_enroll", side_effect=fake_enroll
+            ) as enroll_mock, mock.patch.object(
+                fa, "service_install", return_value={"state": "active"}
+            ) as install_mock:
+                fa.store_save(uid, {"uid": uid, "fingerprint": stale_fp})
+                fa.cmd_setup(args)
+
+            selftest_mock.assert_called_once()
+            enroll_mock.assert_called_once()
+            self.assertEqual(existed_at_enroll, [False])
+            install_mock.assert_called_once()
+
+    def test_setup_refuses_locked_flipper_when_local_key_exists(self):
+        uid = "0123456789abcdef"
+        fp = "0011223344556677"
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_flipper = self._make_flipper_cls(
+                {
+                    "uid": uid,
+                    "locked": "1",
+                    "pin": "1",
+                    "keys": "1",
+                    "status": "ok",
+                    "fps": [],
+                }
+            )
+            args = types.SimpleNamespace(
+                port=None, label="Test", require_uv=False, no_grant=False
+            )
+            with mock.patch.object(
+                fa, "store_dir", return_value=Path(tmp)
+            ), mock.patch.object(
+                fa.os, "geteuid", return_value=1000, create=True
+            ), mock.patch.object(
+                fa, "Flipper", fake_flipper
+            ), mock.patch.object(
+                fa, "cmd_selftest"
+            ), mock.patch.object(
+                fa, "cmd_enroll"
+            ) as enroll_mock, mock.patch.object(
+                fa, "service_install"
+            ) as install_mock:
+                fa.store_save(uid, {"uid": uid, "fingerprint": fp})
+                with self.assertRaises(fa.Fail) as ctx:
+                    fa.cmd_setup(args)
+                self.assertIn("PIN", str(ctx.exception))
+                self.assertTrue(fa.store_path(uid).exists())
+
+            enroll_mock.assert_not_called()
+            install_mock.assert_not_called()
+
+    def test_setup_keeps_local_key_on_flipper_storage_error(self):
+        uid = "0123456789abcdef"
+        fp = "0011223344556677"
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_flipper = self._make_flipper_cls(
+                {
+                    "uid": uid,
+                    "locked": "0",
+                    "pin": "1",
+                    "keys": "0",
+                    "status": "error",
+                    "fps": [],
+                }
+            )
+            args = types.SimpleNamespace(
+                port=None, label="Test", require_uv=False, no_grant=False
+            )
+            with mock.patch.object(
+                fa, "store_dir", return_value=Path(tmp)
+            ), mock.patch.object(
+                fa.os, "geteuid", return_value=1000, create=True
+            ), mock.patch.object(
+                fa, "Flipper", fake_flipper
+            ), mock.patch.object(
+                fa, "cmd_selftest"
+            ), mock.patch.object(
+                fa, "cmd_enroll"
+            ) as enroll_mock, mock.patch.object(
+                fa, "service_install"
+            ) as install_mock:
+                fa.store_save(uid, {"uid": uid, "fingerprint": fp})
+                with self.assertRaises(fa.Fail) as ctx:
+                    fa.cmd_setup(args)
+                self.assertIn("error", str(ctx.exception).lower())
+                self.assertTrue(fa.store_path(uid).exists())
+
+            enroll_mock.assert_not_called()
+            install_mock.assert_not_called()
+
     def test_setup_enrolls_when_key_missing_and_installs_service(self):
         uid = "0123456789abcdef"
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_flipper = self._make_flipper_cls(
+                {
+                    "uid": uid,
+                    "locked": "0",
+                    "pin": "1",
+                    "keys": "0",
+                    "status": "none",
+                    "fps": [],
+                }
+            )
+            args = types.SimpleNamespace(
+                port=None, label="Test", require_uv=False, no_grant=False
+            )
+            with mock.patch.object(
+                fa, "store_dir", return_value=Path(tmp)
+            ), mock.patch.object(
+                fa.os, "geteuid", return_value=1000, create=True
+            ), mock.patch.object(
+                fa, "Flipper", fake_flipper
+            ), mock.patch.object(
+                fa, "cmd_selftest"
+            ) as selftest_mock, mock.patch.object(
+                fa, "cmd_enroll"
+            ) as enroll_mock, mock.patch.object(
+                fa, "service_install", return_value={"state": "active"}
+            ) as install_mock:
+                fa.cmd_setup(args)
+
+            selftest_mock.assert_called_once()
+            enroll_mock.assert_called_once()
+            install_mock.assert_called_once()
+
+
+class TestForgetIdempotency(unittest.TestCase):
+    def _run_forget(self, replies):
+        uid = "0123456789abcdef"
+        fp = "0011223344556677"
         with tempfile.TemporaryDirectory() as tmp:
 
             class FakeFlipper:
@@ -761,30 +928,65 @@ class TestGuidedSetup(unittest.TestCase):
                         "locked": "0",
                         "pin": "1",
                         "keys": "0",
+                        "status": "none",
                         "fps": [],
                     }
 
-            args = types.SimpleNamespace(
-                port=None, label="Test", require_uv=False, no_grant=False
-            )
+                def command(self, _line):
+                    return replies
+
+            args = types.SimpleNamespace(port=None, local_only=False, uid=None)
             with mock.patch.object(
                 fa, "store_dir", return_value=Path(tmp)
-            ), mock.patch.object(
-                fa.os, "geteuid", return_value=1000, create=True
-            ), mock.patch.object(
-                fa, "Flipper", FakeFlipper
-            ), mock.patch.object(
-                fa, "cmd_selftest"
-            ) as selftest_mock, mock.patch.object(
-                fa, "cmd_enroll"
-            ) as enroll_mock, mock.patch.object(
-                fa, "service_install", return_value={"state": "active"}
-            ) as install_mock:
-                fa.cmd_setup(args)
+            ), mock.patch.object(fa, "Flipper", FakeFlipper):
+                fa.store_save(uid, {"uid": uid, "fingerprint": fp})
+                fa.cmd_forget(args)
+                return fa.store_path(uid).exists()
 
-            selftest_mock.assert_called_once()
-            enroll_mock.assert_called_once()
-            install_mock.assert_called_once()
+    def test_forget_deletes_local_record_on_ok_not_found_and_no_keys(self):
+        for replies in (
+            [("ok", ["revoked"], {"n": "1", "left": "0"})],
+            [("error", ["not-found"], {})],
+            [("error", ["no-keys"], {})],
+        ):
+            self.assertFalse(self._run_forget(replies))
+
+    def test_forget_keeps_local_record_on_storage_error(self):
+        uid = "0123456789abcdef"
+        fp = "0011223344556677"
+        with tempfile.TemporaryDirectory() as tmp:
+
+            class FakeFlipper:
+                def __init__(self, _port=None):
+                    pass
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def info(self):
+                    return {
+                        "uid": uid,
+                        "locked": "0",
+                        "pin": "1",
+                        "keys": "1",
+                        "status": "ok",
+                        "fps": [fp],
+                    }
+
+                def command(self, _line):
+                    return [("error", ["storage"], {})]
+
+            args = types.SimpleNamespace(port=None, local_only=False, uid=None)
+            with mock.patch.object(
+                fa, "store_dir", return_value=Path(tmp)
+            ), mock.patch.object(fa, "Flipper", FakeFlipper):
+                fa.store_save(uid, {"uid": uid, "fingerprint": fp})
+                with self.assertRaises(fa.Fail):
+                    fa.cmd_forget(args)
+                self.assertTrue(fa.store_path(uid).exists())
 
 
 if __name__ == "__main__":

@@ -537,3 +537,193 @@ test("inline Retry button re-fetches releases without reload, guards concurrent 
       window.document.activeElement === $("main"),
   );
 });
+
+test("groups install actions, labels primary download rows, and collapses advanced files into native disclosure", async () => {
+  const rel = {
+    ...sampleRelease("flpw-008"),
+    name: "Flipware flpw-008",
+    assets: [
+      {
+        name: "SHA256SUMS",
+        size: 512,
+        url: "https://github.com/calvingunther66/flipware/releases/download/flpw-008/SHA256SUMS",
+      },
+      {
+        name: "flipper-z-f7-sdk-flpw-008.zip",
+        size: 4194304,
+        url: "https://github.com/calvingunther66/flipware/releases/download/flpw-008/flipper-z-f7-sdk-flpw-008.zip",
+      },
+      {
+        name: "flipper-z-f7-full-flpw-008.dfu",
+        size: 838861,
+        url: "https://github.com/calvingunther66/flipware/releases/download/flpw-008/flipper-z-f7-full-flpw-008.dfu",
+      },
+      {
+        name: "flipware-vgm-flpw-008.uf2",
+        size: 524288,
+        url: "https://github.com/calvingunther66/flipware/releases/download/flpw-008/flipware-vgm-flpw-008.uf2",
+      },
+      {
+        name: "flipper-z-f7-update-flpw-008.zip",
+        size: 3670016,
+        url: "https://github.com/calvingunther66/flipware/releases/download/flpw-008/flipper-z-f7-update-flpw-008.zip",
+      },
+      {
+        name: "flipper-z-f7-update-flpw-008.tgz",
+        size: 3460301,
+        url: "https://github.com/calvingunther66/flipware/releases/download/flpw-008/flipper-z-f7-update-flpw-008.tgz",
+      },
+    ],
+  };
+
+  const { $ } = await openPage(async (url) => {
+    if (url === "/api/releases?view=releases") {
+      return Response.json({ releases: [rel] });
+    }
+    return new Response("{}", { status: 404 });
+  });
+  await until(() => $("releases").getAttribute("aria-busy") === null, "grouped release load");
+
+  const card = $("releases").querySelector("article.release");
+  const actionsBar = card.querySelector(".release-actions");
+  assert.ok(actionsBar, "renders top install action bar");
+  assert.deepEqual(
+    [...actionsBar.querySelectorAll("a")].map((a) => a.textContent),
+    ["Install in browser", "Install on Mobile (Bluetooth)", "Open VGM Viewer", "On GitHub"],
+  );
+  assert.equal(
+    actionsBar.querySelector('a[data-cta="release_install"]').classList.contains("primary"),
+    true,
+  );
+  assert.ok(actionsBar.querySelector('a[data-cta="release_install_mobile"]'));
+  assert.ok(actionsBar.querySelector('a[data-cta="release_vgm_viewer"]'));
+  assert.ok(actionsBar.querySelector("a.release-github-link"));
+
+  const primaryList = card.querySelector(".assets > .release-downloads");
+  assert.ok(primaryList, "renders primary manual downloads list");
+  const primaryRows = [...primaryList.querySelectorAll(".release-download-row")];
+  assert.equal(primaryRows.length, 3);
+  assert.deepEqual(
+    primaryRows.map((row) => ({
+      title: row.querySelector(".release-download-title").textContent,
+      desc: row.querySelector(".release-download-desc").textContent,
+      btn: row.querySelector("a.release-download-btn").textContent,
+    })),
+    [
+      {
+        title: "qFlipper update (.tgz)",
+        desc: "Install over USB with the qFlipper desktop app",
+        btn: "flipper-z-f7-update-flpw-008.tgz (3.3 MB)",
+      },
+      {
+        title: "SD card update (.zip)",
+        desc: "Copy to your SD card to update without a computer app",
+        btn: "flipper-z-f7-update-flpw-008.zip (3.5 MB)",
+      },
+      {
+        title: "Video Game Module firmware (.uf2)",
+        desc: "Firmware for HDMI and USB desktop streaming",
+        btn: "flipware-vgm-flpw-008.uf2 (0.5 MB)",
+      },
+    ],
+  );
+
+  const details = card.querySelector("details.release-advanced");
+  assert.ok(details, "renders native details disclosure for advanced files");
+  assert.equal(details.open, false, "advanced disclosure is collapsed by default");
+  assert.equal(
+    details.querySelector(".release-advanced-title").textContent,
+    "Advanced files and checksums (3)",
+  );
+  assert.equal(
+    details.querySelector(".release-advanced-preview").textContent,
+    "Recovery .dfu, App SDK, SHA256SUMS",
+  );
+
+  const advancedRows = [...details.querySelectorAll(".release-download-row")];
+  assert.equal(advancedRows.length, 3);
+  assert.deepEqual(
+    advancedRows.map((row) => ({
+      title: row.querySelector(".release-download-title").textContent,
+      btn: row.querySelector("a.release-download-btn").textContent,
+    })),
+    [
+      {
+        title: "Recovery image (.dfu)",
+        btn: "flipper-z-f7-full-flpw-008.dfu (0.8 MB)",
+      },
+      {
+        title: "App SDK (.zip)",
+        btn: "flipper-z-f7-sdk-flpw-008.zip (4.0 MB)",
+      },
+      {
+        title: "Checksums (SHA256SUMS)",
+        btn: "SHA256SUMS",
+      },
+    ],
+  );
+  assert.equal(
+    advancedRows[2].querySelector("a.release-download-btn").getAttribute("aria-label"),
+    "SHA256SUMS for Flipware flpw-008",
+  );
+});
+
+test("omits advanced disclosure when a release has no advanced files and routes unrecognized qualifying assets into advanced disclosure", async () => {
+  const simpleRel = sampleRelease("flpw-001");
+  simpleRel.assets.push({
+    name: "flipper-z-f7-update-flpw-001.zip",
+    size: 2097152,
+    url: "https://github.com/calvingunther66/flipware/releases/download/flpw-001/flipper-z-f7-update-flpw-001.zip",
+  });
+
+  const extraRel = sampleRelease("flpw-009");
+  extraRel.assets.push(
+    {
+      name: "flipper-z-any-scripts-flpw-009.tgz",
+      size: 209715,
+      url: "https://github.com/calvingunther66/flipware/releases/download/flpw-009/flipper-z-any-scripts-flpw-009.tgz",
+    },
+    {
+      name: "extra-tools-flpw-009.zip",
+      size: 524288,
+      url: "https://github.com/calvingunther66/flipware/releases/download/flpw-009/extra-tools-flpw-009.zip",
+    },
+  );
+
+  const { $ } = await openPage(async (url) => {
+    if (url === "/api/releases?view=releases") {
+      return Response.json({ releases: [extraRel, simpleRel] });
+    }
+    return new Response("{}", { status: 404 });
+  });
+  await until(() => $("releases").getAttribute("aria-busy") === null, "edge-case releases load");
+
+  const cards = [...$("releases").querySelectorAll("article.release")];
+  assert.equal(cards.length, 2);
+
+  // extraRel: only the update .tgz is primary; unrecognized .tgz/.zip go to advanced disclosure
+  const extraPrimary = cards[0].querySelectorAll(
+    ".assets > .release-downloads .release-download-row",
+  );
+  assert.equal(extraPrimary.length, 1);
+  const extraDetails = cards[0].querySelector("details.release-advanced");
+  assert.ok(extraDetails, "routes unrecognized qualifying assets into advanced disclosure");
+  assert.equal(
+    extraDetails.querySelector(".release-advanced-title").textContent,
+    "Advanced files and checksums (2)",
+  );
+  const extraAdvancedLinks = [...extraDetails.querySelectorAll("a.release-download-btn")].map(
+    (a) => a.textContent,
+  );
+  assert.deepEqual(extraAdvancedLinks, [
+    "flipper-z-any-scripts-flpw-009.tgz (0.2 MB)",
+    "extra-tools-flpw-009.zip (0.5 MB)",
+  ]);
+
+  // simpleRel: no advanced files -> disclosure omitted cleanly
+  assert.equal(cards[1].querySelector("details.release-advanced"), null);
+  assert.equal(
+    cards[1].querySelectorAll(".assets > .release-downloads .release-download-row").length,
+    2,
+  );
+});
