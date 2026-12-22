@@ -68,6 +68,8 @@ void u2f_scene_menu_on_enter(void* context) {
         app->submenu, "Reset legacy U2F key", MenuResetLegacyU2f, u2f_scene_menu_callback, app);
     submenu_add_item(app->submenu, "About", MenuAbout, u2f_scene_menu_callback, app);
 
+    submenu_set_selected_item(
+        app->submenu, scene_manager_get_scene_state(app->scene_manager, U2fSceneMenu));
     view_dispatcher_switch_to_view(app->view_dispatcher, U2fAppViewSubmenu);
     if(app->fido2_engine && !fido2_engine_get_warning_seen(app->fido2_engine)) {
         scene_manager_next_scene(app->scene_manager, U2fSceneWarning);
@@ -79,18 +81,29 @@ bool u2f_scene_menu_on_event(void* context, SceneManagerEvent event) {
     if(event.type == SceneManagerEventTypeCustom) {
         switch(event.event) {
         case MenuPasskeys:
+            scene_manager_set_scene_state(app->scene_manager, U2fSceneMenu, MenuPasskeys);
             scene_manager_next_scene(app->scene_manager, U2fScenePasskeys);
             return true;
         case MenuPin:
+            scene_manager_set_scene_state(app->scene_manager, U2fSceneMenu, MenuPin);
             scene_manager_next_scene(app->scene_manager, U2fScenePin);
             return true;
         case MenuUvPin:
+            scene_manager_set_scene_state(app->scene_manager, U2fSceneMenu, MenuUvPin);
             scene_manager_next_scene(app->scene_manager, U2fSceneUvPin);
             return true;
         case MenuAlwaysUv:
+            scene_manager_set_scene_state(app->scene_manager, U2fSceneMenu, MenuAlwaysUv);
             if(app->fido2_engine) {
-                fido2_engine_set_always_uv(
-                    app->fido2_engine, !fido2_engine_get_always_uv(app->fido2_engine));
+                bool always_uv = fido2_engine_get_always_uv(app->fido2_engine);
+                bool has_pin = fido2_pin_is_set(&app->fido2_engine->pin) ||
+                               fido2_uv_pin_is_set(&app->fido2_engine->pin);
+                if(!always_uv && !has_pin) {
+                    app->pending_always_uv = true;
+                    scene_manager_next_scene(app->scene_manager, U2fScenePin);
+                    return true;
+                }
+                fido2_engine_set_always_uv(app->fido2_engine, !always_uv);
                 submenu_change_item_label(
                     app->submenu,
                     MenuAlwaysUv,
@@ -99,14 +112,17 @@ bool u2f_scene_menu_on_event(void* context, SceneManagerEvent event) {
             }
             return true;
         case MenuDeletePasskeys:
+            scene_manager_set_scene_state(app->scene_manager, U2fSceneMenu, MenuDeletePasskeys);
             app->reset_mode = U2fResetModePasskeys;
             scene_manager_next_scene(app->scene_manager, U2fSceneReset);
             return true;
         case MenuResetLegacyU2f:
+            scene_manager_set_scene_state(app->scene_manager, U2fSceneMenu, MenuResetLegacyU2f);
             app->reset_mode = U2fResetModeLegacyKey;
             scene_manager_next_scene(app->scene_manager, U2fSceneReset);
             return true;
         case MenuAbout:
+            scene_manager_set_scene_state(app->scene_manager, U2fSceneMenu, MenuAbout);
             scene_manager_next_scene(app->scene_manager, U2fSceneAbout);
             return true;
         default:
