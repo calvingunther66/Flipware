@@ -683,6 +683,30 @@ test("centralized @media (forced-colors: active) styles progress bars, indicator
   );
   assert.match(paintFocusRule[1], /outline:\s*2px solid Highlight(?:\s*!important)?;/);
   assert.match(paintFocusRule[1], /outline-offset:\s*3px(?:\s*!important)?;/);
+
+  // Live screen container, modal screen, overlay, and bezel focus ring.
+  const lcdBezelFocusRule = block.match(/\.lcd-bezel:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(
+    lcdBezelFocusRule,
+    "forced-colors should preserve Highlight focus outline on .lcd-bezel:focus-visible",
+  );
+  assert.match(lcdBezelFocusRule[1], /outline:\s*2px solid Highlight;/);
+  assert.match(lcdBezelFocusRule[1], /outline-offset:\s*2px;/);
+
+  const lcdScreenRule = block.match(
+    /\.lcd-screen,\s*\.lcd-screen\[data-lcd-theme\],\s*\.lcd-screen\.live-modal-screen\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    lcdScreenRule,
+    "forced-colors should style .lcd-screen, .lcd-screen[data-lcd-theme], and .lcd-screen.live-modal-screen",
+  );
+  assert.match(lcdScreenRule[1], /background-color:\s*Canvas;/);
+  assert.match(lcdScreenRule[1], /border-color:\s*CanvasText;/);
+
+  const lcdOverlayRule = block.match(/\.lcd-overlay\s*\{([^}]*)\}/);
+  assert.ok(lcdOverlayRule, "forced-colors should style .lcd-overlay with system colors");
+  assert.match(lcdOverlayRule[1], /background-color:\s*Canvas;/);
+  assert.match(lcdOverlayRule[1], /color:\s*CanvasText;/);
 });
 
 function parseRgba(value) {

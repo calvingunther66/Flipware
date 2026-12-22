@@ -13,6 +13,9 @@ import {
   decodeFrameToRgba,
   renderScreenFrame,
   exportScaledPngBlob,
+  parseCssColorToRgba,
+  isForcedColorsActive,
+  resolveForcedColorsPalette,
 } from "../public/js/flipper/screen.js";
 import {
   LONG_PRESS_MS,
@@ -1607,6 +1610,283 @@ test("LCD theme persists in localStorage under flipware_lcd_theme and falls back
   }
 });
 
+test("decodeFrameToRgba fills optional RGBA background and keeps transparent default when omitted", () => {
+  const frame = new Uint8Array(FRAME_BYTES);
+  frame[0] = 0x01; // pixel (0, 0) active
+
+  // Default behavior: inactive pixel (1, 0) is transparent [0, 0, 0, 0].
+  const defaultOut = decodeFrameToRgba(frame, SCREEN_ORIENTATION.HORIZONTAL);
+  assert.deepEqual([...defaultOut.rgba.slice(0, 4)], [0x11, 0x11, 0x11, 0xff]);
+  assert.deepEqual([...defaultOut.rgba.slice(4, 8)], [0, 0, 0, 0]);
+
+  // Explicit RGBA background fills inactive pixels while active pixels use ink.
+  const forcedOut = decodeFrameToRgba(
+    frame,
+    SCREEN_ORIENTATION.HORIZONTAL,
+    null,
+    [255, 255, 255, 255],
+    [16, 24, 32, 255],
+  );
+  assert.deepEqual([...forcedOut.rgba.slice(0, 4)], [255, 255, 255, 255]);
+  assert.deepEqual([...forcedOut.rgba.slice(4, 8)], [16, 24, 32, 255]);
+
+  // Reusing the same output buffer without bg resets inactive pixels back to transparent.
+  decodeFrameToRgba(
+    frame,
+    SCREEN_ORIENTATION.HORIZONTAL,
+    forcedOut.rgba,
+    LCD_THEMES.monochrome.ink,
+  );
+  assert.deepEqual([...forcedOut.rgba.slice(0, 4)], [0x11, 0x11, 0x11, 0xff]);
+  assert.deepEqual([...forcedOut.rgba.slice(4, 8)], [0, 0, 0, 0]);
+});
+
+test("parseCssColorToRgba and resolveForcedColorsPalette parse system colors and fall back safely", () => {
+  assert.deepEqual(parseCssColorToRgba("rgb(255, 255, 255)"), [255, 255, 255, 255]);
+  assert.deepEqual(parseCssColorToRgba("rgba(10, 20, 30, 0.5)"), [10, 20, 30, 128]);
+  assert.deepEqual(parseCssColorToRgba("rgb(12 34 56 / 100%)"), [12, 34, 56, 255]);
+  assert.deepEqual(parseCssColorToRgba("#0f8"), [0, 255, 136, 255]);
+  assert.equal(parseCssColorToRgba("CanvasText"), null);
+  assert.equal(parseCssColorToRgba("Canvas"), null);
+  assert.equal(parseCssColorToRgba(""), null);
+
+  const dom = new JSDOM("<!doctype html><body></body>", {
+    url: "https://flipware-fw.dev/update/",
+  });
+  const { window } = dom;
+  let forcedActive = false;
+  let prefersDark = false;
+  window.matchMedia = (query) => ({
+    media: query,
+    matches:
+      query === "(forced-colors: active)"
+        ? forcedActive
+        : query === "(prefers-color-scheme: dark)"
+          ? prefersDark
+          : false,
+  });
+
+  try {
+    assert.equal(isForcedColorsActive(window), false);
+    assert.equal(resolveForcedColorsPalette(window.document, window), null);
+
+    // When forced-colors is active with computed rgb() values, resolver uses them.
+    forcedActive = true;
+    const origGetComputedStyle = window.getComputedStyle;
+    window.getComputedStyle = (el) => {
+      if (el?.style?.visibility === "hidden" && el?.style?.pointerEvents === "none") {
+        return { color: "rgb(255, 255, 0)", backgroundColor: "rgb(0, 0, 128)" };
+      }
+      return origGetComputedStyle.call(window, el);
+    };
+    const resolved = resolveForcedColorsPalette(window.document, window);
+    assert.deepEqual(resolved, {
+      ink: [255, 255, 0, 255],
+      bg: [0, 0, 128, 255],
+      bgCss: "rgb(0, 0, 128)",
+    });
+
+    // When getComputedStyle returns unparsed system keywords (minimal DOMs), fall back safely.
+    window.getComputedStyle = () => ({ color: "CanvasText", backgroundColor: "Canvas" });
+    prefersDark = true;
+    assert.deepEqual(resolveForcedColorsPalette(window.document, window), {
+      ink: [255, 255, 255, 255],
+      bg: [0, 0, 0, 255],
+      bgCss: "rgb(0, 0, 0)",
+    });
+
+    prefersDark = false;
+    assert.deepEqual(resolveForcedColorsPalette(window.document, window), {
+      ink: [0, 0, 0, 255],
+      bg: [255, 255, 255, 255],
+      bgCss: "rgb(255, 255, 255)",
+    });
+  } finally {
+    window.close();
+  }
+});
+
+test("createLiveScreenController adapts inline/modal canvases and PNG export to forced-colors changes and cleans up listeners", async () => {
+  const dom = new JSDOM(
+    `<!doctype html><body>
+      <div class="lcd-screen"><canvas id="screen" width="128" height="64"></canvas></div>
+      <button id="open-modal" type="button">Live screen</button>
+    </body>`,
+    { url: "https://flipware-fw.dev/update/" },
+  );
+  const { window } = dom;
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+    navigator: globalThis.navigator,
+    ClipboardItem: globalThis.ClipboardItem,
+  };
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+  const fillCalls = [];
+  const restoreCanvas = installMockCanvas(window, { fillCalls });
+
+  const mediaState = {
+    "(forced-colors: active)": false,
+    "(prefers-color-scheme: dark)": false,
+  };
+  const listenersByQuery = new Map();
+  const mqlByQuery = new Map();
+  window.matchMedia = (query) => {
+    if (!mqlByQuery.has(query)) {
+      const listeners = new Set();
+      listenersByQuery.set(query, listeners);
+      mqlByQuery.set(query, {
+        media: query,
+        get matches() {
+          return Boolean(mediaState[query]);
+        },
+        addEventListener(type, fn) {
+          if (type === "change") listeners.add(fn);
+        },
+        removeEventListener(type, fn) {
+          if (type === "change") listeners.delete(fn);
+        },
+      });
+    }
+    return mqlByQuery.get(query);
+  };
+
+  let systemInk = "rgb(255, 255, 255)";
+  let systemBg = "rgb(0, 0, 0)";
+  const origGetComputedStyle = window.getComputedStyle;
+  window.getComputedStyle = (el) => {
+    if (el?.style?.visibility === "hidden" && el?.style?.pointerEvents === "none") {
+      return { color: systemInk, backgroundColor: systemBg };
+    }
+    return origGetComputedStyle.call(window, el);
+  };
+
+  let screenCb = null;
+  const fakeSession = {
+    closed: false,
+    onScreenFrame: (cb) => {
+      screenCb = cb;
+      return () => {
+        screenCb = null;
+      };
+    },
+    startScreenStream: async () => {},
+    stopScreenStream: async () => {},
+    sendInputEvent: async () => {},
+  };
+
+  let clickedHref = null;
+  const origClick = window.HTMLAnchorElement.prototype.click;
+  window.HTMLAnchorElement.prototype.click = function () {
+    clickedHref = this.href;
+  };
+
+  const clipboardWrites = [];
+  Object.defineProperty(globalThis, "navigator", {
+    value: {
+      clipboard: {
+        write: async (items) => {
+          clipboardWrites.push(items);
+        },
+      },
+    },
+    configurable: true,
+  });
+  globalThis.ClipboardItem = class FakeClipboardItem {
+    constructor(data) {
+      this.data = data;
+    }
+  };
+
+  const inlineCanvas = window.document.getElementById("screen");
+  const openBtn = window.document.getElementById("open-modal");
+  const remote = createLiveScreenController({
+    autoStream: true,
+    inlineCanvas,
+    triggerBtn: openBtn,
+  });
+
+  const emitMediaChange = (query) => {
+    for (const fn of [...(listenersByQuery.get(query) || [])]) {
+      fn({ matches: mediaState[query], media: query });
+    }
+  };
+
+  try {
+    assert.equal(listenersByQuery.get("(forced-colors: active)")?.size, 1);
+    assert.equal(listenersByQuery.get("(prefers-color-scheme: dark)")?.size, 1);
+
+    await remote.attachSession(fakeSession);
+    await remote.openModal(openBtn);
+    const modalCanvas = remote.modal.querySelector(".live-modal-canvas");
+
+    const frame = new Uint8Array(FRAME_BYTES);
+    frame[0] = 0x01; // pixel (0, 0) active; pixel (1, 0) inactive
+    screenCb({ data: frame, orientation: SCREEN_ORIENTATION.HORIZONTAL });
+
+    // Normal mode: dark monochrome ink over transparent inactive pixels.
+    assert.deepEqual([...inlineCanvas.__lastImageData.data.slice(0, 4)], [0x11, 0x11, 0x11, 0xff]);
+    assert.deepEqual([...inlineCanvas.__lastImageData.data.slice(4, 8)], [0, 0, 0, 0]);
+    assert.deepEqual([...modalCanvas.__lastImageData.data.slice(0, 4)], [0x11, 0x11, 0x11, 0xff]);
+    assert.deepEqual([...modalCanvas.__lastImageData.data.slice(4, 8)], [0, 0, 0, 0]);
+
+    // Enable dark forced-colors dynamically: both canvases re-render with CanvasText on Canvas.
+    mediaState["(forced-colors: active)"] = true;
+    mediaState["(prefers-color-scheme: dark)"] = true;
+    systemInk = "rgb(255, 255, 255)";
+    systemBg = "rgb(10, 12, 14)";
+    emitMediaChange("(forced-colors: active)");
+
+    assert.deepEqual([...inlineCanvas.__lastImageData.data.slice(0, 4)], [255, 255, 255, 255]);
+    assert.deepEqual([...inlineCanvas.__lastImageData.data.slice(4, 8)], [10, 12, 14, 255]);
+    assert.deepEqual([...modalCanvas.__lastImageData.data.slice(0, 4)], [255, 255, 255, 255]);
+    assert.deepEqual([...modalCanvas.__lastImageData.data.slice(4, 8)], [10, 12, 14, 255]);
+
+    // savePng and copyPng use the opaque resolved Canvas background in forced-colors mode.
+    remote.savePng(inlineCanvas);
+    assert.ok(clickedHref);
+    assert.equal(fillCalls.at(-1)?.fillStyle, "rgb(10, 12, 14)");
+
+    const copied = await remote.copyPng(modalCanvas);
+    assert.equal(copied, true);
+    assert.equal(clipboardWrites.length, 1);
+    assert.equal(fillCalls.at(-1)?.fillStyle, "rgb(10, 12, 14)");
+
+    // Switch to light forced-colors theme without reload: canvases re-render immediately.
+    mediaState["(prefers-color-scheme: dark)"] = false;
+    systemInk = "rgb(0, 0, 0)";
+    systemBg = "rgb(255, 250, 239)";
+    emitMediaChange("(prefers-color-scheme: dark)");
+
+    assert.deepEqual([...inlineCanvas.__lastImageData.data.slice(0, 4)], [0, 0, 0, 255]);
+    assert.deepEqual([...inlineCanvas.__lastImageData.data.slice(4, 8)], [255, 250, 239, 255]);
+    assert.deepEqual([...modalCanvas.__lastImageData.data.slice(0, 4)], [0, 0, 0, 255]);
+    assert.deepEqual([...modalCanvas.__lastImageData.data.slice(4, 8)], [255, 250, 239, 255]);
+
+    // Disable forced-colors: restores normal LCD theme rendering.
+    mediaState["(forced-colors: active)"] = false;
+    emitMediaChange("(forced-colors: active)");
+    assert.deepEqual([...inlineCanvas.__lastImageData.data.slice(0, 4)], [0x11, 0x11, 0x11, 0xff]);
+    assert.deepEqual([...inlineCanvas.__lastImageData.data.slice(4, 8)], [0, 0, 0, 0]);
+
+    // destroy() removes all media query listeners.
+    remote.destroy();
+    assert.equal(listenersByQuery.get("(forced-colors: active)")?.size, 0);
+    assert.equal(listenersByQuery.get("(prefers-color-scheme: dark)")?.size, 0);
+  } finally {
+    window.HTMLAnchorElement.prototype.click = origClick;
+    restoreCanvas();
+    remote.destroy();
+    window.close();
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.HTMLElement = prev.HTMLElement;
+    Object.defineProperty(globalThis, "navigator", { value: prev.navigator, configurable: true });
+    globalThis.ClipboardItem = prev.ClipboardItem;
+  }
+});
+
 test("normalizeLcdTheme rejects prototype keys via Object.hasOwn and falls back to monochrome", () => {
   for (const theme of Object.keys(LCD_THEMES)) {
     assert.equal(normalizeLcdTheme(theme), theme);
@@ -1615,3 +1895,4 @@ test("normalizeLcdTheme rejects prototype keys via Object.hasOwn and falls back 
     assert.equal(normalizeLcdTheme(protoKey), DEFAULT_LCD_THEME, protoKey);
   }
 });
+

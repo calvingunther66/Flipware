@@ -4910,6 +4910,23 @@ dialog.modal.app-detail-modal {
     outline: 2px solid Highlight !important;
     outline-offset: 3px !important;
   }
+
+  .lcd-bezel:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .lcd-screen,
+  .lcd-screen[data-lcd-theme],
+  .lcd-screen.live-modal-screen {
+    background-color: Canvas;
+    border-color: CanvasText;
+  }
+
+  .lcd-overlay {
+    background-color: Canvas;
+    color: CanvasText;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
