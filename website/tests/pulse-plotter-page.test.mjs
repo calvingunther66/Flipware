@@ -884,6 +884,124 @@ test("/pulse-plotter/ exposes all 8 modulations, adapts field labels/hints, and 
   }
 });
 
+test("/pulse-plotter/ decodes, plots, and slices local binary RIFL .ask.raw captures", async () => {
+  const riflBytes = makeRiflBytes({
+    frequency: 125000,
+    dutyCycle: 0.5,
+    pairs: [
+      [350, 1050],
+      [1050, 350],
+      [350, 1050],
+      [1050, 350],
+      [1050, 350],
+      [350, 1050],
+      [350, 1050],
+      [1050, 350],
+    ],
+  });
+
+  const { dom, window, $ } = await openPlotterPage();
+  try {
+    const ev = new window.Event("drop", { bubbles: true, cancelable: true });
+    ev.dataTransfer = { files: [makeFakeFile("em4100.ask.raw", riflBytes)] };
+    $("plotter-dropzone").dispatchEvent(ev);
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal($("plotter-error").textContent, "");
+    assert.equal($("plotter-workspace").hidden, false);
+    assert.equal($("plotter-file-name").textContent, "em4100.ask.raw");
+    assert.match($("plotter-file-meta").textContent, /Binary RIFL/);
+    assert.match($("waveform-meta").textContent, /ASK RAW · RIFL · 125 kHz · 50% duty · 16 pulses/);
+    assert.equal($("slicer-binary").querySelector("code").textContent, "01011001");
+    assert.equal($("slicer-hex").querySelector("code").textContent, "59");
+    assert.equal($("stat-pulses").textContent, "16");
+
+    // Malformed RIFL file shows empty waveform state without throwing
+    const badRifl = makeRiflBytes({ version: 99, pairs: [[350, 1050]] });
+    const badEv = new window.Event("drop", { bubbles: true, cancelable: true });
+    badEv.dataTransfer = { files: [makeFakeFile("corrupt.ask.raw", badRifl)] };
+    $("plotter-dropzone").dispatchEvent(badEv);
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal($("plotter-error").textContent, "");
+    assert.match($("waveform-empty").textContent, /Unsupported RIFL version/i);
+    assert.match($("plotter-status").textContent, /does not contain valid RIFL pulse timings/i);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("/pulse-plotter/ accepts base64 binary RIFL handoff and rejects non-RIFL binary or invalid base64 handoffs", async () => {
+  const riflBytes = makeRiflBytes({
+    frequency: 125000,
+    dutyCycle: 0.5,
+    pairs: [
+      [350, 1050],
+      [1050, 350],
+      [350, 1050],
+      [1050, 350],
+    ],
+  });
+  const base64 = Buffer.from(riflBytes).toString("base64");
+
+  const validPage = await openPlotterPage({
+    handoff: {
+      filename: "card.psk.raw",
+      path: "/ext/lfrfid/card.psk.raw",
+      base64,
+      encoding: "base64",
+      source: "files",
+    },
+  });
+  try {
+    assert.equal(validPage.window.sessionStorage.getItem(PLOTTER_HANDOFF_KEY), null);
+    assert.equal(validPage.$("plotter-workspace").hidden, false);
+    assert.equal(validPage.$("plotter-file-name").textContent, "/ext/lfrfid/card.psk.raw");
+    assert.equal(validPage.$("plotter-file-source").textContent, "From File Manager");
+    assert.match(validPage.$("plotter-file-meta").textContent, /Binary RIFL/);
+    assert.match(
+      validPage.$("waveform-meta").textContent,
+      /PSK RAW · RIFL · 125 kHz · 50% duty · 8 pulses/,
+    );
+  } finally {
+    validPage.dom.window.close();
+  }
+
+  // Non-RIFL binary base64 payload with NUL bytes is rejected
+  const nonRiflPage = await openPlotterPage({
+    handoff: {
+      filename: "junk.ask.raw",
+      base64: Buffer.from([0x01, 0x00, 0x02, 0x03]).toString("base64"),
+      encoding: "base64",
+      source: "files",
+    },
+  });
+  try {
+    assert.match(nonRiflPage.$("plotter-error").textContent, /binary file detected/i);
+    assert.equal(nonRiflPage.$("plotter-workspace").hidden, true);
+  } finally {
+    nonRiflPage.dom.window.close();
+  }
+
+  // Invalid base64 payload fails cleanly
+  const invalidB64Page = await openPlotterPage({
+    handoff: {
+      filename: "broken.ask.raw",
+      base64: "!!!not-valid-base64!!!",
+      encoding: "base64",
+      source: "files",
+    },
+  });
+  try {
+    assert.match(
+      invalidB64Page.$("plotter-error").textContent,
+      /Could not decode binary signal payload/i,
+    );
+  } finally {
+    invalidB64Page.dom.window.close();
+  }
+});
+
 test("/pulse-plotter/ disables #slicer-long for single-clock modulations, re-slices on modulation change, and preserves shortUs > leftover longUs", async () => {
   const SINGLE_CLOCK_SUB = [
     "Filetype: Flipper SubGhz RAW File",
@@ -992,3 +1110,40 @@ test("/pulse-plotter/ disables #slicer-long for single-clock modulations, re-sli
     dom.window.close();
   }
 });
+
+function encodeVarintUint32(value) {
+  const out = [];
+  let v = value >>> 0;
+  while (v >= 0x80) {
+    out.push((v & 0x7f) | 0x80);
+    v >>>= 7;
+  }
+  out.push(v);
+  return out;
+}
+
+function makeRiflBytes({
+  version = 1,
+  frequency = 125000,
+  dutyCycle = 0.5,
+  maxBufferSize = 1024,
+  pairs = [],
+} = {}) {
+  const payload = [];
+  for (const [h, l] of pairs) {
+    payload.push(...encodeVarintUint32(h), ...encodeVarintUint32(l));
+  }
+  const out = new Uint8Array(20 + (payload.length ? 4 + payload.length : 0));
+  const view = new DataView(out.buffer);
+  view.setUint32(0, 0x4c464952, true);
+  view.setUint32(4, version, true);
+  view.setFloat32(8, frequency, true);
+  view.setFloat32(12, dutyCycle, true);
+  view.setUint32(16, maxBufferSize, true);
+  if (payload.length) {
+    view.setUint32(20, payload.length, true);
+    out.set(payload, 24);
+  }
+  return out;
+}
+

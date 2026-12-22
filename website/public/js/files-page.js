@@ -31,6 +31,7 @@ import { createConfirmModal } from "./flipper/confirm-modal.js";
 import { createLiveScreenController } from "./flipper/remote.js";
 import {
   isInspectableSignalFile,
+  isRiflBinary,
   parseSignalFile,
   createWaveformViewer,
 } from "./flipper/signal-preview.js";
@@ -1824,9 +1825,13 @@ function showPlotterPrompt() {
 
 function downloadEditorCopy() {
   if (!state.editor || state.busy) return;
-  const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
-  const bytes = textEncoder.encode(text);
-  triggerDownload(bytes, state.editor.entry.name, "text/plain;charset=utf-8");
+  if (state.editor.rawBytes) {
+    triggerDownload(state.editor.rawBytes, state.editor.entry.name, "application/octet-stream");
+  } else {
+    const text = state.editor.editable ? $("editor-textarea").value : state.editor.originalText;
+    const bytes = textEncoder.encode(text);
+    triggerDownload(bytes, state.editor.entry.name, "text/plain;charset=utf-8");
+  }
   clearEditorError();
   setStatus("editor-status", `Downloaded local copy as ${state.editor.entry.name}.`, "ok");
 }
@@ -1850,18 +1855,28 @@ async function copyEditorText() {
   return false;
 }
 
-function handoffToPulsePlotter({ filename, path, text, bypassUnloadGuard = false }) {
+function bytesToBase64(bytes) {
+  const CHUNK = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
+function handoffToPulsePlotter({ filename, path, text, bytes = null, bypassUnloadGuard = false }) {
   try {
-    window.sessionStorage.setItem(
-      PLOTTER_HANDOFF_KEY,
-      JSON.stringify({ filename, path, text, source: "files" }),
-    );
+    const payload =
+      bytes instanceof Uint8Array
+        ? { filename, path, base64: bytesToBase64(bytes), encoding: "base64", source: "files" }
+        : { filename, path, text, source: "files" };
+    window.sessionStorage.setItem(PLOTTER_HANDOFF_KEY, JSON.stringify(payload));
   } catch (err) {
-    setStatus(
-      "files-status",
-      `Could not hand off "${filename}" to Pulse Plotter: ${err && err.message ? err.message : "sessionStorage unavailable"}.`,
-      "bad",
-    );
+    const msg = `Could not hand off "${filename}" to Pulse Plotter: ${err && err.message ? err.message : "sessionStorage unavailable"}.`;
+    setStatus("files-status", msg, "bad");
+    if (state.editor) {
+      setStatus("editor-error", msg, "bad");
+    }
     return false;
   }
   if (bypassUnloadGuard) {
@@ -1889,6 +1904,7 @@ async function openEntryInPulsePlotter(entry) {
   }
 
   let loadedText = null;
+  let loadedBytes = null;
   await runBusy(async () => {
     setProgress(0, `Opening ${entry.name} for Pulse Plotter…`);
     const bytes = await state.session.readFile(fullPath, (received) => {
@@ -1903,7 +1919,8 @@ async function openEntryInPulsePlotter(entry) {
       );
       return;
     }
-    if (hasNulByte(bytes)) {
+    const rifl = isRiflBinary(bytes);
+    if (!rifl && hasNulByte(bytes)) {
       setStatus(
         "files-status",
         `Cannot open "${entry.name}" in Pulse Plotter: binary file detected (contains NUL bytes).`,
@@ -1911,9 +1928,17 @@ async function openEntryInPulsePlotter(entry) {
       );
       return;
     }
-    loadedText = new TextDecoder("utf-8").decode(bytes);
+    if (rifl) {
+      loadedBytes = bytes;
+    } else {
+      loadedText = new TextDecoder("utf-8").decode(bytes);
+    }
   });
 
+  if (loadedBytes !== null) {
+    handoffToPulsePlotter({ filename: entry.name, path: fullPath, bytes: loadedBytes });
+    return;
+  }
   if (loadedText === null) return;
   handoffToPulsePlotter({ filename: entry.name, path: fullPath, text: loadedText });
 }
@@ -1974,8 +1999,10 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
   }
 
   let loadedText = null;
+  let loadedBytes = null;
   let loadedBytesLen = 0;
   let isBinary = false;
+  let isRifl = false;
   await runBusy(async () => {
     setProgress(0, `Opening ${entry.name}…`);
     const bytes = await state.session.readFile(fullPath, (received) => {
@@ -1990,7 +2017,8 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
       );
       return;
     }
-    if (hasNulByte(bytes)) {
+    const rifl = isRiflBinary(bytes);
+    if (rifl || hasNulByte(bytes)) {
       if (!inspectable || editable) {
         setStatus(
           "files-status",
@@ -2000,6 +2028,8 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
         return;
       }
       isBinary = true;
+      isRifl = rifl;
+      loadedBytes = rifl ? bytes : null;
       loadedText = "";
       loadedBytesLen = bytes.length;
       return;
@@ -2018,10 +2048,12 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
     entry,
     fullPath,
     originalText: loadedText,
+    rawBytes: loadedBytes,
     dirty: false,
     editable: canEdit,
     inspectable,
     isBinary,
+    isRifl,
     inspectMode: focusWaveform,
     highlighted,
   };
@@ -2033,9 +2065,11 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
   clearEditorError();
   hidePlotterPrompt();
   if ($("editor-disconnect-banner")) $("editor-disconnect-banner").hidden = Boolean(state.session);
-  $("editor-meta").textContent = isBinary
-    ? `${formatBytes(loadedBytesLen)} · Binary`
-    : `${formatBytes(loadedBytesLen)} · UTF-8`;
+  $("editor-meta").textContent = isRifl
+    ? `${formatBytes(loadedBytesLen)} · Binary RIFL`
+    : isBinary
+      ? `${formatBytes(loadedBytesLen)} · Binary`
+      : `${formatBytes(loadedBytesLen)} · UTF-8`;
 
   const codeWrap = $("editor-code-wrap");
   if (codeWrap) codeWrap.hidden = !canEdit;
@@ -2043,13 +2077,15 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
   if (saveBtn) saveBtn.hidden = !canEdit;
 
   renderEditorHighlight(loadedText, entry.name, canEdit && highlighted);
-  const binaryMsg = isBinary
-    ? "Binary raw capture detected. Only text-encoded RAW_Data / IR raw pulse timings can be plotted inline."
-    : "";
-  updateEditorWaveform(loadedText, entry.name, {
+  const binaryMsg = isRifl
+    ? "Could not decode binary RIFL pulse timings from this file."
+    : isBinary
+      ? "Binary raw capture detected. Only text-encoded RAW_Data / IR raw pulse timings or binary RIFL captures can be plotted inline."
+      : "";
+  updateEditorWaveform(isRifl ? loadedBytes : loadedText, entry.name, {
     forceShow: focusWaveform,
     emptyMessage: binaryMsg,
-    canOpenPlotter: !isBinary,
+    canOpenPlotter: !isBinary || isRifl,
   });
 
   openDialog($("editor-dialog"));
@@ -2647,7 +2683,16 @@ function init() {
   const openPlotterBtn = $("waveform-open-plotter");
   if (openPlotterBtn) {
     openPlotterBtn.addEventListener("click", () => {
-      if (!state.editor || state.editor.isBinary) return;
+      if (!state.editor) return;
+      if (state.editor.isBinary) {
+        if (!state.editor.rawBytes) return;
+        handoffToPulsePlotter({
+          filename: state.editor.entry.name,
+          path: state.editor.fullPath,
+          bytes: state.editor.rawBytes,
+        });
+        return;
+      }
       if (state.editor.dirty) {
         showPlotterPrompt();
         return;

@@ -6,6 +6,7 @@ import { JSDOM } from "jsdom";
 
 import {
   isInspectableSignalFile,
+  isRiflBinary,
   parseSignalFile,
   buildPulseIndex,
   findPulseAtTime,
@@ -1427,4 +1428,173 @@ test("createWaveformViewer transfers focus to enabled sibling or canvas when con
   } finally {
     cleanup();
   }
+});
+
+function encodeVarintUint32(value) {
+  const out = [];
+  let v = value >>> 0;
+  while (v >= 0x80) {
+    out.push((v & 0x7f) | 0x80);
+    v >>>= 7;
+  }
+  out.push(v);
+  return out;
+}
+
+function buildRiflCapture({
+  version = 1,
+  frequency = 125000,
+  dutyCycle = 0.5,
+  maxBufferSize = 1024,
+  buffers = [],
+} = {}) {
+  const chunks = [];
+  let totalLen = 20;
+  for (const pairs of buffers) {
+    const raw = [];
+    for (const [high, low] of pairs) {
+      raw.push(...encodeVarintUint32(high), ...encodeVarintUint32(low));
+    }
+    const chunkBytes = Uint8Array.from(raw);
+    chunks.push(chunkBytes);
+    totalLen += 4 + chunkBytes.length;
+  }
+  const out = new Uint8Array(totalLen);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, 0x4c464952, true); // "RIFL"
+  view.setUint32(4, version, true);
+  view.setFloat32(8, frequency, true);
+  view.setFloat32(12, dutyCycle, true);
+  view.setUint32(16, maxBufferSize, true);
+  let offset = 20;
+  for (const chunk of chunks) {
+    view.setUint32(offset, chunk.length, true);
+    offset += 4;
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
+
+test("isRiflBinary matches 4-byte little-endian RIFL magic and rejects non-RIFL inputs", () => {
+  assert.equal(isRiflBinary(new Uint8Array([0x52, 0x49, 0x46, 0x4c])), true);
+  assert.equal(isRiflBinary(buildRiflCapture()), true);
+  assert.equal(isRiflBinary(new Uint8Array([0x52, 0x49, 0x46])), false);
+  assert.equal(isRiflBinary(new Uint8Array([0x4c, 0x46, 0x49, 0x52])), false);
+  assert.equal(isRiflBinary(new Uint8Array([0x00, 0x01, 0x02, 0x03])), false);
+  assert.equal(isRiflBinary("RIFL"), false);
+  assert.equal(isRiflBinary(null), false);
+});
+
+test("parseSignalFile decodes valid multi-buffer binary RIFL .ask.raw and .psk.raw captures", () => {
+  const askBytes = buildRiflCapture({
+    frequency: 125000,
+    dutyCycle: 0.5,
+    maxBufferSize: 512,
+    buffers: [
+      [
+        [64, 128],
+        [256, 512],
+      ],
+      [
+        [20000, 1024],
+        [300, 600],
+      ],
+    ],
+  });
+
+  const ask = parseSignalFile(askBytes, "em4100.ask.raw");
+  assert.equal(ask.kind, "ask.raw");
+  assert.equal(ask.protocol, "ASK RAW");
+  assert.equal(ask.isBinary, true);
+  assert.equal(ask.hasWaveform, true);
+  assert.equal(ask.frequencyHz, 125000);
+  assert.equal(ask.frequencyLabel, "125 kHz");
+  assert.equal(ask.dutyCycle, 0.5);
+  assert.deepEqual(ask.pulses, [64, -128, 256, -512, 20000, -1024, 300, -600]);
+  assert.equal(ask.totalDurationUs, 64 + 128 + 256 + 512 + 20000 + 1024 + 300 + 600);
+  assert.equal(ask.metadataText, "ASK RAW · RIFL · 125 kHz · 50% duty · 8 pulses");
+  assert.equal(ask.signals.length, 1);
+
+  const pskBytes = buildRiflCapture({
+    frequency: 125000,
+    dutyCycle: 0.5,
+    buffers: [[[128, 256]]],
+  });
+  const psk = parseSignalFile(pskBytes, "indala.psk.raw");
+  assert.equal(psk.kind, "psk.raw");
+  assert.equal(psk.protocol, "PSK RAW");
+  assert.equal(psk.hasWaveform, true);
+  assert.deepEqual(psk.pulses, [128, -256]);
+
+  // Non-RIFL Uint8Array still decodes as UTF-8 text
+  const textBytes = new TextEncoder().encode("500 -500 1000 -500");
+  const textParsed = parseSignalFile(textBytes, "text.ask.raw");
+  assert.equal(textParsed.hasWaveform, true);
+  assert.deepEqual(textParsed.pulses, [500, -500, 1000, -500]);
+});
+
+test("parseSignalFile rejects malformed RIFL captures cleanly without throwing", () => {
+  // 1. Truncated header (< 20 bytes)
+  const shortHeader = new Uint8Array([0x52, 0x49, 0x46, 0x4c, 0x01, 0x00, 0x00, 0x00]);
+  const r1 = parseSignalFile(shortHeader, "short.ask.raw");
+  assert.equal(r1.hasWaveform, false);
+  assert.deepEqual(r1.pulses, []);
+  assert.match(r1.error, /Truncated RIFL header/i);
+
+  // 2. Unsupported version
+  const badVersion = buildRiflCapture({ version: 2, buffers: [[[100, 200]]] });
+  const r2 = parseSignalFile(badVersion, "v2.ask.raw");
+  assert.equal(r2.hasWaveform, false);
+  assert.match(r2.error, /Unsupported RIFL version/i);
+
+  // 3. buffer_size > max_buffer_size
+  const tooLargeBuf = buildRiflCapture({ maxBufferSize: 2, buffers: [[[300, 400]]] });
+  const r3 = parseSignalFile(tooLargeBuf, "bigbuf.ask.raw");
+  assert.equal(r3.hasWaveform, false);
+  assert.match(r3.error, /Invalid RIFL buffer size/i);
+
+  // 4. buffer_size > remaining bytes (truncated buffer body)
+  const valid = buildRiflCapture({ buffers: [[[300, 400]]] });
+  const truncatedBody = valid.subarray(0, valid.length - 1);
+  const r4 = parseSignalFile(truncatedBody, "truncbody.ask.raw");
+  assert.equal(r4.hasWaveform, false);
+  assert.match(r4.error, /Invalid RIFL buffer size/i);
+
+  // 5. Truncated buffer size prefix (< 4 bytes trailing)
+  const trailing = new Uint8Array(22);
+  trailing.set(buildRiflCapture().subarray(0, 20), 0);
+  trailing[20] = 0x04;
+  trailing[21] = 0x00;
+  const r5 = parseSignalFile(trailing, "truncprefix.ask.raw");
+  assert.equal(r5.hasWaveform, false);
+  assert.match(r5.error, /Truncated RIFL buffer size prefix/i);
+
+  // 6. Truncated varint sequence (continuation bit set at end of buffer)
+  const badVarint = new Uint8Array(20 + 4 + 2);
+  badVarint.set(buildRiflCapture({ maxBufferSize: 64 }).subarray(0, 20), 0);
+  new DataView(badVarint.buffer).setUint32(20, 2, true);
+  badVarint[24] = 0x40; // valid high = 64
+  badVarint[25] = 0x80; // unterminated low varint
+  const r6 = parseSignalFile(badVarint, "badvarint.ask.raw");
+  assert.equal(r6.hasWaveform, false);
+  assert.match(r6.error, /Malformed or truncated RIFL varint/i);
+
+  // 7. Incomplete varint pair (only 1 value in buffer)
+  const oddPair = new Uint8Array(20 + 4 + 1);
+  oddPair.set(buildRiflCapture({ maxBufferSize: 64 }).subarray(0, 20), 0);
+  new DataView(oddPair.buffer).setUint32(20, 1, true);
+  oddPair[24] = 0x40;
+  const r7 = parseSignalFile(oddPair, "oddpair.ask.raw");
+  assert.equal(r7.hasWaveform, false);
+  assert.match(r7.error, /Malformed or truncated RIFL varint/i);
+
+  // 8. Overlong varint (> 5 bytes / overflow)
+  const overlong = new Uint8Array(20 + 4 + 6);
+  overlong.set(buildRiflCapture({ maxBufferSize: 64 }).subarray(0, 20), 0);
+  new DataView(overlong.buffer).setUint32(20, 6, true);
+  overlong.set([0x80, 0x80, 0x80, 0x80, 0x80, 0x01], 24);
+  const r8 = parseSignalFile(overlong, "overlong.ask.raw");
+  assert.equal(r8.hasWaveform, false);
+  assert.match(r8.error, /Malformed or truncated RIFL varint/i);
 });

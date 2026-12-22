@@ -4365,6 +4365,111 @@ test("cancelling a full SD backup via #cancel-transfer-btn waits for in-flight R
   );
 });
 
+test("binary RIFL .ask.raw previews inline and hands off base64 to Pulse Plotter while non-RIFL binary is still rejected", async () => {
+  const encodeVarint = (value) => {
+    const out = [];
+    let v = value >>> 0;
+    while (v >= 0x80) {
+      out.push((v & 0x7f) | 0x80);
+      v >>>= 7;
+    }
+    out.push(v);
+    return out;
+  };
+  const payload = [
+    ...encodeVarint(350),
+    ...encodeVarint(1050),
+    ...encodeVarint(1050),
+    ...encodeVarint(350),
+  ];
+  const riflBytes = new Uint8Array(20 + 4 + payload.length);
+  const view = new DataView(riflBytes.buffer);
+  view.setUint32(0, 0x4c464952, true); // RIFL
+  view.setUint32(4, 1, true);
+  view.setFloat32(8, 125000, true);
+  view.setFloat32(12, 0.5, true);
+  view.setUint32(16, 512, true);
+  view.setUint32(20, payload.length, true);
+  riflBytes.set(payload, 24);
+
+  const nonRiflBytes = new Uint8Array([0x01, 0x00, 0x02, 0x03]);
+  const navigated = [];
+
+  const page = await openFilesPage({
+    seed: (f) => {
+      f.files.set("/ext/card.ask.raw", riflBytes);
+      f.files.set("/ext/junk.ask.raw", nonRiflBytes);
+    },
+  });
+  page.window.__navigateToPlotter = (url) => navigated.push(url);
+
+  const { $, window } = page;
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length === 2, "connected");
+
+  const rowFor = (name) =>
+    [...$("file-list").querySelectorAll("tr")].find((tr) => tr.textContent.includes(name));
+  const actionBtn = (row, label) =>
+    [...row.querySelectorAll("button.action-link")].find((b) => b.textContent === label);
+
+  // 1. Row action "Open in Pulse Plotter" on binary RIFL encodes base64 and navigates
+  actionBtn(rowFor("card.ask.raw"), "Open in Pulse Plotter").click();
+  await until(() => navigated.length === 1, "navigated to /pulse-plotter/ for RIFL row");
+  assert.equal(navigated[0], "/pulse-plotter/");
+  const rowPayload = JSON.parse(window.sessionStorage.getItem(PLOTTER_HANDOFF_KEY));
+  assert.equal(rowPayload.filename, "card.ask.raw");
+  assert.equal(rowPayload.path, "/ext/card.ask.raw");
+  assert.equal(rowPayload.encoding, "base64");
+  assert.deepEqual(new Uint8Array(Buffer.from(rowPayload.base64, "base64")), riflBytes);
+  window.sessionStorage.removeItem(PLOTTER_HANDOFF_KEY);
+
+  // 2. Row action "Open in Pulse Plotter" on non-RIFL binary still rejects with NUL-byte error
+  actionBtn(rowFor("junk.ask.raw"), "Open in Pulse Plotter").click();
+  await until(
+    () => $("files-status").textContent.includes("binary file detected"),
+    "non-RIFL binary rejected from Pulse Plotter handoff",
+  );
+  assert.equal(navigated.length, 1);
+
+  // 3. Inspecting binary RIFL renders waveform with hidden text editor and hands off via #waveform-open-plotter
+  actionBtn(rowFor("card.ask.raw"), "Inspect").click();
+  await until(
+    () => $("editor-dialog").hasAttribute("open") && !$("editor-waveform-section").hidden,
+    "RIFL inspect dialog opened with waveform",
+  );
+  assert.equal($("editor-code-wrap").hidden, true, "text editor stays hidden for binary RIFL");
+  assert.match($("editor-meta").textContent, /Binary RIFL/);
+  assert.match($("waveform-meta").textContent, /ASK RAW · RIFL · 125 kHz · 50% duty · 4 pulses/);
+  assert.equal($("waveform-open-plotter").hidden, false);
+
+  $("waveform-open-plotter").click();
+  assert.equal(navigated.length, 2);
+  const editorPayload = JSON.parse(window.sessionStorage.getItem(PLOTTER_HANDOFF_KEY));
+  assert.equal(editorPayload.encoding, "base64");
+  assert.deepEqual(new Uint8Array(Buffer.from(editorPayload.base64, "base64")), riflBytes);
+  window.sessionStorage.removeItem(PLOTTER_HANDOFF_KEY);
+
+  // 4. Graceful fallback if sessionStorage quota rejects the base64 handoff
+  const origStorageDesc = Object.getOwnPropertyDescriptor(window, "sessionStorage");
+  Object.defineProperty(window, "sessionStorage", {
+    configurable: true,
+    value: {
+      setItem() {
+        throw new Error("QuotaExceededError");
+      },
+      getItem: () => null,
+      removeItem: () => {},
+    },
+  });
+  try {
+    $("waveform-open-plotter").click();
+    assert.equal(navigated.length, 2, "must not navigate when sessionStorage fails");
+    assert.match($("editor-error").textContent, /QuotaExceededError/);
+  } finally {
+    if (origStorageDesc) Object.defineProperty(window, "sessionStorage", origStorageDesc);
+  }
+});
+
 test("/files/ #confirm-dialog focuses Cancel, traps Tab/Shift+Tab, and dismisses on Escape and backdrop click", async () => {
   const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
   const doc = window.document;
