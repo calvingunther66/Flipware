@@ -196,9 +196,20 @@ static Type4TagError type_4_tag_listener_iso_write(
     }
 
     if(instance->state == Type4TagListenerStateSelectedNdefMessage) {
-        if(offset + lc > sizeof(uint16_t) + (instance->data->is_tag_specific ?
-                                                 instance->data->ndef_max_len :
-                                                 TYPE_4_TAG_DEFAULT_NDEF_SIZE)) {
+        if(instance->data->is_tag_specific &&
+           instance->data->ndef_write_lock != TYPE_4_TAG_T4T_CC_RW_LOCK_NONE) {
+            bit_buffer_append_bytes(
+                instance->tx_buffer,
+                type_4_tag_no_support_apdu,
+                sizeof(type_4_tag_no_support_apdu));
+            return Type4TagErrorNotSupported;
+        }
+
+        const size_t max_ndef_len = instance->data->is_tag_specific ?
+                                        instance->data->ndef_max_len :
+                                        TYPE_4_TAG_DEFAULT_NDEF_SIZE;
+        const size_t max_file_len = sizeof(uint16_t) + max_ndef_len;
+        if(offset > max_file_len || lc > max_file_len - offset) {
             bit_buffer_append_bytes(
                 instance->tx_buffer,
                 type_4_tag_offset_error_apdu,
@@ -206,21 +217,50 @@ static Type4TagError type_4_tag_listener_iso_write(
             return Type4TagErrorWrongFormat;
         }
 
+        if(lc == 0) {
+            bit_buffer_append_bytes(
+                instance->tx_buffer, type_4_tag_success_apdu, sizeof(type_4_tag_success_apdu));
+            return Type4TagErrorNone;
+        }
+
+        if(data == NULL) {
+            bit_buffer_append_bytes(
+                instance->tx_buffer,
+                type_4_tag_bad_params_apdu,
+                sizeof(type_4_tag_bad_params_apdu));
+            return Type4TagErrorWrongFormat;
+        }
+
         const size_t ndef_file_len = simple_array_get_count(instance->data->ndef_data);
         size_t ndef_file_len_new = ndef_file_len;
         if(offset < sizeof(uint16_t)) {
-            const uint8_t write_len = sizeof(uint16_t) - offset;
-            ndef_file_len_new = bit_lib_bytes_to_num_be(data, write_len);
-            offset = sizeof(uint16_t);
-            data += offset;
+            uint8_t ndef_file_len_be[sizeof(uint16_t)];
+            bit_lib_num_to_bytes_be(ndef_file_len, sizeof(ndef_file_len_be), ndef_file_len_be);
+            const size_t write_len = MIN(sizeof(uint16_t) - offset, lc);
+            memcpy(&ndef_file_len_be[offset], data, write_len);
+            ndef_file_len_new =
+                bit_lib_bytes_to_num_be(ndef_file_len_be, sizeof(ndef_file_len_be));
+            data += write_len;
             lc -= write_len;
+            offset = 0;
+        } else {
+            offset -= sizeof(uint16_t);
         }
-        offset -= sizeof(uint16_t);
 
         ndef_file_len_new = MAX(ndef_file_len_new, offset + lc);
+        if(ndef_file_len_new > max_ndef_len) {
+            bit_buffer_append_bytes(
+                instance->tx_buffer,
+                type_4_tag_offset_error_apdu,
+                sizeof(type_4_tag_offset_error_apdu));
+            return Type4TagErrorWrongFormat;
+        }
+
         if(ndef_file_len_new != ndef_file_len) {
-            SimpleArray* ndef_data_temp = simple_array_alloc(&simple_array_config_uint8_t);
-            if(ndef_file_len_new > 0) {
+            if(ndef_file_len_new == 0) {
+                simple_array_reset(instance->data->ndef_data);
+            } else {
+                SimpleArray* ndef_data_temp = simple_array_alloc(&simple_array_config_uint8_t);
                 simple_array_init(ndef_data_temp, ndef_file_len_new);
                 if(ndef_file_len > 0) {
                     memcpy(
@@ -228,9 +268,9 @@ static Type4TagError type_4_tag_listener_iso_write(
                         simple_array_get_data(instance->data->ndef_data),
                         MIN(ndef_file_len_new, ndef_file_len));
                 }
+                simple_array_copy(instance->data->ndef_data, ndef_data_temp);
+                simple_array_free(ndef_data_temp);
             }
-            simple_array_copy(instance->data->ndef_data, ndef_data_temp);
-            simple_array_free(ndef_data_temp);
         }
 
         if(ndef_file_len_new > 0 && lc > 0) {

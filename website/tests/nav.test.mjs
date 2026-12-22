@@ -153,6 +153,125 @@ test("mobile drawer toggles aria-expanded, expands grouped tools, restores focus
   assert.equal(toolsPanel.hidden, true);
 });
 
+test("mobile drawer auto-closes on forward focus exit into main and backward focus exit to .brand without hijacking focus", () => {
+  const { window, document } = mountNav({ mobile: true });
+  const toggle = document.getElementById("nav-toggle");
+  const nav = document.getElementById("primary-nav");
+  const toolsPanel = document.getElementById("nav-tools-menu");
+  const brand = document.querySelector("header.top .brand");
+  const navLinks = Array.from(nav.querySelectorAll("a[href]"));
+  const firstNavLink = navLinks[0];
+  const lastNavLink = navLinks[navLinks.length - 1];
+  const mainControl = document.querySelector("main a[href], main button");
+
+  assert.ok(brand, "header contains .brand link");
+  assert.ok(lastNavLink, "primary nav contains last link");
+  assert.ok(mainControl, "main contains a focusable control");
+
+  // Open drawer and move focus between toggle and nav links: drawer stays open
+  toggle.focus();
+  toggle.click();
+  assert.equal(nav.classList.contains("is-open"), true);
+
+  firstNavLink.focus();
+  toggle.dispatchEvent(
+    new window.FocusEvent("focusout", { bubbles: true, relatedTarget: firstNavLink }),
+  );
+  assert.equal(nav.classList.contains("is-open"), true);
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+
+  // Forward focus exit from last nav link to main control via focusout relatedTarget
+  lastNavLink.focus();
+  lastNavLink.dispatchEvent(
+    new window.FocusEvent("focusout", { bubbles: true, relatedTarget: mainControl }),
+  );
+  assert.equal(nav.classList.contains("is-open"), false);
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(toolsPanel.hidden, true);
+  mainControl.focus();
+  assert.equal(document.activeElement, mainControl);
+
+  // Forward focus exit with null relatedTarget on focusout is caught by document focusin
+  toggle.focus();
+  toggle.click();
+  lastNavLink.focus();
+  assert.equal(nav.classList.contains("is-open"), true);
+  lastNavLink.dispatchEvent(
+    new window.FocusEvent("focusout", { bubbles: true, relatedTarget: null }),
+  );
+  assert.equal(nav.classList.contains("is-open"), true);
+  mainControl.focus();
+  assert.equal(nav.classList.contains("is-open"), false);
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(toolsPanel.hidden, true);
+  assert.equal(document.activeElement, mainControl);
+
+  // Backward focus exit from #nav-toggle to .brand closes drawer and keeps focus on .brand
+  toggle.focus();
+  toggle.click();
+  assert.equal(nav.classList.contains("is-open"), true);
+  toggle.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true, relatedTarget: brand }));
+  assert.equal(nav.classList.contains("is-open"), false);
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(toolsPanel.hidden, true);
+  brand.focus();
+  assert.equal(document.activeElement, brand);
+});
+
+test("mobile drawer Escape restores focus only when focus is inside drawer, and destroy() removes listeners", () => {
+  const { window, document, controller } = mountNav({ mobile: true });
+  const toggle = document.getElementById("nav-toggle");
+  const nav = document.getElementById("primary-nav");
+  const toolsPanel = document.getElementById("nav-tools-menu");
+  const navLink = nav.querySelector('a[href="/releases/"]');
+  const mainControl = document.querySelector("main a[href], main button");
+
+  assert.ok(navLink, "primary nav contains top-level link");
+  assert.ok(mainControl, "main contains a focusable control");
+
+  // Escape while focused on a link inside #primary-nav closes drawer and focuses #nav-toggle
+  toggle.click();
+  navLink.focus();
+  assert.equal(document.activeElement, navLink);
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(nav.classList.contains("is-open"), false);
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(toolsPanel.hidden, true);
+  assert.equal(document.activeElement, toggle);
+
+  // Escape while focused on #nav-toggle closes drawer and keeps focus on #nav-toggle
+  toggle.click();
+  toggle.focus();
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(nav.classList.contains("is-open"), false);
+  assert.equal(document.activeElement, toggle);
+
+  // Escape while focused on an element in main closes drawer and preserves focus on that element
+  mainControl.focus();
+  controller.setDrawerOpen(true);
+  assert.equal(nav.classList.contains("is-open"), true);
+  assert.equal(document.activeElement, mainControl);
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(nav.classList.contains("is-open"), false);
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(toolsPanel.hidden, true);
+  assert.equal(document.activeElement, mainControl);
+
+  // destroy() removes focusout, focusin, click, keydown, and resize listeners
+  controller.setDrawerOpen(true);
+  controller.destroy();
+  toggle.dispatchEvent(
+    new window.FocusEvent("focusout", { bubbles: true, relatedTarget: mainControl }),
+  );
+  mainControl.focus();
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(
+    nav.classList.contains("is-open"),
+    true,
+    "destroyed controller no longer reacts to focusout, focusin, or Escape",
+  );
+});
+
 test("style.css unifies .top max-width to 1120px while preserving page-specific main and footer widths", () => {
   const topMatch = css.match(/(?:^|\n)\.top\s*\{([^}]*)\}/);
   assert.ok(topMatch, "style.css defines .top");

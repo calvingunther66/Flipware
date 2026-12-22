@@ -1,6 +1,6 @@
 #!/bin/sh
 # Host test & benchmark for NFC protocol loaders (Mifare DESFire, ISO14443-4A,
-# ISO15693-3, SLIX) over BufferedFileStream with instrumented Storage IPC counters.
+# ISO15693-3, SLIX, EMV) over BufferedFileStream with instrumented Storage IPC counters.
 #   tests/host/nfc_protocol_load/run.sh
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
@@ -28,6 +28,7 @@ ${CC:-gcc} -std=gnu17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=
     "$R/lib/flipper_format/flipper_format_stream.c" \
     "$R/lib/nfc/protocols/iso14443_3a/iso14443_3a.c" \
     "$R/lib/nfc/protocols/iso14443_4a/iso14443_4a.c" \
+    "$R/lib/nfc/protocols/emv/emv.c" \
     "$R/lib/nfc/protocols/mf_desfire/mf_desfire.c" \
     "$R/lib/nfc/protocols/mf_desfire/mf_desfire_i.c" \
     "$R/lib/nfc/protocols/iso15693_3/iso15693_3.c" \

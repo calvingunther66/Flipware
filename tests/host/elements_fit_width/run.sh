@@ -1,9 +1,9 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Host test and microbenchmark for single-pass u8g2 prefix fitting in canvas.c / elements.c.
 # Compiles the real canvas.c, elements.c, lib/u8g2 font measurement code, and the 5 built-in
 # fonts (plus 2 UTF-8 fonts) extracted from lib/u8g2/u8g2_fonts.c under ASan and UBSan.
 #   tests/host/elements_fit_width/run.sh
-set -eu
+set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 R="$(cd "$HERE/../../.." && pwd -P)"
 GUI="$R/applications/services/gui"
@@ -62,39 +62,39 @@ instrumented = "extern void test_on_glyph_lookup(void);\n" + src.replace(
 open(sys.argv[2], "w", encoding="utf-8").write(instrumented)
 PY
 
-COMMON_FLAGS="-std=gnu17 -O1 -g -ffunction-sections -fdata-sections -DFURI_DEPRECATED= -fsanitize=address,undefined -fno-sanitize-recover=undefined"
-INCLUDES="-I $HERE/stub -I $HERE/../shim -I $R/furi -I $R/lib -I $R/lib/mlib -I $R/lib/u8g2 -I $R/applications/services -I $GUI -I $R"
+COMMON_FLAGS=(-std=gnu17 -O1 -g -ffunction-sections -fdata-sections -DFURI_DEPRECATED= "-fsanitize=address,undefined" -fno-sanitize-recover=undefined)
+INCLUDES=(-I "$HERE/stub" -I "$HERE/../shim" -I "$R/furi" -I "$R/lib" -I "$R/lib/mlib" -I "$R/lib/u8g2" -I "$R/applications/services" -I "$GUI" -I "$R")
 
 # Compile u8g2 font measurement
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare \
     "$WORK/u8g2_font_instrumented.c" -o "$WORK/u8g2_font.o"
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     -Wno-unused-parameter -Wno-unused-function \
     "$R/lib/u8g2/u8x8_8x8.c" -o "$WORK/u8x8_8x8.o"
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     "$WORK/fonts_subset.c" -o "$WORK/fonts_subset.o"
 
 # Compile furi string
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     '-D_ATTRIBUTE(x)=__attribute__(x)' -Wno-incompatible-pointer-types -Wno-format \
     "$R/furi/core/string.c" -o "$WORK/string.o"
 
 # Compile production canvas.c and elements.c
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     '-D_ATTRIBUTE(x)=__attribute__(x)' -Wall -Wextra -Wno-unused-parameter \
     "$GUI/canvas.c" -o "$WORK/canvas.o"
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     '-D_ATTRIBUTE(x)=__attribute__(x)' -Wall -Wextra -Wno-unused-parameter -Wno-format \
     "$GUI/elements.c" -o "$WORK/elements.o"
 
 # Compile test harness with -Wall -Wextra -Werror
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     '-D_ATTRIBUTE(x)=__attribute__(x)' -Wall -Wextra -Werror \
     "$HERE/test_elements_fit_width.c" -o "$WORK/test_elements_fit_width.o"
 
 # Link with --gc-sections so unused canvas/elements draw helpers do not need hardware stubs
-${CC:-gcc} $COMMON_FLAGS -Wl,--gc-sections \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -Wl,--gc-sections \
     -Wl,--wrap=canvas_draw_str \
     -Wl,--wrap=canvas_draw_str_aligned \
     "$WORK/test_elements_fit_width.o" \

@@ -22,6 +22,7 @@ const char* archive_get_flipper_app_name(ArchiveFileTypeEnum file_type) {
     case ArchiveFileTypeSubGhz:
         return "Sub-GHz";
     case ArchiveFileTypeLFRFID:
+    case ArchiveFileTypeLFRFIDT5577:
         return "125 kHz RFID";
     case ArchiveFileTypeInfrared:
         return "Infrared";
