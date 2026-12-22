@@ -43,6 +43,9 @@ typedef struct TarArchive {
 
     tar_unpack_read_cb read_cb;
     void* read_cb_context;
+
+    uint64_t total_size;
+    uint64_t stream_offset;
 } TarArchive;
 
 /* Plain file backend - uncompressed, supports read and write */
@@ -50,7 +53,9 @@ static int mtar_storage_file_write(void* stream, const void* data, unsigned size
     if(size > INT_MAX) {
         return MTAR_EWRITEFAIL;
     }
-    size_t bytes_written = storage_file_write(stream, data, size);
+    TarArchive* archive = stream;
+    size_t bytes_written = storage_file_write(archive->stream, data, size);
+    archive->stream_offset += bytes_written;
     return (bytes_written == size) ? (int)bytes_written : MTAR_EWRITEFAIL;
 }
 
@@ -58,18 +63,25 @@ static int mtar_storage_file_read(void* stream, void* data, unsigned size) {
     if(size > INT_MAX) {
         return MTAR_EREADFAIL;
     }
-    size_t bytes_read = storage_file_read(stream, data, size);
+    TarArchive* archive = stream;
+    size_t bytes_read = storage_file_read(archive->stream, data, size);
+    archive->stream_offset += bytes_read;
     return (bytes_read == size) ? (int)bytes_read : MTAR_EREADFAIL;
 }
 
 static int mtar_storage_file_seek(void* stream, unsigned offset) {
-    bool res = storage_file_seek(stream, offset, true);
+    TarArchive* archive = stream;
+    bool res = storage_file_seek(archive->stream, offset, true);
+    if(res) {
+        archive->stream_offset = offset;
+    }
     return res ? MTAR_ESUCCESS : MTAR_ESEEKFAIL;
 }
 
 static int mtar_storage_file_close(void* stream) {
-    if(stream) {
-        storage_file_close(stream);
+    TarArchive* archive = stream;
+    if(archive && archive->stream) {
+        storage_file_close(archive->stream);
     }
     return MTAR_ESUCCESS;
 }
@@ -89,7 +101,7 @@ typedef struct {
         CompressConfigHeatshrink heatshrink;
         CompressConfigGzip gzip;
     } config;
-    File* stream;
+    TarArchive* archive;
     CompressStreamDecoder* decoder;
 } CompressedStream;
 
@@ -110,7 +122,7 @@ static int mtar_compressed_file_close(void* stream) {
         if(compressed_stream->decoder) {
             compress_stream_decoder_free(compressed_stream->decoder);
         }
-        storage_file_close(compressed_stream->stream);
+        storage_file_close(compressed_stream->archive->stream);
         free(compressed_stream);
     }
     return MTAR_ESUCCESS;
@@ -131,8 +143,10 @@ static int mtar_compressed_file_seek(void* stream, unsigned offset) {
     if(offset == 0 && compress_stream_decoder_tell(compressed_stream->decoder) != 0) {
         uint32_t rewind_offset =
             compressed_stream->type == CompressTypeHeatshrink ? sizeof(HeatshrinkStreamHeader) : 0;
-        success = storage_file_seek(compressed_stream->stream, rewind_offset, true) &&
-                  compress_stream_decoder_rewind(compressed_stream->decoder);
+        if(storage_file_seek(compressed_stream->archive->stream, rewind_offset, true)) {
+            compressed_stream->archive->stream_offset = rewind_offset;
+            success = compress_stream_decoder_rewind(compressed_stream->decoder);
+        }
     } else {
         success = compress_stream_decoder_seek(compressed_stream->decoder, offset);
     }
@@ -154,12 +168,17 @@ TarArchive* tar_archive_alloc(Storage* storage) {
     archive->storage = storage;
     archive->stream = storage_file_alloc(archive->storage);
     archive->unpack_cb = NULL;
+    archive->read_cb = NULL;
+    archive->total_size = 0;
+    archive->stream_offset = 0;
     return archive;
 }
 
 static int32_t file_read_cb(void* context, uint8_t* buffer, size_t buffer_size) {
-    File* file = context;
-    return storage_file_read(file, buffer, buffer_size);
+    TarArchive* archive = context;
+    size_t bytes_read = storage_file_read(archive->stream, buffer, buffer_size);
+    archive->stream_offset += bytes_read;
+    return bytes_read;
 }
 
 bool tar_archive_open(TarArchive* archive, const char* path, TarOpenMode mode) {
@@ -196,20 +215,23 @@ bool tar_archive_open(TarArchive* archive, const char* path, TarOpenMode mode) {
         return false;
     }
 
+    archive->stream_offset = 0;
+    archive->total_size = (mtar_access == MTAR_READ) ? storage_file_size(stream) : 0;
+
     if(!compressed) {
-        mtar_init(&archive->tar, mtar_access, &filesystem_ops, stream);
+        mtar_init(&archive->tar, mtar_access, &filesystem_ops, archive);
         return true;
     }
 
     CompressedStream* compressed_stream = malloc(sizeof(CompressedStream));
-    compressed_stream->stream = stream;
+    compressed_stream->archive = archive;
 
     if(mode == TarOpenModeReadHeatshrink) {
         /* Read and validate stream header */
         HeatshrinkStreamHeader header;
-        if(storage_file_read(stream, &header, sizeof(HeatshrinkStreamHeader)) !=
-               sizeof(HeatshrinkStreamHeader) ||
-           header.magic != HEATSHRINK_MAGIC) {
+        size_t header_read = storage_file_read(stream, &header, sizeof(HeatshrinkStreamHeader));
+        archive->stream_offset += header_read;
+        if(header_read != sizeof(HeatshrinkStreamHeader) || header.magic != HEATSHRINK_MAGIC) {
             storage_file_close(stream);
             free(compressed_stream);
             return false;
@@ -227,7 +249,7 @@ bool tar_archive_open(TarArchive* archive, const char* path, TarOpenMode mode) {
     }
 
     compressed_stream->decoder = compress_stream_decoder_alloc(
-        compressed_stream->type, &compressed_stream->config, file_read_cb, stream);
+        compressed_stream->type, &compressed_stream->config, file_read_cb, archive);
     if(compressed_stream->decoder == NULL) {
         storage_file_close(stream);
         free(compressed_stream);
@@ -285,10 +307,10 @@ bool tar_archive_get_read_progress(TarArchive* archive, int32_t* processed, int3
     }
 
     if(processed) {
-        *processed = storage_file_tell(archive->stream);
+        *processed = archive->stream_offset;
     }
     if(total) {
-        *total = storage_file_size(archive->stream);
+        *total = archive->total_size;
     }
     return true;
 }
@@ -373,9 +395,7 @@ static bool archive_extract_current_file(TarArchive* archive, const char* dst_pa
 
             if(archive->read_cb) {
                 archive->read_cb(
-                    storage_file_tell(archive->stream),
-                    storage_file_size(archive->stream),
-                    archive->read_cb_context);
+                    archive->stream_offset, archive->total_size, archive->read_cb_context);
             }
         }
     } while(false);

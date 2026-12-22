@@ -95,17 +95,22 @@ void subghz_view_receiver_set_mode(
 
 void subghz_receiver_rssi(SubGhzViewReceiver* instance, float rssi) {
     furi_assert(instance);
+    uint8_t u_rssi = 0;
+    if(rssi >= SUBGHZ_RAW_THRESHOLD_MIN) {
+        float delta = rssi - SUBGHZ_RAW_THRESHOLD_MIN;
+        u_rssi = (delta >= 255.0f) ? 255u : (uint8_t)delta;
+    }
+    bool changed = false;
     with_view_model(
         instance->view,
         SubGhzViewReceiverModel * model,
         {
-            if(rssi < SUBGHZ_RAW_THRESHOLD_MIN) {
-                model->u_rssi = 0;
-            } else {
-                model->u_rssi = (uint8_t)(rssi - SUBGHZ_RAW_THRESHOLD_MIN);
+            if(model->u_rssi != u_rssi) {
+                model->u_rssi = u_rssi;
+                changed = true;
             }
         },
-        true);
+        changed);
 }
 
 void subghz_view_receiver_set_lock(SubGhzViewReceiver* subghz_receiver, bool lock) {
@@ -138,25 +143,26 @@ void subghz_view_receiver_set_callback(
     subghz_receiver->context = context;
 }
 
+static void subghz_view_receiver_update_offset_model(SubGhzViewReceiverModel* model) {
+    size_t history_item = model->history_item;
+    uint16_t bounds = history_item > 3 ? 2 : history_item;
+
+    if(history_item > 3 && model->idx >= (int16_t)(history_item - 1)) {
+        model->list_offset = model->idx - 3;
+    } else if(model->list_offset < model->idx - bounds) {
+        model->list_offset = CLAMP(model->list_offset + 1, (int16_t)(history_item - bounds), 0);
+    } else if(model->list_offset > model->idx - bounds) {
+        model->list_offset = CLAMP(model->idx - 1, (int16_t)(history_item - bounds), 0);
+    }
+}
+
 static void subghz_view_receiver_update_offset(SubGhzViewReceiver* subghz_receiver) {
     furi_assert(subghz_receiver);
 
     with_view_model(
         subghz_receiver->view,
         SubGhzViewReceiverModel * model,
-        {
-            size_t history_item = model->history_item;
-            uint16_t bounds = history_item > 3 ? 2 : history_item;
-
-            if(history_item > 3 && model->idx >= (int16_t)(history_item - 1)) {
-                model->list_offset = model->idx - 3;
-            } else if(model->list_offset < model->idx - bounds) {
-                model->list_offset =
-                    CLAMP(model->list_offset + 1, (int16_t)(history_item - bounds), 0);
-            } else if(model->list_offset > model->idx - bounds) {
-                model->list_offset = CLAMP(model->idx - 1, (int16_t)(history_item - bounds), 0);
-            }
-        },
+        { subghz_view_receiver_update_offset_model(model); },
         true);
 }
 
@@ -185,6 +191,7 @@ void subghz_view_receiver_add_item_to_menu(
     uint8_t type,
     uint16_t repeats) {
     furi_assert(subghz_receiver);
+    bool start_flip_timer = false;
     with_view_model(
         subghz_receiver->view,
         SubGhzViewReceiverModel * model,
@@ -198,13 +205,58 @@ void subghz_view_receiver_add_item_to_menu(
             if(model->idx == model->history_item - 1) {
                 model->history_item++;
                 model->idx++;
-                subghz_view_receiver_show_time_moment(subghz_receiver);
+                model->show_time = true;
+                start_flip_timer = true;
             } else {
                 model->history_item++;
             }
+            subghz_view_receiver_update_offset_model(model);
         },
         true);
-    subghz_view_receiver_update_offset(subghz_receiver);
+    if(start_flip_timer) {
+        furi_timer_start(subghz_receiver->flip_time_timer, FLIP_TIMEOUT);
+    }
+}
+
+static bool subghz_view_receiver_set_statusbar_fields(
+    SubGhzViewReceiverModel* model,
+    const char* frequency_str,
+    const char* preset_str,
+    const char* history_stat_str,
+    bool hopping_enabled,
+    bool bin_raw_enabled,
+    bool show_sats,
+    SubGhzRepeaterState repeater_state) {
+    bool changed = false;
+    if(furi_string_cmp_str(model->frequency_str, frequency_str) != 0) {
+        furi_string_set_str(model->frequency_str, frequency_str);
+        changed = true;
+    }
+    if(furi_string_cmp_str(model->preset_str, preset_str) != 0) {
+        furi_string_set_str(model->preset_str, preset_str);
+        changed = true;
+    }
+    if(furi_string_cmp_str(model->history_stat_str, history_stat_str) != 0) {
+        furi_string_set_str(model->history_stat_str, history_stat_str);
+        changed = true;
+    }
+    if(model->hopping_enabled != hopping_enabled) {
+        model->hopping_enabled = hopping_enabled;
+        changed = true;
+    }
+    if(model->bin_raw_enabled != bin_raw_enabled) {
+        model->bin_raw_enabled = bin_raw_enabled;
+        changed = true;
+    }
+    if(model->show_sats != show_sats) {
+        model->show_sats = show_sats;
+        changed = true;
+    }
+    if(model->repeater_state != repeater_state) {
+        model->repeater_state = repeater_state;
+        changed = true;
+    }
+    return changed;
 }
 
 void subghz_view_receiver_add_data_statusbar(
@@ -217,19 +269,60 @@ void subghz_view_receiver_add_data_statusbar(
     bool show_sats,
     SubGhzRepeaterState repeater_state) {
     furi_assert(subghz_receiver);
+    bool changed = false;
     with_view_model(
         subghz_receiver->view,
         SubGhzViewReceiverModel * model,
         {
-            furi_string_set(model->frequency_str, frequency_str);
-            furi_string_set(model->preset_str, preset_str);
-            furi_string_set(model->history_stat_str, history_stat_str);
-            model->hopping_enabled = hopping_enabled;
-            model->bin_raw_enabled = bin_raw_enabled;
-            model->show_sats = show_sats;
-            model->repeater_state = repeater_state;
+            changed = subghz_view_receiver_set_statusbar_fields(
+                model,
+                frequency_str,
+                preset_str,
+                history_stat_str,
+                hopping_enabled,
+                bin_raw_enabled,
+                show_sats,
+                repeater_state);
         },
-        true);
+        changed);
+}
+
+void subghz_view_receiver_update_statusbar(
+    SubGhzViewReceiver* subghz_receiver,
+    const char* frequency_str,
+    const char* preset_str,
+    const char* history_stat_str,
+    bool hopping_enabled,
+    bool bin_raw_enabled,
+    bool show_sats,
+    SubGhzRepeaterState repeater_state,
+    SubGhzRadioDeviceType device_type,
+    size_t plugins_skipped) {
+    furi_assert(subghz_receiver);
+    bool changed = false;
+    with_view_model(
+        subghz_receiver->view,
+        SubGhzViewReceiverModel * model,
+        {
+            changed = subghz_view_receiver_set_statusbar_fields(
+                model,
+                frequency_str,
+                preset_str,
+                history_stat_str,
+                hopping_enabled,
+                bin_raw_enabled,
+                show_sats,
+                repeater_state);
+            if(model->device_type != device_type) {
+                model->device_type = device_type;
+                changed = true;
+            }
+            if(model->plugins_skipped != plugins_skipped) {
+                model->plugins_skipped = plugins_skipped;
+                changed = true;
+            }
+        },
+        changed);
 }
 
 void subghz_view_receiver_add_data_progress(
@@ -247,22 +340,34 @@ void subghz_view_receiver_set_radio_device_type(
     SubGhzViewReceiver* subghz_receiver,
     SubGhzRadioDeviceType device_type) {
     furi_assert(subghz_receiver);
+    bool changed = false;
     with_view_model(
         subghz_receiver->view,
         SubGhzViewReceiverModel * model,
-        { model->device_type = device_type; },
-        true);
+        {
+            if(model->device_type != device_type) {
+                model->device_type = device_type;
+                changed = true;
+            }
+        },
+        changed);
 }
 
 void subghz_view_receiver_set_plugins_skipped(
     SubGhzViewReceiver* subghz_receiver,
     size_t plugins_skipped) {
     furi_assert(subghz_receiver);
+    bool changed = false;
     with_view_model(
         subghz_receiver->view,
         SubGhzViewReceiverModel * model,
-        { model->plugins_skipped = plugins_skipped; },
-        true);
+        {
+            if(model->plugins_skipped != plugins_skipped) {
+                model->plugins_skipped = plugins_skipped;
+                changed = true;
+            }
+        },
+        changed);
 }
 
 static void subghz_view_receiver_draw_frame(Canvas* canvas, uint16_t idx, bool scrollbar) {
@@ -673,7 +778,9 @@ void subghz_view_receiver_exit(void* context) {
                 model->nodraw = false;
                 model->hopping_enabled = false;
                 model->bin_raw_enabled = false;
+                model->show_sats = false;
                 model->repeater_state = SubGhzRepeaterStateOff;
+                model->u_rssi = 0;
                 model->plugins_skipped = 0;
         },
         false);
