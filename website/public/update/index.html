@@ -92,6 +92,14 @@
             <label><input type="radio" name="source" value="file"> A package on this computer (<code>.tgz</code>)</label>
           </div>
         </fieldset>
+        <div id="custom-url-pick" class="custom-url-card" hidden>
+          <div class="custom-url-head">
+            <p id="custom-url-name" class="custom-url-name"></p>
+            <button type="button" class="btn-inline" id="custom-url-reset">Use an official release</button>
+          </div>
+          <p id="custom-url-value" class="custom-url-value"></p>
+          <p id="custom-url-notice" class="note small">Unverified source: packages from custom URLs aren't checked against an official release checksum.</p>
+        </div>
         <div id="release-pick">
           <div class="channel-toggle" role="group" aria-label="Firmware channel">
             <button type="button" class="channel-btn" id="channel-release" data-channel="release" aria-pressed="true">Release</button>
@@ -123,7 +131,7 @@
 
       <li class="panel" id="step-bluetooth" hidden>
         <h2><span class="num">2</span> Install over Bluetooth</h2>
-        <p class="note">Pair your Flipper Zero in the Flipper Mobile App first, then tap below to start the update.</p>
+        <p id="bluetooth-note" class="note">Pair your Flipper Zero in the Flipper Mobile App first, then tap below to start the update.</p>
         <div class="bluetooth-actions">
           <a id="mobile-install-link" class="btn primary bluetooth-btn" aria-disabled="true" tabindex="-1" target="_blank" rel="noopener" data-cta="mobile_bluetooth_install">Install via Flipper Mobile App</a>
           <a id="mobile-download-link" class="btn bluetooth-btn" aria-disabled="true" tabindex="-1" download data-cta="mobile_download_tgz">Download .tgz package</a>
@@ -141,7 +149,7 @@
 
       <li class="panel" id="step-desktop-fallback" hidden>
         <h2><span class="num">2</span> Install on desktop</h2>
-        <p class="note">Download the selected release package to install with
+        <p id="desktop-fallback-note" class="note">Download <span id="desktop-fallback-target">the selected release package</span> to install with
           <a href="https://flipperzero.one/update">qFlipper</a> or copy to your
           <a href="/#install">SD card directly</a>, or subscribe to the update channel.</p>
         <div class="desktop-fallback-actions">

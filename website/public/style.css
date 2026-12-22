@@ -978,6 +978,45 @@ label.small {
   align-items: center;
   cursor: pointer;
 }
+.choice label[hidden] {
+  display: none;
+}
+.custom-url-card {
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.custom-url-card[hidden] {
+  display: none;
+}
+.custom-url-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.custom-url-name {
+  margin: 0;
+  font: 700 14px var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.custom-url-value {
+  margin: 0 0 8px;
+  font: 13px / 1.45 var(--mono);
+  color: var(--ink);
+  word-break: break-all;
+}
+.custom-url-card .note {
+  margin: 0;
+}
+.custom-url-card .note[hidden] {
+  display: none;
+}
 .field-label {
   display: block;
   margin-bottom: 6px;
