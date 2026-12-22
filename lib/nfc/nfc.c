@@ -1,7 +1,9 @@
 #ifndef FW_CFG_unit_tests
 
 #include "nfc.h"
+#include "nfc_trace.h"
 
+#include <furi_hal_cortex.h>
 #include <furi_hal_nfc.h>
 #include <furi/furi.h>
 
@@ -49,6 +51,7 @@ struct Nfc {
     NfcCommState comm_state;
     NfcConfigurationState config_state;
     NfcMode mode;
+    NfcTech tech;
 
     uint32_t fdt_listen_fc;
     uint32_t mask_rx_time_fc;
@@ -64,6 +67,12 @@ struct Nfc {
     size_t rx_bits;
 
     FuriThread* worker_thread;
+
+    NfcTraceMode trace_mode;
+    NfcTrace* trace;
+    uint32_t trace_last_cyccnt;
+    uint32_t trace_elapsed_fc;
+    bool trace_started;
 };
 
 typedef bool (*NfcWorkerPollerStateHandler)(Nfc* instance);
@@ -108,6 +117,34 @@ static NfcError nfc_process_hal_error(FuriHalNfcError error) {
     return ret;
 }
 
+static uint32_t nfc_trace_now_fc(Nfc* instance) {
+    uint32_t now = furi_hal_cortex_timer_get(0).start;
+    if(!instance->trace_started) {
+        instance->trace_started = true;
+        instance->trace_last_cyccnt = now;
+        instance->trace_elapsed_fc = 0;
+    } else {
+        uint32_t delta = now - instance->trace_last_cyccnt;
+        instance->trace_last_cyccnt = now;
+        uint32_t ins_per_us = furi_hal_cortex_instructions_per_microsecond();
+        instance->trace_elapsed_fc +=
+            (uint32_t)(((uint64_t)delta * 1356ULL) / ((uint64_t)ins_per_us * 100ULL));
+    }
+    return instance->trace_elapsed_fc;
+}
+
+static void nfc_trace_record(
+    Nfc* instance,
+    bool is_response,
+    const uint8_t* data,
+    const uint8_t* parity,
+    size_t bits) {
+    if(instance->trace && bits > 0) {
+        nfc_trace_append(
+            instance->trace, nfc_trace_now_fc(instance), is_response, data, parity, bits);
+    }
+}
+
 static int32_t nfc_worker_listener(void* context) {
     furi_assert(context);
 
@@ -116,6 +153,8 @@ static int32_t nfc_worker_listener(void* context) {
     furi_assert(instance->config_state == NfcConfigurationStateDone);
 
     instance->state = NfcStateRunning;
+    instance->trace_started = false;
+    instance->trace_elapsed_fc = 0;
 
     furi_hal_nfc_event_start();
 
@@ -148,24 +187,53 @@ static int32_t nfc_worker_listener(void* context) {
             nfc_event.type = NfcEventTypeListenerTick;
             instance->callback(nfc_event, instance->context);
         }
+        if(event & FuriHalNfcEventListenerRxPassive) {
+            if(instance->trace &&
+               furi_hal_nfc_listener_rx(
+                   instance->rx_buffer, sizeof(instance->rx_buffer), &instance->rx_bits) ==
+                   FuriHalNfcErrorNone) {
+                nfc_trace_record(instance, false, instance->rx_buffer, NULL, instance->rx_bits);
+            }
+        }
         if(event & FuriHalNfcEventRxEnd) {
             furi_hal_nfc_timer_block_tx_start(instance->fdt_listen_fc);
 
             nfc_event.type = NfcEventTypeRxEnd;
             furi_hal_nfc_listener_rx(
                 instance->rx_buffer, sizeof(instance->rx_buffer), &instance->rx_bits);
-            bit_buffer_copy_bits(event_data.buffer, instance->rx_buffer, instance->rx_bits);
+            if(instance->trace_mode == NfcTraceModeWithParity &&
+               instance->tech == NfcTechIso14443a &&
+               (instance->rx_bits < 9 || (instance->rx_bits % 9) == 0)) {
+                bit_buffer_copy_bytes_with_parity(
+                    event_data.buffer, instance->rx_buffer, instance->rx_bits);
+                nfc_trace_record(
+                    instance,
+                    false,
+                    bit_buffer_get_data(event_data.buffer),
+                    bit_buffer_get_parity(event_data.buffer),
+                    bit_buffer_get_size(event_data.buffer));
+            } else {
+                bit_buffer_copy_bits(event_data.buffer, instance->rx_buffer, instance->rx_bits);
+                nfc_trace_record(instance, false, instance->rx_buffer, NULL, instance->rx_bits);
+            }
             command = instance->callback(nfc_event, instance->context);
             if(command == NfcCommandStop) {
                 break;
             } else if(command == NfcCommandReset) {
                 furi_hal_nfc_listener_enable_rx();
             } else if(command == NfcCommandSleep) {
-                furi_hal_nfc_listener_idle();
+                if(instance->trace) {
+                    furi_hal_nfc_listener_sleep();
+                } else {
+                    furi_hal_nfc_listener_idle();
+                }
             }
         }
     }
 
+    if(instance->trace_mode != NfcTraceModeOff && instance->tech == NfcTechIso14443a) {
+        furi_hal_nfc_iso14443a_listener_set_trace(false, false);
+    }
     furi_hal_nfc_reset_mode();
     instance->config_state = NfcConfigurationStateIdle;
 
@@ -253,6 +321,10 @@ Nfc* nfc_alloc(void) {
     instance->state = NfcStateIdle;
     instance->comm_state = NfcCommStateIdle;
     instance->config_state = NfcConfigurationStateIdle;
+    instance->trace_mode = NfcTraceModeOff;
+    instance->trace = NULL;
+    instance->trace_started = false;
+    instance->trace_elapsed_fc = 0;
 
     instance->worker_thread = furi_thread_alloc();
     furi_thread_set_name(instance->worker_thread, "NfcWorker");
@@ -267,6 +339,7 @@ void nfc_free(Nfc* instance) {
     furi_check(instance);
     furi_check(instance->state == NfcStateIdle);
 
+    nfc_trace_free(instance->trace);
     furi_thread_free(instance->worker_thread);
     free(instance);
 
@@ -285,10 +358,16 @@ void nfc_config(Nfc* instance, NfcMode mode, NfcTech tech) {
     }
     FuriHalNfcMode hal_mode = (mode == NfcModePoller) ? FuriHalNfcModePoller :
                                                         FuriHalNfcModeListener;
+    if(mode == NfcModeListener && tech == NfcTechIso14443a &&
+       instance->trace_mode != NfcTraceModeOff) {
+        furi_hal_nfc_iso14443a_listener_set_trace(
+            true, instance->trace_mode == NfcTraceModeWithParity);
+    }
     furi_hal_nfc_low_power_mode_stop();
     furi_hal_nfc_set_mode(hal_mode, hal_tech);
 
     instance->mode = mode;
+    instance->tech = tech;
     instance->config_state = NfcConfigurationStateDone;
 }
 
@@ -360,6 +439,9 @@ NfcError nfc_listener_tx(Nfc* instance, const BitBuffer* tx_buffer) {
     if(error != FuriHalNfcErrorNone) {
         FURI_LOG_D(TAG, "Failed in listener TX");
         ret = nfc_process_hal_error(error);
+    } else {
+        nfc_trace_record(
+            instance, true, bit_buffer_get_data(tx_buffer), NULL, bit_buffer_get_size(tx_buffer));
     }
 
     return ret;
@@ -640,6 +722,9 @@ NfcError nfc_iso14443a_listener_tx_custom_parity(Nfc* instance, const BitBuffer*
     size_t tx_bits = bit_buffer_get_size(tx_buffer);
 
     error = furi_hal_nfc_iso14443a_listener_tx_custom_parity(tx_data, tx_parity, tx_bits);
+    if(error == FuriHalNfcErrorNone) {
+        nfc_trace_record(instance, true, tx_data, tx_parity, tx_bits);
+    }
     ret = nfc_process_hal_error(error);
 
     return ret;
@@ -719,6 +804,34 @@ NfcError nfc_texkom_poller_rx(Nfc* instance, BitBuffer* rx_buffer) {
     bit_buffer_copy_bits(rx_buffer, instance->rx_buffer, instance->rx_bits);
 
     return NfcErrorNone;
+}
+
+void nfc_set_trace_mode(Nfc* instance, NfcTraceMode mode) {
+    furi_check(instance);
+    furi_check(instance->state == NfcStateIdle);
+    furi_check(mode < NfcTraceModeNum);
+
+    instance->trace_mode = mode;
+    if(mode == NfcTraceModeOff) {
+        nfc_trace_free(instance->trace);
+        instance->trace = NULL;
+        furi_hal_nfc_iso14443a_listener_set_trace(false, false);
+    } else if(!instance->trace) {
+        instance->trace = nfc_trace_alloc();
+    } else {
+        nfc_trace_reset(instance->trace);
+    }
+}
+
+size_t nfc_trace_read(Nfc* instance, NfcTraceReadCallback callback, void* context) {
+    furi_check(instance);
+    furi_check(instance->state == NfcStateIdle);
+    return nfc_trace_read_entries(instance->trace, callback, context);
+}
+
+size_t nfc_trace_get_count(const Nfc* instance) {
+    furi_check(instance);
+    return nfc_trace_count(instance->trace);
 }
 
 #endif // FW_CFG_unit_tests

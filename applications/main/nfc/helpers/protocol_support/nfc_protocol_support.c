@@ -998,6 +998,9 @@ static void nfc_protocol_support_scene_emulate_on_enter(NfcApp* instance) {
     text_box_set_focus(text_box, TextBoxFocusEnd);
     furi_string_reset(instance->text_box_store);
 
+    // Configure emulation trace before listener allocation/start
+    nfc_set_trace_mode(instance->nfc, instance->emu_trace_mode);
+
     // instance->listener is allocated in the respective on_enter() handler
     base->scene_emulate.on_enter(instance);
 
@@ -1074,6 +1077,14 @@ static void nfc_protocol_support_scene_emulate_stop_listener(NfcApp* instance) {
 
 static void nfc_protocol_support_scene_emulate_on_exit(NfcApp* instance) {
     nfc_protocol_support_scene_emulate_stop_listener(instance);
+
+    if(instance->emu_trace_mode != NfcTraceModeOff) {
+        if(nfc_trace_get_count(instance->nfc) > 0) {
+            nfc_trace_export_save(
+                instance->nfc, instance->storage, furi_string_get_cstr(instance->file_name));
+        }
+        nfc_set_trace_mode(instance->nfc, NfcTraceModeOff);
+    }
 
     if(instance->mfkey32_logger) {
         if(mfkey32_logger_get_params_num(instance->mfkey32_logger) > 0) {
