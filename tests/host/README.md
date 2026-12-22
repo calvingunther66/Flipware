@@ -37,6 +37,7 @@ and runs one test; a non-zero exit means it failed.
 | `storage_lazy_open` | Lazy `FuriEventFlag` allocation and `FuriPubSub` subscription on `FSE_ALREADY_OPEN` contention in `storage_file_open` and `storage_dir_open`: zero-allocation uncontended fast path, non-contention error preservation, subscribe-window release without lost wakeup, spurious close retries, and 100k open/close benchmark (ASan and UBSan) |
 | `animation_storage` | `animation_storage_load_frames` in `animation_storage.c`: valid/boundary, missing, directory, empty (0-byte), oversized, and short-read frame handling with zero handle/memory leaks and zero per-frame `storage_common_stat` (`f_stat`) calls on `L1_Sad_song_128x64` (63 frames) (ASan and UBSan) |
 | `fbt_extapps` | `scripts/fbt_tools/fbt_extapps.py`: SDK and NFC API symbol table caching, thread safety, invalidation, missing-header fallback, dependency/alias configuration, and 220-target parse-speedup benchmark |
+| `nfc_iso14443_3a_poller` | ISO 14443-3A poller cascade level and UID bounds in `iso14443_3a_poller_activate`: valid 4-, 7-, and 10-byte UIDs plus malformed 3-cascade `0x88` and 5-cascade overflow rejection (ASan and UBSan) |
 
 Run them all with `./fbt test_host` (`ARGS="host_auth"` for one) or
 `tests/host/run.sh [name...]`. Needs `gcc`, Python 3 with `cryptography`
