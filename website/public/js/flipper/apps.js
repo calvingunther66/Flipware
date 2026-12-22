@@ -189,9 +189,10 @@ export async function scanInstalledApps(session, apps) {
 
   for (const [cat, catApps] of byCategory.entries()) {
     const dirPath = `${APPS_DIR}/${cat}`;
+    const needsMd5 = catApps.some((app) => Boolean(app.md5));
     let entries;
     try {
-      entries = await session.listDir(dirPath);
+      entries = await session.listDir(dirPath, { includeMd5: needsMd5 });
     } catch {
       entries = null;
     }
@@ -206,12 +207,15 @@ export async function scanInstalledApps(session, apps) {
       const hit = byName.get(app.file);
       if (!hit) continue;
       const path = `${dirPath}/${app.file}`;
-      let deviceMd5 = typeof hit.md5sum === "string" && hit.md5sum ? hit.md5sum.toLowerCase() : "";
-      if (!deviceMd5 && app.md5) {
-        try {
-          deviceMd5 = (await session.md5(path)).toLowerCase();
-        } catch {
-          deviceMd5 = "";
+      let deviceMd5 = "";
+      if (app.md5) {
+        deviceMd5 = typeof hit.md5sum === "string" && hit.md5sum ? hit.md5sum.toLowerCase() : "";
+        if (!deviceMd5) {
+          try {
+            deviceMd5 = (await session.md5(path)).toLowerCase();
+          } catch {
+            deviceMd5 = "";
+          }
         }
       }
       const status =

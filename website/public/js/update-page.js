@@ -20,6 +20,7 @@ import {
   createDialogFocus,
   setHiddenWithFocus,
 } from "./flipper/focus.js";
+import { createConfirmModal } from "./flipper/confirm-modal.js";
 import {
   readRestoreArchive,
   triggerDownload,
@@ -298,32 +299,261 @@ const dialogFocus = createDialogFocus({
   fallback: () => [$("maintenance-toggle"), $("connect")],
 });
 
-function confirmMaintenanceAction({ title, message, confirmText = "Confirm", danger = false }) {
-  const dialog = $("maint-confirm-dialog");
-  const okBtn = $("maint-confirm-ok");
-  const cancelBtn = $("maint-confirm-cancel");
-  $("maint-confirm-title").textContent = title;
-  $("maint-confirm-message").textContent = message;
-  okBtn.textContent = confirmText;
-  okBtn.classList.toggle("btn-danger", !!danger);
-  return new Promise((resolve) => {
-    const cleanup = (result) => {
-      okBtn.removeEventListener("click", onOk);
-      cancelBtn.removeEventListener("click", onCancel);
-      dialog.removeEventListener("cancel", onCancel);
-      dialogFocus.close(dialog);
-      resolve(result);
-    };
-    const onOk = () => cleanup(true);
-    const onCancel = (e) => {
-      if (e && e.type === "cancel") e.preventDefault();
-      cleanup(false);
-    };
-    okBtn.addEventListener("click", onOk);
-    cancelBtn.addEventListener("click", onCancel);
-    dialog.addEventListener("cancel", onCancel);
-    dialogFocus.open(dialog);
-  });
+let confirmMaintenanceAction = Object.assign(() => Promise.resolve(false), {
+  cancel() {},
+});
+
+let deviceInfoCopyTimer = null;
+
+function hasInfoValue(value) {
+  return value !== undefined && value !== null && String(value).trim() !== "";
+}
+
+export function buildDeviceInfoSections(device) {
+  const info = device?.info && typeof device.info === "object" ? device.info : {};
+  const used = new Set();
+  const read = (key) => {
+    if (Object.hasOwn(info, key)) used.add(key);
+    const val = info[key];
+    return hasInfoValue(val) ? String(val).trim() : "";
+  };
+  const pushRow = (rows, label, value) => {
+    if (hasInfoValue(value)) rows.push({ label, value: String(value).trim() });
+  };
+
+  // Hardware
+  const hardwareRows = [];
+  pushRow(hardwareRows, "Name", read("hardware_name"));
+  pushRow(hardwareRows, "Model", read("hardware_model"));
+  pushRow(hardwareRows, "UID", read("hardware_uid"));
+  const hwVer = read("hardware_ver");
+  const hwTarget = read("hardware_target");
+  const hwBody = read("hardware_body");
+  const hwConnect = read("hardware_connect");
+  if (hwVer && hwTarget && hwBody && hwConnect) {
+    pushRow(hardwareRows, "Hardware revision", `${hwVer}.${hwTarget}.${hwBody}.${hwConnect}`);
+  } else {
+    pushRow(hardwareRows, "Hardware version", hwVer);
+    pushRow(hardwareRows, "Hardware target", hwTarget);
+    pushRow(hardwareRows, "Hardware body", hwBody);
+    pushRow(hardwareRows, "Hardware connect", hwConnect);
+  }
+  pushRow(hardwareRows, "Display", read("hardware_display"));
+  pushRow(hardwareRows, "Color", read("hardware_color"));
+  const hwRegion = read("hardware_region") || read("hardware_region_builtin");
+  pushRow(hardwareRows, "Region", hwRegion);
+  pushRow(hardwareRows, "Region provisioned", read("hardware_region_provisioned"));
+  pushRow(hardwareRows, "OTP version", read("hardware_otp_ver"));
+  pushRow(hardwareRows, "Hardware timestamp", read("hardware_timestamp"));
+
+  // Firmware
+  const firmwareRows = [];
+  pushRow(firmwareRows, "Origin fork", read("firmware_origin_fork"));
+  pushRow(firmwareRows, "Origin Git", read("firmware_origin_git"));
+  pushRow(firmwareRows, "Version", read("firmware_version"));
+  const fwBranch = read("firmware_branch") || read("firmware_branch_name");
+  pushRow(firmwareRows, "Branch", fwBranch);
+  pushRow(firmwareRows, "Branch num", read("firmware_branch_num"));
+  const fwCommit = read("firmware_commit") || read("firmware_commit_hash");
+  pushRow(firmwareRows, "Commit", fwCommit);
+  pushRow(firmwareRows, "Commit dirty", read("firmware_commit_dirty"));
+  pushRow(firmwareRows, "Build date", read("firmware_build_date"));
+  pushRow(firmwareRows, "Firmware target", read("firmware_target"));
+  const apiMajor = read("firmware_api_major");
+  const apiMinor = read("firmware_api_minor");
+  if (apiMajor) {
+    pushRow(firmwareRows, "API version", `${apiMajor}.${apiMinor || "0"}`);
+  } else if (apiMinor) {
+    pushRow(firmwareRows, "API minor", apiMinor);
+  }
+
+  // Radio Stack
+  const radioRows = [];
+  pushRow(radioRows, "Alive", read("radio_alive"));
+  pushRow(radioRows, "Mode", read("radio_mode"));
+  const stackMajor = read("radio_stack_major");
+  const stackMinor = read("radio_stack_minor");
+  const stackSub = read("radio_stack_sub");
+  if (stackMajor) {
+    const stackParts = [stackMajor];
+    if (stackMinor || stackSub) stackParts.push(stackMinor || "0");
+    if (stackSub) stackParts.push(stackSub);
+    pushRow(radioRows, "Stack version", stackParts.join("."));
+  }
+  const stackType = read("radio_stack_type");
+  if (stackType) {
+    const typeLabel = device?.radioStackType
+      ? `${stackType} (${device.radioStackType})`
+      : stackType;
+    pushRow(radioRows, "Stack type", typeLabel);
+  }
+  pushRow(radioRows, "Stack branch", read("radio_stack_branch"));
+  pushRow(radioRows, "Stack release", read("radio_stack_release"));
+  pushRow(radioRows, "Stack SRAM1", read("radio_stack_sram1"));
+  pushRow(radioRows, "Stack SRAM2A", read("radio_stack_sram2a"));
+  pushRow(radioRows, "Stack SRAM2B", read("radio_stack_sram2b"));
+  pushRow(radioRows, "Stack Flash", read("radio_stack_flash"));
+  const fusMajor = read("radio_fus_major");
+  const fusMinor = read("radio_fus_minor");
+  const fusSub = read("radio_fus_sub");
+  if (fusMajor) {
+    const fusParts = [fusMajor];
+    if (fusMinor || fusSub) fusParts.push(fusMinor || "0");
+    if (fusSub) fusParts.push(fusSub);
+    pushRow(radioRows, "FUS version", fusParts.join("."));
+  }
+  pushRow(radioRows, "FUS SRAM2A", read("radio_fus_sram2a"));
+  pushRow(radioRows, "FUS SRAM2B", read("radio_fus_sram2b"));
+  pushRow(radioRows, "FUS Flash", read("radio_fus_flash"));
+  pushRow(radioRows, "BLE MAC", read("radio_ble_mac"));
+
+  // System
+  const systemRows = [];
+  const infoProtoMajor = read("protobuf_version_major");
+  const infoProtoMinor = read("protobuf_version_minor");
+  let protoVersion = "Unavailable";
+  if (typeof device?.protobufMajor === "number" && typeof device?.protobufMinor === "number") {
+    protoVersion = `${device.protobufMajor}.${device.protobufMinor}`;
+  } else if (infoProtoMajor) {
+    protoVersion = `${infoProtoMajor}.${infoProtoMinor || "0"}`;
+  }
+  pushRow(systemRows, "Protobuf version", protoVersion);
+
+  const infoMajor = read("device_info_major") || read("format_major");
+  const infoMinor = read("device_info_minor") || read("format_minor");
+  if (infoMajor) {
+    pushRow(systemRows, "Device info version", `${infoMajor}.${infoMinor || "0"}`);
+  }
+  pushRow(systemRows, "Enclave valid", read("enclave_valid"));
+  const enclaveKeys = read("enclave_valid_keys") || read("enclave_keys_valid");
+  pushRow(systemRows, "Enclave valid keys", enclaveKeys);
+  pushRow(systemRows, "Debug", read("system_debug"));
+  pushRow(systemRows, "Lock", read("system_lock"));
+  pushRow(systemRows, "Hand orientation", read("system_orient"));
+  pushRow(systemRows, "Legacy sleep", read("system_sleep_legacy"));
+  pushRow(systemRows, "Stealth mode", read("system_stealth"));
+  pushRow(systemRows, "Heap track", read("system_heap_track"));
+  pushRow(systemRows, "Boot mode", read("system_boot"));
+  pushRow(systemRows, "Time format", read("system_locale_time"));
+  pushRow(systemRows, "Date format", read("system_locale_date"));
+  pushRow(systemRows, "Units", read("system_locale_unit"));
+  pushRow(systemRows, "Log level", read("system_log_level"));
+
+  // Other (any remaining keys from deviceInfo)
+  const otherRows = Object.keys(info)
+    .filter((key) => !used.has(key) && hasInfoValue(info[key]))
+    .sort((a, b) => a.localeCompare(b))
+    .map((key) => ({ label: key, value: String(info[key]).trim() }));
+
+  return [
+    { title: "Hardware", rows: hardwareRows },
+    { title: "Firmware", rows: firmwareRows },
+    { title: "Radio Stack", rows: radioRows },
+    { title: "System", rows: systemRows },
+    { title: "Other", rows: otherRows },
+  ].filter((section) => section.rows.length > 0);
+}
+
+export function formatDeviceInfoText(sections) {
+  return sections
+    .map((section) => {
+      const lines = section.rows.map((row) => `${row.label}: ${row.value}`);
+      return `[${section.title}]\n${lines.join("\n")}`;
+    })
+    .join("\n\n");
+}
+
+function clearDeviceInfoCopyFeedback() {
+  if (deviceInfoCopyTimer) {
+    clearTimeout(deviceInfoCopyTimer);
+    deviceInfoCopyTimer = null;
+  }
+  const btn = $("device-info-copy");
+  if (btn) btn.textContent = "Copy all";
+  const status = $("device-info-copy-status");
+  if (status) status.textContent = "";
+}
+
+function renderDeviceInfoDialog(device) {
+  const body = $("device-info-body");
+  if (!body) return;
+  body.textContent = "";
+  const subtitle = $("device-info-subtitle");
+  if (subtitle) {
+    subtitle.textContent = device?.name
+      ? `${device.name} · ${device.firmware || ""}`.replace(/ · $/, "")
+      : "";
+  }
+  const sections = buildDeviceInfoSections(device);
+  for (const section of sections) {
+    const group = document.createElement("section");
+    group.className = "device-info-section";
+    const heading = document.createElement("h3");
+    heading.className = "device-info-section-title";
+    heading.textContent = section.title;
+    const dl = document.createElement("dl");
+    dl.className = "device-meta device-info-list";
+    for (const row of section.rows) {
+      const rowEl = document.createElement("div");
+      rowEl.className = "meta-row";
+      const dt = document.createElement("dt");
+      dt.textContent = `${row.label}:`;
+      const dd = document.createElement("dd");
+      dd.textContent = row.value;
+      rowEl.append(dt, dd);
+      dl.append(rowEl);
+    }
+    group.append(heading, dl);
+    body.append(group);
+  }
+}
+
+function openDeviceInfoDialog() {
+  const dialog = $("device-info-dialog");
+  if (!dialog || !state.device) return;
+  clearDeviceInfoCopyFeedback();
+  renderDeviceInfoDialog(state.device);
+  dialogFocus.open(dialog, { trigger: $("device-info-open") });
+}
+
+function closeDeviceInfoDialog() {
+  const dialog = $("device-info-dialog");
+  clearDeviceInfoCopyFeedback();
+  if (dialog && (dialog.open || dialog.hasAttribute("open"))) {
+    dialogFocus.close(dialog);
+  }
+}
+
+async function copyDeviceInfo() {
+  if (!state.device) return;
+  const btn = $("device-info-copy");
+  const status = $("device-info-copy-status");
+  const text = formatDeviceInfoText(buildDeviceInfoSections(state.device));
+  let copied = false;
+  if (typeof navigator.clipboard?.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+  }
+  if (copied && btn) {
+    btn.textContent = "Copied";
+    if (deviceInfoCopyTimer) clearTimeout(deviceInfoCopyTimer);
+    deviceInfoCopyTimer = setTimeout(() => {
+      btn.textContent = "Copy all";
+      deviceInfoCopyTimer = null;
+    }, 1500);
+    if (typeof deviceInfoCopyTimer?.unref === "function") {
+      deviceInfoCopyTimer.unref();
+    }
+  }
+  if (status) {
+    status.textContent = copied
+      ? "Device info copied."
+      : "Clipboard unavailable. Copy the details from this dialog manually.";
+  }
 }
 
 const progressScheduler = createProgressScheduler((id, { stage, percent }) => {
@@ -379,6 +609,7 @@ function refresh() {
   if ($("custom-url-reset")) $("custom-url-reset").disabled = state.busy;
   for (const btn of document.querySelectorAll(".channel-btn")) btn.disabled = state.busy;
   if ($("recheck-sd")) $("recheck-sd").disabled = state.busy || !state.session;
+  if ($("device-info-open")) $("device-info-open").disabled = !state.device;
   const sdReady = !!(state.device && state.device.sdPresent);
   const canMaint = connected && !busy && !state.polling;
   const canIntStorage = canMaint && sdReady;
@@ -1148,12 +1379,11 @@ function hideDevice() {
   state.pendingRestore = null;
   progressScheduler.cancel("install");
   if (remote) remote.detachSession();
-  const confirmDlg = $("maint-confirm-dialog");
-  if (confirmDlg && (confirmDlg.open || confirmDlg.hasAttribute("open")))
-    dialogFocus.close(confirmDlg);
+  confirmMaintenanceAction.cancel();
   const restoreDlg = $("maint-restore-dialog");
   if (restoreDlg && (restoreDlg.open || restoreDlg.hasAttribute("open")))
     dialogFocus.close(restoreDlg);
+  closeDeviceInfoDialog();
   if ($("maint-progress")) $("maint-progress").hidden = true;
   if ($("maint-stage")) $("maint-stage").textContent = "";
   if ($("maint-status")) setStatus("maint-status", "");
@@ -2055,6 +2285,7 @@ function init() {
     "stop-wait",
     "recheck-sd",
     "custom-url-reset",
+    "device-info-open",
     "backup-before-install",
     "maintenance-toggle",
     "maint-backup",
@@ -2220,6 +2451,15 @@ function init() {
     $("maint-reboot-dfu").addEventListener("click", runMaintenanceRebootDfu);
   if ($("maint-factory-reset"))
     $("maint-factory-reset").addEventListener("click", runMaintenanceFactoryReset);
+  confirmMaintenanceAction = createConfirmModal({
+    dialog: $("maint-confirm-dialog"),
+    titleEl: $("maint-confirm-title"),
+    messageEl: $("maint-confirm-message"),
+    cancelBtn: $("maint-confirm-cancel"),
+    okBtn: $("maint-confirm-ok"),
+    dialogFocus,
+    preservePrimaryOnDanger: true,
+  });
   remote = createLiveScreenController({
     autoStream: true,
     keyboardOnlyWhenModalOpen: false,
@@ -2241,6 +2481,16 @@ function init() {
   const expandBtn = $("expand-screen");
   if (expandBtn) expandBtn.addEventListener("click", () => remote.openModal(expandBtn));
   if ($("recheck-sd")) $("recheck-sd").addEventListener("click", recheckSd);
+  if ($("device-info-open")) $("device-info-open").addEventListener("click", openDeviceInfoDialog);
+  if ($("device-info-copy")) $("device-info-copy").addEventListener("click", copyDeviceInfo);
+  if ($("device-info-close"))
+    $("device-info-close").addEventListener("click", closeDeviceInfoDialog);
+  if ($("device-info-dialog")) {
+    $("device-info-dialog").addEventListener("cancel", (e) => {
+      e.preventDefault();
+      closeDeviceInfoDialog();
+    });
+  }
   initLogToolbar({ filename: "flipware-installer-log.txt" });
   const stopWait = $("stop-wait");
   if (stopWait) stopWait.addEventListener("click", cancelPolling);

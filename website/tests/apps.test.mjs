@@ -165,7 +165,7 @@ test("installApp deletes file and throws on Flipper MD5 mismatch", async () => {
   await session.stop();
 });
 
-test("scanInstalledApps lists without includeMd5 and hashes only matched catalog apps with app.md5", async () => {
+test("scanInstalledApps requests inline includeMd5 and avoids storageMd5sumRequest when inline hashes are present", async () => {
   const { flipper, session } = await connectMock();
   flipper.dirs.add(APPS_DIR);
   flipper.dirs.add(`${APPS_DIR}/Tools`);
@@ -218,18 +218,15 @@ test("scanInstalledApps lists without includeMd5 and hashes only matched catalog
   assert.equal(listReqs[0].storageListRequest.path, `${APPS_DIR}/Tools`);
   assert.equal(
     Boolean(listReqs[0].storageListRequest.includeMd5),
-    false,
-    "storageListRequest must not set includeMd5",
+    true,
+    "storageListRequest must set includeMd5 when any category app defines app.md5",
   );
 
-  const md5Paths = flipper.received
-    .filter((m) => m.content === "storageMd5sumRequest")
-    .map((m) => m.storageMd5sumRequest.path)
-    .sort();
-  assert.deepEqual(
-    md5Paths,
-    [`${APPS_DIR}/Tools/matched_app.fap`, `${APPS_DIR}/Tools/mismatched_app.fap`],
-    "storageMd5sumRequest must run only for matched catalog apps with app.md5",
+  const md5Reqs = flipper.received.filter((m) => m.content === "storageMd5sumRequest");
+  assert.equal(
+    md5Reqs.length,
+    0,
+    "storageMd5sumRequest must not run when inline md5sum values are returned",
   );
 
   assert.equal(installed.size, 3);
@@ -249,6 +246,149 @@ test("scanInstalledApps lists without includeMd5 and hashes only matched catalog
     status: "installed",
   });
   assert.equal(installed.has("not_installed"), false);
+  await session.stop();
+});
+
+test("scanInstalledApps sets includeMd5 to false when no app in category defines app.md5", async () => {
+  const { flipper, session } = await connectMock();
+  flipper.dirs.add(APPS_DIR);
+  flipper.dirs.add(`${APPS_DIR}/Games`);
+  flipper.files.set(`${APPS_DIR}/Games/snake.fap`, enc.encode("\x7fELF-snake"));
+  flipper.files.set(`${APPS_DIR}/Games/tetris.fap`, enc.encode("\x7fELF-tetris"));
+
+  const catalog = [
+    { id: "snake", category: "Games", sd_category: "Games", file: "snake.fap" },
+    { id: "tetris", category: "Games", sd_category: "Games", file: "tetris.fap", md5: "" },
+  ];
+
+  flipper.received.length = 0;
+  const installed = await scanInstalledApps(session, catalog);
+
+  const listReqs = flipper.received.filter((m) => m.content === "storageListRequest");
+  assert.equal(listReqs.length, 1);
+  assert.equal(listReqs[0].storageListRequest.path, `${APPS_DIR}/Games`);
+  assert.equal(
+    Boolean(listReqs[0].storageListRequest.includeMd5),
+    false,
+    "storageListRequest must keep includeMd5 false when no category app defines app.md5",
+  );
+  assert.equal(flipper.received.filter((m) => m.content === "storageMd5sumRequest").length, 0);
+  assert.equal(installed.size, 2);
+  assert.deepEqual(installed.get("snake"), {
+    path: `${APPS_DIR}/Games/snake.fap`,
+    md5: "",
+    status: "installed",
+  });
+  assert.deepEqual(installed.get("tetris"), {
+    path: `${APPS_DIR}/Games/tetris.fap`,
+    md5: "",
+    status: "installed",
+  });
+  await session.stop();
+});
+
+test("scanInstalledApps falls back to session.md5 when inline md5sum is omitted", async () => {
+  const { flipper, session } = await connectMock();
+  flipper.dirs.add(APPS_DIR);
+  flipper.dirs.add(`${APPS_DIR}/NFC`);
+
+  const upToDateBytes = enc.encode("\x7fELF-nfc-current");
+  const staleOnSd = enc.encode("\x7fELF-nfc-stale");
+  const newerCatalog = enc.encode("\x7fELF-nfc-newer");
+
+  flipper.files.set(`${APPS_DIR}/NFC/nfc_ok.fap`, upToDateBytes);
+  flipper.files.set(`${APPS_DIR}/NFC/nfc_old.fap`, staleOnSd);
+
+  // Simulate older firmware that ignores includeMd5 and omits md5sum on list entries.
+  const origListDir = session.listDir.bind(session);
+  const listDirCalls = [];
+  session.listDir = async (dirPath, opts) => {
+    listDirCalls.push({ dirPath, opts });
+    const entries = await origListDir(dirPath, { ...opts, includeMd5: false });
+    return entries ? entries.map(({ md5sum: _omitted, ...rest }) => rest) : entries;
+  };
+
+  const catalog = [
+    {
+      id: "nfc_ok",
+      category: "NFC",
+      sd_category: "NFC",
+      file: "nfc_ok.fap",
+      md5: md5(upToDateBytes),
+    },
+    {
+      id: "nfc_old",
+      category: "NFC",
+      sd_category: "NFC",
+      file: "nfc_old.fap",
+      md5: md5(newerCatalog),
+    },
+  ];
+
+  flipper.received.length = 0;
+  const installed = await scanInstalledApps(session, catalog);
+
+  assert.deepEqual(listDirCalls, [{ dirPath: `${APPS_DIR}/NFC`, opts: { includeMd5: true } }]);
+  const md5Paths = flipper.received
+    .filter((m) => m.content === "storageMd5sumRequest")
+    .map((m) => m.storageMd5sumRequest.path)
+    .sort();
+  assert.deepEqual(md5Paths, [`${APPS_DIR}/NFC/nfc_ok.fap`, `${APPS_DIR}/NFC/nfc_old.fap`]);
+  assert.deepEqual(installed.get("nfc_ok"), {
+    path: `${APPS_DIR}/NFC/nfc_ok.fap`,
+    md5: md5(upToDateBytes),
+    status: "installed",
+  });
+  assert.deepEqual(installed.get("nfc_old"), {
+    path: `${APPS_DIR}/NFC/nfc_old.fap`,
+    md5: md5(staleOnSd),
+    status: "outdated",
+  });
+  await session.stop();
+});
+
+test("scanInstalledApps skips missing category folders while scanning existing ones", async () => {
+  const { flipper, session } = await connectMock();
+  flipper.dirs.add(APPS_DIR);
+  flipper.dirs.add(`${APPS_DIR}/Tools`);
+  // /ext/apps/RFID intentionally does not exist on SD.
+
+  const toolBytes = enc.encode("\x7fELF-tool");
+  flipper.files.set(`${APPS_DIR}/Tools/tool.fap`, toolBytes);
+
+  const catalog = [
+    {
+      id: "rfid_missing_dir",
+      category: "RFID",
+      sd_category: "RFID",
+      file: "rfid.fap",
+      md5: md5(enc.encode("rfid")),
+    },
+    {
+      id: "tool_present",
+      category: "Tools",
+      sd_category: "Tools",
+      file: "tool.fap",
+      md5: md5(toolBytes),
+    },
+  ];
+
+  flipper.received.length = 0;
+  const installed = await scanInstalledApps(session, catalog);
+
+  const listPaths = flipper.received
+    .filter((m) => m.content === "storageListRequest")
+    .map((m) => m.storageListRequest.path)
+    .sort();
+  assert.deepEqual(listPaths, [`${APPS_DIR}/RFID`, `${APPS_DIR}/Tools`]);
+  assert.equal(flipper.received.filter((m) => m.content === "storageMd5sumRequest").length, 0);
+  assert.equal(installed.size, 1);
+  assert.deepEqual(installed.get("tool_present"), {
+    path: `${APPS_DIR}/Tools/tool.fap`,
+    md5: md5(toolBytes),
+    status: "installed",
+  });
+  assert.equal(installed.has("rfid_missing_dir"), false);
   await session.stop();
 });
 

@@ -185,6 +185,22 @@ async function openNfcPage({
   return { window, $, flipper, controller, workerCalls: mockWorker.calls, downloads };
 }
 
+function spyRenderCount(window, tbody) {
+  const desc = Object.getOwnPropertyDescriptor(window.Node.prototype, "textContent");
+  let count = 0;
+  Object.defineProperty(tbody, "textContent", {
+    configurable: true,
+    get() {
+      return desc.get.call(this);
+    },
+    set(val) {
+      if (val === "") count++;
+      return desc.set.call(this, val);
+    },
+  });
+  return () => count;
+}
+
 test("/nfc/ renders both USB panel and offline manual form without Web Serial", async () => {
   const { $ } = await openNfcPage({ serial: false });
 
@@ -515,35 +531,66 @@ test("focus transfers to a visible enabled fallback when #cancel-btn, #clear-log
   assert.equal(usbClear.window.document.activeElement, usbClear.$("connect"));
 });
 
-test("#manual-form sets aria-invalid and aria-describedby, focuses first invalid input, and clears errors on input, clear, or valid submit", async () => {
+test("#manual-form binds per-field errors, preserves aria-describedby tokens, focuses first invalid input, and clears errors on input, clear, or valid submit", async () => {
   const { window, $ } = await openNfcPage({
     serial: false,
     customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
   });
-  const ids = ["m-cuid", "m-nt0", "m-nr0", "m-ar0", "m-nt1", "m-nr1", "m-ar1"];
+  const fields = [
+    { name: "cuid", id: "m-cuid", errorId: "m-cuid-error" },
+    { name: "nt0", id: "m-nt0", errorId: "m-nt0-error" },
+    { name: "nr0", id: "m-nr0", errorId: "m-nr0-error" },
+    { name: "ar0", id: "m-ar0", errorId: "m-ar0-error" },
+    { name: "nt1", id: "m-nt1", errorId: "m-nt1-error" },
+    { name: "nr1", id: "m-nr1", errorId: "m-nr1-error" },
+    { name: "ar1", id: "m-ar1", errorId: "m-ar1-error" },
+  ];
 
-  // Empty submission flags all seven inputs and focuses the first invalid input
+  // Pre-existing aria-describedby token should be preserved alongside per-field error ID
+  $("m-cuid").setAttribute("aria-describedby", "custom-hint");
+
+  // Empty submission flags all seven inputs with distinct per-field messages and focuses the first invalid input
   $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
-  assert.match($("manual-status").textContent, /cuid/);
+  assert.match($("manual-status").textContent, /7 fields/);
+  assert.match($("manual-status").textContent, /cuid, nt0, nr0, ar0, nt1, nr1, ar1/);
   assert.equal(window.document.activeElement, $("m-cuid"));
-  for (const id of ids) {
+  for (const { name, id, errorId } of fields) {
     assert.equal($(id).getAttribute("aria-invalid"), "true", `${id} should be aria-invalid`);
+    const expectedDescribedBy = id === "m-cuid" ? `custom-hint ${errorId}` : errorId;
     assert.equal(
       $(id).getAttribute("aria-describedby"),
-      "manual-status",
-      `${id} should reference manual-status`,
+      expectedDescribedBy,
+      `${id} should reference ${expectedDescribedBy}`,
+    );
+    assert.equal($(errorId).hidden, false, `${errorId} should be visible`);
+    assert.equal($(errorId).getAttribute("role"), null, `${errorId} should not have role="alert"`);
+    assert.match(
+      $(errorId).textContent,
+      new RegExp(`^${name} must be 1 to 8 hexadecimal characters\\.$`),
+      `${errorId} should contain its own field error`,
     );
   }
 
-  // Typing into a single input clears only that input's error attributes
+  // Submitting invalid data twice must not duplicate error ID tokens
+  $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.equal($("m-cuid").getAttribute("aria-describedby"), "custom-hint m-cuid-error");
+  assert.equal($("m-nt0").getAttribute("aria-describedby"), "m-nt0-error");
+
+  // Typing into a single input clears only that input's error while preserving pre-existing tokens
   $("m-cuid").value = "1a2b3c4d";
   $("m-cuid").dispatchEvent(new window.Event("input", { bubbles: true }));
   assert.equal($("m-cuid").getAttribute("aria-invalid"), null);
-  assert.equal($("m-cuid").getAttribute("aria-describedby"), null);
+  assert.equal($("m-cuid").getAttribute("aria-describedby"), "custom-hint");
+  assert.equal($("m-cuid-error").hidden, true);
+  assert.equal($("m-cuid-error").textContent, "");
   assert.equal($("m-nt0").getAttribute("aria-invalid"), "true");
-  assert.equal($("m-nt0").getAttribute("aria-describedby"), "manual-status");
+  assert.equal($("m-nt0").getAttribute("aria-describedby"), "m-nt0-error");
+  assert.equal($("m-nt0-error").hidden, false);
 
-  // Partial invalid submission flags only invalid fields and focuses the first invalid field
+  // Remove the synthetic hint to verify complete attribute removal when no tokens remain
+  $("m-cuid").removeAttribute("aria-describedby");
+
+  // Partial invalid submission flags only invalid fields, updates summary, and focuses the first invalid field
   $("m-nr0").value = "11223344";
   $("m-ar0").value = "55667788";
   $("m-nt1").value = "99aabbcc";
@@ -552,26 +599,47 @@ test("#manual-form sets aria-invalid and aria-describedby, focuses first invalid
   $("m-ar1").value = "";
   $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
   assert.equal(window.document.activeElement, $("m-nt0"));
-  for (const id of ["m-nt0", "m-ar1"]) {
-    assert.equal($(id).getAttribute("aria-invalid"), "true");
-    assert.equal($(id).getAttribute("aria-describedby"), "manual-status");
-  }
-  for (const id of ["m-cuid", "m-nr0", "m-ar0", "m-nt1", "m-nr1"]) {
-    assert.equal($(id).getAttribute("aria-invalid"), null);
-    assert.equal($(id).getAttribute("aria-describedby"), null);
+  assert.match($("manual-status").textContent, /2 fields/);
+  assert.match($("manual-status").textContent, /nt0, ar1/);
+  for (const { name, id, errorId } of fields) {
+    if (id === "m-nt0" || id === "m-ar1") {
+      assert.equal($(id).getAttribute("aria-invalid"), "true");
+      assert.equal($(id).getAttribute("aria-describedby"), errorId);
+      assert.equal($(errorId).hidden, false);
+      assert.match(
+        $(errorId).textContent,
+        new RegExp(`^${name} must be 1 to 8 hexadecimal characters\\.$`),
+      );
+    } else {
+      assert.equal($(id).getAttribute("aria-invalid"), null);
+      assert.equal($(id).getAttribute("aria-describedby"), null);
+      assert.equal($(errorId).hidden, true);
+      assert.equal($(errorId).textContent, "");
+    }
   }
 
-  // Clicking Clear resets all seven inputs' error attributes
+  // Single invalid field shows that field's exact error in both #manual-status and its error element
+  $("m-nt0").value = "01020304";
+  $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.equal(window.document.activeElement, $("m-ar1"));
+  assert.equal($("manual-status").textContent, "ar1 must be 1 to 8 hexadecimal characters.");
+  assert.equal($("m-ar1-error").textContent, "ar1 must be 1 to 8 hexadecimal characters.");
+  assert.equal($("m-ar1-error").hidden, false);
+
+  // Clicking Clear resets all seven inputs' error attributes and hides all error elements
   $("manual-clear-btn").click();
-  for (const id of ids) {
+  for (const { id, errorId } of fields) {
     assert.equal($(id).getAttribute("aria-invalid"), null);
     assert.equal($(id).getAttribute("aria-describedby"), null);
+    assert.equal($(errorId).hidden, true);
+    assert.equal($(errorId).textContent, "");
   }
   assert.equal($("manual-status").textContent, "");
 
-  // Valid submission clears any lingering error attributes
+  // Valid submission clears any lingering error attributes and error elements
   $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
   assert.equal($("m-cuid").getAttribute("aria-invalid"), "true");
+  assert.equal($("m-cuid-error").hidden, false);
   $("m-cuid").value = "1a2b3c4d";
   $("m-nt0").value = "01020304";
   $("m-nr0").value = "11223344";
@@ -581,10 +649,23 @@ test("#manual-form sets aria-invalid and aria-describedby, focuses first invalid
   $("m-ar1").value = "12345678";
   $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
   await until(() => $("manual-status").textContent.includes("A0A1A2A3A4A5"), "valid manual solve");
-  for (const id of ids) {
+  for (const { id, errorId } of fields) {
     assert.equal($(id).getAttribute("aria-invalid"), null);
     assert.equal($(id).getAttribute("aria-describedby"), null);
+    assert.equal($(errorId).hidden, true);
+    assert.equal($(errorId).textContent, "");
   }
+
+  // Fallback: if a per-field error element is missing in a partial DOM, fall back to manual-status
+  $("m-cuid-error").remove();
+  $("m-cuid").value = "";
+  $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.equal($("m-cuid").getAttribute("aria-invalid"), "true");
+  assert.equal($("m-cuid").getAttribute("aria-describedby"), "manual-status");
+  $("m-cuid").value = "1a2b3c4d";
+  $("m-cuid").dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal($("m-cuid").getAttribute("aria-invalid"), null);
+  assert.equal($("m-cuid").getAttribute("aria-describedby"), null);
 });
 
 test("#paste-form sets aria-invalid and aria-describedby, focuses textarea, and clears errors on input, clear, or valid submit", async () => {
@@ -975,7 +1056,7 @@ test("Save to Flipper enables only when connected and idle, and merges recovered
   assert.equal($("save-flipper-btn").disabled, true);
 });
 
-test("renderResults preserves focus on row Copy button across batch rebuilds and transfers focus out when panel hides", async () => {
+test("renderResults reuses row Copy button node to preserve focus across batch updates and transfers focus out when panel hides", async () => {
   let solveCall = 0;
 
   const { window, $ } = await openNfcPage({
@@ -1011,22 +1092,22 @@ test("renderResults preserves focus on row Copy button across batch rebuilds and
   firstCopyBtn.focus();
   assert.equal(doc.activeElement, firstCopyBtn);
 
-  // Wait for second entry to finish -> renderResults() rebuilds tbody, focus must remain on matching row Copy button
+  // Wait for second entry to finish -> first row Copy button node stays reused and keeps focus
   await until(
     () => $("results-body").querySelectorAll("button.btn-inline").length === 2,
     "second row Copy button rendered",
   );
-  const rebuiltFirstCopyBtn = $("results-body").querySelector("button.btn-inline");
-  assert.notEqual(rebuiltFirstCopyBtn, firstCopyBtn, "tbody was rebuilt");
-  assert.equal(rebuiltFirstCopyBtn.dataset.focusKey, expectedKey);
+  const reusedFirstCopyBtn = $("results-body").querySelector("button.btn-inline");
+  assert.equal(reusedFirstCopyBtn, firstCopyBtn, "first row Copy button node was reused");
+  assert.equal(reusedFirstCopyBtn.dataset.focusKey, expectedKey);
   assert.equal(
     doc.activeElement,
-    rebuiltFirstCopyBtn,
-    "focus restored to matching row Copy button after rebuild",
+    firstCopyBtn,
+    "focus stayed on reused first row Copy button across batch update",
   );
 
   // Starting a new batch clears results and hides #results-panel -> focus must transfer out (never drop to body)
-  rebuiltFirstCopyBtn.focus();
+  reusedFirstCopyBtn.focus();
   $("paste-log").value =
     "Sec 2 key A cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678";
   $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
@@ -1039,4 +1120,714 @@ test("renderResults preserves focus on row Copy button across batch rebuilds and
     () => $("results-body").querySelectorAll("button.btn-inline").length === 1,
     "third batch completed",
   );
+});
+
+test("delegated #results-body Copy buttons and #copy-all-btn copy expected keys without per-row listeners", async () => {
+  const copied = [];
+  let solveCall = 0;
+
+  const { window, $ } = await openNfcPage({
+    serial: false,
+    workerDelayMs: 5,
+    customSolve: () => {
+      solveCall++;
+      if (solveCall === 1) return { key: "a0a1a2a3a4a5", timedOut: false };
+      if (solveCall === 2) return { key: "A0A1A2A3A4A5", timedOut: false };
+      return { key: "B0B1B2B3B4B5", timedOut: false };
+    },
+  });
+
+  navigator.clipboard.writeText = async (text) => {
+    copied.push(text);
+  };
+
+  $("paste-log").value = [
+    "Sec 0 key A cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678",
+    "Sec 1 key A cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678",
+    "Sec 2 key B cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678",
+  ].join("\n");
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+
+  await until(
+    () => $("paste-status").textContent.includes("Recovered 2 unique keys"),
+    "batch completed",
+  );
+
+  const buttons = [...$("results-body").querySelectorAll("button.btn-inline")];
+  assert.equal(buttons.length, 3);
+  assert.equal(buttons[0].getAttribute("aria-label"), "Copy key a0a1a2a3a4a5");
+  assert.equal(buttons[2].getAttribute("aria-label"), "Copy key B0B1B2B3B4B5");
+
+  buttons[0].click();
+  buttons[2].click();
+  $("copy-all-btn").click();
+
+  await until(() => copied.length === 3, "all three clipboard writes completed");
+  assert.deepEqual(copied, ["a0a1a2a3a4a5", "B0B1B2B3B4B5", "A0A1A2A3A4A5\nB0B1B2B3B4B5"]);
+  assert.equal(buttons[0].textContent, "Copied");
+  assert.equal(buttons[2].textContent, "Copied");
+});
+
+test("500-entry mid-batch cancellation creates rows linearly and flushes remaining rows in one batch", async () => {
+  let solveCall = 0;
+  let cancelBtn;
+
+  const { window, $ } = await openNfcPage({
+    serial: false,
+    workerDelayMs: 1,
+    customSolve: () => {
+      solveCall++;
+      if (solveCall === 5) {
+        setTimeout(() => cancelBtn.click(), 0);
+      }
+      return { key: `A0A1A2A3${String(solveCall).padStart(4, "0")}`, timedOut: false };
+    },
+  });
+  cancelBtn = $("cancel-btn");
+
+  let trCreations = 0;
+  const origCreateElement = window.document.createElement.bind(window.document);
+  window.document.createElement = (tagName, ...rest) => {
+    if (String(tagName).toLowerCase() === "tr") trCreations++;
+    return origCreateElement(tagName, ...rest);
+  };
+
+  const lines = Array.from(
+    { length: 500 },
+    (_, i) =>
+      `Sec ${i % 16} key A cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678`,
+  );
+  $("paste-log").value = lines.join("\n");
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+
+  await until(
+    () => $("paste-status").textContent.includes("cancelled"),
+    "500-entry batch cancelled",
+  );
+
+  const rows = [...$("results-body").querySelectorAll("tr")];
+  assert.equal(rows.length, 500, "all 500 rows rendered after cancellation");
+  assert.equal(trCreations, 500, "tr elements created linearly (once per entry)");
+  assert.match(rows[0].textContent, /Recovered/);
+  assert.match(rows[499].textContent, /Cancelled/);
+  assert.match($("results-summary").textContent, /across 500 rows\./);
+});
+
+test("consecutive invalid lines batch cleanly and consecutive batches reset rows and unique keys", async () => {
+  const copied = [];
+  let solveCall = 0;
+
+  const { window, $ } = await openNfcPage({
+    serial: false,
+    workerDelayMs: 5,
+    customSolve: () => {
+      solveCall++;
+      if (solveCall === 1) return { key: "111111111111", timedOut: false };
+      if (solveCall === 2) return { key: "222222222222", timedOut: false };
+      return { key: "333333333333", timedOut: false };
+    },
+  });
+
+  navigator.clipboard.writeText = async (text) => {
+    copied.push(text);
+  };
+
+  let trCreations = 0;
+  const origCreateElement = window.document.createElement.bind(window.document);
+  window.document.createElement = (tagName, ...rest) => {
+    if (String(tagName).toLowerCase() === "tr") trCreations++;
+    return origCreateElement(tagName, ...rest);
+  };
+
+  // Batch 1: 3 consecutive invalid lines followed by 1 valid line
+  $("paste-log").value = [
+    "bad line 1",
+    "bad line 2",
+    "bad line 3",
+    "Sec 0 key A cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678",
+  ].join("\n");
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+
+  await until(
+    () => $("paste-status").textContent.includes("Recovered 1 unique key"),
+    "batch 1 completed",
+  );
+  assert.equal($("results-body").querySelectorAll("tr").length, 4);
+  assert.equal(trCreations, 4);
+  assert.match($("results-summary").textContent, /1 unique key recovered across 4 rows\./);
+
+  // Batch 2: Manual recovery replaces state.results directly without going through empty []
+  $("m-cuid").value = "1a2b3c4d";
+  $("m-nt0").value = "01020304";
+  $("m-nr0").value = "11223344";
+  $("m-ar0").value = "55667788";
+  $("m-nt1").value = "99aabbcc";
+  $("m-nr1").value = "ddeeff00";
+  $("m-ar1").value = "12345678";
+  $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+
+  await until(
+    () => $("manual-status").textContent.includes("222222222222"),
+    "manual recovery completed",
+  );
+  assert.equal($("results-body").querySelectorAll("tr").length, 1);
+  assert.equal(trCreations, 5);
+  assert.match($("results-summary").textContent, /1 unique key recovered across 1 row\./);
+  assert.doesNotMatch($("results-body").textContent, /111111111111/);
+
+  // Copy all should only contain the new batch's key (no stale keys from Batch 1)
+  $("copy-all-btn").click();
+  await until(() => copied.length === 1, "copy-all after manual batch");
+  assert.equal(copied[0], "222222222222");
+
+  // Batch 3: Second pasted batch replaces manual row cleanly
+  $("paste-log").value =
+    "Sec 4 key B cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678";
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+
+  await until(
+    () => $("paste-status").textContent.includes("Recovered 1 unique key"),
+    "batch 3 completed",
+  );
+  assert.equal($("results-body").querySelectorAll("tr").length, 1);
+  assert.equal(trCreations, 6);
+  assert.match($("results-body").textContent, /333333333333/);
+  assert.doesNotMatch($("results-body").textContent, /222222222222/);
+  $("copy-all-btn").click();
+  await until(() => copied.length === 2, "copy-all after batch 3");
+  assert.equal(copied[1], "333333333333");
+});
+
+test("binary file uploads with NUL bytes are rejected via arrayBuffer, text(), and FileReader without modifying #paste-log, #paste-status, or results", async () => {
+  const validLine = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+  const { window, $, controller, workerCalls } = await openNfcPage({
+    serial: false,
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+
+  // Seed existing paste log and recovered results to verify they remain untouched.
+  $("paste-log").value = validLine;
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(
+    () => $("paste-status").textContent.includes("Recovered 1 unique key"),
+    "initial paste recovery",
+  );
+  const initialPasteStatus = $("paste-status").textContent;
+  const initialResultsSnapshot = [...controller.state.results];
+  assert.equal(workerCalls.length, 1);
+
+  // 1. Binary file with arrayBuffer() (preferred over text()) containing NUL byte
+  let textCalled = false;
+  const binBytes = new Uint8Array([0x53, 0x65, 0x63, 0x00, 0x30]);
+  await controller.runLogFileRecovery({
+    name: "card-dump.nfc",
+    size: binBytes.length,
+    arrayBuffer: async () => binBytes.buffer,
+    text: async () => {
+      textCalled = true;
+      return "should not be called";
+    },
+  });
+  assert.equal(textCalled, false, "arrayBuffer() should be preferred over text()");
+  assert.match($("file-status").textContent, /binary file/i);
+  assert.match($("file-status").className, /\bbad\b/);
+  assert.equal($("paste-log").value, validLine);
+  assert.equal($("paste-status").textContent, initialPasteStatus);
+  assert.deepEqual(controller.state.results, initialResultsSnapshot);
+  assert.equal(workerCalls.length, 1);
+
+  // 2. Fallback file with only text() containing NUL character
+  await controller.runLogFileRecovery({
+    name: "nul-text.log",
+    size: 16,
+    text: async () => `Sec 0\0key A`,
+  });
+  assert.match($("file-status").textContent, /binary file/i);
+  assert.match($("file-status").className, /\bbad\b/);
+  assert.equal($("paste-log").value, validLine);
+  assert.equal($("paste-status").textContent, initialPasteStatus);
+  assert.deepEqual(controller.state.results, initialResultsSnapshot);
+  assert.equal(workerCalls.length, 1);
+
+  // 3. Fallback FileReader path containing NUL character
+  const origFileReader = globalThis.FileReader;
+  globalThis.FileReader = class MockFileReader {
+    readAsText() {
+      this.result = "binary\0payload";
+      if (this.onload) this.onload();
+    }
+  };
+  try {
+    await controller.runLogFileRecovery({
+      name: "legacy.bin",
+      size: 14,
+    });
+  } finally {
+    globalThis.FileReader = origFileReader;
+  }
+  assert.match($("file-status").textContent, /binary file/i);
+  assert.match($("file-status").className, /\bbad\b/);
+  assert.equal($("paste-log").value, validLine);
+  assert.equal($("paste-status").textContent, initialPasteStatus);
+  assert.deepEqual(controller.state.results, initialResultsSnapshot);
+  assert.equal(workerCalls.length, 1);
+});
+
+test("all-invalid text file upload shows format warning and preserves #paste-log, #paste-status, and prior results", async () => {
+  const validLine = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+  const { window, $, controller, workerCalls } = await openNfcPage({
+    serial: false,
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+
+  // Seed existing paste log and recovered results
+  $("paste-log").value = validLine;
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(
+    () => $("paste-status").textContent.includes("Recovered 1 unique key"),
+    "initial paste recovery",
+  );
+  const initialPasteStatus = $("paste-status").textContent;
+  const initialResultsSnapshot = [...controller.state.results];
+  assert.equal(workerCalls.length, 1);
+
+  // Drop a 1,000-line plain-text file with zero valid mfkey32 entries
+  const invalidText = Array.from({ length: 1000 }, (_, i) => `Not a log line ${i + 1}`).join("\n");
+  const invalidBytes = new TextEncoder().encode(invalidText);
+  await controller.runLogFileRecovery({
+    name: "notes.txt",
+    size: invalidBytes.length,
+    arrayBuffer: async () => invalidBytes.buffer,
+  });
+
+  assert.match($("file-status").textContent, /No valid mfkey32/i);
+  assert.match($("file-status").className, /\bwarn\b/);
+  assert.equal($("paste-log").value, validLine);
+  assert.equal($("paste-status").textContent, initialPasteStatus);
+  assert.deepEqual(controller.state.results, initialResultsSnapshot);
+  assert.equal(workerCalls.length, 1);
+});
+
+test("solveEntries batches consecutive invalid lines into a single table render", async () => {
+  const validLine = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+  const { window, $, controller } = await openNfcPage({
+    serial: false,
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+
+  const getRenderCount = spyRenderCount(window, $("results-body"));
+
+  // Upload a mixed file: 500 invalid lines followed by 1 valid line
+  const mixedLines = [
+    ...Array.from({ length: 500 }, (_, i) => `corrupt line ${i + 1}`),
+    validLine,
+  ].join("\n");
+  const mixedBytes = new TextEncoder().encode(mixedLines);
+  await controller.runLogFileRecovery({
+    name: "mixed.mfkey32.log",
+    size: mixedBytes.length,
+    arrayBuffer: async () => mixedBytes.buffer,
+  });
+
+  assert.match($("file-status").textContent, /Recovered 1 unique key/);
+  assert.equal($("results-body").querySelectorAll("tr").length, 501);
+  // 1 initial clear + 1 batched render for 500 invalid rows + solving row + 1 post-solve render = 3
+  assert.equal(getRenderCount(), 1, "500 invalid lines must not trigger 500 table rebuilds");
+  assert.equal($("progress-bar").getAttribute("aria-valuenow"), "100");
+});
+
+test("cancelling a 200-entry batch renders the cancelled remainder in one pass", async () => {
+  const validLine = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+  const { window, $, workerCalls } = await openNfcPage({
+    serial: false,
+    workerDelayMs: 400,
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+
+  const getRenderCount = spyRenderCount(window, $("results-body"));
+
+  $("paste-log").value = Array.from({ length: 200 }, () => validLine).join("\n");
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+
+  await until(() => !$("cancel-btn").hidden, "cancel button visible");
+  $("cancel-btn").click();
+  await until(() => $("cancel-btn").hidden, "cancel button hidden after cancel");
+
+  assert.match($("paste-status").textContent, /cancelled/i);
+  assert.equal(workerCalls.length, 1, "worker must stop after the active entry");
+  const rows = [...$("results-body").querySelectorAll("tr")];
+  assert.equal(rows.length, 200);
+  assert.ok(
+    rows.every((row) => row.textContent.includes("Cancelled")),
+    "all 200 entries should be marked Cancelled",
+  );
+  // 1 initial clear + 1 start entry 0 + 1 single render for all 200 cancelled rows = 3
+  assert.equal(getRenderCount(), 1, "cancelling 200 entries must render remainder once");
+});
+
+test("/nfc/ #confirm-dialog preserves static markup, focuses Cancel, traps Tab/Shift+Tab, and dismisses on Escape/backdrop", async () => {
+  const line = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+  const { window, $, flipper } = await openNfcPage({
+    serial: true,
+    seed: (f) => {
+      f.dirs.add("/ext/nfc");
+      f.dirs.add("/ext/nfc/assets");
+      f.files.set("/ext/nfc/.mfkey32.log", new TextEncoder().encode(`${line}\n`));
+    },
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+  const doc = window.document;
+
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden && !$("recover-btn").disabled, "device connected");
+  $("recover-btn").click();
+  await until(() => !$("clear-log-btn").hidden, "clear-log button shown");
+
+  // 1. Open dialog -> static heading, both <code> paths, and "Delete log" label preserved
+  $("clear-log-btn").focus();
+  $("clear-log-btn").click();
+  assert.equal($("confirm-dialog").open, true);
+  assert.equal($("confirm-title").textContent, "Clear .mfkey32.log?");
+  const codePaths = [...$("confirm-message").querySelectorAll("code")].map((c) => c.textContent);
+  assert.deepEqual(codePaths, [
+    "/ext/nfc/.mfkey32.log",
+    "/ext/nfc/assets/mf_classic_dict_user.nfc",
+  ]);
+  assert.equal($("confirm-ok").textContent, "Delete log");
+  assert.equal(doc.activeElement, $("confirm-cancel"), "Cancel receives initial focus");
+
+  // 2. Shift+Tab and Tab wrap inside dialog
+  const shiftTab = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  $("confirm-dialog").dispatchEvent(shiftTab);
+  assert.equal(shiftTab.defaultPrevented, true);
+  assert.equal(doc.activeElement, $("confirm-ok"));
+
+  const fwdTab = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    bubbles: true,
+    cancelable: true,
+  });
+  $("confirm-dialog").dispatchEvent(fwdTab);
+  assert.equal(fwdTab.defaultPrevented, true);
+  assert.equal(doc.activeElement, $("confirm-cancel"));
+
+  // 3. Escape dismisses and restores focus to #clear-log-btn
+  $("confirm-dialog").dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  await until(() => !$("confirm-dialog").open, "dialog closed on Escape");
+  assert.equal(doc.activeElement, $("clear-log-btn"));
+  assert.equal(flipper.files.has("/ext/nfc/.mfkey32.log"), true);
+
+  // 4. Backdrop click dismisses and restores focus to #clear-log-btn
+  $("clear-log-btn").focus();
+  $("clear-log-btn").click();
+  assert.equal($("confirm-dialog").open, true);
+  $("confirm-dialog").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await until(() => !$("confirm-dialog").open, "dialog closed on backdrop click");
+  assert.equal(doc.activeElement, $("clear-log-btn"));
+  assert.equal(flipper.files.has("/ext/nfc/.mfkey32.log"), true);
+});
+
+test("starting recovery from #paste-solve-btn, #manual-solve-btn, or #recover-btn moves focus to #cancel-btn and restores it on completion or cancel", async () => {
+  const validLine = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+
+  // 1. #paste-solve-btn: completion restores focus to #paste-solve-btn; cancel also restores focus to #paste-solve-btn
+  {
+    const { window, $ } = await openNfcPage({
+      serial: false,
+      workerDelayMs: 60,
+      customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+    });
+    const doc = window.document;
+
+    $("paste-log").value = validLine;
+    $("paste-solve-btn").focus();
+    assert.equal(doc.activeElement, $("paste-solve-btn"));
+
+    $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    assert.equal($("cancel-btn").hidden, false);
+    assert.equal($("paste-solve-btn").disabled, true);
+    assert.equal(
+      doc.activeElement,
+      $("cancel-btn"),
+      "focus moves from #paste-solve-btn to #cancel-btn when busy",
+    );
+
+    await until(() => $("cancel-btn").hidden, "paste solve completed");
+    assert.equal($("paste-solve-btn").disabled, false);
+    assert.equal(
+      doc.activeElement,
+      $("paste-solve-btn"),
+      "focus returns to #paste-solve-btn after completion",
+    );
+
+    // Cancel flow from #paste-solve-btn
+    $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    assert.equal(doc.activeElement, $("cancel-btn"));
+    $("cancel-btn").click();
+    await until(() => $("cancel-btn").hidden, "paste solve cancelled");
+    assert.equal(
+      doc.activeElement,
+      $("paste-solve-btn"),
+      "focus returns to #paste-solve-btn after cancel",
+    );
+  }
+
+  // 2. #manual-solve-btn: completion and cancel restore focus to #manual-solve-btn
+  {
+    const { window, $ } = await openNfcPage({
+      serial: false,
+      workerDelayMs: 60,
+      customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+    });
+    const doc = window.document;
+
+    $("m-cuid").value = "1a2b3c4d";
+    $("m-nt0").value = "01020304";
+    $("m-nr0").value = "11223344";
+    $("m-ar0").value = "55667788";
+    $("m-nt1").value = "99aabbcc";
+    $("m-nr1").value = "ddeeff00";
+    $("m-ar1").value = "12345678";
+
+    $("manual-solve-btn").focus();
+    assert.equal(doc.activeElement, $("manual-solve-btn"));
+
+    $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    assert.equal($("cancel-btn").hidden, false);
+    assert.equal($("manual-solve-btn").disabled, true);
+    assert.equal(
+      doc.activeElement,
+      $("cancel-btn"),
+      "focus moves from #manual-solve-btn to #cancel-btn when busy",
+    );
+
+    await until(() => $("cancel-btn").hidden, "manual solve completed");
+    assert.equal($("manual-solve-btn").disabled, false);
+    assert.equal(
+      doc.activeElement,
+      $("manual-solve-btn"),
+      "focus returns to #manual-solve-btn after completion",
+    );
+
+    // Cancel flow from #manual-solve-btn
+    $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    assert.equal(doc.activeElement, $("cancel-btn"));
+    $("cancel-btn").click();
+    await until(() => $("cancel-btn").hidden, "manual solve cancelled");
+    assert.equal(
+      doc.activeElement,
+      $("manual-solve-btn"),
+      "focus returns to #manual-solve-btn after cancel",
+    );
+  }
+
+  // 3. #recover-btn (USB): moves focus to #cancel-btn and restores to #recover-btn on completion and cancel
+  {
+    const { window, $ } = await openNfcPage({
+      serial: true,
+      workerDelayMs: 60,
+      seed: (f) => {
+        f.dirs.add("/ext/nfc");
+        f.dirs.add("/ext/nfc/assets");
+        f.files.set("/ext/nfc/.mfkey32.log", new TextEncoder().encode(`${validLine}\n`));
+      },
+      customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+    });
+    const doc = window.document;
+
+    $("connect").click();
+    await until(() => !$("connected-bar").hidden && !$("recover-btn").disabled, "USB connected");
+
+    $("recover-btn").focus();
+    assert.equal(doc.activeElement, $("recover-btn"));
+    $("recover-btn").click();
+    assert.equal($("cancel-btn").hidden, false);
+    assert.equal($("recover-btn").disabled, true);
+    assert.equal(
+      doc.activeElement,
+      $("cancel-btn"),
+      "focus moves from #recover-btn to #cancel-btn when busy",
+    );
+
+    await until(() => $("cancel-btn").hidden, "USB recovery completed");
+    assert.equal($("recover-btn").disabled, false);
+    assert.equal(
+      doc.activeElement,
+      $("recover-btn"),
+      "focus returns to #recover-btn after completion",
+    );
+
+    // Cancel flow from #recover-btn
+    $("recover-btn").click();
+    assert.equal(doc.activeElement, $("cancel-btn"));
+    $("cancel-btn").click();
+    await until(() => $("cancel-btn").hidden, "USB recovery cancelled");
+    assert.equal(doc.activeElement, $("recover-btn"), "focus returns to #recover-btn after cancel");
+  }
+});
+
+test("submitting #manual-form from an input keeps focus in place, user focus moves are not stolen, and mid-solve USB disconnect falls back safely", async () => {
+  const validLine = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+
+  // 1. Submitting #manual-form while focused on an input keeps focus on that input
+  {
+    const { window, $ } = await openNfcPage({
+      serial: false,
+      workerDelayMs: 60,
+      customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+    });
+    const doc = window.document;
+
+    $("m-cuid").value = "1a2b3c4d";
+    $("m-nt0").value = "01020304";
+    $("m-nr0").value = "11223344";
+    $("m-ar0").value = "55667788";
+    $("m-nt1").value = "99aabbcc";
+    $("m-nr1").value = "ddeeff00";
+    $("m-ar1").value = "12345678";
+
+    $("m-ar1").focus();
+    assert.equal(doc.activeElement, $("m-ar1"));
+    $("manual-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    assert.equal($("cancel-btn").hidden, false);
+    assert.equal(
+      doc.activeElement,
+      $("m-ar1"),
+      "focus stays on #m-ar1 while busy instead of jumping to #cancel-btn",
+    );
+
+    await until(() => $("cancel-btn").hidden, "manual input submit completed");
+    assert.equal(doc.activeElement, $("m-ar1"), "focus remains on #m-ar1 after completion");
+  }
+
+  // 2. If user moves focus to another enabled control mid-solve, completion does not steal it
+  {
+    const { window, $ } = await openNfcPage({
+      serial: false,
+      workerDelayMs: 60,
+      customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+    });
+    const doc = window.document;
+
+    $("paste-log").value = validLine;
+    $("paste-solve-btn").focus();
+    $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    assert.equal(doc.activeElement, $("cancel-btn"));
+
+    $("timeout-sec").focus();
+    assert.equal(doc.activeElement, $("timeout-sec"));
+
+    await until(() => $("cancel-btn").hidden, "paste solve finished after focus move");
+    assert.equal(
+      doc.activeElement,
+      $("timeout-sec"),
+      "completion must not steal focus from #timeout-sec",
+    );
+  }
+
+  // 3. Mid-solve USB disconnect while #cancel-btn is focused falls back safely when #recover-btn stays disabled
+  {
+    const { window, $, controller } = await openNfcPage({
+      serial: true,
+      workerDelayMs: 120,
+      seed: (f) => {
+        f.dirs.add("/ext/nfc");
+        f.files.set("/ext/nfc/.mfkey32.log", new TextEncoder().encode(`${validLine}\n`));
+      },
+      customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+    });
+    const doc = window.document;
+
+    $("connect").click();
+    await until(() => !$("connected-bar").hidden && !$("recover-btn").disabled, "USB connected");
+
+    $("recover-btn").focus();
+    $("recover-btn").click();
+    assert.equal($("cancel-btn").hidden, false);
+    assert.equal(doc.activeElement, $("cancel-btn"));
+
+    // Simulate an unexpected USB disconnect mid-solve (without clicking #disconnect)
+    await controller.conn.disconnect({ manual: false, reason: "unexpected" });
+    await until(() => $("cancel-btn").hidden, "USB recovery finished after disconnect");
+
+    assert.equal($("recover-btn").disabled, true);
+    assert.notEqual(
+      doc.activeElement,
+      doc.body,
+      "focus must not drop to document.body after mid-solve USB disconnect",
+    );
+    assert.equal(doc.activeElement, $("manual-solve-btn"));
+    assert.equal(doc.activeElement.disabled, false);
+    assert.equal(doc.activeElement.hidden, false);
+  }
 });

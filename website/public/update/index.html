@@ -30,7 +30,7 @@
             <path d="M2.5 4.5L6 8L9.5 4.5"></path>
           </svg>
         </button>
-        <div class="nav-tools-panel" id="nav-tools-menu" aria-labelledby="nav-tools-btn" hidden>
+        <div class="nav-tools-panel" id="nav-tools-menu" hidden>
           <div class="nav-tools-grid">
             <div class="nav-tools-group">
               <p class="nav-tools-heading">Device &amp; Files</p>
@@ -264,6 +264,9 @@
           <div class="meta-row"><dt>Internal:</dt><dd id="d-int"></dd></div>
           <div class="meta-row"><dt>Databases:</dt><dd id="d-db"></dd></div>
         </dl>
+        <div class="device-info-actions">
+          <button type="button" class="btn btn-sm" id="device-info-open" disabled>Device Info</button>
+        </div>
         <p id="version-status" class="version-status" hidden></p>
         <p id="sd-hint" class="device-hint" hidden>Having trouble detecting your SD card? See the <a href="/faq/#sd-card">SD card FAQ</a>.</p>
         <p id="radio-hint" class="device-hint" hidden>Radio stack not running. Run a normal <code>.tgz</code> update or recover in DFU mode; see the <a href="/faq/#stuck">Recovery FAQ</a>.</p>
@@ -357,6 +360,21 @@
         <button type="submit" class="btn primary btn-sm" id="maint-restore-start" disabled>Restore</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="device-info-dialog" class="modal modal-wide" aria-labelledby="device-info-title">
+    <div class="device-info-header">
+      <h2 id="device-info-title" class="modal-title">Device Info</h2>
+      <p id="device-info-subtitle" class="device-info-subtitle"></p>
+    </div>
+    <div id="device-info-body" class="device-info-body"></div>
+    <div class="device-info-footer">
+      <span id="device-info-copy-status" class="device-info-status small" role="status" aria-live="polite"></span>
+      <div class="device-info-footer-actions">
+        <button type="button" class="btn btn-sm" id="device-info-copy">Copy all</button>
+        <button type="button" class="btn primary btn-sm" id="device-info-close">Close</button>
+      </div>
+    </div>
   </dialog>
 </body>
 </html>

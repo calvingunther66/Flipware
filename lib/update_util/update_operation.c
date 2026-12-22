@@ -222,19 +222,6 @@ UpdatePrepareResult update_operation_prepare(const char* manifest_file_path) {
     return result;
 }
 
-bool update_operation_is_armed(void) {
-    FuriHalRtcBootMode boot_mode = furi_hal_rtc_get_boot_mode();
-    const uint32_t rtc_upd_index =
-        furi_hal_rtc_get_register(FuriHalRtcRegisterUpdateFolderFSIndex);
-    Storage* storage = furi_record_open(RECORD_STORAGE);
-    const bool upd_fn_ptr_exists =
-        (storage_common_stat(storage, UPDATE_FILE_POINTER_FN, NULL) == FSE_OK);
-    furi_record_close(RECORD_STORAGE);
-    return (boot_mode >= FuriHalRtcBootModePreUpdate) &&
-           (boot_mode <= FuriHalRtcBootModePostUpdate) &&
-           ((rtc_upd_index != INT_MAX) || upd_fn_ptr_exists);
-}
-
 void update_operation_disarm(void) {
     furi_hal_rtc_set_boot_mode(FuriHalRtcBootModeNormal);
     furi_hal_rtc_set_register(FuriHalRtcRegisterUpdateFolderFSIndex, INT_MAX);
