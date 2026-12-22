@@ -11,7 +11,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 COMMON_FLAGS=(
     -std=gnu17
-    -ffunction-sections -fdata-sections -Wl,--gc-sections
+    -ffunction-sections -fdata-sections "-Wl,--gc-sections"
     -Wall -Wextra -Werror
     -Wno-unused-function -Wno-unused-const-variable
     -Wno-unused-parameter -Wno-format -Wno-incompatible-pointer-types -Wno-type-limits
