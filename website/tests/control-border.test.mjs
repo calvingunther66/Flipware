@@ -657,3 +657,72 @@ test("centralized @media (forced-colors: active) styles progress bars, indicator
   assert.match(focusRule[1], /outline:\s*2px solid Highlight\s*!important;/);
   assert.match(focusRule[1], /outline-offset:\s*2px\s*!important;/);
 });
+
+function parseRgba(value) {
+  const m = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\)$/i.exec(value.trim());
+  assert.ok(m, `Expected rgba() color, got: ${value}`);
+  return {
+    rgb: [Number(m[1]), Number(m[2]), Number(m[3])],
+    alpha: Number(m[4]),
+  };
+}
+
+test("--wave-marker and --wave-overlay-divider meet WCAG 2.2 SC 1.4.11 (>= 3:1) across light, dark, and forced-colors modes", () => {
+  const lightMatch = css.match(/^:root\s*\{([^}]*)\}/m);
+  const darkMatch = css.match(
+    /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/,
+  );
+  assert.ok(lightMatch, "Light :root block should exist");
+  assert.ok(darkMatch, "Dark :root block should exist");
+
+  const light = extractVars(lightMatch[1]);
+  const dark = extractVars(darkMatch[1]);
+
+  assert.equal(light["--wave-marker"], "rgba(20, 20, 19, 0.55)");
+  assert.equal(light["--wave-overlay-divider"], "rgba(29, 78, 216, 0.72)");
+  assert.equal(dark["--wave-marker"], "rgba(242, 242, 238, 0.55)");
+  assert.equal(dark["--wave-overlay-divider"], "rgba(111, 155, 255, 0.7)");
+
+  for (const [themeName, vars] of [
+    ["light", light],
+    ["dark", dark],
+  ]) {
+    const waveBg = parseHex(vars["--wave-bg"]);
+    const overlayGap = parseRgba(vars["--wave-overlay-gap"]);
+    const overlayBitBg = parseRgba(vars["--wave-overlay-bit-bg"]);
+
+    const surfaces = [
+      ["--wave-bg", waveBg],
+      ["--wave-overlay-gap", compositeOver(overlayGap.rgb, overlayGap.alpha, waveBg)],
+      ["--wave-overlay-bit-bg", compositeOver(overlayBitBg.rgb, overlayBitBg.alpha, waveBg)],
+    ];
+    if (themeName === "light") {
+      surfaces.push(["#ffffff", parseHex("#ffffff")]);
+    }
+
+    for (const token of ["--wave-marker", "--wave-overlay-divider"]) {
+      const stroke = parseRgba(vars[token]);
+      for (const [surfaceName, bgRgb] of surfaces) {
+        const composited = compositeOver(stroke.rgb, stroke.alpha, bgRgb);
+        const ratio = contrastRatioRgb(composited, bgRgb);
+        assert.ok(
+          ratio >= 3,
+          `Expected ${themeName} ${token} (${vars[token]}) on ${surfaceName} >= 3:1, got ${ratio.toFixed(2)}:1`,
+        );
+      }
+    }
+  }
+
+  const forcedBlocks = [
+    ...css.matchAll(/@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*?)\n\}/g),
+  ].map((m) => m[1]);
+  assert.ok(forcedBlocks.length >= 2, "Expected centralized @media (forced-colors: active) block");
+  const forcedRoot = forcedBlocks[1].match(/:root\s*\{([^}]*)\}/);
+  assert.ok(
+    forcedRoot,
+    "Centralized @media (forced-colors: active) should define a :root override",
+  );
+  const forcedVars = extractVars(forcedRoot[1]);
+  assert.equal(forcedVars["--wave-marker"], "CanvasText");
+  assert.equal(forcedVars["--wave-overlay-divider"], "Highlight");
+});

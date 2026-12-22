@@ -10,7 +10,6 @@ import pathlib
 
 from flipper.app import App
 from flipper.assets.coprobin import CoproBinary, get_stack_type
-from flipper.assets.heatshrink_stream import HeatshrinkDataStreamHeader
 from flipper.assets.obdata import ObReferenceValues, OptionBytesData
 from flipper.assets.tarball import compress_tree_tarball, tar_sanitizer_filter
 from flipper.assets import tarball
