@@ -17,7 +17,7 @@ cp "$R/applications/main/subghz/scenes/subghz_scene_signal_settings.c" "$WORK/sc
 ln -s "$HERE/stub/subghz_i.h" "$WORK/subghz_i.h"
 ln -s "$R/applications/main/subghz/helpers" "$WORK/helpers"
 
-${CC:-gcc} -std=gnu17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+"${CC:-gcc}" -std=gnu17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -Wall -Wextra -Werror -Wno-format \
     '-D_ATTRIBUTE(x)=__attribute__(x)' \
     '-DM_ASSERT(x)=((void)0)' \
