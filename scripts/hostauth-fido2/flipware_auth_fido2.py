@@ -1877,10 +1877,27 @@ def cmd_setup(args):
     print("3/4 Checking Flipper Zero enrollment...")
     with Flipper(args.port) as flipper:
         info = flipper.info()
-        if store_path(info["uid"]).exists():
-            print(
-                f"Flipper {info['uid']} is already enrolled on this computer; skipping enrollment."
-            )
+        local_path = store_path(info["uid"])
+        if local_path.exists():
+            if info.get("locked") == "1":
+                raise Fail(
+                    f"Flipper {info['uid']} is locked; unlock it with its PIN first so active enrollment can be verified, then run `flipware-auth setup` again."
+                )
+            if info.get("status") == "error":
+                raise Fail(
+                    f"Flipper {info['uid']} reported a key storage or integrity error; keeping the local record. Clear enrolled computers on the Flipper (or run `flipware-auth revoke-all`), then run `flipware-auth setup` again."
+                )
+            rec = store_load(info["uid"])
+            if rec.get("fingerprint") in info.get("fps", []):
+                print(
+                    f"Flipper {info['uid']} is already enrolled on this computer; skipping enrollment."
+                )
+            else:
+                print(
+                    f"Local key for Flipper {info['uid']} is no longer enrolled on the Flipper; removing stale local record and re-enrolling..."
+                )
+                local_path.unlink()
+                cmd_enroll(args, flipper=flipper)
         else:
             if info.get("locked") == "1":
                 raise Fail(
@@ -2089,22 +2106,31 @@ def cmd_forget(args):
                 removed += 1
         print(f"Deleted {removed} local record(s).")
         return
-    flipper = Flipper(args.port)
-    info = flipper.info()
-    if info.get("locked") == "1":
-        raise Fail("Unlock the Flipper first (or use --local-only).")
-    rec = store_load(info["uid"])
-    replies = flipper.command(f"hostauth revoke {rec['fingerprint']}")
-    if not any(k == "ok" for k, w, f in replies):
+    with Flipper(args.port) as flipper:
+        info = flipper.info()
+        if info.get("locked") == "1":
+            raise Fail("Unlock the Flipper first (or use --local-only).")
+        rec = store_load(info["uid"])
+        replies = flipper.command(f"hostauth revoke {rec['fingerprint']}")
+    revoked_ok = any(k == "ok" for k, w, f in replies)
+    already_revoked = any(
+        k == "error" and w and w[0] in ("not-found", "no-keys") for k, w, f in replies
+    )
+    if not revoked_ok and not already_revoked:
         raise Fail(
             "The Flipper did not revoke the key ("
             + error_text(replies)
             + "); the local record was kept."
         )
     store_path(info["uid"]).unlink()
-    print(
-        f"Revoked on the Flipper and deleted the local record for Flipper {info['uid']}."
-    )
+    if already_revoked and not revoked_ok:
+        print(
+            f"Key was already revoked on Flipper {info['uid']}; deleted the stale local record."
+        )
+    else:
+        print(
+            f"Revoked on the Flipper and deleted the local record for Flipper {info['uid']}."
+        )
 
 
 def cmd_revoke_all(args):
