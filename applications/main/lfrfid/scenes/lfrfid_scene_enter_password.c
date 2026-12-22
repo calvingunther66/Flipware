@@ -42,7 +42,8 @@ bool lfrfid_scene_enter_password_on_event(void* context, SceneManagerEvent event
     } else if(event.type == SceneManagerEventTypeBack) {
         uint32_t prev_scenes[] = {LfRfidSceneExtraActions, LfRfidSceneSavedKeyMenu};
         scene_manager_search_and_switch_to_previous_scene_one_of(
-            scene_manager, prev_scenes, sizeof(prev_scenes[0]));
+            scene_manager, prev_scenes, COUNT_OF(prev_scenes));
+        consumed = true;
     }
 
     return consumed;

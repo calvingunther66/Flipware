@@ -632,9 +632,8 @@ static void lfrfid_worker_mode_write_process(LFRFIDWorker* worker) {
 static void lfrfid_worker_mode_write_and_set_pass_process(LFRFIDWorker* worker) {
     LFRFIDProtocol protocol = worker->protocol;
     LFRFIDWriteRequest* request = malloc(sizeof(LFRFIDWriteRequest));
+    memset(request, 0, sizeof(LFRFIDWriteRequest));
     request->write_type = LFRFIDWriteTypeT5577;
-
-    bool can_be_written = protocol_dict_get_write_data(worker->protocols, protocol, request);
 
     uint32_t write_start_time = furi_get_tick();
     bool too_long = false;
@@ -645,24 +644,40 @@ static void lfrfid_worker_mode_write_and_set_pass_process(LFRFIDWorker* worker) 
     uint8_t* read_data = malloc(data_size);
     protocol_dict_get_data(worker->protocols, protocol, verify_data, data_size);
 
+    bool can_be_written = protocol_dict_get_write_data(worker->protocols, protocol, request);
+
     if(can_be_written) {
+        LfRfid* app = worker->cb_ctx;
+        uint32_t pass = bit_lib_bytes_to_num_be(app->password, 4);
+
         while(!lfrfid_worker_check_for_stop(worker)) {
             FURI_LOG_D(TAG, "Data write with pass");
             furi_delay_ms(5); // halt
 
-            LfRfid* app = worker->cb_ctx;
-            uint32_t pass = bit_lib_bytes_to_num_be(app->password, 4);
+            memset(request, 0, sizeof(LFRFIDWriteRequest));
+            request->write_type = LFRFIDWriteTypeT5577;
+            protocol_dict_set_data(worker->protocols, protocol, verify_data, data_size);
+            if(!protocol_dict_get_write_data(worker->protocols, protocol, request)) {
+                if(worker->write_cb) {
+                    worker->write_cb(LFRFIDWorkerWriteProtocolCannotBeWritten, worker->cb_ctx);
+                }
+                break;
+            }
 
-            request->t5577.mask = 0b10000001;
-            for(uint8_t i = 0; i < request->t5577.blocks_to_write; i++)
-                request->t5577.mask |= (1 << i);
+            uint32_t base_block0 = request->t5577.block[0] & ~LFRFID_T5577_PWD;
+            uint8_t data_mask = 0x80U; // always include block 7 (password)
+            for(uint8_t i = 1; i < request->t5577.blocks_to_write && i < 7; i++) {
+                data_mask |= (uint8_t)(1U << i);
+            }
 
-            request->t5577.block[0] |= (1 << 4);
+            // Stage 1: Write data blocks (1..N-1) and block 7 (password), then block 0 with PWD=0
+            // using unauthenticated frames so retries cannot lock out a partially written tag.
+            request->t5577.block[0] = base_block0;
             request->t5577.block[7] = pass;
+            request->t5577.mask = data_mask | 0x01U;
 
-            t5577_trace(request->t5577, "Write with password");
-
-            t5577_write_with_mask(&request->t5577, 0, true, 0);
+            t5577_trace(request->t5577, "Write data before password");
+            t5577_write_with_mask(&request->t5577, 0, false, 0);
 
             ProtocolId read_result = PROTOCOL_NO;
             LFRFIDWorkerReadState state = lfrfid_worker_read_internal(
@@ -683,12 +698,45 @@ static void lfrfid_worker_mode_write_and_set_pass_process(LFRFIDWorker* worker) 
                 }
 
                 if(read_success) {
-                    FURI_LOG_D(TAG, "Write with password %08lX success", pass);
+                    if(lfrfid_worker_check_for_stop(worker)) break;
 
-                    if(worker->write_cb) {
-                        worker->write_cb(LFRFIDWorkerWriteOK, worker->cb_ctx);
+                    // Stage 2: Credential verified; write block 7 then block 0 with PWD=1.
+                    LFRFIDT5577 pwd_req = {0};
+                    pwd_req.block[7] = pass;
+                    pwd_req.block[0] = base_block0 | LFRFID_T5577_PWD;
+                    pwd_req.mask = 0x81U;
+
+                    t5577_trace(pwd_req, "Enable password");
+                    t5577_write_with_mask(&pwd_req, 0, false, 0);
+                    furi_delay_ms(8);
+
+                    // Final verification after enabling password protection.
+                    read_result = PROTOCOL_NO;
+                    state = lfrfid_worker_read_internal(
+                        worker,
+                        protocol_dict_get_features(worker->protocols, protocol),
+                        LFRFID_WORKER_WRITE_VERIFY_TIME_MS,
+                        &read_result);
+
+                    if(state == LFRFIDWorkerReadExit) {
+                        break;
+                    } else if(state == LFRFIDWorkerReadOK && read_result == protocol) {
+                        protocol_dict_get_data(worker->protocols, protocol, read_data, data_size);
+                        if(memcmp(read_data, verify_data, data_size) == 0) {
+                            FURI_LOG_D(TAG, "Write with password %08lX success", pass);
+                            if(worker->write_cb) {
+                                worker->write_cb(LFRFIDWorkerWriteOK, worker->cb_ctx);
+                            }
+                            break;
+                        }
                     }
-                    break;
+
+                    unsuccessful_reads++;
+                    if(unsuccessful_reads == LFRFID_WORKER_WRITE_MAX_UNSUCCESSFUL_READS) {
+                        if(worker->write_cb) {
+                            worker->write_cb(LFRFIDWorkerWriteFobCannotBeWritten, worker->cb_ctx);
+                        }
+                    }
                 } else {
                     unsuccessful_reads++;
 
