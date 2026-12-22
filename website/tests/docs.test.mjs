@@ -13,10 +13,13 @@ import {
   DOCS,
   WEB_TOOLS,
   REPO_BLOB_BASE,
+  TARGET_INDEX_BYTES,
   rewriteDocHref,
   createImageRewriter,
   copyReferencedImages,
   extractPlainTextExcerpt,
+  extractDocSections,
+  allocateSectionBudgets,
   parseFaqItems,
 } from "../scripts/build-docs.mjs";
 import { searchDocs, buildSnippet, initDocsPage } from "../public/js/docs-page.js";
@@ -805,4 +808,252 @@ test("docs TOC emits initial aria-current='location' and scroll-spy keeps .activ
   assert.ok(overviewLink.classList.contains("active"));
   assert.equal(overviewLink.getAttribute("aria-current"), "location");
   assert.equal(secondLink.getAttribute("aria-current"), null);
+});
+
+test("extractDocSections splits H2/H3 and intro while skipping fenced code, and allocateSectionBudgets enforces budget", () => {
+  const md = [
+    "# Guide Title",
+    "",
+    "Intro prose before headings.",
+    "",
+    "## First Section",
+    "Alpha details here.",
+    "```bash",
+    "## Not a real heading inside code",
+    "secret_code_token",
+    "```",
+    "### Sub Section {#custom_sub}",
+    "Beta details with **bold** and `inline`.",
+    "## First Section",
+    "Duplicate heading gets -2 suffix.",
+  ].join("\n");
+
+  const sections = extractDocSections(md);
+  assert.equal(sections.length, 4);
+  assert.deepEqual(
+    sections.map((s) => ({ id: s.id, text: s.text })),
+    [
+      { id: "", text: "" },
+      { id: "first-section", text: "First Section" },
+      { id: "custom_sub", text: "Sub Section" },
+      { id: "first-section-2", text: "First Section" },
+    ],
+  );
+  assert.match(sections[0].fullText, /Intro prose/);
+  assert.match(sections[1].fullText, /Alpha details/);
+  assert.doesNotMatch(sections[1].fullText, /secret_code_token/);
+  assert.match(sections[2].fullText, /Beta details with bold and inline/);
+
+  const entries = [
+    {
+      id: "doc-sample",
+      title: "Sample",
+      category: "Guides",
+      url: "/docs/sample/",
+      summary: "Sample",
+      headings: [],
+      excerpt: "Sample sample.md",
+      sections: [
+        { id: "a", text: "A", fullText: "short section" },
+        { id: "b", text: "B", fullText: "word ".repeat(600).trim() },
+      ],
+    },
+  ];
+  const finalBytes = allocateSectionBudgets(entries, 1200);
+  assert.ok(finalBytes <= 1200, `allocated bytes (${finalBytes}) <= 1200`);
+  assert.equal(entries[0].sections[0].excerpt, "short section");
+  assert.ok(entries[0].sections[1].excerpt.endsWith("…"));
+  assert.equal("fullText" in entries[0].sections[0], false);
+});
+
+test("section-indexed search matches deep guide terms with valid section anchors under 100 ms", () => {
+  const raw = fs.readFileSync(path.join(docsDir, "search-index.json"), "utf8");
+  const byteSize = Buffer.byteLength(raw, "utf8");
+  assert.ok(
+    byteSize <= TARGET_INDEX_BYTES,
+    `search-index.json (${byteSize} bytes) stays within ${TARGET_INDEX_BYTES} byte safety target`,
+  );
+
+  const { entries } = JSON.parse(raw);
+
+  // Every section ID in search-index.json must match an existing heading ID in the rendered HTML
+  for (const entry of entries) {
+    if (!Array.isArray(entry.sections)) continue;
+    const slug = entry.url.replace(/^\/docs\/|\/$/g, "");
+    const html = fs.readFileSync(path.join(docsDir, slug, "index.html"), "utf8");
+    for (const sec of entry.sections) {
+      if (!sec.id) continue;
+      assert.ok(
+        html.includes(`id="${sec.id}"`),
+        `${slug}: section anchor #${sec.id} exists in rendered HTML`,
+      );
+    }
+  }
+
+  for (const [query, expectedUrl] of [
+    ["BOOTSEL", "/docs/install/"],
+    ["udev", "/docs/host-auth/"],
+    ["keychain", "/docs/host-auth/"],
+    ["Somfy", "/docs/subghz-supported-systems/"],
+    ["Chamberlain", "/docs/subghz-supported-systems/"],
+    ["Doorbell", "/docs/subghz-supported-systems/"],
+  ]) {
+    const t0 = performance.now();
+    const results = searchDocs(entries, query);
+    const elapsed = performance.now() - t0;
+    assert.ok(elapsed < 100, `query "${query}" completed in ${elapsed.toFixed(2)} ms (< 100 ms)`);
+    const hit = results.find((r) => r.entry.url === expectedUrl);
+    assert.ok(
+      hit,
+      `query "${query}" matches ${expectedUrl} (got: ${results.map((r) => r.entry.url).join(", ")})`,
+    );
+    assert.ok(
+      hit.matchedHeading?.id && hit.matchedHeading?.text,
+      `query "${query}" supplies matchedHeading with id and text`,
+    );
+    assert.ok(
+      hit.snippet.toLowerCase().includes(query.toLowerCase()),
+      `query "${query}" snippet contains matching term`,
+    );
+  }
+});
+
+test("docs-page.js renders section deep links, full 15-item FAQ browse, and Show all pagination", async () => {
+  const html = fs.readFileSync(path.join(docsDir, "index.html"), "utf8");
+  const { entries } = JSON.parse(fs.readFileSync(path.join(docsDir, "search-index.json"), "utf8"));
+
+  // Direct searchDocs check for full FAQ browse
+  const faqBrowse = searchDocs(entries, "", { category: "FAQ" });
+  assert.equal(faqBrowse.length, 15, "FAQ empty-query browse returns all 15 FAQ entries");
+  const faqUrls = new Set(faqBrowse.map((r) => r.entry.url));
+  for (const url of ["/faq/#vgm", "/faq/#legal", "/faq/#bug"]) {
+    assert.ok(faqUrls.has(url), `FAQ browse includes ${url}`);
+  }
+
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/docs/" });
+  const prevDoc = globalThis.document;
+  globalThis.document = dom.window.document;
+
+  try {
+    const doc = dom.window.document;
+    const { runSearch } = initDocsPage(doc, { entries });
+    const input = doc.getElementById("docs-search-input");
+    const resultsEl = doc.getElementById("docs-search-results");
+
+    // Deep-term query renders section heading and /docs/<slug>/#<section-id> link
+    input.value = "BOOTSEL";
+    await runSearch();
+    const bootselLink = resultsEl.querySelector("a.docs-result-link");
+    assert.ok(bootselLink, "BOOTSEL query renders a result link");
+    assert.match(
+      bootselLink.getAttribute("href"),
+      /^\/docs\/install\/#[a-z0-9_-]+$/,
+      "BOOTSEL result deep-links to an install section anchor",
+    );
+    assert.ok(
+      resultsEl.querySelector(".docs-result-heading"),
+      "BOOTSEL result renders matched section heading",
+    );
+
+    // Clicking FAQ category chip with empty query renders all 15 entries
+    input.value = "";
+    const faqBtn = doc.querySelector('[data-docs-category="FAQ"]');
+    faqBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    const headerText = resultsEl.querySelector(".docs-results-header span")?.textContent;
+    assert.equal(headerText, "15 FAQ entries");
+    const faqLinks = [...resultsEl.querySelectorAll("a.docs-result-link")].map((a) =>
+      a.getAttribute("href"),
+    );
+    assert.equal(faqLinks.length, 15);
+    assert.ok(faqLinks.includes("/faq/#vgm"));
+    assert.ok(faqLinks.includes("/faq/#legal"));
+    assert.ok(faqLinks.includes("/faq/#bug"));
+
+    // Non-empty query matching > 12 entries shows "Showing 12 of N results" and "Show all" control
+    const allBtn = doc.querySelector('[data-docs-category="All"]');
+    allBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    input.value = "flipper";
+    await runSearch();
+    const initialItems = resultsEl.querySelectorAll(".docs-result-item").length;
+    assert.equal(initialItems, 12, "non-empty query caps initial results at 12");
+    const cappedHeader = resultsEl.querySelector(".docs-results-header span")?.textContent;
+    assert.match(cappedHeader, /^Showing 12 of \d+ results for "flipper"$/);
+    const moreBtn = resultsEl.querySelector(".docs-results-more");
+    assert.ok(moreBtn, "Show all button rendered when matches exceed 12");
+    moreBtn.click();
+    const expandedItems = resultsEl.querySelectorAll(".docs-result-item").length;
+    assert.ok(expandedItems > 12, "clicking Show all renders all matching results");
+    assert.equal(
+      resultsEl.querySelector(".docs-results-more"),
+      null,
+      "Show all button disappears after expanding",
+    );
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("docs-page.js renders load error with Retry button on index fetch failure and recovers on retry", async () => {
+  const html = fs.readFileSync(path.join(docsDir, "index.html"), "utf8");
+  const { entries } = JSON.parse(fs.readFileSync(path.join(docsDir, "search-index.json"), "utf8"));
+
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/docs/" });
+  const prevDoc = globalThis.document;
+  globalThis.document = dom.window.document;
+
+  try {
+    const doc = dom.window.document;
+    let attempts = 0;
+    const { runSearch } = initDocsPage(doc, {
+      fetchIndex: async () => {
+        attempts++;
+        if (attempts === 1) {
+          throw new Error("Failed to load search index (503)");
+        }
+        return entries;
+      },
+    });
+
+    const input = doc.getElementById("docs-search-input");
+    const resultsEl = doc.getElementById("docs-search-results");
+
+    input.value = "BOOTSEL";
+    await runSearch();
+
+    assert.equal(attempts, 1);
+    assert.equal(resultsEl.hidden, false);
+    assert.ok(resultsEl.querySelector(".docs-results-error"), "renders distinct error container");
+    assert.doesNotMatch(
+      resultsEl.textContent,
+      /No documentation results for/i,
+      "does not show false no-results message on fetch failure",
+    );
+
+    const retryBtn = resultsEl.querySelector(".docs-results-retry");
+    assert.ok(retryBtn, "renders Retry button");
+    assert.equal(retryBtn.textContent, "Retry");
+
+    await new Promise((r) => setTimeout(r, 20));
+    const liveRegion = doc.getElementById("a11y-announce-polite");
+    assert.ok(liveRegion, "polite live region exists");
+    assert.match(liveRegion.textContent, /Could not load search index/i);
+
+    // Clicking Retry re-fetches and renders real results
+    retryBtn.click();
+    await new Promise((r) => setTimeout(r, 25));
+
+    assert.equal(attempts, 2);
+    assert.equal(resultsEl.querySelector(".docs-results-error"), null, "error state cleared");
+    const recoveredLinks = [...resultsEl.querySelectorAll("a.docs-result-link")].map((a) =>
+      a.getAttribute("href"),
+    );
+    assert.ok(
+      recoveredLinks.some((href) => href.startsWith("/docs/install/#")),
+      "Retry recovers and displays matching BOOTSEL section link",
+    );
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });
