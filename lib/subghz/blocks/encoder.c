@@ -1,4 +1,5 @@
-#include "encoder.h"
+#include "encoder_i.h"
+#include "generic.h"
 #include "math.h"
 #include <core/check.h>
 
@@ -53,4 +54,22 @@ size_t subghz_protocol_blocks_get_upload_from_bit_array(
     upload[size_upload++] = level_duration_make(
         subghz_protocol_blocks_get_bit_array(data_array, index_bit - 1), duration);
     return size_upload;
+}
+
+LevelDuration subghz_protocol_blocks_encoder_yield(SubGhzProtocolBlockEncoder* encoder) {
+    furi_assert(encoder);
+
+    if(encoder->repeat == 0 || !encoder->is_running) {
+        encoder->is_running = false;
+        return level_duration_reset();
+    }
+
+    LevelDuration ret = encoder->upload[encoder->front];
+
+    if(++encoder->front == encoder->size_upload) {
+        if(!subghz_block_generic_global.endless_tx) encoder->repeat--;
+        encoder->front = 0;
+    }
+
+    return ret;
 }
