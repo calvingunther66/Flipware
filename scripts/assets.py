@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import concurrent.futures
 import os
 import pathlib
 
@@ -45,6 +46,15 @@ const size_t ICON_PATHS_COUNT = COUNT_OF(ICON_PATHS);
 
 MAX_IMAGE_WIDTH = 2**16 - 1
 MAX_IMAGE_HEIGHT = 2**16 - 1
+
+
+def _icon2header(file: str) -> tuple[int, int, str]:
+    image = file2image(file)
+    if image.width > MAX_IMAGE_WIDTH or image.height > MAX_IMAGE_HEIGHT:
+        raise Exception(
+            f"Image {file} is too big ({image.width}x{image.height} vs. {MAX_IMAGE_WIDTH}x{MAX_IMAGE_HEIGHT})"
+        )
+    return image.width, image.height, image.data_as_carray()
 
 
 class Main(App):
@@ -154,12 +164,7 @@ class Main(App):
         self.parser_packs.set_defaults(func=self.packs)
 
     def _icon2header(self, file):
-        image = file2image(file)
-        if image.width > MAX_IMAGE_WIDTH or image.height > MAX_IMAGE_HEIGHT:
-            raise Exception(
-                f"Image {file} is too big ({image.width}x{image.height} vs. {MAX_IMAGE_WIDTH}x{MAX_IMAGE_HEIGHT})"
-            )
-        return image.width, image.height, image.data_as_carray()
+        return _icon2header(file)
 
     def _iconIsSupported(self, filename):
         extension = filename.lower().split(".")[-1]
@@ -167,14 +172,6 @@ class Main(App):
 
     def icons(self):
         self.logger.debug("Converting icons")
-        icons_c = open(
-            os.path.join(self.args.output_directory, f"{self.args.filename}.c"),
-            "w",
-            newline="\n",
-        )
-        icons_c.write(
-            ICONS_TEMPLATE_C_HEADER.format(assets_filename=self.args.filename)
-        )
         icons = []
         paths = []
         symbols = pathlib.Path(__file__).parent.parent
@@ -183,7 +180,10 @@ class Main(App):
         symbols = (symbols / "targets/f7/api_symbols.csv").read_text()
         api_has_icon = lambda name: f"Variable,+,{name},const Icon," in symbols
         api_has_icon_disabled = lambda name: f"Variable,-,{name},const Icon," in symbols
-        # Traverse icons tree, append image data to source file
+
+        # Phase 1: Walk icons tree in deterministic sorted order and collect PNGs
+        icon_entries = []
+        png_files: list[str] = []
         for dirpath, dirnames, filenames in os.walk(self.args.input_directory):
             self.logger.debug(f"Processing directory {dirpath}")
             dirnames.sort()
@@ -199,45 +199,30 @@ class Main(App):
                         f"{self.args.filename}: ignoring duplicate icon {icon_name}"
                     )
                     continue
-                width = height = None
-                frame_count = 0
                 frame_rate = 0
-                frame_names = []
+                frame_files = []
                 for filename in sorted(filenames):
                     fullfilename = os.path.join(dirpath, filename)
                     if filename == "frame_rate":
-                        frame_rate = int(open(fullfilename, "r").read().strip())
+                        with open(fullfilename, "r") as rate_file:
+                            frame_rate = int(rate_file.read().strip())
                         continue
                     elif not self._iconIsSupported(filename):
                         continue
                     self.logger.debug(f"Processing animation frame {filename}")
-                    temp_width, temp_height, data = self._icon2header(fullfilename)
-                    if width is None:
-                        width = temp_width
-                    if height is None:
-                        height = temp_height
-                    assert width == temp_width
-                    assert height == temp_height
-                    frame_name = f"_{icon_name}_{frame_count}"
-                    frame_names.append(frame_name)
-                    icons_c.write(
-                        ICONS_TEMPLATE_C_FRAME.format(name=frame_name, data=data)
-                    )
-                    frame_count += 1
+                    frame_files.append(fullfilename)
+                    png_files.append(fullfilename)
                 assert frame_rate > 0
-                assert frame_count > 0
-                icons_c.write(
-                    ICONS_TEMPLATE_C_DATA.format(
-                        name=f"_{icon_name}", data=f'{{{",".join(frame_names)}}}'
-                    )
-                )
-                icons_c.write("\n")
-                icons.append((icon_name, width, height, frame_rate, frame_count))
+                assert len(frame_files) > 0
+                rel_path = None
                 if self.args.fw_bundle and icon_in_api:
-                    path = dirpath.removeprefix(self.args.input_directory)[1:]
-                    paths.append((icon_name, path.replace("\\", "/")))
+                    rel_path = dirpath.removeprefix(self.args.input_directory)[
+                        1:
+                    ].replace("\\", "/")
+                icon_entries.append(
+                    ("anim", icon_name, frame_rate, frame_files, rel_path)
+                )
             else:
-                # process icons
                 for filename in filenames:
                     if not self._iconIsSupported(filename):
                         continue
@@ -252,7 +237,71 @@ class Main(App):
                         )
                         continue
                     fullfilename = os.path.join(dirpath, filename)
-                    width, height, data = self._icon2header(fullfilename)
+                    png_files.append(fullfilename)
+                    rel_path = None
+                    if self.args.fw_bundle and icon_in_api:
+                        rel_path = (
+                            fullfilename.removeprefix(self.args.input_directory)[1:]
+                            .replace("\\", "/")
+                            .rsplit(".", 1)[0]
+                        )
+                    icon_entries.append(("static", icon_name, fullfilename, rel_path))
+
+        # Phase 2: Convert all collected PNGs using a bounded parallel worker pool
+        workers = min(os.cpu_count() or 1, len(png_files)) if png_files else 0
+        if workers > 1:
+            chunksize = max(1, len(png_files) // (workers * 4))
+            with concurrent.futures.ProcessPoolExecutor(
+                max_workers=workers
+            ) as executor:
+                converted_list = list(
+                    executor.map(_icon2header, png_files, chunksize=chunksize)
+                )
+        else:
+            converted_list = [_icon2header(path) for path in png_files]
+        converted = dict(zip(png_files, converted_list))
+
+        # Phase 3: Write C source and header in deterministic sorted order
+        with open(
+            os.path.join(self.args.output_directory, f"{self.args.filename}.c"),
+            "w",
+            newline="\n",
+        ) as icons_c:
+            icons_c.write(
+                ICONS_TEMPLATE_C_HEADER.format(assets_filename=self.args.filename)
+            )
+            for entry in icon_entries:
+                if entry[0] == "anim":
+                    _, icon_name, frame_rate, frame_files, rel_path = entry
+                    width = height = None
+                    frame_names = []
+                    for frame_count, fullfilename in enumerate(frame_files):
+                        temp_width, temp_height, data = converted[fullfilename]
+                        if width is None:
+                            width = temp_width
+                        if height is None:
+                            height = temp_height
+                        assert width == temp_width
+                        assert height == temp_height
+                        frame_name = f"_{icon_name}_{frame_count}"
+                        frame_names.append(frame_name)
+                        icons_c.write(
+                            ICONS_TEMPLATE_C_FRAME.format(name=frame_name, data=data)
+                        )
+                    icons_c.write(
+                        ICONS_TEMPLATE_C_DATA.format(
+                            name=f"_{icon_name}", data=f'{{{",".join(frame_names)}}}'
+                        )
+                    )
+                    icons_c.write("\n")
+                    icons.append(
+                        (icon_name, width, height, frame_rate, len(frame_files))
+                    )
+                    if rel_path is not None:
+                        paths.append((icon_name, rel_path))
+                else:
+                    _, icon_name, fullfilename, rel_path = entry
+                    width, height, data = converted[fullfilename]
                     frame_name = f"_{icon_name}_0"
                     icons_c.write(
                         ICONS_TEMPLATE_C_FRAME.format(name=frame_name, data=data)
@@ -264,53 +313,49 @@ class Main(App):
                     )
                     icons_c.write("\n")
                     icons.append((icon_name, width, height, 0, 1))
-                    if self.args.fw_bundle and icon_in_api:
-                        path = fullfilename.removeprefix(self.args.input_directory)[1:]
-                        paths.append(
-                            (icon_name, path.replace("\\", "/").rsplit(".", 1)[0])
-                        )
-        # Create array of images:
-        self.logger.debug("Finalizing source file")
-        for name, width, height, frame_rate, frame_count in icons:
-            icons_c.write(
-                ICONS_TEMPLATE_C_ICONS.format(
-                    name=name,
-                    width=width,
-                    height=height,
-                    frame_rate=frame_rate,
-                    frame_count=frame_count,
+                    if rel_path is not None:
+                        paths.append((icon_name, rel_path))
+
+            # Create array of images:
+            self.logger.debug("Finalizing source file")
+            for name, width, height, frame_rate, frame_count in icons:
+                icons_c.write(
+                    ICONS_TEMPLATE_C_ICONS.format(
+                        name=name,
+                        width=width,
+                        height=height,
+                        frame_rate=frame_rate,
+                        frame_count=frame_count,
+                    )
                 )
-            )
-        if not self.args.fw_bundle:
-            icons_c.write("\n")
-        else:
-            icon_paths = "\n".join(
-                ICONS_TEMPLATE_C_ICON_PATH.format(name=name, path=path)
-                for name, path in paths
-            )
-            icons_c.write(ICONS_TEMPLATE_C_ICON_PATHS.format(icon_paths=icon_paths))
-        icons_c.close()
+            if not self.args.fw_bundle:
+                icons_c.write("\n")
+            else:
+                icon_paths = "\n".join(
+                    ICONS_TEMPLATE_C_ICON_PATH.format(name=name, path=path)
+                    for name, path in paths
+                )
+                icons_c.write(ICONS_TEMPLATE_C_ICON_PATHS.format(icon_paths=icon_paths))
 
         # Create Public Header
         self.logger.debug("Creating header")
-        icons_h = open(
+        with open(
             os.path.join(self.args.output_directory, f"{self.args.filename}.h"),
             "w",
             newline="\n",
-        )
-        icons_h.write(ICONS_TEMPLATE_H_HEADER)
-        for name, width, height, frame_rate, frame_count in icons:
-            if self.args.add_include and api_has_icon_disabled(name):
-                self.logger.info(
-                    f"{self.args.filename}: skipping duplicate decl {icon_name}"
-                )
-                continue
-            icons_h.write(ICONS_TEMPLATE_H_ICON_NAME.format(name=name))
-        if self.args.fw_bundle:
-            icons_h.write(ICONS_TEMPLATE_H_ICON_PATHS)
-        if self.args.add_include:
-            icons_h.write("#include <assets_icons.h>\n")
-        icons_h.close()
+        ) as icons_h:
+            icons_h.write(ICONS_TEMPLATE_H_HEADER)
+            for name, width, height, frame_rate, frame_count in icons:
+                if self.args.add_include and api_has_icon_disabled(name):
+                    self.logger.info(
+                        f"{self.args.filename}: skipping duplicate decl {name}"
+                    )
+                    continue
+                icons_h.write(ICONS_TEMPLATE_H_ICON_NAME.format(name=name))
+            if self.args.fw_bundle:
+                icons_h.write(ICONS_TEMPLATE_H_ICON_PATHS)
+            if self.args.add_include:
+                icons_h.write("#include <assets_icons.h>\n")
         self.logger.debug("Done")
         return 0
 
