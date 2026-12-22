@@ -322,6 +322,9 @@ function createFakeSerialPort(onWrite) {
         start(c) {
           controller = c;
         },
+        cancel() {
+          controller = null; // a closed port can't deliver a delayed reply
+        },
       });
       this.writable = new WritableStream({
         write(chunk) {
@@ -342,6 +345,8 @@ function createFakeSerialPort(onWrite) {
   };
   return port;
 }
+
+let previousCtrl = null;
 
 async function openCliPage({
   serial = true,
@@ -416,6 +421,9 @@ async function openCliPage({
   window.__FLIPWARE_CLI_NO_AUTO_INIT__ = true;
   window.gtag = () => {};
 
+  // A page left connected by an earlier test would keep updating whatever `document` is current
+  await previousCtrl?.disconnect?.({ quiet: true });
+
   Object.assign(globalThis, {
     window,
     document: window.document,
@@ -433,6 +441,8 @@ async function openCliPage({
     SerializeAddon: fakeDeps.FakeSerializeAddon,
     ...(retryDelaysMs !== undefined ? { retryDelaysMs } : {}),
   });
+
+  previousCtrl = ctrl;
 
   const $ = (id) => window.document.getElementById(id);
   return { window, nav, $, ctrl, fakeDeps, downloads, mod };
