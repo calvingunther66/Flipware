@@ -10,8 +10,20 @@ repos:
         args: ["--check", "--diff"]
         types_or: [file]
         # Match PY_LINT_SOURCES, include regex, and applications/external exclusion in SConstruct.
-        files: ^((site_scons|scripts|applications|applications_user|assets|targets)/.*(\.scons|\.py|SConscript|SConstruct|\.fam)|((furi|lib)/.*SConscript)|(SConstruct|firmware\.scons|fbt_options\.py))$
+        files: ^((\.github/workflow_data|site_scons|scripts|applications|applications_user|assets|targets|tests/host|website/demo)/.*(\.scons|\.py|SConscript|SConstruct|\.fam)|((furi|lib)/.*SConscript)|(SConstruct|firmware\.scons|fbt_options\.py))$
         exclude: ^applications/external/
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        name: Check Python deprecations and unused code (ruff)
+        # Match .github/workflows/lint.yml ruff check arguments and scope.
+        args:
+          - --target-version=py311
+          - --select=UP006,UP007,UP008,UP024,UP035,UP045,DTZ003,DTZ004,W605,F401,F841
+        files: ^(scripts|site_scons|\.github/workflow_data)/.*\.py$
+        exclude: ^scripts/debug/(PyCortexMDebug|FreeRTOS)/
 
   - repo: https://github.com/rhysd/actionlint
     rev: v1.7.9
@@ -51,3 +63,27 @@ repos:
         pass_filenames: false
         stages: [pre-push]
         files: ^(\.github/ISSUE_TEMPLATE/config\.yml|website/public/docs/index\.html|website/public/faq/index\.html|ReadMe\.md|documentation/Install\.md)$
+
+      - id: js-sdk-typecheck
+        name: Typecheck JS SDK scripts (tsc)
+        entry: >-
+          sh -c 'if [ ! -x website/node_modules/.bin/tsc ]; then
+          echo "Missing website/node_modules (tsc). Run: npm --prefix website ci" >&2;
+          exit 1; fi;
+          ./website/node_modules/.bin/tsc --noEmit -p tsconfig.json'
+        language: system
+        pass_filenames: false
+        files: ^(tsconfig\.json|(applications/system/js_app/examples/apps/Scripts|applications/debug/unit_tests/resources/unit_tests/js|applications/system/js_app/packages/fz-sdk)/.*)$
+
+      - id: website-biome
+        name: Lint and format-check website (biome)
+        entry: >-
+          sh -c 'if [ ! -x website/node_modules/.bin/biome ]; then
+          echo "Missing website/node_modules (biome). Run: npm --prefix website ci" >&2;
+          exit 1; fi;
+          npm --prefix website run lint && npm --prefix website run format:check'
+        language: system
+        pass_filenames: false
+        # Align exclusions with website/biome.json so generated docs and vendored assets do not trigger Biome.
+        files: ^website/
+        exclude: ^website/(public/(docs|vendor)/|(.*/)?node_modules/|(demo/)?package-lock\.json$|.*\.(html|md)$)
