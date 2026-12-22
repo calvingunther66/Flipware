@@ -1106,6 +1106,84 @@ test("renderResults preserves focus on row Copy button across batch rebuilds and
   );
 });
 
+test("/nfc/ #confirm-dialog preserves static markup, focuses Cancel, traps Tab/Shift+Tab, and dismisses on Escape/backdrop", async () => {
+  const line = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+  const { window, $, flipper } = await openNfcPage({
+    serial: true,
+    seed: (f) => {
+      f.dirs.add("/ext/nfc");
+      f.dirs.add("/ext/nfc/assets");
+      f.files.set("/ext/nfc/.mfkey32.log", new TextEncoder().encode(`${line}\n`));
+    },
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+  const doc = window.document;
+
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden && !$("recover-btn").disabled, "device connected");
+  $("recover-btn").click();
+  await until(() => !$("clear-log-btn").hidden, "clear-log button shown");
+
+  // 1. Open dialog -> static heading, both <code> paths, and "Delete log" label preserved
+  $("clear-log-btn").focus();
+  $("clear-log-btn").click();
+  assert.equal($("confirm-dialog").open, true);
+  assert.equal($("confirm-title").textContent, "Clear .mfkey32.log?");
+  const codePaths = [...$("confirm-message").querySelectorAll("code")].map((c) => c.textContent);
+  assert.deepEqual(codePaths, [
+    "/ext/nfc/.mfkey32.log",
+    "/ext/nfc/assets/mf_classic_dict_user.nfc",
+  ]);
+  assert.equal($("confirm-ok").textContent, "Delete log");
+  assert.equal(doc.activeElement, $("confirm-cancel"), "Cancel receives initial focus");
+
+  // 2. Shift+Tab and Tab wrap inside dialog
+  const shiftTab = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  $("confirm-dialog").dispatchEvent(shiftTab);
+  assert.equal(shiftTab.defaultPrevented, true);
+  assert.equal(doc.activeElement, $("confirm-ok"));
+
+  const fwdTab = new window.KeyboardEvent("keydown", {
+    key: "Tab",
+    bubbles: true,
+    cancelable: true,
+  });
+  $("confirm-dialog").dispatchEvent(fwdTab);
+  assert.equal(fwdTab.defaultPrevented, true);
+  assert.equal(doc.activeElement, $("confirm-cancel"));
+
+  // 3. Escape dismisses and restores focus to #clear-log-btn
+  $("confirm-dialog").dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  await until(() => !$("confirm-dialog").open, "dialog closed on Escape");
+  assert.equal(doc.activeElement, $("clear-log-btn"));
+  assert.equal(flipper.files.has("/ext/nfc/.mfkey32.log"), true);
+
+  // 4. Backdrop click dismisses and restores focus to #clear-log-btn
+  $("clear-log-btn").focus();
+  $("clear-log-btn").click();
+  assert.equal($("confirm-dialog").open, true);
+  $("confirm-dialog").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await until(() => !$("confirm-dialog").open, "dialog closed on backdrop click");
+  assert.equal(doc.activeElement, $("clear-log-btn"));
+  assert.equal(flipper.files.has("/ext/nfc/.mfkey32.log"), true);
+});
+
 test("starting recovery from #paste-solve-btn, #manual-solve-btn, or #recover-btn moves focus to #cancel-btn and restores it on completion or cancel", async () => {
   const validLine = makeLogLine(
     0,
@@ -1358,3 +1436,4 @@ test("submitting #manual-form from an input keeps focus in place, user focus mov
     assert.equal(doc.activeElement.hidden, false);
   }
 });
+

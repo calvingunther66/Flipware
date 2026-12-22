@@ -27,6 +27,7 @@ import {
   createDialogFocus,
   preserveFocus,
 } from "./flipper/focus.js";
+import { createConfirmModal } from "./flipper/confirm-modal.js";
 import { createLiveScreenController } from "./flipper/remote.js";
 import {
   isInspectableSignalFile,
@@ -439,30 +440,7 @@ function closeDialog(dialog, options) {
   dialogFocus.close(dialog, options);
 }
 
-function confirmAction({ title, message, confirmText = "Confirm" }) {
-  const dialog = $("confirm-dialog");
-  $("confirm-title").textContent = title;
-  $("confirm-message").textContent = message;
-  $("confirm-ok").textContent = confirmText;
-  return new Promise((resolve) => {
-    const cleanup = (result) => {
-      $("confirm-ok").removeEventListener("click", onOk);
-      $("confirm-cancel").removeEventListener("click", onCancel);
-      dialog.removeEventListener("cancel", onCancel);
-      closeDialog(dialog);
-      resolve(result);
-    };
-    const onOk = () => cleanup(true);
-    const onCancel = (e) => {
-      if (e && e.type === "cancel") e.preventDefault();
-      cleanup(false);
-    };
-    $("confirm-ok").addEventListener("click", onOk);
-    $("confirm-cancel").addEventListener("click", onCancel);
-    dialog.addEventListener("cancel", onCancel);
-    openDialog(dialog);
-  });
-}
+let confirmAction = () => Promise.resolve(false);
 
 // ---- UI Rendering --------------------------------------------------------
 
@@ -2844,6 +2822,15 @@ function init() {
   window.addEventListener("beforeunload", (e) => {
     if (allowDirtyUnload) return;
     if (state.busy || (state.editor && state.editor.dirty)) e.preventDefault();
+  });
+
+  confirmAction = createConfirmModal({
+    dialog: $("confirm-dialog"),
+    titleEl: $("confirm-title"),
+    messageEl: $("confirm-message"),
+    cancelBtn: $("confirm-cancel"),
+    okBtn: $("confirm-ok"),
+    dialogFocus,
   });
 
   connection.bindLifecycle();

@@ -13,6 +13,7 @@ import {
   setDisabledWithFocus,
   setHiddenWithFocus,
 } from "./flipper/focus.js";
+import { createConfirmModal } from "./flipper/confirm-modal.js";
 import { announcePolite } from "./a11y-announce.js";
 import { parseMfkey32Log, validateManualNonces, mergeUserDictionary } from "./flipper/mfkey32.js";
 
@@ -606,41 +607,13 @@ export function initNfcPage({
 
   // ---- Confirm dialog for deleting .mfkey32.log --------------------------
 
-  let confirmResolve = null;
-  const confirmDialog = $("confirm-dialog");
   const dialogFocus = createDialogFocus({ fallback: () => $("recover-btn") });
-
-  function openConfirmDelete() {
-    if (!confirmDialog) return Promise.resolve(false);
-    return new Promise((resolve) => {
-      confirmResolve = resolve;
-      dialogFocus.open(confirmDialog);
-    });
-  }
-
-  function closeConfirm(value) {
-    if (confirmDialog && confirmDialog.open) {
-      dialogFocus.close(confirmDialog);
-    }
-    if (confirmResolve) {
-      const r = confirmResolve;
-      confirmResolve = null;
-      r(value);
-    }
-  }
-
-  if ($("confirm-cancel")) {
-    $("confirm-cancel").addEventListener("click", () => closeConfirm(false));
-  }
-  if ($("confirm-ok")) {
-    $("confirm-ok").addEventListener("click", () => closeConfirm(true));
-  }
-  if (confirmDialog) {
-    confirmDialog.addEventListener("cancel", (e) => {
-      e.preventDefault();
-      closeConfirm(false);
-    });
-  }
+  const confirmDelete = createConfirmModal({
+    dialog: $("confirm-dialog"),
+    cancelBtn: $("confirm-cancel"),
+    okBtn: $("confirm-ok"),
+    dialogFocus,
+  });
 
   // ---- Shared batch solver for parsed log entries ------------------------
 
@@ -826,7 +799,7 @@ export function initNfcPage({
 
   async function clearDeviceLog() {
     if (!state.session || state.session.closed || !state.writeVerified || state.busy) return;
-    const confirmed = await openConfirmDelete();
+    const confirmed = await confirmDelete();
     if (!confirmed) return;
     if (!state.session || state.session.closed) {
       setStatus("recover-status", "Flipper Zero disconnected before log could be cleared.", "warn");
