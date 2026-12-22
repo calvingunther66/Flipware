@@ -342,6 +342,11 @@ bool momentum_app_scene_misc_screen_on_event(void* context, SceneManagerEvent ev
             }
             variable_item_set_current_value_index(item, value);
             variable_item_set_current_value_text(item, value ? "ON" : "OFF");
+            with_view_model(
+                variable_item_list_get_view(app->var_item_list),
+                void* model,
+                { UNUSED(model); },
+                true);
             break;
         }
         case VarItemListIndexLcdColor0:

@@ -242,6 +242,7 @@ static bool system_settings_custom_event_callback(void* context, uint32_t event)
     DialogsApp* dialogs = furi_record_open(RECORD_DIALOGS);
     DialogMessage* msg = dialog_message_alloc();
     dialog_message_set_buttons(msg, "No", NULL, "Yes");
+    bool updated = false;
 
     switch(event) {
     case VarItemListIndexDebug:
@@ -261,6 +262,7 @@ static bool system_settings_custom_event_callback(void* context, uint32_t event)
         } else {
             variable_item_set_current_value_text(item, debug_text[0]);
             variable_item_set_current_value_index(item, 0);
+            updated = true;
         }
         break;
     case VarItemListIndexSleepMethod:
@@ -280,6 +282,7 @@ static bool system_settings_custom_event_callback(void* context, uint32_t event)
         } else {
             variable_item_set_current_value_text(item, sleep_method[0]);
             variable_item_set_current_value_index(item, 0);
+            updated = true;
         }
         break;
     case VarItemListIndexHeapTrace:
@@ -298,10 +301,16 @@ static bool system_settings_custom_event_callback(void* context, uint32_t event)
             furi_hal_rtc_set_heap_track_mode(heap_trace_mode_value[0]);
             variable_item_set_current_value_text(item, heap_trace_mode_text[0]);
             variable_item_set_current_value_index(item, 0);
+            updated = true;
         }
         break;
     default:
         break;
+    }
+
+    if(updated) {
+        with_view_model(
+            variable_item_list_get_view(app->var_item_list), void* model, { UNUSED(model); }, true);
     }
 
     dialog_message_free(msg);
