@@ -3271,6 +3271,7 @@ test("Device Maintenance drawer: gates controls by connection/SD state, backs up
   }
 
   // Restore /int: rejects unsafe archive before writing bytes
+  await until(() => !$("maint-restore").disabled, "controls re-enabled after backup");
   $("maint-restore").focus();
   $("maint-restore").click();
   assert.equal($("maint-restore-dialog").hasAttribute("open"), true);
