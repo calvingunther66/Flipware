@@ -27,6 +27,7 @@ tag with no section of its own fails the release job.
 ## Unreleased
 
 ### Fixed
+- Desktop: signing in from an enrolled computer now unlocks the Flipper while the first-boot slideshow is showing after an update, instead of reporting success and staying locked (#573)
 - NFC: hardened Type 4 Tag emulation `UPDATE BINARY` handling against partial NLEN header writes, zero-length writes, oversized NLEN allocations, and writes to read-only tags
 - NFC / EMV: hardened the EMV TLV parser against malformed cards by validating all TLV offsets, lengths, recursion depth, destination buffer capacities, PDOL lengths, AFL alignment, and transaction log counts instead of overflowing buffers or crashing
 - 125 kHz RFID: the app no longer crashes with a BusFault while "Loading 125 kHz RFID library..." is on screen; the library is now written to internal flash with regular double-word writes instead of fast row programming, which is only safe from RAM (#405)
