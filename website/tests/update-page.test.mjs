@@ -4103,3 +4103,200 @@ test("/update/ hideDevice transfers focus from #device to #connect on unexpected
   await until(() => $("device").hidden === true, "device hidden on second disconnect");
   assert.equal(doc.activeElement, $("release"), "external focus outside #device is preserved");
 });
+
+test("/update/ Device Info modal renders grouped RPC fields, copies formatted text, and restores focus on close", async () => {
+  let copiedText = "";
+  const { window, $ } = await openPage({
+    flipperOpts: {
+      hardwareModel: "Flipper Zero",
+      hardwareUid: "0123456789ABCDEF0123456789ABCDEF",
+      hardwareVer: "12",
+      target: "7",
+      hardwareBody: "9",
+      hardwareConnect: "6",
+      region: "2",
+      hardwareRegionProvisioned: "US",
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-1.2.3",
+      firmwareBranch: "dev",
+      firmwareCommit: "abc1234def",
+      firmwareCommitDirty: "false",
+      firmwareOriginGit: "https://github.com/calvingunther66/Flipware.git",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+      protoMajor: 0,
+      protoMinor: 25,
+      extraDeviceInfo: {
+        radio_ble_mac: "AABBCCDDEEFF",
+        enclave_valid: "true",
+        system_debug: "1",
+        custom_vendor_flag: "enabled",
+      },
+    },
+    clipboard: {
+      async writeText(text) {
+        copiedText = text;
+      },
+    },
+  });
+  const doc = window.document;
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+
+  assert.equal($("device-info-open").disabled, true, "#device-info-open starts disabled");
+  assert.equal($("device-info-open").dataset.focusKey, "update:device-info-open");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+  assert.equal($("device-info-open").disabled, false, "#device-info-open enabled after connect");
+
+  // Existing eight-row summary remains compact and unchanged
+  assert.equal(
+    $("device").querySelectorAll(":scope > dl.device-meta > .meta-row").length,
+    8,
+    "sidebar device-meta keeps 8 summary rows",
+  );
+
+  // Open Device Info modal
+  $("device-info-open").focus();
+  $("device-info-open").click();
+  const dialog = $("device-info-dialog");
+  assert.ok(dialog.open || dialog.hasAttribute("open"), "Device Info dialog opens");
+  assert.equal(dialog.getAttribute("aria-labelledby"), "device-info-title");
+
+  // Verify grouped sections and values
+  const sections = [...$("device-info-body").querySelectorAll(".device-info-section")];
+  const sectionTitles = sections.map(
+    (s) => s.querySelector(".device-info-section-title").textContent,
+  );
+  assert.deepEqual(sectionTitles, ["Hardware", "Firmware", "Radio Stack", "System", "Other"]);
+
+  const rowsBySection = Object.fromEntries(
+    sections.map((s) => [
+      s.querySelector(".device-info-section-title").textContent,
+      Object.fromEntries(
+        [...s.querySelectorAll(".meta-row")].map((row) => [
+          row.querySelector("dt").textContent.replace(/:$/, ""),
+          row.querySelector("dd").textContent,
+        ]),
+      ),
+    ]),
+  );
+
+  assert.equal(rowsBySection.Hardware.UID, "0123456789ABCDEF0123456789ABCDEF");
+  assert.equal(rowsBySection.Hardware["Hardware revision"], "12.7.9.6");
+  assert.equal(rowsBySection.Hardware.Region, "2");
+  assert.equal(rowsBySection.Hardware["Region provisioned"], "US");
+
+  assert.equal(rowsBySection.Firmware.Commit, "abc1234def");
+  assert.equal(rowsBySection.Firmware["Commit dirty"], "false");
+  assert.equal(rowsBySection.Firmware.Branch, "dev");
+  assert.equal(rowsBySection.Firmware["API version"], "88.3");
+  assert.equal(
+    rowsBySection.Firmware["Origin Git"],
+    "https://github.com/calvingunther66/Flipware.git",
+  );
+
+  assert.equal(rowsBySection["Radio Stack"]["BLE MAC"], "AABBCCDDEEFF");
+  assert.equal(rowsBySection["Radio Stack"]["Stack version"], "1.20.0");
+
+  assert.equal(rowsBySection.System["Protobuf version"], "0.25");
+  assert.equal(rowsBySection.System["Enclave valid"], "true");
+  assert.equal(rowsBySection.System.Debug, "1");
+
+  assert.equal(rowsBySection.Other.custom_vendor_flag, "enabled");
+
+  // Copy all writes formatted key: value lines and updates status
+  $("device-info-copy").click();
+  await until(() => copiedText.length > 0, "clipboard written");
+  assert.match(copiedText, /UID: 0123456789ABCDEF0123456789ABCDEF/);
+  assert.match(copiedText, /Hardware revision: 12\.7\.9\.6/);
+  assert.match(copiedText, /Commit: abc1234def/);
+  assert.match(copiedText, /API version: 88\.3/);
+  assert.match(copiedText, /Protobuf version: 0\.25/);
+  assert.match(copiedText, /custom_vendor_flag: enabled/);
+  assert.equal($("device-info-copy").textContent, "Copied");
+  assert.equal($("device-info-copy-status").textContent, "Device info copied.");
+
+  // Escape (cancel event) closes dialog and restores focus to #device-info-open
+  $("device-info-copy").focus();
+  dialog.dispatchEvent(new window.Event("cancel", { cancelable: true }));
+  assert.ok(!dialog.open && !dialog.hasAttribute("open"), "dialog closes on cancel");
+  assert.equal(doc.activeElement, $("device-info-open"), "focus returns to #device-info-open");
+
+  // Re-open and close via Close button
+  $("device-info-open").click();
+  assert.ok(dialog.open || dialog.hasAttribute("open"), "dialog re-opens");
+  assert.equal($("device-info-copy-status").textContent, "", "copy status resets on re-open");
+  $("device-info-close").focus();
+  $("device-info-close").click();
+  assert.ok(!dialog.open && !dialog.hasAttribute("open"), "dialog closes on Close button");
+  assert.equal(doc.activeElement, $("device-info-open"), "focus returns to #device-info-open");
+});
+
+test("/update/ Device Info modal handles missing fields and unavailable clipboard gracefully", async () => {
+  const { $ } = await openPage({
+    flipperOpts: {
+      protobufVersion: null,
+      target: "7",
+      region: "0",
+      firmwareBuildDate: "",
+    },
+    clipboard: undefined,
+  });
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  $("device-info-open").click();
+  const dialog = $("device-info-dialog");
+  assert.ok(dialog.open || dialog.hasAttribute("open"), "dialog opens for older firmware");
+
+  const bodyText = $("device-info-body").textContent;
+  assert.ok(!bodyText.includes("undefined"), "no undefined strings rendered");
+  assert.ok(!bodyText.includes("null"), "no null strings rendered");
+  assert.ok(!bodyText.includes(".."), "no broken dotted revision strings rendered");
+  assert.ok(!bodyText.includes(".7"), "no leading dot on incomplete revision");
+
+  const sectionTitles = [
+    ...$("device-info-body").querySelectorAll(".device-info-section-title"),
+  ].map((el) => el.textContent);
+  assert.ok(!sectionTitles.includes("Other"), "empty Other section is omitted");
+  assert.ok(bodyText.includes("Hardware target:7"), "individual hardware_target shown cleanly");
+  assert.ok(
+    bodyText.includes("Protobuf version:Unavailable"),
+    "missing protobufVersion shows Unavailable",
+  );
+
+  // Missing navigator.clipboard shows polite fallback status without throwing
+  $("device-info-copy").click();
+  await until(
+    () => $("device-info-copy-status").textContent.includes("Clipboard unavailable"),
+    "clipboard fallback status set",
+  );
+  assert.equal($("device-info-copy").textContent, "Copy all");
+});
+
+test("/update/ Device Info modal auto-closes when Flipper disconnects unexpectedly", async () => {
+  const { window, $, getPort } = await openPage();
+  const doc = window.document;
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  $("device-info-open").focus();
+  $("device-info-open").click();
+  const dialog = $("device-info-dialog");
+  assert.ok(dialog.open || dialog.hasAttribute("open"), "dialog opens before disconnect");
+  $("device-info-close").focus();
+
+  getPort().disconnect();
+  await until(() => $("device").hidden === true, "device hidden on disconnect");
+  assert.ok(
+    !dialog.open && !dialog.hasAttribute("open"),
+    "Device Info dialog closes on disconnect",
+  );
+  assert.equal($("device-info-open").disabled, true, "#device-info-open disabled on disconnect");
+  assert.equal(doc.activeElement, $("connect"), "focus moves safely to #connect on disconnect");
+});

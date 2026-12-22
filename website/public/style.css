@@ -1778,6 +1778,93 @@ dialog.modal.live-screen-modal {
   color: var(--muted);
 }
 
+.device-info-actions {
+  margin-top: 12px;
+  display: flex;
+}
+.device-info-actions .btn {
+  width: 100%;
+}
+
+.device-info-header {
+  flex-shrink: 0;
+  padding: 16px 20px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.device-info-header .modal-title {
+  margin: 0;
+  font-size: 16px;
+}
+.device-info-subtitle {
+  margin: 4px 0 0;
+  font: 12px var(--mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.device-info-subtitle:empty {
+  display: none;
+}
+.device-info-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.device-info-section {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border-top: 0;
+}
+.device-info-section-title {
+  margin: 0 0 8px;
+  font: 700 12px var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.device-info-list {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.device-info-list .meta-row {
+  min-width: 0;
+}
+.device-info-list dt {
+  max-width: 48%;
+  overflow-wrap: anywhere;
+}
+.device-info-list dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.device-info-footer {
+  flex-shrink: 0;
+  padding: 14px 20px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+.device-info-status {
+  color: var(--muted);
+  min-width: 0;
+}
+.device-info-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .version-status {
   margin: 12px 0 0;
   font: 13px var(--mono);
