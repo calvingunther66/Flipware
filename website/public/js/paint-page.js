@@ -379,6 +379,13 @@ export function initPaintPage(root = document, opts = {}) {
     }
   }
 
+  function clearExportedDraftState() {
+    setDirty(false);
+    clearAutosaveTimer();
+    clearSavedDraft();
+    hasLocalEdits = false;
+  }
+
   function writeSavedDraft(buf) {
     if (!draftStorage) return;
     try {
@@ -419,7 +426,7 @@ export function initPaintPage(root = document, opts = {}) {
     if (!hasLocalEdits) return;
     if (isPixelBufferEmpty(pixels)) {
       clearSavedDraft();
-    } else {
+    } else if (isDirty) {
       writeSavedDraft(pixels);
     }
   }
@@ -1198,7 +1205,7 @@ export function initPaintPage(root = document, opts = {}) {
     const dataUrl = exportScaledPngDataUrl(tmp, scale, { bg });
     if (dataUrl) {
       downloadDataUrl(dataUrl, `Paint_${exportTimestamp()}_${scale}x.png`);
-      setDirty(false);
+      clearExportedDraftState();
       announcePolite(`Exported ${scale}x PNG`);
     }
     return dataUrl;
@@ -1209,7 +1216,7 @@ export function initPaintPage(root = document, opts = {}) {
     const text = formatXbmFile(xbmBytes, "flipware_paint", PAINT_WIDTH, PAINT_HEIGHT);
     const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
     downloadBlob(blob, `Paint_${exportTimestamp()}.xbm`);
-    setDirty(false);
+    clearExportedDraftState();
     announcePolite("Exported XBM file");
     return text;
   }
@@ -1219,7 +1226,7 @@ export function initPaintPage(root = document, opts = {}) {
     const bmBytes = encodeXbmToBm(xbmBytes);
     const blob = new Blob([bmBytes], { type: "application/octet-stream" });
     downloadBlob(blob, `Paint_${exportTimestamp()}.bm`);
-    setDirty(false);
+    clearExportedDraftState();
     announcePolite("Exported BM file");
     return bmBytes;
   }
