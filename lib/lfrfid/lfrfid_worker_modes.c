@@ -666,7 +666,7 @@ static void lfrfid_worker_mode_write_and_set_pass_process(LFRFIDWorker* worker) 
 
             uint32_t base_block0 = request->t5577.block[0] & ~LFRFID_T5577_PWD;
             uint8_t data_mask = 0x80U; // always include block 7 (password)
-            for(uint8_t i = 1; i < request->t5577.blocks_to_write && i < 7; i++) {
+            for(uint32_t i = 1; i < request->t5577.blocks_to_write && i < 7U; i++) {
                 data_mask |= (uint8_t)(1U << i);
             }
 
