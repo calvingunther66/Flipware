@@ -182,8 +182,11 @@ bool lfrfid_scene_t5577_write_on_event(void* context, SceneManagerEvent event) {
             }
             consumed = true;
         } else if(event.event == LfRfidEventPopupClosed) {
-            scene_manager_search_and_switch_to_previous_scene(
-                app->scene_manager, LfRfidSceneExtraActions);
+            if(!scene_manager_search_and_switch_to_previous_scene(
+                   app->scene_manager, LfRfidSceneExtraActions)) {
+                scene_manager_search_and_switch_to_previous_scene(
+                    app->scene_manager, LfRfidSceneT5577DumpView);
+            }
             consumed = true;
         }
     } else if(event.type == SceneManagerEventTypeBack) {
