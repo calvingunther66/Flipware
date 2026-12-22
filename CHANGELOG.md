@@ -48,6 +48,7 @@ tag with no section of its own fails the release job.
 
 ### Added
 - Sub-GHz: manual frequency entry in Read and Read RAW Config (when Debug mode is enabled and Hopping is off) and Frequency/Modulation editing in Signal Settings for saved and RAW `.sub` files (ported from Unleashed `unlshd-098`)
+- NFC: added a persistent NFC Settings menu with configurable MIFARE Classic emulation PRNG modes (Hard, Weak, Static, and Static Encrypted) and non-default PRNG indicators across standard emulation, Extract MFC Keys, and companion RPC emulation (API 88.3 -> 88.4)
 - 125 kHz RFID / Archive: saved `.t5577` T5577 dumps in `/ext/lfrfid/` now appear alongside `.rfid` files in the Archive RFID LF tab, can be favorited, and launch directly into the T5577 dump viewer with a Write action and clean Back exit (parity with Unleashed PR #1188)
 - BadUSB / HID: raised USB and BLE HID keyboard logical and usage maximum from 101 to 231 (16-bit descriptor items) so international keycodes above 101 work on host OSes, and bundled the Japanese (`jp-JP`) BadUSB keyboard layout with `jp`/`ja`/`ja-JP` aliases (ported from Official firmware `9148d50c`)
 - Sub-GHz: dedicated Signal Info view with Up/Down signal cycling, `idx/total` header, 1-based numbered Read list timestamps, and automatic Read preset restoration on return from Signal Info
