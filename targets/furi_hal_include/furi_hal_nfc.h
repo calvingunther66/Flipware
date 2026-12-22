@@ -437,6 +437,28 @@ FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data(
     uint8_t sak);
 
 /**
+ * @brief Set ISO14443 (Type A) collision resolution parameters with explicit CL1 SAK in listener mode.
+ *
+ * Configures the NFC hardware for automatic collision resolution. For 7-byte UIDs,
+ * sak_cl1 is written to Cascade Level 1 SAK (PT memory byte 12) with the cascade
+ * bit (0x04) forced set, and sak (with cascade bit cleared) is used as the final SAK.
+ * For 4-byte UIDs, sak_cl1 is ignored and sak (with cascade bit cleared) is used.
+ *
+ * @param[in] uid pointer to a byte array containing the UID.
+ * @param[in] uid_len UID length in bytes (must be supported by the protocol).
+ * @param[in] atqa ATQA byte value.
+ * @param[in] sak final SAK byte value.
+ * @param[in] sak_cl1 Cascade Level 1 SAK byte value (used for 7-byte UIDs).
+ * @returns FuriHalNfcErrorNone on success, any other error code on failure.
+ */
+FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data_ex(
+    uint8_t* uid,
+    uint8_t uid_len,
+    uint8_t* atqa,
+    uint8_t sak,
+    uint8_t sak_cl1);
+
+/**
  * @brief Transmit ISO14443 (Type A) frame with custom parity bits in listener mode.
  *
  * @param[in] tx_data pointer to a byte array containing the data to be transmitted.

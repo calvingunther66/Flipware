@@ -619,12 +619,12 @@ NfcCommand mf_classic_listener_run(NfcGenericEvent event, void* context) {
 
             mf_classic_listener_send_short_frame(instance, nack);
             mf_classic_listener_reset_state(instance);
-            command = NfcCommandSleep;
+            command = NfcCommandHalt;
         } else if(mfc_command == MfClassicListenerCommandSilent) {
             command = NfcCommandReset;
         } else if(mfc_command == MfClassicListenerCommandSleep) {
             mf_classic_listener_reset_state(instance);
-            command = NfcCommandSleep;
+            command = NfcCommandHalt;
         }
     } else if(iso3_event->type == Iso14443_3aListenerEventTypeHalted) {
         mf_classic_listener_reset_state(instance);

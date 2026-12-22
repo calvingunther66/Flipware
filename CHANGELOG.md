@@ -27,6 +27,7 @@ tag with no section of its own fails the release job.
 ## Unreleased
 
 ### Fixed
+- NFC: emulated ISO14443-3A, ISO14443-4A, MIFARE Classic, MIFARE Ultralight, and DESFire cards now enter hardware HALT (Sleep) state on HLTA, `S(DESELECT)`, NACK, and auth failure so they ignore REQA until WUPA, and 7-byte UID ISO14443-4A / DESFire emulation defaults to genuine-NXP CL1 SAK `0x24` with additive configurable CL1 SAK APIs (ported from Official Firmware #4522 / #4545 and Unleashed `unlshd-098`)
 - 125 kHz RFID: the app no longer crashes with a BusFault while "Loading 125 kHz RFID library..." is on screen; the library is now written to internal flash with regular double-word writes instead of fast row programming, which is only safe from RAM (#405)
 - Releases: the dev release publishes again; its app catalog step no longer fails, and apps built with uFBT against a Flipware SDK no longer stop with a missing `nfc_app_api_table_i.h` (#353)
 - Mac sign-in tool: a timed unlock grant now lasts its full time instead of stopping after about 10 minutes; run `flipware-auth enroll-grant` once first (#213)

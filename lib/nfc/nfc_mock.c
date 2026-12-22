@@ -113,7 +113,8 @@ static void nfc_prepare_col_res_data(
     uint8_t* uid,
     uint8_t uid_len,
     uint8_t* atqa,
-    uint8_t sak) {
+    uint8_t sak,
+    uint8_t sak_cl1) {
     memcpy(instance->col_res_data.sens_resp.sens_resp, atqa, 2);
 
     if(uid_len == 7) {
@@ -124,7 +125,7 @@ static void nfc_prepare_col_res_data(
             bss ^= instance->col_res_data.sdd_resp[0].nfcid[i];
         }
         instance->col_res_data.sdd_resp[0].bss = bss;
-        instance->col_res_data.sel_resp[0].sak = 0x04;
+        instance->col_res_data.sel_resp[0].sak = sak_cl1 | 0x04;
 
         memcpy(instance->col_res_data.sdd_resp[1].nfcid, &uid[3], 4);
         bss = 0;
@@ -183,20 +184,30 @@ void nfc_set_guard_time_us(Nfc* instance, uint32_t guard_time_us) {
     UNUSED(guard_time_us);
 }
 
+NfcError nfc_iso14443a_listener_set_col_res_data_ex(
+    Nfc* instance,
+    uint8_t* uid,
+    uint8_t uid_len,
+    uint8_t* atqa,
+    uint8_t sak,
+    uint8_t sak_cl1) {
+    furi_check(instance);
+    furi_check(uid);
+    furi_check(atqa);
+
+    nfc_prepare_col_res_data(instance, uid, uid_len, atqa, sak, sak_cl1);
+    instance->software_col_res_required = true;
+
+    return NfcErrorNone;
+}
+
 NfcError nfc_iso14443a_listener_set_col_res_data(
     Nfc* instance,
     uint8_t* uid,
     uint8_t uid_len,
     uint8_t* atqa,
     uint8_t sak) {
-    furi_check(instance);
-    furi_check(uid);
-    furi_check(atqa);
-
-    nfc_prepare_col_res_data(instance, uid, uid_len, atqa, sak);
-    instance->software_col_res_required = true;
-
-    return NfcErrorNone;
+    return nfc_iso14443a_listener_set_col_res_data_ex(instance, uid, uid_len, atqa, sak, 0x04);
 }
 
 static int32_t nfc_worker_poller(void* context) {
