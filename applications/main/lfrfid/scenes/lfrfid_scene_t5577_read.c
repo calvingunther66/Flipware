@@ -46,10 +46,11 @@ void lfrfid_scene_t5577_read_on_enter(void* context) {
     Popup* popup = app->popup;
 
     popup_set_icon(popup, 0, 8, &I_NFC_manual_60x50);
-    popup_set_header(popup, "Reading T5577", 94, 16, AlignCenter, AlignTop);
+    popup_set_header(popup, "Read T5577", 94, 16, AlignCenter, AlignTop);
     popup_set_text(
         popup,
-        app->t5577_dump.with_password ? "Apply tag to back\n(With Password)" : "Apply tag to back",
+        app->t5577_dump.with_password ? "Apply tag to\nFlipper's back\n(Password)" :
+                                        "Apply tag to\nFlipper's back",
         94,
         30,
         AlignCenter,
@@ -78,7 +79,7 @@ bool lfrfid_scene_t5577_read_on_event(void* context, SceneManagerEvent event) {
         }
     } else if(event.type == SceneManagerEventTypeBack) {
         scene_manager_search_and_switch_to_previous_scene(
-            app->scene_manager, LfRfidSceneExtraActions);
+            app->scene_manager, LfRfidSceneT5577DumpMode);
         consumed = true;
     }
 

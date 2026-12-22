@@ -4,8 +4,8 @@ import json
 import shutil
 import tarfile
 import zipfile
-from os import makedirs, walk
-from os.path import basename, exists, join, relpath
+from os import listdir, makedirs, remove, walk
+from os.path import basename, exists, isdir, islink, join, relpath
 
 from ansi.color import fg
 from flipper.app import App
@@ -25,6 +25,9 @@ class ProjectDir:
 class Main(App):
     DIST_FILE_PREFIX = "flipper-z-"
     DIST_FOLDER_MAX_NAME_LENGTH = 80
+    # Filled by SCons Install() for the fap_dist target, which can run in parallel with
+    # this script. Removing them here would delete files SCons is still copying.
+    SCONS_INSTALL_DIRS = ("apps", "apps_data", "debug_elf")
 
     def init(self):
         self.subparsers = self.parser.add_subparsers(help="sub-command help")
@@ -97,6 +100,19 @@ class Main(App):
             shutil.copytree(slots_src, slots_dst, dirs_exist_ok=True)
             self.note_dist_component("slots", "dir", slots_dst)
 
+    def clean_output_dir(self) -> None:
+        for name in listdir(self.output_dir_path):
+            if name in self.SCONS_INSTALL_DIRS:
+                continue
+            path = join(self.output_dir_path, name)
+            try:
+                if isdir(path) and not islink(path):
+                    shutil.rmtree(path)
+                else:
+                    remove(path)
+            except Exception as ex:
+                self.logger.warning(f"Failed to clean {path}: {ex}")
+
     def copy(self) -> int:
         self._dist_components: dict[str, str] = dict()
         self.projects: dict[str, ProjectDir] = dict(
@@ -123,15 +139,10 @@ class Main(App):
             dist_dir_components.append(self.flavor)
 
         self.output_dir_path = join("dist", "-".join(dist_dir_components))
-        if exists(self.output_dir_path) and not self.args.noclean:
-            try:
-                shutil.rmtree(self.output_dir_path)
-            except Exception as ex:
-                self.logger.warning(f"Failed to clean output directory: {ex}")
-
-        if not exists(self.output_dir_path):
-            self.logger.debug(f"Creating output directory {self.output_dir_path}")
-            makedirs(self.output_dir_path)
+        self.logger.debug(f"Using output directory {self.output_dir_path}")
+        makedirs(self.output_dir_path, exist_ok=True)
+        if not self.args.noclean:
+            self.clean_output_dir()
 
         for folder in ("debug", "scripts"):
             if exists(folder):

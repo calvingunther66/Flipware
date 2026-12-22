@@ -126,7 +126,12 @@ bool desktop_settings_scene_enrolled_hosts_on_event(void* context, SceneManagerE
             dialog_message_free(message);
             if(confirmed) {
                 // Also invalidates copies in updater backups
-                host_auth_forget_all();
+                if(!host_auth_forget_all()) {
+                    desktop_settings_scene_enrolled_hosts_show_notice(
+                        app,
+                        "Forget Failed",
+                        "Could not remove key file.\nCheck storage and try\nagain.");
+                }
                 if(!desktop_settings_scene_enrolled_hosts_populate(app)) {
                     scene_manager_previous_scene(app->scene_manager);
                 }

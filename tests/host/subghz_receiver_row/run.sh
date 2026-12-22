@@ -1,9 +1,9 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Host test for Sub-GHz receiver row formatting and width fitting
 # (applications/main/subghz/helpers/subghz_receiver_row.c) using real
 # canvas.c, elements.c, and u8g2 FontSecondary metrics under ASan + UBSan.
 #   tests/host/subghz_receiver_row/run.sh
-set -eu
+set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 R="$(cd "$HERE/../../.." && pwd -P)"
 GUI="$R/applications/services/gui"
@@ -46,34 +46,34 @@ if missing:
     sys.exit(f"Missing fonts in {src_path}: {sorted(missing)}")
 PY
 
-COMMON_FLAGS="-std=gnu17 -O1 -g -ffunction-sections -fdata-sections -DFURI_DEPRECATED= -fsanitize=address,undefined -fno-sanitize-recover=undefined"
-INCLUDES="-I $R/tests/host/elements_fit_width/stub -I $R/tests/host/shim -I $R/furi -I $R/lib -I $R/lib/mlib -I $R/lib/u8g2 -I $R/applications/services -I $GUI -I $R"
+COMMON_FLAGS=(-std=gnu17 -O1 -g -ffunction-sections -fdata-sections -DFURI_DEPRECATED= "-fsanitize=address,undefined" -fno-sanitize-recover=undefined)
+INCLUDES=(-I "$R/tests/host/elements_fit_width/stub" -I "$R/tests/host/shim" -I "$R/furi" -I "$R/lib" -I "$R/lib/mlib" -I "$R/lib/u8g2" -I "$R/applications/services" -I "$GUI" -I "$R")
 
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare \
     "$R/lib/u8g2/u8g2_font.c" -o "$WORK/u8g2_font.o"
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     -Wno-unused-parameter -Wno-unused-function \
     "$R/lib/u8g2/u8x8_8x8.c" -o "$WORK/u8x8_8x8.o"
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     "$WORK/fonts_subset.c" -o "$WORK/fonts_subset.o"
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     '-D_ATTRIBUTE(x)=__attribute__(x)' -Wno-incompatible-pointer-types -Wno-format \
     "$R/furi/core/string.c" -o "$WORK/string.o"
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     '-D_ATTRIBUTE(x)=__attribute__(x)' -Wall -Wextra -Wno-unused-parameter \
     "$GUI/canvas.c" -o "$WORK/canvas.o"
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     '-D_ATTRIBUTE(x)=__attribute__(x)' -Wall -Wextra -Wno-unused-parameter -Wno-format \
     "$GUI/elements.c" -o "$WORK/elements.o"
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     '-D_ATTRIBUTE(x)=__attribute__(x)' -Wall -Wextra -Werror \
     "$R/applications/main/subghz/helpers/subghz_receiver_row.c" -o "$WORK/subghz_receiver_row.o"
-${CC:-gcc} $COMMON_FLAGS -c $INCLUDES \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -c "${INCLUDES[@]}" \
     '-D_ATTRIBUTE(x)=__attribute__(x)' -Wall -Wextra -Werror \
     "$HERE/test_subghz_receiver_row.c" -o "$WORK/test_subghz_receiver_row.o"
 
-${CC:-gcc} $COMMON_FLAGS -Wl,--gc-sections \
+"${CC:-gcc}" "${COMMON_FLAGS[@]}" -Wl,--gc-sections \
     "$WORK/test_subghz_receiver_row.o" \
     "$WORK/subghz_receiver_row.o" \
     "$WORK/canvas.o" \

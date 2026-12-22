@@ -18,6 +18,7 @@ App(
         # so they are only resident in RAM while that plugin is loaded.
         "!mosgortrans",
         "!gallagher",
+        "!ppk",
         "!nfc_emv_parser.c",
         # Protocol scenes that live in their plugin. The app keeps only the thunks under scenes/.
         "!*_extra_scenes.c",
@@ -350,7 +351,10 @@ App(
     entry_point="szppk_so_plugin_ep",
     targets=["f7"],
     requires=["nfc"],
-    sources=["plugins/supported_cards/szppk_so.c"],
+    sources=[
+        "plugins/supported_cards/szppk_so.c",
+        "api/ppk/ppk_util.c",
+    ],
 )
 
 App(
@@ -359,7 +363,10 @@ App(
     entry_point="sk_tk_plugin_ep",
     targets=["f7"],
     requires=["nfc"],
-    sources=["plugins/supported_cards/sk_tk.c"],
+    sources=[
+        "plugins/supported_cards/sk_tk.c",
+        "api/ppk/ppk_util.c",
+    ],
 )
 
 App(
@@ -368,7 +375,10 @@ App(
     entry_point="sev_tk_plugin_ep",
     targets=["f7"],
     requires=["nfc"],
-    sources=["plugins/supported_cards/sevppk_tk.c"],
+    sources=[
+        "plugins/supported_cards/sevppk_tk.c",
+        "api/ppk/ppk_util.c",
+    ],
 )
 
 App(
