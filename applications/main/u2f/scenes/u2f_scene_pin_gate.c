@@ -36,8 +36,8 @@ static void u2f_scene_pin_gate_start_input(U2fApp* app) {
     u2f_scene_pin_gate_clear_buffer(app);
     text_input_reset(app->text_input);
     text_input_set_header_text(app->text_input, "Enter FIDO2 PIN");
-    text_input_set_minimum_length(
-        app->text_input, fido2_engine_get_min_pin_length(app->fido2_engine));
+    // The current PIN may predate a minimum length that a host raised later
+    text_input_set_minimum_length(app->text_input, FIDO2_MIN_PIN_LENGTH);
     text_input_set_result_callback(
         app->text_input, u2f_scene_pin_gate_text_cb, app, app->pin_input_buf, 64, true);
     view_dispatcher_switch_to_view(app->view_dispatcher, U2fAppViewTextInput);
@@ -154,6 +154,9 @@ bool u2f_scene_pin_gate_on_event(void* context, SceneManagerEvent event) {
         } else if(event.event == U2fCustomEventDisconnect) {
             app->usb_connected = false;
             app->management_unlocked = false;
+            return true;
+        } else if(event.event == U2fCustomEventConnect) {
+            app->usb_connected = true;
             return true;
         }
     }

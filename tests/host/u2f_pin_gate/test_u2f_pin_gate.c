@@ -403,12 +403,14 @@ void u2f_view_set_uv_prompt(
     const char* title,
     const char* rp_id,
     uint8_t retries_left,
-    bool retry_warning) {
+    bool retry_warning,
+    const char* back_hint) {
     UNUSED(u2f);
     UNUSED(title);
     UNUSED(rp_id);
     UNUSED(retries_left);
     UNUSED(retry_warning);
+    UNUSED(back_hint);
 }
 
 void u2f_view_get_uv_seq(U2fView* u2f, char* out_seq, size_t cap) {
@@ -583,6 +585,18 @@ bool scene_manager_search_and_switch_to_previous_scene(SceneManager* sm, uint32_
         }
     }
     return false;
+}
+
+static uint32_t g_scene_state[U2fSceneNum];
+
+void scene_manager_set_scene_state(SceneManager* sm, uint32_t scene_id, uint32_t state) {
+    UNUSED(sm);
+    g_scene_state[scene_id] = state;
+}
+
+uint32_t scene_manager_get_scene_state(const SceneManager* sm, uint32_t scene_id) {
+    UNUSED(sm);
+    return g_scene_state[scene_id];
 }
 
 uint32_t scene_manager_get_current_scene(SceneManager* sm) {
