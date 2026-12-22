@@ -212,6 +212,8 @@ export function createHistory(initialBuffer, { limit = 50 } = {}) {
   };
 }
 
+const canvasImageDataCache = new WeakMap();
+
 // Render a 128x64 monochrome pixel buffer onto a 2D canvas.
 // Inactive pixels are left transparent (unless bg RGBA is specified) so the
 // LCD bezel background shows through.
@@ -232,9 +234,14 @@ export function renderPixelsToCanvas(
   }
   if (!ctx || typeof ctx.createImageData !== "function") return false;
 
-  const img = ctx.createImageData(width, height);
+  let img = canvasImageDataCache.get(ctx);
+  if (!img || img.width !== width || img.height !== height) {
+    img = ctx.createImageData(width, height);
+    canvasImageDataCache.set(ctx, img);
+  }
   const d = img.data;
-  for (let i = 0, p = 0; p < width * height; i += 4, p++) {
+  const len = width * height;
+  for (let i = 0, p = 0; p < len; i += 4, p++) {
     if (pixels[p]) {
       d[i] = ink[0];
       d[i + 1] = ink[1];
@@ -245,6 +252,11 @@ export function renderPixelsToCanvas(
       d[i + 1] = bg[1];
       d[i + 2] = bg[2];
       d[i + 3] = bg[3];
+    } else {
+      d[i] = 0;
+      d[i + 1] = 0;
+      d[i + 2] = 0;
+      d[i + 3] = 0;
     }
   }
   ctx.putImageData(img, 0, 0);
@@ -277,14 +289,15 @@ export function ditherThreshold(
   width = PAINT_WIDTH,
   height = PAINT_HEIGHT,
   threshold = 128,
-  { invert = false } = {},
+  { invert = false, out = null } = {},
 ) {
-  const out = new Uint8Array(width * height);
-  for (let i = 0; i < out.length; i++) {
+  const len = width * height;
+  const dst = out instanceof Uint8Array && out.length === len ? out : new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
     const dark = gray[i] < threshold ? 1 : 0;
-    out[i] = invert ? 1 - dark : dark;
+    dst[i] = invert ? 1 - dark : dark;
   }
-  return out;
+  return dst;
 }
 
 // Precomputed error-diffusion kernels as [dx, dy, weight / divisor] taps.
@@ -336,19 +349,33 @@ const ERROR_DIFFUSION_KERNELS = {
   ],
 };
 
-function ditherErrorDiffusion(gray, width, height, threshold, kernel, { invert = false } = {}) {
-  const work = Float32Array.from(gray);
-  const out = new Uint8Array(width * height);
+function ditherErrorDiffusion(
+  gray,
+  width,
+  height,
+  threshold,
+  kernel,
+  { invert = false, work = null, out = null } = {},
+) {
+  const len = width * height;
+  let buf;
+  if (work instanceof Float32Array && work.length >= gray.length) {
+    work.set(gray);
+    buf = work;
+  } else {
+    buf = Float32Array.from(gray);
+  }
+  const dst = out instanceof Uint8Array && out.length === len ? out : new Uint8Array(len);
   const tapCount = kernel.length;
 
   for (let y = 0; y < height; y++) {
     const row = y * width;
     for (let x = 0; x < width; x++) {
       const idx = row + x;
-      const oldVal = work[idx];
+      const oldVal = buf[idx];
       const newVal = oldVal < threshold ? 0 : 255;
       const dark = newVal === 0 ? 1 : 0;
-      out[idx] = invert ? 1 - dark : dark;
+      dst[idx] = invert ? 1 - dark : dark;
       const err = oldVal - newVal;
 
       for (let t = 0; t < tapCount; t++) {
@@ -356,12 +383,12 @@ function ditherErrorDiffusion(gray, width, height, threshold, kernel, { invert =
         const nx = x + tap[0];
         const ny = y + tap[1];
         if (nx >= 0 && nx < width && ny < height) {
-          work[ny * width + nx] += err * tap[2];
+          buf[ny * width + nx] += err * tap[2];
         }
       }
     }
   }
-  return out;
+  return dst;
 }
 
 export function ditherFloydSteinberg(
@@ -459,7 +486,7 @@ export function ditherBayer(
   width = PAINT_WIDTH,
   height = PAINT_HEIGHT,
   threshold = 128,
-  { size = 4, invert = false } = {},
+  { size = 4, invert = false, out = null } = {},
 ) {
   const matrix = BAYER_MATRICES[size];
   if (!matrix) {
@@ -468,7 +495,8 @@ export function ditherBayer(
   const mask = size - 1;
   const t = Math.max(0, Math.min(255, threshold));
   const spread = Math.min(t, 255 - t) * 2;
-  const out = new Uint8Array(width * height);
+  const len = width * height;
+  const dst = out instanceof Uint8Array && out.length === len ? out : new Uint8Array(len);
 
   for (let y = 0; y < height; y++) {
     const row = y * width;
@@ -477,10 +505,10 @@ export function ditherBayer(
       const idx = row + x;
       const pixelThreshold = t + matrix[mRow + (x & mask)] * spread;
       const dark = gray[idx] < pixelThreshold ? 1 : 0;
-      out[idx] = invert ? 1 - dark : dark;
+      dst[idx] = invert ? 1 - dark : dark;
     }
   }
-  return out;
+  return dst;
 }
 
 export function applyDither(

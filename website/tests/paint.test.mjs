@@ -29,6 +29,7 @@ import {
   drawRect,
   floodFill,
   createHistory,
+  renderPixelsToCanvas,
   rgbaToGrayscale,
   ditherThreshold,
   ditherFloydSteinberg,
@@ -1989,5 +1990,255 @@ test("/paint/ preserves keyboard focus across zoom limits, undo/redo limits, dis
     );
   } finally {
     cleanup();
+  }
+});
+
+test("renderPixelsToCanvas reuses ImageData per context and clears previously dark pixels when redrawn blank", () => {
+  let createImageDataCalls = 0;
+  let putImageDataCalls = 0;
+  let lastImg = null;
+  const ctx = {
+    createImageData(w, h) {
+      createImageDataCalls++;
+      return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+    },
+    putImageData(img) {
+      putImageDataCalls++;
+      lastImg = img;
+    },
+  };
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext(type) {
+      return type === "2d" ? ctx : null;
+    },
+  };
+
+  const darkPixels = createPixelBuffer();
+  setPixel(darkPixels, 0, 0, 1);
+  setPixel(darkPixels, SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1, 1);
+
+  assert.equal(renderPixelsToCanvas(canvas, darkPixels), true);
+  assert.equal(createImageDataCalls, 1);
+  assert.equal(putImageDataCalls, 1);
+  assert.deepEqual(Array.from(lastImg.data.subarray(0, 4)), [0x11, 0x11, 0x11, 0xff]);
+  const lastOff = (SCREEN_WIDTH * SCREEN_HEIGHT - 1) * 4;
+  assert.deepEqual(
+    Array.from(lastImg.data.subarray(lastOff, lastOff + 4)),
+    [0x11, 0x11, 0x11, 0xff],
+  );
+
+  // Redraw with all-blank pixels and bg=null: reuses ImageData and zeroes previously dark pixels
+  const blankPixels = createPixelBuffer();
+  assert.equal(renderPixelsToCanvas(canvas, blankPixels), true);
+  assert.equal(createImageDataCalls, 1, "ImageData is reused when dimensions match");
+  assert.equal(putImageDataCalls, 2);
+  assert.deepEqual(
+    Array.from(lastImg.data.subarray(0, 4)),
+    [0, 0, 0, 0],
+    "top-left dark pixel is cleared to transparent",
+  );
+  assert.deepEqual(
+    Array.from(lastImg.data.subarray(lastOff, lastOff + 4)),
+    [0, 0, 0, 0],
+    "bottom-right dark pixel is cleared to transparent",
+  );
+
+  // Dimension change allocates a new ImageData matching the new size
+  const smallPixels = createPixelBuffer(16, 8);
+  assert.equal(renderPixelsToCanvas(canvas, smallPixels, { width: 16, height: 8 }), true);
+  assert.equal(createImageDataCalls, 2, "new ImageData is allocated when dimensions change");
+  assert.equal(lastImg.width, 16);
+  assert.equal(lastImg.height, 8);
+});
+
+test("applyDither with reusable work and out buffers produces bit-identical output across all DITHER_MODES", () => {
+  const len = SCREEN_WIDTH * SCREEN_HEIGHT;
+  const gradient = new Float32Array(len);
+  for (let y = 0; y < SCREEN_HEIGHT; y++) {
+    for (let x = 0; x < SCREEN_WIDTH; x++) {
+      gradient[y * SCREEN_WIDTH + x] = (x + y * 2) % 256;
+    }
+  }
+
+  const work = new Float32Array(len);
+  const out = new Uint8Array(len);
+
+  for (const mode of DITHER_MODES) {
+    for (const threshold of [64, 128, 192]) {
+      for (const invert of [false, true]) {
+        work.fill(999);
+        out.fill(0xff);
+        const reused = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, threshold, {
+          invert,
+          work,
+          out,
+        });
+        const fresh = applyDither(mode, gradient, SCREEN_WIDTH, SCREEN_HEIGHT, threshold, {
+          invert,
+        });
+        assert.equal(reused, out, `${mode} returns the provided out buffer`);
+        assert.deepEqual(
+          reused,
+          fresh,
+          `${mode} (t=${threshold}, invert=${invert}) matches fresh allocation bit-for-bit`,
+        );
+      }
+    }
+  }
+});
+
+test("/paint/ coalesces burst dither threshold input to one animation frame, flushes on apply, and cancels on invert/close", () => {
+  const dom = new JSDOM(paintHtml, { url: "https://flipware-fw.dev/paint/" });
+  const { window } = dom;
+  const { document } = window;
+
+  let previewCreateImageDataCalls = 0;
+  let previewPutImageDataCalls = 0;
+  const ctxMap = new WeakMap();
+
+  window.HTMLCanvasElement.prototype.getContext = function getContext(type) {
+    if (type !== "2d") return null;
+    let ctx = ctxMap.get(this);
+    if (!ctx) {
+      const isPreview = Boolean(this.dataset?.ditherCanvas);
+      ctx = {
+        createImageData(w, h) {
+          if (isPreview) previewCreateImageDataCalls++;
+          return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+        },
+        putImageData() {
+          if (isPreview) previewPutImageDataCalls++;
+        },
+      };
+      ctxMap.set(this, ctx);
+    }
+    return ctx;
+  };
+
+  let nextRafId = 1;
+  const rafQueue = new Map();
+  window.requestAnimationFrame = (cb) => {
+    const id = nextRafId++;
+    rafQueue.set(id, cb);
+    return id;
+  };
+  window.cancelAnimationFrame = (id) => {
+    rafQueue.delete(id);
+  };
+  const flushRaf = () => {
+    const entries = [...rafQueue.entries()];
+    rafQueue.clear();
+    for (const [, cb] of entries) cb(0);
+  };
+
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
+  Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement });
+
+  const ctrl = initPaintPage(document, {
+    win: window,
+    nav: window.navigator,
+    throttleMs: 0,
+  });
+
+  try {
+    const rgba = new Uint8ClampedArray(SCREEN_WIDTH * SCREEN_HEIGHT * 4);
+    for (let y = 0; y < SCREEN_HEIGHT; y++) {
+      for (let x = 0; x < SCREEN_WIDTH; x++) {
+        const v = Math.round((x / (SCREEN_WIDTH - 1)) * 255);
+        const off = (y * SCREEN_WIDTH + x) * 4;
+        rgba[off] = v;
+        rgba[off + 1] = v;
+        rgba[off + 2] = v;
+        rgba[off + 3] = 255;
+      }
+    }
+    const gray = rgbaToGrayscale(rgba, SCREEN_WIDTH, SCREEN_HEIGHT);
+
+    // Opening the dialog renders all 8 previews synchronously
+    ctrl.openDitherWithRgba(rgba);
+    assert.equal(previewCreateImageDataCalls, DITHER_MODES.length);
+    assert.equal(previewPutImageDataCalls, DITHER_MODES.length);
+    assert.equal(rafQueue.size, 0);
+
+    previewCreateImageDataCalls = 0;
+    previewPutImageDataCalls = 0;
+
+    // Burst slider input events update readout immediately and coalesce into 1 rAF
+    const slider = document.getElementById("dither-threshold");
+    const sliderVal = document.getElementById("dither-threshold-val");
+    for (const val of ["40", "80", "120", "160", "200"]) {
+      slider.value = val;
+      slider.dispatchEvent(new window.Event("input", { bubbles: true }));
+      assert.equal(sliderVal.textContent, val, "threshold readout updates immediately");
+    }
+    assert.equal(rafQueue.size, 1, "burst input events schedule only one animation frame");
+    assert.equal(previewPutImageDataCalls, 0, "preview canvases do not redraw before rAF fires");
+
+    flushRaf();
+    assert.equal(
+      previewPutImageDataCalls,
+      DITHER_MODES.length,
+      "single animation frame renders each preview once",
+    );
+    assert.equal(
+      previewCreateImageDataCalls,
+      0,
+      "ImageData buffers are reused with zero allocations after warm-up",
+    );
+
+    // Clicking apply while a frame is pending flushes synchronously before copying pixels
+    previewPutImageDataCalls = 0;
+    document.querySelector('.paint-dither-card[data-dither="threshold"]').click();
+    slider.value = "240";
+    slider.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.equal(rafQueue.size, 1);
+    assert.equal(previewPutImageDataCalls, 0);
+
+    document.getElementById("dither-apply").click();
+    assert.equal(rafQueue.size, 0, "apply cancels/flushes pending animation frame");
+    assert.equal(previewPutImageDataCalls, DITHER_MODES.length, "apply flushes pending render");
+    assert.deepEqual(
+      ctrl.getPixels(),
+      applyDither("threshold", gray, SCREEN_WIDTH, SCREEN_HEIGHT, 240),
+      "applied pixels reflect the flushed threshold value",
+    );
+
+    // Changing invert cancels any pending frame and renders immediately
+    ctrl.openDitherWithRgba(rgba);
+    previewPutImageDataCalls = 0;
+    slider.value = "64";
+    slider.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.equal(rafQueue.size, 1);
+
+    const invertInput = document.getElementById("dither-invert");
+    invertInput.checked = true;
+    invertInput.dispatchEvent(new window.Event("change", { bubbles: true }));
+    assert.equal(rafQueue.size, 0, "invert change cancels pending animation frame");
+    assert.equal(
+      previewPutImageDataCalls,
+      DITHER_MODES.length,
+      "invert change renders immediately",
+    );
+
+    // Closing the dialog cancels any pending frame without rendering
+    previewPutImageDataCalls = 0;
+    slider.value = "96";
+    slider.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.equal(rafQueue.size, 1);
+    document.getElementById("dither-cancel").click();
+    assert.equal(rafQueue.size, 0, "closing dialog cancels pending animation frame");
+    assert.equal(previewPutImageDataCalls, 0, "closing dialog does not render pending frame");
+  } finally {
+    ctrl?.destroy();
+    window.close();
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.HTMLElement = prev.HTMLElement;
   }
 });
