@@ -1641,6 +1641,13 @@ test("/paint/ shows draft recovery banner on reload, restores with undo history,
         "pagehide before user edits does not clobber stored draft",
       );
 
+      ctrl.exportXbm();
+      assert.equal(
+        window.localStorage.getItem(PAINT_DRAFT_STORAGE_KEY),
+        savedRaw,
+        "exporting while the recovery banner is unanswered keeps the stored draft",
+      );
+
       // Click Restore draft
       const restoreBtn = document.getElementById("paint-draft-restore");
       restoreBtn.focus();
@@ -2279,6 +2286,16 @@ test("/paint/ coalesces burst dither threshold input to one animation frame, flu
     for (const [, cb] of entries) cb(0);
   };
 
+  // Newly mounted live regions also use two animation frames, so run those out and check that no
+  // preview was drawn, instead of expecting an empty queue.
+  const assertNoPreviewFrame = (message) => {
+    const before = previewPutImageDataCalls;
+    flushRaf();
+    flushRaf();
+    assert.equal(previewPutImageDataCalls, before, message);
+    assert.equal(rafQueue.size, 0, message);
+  };
+
   const prev = {
     window: globalThis.window,
     document: globalThis.document,
@@ -2310,7 +2327,7 @@ test("/paint/ coalesces burst dither threshold input to one animation frame, flu
     ctrl.openDitherWithRgba(rgba);
     assert.equal(previewCreateImageDataCalls, DITHER_MODES.length);
     assert.equal(previewPutImageDataCalls, DITHER_MODES.length);
-    assert.equal(rafQueue.size, 0);
+    assertNoPreviewFrame("opening leaves no preview frame pending");
 
     previewCreateImageDataCalls = 0;
     previewPutImageDataCalls = 0;
@@ -2347,7 +2364,7 @@ test("/paint/ coalesces burst dither threshold input to one animation frame, flu
     assert.equal(previewPutImageDataCalls, 0);
 
     document.getElementById("dither-apply").click();
-    assert.equal(rafQueue.size, 0, "apply cancels/flushes pending animation frame");
+    assertNoPreviewFrame("apply cancels/flushes pending animation frame");
     assert.equal(previewPutImageDataCalls, DITHER_MODES.length, "apply flushes pending render");
     assert.deepEqual(
       ctrl.getPixels(),
@@ -2357,6 +2374,7 @@ test("/paint/ coalesces burst dither threshold input to one animation frame, flu
 
     // Changing invert cancels any pending frame and renders immediately
     ctrl.openDitherWithRgba(rgba);
+    assertNoPreviewFrame("reopening leaves no preview frame pending");
     previewPutImageDataCalls = 0;
     slider.value = "64";
     slider.dispatchEvent(new window.Event("input", { bubbles: true }));
@@ -2365,7 +2383,7 @@ test("/paint/ coalesces burst dither threshold input to one animation frame, flu
     const invertInput = document.getElementById("dither-invert");
     invertInput.checked = true;
     invertInput.dispatchEvent(new window.Event("change", { bubbles: true }));
-    assert.equal(rafQueue.size, 0, "invert change cancels pending animation frame");
+    assertNoPreviewFrame("invert change cancels pending animation frame");
     assert.equal(
       previewPutImageDataCalls,
       DITHER_MODES.length,
@@ -2378,7 +2396,7 @@ test("/paint/ coalesces burst dither threshold input to one animation frame, flu
     slider.dispatchEvent(new window.Event("input", { bubbles: true }));
     assert.equal(rafQueue.size, 1);
     document.getElementById("dither-cancel").click();
-    assert.equal(rafQueue.size, 0, "closing dialog cancels pending animation frame");
+    assertNoPreviewFrame("closing dialog cancels pending animation frame");
     assert.equal(previewPutImageDataCalls, 0, "closing dialog does not render pending frame");
   } finally {
     ctrl?.destroy();

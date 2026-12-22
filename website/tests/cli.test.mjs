@@ -640,6 +640,7 @@ test("/cli/ gates keyboard capture on active session, keeps Tab/Shift+Tab/Escape
   assert.equal(mount.classList.contains("is-captured"), false);
   assert.equal(badge.dataset.state, "uncaptured");
   assert.match(hint.textContent, /Alt\+Shift\+E/);
+  await new Promise((r) => setTimeout(r, 70)); // the first announcement waits for the live region to register
   assert.match($("a11y-announce-polite").textContent, /Keyboard not captured/i);
 
   // Subsequent keyup of Alt+Shift+E or Enter does not re-toggle
@@ -879,6 +880,7 @@ test("/cli/ Clear wipes persisted cli-dump, hides restore button, disables downl
     "uptime",
   ]);
   assert.equal($("cli-action-status").textContent, "Terminal cleared.");
+  await new Promise((r) => setTimeout(r, 70)); // the first announcement waits for the live region to register
   assert.equal($("a11y-announce-polite").textContent, "Terminal cleared.");
 
   // pagehide and visibilitychange after Clear must NOT re-save cleared output
@@ -893,7 +895,7 @@ test("/cli/ Clear wipes persisted cli-dump, hides restore button, disables downl
   // Connect -> output arrives -> Download enables -> Clear disables Download -> new output re-enables Download
   $("connect").click();
   await until(() => !$("connected-bar").hidden, "connected after clear");
-  assert.equal($("btn-download").disabled, false);
+  await until(() => !$("btn-download").disabled, "download enabled by the welcome output");
 
   $("btn-clear").click();
   assert.equal($("btn-download").disabled, true);
@@ -1408,6 +1410,7 @@ test("/cli/ announces history clear, terminal clear, and log download outcomes v
   // 1. Clear command history
   $("btn-history").click();
   $("btn-history-clear").click();
+  await new Promise((r) => setTimeout(r, 70)); // the first announcement waits for the live region to register
   assert.equal(polite().textContent, "Command history cleared.");
 
   // 2. Restore session to enable Download, export non-empty transcript, and verify repeat re-announce
@@ -1473,4 +1476,3 @@ test("/cli/ announces history clear, terminal clear, and log download outcomes v
   assert.equal(polite().textContent, "No terminal output to download.");
   assert.equal(actionStatus().textContent, "No terminal output to download.");
 });
-

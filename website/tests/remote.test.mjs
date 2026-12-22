@@ -1895,4 +1895,3 @@ test("normalizeLcdTheme rejects prototype keys via Object.hasOwn and falls back 
     assert.equal(normalizeLcdTheme(protoKey), DEFAULT_LCD_THEME, protoKey);
   }
 });
-

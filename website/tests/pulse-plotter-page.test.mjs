@@ -1131,7 +1131,7 @@ function makeRiflBytes({
 } = {}) {
   const payload = [];
   for (const [h, l] of pairs) {
-    payload.push(...encodeVarintUint32(h), ...encodeVarintUint32(l));
+    payload.push(...encodeVarintUint32(h), ...encodeVarintUint32(h + l)); // (pulse, period)
   }
   const out = new Uint8Array(20 + (payload.length ? 4 + payload.length : 0));
   const view = new DataView(out.buffer);
@@ -1146,4 +1146,3 @@ function makeRiflBytes({
   }
   return out;
 }
-

@@ -411,8 +411,8 @@ function parseRiflFile(bytes, lowerName) {
           error: "Malformed or truncated RIFL varint pulse pair.",
         });
       }
-      const lowDecoded = decodeVarintUint32(bytes, highDecoded.nextOffset, bufferEnd);
-      if (!lowDecoded) {
+      const periodDecoded = decodeVarintUint32(bytes, highDecoded.nextOffset, bufferEnd);
+      if (!periodDecoded) {
         return makeEmpty({
           frequencyHz,
           frequencyLabel,
@@ -420,9 +420,11 @@ function parseRiflFile(bytes, lowerName) {
           error: "Malformed or truncated RIFL varint pulse pair.",
         });
       }
-      offset = lowDecoded.nextOffset;
+      offset = periodDecoded.nextOffset;
+      // The firmware stores each pair as (pulse, full period), so the low time is the difference.
+      const low = periodDecoded.value - highDecoded.value;
       if (highDecoded.value > 0) pulses.push(highDecoded.value);
-      if (lowDecoded.value > 0) pulses.push(-lowDecoded.value);
+      if (low > 0) pulses.push(-low);
     }
   }
 

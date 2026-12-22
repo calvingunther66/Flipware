@@ -388,6 +388,8 @@ export function initPaintPage(root = document, opts = {}) {
 
   function clearExportedDraftState() {
     setDirty(false);
+    // An unanswered recovery banner still offers the stored draft, so exporting must not delete it.
+    if (pendingDraft) return;
     clearAutosaveTimer();
     clearSavedDraft();
     hasLocalEdits = false;

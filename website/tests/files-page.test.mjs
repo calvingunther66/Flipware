@@ -4377,10 +4377,11 @@ test("binary RIFL .ask.raw previews inline and hands off base64 to Pulse Plotter
     return out;
   };
   const payload = [
+    // Pairs are (pulse, period): 350 high / 1050 low, then 1050 high / 350 low
     ...encodeVarint(350),
+    ...encodeVarint(1400),
     ...encodeVarint(1050),
-    ...encodeVarint(1050),
-    ...encodeVarint(350),
+    ...encodeVarint(1400),
   ];
   const riflBytes = new Uint8Array(20 + 4 + payload.length);
   const view = new DataView(riflBytes.buffer);
@@ -4774,4 +4775,3 @@ test("editor-copy-text sets editor-error when navigator.clipboard.writeText reje
     globalThis.navigator.clipboard = prevClipboard;
   }
 });
-

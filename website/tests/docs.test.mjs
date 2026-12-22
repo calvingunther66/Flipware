@@ -1035,7 +1035,7 @@ test("docs-page.js renders load error with Retry button on index fetch failure a
     assert.ok(retryBtn, "renders Retry button");
     assert.equal(retryBtn.textContent, "Retry");
 
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 70));
     const liveRegion = doc.getElementById("a11y-announce-polite");
     assert.ok(liveRegion, "polite live region exists");
     assert.match(liveRegion.textContent, /Could not load search index/i);

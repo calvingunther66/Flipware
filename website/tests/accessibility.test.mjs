@@ -1490,4 +1490,3 @@ test("buttons and links with visible text and aria-label satisfy WCAG 2.2 SC 2.5
     );
   }
 });
-

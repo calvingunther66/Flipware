@@ -4373,4 +4373,3 @@ test("/update/ #maint-confirm-dialog preserves primary+btn-danger, traps Tab, di
   $("maint-confirm-ok").click();
   assert.equal(flipper.rebooted, null);
 });
-

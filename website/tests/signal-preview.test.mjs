@@ -1453,7 +1453,7 @@ function buildRiflCapture({
   for (const pairs of buffers) {
     const raw = [];
     for (const [high, low] of pairs) {
-      raw.push(...encodeVarintUint32(high), ...encodeVarintUint32(low));
+      raw.push(...encodeVarintUint32(high), ...encodeVarintUint32(high + low)); // (pulse, period)
     }
     const chunkBytes = Uint8Array.from(raw);
     chunks.push(chunkBytes);
