@@ -263,3 +263,11 @@ App(
     requires=["unit_tests"],
     fap_libs=["ble_profile"],
 )
+
+App(
+    appid="test_gui_redraw",
+    sources=["tests/common/*.c", "tests/gui_redraw/*.c"],
+    apptype=FlipperAppType.PLUGIN,
+    entry_point="get_api",
+    requires=["unit_tests"],
+)

@@ -99,6 +99,11 @@ bool momentum_app_scene_protocols_freqs_static_on_event(void* context, SceneMana
                 variable_item_set_current_value_text(item, "None");
             }
             variable_item_set_current_value_index(item, app->subghz_static_index);
+            with_view_model(
+                variable_item_list_get_view(app->var_item_list),
+                void* model,
+                { UNUSED(model); },
+                true);
             break;
         case VarItemListIndexAddStaticFreq:
             scene_manager_set_scene_state(

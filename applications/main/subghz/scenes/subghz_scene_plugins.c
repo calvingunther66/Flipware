@@ -35,7 +35,6 @@ static void subghz_scene_plugins_refresh(SubGhz* subghz) {
 
     char header[32];
     snprintf(header, sizeof(header), "On:%zu Sk:%zu %zuK", loaded, skipped, free_kb);
-    variable_item_list_set_header(variable_item_list, header);
 
     uint32_t initial_mask =
         scene_manager_get_scene_state(subghz->scene_manager, SubGhzScenePlugins);
@@ -55,6 +54,8 @@ static void subghz_scene_plugins_refresh(SubGhz* subghz) {
         variable_item_set_current_value_index(item, disabled ? 0 : 1);
         variable_item_set_current_value_text(item, text);
     }
+
+    variable_item_list_set_header(variable_item_list, header);
 }
 
 static void subghz_scene_plugins_item_change_callback(VariableItem* item) {
