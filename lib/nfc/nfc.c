@@ -471,6 +471,21 @@ NfcError nfc_iso14443a_poller_trx_custom_parity(
     return ret;
 }
 
+static NfcError nfc_poller_copy_rx_bits(const Nfc* instance, BitBuffer* rx_buffer) {
+    const size_t capacity_bits = bit_buffer_get_capacity_bytes(rx_buffer) * BITS_IN_BYTE;
+    if(instance->rx_bits > capacity_bits) {
+        FURI_LOG_E(
+            TAG,
+            "Poller RX of %zu bits exceeds buffer capacity (%zu bits)",
+            instance->rx_bits,
+            capacity_bits);
+        return NfcErrorInternal;
+    }
+
+    bit_buffer_copy_bits(rx_buffer, instance->rx_buffer, instance->rx_bits);
+    return NfcErrorNone;
+}
+
 NfcError
     nfc_poller_trx(Nfc* instance, const BitBuffer* tx_buffer, BitBuffer* rx_buffer, uint32_t fwt) {
     furi_check(instance);
@@ -510,7 +525,7 @@ NfcError
             break;
         }
 
-        bit_buffer_copy_bits(rx_buffer, instance->rx_buffer, instance->rx_bits);
+        ret = nfc_poller_copy_rx_bits(instance, rx_buffer);
     } while(false);
 
     return ret;
@@ -574,7 +589,7 @@ NfcError nfc_iso14443a_poller_trx_short_frame(
             break;
         }
 
-        bit_buffer_copy_bits(rx_buffer, instance->rx_buffer, instance->rx_bits);
+        ret = nfc_poller_copy_rx_bits(instance, rx_buffer);
     } while(false);
 
     return ret;
@@ -622,7 +637,7 @@ NfcError nfc_iso14443a_poller_trx_sdd_frame(
             break;
         }
 
-        bit_buffer_copy_bits(rx_buffer, instance->rx_buffer, instance->rx_bits);
+        ret = nfc_poller_copy_rx_bits(instance, rx_buffer);
     } while(false);
 
     return ret;
