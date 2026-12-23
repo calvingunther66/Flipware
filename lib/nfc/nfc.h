@@ -450,18 +450,17 @@ typedef enum {
 } NfcTraceMode;
 
 /**
- * @brief Callback invoked for each captured emulation trace frame during readback.
+ * @brief Callback invoked synchronously from the NFC worker for each traced listener frame.
  *
- * @param[in] timestamp_fc frame timestamp in NFC carrier cycles (13.56 MHz).
+ * Implementations must be non-blocking and perform no SD card I/O (e.g. append to a RAM buffer).
+ *
  * @param[in] is_response true for tag TX frames, false for reader RX frames.
  * @param[in] bits frame length in bits (may be a partial byte, e.g. 7-bit short frame).
  * @param[in] data pointer to frame bytes ((bits + 7) / 8 bytes).
  * @param[in] parity pointer to LSB-first bit-packed parity bytes, or NULL if not captured.
  * @param[in,out] context user-provided context pointer.
- * @returns true to continue iterating, false to stop early.
  */
-typedef bool (*NfcTraceReadCallback)(
-    uint32_t timestamp_fc,
+typedef void (*NfcTraceCallback)(
     bool is_response,
     size_t bits,
     const uint8_t* data,
@@ -469,35 +468,21 @@ typedef bool (*NfcTraceReadCallback)(
     void* context);
 
 /**
- * @brief Configure emulation trace capture mode for an Nfc instance.
+ * @brief Configure emulation trace capture mode and callback for an Nfc instance.
  *
- * Must be called while the Nfc instance is idle. Setting NfcTraceModeOff frees any
- * allocated trace ring buffer and disables HAL trace capture hooks.
+ * Must be called while the Nfc instance is idle. Setting NfcTraceModeOff or a NULL callback
+ * disables trace capture and HAL passive/parity capture hooks.
  *
  * @param[in,out] instance pointer to the Nfc instance.
  * @param[in] mode desired emulation trace mode.
- */
-void nfc_set_trace_mode(Nfc* instance, NfcTraceMode mode);
-
-/**
- * @brief Read all captured trace frames in chronological order and reset the buffer.
- *
- * Must be called after the listener has been stopped.
- *
- * @param[in,out] instance pointer to the Nfc instance.
- * @param[in] callback callback invoked for each captured frame.
+ * @param[in] callback callback invoked for each captured frame, or NULL to disable.
  * @param[in,out] context user-provided context pointer passed to callback.
- * @returns number of trace frames delivered to callback.
  */
-size_t nfc_trace_read(Nfc* instance, NfcTraceReadCallback callback, void* context);
-
-/**
- * @brief Get the number of frames currently stored in the trace ring buffer.
- *
- * @param[in] instance pointer to the Nfc instance.
- * @returns number of captured trace frames, or 0 if tracing is off or empty.
- */
-size_t nfc_trace_get_count(const Nfc* instance);
+void nfc_set_trace_callback(
+    Nfc* instance,
+    NfcTraceMode mode,
+    NfcTraceCallback callback,
+    void* context);
 
 #ifdef __cplusplus
 }

@@ -194,6 +194,7 @@ struct NfcApp {
 
     bool fav_timeout;
     NfcTraceMode emu_trace_mode;
+    NfcTrace* emu_trace;
 };
 
 typedef enum {

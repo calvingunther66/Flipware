@@ -1011,7 +1011,20 @@ static void nfc_protocol_support_scene_emulate_on_enter(NfcApp* instance) {
     furi_string_reset(instance->text_box_store);
 
     // Configure emulation trace before listener allocation/start
-    nfc_set_trace_mode(instance->nfc, instance->emu_trace_mode);
+    if(instance->emu_trace_mode != NfcTraceModeOff) {
+        if(!instance->emu_trace) {
+            instance->emu_trace = nfc_trace_alloc();
+        } else {
+            nfc_trace_reset(instance->emu_trace);
+        }
+        nfc_set_trace_callback(
+            instance->nfc,
+            instance->emu_trace_mode,
+            nfc_trace_capture_callback,
+            instance->emu_trace);
+    } else {
+        nfc_set_trace_callback(instance->nfc, NfcTraceModeOff, NULL, NULL);
+    }
 
     // instance->listener is allocated in the respective on_enter() handler
     base->scene_emulate.on_enter(instance);
@@ -1090,12 +1103,14 @@ static void nfc_protocol_support_scene_emulate_stop_listener(NfcApp* instance) {
 static void nfc_protocol_support_scene_emulate_on_exit(NfcApp* instance) {
     nfc_protocol_support_scene_emulate_stop_listener(instance);
 
-    if(instance->emu_trace_mode != NfcTraceModeOff) {
-        if(nfc_trace_get_count(instance->nfc) > 0) {
+    if(instance->emu_trace) {
+        nfc_set_trace_callback(instance->nfc, NfcTraceModeOff, NULL, NULL);
+        if(nfc_trace_count(instance->emu_trace) > 0) {
             nfc_trace_export_save(
-                instance->nfc, instance->storage, furi_string_get_cstr(instance->file_name));
+                instance->emu_trace, instance->storage, furi_string_get_cstr(instance->file_name));
         }
-        nfc_set_trace_mode(instance->nfc, NfcTraceModeOff);
+        nfc_trace_free(instance->emu_trace);
+        instance->emu_trace = NULL;
     }
 
     if(instance->mfkey32_logger) {

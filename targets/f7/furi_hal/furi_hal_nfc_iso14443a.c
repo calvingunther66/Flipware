@@ -21,6 +21,14 @@ void furi_hal_nfc_iso14443a_listener_set_trace(bool enable, bool raw_rx_parity) 
     iso14443a_trace_raw_parity = enable && raw_rx_parity;
 }
 
+static void furi_hal_nfc_iso14443a_listener_clear_raw_parity(const FuriHalSpiBusHandle* handle) {
+    iso14443a_listener_active = false;
+    if(iso14443a_trace_raw_parity) {
+        st25r3916_clear_reg_bits(
+            handle, ST25R3916_REG_ISO14443A_NFC, ST25R3916_REG_ISO14443A_NFC_no_rx_par);
+    }
+}
+
 static FuriHalNfcError furi_hal_nfc_iso14443a_common_init(const FuriHalSpiBusHandle* handle) {
     // Common NFC-A settings, 106 kbps
 
@@ -138,11 +146,7 @@ static FuriHalNfcEvent furi_hal_nfc_iso14443_3a_listener_wait_event(uint32_t tim
     const FuriHalSpiBusHandle* handle = &furi_hal_spi_bus_handle_nfc;
 
     if(event & FuriHalNfcEventFieldOff) {
-        iso14443a_listener_active = false;
-        if(iso14443a_trace_raw_parity) {
-            st25r3916_clear_reg_bits(
-                handle, ST25R3916_REG_ISO14443A_NFC, ST25R3916_REG_ISO14443A_NFC_no_rx_par);
-        }
+        furi_hal_nfc_iso14443a_listener_clear_raw_parity(handle);
     }
 
     if(event & FuriHalNfcEventListenerActive) {
@@ -338,11 +342,7 @@ FuriHalNfcError furi_hal_nfc_iso14443a_listener_tx_custom_parity(
 }
 
 FuriHalNfcError furi_hal_nfc_iso14443_3a_listener_sleep(const FuriHalSpiBusHandle* handle) {
-    iso14443a_listener_active = false;
-    if(iso14443a_trace_raw_parity) {
-        st25r3916_clear_reg_bits(
-            handle, ST25R3916_REG_ISO14443A_NFC, ST25R3916_REG_ISO14443A_NFC_no_rx_par);
-    }
+    furi_hal_nfc_iso14443a_listener_clear_raw_parity(handle);
     // Enable auto collision resolution
     st25r3916_clear_reg_bits(
         handle, ST25R3916_REG_PASSIVE_TARGET, ST25R3916_REG_PASSIVE_TARGET_d_106_ac_a);
@@ -353,11 +353,7 @@ FuriHalNfcError furi_hal_nfc_iso14443_3a_listener_sleep(const FuriHalSpiBusHandl
 }
 
 FuriHalNfcError furi_hal_nfc_iso14443_3a_listener_idle(const FuriHalSpiBusHandle* handle) {
-    iso14443a_listener_active = false;
-    if(iso14443a_trace_raw_parity) {
-        st25r3916_clear_reg_bits(
-            handle, ST25R3916_REG_ISO14443A_NFC, ST25R3916_REG_ISO14443A_NFC_no_rx_par);
-    }
+    furi_hal_nfc_iso14443a_listener_clear_raw_parity(handle);
     // Enable auto collision resolution
     st25r3916_clear_reg_bits(
         handle, ST25R3916_REG_PASSIVE_TARGET, ST25R3916_REG_PASSIVE_TARGET_d_106_ac_a);

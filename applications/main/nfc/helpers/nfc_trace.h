@@ -1,6 +1,6 @@
 #pragma once
 
-#include "nfc.h"
+#include <lib/nfc/nfc.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -15,6 +15,14 @@ extern "C" {
 
 typedef struct NfcTrace NfcTrace;
 
+typedef bool (*NfcTraceReadCallback)(
+    uint32_t timestamp_fc,
+    bool is_response,
+    size_t bits,
+    const uint8_t* data,
+    const uint8_t* parity,
+    void* context);
+
 NfcTrace* nfc_trace_alloc(void);
 
 void nfc_trace_free(NfcTrace* instance);
@@ -28,6 +36,13 @@ void nfc_trace_append(
     const uint8_t* data,
     const uint8_t* parity,
     size_t bits);
+
+void nfc_trace_capture_callback(
+    bool is_response,
+    size_t bits,
+    const uint8_t* data,
+    const uint8_t* parity,
+    void* context);
 
 size_t nfc_trace_read_entries(NfcTrace* instance, NfcTraceReadCallback callback, void* context);
 

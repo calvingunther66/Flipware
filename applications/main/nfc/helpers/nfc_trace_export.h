@@ -1,6 +1,6 @@
 #pragma once
 
-#include <lib/nfc/nfc.h>
+#include "nfc_trace.h"
 #include <storage/storage.h>
 
 #include <stdbool.h>
@@ -42,15 +42,15 @@ size_t nfc_trace_export_encode_record(
     size_t out_cap);
 
 /**
- * @brief Flush all captured trace frames from an Nfc instance to a timestamped
+ * @brief Flush all captured trace frames from an NfcTrace buffer to a timestamped
  *        Proxmark3 .trace file under EXT_PATH("nfc/traces").
  *
- * @param[in,out] nfc       stopped Nfc instance containing trace entries.
+ * @param[in,out] trace     NfcTrace ring buffer containing trace entries.
  * @param[in]     storage   open Storage record handle.
  * @param[in]     card_name optional card filename prefix (may be NULL or empty).
  * @return true if a .trace file was written successfully, false otherwise.
  */
-bool nfc_trace_export_save(Nfc* nfc, Storage* storage, const char* card_name);
+bool nfc_trace_export_save(NfcTrace* trace, Storage* storage, const char* card_name);
 
 #ifdef __cplusplus
 }

@@ -92,11 +92,11 @@ static bool nfc_trace_export_write_cb(
     return true;
 }
 
-bool nfc_trace_export_save(Nfc* nfc, Storage* storage, const char* card_name) {
-    furi_assert(nfc);
+bool nfc_trace_export_save(NfcTrace* trace, Storage* storage, const char* card_name) {
+    furi_assert(trace);
     furi_assert(storage);
 
-    if(nfc_trace_get_count(nfc) == 0) {
+    if(nfc_trace_count(trace) == 0) {
         return false;
     }
 
@@ -139,7 +139,7 @@ bool nfc_trace_export_save(Nfc* nfc, Storage* storage, const char* card_name) {
             .file = file,
             .write_ok = true,
         };
-        size_t written_records = nfc_trace_read(nfc, nfc_trace_export_write_cb, &ctx);
+        size_t written_records = nfc_trace_read_entries(trace, nfc_trace_export_write_cb, &ctx);
         storage_file_close(file);
         ok = ctx.write_ok && (written_records > 0);
         if(ok) {

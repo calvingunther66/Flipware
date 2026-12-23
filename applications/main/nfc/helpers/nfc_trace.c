@@ -1,5 +1,6 @@
 #include "nfc_trace.h"
 
+#include <furi_hal_cortex.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -18,6 +19,9 @@ struct NfcTrace {
     size_t tail;
     size_t used;
     size_t count;
+    uint32_t last_cyccnt;
+    uint32_t elapsed_fc;
+    bool started;
     uint8_t buf[NFC_TRACE_BUFFER_SIZE];
 };
 
@@ -60,6 +64,9 @@ void nfc_trace_reset(NfcTrace* instance) {
     instance->tail = 0;
     instance->used = 0;
     instance->count = 0;
+    instance->last_cyccnt = 0;
+    instance->elapsed_fc = 0;
+    instance->started = false;
 }
 
 void nfc_trace_append(
@@ -107,6 +114,31 @@ void nfc_trace_append(
 
     instance->used += rec_size;
     instance->count++;
+}
+
+void nfc_trace_capture_callback(
+    bool is_response,
+    size_t bits,
+    const uint8_t* data,
+    const uint8_t* parity,
+    void* context) {
+    NfcTrace* instance = context;
+    if(!instance || !data || bits == 0) return;
+
+    uint32_t now = furi_hal_cortex_timer_get(0).start;
+    if(!instance->started) {
+        instance->started = true;
+        instance->last_cyccnt = now;
+        instance->elapsed_fc = 0;
+    } else {
+        uint32_t delta = now - instance->last_cyccnt;
+        instance->last_cyccnt = now;
+        uint32_t ins_per_us = furi_hal_cortex_instructions_per_microsecond();
+        instance->elapsed_fc +=
+            (uint32_t)(((uint64_t)delta * 1356ULL) / ((uint64_t)ins_per_us * 100ULL));
+    }
+
+    nfc_trace_append(instance, instance->elapsed_fc, is_response, data, parity, bits);
 }
 
 size_t nfc_trace_read_entries(NfcTrace* instance, NfcTraceReadCallback callback, void* context) {

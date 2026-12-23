@@ -6,10 +6,11 @@
 #include <string.h>
 
 #include <furi.h>
+#include <furi_hal_cortex.h>
 #include <furi_hal_rtc.h>
 #include <storage/storage.h>
 #include <lib/nfc/nfc.h>
-#include <lib/nfc/nfc_trace.h>
+#include <applications/main/nfc/helpers/nfc_trace.h>
 #include <applications/main/nfc/helpers/nfc_trace_export.h>
 
 /* --- Minimal Storage & RTC mocks --- */
@@ -78,18 +79,18 @@ void furi_hal_rtc_get_datetime(DateTime* datetime) {
     datetime->second = 45;
 }
 
-/* --- Minimal Nfc stub delegating to real NfcTrace --- */
+/* --- Minimal Cortex DWT CYCCNT mock --- */
 
-struct Nfc {
-    NfcTrace* trace;
-};
+static uint32_t mock_cyccnt = 0;
 
-size_t nfc_trace_read(Nfc* instance, NfcTraceReadCallback callback, void* context) {
-    return nfc_trace_read_entries(instance->trace, callback, context);
+FuriHalCortexTimer furi_hal_cortex_timer_get(uint32_t timeout_us) {
+    (void)timeout_us;
+    FuriHalCortexTimer timer = {.start = mock_cyccnt, .value = 0};
+    return timer;
 }
 
-size_t nfc_trace_get_count(const Nfc* instance) {
-    return nfc_trace_count(instance->trace);
+uint32_t furi_hal_cortex_instructions_per_microsecond(void) {
+    return 64U;
 }
 
 /* --- Independent Proxmark3 .trace parser --- */
@@ -186,9 +187,8 @@ static void test_pm3_export_unanswered_and_parity(void) {
 
     assert(nfc_trace_count(trace) == 6);
 
-    Nfc nfc = {.trace = trace};
     Storage storage = {0};
-    bool saved = nfc_trace_export_save(&nfc, &storage, "AccessCard");
+    bool saved = nfc_trace_export_save(trace, &storage, "AccessCard");
     assert(saved);
     assert(strcmp(storage.last_mkdir, "/ext/nfc/traces") == 0);
     assert(strcmp(storage.last_path, "/ext/nfc/traces/AccessCard_20261222_143045.trace") == 0);
@@ -249,13 +249,41 @@ static void test_pm3_export_unanswered_and_parity(void) {
     }
 
     // Empty trace should not open/write a file
-    assert(!nfc_trace_export_save(&nfc, &storage, "AccessCard"));
+    assert(!nfc_trace_export_save(trace, &storage, "AccessCard"));
     assert(storage.open_count == 1);
 
     // Unsaved card uses default nfc_ prefix
     nfc_trace_append(trace, 100, false, magic40, NULL, 7);
-    assert(nfc_trace_export_save(&nfc, &storage, ""));
+    assert(nfc_trace_export_save(trace, &storage, ""));
     assert(strcmp(storage.last_path, "/ext/nfc/traces/nfc_20261222_143045.trace") == 0);
+
+    nfc_trace_free(trace);
+}
+
+static void test_capture_callback_cyccnt(void) {
+    NfcTrace* trace = nfc_trace_alloc();
+    assert(trace != NULL);
+
+    const uint8_t reqa[] = {0x26};
+    const uint8_t atqa[] = {0x04, 0x00};
+
+    // Start near uint32_t wrap-around to verify unsigned delta handling
+    mock_cyccnt = 0xFFFFFF00U;
+    nfc_trace_capture_callback(false, 7, reqa, NULL, trace);
+    // Advance by 6400 CPU cycles (= 100 us at 64 MHz => 1356 carrier cycles)
+    mock_cyccnt += 6400U;
+    nfc_trace_capture_callback(true, 16, atqa, NULL, trace);
+
+    Storage storage = {0};
+    assert(nfc_trace_export_save(trace, &storage, "Wrap"));
+
+    Pm3ParsedRecord recs[4];
+    size_t n = pm3_parse_trace(storage.written, storage.written_len, recs, 4);
+    assert(n == 2);
+    assert(recs[0].timestamp == 0);
+    assert(!recs[0].is_response);
+    assert(recs[1].timestamp == 1356);
+    assert(recs[1].is_response);
 
     nfc_trace_free(trace);
 }
@@ -319,6 +347,7 @@ static void test_ring_buffer_wrap_eviction(void) {
 
 int main(void) {
     test_pm3_export_unanswered_and_parity();
+    test_capture_callback_cyccnt();
     test_ring_buffer_wrap_eviction();
     printf("nfc_emu_trace: all tests passed\n");
     return 0;

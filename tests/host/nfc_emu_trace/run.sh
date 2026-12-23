@@ -10,7 +10,7 @@ OUT="${TMPDIR:-/tmp}/nfc_emu_trace_test"
     '-D_ATTRIBUTE(x)=__attribute__(x)' \
     -I "$HERE/stub" -I "$HERE/../shim" -I "$R/furi" -I "$R/lib" -I "$R/lib/mlib" -I "$R" \
     "$HERE/test_nfc_emu_trace.c" \
-    "$R/lib/nfc/nfc_trace.c" \
+    "$R/applications/main/nfc/helpers/nfc_trace.c" \
     "$R/applications/main/nfc/helpers/nfc_trace_export.c" \
     "$R/furi/core/string.c" \
     -o "$OUT"

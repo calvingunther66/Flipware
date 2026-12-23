@@ -143,6 +143,7 @@ NfcApp* nfc_app_alloc(void) {
     instance->file_path = furi_string_alloc_set(NFC_APP_FOLDER);
     instance->file_name = furi_string_alloc();
     instance->emu_trace_mode = NfcTraceModeOff;
+    instance->emu_trace = NULL;
 
     instance->settings = nfc_settings_alloc();
     nfc_settings_load(instance->settings);
@@ -169,6 +170,7 @@ void nfc_app_free(NfcApp* instance) {
     }
 
     nfc_free(instance->nfc);
+    nfc_trace_free(instance->emu_trace);
 
     nfc_detected_protocols_free(instance->detected_protocols);
     felica_auth_free(instance->felica_auth);
