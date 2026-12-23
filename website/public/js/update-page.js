@@ -2472,7 +2472,7 @@ function init() {
     inlineThemeSelect: $("lcd-theme"),
     inlineKeyboardTarget: $("screen-wrap"),
     triggerBtn: $("expand-screen"),
-    fallbackFocusEl: $("connect"),
+    fallbackFocusEl: () => [$("disconnect"), $("connect")],
     isBusy: () => state.busy,
     isUpdating: () => state.updating,
     log,
