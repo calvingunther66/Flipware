@@ -1,17 +1,6 @@
 #include "../infrared_app_i.h"
 
-typedef enum {
-    SubmenuIndexUniversalTV,
-    SubmenuIndexUniversalProjector,
-    SubmenuIndexUniversalAudio,
-    SubmenuIndexUniversalAirConditioner,
-    SubmenuIndexUniversalLEDs,
-    SubmenuIndexUniversalFan,
-    SubmenuIndexUniversalBluray,
-    SubmenuIndexUniversalMonitor,
-    SubmenuIndexUniversalDigitalSign,
-    SubmenuIndexUniversalFromFile,
-} SubmenuIndex;
+#include "common/infrared_scene_universal_common.h"
 
 static void infrared_scene_universal_submenu_callback(void* context, uint32_t index) {
     InfraredApp* infrared = context;
@@ -21,74 +10,21 @@ static void infrared_scene_universal_submenu_callback(void* context, uint32_t in
 void infrared_scene_universal_on_enter(void* context) {
     InfraredApp* infrared = context;
     Submenu* submenu = infrared->submenu;
+    const size_t remote_count = infrared_scene_universal_remote_count();
 
-    submenu_add_item(
-        submenu,
-        "TVs",
-        SubmenuIndexUniversalTV,
-        infrared_scene_universal_submenu_callback,
-        context);
-
-    submenu_add_item(
-        submenu,
-        "Projectors",
-        SubmenuIndexUniversalProjector,
-        infrared_scene_universal_submenu_callback,
-        context);
-
-    submenu_add_item(
-        submenu,
-        "Audio",
-        SubmenuIndexUniversalAudio,
-        infrared_scene_universal_submenu_callback,
-        context);
-
-    submenu_add_item(
-        submenu,
-        "ACs",
-        SubmenuIndexUniversalAirConditioner,
-        infrared_scene_universal_submenu_callback,
-        context);
-
-    submenu_add_item(
-        submenu,
-        "LEDs",
-        SubmenuIndexUniversalLEDs,
-        infrared_scene_universal_submenu_callback,
-        context);
-
-    submenu_add_item(
-        submenu,
-        "Fans",
-        SubmenuIndexUniversalFan,
-        infrared_scene_universal_submenu_callback,
-        context);
-
-    submenu_add_item(
-        submenu,
-        "Blu-ray/DVDs",
-        SubmenuIndexUniversalBluray,
-        infrared_scene_universal_submenu_callback,
-        context);
-
-    submenu_add_item(
-        submenu,
-        "Monitors",
-        SubmenuIndexUniversalMonitor,
-        infrared_scene_universal_submenu_callback,
-        context);
-
-    submenu_add_item(
-        submenu,
-        "Digital Signs",
-        SubmenuIndexUniversalDigitalSign,
-        infrared_scene_universal_submenu_callback,
-        context);
+    for(size_t i = 0; i < remote_count; i++) {
+        submenu_add_item(
+            submenu,
+            infrared_scene_universal_remote_name(i),
+            i,
+            infrared_scene_universal_submenu_callback,
+            context);
+    }
 
     submenu_add_item(
         submenu,
         "Load from Library File",
-        SubmenuIndexUniversalFromFile,
+        remote_count,
         infrared_scene_universal_submenu_callback,
         context);
 
@@ -104,38 +40,16 @@ bool infrared_scene_universal_on_event(void* context, SceneManagerEvent event) {
     bool consumed = false;
 
     if(event.type == SceneManagerEventTypeCustom) {
-        if(event.event == SubmenuIndexUniversalTV) {
-            scene_manager_next_scene(scene_manager, InfraredSceneUniversalTV);
+        const size_t remote_count = infrared_scene_universal_remote_count();
+        if(event.event < remote_count) {
+            scene_manager_set_scene_state(scene_manager, InfraredSceneUniversal, event.event);
+            scene_manager_next_scene(scene_manager, InfraredSceneUniversalRemote);
             consumed = true;
-        } else if(event.event == SubmenuIndexUniversalProjector) {
-            scene_manager_next_scene(scene_manager, InfraredSceneUniversalProjector);
-            consumed = true;
-        } else if(event.event == SubmenuIndexUniversalAudio) {
-            scene_manager_next_scene(scene_manager, InfraredSceneUniversalAudio);
-            consumed = true;
-        } else if(event.event == SubmenuIndexUniversalAirConditioner) {
-            scene_manager_next_scene(scene_manager, InfraredSceneUniversalAC);
-            consumed = true;
-        } else if(event.event == SubmenuIndexUniversalLEDs) {
-            scene_manager_next_scene(scene_manager, InfraredSceneUniversalLEDs);
-            consumed = true;
-        } else if(event.event == SubmenuIndexUniversalFan) {
-            scene_manager_next_scene(scene_manager, InfraredSceneUniversalFan);
-            consumed = true;
-        } else if(event.event == SubmenuIndexUniversalBluray) {
-            scene_manager_next_scene(scene_manager, InfraredSceneUniversalBluray);
-            consumed = true;
-        } else if(event.event == SubmenuIndexUniversalMonitor) {
-            scene_manager_next_scene(scene_manager, InfraredSceneUniversalMonitor);
-            consumed = true;
-        } else if(event.event == SubmenuIndexUniversalDigitalSign) {
-            scene_manager_next_scene(scene_manager, InfraredSceneUniversalDigitalSign);
-            consumed = true;
-        } else if(event.event == SubmenuIndexUniversalFromFile) {
+        } else if(event.event == remote_count) {
+            scene_manager_set_scene_state(scene_manager, InfraredSceneUniversal, event.event);
             scene_manager_next_scene(scene_manager, InfraredSceneUniversalFromFile);
             consumed = true;
         }
-        scene_manager_set_scene_state(scene_manager, InfraredSceneUniversal, event.event);
     }
 
     return consumed;
