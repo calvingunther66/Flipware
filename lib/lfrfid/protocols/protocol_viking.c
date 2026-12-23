@@ -1,8 +1,8 @@
 #include <furi.h>
 #include <toolbox/protocols/protocol.h>
-#include <toolbox/manchester_decoder.h>
 #include <bit_lib/bit_lib.h>
 #include "lfrfid_protocols.h"
+#include "../tools/lfrfid_manchester_helper.h"
 
 #define VIKING_CLOCK_PER_BIT (32)
 
@@ -17,10 +17,11 @@
 #define VIKING_READ_LONG_TIME   (256)
 #define VIKING_READ_JITTER_TIME (60)
 
-#define VIKING_READ_SHORT_TIME_LOW  (VIKING_READ_SHORT_TIME - VIKING_READ_JITTER_TIME)
-#define VIKING_READ_SHORT_TIME_HIGH (VIKING_READ_SHORT_TIME + VIKING_READ_JITTER_TIME)
-#define VIKING_READ_LONG_TIME_LOW   (VIKING_READ_LONG_TIME - VIKING_READ_JITTER_TIME)
-#define VIKING_READ_LONG_TIME_HIGH  (VIKING_READ_LONG_TIME + VIKING_READ_JITTER_TIME)
+static const LfrfidManchesterTiming protocol_viking_manchester_timing =
+    LFRFID_MANCHESTER_TIMING_MAKE(
+        VIKING_READ_SHORT_TIME,
+        VIKING_READ_LONG_TIME,
+        VIKING_READ_JITTER_TIME);
 
 typedef struct {
     uint8_t data[VIKING_DECODED_DATA_SIZE];
@@ -74,45 +75,25 @@ static bool protocol_viking_can_be_decoded(ProtocolViking* protocol) {
 }
 
 void protocol_viking_decoder_start(ProtocolViking* protocol) {
-    memset(protocol->encoded_data, 0, VIKING_ENCODED_BYTE_FULL_SIZE);
-    manchester_advance(
-        protocol->decoder_manchester_state,
-        ManchesterEventReset,
+    lfrfid_manchester_buffer_reset(
         &protocol->decoder_manchester_state,
-        NULL);
+        protocol->encoded_data,
+        VIKING_ENCODED_BYTE_FULL_SIZE);
 }
 
 bool protocol_viking_decoder_feed(ProtocolViking* protocol, bool level, uint32_t duration) {
     bool result = false;
 
-    ManchesterEvent event = ManchesterEventReset;
-
-    if(duration > VIKING_READ_SHORT_TIME_LOW && duration < VIKING_READ_SHORT_TIME_HIGH) {
-        if(!level) {
-            event = ManchesterEventShortHigh;
-        } else {
-            event = ManchesterEventShortLow;
-        }
-    } else if(duration > VIKING_READ_LONG_TIME_LOW && duration < VIKING_READ_LONG_TIME_HIGH) {
-        if(!level) {
-            event = ManchesterEventLongHigh;
-        } else {
-            event = ManchesterEventLongLow;
-        }
-    }
-
-    if(event != ManchesterEventReset) {
-        bool data;
-        bool data_ok = manchester_advance(
-            protocol->decoder_manchester_state, event, &protocol->decoder_manchester_state, &data);
-
-        if(data_ok) {
-            bit_lib_push_bit(protocol->encoded_data, VIKING_ENCODED_BYTE_FULL_SIZE, data);
-
-            if(protocol_viking_can_be_decoded(protocol)) {
-                protocol_viking_decode(protocol);
-                result = true;
-            }
+    if(lfrfid_manchester_buffer_feed(
+           &protocol->decoder_manchester_state,
+           protocol->encoded_data,
+           VIKING_ENCODED_BYTE_FULL_SIZE,
+           level,
+           duration,
+           &protocol_viking_manchester_timing)) {
+        if(protocol_viking_can_be_decoded(protocol)) {
+            protocol_viking_decode(protocol);
+            result = true;
         }
     }
 

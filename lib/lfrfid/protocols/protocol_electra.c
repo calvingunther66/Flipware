@@ -56,6 +56,7 @@
 #include <toolbox/protocols/protocol.h>
 #include <toolbox/manchester_decoder.h>
 #include "lfrfid_protocols.h"
+#include "../tools/lfrfid_manchester_helper.h"
 
 #define TAG "ELECTRA"
 
@@ -94,10 +95,11 @@ typedef uint64_t ElectraDecodedData;
 #define ELECTRA_READ_LONG_TIME   (512)
 #define ELECTRA_READ_JITTER_TIME (100)
 
-#define ELECTRA_READ_SHORT_TIME_LOW  (ELECTRA_READ_SHORT_TIME - ELECTRA_READ_JITTER_TIME)
-#define ELECTRA_READ_SHORT_TIME_HIGH (ELECTRA_READ_SHORT_TIME + ELECTRA_READ_JITTER_TIME)
-#define ELECTRA_READ_LONG_TIME_LOW   (ELECTRA_READ_LONG_TIME - ELECTRA_READ_JITTER_TIME)
-#define ELECTRA_READ_LONG_TIME_HIGH  (ELECTRA_READ_LONG_TIME + ELECTRA_READ_JITTER_TIME)
+static const LfrfidManchesterTiming protocol_electra_manchester_timing =
+    LFRFID_MANCHESTER_TIMING_MAKE(
+        ELECTRA_READ_SHORT_TIME,
+        ELECTRA_READ_LONG_TIME,
+        ELECTRA_READ_JITTER_TIME);
 
 #define EM_ENCODED_DATA_HEADER (0xFF80000000000000ULL)
 
@@ -246,55 +248,39 @@ void protocol_electra_decoder_start(ProtocolElectra* proto) {
 
 bool protocol_electra_decoder_feed(ProtocolElectra* proto, bool level, uint32_t duration) {
     bool result = false;
+    bool data = false;
 
-    ManchesterEvent event = ManchesterEventReset;
+    if(lfrfid_manchester_decode_step(
+           &proto->decoder_manchester_state,
+           level,
+           duration,
+           &protocol_electra_manchester_timing,
+           &data)) {
+        /*
+            EM 4100 BASE DATA (64 bit)         ELECTRA EPILOGUE (64 bit)
+        _________________________________  _________________________________
+        | | | | | | | | | | | | | | | | |  | | | | | | | | | | | | | | | | |    <- new data bit
+        ---------------------------------  --------------------------------- 
+                                         <- epilogue msb is carry bit to base data  
+        */
+        bool carry = proto->encoded_epilogue >> 63 & 0b1;
 
-    if(duration > ELECTRA_READ_SHORT_TIME_LOW && duration < ELECTRA_READ_SHORT_TIME_HIGH) {
-        if(!level) {
-            event = ManchesterEventShortHigh;
-        } else {
-            event = ManchesterEventShortLow;
-        }
-    } else if(duration > ELECTRA_READ_LONG_TIME_LOW && duration < ELECTRA_READ_LONG_TIME_HIGH) {
-        if(!level) {
-            event = ManchesterEventLongHigh;
-        } else {
-            event = ManchesterEventLongLow;
-        }
-    }
+        proto->encoded_base_data = (proto->encoded_base_data << 1) | carry;
+        proto->encoded_epilogue = (proto->encoded_epilogue << 1) | data;
 
-    if(event != ManchesterEventReset) {
-        bool data;
-        bool data_ok = manchester_advance(
-            proto->decoder_manchester_state, event, &proto->decoder_manchester_state, &data);
-
-        if(data_ok) {
-            /*
-                EM 4100 BASE DATA (64 bit)         ELECTRA EPILOGUE (64 bit)
-            _________________________________  _________________________________
-            | | | | | | | | | | | | | | | | |  | | | | | | | | | | | | | | | | |    <- new data bit
-            ---------------------------------  --------------------------------- 
-                                             <- epilogue msb is carry bit to base data  
-            */
-            bool carry = proto->encoded_epilogue >> 63 & 0b1;
-
-            proto->encoded_base_data = (proto->encoded_base_data << 1) | carry;
-            proto->encoded_epilogue = (proto->encoded_epilogue << 1) | data;
-
-            if(electra_can_be_decoded(
-                   (uint8_t*)&proto->encoded_base_data,
-                   ELECTRA_ENCODED_BASE_DATA_SIZE,
-                   (uint8_t*)&proto->encoded_epilogue,
-                   ELECTRA_ENCODED_EPILOGUE_SIZE)) {
-                electra_decode(
-                    (uint8_t*)&proto->encoded_base_data,
-                    ELECTRA_ENCODED_BASE_DATA_SIZE,
-                    (uint8_t*)&proto->encoded_epilogue,
-                    ELECTRA_ENCODED_EPILOGUE_SIZE,
-                    proto->data,
-                    ELECTRA_DECODED_DATA_SIZE);
-                result = true;
-            }
+        if(electra_can_be_decoded(
+               (uint8_t*)&proto->encoded_base_data,
+               ELECTRA_ENCODED_BASE_DATA_SIZE,
+               (uint8_t*)&proto->encoded_epilogue,
+               ELECTRA_ENCODED_EPILOGUE_SIZE)) {
+            electra_decode(
+                (uint8_t*)&proto->encoded_base_data,
+                ELECTRA_ENCODED_BASE_DATA_SIZE,
+                (uint8_t*)&proto->encoded_epilogue,
+                ELECTRA_ENCODED_EPILOGUE_SIZE,
+                proto->data,
+                ELECTRA_DECODED_DATA_SIZE);
+            result = true;
         }
     }
 

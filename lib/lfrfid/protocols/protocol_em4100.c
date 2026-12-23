@@ -2,6 +2,7 @@
 #include <toolbox/protocols/protocol.h>
 #include <toolbox/manchester_decoder.h>
 #include "lfrfid_protocols.h"
+#include "../tools/lfrfid_manchester_helper.h"
 
 typedef uint64_t EM4100DecodedData;
 typedef uint64_t EM4100Epilogue;
@@ -43,16 +44,22 @@ typedef struct {
     uint8_t clock_per_bit;
 } ProtocolEM4100;
 
-uint16_t protocol_em4100_get_time_divisor(ProtocolEM4100* proto) {
+static const LfrfidManchesterTiming* protocol_em4100_get_timing(const ProtocolEM4100* proto) {
+    static const LfrfidManchesterTiming timing_rf64 = LFRFID_MANCHESTER_TIMING_MAKE(
+        EM_READ_SHORT_TIME_BASE, EM_READ_LONG_TIME_BASE, EM_READ_JITTER_TIME_BASE);
+    static const LfrfidManchesterTiming timing_rf32 = LFRFID_MANCHESTER_TIMING_MAKE(
+        EM_READ_SHORT_TIME_BASE / 2, EM_READ_LONG_TIME_BASE / 2, EM_READ_JITTER_TIME_BASE / 2);
+    static const LfrfidManchesterTiming timing_rf16 = LFRFID_MANCHESTER_TIMING_MAKE(
+        EM_READ_SHORT_TIME_BASE / 4, EM_READ_LONG_TIME_BASE / 4, EM_READ_JITTER_TIME_BASE / 4);
+
     switch(proto->clock_per_bit) {
-    case 64:
-        return 1;
     case 32:
-        return 2;
+        return &timing_rf32;
     case 16:
-        return 4;
+        return &timing_rf16;
+    case 64:
     default:
-        return 1;
+        return &timing_rf64;
     }
 }
 
@@ -80,26 +87,6 @@ uint32_t protocol_em4100_get_em4305_bitrate(ProtocolEM4100* proto) {
     default:
         return EM4x05_SET_BITRATE(64);
     }
-}
-
-uint16_t protocol_em4100_get_short_time_low(ProtocolEM4100* proto) {
-    return EM_READ_SHORT_TIME_BASE / protocol_em4100_get_time_divisor(proto) -
-           EM_READ_JITTER_TIME_BASE / protocol_em4100_get_time_divisor(proto);
-}
-
-uint16_t protocol_em4100_get_short_time_high(ProtocolEM4100* proto) {
-    return EM_READ_SHORT_TIME_BASE / protocol_em4100_get_time_divisor(proto) +
-           EM_READ_JITTER_TIME_BASE / protocol_em4100_get_time_divisor(proto);
-}
-
-uint16_t protocol_em4100_get_long_time_low(ProtocolEM4100* proto) {
-    return EM_READ_LONG_TIME_BASE / protocol_em4100_get_time_divisor(proto) -
-           EM_READ_JITTER_TIME_BASE / protocol_em4100_get_time_divisor(proto);
-}
-
-uint16_t protocol_em4100_get_long_time_high(ProtocolEM4100* proto) {
-    return EM_READ_LONG_TIME_BASE / protocol_em4100_get_time_divisor(proto) +
-           EM_READ_JITTER_TIME_BASE / protocol_em4100_get_time_divisor(proto);
 }
 
 ProtocolEM4100* protocol_em4100_alloc(void) {
@@ -219,48 +206,29 @@ void protocol_em4100_decoder_start(ProtocolEM4100* proto) {
 
 bool protocol_em4100_decoder_feed(ProtocolEM4100* proto, bool level, uint32_t duration) {
     bool result = false;
+    bool data = false;
 
-    ManchesterEvent event = ManchesterEventReset;
+    if(lfrfid_manchester_decode_step(
+           &proto->decoder_manchester_state,
+           level,
+           duration,
+           protocol_em4100_get_timing(proto),
+           &data)) {
+        bool carry = proto->encoded_epilogue >> 63 & 0b1;
 
-    if(duration > protocol_em4100_get_short_time_low(proto) &&
-       duration < protocol_em4100_get_short_time_high(proto)) {
-        if(!level) {
-            event = ManchesterEventShortHigh;
-        } else {
-            event = ManchesterEventShortLow;
-        }
-    } else if(
-        duration > protocol_em4100_get_long_time_low(proto) &&
-        duration < protocol_em4100_get_long_time_high(proto)) {
-        if(!level) {
-            event = ManchesterEventLongHigh;
-        } else {
-            event = ManchesterEventLongLow;
-        }
-    }
+        proto->encoded_data = (proto->encoded_data << 1) | carry;
+        proto->encoded_epilogue = (proto->encoded_epilogue << 1) | data;
 
-    if(event != ManchesterEventReset) {
-        bool data;
-        bool data_ok = manchester_advance(
-            proto->decoder_manchester_state, event, &proto->decoder_manchester_state, &data);
-
-        if(data_ok) {
-            bool carry = proto->encoded_epilogue >> 63 & 0b1;
-
-            proto->encoded_data = (proto->encoded_data << 1) | carry;
-            proto->encoded_epilogue = (proto->encoded_epilogue << 1) | data;
-
-            if(em4100_can_be_decoded(
-                   (uint8_t*)&proto->encoded_data,
-                   sizeof(EM4100DecodedData),
-                   (uint8_t*)&proto->encoded_epilogue)) {
-                em4100_decode(
-                    (uint8_t*)&proto->encoded_data,
-                    sizeof(EM4100DecodedData),
-                    proto->data,
-                    EM4100_DECODED_DATA_SIZE);
-                result = true;
-            }
+        if(em4100_can_be_decoded(
+               (uint8_t*)&proto->encoded_data,
+               sizeof(EM4100DecodedData),
+               (uint8_t*)&proto->encoded_epilogue)) {
+            em4100_decode(
+                (uint8_t*)&proto->encoded_data,
+                sizeof(EM4100DecodedData),
+                proto->data,
+                EM4100_DECODED_DATA_SIZE);
+            result = true;
         }
     }
 
