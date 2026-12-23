@@ -365,7 +365,7 @@ function syncCancelTransferButton() {
   if (!btn) return;
   const active = state.activeAbort;
   const progressWrap = $("progress");
-  const show = Boolean(active && progressWrap && !progressWrap.hidden);
+  const show = Boolean(active && !active.locked && progressWrap && !progressWrap.hidden);
   btn.hidden = !show;
   if (!show) {
     btn.disabled = false;
@@ -376,8 +376,14 @@ function syncCancelTransferButton() {
   btn.textContent = active.cancelling ? "Cancelling…" : "Cancel";
 }
 
+function lockActiveTransferCancel(locked = true) {
+  if (!state.activeAbort) return;
+  state.activeAbort.locked = Boolean(locked);
+  syncCancelTransferButton();
+}
+
 function cancelActiveTransfer() {
-  if (!state.activeAbort || state.activeAbort.cancelling) return;
+  if (!state.activeAbort || state.activeAbort.cancelling || state.activeAbort.locked) return;
   state.activeAbort.cancelling = true;
   state.activeAbort.controller.abort(createAbortError());
   progressScheduler.cancel("transfer");
@@ -1210,7 +1216,7 @@ async function switchRoot(root) {
 
 // ---- File Operations -----------------------------------------------------
 
-async function runBusy(fn, { cancellable = true } = {}) {
+async function runBusy(fn, { cancellable = false } = {}) {
   if (!state.session || state.busy) return;
   const explorer = $("explorer");
   const rowIndex = focusedRowIndex();
@@ -1221,7 +1227,7 @@ async function runBusy(fn, { cancellable = true } = {}) {
       const prevPath = state.path;
       const controller = cancellable ? new AbortController() : null;
       state.busy = true;
-      state.activeAbort = controller ? { controller, cancelling: false } : null;
+      state.activeAbort = controller ? { controller, cancelling: false, locked: false } : null;
       setStatus("files-status", "");
       syncBusyState();
       if (remote && (remote.streaming || remote.input.isHolding())) {
@@ -1277,49 +1283,59 @@ async function launchApp(entry) {
 
 async function downloadEntry(entry) {
   const fullPath = joinPath(state.path, entry.name);
-  await runBusy(async (signal) => {
-    throwIfAborted(signal);
-    setProgress(0, `Downloading ${entry.name}…`);
-    const bytes = await state.session.readFile(fullPath, (received) => {
-      const pct = entry.size > 0 ? (received / entry.size) * 100 : 100;
-      setProgress(
-        pct,
-        `Downloading ${entry.name} (${formatBytes(received)}${entry.size ? " / " + formatBytes(entry.size) : ""})`,
+  await runBusy(
+    async (signal) => {
+      throwIfAborted(signal);
+      setProgress(0, `Downloading ${entry.name}…`);
+      const bytes = await state.session.readFile(
+        fullPath,
+        (received) => {
+          const pct = entry.size > 0 ? (received / entry.size) * 100 : 100;
+          setProgress(
+            pct,
+            `Downloading ${entry.name} (${formatBytes(received)}${entry.size ? " / " + formatBytes(entry.size) : ""})`,
+          );
+        },
+        { signal },
       );
-    });
-    throwIfAborted(signal);
-    setProgress(100, `Downloaded ${entry.name}`);
-    triggerDownload(bytes, entry.name);
-    setStatus("files-status", `Downloaded ${entry.name} (${formatBytes(bytes.length)}).`, "ok");
-    track("files_download", {});
-  });
+      throwIfAborted(signal);
+      setProgress(100, `Downloaded ${entry.name}`);
+      triggerDownload(bytes, entry.name);
+      setStatus("files-status", `Downloaded ${entry.name} (${formatBytes(bytes.length)}).`, "ok");
+      track("files_download", {});
+    },
+    { cancellable: true },
+  );
 }
 
 async function downloadFolder(entry) {
   const fullPath = joinPath(state.path, entry.name);
-  await runBusy(async (signal) => {
-    const plan = [];
-    setProgress(0, `Scanning ${entry.name}/…`);
-    await collectTree(
-      state.session,
-      fullPath,
-      entry.name,
-      plan,
-      (p) => setProgress(0, `Scanning ${p}…`),
-      signal,
-    );
-    const { tgz, fileCount } = await archiveTreePlan(plan, signal);
-    throwIfAborted(signal);
-    const filename = `${entry.name}.tgz`;
-    triggerDownload(tgz, filename, "application/gzip");
-    setProgress(100, "Download complete");
-    setStatus(
-      "files-status",
-      `Downloaded ${filename} (${fileCount} file${fileCount === 1 ? "" : "s"}, ${formatBytes(tgz.length)}).`,
-      "ok",
-    );
-    track("files_download_folder", { files: fileCount });
-  });
+  await runBusy(
+    async (signal) => {
+      const plan = [];
+      setProgress(0, `Scanning ${entry.name}/…`);
+      await collectTree(
+        state.session,
+        fullPath,
+        entry.name,
+        plan,
+        (p) => setProgress(0, `Scanning ${p}…`),
+        signal,
+      );
+      const { tgz, fileCount } = await archiveTreePlan(plan, signal);
+      throwIfAborted(signal);
+      const filename = `${entry.name}.tgz`;
+      triggerDownload(tgz, filename, "application/gzip");
+      setProgress(100, "Download complete");
+      setStatus(
+        "files-status",
+        `Downloaded ${filename} (${fileCount} file${fileCount === 1 ? "" : "s"}, ${formatBytes(tgz.length)}).`,
+        "ok",
+      );
+      track("files_download_folder", { files: fileCount });
+    },
+    { cancellable: true },
+  );
 }
 
 function collectUploadDirs(normalizedDirs, normalizedFiles) {
@@ -1346,11 +1362,47 @@ function collectUploadDirs(normalizedDirs, normalizedFiles) {
   });
 }
 
-async function uploadSequential(normalizedDirs, normalizedFiles, preloadedBytes = null) {
+// Write one file; if the user cancels partway, delete the truncated file and record it in stats.
+async function writeFileOrCleanUp(target, name, bytes, onSent, signal, stats) {
+  try {
+    await state.session.writeFile(target, bytes, onSent, { signal });
+  } catch (e) {
+    if (isAbortError(e)) {
+      stats.partial = { name, removed: false };
+      if (state.session && !state.session.closed) {
+        try {
+          await state.session.deletePath(target);
+          stats.partial.removed = true;
+        } catch (err) {
+          log("warn", `cleanup ${target}: ${err.message}`);
+        }
+      }
+    }
+    throw e;
+  }
+}
+
+function describePartialFile({ partial }) {
+  if (!partial) return "";
+  return partial.removed
+    ? ` Deleted the incomplete "${partial.name}".`
+    : ` "${partial.name}" is incomplete on the Flipper; delete it or copy it again.`;
+}
+
+async function uploadSequential(
+  normalizedDirs,
+  normalizedFiles,
+  preloadedBytes = null,
+  signal = null,
+  stats = { dirs: 0, files: 0, modified: false },
+) {
   const ensureDir = createEnsureDir(state.session, state.path);
   for (const d of normalizedDirs) {
+    throwIfAborted(signal);
     setProgress(0, `Creating folder ${d}/…`);
     await ensureDir(d);
+    stats.dirs++;
+    stats.modified = true;
   }
 
   const totalBytes = normalizedFiles.reduce(
@@ -1361,23 +1413,38 @@ async function uploadSequential(normalizedDirs, normalizedFiles, preloadedBytes 
   );
   let sentBefore = 0;
   for (let i = 0; i < normalizedFiles.length; i++) {
+    throwIfAborted(signal);
     const { file, relPath } = normalizedFiles[i];
     const slash = relPath.lastIndexOf("/");
-    if (slash > 0) await ensureDir(relPath.slice(0, slash));
+    if (slash > 0) {
+      await ensureDir(relPath.slice(0, slash));
+      stats.modified = true;
+    }
+    throwIfAborted(signal);
     const bytes =
       preloadedBytes && preloadedBytes[i]
         ? preloadedBytes[i]
         : new Uint8Array(await file.arrayBuffer());
+    throwIfAborted(signal);
     const target = joinPath(state.path, relPath);
     setProgress(
       totalBytes > 0 ? (sentBefore / totalBytes) * 100 : 0,
       `Uploading ${relPath} (${i + 1}/${normalizedFiles.length})…`,
     );
-    await state.session.writeFile(target, bytes, (sent) => {
-      const pct = totalBytes > 0 ? ((sentBefore + sent) / totalBytes) * 100 : 100;
-      setProgress(pct, `Uploading ${relPath} (${i + 1}/${normalizedFiles.length})`);
-    });
+    stats.modified = true;
+    await writeFileOrCleanUp(
+      target,
+      relPath,
+      bytes,
+      (sent) => {
+        const pct = totalBytes > 0 ? ((sentBefore + sent) / totalBytes) * 100 : 100;
+        setProgress(pct, `Uploading ${relPath} (${i + 1}/${normalizedFiles.length})`);
+      },
+      signal,
+      stats,
+    );
     sentBefore += bytes.length;
+    stats.files++;
   }
 }
 
@@ -1452,83 +1519,132 @@ async function uploadEntries({ files = [], dirs = [] }) {
     typeof CompressionStream !== "undefined" &&
     orderedDirs.length + normalizedFiles.length >= TAR_UPLOAD_MIN_ITEMS;
 
-  await runBusy(async () => {
-    let usedTarExtract = false;
-    let preloadedBytes = null;
-    const knownFreeSpace =
-      state.storageInfo && typeof state.storageInfo.freeSpace === "number"
-        ? state.storageInfo.freeSpace
-        : null;
-    const estimatedBytes = normalizedFiles.reduce((sum, item) => sum + (item.file.size || 0), 0);
-    const hasSpaceForEstimate = knownFreeSpace === null || knownFreeSpace >= estimatedBytes;
-
-    if (archiveEligible && hasSpaceForEstimate && (await canUseTarExtract())) {
-      setProgress(0, "Packing upload archive (.tgz)…");
-      const tarEntries = orderedDirs.map((name) => ({ name, type: "dir" }));
-      preloadedBytes = new Array(normalizedFiles.length);
-      let uncompressedBytes = 0;
-      for (let i = 0; i < normalizedFiles.length; i++) {
-        const { file, relPath } = normalizedFiles[i];
-        const data = new Uint8Array(await file.arrayBuffer());
-        preloadedBytes[i] = data;
-        uncompressedBytes += data.length;
-        tarEntries.push({ name: relPath, type: "file", data });
-      }
-      setProgress(10, "Compressing upload archive (.tgz)…");
-      const archiveBytes = await createTgz(tarEntries);
-
-      if (knownFreeSpace !== null && knownFreeSpace < archiveBytes.length + uncompressedBytes) {
-        log(
-          "info",
-          "SD free space too low for temporary upload archive; falling back to per-file upload",
+  await runBusy(
+    async (signal) => {
+      const stats = { dirs: 0, files: 0, modified: false };
+      try {
+        throwIfAborted(signal);
+        let usedTarExtract = false;
+        let preloadedBytes = null;
+        const knownFreeSpace =
+          state.storageInfo && typeof state.storageInfo.freeSpace === "number"
+            ? state.storageInfo.freeSpace
+            : null;
+        const estimatedBytes = normalizedFiles.reduce(
+          (sum, item) => sum + (item.file.size || 0),
+          0,
         );
-      } else {
-        setProgress(15, "Uploading archive to Flipper…");
-        try {
-          await state.session.writeFile(EXT_UPLOAD_TEMP_TGZ, archiveBytes, (sent, total) => {
-            const pct = total > 0 ? 15 + (sent / total) * 70 : 85;
-            setProgress(pct, `Uploading archive (${formatBytes(sent)} / ${formatBytes(total)})`);
-          });
-          setProgress(85, "Extracting archive on Flipper…");
-          await state.session.tarExtract(EXT_UPLOAD_TEMP_TGZ, state.path);
-          usedTarExtract = true;
-        } catch (err) {
-          if (err instanceof RpcError && err.status === "ERROR_NOT_IMPLEMENTED") {
-            log("warn", "storageTarExtract not supported; falling back to per-file upload");
-          } else {
-            throw err;
+        const hasSpaceForEstimate = knownFreeSpace === null || knownFreeSpace >= estimatedBytes;
+
+        if (archiveEligible && hasSpaceForEstimate && (await canUseTarExtract())) {
+          throwIfAborted(signal);
+          setProgress(0, "Packing upload archive (.tgz)…");
+          const tarEntries = orderedDirs.map((name) => ({ name, type: "dir" }));
+          preloadedBytes = new Array(normalizedFiles.length);
+          let uncompressedBytes = 0;
+          for (let i = 0; i < normalizedFiles.length; i++) {
+            throwIfAborted(signal);
+            const { file, relPath } = normalizedFiles[i];
+            const data = new Uint8Array(await file.arrayBuffer());
+            throwIfAborted(signal);
+            preloadedBytes[i] = data;
+            uncompressedBytes += data.length;
+            tarEntries.push({ name: relPath, type: "file", data });
           }
-        } finally {
-          try {
-            await state.session.deletePath(EXT_UPLOAD_TEMP_TGZ);
-          } catch (err) {
-            log("warn", `cleanup ${EXT_UPLOAD_TEMP_TGZ}: ${err.message}`);
+          setProgress(10, "Compressing upload archive (.tgz)…");
+          const archiveBytes = await createTgz(tarEntries);
+          throwIfAborted(signal);
+
+          if (knownFreeSpace !== null && knownFreeSpace < archiveBytes.length + uncompressedBytes) {
+            log(
+              "info",
+              "SD free space too low for temporary upload archive; falling back to per-file upload",
+            );
+          } else {
+            setProgress(15, "Uploading archive to Flipper…");
+            try {
+              await state.session.writeFile(
+                EXT_UPLOAD_TEMP_TGZ,
+                archiveBytes,
+                (sent, total) => {
+                  const pct = total > 0 ? 15 + (sent / total) * 70 : 85;
+                  setProgress(
+                    pct,
+                    `Uploading archive (${formatBytes(sent)} / ${formatBytes(total)})`,
+                  );
+                },
+                { signal },
+              );
+              throwIfAborted(signal);
+              lockActiveTransferCancel(true);
+              setProgress(85, "Extracting archive on Flipper…");
+              await state.session.tarExtract(EXT_UPLOAD_TEMP_TGZ, state.path);
+              usedTarExtract = true;
+            } catch (err) {
+              if (err instanceof RpcError && err.status === "ERROR_NOT_IMPLEMENTED") {
+                lockActiveTransferCancel(false);
+                log("warn", "storageTarExtract not supported; falling back to per-file upload");
+              } else {
+                throw err;
+              }
+            } finally {
+              if (state.session && !state.session.closed) {
+                try {
+                  await state.session.deletePath(EXT_UPLOAD_TEMP_TGZ);
+                } catch (err) {
+                  log("warn", `cleanup ${EXT_UPLOAD_TEMP_TGZ}: ${err.message}`);
+                }
+              }
+            }
           }
         }
+
+        if (!usedTarExtract) {
+          throwIfAborted(signal);
+          await uploadSequential(normalizedDirs, normalizedFiles, preloadedBytes, signal, stats);
+        }
+
+        setProgress(100, "Upload complete");
+        await loadDirectory(state.path, { refreshStorage: true });
+        if (normalizedFiles.length) {
+          setStatus(
+            "files-status",
+            `Uploaded ${normalizedFiles.length} file${normalizedFiles.length === 1 ? "" : "s"} to ${state.path}.`,
+            "ok",
+          );
+        } else {
+          setStatus(
+            "files-status",
+            `Created ${normalizedDirs.length} folder${normalizedDirs.length === 1 ? "" : "s"} in ${state.path}.`,
+            "ok",
+          );
+        }
+        track("files_upload", { count: normalizedFiles.length, dirs: normalizedDirs.length });
+      } catch (e) {
+        if (isAbortError(e) && stats.modified) {
+          if (state.session && !state.session.closed) {
+            try {
+              await loadDirectory(state.path, { refreshStorage: true });
+            } catch (refreshErr) {
+              log("warn", `refresh after cancel: ${refreshErr.message}`);
+            }
+          }
+          const msg =
+            (stats.files > 0
+              ? `Cancelled after uploading ${stats.files} of ${normalizedFiles.length} file${normalizedFiles.length === 1 ? "" : "s"}.`
+              : stats.dirs > 0
+                ? `Cancelled after creating ${stats.dirs} of ${normalizedDirs.length} folder${normalizedDirs.length === 1 ? "" : "s"}.`
+                : "Transfer cancelled.") + describePartialFile(stats);
+          log("info", msg);
+          setStatus("files-status", msg);
+          announcePolite(msg, { force: true });
+          return;
+        }
+        throw e;
       }
-    }
-
-    if (!usedTarExtract) {
-      await uploadSequential(normalizedDirs, normalizedFiles, preloadedBytes);
-    }
-
-    setProgress(100, "Upload complete");
-    await loadDirectory(state.path, { refreshStorage: true });
-    if (normalizedFiles.length) {
-      setStatus(
-        "files-status",
-        `Uploaded ${normalizedFiles.length} file${normalizedFiles.length === 1 ? "" : "s"} to ${state.path}.`,
-        "ok",
-      );
-    } else {
-      setStatus(
-        "files-status",
-        `Created ${normalizedDirs.length} folder${normalizedDirs.length === 1 ? "" : "s"} in ${state.path}.`,
-        "ok",
-      );
-    }
-    track("files_upload", { count: normalizedFiles.length, dirs: normalizedDirs.length });
-  });
+    },
+    { cancellable: true },
+  );
 }
 
 async function uploadFiles(fileList) {
@@ -1683,24 +1799,48 @@ async function deleteSelected() {
   });
   if (!ok) return;
 
-  await runBusy(async () => {
-    for (let i = 0; i < targets.length; i++) {
-      const { entry, fullPath } = targets[i];
-      setProgress(
-        (i / targets.length) * 100,
-        `Deleting ${entry.name} (${i + 1}/${targets.length})…`,
+  await runBusy(
+    async (signal) => {
+      let deleted = 0;
+      try {
+        for (let i = 0; i < targets.length; i++) {
+          throwIfAborted(signal);
+          const { entry, fullPath } = targets[i];
+          setProgress(
+            (i / targets.length) * 100,
+            `Deleting ${entry.name} (${i + 1}/${targets.length})…`,
+          );
+          await state.session.delete(fullPath, entry.type === "DIR");
+          deleted++;
+        }
+      } catch (e) {
+        if (isAbortError(e) && deleted > 0) {
+          if (state.session && !state.session.closed) {
+            try {
+              await loadDirectory(state.path, { refreshStorage: true });
+            } catch (refreshErr) {
+              log("warn", `refresh after cancel: ${refreshErr.message}`);
+            }
+          }
+          const msg = `Cancelled after deleting ${deleted} of ${targets.length} item${targets.length === 1 ? "" : "s"}.`;
+          log("info", msg);
+          setStatus("files-status", msg);
+          announcePolite(msg, { force: true });
+          return;
+        }
+        throw e;
+      }
+      setProgress(100, "Delete complete");
+      await loadDirectory(state.path, { refreshStorage: true });
+      setStatus(
+        "files-status",
+        `Deleted ${targets.length} item${targets.length === 1 ? "" : "s"}.`,
+        "ok",
       );
-      await state.session.delete(fullPath, entry.type === "DIR");
-    }
-    setProgress(100, "Delete complete");
-    await loadDirectory(state.path, { refreshStorage: true });
-    setStatus(
-      "files-status",
-      `Deleted ${targets.length} item${targets.length === 1 ? "" : "s"}.`,
-      "ok",
-    );
-    track("files_batch_delete", { count: targets.length });
-  });
+      track("files_batch_delete", { count: targets.length });
+    },
+    { cancellable: true },
+  );
 }
 
 // ---- Modal Text Editor & Signal Preview ----------------------------------
@@ -1905,35 +2045,44 @@ async function openEntryInPulsePlotter(entry) {
 
   let loadedText = null;
   let loadedBytes = null;
-  await runBusy(async () => {
-    setProgress(0, `Opening ${entry.name} for Pulse Plotter…`);
-    const bytes = await state.session.readFile(fullPath, (received) => {
-      const pct = entry.size > 0 ? (received / entry.size) * 100 : 100;
-      setProgress(pct, `Opening ${entry.name} (${formatBytes(received)})…`);
-    });
-    if (bytes.length > MAX_EDITOR_BYTES) {
-      setStatus(
-        "files-status",
-        `Cannot open "${entry.name}" in Pulse Plotter: file is larger than 512 KB (${formatBytes(bytes.length)}).`,
-        "bad",
+  await runBusy(
+    async (signal) => {
+      throwIfAborted(signal);
+      setProgress(0, `Opening ${entry.name} for Pulse Plotter…`);
+      const bytes = await state.session.readFile(
+        fullPath,
+        (received) => {
+          const pct = entry.size > 0 ? (received / entry.size) * 100 : 100;
+          setProgress(pct, `Opening ${entry.name} (${formatBytes(received)})…`);
+        },
+        { signal },
       );
-      return;
-    }
-    const rifl = isRiflBinary(bytes);
-    if (!rifl && hasNulByte(bytes)) {
-      setStatus(
-        "files-status",
-        `Cannot open "${entry.name}" in Pulse Plotter: binary file detected (contains NUL bytes).`,
-        "bad",
-      );
-      return;
-    }
-    if (rifl) {
-      loadedBytes = bytes;
-    } else {
-      loadedText = new TextDecoder("utf-8").decode(bytes);
-    }
-  });
+      throwIfAborted(signal);
+      if (bytes.length > MAX_EDITOR_BYTES) {
+        setStatus(
+          "files-status",
+          `Cannot open "${entry.name}" in Pulse Plotter: file is larger than 512 KB (${formatBytes(bytes.length)}).`,
+          "bad",
+        );
+        return;
+      }
+      const rifl = isRiflBinary(bytes);
+      if (!rifl && hasNulByte(bytes)) {
+        setStatus(
+          "files-status",
+          `Cannot open "${entry.name}" in Pulse Plotter: binary file detected (contains NUL bytes).`,
+          "bad",
+        );
+        return;
+      }
+      if (rifl) {
+        loadedBytes = bytes;
+      } else {
+        loadedText = new TextDecoder("utf-8").decode(bytes);
+      }
+    },
+    { cancellable: true },
+  );
 
   if (loadedBytes !== null) {
     handoffToPulsePlotter({ filename: entry.name, path: fullPath, bytes: loadedBytes });
@@ -2003,40 +2152,49 @@ async function openEditor(entry, { focusWaveform = false } = {}) {
   let loadedBytesLen = 0;
   let isBinary = false;
   let isRifl = false;
-  await runBusy(async () => {
-    setProgress(0, `Opening ${entry.name}…`);
-    const bytes = await state.session.readFile(fullPath, (received) => {
-      const pct = entry.size > 0 ? (received / entry.size) * 100 : 100;
-      setProgress(pct, `Opening ${entry.name} (${formatBytes(received)})…`);
-    });
-    if (bytes.length > MAX_EDITOR_BYTES) {
-      setStatus(
-        "files-status",
-        `Cannot ${editable ? "edit" : "inspect"} "${entry.name}": file is larger than 512 KB (${formatBytes(bytes.length)}).`,
-        "bad",
+  await runBusy(
+    async (signal) => {
+      throwIfAborted(signal);
+      setProgress(0, `Opening ${entry.name}…`);
+      const bytes = await state.session.readFile(
+        fullPath,
+        (received) => {
+          const pct = entry.size > 0 ? (received / entry.size) * 100 : 100;
+          setProgress(pct, `Opening ${entry.name} (${formatBytes(received)})…`);
+        },
+        { signal },
       );
-      return;
-    }
-    const rifl = isRiflBinary(bytes);
-    if (rifl || hasNulByte(bytes)) {
-      if (!inspectable || editable) {
+      throwIfAborted(signal);
+      if (bytes.length > MAX_EDITOR_BYTES) {
         setStatus(
           "files-status",
-          `Cannot edit "${entry.name}": binary file detected (contains NUL bytes).`,
+          `Cannot ${editable ? "edit" : "inspect"} "${entry.name}": file is larger than 512 KB (${formatBytes(bytes.length)}).`,
           "bad",
         );
         return;
       }
-      isBinary = true;
-      isRifl = rifl;
-      loadedBytes = rifl ? bytes : null;
-      loadedText = "";
+      const rifl = isRiflBinary(bytes);
+      if (rifl || hasNulByte(bytes)) {
+        if (!inspectable || editable) {
+          setStatus(
+            "files-status",
+            `Cannot edit "${entry.name}": binary file detected (contains NUL bytes).`,
+            "bad",
+          );
+          return;
+        }
+        isBinary = true;
+        isRifl = rifl;
+        loadedBytes = rifl ? bytes : null;
+        loadedText = "";
+        loadedBytesLen = bytes.length;
+        return;
+      }
+      loadedText = new TextDecoder("utf-8").decode(bytes);
       loadedBytesLen = bytes.length;
-      return;
-    }
-    loadedText = new TextDecoder("utf-8").decode(bytes);
-    loadedBytesLen = bytes.length;
-  });
+    },
+    { cancellable: true },
+  );
 
   if (loadedText === null) return;
 
@@ -2269,10 +2427,14 @@ async function archiveTreePlan(plan, signal = null) {
       continue;
     }
     setProgress(totalBytes > 0 ? (readBefore / totalBytes) * 90 : 0, `Reading ${item.remotePath}…`);
-    const data = await state.session.readFile(item.remotePath, (got) => {
-      const pct = totalBytes > 0 ? ((readBefore + got) / totalBytes) * 90 : 50;
-      setProgress(pct, `Reading ${item.remotePath}`);
-    });
+    const data = await state.session.readFile(
+      item.remotePath,
+      (got) => {
+        const pct = totalBytes > 0 ? ((readBefore + got) / totalBytes) * 90 : 50;
+        setProgress(pct, `Reading ${item.remotePath}`);
+      },
+      { signal },
+    );
     throwIfAborted(signal);
     readBefore += data.length;
     tarEntries.push({ name: item.archiveName, type: "file", data });
@@ -2295,94 +2457,102 @@ async function submitBackup(e) {
   );
 
   if (state.root === "/int") {
-    await runBusy(async (signal) => {
-      const { tgz, filename } = await backupInternalStorage(state.session, {
-        deviceName: state.device && state.device.name ? state.device.name : "flipper",
-        onProgress: (pct, stage) => setProgress(pct, stage),
-        onLog: log,
-        signal,
-      });
-      throwIfAborted(signal);
-      triggerDownload(tgz, filename, "application/gzip");
-      setProgress(100, "Backup complete");
-      setStatus(
-        "files-status",
-        `Saved internal storage backup as ${filename} (${formatBytes(tgz.length)}).`,
-        "ok",
-      );
-      track("files_backup", { scope: "int" });
-    });
+    await runBusy(
+      async (signal) => {
+        const { tgz, filename } = await backupInternalStorage(state.session, {
+          deviceName: state.device && state.device.name ? state.device.name : "flipper",
+          onProgress: (pct, stage) => setProgress(pct, stage),
+          onLog: log,
+          signal,
+          onCancellableChange: (cancellable) => lockActiveTransferCancel(!cancellable),
+        });
+        throwIfAborted(signal);
+        triggerDownload(tgz, filename, "application/gzip");
+        setProgress(100, "Backup complete");
+        setStatus(
+          "files-status",
+          `Saved internal storage backup as ${filename} (${formatBytes(tgz.length)}).`,
+          "ok",
+        );
+        track("files_backup", { scope: "int" });
+      },
+      { cancellable: true },
+    );
     return;
   }
 
   const scopeEl = document.querySelector('input[name="backup-scope"]:checked');
   const scope = scopeEl ? scopeEl.value : "current";
 
-  await runBusy(async (signal) => {
-    const plan = [];
-    setProgress(0, "Scanning folders…");
-    if (scope === "full") {
-      await collectTree(
-        state.session,
-        "/ext",
-        "",
-        plan,
-        (p) => setProgress(0, `Scanning ${p}…`),
-        signal,
-      );
-    } else if (scope === "selected") {
-      for (const fullPath of state.selected) {
-        throwIfAborted(signal);
-        const entry = state.entries.find((item) => joinPath(state.path, item.name) === fullPath);
-        if (!entry) continue;
-        if (entry.type === "DIR") {
-          await collectTree(
-            state.session,
-            fullPath,
-            entry.name,
-            plan,
-            (p) => setProgress(0, `Scanning ${p}…`),
-            signal,
-          );
-        } else {
-          plan.push({
-            type: "file",
-            archiveName: entry.name,
-            remotePath: fullPath,
-            size: entry.size || 0,
-          });
+  await runBusy(
+    async (signal) => {
+      const plan = [];
+      setProgress(0, "Scanning folders…");
+      if (scope === "full") {
+        await collectTree(
+          state.session,
+          "/ext",
+          "",
+          plan,
+          (p) => setProgress(0, `Scanning ${p}…`),
+          signal,
+        );
+      } else if (scope === "selected") {
+        for (const fullPath of state.selected) {
+          throwIfAborted(signal);
+          const entry = state.entries.find((item) => joinPath(state.path, item.name) === fullPath);
+          if (!entry) continue;
+          if (entry.type === "DIR") {
+            await collectTree(
+              state.session,
+              fullPath,
+              entry.name,
+              plan,
+              (p) => setProgress(0, `Scanning ${p}…`),
+              signal,
+            );
+          } else {
+            plan.push({
+              type: "file",
+              archiveName: entry.name,
+              remotePath: fullPath,
+              size: entry.size || 0,
+            });
+          }
         }
+      } else {
+        const prefix =
+          state.path === "/ext" ? "" : state.path.slice(state.path.lastIndexOf("/") + 1);
+        await collectTree(
+          state.session,
+          state.path,
+          prefix,
+          plan,
+          (p) => setProgress(0, `Scanning ${p}…`),
+          signal,
+        );
       }
-    } else {
-      const prefix = state.path === "/ext" ? "" : state.path.slice(state.path.lastIndexOf("/") + 1);
-      await collectTree(
-        state.session,
-        state.path,
-        prefix,
-        plan,
-        (p) => setProgress(0, `Scanning ${p}…`),
-        signal,
-      );
-    }
 
-    const { tgz, fileCount } = await archiveTreePlan(plan, signal);
-    throwIfAborted(signal);
-    const label =
-      scope === "full"
-        ? "ext-backup"
-        : scope === "selected"
-          ? "selected-backup"
-          : (state.path.split("/").pop() || "ext") + "-backup";
-    const filename = `${devName}-${label}-${stamp}.tgz`;
-    triggerDownload(tgz, filename, "application/gzip");
-    setProgress(100, "Backup complete");
-    setStatus(
-      "files-status",
-      `Saved backup ${filename} (${fileCount} file${fileCount === 1 ? "" : "s"}, ${formatBytes(tgz.length)}).`,
-      "ok",
-    );
-    track("files_backup", { scope, files: fileCount });
-  });
+      const { tgz, fileCount } = await archiveTreePlan(plan, signal);
+      throwIfAborted(signal);
+      const label =
+        scope === "full"
+          ? "ext-backup"
+          : scope === "selected"
+            ? "selected-backup"
+            : (state.path.split("/").pop() || "ext") + "-backup";
+      const filename = `${devName}-${label}-${stamp}.tgz`;
+      triggerDownload(tgz, filename, "application/gzip");
+      setProgress(100, "Backup complete");
+      setStatus(
+        "files-status",
+        `Saved backup ${filename} (${fileCount} file${fileCount === 1 ? "" : "s"}, ${formatBytes(tgz.length)}).`,
+        "ok",
+      );
+      track("files_backup", { scope, files: fileCount });
+    },
+    { cancellable: true },
+  );
 }
 
 function openRestoreDialog() {
@@ -2451,27 +2621,50 @@ async function canUseTarExtract() {
   });
 }
 
-async function restoreSequential(pending) {
+async function restoreSequential(
+  pending,
+  signal = null,
+  stats = { dirs: 0, files: 0, modified: false },
+) {
   const ensureDir = createEnsureDir(state.session, state.path);
 
-  for (const d of pending.dirs) await ensureDir(d);
+  for (const d of pending.dirs) {
+    throwIfAborted(signal);
+    await ensureDir(d);
+    stats.dirs++;
+    stats.modified = true;
+  }
 
   const totalBytes = pending.files.reduce((s, f) => s + f.data.length, 0);
   let sentBefore = 0;
   for (let i = 0; i < pending.files.length; i++) {
+    throwIfAborted(signal);
     const f = pending.files[i];
     const slash = f.name.lastIndexOf("/");
-    if (slash > 0) await ensureDir(f.name.slice(0, slash));
+    if (slash > 0) {
+      await ensureDir(f.name.slice(0, slash));
+      stats.modified = true;
+    }
+    throwIfAborted(signal);
     const target = joinPath(state.path, f.name);
     setProgress(
       totalBytes > 0 ? (sentBefore / totalBytes) * 100 : 0,
       `Restoring ${f.name} (${i + 1}/${pending.files.length})…`,
     );
-    await state.session.writeFile(target, f.data, (sent) => {
-      const pct = totalBytes > 0 ? ((sentBefore + sent) / totalBytes) * 100 : 100;
-      setProgress(pct, `Restoring ${f.name} (${i + 1}/${pending.files.length})`);
-    });
+    stats.modified = true;
+    await writeFileOrCleanUp(
+      target,
+      f.name,
+      f.data,
+      (sent) => {
+        const pct = totalBytes > 0 ? ((sentBefore + sent) / totalBytes) * 100 : 100;
+        setProgress(pct, `Restoring ${f.name} (${i + 1}/${pending.files.length})`);
+      },
+      signal,
+      stats,
+    );
     sentBefore += f.data.length;
+    stats.files++;
   }
 }
 
@@ -2491,75 +2684,122 @@ async function submitRestore(e) {
   });
   if (!ok) return;
 
-  await runBusy(async () => {
-    if (isInt) {
-      await restoreInternalStorage(state.session, pending.tarBytes, {
-        onProgress: (pct, stage) => setProgress(pct, stage),
-        onLog: log,
-      });
-      await loadDirectory(state.path, { refreshStorage: true });
-      setProgress(100, "Restore complete");
-      setStatus("files-status", `Restored internal storage from ${pending.fileName}.`, "ok");
-      track("files_restore", { scope: "int" });
-      return;
-    }
+  await runBusy(
+    async (signal) => {
+      if (isInt) {
+        await restoreInternalStorage(state.session, pending.tarBytes, {
+          onProgress: (pct, stage) => setProgress(pct, stage),
+          onLog: log,
+          signal,
+          onCancellableChange: (cancellable) => lockActiveTransferCancel(!cancellable),
+        });
+        await loadDirectory(state.path, { refreshStorage: true });
+        setProgress(100, "Restore complete");
+        setStatus("files-status", `Restored internal storage from ${pending.fileName}.`, "ok");
+        track("files_restore", { scope: "int" });
+        return;
+      }
 
-    let usedTarExtract = false;
-    if (await canUseTarExtract()) {
-      const tempPath = pending.compressed ? EXT_RESTORE_TEMP_TGZ : EXT_RESTORE_TEMP_TAR;
-      const dirSet = new Set(pending.dirs);
-      let ensureDir = null;
-      for (const f of pending.files) {
-        const parts = f.name.split("/");
-        let cur = "";
-        for (let i = 0; i < parts.length - 1; i++) {
-          cur = cur ? `${cur}/${parts[i]}` : parts[i];
-          if (!dirSet.has(cur)) {
-            if (!ensureDir) ensureDir = createEnsureDir(state.session, state.path);
-            await ensureDir(cur);
-            dirSet.add(cur);
+      const stats = { dirs: 0, files: 0, modified: false };
+      try {
+        throwIfAborted(signal);
+        let usedTarExtract = false;
+        if (await canUseTarExtract()) {
+          throwIfAborted(signal);
+          const tempPath = pending.compressed ? EXT_RESTORE_TEMP_TGZ : EXT_RESTORE_TEMP_TAR;
+          const dirSet = new Set(pending.dirs);
+          let ensureDir = null;
+          for (const f of pending.files) {
+            throwIfAborted(signal);
+            const parts = f.name.split("/");
+            let cur = "";
+            for (let i = 0; i < parts.length - 1; i++) {
+              throwIfAborted(signal);
+              cur = cur ? `${cur}/${parts[i]}` : parts[i];
+              if (!dirSet.has(cur)) {
+                if (!ensureDir) ensureDir = createEnsureDir(state.session, state.path);
+                await ensureDir(cur);
+                dirSet.add(cur);
+                stats.dirs++;
+                stats.modified = true;
+              }
+            }
+          }
+          throwIfAborted(signal);
+          setProgress(0, "Uploading backup archive to Flipper…");
+          try {
+            await state.session.writeFile(
+              tempPath,
+              pending.rawBytes,
+              (sent, total) => {
+                setProgress(
+                  total > 0 ? (sent / total) * 80 : 50,
+                  `Uploading archive (${formatBytes(sent)} / ${formatBytes(total)})`,
+                );
+              },
+              { signal },
+            );
+            throwIfAborted(signal);
+            lockActiveTransferCancel(true);
+            setProgress(85, "Extracting archive on Flipper…");
+            await state.session.tarExtract(tempPath, state.path);
+            usedTarExtract = true;
+          } catch (err) {
+            if (err instanceof RpcError && err.status === "ERROR_NOT_IMPLEMENTED") {
+              lockActiveTransferCancel(false);
+              log("warn", "storageTarExtract not supported; falling back to per-file restore");
+            } else {
+              throw err;
+            }
+          } finally {
+            if (state.session && !state.session.closed) {
+              try {
+                await state.session.deletePath(tempPath);
+              } catch (err) {
+                log("warn", `cleanup ${tempPath}: ${err.message}`);
+              }
+            }
           }
         }
-      }
-      setProgress(0, "Uploading backup archive to Flipper…");
-      try {
-        await state.session.writeFile(tempPath, pending.rawBytes, (sent, total) => {
-          setProgress(
-            total > 0 ? (sent / total) * 80 : 50,
-            `Uploading archive (${formatBytes(sent)} / ${formatBytes(total)})`,
-          );
-        });
-        setProgress(85, "Extracting archive on Flipper…");
-        await state.session.tarExtract(tempPath, state.path);
-        usedTarExtract = true;
-      } catch (err) {
-        if (err instanceof RpcError && err.status === "ERROR_NOT_IMPLEMENTED") {
-          log("warn", "storageTarExtract not supported; falling back to per-file restore");
-        } else {
-          throw err;
-        }
-      } finally {
-        try {
-          await state.session.deletePath(tempPath);
-        } catch (err) {
-          log("warn", `cleanup ${tempPath}: ${err.message}`);
-        }
-      }
-    }
 
-    if (!usedTarExtract) {
-      await restoreSequential(pending);
-    }
+        if (!usedTarExtract) {
+          throwIfAborted(signal);
+          await restoreSequential(pending, signal, stats);
+        }
 
-    await loadDirectory(state.path, { refreshStorage: true });
-    setProgress(100, "Restore complete");
-    setStatus(
-      "files-status",
-      `Restored ${pending.files.length} file${pending.files.length === 1 ? "" : "s"} to ${state.path}.`,
-      "ok",
-    );
-    track("files_restore", { scope: "ext", files: pending.files.length });
-  });
+        await loadDirectory(state.path, { refreshStorage: true });
+        setProgress(100, "Restore complete");
+        setStatus(
+          "files-status",
+          `Restored ${pending.files.length} file${pending.files.length === 1 ? "" : "s"} to ${state.path}.`,
+          "ok",
+        );
+        track("files_restore", { scope: "ext", files: pending.files.length });
+      } catch (e) {
+        if (isAbortError(e) && stats.modified) {
+          if (state.session && !state.session.closed) {
+            try {
+              await loadDirectory(state.path, { refreshStorage: true });
+            } catch (refreshErr) {
+              log("warn", `refresh after cancel: ${refreshErr.message}`);
+            }
+          }
+          const msg =
+            (stats.files > 0
+              ? `Cancelled after restoring ${stats.files} of ${pending.files.length} file${pending.files.length === 1 ? "" : "s"}.`
+              : stats.dirs > 0
+                ? `Cancelled after creating ${stats.dirs} folder${stats.dirs === 1 ? "" : "s"}.`
+                : "Transfer cancelled.") + describePartialFile(stats);
+          log("info", msg);
+          setStatus("files-status", msg);
+          announcePolite(msg, { force: true });
+          return;
+        }
+        throw e;
+      }
+    },
+    { cancellable: true },
+  );
 }
 
 // ---- Page Setup ----------------------------------------------------------

@@ -55,7 +55,7 @@ repository; the RP2040 side is part of the same VGM firmware work.
 What it inherited is still here: asset packs, the main menu and lock screen
 customisation, Bad KB, and the extended Sub-GHz and NFC tools.
 
-**App compatibility (API 88.3).** Flipware uses **API 88.3** (and still defines
+**App compatibility (API 88.4).** Flipware uses **API 88.4** (and still defines
 `FW_ORIGIN_Momentum` for source-level checks), whereas Momentum stays on API
 87.1 and the Official Firmware is on API 88.5. Because the major API version
 changed from 87 to 88, third-party `.fap` apps built for Momentum 87.x show an
@@ -63,7 +63,7 @@ changed from 87 to 88, third-party `.fap` apps built for Momentum 87.x show an
 removed in API 88.0 (such as the 94 Infrared remote button icons moved into the
 Infrared app; `mjs_*` exports were removed in 88.0 and restored in 88.3).
 Official Firmware apps built for API 88.5 may fail if they use symbols added
-after 88.3. Install ABI-matched `.fap` apps over USB from the
+after 88.4. Install ABI-matched `.fap` apps over USB from the
 [Flipware Apps catalog](https://flipware-fw.dev/apps/), or rebuild unlisted apps
 against `flipper-z-f7-sdk-<tag>.zip` from the latest release.
 

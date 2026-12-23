@@ -399,6 +399,23 @@ const char* subghz_txrx_get_preset_name(SubGhzTxRx* instance, const char* preset
     return preset_name;
 }
 
+const char* subghz_txrx_get_preset_name_long(SubGhzTxRx* instance, const char* preset_name) {
+    UNUSED(instance);
+    if(!strcmp(preset_name, "AM270")) {
+        return "FuriHalSubGhzPresetOok270Async";
+    } else if(!strcmp(preset_name, "AM650")) {
+        return "FuriHalSubGhzPresetOok650Async";
+    } else if(!strcmp(preset_name, "FM238")) {
+        return "FuriHalSubGhzPreset2FSKDev238Async";
+    } else if(!strcmp(preset_name, "FM12K")) {
+        return "FuriHalSubGhzPreset2FSKDev12KAsync";
+    } else if(!strcmp(preset_name, "FM476")) {
+        return "FuriHalSubGhzPreset2FSKDev476Async";
+    } else {
+        return "FuriHalSubGhzPresetCustom";
+    }
+}
+
 SubGhzRadioPreset subghz_txrx_get_preset(SubGhzTxRx* instance) {
     furi_assert(instance);
     return *instance->preset;

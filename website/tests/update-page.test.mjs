@@ -4480,6 +4480,213 @@ test("/update/ DFU repair aborts before erasing on SHA-256 mismatch and handles 
   assert.equal($badSha("dfu-retry").hidden, false);
 });
 
+test("desktop Web Serial ?url= hides #release-pick, shows custom URL panel, resets in one click, and clears on local file switch", async () => {
+  const tgz = samplePackage();
+  const customUrl = "https://example.com/my-custom-fw.tgz";
+  const { window, $, fetches } = await openPage({
+    query: `?url=${encodeURIComponent(customUrl)}`,
+    customFetchHandler: async (reqUrl) => {
+      if (reqUrl === customUrl) {
+        return new Response(tgz, { headers: { "content-length": String(tgz.length) } });
+      }
+      return null;
+    },
+  });
+  const doc = window.document;
+
+  await until(
+    () =>
+      $("package-status").className.includes("warn") &&
+      $("package-status").textContent.includes(customUrl),
+    "custom URL package prepared",
+  );
+  assert.equal($("release-pick").hidden, true, "#release-pick hidden during custom URL mode");
+  assert.equal($("file-pick").hidden, true, "#file-pick hidden during custom URL mode");
+  assert.equal($("custom-url-pick").hidden, false, "#custom-url-pick visible");
+  assert.equal($("custom-url-name").textContent, "my-custom-fw.tgz");
+  assert.equal($("custom-url-value").textContent, customUrl);
+  assert.equal($("custom-url-notice").hidden, false);
+  assert.match($("custom-url-notice").textContent, /Unverified source/);
+  assert.equal(
+    doc.querySelector('input[name="source"]:checked')?.value,
+    "url",
+    "Custom URL source radio is checked",
+  );
+  assert.ok(fetches.includes(customUrl), "Web Serial browser fetches custom URL package");
+
+  // Clicking Use an official release clears ?url=, restores #release-pick, and moves focus cleanly.
+  $("custom-url-reset").focus();
+  $("custom-url-reset").click();
+  await until(
+    () =>
+      $("release-pick").hidden === false &&
+      /downloaded and checked when you press Install/.test($("package-status").textContent),
+    "reset to official release",
+  );
+  assert.equal($("custom-url-pick").hidden, true);
+  assert.equal($("source-url-option"), null, "Custom URL radio removed after reset");
+  assert.equal(doc.querySelector('input[name="source"]:checked')?.value, "release");
+  assert.equal(new URLSearchParams(window.location.search).get("url"), null);
+  assert.equal(doc.activeElement, $("release"), "focus moves to #release after reset");
+
+  // Switching from Custom URL to local file radio clears ?url= and hides custom URL card.
+  const fileSwitch = await openPage({
+    query: `?url=${encodeURIComponent(customUrl)}`,
+    customFetchHandler: async (reqUrl) => (reqUrl === customUrl ? new Response(tgz) : null),
+  });
+  await until(
+    () => fileSwitch.$("package-status").textContent.includes(customUrl),
+    "custom URL ready before local file switch",
+  );
+  const fileRadio = fileSwitch.window.document.querySelector('input[name="source"][value="file"]');
+  fileRadio.checked = true;
+  fileRadio.dispatchEvent(new fileSwitch.window.Event("change"));
+  assert.equal(fileSwitch.$("custom-url-pick").hidden, true);
+  assert.equal(fileSwitch.$("release-pick").hidden, true);
+  assert.equal(fileSwitch.$("file-pick").hidden, false);
+  assert.equal(new URLSearchParams(fileSwitch.window.location.search).get("url"), null);
+});
+
+test("desktop Web Serial ?url= download failure shows Retry and Use an official release actions", async () => {
+  const customUrl = "https://example.com/missing-custom.tgz";
+  const { window, $ } = await openPage({
+    query: `?url=${encodeURIComponent(customUrl)}`,
+    customFetchHandler: async (reqUrl) => {
+      if (reqUrl === customUrl) return new Response("Not Found", { status: 404 });
+      return null;
+    },
+  });
+
+  await until(() => $("package-status").className.includes("bad"), "404 error shown");
+  const buttons = [...$("package-status").querySelectorAll("button")];
+  assert.deepEqual(
+    buttons.map((b) => b.textContent),
+    ["Retry", "Use an official release"],
+  );
+  buttons[1].focus();
+  buttons[1].click();
+  await until(
+    () =>
+      $("release-pick").hidden === false &&
+      /downloaded and checked when you press Install/.test($("package-status").textContent),
+    "recovered to official release from inline error action",
+  );
+  assert.equal($("custom-url-pick").hidden, true);
+  assert.equal(new URLSearchParams(window.location.search).get("url"), null);
+});
+
+test("non-Web-Serial mobile and desktop browsers skip .tgz fetch for valid ?url=, wire Step 2 fallback links to custom URL, and reset cleanly", async () => {
+  const customUrl = "https://example.com/custom.tgz";
+
+  // Mobile client (Android Chrome without Web Serial).
+  {
+    const { window, $, fetches } = await openPage({
+      serial: false,
+      userAgent:
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+      query: `?url=${encodeURIComponent(customUrl)}`,
+    });
+    await until(() => $("release").value === "flpw-test", "releases loaded on mobile");
+
+    assert.ok(!fetches.includes(customUrl), "mobile browser performs zero .tgz fetches on load");
+    assert.equal($("release-pick").hidden, true);
+    assert.equal($("custom-url-pick").hidden, false);
+    assert.equal($("custom-url-name").textContent, "custom.tgz");
+    assert.equal($("custom-url-value").textContent, customUrl);
+    assert.equal($("step-bluetooth").hidden, false);
+    assert.match($("bluetooth-note").textContent, /custom package/i);
+    assert.equal(
+      $("mobile-install-link").getAttribute("href"),
+      `https://lab.flipper.net/?url=${encodeURIComponent(customUrl)}&channel=custom&version=custom.tgz`,
+    );
+    assert.equal($("mobile-install-link").getAttribute("aria-disabled"), null);
+    assert.equal($("mobile-download-link").getAttribute("href"), customUrl);
+    assert.equal($("mobile-download-link").getAttribute("download"), "custom.tgz");
+    assert.equal($("mobile-download-link").getAttribute("aria-disabled"), null);
+
+    // One-click reset restores official release links and copy.
+    $("custom-url-reset").click();
+    assert.equal($("release-pick").hidden, false);
+    assert.equal($("custom-url-pick").hidden, true);
+    assert.equal(new URLSearchParams(window.location.search).get("url"), null);
+    const expectedOfficial =
+      "https://flipware-fw.dev/api/download/flpw-test/flipper-z-f7-update-flpw-test.tgz";
+    assert.equal(
+      $("mobile-install-link").getAttribute("href"),
+      `https://lab.flipper.net/?url=${encodeURIComponent(expectedOfficial)}&channel=release&version=flpw-test`,
+    );
+    assert.equal($("mobile-download-link").getAttribute("href"), expectedOfficial);
+    assert.match($("bluetooth-note").textContent, /start the update/i);
+  }
+
+  // Non-USB desktop client (Firefox).
+  {
+    const { window, $, fetches } = await openPage({
+      serial: false,
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
+      maxTouchPoints: 0,
+      query: `?url=${encodeURIComponent(customUrl)}`,
+    });
+    await until(() => $("release").value === "flpw-test", "releases loaded on Firefox");
+
+    assert.ok(!fetches.includes(customUrl), "Firefox performs zero .tgz fetches on load");
+    assert.equal($("release-pick").hidden, true);
+    assert.equal($("custom-url-pick").hidden, false);
+    assert.equal($("step-desktop-fallback").hidden, false);
+    assert.match($("desktop-fallback-note").textContent, /custom package/i);
+    assert.equal($("desktop-download-link").getAttribute("href"), customUrl);
+    assert.equal($("desktop-download-link").getAttribute("download"), "custom.tgz");
+    assert.equal($("desktop-download-link").getAttribute("aria-disabled"), null);
+
+    $("custom-url-reset").click();
+    assert.equal($("release-pick").hidden, false);
+    assert.equal($("custom-url-pick").hidden, true);
+    assert.equal(new URLSearchParams(window.location.search).get("url"), null);
+    assert.equal(
+      $("desktop-download-link").getAttribute("href"),
+      "https://flipware-fw.dev/api/download/flpw-test/flipper-z-f7-update-flpw-test.tgz",
+    );
+    assert.match($("desktop-fallback-note").textContent, /selected release package/i);
+  }
+});
+
+test("invalid or non-HTTPS ?url= on non-Web-Serial browsers disables Step 2 fallback links and omits local-upload instructions", async () => {
+  const badUrl = "http://insecure.example/fw.tgz";
+  const { window, $, fetches } = await openPage({
+    serial: false,
+    userAgent:
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    query: `?url=${encodeURIComponent(badUrl)}`,
+  });
+
+  await until(() => $("package-status").className.includes("bad"), "invalid URL error shown");
+  assert.ok(!fetches.includes(badUrl), "must not fetch invalid URL");
+  assert.equal($("release-pick").hidden, true);
+  assert.equal($("custom-url-pick").hidden, false);
+  assert.equal($("custom-url-value").textContent, badUrl);
+  assert.equal($("custom-url-notice").hidden, true);
+  assert.match($("package-status").textContent, /HTTPS/i);
+  assert.doesNotMatch(
+    $("package-status").textContent,
+    /upload|local \.tgz/i,
+    "non-USB error must not suggest local file upload",
+  );
+
+  for (const id of ["mobile-install-link", "mobile-download-link", "desktop-download-link"]) {
+    assert.equal($(id).getAttribute("href"), null, `${id} has no href when custom URL is invalid`);
+    assert.equal($(id).getAttribute("aria-disabled"), "true", `${id} is aria-disabled`);
+    assert.equal($(id).getAttribute("tabindex"), "-1", `${id} has tabindex -1`);
+  }
+
+  // Clicking Use an official release re-enables Step 2 fallback links.
+  $("custom-url-reset").click();
+  await until(() => $("release-pick").hidden === false, "restored official release");
+  assert.equal(new URLSearchParams(window.location.search).get("url"), null);
+  assert.equal($("mobile-install-link").getAttribute("aria-disabled"), null);
+  assert.equal($("mobile-download-link").getAttribute("aria-disabled"), null);
+  assert.equal($("desktop-download-link").getAttribute("aria-disabled"), null);
+});
+
 test("/update/ Device Info modal renders grouped RPC fields, copies formatted text, and restores focus on close", async () => {
   let copiedText = "";
   const { window, $ } = await openPage({

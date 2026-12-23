@@ -56,6 +56,16 @@ export function buildMobileInstallUrl(release, origin = SITE_ORIGIN) {
   return `https://lab.flipper.net/?url=${encodeURIComponent(downloadUrl)}&channel=${encodeURIComponent(channel)}&version=${encodeURIComponent(release.tag)}`;
 }
 
+/** Build the Flipper Lab / Mobile App universal link for a custom .tgz package URL. */
+export function buildCustomMobileInstallUrl(customUrl, { channel = "custom", version = "" } = {}) {
+  const trimmed = String(customUrl || "").trim();
+  if (!trimmed) return "";
+  let url = `https://lab.flipper.net/?url=${encodeURIComponent(trimmed)}`;
+  if (channel) url += `&channel=${encodeURIComponent(channel)}`;
+  if (version) url += `&version=${encodeURIComponent(version)}`;
+  return url;
+}
+
 const SITE_VIEWS = new Set(["installer", "releases", "vgm"]);
 /** Whether the release is known to include a SHA256SUMS asset (or null if unknown). */
 export function releaseHasSums(release) {

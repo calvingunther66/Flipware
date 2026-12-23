@@ -8,6 +8,10 @@
 #include "view.h"
 #include <furi.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define VIEW_SCROLL_INTERVAL (333U)
 
 typedef struct {
@@ -91,3 +95,7 @@ void view_scroll_timer_enter(ViewScrollTimer* scroll);
 
 /** Mark view inactive and stop the scroll timer */
 void view_scroll_timer_exit(ViewScrollTimer* scroll);
+
+#ifdef __cplusplus
+}
+#endif

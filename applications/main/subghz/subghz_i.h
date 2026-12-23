@@ -21,6 +21,7 @@
 #include <gui/modules/popup.h>
 #include <gui/modules/text_input.h>
 #include <gui/modules/byte_input.h>
+#include <gui/modules/number_input.h>
 #include <gui/modules/widget.h>
 
 #include <subghz/scenes/subghz_scene.h>
@@ -62,6 +63,7 @@ struct SubGhz {
     Popup* popup;
     TextInput* text_input;
     ByteInput* byte_input;
+    NumberInput* number_input;
     Widget* widget;
     DialogsApp* dialogs;
     FuriString* file_path;
@@ -142,6 +144,7 @@ SubGhzRxKeyState subghz_rx_key_state_get(SubGhz* subghz);
 Popup* subghz_get_popup(SubGhz* subghz);
 TextInput* subghz_get_text_input(SubGhz* subghz);
 ByteInput* subghz_get_byte_input(SubGhz* subghz);
+NumberInput* subghz_get_number_input(SubGhz* subghz);
 Widget* subghz_get_widget(SubGhz* subghz);
 VariableItemList* subghz_get_variable_item_list(SubGhz* subghz);
 #ifndef SUBGHZ_ADD_MANUALLY

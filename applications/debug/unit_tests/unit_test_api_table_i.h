@@ -10,8 +10,10 @@
 #include <rpc/rpc_i.h>
 #include <flipper.pb.h>
 #include <lib/subghz/blocks/custom_btn_i.h>
+#include <gui/view_i.h>
 
 static constexpr auto unit_tests_api_table = sort(create_array_t<sym_entry>(
+    API_METHOD(view_input, bool, (View*, InputEvent*)),
     API_METHOD(resource_manifest_reader_alloc, ResourceManifestReader*, (Storage*)),
     API_METHOD(resource_manifest_reader_free, void, (ResourceManifestReader*)),
     API_METHOD(resource_manifest_reader_open, bool, (ResourceManifestReader*, const char*)),

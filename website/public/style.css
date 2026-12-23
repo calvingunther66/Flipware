@@ -978,6 +978,45 @@ label.small {
   align-items: center;
   cursor: pointer;
 }
+.choice label[hidden] {
+  display: none;
+}
+.custom-url-card {
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.custom-url-card[hidden] {
+  display: none;
+}
+.custom-url-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.custom-url-name {
+  margin: 0;
+  font: 700 14px var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.custom-url-value {
+  margin: 0 0 8px;
+  font: 13px / 1.45 var(--mono);
+  color: var(--ink);
+  word-break: break-all;
+}
+.custom-url-card .note {
+  margin: 0;
+}
+.custom-url-card .note[hidden] {
+  display: none;
+}
 .field-label {
   display: block;
   margin-bottom: 6px;
@@ -6085,12 +6124,195 @@ dialog.modal.app-detail-modal {
   word-break: break-all;
 }
 
+.diagnostics-panel {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.diagnostics-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 11px 14px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--ink);
+  list-style: none;
+}
+
+.diagnostics-summary::-webkit-details-marker {
+  display: none;
+}
+
+.diagnostics-summary::before {
+  content: "▸";
+  display: inline-block;
+  margin-right: 6px;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.diagnostics-panel[open] > .diagnostics-summary::before {
+  transform: rotate(90deg);
+}
+
+.diagnostics-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 7px;
+}
+
+.diagnostics-summary-title {
+  margin-right: auto;
+}
+
+.diagnostics-summary-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.diagnostics-summary-meta {
+  font: 12px var(--mono);
+  color: var(--muted);
+}
+
+.diagnostics-bias-balanced {
+  border-color: var(--ok, var(--line));
+  color: var(--ok, var(--ink));
+}
+
+.diagnostics-bias-moderate {
+  border-color: var(--warn, var(--accent));
+  color: var(--warn, var(--ink));
+}
+
+.diagnostics-bias-high {
+  border-color: var(--danger, var(--accent));
+  color: var(--danger, var(--ink));
+}
+
+.diagnostics-body {
+  border-top: 1px solid var(--line);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.diagnostics-overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.diagnostics-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.diagnostics-overview-value {
+  font: 600 13px var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.diagnostics-detail {
+  margin: 0;
+}
+
+.diagnostics-notes {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.diagnostics-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.diagnostics-heading {
+  margin: 0;
+  font-size: 14px;
+}
+
+.diagnostics-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.diagnostics-table-wrap:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.diagnostics-table {
+  width: 100%;
+  border-collapse: collapse;
+  font: 12.5px var(--mono);
+}
+
+.diagnostics-table th,
+.diagnostics-table td {
+  padding: 7px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.diagnostics-table thead th {
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--bg);
+}
+
+.diagnostics-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.diagnostics-more-row td {
+  font-family: var(--sans);
+  color: var(--muted);
+  font-style: italic;
+}
+
+.diagnostics-rfraw-note {
+  margin: 0;
+}
+
+.diagnostics-rfraw-note[hidden] {
+  display: none;
+}
+
 @media (max-width: 640px) {
   .plotter-stage {
     height: 165px;
   }
 
-  .slicer-fields {
+  .slicer-fields,
+  .diagnostics-overview {
     grid-template-columns: minmax(0, 1fr);
   }
 }

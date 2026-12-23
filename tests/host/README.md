@@ -40,6 +40,7 @@ and runs one test; a non-zero exit means it failed.
 | `nfc_iso14443_3a_poller` | ISO 14443-3A poller cascade level and UID bounds in `iso14443_3a_poller_activate`: valid 4-, 7-, and 10-byte UIDs plus malformed 3-cascade `0x88` and 5-cascade overflow rejection (ASan and UBSan) |
 | `nfc_type_4_tag_write` | Type 4 Tag listener `UPDATE BINARY` NLEN header clamping, partial NLEN byte preservation, `ndef_max_len` bounds validation, `lc == 0` handling, multi-chunk NDEF writes, and `ndef_write_lock` enforcement in `type_4_tag_listener_i.c` (ASan and UBSan) |
 | `emv_tlv` | EMV NFC TLV parser and poller bounds, length, recursion depth, PDOL, AFL, and transaction log checks in `lib/nfc/protocols/emv/emv_poller_i.c` (ASan and UBSan) |
+| `browser_archive_move` | Shallow `INIT_MOVE`/`MOVE`/`SWAP` hooks, `push_move` ownership transfer, and `selected` `FuriString` cleanup in `file_browser.c`, `archive_files.h`, and `archive_browser.c`: sort order parity, custom icon integrity, zero leaks across repeated 220-item directory opens, zero swap/move heap allocations via linker wrapping, and 220-item before/after benchmark (ASan and UBSan) |
 
 Run them all with `./fbt test_host` (`ARGS="host_auth"` for one) or
 `tests/host/run.sh [name...]`. Needs `gcc`, Python 3 with `cryptography`

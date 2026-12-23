@@ -214,11 +214,16 @@ export async function installPack(
   let backupCreated = false;
   try {
     onStage("Uploading to Flipper…", 0);
-    await session.writeFile(tmpPath, bytes, (sent, total) => {
-      const pct = total ? Math.min(100, Math.round((sent / total) * 100)) : 100;
-      onProgress("upload", sent, total, pct);
-    });
     uploaded = true;
+    await session.writeFile(
+      tmpPath,
+      bytes,
+      (sent, total) => {
+        const pct = total ? Math.min(100, Math.round((sent / total) * 100)) : 100;
+        onProgress("upload", sent, total, pct);
+      },
+      { signal },
+    );
     throwIfAborted(signal);
 
     await session.deletePath(stageDir, { recursive: true });

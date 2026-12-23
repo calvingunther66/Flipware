@@ -20,9 +20,10 @@
 #include <gui/modules/byte_input.h>
 #include <gui/modules/text_box.h>
 #include <gui/modules/widget.h>
+#include <gui/modules/variable_item_list.h>
 #include "views/dict_attack.h"
 #include "views/detect_reader.h"
-#include "views/dict_attack.h"
+#include "nfc_settings.h"
 
 #include <nfc/scenes/nfc_scene.h>
 #include "helpers/nfc_detected_protocols.h"
@@ -160,8 +161,11 @@ struct NfcApp {
     ByteInput* byte_input;
     TextBox* text_box;
     Widget* widget;
+    VariableItemList* variable_item_list;
     DetectReader* detect_reader;
     DictAttack* dict_attack;
+
+    NfcSettings* settings;
 
     Nfc* nfc;
     NfcPoller* poller;
@@ -199,6 +203,7 @@ typedef enum {
     NfcViewByteInput,
     NfcViewTextBox,
     NfcViewWidget,
+    NfcViewVariableItemList,
     NfcViewDictAttack,
     NfcViewDetectReader,
 } NfcView;

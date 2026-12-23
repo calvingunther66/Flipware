@@ -43,6 +43,17 @@ export class RpcError extends Error {
 // and RPC are closed while it is), or another program has the port.
 export class NoCliError extends Error {}
 
+function createAbortError(signal) {
+  const reason = signal?.reason;
+  if (reason && reason.name === "AbortError") return reason;
+  if (typeof DOMException === "function") {
+    return new DOMException("Operation cancelled.", "AbortError");
+  }
+  const err = new Error("Operation cancelled.");
+  err.name = "AbortError";
+  return err;
+}
+
 const PROMPT = new TextEncoder().encode(">:");
 const ECHO = new TextEncoder().encode("start_rpc_session");
 
@@ -75,6 +86,7 @@ export class RpcSession {
     this.buf = new Uint8Array(0);
     this.nextId = 1;
     this.pending = new Map(); // commandId -> { parts, resolve, reject, timer, name }
+    this.draining = new Set(); // aborted streaming commandIds whose trailing frames are discarded
     this.screenFrameListeners = new Set();
     this.closed = false;
     this.t.onData((d) => this._onData(d));
@@ -86,6 +98,7 @@ export class RpcSession {
   _fail(err) {
     if (this.closed) return;
     this.closed = true;
+    this.draining.clear();
     for (const [id, p] of this.pending) {
       clearTimeout(p.timer);
       p.reject(err);
@@ -121,6 +134,23 @@ export class RpcSession {
   }
 
   _dispatch(msg) {
+    if (this.draining.has(msg.commandId)) {
+      if (!msg.hasNext || msg.commandStatus) {
+        this.draining.delete(msg.commandId);
+      }
+      // Refresh inactivity timers on queued commands while firmware finishes
+      // draining trailing frames from an aborted read.
+      for (const [pendingId, pending] of this.pending) {
+        if (pending.timeoutMs && pending.timer) {
+          clearTimeout(pending.timer);
+          pending.timer = setTimeout(() => {
+            this.pending.delete(pendingId);
+            pending.reject(new Error(`${pending.name}: the Flipper did not answer`));
+          }, pending.timeoutMs);
+        }
+      }
+      return;
+    }
     const p = this.pending.get(msg.commandId);
     if (!p) {
       if (msg.type === "guiScreenFrame" && !msg.commandStatus && msg.content) {
@@ -139,8 +169,17 @@ export class RpcSession {
       p.reject(new RpcError(p.name, msg.commandStatus, msg));
       return;
     }
-    if (p.onPart) p.onPart(msg);
-    else p.parts.push(msg);
+    if (p.onPart) {
+      p.onPart(msg);
+      if (this.pending.get(msg.commandId) !== p) {
+        if (this.draining.has(msg.commandId) && (!msg.hasNext || msg.commandStatus)) {
+          this.draining.delete(msg.commandId);
+        }
+        return;
+      }
+    } else {
+      p.parts.push(msg);
+    }
     if (!msg.hasNext) {
       this._settle(msg.commandId);
       p.resolve(p.parts);
@@ -207,25 +246,51 @@ export class RpcSession {
     await this.ping();
   }
 
-  request(type, args = {}, { timeout, onPart } = {}) {
+  request(type, args = {}, { timeout, onPart, signal = null, drainOnAbort = false } = {}) {
     if (this.closed) return Promise.reject(new Error("The connection is closed"));
+    if (signal?.aborted) return Promise.reject(createAbortError(signal));
     const commandId = this.nextId++;
     const timeoutMs = timeout || this.timeout;
     return new Promise((resolve, reject) => {
+      let onAbort = null;
+      const cleanupAbort = () => {
+        if (signal && onAbort) {
+          signal.removeEventListener("abort", onAbort);
+          onAbort = null;
+        }
+      };
       const timer = setTimeout(() => {
+        cleanupAbort();
         this.pending.delete(commandId);
         reject(new Error(`${type}: the Flipper did not answer`));
       }, timeoutMs);
       this.pending.set(commandId, {
         parts: [],
-        resolve,
-        reject,
+        resolve: (val) => {
+          cleanupAbort();
+          resolve(val);
+        },
+        reject: (err) => {
+          cleanupAbort();
+          reject(err);
+        },
         timer,
         timeoutMs,
         onPart,
         name: type,
       });
+      if (signal) {
+        onAbort = () => {
+          if (!this.pending.has(commandId)) return;
+          this._settle(commandId);
+          cleanupAbort();
+          if (drainOnAbort) this.draining.add(commandId);
+          reject(createAbortError(signal));
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
       this.t.write(encodeMain({ commandId, type, args })).catch((e) => {
+        cleanupAbort();
         this._settle(commandId);
         reject(e);
       });
@@ -316,7 +381,9 @@ export class RpcSession {
   }
 
   // Read a whole file into a Uint8Array.
-  async readFile(path, onProgress = () => {}) {
+  async readFile(path, onProgress = () => {}, { signal = null } = {}) {
+    if (signal?.aborted) throw createAbortError(signal);
+    const progress = typeof onProgress === "function" ? onProgress : () => {};
     const chunks = [];
     let total = 0;
     await this.request(
@@ -324,16 +391,20 @@ export class RpcSession {
       { path },
       {
         timeout: 60000,
+        signal,
+        drainOnAbort: true,
         onPart: (msg) => {
+          if (signal?.aborted) return;
           const data = msg.content && msg.content.file && msg.content.file.data;
           if (data && data.length) {
             chunks.push(data);
             total += data.length;
           }
-          onProgress(total);
+          progress(total);
         },
       },
     );
+    if (signal?.aborted) throw createAbortError(signal);
     const out = new Uint8Array(total);
     let off = 0;
     for (const c of chunks) {
@@ -470,8 +541,10 @@ export class RpcSession {
 
   // Write a whole file. The Flipper answers once, after the last chunk, or
   // early with an error; an early error stops the write.
-  async writeFile(path, data, onProgress = () => {}) {
+  async writeFile(path, data, onProgress = () => {}, { signal = null } = {}) {
     if (this.closed) throw new Error("The connection is closed");
+    if (signal?.aborted) throw createAbortError(signal);
+    const progress = typeof onProgress === "function" ? onProgress : () => {};
     const commandId = this.nextId++;
     const total = data.length;
     const done = new Promise((resolve, reject) => {
@@ -483,11 +556,19 @@ export class RpcSession {
         name: "storageWriteRequest " + path,
       });
     });
+    // The answer may already be an error; it is handled by the await below.
+    done.catch(() => {});
     // Send the chunks in batches: fewer serial writes, same bytes.
     const BATCH = 16;
     let off = 0;
     let lastSent = false;
+    let sentAny = false;
+    let aborted = false;
     while (!lastSent) {
+      if (signal?.aborted) {
+        aborted = true;
+        break;
+      }
       const msgs = [];
       for (let i = 0; i < BATCH && !lastSent; i++) {
         const chunk = data.subarray(off, off + CHUNK);
@@ -511,11 +592,43 @@ export class RpcSession {
         out.set(m, o);
         o += m.length;
       }
-      await this.t.write(out);
-      onProgress(off, total);
+      try {
+        await this.t.write(out);
+      } catch (e) {
+        this._settle(commandId);
+        throw e;
+      }
+      sentAny = true;
+      progress(off, total);
       // An error answer ends the command on the Flipper; sending more chunks
       // would start the file again, so stop here.
       if (!this.pending.has(commandId)) break;
+    }
+    if (aborted) {
+      if (sentAny && !lastSent && this.pending.has(commandId) && !this.closed) {
+        const closeFrame = encodeMain({
+          commandId,
+          hasNext: false,
+          type: "storageWriteRequest",
+          args: { path, data: new Uint8Array(0) },
+        });
+        try {
+          await this.t.write(closeFrame);
+          const p = this.pending.get(commandId);
+          if (p) {
+            p.timer = setTimeout(() => {
+              this.pending.delete(commandId);
+              p.reject(new Error(`Writing ${path}: the Flipper did not answer`));
+            }, this.timeout);
+          }
+          await done;
+        } catch {
+          this._settle(commandId);
+        }
+      } else {
+        this._settle(commandId);
+      }
+      throw createAbortError(signal);
     }
     const p = this.pending.get(commandId);
     if (p) {
@@ -524,8 +637,6 @@ export class RpcSession {
         p.reject(new Error(`Writing ${path}: the Flipper did not answer`));
       }, this.timeout);
     }
-    // The answer may already be an error; it is handled by the await below.
-    done.catch(() => {});
     await done;
   }
 
