@@ -56,6 +56,9 @@ typedef enum {
         (1U << 12), /**< User has requested to abort current operation. */
     FuriHalNfcEventListenerTick =
         (1U << 13), /**< Time to transmit again, for a technology that talks unprompted. */
+    FuriHalNfcEventListenerRxPassive =
+        (1U
+         << 14), /**< Unanswered reader frame received while listener is in Sense/Sleep state. */
 } FuriHalNfcEvent;
 
 /**
@@ -470,6 +473,17 @@ FuriHalNfcError furi_hal_nfc_iso14443a_listener_tx_custom_parity(
     const uint8_t* tx_data,
     const uint8_t* tx_parity,
     size_t tx_bits);
+
+/**
+ * @brief Configure ISO14443-3A listener trace capture options.
+ *
+ * When enable is false, passive unanswered frame capture and raw RX parity capture are disabled
+ * with zero runtime overhead.
+ *
+ * @param[in] enable true to capture unanswered reader frames in Sense/Sleep states.
+ * @param[in] raw_rx_parity true to enable ST25R3916 no_rx_par while active to capture raw RX parity bits.
+ */
+void furi_hal_nfc_iso14443a_listener_set_trace(bool enable, bool raw_rx_parity);
 
 /** Send ISO15693 SOF in listener mode
  *

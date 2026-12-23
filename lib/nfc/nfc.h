@@ -459,6 +459,54 @@ void nfc_felica_listener_timer_anticol_stop(Nfc* instance);
  */
 NfcError nfc_texkom_poller_rx(Nfc* instance, BitBuffer* rx_buffer);
 
+/******************* Emulation trace API *******************/
+
+/**
+ * @brief Enumeration of emulation trace capture modes.
+ */
+typedef enum {
+    NfcTraceModeOff = 0, /**< Emulation tracing disabled (default). */
+    NfcTraceModeOn, /**< Capture reader and tag frames without raw RX parity. */
+    NfcTraceModeWithParity, /**< Capture reader and tag frames with raw RX/TX parity bits. */
+
+    NfcTraceModeNum, /**< Trace modes count. Internal use. */
+} NfcTraceMode;
+
+/**
+ * @brief Callback invoked synchronously from the NFC worker for each traced listener frame.
+ *
+ * Implementations must be non-blocking and perform no SD card I/O (e.g. append to a RAM buffer).
+ *
+ * @param[in] is_response true for tag TX frames, false for reader RX frames.
+ * @param[in] bits frame length in bits (may be a partial byte, e.g. 7-bit short frame).
+ * @param[in] data pointer to frame bytes ((bits + 7) / 8 bytes).
+ * @param[in] parity pointer to LSB-first bit-packed parity bytes, or NULL if not captured.
+ * @param[in,out] context user-provided context pointer.
+ */
+typedef void (*NfcTraceCallback)(
+    bool is_response,
+    size_t bits,
+    const uint8_t* data,
+    const uint8_t* parity,
+    void* context);
+
+/**
+ * @brief Configure emulation trace capture mode and callback for an Nfc instance.
+ *
+ * Must be called while the Nfc instance is idle. Setting NfcTraceModeOff or a NULL callback
+ * disables trace capture and HAL passive/parity capture hooks.
+ *
+ * @param[in,out] instance pointer to the Nfc instance.
+ * @param[in] mode desired emulation trace mode.
+ * @param[in] callback callback invoked for each captured frame, or NULL to disable.
+ * @param[in,out] context user-provided context pointer passed to callback.
+ */
+void nfc_set_trace_callback(
+    Nfc* instance,
+    NfcTraceMode mode,
+    NfcTraceCallback callback,
+    void* context);
+
 #ifdef __cplusplus
 }
 #endif

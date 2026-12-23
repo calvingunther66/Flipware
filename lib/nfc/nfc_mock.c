@@ -549,4 +549,15 @@ NfcError nfc_texkom_poller_rx(Nfc* instance, BitBuffer* rx_buffer) {
     return NfcErrorTimeout;
 }
 
+void nfc_set_trace_callback(
+    Nfc* instance,
+    NfcTraceMode mode,
+    NfcTraceCallback callback,
+    void* context) {
+    UNUSED(instance);
+    UNUSED(mode);
+    UNUSED(callback);
+    UNUSED(context);
+}
+
 #endif

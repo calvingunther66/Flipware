@@ -37,6 +37,7 @@
 #include "helpers/nfc_supported_cards.h"
 #include "helpers/felica_auth.h"
 #include "helpers/slix_unlock.h"
+#include "helpers/nfc_trace_export.h"
 
 #include <flipper_application/plugins/composite_resolver.h>
 #include <loader/loader.h>
@@ -192,6 +193,8 @@ struct NfcApp {
     FuriTimer* timer;
 
     bool fav_timeout;
+    NfcTraceMode emu_trace_mode;
+    NfcTrace* emu_trace;
 };
 
 typedef enum {
