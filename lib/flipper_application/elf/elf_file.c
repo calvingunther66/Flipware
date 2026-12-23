@@ -9,6 +9,7 @@
 #define TAG "Elf"
 
 #define ELF_NAME_BUFFER_LEN        32
+#define ELF_MAX_SECTION_ALIGN      1024U
 #define SECTION_OFFSET(e, n)       ((e)->section_table + (n) * sizeof(Elf32_Shdr))
 #define IS_FLAGS_SET(v, m)         (((v) & (m)) == (m))
 #define RESOLVER_THREAD_YIELD_STEP 30
@@ -104,6 +105,7 @@ static bool elf_read_string_from_offset(ELFFile* elf, off_t offset, FuriString* 
 
         while(true) {
             size_t read = storage_file_read(elf->fd, buffer, ELF_NAME_BUFFER_LEN);
+            buffer[read] = 0;
             furi_string_cat(name, buffer);
             if(strlen(buffer) < ELF_NAME_BUFFER_LEN) {
                 result = true;
@@ -245,7 +247,7 @@ typedef struct ELFTrampolineSlab {
 } ELFTrampolineSlab;
 
 static void* elf_try_malloc(size_t size) {
-    if(size == 0) return NULL;
+    if(size == 0 || size > SIZE_MAX - 64U) return NULL;
     furi_kernel_lock();
     void* ptr = (memmgr_heap_get_max_free_block() >= size + 64U) ? malloc(size) : NULL;
     furi_kernel_unlock();
@@ -414,7 +416,12 @@ static bool elf_relocate_symbol(ELFFile* elf, Elf32_Addr relAddr, int type, Elf3
 }
 
 static bool elf_relocate(ELFFile* elf, ELFSection* s) {
-    if(s->data) {
+    if(!s->data || s->size < sizeof(uint32_t)) {
+        FURI_LOG_E(TAG, "Section not loaded or too small for relocation");
+        return false;
+    }
+
+    {
         Elf32_Rel rel;
         size_t relEntries = s->rel_count;
         size_t relCount;
@@ -435,6 +442,16 @@ static bool elf_relocate(ELFFile* elf, ELFSection* s) {
                 FURI_LOG_E(TAG, "  reloc read fail");
                 furi_string_free(symbol_name);
                 return false;
+            }
+
+            if(rel.r_offset > s->size - sizeof(uint32_t)) {
+                FURI_LOG_E(
+                    TAG,
+                    "  Relocation offset 0x%08lX out of section bounds (size %lu)",
+                    (unsigned long)rel.r_offset,
+                    (unsigned long)s->size);
+                relocate_result = false;
+                continue;
             }
 
             Elf32_Addr symAddr;
@@ -481,11 +498,7 @@ static bool elf_relocate(ELFFile* elf, ELFSection* s) {
         furi_string_free(symbol_name);
 
         return relocate_result;
-    } else {
-        FURI_LOG_D(TAG, "Section not loaded");
     }
-
-    return false;
 }
 
 /**************************************************************************************************/
@@ -537,7 +550,21 @@ static ELFLoadSectionResult
         return ELFLoadSectionResultSuccess;
     }
 
-    size_t safe_size = section_header->sh_size + 1024;
+    const size_t max_section_size = MIN((size_t)UINT32_MAX, SIZE_MAX) - 1024U;
+    if(section_header->sh_size > max_section_size) {
+        FURI_LOG_E(TAG, "Section size %lu too large", (unsigned long)section_header->sh_size);
+        return ELFLoadSectionResultNoMemory;
+    }
+
+    size_t alignment = section_header->sh_addralign;
+    if(alignment == 0) {
+        alignment = sizeof(void*);
+    } else if(alignment > ELF_MAX_SECTION_ALIGN || (alignment & (alignment - 1)) != 0) {
+        FURI_LOG_E(TAG, "Invalid section alignment %zu", alignment);
+        return ELFLoadSectionResultError;
+    }
+
+    size_t safe_size = (size_t)section_header->sh_size + 1024U;
 
     furi_kernel_lock();
 
@@ -547,7 +574,12 @@ static ELFLoadSectionResult
         return ELFLoadSectionResultNoMemory;
     }
 
-    section->data = aligned_malloc(section_header->sh_size, section_header->sh_addralign);
+    section->data = aligned_malloc(section_header->sh_size, alignment);
+    if(!section->data) {
+        furi_kernel_unlock();
+        FURI_LOG_E(TAG, "Failed to allocate section data");
+        return ELFLoadSectionResultNoMemory;
+    }
     section->size = section_header->sh_size;
 
     furi_kernel_unlock();
@@ -779,6 +811,12 @@ static bool fast_rel_read(FastRelReader* r, void* out, size_t size) {
 }
 
 static bool elf_relocate_fast(ELFFile* elf, ELFSection* s) {
+    if(!s->data || s->size < sizeof(uint32_t)) {
+        FURI_LOG_E(TAG, "Section not loaded or too small for fast relocation");
+        s->fast_rel_size = 0;
+        return false;
+    }
+
     uint8_t* buffer = elf_try_malloc(FAST_REL_BUFFER_SIZE);
     if(!buffer) {
         FURI_LOG_E(TAG, "Not enough memory for fast relocation buffer");
@@ -831,10 +869,10 @@ static bool elf_relocate_fast(ELFFile* elf, ELFSection* s) {
                 hash_or_section_index,
                 offsets_count);
 
-            Elf32_Addr address = 0;
+            Elf32_Addr address = ELF_INVALID_ADDRESS;
             if(is_section) {
                 ELFSection* symSec = elf_section_of(elf, hash_or_section_index);
-                if(symSec) {
+                if(symSec && symSec->data) {
                     address = ((Elf32_Addr)symSec->data) + section_value;
                 }
             } else {
@@ -842,29 +880,48 @@ static bool elf_relocate_fast(ELFFile* elf, ELFSection* s) {
             }
 
             if(address == ELF_INVALID_ADDRESS) {
-                FuriString* symbol_name = furi_string_alloc();
-                if(elf_file_find_string_by_hash(elf, hash_or_section_index, symbol_name)) {
+                if(is_section) {
                     FURI_LOG_E(
                         TAG,
-                        "Failed to resolve address for symbol %s (hash %lX)",
-                        furi_string_get_cstr(symbol_name),
-                        hash_or_section_index);
+                        "Failed to resolve address for section index %lu",
+                        (unsigned long)hash_or_section_index);
                 } else {
-                    FURI_LOG_E(
-                        TAG,
-                        "Failed to resolve address for hash %lX (string not found)",
-                        hash_or_section_index);
+                    FuriString* symbol_name = furi_string_alloc();
+                    if(elf_file_find_string_by_hash(elf, hash_or_section_index, symbol_name)) {
+                        FURI_LOG_E(
+                            TAG,
+                            "Failed to resolve address for symbol %s (hash %lX)",
+                            furi_string_get_cstr(symbol_name),
+                            hash_or_section_index);
+                    } else {
+                        FURI_LOG_E(
+                            TAG,
+                            "Failed to resolve address for hash %lX (string not found)",
+                            hash_or_section_index);
+                    }
+                    furi_string_free(symbol_name);
                 }
-                furi_string_free(symbol_name);
                 no_errors = false;
             }
 
             for(uint32_t j = 0; j < offsets_count; j++) {
                 uint32_t offset = 0;
                 if(!fast_rel_read(r, &offset, 3)) break;
+                offset &= 0x00FFFFFFU;
+                if(offset > s->size - sizeof(uint32_t)) {
+                    FURI_LOG_E(
+                        TAG,
+                        "Fast relocation offset 0x%06lX out of section bounds (size %lu)",
+                        (unsigned long)offset,
+                        (unsigned long)s->size);
+                    no_errors = false;
+                    continue;
+                }
                 if(address != ELF_INVALID_ADDRESS) {
-                    Elf32_Addr relAddr = ((Elf32_Addr)s->data) + (offset & 0x00FFFFFF);
-                    elf_relocate_symbol(elf, relAddr, type, address);
+                    Elf32_Addr relAddr = ((Elf32_Addr)s->data) + offset;
+                    if(!elf_relocate_symbol(elf, relAddr, type, address)) {
+                        no_errors = false;
+                    }
                 }
             }
             if(r->error) break;

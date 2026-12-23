@@ -13,19 +13,8 @@ static inline void furi_delay_tick(uint32_t ticks) {
     (void)ticks;
 }
 
-static inline void* aligned_malloc(size_t size, size_t alignment) {
-    if(alignment < sizeof(void*)) alignment = sizeof(void*);
-    size_t rounded = (size + alignment - 1) & ~(alignment - 1);
-    if(rounded == 0) rounded = alignment;
-    void* ptr = NULL;
-    if(posix_memalign(&ptr, alignment, rounded) != 0) return NULL;
-    memset(ptr, 0, size);
-    return ptr;
-}
-
-static inline void aligned_free(void* ptr) {
-    free(ptr);
-}
+void* aligned_malloc(size_t size, size_t alignment);
+void aligned_free(void* ptr);
 
 static inline FuriThread* furi_thread_alloc_ex(
     const char* name,
