@@ -100,11 +100,15 @@ void bit_buffer_copy_bytes_with_parity(BitBuffer* buf, const uint8_t* data, size
     size_t bits_processed = 0;
     size_t curr_byte = 0;
 
-    if(size_bits < BITS_IN_BYTE + 1) {
+    if(size_bits == 0) {
+        buf->size_bits = 0;
+    } else if(size_bits < BITS_IN_BYTE + 1) {
+        furi_check(buf->capacity_bytes >= 1);
         buf->size_bits = size_bits;
         buf->data[0] = data[0];
     } else {
         furi_check(size_bits % (BITS_IN_BYTE + 1) == 0);
+        furi_check(buf->capacity_bytes >= size_bits / (BITS_IN_BYTE + 1));
         while(bits_processed < size_bits) {
             buf->data[curr_byte] = data[bits_processed / BITS_IN_BYTE] >>
                                    (bits_processed % BITS_IN_BYTE);
