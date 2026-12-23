@@ -588,14 +588,28 @@ static bool ndef_parse_wifi(Ndef* ndef, size_t pos, size_t len) {
 
 // ---=== ndef layout parsing ===---
 
+// NFC Forum SmartPoster RTD defines a single level of contained records.
+#define NDEF_MAX_SMART_POSTER_DEPTH (1U)
+
+static inline bool ndef_type_equals(const char* type, uint8_t type_len, const char* expected) {
+    const size_t expected_len = strlen(expected);
+    return type_len == expected_len && memcmp(type, expected, expected_len) == 0;
+}
+
 bool ndef_parse_record(
     Ndef* ndef,
     size_t pos,
     size_t len,
     NdefTnf tnf,
     const char* type,
-    uint8_t type_len);
-bool ndef_parse_message(Ndef* ndef, size_t pos, size_t len, size_t message_num, bool smart_poster);
+    uint8_t type_len,
+    uint8_t smart_poster_depth);
+bool ndef_parse_message(
+    Ndef* ndef,
+    size_t pos,
+    size_t len,
+    size_t message_num,
+    uint8_t smart_poster_depth);
 size_t ndef_parse_tlv(Ndef* ndef, size_t pos, size_t len, size_t already_parsed);
 
 bool ndef_parse_record(
@@ -604,7 +618,8 @@ bool ndef_parse_record(
     size_t len,
     NdefTnf tnf,
     const char* type,
-    uint8_t type_len) {
+    uint8_t type_len,
+    uint8_t smart_poster_depth) {
     FURI_LOG_D(TAG, "payload type: %.*s len: %hu pos: %zu", type_len, type, len, pos);
     if(!len) {
         furi_string_cat(ndef->output, "Empty\n");
@@ -613,12 +628,16 @@ bool ndef_parse_record(
 
     switch(tnf) {
     case NdefTnfWellKnownType:
-        if(strncmp("Sp", type, type_len) == 0) {
+        if(ndef_type_equals(type, type_len, "Sp")) {
+            if(smart_poster_depth >= NDEF_MAX_SMART_POSTER_DEPTH) {
+                FURI_LOG_W(TAG, "SmartPoster recursion depth limit exceeded");
+                return false;
+            }
             furi_string_cat(ndef->output, "SmartPoster\nContained records below\n\n");
-            return ndef_parse_message(ndef, pos, len, 0, true);
-        } else if(strncmp("U", type, type_len) == 0) {
+            return ndef_parse_message(ndef, pos, len, 0, smart_poster_depth + 1);
+        } else if(ndef_type_equals(type, type_len, "U")) {
             return ndef_parse_uri(ndef, pos, len);
-        } else if(strncmp("T", type, type_len) == 0) {
+        } else if(ndef_type_equals(type, type_len, "T")) {
             return ndef_parse_text(ndef, pos, len);
         }
         // Dump data without parsing
@@ -628,11 +647,11 @@ bool ndef_parse_record(
         return true;
 
     case NdefTnfMediaType:
-        if(strncmp("application/vnd.bluetooth.ep.oob", type, type_len) == 0) {
+        if(ndef_type_equals(type, type_len, "application/vnd.bluetooth.ep.oob")) {
             return ndef_parse_bt(ndef, pos, len);
-        } else if(strncmp("text/vcard", type, type_len) == 0) {
+        } else if(ndef_type_equals(type, type_len, "text/vcard")) {
             return ndef_parse_vcard(ndef, pos, len);
-        } else if(strncmp("application/vnd.wfa.wsc", type, type_len) == 0) {
+        } else if(ndef_type_equals(type, type_len, "application/vnd.wfa.wsc")) {
             return ndef_parse_wifi(ndef, pos, len);
         }
         // Dump data without parsing
@@ -659,7 +678,14 @@ bool ndef_parse_record(
 
 // NDEF message structure:
 // https://docs.nordicsemi.com/bundle/ncs-latest/page/nrf/protocols/nfc/index.html#ndef_message_and_record_format
-bool ndef_parse_message(Ndef* ndef, size_t pos, size_t len, size_t message_num, bool smart_poster) {
+bool ndef_parse_message(
+    Ndef* ndef,
+    size_t pos,
+    size_t len,
+    size_t message_num,
+    uint8_t smart_poster_depth) {
+    if(smart_poster_depth > NDEF_MAX_SMART_POSTER_DEPTH) return false;
+    const bool smart_poster = smart_poster_depth > 0;
     size_t end = pos + len;
 
     size_t record_num = 0;
@@ -729,7 +755,14 @@ bool ndef_parse_message(Ndef* ndef, size_t pos, size_t len, size_t message_num, 
         } else {
             furi_string_cat_printf(ndef->output, "\e*> M%zu-R%zu: ", message_num, record_num);
         }
-        if(!ndef_parse_record(ndef, pos, payload_len, flags_tnf.type_name_format, type, type_len)) {
+        if(!ndef_parse_record(
+               ndef,
+               pos,
+               payload_len,
+               flags_tnf.type_name_format,
+               type,
+               type_len,
+               smart_poster_depth)) {
             if(type_was_allocated) free(type);
             return false;
         }
@@ -797,8 +830,7 @@ size_t ndef_parse_tlv(Ndef* ndef, size_t pos, size_t len, size_t already_parsed)
                 break;
             }
 
-            if(!ndef_parse_message(ndef, pos, len, ++message_num + already_parsed, false))
-                return 0;
+            if(!ndef_parse_message(ndef, pos, len, ++message_num + already_parsed, 0)) return 0;
             pos += len;
 
             break;
@@ -1079,7 +1111,7 @@ static bool ndef_t4t_parse(const NfcDevice* device, FuriString* parsed_data) {
                 .size = data_size,
             },
     };
-    size_t parsed = ndef_parse_message(&ndef, data_start, data_size - data_start, 1, false);
+    size_t parsed = ndef_parse_message(&ndef, data_start, data_size - data_start, 1, 0);
 
     if(parsed) {
         furi_string_trim(parsed_data, "\n");

@@ -62,6 +62,9 @@ FuriHalNfcEvent furi_hal_nfc_wait_event_common(uint32_t timeout_ms) {
             if(irq & ST25R3916_IRQ_MASK_RXE) {
                 event |= FuriHalNfcEventRxEnd;
             }
+            if(irq & ST25R3916_IRQ_MASK_RXE_PTA) {
+                event |= FuriHalNfcEventListenerRxPassive;
+            }
             if(irq & ST25R3916_IRQ_MASK_COL) {
                 event |= FuriHalNfcEventCollision;
             }

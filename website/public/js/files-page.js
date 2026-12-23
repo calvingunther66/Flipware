@@ -21,6 +21,8 @@ import {
 } from "./flipper/packs.js";
 import {
   transferFocus,
+  setDisabledWithFocus,
+  setHiddenWithFocus,
   captureFocusKey,
   restoreFocusKey,
   isFocusable,
@@ -360,19 +362,31 @@ function setEditorError(message, { link = null } = {}) {
   }
 }
 
+function cancelTransferFocusFallbacks() {
+  return [
+    firstInteractiveRowControl(),
+    activeRootButton(),
+    $("mkdir-btn"),
+    document.querySelector(".file-table-wrap"),
+    $("disconnect"),
+    $("connect"),
+    $("main"),
+  ];
+}
+
 function syncCancelTransferButton() {
   const btn = $("cancel-transfer-btn");
   if (!btn) return;
   const active = state.activeAbort;
   const progressWrap = $("progress");
   const show = Boolean(active && !active.locked && progressWrap && !progressWrap.hidden);
-  btn.hidden = !show;
+  setHiddenWithFocus(btn, !show, cancelTransferFocusFallbacks);
   if (!show) {
     btn.disabled = false;
     btn.textContent = "Cancel";
     return;
   }
-  btn.disabled = Boolean(active.cancelling);
+  setDisabledWithFocus(btn, Boolean(active.cancelling), cancelTransferFocusFallbacks);
   btn.textContent = active.cancelling ? "Cancelling…" : "Cancel";
 }
 
@@ -413,7 +427,7 @@ function setProgress(percent, stageText = "") {
   const wrap = $("progress");
   if (percent === null) {
     progressScheduler.cancel("transfer");
-    if (wrap) wrap.hidden = true;
+    if (wrap) setHiddenWithFocus(wrap, true, cancelTransferFocusFallbacks);
     const stage = $("stage");
     if (stage) stage.textContent = "";
     syncCancelTransferButton();
@@ -2841,7 +2855,7 @@ function init() {
     autoStream: false,
     keyboardOnlyWhenModalOpen: true,
     triggerBtn: liveScreenBtn,
-    fallbackFocusEl: $("connect"),
+    fallbackFocusEl: () => [$("disconnect"), $("connect")],
     isBusy: () => state.busy,
     log,
     onStateChange: refreshControls,

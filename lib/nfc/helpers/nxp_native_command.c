@@ -4,6 +4,8 @@
 
 #define TAG "NxpNativeCommand"
 
+#define NXP_NATIVE_COMMAND_MAX_ADDITIONAL_FRAMES (128U)
+
 Iso14443_4aError nxp_native_command_iso14443_4a_poller(
     Iso14443_4aPoller* iso14443_4a_poller,
     NxpNativeCommandStatus* status_code,
@@ -74,7 +76,15 @@ Iso14443_4aError nxp_native_command_iso14443_4a_poller(
             }
         }
 
+        size_t additional_frames = 0;
         while(*status_code == NXP_NATIVE_COMMAND_STATUS_ADDITIONAL_FRAME) {
+            if(additional_frames >= NXP_NATIVE_COMMAND_MAX_ADDITIONAL_FRAMES) {
+                FURI_LOG_W(TAG, "Too many frames");
+                *status_code = NXP_NATIVE_COMMAND_STATUS_LENGTH_ERROR;
+                break;
+            }
+            additional_frames++;
+
             bit_buffer_reset(rx_buffer);
             error = iso14443_4a_poller_send_block(iso14443_4a_poller, tx_buffer, rx_buffer);
 
@@ -87,25 +97,34 @@ Iso14443_4aError nxp_native_command_iso14443_4a_poller(
                                                  bit_buffer_get_size_bytes(result_buffer);
 
             if(command_mode == NxpNativeCommandModePlain) {
-                *status_code = rx_size >= 1 ? bit_buffer_get_byte(rx_buffer, 0) :
-                                              NXP_NATIVE_COMMAND_STATUS_LENGTH_ERROR;
-                if(rx_size <= rx_capacity_remaining + 1) {
-                    bit_buffer_append_right(result_buffer, rx_buffer, sizeof(uint8_t));
+                if(rx_size < sizeof(uint8_t)) {
+                    *status_code = NXP_NATIVE_COMMAND_STATUS_LENGTH_ERROR;
+                    break;
+                }
+                *status_code = bit_buffer_get_byte(rx_buffer, 0);
+                const size_t payload_size = rx_size - sizeof(uint8_t);
+                if(payload_size <= rx_capacity_remaining) {
+                    if(payload_size > 0) {
+                        bit_buffer_append_right(result_buffer, rx_buffer, sizeof(uint8_t));
+                    }
                 } else {
-                    FURI_LOG_W(TAG, "RX buffer overflow: ignoring %zu bytes", rx_size - 1);
+                    FURI_LOG_W(TAG, "RX buffer overflow: ignoring %zu bytes", payload_size);
                 }
             } else if(command_mode == NxpNativeCommandModeIsoWrapped) {
-                if(rx_size >= 2 &&
-                   bit_buffer_get_byte(rx_buffer, rx_size - 2) == NXP_NATIVE_COMMAND_ISO_SW1) {
-                    *status_code = bit_buffer_get_byte(rx_buffer, rx_size - 1);
-                } else {
+                if(rx_size < 2 * sizeof(uint8_t) ||
+                   bit_buffer_get_byte(rx_buffer, rx_size - 2) != NXP_NATIVE_COMMAND_ISO_SW1) {
                     *status_code = NXP_NATIVE_COMMAND_STATUS_LENGTH_ERROR;
+                    break;
                 }
-                if(rx_size <= rx_capacity_remaining + 2) {
-                    bit_buffer_set_size_bytes(rx_buffer, rx_size - 2);
-                    bit_buffer_append(result_buffer, rx_buffer);
+                *status_code = bit_buffer_get_byte(rx_buffer, rx_size - 1);
+                const size_t payload_size = rx_size - 2 * sizeof(uint8_t);
+                if(payload_size <= rx_capacity_remaining) {
+                    if(payload_size > 0) {
+                        bit_buffer_set_size_bytes(rx_buffer, payload_size);
+                        bit_buffer_append(result_buffer, rx_buffer);
+                    }
                 } else {
-                    FURI_LOG_W(TAG, "RX buffer overflow: ignoring %zu bytes", rx_size - 2);
+                    FURI_LOG_W(TAG, "RX buffer overflow: ignoring %zu bytes", payload_size);
                 }
             }
         }

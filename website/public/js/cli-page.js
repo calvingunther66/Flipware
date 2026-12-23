@@ -13,7 +13,7 @@ import {
   getCachedDeviceName,
   setCachedDeviceName,
 } from "./flipper/connection.js";
-import { transferFocus } from "./flipper/focus.js";
+import { transferFocus, setBusyButtonState } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
 import { initLogToolbar } from "./log-toolbar.js";
 import { Terminal } from "../vendor/xterm/xterm.mjs";
@@ -130,22 +130,35 @@ export function saveFontSize(size, storage = globalThis.localStorage) {
 }
 
 export function capDumpTail(text, maxBytes = MAX_DUMP_BYTES) {
-  if (!text) return "";
+  if (!text || !(maxBytes > 0)) return "";
   const str = String(text);
-  let tail = str.length > maxBytes ? str.slice(str.length - maxBytes) : str;
-  if (tail.length > 0 && tail.charCodeAt(0) >= 0xdc00 && tail.charCodeAt(0) <= 0xdfff) {
-    tail = tail.slice(1);
+  let bytes = 0;
+  let start = str.length;
+  for (let i = str.length - 1; i >= 0; i--) {
+    const code = str.charCodeAt(i);
+    let charBytes = 1;
+    let unitStart = i;
+    if (code <= 0x7f) {
+      charBytes = 1;
+    } else if (code <= 0x7ff) {
+      charBytes = 2;
+    } else if (code >= 0xdc00 && code <= 0xdfff && i > 0) {
+      const prev = str.charCodeAt(i - 1);
+      if (prev >= 0xd800 && prev <= 0xdbff) {
+        charBytes = 4;
+        unitStart = i - 1;
+        i--;
+      } else {
+        charBytes = 3;
+      }
+    } else {
+      charBytes = 3;
+    }
+    if (bytes + charBytes > maxBytes) break;
+    bytes += charBytes;
+    start = unitStart;
   }
-  const encoder = new TextEncoder();
-  if (encoder.encode(tail).byteLength <= maxBytes) return tail;
-  let lo = 0;
-  let hi = tail.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (encoder.encode(tail.slice(mid)).byteLength > maxBytes) lo = mid + 1;
-    else hi = mid;
-  }
-  tail = tail.slice(lo);
+  let tail = start === 0 ? str : str.slice(start);
   if (tail.length > 0 && tail.charCodeAt(0) >= 0xdc00 && tail.charCodeAt(0) <= 0xdfff) {
     tail = tail.slice(1);
   }
@@ -231,7 +244,10 @@ export function initCliPage(overrides = {}) {
     pendingRestoreDump: loadSessionDump(),
     restoredSession: false,
     hasSessionOutput: false,
+    scrollbackDirty: false,
     historyOpen: false,
+    historyDirty: true,
+    historyRenderedConnected: null,
     keyboardCaptured: false,
     logLines: [],
   };
@@ -289,7 +305,7 @@ export function initCliPage(overrides = {}) {
   }
 
   function persistScrollback() {
-    if (!state.hasSessionOutput || !state.serializeAddon) return;
+    if (!state.hasSessionOutput || !state.scrollbackDirty || !state.serializeAddon) return;
     try {
       const serialized = state.serializeAddon.serialize({
         excludeModes: true,
@@ -298,6 +314,7 @@ export function initCliPage(overrides = {}) {
       if (serialized && serialized.trim().length > 0) {
         saveSessionDump(serialized);
       }
+      state.scrollbackDirty = false;
     } catch (e) {
       log("warn", "Saving session scrollback failed: " + (e?.message || String(e)));
     }
@@ -393,8 +410,8 @@ export function initCliPage(overrides = {}) {
     const downloadBtn = $("btn-download");
     const clearBtn = $("btn-clear");
 
-    connectBtn.disabled = state.busy;
-    disconnectBtn.disabled = state.busy;
+    setBusyButtonState(connectBtn, state.busy);
+    setBusyButtonState(disconnectBtn, state.busy);
 
     if (connected) {
       connectedBar.hidden = false;
@@ -441,7 +458,12 @@ export function initCliPage(overrides = {}) {
     if (decBtn) decBtn.disabled = atMinFont;
     if (incBtn) incBtn.disabled = atMaxFont;
     updateInputHint();
-    renderHistoryMenu();
+    if (state.historyRenderedConnected !== connected) {
+      state.historyDirty = true;
+    }
+    if (state.historyOpen && state.historyDirty) {
+      renderHistoryMenu();
+    }
     renderDiagnosticLog();
   }
 
@@ -449,6 +471,9 @@ export function initCliPage(overrides = {}) {
     state.historyOpen = Boolean(open);
     const menu = $("history-menu");
     const btn = $("btn-history");
+    if (state.historyOpen && state.historyDirty) {
+      renderHistoryMenu();
+    }
     if (!state.historyOpen && menu) transferFocus(menu, btn);
     if (menu) menu.hidden = !state.historyOpen;
     if (btn) btn.setAttribute("aria-expanded", String(state.historyOpen));
@@ -459,6 +484,9 @@ export function initCliPage(overrides = {}) {
     const clearBtn = $("btn-history-clear");
     const historyBtn = $("btn-history");
     if (!listEl) return;
+    const connected = Boolean(state.session);
+    state.historyDirty = false;
+    state.historyRenderedConnected = connected;
     if (!state.history.length) {
       transferFocus(clearBtn, historyBtn);
       transferFocus(listEl, historyBtn);
@@ -473,7 +501,6 @@ export function initCliPage(overrides = {}) {
     transferFocus(listEl, historyBtn);
     listEl.innerHTML = "";
     if (clearBtn) clearBtn.disabled = false;
-    const connected = Boolean(state.session);
     for (const cmd of state.history) {
       const item = document.createElement("button");
       item.type = "button";
@@ -498,7 +525,11 @@ export function initCliPage(overrides = {}) {
     if (next !== state.history) {
       state.history = next;
       saveHistory(state.history);
-      renderHistoryMenu();
+      if (state.historyOpen) {
+        renderHistoryMenu();
+      } else {
+        state.historyDirty = true;
+      }
     }
   }
 
@@ -648,10 +679,12 @@ export function initCliPage(overrides = {}) {
       state.outputLineBuf = "";
       if (!state.restoredSession) {
         term.reset();
+        state.scrollbackDirty = false;
       }
       session.onData((text) => {
         const wasEmpty = !state.hasSessionOutput;
         state.hasSessionOutput = true;
+        state.scrollbackDirty = true;
         scanOutputForDeviceName(text);
         term.write(text);
         if (wasEmpty) refreshControls();
@@ -695,14 +728,29 @@ export function initCliPage(overrides = {}) {
   });
 
   async function disconnect({ quiet = false, userInitiated = false, manual = userInitiated } = {}) {
-    await connection.disconnect({
-      manual,
-      reason: manual ? "manual" : quiet ? "teardown" : "teardown",
-    });
-    if (!quiet && !manual) setStatus("Disconnected.");
+    if (state.busy || $("disconnect")?.getAttribute("aria-disabled") === "true") return;
+    state.busy = true;
+    refreshControls();
+    try {
+      await connection.disconnect({
+        manual,
+        reason: manual ? "manual" : quiet ? "teardown" : "teardown",
+      });
+      if (!quiet && !manual) setStatus("Disconnected.");
+    } finally {
+      state.busy = false;
+      refreshControls();
+    }
   }
 
   async function connect() {
+    if (
+      state.busy ||
+      connection.connecting ||
+      $("connect")?.getAttribute("aria-disabled") === "true"
+    ) {
+      return false;
+    }
     setStatus("");
     const res = await connection.connect();
     if (res.ok || res.cancelled) return res.ok;
@@ -787,7 +835,11 @@ export function initCliPage(overrides = {}) {
   $("btn-history-clear").addEventListener("click", () => {
     state.history = [];
     saveHistory(state.history);
-    renderHistoryMenu();
+    if (state.historyOpen) {
+      renderHistoryMenu();
+    } else {
+      state.historyDirty = true;
+    }
     announcePolite("Command history cleared.", { force: true });
   });
   document.addEventListener("click", (e) => {
@@ -815,6 +867,7 @@ export function initCliPage(overrides = {}) {
     state.hasSessionOutput = false;
     state.restoredSession = false;
     state.pendingRestoreDump = "";
+    state.scrollbackDirty = false;
     const restoreBtnEl = $("btn-restore-session");
     if (restoreBtnEl) {
       transferFocus(restoreBtnEl, $("btn-clear"));

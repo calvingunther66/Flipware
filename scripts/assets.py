@@ -331,6 +331,7 @@ class Main(App):
             if not self.args.fw_bundle:
                 icons_c.write("\n")
             else:
+                paths.sort(key=lambda item: item[1].lower())
                 icon_paths = "\n".join(
                     ICONS_TEMPLATE_C_ICON_PATH.format(name=name, path=path)
                     for name, path in paths

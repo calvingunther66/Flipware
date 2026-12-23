@@ -25,6 +25,9 @@ struct Storage {
     StorageData storage[STORAGE_COUNT];
     StorageSDGui sd_gui;
     FuriPubSub* pubsub;
+    uint32_t alias_cache_generation;
+    bool int_dir_exists;
+    FuriString* cached_apps_data_appid;
 };
 
 #ifdef __cplusplus

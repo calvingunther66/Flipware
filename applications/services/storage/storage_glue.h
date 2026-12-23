@@ -64,6 +64,7 @@ struct StorageData {
     StorageStatus status;
     StorageFileList_t files;
     uint32_t timestamp;
+    uint32_t mount_generation;
 };
 
 bool storage_has_file(const File* file, StorageData* storage_data);

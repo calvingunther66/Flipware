@@ -9,6 +9,7 @@
 // #include <lfrfid/tools/fsk_osc.h>
 
 #include "lfrfid_protocols.h"
+#include "../tools/lfrfid_manchester_helper.h"
 
 #define TAG "InstaFob"
 
@@ -28,6 +29,12 @@
     (1000000 / (LFRFID_FREQUENCY * 32 / 50 / INSTAFOB_CLOCK_PER_BIT))
 #define INSTAFOB_READ_JITTER_TIME_BASE (INSTAFOB_READ_SHORT_TIME_BASE * 40 / 100)
 // #define INSTAFOB_CHECK_AS_WE_GO 1
+
+static const LfrfidManchesterTiming protocol_insta_fob_manchester_timing =
+    LFRFID_MANCHESTER_TIMING_MAKE(
+        INSTAFOB_READ_SHORT_TIME_BASE,
+        INSTAFOB_READ_LONG_TIME_BASE,
+        INSTAFOB_READ_JITTER_TIME_BASE);
 
 typedef enum {
     ProtocolInstaFobSeqTermNone = 0,
@@ -102,28 +109,6 @@ static bool protocol_insta_fob_in_range(uint32_t value, uint32_t base, uint32_t 
     return (value > (base - jitter)) && (value < (base + jitter));
 }
 
-static ManchesterEvent protocol_insta_fob_manchester_event(bool level, uint32_t duration_us) {
-    ManchesterEvent event = ManchesterEventReset;
-
-    if(protocol_insta_fob_in_range(
-           duration_us, INSTAFOB_READ_SHORT_TIME_BASE, INSTAFOB_READ_JITTER_TIME_BASE)) {
-        if(!level) {
-            event = ManchesterEventShortHigh;
-        } else {
-            event = ManchesterEventShortLow;
-        }
-    } else if(protocol_insta_fob_in_range(
-                  duration_us, INSTAFOB_READ_LONG_TIME_BASE, INSTAFOB_READ_JITTER_TIME_BASE)) {
-        if(!level) {
-            event = ManchesterEventLongHigh;
-        } else {
-            event = ManchesterEventLongLow;
-        }
-    }
-
-    return event;
-}
-
 static bool protocol_insta_fob_is_sequence_terminator(uint32_t duration_us) {
     return protocol_insta_fob_in_range(
         duration_us, INSTAFOB_READ_SEQTERM_TIME_BASE, INSTAFOB_READ_JITTER_TIME_BASE);
@@ -134,7 +119,8 @@ static bool protocol_insta_fob_decoder_seq_terminator(
     bool level,
     uint32_t duration_us) {
     bool decoded_signal = false;
-    ManchesterEvent event = protocol_insta_fob_manchester_event(level, duration_us);
+    ManchesterEvent event = lfrfid_manchester_classify_event(
+        level, duration_us, &protocol_insta_fob_manchester_timing);
 
     if(level && protocol_insta_fob_is_sequence_terminator(duration_us)) {
         protocol->encoded_term_state = ProtocolInstaFobSeqTermS3;
@@ -180,7 +166,8 @@ static bool protocol_insta_fob_decoder_seq_terminator(
 
 bool protocol_insta_fob_decoder_feed(ProtocolInstaFob* protocol, bool level, uint32_t duration_us) {
     bool decoded_signal = false;
-    ManchesterEvent event = protocol_insta_fob_manchester_event(level, duration_us);
+    ManchesterEvent event = lfrfid_manchester_classify_event(
+        level, duration_us, &protocol_insta_fob_manchester_timing);
 
     if(protocol->encoded_term_state || event == ManchesterEventReset) {
         return protocol_insta_fob_decoder_seq_terminator(protocol, level, duration_us);

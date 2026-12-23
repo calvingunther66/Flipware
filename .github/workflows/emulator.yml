@@ -46,7 +46,6 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 1
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           sparse-checkout: .github/emulator
 
       - name: "Name the image"
@@ -114,7 +113,6 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 1
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           sparse-checkout: .github/emulator
 
       - name: "Get the firmware of the Build run"

@@ -155,6 +155,9 @@ bool iso14443_4_layer_decode_response(
     bool ret = false;
 
     do {
+        const size_t block_size = bit_buffer_get_size_bytes(block_data);
+        if(block_size == 0) break;
+
         if(ISO14443_4_BLOCK_PCB_IS_R_BLOCK(instance->pcb_prev)) {
             const uint8_t response_pcb = iso14443_4_layer_get_response_pcb(block_data);
             ret = (ISO14443_4_BLOCK_PCB_IS_R_BLOCK(response_pcb)) &&
@@ -168,13 +171,18 @@ bool iso14443_4_layer_decode_response(
             instance->pcb &= ~(ISO14443_4_BLOCK_PCB_I_CHAIN_MASK);
         } else if(ISO14443_4_BLOCK_PCB_IS_S_BLOCK(instance->pcb_prev)) {
             ret = bit_buffer_starts_with_byte(block_data, instance->pcb_prev);
-            if(bit_buffer_get_size_bytes(block_data) > 1)
+            if(block_size > 1) {
                 bit_buffer_copy_right(output_data, block_data, 1);
+            } else {
+                bit_buffer_reset(output_data);
+            }
         } else {
             if(!bit_buffer_starts_with_byte(block_data, instance->pcb_prev)) break;
             // Fix for some EMV cards with strange response
-            if(bit_buffer_get_size_bytes(block_data) > 1) {
+            if(block_size > 1) {
                 bit_buffer_copy_right(output_data, block_data, 1);
+            } else {
+                bit_buffer_reset(output_data);
             }
             ret = true;
         }
@@ -193,12 +201,17 @@ Iso14443_4aError iso14443_4_layer_decode_response_pwt_ext(
     bit_buffer_reset(output_data);
 
     do {
+        const size_t block_size = bit_buffer_get_size_bytes(block_data);
+        if(block_size == 0) break;
+
         const uint8_t pcb_field = bit_buffer_get_byte(block_data, 0);
         const uint8_t block_type = pcb_field & ISO14443_4_BLOCK_PCB_TYPE_MASK;
         switch(block_type) {
         case ISO14443_4_BLOCK_PCB_I_:
             if(pcb_field == instance->pcb_prev) {
-                bit_buffer_copy_right(output_data, block_data, 1);
+                if(block_size > 1) {
+                    bit_buffer_copy_right(output_data, block_data, 1);
+                }
                 ret = Iso14443_4aErrorNone;
             } else {
                 // send original request again
@@ -210,6 +223,7 @@ Iso14443_4aError iso14443_4_layer_decode_response_pwt_ext(
             break;
         case ISO14443_4_BLOCK_PCB_S:
             if((pcb_field & ISO14443_4_BLOCK_PCB_S_WTX) == ISO14443_4_BLOCK_PCB_S_WTX) {
+                if(block_size < 2) break;
                 const uint8_t inf_field = bit_buffer_get_byte(block_data, 1);
                 //const uint8_t power_level = inf_field >> 6;
                 const uint8_t wtxm = inf_field & 0b111111;
@@ -250,16 +264,26 @@ Iso14443_4LayerResult iso14443_4_layer_decode_command(
     BitBuffer* block_data) {
     furi_assert(instance);
 
+    const size_t input_size = bit_buffer_get_size_bytes(input_data);
+    if(input_size == 0) {
+        return Iso14443_4LayerResultSkip;
+    }
+
     uint8_t ppss = bit_buffer_get_byte(input_data, 0);
     if(ISO14443_4_BLOCK_PPS_IS_START(ppss)) {
         if(instance->can_pps) {
+            if(input_size < 2) {
+                return Iso14443_4LayerResultSkip;
+            }
             const uint8_t cid = ppss & ISO14443_4_BLOCK_CID_MASK;
             if(instance->cid != ISO14443_4_LAYER_CID_NOT_SUPPORTED && cid != instance->cid) {
                 return Iso14443_4LayerResultSkip;
             }
-            instance->can_pps = false;
             uint8_t pps0 = bit_buffer_get_byte(input_data, 1);
             if(pps0 & ISO14443_4_BLOCK_PPS_0_HAS_PPS1) {
+                if(input_size < 3) {
+                    return Iso14443_4LayerResultSkip;
+                }
                 uint8_t pps1 = bit_buffer_get_byte(input_data, 2);
                 uint8_t dsi = pps1 & ISO14443_4_BLOCK_PPS_1_DSI_MASK;
                 uint8_t dri = pps1 & ISO14443_4_BLOCK_PPS_1_DRI_MASK;
@@ -267,6 +291,7 @@ Iso14443_4LayerResult iso14443_4_layer_decode_command(
                 UNUSED(dsi);
                 UNUSED(dri);
             }
+            instance->can_pps = false;
             bit_buffer_reset(block_data);
             bit_buffer_append_byte(block_data, ppss);
             return Iso14443_4LayerResultSend;
@@ -277,10 +302,13 @@ Iso14443_4LayerResult iso14443_4_layer_decode_command(
     instance->can_pps = false;
 
     uint8_t prologue_len = 0;
-    instance->pcb = bit_buffer_get_byte(input_data, prologue_len++);
+    const uint8_t pcb = bit_buffer_get_byte(input_data, prologue_len++);
 
-    if(ISO14443_4_BLOCK_PCB_IS_I_BLOCK(instance->pcb)) {
-        if(instance->pcb & ISO14443_4_BLOCK_PCB_I_CID_MASK) {
+    if(ISO14443_4_BLOCK_PCB_IS_I_BLOCK(pcb)) {
+        if(pcb & ISO14443_4_BLOCK_PCB_I_CID_MASK) {
+            if(input_size <= prologue_len) {
+                return Iso14443_4LayerResultSkip;
+            }
             const uint8_t cid = bit_buffer_get_byte(input_data, prologue_len++) &
                                 ISO14443_4_BLOCK_CID_MASK;
             if(instance->cid == ISO14443_4_LAYER_CID_NOT_SUPPORTED || cid != instance->cid) {
@@ -290,18 +318,26 @@ Iso14443_4LayerResult iso14443_4_layer_decode_command(
             return Iso14443_4LayerResultSkip;
         }
         // TODO: properly handle block chaining
-        if(instance->pcb & ISO14443_4_BLOCK_PCB_I_NAD_MASK) {
-            if(instance->nad == ISO14443_4_LAYER_NAD_NOT_SUPPORTED) {
+        if(pcb & ISO14443_4_BLOCK_PCB_I_NAD_MASK) {
+            if(instance->nad == ISO14443_4_LAYER_NAD_NOT_SUPPORTED || input_size <= prologue_len) {
                 return Iso14443_4LayerResultSkip;
             }
             instance->nad = bit_buffer_get_byte(input_data, prologue_len++);
         }
-        bit_buffer_copy_right(block_data, input_data, prologue_len);
+        instance->pcb = pcb;
+        if(input_size > prologue_len) {
+            bit_buffer_copy_right(block_data, input_data, prologue_len);
+        } else {
+            bit_buffer_reset(block_data);
+        }
         iso14443_4_layer_update_pcb(instance, false);
         return Iso14443_4LayerResultData;
 
-    } else if(ISO14443_4_BLOCK_PCB_IS_S_BLOCK(instance->pcb)) {
-        if(instance->pcb & ISO14443_4_BLOCK_PCB_S_CID_MASK) {
+    } else if(ISO14443_4_BLOCK_PCB_IS_S_BLOCK(pcb)) {
+        if(pcb & ISO14443_4_BLOCK_PCB_S_CID_MASK) {
+            if(input_size <= prologue_len) {
+                return Iso14443_4LayerResultSkip;
+            }
             const uint8_t cid = bit_buffer_get_byte(input_data, prologue_len++) &
                                 ISO14443_4_BLOCK_CID_MASK;
             if(instance->cid == ISO14443_4_LAYER_CID_NOT_SUPPORTED || cid != instance->cid) {
@@ -310,7 +346,8 @@ Iso14443_4LayerResult iso14443_4_layer_decode_command(
         } else if(instance->cid != ISO14443_4_LAYER_CID_NOT_SUPPORTED && instance->cid != 0) {
             return Iso14443_4LayerResultSkip;
         }
-        if((instance->pcb & ISO14443_4_BLOCK_PCB_S_WTX_DESELECT_MASK) == 0) {
+        instance->pcb = pcb;
+        if((pcb & ISO14443_4_BLOCK_PCB_S_WTX_DESELECT_MASK) == 0) {
             // DESELECT
             bit_buffer_copy(block_data, input_data);
             return Iso14443_4LayerResultSend | Iso14443_4LayerResultHalt;
@@ -319,8 +356,9 @@ Iso14443_4LayerResult iso14443_4_layer_decode_command(
             return Iso14443_4LayerResultSkip;
         }
 
-    } else if(ISO14443_4_BLOCK_PCB_IS_R_BLOCK(instance->pcb)) {
+    } else if(ISO14443_4_BLOCK_PCB_IS_R_BLOCK(pcb)) {
         // TODO: properly handle R blocks while chaining
+        instance->pcb = pcb;
         iso14443_4_layer_update_pcb(instance, true);
         instance->pcb |= ISO14443_4_BLOCK_PCB_R_NACK_MASK;
         bit_buffer_reset(block_data);

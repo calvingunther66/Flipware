@@ -27,6 +27,10 @@ tag with no section of its own fails the release job.
 ## Unreleased
 
 ### Fixed
+- NFC / FeliCa: hardened the FeliCa poller against malformed or truncated Polling, Read Without Encryption, and Write Without Encryption responses by validating frame length, response code, and `block_count` before dereferencing fields or copying block data
+- NFC: hardened the NDEF supported-card parser against stack overflow from nested SmartPoster tags by enforcing exact record type lengths and a SmartPoster recursion depth limit
+- Website `/update/` and `/cli/`: keep Connect and Disconnect buttons keyboard-focusable with `aria-disabled="true"` and `aria-busy="true"` during pending Web Serial handshakes and teardowns instead of dropping focus to `document.body`
+- NFC: emulated ISO14443-3A, ISO14443-4A, MIFARE Classic, MIFARE Ultralight, and DESFire cards now enter hardware HALT (Sleep) state on HLTA and `S(DESELECT)` so they ignore REQA until WUPA, and 7-byte UID ISO14443-4A / DESFire emulation defaults to genuine-NXP CL1 SAK `0x24` with additive configurable CL1 SAK APIs (ported from Official Firmware #4522 / #4545 and Unleashed `unlshd-098`)
 - Desktop: signing in from an enrolled computer now unlocks the Flipper while the first-boot slideshow is showing after an update, instead of reporting success and staying locked (#573)
 - Sub-GHz: Signal Settings now saves Edit Button changes to disk for static protocols and opens safely on static and RAW `.sub` files (ported from Unleashed `unlshd-096`)
 - NFC: hardened Type 4 Tag emulation `UPDATE BINARY` handling against partial NLEN header writes, zero-length writes, oversized NLEN allocations, and writes to read-only tags
@@ -40,6 +44,7 @@ tag with no section of its own fails the release job.
 - Sub-GHz: `subghz decode_raw` on the USB CLI no longer reboots the Flipper with "out of memory" (#214)
 
 ### Updated
+- Storage: gated `/int` directory checks on folder-creating commands and cached verified `/ext/.int` and `/ext/apps_data/<appid>` existence per SD mount (with automatic invalidation on unmount, remount, format, remove, and rename), eliminating redundant FatFs `f_stat` SPI lookups on repeated `/int` and `/data` operations
 - Sub-GHz: duplicate removal in Receive history now uses hash-set deduplication with single-pass compaction (with a low-heap fallback), eliminating UI stalls on large histories and fixing an iterator invalidation bug during removal
 - GUI: gated `VariableItemList` lookup and `Widget` input redraw commits on actual state changes so read-only lookups and unconsumed inputs no longer trigger redundant full-screen redraws
 - GUI: eliminated per-frame suffix copies and routine heap allocations in `elements_multiline_text_aligned` using bounded UTF-8 width measurement (`canvas_string_width_n`), single-pass `AlignTop` layout, and a 64-byte stack buffer with reusable fallback
@@ -47,6 +52,7 @@ tag with no section of its own fails the release job.
 - The JavaScript engine (mJS, about 41 KB) is back in the firmware, with its 77 `mjs_*` functions exported again, so native apps built for API 87.x that call them (for example Fast JS) load again. JS Runner and the `js` command no longer carry their own copy, which should also free about 41 KB of RAM while a script runs. API 88.2 -> 88.3 (only adds exports). Reverses the mJS half of #119; the Infrared icons stay in the Infrared app.
 
 ### Added
+- NFC: added `Emu Trace` (`OFF`, `ON`, `+Parity`) in `NFC > Debug` (converted to a settings list) with a bounded RAM ring buffer, HAL capture of unanswered reader frames (`40(7)` magic probes, `HALT`, `REQA` to a halted card) and raw RX/TX parity bits, exporting Proxmark3-compatible `.trace` files to `nfc/traces` on emulation exit (#567)
 - Sub-GHz: manual frequency entry in Read and Read RAW Config (when Debug mode is enabled and Hopping is off) and Frequency/Modulation editing in Signal Settings for saved and RAW `.sub` files (ported from Unleashed `unlshd-098`)
 - NFC: added a persistent NFC Settings menu with configurable MIFARE Classic emulation PRNG modes (Hard, Weak, Static, and Static Encrypted) and non-default PRNG indicators across standard emulation, Extract MFC Keys, and companion RPC emulation (API 88.3 -> 88.4)
 - Website Pulse Plotter: added offline timing analyzer (`pulse-analyzer.js`) and collapsible Timing Diagnostics & RfRaw panel with tolerance-binned pulse/gap/period/timing histograms, DC bias skew readout, modulation breakdown, and one-click `AAB1`/`AAB0` RfRaw copy buttons

@@ -70,6 +70,27 @@ export function setDisabledWithFocus(el, disabled, fallback = null) {
 }
 
 /**
+ * Marks a button as transiently busy without setting native `disabled = true`,
+ * keeping keyboard focus on the button (WCAG 2.2 SC 2.4.3 / Technique G59).
+ * Sets `aria-disabled="true"` and `aria-busy="true"` while busy and removes
+ * both attributes when idle. Callers must still guard click handlers against
+ * re-entrant invocation while busy.
+ */
+export function setBusyButtonState(el, busy) {
+  if (!el) return false;
+  const isBusy = Boolean(busy);
+  el.disabled = false;
+  if (isBusy) {
+    el.setAttribute("aria-disabled", "true");
+    el.setAttribute("aria-busy", "true");
+  } else {
+    el.removeAttribute("aria-disabled");
+    el.removeAttribute("aria-busy");
+  }
+  return isBusy;
+}
+
+/**
  * Sets `el.hidden = Boolean(hidden)`. When hiding an element that currently
  * owns or contains focus, moves focus to the first focusable fallback
  * (Element, Array<Element>, or getter function) before hiding.

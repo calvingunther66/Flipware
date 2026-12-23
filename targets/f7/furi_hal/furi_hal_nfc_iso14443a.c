@@ -12,6 +12,22 @@
 #define FURI_HAL_NFC_ISO14443A_LISTENER_FDT_COMP_FC (INT32_MAX)
 
 static Iso14443_3aSignal* iso14443_3a_signal = NULL;
+static bool iso14443a_trace_enabled = false;
+static bool iso14443a_trace_raw_parity = false;
+static bool iso14443a_listener_active = false;
+
+void furi_hal_nfc_iso14443a_listener_set_trace(bool enable, bool raw_rx_parity) {
+    iso14443a_trace_enabled = enable;
+    iso14443a_trace_raw_parity = enable && raw_rx_parity;
+}
+
+static void furi_hal_nfc_iso14443a_listener_clear_raw_parity(const FuriHalSpiBusHandle* handle) {
+    iso14443a_listener_active = false;
+    if(iso14443a_trace_raw_parity) {
+        st25r3916_clear_reg_bits(
+            handle, ST25R3916_REG_ISO14443A_NFC, ST25R3916_REG_ISO14443A_NFC_no_rx_par);
+    }
+}
 
 static FuriHalNfcError furi_hal_nfc_iso14443a_common_init(const FuriHalSpiBusHandle* handle) {
     // Common NFC-A settings, 106 kbps
@@ -70,6 +86,10 @@ static FuriHalNfcError furi_hal_nfc_iso14443a_poller_deinit(const FuriHalSpiBusH
 static FuriHalNfcError furi_hal_nfc_iso14443a_listener_init(const FuriHalSpiBusHandle* handle) {
     furi_check(iso14443_3a_signal == NULL);
     iso14443_3a_signal = iso14443_3a_signal_alloc(&gpio_spi_r_mosi);
+    iso14443a_listener_active = false;
+
+    st25r3916_clear_reg_bits(
+        handle, ST25R3916_REG_ISO14443A_NFC, ST25R3916_REG_ISO14443A_NFC_no_rx_par);
 
     st25r3916_write_reg(
         handle,
@@ -93,6 +113,9 @@ static FuriHalNfcError furi_hal_nfc_iso14443a_listener_init(const FuriHalSpiBusH
          ST25R3916_IRQ_MASK_ERR1 | ST25R3916_IRQ_MASK_ERR2 | ST25R3916_IRQ_MASK_NRE |
          ST25R3916_IRQ_MASK_EON | ST25R3916_IRQ_MASK_EOF | ST25R3916_IRQ_MASK_WU_A_X |
          ST25R3916_IRQ_MASK_WU_A);
+    if(iso14443a_trace_enabled) {
+        interrupts |= ST25R3916_IRQ_MASK_RXE_PTA;
+    }
     // Clear interrupts
     st25r3916_get_irq(handle);
     // Enable interrupts
@@ -106,7 +129,9 @@ static FuriHalNfcError furi_hal_nfc_iso14443a_listener_init(const FuriHalSpiBusH
 }
 
 static FuriHalNfcError furi_hal_nfc_iso14443a_listener_deinit(const FuriHalSpiBusHandle* handle) {
-    UNUSED(handle);
+    iso14443a_listener_active = false;
+    st25r3916_clear_reg_bits(
+        handle, ST25R3916_REG_ISO14443A_NFC, ST25R3916_REG_ISO14443A_NFC_no_rx_par);
 
     if(iso14443_3a_signal) {
         iso14443_3a_signal_free(iso14443_3a_signal);
@@ -120,9 +145,22 @@ static FuriHalNfcEvent furi_hal_nfc_iso14443_3a_listener_wait_event(uint32_t tim
     FuriHalNfcEvent event = furi_hal_nfc_wait_event_common(timeout_ms);
     const FuriHalSpiBusHandle* handle = &furi_hal_spi_bus_handle_nfc;
 
+    if(event & FuriHalNfcEventFieldOff) {
+        furi_hal_nfc_iso14443a_listener_clear_raw_parity(handle);
+    }
+
     if(event & FuriHalNfcEventListenerActive) {
+        iso14443a_listener_active = true;
         st25r3916_set_reg_bits(
             handle, ST25R3916_REG_PASSIVE_TARGET, ST25R3916_REG_PASSIVE_TARGET_d_106_ac_a);
+        if(iso14443a_trace_raw_parity) {
+            st25r3916_set_reg_bits(
+                handle, ST25R3916_REG_ISO14443A_NFC, ST25R3916_REG_ISO14443A_NFC_no_rx_par);
+        }
+    }
+
+    if(iso14443a_trace_enabled && !iso14443a_listener_active && (event & FuriHalNfcEventRxEnd)) {
+        event = (event & ~FuriHalNfcEventRxEnd) | FuriHalNfcEventListenerRxPassive;
     }
 
     return event;
@@ -210,11 +248,12 @@ FuriHalNfcError
     return err;
 }
 
-FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data(
+FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data_ex(
     uint8_t* uid,
     uint8_t uid_len,
     uint8_t* atqa,
-    uint8_t sak) {
+    uint8_t sak,
+    uint8_t sak_cl1) {
     furi_check(uid);
     furi_check(atqa);
 
@@ -244,7 +283,7 @@ FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data(
     if(uid_len == 4) {
         pt_memory[12] = sak & ~0x04;
     } else {
-        pt_memory[12] = 0x04;
+        pt_memory[12] = sak_cl1 | 0x04;
     }
     pt_memory[13] = sak & ~0x04;
     pt_memory[14] = sak & ~0x04;
@@ -252,6 +291,14 @@ FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data(
     st25r3916_write_pta_mem(handle, pt_memory, sizeof(pt_memory));
 
     return error;
+}
+
+FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data(
+    uint8_t* uid,
+    uint8_t uid_len,
+    uint8_t* atqa,
+    uint8_t sak) {
+    return furi_hal_nfc_iso14443a_listener_set_col_res_data_ex(uid, uid_len, atqa, sak, 0x04);
 }
 
 FuriHalNfcError furi_hal_nfc_iso4443a_listener_tx(
@@ -304,6 +351,7 @@ FuriHalNfcError furi_hal_nfc_iso14443a_listener_tx_custom_parity(
 }
 
 FuriHalNfcError furi_hal_nfc_iso14443_3a_listener_sleep(const FuriHalSpiBusHandle* handle) {
+    furi_hal_nfc_iso14443a_listener_clear_raw_parity(handle);
     // Enable auto collision resolution
     st25r3916_clear_reg_bits(
         handle, ST25R3916_REG_PASSIVE_TARGET, ST25R3916_REG_PASSIVE_TARGET_d_106_ac_a);
@@ -314,6 +362,7 @@ FuriHalNfcError furi_hal_nfc_iso14443_3a_listener_sleep(const FuriHalSpiBusHandl
 }
 
 FuriHalNfcError furi_hal_nfc_iso14443_3a_listener_idle(const FuriHalSpiBusHandle* handle) {
+    furi_hal_nfc_iso14443a_listener_clear_raw_parity(handle);
     // Enable auto collision resolution
     st25r3916_clear_reg_bits(
         handle, ST25R3916_REG_PASSIVE_TARGET, ST25R3916_REG_PASSIVE_TARGET_d_106_ac_a);

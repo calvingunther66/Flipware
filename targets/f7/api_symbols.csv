@@ -1589,6 +1589,8 @@ Function,+,furi_hal_nfc_field_is_present,_Bool,
 Function,+,furi_hal_nfc_init,FuriHalNfcError,
 Function,+,furi_hal_nfc_is_hal_ready,FuriHalNfcError,
 Function,+,furi_hal_nfc_iso14443a_listener_set_col_res_data,FuriHalNfcError,"uint8_t*, uint8_t, uint8_t*, uint8_t"
+Function,+,furi_hal_nfc_iso14443a_listener_set_col_res_data_ex,FuriHalNfcError,"uint8_t*, uint8_t, uint8_t*, uint8_t, uint8_t"
+Function,-,furi_hal_nfc_iso14443a_listener_set_trace,void,"_Bool, _Bool"
 Function,+,furi_hal_nfc_iso14443a_listener_tx_custom_parity,FuriHalNfcError,"const uint8_t*, const uint8_t*, size_t"
 Function,+,furi_hal_nfc_iso14443a_poller_trx_short_frame,FuriHalNfcError,FuriHalNfcaShortFrame
 Function,+,furi_hal_nfc_iso14443a_poller_tx_custom_parity,FuriHalNfcError,"const uint8_t*, size_t"
@@ -3065,6 +3067,7 @@ Function,+,nfc_felica_listener_timer_anticol_start,void,"Nfc*, uint8_t"
 Function,+,nfc_felica_listener_timer_anticol_stop,void,Nfc*
 Function,+,nfc_free,void,Nfc*
 Function,+,nfc_iso14443a_listener_set_col_res_data,NfcError,"Nfc*, uint8_t*, uint8_t, uint8_t*, uint8_t"
+Function,+,nfc_iso14443a_listener_set_col_res_data_ex,NfcError,"Nfc*, uint8_t*, uint8_t, uint8_t*, uint8_t, uint8_t"
 Function,+,nfc_iso14443a_listener_tx_custom_parity,NfcError,"Nfc*, const BitBuffer*"
 Function,+,nfc_iso14443a_poller_trx_custom_parity,NfcError,"Nfc*, const BitBuffer*, BitBuffer*, uint32_t"
 Function,+,nfc_iso14443a_poller_trx_sdd_frame,NfcError,"Nfc*, const BitBuffer*, BitBuffer*, uint32_t"
@@ -3098,6 +3101,7 @@ Function,+,nfc_set_fdt_poll_fc,void,"Nfc*, uint32_t"
 Function,+,nfc_set_fdt_poll_poll_us,void,"Nfc*, uint32_t"
 Function,+,nfc_set_guard_time_us,void,"Nfc*, uint32_t"
 Function,+,nfc_set_mask_receive_time_fc,void,"Nfc*, uint32_t"
+Function,+,nfc_set_trace_callback,void,"Nfc*, NfcTraceMode, NfcTraceCallback, void*"
 Function,+,nfc_start,void,"Nfc*, NfcEventCallback, void*"
 Function,+,nfc_stop,void,Nfc*
 Function,+,nfc_texkom_poller_rx,NfcError,"Nfc*, BitBuffer*"

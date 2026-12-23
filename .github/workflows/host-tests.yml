@@ -27,7 +27,6 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 1
-          ref: ${{ github.event.pull_request.head.sha }}
 
       # Only the submodules the tests compile: mbedtls for host sign-in, mlib for the
       # furi string and container headers, microtar for tar_archive_extract, and

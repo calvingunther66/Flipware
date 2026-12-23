@@ -16,6 +16,16 @@ import { WebSerialTransport, USB_FILTER } from "../public/js/flipper/rpc.js";
 import { MANUAL_DISCONNECT_KEY } from "../public/js/flipper/connection.js";
 import { tar, untar, gzip, gunzip } from "../public/js/flipper/tar.js";
 import { INT_BACKUP_TEMP, INT_RESTORE_TEMP } from "../public/js/flipper/backup.js";
+import {
+  DFU_USB_VENDOR_ID,
+  DFU_USB_PRODUCT_ID,
+  STM32WB55_FLASH_START,
+  DFU_REQ,
+  DFU_STATE,
+  DFU_STATUS,
+  DFUSE_CMD,
+  crc32Dfu,
+} from "../public/js/flipper/dfu.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, "../public/update/index.html"), "utf8");
@@ -80,6 +90,7 @@ let cleanupPrevPage = null;
 async function openPage({
   flipperOpts = {},
   serial = true,
+  usb = undefined,
   isSecureContext = true,
   userAgent = undefined,
   platform = undefined,
@@ -300,6 +311,7 @@ async function openPage({
     getPorts: async () => (getPorts ? getPorts() : []),
   };
   const nav = serial ? { serial: serialApi } : {};
+  if (usb !== undefined) nav.usb = usb;
   if (clipboard !== undefined) nav.clipboard = clipboard;
   if (userAgent !== undefined) nav.userAgent = userAgent;
   if (platform !== undefined) nav.platform = platform;
@@ -4135,6 +4147,348 @@ test("/update/ hideDevice transfers focus from #device to #connect on unexpected
   assert.equal(doc.activeElement, $("release"), "external focus outside #device is preserved");
 });
 
+function buildSampleDfuBytes(payload = new Uint8Array(4096).fill(0xa5)) {
+  const elem = new Uint8Array(8 + payload.length);
+  const edv = new DataView(elem.buffer);
+  edv.setUint32(0, STM32WB55_FLASH_START, true);
+  edv.setUint32(4, payload.length, true);
+  elem.set(payload, 8);
+
+  const targetHeader = new Uint8Array(274);
+  const thdv = new DataView(targetHeader.buffer);
+  targetHeader.set(Buffer.from("Target", "ascii"), 0);
+  targetHeader[6] = 0;
+  thdv.setUint32(7, 1, true);
+  targetHeader.set(Buffer.from("Internal Flash", "ascii"), 11);
+  thdv.setUint32(266, elem.length, true);
+  thdv.setUint32(270, 1, true);
+
+  const imageSize = 11 + targetHeader.length + elem.length;
+  const out = new Uint8Array(imageSize + 16);
+  const dv = new DataView(out.buffer);
+  out.set(Buffer.from("DfuSe", "ascii"), 0);
+  out[5] = 0x01;
+  dv.setUint32(6, imageSize, true);
+  out[10] = 1;
+  out.set(targetHeader, 11);
+  out.set(elem, 11 + targetHeader.length);
+
+  const sOff = imageSize;
+  dv.setUint16(sOff, 0xffff, true);
+  dv.setUint16(sOff + 2, DFU_USB_PRODUCT_ID, true);
+  dv.setUint16(sOff + 4, DFU_USB_VENDOR_ID, true);
+  dv.setUint16(sOff + 6, 0x011a, true);
+  out.set(Buffer.from("UFD", "ascii"), sOff + 8);
+  out[sOff + 11] = 16;
+  dv.setUint32(sOff + 12, crc32Dfu(out.subarray(0, out.length - 4)), true);
+  return out;
+}
+
+function createFakeWebUsbDfuDevice() {
+  const flash = new Map();
+  const erased = [];
+  let state = DFU_STATE.DFU_IDLE;
+  let addrPtr = STM32WB55_FLASH_START;
+  let left = false;
+
+  const device = {
+    vendorId: DFU_USB_VENDOR_ID,
+    productId: DFU_USB_PRODUCT_ID,
+    opened: false,
+    configuration: null,
+    async open() {
+      this.opened = true;
+    },
+    async close() {
+      this.opened = false;
+    },
+    async selectConfiguration() {
+      this.configuration = {
+        configurationValue: 1,
+        interfaces: [
+          {
+            interfaceNumber: 0,
+            alternates: [
+              {
+                alternateSetting: 0,
+                interfaceClass: 0xfe,
+                interfaceSubclass: 0x01,
+                interfaceName: "@Internal Flash  /0x08000000/256*04Kg",
+              },
+            ],
+          },
+        ],
+      };
+    },
+    async claimInterface() {},
+    async releaseInterface() {},
+    async selectAlternateInterface() {},
+    async controlTransferOut(setup, data) {
+      const bytes = data
+        ? new Uint8Array(data.buffer || data, data.byteOffset || 0, data.byteLength ?? data.length)
+        : new Uint8Array(0);
+      if (setup.request === DFU_REQ.CLRSTATUS || setup.request === DFU_REQ.ABORT) {
+        state = DFU_STATE.DFU_IDLE;
+        return { status: "ok", bytesWritten: 0 };
+      }
+      if (setup.request === DFU_REQ.DNLOAD) {
+        if (setup.value === 0) {
+          if (bytes.length === 0) {
+            state = DFU_STATE.DFU_MANIFEST_SYNC;
+            left = true;
+            return { status: "ok", bytesWritten: 0 };
+          }
+          const addr = (bytes[1] | (bytes[2] << 8) | (bytes[3] << 16) | (bytes[4] << 24)) >>> 0;
+          if (bytes[0] === DFUSE_CMD.SET_ADDRESS) {
+            addrPtr = addr;
+            state = DFU_STATE.DFU_DNBUSY;
+          } else if (bytes[0] === DFUSE_CMD.ERASE_PAGE) {
+            erased.push(addr);
+            for (let i = 0; i < 4096; i++) flash.set(addr + i, 0xff);
+            state = DFU_STATE.DFU_DNBUSY;
+          }
+        } else if (setup.value >= 2) {
+          const writeAddr = addrPtr + (setup.value - 2) * 2048;
+          for (let i = 0; i < bytes.length; i++) flash.set(writeAddr + i, bytes[i]);
+          state = DFU_STATE.DFU_DNBUSY;
+        }
+      }
+      return { status: "ok", bytesWritten: bytes.length };
+    },
+    async controlTransferIn(setup, length) {
+      if (setup.requestType === "standard") {
+        // Configuration, interface, and DFU functional descriptors
+        const config = [9, 2, 27, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xfe, 1, 2, 0];
+        config.push(9, 0x21, 0x0b, 0xff, 0, 0x00, 0x08, 0x1a, 0x01);
+        return {
+          status: "ok",
+          data: new DataView(new Uint8Array(config).buffer, 0, Math.min(length, 27)),
+        };
+      }
+      if (setup.request === DFU_REQ.GETSTATUS) {
+        if (state === DFU_STATE.DFU_MANIFEST_SYNC) {
+          const err = new Error("device disconnected");
+          err.name = "NetworkError";
+          throw err;
+        }
+        if (state === DFU_STATE.DFU_DNBUSY) state = DFU_STATE.DFU_DNLOAD_IDLE;
+        const out = new Uint8Array([DFU_STATUS.OK, 0, 0, 0, state, 0]);
+        return { status: "ok", data: new DataView(out.buffer) };
+      }
+      if (setup.request === DFU_REQ.UPLOAD && setup.value >= 2) {
+        const readAddr = addrPtr + (setup.value - 2) * 2048;
+        const out = new Uint8Array(length);
+        for (let i = 0; i < length; i++)
+          out[i] = flash.has(readAddr + i) ? flash.get(readAddr + i) : 0xff;
+        return { status: "ok", data: new DataView(out.buffer) };
+      }
+      return { status: "ok", data: new DataView(new ArrayBuffer(0)) };
+    },
+  };
+  return { device, erased, hasLeft: () => left };
+}
+
+test("/update/ Reboot DFU offers inline Connect DFU action and DFU repair flashes verified .dfu then guides radio recovery", async () => {
+  const dfuBytes = buildSampleDfuBytes();
+  const dfuSha = createHash("sha256").update(dfuBytes).digest("hex");
+  const dfuName = "flipper-z-f7-full-flpw-dfu-test.dfu";
+  const pkgName = "flipper-z-f7-update-flpw-dfu-test.tgz";
+  const fakeUsb = createFakeWebUsbDfuDevice();
+  const listeners = new Map();
+  let returnedPorts = [];
+
+  const usbApi = {
+    async getDevices() {
+      return [];
+    },
+    async requestDevice() {
+      return fakeUsb.device;
+    },
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+    },
+  };
+
+  const releases = [
+    {
+      tag: "flpw-dfu-test",
+      name: "flpw-dfu-test",
+      prerelease: false,
+      channel: "release",
+      date: "2026-12-07T00:00:00Z",
+      package: { name: pkgName, size: 1024 },
+      dfu: { name: dfuName, size: dfuBytes.length },
+      hasSums: true,
+    },
+  ];
+
+  const { $, flipper, proto } = await openPage({
+    releases,
+    usb: usbApi,
+    pollConfig: { intervalMs: 20, timeoutMs: 3000 },
+    getPorts: () => returnedPorts,
+    customFetchHandler: (url) => {
+      if (url === `/api/download/flpw-dfu-test/${dfuName}`) {
+        return new Response(dfuBytes, { headers: { "content-length": String(dfuBytes.length) } });
+      }
+      if (url === "/api/download/flpw-dfu-test/SHA256SUMS") {
+        return new Response(`${dfuSha}  ${dfuName}\n`);
+      }
+      return null;
+    },
+  });
+
+  await until(() => $("release").value === "flpw-dfu-test", "releases loaded");
+
+  // Trigger Reboot DFU from Device maintenance -> offers inline Connect DFU button
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+  $("maintenance-drawer").open = true;
+  $("maint-reboot-dfu").click();
+  await until(() => $("maint-confirm-dialog").hasAttribute("open"), "confirm opened");
+  $("maint-confirm-ok").click();
+  await until(() => flipper.rebooted === 1, "rebootToDfu sent");
+  await until(
+    () => $("connect-status").querySelector("button")?.textContent === "Connect DFU",
+    "Connect DFU button rendered after Reboot DFU",
+  );
+
+  // WebUSB connect event surfaces the DFU detected banner
+  listeners.get("connect")?.({ device: fakeUsb.device });
+  assert.equal($("dfu-detected-banner").hidden, false);
+
+  // Prepare post-reboot MockFlipper with radioAlive === false so we verify guided radio handoff
+  const postDfuFlipper = new MockFlipper(proto, {
+    radioAlive: false,
+  });
+
+  // Start repair via Connect DFU button
+  $("connect-status").querySelector("button").click();
+  await until(() => fakeUsb.hasLeft(), "DFU flash + leave completed");
+
+  assert.deepEqual(fakeUsb.erased, [STM32WB55_FLASH_START]);
+  assert.equal($("dfu-progress-bar").getAttribute("aria-valuenow"), "100");
+  assert.match($("dfu-log").textContent, /SHA-256 verified/);
+  assert.match($("log").textContent, /DFU: flash complete/);
+
+  // Simulate Flipper booting into normal OS mode over Web Serial
+  returnedPorts = [fakePort(postDfuFlipper)];
+  await until(
+    () =>
+      $("device").hidden === false &&
+      /wireless radio stack is stopped/i.test($("install-status").textContent),
+    "reconnected after DFU and prompted for .tgz radio recovery",
+  );
+  assert.equal(
+    $("install-status").querySelector("button")?.textContent,
+    "Run .tgz update",
+    "offers one-click .tgz update action for stopped radio stack",
+  );
+  assert.equal(
+    $("install-status").querySelector("a")?.getAttribute("href"),
+    "https://flipperzero.one/update",
+    "offers qFlipper fallback link",
+  );
+  assert.equal($("radio-hint").hidden, false);
+  assert.ok($("radio-hint-repair"), "radio-hint links to DFU repair flow");
+});
+
+test("/update/ DFU repair aborts before erasing on SHA-256 mismatch and handles unsupported WebUSB / SecurityError gracefully", async () => {
+  // 1. Unsupported WebUSB shows clear fallback guidance without crashing
+  const { $: $noUsb } = await openPage({ usb: undefined });
+  await until(() => $noUsb("release").value === "flpw-test", "no-usb releases loaded");
+  $noUsb("repair-dfu").click();
+  assert.ok($noUsb("dfu-repair-dialog").hasAttribute("open"));
+  assert.equal($noUsb("dfu-start").disabled, true);
+  assert.equal($noUsb("dfu-fallback-help").hidden, false);
+  assert.match($noUsb("dfu-status").textContent, /does not support WebUSB/i);
+  assert.match($noUsb("dfu-fallback-help").textContent, /WinUSB.*udev.*qFlipper/is);
+
+  // 2. WebUSB SecurityError shows driver setup help without crashing
+  const { $: $sec } = await openPage({
+    releases: [
+      {
+        tag: "flpw-dfu-test",
+        name: "flpw-dfu-test",
+        prerelease: false,
+        channel: "release",
+        date: "2026-12-07T00:00:00Z",
+        package: { name: "flipper-z-f7-update-flpw-dfu-test.tgz", size: 1024 },
+        dfu: { name: "flipper-z-f7-full-flpw-dfu-test.dfu", size: 4096 },
+        hasSums: true,
+      },
+    ],
+    usb: {
+      async getDevices() {
+        return [];
+      },
+      async requestDevice() {
+        const err = new Error("Access denied");
+        err.name = "SecurityError";
+        throw err;
+      },
+    },
+  });
+  await until(() => $sec("release").value === "flpw-dfu-test", "sec releases loaded");
+  $sec("repair-dfu").click();
+  $sec("dfu-start").click();
+  await until(
+    () => /WinUSB/i.test($sec("dfu-status").textContent),
+    "SecurityError driver guidance",
+  );
+  assert.equal($sec("dfu-fallback-help").hidden, false);
+  assert.equal($sec("dfu-retry").hidden, false);
+
+  // 3. SHA-256 mismatch aborts BEFORE opening or erasing any flash sector
+  const dfuBytes = buildSampleDfuBytes();
+  const fakeUsb = createFakeWebUsbDfuDevice();
+  const dfuName = "flipper-z-f7-full-flpw-dfu-test.dfu";
+  const { $: $badSha } = await openPage({
+    releases: [
+      {
+        tag: "flpw-dfu-test",
+        name: "flpw-dfu-test",
+        prerelease: false,
+        channel: "release",
+        date: "2026-12-07T00:00:00Z",
+        package: { name: "flipper-z-f7-update-flpw-dfu-test.tgz", size: 1024 },
+        dfu: { name: dfuName, size: dfuBytes.length },
+        hasSums: true,
+      },
+    ],
+    usb: {
+      async getDevices() {
+        return [fakeUsb.device];
+      },
+      async requestDevice() {
+        return fakeUsb.device;
+      },
+    },
+    customFetchHandler: (url) => {
+      if (url === `/api/download/flpw-dfu-test/${dfuName}`) {
+        return new Response(dfuBytes, { headers: { "content-length": String(dfuBytes.length) } });
+      }
+      if (url === "/api/download/flpw-dfu-test/SHA256SUMS") {
+        return new Response(`${"0".repeat(64)}  ${dfuName}\n`);
+      }
+      return null;
+    },
+  });
+  await until(
+    () =>
+      $badSha("release").value === "flpw-dfu-test" &&
+      $badSha("dfu-detected-banner").hidden === false,
+    "known DFU detected and releases loaded",
+  );
+  $badSha("dfu-detected-action").click();
+  await until(
+    () => /checksum mismatch/i.test($badSha("dfu-status").textContent),
+    "checksum mismatch reported",
+  );
+  assert.equal(fakeUsb.erased.length, 0, "aborted before erasing any flash sector");
+  assert.equal($badSha("dfu-retry").hidden, false);
+});
+
 test("desktop Web Serial ?url= hides #release-pick, shows custom URL panel, resets in one click, and clears on local file switch", async () => {
   const tgz = samplePackage();
   const customUrl = "https://example.com/my-custom-fw.tgz";
@@ -4601,4 +4955,125 @@ test("/update/ #maint-confirm-dialog preserves primary+btn-danger, traps Tab, di
   // Clicking OK after disconnect must be a no-op (listeners detached)
   $("maint-confirm-ok").click();
   assert.equal(flipper.rebooted, null);
+});
+
+test("/update/ #connect stays focusable with aria-disabled and aria-busy across connecting, cancel, error, and manualDisconnect, and ignores re-entrant clicks", async () => {
+  let requestPortCalls = 0;
+  let openRelease = null;
+  let closeRelease = null;
+  let closeCalls = 0;
+  let mode = "cancel";
+
+  const proto = await loadProto();
+  const baseFlipper = new MockFlipper(proto);
+
+  function makeControlledPort() {
+    const base = fakePort(baseFlipper);
+    const origOpen = base.open.bind(base);
+    const origClose = base.close.bind(base);
+    base.open = async (...args) => {
+      if (mode === "open-error") {
+        await new Promise((resolve) => {
+          openRelease = resolve;
+        });
+        throw Object.assign(new Error("Port busy"), { name: "NetworkError" });
+      }
+      return origOpen(...args);
+    };
+    base.close = async (...args) => {
+      closeCalls++;
+      if (mode === "defer-close") {
+        await new Promise((resolve) => {
+          closeRelease = resolve;
+        });
+      }
+      return origClose(...args);
+    };
+    return base;
+  }
+
+  const { window, $ } = await openPage({
+    requestPort: async () => {
+      requestPortCalls++;
+      if (mode === "cancel") {
+        throw Object.assign(new Error("No port selected"), { name: "NotFoundError" });
+      }
+      return makeControlledPort();
+    },
+  });
+  const doc = window.document;
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+
+  const connectBtn = $("connect");
+
+  // 1. Canceling the Web Serial picker keeps focus on #connect with idle attributes.
+  connectBtn.focus();
+  assert.equal(doc.activeElement, connectBtn);
+  connectBtn.click();
+  await until(() => requestPortCalls === 1, "picker requested");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(doc.activeElement, connectBtn);
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), null);
+  assert.equal(connectBtn.getAttribute("aria-busy"), null);
+
+  // 2. During connecting: focus stays on #connect, ARIA busy/disabled are set, duplicate clicks are ignored, and error restores idle state.
+  mode = "open-error";
+  connectBtn.focus();
+  connectBtn.click();
+  await until(() => connectBtn.getAttribute("aria-busy") === "true", "connecting busy state");
+  assert.equal(
+    doc.activeElement,
+    connectBtn,
+    "focus must not drop to document.body while connecting",
+  );
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), "true");
+  assert.equal(connectBtn.getAttribute("aria-busy"), "true");
+  assert.equal($("connect-status").textContent, "Connecting…");
+
+  // Duplicate click while busy must be ignored.
+  connectBtn.click();
+  assert.equal(requestPortCalls, 2, "re-entrant click during connecting must be ignored");
+
+  openRelease();
+  await until(() => connectBtn.getAttribute("aria-busy") === null, "connecting error settled");
+  assert.equal(doc.activeElement, connectBtn, "focus remains on #connect after connect failure");
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), null);
+  assert.equal(connectBtn.getAttribute("aria-busy"), null);
+  assert.match($("connect-status").textContent, /busy or disconnected/i);
+
+  // 3. Connect successfully, then manualDisconnect keeps focus on #connect with busy/disabled attributes and ignores duplicate clicks.
+  mode = "defer-close";
+  connectBtn.focus();
+  connectBtn.click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+  assert.equal(connectBtn.textContent, "Disconnect");
+
+  connectBtn.focus();
+  assert.equal(doc.activeElement, connectBtn);
+  connectBtn.click();
+  await until(() => connectBtn.getAttribute("aria-busy") === "true", "disconnect busy state");
+  assert.equal(
+    doc.activeElement,
+    connectBtn,
+    "focus must not drop to document.body during manualDisconnect",
+  );
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), "true");
+  assert.equal(connectBtn.getAttribute("aria-busy"), "true");
+
+  // Duplicate click while disconnecting must be ignored.
+  connectBtn.click();
+  await until(() => closeCalls > 0, "port close started");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(closeCalls, 1, "re-entrant click during manualDisconnect must be ignored");
+
+  closeRelease();
+  await until(() => $("connect-status").textContent === "Disconnected.", "manual disconnect done");
+  assert.equal(doc.activeElement, connectBtn, "focus stays on #connect after manualDisconnect");
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), null);
+  assert.equal(connectBtn.getAttribute("aria-busy"), null);
 });

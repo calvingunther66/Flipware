@@ -1853,6 +1853,10 @@ dialog.modal.live-screen-modal {
   flex-direction: column;
   gap: 18px;
 }
+.device-info-body:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .device-info-section {
   min-width: 0;
   margin: 0;
@@ -2105,11 +2109,9 @@ details.log pre {
 }
 .release .release-actions .release-github-link {
   color: var(--muted);
-  border-color: var(--line);
 }
 .release .release-actions .release-github-link:hover {
   color: var(--ink);
-  border-color: var(--control-border);
 }
 .release-downloads {
   margin-top: 16px;
@@ -2366,12 +2368,15 @@ th {
   background: linear-gradient(var(--mark-bg), var(--mark-bg)), var(--surface);
 }
 .faq details:target p,
-.faq details:target ul {
+.faq details:target ul,
+.faq details:target .faq-anchor {
   color: var(--ink);
 }
 .faq summary {
   cursor: pointer;
   font: 700 16px var(--mono);
+  min-height: 24px;
+  line-height: 1.5;
 }
 .faq summary:focus-visible,
 .faq-anchor:focus-visible {
@@ -2380,23 +2385,17 @@ th {
   border-radius: 4px;
 }
 .faq-anchor {
-  margin-left: 8px;
-  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  margin-top: 8px;
   color: var(--muted);
   text-decoration: none;
-  font-weight: 400;
+  font: 400 16px / 1 var(--mono);
   border-radius: 4px;
-  opacity: 0.45;
-  transition:
-    opacity 0.15s ease,
-    color 0.15s ease;
-}
-.faq summary:hover .faq-anchor,
-.faq details[open] .faq-anchor,
-.faq details:target .faq-anchor,
-.faq-anchor:hover,
-.faq-anchor:focus-visible {
-  opacity: 1;
+  transition: color 0.15s ease;
 }
 .faq-anchor:hover,
 .faq-anchor:focus-visible {
@@ -2746,6 +2745,83 @@ dialog.modal::backdrop {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 16px;
+}
+.connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.dfu-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-border, var(--ink));
+  border-radius: 6px;
+  background: var(--warn-bg, var(--bg));
+  font-size: 13px;
+}
+.dfu-banner[hidden] {
+  display: none;
+}
+dialog.modal.dfu-repair-modal {
+  width: min(560px, calc(100% - 32px));
+  max-width: 560px;
+}
+.dfu-stage {
+  margin: 8px 0 4px;
+  min-height: 1.2em;
+  color: var(--ink);
+  font-family: var(--mono);
+}
+.dfu-fallback-help {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 13px;
+}
+.dfu-fallback-help[hidden] {
+  display: none;
+}
+.dfu-fallback-heading {
+  margin: 0 0 8px;
+  font: 700 13px var(--mono);
+}
+.dfu-fallback-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--muted);
+}
+.dfu-fallback-list code {
+  word-break: break-word;
+}
+.dfu-log {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 12px / 1.45 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.dfu-log:empty {
+  display: none;
+}
+.dfu-modal-actions {
+  flex-wrap: wrap;
 }
 .editor-header {
   flex-shrink: 0;
@@ -5020,6 +5096,16 @@ dialog.modal.app-detail-modal {
   .docs-toc nav a:focus-visible {
     outline: 2px solid Highlight !important;
     outline-offset: 2px !important;
+  }
+
+  .docs-result-link mark {
+    forced-color-adjust: none;
+    background-color: Highlight !important;
+    /* biome-ignore lint/suspicious/noDuplicateProperties: browser fallback */
+    background-color: Mark !important;
+    color: HighlightText !important;
+    /* biome-ignore lint/suspicious/noDuplicateProperties: browser fallback */
+    color: MarkText !important;
   }
 
   #paint-canvas,

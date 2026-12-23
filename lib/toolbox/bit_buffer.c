@@ -100,11 +100,15 @@ void bit_buffer_copy_bytes_with_parity(BitBuffer* buf, const uint8_t* data, size
     size_t bits_processed = 0;
     size_t curr_byte = 0;
 
-    if(size_bits < BITS_IN_BYTE + 1) {
+    if(size_bits == 0) {
+        buf->size_bits = 0;
+    } else if(size_bits < BITS_IN_BYTE + 1) {
+        furi_check(buf->capacity_bytes >= 1);
         buf->size_bits = size_bits;
         buf->data[0] = data[0];
     } else {
         furi_check(size_bits % (BITS_IN_BYTE + 1) == 0);
+        furi_check(buf->capacity_bytes >= size_bits / (BITS_IN_BYTE + 1));
         while(bits_processed < size_bits) {
             buf->data[curr_byte] = data[bits_processed / BITS_IN_BYTE] >>
                                    (bits_processed % BITS_IN_BYTE);
@@ -290,12 +294,16 @@ void bit_buffer_append_right(BitBuffer* buf, const BitBuffer* other, size_t star
     furi_check(other);
 
     const size_t size_bytes = bit_buffer_get_size_bytes(buf);
-    const size_t other_size_bytes = bit_buffer_get_size_bytes(other) - start_index;
+    const size_t other_total_bytes = bit_buffer_get_size_bytes(other);
+    furi_check(other_total_bytes >= start_index);
 
-    furi_check(buf->capacity_bytes >= size_bytes + other_size_bytes);
+    const size_t other_size_bytes = other_total_bytes - start_index;
+    furi_check(other_size_bytes <= buf->capacity_bytes - size_bytes);
 
-    memcpy(buf->data + size_bytes, other->data + start_index, other_size_bytes);
-    buf->size_bits += other->size_bits - start_index * BITS_IN_BYTE;
+    if(other_size_bytes > 0) {
+        memcpy(buf->data + size_bytes, other->data + start_index, other_size_bytes);
+        buf->size_bits += other->size_bits - start_index * BITS_IN_BYTE;
+    }
 }
 
 void bit_buffer_append_byte(BitBuffer* buf, uint8_t byte) {

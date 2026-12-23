@@ -1553,6 +1553,7 @@ function buildInstallButton(app) {
   }
 
   if (state.session && state.device && !state.catalogFallback && status === "installed") {
+    const isLaunching = state.launching.has(app.id);
     const uninstallBtn = document.createElement("button");
     uninstallBtn.type = "button";
     uninstallBtn.className = "btn btn-sm app-uninstall-btn";
@@ -1560,7 +1561,7 @@ function buildInstallButton(app) {
     uninstallBtn.dataset.focusKey = `app:${app.id}:uninstall`;
     uninstallBtn.textContent = "Uninstall";
     if (appName) uninstallBtn.setAttribute("aria-label", `Uninstall ${appName}`);
-    uninstallBtn.disabled = !state.device?.sdPresent || state.launching.has(app.id);
+    uninstallBtn.disabled = !state.device?.sdPresent || isLaunching;
     uninstallBtn.addEventListener("click", () => confirmUninstall(app, uninstallBtn));
 
     const openBtn = document.createElement("button");
@@ -1568,9 +1569,10 @@ function buildInstallButton(app) {
     openBtn.className = "btn primary btn-sm app-open-btn";
     openBtn.dataset.action = "open";
     openBtn.dataset.focusKey = `app:${app.id}:open`;
-    openBtn.textContent = state.launching.has(app.id) ? "Opening…" : "Open on Flipper";
-    if (appName) openBtn.setAttribute("aria-label", `Open ${appName} on Flipper`);
-    openBtn.disabled = !state.device?.sdPresent || state.launching.has(app.id);
+    const label = isLaunching ? "Opening…" : "Open on Flipper";
+    openBtn.textContent = label;
+    if (appName) openBtn.setAttribute("aria-label", `${label}: ${appName}`);
+    openBtn.disabled = !state.device?.sdPresent || isLaunching;
     openBtn.addEventListener("click", () => launchApp(app));
 
     return [uninstallBtn, openBtn];
@@ -2539,7 +2541,7 @@ function init() {
     autoStream: false,
     keyboardOnlyWhenModalOpen: true,
     triggerBtn: liveScreenBtn,
-    fallbackFocusEl: connectBtn,
+    fallbackFocusEl: () => [disconnectBtn, connectBtn],
     isBusy: () => queue.busy || state.connecting || state.launching.size > 0,
     log,
     onStateChange: renderDeviceBar,

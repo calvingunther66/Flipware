@@ -332,6 +332,11 @@ test("scrollable tool regions are keyboard-focusable with named region landmarks
       url: "https://flipware-fw.dev/files/",
       selector: ".file-table-wrap",
     },
+    {
+      file: "update/index.html",
+      url: "https://flipware-fw.dev/update/",
+      selector: "#device-info-body",
+    },
   ];
 
   const logPages = [];
@@ -380,6 +385,11 @@ test("scrollable tool regions are keyboard-focusable with named region landmarks
     css,
     /\.app-detail-desc:focus-visible\b[^{]*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*2px;/,
     "style.css applies accent focus-visible outline to .app-detail-desc",
+  );
+  assert.match(
+    css,
+    /\.device-info-body:focus-visible\b[^{]*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*-2px;/,
+    "style.css applies inset accent focus-visible outline to .device-info-body",
   );
 });
 
@@ -704,8 +714,18 @@ test("docs search result marks meet WCAG 4.5:1 contrast in both themes and focus
     }
   }
 
-  const markRuleMatches = [...css.matchAll(/\.docs-result-link\s+mark\s*\{([^}]*)\}/g)];
-  assert.equal(markRuleMatches.length, 1, "style.css defines a single .docs-result-link mark rule");
+  const cssWithoutForcedColors = css.replace(
+    /@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n\}/g,
+    "",
+  );
+  const markRuleMatches = [
+    ...cssWithoutForcedColors.matchAll(/\.docs-result-link\s+mark\s*\{([^}]*)\}/g),
+  ];
+  assert.equal(
+    markRuleMatches.length,
+    1,
+    "style.css defines a single base .docs-result-link mark rule outside forced-colors",
+  );
   assert.match(markRuleMatches[0][1], /\bbackground\s*:\s*var\(--mark-bg\)\s*;/);
   assert.match(markRuleMatches[0][1], /\bcolor\s*:\s*var\(--mark-fg\)\s*;/);
 
@@ -1330,23 +1350,42 @@ test("style.css defines non-color left borders and forced-colors Highlight rules
     "forced-colors block preserves Highlight focus outline on docs nav links",
   );
   assert.match(forcedDocsFocusMatch[1], /\boutline\s*:\s*2px solid Highlight\b/);
+
+  const forcedDocsMarkMatch = forcedBlock.match(/\.docs-result-link\s+mark\s*\{([^}]*)\}/);
+  assert.ok(
+    forcedDocsMarkMatch,
+    "forced-colors block styles .docs-result-link mark with opaque system colors",
+  );
+  assert.match(forcedDocsMarkMatch[1], /\bforced-color-adjust\s*:\s*none\s*;/);
+  assert.match(forcedDocsMarkMatch[1], /\bbackground-color\s*:\s*Highlight\s*!important\s*;/);
+  assert.match(forcedDocsMarkMatch[1], /\bbackground-color\s*:\s*Mark\s*!important\s*;/);
+  assert.match(forcedDocsMarkMatch[1], /\bcolor\s*:\s*HighlightText\s*!important\s*;/);
+  assert.match(forcedDocsMarkMatch[1], /\bcolor\s*:\s*MarkText\s*!important\s*;/);
+  assert.doesNotMatch(
+    forcedDocsMarkMatch[1],
+    /#[0-9a-f]{3,8}\b/i,
+    "forced-colors .docs-result-link mark rule must not contain hex colors",
+  );
+  assert.doesNotMatch(
+    forcedDocsMarkMatch[1],
+    /\brgba?\s*\(/i,
+    "forced-colors .docs-result-link mark rule must not contain rgb/rgba colors",
+  );
 });
 
-test("header.top generic containers (div/span) never carry aria-label or aria-labelledby without an explicit non-generic role", () => {
+test("generic containers (div/span) across all pages never carry aria-label or aria-labelledby without an explicit non-generic role", () => {
   const prohibitedRoles = new Set(["", "generic", "none", "presentation"]);
   for (const page of pages) {
     const doc = loadPage(page);
-    const header = doc.querySelector("header.top");
-    assert.ok(header, `${page.file}: has <header class="top">`);
 
-    for (const el of header.querySelectorAll("div, span")) {
+    for (const el of doc.querySelectorAll("div, span")) {
       const hasAriaName = el.hasAttribute("aria-label") || el.hasAttribute("aria-labelledby");
       if (!hasAriaName) continue;
 
       const role = (el.getAttribute("role") || "").trim().toLowerCase();
       assert.ok(
         !prohibitedRoles.has(role),
-        `${page.file}: <${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}> in header.top must not carry aria-label or aria-labelledby without an explicit non-generic role (found role=${JSON.stringify(role || null)})`,
+        `${page.file}: <${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}> must not carry aria-label or aria-labelledby without an explicit non-generic role (found role=${JSON.stringify(role || null)})`,
       );
     }
   }
