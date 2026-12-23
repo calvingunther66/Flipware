@@ -75,6 +75,7 @@ static int32_t subghz_frequency_analyzer_worker_thread(void* context) {
     uint32_t frequency = 0;
     float rssi_temp = 0;
     uint32_t frequency_temp = 0;
+    bool idle_reported = true;
 
     //Start CC1101
     furi_hal_subghz_reset();
@@ -200,6 +201,7 @@ static int32_t subghz_frequency_analyzer_worker_thread(void* context) {
                 TAG, "=:%lu:%f", frequency_rssi.frequency_fine, (double)frequency_rssi.rssi_fine);
 
             instance->sample_hold_counter = 20;
+            idle_reported = false;
             rssi_temp = frequency_rssi.rssi_fine;
             frequency_temp = frequency_rssi.frequency_fine;
 
@@ -226,6 +228,7 @@ static int32_t subghz_frequency_analyzer_worker_thread(void* context) {
                 (double)frequency_rssi.rssi_coarse);
 
             instance->sample_hold_counter = 20;
+            idle_reported = false;
             rssi_temp = frequency_rssi.rssi_coarse;
             frequency_temp = frequency_rssi.frequency_coarse;
             if(!float_is_equal(instance->filVal, 0.f)) {
@@ -252,8 +255,12 @@ static int32_t subghz_frequency_analyzer_worker_thread(void* context) {
                 }
             } else {
                 instance->filVal = 0;
-                if(instance->pair_callback)
-                    instance->pair_callback(instance->context, 0, 0, false);
+                if(!idle_reported) {
+                    idle_reported = true;
+                    if(instance->pair_callback) {
+                        instance->pair_callback(instance->context, 0, 0, false);
+                    }
+                }
             }
         }
     }

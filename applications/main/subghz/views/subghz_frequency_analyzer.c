@@ -342,17 +342,43 @@ void subghz_frequency_analyzer_pair_callback(
     float rssi,
     bool signal) {
     SubGhzFrequencyAnalyzer* instance = (SubGhzFrequencyAnalyzer*)context;
-    if(float_is_equal(rssi, 0.f) && instance->locked) {
+    const bool rssi_is_zero = float_is_equal(rssi, 0.f);
+    const bool is_unlock = rssi_is_zero && instance->locked;
+    const bool is_lock = !rssi_is_zero && !instance->locked;
+
+    if(is_unlock) {
         if(instance->callback) {
             instance->callback(SubGhzCustomEventSceneAnalyzerUnlock, instance->context);
         }
-        //update history
         instance->show_frame = true;
-        uint8_t max_index = instance->max_index;
-        with_view_model(
-            instance->view,
-            SubGhzFrequencyAnalyzerModel * model,
-            {
+    } else if(is_lock) {
+        // There is some signal
+        FURI_LOG_I(TAG, "rssi = %.2f, frequency = %ld Hz", (double)rssi, frequency);
+        frequency = round_int(frequency, 3); // Round 299999990Hz to 300000000Hz
+
+        // Triggered!
+        instance->rssi_last = rssi;
+        if(instance->callback) {
+            instance->callback(SubGhzCustomEventSceneAnalyzerLock, instance->context);
+        }
+    }
+
+    // Update values
+    if(rssi >= instance->rssi_last && frequency != 0) {
+        instance->rssi_last = rssi;
+    }
+
+    instance->locked = !rssi_is_zero;
+
+    const float trigger = subghz_frequency_analyzer_worker_get_trigger_level(instance->worker);
+    bool should_commit = false;
+    with_view_model(
+        instance->view,
+        SubGhzFrequencyAnalyzerModel * model,
+        {
+            if(is_unlock) {
+                //update history
+                uint8_t max_index = instance->max_index;
                 bool in_array = false;
                 uint32_t normal_frequency = subghz_frequency_analyzer_get_nearest_frequency(
                     instance->worker, model->frequency);
@@ -404,42 +430,32 @@ void subghz_frequency_analyzer_pair_callback(
                         }
                     }
                 }
-            },
-            false);
-        instance->max_index = max_index;
-    } else if(!float_is_equal(rssi, 0.f) && !instance->locked) {
-        // There is some signal
-        FURI_LOG_I(TAG, "rssi = %.2f, frequency = %ld Hz", (double)rssi, frequency);
-        frequency = round_int(frequency, 3); // Round 299999990Hz to 300000000Hz
+                instance->max_index = max_index;
+                should_commit = true;
+            }
 
-        // Triggered!
-        instance->rssi_last = rssi;
-        if(instance->callback) {
-            instance->callback(SubGhzCustomEventSceneAnalyzerLock, instance->context);
-        }
-    }
+            if(!float_is_equal(model->rssi, rssi) ||
+               !float_is_equal(model->rssi_last, instance->rssi_last) ||
+               model->frequency != frequency || model->signal != signal ||
+               !float_is_equal(model->trigger, trigger) ||
+               model->feedback_level != instance->feedback_level ||
+               model->max_index != instance->max_index ||
+               model->show_frame != instance->show_frame ||
+               model->selected_index != instance->selected_index) {
+                should_commit = true;
+            }
 
-    // Update values
-    if(rssi >= instance->rssi_last && frequency != 0) {
-        instance->rssi_last = rssi;
-    }
-
-    instance->locked = !float_is_equal(rssi, 0.f);
-    with_view_model(
-        instance->view,
-        SubGhzFrequencyAnalyzerModel * model,
-        {
             model->rssi = rssi;
             model->rssi_last = instance->rssi_last;
             model->frequency = frequency;
             model->signal = signal;
-            model->trigger = subghz_frequency_analyzer_worker_get_trigger_level(instance->worker);
+            model->trigger = trigger;
             model->feedback_level = instance->feedback_level;
             model->max_index = instance->max_index;
             model->show_frame = instance->show_frame;
             model->selected_index = instance->selected_index;
         },
-        true);
+        should_commit);
 }
 
 void subghz_frequency_analyzer_enter(void* context) {
@@ -454,8 +470,7 @@ void subghz_frequency_analyzer_enter(void* context) {
         (SubGhzFrequencyAnalyzerWorkerPairCallback)subghz_frequency_analyzer_pair_callback,
         instance);
 
-    subghz_frequency_analyzer_worker_start(instance->worker);
-
+    instance->locked = false;
     instance->rssi_last = 0;
     instance->selected_index = 0;
     instance->max_index = 0;
@@ -472,6 +487,7 @@ void subghz_frequency_analyzer_enter(void* context) {
             model->rssi = 0;
             model->rssi_last = 0;
             model->frequency = 0;
+            model->signal = false;
             model->history_frequency[3] = 0;
             model->history_frequency[2] = 0;
             model->history_frequency[1] = 0;
@@ -481,11 +497,13 @@ void subghz_frequency_analyzer_enter(void* context) {
             model->history_frequency_rx_count[1] = 0;
             model->history_frequency_rx_count[0] = 0;
             model->frequency_to_save = 0;
-            model->trigger = RSSI_MIN;
+            model->trigger = subghz_frequency_analyzer_worker_get_trigger_level(instance->worker);
             model->is_ext_radio =
                 (subghz_txrx_radio_device_get(instance->txrx) != SubGhzRadioDeviceTypeInternal);
         },
         true);
+
+    subghz_frequency_analyzer_worker_start(instance->worker);
 }
 
 void subghz_frequency_analyzer_exit(void* context) {
