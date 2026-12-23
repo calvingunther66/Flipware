@@ -1895,3 +1895,408 @@ test("normalizeLcdTheme rejects prototype keys via Object.hasOwn and falls back 
     assert.equal(normalizeLcdTheme(protoKey), DEFAULT_LCD_THEME, protoKey);
   }
 });
+
+test("live modal: syncDisabled and pauseForBusy transfer focus from focused modal controls to .live-modal-close (and .live-modal-bezel fallback)", async () => {
+  const dom = new JSDOM(
+    `<!doctype html><body>
+      <button id="open" type="button">Live screen</button>
+      <button id="disconnect" type="button">Disconnect</button>
+      <button id="connect" type="button" hidden>Connect</button>
+      <button id="other" type="button">Other</button>
+    </body>`,
+    { url: "https://flipware-fw.dev/files/" },
+  );
+  const { window } = dom;
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+  const restoreCanvas = installMockCanvas(window);
+
+  let busy = false;
+  let updating = false;
+  let screenCb = null;
+  const fakeSession = {
+    closed: false,
+    onScreenFrame: (cb) => {
+      screenCb = cb;
+      return () => {
+        screenCb = null;
+      };
+    },
+    startScreenStream: async () => {},
+    stopScreenStream: async () => {},
+    sendInputEvent: async () => {},
+  };
+
+  const openBtn = window.document.getElementById("open");
+  const disconnectBtn = window.document.getElementById("disconnect");
+  const connectBtn = window.document.getElementById("connect");
+  const otherBtn = window.document.getElementById("other");
+
+  const remote = createLiveScreenController({
+    autoStream: false,
+    keyboardOnlyWhenModalOpen: true,
+    triggerBtn: openBtn,
+    fallbackFocusEl: () => [disconnectBtn, connectBtn],
+    isBusy: () => busy,
+    isUpdating: () => updating,
+  });
+
+  try {
+    await remote.attachSession(fakeSession);
+    await remote.openModal(openBtn);
+    screenCb({ data: new Uint8Array(FRAME_BYTES), orientation: SCREEN_ORIENTATION.HORIZONTAL });
+
+    const dialog = remote.modal;
+    const closeBtn = dialog.querySelector(".live-modal-close");
+    const bezel = dialog.querySelector(".live-modal-bezel");
+    const keyButtons = [...dialog.querySelectorAll(".live-modal-btn[data-key]")];
+    const themeSelect = dialog.querySelector(".live-modal-theme");
+    const rotateBtn = dialog.querySelector(".live-modal-rotate");
+    const copyBtn = dialog.querySelector(".live-modal-copy");
+    const saveBtn = dialog.querySelector(".live-modal-save");
+
+    // 1. Locking keyButtons via pauseForBusy() moves focus to .live-modal-close.
+    for (const btn of [keyButtons[0], keyButtons.at(-1)]) {
+      busy = false;
+      await remote.resumeAfterBusy();
+      btn.focus();
+      assert.equal(window.document.activeElement, btn);
+
+      busy = true;
+      await remote.pauseForBusy("Busy");
+      assert.equal(btn.disabled, true);
+      assert.equal(
+        window.document.activeElement,
+        closeBtn,
+        `pauseForBusy must move focus from ${btn.dataset.key} to .live-modal-close`,
+      );
+      assert.notEqual(window.document.activeElement, window.document.body);
+      assert.equal(bezel.getAttribute("aria-disabled"), "true");
+    }
+
+    // 2. Locking themeSelect, rotateBtn, copyBtn, saveBtn via syncDisabled() (isUpdating) moves focus to .live-modal-close.
+    busy = false;
+    await remote.resumeAfterBusy();
+    screenCb({ data: new Uint8Array(FRAME_BYTES), orientation: SCREEN_ORIENTATION.HORIZONTAL });
+
+    for (const [label, control] of [
+      ["themeSelect", themeSelect],
+      ["rotateBtn", rotateBtn],
+      ["copyBtn", copyBtn],
+      ["saveBtn", saveBtn],
+    ]) {
+      updating = false;
+      remote.syncDisabled();
+      assert.equal(control.disabled, false, `${label} should be enabled before locking`);
+      control.focus();
+      assert.equal(window.document.activeElement, control);
+
+      updating = true;
+      remote.syncDisabled();
+      assert.equal(control.disabled, true, `${label} should be disabled while updating`);
+      assert.equal(
+        window.document.activeElement,
+        closeBtn,
+        `syncDisabled must move focus from ${label} to .live-modal-close`,
+      );
+      assert.notEqual(window.document.activeElement, window.document.body);
+    }
+
+    // 3. When .live-modal-close is unavailable, focus falls back to .live-modal-bezel (still focusable with aria-disabled="true").
+    updating = false;
+    remote.syncDisabled();
+    closeBtn.hidden = true;
+    keyButtons[0].focus();
+    busy = true;
+    remote.syncDisabled();
+    assert.equal(keyButtons[0].disabled, true);
+    assert.equal(window.document.activeElement, bezel);
+    assert.equal(bezel.getAttribute("aria-disabled"), "true");
+    closeBtn.hidden = false;
+
+    // 4. Unrelated focused control is untouched when syncDisabled() runs.
+    busy = false;
+    remote.syncDisabled();
+    otherBtn.focus();
+    busy = true;
+    remote.syncDisabled();
+    assert.equal(window.document.activeElement, otherBtn);
+  } finally {
+    remote.destroy();
+    restoreCanvas();
+    window.close();
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.HTMLElement = prev.HTMLElement;
+  }
+});
+
+test("inline controls on /update/: syncDisabled transfers focus to #screen-wrap or enabled page fallback and leaves unrelated focus intact", async () => {
+  const dom = new JSDOM(
+    `<!doctype html><body>
+      <div id="screen-wrap" tabindex="0">
+        <div class="lcd-screen"><canvas id="screen" width="128" height="64"></canvas></div>
+      </div>
+      <button class="remote-btn" data-key="UP" type="button">Up</button>
+      <button class="remote-btn" data-key="OK" type="button">OK</button>
+      <button id="copy-png" type="button">Copy PNG</button>
+      <button id="save-png" type="button">Save PNG</button>
+      <select id="lcd-theme">
+        <option value="monochrome">Monochrome</option>
+        <option value="orange">Classic Orange</option>
+      </select>
+      <button id="expand-screen" type="button">Expand</button>
+      <button id="connect" type="button">Connect</button>
+      <button id="other" type="button">Other</button>
+    </body>`,
+    { url: "https://flipware-fw.dev/update/" },
+  );
+  const { window } = dom;
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+  const restoreCanvas = installMockCanvas(window);
+
+  let busy = false;
+  let updating = false;
+  let screenCb = null;
+  const fakeSession = {
+    closed: false,
+    onScreenFrame: (cb) => {
+      screenCb = cb;
+      return () => {
+        screenCb = null;
+      };
+    },
+    startScreenStream: async () => {},
+    stopScreenStream: async () => {},
+    sendInputEvent: async () => {},
+  };
+
+  const screenWrap = window.document.getElementById("screen-wrap");
+  const inlineCanvas = window.document.getElementById("screen");
+  const inlineButtons = [...window.document.querySelectorAll(".remote-btn")];
+  const copyBtn = window.document.getElementById("copy-png");
+  const saveBtn = window.document.getElementById("save-png");
+  const themeSelect = window.document.getElementById("lcd-theme");
+  const expandBtn = window.document.getElementById("expand-screen");
+  const connectBtn = window.document.getElementById("connect");
+  const otherBtn = window.document.getElementById("other");
+
+  const remote = createLiveScreenController({
+    autoStream: true,
+    keyboardOnlyWhenModalOpen: false,
+    inlineCanvas,
+    inlineButtons,
+    inlineCopyBtn: copyBtn,
+    inlineSaveBtn: saveBtn,
+    inlineThemeSelect: themeSelect,
+    inlineKeyboardTarget: screenWrap,
+    triggerBtn: expandBtn,
+    fallbackFocusEl: () => [null, connectBtn],
+    isBusy: () => busy,
+    isUpdating: () => updating,
+  });
+
+  try {
+    await remote.attachSession(fakeSession);
+    screenCb({ data: new Uint8Array(FRAME_BYTES), orientation: SCREEN_ORIENTATION.HORIZONTAL });
+
+    // Locking each inline control moves focus to #screen-wrap (inlineKeyboardTarget) with aria-disabled="true".
+    for (const [label, control, lockFn] of [
+      [
+        "inlineButtons[0]",
+        inlineButtons[0],
+        () => {
+          busy = true;
+        },
+      ],
+      [
+        "inlineCopyBtn",
+        copyBtn,
+        () => {
+          updating = true;
+        },
+      ],
+      [
+        "inlineSaveBtn",
+        saveBtn,
+        () => {
+          updating = true;
+        },
+      ],
+      [
+        "inlineThemeSelect",
+        themeSelect,
+        () => {
+          updating = true;
+        },
+      ],
+      [
+        "triggerBtn",
+        expandBtn,
+        () => {
+          busy = true;
+        },
+      ],
+    ]) {
+      busy = false;
+      updating = false;
+      remote.syncDisabled();
+      assert.equal(control.disabled, false, `${label} should start enabled`);
+      control.focus();
+      assert.equal(window.document.activeElement, control);
+
+      lockFn();
+      remote.syncDisabled();
+      assert.equal(control.disabled, true, `${label} should be disabled`);
+      assert.equal(
+        window.document.activeElement,
+        screenWrap,
+        `focus should move from ${label} to #screen-wrap`,
+      );
+      assert.equal(screenWrap.getAttribute("aria-disabled"), "true");
+    }
+
+    // When #screen-wrap is hidden, focus falls through to the enabled page fallback (#connect).
+    busy = false;
+    updating = false;
+    remote.syncDisabled();
+    screenWrap.hidden = true;
+    inlineButtons[1].focus();
+    busy = true;
+    remote.syncDisabled();
+    assert.equal(inlineButtons[1].disabled, true);
+    assert.equal(window.document.activeElement, connectBtn);
+    screenWrap.hidden = false;
+
+    // Unrelated focused control is untouched.
+    busy = false;
+    remote.syncDisabled();
+    otherBtn.focus();
+    busy = true;
+    remote.syncDisabled();
+    assert.equal(window.document.activeElement, otherBtn);
+  } finally {
+    remote.destroy();
+    restoreCanvas();
+    window.close();
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.HTMLElement = prev.HTMLElement;
+  }
+});
+
+test("connected-busy #live-screen-btn moves focus to #disconnect when #connect is hidden, and detachSession restores focus to visible #connect", async () => {
+  const dom = new JSDOM(
+    `<!doctype html><body>
+      <button id="live-screen-btn" type="button">Live screen</button>
+      <button id="disconnect" type="button">Disconnect</button>
+      <button id="connect" type="button" hidden>Connect</button>
+      <button id="other" type="button">Other</button>
+    </body>`,
+    { url: "https://flipware-fw.dev/apps/" },
+  );
+  const { window } = dom;
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
+  const restoreCanvas = installMockCanvas(window);
+
+  let busy = false;
+  let connected = true;
+  const fakeSession = {
+    closed: false,
+    onScreenFrame: () => () => {},
+    startScreenStream: async () => {},
+    stopScreenStream: async () => {},
+    sendInputEvent: async () => {},
+  };
+
+  const liveScreenBtn = window.document.getElementById("live-screen-btn");
+  const disconnectBtn = window.document.getElementById("disconnect");
+  const connectBtn = window.document.getElementById("connect");
+  const otherBtn = window.document.getElementById("other");
+
+  // Verify both array and getter forms of fallbackFocusEl.
+  for (const fallbackFocusEl of [() => [disconnectBtn, connectBtn], [disconnectBtn, connectBtn]]) {
+    busy = false;
+    connected = true;
+    disconnectBtn.hidden = false;
+    connectBtn.hidden = true;
+
+    const remote = createLiveScreenController({
+      autoStream: false,
+      keyboardOnlyWhenModalOpen: true,
+      triggerBtn: liveScreenBtn,
+      fallbackFocusEl,
+      isBusy: () => busy,
+      onStateChange: () => {
+        if (!connected) {
+          disconnectBtn.hidden = true;
+          connectBtn.hidden = false;
+        }
+      },
+    });
+
+    try {
+      await remote.attachSession(fakeSession);
+      assert.equal(liveScreenBtn.disabled, false);
+
+      // 1. Connected & busy with #connect hidden: focusing #live-screen-btn moves focus to #disconnect.
+      liveScreenBtn.focus();
+      assert.equal(window.document.activeElement, liveScreenBtn);
+      busy = true;
+      await remote.pauseForBusy("Installing…");
+      assert.equal(liveScreenBtn.disabled, true);
+      assert.equal(
+        window.document.activeElement,
+        disconnectBtn,
+        "connected-busy lock must transfer focus to #disconnect instead of hidden #connect or body",
+      );
+      assert.notEqual(window.document.activeElement, window.document.body);
+
+      // 2. Resume, open modal, focus a modal control, then disconnect via detachSession():
+      //    modal closes, onStateChange hides #disconnect and reveals #connect, focus lands on #connect.
+      busy = false;
+      await remote.resumeAfterBusy();
+      await remote.openModal(liveScreenBtn);
+      const okBtn = remote.modal.querySelector('.live-modal-btn[data-key="OK"]');
+      okBtn.focus();
+      assert.equal(window.document.activeElement, okBtn);
+
+      connected = false;
+      await remote.detachSession();
+      assert.equal(remote.modalOpen, false);
+      assert.equal(liveScreenBtn.disabled, true);
+      assert.equal(
+        window.document.activeElement,
+        connectBtn,
+        "detachSession must restore focus to visible #connect without dropping to body",
+      );
+
+      // 3. Unrelated focus is preserved on syncDisabled().
+      otherBtn.focus();
+      remote.syncDisabled();
+      assert.equal(window.document.activeElement, otherBtn);
+    } finally {
+      remote.destroy();
+    }
+  }
+
+  restoreCanvas();
+  window.close();
+  globalThis.window = prev.window;
+  globalThis.document = prev.document;
+  globalThis.HTMLElement = prev.HTMLElement;
+});

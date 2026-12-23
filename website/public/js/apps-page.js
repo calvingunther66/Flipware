@@ -2541,7 +2541,7 @@ function init() {
     autoStream: false,
     keyboardOnlyWhenModalOpen: true,
     triggerBtn: liveScreenBtn,
-    fallbackFocusEl: connectBtn,
+    fallbackFocusEl: () => [disconnectBtn, connectBtn],
     isBusy: () => queue.busy || state.connecting || state.launching.size > 0,
     log,
     onStateChange: renderDeviceBar,

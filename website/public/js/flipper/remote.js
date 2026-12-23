@@ -12,7 +12,7 @@ import {
   exportScaledPngBlob,
   resolveForcedColorsPalette,
 } from "./screen.js";
-import { isFocusable, createDialogFocus } from "./focus.js";
+import { isFocusable, createDialogFocus, setDisabledWithFocus } from "./focus.js";
 import { announcePolite } from "../a11y-announce.js";
 
 export const LONG_PRESS_MS = 300;
@@ -454,8 +454,14 @@ export function createLiveScreenController({
   let modalDom = null;
   let returnFocusEl = null;
   const cleanups = [];
+  function resolvePageFallbacks() {
+    const resolved = typeof fallbackFocusEl === "function" ? fallbackFocusEl() : fallbackFocusEl;
+    if (!resolved) return [];
+    return Array.isArray(resolved) ? resolved.filter(Boolean) : [resolved];
+  }
+
   const modalFocus = createDialogFocus({
-    fallback: () => [triggerBtn, fallbackFocusEl],
+    fallback: () => [triggerBtn, ...resolvePageFallbacks()],
   });
   const resolvedInlineScreen =
     inlineScreen ||
@@ -464,7 +470,7 @@ export function createLiveScreenController({
       : null);
 
   function restoreModalFocus(preferredEl) {
-    const candidates = [preferredEl, triggerBtn, fallbackFocusEl];
+    const candidates = [preferredEl, triggerBtn, ...resolvePageFallbacks()];
     for (const candidate of candidates) {
       if (isFocusable(candidate)) {
         candidate.focus();
@@ -576,36 +582,55 @@ export function createLiveScreenController({
   function syncDisabled() {
     const connected = !!session && !session.closed;
     const locked = !connected || isBusy() || isUpdating();
+    const pageFallbacks = resolvePageFallbacks();
+    const inlineFallbacks = inlineKeyboardTarget
+      ? [inlineKeyboardTarget, ...pageFallbacks]
+      : pageFallbacks;
 
     for (const btn of inlineButtons) {
-      if (btn) btn.disabled = locked;
+      if (btn) setDisabledWithFocus(btn, locked, inlineFallbacks);
     }
     if (inlineKeyboardTarget) {
       if (locked) inlineKeyboardTarget.setAttribute("aria-disabled", "true");
       else inlineKeyboardTarget.removeAttribute("aria-disabled");
     }
     if (inlineCopyBtn) {
-      inlineCopyBtn.disabled = !connected || !hasFrame || isUpdating();
+      setDisabledWithFocus(inlineCopyBtn, !connected || !hasFrame || isUpdating(), inlineFallbacks);
     }
     if (inlineSaveBtn) {
-      inlineSaveBtn.disabled = !connected || !hasFrame || isUpdating();
+      setDisabledWithFocus(inlineSaveBtn, !connected || !hasFrame || isUpdating(), inlineFallbacks);
     }
     if (inlineThemeSelect) {
-      inlineThemeSelect.disabled = !connected || isUpdating();
+      setDisabledWithFocus(inlineThemeSelect, !connected || isUpdating(), inlineFallbacks);
     }
     if (triggerBtn) {
-      triggerBtn.disabled = locked;
+      setDisabledWithFocus(triggerBtn, locked, inlineFallbacks);
     }
     if (modalDom) {
+      const modalFallbacks = [modalDom.closeBtn, modalDom.bezel, ...pageFallbacks];
       if (modalDom.bezel) {
         if (locked) modalDom.bezel.setAttribute("aria-disabled", "true");
         else modalDom.bezel.removeAttribute("aria-disabled");
       }
-      for (const btn of modalDom.keyButtons) btn.disabled = locked;
-      modalDom.themeSelect.disabled = !connected || isUpdating();
-      modalDom.rotateBtn.disabled = !connected || !hasFrame || isUpdating();
-      modalDom.copyBtn.disabled = !connected || !hasFrame || isUpdating();
-      modalDom.saveBtn.disabled = !connected || !hasFrame || isUpdating();
+      for (const btn of modalDom.keyButtons) {
+        setDisabledWithFocus(btn, locked, modalFallbacks);
+      }
+      setDisabledWithFocus(modalDom.themeSelect, !connected || isUpdating(), modalFallbacks);
+      setDisabledWithFocus(
+        modalDom.rotateBtn,
+        !connected || !hasFrame || isUpdating(),
+        modalFallbacks,
+      );
+      setDisabledWithFocus(
+        modalDom.copyBtn,
+        !connected || !hasFrame || isUpdating(),
+        modalFallbacks,
+      );
+      setDisabledWithFocus(
+        modalDom.saveBtn,
+        !connected || !hasFrame || isUpdating(),
+        modalFallbacks,
+      );
     }
   }
 

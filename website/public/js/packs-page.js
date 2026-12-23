@@ -1442,7 +1442,7 @@ function init() {
     autoStream: false,
     keyboardOnlyWhenModalOpen: true,
     triggerBtn: liveScreenBtn,
-    fallbackFocusEl: $("connect"),
+    fallbackFocusEl: () => [$("disconnect"), $("connect")],
     isBusy: () => queue.busy || state.connecting,
     // Keep legacy filename on /asset-packs/ until PR #354 lands so
     // website/tests/packs-page.test.mjs stays untouched.
