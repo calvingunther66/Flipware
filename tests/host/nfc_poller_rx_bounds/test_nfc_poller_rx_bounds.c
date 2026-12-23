@@ -199,6 +199,10 @@ FuriHalNfcError furi_hal_nfc_listener_idle(void) {
     return FuriHalNfcErrorNone;
 }
 
+FuriHalNfcError furi_hal_nfc_listener_sleep(void) {
+    return FuriHalNfcErrorNone;
+}
+
 FuriHalNfcError furi_hal_nfc_listener_enable_rx(void) {
     return FuriHalNfcErrorNone;
 }
@@ -221,16 +225,23 @@ FuriHalNfcError
     return FuriHalNfcErrorNone;
 }
 
-FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data(
+FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data_ex(
     uint8_t* uid,
     uint8_t uid_len,
     uint8_t* atqa,
-    uint8_t sak) {
+    uint8_t sak,
+    uint8_t sak_cl1) {
     (void)uid;
     (void)uid_len;
     (void)atqa;
     (void)sak;
+    (void)sak_cl1;
     return FuriHalNfcErrorNone;
+}
+
+void furi_hal_nfc_iso14443a_listener_set_trace(bool enable, bool raw_rx_parity) {
+    (void)enable;
+    (void)raw_rx_parity;
 }
 
 FuriHalNfcError furi_hal_nfc_iso14443a_listener_tx_custom_parity(
