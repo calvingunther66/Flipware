@@ -30,6 +30,7 @@ which is the name that most clang tools search for by default.
 #
 
 import fnmatch
+import hashlib
 import itertools
 import json
 from oslex import join, split
@@ -39,28 +40,56 @@ from SCons.Tool.asm import ASPPSuffixes, ASSuffixes
 from SCons.Tool.cc import CSuffixes
 from SCons.Tool.cxx import CXXSuffixes
 
-# TODO: (-nofl) Is there a better way to do this than this global? Right now this exists so that the
-# emitter we add can record all of the things it emits, so that the scanner for the top level
-# compilation database can access the complete list, and also so that the writer has easy
-# access to write all of the files. But it seems clunky. How can the emitter and the scanner
-# communicate more gracefully?
+# Global list of object compilation entries collected during SConscript reading.
 __COMPILATION_DB_ENTRIES = []
 
 # We cache the tool path lookups to avoid doing them over and over again.
 _TOOL_PATH_CACHE = {}
 
 
-# We make no effort to avoid rebuilding the entries. Someday, perhaps we could and even
-# integrate with the cache, but there doesn't seem to be much call for it.
-class __CompilationDbNode(SCons.Node.Python.Value):
-    def __init__(self, value):
-        SCons.Node.Python.Value.__init__(self, value)
-        self.Decider(changed_since_last_build_node)
+class _PerFileSubstitutionNeeded(Exception):
+    """Raised when command substitution accesses per-file target/source attributes."""
 
 
-def changed_since_last_build_node(child, target, prev_ni, node):
-    """Dummy decider to force always building"""
-    return True
+class _SentinelNode:
+    """Lightweight placeholder used to expand per-env compile command templates once."""
+
+    __slots__ = ("_token",)
+
+    def __init__(self, token):
+        self._token = token
+
+    def __str__(self):
+        return self._token
+
+    def for_signature(self):
+        return self._token
+
+    def get_subst_proxy(self):
+        return self
+
+    def rfile(self):
+        return self
+
+    def __getattr__(self, name):
+        if name in ("is_literal", "escape"):
+            raise AttributeError(name)
+        raise _PerFileSubstitutionNeeded(name)
+
+
+_SENTINEL_TARGET = _SentinelNode("__COMPILATIONDB_TARGET__")
+_SENTINEL_SOURCE = _SentinelNode("__COMPILATIONDB_SOURCE__")
+
+
+class _CompilationDbEntry:
+    __slots__ = ("target", "source", "action", "comstr", "env")
+
+    def __init__(self, target, source, action, comstr, env):
+        self.target = target
+        self.source = source
+        self.action = action
+        self.comstr = comstr
+        self.env = env
 
 
 def make_emit_compilation_DB_entry(comstr):
@@ -83,25 +112,15 @@ def make_emit_compilation_DB_entry(comstr):
         :param env: Environment for use building this node
         :return: target(s), source(s)
         """
-
-        dbtarget = __CompilationDbNode(source)
-
-        entry = env.__COMPILATIONDB_Entry(
-            target=dbtarget,
-            source=[],
-            __COMPILATIONDB_UOUTPUT=target,
-            __COMPILATIONDB_USOURCE=source,
-            __COMPILATIONDB_UACTION=user_action,
-            __COMPILATIONDB_ENV=env,
+        __COMPILATION_DB_ENTRIES.append(
+            _CompilationDbEntry(
+                target=target,
+                source=source,
+                action=user_action,
+                comstr=comstr,
+                env=env,
+            )
         )
-
-        # TODO: (-nofl) Technically, these next two lines should not be required: it should be fine to
-        # cache the entries. However, they don't seem to update properly. Since they are quick
-        # to re-generate disable caching and sidestep this problem.
-        env.AlwaysBuild(entry)
-        env.NoCache(entry)
-
-        __COMPILATION_DB_ENTRIES.append(dbtarget)
 
         return target, source
 
@@ -112,94 +131,214 @@ def __is_value_true(value):
     return value in [True, 1, "True", "true"]
 
 
-def compilation_db_entry_action(target, source, env, **kw):
-    """
-    Create a dictionary with evaluated command line, target, source
-    and store that info as an attribute on the target
-    (Which has been stored in __COMPILATION_DB_ENTRIES array
-    :param target: target node(s)
-    :param source: source node(s)
-    :param env: Environment for use building this node
-    :param kw:
-    :return: None
-    """
+def _resolve_tool_path(executable, env):
+    if not executable:
+        return executable
+    if not (tool_path := _TOOL_PATH_CACHE.get(executable, None)):
+        tool_path = env.WhereIs(executable) or executable
+        _TOOL_PATH_CACHE[executable] = tool_path
+    return tool_path
 
-    command = env["__COMPILATIONDB_UACTION"].strfunction(
-        target=env["__COMPILATIONDB_UOUTPUT"],
-        source=env["__COMPILATIONDB_USOURCE"],
-        env=env["__COMPILATIONDB_ENV"],
+
+def _extract_executable(raw_command, binaries_to_omit):
+    stripped = raw_command.lstrip()
+    if not stripped:
+        return ""
+    if stripped[0] in ("'", '"'):
+        tokens = split(stripped)
+        while tokens and tokens[0] in binaries_to_omit:
+            tokens.pop(0)
+        return tokens[0] if tokens else ""
+
+    tokens = stripped.split(None, len(binaries_to_omit) + 1)
+    idx = 0
+    while idx < len(tokens) and tokens[idx] in binaries_to_omit:
+        idx += 1
+    return tokens[idx] if idx < len(tokens) else ""
+
+
+def _format_compile_command(entry):
+    command = entry.action.strfunction(
+        target=entry.target,
+        source=entry.source,
+        env=entry.env,
     )
 
     cmdline = split(command)
-    binaries_to_omit = env["COMPILATIONDB_OMIT_BINARIES"]
-    while (executable := cmdline[0]) in binaries_to_omit:
+    binaries_to_omit = entry.env["COMPILATIONDB_OMIT_BINARIES"]
+    while cmdline and (executable := cmdline[0]) in binaries_to_omit:
         cmdline.pop(0)
 
-    if __is_value_true(env["COMPILATIONDB_USE_BINARY_ABSPATH"]):
-        if not (tool_path := _TOOL_PATH_CACHE.get(executable, None)):
-            tool_path = env.WhereIs(executable) or executable
-            _TOOL_PATH_CACHE[executable] = tool_path
-        # Replacing the executable with the full path
-        executable = tool_path
+    if not cmdline:
+        return ""
 
-    command = join((executable, *cmdline[1:]))
+    executable = cmdline[0]
+    if __is_value_true(entry.env["COMPILATIONDB_USE_BINARY_ABSPATH"]):
+        executable = _resolve_tool_path(executable, entry.env)
 
-    entry = {
-        "directory": env.Dir("#").abspath,
-        "command": command,
-        "file": env["__COMPILATIONDB_USOURCE"][0],
-        "output": env["__COMPILATIONDB_UOUTPUT"][0],
-    }
+    return join((executable, *cmdline[1:]))
 
-    target[0].write(entry)
+
+def _iter_matching_entries(env):
+    use_abspath = __is_value_true(env["COMPILATIONDB_USE_ABSPATH"])
+    use_path_filter = env.subst("$COMPILATIONDB_PATH_FILTER")
+    use_srcpath_filter = env.subst("$COMPILATIONDB_SRCPATH_FILTER")
+
+    for entry in __COMPILATION_DB_ENTRIES:
+        output_node = entry.target[0]
+        output_file = output_node.abspath if use_abspath else output_node.path
+
+        if use_path_filter and not fnmatch.fnmatch(output_file, use_path_filter):
+            continue
+
+        source_node = entry.source[0]
+        if source_node.rfile().srcnode().exists():
+            source_node = source_node.rfile().srcnode()
+
+        source_file = source_node.abspath if use_abspath else source_node.path
+
+        if use_srcpath_filter and not fnmatch.fnmatch(source_file, use_srcpath_filter):
+            continue
+
+        yield entry, source_file, output_file
+
+
+def _hash_field(hasher, value):
+    data = value.encode("utf-8")
+    hasher.update(f"{len(data)}:".encode("ascii"))
+    hasher.update(data)
+
+
+def _compute_env_command_signature(entry):
+    entry_env = entry.env
+    binaries_to_omit = tuple(entry_env["COMPILATIONDB_OMIT_BINARIES"])
+    use_binary_abspath = __is_value_true(entry_env["COMPILATIONDB_USE_BINARY_ABSPATH"])
+    directory = entry_env.Dir("#").abspath
+
+    try:
+        template_cmd = entry.action.strfunction(
+            target=[_SENTINEL_TARGET],
+            source=[_SENTINEL_SOURCE],
+            env=entry_env,
+        )
+    except (_PerFileSubstitutionNeeded, SCons.Errors.BuildError):
+        return None
+
+    resolved_executable = ""
+    if use_binary_abspath:
+        executable = _extract_executable(template_cmd, binaries_to_omit)
+        resolved_executable = _resolve_tool_path(executable, entry_env)
+
+    sig_hasher = hashlib.sha256()
+    _hash_field(sig_hasher, directory)
+    _hash_field(sig_hasher, template_cmd)
+    _hash_field(sig_hasher, "\0".join(binaries_to_omit))
+    _hash_field(sig_hasher, "1" if use_binary_abspath else "0")
+    _hash_field(sig_hasher, resolved_executable)
+    return sig_hasher.hexdigest()
+
+
+def _compute_compilation_db_signature(env):
+    hasher = hashlib.sha256()
+
+    use_abspath = __is_value_true(env["COMPILATIONDB_USE_ABSPATH"])
+    use_path_filter = env.subst("$COMPILATIONDB_PATH_FILTER")
+    use_srcpath_filter = env.subst("$COMPILATIONDB_SRCPATH_FILTER")
+    use_binary_abspath = __is_value_true(env["COMPILATIONDB_USE_BINARY_ABSPATH"])
+
+    _hash_field(hasher, "1" if use_abspath else "0")
+    _hash_field(hasher, use_path_filter)
+    _hash_field(hasher, use_srcpath_filter)
+    _hash_field(hasher, "1" if use_binary_abspath else "0")
+
+    env_sig_cache = {}
+    entry_digests = []
+
+    for entry, source_file, output_file in _iter_matching_entries(env):
+        entry_hasher = hashlib.sha256()
+        _hash_field(entry_hasher, source_file)
+        _hash_field(entry_hasher, output_file)
+
+        if len(entry.target) == 1 and len(entry.source) == 1:
+            cache_key = (id(entry.env), entry.comstr)
+            if cache_key not in env_sig_cache:
+                env_sig_cache[cache_key] = _compute_env_command_signature(entry)
+            env_sig = env_sig_cache[cache_key]
+        else:
+            env_sig = None
+
+        if env_sig is not None:
+            _hash_field(entry_hasher, "T")
+            _hash_field(entry_hasher, env_sig)
+            _hash_field(entry_hasher, entry.target[0].path)
+            _hash_field(entry_hasher, entry.source[0].path)
+        else:
+            entry_env = entry.env
+            raw_cmd = entry.action.strfunction(
+                target=entry.target,
+                source=entry.source,
+                env=entry_env,
+            )
+            binaries_to_omit = tuple(entry_env["COMPILATIONDB_OMIT_BINARIES"])
+            entry_use_bin_abs = __is_value_true(
+                entry_env["COMPILATIONDB_USE_BINARY_ABSPATH"]
+            )
+            resolved_executable = ""
+            if entry_use_bin_abs:
+                executable = _extract_executable(raw_cmd, binaries_to_omit)
+                resolved_executable = _resolve_tool_path(executable, entry_env)
+            _hash_field(entry_hasher, "F")
+            _hash_field(entry_hasher, entry_env.Dir("#").abspath)
+            _hash_field(entry_hasher, raw_cmd)
+            _hash_field(entry_hasher, "\0".join(binaries_to_omit))
+            _hash_field(entry_hasher, "1" if entry_use_bin_abs else "0")
+            _hash_field(entry_hasher, resolved_executable)
+
+        entry_digests.append(entry_hasher.hexdigest())
+
+    entry_digests.sort()
+    for entry_digest in entry_digests:
+        _hash_field(hasher, entry_digest)
+
+    return hasher.hexdigest()
 
 
 def write_compilation_db(target, source, env):
     entries = []
 
-    use_abspath = __is_value_true(env["COMPILATIONDB_USE_ABSPATH"])
-    use_path_filter = env.subst("$COMPILATIONDB_PATH_FILTER")
-    use_srcpath_filter = env.subst("$COMPILATIONDB_SRCPATH_FILTER")
-
-    for s in __COMPILATION_DB_ENTRIES:
-        entry = s.read()
-        source_file = entry["file"]
-        output_file = entry["output"]
-
-        if source_file.rfile().srcnode().exists():
-            source_file = source_file.rfile().srcnode()
-
-        if use_abspath:
-            source_file = source_file.abspath
-            output_file = output_file.abspath
-        else:
-            source_file = source_file.path
-            output_file = output_file.path
-
-        # print("output_file, path_filter", output_file, use_path_filter)
-        if use_path_filter and not fnmatch.fnmatch(output_file, use_path_filter):
-            continue
-
-        if use_srcpath_filter and not fnmatch.fnmatch(source_file, use_srcpath_filter):
-            continue
-
+    for entry, source_file, output_file in _iter_matching_entries(env):
         path_entry = {
-            "directory": entry["directory"],
-            "command": entry["command"],
+            "directory": entry.env.Dir("#").abspath,
+            "command": _format_compile_command(entry),
             "file": source_file,
             "output": output_file,
         }
-
         entries.append(path_entry)
 
-    with open(target[0].path, "w") as output_file:
-        json.dump(
-            entries, output_file, sort_keys=True, indent=4, separators=(",", ": ")
-        )
+    serialized = json.dumps(
+        entries, sort_keys=True, indent=4, separators=(",", ": ")
+    ).encode("utf-8")
+
+    target_path = target[0].path
+    try:
+        with open(target_path, "rb") as existing_file:
+            if existing_file.read() == serialized:
+                return
+    except OSError:
+        pass
+
+    with open(target_path, "wb") as output_file:
+        output_file.write(serialized)
 
 
 def scan_compilation_db(node, env, path):
-    return __COMPILATION_DB_ENTRIES
+    digest = _compute_compilation_db_signature(env)
+    return [
+        SCons.Node.Python.Value(
+            digest,
+            name=f"__compilation_db_sig:{node.path}",
+        )
+    ]
 
 
 def compilation_db_emitter(target, source, env):
@@ -278,9 +417,6 @@ def generate(env, **kwargs):
 
     env.Append(
         BUILDERS={
-            "__COMPILATIONDB_Entry": SCons.Builder.Builder(
-                action=SCons.Action.Action(compilation_db_entry_action, None),
-            ),
             "CompilationDatabase": SCons.Builder.Builder(
                 action=SCons.Action.Action(
                     write_compilation_db, "$COMPILATIONDB_COMSTR"

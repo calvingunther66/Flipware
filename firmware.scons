@@ -347,7 +347,6 @@ fwenv.Replace(
     COMPILATIONDB_PATH_FILTER=fwenv.subst("*${FW_FLAVOR}*"),
     COMPILATIONDB_SRCPATH_FILTER="*.c*",
 )
-AlwaysBuild(fwcdb)
 Precious(fwcdb)
 NoClean(fwcdb)
 Alias(fwenv["FIRMWARE_BUILD_CFG"] + "_cdb", fwcdb)
