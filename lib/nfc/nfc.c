@@ -415,6 +415,16 @@ static NfcError nfc_poller_trx_state_machine(Nfc* instance, uint32_t fwt_fc) {
     return error;
 }
 
+static NfcError
+    nfc_poller_copy_rx_bits(BitBuffer* rx_buffer, const uint8_t* data, size_t rx_bits) {
+    if(rx_bits > bit_buffer_get_capacity_bytes(rx_buffer) * BITS_IN_BYTE) {
+        FURI_LOG_E(TAG, "RX frame of %zu bits does not fit the buffer", rx_bits);
+        return NfcErrorInternal;
+    }
+    bit_buffer_copy_bits(rx_buffer, data, rx_bits);
+    return NfcErrorNone;
+}
+
 NfcError nfc_iso14443a_poller_trx_custom_parity(
     Nfc* instance,
     const BitBuffer* tx_buffer,
@@ -458,32 +468,28 @@ NfcError nfc_iso14443a_poller_trx_custom_parity(
             ret = nfc_process_hal_error(error);
             break;
         }
+        size_t rx_bytes = 0;
         if(instance->rx_bits >= 9) {
             if((instance->rx_bits % 9) != 0) {
                 ret = NfcErrorDataFormat;
                 break;
             }
+            rx_bytes = instance->rx_bits / 9;
+        } else if(instance->rx_bits > 0) {
+            rx_bytes = 1;
+        }
+
+        if(rx_bytes > bit_buffer_get_capacity_bytes(rx_buffer)) {
+            FURI_LOG_E(
+                TAG, "Custom parity frame of %zu bits does not fit the buffer", instance->rx_bits);
+            ret = NfcErrorInternal;
+            break;
         }
 
         bit_buffer_copy_bytes_with_parity(rx_buffer, instance->rx_buffer, instance->rx_bits);
     } while(false);
 
     return ret;
-}
-
-static NfcError nfc_poller_copy_rx_bits(const Nfc* instance, BitBuffer* rx_buffer) {
-    const size_t capacity_bits = bit_buffer_get_capacity_bytes(rx_buffer) * BITS_IN_BYTE;
-    if(instance->rx_bits > capacity_bits) {
-        FURI_LOG_E(
-            TAG,
-            "Poller RX of %zu bits exceeds buffer capacity (%zu bits)",
-            instance->rx_bits,
-            capacity_bits);
-        return NfcErrorInternal;
-    }
-
-    bit_buffer_copy_bits(rx_buffer, instance->rx_buffer, instance->rx_bits);
-    return NfcErrorNone;
 }
 
 NfcError
@@ -525,7 +531,7 @@ NfcError
             break;
         }
 
-        ret = nfc_poller_copy_rx_bits(instance, rx_buffer);
+        ret = nfc_poller_copy_rx_bits(rx_buffer, instance->rx_buffer, instance->rx_bits);
     } while(false);
 
     return ret;
@@ -589,7 +595,7 @@ NfcError nfc_iso14443a_poller_trx_short_frame(
             break;
         }
 
-        ret = nfc_poller_copy_rx_bits(instance, rx_buffer);
+        ret = nfc_poller_copy_rx_bits(rx_buffer, instance->rx_buffer, instance->rx_bits);
     } while(false);
 
     return ret;
@@ -637,7 +643,7 @@ NfcError nfc_iso14443a_poller_trx_sdd_frame(
             break;
         }
 
-        ret = nfc_poller_copy_rx_bits(instance, rx_buffer);
+        ret = nfc_poller_copy_rx_bits(rx_buffer, instance->rx_buffer, instance->rx_bits);
     } while(false);
 
     return ret;
