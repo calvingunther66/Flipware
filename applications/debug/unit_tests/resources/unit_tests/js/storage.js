@@ -125,12 +125,25 @@ tests.assert_eq(false, storage.isSubpathOf("/ext/test/sub", "/ext/test"));
 // dir
 let entries = storage.readDirectory(baseDir);
 tests.assert_eq(true, !!entries);
+tests.assert_eq(2, entries.length);
 // FIXME: (-nofl) this test suite assumes that files are listed by
 // `readDirectory` in the exact order that they were created, which is not
 // something that is actually guaranteed.
 // Possible solution: sort and compare the array.
 tests.assert_eq("helloworld", entries[0].path);
 tests.assert_eq("helloworld123", entries[1].path);
+tests.assert_eq("number", typeof entries[0]["timestamp"]);
+tests.assert_eq("number", typeof entries[1]["timestamp"]);
+tests.assert_eq(true, entries[0]["timestamp"] === entries[1]["timestamp"]);
+
+let emptyDir = baseDir + "/empty";
+tests.assert_eq(true, storage.makeDirectory(emptyDir));
+let emptyEntries = storage.readDirectory(emptyDir);
+tests.assert_eq(true, !!emptyEntries);
+tests.assert_eq(0, emptyEntries.length);
+
+let missingEntries = storage.readDirectory(baseDir + "/does_not_exist");
+tests.assert_eq(true, missingEntries === undefined);
 
 tests.assert_eq(true, storage.rmrf(baseDir));
 tests.assert_eq(true, storage.makeDirectory(baseDir));
