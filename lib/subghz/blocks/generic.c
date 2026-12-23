@@ -1,4 +1,4 @@
-#include "generic.h"
+#include "generic_i.h"
 #include <lib/toolbox/stream/stream.h>
 #include <lib/flipper_format/flipper_format_i.h>
 
@@ -237,4 +237,100 @@ SubGhzProtocolStatus subghz_block_generic_deserialize_check_count_bit(
         }
     } while(false);
     return ret;
+}
+
+static void subghz_block_generic_u64_to_be_bytes(uint64_t value, uint8_t bytes[sizeof(uint64_t)]) {
+    for(size_t i = 0; i < sizeof(uint64_t); i++) {
+        bytes[sizeof(uint64_t) - i - 1] = (value >> (i * 8)) & 0xFF;
+    }
+}
+
+static uint64_t subghz_block_generic_be_bytes_to_u64(const uint8_t bytes[sizeof(uint64_t)]) {
+    uint64_t value = 0;
+    for(size_t i = 0; i < sizeof(uint64_t); i++) {
+        value = (value << 8) | bytes[i];
+    }
+    return value;
+}
+
+SubGhzProtocolStatus subghz_block_generic_serialize_128(
+    SubGhzBlockGeneric* instance,
+    FlipperFormat* flipper_format,
+    SubGhzRadioPreset* preset) {
+    furi_check(instance);
+    SubGhzProtocolStatus ret = subghz_block_generic_serialize(instance, flipper_format, preset);
+
+    uint8_t key_data[sizeof(uint64_t)] = {0};
+    subghz_block_generic_u64_to_be_bytes(instance->data_2, key_data);
+
+    if(!flipper_format_rewind(flipper_format)) {
+        FURI_LOG_E(TAG, "Rewind error");
+        ret = SubGhzProtocolStatusErrorParserOthers;
+    }
+
+    if((ret == SubGhzProtocolStatusOk) &&
+       !flipper_format_insert_or_update_hex(flipper_format, "Data", key_data, sizeof(uint64_t))) {
+        FURI_LOG_E(TAG, "Unable to add Data");
+        ret = SubGhzProtocolStatusErrorParserOthers;
+    }
+
+    return ret;
+}
+
+SubGhzProtocolStatus subghz_block_generic_deserialize_data_2(
+    SubGhzBlockGeneric* instance,
+    FlipperFormat* flipper_format) {
+    furi_check(instance);
+    if(!flipper_format_rewind(flipper_format)) {
+        FURI_LOG_E(TAG, "Rewind error");
+        return SubGhzProtocolStatusErrorParserOthers;
+    }
+
+    uint8_t key_data[sizeof(uint64_t)] = {0};
+    if(!flipper_format_read_hex(flipper_format, "Data", key_data, sizeof(uint64_t))) {
+        FURI_LOG_E(TAG, "Missing Data");
+        return SubGhzProtocolStatusErrorParserOthers;
+    }
+
+    instance->data_2 = subghz_block_generic_be_bytes_to_u64(key_data);
+    return SubGhzProtocolStatusOk;
+}
+
+SubGhzProtocolStatus subghz_block_generic_deserialize_128_check_count_bit(
+    SubGhzBlockGeneric* instance,
+    FlipperFormat* flipper_format,
+    uint16_t count_bit) {
+    furi_check(instance);
+    SubGhzProtocolStatus ret =
+        subghz_block_generic_deserialize_check_count_bit(instance, flipper_format, count_bit);
+    if(ret != SubGhzProtocolStatusOk) {
+        return ret;
+    }
+
+    return subghz_block_generic_deserialize_data_2(instance, flipper_format);
+}
+
+SubGhzProtocolStatus subghz_block_generic_update_128(
+    const SubGhzBlockGeneric* instance,
+    FlipperFormat* flipper_format) {
+    furi_check(instance);
+    if(!flipper_format_rewind(flipper_format)) {
+        FURI_LOG_E(TAG, "Rewind error");
+        return SubGhzProtocolStatusError;
+    }
+
+    uint8_t key_data[sizeof(uint64_t)] = {0};
+    subghz_block_generic_u64_to_be_bytes(instance->data, key_data);
+    if(!flipper_format_update_hex(flipper_format, "Key", key_data, sizeof(uint64_t))) {
+        FURI_LOG_E(TAG, "Unable to update Key");
+        return SubGhzProtocolStatusError;
+    }
+
+    subghz_block_generic_u64_to_be_bytes(instance->data_2, key_data);
+    if(!flipper_format_update_hex(flipper_format, "Data", key_data, sizeof(uint64_t))) {
+        FURI_LOG_E(TAG, "Unable to update Data");
+        return SubGhzProtocolStatusError;
+    }
+
+    return SubGhzProtocolStatusOk;
 }

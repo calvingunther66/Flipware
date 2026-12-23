@@ -6,6 +6,9 @@
 #include <lib/subghz/subghz_keystore.h>
 #include <lib/subghz/subghz_file_encoder_worker.h>
 #include <lib/subghz/protocols/protocol_items.h>
+#include <lib/subghz/protocols/public_api.h>
+#include <lib/subghz/protocols/keeloq_common.h>
+#include <lib/subghz/blocks/generic.h>
 #include <lib/subghz/blocks/custom_btn_i.h>
 #include <flipper_format/flipper_format_i.h>
 #include <lib/subghz/devices/devices.h>
@@ -1654,6 +1657,191 @@ MU_TEST(subghz_random_test) {
     mu_assert(subghz_decode_random_test(TEST_RANDOM_DIR_NAME), "Random test error\r\n");
 }
 
+static void
+    subghz_test_128bit_add_keystore_key(SubGhzEnvironment* env, uint16_t type, uint64_t key) {
+    SubGhzKeystore* ks = subghz_environment_get_keystore(env);
+    SubGhzKey* entry = SubGhzKeyArray_push_raw(*subghz_keystore_get_data(ks));
+    entry->name = furi_string_alloc_set("Test");
+    entry->key = key;
+    entry->type = type;
+}
+
+static bool subghz_test_128bit_read_key_data(
+    FlipperFormat* ff,
+    uint8_t key_bytes[sizeof(uint64_t)],
+    uint8_t data_bytes[sizeof(uint64_t)]) {
+    if(!flipper_format_rewind(ff)) return false;
+    if(!flipper_format_read_hex(ff, "Key", key_bytes, sizeof(uint64_t))) return false;
+    if(!flipper_format_rewind(ff)) return false;
+    if(!flipper_format_read_hex(ff, "Data", data_bytes, sizeof(uint64_t))) return false;
+    return true;
+}
+
+static void subghz_test_128bit_protocol_roundtrip(
+    const char* protocol_name,
+    uint32_t expected_bits,
+    uint16_t key_type,
+    uint64_t mf_key,
+    bool (*create_fn)(void*, FlipperFormat*, SubGhzRadioPreset*),
+    bool expect_key_change,
+    bool expect_data_change) {
+    SubGhzEnvironment* env = subghz_environment_alloc();
+    subghz_test_128bit_add_keystore_key(env, key_type, mf_key);
+
+    const SubGhzProtocol* protocol = subghz_protocol_registry_get_by_name(
+        subghz_environment_get_protocol_registry(env), protocol_name);
+    mu_assert(protocol != NULL, "protocol not found in registry");
+
+    SubGhzRadioPreset preset = {
+        .frequency = 433920000,
+        .name = furi_string_alloc_set("AM650"),
+    };
+
+    FlipperFormat* ff = flipper_format_string_alloc();
+    FlipperFormat* ff_roundtrip = flipper_format_string_alloc();
+    FlipperFormat* ff_bad = flipper_format_string_alloc();
+    void* encoder = protocol->encoder->alloc(env);
+    void* decoder = protocol->decoder->alloc(env);
+
+    subghz_custom_btns_reset();
+    subghz_block_generic_global_reset(NULL);
+
+    // 1. Create data and verify header, Bit, Key, and Data fields
+    mu_assert(create_fn(encoder, ff, &preset), "create_data failed");
+
+    uint32_t bits = 0;
+    mu_assert(flipper_format_rewind(ff), "rewind after create_data failed");
+    mu_assert(flipper_format_read_uint32(ff, "Bit", &bits, 1), "missing Bit");
+    mu_assert_int_eq(expected_bits, bits);
+
+    uint8_t key_before[sizeof(uint64_t)] = {0};
+    uint8_t data_before[sizeof(uint64_t)] = {0};
+    mu_assert(
+        subghz_test_128bit_read_key_data(ff, key_before, data_before),
+        "missing Key or Data after create_data");
+
+    // 2. Decoder deserialize -> serialize round-trip preserves exact Key and Data bytes
+    mu_assert_int_eq(SubGhzProtocolStatusOk, protocol->decoder->deserialize(decoder, ff));
+    mu_assert_int_eq(
+        SubGhzProtocolStatusOk, protocol->decoder->serialize(decoder, ff_roundtrip, &preset));
+
+    uint8_t key_rt[sizeof(uint64_t)] = {0};
+    uint8_t data_rt[sizeof(uint64_t)] = {0};
+    mu_assert(
+        subghz_test_128bit_read_key_data(ff_roundtrip, key_rt, data_rt),
+        "missing Key or Data after decoder serialize");
+    mu_assert(memcmp(key_before, key_rt, sizeof(key_before)) == 0, "Key mismatch on round-trip");
+    mu_assert(
+        memcmp(data_before, data_rt, sizeof(data_before)) == 0, "Data mismatch on round-trip");
+
+    // 3. Decoder deserialize error paths: wrong bit count and missing Data
+    uint32_t wrong_bits = expected_bits - 1;
+    mu_assert(
+        flipper_format_write_header_cstr(ff_bad, SUBGHZ_KEY_FILE_TYPE, SUBGHZ_KEY_FILE_VERSION),
+        "write bad header failed");
+    mu_assert(flipper_format_write_uint32(ff_bad, "Bit", &wrong_bits, 1), "write wrong Bit");
+    mu_assert(
+        flipper_format_write_hex(ff_bad, "Key", key_before, sizeof(key_before)), "write bad Key");
+    mu_assert_int_eq(
+        SubGhzProtocolStatusErrorValueBitCount, protocol->decoder->deserialize(decoder, ff_bad));
+
+    mu_assert(flipper_format_rewind(ff_bad), "rewind bad ff failed");
+    mu_assert(flipper_format_update_uint32(ff_bad, "Bit", &expected_bits, 1), "update Bit");
+    mu_assert_int_eq(
+        SubGhzProtocolStatusErrorParserOthers, protocol->decoder->deserialize(decoder, ff_bad));
+
+    // 4. Encoder deserialize error path when Data is missing
+    mu_assert_int_eq(SubGhzProtocolStatusError, protocol->encoder->deserialize(encoder, ff_bad));
+
+    // 5. Encoder deserialize updates rolling-code Key/Data in-place and stays decodable
+    subghz_custom_btns_reset();
+    subghz_block_generic_global_reset(NULL);
+    mu_assert_int_eq(SubGhzProtocolStatusOk, protocol->encoder->deserialize(encoder, ff));
+
+    uint8_t key_after[sizeof(uint64_t)] = {0};
+    uint8_t data_after[sizeof(uint64_t)] = {0};
+    mu_assert(
+        subghz_test_128bit_read_key_data(ff, key_after, data_after),
+        "missing Key or Data after encoder update");
+    if(expect_key_change) {
+        mu_assert(
+            memcmp(key_before, key_after, sizeof(key_before)) != 0,
+            "expected Key to update on rolling counter increment");
+    }
+    if(expect_data_change) {
+        mu_assert(
+            memcmp(data_before, data_after, sizeof(data_before)) != 0,
+            "expected Data to update on rolling counter increment");
+    }
+    mu_assert_int_eq(SubGhzProtocolStatusOk, protocol->decoder->deserialize(decoder, ff));
+
+    protocol->decoder->free(decoder);
+    protocol->encoder->free(encoder);
+    flipper_format_free(ff_bad);
+    flipper_format_free(ff_roundtrip);
+    flipper_format_free(ff);
+    furi_string_free(preset.name);
+    subghz_environment_free(env);
+    subghz_custom_btns_reset();
+    subghz_block_generic_global_reset(NULL);
+}
+
+static bool subghz_test_kinggates_create_wrapper(
+    void* encoder,
+    FlipperFormat* ff,
+    SubGhzRadioPreset* preset) {
+    return subghz_protocol_kinggates_stylo_4k_create_data(
+        encoder, ff, 0x12345678, 0xE, 0x0042, preset);
+}
+
+static bool subghz_test_beninca_arc_create_wrapper(
+    void* encoder,
+    FlipperFormat* ff,
+    SubGhzRadioPreset* preset) {
+    return subghz_protocol_beninca_arc_create_data(
+        encoder, ff, 0x12345678, 0x02, 0x00000010, preset);
+}
+
+static bool subghz_test_jarolift_create_wrapper(
+    void* encoder,
+    FlipperFormat* ff,
+    SubGhzRadioPreset* preset) {
+    return subghz_protocol_jarolift_create_data(encoder, ff, 0x021EB600, 0x8, 0x0059, preset);
+}
+
+MU_TEST(subghz_kinggates_stylo_4k_128bit_test) {
+    subghz_test_128bit_protocol_roundtrip(
+        SUBGHZ_PROTOCOL_KINGGATES_STYLO_4K_NAME,
+        89,
+        KEELOQ_LEARNING_SIMPLE_KINGGATES,
+        0x0123456789ABCDEFULL,
+        subghz_test_kinggates_create_wrapper,
+        false,
+        true);
+}
+
+MU_TEST(subghz_beninca_arc_128bit_test) {
+    subghz_test_128bit_protocol_roundtrip(
+        SUBGHZ_PROTOCOL_BENINCA_ARC_NAME,
+        128,
+        9u,
+        0x0123456789ABCDEFULL,
+        subghz_test_beninca_arc_create_wrapper,
+        true,
+        true);
+}
+
+MU_TEST(subghz_jarolift_128bit_test) {
+    subghz_test_128bit_protocol_roundtrip(
+        SUBGHZ_PROTOCOL_JAROLIFT_NAME,
+        72,
+        KEELOQ_LEARNING_NORMAL_JAROLIFT,
+        0x0123456789ABCDEFULL,
+        subghz_test_jarolift_create_wrapper,
+        true,
+        false);
+}
+
 MU_TEST_SUITE(subghz) {
     subghz_test_init();
     MU_RUN_TEST(subghz_keystore_test);
@@ -1748,6 +1936,9 @@ MU_TEST_SUITE(subghz) {
     MU_RUN_TEST(subghz_receiver_row_display_test);
     MU_RUN_TEST(subghz_history_dedup_test);
     MU_RUN_TEST(subghz_history_dedup_benchmark_test);
+    MU_RUN_TEST(subghz_kinggates_stylo_4k_128bit_test);
+    MU_RUN_TEST(subghz_beninca_arc_128bit_test);
+    MU_RUN_TEST(subghz_jarolift_128bit_test);
     MU_RUN_TEST(subghz_random_test);
     subghz_test_deinit();
     // Run after subghz_test_deinit so plugins are not loaded twice in RAM simultaneously
