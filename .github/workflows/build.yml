@@ -47,7 +47,6 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 1
-          ref: ${{ github.event.pull_request.head.sha }}
 
       - name: "Get commit details"
         id: names
@@ -235,7 +234,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       # Find the build to compare flash and RAM with: for a pull request, the dev
-      # build of the commit it branched from (or the latest dev build); for a
+      # build of the base commit merged into HEAD (or the latest dev build); for a
       # push to dev, the build of the previous dev commit.
       - name: "Find the build to compare with"
         id: baseline
@@ -243,14 +242,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           set -e
           mkdir -p size-baseline
           base_sha=""
           if [ "$EVENT" = pull_request ] ; then
-            base_sha=$(gh api "repos/$GITHUB_REPOSITORY/compare/dev...$PR_HEAD" --jq .merge_base_commit.sha) || true
+            base_sha=$(git cat-file -p HEAD 2>/dev/null | awk '/^$/ { exit } $1 == "parent" { print $2; exit }') || true
+            if [ -z "$base_sha" ] ; then
+              base_sha="$PR_BASE"
+            fi
           elif [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/dev ] ; then
             base_sha="$PUSH_BEFORE"
           else
@@ -551,7 +553,6 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 1
-          ref: ${{ github.event.pull_request.head.sha }}
 
       - name: "Build universal macOS flipware-auth"
         if: matrix.os_name == 'macos'
