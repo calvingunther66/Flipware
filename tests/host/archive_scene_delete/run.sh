@@ -6,7 +6,7 @@ set -eu
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 R="$(cd "$HERE/../../.." && pwd -P)"
 OUT="${TMPDIR:-/tmp}/archive_scene_delete_test"
-${CC:-gcc} -std=gnu17 -D_GNU_SOURCE -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+"${CC:-gcc}" -std=gnu17 -D_GNU_SOURCE -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-const-variable \
     -Wno-incompatible-pointer-types \
     '-D_ATTRIBUTE(x)=__attribute__(x)' \
