@@ -6,6 +6,7 @@
 #include <core/dangerous_defines.h>
 #include <furi_hal.h>
 #include <gui/icon_i.h>
+#include <stdlib.h>
 #include <storage/storage.h>
 #include <strings.h>
 #include <toolbox/compress.h>
@@ -91,7 +92,7 @@ static void load_icon_animated(
                 FURI_CONST_ASSIGN(swap->icon.frame_rate, meta.frame_rate);
                 FURI_CONST_ASSIGN_PTR(swap->icon.frames, swap->frames);
 
-                IconSwapList_push_back(
+                IconSwapArray_push_back(
                     asset_packs->icons,
                     (IconSwap){
                         .original = original,
@@ -152,7 +153,7 @@ static void load_icon_static(
                     FURI_CONST_ASSIGN_PTR(swap->icon.frames, swap->frames);
                     swap->frames[0] = swap->frame;
 
-                    IconSwapList_push_back(
+                    IconSwapArray_push_back(
                         asset_packs->icons,
                         (IconSwap){
                             .original = original,
@@ -226,11 +227,45 @@ static const char* font_names[] = {
     [FontBatteryPercent] = "BatteryPercent",
 };
 
+static inline unsigned char ascii_tolower(unsigned char c) {
+    return (c >= 'A' && c <= 'Z') ? (unsigned char)(c - 'A' + 'a') : c;
+}
+
+static int icon_swap_cmp(const void* a, const void* b) {
+    uintptr_t lhs = (uintptr_t)((const IconSwap*)a)->original;
+    uintptr_t rhs = (uintptr_t)((const IconSwap*)b)->original;
+    if(lhs < rhs) return -1;
+    if(lhs > rhs) return 1;
+    return 0;
+}
+
 static const Icon* find_icon_path(const char* rel, size_t len, char term, bool animated) {
-    for(size_t i = 0; i < ICON_PATHS_COUNT; i++) {
-        if(strncasecmp(ICON_PATHS[i].path, rel, len) == 0 && ICON_PATHS[i].path[len] == term &&
-           (term == '/' || (ICON_PATHS[i].icon->frame_count > 1) == animated)) {
-            return ICON_PATHS[i].icon;
+    size_t lo = 0;
+    size_t hi = ICON_PATHS_COUNT;
+    unsigned char term_lower = ascii_tolower((unsigned char)term);
+
+    while(lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        const char* path = ICON_PATHS[mid].path;
+        int cmp = strncasecmp(path, rel, len);
+        if(cmp == 0) {
+            unsigned char ch = ascii_tolower((unsigned char)path[len]);
+            if(ch < term_lower) {
+                cmp = -1;
+            } else if(ch > term_lower) {
+                cmp = 1;
+            }
+        }
+
+        if(cmp < 0) {
+            lo = mid + 1;
+        } else if(cmp > 0) {
+            hi = mid;
+        } else {
+            if(term == '/' || (ICON_PATHS[mid].icon->frame_count > 1) == animated) {
+                return ICON_PATHS[mid].icon;
+            }
+            return NULL;
         }
     }
     return NULL;
@@ -320,7 +355,7 @@ void asset_packs_init(void) {
        info.flags & FSF_DIRECTORY) {
         asset_packs = malloc(sizeof(AssetPacks));
         if(asset_packs) {
-            IconSwapList_init(asset_packs->icons);
+            IconSwapArray_init(asset_packs->icons);
 
             char* name_buf = malloc(ASSET_PACKS_NAME_BUF_SIZE);
             if(name_buf) {
@@ -336,6 +371,18 @@ void asset_packs_init(void) {
                             storage, f, p, furi_string_size(p), name_buf, icon_decoder, 0);
                         furi_string_left(p, pack_len);
                         compress_icon_free(icon_decoder);
+
+                        size_t icon_count = IconSwapArray_size(asset_packs->icons);
+                        if(icon_count > 1) {
+                            qsort(
+                                IconSwapArray_get(asset_packs->icons, 0),
+                                icon_count,
+                                sizeof(IconSwap),
+                                icon_swap_cmp);
+                        }
+                        if(icon_count > 0) {
+                            IconSwapArray_reserve(asset_packs->icons, icon_count);
+                        }
                     }
                 }
 
@@ -345,7 +392,7 @@ void asset_packs_init(void) {
                 free(name_buf);
                 storage_file_free(f);
             } else {
-                IconSwapList_clear(asset_packs->icons);
+                IconSwapArray_clear(asset_packs->icons);
                 free(asset_packs);
                 asset_packs = NULL;
             }
@@ -359,10 +406,10 @@ void asset_packs_free(void) {
     if(!asset_packs) return;
 
     for
-        M_EACH(icon_swap, asset_packs->icons, IconSwapList_t) {
+        M_EACH(icon_swap, asset_packs->icons, IconSwapArray_t) {
             free_icon(icon_swap->replaced);
         }
-    IconSwapList_clear(asset_packs->icons);
+    IconSwapArray_clear(asset_packs->icons);
 
     for(Font font = 0; font < FontTotalNumber; font++) {
         if(asset_packs->fonts[font] != NULL) {
@@ -379,11 +426,23 @@ const Icon* asset_packs_swap_icon(const Icon* requested) {
     if((uintptr_t)requested < FLASH_BASE || (uintptr_t)requested > (FLASH_BASE + FLASH_SIZE)) {
         return requested;
     }
-    for
-        M_EACH(icon_swap, asset_packs->icons, IconSwapList_t) {
-            if(icon_swap->original == requested) {
-                return icon_swap->replaced;
-            }
+
+    size_t hi = IconSwapArray_size(asset_packs->icons);
+    if(hi == 0) return requested;
+
+    const IconSwap* icons = IconSwapArray_cget(asset_packs->icons, 0);
+    uintptr_t target = (uintptr_t)requested;
+    size_t lo = 0;
+    while(lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        uintptr_t current = (uintptr_t)icons[mid].original;
+        if(current < target) {
+            lo = mid + 1;
+        } else if(current > target) {
+            hi = mid;
+        } else {
+            return icons[mid].replaced;
         }
+    }
     return requested;
 }
