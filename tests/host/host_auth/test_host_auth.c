@@ -295,7 +295,7 @@ static void test_der_strict(void) {
     CHECK(!host_auth_der_parse_signature(der, n, r, s));
     memset(big, 0xFF, sizeof(big)); // > n
     n = host_auth_der_encode_signature(big, vs, der);
-    CHECK(n >= HOST_AUTH_SIG_DER_MAX - 1); // r needs a 0x00 pad byte
+    CHECK(der[3] == 33 && der[4] == 0x00); // r needs a 0x00 pad byte (s has a random length)
     CHECK(!host_auth_der_parse_signature(der, n, r, s));
     memcpy(big, p256_n, 32);
     big[31] -= 1; // n - 1 is the largest valid value
