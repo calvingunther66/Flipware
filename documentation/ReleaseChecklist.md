@@ -13,8 +13,10 @@ issue, or skipped with the reason.
 - All pull requests meant for the release are merged and `dev` is green
   (Build with its emulator checks, Lint, and the host tests).
 - `CHANGELOG.md` has every change under `## Unreleased`.
-- `.github/workflow_data/vgm_tag.txt` pins the expected Video Game Module
-  release tag and 64-character SHA-256 digest of its `.uf2` asset.
+- `.github/workflow_data/vgm_tag.txt` either pins the expected Video Game
+  Module release tag and 64-character SHA-256 digest (`<tag> <64-hex-sha256>`)
+  of its `.uf2` asset, or is explicitly set to `none` when no VGM firmware
+  release is bundled (all-zero placeholder digests are rejected).
 
 ## 2. Release candidate
 
@@ -62,8 +64,10 @@ Also write down: the firmware version and API version each Flipper had before
 2. Push the tag `flpw-NNN` on that commit. The Build for the tag publishes the
    release. A final tag with no changelog section fails the release job.
 3. Open the release and check: all files are attached (the update `.tgz`
-   and `.zip`, the full `.dfu`, the SDK `.zip`, `flipware-vgm-flpw-NNN.uf2`,
-   `flipware-auth` archives, `catalog.json` / `.fap` files, and `SHA256SUMS`;
+   and `.zip`, the full `.dfu`, the SDK `.zip`, `flipware-vgm-flpw-NNN.uf2`
+   when `.github/workflow_data/vgm_tag.txt` pins a VGM release rather than
+   `none`, `flipware-auth` archives, `catalog.json` / `.fap` files, and
+   `SHA256SUMS`;
    `flpw-001` was cut by hand and has only three of them), `SHA256SUMS`
    matches (`sha256sum --check --ignore-missing SHA256SUMS`), GitHub build
    provenance attestations verify
