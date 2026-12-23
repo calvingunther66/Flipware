@@ -1654,6 +1654,7 @@ test("/apps/ exposes Open on Flipper for installed apps, launches via RPC, and h
   const openBtn = document.querySelector('[data-app-id="subghz_remote"] [data-action="open"]');
   assert.ok(openBtn, "installed app should expose Open on Flipper button");
   assert.equal(openBtn.textContent, "Open on Flipper");
+  assert.equal(openBtn.getAttribute("aria-label"), "Open on Flipper: Sub-GHz Remote");
 
   openBtn.click();
   await until(
@@ -2248,6 +2249,8 @@ test("/apps/ #app-detail-dialog mounts modal live regions, announces modal actio
   // Trigger launch from inside modal -> polite announcement routes to modal polite region and auto-opens live screen modal
   const modalOpenBtn = dialog.querySelector('#app-detail-actions [data-action="open"]');
   assert.ok(modalOpenBtn, "modal exposes Open on Flipper button");
+  assert.equal(modalOpenBtn.textContent, "Open on Flipper");
+  assert.equal(modalOpenBtn.getAttribute("aria-label"), "Open on Flipper: Sub-GHz Remote");
   modalOpenBtn.click();
   await until(
     () =>
@@ -2371,6 +2374,134 @@ test("/apps/ omits aria-label on Install to SD button when app name, id, and fil
   assert.ok(btn, "install button should render for nameless entry");
   assert.equal(btn.textContent, "Install to SD");
   assert.equal(btn.getAttribute("aria-label"), null);
+});
+
+test("/apps/ prefixes Open on Flipper aria-label with visible text in idle and launching states across row and detail modal", async (t) => {
+  let releaseStartApp;
+  const startAppGate = new Promise((r) => (releaseStartApp = r));
+
+  const { document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+      const origHandle = f._handle.bind(f);
+      f._handle = (m) => {
+        if (m.content === "appStartRequest") {
+          startAppGate.then(() => origHandle(m));
+          return;
+        }
+        return origHandle(m);
+      };
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(
+    () => document.getElementById("device-summary").textContent.includes("Connected:"),
+    "connected",
+  );
+
+  // Idle state in catalog row
+  const rowOpenBtn = document.querySelector('[data-app-id="subghz_remote"] .app-open-btn');
+  assert.ok(rowOpenBtn, "catalog row should render .app-open-btn");
+  assert.equal(rowOpenBtn.textContent, "Open on Flipper");
+  assert.equal(rowOpenBtn.getAttribute("aria-label"), "Open on Flipper: Sub-GHz Remote");
+
+  // Idle state in #app-detail-dialog
+  document.querySelector('[data-app-id="subghz_remote"] .app-detail-trigger').click();
+  const modalOpenBtn = document.querySelector("#app-detail-actions .app-open-btn");
+  assert.ok(modalOpenBtn, "detail modal should render .app-open-btn");
+  assert.equal(modalOpenBtn.textContent, "Open on Flipper");
+  assert.equal(modalOpenBtn.getAttribute("aria-label"), "Open on Flipper: Sub-GHz Remote");
+
+  // Launching state while appStartRequest is pending -> both row and modal prefix aria-label with "Opening…"
+  modalOpenBtn.click();
+  const launchingRowBtn = document.querySelector('[data-app-id="subghz_remote"] .app-open-btn');
+  const launchingModalBtn = document.querySelector("#app-detail-actions .app-open-btn");
+  assert.equal(launchingRowBtn.disabled, true);
+  assert.equal(launchingRowBtn.textContent, "Opening…");
+  assert.equal(launchingRowBtn.getAttribute("aria-label"), "Opening…: Sub-GHz Remote");
+  assert.equal(launchingModalBtn.disabled, true);
+  assert.equal(launchingModalBtn.textContent, "Opening…");
+  assert.equal(launchingModalBtn.getAttribute("aria-label"), "Opening…: Sub-GHz Remote");
+
+  // Launch completion restores "Open on Flipper" and its aria-label in both views
+  releaseStartApp();
+  await until(
+    () =>
+      document.querySelector("#app-detail-actions .app-open-btn")?.disabled === false &&
+      document.getElementById("live-screen-dialog")?.hasAttribute("open"),
+    "launch completed and live screen modal opened",
+  );
+  const restoredRowBtn = document.querySelector('[data-app-id="subghz_remote"] .app-open-btn');
+  const restoredModalBtn = document.querySelector("#app-detail-actions .app-open-btn");
+  assert.equal(restoredRowBtn.textContent, "Open on Flipper");
+  assert.equal(restoredRowBtn.getAttribute("aria-label"), "Open on Flipper: Sub-GHz Remote");
+  assert.equal(restoredModalBtn.textContent, "Open on Flipper");
+  assert.equal(restoredModalBtn.getAttribute("aria-label"), "Open on Flipper: Sub-GHz Remote");
+
+  document.querySelector("#live-screen-dialog .live-modal-close").click();
+  await until(() => !flipper.streaming, "live screen stream stopped");
+});
+
+test("/apps/ omits aria-label on Open on Flipper button when app name, id, and file are empty", async (t) => {
+  const { document } = await openPage(t, {
+    url: "https://flipware-fw.dev/apps/?category=NFC",
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f, s) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, s.bytes.get("subghz_remote.fap"));
+    },
+    catalogOverride: {
+      apps: [
+        {
+          id: "",
+          name: "",
+          category: "NFC",
+          sd_category: "NFC",
+          version: "1.0",
+          api_version: "88.3",
+          description: "Nameless installed test entry.",
+          file: "",
+        },
+        {
+          id: "",
+          name: "Seed Installed",
+          category: "Sub-GHz",
+          sd_category: "Sub-GHz",
+          version: "1.0",
+          api_version: "88.3",
+          description: "Seeds empty-id installed entry.",
+          file: "subghz_remote.fap",
+        },
+      ],
+    },
+    expectedAppCount: 1,
+  });
+
+  document.getElementById("connect").click();
+  await until(
+    () => document.getElementById("device-summary").textContent.includes("Connected:"),
+    "connected",
+  );
+
+  const namelessOpenBtn = document.querySelector(".app-open-btn");
+  assert.ok(namelessOpenBtn, "nameless installed row should render Open on Flipper");
+  assert.equal(namelessOpenBtn.textContent, "Open on Flipper");
+  assert.equal(namelessOpenBtn.getAttribute("aria-label"), null);
 });
 
 test("/apps/ hydrates initial filters from URL, syncs changes, omits defaults, and preserves unrelated params", async (t) => {
