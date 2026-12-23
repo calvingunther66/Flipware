@@ -1,6 +1,6 @@
 #include "asset_packs.h"
 
-#include <m-list.h>
+#include <m-array.h>
 
 #define ASSET_PACKS_MAX_FRAME_SIZE (16 * 1024U)
 #define ASSET_PACKS_MAX_FONT_SIZE  (64 * 1024U)
@@ -10,11 +10,11 @@ typedef struct {
     const Icon* replaced;
 } IconSwap;
 
-LIST_DEF(IconSwapList, IconSwap, M_POD_OPLIST)
-#define M_OPL_IconSwapList_t() LIST_OPLIST(IconSwapList)
+ARRAY_DEF(IconSwapArray, IconSwap, M_POD_OPLIST)
+#define M_OPL_IconSwapArray_t() ARRAY_OPLIST(IconSwapArray, M_POD_OPLIST)
 
 typedef struct {
-    IconSwapList_t icons;
+    IconSwapArray_t icons;
     uint8_t* fonts[FontTotalNumber];
     CanvasFontParameters* font_params[FontTotalNumber];
 } AssetPacks;

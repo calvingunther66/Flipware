@@ -3,6 +3,349 @@
 #include "infrared_scene_universal_common.h"
 
 #include <dolphin/dolphin.h>
+#include <furi_hal_rtc.h>
+
+typedef struct {
+    uint8_t matrix_x;
+    uint8_t matrix_y;
+    uint8_t x;
+    uint8_t y;
+    const Icon* icon;
+    const Icon* icon_selected;
+    const Icon* icon_imperial;
+    const Icon* icon_imperial_selected;
+    const char* record_name;
+} InfraredUniversalButtonDesc;
+
+typedef struct {
+    uint8_t x;
+    uint8_t y;
+    const Icon* icon;
+} InfraredUniversalIconDesc;
+
+typedef struct {
+    const char* submenu_label;
+    const char* db_filename;
+    const char* header_label;
+    uint8_t header_x;
+    uint8_t header_y;
+    Font header_font;
+    uint8_t reserve_x;
+    uint8_t reserve_y;
+    const InfraredUniversalButtonDesc* buttons;
+    size_t button_count;
+    const InfraredUniversalIconDesc* icons;
+    size_t icon_count;
+} InfraredUniversalRemoteDesc;
+
+static const InfraredUniversalButtonDesc universal_tv_buttons[] = {
+    {0, 0, 6, 16, &I_power_19x20, &I_power_hover_19x20, NULL, NULL, "Power"},
+    {1, 0, 39, 16, &I_mute_19x20, &I_mute_hover_19x20, NULL, NULL, "Mute"},
+    {1, 1, 38, 53, &I_volup_24x21, &I_volup_hover_24x21, NULL, NULL, "Vol_up"},
+    {0, 1, 3, 53, &I_ch_up_24x21, &I_ch_up_hover_24x21, NULL, NULL, "Ch_next"},
+    {1, 2, 38, 91, &I_voldown_24x21, &I_voldown_hover_24x21, NULL, NULL, "Vol_dn"},
+    {0, 2, 3, 91, &I_ch_down_24x21, &I_ch_down_hover_24x21, NULL, NULL, "Ch_prev"},
+};
+
+static const InfraredUniversalIconDesc universal_tv_icons[] = {
+    {4, 38, &I_power_text_24x5},
+    {39, 38, &I_mute_text_19x5},
+    {0, 66, &I_ch_text_31x34},
+    {35, 66, &I_vol_tv_text_29x34},
+};
+
+static const InfraredUniversalButtonDesc universal_projector_buttons[] = {
+    {0, 0, 6, 24, &I_power_19x20, &I_power_hover_19x20, NULL, NULL, "Power"},
+    {1, 0, 39, 24, &I_mute_19x20, &I_mute_hover_19x20, NULL, NULL, "Mute"},
+    {1, 1, 37, 55, &I_volup_24x21, &I_volup_hover_24x21, NULL, NULL, "Vol_up"},
+    {1, 2, 37, 89, &I_voldown_24x21, &I_voldown_hover_24x21, NULL, NULL, "Vol_dn"},
+    {0, 1, 6, 58, &I_play_19x20, &I_play_hover_19x20, NULL, NULL, "Play"},
+    {0, 2, 6, 87, &I_pause_19x20, &I_pause_hover_19x20, NULL, NULL, "Pause"},
+};
+
+static const InfraredUniversalIconDesc universal_projector_icons[] = {
+    {4, 46, &I_power_text_24x5},
+    {39, 46, &I_mute_text_19x5},
+    {6, 80, &I_play_text_19x5},
+    {4, 109, &I_pause_text_23x5},
+    {34, 68, &I_vol_ac_text_30x30},
+};
+
+static const InfraredUniversalButtonDesc universal_audio_buttons[] = {
+    {0, 0, 6, 13, &I_power_19x20, &I_power_hover_19x20, NULL, NULL, "Power"},
+    {1, 0, 39, 13, &I_mute_19x20, &I_mute_hover_19x20, NULL, NULL, "Mute"},
+    {0, 1, 6, 42, &I_play_19x20, &I_play_hover_19x20, NULL, NULL, "Play"},
+    {0, 2, 6, 71, &I_pause_19x20, &I_pause_hover_19x20, NULL, NULL, "Pause"},
+    {0, 3, 6, 101, &I_prev_19x20, &I_prev_hover_19x20, NULL, NULL, "Prev"},
+    {1, 3, 39, 101, &I_next_19x20, &I_next_hover_19x20, NULL, NULL, "Next"},
+    {1, 2, 37, 77, &I_voldown_24x21, &I_voldown_hover_24x21, NULL, NULL, "Vol_dn"},
+    {1, 1, 37, 43, &I_volup_24x21, &I_volup_hover_24x21, NULL, NULL, "Vol_up"},
+};
+
+static const InfraredUniversalIconDesc universal_audio_icons[] = {
+    {4, 35, &I_power_text_24x5},
+    {39, 35, &I_mute_text_19x5},
+    {6, 64, &I_play_text_19x5},
+    {4, 93, &I_pause_text_23x5},
+    {6, 123, &I_prev_text_19x5},
+    {39, 123, &I_next_text_19x6},
+    {34, 56, &I_vol_ac_text_30x30},
+};
+
+static const InfraredUniversalButtonDesc universal_ac_buttons[] = {
+    {0, 0, 6, 15, &I_off_19x20, &I_off_hover_19x20, NULL, NULL, "Off"},
+    {1, 0, 39, 15, &I_dry_19x20, &I_dry_hover_19x20, NULL, NULL, "Dh"},
+    {0, 1, 3, 49, &I_max_24x23, &I_max_hover_24x23, NULL, NULL, "Cool_hi"},
+    {1, 1, 37, 49, &I_max_24x23, &I_max_hover_24x23, NULL, NULL, "Heat_hi"},
+    {0,
+     2,
+     3,
+     100,
+     &I_celsius_24x23,
+     &I_celsius_hover_24x23,
+     &I_fahren_24x23,
+     &I_fahren_hover_24x23,
+     "Cool_lo"},
+    {1,
+     2,
+     37,
+     100,
+     &I_celsius_24x23,
+     &I_celsius_hover_24x23,
+     &I_fahren_24x23,
+     &I_fahren_hover_24x23,
+     "Heat_lo"},
+};
+
+static const InfraredUniversalIconDesc universal_ac_icons[] = {
+    {10, 37, &I_off_text_12x5},
+    {41, 37, &I_dry_text_15x5},
+    {0, 60, &I_cool_30x51},
+    {34, 60, &I_heat_30x51},
+};
+
+static const InfraredUniversalButtonDesc universal_leds_buttons[] = {
+    {0, 0, 10, 12, &I_power_19x20, &I_power_hover_19x20, NULL, NULL, "Power_on"},
+    {1, 0, 35, 12, &I_off_19x20, &I_off_hover_19x20, NULL, NULL, "Power_off"},
+    {0, 1, 10, 42, &I_plus_19x20, &I_plus_hover_19x20, NULL, NULL, "Brightness_up"},
+    {1, 1, 35, 42, &I_minus_19x20, &I_minus_hover_19x20, NULL, NULL, "Brightness_dn"},
+    {0, 2, 10, 74, &I_red_19x20, &I_red_hover_19x20, NULL, NULL, "Red"},
+    {1, 2, 35, 74, &I_green_19x20, &I_green_hover_19x20, NULL, NULL, "Green"},
+    {0, 3, 10, 99, &I_blue_19x20, &I_blue_hover_19x20, NULL, NULL, "Blue"},
+    {1, 3, 35, 99, &I_white_19x20, &I_white_hover_19x20, NULL, NULL, "White"},
+};
+
+static const InfraredUniversalIconDesc universal_leds_icons[] = {
+    {15, 34, &I_on_text_9x5},
+    {38, 34, &I_off_text_12x5},
+    {12, 64, &I_brightness_text_40x5},
+    {19, 121, &I_color_text_24x5},
+};
+
+static const InfraredUniversalButtonDesc universal_fan_buttons[] = {
+    {0, 0, 6, 24, &I_power_19x20, &I_power_hover_19x20, NULL, NULL, "Power"},
+    {1, 0, 39, 24, &I_mode_19x20, &I_mode_hover_19x20, NULL, NULL, "Mode"},
+    {1, 1, 37, 55, &I_volup_24x21, &I_volup_hover_24x21, NULL, NULL, "Speed_up"},
+    {1, 2, 37, 89, &I_voldown_24x21, &I_voldown_hover_24x21, NULL, NULL, "Speed_dn"},
+    {0, 1, 6, 58, &I_rotate_19x20, &I_rotate_hover_19x20, NULL, NULL, "Rotate"},
+    {0, 2, 6, 87, &I_timer_19x20, &I_timer_hover_19x20, NULL, NULL, "Timer"},
+};
+
+static const InfraredUniversalIconDesc universal_fan_icons[] = {
+    {4, 46, &I_power_text_24x5},
+    {39, 46, &I_mode_text_20x5},
+    {4, 80, &I_rotate_text_24x5},
+    {4, 109, &I_timer_text_23x5},
+    {34, 68, &I_speed_text_30x30},
+};
+
+static const InfraredUniversalButtonDesc universal_bluray_buttons[] = {
+    {0, 0, 6, 13, &I_power_19x20, &I_power_hover_19x20, NULL, NULL, "Power"},
+    {1, 0, 39, 13, &I_eject_19x20, &I_eject_hover_19x20, NULL, NULL, "Eject"},
+    {0, 1, 6, 42, &I_play_19x20, &I_play_hover_19x20, NULL, NULL, "Play"},
+    {1, 1, 39, 42, &I_pause_19x20, &I_pause_hover_19x20, NULL, NULL, "Pause"},
+    {0, 2, 6, 71, &I_fast_backward_19x20, &I_fast_backward_hover_19x20, NULL, NULL, "Fast_ba"},
+    {1, 2, 39, 71, &I_fast_f_19x20, &I_fast_f_hover_19x20, NULL, NULL, "Fast_fo"},
+    {0, 3, 6, 101, &I_ok_19x20, &I_ok_hover_19x20, NULL, NULL, "Ok"},
+    {1, 3, 39, 101, &I_subtitle_19x20, &I_subtitle_hover_19x20, NULL, NULL, "Subtitle"},
+};
+
+static const InfraredUniversalIconDesc universal_bluray_icons[] = {
+    {4, 35, &I_power_text_24x5},
+    {39, 35, &I_eject_text_19x5},
+    {6, 64, &I_play_text_19x5},
+    {37, 64, &I_pause_text_23x5},
+    {4, 93, &I_fast_backward_text_19x6},
+    {39, 93, &I_fast_f_text_19x6},
+    {6, 123, &I_ok_text_19x5},
+    {39, 123, &I_subtitle_text_19x5},
+};
+
+static const InfraredUniversalButtonDesc universal_monitor_buttons[] = {
+    {0, 0, 6, 24, &I_power_19x20, &I_power_hover_19x20, NULL, NULL, "POWER"},
+    {1, 0, 38, 24, &I_input_19x20, &I_input_hover_19x20, NULL, NULL, "SOURCE"},
+    {0, 1, 6, 58, &I_mode_19x20, &I_mode_hover_19x20, NULL, NULL, "MENU"},
+    {1, 1, 38, 58, &I_exit_19x20, &I_exit_hover_19x20, NULL, NULL, "EXIT"},
+};
+
+static const InfraredUniversalIconDesc universal_monitor_icons[] = {
+    {4, 46, &I_power_text_24x5},
+    {36, 46, &I_input_text_24x5},
+    {6, 80, &I_menu_text_20x5},
+    {39, 80, &I_exit_text_18x5},
+};
+
+static const InfraredUniversalButtonDesc universal_digital_sign_buttons[] = {
+    {0, 0, 6, 24, &I_power_19x20, &I_power_hover_19x20, NULL, NULL, "POWER"},
+    {1, 0, 38, 24, &I_input_19x20, &I_input_hover_19x20, NULL, NULL, "SOURCE"},
+    {0, 1, 6, 58, &I_play_19x20, &I_play_hover_19x20, NULL, NULL, "PLAY"},
+    {1, 1, 38, 58, &I_stop_19x20, &I_stop_hover_19x20, NULL, NULL, "STOP"},
+};
+
+static const InfraredUniversalIconDesc universal_digital_sign_icons[] = {
+    {4, 46, &I_power_text_24x5},
+    {36, 46, &I_input_text_24x5},
+    {6, 80, &I_play_text_19x5},
+    {38, 80, &I_stop_text_19x5},
+};
+
+static const InfraredUniversalRemoteDesc universal_remotes[] = {
+    {
+        .submenu_label = "TVs",
+        .db_filename = EXT_PATH("infrared/assets/tv.ir"),
+        .header_label = "TVs",
+        .header_x = 22,
+        .header_y = 10,
+        .header_font = FontPrimary,
+        .reserve_x = 2,
+        .reserve_y = 3,
+        .buttons = universal_tv_buttons,
+        .button_count = COUNT_OF(universal_tv_buttons),
+        .icons = universal_tv_icons,
+        .icon_count = COUNT_OF(universal_tv_icons),
+    },
+    {
+        .submenu_label = "Projectors",
+        .db_filename = EXT_PATH("infrared/assets/projectors.ir"),
+        .header_label = "Projectors",
+        .header_x = 7,
+        .header_y = 11,
+        .header_font = FontPrimary,
+        .reserve_x = 2,
+        .reserve_y = 3,
+        .buttons = universal_projector_buttons,
+        .button_count = COUNT_OF(universal_projector_buttons),
+        .icons = universal_projector_icons,
+        .icon_count = COUNT_OF(universal_projector_icons),
+    },
+    {
+        .submenu_label = "Audio",
+        .db_filename = EXT_PATH("infrared/assets/audio.ir"),
+        .header_label = "Audio",
+        .header_x = 18,
+        .header_y = 10,
+        .header_font = FontPrimary,
+        .reserve_x = 2,
+        .reserve_y = 4,
+        .buttons = universal_audio_buttons,
+        .button_count = COUNT_OF(universal_audio_buttons),
+        .icons = universal_audio_icons,
+        .icon_count = COUNT_OF(universal_audio_icons),
+    },
+    {
+        .submenu_label = "ACs",
+        .db_filename = EXT_PATH("infrared/assets/ac.ir"),
+        .header_label = "ACs",
+        .header_x = 22,
+        .header_y = 10,
+        .header_font = FontPrimary,
+        .reserve_x = 2,
+        .reserve_y = 3,
+        .buttons = universal_ac_buttons,
+        .button_count = COUNT_OF(universal_ac_buttons),
+        .icons = universal_ac_icons,
+        .icon_count = COUNT_OF(universal_ac_icons),
+    },
+    {
+        .submenu_label = "LEDs",
+        .db_filename = EXT_PATH("infrared/assets/leds.ir"),
+        .header_label = "LEDs",
+        .header_x = 20,
+        .header_y = 9,
+        .header_font = FontPrimary,
+        .reserve_x = 2,
+        .reserve_y = 4,
+        .buttons = universal_leds_buttons,
+        .button_count = COUNT_OF(universal_leds_buttons),
+        .icons = universal_leds_icons,
+        .icon_count = COUNT_OF(universal_leds_icons),
+    },
+    {
+        .submenu_label = "Fans",
+        .db_filename = EXT_PATH("infrared/assets/fans.ir"),
+        .header_label = "Fans",
+        .header_x = 20,
+        .header_y = 11,
+        .header_font = FontPrimary,
+        .reserve_x = 2,
+        .reserve_y = 3,
+        .buttons = universal_fan_buttons,
+        .button_count = COUNT_OF(universal_fan_buttons),
+        .icons = universal_fan_icons,
+        .icon_count = COUNT_OF(universal_fan_icons),
+    },
+    {
+        .submenu_label = "Blu-ray/DVDs",
+        .db_filename = EXT_PATH("infrared/assets/bluray_dvd.ir"),
+        .header_label = "Blu-ray/DVD",
+        .header_x = 1,
+        .header_y = 11,
+        .header_font = FontPrimary,
+        .reserve_x = 2,
+        .reserve_y = 4,
+        .buttons = universal_bluray_buttons,
+        .button_count = COUNT_OF(universal_bluray_buttons),
+        .icons = universal_bluray_icons,
+        .icon_count = COUNT_OF(universal_bluray_icons),
+    },
+    {
+        .submenu_label = "Monitors",
+        .db_filename = EXT_PATH("infrared/assets/monitor.ir"),
+        .header_label = "Monitors",
+        .header_x = 10,
+        .header_y = 11,
+        .header_font = FontPrimary,
+        .reserve_x = 2,
+        .reserve_y = 2,
+        .buttons = universal_monitor_buttons,
+        .button_count = COUNT_OF(universal_monitor_buttons),
+        .icons = universal_monitor_icons,
+        .icon_count = COUNT_OF(universal_monitor_icons),
+    },
+    {
+        .submenu_label = "Digital Signs",
+        .db_filename = EXT_PATH("infrared/assets/digital_sign.ir"),
+        .header_label = "Digital Signs",
+        .header_x = 1,
+        .header_y = 11,
+        .header_font = FontPrimary,
+        .reserve_x = 2,
+        .reserve_y = 2,
+        .buttons = universal_digital_sign_buttons,
+        .button_count = COUNT_OF(universal_digital_sign_buttons),
+        .icons = universal_digital_sign_icons,
+        .icon_count = COUNT_OF(universal_digital_sign_icons),
+    },
+};
+
+size_t infrared_scene_universal_remote_count(void) {
+    return COUNT_OF(universal_remotes);
+}
+
+const char* infrared_scene_universal_remote_name(size_t index) {
+    furi_check(index < COUNT_OF(universal_remotes));
+    return universal_remotes[index].submenu_label;
+}
 
 #pragma pack(push, 1)
 typedef union {
@@ -15,7 +358,8 @@ typedef union {
 } InfraredSceneState;
 #pragma pack(pop)
 
-void infrared_scene_universal_common_item_callback(void* context, uint32_t index, InputType type) {
+static void
+    infrared_scene_universal_common_item_callback(void* context, uint32_t index, InputType type) {
     InfraredApp* infrared = context;
     if(type == InputTypeShort) {
         uint32_t event = infrared_custom_event_pack(InfraredCustomEventTypeButtonSelected, index);
@@ -61,7 +405,7 @@ static int32_t infrared_scene_universal_common_task_callback(void* context) {
     return error;
 }
 
-void infrared_scene_universal_common_on_enter(void* context) {
+static void infrared_scene_universal_common_on_enter(void* context) {
     InfraredApp* infrared = context;
     view_set_orientation(view_stack_get_view(infrared->view_stack), ViewOrientationVertical);
     view_stack_add_view(infrared->view_stack, button_panel_get_view(infrared->button_panel));
@@ -232,15 +576,7 @@ void infrared_scene_universal_common_return(void* context) {
     InfraredApp* infrared = context;
     SceneManager* scene_manager = infrared->scene_manager;
     static const uint32_t universal_scenes[] = {
-        InfraredSceneUniversalTV,
-        InfraredSceneUniversalProjector,
-        InfraredSceneUniversalAudio,
-        InfraredSceneUniversalAC,
-        InfraredSceneUniversalLEDs,
-        InfraredSceneUniversalFan,
-        InfraredSceneUniversalBluray,
-        InfraredSceneUniversalMonitor,
-        InfraredSceneUniversalDigitalSign,
+        InfraredSceneUniversalRemote,
         InfraredSceneUniversalFromFile,
     };
 
@@ -260,10 +596,67 @@ void infrared_scene_universal_common_return(void* context) {
     }
 }
 
-void infrared_scene_universal_common_on_exit(void* context) {
+static void infrared_scene_universal_common_on_exit(void* context) {
     InfraredApp* infrared = context;
     ButtonPanel* button_panel = infrared->button_panel;
     view_stack_remove_view(infrared->view_stack, button_panel_get_view(button_panel));
     infrared_brute_force_reset(infrared->brute_force);
     button_panel_reset(button_panel);
+}
+
+void infrared_scene_universal_remote_on_enter(void* context) {
+    InfraredApp* infrared = context;
+    ButtonPanel* button_panel = infrared->button_panel;
+    InfraredBruteForce* brute_force = infrared->brute_force;
+
+    const uint32_t remote_index =
+        scene_manager_get_scene_state(infrared->scene_manager, InfraredSceneUniversal);
+    furi_check(remote_index < COUNT_OF(universal_remotes));
+    const InfraredUniversalRemoteDesc* remote = &universal_remotes[remote_index];
+
+    infrared_brute_force_set_db_filename(brute_force, remote->db_filename);
+    button_panel_reserve(button_panel, remote->reserve_x, remote->reserve_y);
+
+    const bool is_metric = (furi_hal_rtc_get_locale_units() == FuriHalRtcLocaleUnitsMetric);
+    for(size_t i = 0; i < remote->button_count; i++) {
+        const InfraredUniversalButtonDesc* btn = &remote->buttons[i];
+        const Icon* icon = (!is_metric && btn->icon_imperial) ? btn->icon_imperial : btn->icon;
+        const Icon* icon_selected = (!is_metric && btn->icon_imperial_selected) ?
+                                        btn->icon_imperial_selected :
+                                        btn->icon_selected;
+        button_panel_add_item(
+            button_panel,
+            i,
+            btn->matrix_x,
+            btn->matrix_y,
+            btn->x,
+            btn->y,
+            icon,
+            icon_selected,
+            infrared_scene_universal_common_item_callback,
+            context);
+        infrared_brute_force_add_record(brute_force, i, btn->record_name);
+    }
+
+    for(size_t i = 0; i < remote->icon_count; i++) {
+        const InfraredUniversalIconDesc* icon = &remote->icons[i];
+        button_panel_add_icon(button_panel, icon->x, icon->y, icon->icon);
+    }
+
+    button_panel_add_label(
+        button_panel,
+        remote->header_x,
+        remote->header_y,
+        remote->header_font,
+        remote->header_label);
+
+    infrared_scene_universal_common_on_enter(context);
+}
+
+bool infrared_scene_universal_remote_on_event(void* context, SceneManagerEvent event) {
+    return infrared_scene_universal_common_on_event(context, event);
+}
+
+void infrared_scene_universal_remote_on_exit(void* context) {
+    infrared_scene_universal_common_on_exit(context);
 }

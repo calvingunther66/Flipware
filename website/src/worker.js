@@ -31,6 +31,7 @@
 import {
   REPO,
   PACKAGE_RE,
+  FULL_DFU_RE,
   selectAsset,
   parseSums,
   classifyChannel,
@@ -75,7 +76,6 @@ const GITHUB_API = "https://api.github.com";
 const UA = "flipware-site (+https://flipware-fw.dev)";
 
 const UPDATE_ZIP_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.zip$/;
-const FULL_DFU_RE = /^flipper-z-f7-full-[A-Za-z0-9._-]+\.dfu$/;
 const SDK_RE = /^flipper-z-f7-sdk-[A-Za-z0-9._-]+\.zip$/;
 const CORE2_FIRMWARE_RE = /^flipper-z-any-core2_firmware-[A-Za-z0-9._-]+\.tgz$/;
 const SCRIPTS_RE = /^flipper-z-any-scripts-[A-Za-z0-9._-]+\.tgz$/;
@@ -164,67 +164,87 @@ function pickNewestVersion(current, candidate) {
   return candidate.timestamp > current.timestamp ? candidate : current;
 }
 
-/** Build a Momentum / Official Firmware compatible directory.json object. */
-export function buildDirectory(releases, origin, sumsByTag = {}) {
+function selectChannelHeads(releases) {
   let latestStable = null;
   let latestRc = null;
   let latestDev = null;
 
   for (const r of releases || []) {
-    const assets = Array.isArray(r.assets) ? r.assets : [];
-    const sums = sumsByTag[r.tag] || {};
-    const files = [];
-
-    for (const { re, type, target } of DIRECTORY_FILE_TYPES) {
-      const asset = selectAsset(assets, re, sums);
-      if (!asset) continue;
-      const assetSha = isValidSha256(asset.sha256) ? asset.sha256.toLowerCase() : "";
-      files.push({
-        url: `${origin}/api/download/${encodeURIComponent(r.tag)}/${encodeURIComponent(asset.name)}`,
-        target,
-        type,
-        sha256: sums[asset.name] || assetSha || "",
-      });
-    }
-
-    if (!files.length) continue;
+    if (!r || !matchedDirectoryAssets(r).length) continue;
 
     const parsedDate = r.date ? Math.floor(Date.parse(r.date) / 1000) : 0;
-    const entry = {
-      version: r.tag,
-      changelog: r.notes || "",
+    const candidate = {
+      release: r,
       timestamp: Number.isFinite(parsedDate) ? parsedDate : 0,
-      files,
     };
 
     const channel = r.channel || classifyChannel(r);
     if (channel === "release" && !r.prerelease) {
-      latestStable = pickNewestVersion(latestStable, entry);
+      latestStable = pickNewestVersion(latestStable, candidate);
     } else if (channel === "rc" || (channel === "release" && r.prerelease)) {
-      latestRc = pickNewestVersion(latestRc, entry);
+      latestRc = pickNewestVersion(latestRc, candidate);
     } else {
-      latestDev = pickNewestVersion(latestDev, entry);
+      latestDev = pickNewestVersion(latestDev, candidate);
     }
   }
+
+  return { latestStable, latestRc, latestDev };
+}
+
+function buildDirectoryVersion(selected, origin, sumsByTag) {
+  if (!selected) return null;
+  const { release: r, timestamp } = selected;
+  const assets = Array.isArray(r.assets) ? r.assets : [];
+  const sums = sumsByTag[r.tag] || {};
+  const files = [];
+
+  for (const { re, type, target } of DIRECTORY_FILE_TYPES) {
+    const asset = selectAsset(assets, re, sums);
+    if (!asset) continue;
+    const assetSha = isValidSha256(asset.sha256) ? asset.sha256.toLowerCase() : "";
+    files.push({
+      url: `${origin}/api/download/${encodeURIComponent(r.tag)}/${encodeURIComponent(asset.name)}`,
+      target,
+      type,
+      sha256: sums[asset.name] || assetSha || "",
+    });
+  }
+
+  if (!files.length) return null;
+
+  return {
+    version: r.tag,
+    changelog: r.notes || "",
+    timestamp,
+    files,
+  };
+}
+
+/** Build a Momentum / Official Firmware compatible directory.json object. */
+export function buildDirectory(releases, origin, sumsByTag = {}) {
+  const { latestStable, latestRc, latestDev } = selectChannelHeads(releases);
+  const stableVersion = buildDirectoryVersion(latestStable, origin, sumsByTag);
+  const rcVersion = buildDirectoryVersion(latestRc, origin, sumsByTag);
+  const devVersion = buildDirectoryVersion(latestDev, origin, sumsByTag);
 
   const channels = [
     {
       id: "release",
       title: "Release",
       description: "Stable Flipware releases",
-      versions: latestStable ? [latestStable] : [],
+      versions: stableVersion ? [stableVersion] : [],
     },
     {
       id: "release-candidate",
       title: "Release-Candidate",
       description: "Pre-release candidates for the next Flipware release",
-      versions: latestRc ? [latestRc] : [],
+      versions: rcVersion ? [rcVersion] : [],
     },
     {
       id: "development",
       title: "Development",
       description: "Rolling development builds from dev",
-      versions: latestDev ? [latestDev] : [],
+      versions: devVersion ? [devVersion] : [],
     },
   ].filter((ch) => ch.versions.length > 0);
 
@@ -427,8 +447,12 @@ async function firmwareDirectory(request, env, ctx) {
       return json(err, full.status, CORS_HEADERS);
     }
     const { releases: list } = await full.json();
+    const { latestStable, latestRc, latestDev } = selectChannelHeads(list);
+    const selectedReleases = [latestStable, latestRc, latestDev]
+      .filter(Boolean)
+      .map((entry) => entry.release);
     const sumsByTag = {};
-    const needsSums = list.filter((r) => {
+    const needsSums = selectedReleases.filter((r) => {
       if (!Array.isArray(r.assets)) return false;
       if (!r.assets.some((a) => a && a.name === "SHA256SUMS")) return false;
       const matched = matchedDirectoryAssets(r);
@@ -473,7 +497,7 @@ async function firmwareDirectory(request, env, ctx) {
         }
       }),
     );
-    const directory = buildDirectory(list, url.origin, sumsByTag);
+    const directory = buildDirectory(selectedReleases, url.origin, sumsByTag);
     return json(directory, 200, {
       "cache-control": incomplete ? "no-store" : `public, max-age=${LIST_TTL}`,
       ...CORS_HEADERS,

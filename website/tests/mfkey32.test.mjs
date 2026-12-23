@@ -1,5 +1,6 @@
 // Unit tests for client-side mfkey32v2 Crypto1 solver, .mfkey32.log parser,
 // manual nonce validation, and Flipper Zero user dictionary merging.
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -261,4 +262,60 @@ test("mergeUserDictionary creates a valid dictionary when starting from empty te
   assert.deepEqual(merged.addedKeys, ["D3F7D3F7D3F7"]);
   assert.equal(merged.totalCount, 1);
   assert.equal(merged.text, "D3F7D3F7D3F7\n");
+});
+
+test("importing mfkey32.js and using text helpers defers Crypto1 lookup table allocation", () => {
+  const moduleUrl = new URL("../public/js/flipper/mfkey32.js", import.meta.url).href;
+  const script = `
+    const before = process.memoryUsage().arrayBuffers;
+    const mod = await import(${JSON.stringify(moduleUrl)});
+
+    const entries = mod.parseMfkey32Log(
+      "Sec 0 key A cuid 1a2b3c4d nt0 01020304 nr0 11223344 ar0 55667788 nt1 99aabbcc nr1 ddeeff00 ar1 12345678"
+    );
+    const manual = mod.validateManualNonces({
+      cuid: "1a2b3c4d",
+      nt0: "01020304",
+      nr0: "11223344",
+      ar0: "55667788",
+      nt1: "99aabbcc",
+      nr1: "ddeeff00",
+      ar1: "12345678",
+    });
+    const merged = mod.mergeUserDictionary("A0A1A2A3A4A5\\n", ["FFFFFFFFFFFF"]);
+    const afterTextHelpers = process.memoryUsage().arrayBuffers;
+
+    const state = mod.crypto1Init(0xa0a1a2a3a4a5n);
+    mod.crypto1Word(state, 0x12345678, 0);
+    mod.crypto1LfsrRollbackWord(state, 0x12345678, 0);
+    const recoveredHex = mod.formatKeyHex(mod.crypto1GetLfsr(state));
+    const afterCrypto1 = process.memoryUsage().arrayBuffers;
+
+    console.log(JSON.stringify({
+      parsedCount: entries.length,
+      manualOk: manual.ok,
+      mergedTotal: merged.totalCount,
+      recoveredHex,
+      textDelta: afterTextHelpers - before,
+      cryptoDelta: afterCrypto1 - afterTextHelpers,
+    }));
+  `;
+
+  const output = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+    encoding: "utf8",
+  }).trim();
+  const result = JSON.parse(output);
+
+  assert.equal(result.parsedCount, 1);
+  assert.equal(result.manualOk, true);
+  assert.equal(result.mergedTotal, 2);
+  assert.equal(result.recoveredHex, "A0A1A2A3A4A5");
+  assert.ok(
+    result.textDelta < 65536,
+    `expected arrayBuffers delta < 65536 bytes before Crypto1 use, got ${result.textDelta}`,
+  );
+  assert.ok(
+    result.cryptoDelta >= 65536 + (1 << 20),
+    `expected arrayBuffers delta >= ${65536 + (1 << 20)} bytes after Crypto1 use, got ${result.cryptoDelta}`,
+  );
 });

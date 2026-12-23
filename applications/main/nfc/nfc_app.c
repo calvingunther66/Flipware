@@ -120,6 +120,13 @@ NfcApp* nfc_app_alloc(void) {
     view_dispatcher_add_view(
         instance->view_dispatcher, NfcViewWidget, widget_get_view(instance->widget));
 
+    // Variable Item List
+    instance->variable_item_list = variable_item_list_alloc();
+    view_dispatcher_add_view(
+        instance->view_dispatcher,
+        NfcViewVariableItemList,
+        variable_item_list_get_view(instance->variable_item_list));
+
     // Dict attack
     instance->dict_attack = dict_attack_alloc();
     view_dispatcher_add_view(
@@ -135,6 +142,11 @@ NfcApp* nfc_app_alloc(void) {
     instance->iso14443_3a_edit_data = iso14443_3a_alloc();
     instance->file_path = furi_string_alloc_set(NFC_APP_FOLDER);
     instance->file_name = furi_string_alloc();
+    instance->emu_trace_mode = NfcTraceModeOff;
+    instance->emu_trace = NULL;
+
+    instance->settings = nfc_settings_alloc();
+    nfc_settings_load(instance->settings);
 
     return instance;
 }
@@ -158,6 +170,7 @@ void nfc_app_free(NfcApp* instance) {
     }
 
     nfc_free(instance->nfc);
+    nfc_trace_free(instance->emu_trace);
 
     nfc_detected_protocols_free(instance->detected_protocols);
     felica_auth_free(instance->felica_auth);
@@ -205,6 +218,10 @@ void nfc_app_free(NfcApp* instance) {
     view_dispatcher_remove_view(instance->view_dispatcher, NfcViewWidget);
     widget_free(instance->widget);
 
+    // Variable Item List
+    view_dispatcher_remove_view(instance->view_dispatcher, NfcViewVariableItemList);
+    variable_item_list_free(instance->variable_item_list);
+
     // Dict attack
     view_dispatcher_remove_view(instance->view_dispatcher, NfcViewDictAttack);
     dict_attack_free(instance->dict_attack);
@@ -231,6 +248,7 @@ void nfc_app_free(NfcApp* instance) {
     iso14443_3a_free(instance->iso14443_3a_edit_data);
     furi_string_free(instance->file_path);
     furi_string_free(instance->file_name);
+    nfc_settings_free(instance->settings);
 
     free(instance);
 }

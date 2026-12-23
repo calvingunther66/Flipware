@@ -1,5 +1,4 @@
 #include "../js_modules.h" // IWYU pragma: keep
-#include <path.h>
 
 // ==========================
 // Common argument signatures
@@ -221,23 +220,23 @@ static void js_storage_read_directory(struct mjs* mjs) {
     Storage* storage = JS_GET_CONTEXT(mjs);
     File* dir = storage_file_alloc(storage);
     if(!storage_dir_open(dir, path)) {
+        storage_file_free(dir);
+        mjs_return(mjs, MJS_UNDEFINED);
+        return;
+    }
+
+    uint32_t timestamp = 0;
+    if(storage_common_timestamp(storage, path, &timestamp) != FSE_OK) {
+        storage_file_free(dir);
         mjs_return(mjs, MJS_UNDEFINED);
         return;
     }
 
     FileInfo file_info;
     char name[128];
-    FuriString* file_path = furi_string_alloc_set_str(path);
-    size_t path_size = furi_string_size(file_path);
-    uint32_t timestamp;
 
     mjs_val_t ret = mjs_mk_array(mjs);
     while(storage_dir_read(dir, &file_info, name, sizeof(name))) {
-        furi_string_left(file_path, path_size);
-        path_append(file_path, name);
-        furi_check(
-            storage_common_timestamp(storage, furi_string_get_cstr(file_path), &timestamp) ==
-            FSE_OK);
         mjs_val_t obj = mjs_mk_object(mjs);
         JS_ASSIGN_MULTI(mjs, obj) {
             JS_FIELD("path", mjs_mk_string(mjs, name, ~0, true));
@@ -249,7 +248,6 @@ static void js_storage_read_directory(struct mjs* mjs) {
     }
 
     storage_file_free(dir);
-    furi_string_free(file_path);
     mjs_return(mjs, ret);
 }
 

@@ -20,6 +20,7 @@ ${CC:-gcc} -std=gnu17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=
     "$P/protocol_awid.c" "$P/protocol_pyramid.c" "$P/protocol_gallagher.c" \
     "$P/protocol_hid_generic.c" \
     "$R/lib/lfrfid/tools/fsk_demod.c" "$R/lib/lfrfid/tools/fsk_ocs.c" \
+    "$R/lib/lfrfid/tools/lfrfid_manchester_helper.c" \
     "$R/lib/toolbox/manchester_decoder.c" "$R/lib/toolbox/pulse_protocols/pulse_glue.c" \
     -o "$OUT"
 "$OUT"

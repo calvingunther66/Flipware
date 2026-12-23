@@ -8,7 +8,7 @@
 #include <toolbox/hex.h>
 #include <bit_lib/bit_lib.h>
 #include "lfrfid_protocols.h"
-#include <toolbox/manchester_decoder.h>
+#include "../tools/lfrfid_manchester_helper.h"
 
 #define TAG "SECURAKEY"
 
@@ -28,12 +28,12 @@
     (1000000 / (LFRFID_FREQUENCY / SECURAKEY_CLOCK_PER_BIT)) // 1000000 micro sec / sec
 #define SECURAKEY_READ_SHORT_TIME  (SECURAKEY_READ_LONG_TIME / 2)
 #define SECURAKEY_READ_JITTER_TIME (SECURAKEY_READ_SHORT_TIME * 40 / 100) // 40% jitter tolerance
-#define SECURAKEY_READ_SHORT_TIME_LOW \
-    (SECURAKEY_READ_SHORT_TIME -      \
-     SECURAKEY_READ_JITTER_TIME) // these are used for manchester decoding
-#define SECURAKEY_READ_SHORT_TIME_HIGH (SECURAKEY_READ_SHORT_TIME + SECURAKEY_READ_JITTER_TIME)
-#define SECURAKEY_READ_LONG_TIME_LOW   (SECURAKEY_READ_LONG_TIME - SECURAKEY_READ_JITTER_TIME)
-#define SECURAKEY_READ_LONG_TIME_HIGH  (SECURAKEY_READ_LONG_TIME + SECURAKEY_READ_JITTER_TIME)
+
+static const LfrfidManchesterTiming protocol_securakey_manchester_timing =
+    LFRFID_MANCHESTER_TIMING_MAKE(
+        SECURAKEY_READ_SHORT_TIME,
+        SECURAKEY_READ_LONG_TIME,
+        SECURAKEY_READ_JITTER_TIME);
 
 typedef struct {
     uint8_t data[SECURAKEY_DECODED_DATA_SIZE_BYTES];
@@ -153,43 +153,25 @@ static void protocol_securakey_decode(ProtocolSecurakey* protocol) {
 void protocol_securakey_decoder_start(ProtocolSecurakey* protocol) {
     // always takes in encoded data as RKKT for simplicity
     // this part is feeding decoder which will delineate the format anyway
-    memset(protocol->RKKT_encoded_data, 0, SECURAKEY_RKKT_ENCODED_FULL_SIZE_BYTE);
-    manchester_advance(
-        protocol->decoder_manchester_state,
-        ManchesterEventReset,
+    lfrfid_manchester_buffer_reset(
         &protocol->decoder_manchester_state,
-        NULL);
+        protocol->RKKT_encoded_data,
+        SECURAKEY_RKKT_ENCODED_FULL_SIZE_BYTE);
 }
 
 bool protocol_securakey_decoder_feed(ProtocolSecurakey* protocol, bool level, uint32_t duration) {
     bool result = false;
     // this is where we do manchester demodulation on already ASK-demoded data
-    ManchesterEvent event = ManchesterEventReset;
-    if(duration > SECURAKEY_READ_SHORT_TIME_LOW && duration < SECURAKEY_READ_SHORT_TIME_HIGH) {
-        if(!level) {
-            event = ManchesterEventShortHigh;
-        } else {
-            event = ManchesterEventShortLow;
-        }
-    } else if(duration > SECURAKEY_READ_LONG_TIME_LOW && duration < SECURAKEY_READ_LONG_TIME_HIGH) {
-        if(!level) {
-            event = ManchesterEventLongHigh;
-        } else {
-            event = ManchesterEventLongLow;
-        }
-    }
-    // append a new bit to the encoded bit stream
-    if(event != ManchesterEventReset) {
-        bool data;
-        bool data_ok = manchester_advance(
-            protocol->decoder_manchester_state, event, &protocol->decoder_manchester_state, &data);
-        if(data_ok) {
-            bit_lib_push_bit(
-                protocol->RKKT_encoded_data, SECURAKEY_RKKT_ENCODED_FULL_SIZE_BYTE, data);
-            if(protocol_securakey_can_be_decoded(protocol)) {
-                protocol_securakey_decode(protocol);
-                result = true;
-            }
+    if(lfrfid_manchester_buffer_feed(
+           &protocol->decoder_manchester_state,
+           protocol->RKKT_encoded_data,
+           SECURAKEY_RKKT_ENCODED_FULL_SIZE_BYTE,
+           level,
+           duration,
+           &protocol_securakey_manchester_timing)) {
+        if(protocol_securakey_can_be_decoded(protocol)) {
+            protocol_securakey_decode(protocol);
+            result = true;
         }
     }
     return result;

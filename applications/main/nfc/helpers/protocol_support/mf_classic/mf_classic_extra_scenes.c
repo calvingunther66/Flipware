@@ -611,6 +611,7 @@ static void mf_classic_scene_detect_reader_on_enter(NfcApp* instance) {
         furi_timer_alloc(mf_classic_scene_timer_callback, FuriTimerTypeOnce, instance);
 
     detect_reader_set_nonces_max(instance->detect_reader, NFC_SCENE_DETECT_READER_PAIR_NONCES_MAX);
+    detect_reader_set_prng_mode(instance->detect_reader, instance->settings->mfc_prng_mode);
     detect_reader_set_callback(
         instance->detect_reader, mf_classic_scene_detect_reader_view_callback, instance);
 
@@ -620,6 +621,9 @@ static void mf_classic_scene_detect_reader_on_enter(NfcApp* instance) {
         instance->nfc,
         NfcProtocolMfClassic,
         nfc_device_get_data(instance->nfc_device, NfcProtocolMfClassic));
+    MfClassicListener* mfc_listener =
+        nfc_listener_get_protocol_listener(instance->listener, NfcProtocolMfClassic);
+    mf_classic_listener_set_prng_mode(mfc_listener, instance->settings->mfc_prng_mode);
     nfc_listener_start(instance->listener, mf_classic_scene_detect_listener_callback, instance);
 
     view_dispatcher_switch_to_view(instance->view_dispatcher, NfcViewDetectReader);

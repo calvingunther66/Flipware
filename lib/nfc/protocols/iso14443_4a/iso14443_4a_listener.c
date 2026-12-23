@@ -2,10 +2,12 @@
 
 #include <furi.h>
 #include <nfc/protocols/nfc_listener_base.h>
+#include <nfc/protocols/iso14443_3a/iso14443_3a_listener_i.h>
 
 #define TAG "Iso14443_4aListener"
 
 #define ISO14443_4A_LISTENER_BUF_SIZE (256U)
+#define ISO14443_4A_SAK_CL1_DEFAULT   (0x24U)
 
 static Iso14443_4aListener*
     iso14443_4a_listener_alloc(Iso14443_3aListener* iso14443_3a_listener, Iso14443_4aData* data) {
@@ -15,6 +17,7 @@ static Iso14443_4aListener*
     instance->iso14443_3a_listener = iso14443_3a_listener;
     instance->data = data;
     instance->iso14443_4_layer = iso14443_4_layer_alloc();
+    instance->state = Iso14443_4aListenerStateIdle;
 
     instance->rx_buffer = bit_buffer_alloc(ISO14443_4A_LISTENER_BUF_SIZE);
     instance->tx_buffer = bit_buffer_alloc(ISO14443_4A_LISTENER_BUF_SIZE);
@@ -23,6 +26,16 @@ static Iso14443_4aListener*
     instance->generic_event.protocol = NfcProtocolIso14443_4a;
     instance->generic_event.instance = instance;
     instance->generic_event.event_data = &instance->iso14443_4a_event;
+
+    if(iso14443_3a_listener->data->uid_len == ISO14443_3A_UID_7_BYTES) {
+        nfc_iso14443a_listener_set_col_res_data_ex(
+            iso14443_3a_listener->nfc,
+            iso14443_3a_listener->data->uid,
+            iso14443_3a_listener->data->uid_len,
+            iso14443_3a_listener->data->atqa,
+            iso14443_3a_listener->data->sak,
+            ISO14443_4A_SAK_CL1_DEFAULT);
+    }
 
     return instance;
 }
@@ -100,7 +113,7 @@ static NfcCommand iso14443_4a_listener_run(NfcGenericEvent event, void* context)
                     instance->iso14443_4a_event.type = Iso14443_4aListenerEventTypeHalted;
                     instance->callback(instance->generic_event, instance->context);
                 }
-                command = NfcCommandSleep;
+                command = NfcCommandHalt;
             }
             if(status & Iso14443_4LayerResultData) {
                 instance->iso14443_4a_event.type = Iso14443_4aListenerEventTypeReceivedData;

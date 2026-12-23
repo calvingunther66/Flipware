@@ -20,9 +20,10 @@
 #include <gui/modules/byte_input.h>
 #include <gui/modules/text_box.h>
 #include <gui/modules/widget.h>
+#include <gui/modules/variable_item_list.h>
 #include "views/dict_attack.h"
 #include "views/detect_reader.h"
-#include "views/dict_attack.h"
+#include "nfc_settings.h"
 
 #include <nfc/scenes/nfc_scene.h>
 #include "helpers/nfc_detected_protocols.h"
@@ -36,6 +37,7 @@
 #include "helpers/nfc_supported_cards.h"
 #include "helpers/felica_auth.h"
 #include "helpers/slix_unlock.h"
+#include "helpers/nfc_trace_export.h"
 
 #include <flipper_application/plugins/composite_resolver.h>
 #include <loader/loader.h>
@@ -160,8 +162,11 @@ struct NfcApp {
     ByteInput* byte_input;
     TextBox* text_box;
     Widget* widget;
+    VariableItemList* variable_item_list;
     DetectReader* detect_reader;
     DictAttack* dict_attack;
+
+    NfcSettings* settings;
 
     Nfc* nfc;
     NfcPoller* poller;
@@ -188,6 +193,8 @@ struct NfcApp {
     FuriTimer* timer;
 
     bool fav_timeout;
+    NfcTraceMode emu_trace_mode;
+    NfcTrace* emu_trace;
 };
 
 typedef enum {
@@ -199,6 +206,7 @@ typedef enum {
     NfcViewByteInput,
     NfcViewTextBox,
     NfcViewWidget,
+    NfcViewVariableItemList,
     NfcViewDictAttack,
     NfcViewDetectReader,
 } NfcView;

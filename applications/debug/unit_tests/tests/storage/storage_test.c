@@ -1,10 +1,12 @@
 #include "../test.h" // IWYU pragma: keep
 #include <furi.h>
+#include <strings.h>
 #include <storage/storage.h>
 
 // DO NOT USE THIS IN PRODUCTION CODE
 // This is a hack to access internal storage functions and definitions
 #include <storage/storage_i.h>
+#include <storage/storage_internal_dirname_i.h>
 
 #define UNIT_TESTS_RESOURCES_PATH(path) EXT_PATH("unit_tests/" path)
 #define UNIT_TESTS_PATH(path)           EXT_PATH(".tmp/unit_tests/" path)
@@ -1212,6 +1214,305 @@ MU_TEST_SUITE(test_md5_calc_suite) {
     MU_RUN_TEST(test_md5_calc);
 }
 
+#define ALIAS_CACHE_TEST_APPID "-_alias_cache_ut_-"
+
+typedef struct {
+    const FS_Api* orig_api;
+    FS_Api wrapped_api;
+    uint32_t total_stat_calls;
+    uint32_t int_dir_stat_calls;
+    uint32_t apps_data_stat_calls;
+} StorageAliasStatSpy;
+
+static StorageAliasStatSpy alias_stat_spy;
+
+static FS_Error storage_alias_spy_stat(void* ctx, const char* path, FileInfo* fileinfo) {
+    alias_stat_spy.total_stat_calls++;
+    if(strcasecmp(path, "/" STORAGE_INTERNAL_DIR_NAME) == 0) {
+        alias_stat_spy.int_dir_stat_calls++;
+    } else if(strncasecmp(path, "/apps_data/", strlen("/apps_data/")) == 0) {
+        const char* rest = path + strlen("/apps_data/");
+        if(strchr(rest, '/') == NULL) {
+            alias_stat_spy.apps_data_stat_calls++;
+        }
+    }
+    return alias_stat_spy.orig_api->common.stat(ctx, path, fileinfo);
+}
+
+static void storage_alias_spy_install(Storage* storage) {
+    memset(&alias_stat_spy, 0, sizeof(alias_stat_spy));
+    alias_stat_spy.orig_api = storage->storage[ST_EXT].fs_api;
+    // FS_Api members are const, so replace the stat pointer in a raw copy
+    FS_Error (*const spy_stat)(void*, const char*, FileInfo*) = storage_alias_spy_stat;
+    uint8_t* wrapped = (uint8_t*)&alias_stat_spy.wrapped_api;
+    memcpy(wrapped, alias_stat_spy.orig_api, sizeof(FS_Api));
+    memcpy(wrapped + offsetof(FS_Api, common.stat), &spy_stat, sizeof(spy_stat));
+    storage->storage[ST_EXT].fs_api = &alias_stat_spy.wrapped_api;
+}
+
+static void storage_alias_spy_reset(void) {
+    alias_stat_spy.total_stat_calls = 0;
+    alias_stat_spy.int_dir_stat_calls = 0;
+    alias_stat_spy.apps_data_stat_calls = 0;
+}
+
+static void storage_alias_spy_uninstall(Storage* storage) {
+    if(alias_stat_spy.orig_api != NULL) {
+        storage->storage[ST_EXT].fs_api = alias_stat_spy.orig_api;
+        alias_stat_spy.orig_api = NULL;
+    }
+}
+
+typedef struct {
+    bool run_repeated;
+    bool result;
+} AliasDataWorkerCtx;
+
+static int32_t storage_alias_data_worker(void* arg) {
+    AliasDataWorkerCtx* ctx = arg;
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    ctx->result = false;
+
+    do {
+        if(!ctx->run_repeated) {
+            FuriString* path = furi_string_alloc_set("/data/probe.txt");
+            storage_common_resolve_path_and_ensure_app_directory(storage, path);
+            furi_string_free(path);
+            ctx->result = true;
+            break;
+        }
+
+        // Read-only commands with create_folders == false must not trigger alias stat
+        uint32_t ts = 0;
+        if(storage_common_timestamp(storage, "/data/missing", &ts) != FSE_OK) break;
+        if(!storage_common_equivalent_path(
+               storage, "/data/a", APPS_DATA_PATH "/" ALIAS_CACHE_TEST_APPID "/A")) {
+            break;
+        }
+        if(alias_stat_spy.apps_data_stat_calls != 0) break;
+
+        // First create_folders == true creates/verifies app data dir once
+        if(!storage_file_create(storage, "/data/cache_test.bin", "ok")) break;
+        if(alias_stat_spy.apps_data_stat_calls != 1) break;
+
+        // Repeated opens, stats, renames, and path comparisons hit cache with 0 alias stats
+        storage_alias_spy_reset();
+        File* file = storage_file_alloc(storage);
+        bool loop_ok = true;
+        for(uint32_t i = 0; i < 5; i++) {
+            if(!storage_file_open(file, "/data/cache_test.bin", FSAM_READ, FSOM_OPEN_EXISTING)) {
+                loop_ok = false;
+                break;
+            }
+            storage_file_close(file);
+
+            if(storage_common_stat(storage, "/data/cache_test.bin", NULL) != FSE_OK) {
+                loop_ok = false;
+                break;
+            }
+            if(storage_common_rename(storage, "/data/cache_test.bin", "/data/cache_test2.bin") !=
+               FSE_OK) {
+                loop_ok = false;
+                break;
+            }
+            if(storage_common_rename(storage, "/data/cache_test2.bin", "/data/cache_test.bin") !=
+               FSE_OK) {
+                loop_ok = false;
+                break;
+            }
+            if(!storage_common_equivalent_path(
+                   storage, "/data/cache_test.bin", "/data/CACHE_TEST.BIN")) {
+                loop_ok = false;
+                break;
+            }
+        }
+        storage_file_free(file);
+        if(!loop_ok) break;
+        if(alias_stat_spy.apps_data_stat_calls != 0) break;
+        if(alias_stat_spy.total_stat_calls != 5) break;
+
+        ctx->result = true;
+    } while(false);
+
+    furi_record_close(RECORD_STORAGE);
+    return ctx->result ? 0 : -1;
+}
+
+MU_TEST(test_storage_alias_cache_readonly_and_repeated) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    const char* app_data_dir = APPS_DATA_PATH "/" ALIAS_CACHE_TEST_APPID;
+
+    storage_simply_remove_recursive(storage, app_data_dir);
+    storage_simply_remove(storage, STORAGE_INT_PATH_PREFIX "/.ut_alias_cache");
+    storage_simply_remove(storage, STORAGE_INT_PATH_PREFIX "/.ut_alias_cache2");
+
+    // Reset cache to test cold start
+    storage->int_dir_exists = false;
+    furi_string_reset(storage->cached_apps_data_appid);
+    storage_alias_spy_install(storage);
+
+    // Read-only commands on /int (create_folders == false) must not stat /ext/.int
+    uint32_t ts = 0;
+    mu_assert_int_eq(FSE_OK, storage_common_timestamp(storage, "/int/.ut_missing", &ts));
+    mu_check(storage_common_equivalent_path(
+        storage, "/int/a", EXT_PATH(STORAGE_INTERNAL_DIR_NAME "/A")));
+    mu_assert_int_eq(
+        FSE_NOT_EXIST, storage_common_rename(storage, "/int/.ut_missing_a", "/int/.ut_missing_b"));
+    mu_assert_int_eq(FSE_NOT_EXIST, storage_common_stat(storage, "/int/.ut_missing_a", NULL));
+    mu_assert_int_eq(0, alias_stat_spy.int_dir_stat_calls);
+    mu_assert_int_eq(1, alias_stat_spy.total_stat_calls);
+    mu_check(!storage->int_dir_exists);
+
+    // First create_folders == true on /int checks /ext/.int once and caches it
+    storage_alias_spy_reset();
+    mu_check(storage_file_create(storage, "/int/.ut_alias_cache", "v1"));
+    mu_assert_int_eq(1, alias_stat_spy.int_dir_stat_calls);
+    mu_check(storage->int_dir_exists);
+
+    // Repeated /int opens, stats, renames, and equivalent_path must perform 0 /ext/.int stats
+    storage_alias_spy_reset();
+    File* file = storage_file_alloc(storage);
+    for(uint32_t i = 0; i < 5; i++) {
+        mu_check(storage_file_open(file, "/int/.ut_alias_cache", FSAM_READ, FSOM_OPEN_EXISTING));
+        mu_check(storage_file_close(file));
+        mu_assert_int_eq(FSE_OK, storage_common_stat(storage, "/int/.ut_alias_cache", NULL));
+        mu_assert_int_eq(
+            FSE_OK,
+            storage_common_rename(storage, "/int/.ut_alias_cache", "/int/.ut_alias_cache2"));
+        mu_assert_int_eq(
+            FSE_OK,
+            storage_common_rename(storage, "/int/.ut_alias_cache2", "/int/.ut_alias_cache"));
+        mu_check(storage_common_equivalent_path(
+            storage, "/int/.ut_alias_cache", "/int/.UT_ALIAS_CACHE"));
+    }
+    storage_file_free(file);
+    mu_assert_int_eq(0, alias_stat_spy.int_dir_stat_calls);
+    mu_assert_int_eq(5, alias_stat_spy.total_stat_calls);
+
+    // Test /data caching and stat counts in a dedicated thread with isolated appid
+    storage_alias_spy_reset();
+    AliasDataWorkerCtx ctx = {.run_repeated = true, .result = false};
+    FuriThread* thread =
+        furi_thread_alloc_ex("AliasCacheDataUT", 2048, storage_alias_data_worker, &ctx);
+    furi_thread_set_appid(thread, ALIAS_CACHE_TEST_APPID);
+    furi_thread_start(thread);
+    furi_thread_join(thread);
+    furi_thread_free(thread);
+    mu_check(ctx.result);
+
+    storage_alias_spy_uninstall(storage);
+    storage_simply_remove(storage, STORAGE_INT_PATH_PREFIX "/.ut_alias_cache");
+    storage_simply_remove(storage, STORAGE_INT_PATH_PREFIX "/.ut_alias_cache2");
+    storage_simply_remove_recursive(storage, app_data_dir);
+    furi_record_close(RECORD_STORAGE);
+}
+
+MU_TEST(test_storage_alias_cache_invalidation_remove_rename) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    const char* app_data_dir = APPS_DATA_PATH "/" ALIAS_CACHE_TEST_APPID;
+    const char* app_data_dir_bak = APPS_DATA_PATH "/" ALIAS_CACHE_TEST_APPID "_bak";
+
+    storage_simply_remove_recursive(storage, app_data_dir);
+    storage_simply_remove_recursive(storage, app_data_dir_bak);
+
+    // Populate /data cache for isolated appid
+    AliasDataWorkerCtx ctx = {.run_repeated = false, .result = false};
+    FuriThread* thread =
+        furi_thread_alloc_ex("AliasCacheInvUT", 2048, storage_alias_data_worker, &ctx);
+    furi_thread_set_appid(thread, ALIAS_CACHE_TEST_APPID);
+    furi_thread_start(thread);
+    furi_thread_join(thread);
+    furi_thread_free(thread);
+    mu_check(ctx.result);
+    mu_check(furi_string_equal_str(storage->cached_apps_data_appid, ALIAS_CACHE_TEST_APPID));
+
+    // Remove with different case + trailing slash must invalidate cached_apps_data_appid
+    mu_assert_int_eq(
+        FSE_OK, storage_common_remove(storage, EXT_PATH("APPS_DATA/-_ALIAS_CACHE_UT_-/")));
+    mu_check(furi_string_empty(storage->cached_apps_data_appid));
+
+    // Recreate via /data and test rename invalidation
+    thread = furi_thread_alloc_ex("AliasCacheInvUT2", 2048, storage_alias_data_worker, &ctx);
+    furi_thread_set_appid(thread, ALIAS_CACHE_TEST_APPID);
+    furi_thread_start(thread);
+    furi_thread_join(thread);
+    furi_thread_free(thread);
+    mu_check(furi_string_equal_str(storage->cached_apps_data_appid, ALIAS_CACHE_TEST_APPID));
+
+    mu_assert_int_eq(
+        FSE_OK,
+        storage_common_rename(
+            storage, EXT_PATH("Apps_Data/" ALIAS_CACHE_TEST_APPID "/"), app_data_dir_bak));
+    mu_check(furi_string_empty(storage->cached_apps_data_appid));
+    storage_simply_remove_recursive(storage, app_data_dir_bak);
+
+    // Test /ext/.int rename and remove invalidation while preserving existing user /ext/.int
+    const char* int_dir = EXT_PATH(STORAGE_INTERNAL_DIR_NAME);
+    const char* int_dir_bak = EXT_PATH(".int_ut_alias_bak");
+    storage_simply_remove_recursive(storage, int_dir_bak);
+
+    FuriString* int_probe = furi_string_alloc_set("/int/probe");
+    storage_common_resolve_path_and_ensure_app_directory(storage, int_probe);
+    mu_check(storage->int_dir_exists);
+
+    bool had_existing_int = (storage_common_rename(storage, int_dir, int_dir_bak) == FSE_OK);
+    if(had_existing_int) {
+        mu_check(!storage->int_dir_exists);
+
+        // Recreate empty /ext/.int, then remove with uppercase + trailing slash
+        furi_string_set_str(int_probe, "/int/probe");
+        storage_common_resolve_path_and_ensure_app_directory(storage, int_probe);
+        mu_check(storage->int_dir_exists);
+        mu_check(storage_dir_exists(storage, int_dir));
+
+        mu_assert_int_eq(FSE_OK, storage_common_remove(storage, EXT_PATH(".INT/")));
+        mu_check(!storage->int_dir_exists);
+
+        // Restore original /ext/.int
+        mu_assert_int_eq(FSE_OK, storage_common_rename(storage, int_dir_bak, int_dir));
+    }
+
+    furi_string_free(int_probe);
+    furi_record_close(RECORD_STORAGE);
+}
+
+MU_TEST(test_storage_alias_cache_sd_remount) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+
+    FuriString* int_probe = furi_string_alloc_set("/int/probe");
+    storage_common_resolve_path_and_ensure_app_directory(storage, int_probe);
+    mu_check(storage->int_dir_exists);
+
+    const uint32_t gen_before = storage->storage[ST_EXT].mount_generation;
+    if(storage_sd_unmount(storage) == FSE_OK) {
+        mu_check(storage->storage[ST_EXT].mount_generation > gen_before);
+        mu_assert_int_eq(FSE_OK, storage_sd_mount(storage));
+        mu_check(storage->storage[ST_EXT].mount_generation >= gen_before + 2);
+
+        storage_alias_spy_install(storage);
+
+        furi_string_set_str(int_probe, "/int/probe");
+        storage_common_resolve_path_and_ensure_app_directory(storage, int_probe);
+        mu_assert_int_eq(1, alias_stat_spy.int_dir_stat_calls);
+        mu_check(storage->int_dir_exists);
+
+        furi_string_set_str(int_probe, "/int/probe");
+        storage_common_resolve_path_and_ensure_app_directory(storage, int_probe);
+        mu_assert_int_eq(1, alias_stat_spy.int_dir_stat_calls);
+
+        storage_alias_spy_uninstall(storage);
+    }
+
+    furi_string_free(int_probe);
+    furi_record_close(RECORD_STORAGE);
+}
+
+MU_TEST_SUITE(test_storage_alias_cache) {
+    MU_RUN_TEST(test_storage_alias_cache_readonly_and_repeated);
+    MU_RUN_TEST(test_storage_alias_cache_invalidation_remove_rename);
+    MU_RUN_TEST(test_storage_alias_cache_sd_remount);
+}
+
 int run_minunit_test_storage(void) {
     MU_RUN_SUITE(storage_file);
     MU_RUN_SUITE(storage_file_64k);
@@ -1221,6 +1522,7 @@ int run_minunit_test_storage(void) {
     MU_RUN_SUITE(test_storage_common);
     MU_RUN_SUITE(test_storage_get_next_filename);
     MU_RUN_SUITE(test_md5_calc_suite);
+    MU_RUN_SUITE(test_storage_alias_cache);
     return MU_EXIT_CODE;
 }
 

@@ -19,6 +19,7 @@ import {
   preserveFocus,
   createDialogFocus,
   setHiddenWithFocus,
+  setBusyButtonState,
 } from "./flipper/focus.js";
 import { createConfirmModal } from "./flipper/confirm-modal.js";
 import {
@@ -31,12 +32,24 @@ import {
   loadReleases as fetchReleases,
   loadReleaseNotes as fetchReleaseNotes,
   loadPackageSha256,
+  loadDfuSha256,
   releaseHasSums,
   buildDownloadUrl,
   buildMobileInstallUrl,
+  buildCustomMobileInstallUrl,
   DIRECTORY_URL,
   REPO,
 } from "./releases-api.js";
+import {
+  DfuSeDevice,
+  DfuError,
+  isWebUsbSupported,
+  isDfuUsbDevice,
+  findKnownDfuDevices,
+  requestDfuDevice,
+  parseDfuFile,
+  describeDfuError,
+} from "./flipper/dfu.js";
 import { render } from "./markdown.js";
 import { announcePolite } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
@@ -89,12 +102,16 @@ const state = {
   device: null,
   updating: false,
   busy: false,
+  dfuActive: false,
+  dfuDevices: [],
+  dfuSelectedDevice: null,
   requestedTag: "",
   requestedChannel: "",
   invalidChannel: "",
   missingTag: "",
   customUrl: "",
   customUrlError: "",
+  rawCustomUrl: "",
   userDisconnected: false,
   polling: false,
   pollTimer: null,
@@ -131,7 +148,7 @@ function parseChannelParam(raw) {
   return { channel: "", invalid: trimmed };
 }
 
-function validateCustomPackageUrl(raw) {
+function validateCustomPackageUrl(raw, { usbSupported = state.usbSupported } = {}) {
   const trimmed = String(raw || "").trim();
   if (!trimmed) return { url: "", error: "" };
   let parsed;
@@ -140,8 +157,9 @@ function validateCustomPackageUrl(raw) {
   } catch {
     return {
       url: "",
-      error:
-        "The custom package URL is invalid. Use an HTTPS link to a .tgz update package, or upload a local .tgz file instead.",
+      error: usbSupported
+        ? "The custom package URL is invalid. Use an HTTPS link to a .tgz update package, or upload a local .tgz file instead."
+        : "The custom package URL is invalid. Use an HTTPS link to a .tgz update package, or switch to an official release instead.",
     };
   }
   const isHttps = parsed.protocol === "https:";
@@ -153,7 +171,9 @@ function validateCustomPackageUrl(raw) {
   if (!isHttps && !isLocalHttp) {
     return {
       url: "",
-      error: `Custom package URL must use HTTPS (got "${parsed.protocol}"). Choose a release or upload a local .tgz file instead.`,
+      error: usbSupported
+        ? `Custom package URL must use HTTPS (got "${parsed.protocol}"). Choose a release or upload a local .tgz file instead.`
+        : `Custom package URL must use HTTPS (got "${parsed.protocol}"). Use an HTTPS link or switch to an official release instead.`,
     };
   }
   return { url: parsed.href, error: "" };
@@ -293,6 +313,35 @@ const dialogFocus = createDialogFocus({
   container: () => $("device"),
   fallback: () => [$("maintenance-toggle"), $("connect")],
 });
+
+const dfuDialogFocus = createDialogFocus({
+  container: () => $("step-connect"),
+  fallback: () => [$("repair-dfu"), $("connect")],
+});
+
+function dfuLog(level, msg) {
+  log(level, msg);
+  const el = $("dfu-log");
+  if (!el) return;
+  const line = `[${new Date().toISOString().slice(11, 19)}] ${level}: ${msg}\n`;
+  el.textContent += line;
+  el.scrollTop = el.scrollHeight;
+}
+
+function applyDfuProgress(percent, stage) {
+  const clamped = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
+  const rounded = Math.round(clamped);
+  const progress = $("dfu-progress");
+  const bar = $("dfu-bar");
+  const progressBar = $("dfu-progress-bar");
+  if (progress) progress.hidden = false;
+  if (bar) bar.style.width = `${clamped === 0 || clamped === 100 ? clamped : clamped.toFixed(1)}%`;
+  if (progressBar) {
+    progressBar.setAttribute("aria-valuenow", String(rounded));
+    progressBar.setAttribute("aria-valuetext", `${rounded}%`);
+  }
+  if ($("dfu-stage") && stage !== undefined) $("dfu-stage").textContent = stage;
+}
 
 let confirmMaintenanceAction = Object.assign(() => Promise.resolve(false), {
   cancel() {},
@@ -566,7 +615,7 @@ function refresh() {
   if (state.device && problems.length) setStatus("install-status", problems.join(" "), "bad");
   else if (!state.busy && !state.polling && !$("install-status").dataset.sticky)
     setStatus("install-status", "");
-  const usingCustomUrl = !!(fromRelease() && (state.customUrl || state.customUrlError));
+  const usingCustomUrl = fromCustomUrl() || hasCustomUrlMode();
   const ready = state.pkg || (fromRelease() && !usingCustomUrl && selectedRelease());
   const cmp =
     state.device && fromRelease() && !usingCustomUrl
@@ -587,11 +636,14 @@ function refresh() {
     }
   }
   const connected = !!state.session;
-  const busy = state.busy || connection.connecting;
+  const busy = state.busy || state.dfuActive || connection.connecting;
   $("install").textContent = cmp ? cmp.cta : "Install";
   $("install").disabled = busy || state.polling || !ready || !connected || problems.length > 0;
   $("connect").textContent = connected ? "Disconnect" : "Connect";
-  $("connect").disabled = busy;
+  setBusyButtonState($("connect"), busy);
+  if ($("repair-dfu")) $("repair-dfu").disabled = state.busy || state.dfuActive;
+  if ($("dfu-detected-action")) $("dfu-detected-action").disabled = state.busy || state.dfuActive;
+  if ($("radio-hint-repair")) $("radio-hint-repair").disabled = state.busy || state.dfuActive;
   const stopWait = $("stop-wait");
   if (stopWait) {
     if (!state.polling && !stopWait.hidden) {
@@ -599,10 +651,12 @@ function refresh() {
     }
     stopWait.hidden = !state.polling;
   }
-  $("release").disabled = state.busy;
-  $("file").disabled = state.busy;
-  for (const btn of document.querySelectorAll(".channel-btn")) btn.disabled = state.busy;
-  if ($("recheck-sd")) $("recheck-sd").disabled = state.busy || !state.session;
+  $("release").disabled = state.busy || state.dfuActive;
+  $("file").disabled = state.busy || state.dfuActive;
+  if ($("custom-url-reset")) $("custom-url-reset").disabled = state.busy || state.dfuActive;
+  for (const btn of document.querySelectorAll(".channel-btn"))
+    btn.disabled = state.busy || state.dfuActive;
+  if ($("recheck-sd")) $("recheck-sd").disabled = busy || !state.session;
   if ($("device-info-open")) $("device-info-open").disabled = !state.device;
   const sdReady = !!(state.device && state.device.sdPresent);
   const canMaint = connected && !busy && !state.polling;
@@ -710,8 +764,117 @@ function fillReleases({ initial = false } = {}) {
   showReleaseInfo();
 }
 
+function selectedSource() {
+  return document.querySelector('input[name="source"]:checked')?.value || "release";
+}
+
 function fromRelease() {
-  return document.querySelector('input[name="source"]:checked').value === "release";
+  return selectedSource() === "release";
+}
+
+function fromFile() {
+  return selectedSource() === "file";
+}
+
+function fromCustomUrl() {
+  return selectedSource() === "url";
+}
+
+function hasCustomUrlMode() {
+  return !!(state.customUrl || state.customUrlError);
+}
+
+function setSourceRadio(value) {
+  const target = document.querySelector(`input[name="source"][value="${value}"]`);
+  if (target) target.checked = true;
+}
+
+function clearCustomUrlState({ updateUrl = true } = {}) {
+  const hadCustomUrl = hasCustomUrlMode() || !!state.rawCustomUrl;
+  state.customUrl = "";
+  state.customUrlError = "";
+  state.rawCustomUrl = "";
+  if (updateUrl && hadCustomUrl) {
+    updateUrlParams({ url: null });
+  }
+}
+
+function ensureCustomUrlOption() {
+  let option = $("source-url-option");
+  if (option) return option;
+  const container = $("source-choice")?.querySelector(".choice-options");
+  if (!container) return null;
+  option = document.createElement("label");
+  option.id = "source-url-option";
+  const radio = document.createElement("input");
+  radio.type = "radio";
+  radio.name = "source";
+  radio.value = "url";
+  radio.addEventListener("change", () => {
+    if (!radio.checked) return;
+    syncSourceUi();
+    preparePackage();
+  });
+  option.append(radio, " Custom URL");
+  container.append(option);
+  return option;
+}
+
+function syncSourceUi() {
+  const customActive = hasCustomUrlMode();
+  const customPick = $("custom-url-pick");
+  const releasePick = $("release-pick");
+  const filePick = $("file-pick");
+
+  if (customActive) {
+    ensureCustomUrlOption();
+    setSourceRadio("url");
+    if (customPick) {
+      customPick.hidden = false;
+      const nameEl = $("custom-url-name");
+      const valueEl = $("custom-url-value");
+      const noticeEl = $("custom-url-notice");
+      const displayUrl = state.customUrl || state.rawCustomUrl;
+      if (nameEl) {
+        nameEl.textContent = state.customUrl
+          ? customPackageLabel(state.customUrl)
+          : "Invalid custom URL";
+      }
+      if (valueEl) valueEl.textContent = displayUrl;
+      if (noticeEl) noticeEl.hidden = !state.customUrl;
+    }
+    if (releasePick) releasePick.hidden = true;
+    if (filePick) filePick.hidden = true;
+    return;
+  }
+
+  $("source-url-option")?.remove();
+  if (fromCustomUrl() || !document.querySelector('input[name="source"]:checked')) {
+    setSourceRadio("release");
+  }
+  if (customPick) customPick.hidden = true;
+  const fileMode = state.usbSupported && fromFile();
+  if (releasePick) releasePick.hidden = fileMode;
+  if (filePick) filePick.hidden = !fileMode;
+}
+
+function resetCustomUrl() {
+  if (state.busy) return;
+  const releaseFocusTarget = () =>
+    (state.channel === "dev" ? $("channel-dev") : $("release")) || $("channel-release");
+  clearCustomUrlState({ updateUrl: true });
+  setSourceRadio("release");
+  if ($("release-pick")) $("release-pick").hidden = false;
+  const target = releaseFocusTarget();
+  transferFocus($("custom-url-pick"), target) || transferFocus($("package-status"), target);
+  syncSourceUi();
+  refresh();
+  announcePolite("Switched to official releases.");
+  if (state.releasesError && !state.releasesLoaded) {
+    loadReleases().then((ok) => ok && preparePackage());
+  } else {
+    preparePackage();
+  }
 }
 
 function selectedRelease() {
@@ -719,9 +882,69 @@ function selectedRelease() {
   return state.releases.find((r) => !isDevRelease(r) && r.tag === $("release").value) || null;
 }
 
+function disableFallbackLinks(installLink, downloadLinks) {
+  if (installLink) {
+    installLink.removeAttribute("href");
+    installLink.setAttribute("aria-disabled", "true");
+    installLink.setAttribute("tabindex", "-1");
+  }
+  for (const downloadLink of downloadLinks) {
+    downloadLink.removeAttribute("href");
+    downloadLink.removeAttribute("download");
+    downloadLink.setAttribute("aria-disabled", "true");
+    downloadLink.setAttribute("tabindex", "-1");
+  }
+}
+
+function updateFallbackCopy(mode) {
+  const bluetoothNote = $("bluetooth-note");
+  if (bluetoothNote) {
+    if (mode === "custom-url") {
+      bluetoothNote.textContent =
+        "Pair your Flipper Zero in the Flipper Mobile App first, then tap below to install the custom package.";
+    } else if (mode === "custom-url-error") {
+      bluetoothNote.textContent =
+        "Fix the custom package URL above or switch to an official release to enable Bluetooth install and download links.";
+    } else {
+      bluetoothNote.textContent =
+        "Pair your Flipper Zero in the Flipper Mobile App first, then tap below to start the update.";
+    }
+  }
+  const desktopTarget = $("desktop-fallback-target");
+  if (desktopTarget) {
+    desktopTarget.textContent =
+      mode === "custom-url" || mode === "custom-url-error"
+        ? "the custom package"
+        : "the selected release package";
+  }
+}
+
 function updateBluetoothLinks() {
   const installLink = $("mobile-install-link");
   const downloadLinks = [$("mobile-download-link"), $("desktop-download-link")].filter(Boolean);
+  if (state.customUrlError) {
+    updateFallbackCopy("custom-url-error");
+    disableFallbackLinks(installLink, downloadLinks);
+    return;
+  }
+  if (state.customUrl) {
+    updateFallbackCopy("custom-url");
+    if (!installLink && !downloadLinks.length) return;
+    const label = customPackageLabel(state.customUrl);
+    if (installLink) {
+      installLink.href = buildCustomMobileInstallUrl(state.customUrl, { version: label });
+      installLink.removeAttribute("aria-disabled");
+      installLink.removeAttribute("tabindex");
+    }
+    for (const downloadLink of downloadLinks) {
+      downloadLink.href = state.customUrl;
+      downloadLink.setAttribute("download", label);
+      downloadLink.removeAttribute("aria-disabled");
+      downloadLink.removeAttribute("tabindex");
+    }
+    return;
+  }
+  updateFallbackCopy("release");
   if (!installLink && !downloadLinks.length) return;
   const r = selectedRelease();
   const origin = window.location?.origin;
@@ -739,16 +962,7 @@ function updateBluetoothLinks() {
       downloadLink.removeAttribute("tabindex");
     }
   } else {
-    if (installLink) {
-      installLink.removeAttribute("href");
-      installLink.setAttribute("aria-disabled", "true");
-      installLink.setAttribute("tabindex", "-1");
-    }
-    for (const downloadLink of downloadLinks) {
-      downloadLink.removeAttribute("href");
-      downloadLink.setAttribute("aria-disabled", "true");
-      downloadLink.setAttribute("tabindex", "-1");
-    }
+    disableFallbackLinks(installLink, downloadLinks);
   }
 }
 
@@ -946,19 +1160,21 @@ async function loadReleases() {
         log("error", "Loading releases: " + e.message);
         $("release").innerHTML = "<option>Couldn't load the releases</option>";
         renderChannel();
-        setStatus(
-          "package-status",
-          "Couldn't load the list of releases from GitHub. Try again or use a local package.",
-          "bad",
-          {
-            actions: [
-              {
-                label: "Retry",
-                onClick: () => loadReleases().then((ok) => ok && preparePackage()),
-              },
-            ],
-          },
-        );
+        if (!hasCustomUrlMode()) {
+          setStatus(
+            "package-status",
+            "Couldn't load the list of releases from GitHub. Try again or use a local package.",
+            "bad",
+            {
+              actions: [
+                {
+                  label: "Retry",
+                  onClick: () => loadReleases().then((ok) => ok && preparePackage()),
+                },
+              ],
+            },
+          );
+        }
         return false;
       }
     },
@@ -1073,6 +1289,7 @@ async function prepareRelease() {
 }
 
 async function prepareCustomUrlPackage(url) {
+  if (!state.usbSupported) return null;
   const label = customPackageLabel(url);
   const cacheKey = `url:${url}`;
   const readyMsg = `Custom package ${label} ready from ${url}. Unverified source: packages from custom URLs aren't checked against an official release checksum.`;
@@ -1093,11 +1310,15 @@ async function prepareCustomUrlPackage(url) {
   } catch (err) {
     if (err instanceof TypeError) {
       throw new InstallError(
-        `Couldn't download custom package from ${url} (blocked by CORS or network error). Download the .tgz file and upload it as a local package instead.`,
+        state.usbSupported
+          ? `Couldn't download custom package from ${url} (blocked by CORS or network error). Download the .tgz file and upload it as a local package instead.`
+          : `Couldn't download custom package from ${url} (blocked by CORS or network error). Check the URL or switch to an official release instead.`,
       );
     }
     throw new InstallError(
-      `Couldn't download custom package from ${url} (${err.message}). Check the URL, or download the .tgz file and upload it as a local package instead.`,
+      state.usbSupported
+        ? `Couldn't download custom package from ${url} (${err.message}). Check the URL, or download the .tgz file and upload it as a local package instead.`
+        : `Couldn't download custom package from ${url} (${err.message}). Check the URL or switch to an official release instead.`,
     );
   } finally {
     downloadActive = false;
@@ -1133,7 +1354,7 @@ async function preparePackage() {
       setStatus("package-status", "");
       try {
         let pkg = null;
-        if (!fromRelease()) {
+        if (fromFile()) {
           const f = $("file").files[0];
           if (!f) return;
           pkg = await prepareFile(f);
@@ -1141,6 +1362,7 @@ async function preparePackage() {
           setStatus("package-status", state.customUrlError, "bad");
           return;
         } else if (state.customUrl) {
+          if (!state.usbSupported) return;
           pkg = await prepareCustomUrlPackage(state.customUrl);
         } else {
           const r = selectedRelease();
@@ -1173,8 +1395,13 @@ async function preparePackage() {
         if (job !== packageJob) return;
         log("error", e.stack || e.message);
         const options =
-          fromRelease() && state.customUrl
-            ? { actions: [{ label: "Retry", onClick: () => preparePackage() }] }
+          fromCustomUrl() && state.customUrl
+            ? {
+                actions: [
+                  { label: "Retry", onClick: () => preparePackage() },
+                  { label: "Use an official release", onClick: () => resetCustomUrl() },
+                ],
+              }
             : {};
         setStatus("package-status", e.message, "bad", options);
       }
@@ -1184,6 +1411,7 @@ async function preparePackage() {
       fallback: () => [
         $("install"),
         $("connect"),
+        $("custom-url-reset"),
         state.channel === "dev" ? $("channel-dev") : $("release"),
         $("channel-release"),
         $("file"),
@@ -1264,7 +1492,14 @@ async function tryAutoConnect() {
   return res.ok;
 }
 
+function isConnectButtonBusy() {
+  return (
+    state.busy || connection.connecting || $("connect")?.getAttribute("aria-disabled") === "true"
+  );
+}
+
 async function manualDisconnect() {
+  if (isConnectButtonBusy()) return;
   return preserveFocus(
     $("step-connect"),
     async () => {
@@ -1283,7 +1518,7 @@ async function manualDisconnect() {
 }
 
 async function connect() {
-  if (state.busy || connection.connecting) return;
+  if (isConnectButtonBusy()) return;
   return preserveFocus(
     $("step-connect"),
     async () => {
@@ -1307,6 +1542,7 @@ async function connect() {
 }
 
 function onConnectClick() {
+  if (isConnectButtonBusy()) return;
   if (state.session || state.transport) return manualDisconnect();
   return connect();
 }
@@ -1446,6 +1682,46 @@ function startPostRebootPolling({ reason = "install" } = {}) {
     state.pollTimer = timer;
   };
 
+  const handleTimeout = () => {
+    stopPolling();
+    $("stage").textContent = "Timed out waiting for the Flipper to reconnect.";
+    $("install-status").dataset.sticky = "1";
+    if (reason === "dfu-repair") {
+      setStatus(
+        "install-status",
+        "The Flipper didn't reconnect in normal OS mode after DFU flashing. If it still fails to boot or needs option-byte / Core2 FUS repair, use qFlipper.",
+        "warn",
+        {
+          link: {
+            href: "https://flipperzero.one/update",
+            text: "Recover with qFlipper",
+            target: "_blank",
+            rel: "noopener",
+          },
+        },
+      );
+      if ($("dfu-stage"))
+        $("dfu-stage").textContent = "Timed out waiting for Flipper to boot into OS mode.";
+      if ($("dfu-status")) {
+        setStatus(
+          "dfu-status",
+          "Firmware was flashed, but the Flipper didn't boot into normal OS mode within 3 minutes. It may need STM32WB55 option-byte or Core2 FUS repair with qFlipper.",
+          "warn",
+        );
+      }
+      if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = false;
+      if ($("dfu-retry")) $("dfu-retry").hidden = false;
+    } else {
+      setStatus(
+        "install-status",
+        "The Flipper didn't reconnect within 3 minutes. Check the Flipper's screen and click Connect when it's back on the desktop.",
+        "warn",
+        { link: { href: "/faq/#stuck", text: "Recovery FAQ" } },
+      );
+    }
+    refresh();
+  };
+
   const tick = async () => {
     state.pollTimer = null;
     if (!state.polling || state.pollToken !== token || state.userDisconnected || state.session) {
@@ -1454,16 +1730,7 @@ function startPostRebootPolling({ reason = "install" } = {}) {
       return;
     }
     if (Date.now() - startedAt >= timeoutMs) {
-      stopPolling();
-      $("stage").textContent = "Timed out waiting for the Flipper to reconnect.";
-      $("install-status").dataset.sticky = "1";
-      setStatus(
-        "install-status",
-        "The Flipper didn't reconnect within 3 minutes. Check the Flipper's screen and click Connect when it's back on the desktop.",
-        "warn",
-        { link: { href: "/faq/#stuck", text: "Recovery FAQ" } },
-      );
-      refresh();
+      handleTimeout();
       return;
     }
 
@@ -1498,14 +1765,63 @@ function startPostRebootPolling({ reason = "install" } = {}) {
         setStatus("connect-status", "Auto-connected via USB.", "ok");
         $("install-status").dataset.sticky = "1";
         $("stage").textContent = "Reconnected after reboot";
-        const msg =
-          reason === "factory-reset"
-            ? `Reconnected after factory reset. ${device.name} now reports ${device.firmware}.`
-            : reason === "reboot"
-              ? `Reconnected after reboot. ${device.name} now reports ${device.firmware}.`
-              : `Reconnected. ${device.name} now reports ${device.firmware}.`;
-        setStatus("install-status", msg, "ok");
-        if (reason === "install") setPostFlashNextStepsVisible(true);
+        if (reason === "dfu-repair") {
+          const dfuDlg = $("dfu-repair-dialog");
+          if (dfuDlg && (dfuDlg.open || dfuDlg.hasAttribute("open"))) {
+            dfuDialogFocus.close(dfuDlg, { restoreFocus: false });
+          }
+          if (device.radioAlive === false) {
+            log(
+              "warn",
+              "DFU repair reconnected, but radio stack is stopped; prompting for .tgz update",
+            );
+            setStatus(
+              "install-status",
+              `DFU firmware repair complete (${device.name} reports ${device.firmware}), but the wireless radio stack is stopped. Run a normal .tgz update to restore the radio stack safely, or use qFlipper if Core2 FUS recovery is needed.`,
+              "warn",
+              {
+                actions: [{ label: "Run .tgz update", onClick: install }],
+                link: {
+                  href: "https://flipperzero.one/update",
+                  text: "qFlipper fallback",
+                  target: "_blank",
+                  rel: "noopener",
+                },
+                blockActions: true,
+              },
+            );
+          } else if (device.databasesPresent === false) {
+            log(
+              "warn",
+              "DFU repair reconnected, but SD card databases are missing; prompting for .tgz update",
+            );
+            setStatus(
+              "install-status",
+              `DFU firmware repair complete (${device.name} reports ${device.firmware}), but SD card databases are missing. Run a normal .tgz update to restore them.`,
+              "warn",
+              {
+                actions: [{ label: "Run .tgz update", onClick: install }],
+                blockActions: true,
+              },
+            );
+          } else {
+            setStatus(
+              "install-status",
+              `DFU repair complete. ${device.name} now reports ${device.firmware}.`,
+              "ok",
+            );
+            setPostFlashNextStepsVisible(true);
+          }
+        } else {
+          const msg =
+            reason === "factory-reset"
+              ? `Reconnected after factory reset. ${device.name} now reports ${device.firmware}.`
+              : reason === "reboot"
+                ? `Reconnected after reboot. ${device.name} now reports ${device.firmware}.`
+                : `Reconnected. ${device.name} now reports ${device.firmware}.`;
+          setStatus("install-status", msg, "ok");
+          if (reason === "install") setPostFlashNextStepsVisible(true);
+        }
         refresh();
         return;
       }
@@ -1520,16 +1836,7 @@ function startPostRebootPolling({ reason = "install" } = {}) {
 
     if (!state.polling || state.pollToken !== token) return;
     if (Date.now() - startedAt >= timeoutMs) {
-      stopPolling();
-      $("stage").textContent = "Timed out waiting for the Flipper to reconnect.";
-      $("install-status").dataset.sticky = "1";
-      setStatus(
-        "install-status",
-        "The Flipper didn't reconnect within 3 minutes. Check the Flipper's screen and click Connect when it's back on the desktop.",
-        "warn",
-        { link: { href: "/faq/#stuck", text: "Recovery FAQ" } },
-      );
-      refresh();
+      handleTimeout();
       return;
     }
     schedule();
@@ -1569,11 +1876,11 @@ async function install() {
       setPostFlashNextStepsVisible(false);
       refresh();
       try {
-        if (!state.pkg && fromRelease()) {
+        if (!state.pkg) {
           if (state.customUrl) {
             setStatus("install-status", "Downloading the custom package…");
             state.pkg = await prepareCustomUrlPackage(state.customUrl);
-          } else {
+          } else if (fromRelease()) {
             setStatus("install-status", "Downloading the release…");
             state.pkg = await prepareRelease();
           }
@@ -1623,7 +1930,7 @@ async function install() {
         }
         setStatus("install-status", "Installing. Keep the Flipper plugged in and this tab open.");
         track("installer_start", {
-          source: !fromRelease() ? "file" : state.customUrl ? "url" : "release",
+          source: fromFile() ? "file" : state.customUrl ? "url" : "release",
         });
         await installPackage(state.session, state.pkg, {
           hardwareRegion: state.device.region,
@@ -1943,7 +2250,7 @@ async function runMaintenanceRebootDfu() {
   const ok = await confirmMaintenanceAction({
     title: "Reboot into DFU mode?",
     message:
-      "The Flipper will restart into DFU bootloader mode and disconnect from USB serial. To exit DFU later, hold LEFT + BACK for 5 seconds or recover with qFlipper.",
+      "The Flipper will restart into DFU bootloader mode and disconnect from USB serial. You can flash firmware directly in this browser with Connect DFU, or hold LEFT + BACK for 5 seconds to exit DFU.",
     confirmText: "Reboot DFU",
     danger: true,
   });
@@ -1967,12 +2274,21 @@ async function runMaintenanceRebootDfu() {
         $("device").hidden = true;
         setStatus(
           "connect-status",
-          "The Flipper rebooted into DFU mode and disconnected. Use qFlipper for DFU recovery, or hold LEFT + BACK for 5 seconds to return to normal mode.",
+          "The Flipper rebooted into DFU mode and disconnected. Click Connect DFU to flash firmware in your browser, or hold LEFT + BACK for 5 seconds to return to normal mode.",
           "warn",
-          { link: { href: "/faq/#stuck", text: "Recovery FAQ" } },
+          {
+            actions: [
+              {
+                label: "Connect DFU",
+                onClick: () => openDfuRepairDialog({ autoStart: true }),
+              },
+            ],
+            link: { href: "/faq/#stuck", text: "Recovery FAQ" },
+          },
         );
         state.busy = false;
         refresh();
+        refreshKnownDfuDevices();
       } catch (e) {
         log("error", e.stack || e.message);
         const detail = e instanceof RpcError ? describeStatus(e.status) : e.message;
@@ -2096,14 +2412,320 @@ async function copyChannelUrl({
       : "Select the update channel URL to copy.";
 }
 
+// ---- WebUSB DFU firmware repair -----------------------------------------
+
+function selectedDfuRelease() {
+  const current = selectedRelease();
+  if (current?.dfu?.name) return current;
+  const preferred = state.releases.filter((r) =>
+    state.channel === "dev" ? isDevRelease(r) : !isDevRelease(r),
+  );
+  const match = preferred.find((r) => r?.dfu?.name) || state.releases.find((r) => r?.dfu?.name);
+  return match || null;
+}
+
+function updateDfuReleaseSummary() {
+  const el = $("dfu-release-summary");
+  if (!el) return;
+  const r = selectedDfuRelease();
+  if (!state.releasesLoaded) {
+    el.textContent = state.releasesError
+      ? "Couldn't load the release list for DFU firmware."
+      : "Loading release DFU firmware metadata…";
+    return;
+  }
+  if (!r || !r.dfu) {
+    el.textContent = "No release with a full .dfu firmware image is available.";
+    return;
+  }
+  const sizeText = Number.isFinite(r.dfu.size) ? ` (${mb(r.dfu.size)})` : "";
+  el.textContent = `Target image: ${r.dfu.name}${sizeText} from ${r.name || r.tag}.`;
+}
+
+function syncDfuDetectedBanner({ announce = false } = {}) {
+  const banner = $("dfu-detected-banner");
+  const textEl = $("dfu-detected-text");
+  if (!banner) return;
+  const count = state.dfuDevices.length;
+  const wasHidden = banner.hidden;
+  if (count > 0) {
+    const label =
+      count === 1
+        ? "Flipper Zero detected in DFU mode."
+        : `${count} Flipper Zero devices detected in DFU mode.`;
+    if (textEl) textEl.textContent = label;
+    banner.hidden = false;
+    if (announce && wasHidden) announcePolite(label);
+  } else {
+    if (!wasHidden) {
+      transferFocus(banner, $("repair-dfu")) || transferFocus(banner, $("connect"));
+    }
+    banner.hidden = true;
+  }
+}
+
+async function refreshKnownDfuDevices({ announce = false } = {}) {
+  if (!isWebUsbSupported() || !window.isSecureContext) return [];
+  try {
+    state.dfuDevices = await findKnownDfuDevices();
+  } catch {
+    state.dfuDevices = [];
+  }
+  syncDfuDetectedBanner({ announce });
+  return state.dfuDevices;
+}
+
+function bindWebUsbEvents() {
+  if (!isWebUsbSupported() || !window.isSecureContext) return;
+  const usb = navigator.usb;
+  if (!usb || typeof usb.addEventListener !== "function") return;
+  usb.addEventListener("connect", (ev) => {
+    const dev = ev?.device;
+    if (!isDfuUsbDevice(dev)) return;
+    if (!state.dfuDevices.includes(dev)) state.dfuDevices.push(dev);
+    log("info", "Detected Flipper Zero in DFU mode via WebUSB");
+    syncDfuDetectedBanner({ announce: true });
+  });
+  usb.addEventListener("disconnect", (ev) => {
+    const dev = ev?.device;
+    if (!isDfuUsbDevice(dev)) return;
+    state.dfuDevices = state.dfuDevices.filter((d) => d !== dev);
+    if (state.dfuSelectedDevice === dev) state.dfuSelectedDevice = null;
+    syncDfuDetectedBanner();
+  });
+}
+
+function openDfuRepairDialog({ device = null, autoStart = false } = {}) {
+  const dialog = $("dfu-repair-dialog");
+  if (!dialog) return;
+  if (device) state.dfuSelectedDevice = device;
+  updateDfuReleaseSummary();
+
+  if (!state.dfuActive) {
+    if ($("dfu-progress")) $("dfu-progress").hidden = true;
+    if ($("dfu-stage")) $("dfu-stage").textContent = "";
+    if ($("dfu-retry")) $("dfu-retry").hidden = true;
+    if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = true;
+    if ($("dfu-close")) $("dfu-close").disabled = false;
+
+    const webUsbReady = isWebUsbSupported() && window.isSecureContext;
+    if (!webUsbReady) {
+      if ($("dfu-start")) $("dfu-start").disabled = true;
+      if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = false;
+      setStatus(
+        "dfu-status",
+        "This browser does not support WebUSB, which is required for in-browser DFU repair. Use Chrome, Edge, or Opera over HTTPS, or recover with qFlipper.",
+        "warn",
+      );
+    } else {
+      if ($("dfu-start")) $("dfu-start").disabled = false;
+      if (state.session) {
+        setStatus(
+          "dfu-status",
+          "Your Flipper is currently connected in normal OS mode. Reboot into DFU mode (Device maintenance → Reboot DFU, or hold LEFT + BACK for 5 seconds), then click Connect DFU & Repair.",
+          "warn",
+        );
+      } else {
+        setStatus("dfu-status", "");
+      }
+    }
+  }
+
+  dfuDialogFocus.open(dialog);
+  if (
+    autoStart &&
+    isWebUsbSupported() &&
+    window.isSecureContext &&
+    !state.dfuActive &&
+    !state.busy
+  ) {
+    runDfuRepair({ device });
+  }
+}
+
+function closeDfuRepairDialog() {
+  if (state.dfuActive) return;
+  const dialog = $("dfu-repair-dialog");
+  if (dialog) dfuDialogFocus.close(dialog);
+}
+
+async function runDfuRepair({ device = null } = {}) {
+  if (state.busy || state.dfuActive) return;
+  if (!isWebUsbSupported() || !window.isSecureContext) {
+    if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = false;
+    setStatus(
+      "dfu-status",
+      "This browser does not support WebUSB, which is required for in-browser DFU repair. Use Chrome, Edge, or Opera over HTTPS, or recover with qFlipper.",
+      "warn",
+    );
+    return;
+  }
+
+  const r = selectedDfuRelease();
+  if (!r || !r.dfu) {
+    setStatus(
+      "dfu-status",
+      "No release with a full .dfu firmware image is selected. Wait for releases to load or pick a release with a .dfu asset.",
+      "bad",
+    );
+    return;
+  }
+
+  // Acquire WebUSB device on the user gesture before downloading/erasing.
+  let usbDevice = device || state.dfuSelectedDevice || state.dfuDevices[0] || null;
+  if (!usbDevice) {
+    try {
+      usbDevice = await requestDfuDevice();
+    } catch (err) {
+      const info = describeDfuError(err);
+      dfuLog(info.cancelled ? "info" : "error", `DFU select: ${info.message}`);
+      setStatus("dfu-status", info.message, info.cancelled ? "warn" : "bad");
+      if ($("dfu-retry")) $("dfu-retry").hidden = info.cancelled;
+      if ($("dfu-fallback-help")) {
+        $("dfu-fallback-help").hidden = !(info.showDriverHelp || info.showFusHelp);
+      }
+      return;
+    }
+  }
+  state.dfuSelectedDevice = usbDevice;
+
+  // Disconnect any open Web Serial session before starting DFU.
+  if (state.session || state.transport) {
+    await disconnect();
+  }
+
+  stopPolling();
+  state.userDisconnected = false;
+  state.busy = true;
+  state.dfuActive = true;
+  if ($("dfu-retry")) $("dfu-retry").hidden = true;
+  if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = true;
+  if ($("dfu-start")) $("dfu-start").disabled = true;
+  if ($("dfu-close")) $("dfu-close").disabled = true;
+  setStatus("dfu-status", "Keep the Flipper plugged in and this tab open during DFU repair.");
+  applyDfuProgress(0, `Downloading ${r.dfu.name}…`);
+  refresh();
+
+  let dfuDev = null;
+  try {
+    const dfuUrl = `/api/download/${encodeURIComponent(r.tag)}/${encodeURIComponent(r.dfu.name)}`;
+    dfuLog("info", `DFU: downloading ${r.dfu.name} (${r.tag})`);
+    const [bytes, expectedSha] = await Promise.all([
+      fetchWithProgress(dfuUrl, r.dfu.size, (got, total) => {
+        const pct = total ? Math.min(15, (got / total) * 15) : 5;
+        applyDfuProgress(pct, `Downloading ${r.dfu.name}…`);
+      }),
+      r.dfu.sha256
+        ? Promise.resolve(r.dfu.sha256)
+        : loadDfuSha256(r).catch((e) => {
+            throw new DfuError(
+              `Couldn't fetch SHA256SUMS to verify ${r.dfu.name} (${e.message}). Aborted before erasing flash.`,
+              { code: "invalid_file", cause: e },
+            );
+          }),
+    ]);
+
+    if (expectedSha) {
+      applyDfuProgress(15, "Verifying .dfu SHA-256 checksum…");
+      const got = await sha256(bytes);
+      if (got !== expectedSha) {
+        throw new DfuError(
+          `DFU image checksum mismatch (got ${got.slice(0, 12)}…, expected ${expectedSha.slice(0, 12)}…). Aborted before erasing flash.`,
+          { code: "invalid_file" },
+        );
+      }
+      dfuLog("info", `DFU: SHA-256 verified (${got.slice(0, 16)}…)`);
+    } else {
+      dfuLog("warn", "DFU: SHA256SUMS unavailable for this .dfu image; proceeding with CRC check");
+    }
+
+    const parsed = parseDfuFile(bytes);
+    dfuLog(
+      "info",
+      `DFU: parsed ${parsed.targets.length} target(s), ${parsed.targets[0].elements.length} element(s)`,
+    );
+
+    dfuDev = new DfuSeDevice(usbDevice);
+    applyDfuProgress(16, "Opening Flipper Zero DFU interface…");
+    await dfuDev.open();
+    dfuLog("info", `DFU: opened interface ${dfuDev.interfaceNumber} (${dfuDev.memory.name})`);
+
+    track("dfu_repair_start", { release: r.tag });
+    await dfuDev.flash(parsed, {
+      verify: true,
+      onStage: (stage) => {
+        if ($("dfu-stage")) $("dfu-stage").textContent = stage;
+      },
+      onProgress: (pct) => {
+        applyDfuProgress(15 + pct * 0.8, undefined);
+      },
+      onLog: dfuLog,
+    });
+
+    applyDfuProgress(97, "Exiting DFU mode and rebooting Flipper…");
+    await dfuDev.leave(undefined, {
+      onStage: (stage) => {
+        if ($("dfu-stage")) $("dfu-stage").textContent = stage;
+      },
+      onLog: dfuLog,
+    });
+    await dfuDev.close();
+    dfuDev = null;
+
+    applyDfuProgress(100, "DFU flash complete. Waiting for Flipper to boot into OS…");
+    setStatus(
+      "dfu-status",
+      "Firmware flashed and verified. Waiting for Flipper to reconnect over USB serial…",
+      "ok",
+    );
+    dfuLog("info", "DFU: flash complete; waiting for Web Serial reconnection");
+    track("dfu_repair_done", { release: r.tag });
+
+    state.dfuActive = false;
+    state.busy = false;
+    if ($("dfu-close")) $("dfu-close").disabled = false;
+    $("stage").textContent = "Waiting for Flipper to boot into OS and reconnect…";
+    $("install-status").dataset.sticky = "1";
+    setStatus(
+      "install-status",
+      "DFU firmware flashed. Waiting for Flipper to reboot into OS and reconnect…",
+      "ok",
+    );
+    refresh();
+    startPostRebootPolling({ reason: "dfu-repair" });
+  } catch (err) {
+    if (dfuDev) {
+      await dfuDev.close();
+      dfuDev = null;
+    }
+    state.dfuActive = false;
+    state.busy = false;
+    if ($("dfu-start")) $("dfu-start").disabled = false;
+    if ($("dfu-close")) $("dfu-close").disabled = false;
+    const info = describeDfuError(err);
+    dfuLog("error", `DFU repair failed: ${info.message}`);
+    setStatus("dfu-status", info.message, info.cancelled ? "warn" : "bad");
+    if ($("dfu-retry")) $("dfu-retry").hidden = info.cancelled;
+    if ($("dfu-fallback-help")) {
+      $("dfu-fallback-help").hidden = !(info.showDriverHelp || info.showFusHelp);
+    }
+    track("dfu_repair_error", { code: err?.code || err?.name || "error" });
+    refresh();
+  }
+}
+
 // ---- Page setup ----------------------------------------------------------
 
 function init() {
   for (const id of [
     "connect",
+    "repair-dfu",
+    "dfu-detected-action",
+    "radio-hint-repair",
     "install",
     "stop-wait",
     "recheck-sd",
+    "custom-url-reset",
     "device-info-open",
     "backup-before-install",
     "maintenance-toggle",
@@ -2146,27 +2768,34 @@ function init() {
   const parsedChannel = parseChannelParam(params.get("channel"));
   state.requestedChannel = parsedChannel.channel;
   state.invalidChannel = parsedChannel.invalid;
-  const parsedUrl = validateCustomPackageUrl(params.get("url"));
+  const rawUrl = String(params.get("url") || "").trim();
+  const parsedUrl = validateCustomPackageUrl(rawUrl, { usbSupported: state.usbSupported });
+  state.rawCustomUrl = rawUrl;
   state.customUrl = parsedUrl.url;
   state.customUrlError = parsedUrl.error;
   for (const r of document.querySelectorAll('input[name="source"]')) {
     r.addEventListener("change", () => {
-      const file = r.value === "file" && r.checked;
       if (!r.checked) return;
-      $("file-pick").hidden = !file;
-      $("release-pick").hidden = file;
+      if (r.value !== "url") {
+        clearCustomUrlState({ updateUrl: true });
+      }
+      syncSourceUi();
       preparePackage();
     });
+  }
+  if ($("custom-url-reset")) {
+    $("custom-url-reset").addEventListener("click", resetCustomUrl);
   }
   for (const btn of document.querySelectorAll(".channel-btn")) {
     btn.addEventListener("click", () => {
       const targetChannel = btn.dataset.channel === "dev" ? "dev" : "release";
-      const hadCustomUrl = !!(state.customUrl || state.customUrlError);
+      const hadCustomUrl = hasCustomUrlMode();
       if (state.busy || (targetChannel === state.channel && !hadCustomUrl)) return;
       state.missingTag = "";
       state.invalidChannel = "";
-      state.customUrl = "";
-      state.customUrlError = "";
+      clearCustomUrlState({ updateUrl: false });
+      setSourceRadio("release");
+      syncSourceUi();
       setChannel(targetChannel, { persist: true });
       if (targetChannel === "dev") {
         updateUrlParams({ channel: "dev", tag: null, url: null });
@@ -2182,8 +2811,9 @@ function init() {
     const before = $("release").value;
     state.missingTag = "";
     state.invalidChannel = "";
-    state.customUrl = "";
-    state.customUrlError = "";
+    clearCustomUrlState({ updateUrl: false });
+    setSourceRadio("release");
+    syncSourceUi();
     fillReleases();
     const after = selectedRelease()?.tag || "";
     if (after && after !== before) {
@@ -2195,8 +2825,9 @@ function init() {
   $("release").addEventListener("change", () => {
     state.missingTag = "";
     state.invalidChannel = "";
-    state.customUrl = "";
-    state.customUrlError = "";
+    clearCustomUrlState({ updateUrl: false });
+    setSourceRadio("release");
+    syncSourceUi();
     const r = selectedRelease();
     if (r) {
       saveSelectedRelease(r.tag);
@@ -2282,7 +2913,7 @@ function init() {
     inlineThemeSelect: $("lcd-theme"),
     inlineKeyboardTarget: $("screen-wrap"),
     triggerBtn: $("expand-screen"),
-    fallbackFocusEl: $("connect"),
+    fallbackFocusEl: () => [$("disconnect"), $("connect")],
     isBusy: () => state.busy,
     isUpdating: () => state.updating,
     log,
@@ -2301,18 +2932,45 @@ function init() {
       closeDeviceInfoDialog();
     });
   }
-  initLogToolbar({ filename: "flipware-installer-log.txt" });
+  const logToolbar = initLogToolbar({ filename: "flipware-installer-log.txt" });
+  if ($("repair-dfu")) $("repair-dfu").addEventListener("click", () => openDfuRepairDialog());
+  if ($("dfu-detected-action")) {
+    $("dfu-detected-action").addEventListener("click", () =>
+      openDfuRepairDialog({ device: state.dfuDevices[0] || null, autoStart: true }),
+    );
+  }
+  if ($("radio-hint-repair")) {
+    $("radio-hint-repair").addEventListener("click", () => openDfuRepairDialog());
+  }
+  if ($("dfu-start")) $("dfu-start").addEventListener("click", () => runDfuRepair());
+  if ($("dfu-retry")) $("dfu-retry").addEventListener("click", () => runDfuRepair());
+  if ($("dfu-close")) $("dfu-close").addEventListener("click", closeDfuRepairDialog);
+  if ($("dfu-download-log")) {
+    $("dfu-download-log").addEventListener("click", () => {
+      if (logToolbar) logToolbar.downloadLog();
+    });
+  }
+  if ($("dfu-repair-dialog")) {
+    $("dfu-repair-dialog").addEventListener("cancel", (e) => {
+      e.preventDefault();
+      if (!state.dfuActive) closeDfuRepairDialog();
+    });
+  }
   const stopWait = $("stop-wait");
   if (stopWait) stopWait.addEventListener("click", cancelPolling);
   window.addEventListener("beforeunload", (e) => {
-    if (state.busy) e.preventDefault();
+    if (state.busy || state.dfuActive) e.preventDefault();
   });
+  syncSourceUi();
   connection.bindLifecycle();
+  bindWebUsbEvents();
   refresh();
   loadReleases().then((ok) => {
-    if (ok || state.customUrl || state.customUrlError) preparePackage();
+    updateDfuReleaseSummary();
+    if (ok || state.customUrlError || (state.customUrl && state.usbSupported)) preparePackage();
   });
   if (state.usbSupported) tryAutoConnect();
+  refreshKnownDfuDevices();
 }
 
 init();

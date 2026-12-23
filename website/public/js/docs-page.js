@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { announcePolite } from "./a11y-announce.js";
+import { restoreFocusKey, setDisabledWithFocus } from "./flipper/focus.js";
 
 const INDEX_URL = "/docs/search-index.json";
 
@@ -355,9 +356,9 @@ export function initDocsPage(doc = document, opts = {}) {
       retryBtn.className = "btn-inline docs-results-retry";
       retryBtn.textContent = "Retry";
       retryBtn.addEventListener("click", () => {
-        retryBtn.disabled = true;
         loadPromise = null;
         cachedEntries = null;
+        setDisabledWithFocus(retryBtn, true, [input, clearBtn]);
         void runSearch();
       });
 
@@ -456,8 +457,18 @@ export function initDocsPage(doc = document, opts = {}) {
       moreBtn.className = "btn-inline docs-results-more";
       moreBtn.textContent = `Show all (${matches.length})`;
       moreBtn.addEventListener("click", () => {
+        const hadFocus = doc.activeElement === moreBtn;
         showAllResults = true;
         renderResults(matches, query);
+        if (hadFocus) {
+          const links = resultsEl.querySelectorAll("a.docs-result-link");
+          restoreFocusKey(resultsEl, null, [
+            links[DEFAULT_QUERY_LIMIT],
+            links[0],
+            resultsEl.querySelector(".docs-results-clear"),
+            input,
+          ]);
+        }
       });
       footer.append(moreBtn);
       resultsEl.append(footer);

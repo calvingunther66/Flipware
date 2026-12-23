@@ -35,27 +35,16 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: "Validate tag and write release notes"
+    - name: "Validate tag"
       shell: bash
       env:
         TAG: ${{ inputs.tag }}
-        COMMIT: ${{ inputs.commit }}
       run: |
         set -e
         if ! python3 .github/workflow_data/release.py check-tag "$TAG" ; then
           echo "::error::Release tags look like flpw-001, flpw-001-rc1, or flpw-dev, not '$TAG'."
           exit 1
         fi
-        notes_args=(
-          --tag "$TAG"
-          --changelog CHANGELOG.md
-          --template .github/workflow_data/release.md
-          --out release-notes.md
-        )
-        if [ -n "$COMMIT" ] ; then
-          notes_args+=(--commit "$COMMIT")
-        fi
-        python3 .github/workflow_data/release.py notes "${notes_args[@]}"
 
     - name: "Download and stage build, hostauth, and catalog assets"
       shell: bash
@@ -116,9 +105,10 @@ runs:
       run: |
         set -e
         # Download the pinned Flipware VGM .uf2 firmware release and verify its
-        # SHA-256 digest. Tagged Flipware releases require a matching .uf2
-        # binary and fail fast if the pinned tag, digest, or asset is missing
-        # or mismatched.
+        # SHA-256 digest. When vgm_tag.txt is explicitly set to 'none' and no
+        # override is passed, skip VGM bundling cleanly. Whenever a pin or
+        # override is configured, fail fast if the tag, digest, or asset is
+        # missing or mismatched.
         vgm_tag="$VGM_TAG"
         vgm_sha256="$VGM_SHA256"
         if [ -n "$vgm_tag" ] ; then
@@ -133,6 +123,10 @@ runs:
           if ! vgm_tag=$(python3 .github/workflow_data/release.py vgm-tag --file .github/workflow_data/vgm_tag.txt) ; then
             echo "::error::Failed to read pinned VGM release tag from .github/workflow_data/vgm_tag.txt"
             exit 1
+          fi
+          if [ "$vgm_tag" = "none" ] ; then
+            echo "::notice::VGM firmware bundling is unconfigured (.github/workflow_data/vgm_tag.txt is 'none'); skipping VGM download."
+            exit 0
           fi
           if ! vgm_sha256=$(python3 .github/workflow_data/release.py vgm-sha256 --file .github/workflow_data/vgm_tag.txt) ; then
             echo "::error::Failed to read pinned VGM SHA-256 digest from .github/workflow_data/vgm_tag.txt"
@@ -154,6 +148,27 @@ runs:
           exit 1
         fi
         cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"
+
+    - name: "Write release notes"
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        set -e
+        notes_args=(
+          --tag "$TAG"
+          --changelog CHANGELOG.md
+          --template .github/workflow_data/release.md
+          --out release-notes.md
+        )
+        if [ -n "$COMMIT" ] ; then
+          notes_args+=(--commit "$COMMIT")
+        fi
+        if [ -f "release-files/flipware-vgm-$TAG.uf2" ] ; then
+          notes_args+=(--include-vgm)
+        fi
+        python3 .github/workflow_data/release.py notes "${notes_args[@]}"
 
     - name: "Generate SHA256SUMS"
       shell: bash

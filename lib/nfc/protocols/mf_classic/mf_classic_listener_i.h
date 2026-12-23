@@ -15,6 +15,7 @@ typedef enum {
     MfClassicListenerCommandNack,
     MfClassicListenerCommandSilent,
     MfClassicListenerCommandSleep,
+    MfClassicListenerCommandHalt,
 } MfClassicListenerCommand;
 
 typedef enum {
@@ -59,6 +60,7 @@ struct MfClassicListener {
     size_t current_cmd_handler_idx;
 
     size_t total_block_num;
+    MfClassicListenerPrngMode prng_mode;
 };
 
 #ifdef __cplusplus

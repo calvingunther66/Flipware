@@ -112,13 +112,21 @@ size_t memmgr_pool_get_max_block(void) {
 }
 
 void* aligned_malloc(size_t size, size_t alignment) {
-    void* p1; // original block
-    void** p2; // aligned block
-    int offset = alignment - 1 + sizeof(void*);
-    if((p1 = (void*)malloc(size + offset)) == NULL) {
+    if(alignment == 0 || (alignment & (alignment - 1)) != 0) {
         return NULL;
     }
-    p2 = (void**)(((size_t)(p1) + offset) & ~(alignment - 1));
+    if(alignment - 1 > SIZE_MAX - sizeof(void*)) {
+        return NULL;
+    }
+    size_t offset = alignment - 1 + sizeof(void*);
+    if(size > SIZE_MAX - offset) {
+        return NULL;
+    }
+    void* p1 = malloc(size + offset); // original block
+    if(p1 == NULL) {
+        return NULL;
+    }
+    void** p2 = (void**)(((size_t)(p1) + offset) & ~(alignment - 1)); // aligned block
     p2[-1] = p1;
     return p2;
 }

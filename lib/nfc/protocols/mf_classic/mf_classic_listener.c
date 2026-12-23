@@ -10,7 +10,9 @@
 
 #define TAG "MfClassicListener"
 
-#define MF_CLASSIC_MAX_BUFF_SIZE (64)
+#define MF_CLASSIC_MAX_BUFF_SIZE     (64)
+#define MF_CLASSIC_STATIC_NT         (0x01200145U)
+#define MF_CLASSIC_WEAK_NESTED_STEPS (16U)
 
 typedef MfClassicListenerCommand (
     *MfClassicListenerCommandHandler)(MfClassicListener* instance, BitBuffer* buf);
@@ -46,10 +48,53 @@ static MfClassicListenerCommand
     MfClassicListenerCommand command = MfClassicListenerCommandNack;
 
     if(bit_buffer_get_byte(buff, 1) == MF_CLASSIC_CMD_HALT_LSB) {
-        command = MfClassicListenerCommandSleep;
+        command = MfClassicListenerCommandHalt;
     }
 
     return command;
+}
+
+static uint32_t mf_classic_listener_generate_nt(
+    MfClassicListener* instance,
+    uint8_t sector_num,
+    MfClassicKeyType key_type) {
+    uint32_t nt_num = 0;
+
+    if(instance->prng_mode == MfClassicListenerPrngModeWeak) {
+        if(instance->comm_state == MfClassicListenerCommStateEncrypted) {
+            uint32_t prev_nt =
+                bit_lib_bytes_to_num_be(instance->auth_context.nt.data, sizeof(MfClassicNt));
+            if(prev_nt != 0) {
+                nt_num = crypto1_prng_successor(prev_nt, MF_CLASSIC_WEAK_NESTED_STEPS);
+            }
+        }
+        if(nt_num == 0) {
+            uint16_t seed = 0;
+            do {
+                furi_hal_random_fill_buf((uint8_t*)&seed, sizeof(seed));
+            } while(seed == 0);
+            nt_num = crypto1_prng_successor(seed, 16);
+        }
+        bit_lib_num_to_bytes_be(nt_num, sizeof(MfClassicNt), instance->auth_context.nt.data);
+    } else if(instance->prng_mode == MfClassicListenerPrngModeStatic) {
+        nt_num = MF_CLASSIC_STATIC_NT;
+        bit_lib_num_to_bytes_be(nt_num, sizeof(MfClassicNt), instance->auth_context.nt.data);
+    } else if(instance->prng_mode == MfClassicListenerPrngModeStaticEncrypted) {
+        if(instance->comm_state == MfClassicListenerCommStatePlain) {
+            nt_num = MF_CLASSIC_STATIC_NT;
+        } else {
+            uint16_t seed = 0x0120U ^ ((uint16_t)(sector_num + 1U) << 8) ^
+                            (key_type == MfClassicKeyTypeB ? 0x005AU : 0x00A5U);
+            if(seed == 0) seed = 1;
+            nt_num = crypto1_prng_successor(seed, 16);
+        }
+        bit_lib_num_to_bytes_be(nt_num, sizeof(MfClassicNt), instance->auth_context.nt.data);
+    } else {
+        furi_hal_random_fill_buf(instance->auth_context.nt.data, sizeof(MfClassicNt));
+        nt_num = bit_lib_bytes_to_num_be(instance->auth_context.nt.data, sizeof(MfClassicNt));
+    }
+
+    return nt_num;
 }
 
 static MfClassicListenerCommand mf_classic_listener_auth_first_part_handler(
@@ -74,9 +119,7 @@ static MfClassicListenerCommand mf_classic_listener_auth_first_part_handler(
         instance->auth_context.key_type = key_type;
         instance->auth_context.block_num = block_num;
 
-        furi_hal_random_fill_buf(instance->auth_context.nt.data, sizeof(MfClassicNt));
-        uint32_t nt_num =
-            bit_lib_bytes_to_num_be(instance->auth_context.nt.data, sizeof(MfClassicNt));
+        uint32_t nt_num = mf_classic_listener_generate_nt(instance, sector_num, key_type);
 
         crypto1_init(instance->crypto, key_num);
         if(instance->comm_state == MfClassicListenerCommStatePlain) {
@@ -625,6 +668,9 @@ NfcCommand mf_classic_listener_run(NfcGenericEvent event, void* context) {
         } else if(mfc_command == MfClassicListenerCommandSleep) {
             mf_classic_listener_reset_state(instance);
             command = NfcCommandSleep;
+        } else if(mfc_command == MfClassicListenerCommandHalt) {
+            mf_classic_listener_reset_state(instance);
+            command = NfcCommandHalt;
         }
     } else if(iso3_event->type == Iso14443_3aListenerEventTypeHalted) {
         mf_classic_listener_reset_state(instance);
@@ -638,6 +684,7 @@ MfClassicListener*
     MfClassicListener* instance = malloc(sizeof(MfClassicListener));
     instance->iso14443_3a_listener = iso14443_3a_listener;
     instance->data = data;
+    instance->prng_mode = MfClassicListenerPrngModeHard;
     mf_classic_listener_prepare_emulation(instance);
 
     instance->crypto = crypto1_alloc();
@@ -677,6 +724,13 @@ void mf_classic_listener_set_callback(
 
     instance->callback = callback;
     instance->context = context;
+}
+
+void mf_classic_listener_set_prng_mode(MfClassicListener* instance, MfClassicListenerPrngMode mode) {
+    furi_assert(instance);
+    furi_assert(mode < MfClassicListenerPrngModeNum);
+
+    instance->prng_mode = mode;
 }
 
 const MfClassicData* mf_classic_listener_get_data(const MfClassicListener* instance) {

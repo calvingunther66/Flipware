@@ -585,6 +585,7 @@ static void felica_prepare_first_block(
     furi_check(blocks);
     furi_check(out);
     if(operation_type == FelicaMACTypeRead) {
+        furi_check(block_count <= 4);
         memset(out, 0xFF, 8);
         for(uint8_t i = 0, j = 0; i < block_count; i++, j += 2) {
             out[j] = blocks[i];

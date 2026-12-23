@@ -2123,7 +2123,9 @@ test("/paint/ preserves keyboard focus across zoom limits, undo/redo limits, dis
     );
     disconnectBtn.focus();
     disconnectBtn.click();
-    await new Promise((r) => setTimeout(r, 30));
+    for (let i = 0; i < 100 && document.activeElement !== connectBtn; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
     assert.equal(disconnectBtn.hidden, true);
     assert.equal(document.activeElement, connectBtn, "focus moves to connect on disconnect");
 

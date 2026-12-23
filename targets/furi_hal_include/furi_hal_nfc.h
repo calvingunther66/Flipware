@@ -56,6 +56,9 @@ typedef enum {
         (1U << 12), /**< User has requested to abort current operation. */
     FuriHalNfcEventListenerTick =
         (1U << 13), /**< Time to transmit again, for a technology that talks unprompted. */
+    FuriHalNfcEventListenerRxPassive =
+        (1U
+         << 14), /**< Unanswered reader frame received while listener is in Sense/Sleep state. */
 } FuriHalNfcEvent;
 
 /**
@@ -437,6 +440,28 @@ FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data(
     uint8_t sak);
 
 /**
+ * @brief Set ISO14443 (Type A) collision resolution parameters with explicit CL1 SAK in listener mode.
+ *
+ * Configures the NFC hardware for automatic collision resolution. For 7-byte UIDs,
+ * sak_cl1 is written to Cascade Level 1 SAK (PT memory byte 12) with the cascade
+ * bit (0x04) forced set, and sak (with cascade bit cleared) is used as the final SAK.
+ * For 4-byte UIDs, sak_cl1 is ignored and sak (with cascade bit cleared) is used.
+ *
+ * @param[in] uid pointer to a byte array containing the UID.
+ * @param[in] uid_len UID length in bytes (must be supported by the protocol).
+ * @param[in] atqa ATQA byte value.
+ * @param[in] sak final SAK byte value.
+ * @param[in] sak_cl1 Cascade Level 1 SAK byte value (used for 7-byte UIDs).
+ * @returns FuriHalNfcErrorNone on success, any other error code on failure.
+ */
+FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data_ex(
+    uint8_t* uid,
+    uint8_t uid_len,
+    uint8_t* atqa,
+    uint8_t sak,
+    uint8_t sak_cl1);
+
+/**
  * @brief Transmit ISO14443 (Type A) frame with custom parity bits in listener mode.
  *
  * @param[in] tx_data pointer to a byte array containing the data to be transmitted.
@@ -448,6 +473,17 @@ FuriHalNfcError furi_hal_nfc_iso14443a_listener_tx_custom_parity(
     const uint8_t* tx_data,
     const uint8_t* tx_parity,
     size_t tx_bits);
+
+/**
+ * @brief Configure ISO14443-3A listener trace capture options.
+ *
+ * When enable is false, passive unanswered frame capture and raw RX parity capture are disabled
+ * with zero runtime overhead.
+ *
+ * @param[in] enable true to capture unanswered reader frames in Sense/Sleep states.
+ * @param[in] raw_rx_parity true to enable ST25R3916 no_rx_par while active to capture raw RX parity bits.
+ */
+void furi_hal_nfc_iso14443a_listener_set_trace(bool enable, bool raw_rx_parity);
 
 /** Send ISO15693 SOF in listener mode
  *

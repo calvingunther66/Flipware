@@ -28,7 +28,12 @@ uint8_t dfu_file_validate_headers(File* dfuf, const DfuValidationParams* referen
         return 0;
     }
 
-    const uint32_t dfu_suffix_offset = storage_file_size(dfuf) - sizeof(DfuSuffix);
+    const uint64_t file_size = storage_file_size(dfuf);
+    if((file_size < (sizeof(DfuPrefix) + sizeof(DfuSuffix))) || (file_size > UINT32_MAX)) {
+        return 0;
+    }
+
+    const uint32_t dfu_suffix_offset = file_size - sizeof(DfuSuffix);
 
     bytes_read = storage_file_read(dfuf, &dfu_prefix, sizeof(DfuPrefix));
     if(bytes_read != sizeof(DfuPrefix)) {
@@ -82,9 +87,31 @@ static DfuUpdateBlockResult dfu_file_perform_task_for_update_pages(
         return UpdateBlockResult_Failed;
     }
 
-    if(task->address_cb && (!task->address_cb(header->dwElementAddress) ||
-                            !task->address_cb(header->dwElementAddress + header->dwElementSize))) {
-        storage_file_seek(dfuf, header->dwElementSize, false);
+    if(header->dwElementSize > (UINT32_MAX - header->dwElementAddress)) {
+        return UpdateBlockResult_Failed;
+    }
+
+    const uint64_t file_size = storage_file_size(dfuf);
+    const uint64_t current_pos = storage_file_tell(dfuf);
+    if((file_size < sizeof(DfuSuffix)) || (current_pos > (file_size - sizeof(DfuSuffix))) ||
+       (header->dwElementSize > ((file_size - sizeof(DfuSuffix)) - current_pos))) {
+        return UpdateBlockResult_Failed;
+    }
+
+    if(header->dwElementSize == 0) {
+        task->progress_cb(100, task->context);
+        if(task->address_cb && !task->address_cb(header->dwElementAddress)) {
+            return UpdateBlockResult_Skipped;
+        }
+        return UpdateBlockResult_OK;
+    }
+
+    const uint32_t last_byte_address = header->dwElementAddress + (header->dwElementSize - 1);
+    if(task->address_cb &&
+       (!task->address_cb(header->dwElementAddress) || !task->address_cb(last_byte_address))) {
+        if(!storage_file_seek(dfuf, header->dwElementSize, false)) {
+            return UpdateBlockResult_Failed;
+        }
         task->progress_cb(100, task->context);
         return UpdateBlockResult_Skipped;
     }
@@ -95,8 +122,13 @@ static DfuUpdateBlockResult dfu_file_perform_task_for_update_pages(
 
     while(element_offs < header->dwElementSize) {
         uint32_t n_bytes_to_read = FLASH_PAGE_SIZE;
-        if((element_offs + n_bytes_to_read) > header->dwElementSize) {
+        if((header->dwElementSize - element_offs) < n_bytes_to_read) {
             n_bytes_to_read = header->dwElementSize - element_offs;
+        }
+
+        const uint32_t page_address = header->dwElementAddress + element_offs;
+        if(task->address_cb && !task->address_cb(page_address)) {
+            break;
         }
 
         bytes_read = storage_file_read(dfuf, fw_block, n_bytes_to_read);
@@ -104,7 +136,7 @@ static DfuUpdateBlockResult dfu_file_perform_task_for_update_pages(
             break;
         }
 
-        int16_t i_page = furi_hal_flash_get_page_number(header->dwElementAddress + element_offs);
+        int16_t i_page = furi_hal_flash_get_page_number(page_address);
         if(i_page < 0) {
             break;
         }
@@ -128,20 +160,20 @@ bool dfu_file_process_targets(const DfuUpdateTask* task, File* dfuf, const uint8
     size_t bytes_read = 0;
 
     if(!storage_file_seek(dfuf, sizeof(DfuPrefix), true)) {
-        return UpdateBlockResult_Failed;
+        return false;
     };
 
     for(uint8_t i_target = 0; i_target < n_targets; ++i_target) {
         bytes_read = storage_file_read(dfuf, &target_prefix, sizeof(TargetPrefix));
         if(bytes_read != sizeof(TargetPrefix)) {
-            return UpdateBlockResult_Failed;
+            return false;
         }
 
         /* TODO FL-3562: look into TargetPrefix and validate/filter?.. */
         for(uint32_t i_element = 0; i_element < target_prefix.dwNbElements; ++i_element) {
             bytes_read = storage_file_read(dfuf, &image_element, sizeof(ImageElementHeader));
             if(bytes_read != sizeof(ImageElementHeader)) {
-                return UpdateBlockResult_Failed;
+                return false;
             }
 
             if(dfu_file_perform_task_for_update_pages(task, dfuf, &image_element) ==

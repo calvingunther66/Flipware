@@ -49,7 +49,7 @@ static bool gui_widget_view_input_callback(InputEvent* event, void* context) {
                 ElementArray_next(it);
             }
         },
-        true);
+        consumed);
 
     return consumed;
 }

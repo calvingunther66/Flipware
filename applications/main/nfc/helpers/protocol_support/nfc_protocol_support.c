@@ -958,6 +958,18 @@ static void nfc_protocol_support_scene_emulate_on_enter(NfcApp* instance) {
 
     widget_add_icon_element(widget, 0, 0, &I_NFC_dolphin_emulation_51x64);
 
+    if(protocol == NfcProtocolMfClassic &&
+       instance->settings->mfc_prng_mode != MfClassicListenerPrngModeHard) {
+        char prng_str[24];
+        snprintf(
+            prng_str,
+            sizeof(prng_str),
+            "PRNG: %s",
+            nfc_settings_get_mfc_prng_mode_short_name(instance->settings->mfc_prng_mode));
+        widget_add_string_element(
+            widget, 90, 6, AlignCenter, AlignCenter, FontSecondary, prng_str);
+    }
+
     if(nfc_protocol_support_has_feature(protocol, instance, NfcProtocolFeatureEmulateUid)) {
         widget_add_string_element(
             widget, 90, 26, AlignCenter, AlignCenter, FontPrimary, "Emulating UID");
@@ -997,6 +1009,22 @@ static void nfc_protocol_support_scene_emulate_on_enter(NfcApp* instance) {
     text_box_set_font(text_box, TextBoxFontHex);
     text_box_set_focus(text_box, TextBoxFocusEnd);
     furi_string_reset(instance->text_box_store);
+
+    // Configure emulation trace before listener allocation/start
+    if(instance->emu_trace_mode != NfcTraceModeOff) {
+        if(!instance->emu_trace) {
+            instance->emu_trace = nfc_trace_alloc();
+        } else {
+            nfc_trace_reset(instance->emu_trace);
+        }
+        nfc_set_trace_callback(
+            instance->nfc,
+            instance->emu_trace_mode,
+            nfc_trace_capture_callback,
+            instance->emu_trace);
+    } else {
+        nfc_set_trace_callback(instance->nfc, NfcTraceModeOff, NULL, NULL);
+    }
 
     // instance->listener is allocated in the respective on_enter() handler
     base->scene_emulate.on_enter(instance);
@@ -1074,6 +1102,16 @@ static void nfc_protocol_support_scene_emulate_stop_listener(NfcApp* instance) {
 
 static void nfc_protocol_support_scene_emulate_on_exit(NfcApp* instance) {
     nfc_protocol_support_scene_emulate_stop_listener(instance);
+
+    if(instance->emu_trace) {
+        nfc_set_trace_callback(instance->nfc, NfcTraceModeOff, NULL, NULL);
+        if(nfc_trace_count(instance->emu_trace) > 0) {
+            nfc_trace_export_save(
+                instance->emu_trace, instance->storage, furi_string_get_cstr(instance->file_name));
+        }
+        nfc_trace_free(instance->emu_trace);
+        instance->emu_trace = NULL;
+    }
 
     if(instance->mfkey32_logger) {
         if(mfkey32_logger_get_params_num(instance->mfkey32_logger) > 0) {
@@ -1301,10 +1339,20 @@ static bool nfc_protocol_support_scene_rpc_setup_ui_and_emulate(NfcApp* instance
         return false;
     }
 
-    nfc_text_store_set(instance, "emulating\n%s", furi_string_get_cstr(instance->file_name));
-
-    popup_set_header(instance->popup, "NFC", 89, 42, AlignCenter, AlignBottom);
-    popup_set_text(instance->popup, instance->text_store, 89, 44, AlignCenter, AlignTop);
+    if(protocol == NfcProtocolMfClassic &&
+       instance->settings->mfc_prng_mode != MfClassicListenerPrngModeHard) {
+        nfc_text_store_set(
+            instance,
+            "emulating\n%s\nPRNG: %s",
+            furi_string_get_cstr(instance->file_name),
+            nfc_settings_get_mfc_prng_mode_short_name(instance->settings->mfc_prng_mode));
+        popup_set_header(instance->popup, "NFC", 89, 32, AlignCenter, AlignBottom);
+        popup_set_text(instance->popup, instance->text_store, 89, 34, AlignCenter, AlignTop);
+    } else {
+        nfc_text_store_set(instance, "emulating\n%s", furi_string_get_cstr(instance->file_name));
+        popup_set_header(instance->popup, "NFC", 89, 42, AlignCenter, AlignBottom);
+        popup_set_text(instance->popup, instance->text_store, 89, 44, AlignCenter, AlignTop);
+    }
     popup_set_icon(instance->popup, 0, 12, &I_RFIDDolphinSend_97x61);
 
     view_dispatcher_switch_to_view(instance->view_dispatcher, NfcViewPopup);

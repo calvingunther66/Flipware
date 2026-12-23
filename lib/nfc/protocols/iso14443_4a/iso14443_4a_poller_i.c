@@ -82,9 +82,18 @@ Iso14443_4aError iso14443_4a_poller_send_block(
         }
 
         if(bit_buffer_starts_with_byte(instance->rx_buffer, ISO14443_4A_SWTX)) {
+            uint8_t attempts = 0;
             do {
+                if(bit_buffer_get_size_bytes(instance->rx_buffer) < 2) {
+                    return Iso14443_4aErrorProtocol;
+                }
+
                 uint8_t wtxm = bit_buffer_get_byte(instance->rx_buffer, 1) & ISO14443_4A_WTXM_MASK;
-                if(wtxm > ISO14443_4A_WTXM_MAX) {
+                if(wtxm < 1 || wtxm > ISO14443_4A_WTXM_MAX) {
+                    return Iso14443_4aErrorProtocol;
+                }
+
+                if(++attempts >= ISO14443_4A_SEND_BLOCK_MAX_ATTEMPTS) {
                     return Iso14443_4aErrorProtocol;
                 }
 

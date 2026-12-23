@@ -290,6 +290,18 @@ test("/pulse-plotter/ waveform markup matches /files/ accessibility parity", asy
   }
 });
 
+test("/pulse-plotter/ exposes #slicer-summary with group role and Timing summary label", async () => {
+  const { dom, $ } = await openPlotterPage();
+  try {
+    const summary = $("slicer-summary");
+    assert.ok(summary, "#slicer-summary should exist");
+    assert.equal(summary.getAttribute("role"), "group");
+    assert.equal(summary.getAttribute("aria-label"), "Timing summary");
+  } finally {
+    dom.window.close();
+  }
+});
+
 test("/pulse-plotter/ wires pan buttons, keyboard pulse stepping, and live announcements", async () => {
   const { dom, window, $ } = await openPlotterPage({
     handoff: {
@@ -879,6 +891,106 @@ test("/pulse-plotter/ exposes all 8 modulations, adapts field labels/hints, and 
     assert.ok(politeRegion);
     await new Promise((r) => setTimeout(r, 70));
     assert.equal(politeRegion.textContent, "Sliced with NRZI: 1 packet, 16 decoded bits.");
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("/pulse-plotter/ populates collapsible Timing Diagnostics & RfRaw panel on .sub and .ir load, signal switch, copy, and clear", async () => {
+  const { dom, window, $, nav } = await openPlotterPage();
+  try {
+    const diagPanel = $("diagnostics-panel");
+    const diagToggle = $("diagnostics-toggle");
+    const tableHeaders = Array.from(
+      $("diagnostics-histogram-table").querySelectorAll("thead th"),
+    ).map((th) => ({ text: th.textContent.trim(), scope: th.getAttribute("scope") }));
+
+    // Collapsible native <details>/<summary> starts closed with semantic column headers
+    assert.equal(diagPanel.tagName, "DETAILS");
+    assert.equal(diagToggle.tagName, "SUMMARY");
+    assert.equal(diagPanel.open, false);
+    assert.deepEqual(tableHeaders, [
+      { text: "Category", scope: "col" },
+      { text: "Count", scope: "col" },
+      { text: "Mean (µs)", scope: "col" },
+      { text: "Std dev (µs)", scope: "col" },
+      { text: "Min (µs)", scope: "col" },
+      { text: "Max (µs)", scope: "col" },
+    ]);
+
+    // Load .sub capture
+    const fileInput = $("plotter-file-input");
+    Object.defineProperty(fileInput, "files", {
+      value: [makeFakeFile("garage.sub", SAMPLE_SUB)],
+      configurable: true,
+    });
+    fileInput.dispatchEvent(new window.Event("change"));
+    await new Promise((r) => setTimeout(r, 20));
+
+    // DC bias badge, modulation breakdown, histogram rows, and RfRaw payloads populate
+    assert.equal($("diagnostics-dc-bias-badge").textContent, "DC bias 0.0% (balanced)");
+    assert.equal($("diagnostics-dc-bias").textContent, "0.0% (balanced)");
+    assert.match($("diagnostics-modulation-summary").textContent, /OOK\/PWM/);
+    assert.ok($("diagnostics-modulation-notes").children.length >= 2);
+
+    const subRows = Array.from($("diagnostics-histogram-body").querySelectorAll("tr")).map((tr) =>
+      Array.from(tr.querySelectorAll("td")).map((td) => td.textContent),
+    );
+    assert.ok(subRows.some((r) => r[0] === "Pulses (marks)" && r[2] === "350"));
+    assert.ok(subRows.some((r) => r[0] === "Gaps (spaces)" && r[2] === "1050"));
+    assert.ok(subRows.some((r) => r[0] === "Periods" && r[2] === "1400"));
+    assert.ok(subRows.some((r) => r[0] === "All timings" && r[2] === "350"));
+
+    const expectedAab1 = "AA B1 02 015E 041A 8190819090818190 55";
+    const expectedAab0 = "AA B0 0E 02 01 015E 041A 8190819090818190 55";
+    assert.equal($("diagnostics-rfraw-aab1").querySelector("code").textContent, expectedAab1);
+    assert.equal($("diagnostics-rfraw-aab0").querySelector("code").textContent, expectedAab0);
+    assert.equal($("copy-rfraw-aab1-btn").disabled, false);
+    assert.equal($("copy-rfraw-aab0-btn").disabled, false);
+    assert.equal($("diagnostics-rfraw-note").hidden, true);
+
+    // Copy AAB1 and Copy AAB0 write exact strings to clipboard and update live status
+    $("copy-rfraw-aab1-btn").click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(nav.clipboard.lastWritten, expectedAab1);
+    assert.equal($("copy-rfraw-aab1-status").textContent, "Copied");
+
+    $("copy-rfraw-aab0-btn").click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(nav.clipboard.lastWritten, expectedAab0);
+    assert.equal($("copy-rfraw-aab0-status").textContent, "Copied");
+
+    // Load multi-signal .ir capture and switch signals -> diagnostics update cleanly
+    const dropEvent = new window.Event("drop", { bubbles: true, cancelable: true });
+    dropEvent.dataTransfer = { files: [makeFakeFile("tv.ir", SAMPLE_IR)] };
+    $("plotter-dropzone").dispatchEvent(dropEvent);
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.match($("diagnostics-modulation-summary").textContent, /PPM/);
+    const irPowerAab1 = $("diagnostics-rfraw-aab1").querySelector("code").textContent;
+    assert.match(irPowerAab1, /^AA B1 04 0230 069A 1194 2328 /);
+    assert.equal($("copy-rfraw-aab1-status").textContent, "");
+
+    // Switch to Vol_Up signal
+    $("waveform-signal-select").value = "1";
+    $("waveform-signal-select").dispatchEvent(new window.Event("change"));
+    assert.match($("diagnostics-modulation-summary").textContent, /OOK\/PWM/);
+    const irVolAab1 = $("diagnostics-rfraw-aab1").querySelector("code").textContent;
+    assert.notEqual(irVolAab1, irPowerAab1);
+    assert.match(irVolAab1, /^AA B1 02 0190 04B0 /);
+
+    // Open diagnostics panel, then Clear -> resets and collapses panel
+    diagPanel.open = true;
+    $("plotter-clear-btn").click();
+    assert.equal(diagPanel.open, false);
+    assert.equal($("diagnostics-dc-bias-badge").textContent, "");
+    assert.equal($("diagnostics-dc-bias").textContent, "—");
+    assert.equal($("diagnostics-modulation-summary").textContent, "—");
+    assert.equal($("diagnostics-histogram-body").children.length, 0);
+    assert.equal($("diagnostics-rfraw-aab1").querySelector("code").textContent, "—");
+    assert.equal($("diagnostics-rfraw-aab0").querySelector("code").textContent, "—");
+    assert.equal($("copy-rfraw-aab1-btn").disabled, true);
+    assert.equal($("copy-rfraw-aab0-btn").disabled, true);
   } finally {
     dom.window.close();
   }

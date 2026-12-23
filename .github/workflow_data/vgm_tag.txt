@@ -2,8 +2,12 @@
 # SHA-256 digest bundled into tagged Flipware releases
 # (.github/workflows/release.yml).
 #
-# Format: <tag> <64-hex-sha256>
-# Blank lines and `#` comments are ignored. Update both the tag and the
-# SHA-256 digest of the published `.uf2` asset before cutting a Flipware
-# release whenever a newer Video Game Module firmware release ships.
-v1.0.0 0000000000000000000000000000000000000000000000000000000000000000
+# Format:
+#   <tag> <64-hex-sha256>  Pin a published VGM release and its `.uf2` SHA-256.
+#   none                   Skip VGM bundling until a VGM release is published.
+#
+# Blank lines and `#` comments are ignored. All-zero placeholder digests are
+# rejected. Once `calvingunther66/video-game-module` publishes a release,
+# replace `none` below with `<tag> <64-hex-sha256>` for the published `.uf2`
+# asset before cutting a Flipware release.
+none

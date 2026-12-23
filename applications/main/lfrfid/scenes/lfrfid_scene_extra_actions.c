@@ -5,6 +5,8 @@ typedef enum {
     SubmenuIndexASK,
     SubmenuIndexPSK,
     SubmenuIndexClearT5577,
+    SubmenuIndexSniffT5577,
+    SubmenuIndexTestT5577,
     SubmenuIndexReadT5577Dump,
     SubmenuIndexWriteT5577Dump,
     SubmenuIndexRAW,
@@ -37,6 +39,18 @@ void lfrfid_scene_extra_actions_on_enter(void* context) {
         submenu,
         "Clear T5577 Password",
         SubmenuIndexClearT5577,
+        lfrfid_scene_extra_actions_submenu_callback,
+        app);
+    submenu_add_item(
+        submenu,
+        "Sniff T5577 Password",
+        SubmenuIndexSniffT5577,
+        lfrfid_scene_extra_actions_submenu_callback,
+        app);
+    submenu_add_item(
+        submenu,
+        "Test T5577 Tag",
+        SubmenuIndexTestT5577,
         lfrfid_scene_extra_actions_submenu_callback,
         app);
     submenu_add_item(
@@ -105,6 +119,12 @@ bool lfrfid_scene_extra_actions_on_event(void* context, SceneManagerEvent event)
             scene_manager_set_scene_state(
                 app->scene_manager, LfRfidSceneEnterPassword, LfRfidSceneClearT5577Confirm);
             scene_manager_next_scene(app->scene_manager, LfRfidSceneEnterPassword);
+            consumed = true;
+        } else if(event.event == SubmenuIndexSniffT5577) {
+            scene_manager_next_scene(app->scene_manager, LfRfidSceneT5577Sniff);
+            consumed = true;
+        } else if(event.event == SubmenuIndexTestT5577) {
+            scene_manager_next_scene(app->scene_manager, LfRfidSceneT5577TestTag);
             consumed = true;
         } else if(event.event == SubmenuIndexReadT5577Dump) {
             app->t5577_dump_is_write = false;

@@ -1,8 +1,8 @@
 #include <furi.h>
 #include <toolbox/protocols/protocol.h>
-#include <toolbox/manchester_decoder.h>
 #include <bit_lib/bit_lib.h>
 #include "lfrfid_protocols.h"
+#include "../tools/lfrfid_manchester_helper.h"
 
 #define GALLAGHER_CLOCK_PER_BIT (32)
 
@@ -18,10 +18,11 @@
 #define GALLAGHER_READ_LONG_TIME   (256)
 #define GALLAGHER_READ_JITTER_TIME (60)
 
-#define GALLAGHER_READ_SHORT_TIME_LOW  (GALLAGHER_READ_SHORT_TIME - GALLAGHER_READ_JITTER_TIME)
-#define GALLAGHER_READ_SHORT_TIME_HIGH (GALLAGHER_READ_SHORT_TIME + GALLAGHER_READ_JITTER_TIME)
-#define GALLAGHER_READ_LONG_TIME_LOW   (GALLAGHER_READ_LONG_TIME - GALLAGHER_READ_JITTER_TIME)
-#define GALLAGHER_READ_LONG_TIME_HIGH  (GALLAGHER_READ_LONG_TIME + GALLAGHER_READ_JITTER_TIME)
+static const LfrfidManchesterTiming protocol_gallagher_manchester_timing =
+    LFRFID_MANCHESTER_TIMING_MAKE(
+        GALLAGHER_READ_SHORT_TIME,
+        GALLAGHER_READ_LONG_TIME,
+        GALLAGHER_READ_JITTER_TIME);
 
 typedef struct {
     uint8_t data[GALLAGHER_DECODED_DATA_SIZE];
@@ -146,45 +147,25 @@ static bool protocol_gallagher_can_be_decoded(ProtocolGallagher* protocol) {
 }
 
 void protocol_gallagher_decoder_start(ProtocolGallagher* protocol) {
-    memset(protocol->encoded_data, 0, GALLAGHER_ENCODED_BYTE_FULL_SIZE);
-    manchester_advance(
-        protocol->decoder_manchester_state,
-        ManchesterEventReset,
+    lfrfid_manchester_buffer_reset(
         &protocol->decoder_manchester_state,
-        NULL);
+        protocol->encoded_data,
+        GALLAGHER_ENCODED_BYTE_FULL_SIZE);
 }
 
 bool protocol_gallagher_decoder_feed(ProtocolGallagher* protocol, bool level, uint32_t duration) {
     bool result = false;
 
-    ManchesterEvent event = ManchesterEventReset;
-
-    if(duration > GALLAGHER_READ_SHORT_TIME_LOW && duration < GALLAGHER_READ_SHORT_TIME_HIGH) {
-        if(!level) {
-            event = ManchesterEventShortHigh;
-        } else {
-            event = ManchesterEventShortLow;
-        }
-    } else if(duration > GALLAGHER_READ_LONG_TIME_LOW && duration < GALLAGHER_READ_LONG_TIME_HIGH) {
-        if(!level) {
-            event = ManchesterEventLongHigh;
-        } else {
-            event = ManchesterEventLongLow;
-        }
-    }
-
-    if(event != ManchesterEventReset) {
-        bool data;
-        bool data_ok = manchester_advance(
-            protocol->decoder_manchester_state, event, &protocol->decoder_manchester_state, &data);
-
-        if(data_ok) {
-            bit_lib_push_bit(protocol->encoded_data, GALLAGHER_ENCODED_BYTE_FULL_SIZE, data);
-
-            if(protocol_gallagher_can_be_decoded(protocol)) {
-                protocol_gallagher_decode(protocol);
-                result = true;
-            }
+    if(lfrfid_manchester_buffer_feed(
+           &protocol->decoder_manchester_state,
+           protocol->encoded_data,
+           GALLAGHER_ENCODED_BYTE_FULL_SIZE,
+           level,
+           duration,
+           &protocol_gallagher_manchester_timing)) {
+        if(protocol_gallagher_can_be_decoded(protocol)) {
+            protocol_gallagher_decode(protocol);
+            result = true;
         }
     }
 

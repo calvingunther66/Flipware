@@ -5,9 +5,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 #include <assets_icons.h>
 #include <furi.h>
+#include <furi_hal.h>
 #include <gui/icon_i.h>
 #include <lib/momentum/asset_packs_i.h>
 #include <lib/momentum/settings.h>
@@ -448,6 +450,10 @@ static Icon g_filler_icons[FULL_ICON_TABLE_SIZE];
 static char g_filler_paths[FULL_ICON_TABLE_SIZE][64];
 static IconPath g_full_icon_paths[FULL_ICON_TABLE_SIZE];
 
+static int icon_path_cmp(const void* a, const void* b) {
+    return strcasecmp(((const IconPath*)a)->path, ((const IconPath*)b)->path);
+}
+
 static void init_full_icon_paths(void) {
     const IconPath known[] = {
         {&I_DolphinSuccess_91x55, "Dolphin/DolphinSuccess_91x55"},
@@ -484,6 +490,7 @@ static void init_full_icon_paths(void) {
         g_full_icon_paths[i].icon = &g_filler_icons[i];
         g_full_icon_paths[i].path = g_filler_paths[i];
     }
+    qsort(g_full_icon_paths, FULL_ICON_TABLE_SIZE, sizeof(IconPath), icon_path_cmp);
     test_icon_paths = g_full_icon_paths;
     test_icon_paths_count = FULL_ICON_TABLE_SIZE;
 }
@@ -1319,6 +1326,229 @@ static void test_malformed_icon_frames_rejected(void) {
     printf("  [PASS] malformed static .bmx and animated .bm frames rejected without over-read\n");
 }
 
+static void test_icon_paths_ordering_and_binary_search(void) {
+    /* Verify synthetic 171-entry table is strictly sorted case-insensitively */
+    init_full_icon_paths();
+    for(size_t i = 1; i < FULL_ICON_TABLE_SIZE; i++) {
+        assert(strcasecmp(g_full_icon_paths[i - 1].path, g_full_icon_paths[i].path) < 0);
+    }
+
+    /* Verify binary search with ASCII characters before and after '/':
+     * '-' (0x2D) < '/' (0x2F) < '_' (0x5F) < 'a' (0x61), with uppercase 'A' (0x41) < '_' in raw ASCII */
+    DEFINE_STATIC_ICON(I_FooDash);
+    DEFINE_STATIC_ICON(I_FooSlash);
+    DEFINE_ANIM_ICON(A_FooSlashAnim);
+    DEFINE_STATIC_ICON(I_FooUnder);
+    DEFINE_STATIC_ICON(I_FooUpper);
+
+    IconPath edge_paths[] = {
+        {&I_FooDash, "Foo-Bar/Icon_a"},
+        {&A_FooSlashAnim, "Foo/Anim_e"},
+        {&I_FooSlash, "Foo/Icon_b"},
+        {&I_FooUnder, "Foo_Bar/Icon_c"},
+        {&I_FooUpper, "FooA/Icon_d"},
+    };
+    const size_t edge_count = sizeof(edge_paths) / sizeof(edge_paths[0]);
+    qsort(edge_paths, edge_count, sizeof(IconPath), icon_path_cmp);
+    for(size_t i = 1; i < edge_count; i++) {
+        assert(strcasecmp(edge_paths[i - 1].path, edge_paths[i].path) < 0);
+    }
+
+    mock_reset();
+    test_icon_paths = edge_paths;
+    test_icon_paths_count = edge_count;
+    snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "EdgeBinaryPack");
+
+    /* Valid hits across '-', '/', '_', and 'A' directory prefixes + mixed case */
+    mock_mkdir_p(&g_storage, "/ext/asset_packs/EdgeBinaryPack/Icons/foo-bar");
+    mock_add_bmx(
+        &g_storage, "/ext/asset_packs/EdgeBinaryPack/Icons/foo-bar/icon_a.bmx", 10, 10, 1);
+
+    mock_mkdir_p(&g_storage, "/ext/asset_packs/EdgeBinaryPack/Icons/FOO");
+    mock_add_bmx(&g_storage, "/ext/asset_packs/EdgeBinaryPack/Icons/FOO/ICON_B.bmx", 10, 10, 2);
+    mock_add_animated_icon(
+        &g_storage, "/ext/asset_packs/EdgeBinaryPack/Icons/FOO/anim_e", 14, 14, 6, 2, 2);
+
+    /* Type mismatches: .bmx matching animated path, and directory matching static path */
+    mock_add_bmx(&g_storage, "/ext/asset_packs/EdgeBinaryPack/Icons/FOO/Anim_e.bmx", 10, 10, 3);
+    mock_add_animated_icon(
+        &g_storage, "/ext/asset_packs/EdgeBinaryPack/Icons/FOO/Icon_b", 14, 14, 6, 2, 2);
+
+    mock_mkdir_p(&g_storage, "/ext/asset_packs/EdgeBinaryPack/Icons/Foo_Bar");
+    mock_add_bmx(
+        &g_storage, "/ext/asset_packs/EdgeBinaryPack/Icons/Foo_Bar/Icon_c.bmx", 10, 10, 4);
+
+    mock_mkdir_p(&g_storage, "/ext/asset_packs/EdgeBinaryPack/Icons/fooa");
+    mock_add_bmx(&g_storage, "/ext/asset_packs/EdgeBinaryPack/Icons/fooa/icon_d.bmx", 10, 10, 5);
+
+    /* Non-matching prefixes that must be pruned without opening */
+    mock_mkdir_p(&g_storage, "/ext/asset_packs/EdgeBinaryPack/Icons/Fo");
+    mock_mkdir_p(&g_storage, "/ext/asset_packs/EdgeBinaryPack/Icons/FooB");
+
+    asset_packs_init();
+    assert(asset_packs != NULL);
+    assert_storage_clean();
+    assert(g_storage.file_open_failed_calls == 0);
+
+    assert(asset_packs_swap_icon(&I_FooDash) != &I_FooDash);
+    assert(asset_packs_swap_icon(&I_FooSlash) != &I_FooSlash);
+    assert(asset_packs_swap_icon(&I_FooSlash)->frame_count == 1);
+    assert(asset_packs_swap_icon(&A_FooSlashAnim) != &A_FooSlashAnim);
+    assert(asset_packs_swap_icon(&A_FooSlashAnim)->frame_count == 2);
+    assert(asset_packs_swap_icon(&I_FooUnder) != &I_FooUnder);
+    assert(asset_packs_swap_icon(&I_FooUpper) != &I_FooUpper);
+    /* Exactly 5 icons loaded; type-mismatched Anim_e.bmx and Icon_b/ ignored */
+    assert(IconSwapArray_size(asset_packs->icons) == 5);
+    /* Only Icons, foo-bar, FOO, Foo_Bar, fooa, Fonts opened as dirs (Fo, FooB, Icon_b pruned) */
+    assert(g_storage.dir_open_calls == 6);
+
+    asset_packs_free();
+    printf(
+        "  [PASS] ICON_PATHS case-insensitive ordering, ASCII '-'/'/'/'_'/'A' prefix & type-mismatch binary search\n");
+}
+
+static size_t count_swap_binary_comparisons(const IconSwapArray_t icons, const Icon* requested) {
+    size_t lo = 0;
+    size_t hi = IconSwapArray_size(icons);
+    size_t comps = 0;
+    if(hi == 0) return 0;
+
+    const IconSwap* data = IconSwapArray_cget(icons, 0);
+    uintptr_t target = (uintptr_t)requested;
+    while(lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        uintptr_t current = (uintptr_t)data[mid].original;
+        comps++;
+        if(current < target) {
+            lo = mid + 1;
+        } else if(current > target) {
+            hi = mid;
+        } else {
+            break;
+        }
+    }
+    return comps;
+}
+
+static void test_swap_icon_sorted_array_and_performance(void) {
+    /* Zero overridden icons: must not dereference null array data */
+    mock_reset();
+    init_full_icon_paths();
+    snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "ZeroIconsPack");
+    mock_mkdir_p(&g_storage, "/ext/asset_packs/ZeroIconsPack/Icons");
+
+    asset_packs_init();
+    assert(asset_packs != NULL);
+    assert(IconSwapArray_size(asset_packs->icons) == 0);
+    assert(asset_packs_swap_icon(&I_DolphinSuccess_91x55) == &I_DolphinSuccess_91x55);
+    assert(asset_packs_swap_icon(NULL) == NULL);
+    asset_packs_free();
+
+    /* Load 64 icons (mix of known + filler icons) and verify sorting, shrink-to-fit, hits/misses */
+    mock_reset();
+    init_full_icon_paths();
+    snprintf(momentum_settings.asset_pack, ASSET_PACKS_NAME_LEN, "LargeSwapPack");
+
+    const Icon* loaded_originals[64];
+    size_t loaded_count = 0;
+    for(size_t i = 0; i < FULL_ICON_TABLE_SIZE && loaded_count < 64; i++) {
+        /* Skip depth-4 TooDeep4_8x8 and animated icons here; load 64 static icons */
+        if(g_full_icon_paths[i].icon->frame_count > 1) continue;
+        if(strcmp(g_full_icon_paths[i].path, "L1/L2/L3/L4/TooDeep4_8x8") == 0) continue;
+
+        char full_path[MOCK_MAX_PATH];
+        snprintf(
+            full_path,
+            sizeof(full_path),
+            "/ext/asset_packs/LargeSwapPack/Icons/%s.bmx",
+            g_full_icon_paths[i].path);
+        const char* slash = strrchr(full_path, '/');
+        assert(slash != NULL);
+        char dir_path[MOCK_MAX_PATH];
+        size_t dlen = (size_t)(slash - full_path);
+        assert(dlen < sizeof(dir_path));
+        memcpy(dir_path, full_path, dlen);
+        dir_path[dlen] = '\0';
+        mock_mkdir_p(&g_storage, dir_path);
+        mock_add_bmx(&g_storage, full_path, 8, 8, (uint8_t)(loaded_count + 1));
+        loaded_originals[loaded_count++] = g_full_icon_paths[i].icon;
+    }
+    assert(loaded_count == 64);
+
+    asset_packs_init();
+    assert(asset_packs != NULL);
+    assert_storage_clean();
+    assert(IconSwapArray_size(asset_packs->icons) == loaded_count);
+    assert(IconSwapArray_capacity(asset_packs->icons) == loaded_count);
+
+    /* Verify strict ascending order by (uintptr_t)original */
+    const IconSwap* items = IconSwapArray_cget(asset_packs->icons, 0);
+    for(size_t i = 1; i < loaded_count; i++) {
+        assert((uintptr_t)items[i - 1].original < (uintptr_t)items[i].original);
+    }
+
+    /* Verify hits on all 64 overridden icons and O(log N) comparison bound (<= 7 for N=64) */
+    size_t max_hit_comps = 0;
+    for(size_t i = 0; i < loaded_count; i++) {
+        const Icon* orig = loaded_originals[i];
+        const Icon* swapped = asset_packs_swap_icon(orig);
+        assert(swapped != orig);
+        assert(swapped->width == 8 && swapped->height == 8);
+        size_t comps = count_swap_binary_comparisons(asset_packs->icons, orig);
+        if(comps > max_hit_comps) max_hit_comps = comps;
+    }
+    assert(max_hit_comps <= 7);
+
+    /* Verify misses on non-overridden flash icons and out-of-range pointers */
+    size_t max_miss_comps = 0;
+    size_t miss_checked = 0;
+    for(size_t i = 0; i < FULL_ICON_TABLE_SIZE; i++) {
+        const Icon* cand = g_full_icon_paths[i].icon;
+        bool is_loaded = false;
+        for(size_t j = 0; j < loaded_count; j++) {
+            if(loaded_originals[j] == cand) {
+                is_loaded = true;
+                break;
+            }
+        }
+        if(!is_loaded) {
+            assert(asset_packs_swap_icon(cand) == cand);
+            size_t comps = count_swap_binary_comparisons(asset_packs->icons, cand);
+            if(comps > max_miss_comps) max_miss_comps = comps;
+            miss_checked++;
+        }
+    }
+    assert(miss_checked > 0);
+    assert(max_miss_comps <= 7);
+    assert(asset_packs_swap_icon(NULL) == NULL);
+    assert(asset_packs_swap_icon((const Icon*)(FLASH_BASE - 1)) == (const Icon*)(FLASH_BASE - 1));
+
+    /* Timing benchmark: 100,000 mixed hit/miss lookups */
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    uintptr_t sink = 0;
+    const size_t iters = 100000;
+    for(size_t i = 0; i < iters; i++) {
+        const Icon* req = g_full_icon_paths[i % FULL_ICON_TABLE_SIZE].icon;
+        sink ^= (uintptr_t)asset_packs_swap_icon(req);
+    }
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    double elapsed_ms =
+        (double)(t1.tv_sec - t0.tv_sec) * 1000.0 + (double)(t1.tv_nsec - t0.tv_nsec) / 1e6;
+    assert(sink != 0 || iters == 0);
+
+    printf(
+        "  [PASS] IconSwapArray sorted + shrink-to-fit (%zu/%zu): max binary comps hit=%zu miss=%zu (linear=64), %zu lookups in %.2f ms\n",
+        IconSwapArray_size(asset_packs->icons),
+        IconSwapArray_capacity(asset_packs->icons),
+        max_hit_comps,
+        max_miss_comps,
+        iters,
+        elapsed_ms);
+
+    asset_packs_free();
+}
+
 int main(void) {
     printf("Running asset_packs host tests:\n");
     test_empty_pack();
@@ -1334,6 +1564,8 @@ int main(void) {
     test_static_icon_bounds();
     test_font_size_bounds();
     test_malformed_icon_frames_rejected();
+    test_icon_paths_ordering_and_binary_search();
+    test_swap_icon_sorted_array_and_performance();
     printf("All asset_packs host tests passed!\n");
     return 0;
 }

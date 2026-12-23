@@ -1,8 +1,8 @@
 #include <furi.h>
 #include <toolbox/protocols/protocol.h>
-#include <toolbox/manchester_decoder.h>
 #include <bit_lib/bit_lib.h>
 #include "lfrfid_protocols.h"
+#include "../tools/lfrfid_manchester_helper.h"
 
 #define NORALSY_CLOCK_PER_BIT (32)
 
@@ -17,10 +17,11 @@
 #define NORALSY_READ_LONG_TIME   (256)
 #define NORALSY_READ_JITTER_TIME (60)
 
-#define NORALSY_READ_SHORT_TIME_LOW  (NORALSY_READ_SHORT_TIME - NORALSY_READ_JITTER_TIME)
-#define NORALSY_READ_SHORT_TIME_HIGH (NORALSY_READ_SHORT_TIME + NORALSY_READ_JITTER_TIME)
-#define NORALSY_READ_LONG_TIME_LOW   (NORALSY_READ_LONG_TIME - NORALSY_READ_JITTER_TIME)
-#define NORALSY_READ_LONG_TIME_HIGH  (NORALSY_READ_LONG_TIME + NORALSY_READ_JITTER_TIME)
+static const LfrfidManchesterTiming protocol_noralsy_manchester_timing =
+    LFRFID_MANCHESTER_TIMING_MAKE(
+        NORALSY_READ_SHORT_TIME,
+        NORALSY_READ_LONG_TIME,
+        NORALSY_READ_JITTER_TIME);
 
 #define TAG "NORALSY"
 
@@ -73,45 +74,25 @@ static bool protocol_noralsy_can_be_decoded(ProtocolNoralsy* protocol) {
 }
 
 void protocol_noralsy_decoder_start(ProtocolNoralsy* protocol) {
-    memset(protocol->encoded_data, 0, NORALSY_ENCODED_BYTE_FULL_SIZE);
-    manchester_advance(
-        protocol->decoder_manchester_state,
-        ManchesterEventReset,
+    lfrfid_manchester_buffer_reset(
         &protocol->decoder_manchester_state,
-        NULL);
+        protocol->encoded_data,
+        NORALSY_ENCODED_BYTE_FULL_SIZE);
 }
 
 bool protocol_noralsy_decoder_feed(ProtocolNoralsy* protocol, bool level, uint32_t duration) {
     bool result = false;
 
-    ManchesterEvent event = ManchesterEventReset;
-
-    if(duration > NORALSY_READ_SHORT_TIME_LOW && duration < NORALSY_READ_SHORT_TIME_HIGH) {
-        if(!level) {
-            event = ManchesterEventShortHigh;
-        } else {
-            event = ManchesterEventShortLow;
-        }
-    } else if(duration > NORALSY_READ_LONG_TIME_LOW && duration < NORALSY_READ_LONG_TIME_HIGH) {
-        if(!level) {
-            event = ManchesterEventLongHigh;
-        } else {
-            event = ManchesterEventLongLow;
-        }
-    }
-
-    if(event != ManchesterEventReset) {
-        bool data;
-        bool data_ok = manchester_advance(
-            protocol->decoder_manchester_state, event, &protocol->decoder_manchester_state, &data);
-
-        if(data_ok) {
-            bit_lib_push_bit(protocol->encoded_data, NORALSY_ENCODED_BYTE_FULL_SIZE, data);
-
-            if(protocol_noralsy_can_be_decoded(protocol)) {
-                protocol_noralsy_decode(protocol);
-                result = true;
-            }
+    if(lfrfid_manchester_buffer_feed(
+           &protocol->decoder_manchester_state,
+           protocol->encoded_data,
+           NORALSY_ENCODED_BYTE_FULL_SIZE,
+           level,
+           duration,
+           &protocol_noralsy_manchester_timing)) {
+        if(protocol_noralsy_can_be_decoded(protocol)) {
+            protocol_noralsy_decode(protocol);
+            result = true;
         }
     }
 

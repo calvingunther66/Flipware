@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Helpers for .github/workflows/release.yml.
 
-  release.py notes --tag TAG --changelog CHANGELOG.md --template release.md --out notes.md
+  release.py notes --tag TAG --changelog CHANGELOG.md --template release.md --out notes.md [--include-vgm]
   release.py sums  --out SHA256SUMS FILE [FILE ...]
   release.py check-tag TAG        (exit 1 if TAG is not a release tag)
   release.py is-prerelease TAG    (prints "true" or "false")
-  release.py vgm-tag --file FILE  (prints the pinned VGM release tag)
+  release.py vgm-tag --file FILE  (prints the pinned VGM release tag, or "none")
   release.py vgm-sha256 --file FILE (prints the pinned VGM .uf2 SHA-256 digest)
   release.py verify-sha256 --expected HASH FILE (exit 1 on mismatch)
   release.py verify-catalog --dir DIR [--tag TAG]  (verify catalog.json and .fap digests)
@@ -24,6 +24,8 @@ import re
 import sys
 
 DEV_TAG = "flpw-dev"
+VGM_UNCONFIGURED_SENTINEL = "none"
+ZERO_SHA256 = "0" * 64
 TAG_RE = re.compile(r"flpw-(?P<number>[0-9]+)(?P<rc>-rc[0-9]+)?")
 VGM_TAG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 FAP_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.fap$")
@@ -135,7 +137,7 @@ def render_dev_notes(changelog_body, commit=None):
     )
 
 
-def render_notes(template, tag, changelog_body, commit=None):
+def render_notes(template, tag, changelog_body, commit=None, include_vgm=False):
     if tag == DEV_TAG:
         return render_dev_notes(changelog_body, commit=commit)
     prerelease_note = ""
@@ -144,12 +146,20 @@ def render_notes(template, tag, changelog_body, commit=None):
             "> **Release candidate.** This is a test build for the next release. "
             "Expect rough edges, and back up your SD card first.\n\n"
         )
+    vgm_asset_note = ""
+    if include_vgm:
+        vgm_asset_note = (
+            f"- [`flipware-vgm-{tag}.uf2`]"
+            f"(https://github.com/calvingunther66/Flipware/releases/download/{tag}/flipware-vgm-{tag}.uf2): "
+            "matching Flipware Video Game Module firmware (`.uf2`) for desktop HDMI/USB streaming and coprocessor offload\n"
+        )
     channel = "release-candidate" if is_prerelease(tag) else "release"
     return template.format(
         VERSION_TAG=tag,
         CHANNEL=channel,
         CHANGELOG=changelog_body,
         PRERELEASE_NOTE=prerelease_note,
+        VGM_ASSET_NOTE=vgm_asset_note,
     )
 
 
@@ -181,7 +191,15 @@ def cmd_notes(args):
     with open(args.template, "r") as f:
         template = f.read()
     with open(args.out, "w") as f:
-        f.write(render_notes(template, args.tag, body, commit=args.commit))
+        f.write(
+            render_notes(
+                template,
+                args.tag,
+                body,
+                commit=args.commit,
+                include_vgm=args.include_vgm,
+            )
+        )
 
 
 def cmd_sums(args):
@@ -202,11 +220,16 @@ def validate_sha256(digest):
         raise ValueError(
             f"Invalid SHA-256 digest '{digest}': expected 64 hexadecimal characters."
         )
-    return digest.lower()
+    normalized = digest.lower()
+    if normalized == ZERO_SHA256:
+        raise ValueError(
+            "Invalid SHA-256 digest: all-zero placeholder digest is not allowed."
+        )
+    return normalized
 
 
 def read_vgm_pin(path):
-    """Return (tag, sha256) from `path`, ignoring comments and blank lines."""
+    """Return (tag, sha256) or (None, None) from `path`, ignoring comments and blank lines."""
     try:
         with open(path, "r") as f:
             raw = f.read()
@@ -225,15 +248,19 @@ def read_vgm_pin(path):
         )
     if len(entries) > 1:
         raise ValueError(
-            f"VGM tag file '{path}' must contain a single '<tag> <sha256>' entry."
+            f"VGM tag file '{path}' must contain a single '<tag> <sha256>' entry or '{VGM_UNCONFIGURED_SENTINEL}'."
         )
 
     parts = entries[0].split()
+    if parts == [VGM_UNCONFIGURED_SENTINEL]:
+        return None, None
     if len(parts) != 2:
-        raise ValueError(f"VGM tag file '{path}' must contain '<tag> <64-hex-sha256>'.")
+        raise ValueError(
+            f"VGM tag file '{path}' must contain '<tag> <64-hex-sha256>' or '{VGM_UNCONFIGURED_SENTINEL}'."
+        )
 
     tag, digest = parts
-    if VGM_TAG_RE.fullmatch(tag) is None:
+    if tag.lower() == VGM_UNCONFIGURED_SENTINEL or VGM_TAG_RE.fullmatch(tag) is None:
         raise ValueError(f"Invalid VGM release tag '{tag}' in '{path}'.")
     return tag, validate_sha256(digest)
 
@@ -371,16 +398,23 @@ def cmd_verify_catalog(args):
 
 def cmd_vgm_tag(args):
     try:
-        print(read_vgm_tag(args.file))
+        tag = read_vgm_tag(args.file)
     except ValueError as exc:
         sys.exit(str(exc))
+    print(tag if tag is not None else VGM_UNCONFIGURED_SENTINEL)
 
 
 def cmd_vgm_sha256(args):
     try:
-        print(read_vgm_sha256(args.file))
+        digest = read_vgm_sha256(args.file)
     except ValueError as exc:
         sys.exit(str(exc))
+    if digest is None:
+        sys.exit(
+            f"VGM tag file '{args.file}' is set to '{VGM_UNCONFIGURED_SENTINEL}'; "
+            "no SHA-256 digest is pinned."
+        )
+    print(digest)
 
 
 def cmd_verify_sha256(args):
@@ -400,6 +434,7 @@ def main():
     p.add_argument("--template", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--commit", default=None)
+    p.add_argument("--include-vgm", action="store_true")
     p.set_defaults(func=cmd_notes)
 
     p = sub.add_parser("sums")

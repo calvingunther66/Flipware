@@ -747,7 +747,7 @@ static NfcCommand mf_ultralight_reset_listener_state(
     mf_ultralight_single_counter_try_to_unlock(instance, event_type);
     instance->sector = 0;
     instance->auth_state = MfUltralightListenerAuthStateIdle;
-    return NfcCommandSleep;
+    return (event_type == Iso14443_3aListenerEventTypeHalted) ? NfcCommandHalt : NfcCommandSleep;
 }
 
 MfUltralightListener* mf_ultralight_listener_alloc(

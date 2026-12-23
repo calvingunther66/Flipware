@@ -6,9 +6,11 @@ import {
   loadReleases,
   loadReleaseNotes,
   loadPackageSha256,
+  loadDfuSha256,
   classifyChannel,
   directoryChannel,
   buildMobileInstallUrl,
+  buildCustomMobileInstallUrl,
   trimRelease,
   REPO,
 } from "../public/js/releases-api.js";
@@ -658,4 +660,67 @@ test("view=releases requests /api/releases?view=releases and applies matching pr
     "/api/releases?view=releases",
     `https://api.github.com/repos/${REPO}/releases?per_page=30`,
   ]);
+});
+
+test("trimRelease and view=installer expose full .dfu asset metadata and loadDfuSha256 resolves and caches checksum", async () => {
+  const dfuName = "flipper-z-f7-full-flpw-test.dfu";
+  const dfuSum = "f".repeat(64);
+  const ghWithDfu = {
+    ...ghRelease,
+    assets: [
+      ...ghRelease.assets,
+      {
+        name: dfuName,
+        size: 1048576,
+        browser_download_url: `https://github.com/${REPO}/releases/download/flpw-test/${dfuName}`,
+      },
+    ],
+  };
+
+  const trimmed = trimRelease(ghWithDfu);
+  assert.deepEqual(trimmed.dfu, { name: dfuName, size: 1048576 });
+
+  const { fn, calls } = mock({
+    "/api/releases?view=installer": () => Response.json({ error: "rate limited" }, { status: 502 }),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () => Response.json([ghWithDfu]),
+    "/api/download/flpw-test/SHA256SUMS": () =>
+      new Response(`${SUM}  ${PKG}\n${dfuSum}  ${dfuName}\n`),
+  });
+
+  const got = await loadReleases(fn, { view: "installer" });
+  assert.equal(got.source, "github");
+  assert.deepEqual(got.releases[0].dfu, { name: dfuName, size: 1048576 });
+
+  const sha1 = await loadDfuSha256(got.releases[0], fn);
+  assert.equal(sha1, dfuSum);
+  assert.equal(got.releases[0].dfu.sha256, dfuSum);
+
+  // Cached on second call
+  const callsBefore = calls.length;
+  const sha2 = await loadDfuSha256(got.releases[0], fn);
+  assert.equal(sha2, dfuSum);
+  assert.equal(calls.length, callsBefore);
+
+  // Returns null without fetching when release has no DFU or no SHA256SUMS
+  assert.equal(await loadDfuSha256({ tag: "x", dfu: null, hasSums: true }, fn), null);
+  assert.equal(
+    await loadDfuSha256({ tag: "x", dfu: { name: dfuName, size: 10 }, hasSums: false }, fn),
+    null,
+  );
+  assert.equal(calls.length, callsBefore);
+});
+
+test("buildCustomMobileInstallUrl builds Flipper Lab universal link for custom .tgz URLs", () => {
+  assert.equal(buildCustomMobileInstallUrl(""), "");
+  assert.equal(buildCustomMobileInstallUrl("   "), "");
+  assert.equal(
+    buildCustomMobileInstallUrl("https://example.com/custom.tgz"),
+    `https://lab.flipper.net/?url=${encodeURIComponent("https://example.com/custom.tgz")}&channel=custom`,
+  );
+  assert.equal(
+    buildCustomMobileInstallUrl("https://example.com/my-custom-fw.tgz", {
+      version: "my-custom-fw.tgz",
+    }),
+    `https://lab.flipper.net/?url=${encodeURIComponent("https://example.com/my-custom-fw.tgz")}&channel=custom&version=my-custom-fw.tgz`,
+  );
 });

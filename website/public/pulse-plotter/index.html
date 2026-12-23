@@ -177,7 +177,7 @@
           </div>
         </form>
 
-        <div id="slicer-summary" class="slicer-summary" aria-label="Timing summary">
+        <div id="slicer-summary" class="slicer-summary" role="group" aria-label="Timing summary">
           <div class="slicer-stat">
             <span class="slicer-stat-label">Packets</span>
             <strong id="stat-packets" class="slicer-stat-value">0</strong>
@@ -203,6 +203,76 @@
             <strong id="stat-spaces" class="slicer-stat-value">—</strong>
           </div>
         </div>
+
+        <details id="diagnostics-panel" class="diagnostics-panel">
+          <summary id="diagnostics-toggle" class="diagnostics-summary">
+            <span class="diagnostics-summary-title">Timing diagnostics &amp; RfRaw</span>
+            <span class="diagnostics-summary-badges">
+              <span id="diagnostics-dc-bias-badge" class="plotter-badge"></span>
+              <span id="diagnostics-summary-meta" class="diagnostics-summary-meta"></span>
+            </span>
+          </summary>
+          <div class="diagnostics-body">
+            <div class="diagnostics-overview">
+              <div class="diagnostics-card">
+                <span class="slicer-stat-label">DC bias (pulse/gap skew)</span>
+                <strong id="diagnostics-dc-bias" class="diagnostics-overview-value">—</strong>
+                <p id="diagnostics-dc-bias-detail" class="note small diagnostics-detail"></p>
+              </div>
+              <div class="diagnostics-card">
+                <span class="slicer-stat-label">Modulation breakdown</span>
+                <strong id="diagnostics-modulation-summary" class="diagnostics-overview-value">—</strong>
+                <ul id="diagnostics-modulation-notes" class="diagnostics-notes"></ul>
+              </div>
+            </div>
+
+            <div class="diagnostics-section">
+              <h3 class="diagnostics-heading">Timing clusters</h3>
+              <div class="diagnostics-table-wrap" tabindex="0" role="region" aria-label="Timing histogram clusters">
+                <table id="diagnostics-histogram-table" class="diagnostics-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Category</th>
+                      <th scope="col">Count</th>
+                      <th scope="col">Mean (µs)</th>
+                      <th scope="col">Std dev (µs)</th>
+                      <th scope="col">Min (µs)</th>
+                      <th scope="col">Max (µs)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="diagnostics-histogram-body"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="diagnostics-section">
+              <p id="diagnostics-rfraw-note" class="note small diagnostics-rfraw-note" hidden></p>
+              <div class="slicer-outputs diagnostics-rfraw-outputs">
+                <div class="slicer-output-block">
+                  <div class="slicer-output-head">
+                    <h3>RfRaw AAB1 (Receive)</h3>
+                    <div class="slicer-output-actions">
+                      <span id="copy-rfraw-aab1-status" class="slicer-copy-status" role="status" aria-live="polite"></span>
+                      <button type="button" class="btn btn-sm" id="copy-rfraw-aab1-btn" disabled>Copy AAB1</button>
+                    </div>
+                  </div>
+                  <pre id="diagnostics-rfraw-aab1" class="slicer-code" tabindex="0" role="region" aria-label="RfRaw AAB1 receive payload"><code></code></pre>
+                </div>
+
+                <div class="slicer-output-block">
+                  <div class="slicer-output-head">
+                    <h3>RfRaw AAB0 (Transmit)</h3>
+                    <div class="slicer-output-actions">
+                      <span id="copy-rfraw-aab0-status" class="slicer-copy-status" role="status" aria-live="polite"></span>
+                      <button type="button" class="btn btn-sm" id="copy-rfraw-aab0-btn" disabled>Copy AAB0</button>
+                    </div>
+                  </div>
+                  <pre id="diagnostics-rfraw-aab0" class="slicer-code" tabindex="0" role="region" aria-label="RfRaw AAB0 transmit payload"><code></code></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </details>
 
         <div class="slicer-outputs">
           <div class="slicer-output-block">
