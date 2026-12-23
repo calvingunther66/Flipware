@@ -85,6 +85,7 @@ typedef enum {
     NfcCommandReset, /**< Reset the current state. */
     NfcCommandStop, /**< Stop the current operation. */
     NfcCommandSleep, /**< Switch Nfc hardware to low-power mode. */
+    NfcCommandHalt, /**< Put listener into HALT (Sleep) state until WUPA or field off. */
 } NfcCommand;
 
 /**
@@ -363,6 +364,28 @@ NfcError nfc_iso14443a_listener_set_col_res_data(
     uint8_t uid_len,
     uint8_t* atqa,
     uint8_t sak);
+
+/**
+ * @brief Set ISO14443-3A collision resolution parameters with explicit CL1 SAK in listener mode.
+ *
+ * Configures the NFC hardware for automatic collision resolution, allowing explicit
+ * configuration of the Cascade Level 1 SAK byte for 7-byte UIDs.
+ *
+ * @param[in,out] instance pointer to the instance to be configured.
+ * @param[in] uid pointer to a byte array containing the UID.
+ * @param[in] uid_len UID length in bytes (must be supported by the protocol).
+ * @param[in] atqa ATQA byte value.
+ * @param[in] sak final SAK byte value.
+ * @param[in] sak_cl1 Cascade Level 1 SAK byte value (used for 7-byte UIDs).
+ * @returns NfcErrorNone on success, any other error code on failure.
+ */
+NfcError nfc_iso14443a_listener_set_col_res_data_ex(
+    Nfc* instance,
+    uint8_t* uid,
+    uint8_t uid_len,
+    uint8_t* atqa,
+    uint8_t sak,
+    uint8_t sak_cl1);
 
 /**
  * @brief Set FeliCa collision resolution parameters in listener mode.

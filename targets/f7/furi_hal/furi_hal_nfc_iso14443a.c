@@ -210,11 +210,12 @@ FuriHalNfcError
     return err;
 }
 
-FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data(
+FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data_ex(
     uint8_t* uid,
     uint8_t uid_len,
     uint8_t* atqa,
-    uint8_t sak) {
+    uint8_t sak,
+    uint8_t sak_cl1) {
     furi_check(uid);
     furi_check(atqa);
 
@@ -244,7 +245,7 @@ FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data(
     if(uid_len == 4) {
         pt_memory[12] = sak & ~0x04;
     } else {
-        pt_memory[12] = 0x04;
+        pt_memory[12] = sak_cl1 | 0x04;
     }
     pt_memory[13] = sak & ~0x04;
     pt_memory[14] = sak & ~0x04;
@@ -252,6 +253,14 @@ FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data(
     st25r3916_write_pta_mem(handle, pt_memory, sizeof(pt_memory));
 
     return error;
+}
+
+FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data(
+    uint8_t* uid,
+    uint8_t uid_len,
+    uint8_t* atqa,
+    uint8_t sak) {
+    return furi_hal_nfc_iso14443a_listener_set_col_res_data_ex(uid, uid_len, atqa, sak, 0x04);
 }
 
 FuriHalNfcError furi_hal_nfc_iso4443a_listener_tx(

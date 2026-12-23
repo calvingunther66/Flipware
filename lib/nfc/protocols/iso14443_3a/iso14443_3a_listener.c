@@ -30,6 +30,7 @@ Iso14443_3aListener* iso14443_3a_listener_alloc(Nfc* nfc, Iso14443_3aData* data)
     Iso14443_3aListener* instance = malloc(sizeof(Iso14443_3aListener));
     instance->nfc = nfc;
     instance->data = data;
+    instance->state = Iso14443_3aListenerStateIdle;
     instance->tx_buffer = bit_buffer_alloc(ISO14443_3A_LISTENER_MAX_BUFFER_SIZE);
 
     instance->iso14443_3a_event.data = &instance->iso14443_3a_event_data;
@@ -95,11 +96,12 @@ NfcCommand iso14443_3a_listener_run(NfcGenericEvent event, void* context) {
         command = NfcCommandSleep;
     } else if(nfc_event->type == NfcEventTypeRxEnd) {
         if(iso14443_3a_listener_halt_received(nfc_event->data.buffer)) {
+            instance->state = Iso14443_3aListenerStateIdle;
             if(instance->callback) {
                 instance->iso14443_3a_event.type = Iso14443_3aListenerEventTypeHalted;
                 instance->callback(instance->generic_event, instance->context);
             }
-            command = NfcCommandSleep;
+            command = NfcCommandHalt;
         } else {
             if(iso14443_crc_check(Iso14443CrcTypeA, nfc_event->data.buffer)) {
                 instance->iso14443_3a_event.type =

@@ -162,6 +162,8 @@ static int32_t nfc_worker_listener(void* context) {
                 furi_hal_nfc_listener_enable_rx();
             } else if(command == NfcCommandSleep) {
                 furi_hal_nfc_listener_idle();
+            } else if(command == NfcCommandHalt) {
+                furi_hal_nfc_listener_sleep();
             }
         }
     }
@@ -537,18 +539,28 @@ NfcError
     return ret;
 }
 
+NfcError nfc_iso14443a_listener_set_col_res_data_ex(
+    Nfc* instance,
+    uint8_t* uid,
+    uint8_t uid_len,
+    uint8_t* atqa,
+    uint8_t sak,
+    uint8_t sak_cl1) {
+    furi_check(instance);
+
+    FuriHalNfcError error =
+        furi_hal_nfc_iso14443a_listener_set_col_res_data_ex(uid, uid_len, atqa, sak, sak_cl1);
+    instance->comm_state = NfcCommStateIdle;
+    return nfc_process_hal_error(error);
+}
+
 NfcError nfc_iso14443a_listener_set_col_res_data(
     Nfc* instance,
     uint8_t* uid,
     uint8_t uid_len,
     uint8_t* atqa,
     uint8_t sak) {
-    furi_check(instance);
-
-    FuriHalNfcError error =
-        furi_hal_nfc_iso14443a_listener_set_col_res_data(uid, uid_len, atqa, sak);
-    instance->comm_state = NfcCommStateIdle;
-    return nfc_process_hal_error(error);
+    return nfc_iso14443a_listener_set_col_res_data_ex(instance, uid, uid_len, atqa, sak, 0x04);
 }
 
 NfcError nfc_iso14443a_poller_trx_short_frame(
