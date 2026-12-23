@@ -1363,21 +1363,19 @@ test("style.css defines non-color left borders and forced-colors Highlight rules
   );
 });
 
-test("header.top generic containers (div/span) never carry aria-label or aria-labelledby without an explicit non-generic role", () => {
+test("generic containers (div/span) across all pages never carry aria-label or aria-labelledby without an explicit non-generic role", () => {
   const prohibitedRoles = new Set(["", "generic", "none", "presentation"]);
   for (const page of pages) {
     const doc = loadPage(page);
-    const header = doc.querySelector("header.top");
-    assert.ok(header, `${page.file}: has <header class="top">`);
 
-    for (const el of header.querySelectorAll("div, span")) {
+    for (const el of doc.querySelectorAll("div, span")) {
       const hasAriaName = el.hasAttribute("aria-label") || el.hasAttribute("aria-labelledby");
       if (!hasAriaName) continue;
 
       const role = (el.getAttribute("role") || "").trim().toLowerCase();
       assert.ok(
         !prohibitedRoles.has(role),
-        `${page.file}: <${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}> in header.top must not carry aria-label or aria-labelledby without an explicit non-generic role (found role=${JSON.stringify(role || null)})`,
+        `${page.file}: <${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}> must not carry aria-label or aria-labelledby without an explicit non-generic role (found role=${JSON.stringify(role || null)})`,
       );
     }
   }

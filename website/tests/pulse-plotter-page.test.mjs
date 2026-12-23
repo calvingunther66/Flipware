@@ -290,6 +290,18 @@ test("/pulse-plotter/ waveform markup matches /files/ accessibility parity", asy
   }
 });
 
+test("/pulse-plotter/ exposes #slicer-summary with group role and Timing summary label", async () => {
+  const { dom, $ } = await openPlotterPage();
+  try {
+    const summary = $("slicer-summary");
+    assert.ok(summary, "#slicer-summary should exist");
+    assert.equal(summary.getAttribute("role"), "group");
+    assert.equal(summary.getAttribute("aria-label"), "Timing summary");
+  } finally {
+    dom.window.close();
+  }
+});
+
 test("/pulse-plotter/ wires pan buttons, keyboard pulse stepping, and live announcements", async () => {
   const { dom, window, $ } = await openPlotterPage({
     handoff: {
