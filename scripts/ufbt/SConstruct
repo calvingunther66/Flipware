@@ -297,7 +297,6 @@ app_cdb = appenv.CompilationDatabase(
     original_app_dir.Dir(".vscode").File("compile_commands.json")
 )
 
-AlwaysBuild(app_cdb)
 Precious(app_cdb)
 NoClean(app_cdb)
 if len(apps_artifacts):
