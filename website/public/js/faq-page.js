@@ -46,7 +46,7 @@ function injectAnchorLinks(faqRoot, doc, win) {
     if (!id) continue;
     const summary = details.querySelector(":scope > summary") || details.querySelector("summary");
     if (!summary) continue;
-    if (summary.querySelector(".faq-anchor")) continue;
+    if (details.querySelector(".faq-anchor")) continue;
 
     const questionText = summary.textContent.trim();
     const targetHash = `#${encodeURIComponent(id)}`;
@@ -84,7 +84,7 @@ function injectAnchorLinks(faqRoot, doc, win) {
 
     anchor.addEventListener("click", onAnchorClick);
     cleanups.push(() => anchor.removeEventListener("click", onAnchorClick));
-    summary.appendChild(anchor);
+    details.appendChild(anchor);
   }
 
   return cleanups;
