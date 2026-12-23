@@ -28,6 +28,7 @@ tag with no section of its own fails the release job.
 
 ### Fixed
 - NFC / FeliCa: hardened the FeliCa poller against malformed or truncated Polling, Read Without Encryption, and Write Without Encryption responses by validating frame length, response code, and `block_count` before dereferencing fields or copying block data
+- NFC: hardened the NDEF supported-card parser against stack overflow from nested SmartPoster tags by enforcing exact record type lengths and a SmartPoster recursion depth limit
 - Desktop: signing in from an enrolled computer now unlocks the Flipper while the first-boot slideshow is showing after an update, instead of reporting success and staying locked (#573)
 - Sub-GHz: Signal Settings now saves Edit Button changes to disk for static protocols and opens safely on static and RAW `.sub` files (ported from Unleashed `unlshd-096`)
 - NFC: hardened Type 4 Tag emulation `UPDATE BINARY` handling against partial NLEN header writes, zero-length writes, oversized NLEN allocations, and writes to read-only tags

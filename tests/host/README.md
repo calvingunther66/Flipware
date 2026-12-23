@@ -42,6 +42,7 @@ and runs one test; a non-zero exit means it failed.
 | `nfc_rx_capacity` | `bit_buffer_copy_bytes_with_parity` capacity enforcement and zero-bit guard plus `nfc_iso14443a_poller_trx_custom_parity`, `nfc_poller_trx`, `nfc_iso14443a_poller_trx_short_frame`, and `nfc_iso14443a_poller_trx_sdd_frame` RX buffer capacity validation (ASan and UBSan) |
 | `nfc_type_4_tag_write` | Type 4 Tag listener `UPDATE BINARY` NLEN header clamping, partial NLEN byte preservation, `ndef_max_len` bounds validation, `lc == 0` handling, multi-chunk NDEF writes, and `ndef_write_lock` enforcement in `type_4_tag_listener_i.c` (ASan and UBSan) |
 | `emv_tlv` | EMV NFC TLV parser and poller bounds, length, recursion depth, PDOL, AFL, and transaction log checks in `lib/nfc/protocols/emv/emv_poller_i.c` (ASan and UBSan) |
+| `nfc_ndef_parser` | Exact NDEF record type length matching, bounded SmartPoster recursion depth, heap type cleanup on rejection, and standard/SmartPoster parsing in `applications/main/nfc/plugins/supported_cards/ndef.c` (ASan and UBSan) |
 | `browser_archive_move` | Shallow `INIT_MOVE`/`MOVE`/`SWAP` hooks, `push_move` ownership transfer, and `selected` `FuriString` cleanup in `file_browser.c`, `archive_files.h`, and `archive_browser.c`: sort order parity, custom icon integrity, zero leaks across repeated 220-item directory opens, zero swap/move heap allocations via linker wrapping, and 220-item before/after benchmark (ASan and UBSan) |
 
 Run them all with `./fbt test_host` (`ARGS="host_auth"` for one) or
