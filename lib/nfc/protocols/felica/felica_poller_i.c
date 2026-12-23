@@ -74,12 +74,9 @@ FelicaError felica_poller_polling(
             instance, instance->tx_buffer, instance->rx_buffer, FELICA_POLLER_POLLING_FWT);
 
         if(error != FelicaErrorNone) break;
-        if(bit_buffer_get_byte(instance->rx_buffer, 1) != FELICA_POLLER_CMD_POLLING_RESP_CODE) {
-            error = FelicaErrorProtocol;
-            break;
-        }
         if(bit_buffer_get_size_bytes(instance->rx_buffer) <
-           sizeof(FelicaIDm) + sizeof(FelicaPMm) + 1) {
+               sizeof(FelicaIDm) + sizeof(FelicaPMm) + 2 ||
+           bit_buffer_get_byte(instance->rx_buffer, 1) != FELICA_POLLER_CMD_POLLING_RESP_CODE) {
             error = FelicaErrorProtocol;
             break;
         }
@@ -155,7 +152,22 @@ FelicaError felica_poller_read_blocks(
     FelicaError error = felica_poller_frame_exchange(
         instance, instance->tx_buffer, instance->rx_buffer, FELICA_POLLER_POLLING_FWT);
     if(error == FelicaErrorNone) {
-        *response_ptr = (FelicaPollerReadCommandResponse*)bit_buffer_get_data(instance->rx_buffer);
+        const size_t rx_len = bit_buffer_get_size_bytes(instance->rx_buffer);
+        FelicaPollerReadCommandResponse* response =
+            (FelicaPollerReadCommandResponse*)bit_buffer_get_data(instance->rx_buffer);
+        if(rx_len < sizeof(FelicaCommandResponseHeader) ||
+           response->response_code != FELICA_CMD_READ_WITHOUT_ENCRYPTION + 1) {
+            return FelicaErrorProtocol;
+        }
+        if(response->SF1 == 0) {
+            if(rx_len < sizeof(FelicaPollerReadCommandResponse) ||
+               response->block_count != block_count ||
+               rx_len < sizeof(FelicaPollerReadCommandResponse) +
+                            (size_t)response->block_count * FELICA_DATA_BLOCK_SIZE) {
+                return FelicaErrorProtocol;
+            }
+        }
+        *response_ptr = response;
     }
     return error;
 }
@@ -185,8 +197,14 @@ FelicaError felica_poller_write_blocks(
     FelicaError error = felica_poller_frame_exchange(
         instance, instance->tx_buffer, instance->rx_buffer, FELICA_POLLER_POLLING_FWT);
     if(error == FelicaErrorNone) {
-        *response_ptr =
+        const size_t rx_len = bit_buffer_get_size_bytes(instance->rx_buffer);
+        FelicaPollerWriteCommandResponse* response =
             (FelicaPollerWriteCommandResponse*)bit_buffer_get_data(instance->rx_buffer);
+        if(rx_len < sizeof(FelicaPollerWriteCommandResponse) ||
+           response->response_code != FELICA_CMD_WRITE_WITHOUT_ENCRYPTION + 1) {
+            return FelicaErrorProtocol;
+        }
+        *response_ptr = response;
     }
     return error;
 }
