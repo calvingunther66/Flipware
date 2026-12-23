@@ -224,7 +224,7 @@ static void test_nested_smartposter_depth_2(void) {
 /* Case 4: Heap-allocated type buffer (> 32 bytes) inside a SmartPoster that hits recursion limit
  * must not leak memory under ASan. */
 static void test_heap_type_cleanup_on_recursion_reject(void) {
-    const char long_type[40] = "application/x-custom-long-record-type-01";
+    const char long_type[] = "application/x-custom-long-record-type-01"; // 40 characters
     const uint8_t dummy_payload[] = {'o', 'k'};
     const uint8_t uri_payload[] = {0x04, 'a'};
 
@@ -241,7 +241,7 @@ static void test_heap_type_cleanup_on_recursion_reject(void) {
         sp_body_len,
         0x92, // MB | SR | MediaType
         long_type,
-        sizeof(long_type),
+        sizeof(long_type) - 1,
         dummy_payload,
         sizeof(dummy_payload));
     sp_body_len = append_short_record(
