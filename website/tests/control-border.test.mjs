@@ -777,3 +777,51 @@ test("--wave-marker and --wave-overlay-divider meet WCAG 2.2 SC 1.4.11 (>= 3:1) 
   assert.equal(forcedVars["--wave-marker"], "CanvasText");
   assert.equal(forcedVars["--wave-overlay-divider"], "Highlight");
 });
+
+test(".release .release-actions .release-github-link inherits --control-border and hover --ink from .btn:not(.primary)", () => {
+  const secondaryBtnRule = css.match(
+    /\.release\s+\.release-actions\s+\.btn:not\(\.primary\)\s*\{([^}]*)\}/,
+  );
+  const secondaryBtnHoverRule = css.match(
+    /\.release\s+\.release-actions\s+\.btn:not\(\.primary\):hover\s*\{([^}]*)\}/,
+  );
+  const githubLinkRule = css.match(
+    /\.release\s+\.release-actions\s+\.release-github-link\s*\{([^}]*)\}/,
+  );
+  const githubLinkHoverRule = css.match(
+    /\.release\s+\.release-actions\s+\.release-github-link:hover\s*\{([^}]*)\}/,
+  );
+
+  assert.ok(secondaryBtnRule, ".release .release-actions .btn:not(.primary) rule should exist");
+  assert.ok(
+    secondaryBtnHoverRule,
+    ".release .release-actions .btn:not(.primary):hover rule should exist",
+  );
+  assert.ok(githubLinkRule, ".release .release-actions .release-github-link rule should exist");
+  assert.ok(
+    githubLinkHoverRule,
+    ".release .release-actions .release-github-link:hover rule should exist",
+  );
+
+  assert.match(secondaryBtnRule[1], /border-color:\s*var\(--control-border\);/);
+  assert.match(secondaryBtnHoverRule[1], /border-color:\s*var\(--ink\);/);
+
+  assert.match(githubLinkRule[1], /color:\s*var\(--muted\);/);
+  assert.doesNotMatch(
+    githubLinkRule[1],
+    /border-color:\s*var\(--line\)/,
+    ".release-github-link must not override border-color with low-contrast var(--line)",
+  );
+  assert.doesNotMatch(
+    githubLinkRule[1],
+    /border(?:-color)?\s*:/,
+    ".release-github-link should inherit border-color from .btn:not(.primary)",
+  );
+
+  assert.match(githubLinkHoverRule[1], /color:\s*var\(--ink\);/);
+  assert.doesNotMatch(
+    githubLinkHoverRule[1],
+    /border(?:-color)?\s*:/,
+    ".release-github-link:hover should inherit hover border-color from .btn:not(.primary):hover",
+  );
+});
