@@ -213,16 +213,35 @@ class NotesBody(unittest.TestCase):
         self.assertIn("releases/download/flpw-001/flipper-z-f7-sdk-flpw-001.zip", final)
         self.assertIn("releases/download/flpw-001/SHA256SUMS", final)
         self.assertIn("gh attestation verify", final)
+        self.assertNotIn("flipware-vgm-flpw-001.uf2", final)
+        self.assertIn(
+            "Other files in this release:\n- [`flipper-z-f7-full-flpw-001.dfu`]",
+            final,
+        )
         self.assertIn("- changes {with braces}", final)
         self.assertNotIn("Release candidate", final)
         self.assertNotIn("{", final.replace("{with braces}", ""))
+
+        final_with_vgm = release.render_notes(
+            template, "flpw-001", "- changes {with braces}", include_vgm=True
+        )
+        self.assertIn(
+            "releases/download/flpw-001/flipware-vgm-flpw-001.uf2", final_with_vgm
+        )
+        self.assertIn(
+            "Other files in this release:\n- [`flipware-vgm-flpw-001.uf2`]",
+            final_with_vgm,
+        )
+        self.assertNotIn("{", final_with_vgm.replace("{with braces}", ""))
+
         rc = release.render_notes(template, "flpw-001-rc1", "- x")
         self.assertTrue(rc.startswith("> **Release candidate.**"))
+        self.assertNotIn("flipware-vgm-flpw-001-rc1.uf2", rc)
         self.assertIn(
             "https://lab.flipper.net/?url=https%3A%2F%2Fflipware-fw.dev%2Fapi%2Fdownload%2Fflpw-001-rc1%2Fflipper-z-f7-update-flpw-001-rc1.tgz&channel=release-candidate&version=flpw-001-rc1",
             rc,
         )
-        for text in (final, rc):
+        for text in (final, final_with_vgm, rc):
             for urlpart in text.split("https://")[1:]:
                 self.assertTrue(
                     urlpart.startswith("github.com/calvingunther66/Flipware")
@@ -326,7 +345,22 @@ class Sums(unittest.TestCase):
                 0,
             )
             with open(out) as f:
-                self.assertIn("- x", f.read())
+                without_vgm = f.read()
+            self.assertIn("- x", without_vgm)
+            self.assertNotIn("flipware-vgm-flpw-001-rc1.uf2", without_vgm)
+
+            self.assertEqual(
+                subprocess.run(
+                    cmd + ["flpw-001-rc1", "--include-vgm"], capture_output=True
+                ).returncode,
+                0,
+            )
+            with open(out) as f:
+                with_vgm = f.read()
+            self.assertIn(
+                "releases/download/flpw-001-rc1/flipware-vgm-flpw-001-rc1.uf2",
+                with_vgm,
+            )
 
 
 class BuildWorkflow(unittest.TestCase):
@@ -481,14 +515,34 @@ class BuildWorkflow(unittest.TestCase):
 
 class VgmTagPin(unittest.TestCase):
     SAMPLE_SHA256 = "a" * 64
+    ZERO_SHA256 = "0" * 64
 
     def test_reads_repo_vgm_tag_file(self):
         tag_file = os.path.join(ROOT, ".github", "workflow_data", "vgm_tag.txt")
         tag, digest = release.read_vgm_pin(tag_file)
-        self.assertRegex(tag, r"^[A-Za-z0-9._-]+$")
-        self.assertRegex(digest, r"^[0-9a-f]{64}$")
-        self.assertEqual(release.read_vgm_tag(tag_file), tag)
-        self.assertEqual(release.read_vgm_sha256(tag_file), digest)
+        if tag is None:
+            self.assertIsNone(digest)
+            self.assertIsNone(release.read_vgm_tag(tag_file))
+            self.assertIsNone(release.read_vgm_sha256(tag_file))
+        else:
+            self.assertRegex(tag, r"^[A-Za-z0-9._-]+$")
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+            self.assertNotEqual(digest, self.ZERO_SHA256)
+            self.assertEqual(release.read_vgm_tag(tag_file), tag)
+            self.assertEqual(release.read_vgm_sha256(tag_file), digest)
+
+    def test_rejects_all_zero_sha256_digest(self):
+        with self.assertRaisesRegex(ValueError, "all-zero"):
+            release.validate_sha256(self.ZERO_SHA256)
+
+    def test_supports_explicit_none_sentinel(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "vgm_tag.txt")
+            with open(p, "w") as f:
+                f.write("# unconfigured\n\n  none  # waiting for VGM release\n")
+            self.assertEqual(release.read_vgm_pin(p), (None, None))
+            self.assertIsNone(release.read_vgm_tag(p))
+            self.assertIsNone(release.read_vgm_sha256(p))
 
     def test_ignores_comments_and_blank_lines(self):
         upper_sha = "ABCDEF0123456789" * 4
@@ -512,6 +566,11 @@ class VgmTagPin(unittest.TestCase):
                 "short_hash.txt": "v1.0.0 abcdef\n",
                 "long_hash.txt": f"v1.0.0 {'a' * 65}\n",
                 "non_hex.txt": f"v1.0.0 {'g' * 64}\n",
+                "all_zero_hash.txt": f"v1.0.0 {self.ZERO_SHA256}\n",
+                "none_with_hash.txt": f"none {self.SAMPLE_SHA256}\n",
+                "none_extra.txt": "none extra\n",
+                "none_uppercase.txt": "NONE\n",
+                "multi_none.txt": "none\nnone\n",
                 "extra_token.txt": f"v1.0.0 {self.SAMPLE_SHA256} extra\n",
                 "multi.txt": (
                     f"v1.0.0 {self.SAMPLE_SHA256}\n" f"v1.0.1 {self.SAMPLE_SHA256}\n"
@@ -545,6 +604,9 @@ class VgmTagPin(unittest.TestCase):
                 release.verify_sha256(uf2, tampered)
 
             with self.assertRaises(ValueError):
+                release.verify_sha256(uf2, self.ZERO_SHA256)
+
+            with self.assertRaises(ValueError):
                 release.verify_sha256(uf2, "not-a-sha256")
 
             with self.assertRaises(ValueError):
@@ -553,23 +615,77 @@ class VgmTagPin(unittest.TestCase):
     def test_cli_vgm_pin_and_verify_subcommands(self):
         script = os.path.join(ROOT, ".github", "workflow_data", "release.py")
         tag_file = os.path.join(ROOT, ".github", "workflow_data", "vgm_tag.txt")
+        repo_tag, repo_sha = release.read_vgm_pin(tag_file)
         res_tag = subprocess.run(
             [sys.executable, "-I", script, "vgm-tag", "--file", tag_file],
             capture_output=True,
             text=True,
             check=True,
         )
-        self.assertEqual(res_tag.stdout.strip(), release.read_vgm_tag(tag_file))
+        self.assertEqual(
+            res_tag.stdout.strip(),
+            repo_tag if repo_tag is not None else release.VGM_UNCONFIGURED_SENTINEL,
+        )
 
         res_sha = subprocess.run(
             [sys.executable, "-I", script, "vgm-sha256", "--file", tag_file],
             capture_output=True,
             text=True,
-            check=True,
         )
-        self.assertEqual(res_sha.stdout.strip(), release.read_vgm_sha256(tag_file))
+        if repo_sha is None:
+            self.assertNotEqual(res_sha.returncode, 0)
+            self.assertIn("none", res_sha.stderr)
+        else:
+            self.assertEqual(res_sha.returncode, 0, res_sha.stderr)
+            self.assertEqual(res_sha.stdout.strip(), repo_sha)
 
         with tempfile.TemporaryDirectory() as d:
+            pinned = os.path.join(d, "pinned.txt")
+            with open(pinned, "w") as f:
+                f.write(f"v1.2.3 {self.SAMPLE_SHA256.upper()}\n")
+            pin_tag = subprocess.run(
+                [sys.executable, "-I", script, "vgm-tag", "--file", pinned],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(pin_tag.stdout.strip(), "v1.2.3")
+            pin_sha = subprocess.run(
+                [sys.executable, "-I", script, "vgm-sha256", "--file", pinned],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(pin_sha.stdout.strip(), self.SAMPLE_SHA256)
+
+            unconfigured = os.path.join(d, "none.txt")
+            with open(unconfigured, "w") as f:
+                f.write("none\n")
+            none_tag = subprocess.run(
+                [sys.executable, "-I", script, "vgm-tag", "--file", unconfigured],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(none_tag.stdout.strip(), "none")
+            none_sha = subprocess.run(
+                [sys.executable, "-I", script, "vgm-sha256", "--file", unconfigured],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(none_sha.returncode, 0)
+
+            placeholder = os.path.join(d, "placeholder.txt")
+            with open(placeholder, "w") as f:
+                f.write(f"v1.0.0 {self.ZERO_SHA256}\n")
+            fail_placeholder = subprocess.run(
+                [sys.executable, "-I", script, "vgm-tag", "--file", placeholder],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(fail_placeholder.returncode, 0)
+            self.assertIn("all-zero", fail_placeholder.stderr)
+
             empty = os.path.join(d, "empty.txt")
             with open(empty, "w") as f:
                 f.write("\n")
@@ -627,6 +743,22 @@ class VgmTagPin(unittest.TestCase):
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn("SHA-256 mismatch", bad.stderr)
 
+            bad_zero = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    script,
+                    "verify-sha256",
+                    "--expected",
+                    self.ZERO_SHA256,
+                    uf2,
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad_zero.returncode, 0)
+            self.assertIn("all-zero", bad_zero.stderr)
+
     def test_release_workflow_requires_vgm_uf2_and_attestations(self):
         workflow_path = os.path.join(ROOT, ".github", "workflows", "release.yml")
         with open(workflow_path, "r") as f:
@@ -652,7 +784,7 @@ class VgmTagPin(unittest.TestCase):
         self.assertNotIn("|| true", workflow)
         self.assertNotIn("sed -i '/flipware-vgm-/d'", workflow)
 
-        # Composite action enforces VGM tag + SHA-256 pin and override rules.
+        # Composite action enforces VGM tag + SHA-256 pin, explicit 'none' gate, and override rules.
         action_path = os.path.join(
             ROOT, ".github", "actions", "package-release", "action.yml"
         )
@@ -661,10 +793,19 @@ class VgmTagPin(unittest.TestCase):
         self.assertIn("vgm_sha256:", action)
         self.assertIn("VGM_SHA256: ${{ inputs.vgm_sha256 }}", action)
         self.assertIn(".github/workflow_data/vgm_tag.txt", action)
+        self.assertIn("vgm-tag --file .github/workflow_data/vgm_tag.txt", action)
         self.assertIn("vgm-sha256 --file .github/workflow_data/vgm_tag.txt", action)
+        none_idx = action.index('if [ "$vgm_tag" = "none" ] ; then')
+        download_idx = action.index('gh release download "$vgm_tag"')
+        self.assertLess(none_idx, download_idx)
+        self.assertIn("::notice::VGM firmware bundling is unconfigured", action)
         verify_idx = action.index('verify-sha256 --expected "$vgm_sha256" "$vgm_uf2"')
         copy_idx = action.index('cp "$vgm_uf2" "release-files/flipware-vgm-$TAG.uf2"')
         self.assertLess(verify_idx, copy_idx)
+        notes_idx = action.index('name: "Write release notes"')
+        self.assertLess(copy_idx, notes_idx)
+        self.assertIn('if [ -f "release-files/flipware-vgm-$TAG.uf2" ] ; then', action)
+        self.assertIn("notes_args+=(--include-vgm)", action)
         self.assertIn("release-files/flipware-vgm-*.uf2", action)
         self.assertNotIn("|| true", action)
         self.assertNotIn("sed -i '/flipware-vgm-/d'", action)
@@ -685,7 +826,8 @@ class VgmTagPin(unittest.TestCase):
         template_path = os.path.join(ROOT, ".github", "workflow_data", "release.md")
         with open(template_path, "r") as f:
             template = f.read()
-        self.assertIn("flipware-vgm-{VERSION_TAG}.uf2", template)
+        self.assertIn("{VGM_ASSET_NOTE}", template)
+        self.assertNotIn("flipware-vgm-{VERSION_TAG}.uf2", template)
         self.assertIn("gh attestation verify", template)
 
 
