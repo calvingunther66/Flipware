@@ -36,12 +36,12 @@ CFLAGS=(
     -std=gnu17
     -O1
     -g
-    -fsanitize=address,undefined
+    "-fsanitize=address,undefined"
     -fno-sanitize-recover=undefined
 )
 
 LDFLAGS=(
-    -fsanitize=address,undefined
+    "-fsanitize=address,undefined"
 )
 
 "${CC:-gcc}" "${CFLAGS[@]}" "${COMMON_DEFS[@]}" "${INCS[@]}" \
