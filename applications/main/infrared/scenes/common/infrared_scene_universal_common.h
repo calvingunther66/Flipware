@@ -2,10 +2,22 @@
 
 #include <gui/scene_manager.h>
 
-void infrared_scene_universal_common_on_enter(void* context);
 bool infrared_scene_universal_common_on_event(void* context, SceneManagerEvent event);
-void infrared_scene_universal_common_on_exit(void* context);
-void infrared_scene_universal_common_item_callback(void* context, uint32_t index, InputType type);
+
+/**
+ * @brief Get the number of built-in universal remote definitions.
+ *
+ * @return count of built-in universal remotes.
+ */
+size_t infrared_scene_universal_remote_count(void);
+
+/**
+ * @brief Get the submenu label for a built-in universal remote by index.
+ *
+ * @param[in] index index into the built-in universal remote table.
+ * @return pointer to the submenu label string.
+ */
+const char* infrared_scene_universal_remote_name(size_t index);
 
 /**
  * @brief Scene state that tells a universal remote scene it is being returned to after a save.
