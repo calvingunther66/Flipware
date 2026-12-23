@@ -173,6 +173,7 @@ FS_Error sd_unmount_card(StorageData* storage) {
     SDData* sd_data = storage->data;
     SDError error;
 
+    storage->mount_generation++;
     storage->status = StorageStatusNotReady;
     error = FR_DISK_ERR;
 
@@ -183,6 +184,7 @@ FS_Error sd_unmount_card(StorageData* storage) {
 }
 
 FS_Error sd_mount_card(StorageData* storage, bool notify) {
+    storage->mount_generation++;
     sd_mount_card_internal(storage, notify);
     FS_Error error;
 
@@ -227,6 +229,8 @@ FS_Error sd_format_card(StorageData* storage) {
     uint8_t* work_area;
     SDData* sd_data = storage->data;
     SDError error;
+
+    storage->mount_generation++;
 
     work_area = malloc(_MAX_SS);
     error = f_mkfs(sd_data->path, FM_ANY, 0, work_area, _MAX_SS);

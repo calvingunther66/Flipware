@@ -32,6 +32,7 @@ void storage_file_clear(StorageFile* obj) {
 void storage_data_init(StorageData* storage) {
     storage->data = NULL;
     storage->status = StorageStatusNotReady;
+    storage->mount_generation = 0;
     StorageFileList_init(storage->files);
 }
 
