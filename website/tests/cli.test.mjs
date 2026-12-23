@@ -1502,3 +1502,204 @@ test("/cli/ announces history clear, terminal clear, and log download outcomes v
   assert.equal(polite().textContent, "No terminal output to download.");
   assert.equal(actionStatus().textContent, "No terminal output to download.");
 });
+
+test("/cli/ defers history DOM rendering while hidden and updates open menu immediately on connection change", async () => {
+  const port = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit(">: "), 5);
+      return;
+    }
+    const str = new TextDecoder().decode(bytes);
+    if (str.includes("\r")) {
+      setTimeout(() => p.emit("ok\r\n>: "), 5);
+    }
+  });
+
+  const { $, ctrl, fakeDeps } = await openCliPage({
+    requestPortFn: async () => port,
+    initialHistory: ["uptime", "free"],
+  });
+
+  const term = fakeDeps.instances[0];
+  const historyList = $("history-list");
+
+  // Initial load keeps #history-menu hidden and skips creating history buttons.
+  assert.equal($("history-menu").hidden, true);
+  assert.equal(ctrl.state.historyDirty, true);
+  assert.equal(historyList.querySelectorAll(".cli-history-item").length, 0);
+
+  // Connecting, recording commands, and changing font size while hidden still skip DOM rebuilds.
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden, "connected while history hidden");
+  term.simulateInput("device_info\r");
+  await until(() => term.buffer.join("").includes("ok"), "command output received");
+  $("btn-font-inc").click();
+  assert.equal(ctrl.state.historyDirty, true);
+  assert.equal(historyList.querySelectorAll(".cli-history-item").length, 0);
+
+  // Opening #btn-history renders all items once and clears historyDirty.
+  $("btn-history").click();
+  assert.equal($("history-menu").hidden, false);
+  assert.equal($("btn-history").getAttribute("aria-expanded"), "true");
+  assert.equal(ctrl.state.historyDirty, false);
+  const renderedItems = [...historyList.querySelectorAll(".cli-history-item")];
+  assert.deepEqual(
+    renderedItems.map((el) => el.textContent),
+    ["device_info", "uptime", "free"],
+  );
+  for (const item of renderedItems) {
+    assert.equal(item.disabled, false);
+    assert.equal(item.title, "");
+  }
+
+  // Closing and reopening without history or connection changes reuses existing DOM nodes.
+  const firstNode = renderedItems[0];
+  $("btn-history").click();
+  assert.equal($("history-menu").hidden, true);
+  $("btn-history").click();
+  assert.equal($("history-menu").hidden, false);
+  assert.equal(historyList.querySelector(".cli-history-item"), firstNode);
+
+  // Disconnecting while #history-menu is open updates disabled state and tooltips immediately.
+  await ctrl.disconnect({ manual: true });
+  const disconnectedItems = [...historyList.querySelectorAll(".cli-history-item")];
+  assert.equal(disconnectedItems.length, 3);
+  for (const item of disconnectedItems) {
+    assert.equal(item.disabled, true);
+    assert.equal(item.title, "Connect a Flipper to run saved commands");
+  }
+
+  // Clearing history while open renders the empty state and transfers focus to #btn-history.
+  $("btn-history-clear").focus();
+  $("btn-history-clear").click();
+  assert.equal($("btn-history-clear").disabled, true);
+  assert.equal(historyList.querySelector(".cli-history-empty")?.textContent, "No commands yet.");
+  assert.equal(document.activeElement, $("btn-history"));
+});
+
+test("capDumpTail handles ASCII, multi-byte UTF-8, surrogate pairs, lone surrogates, and maxBytes <= 0 without TextEncoder passes", async () => {
+  const dom = new JSDOM(cliHtml, { url: "https://flipware-fw.dev/cli/" });
+  dom.window.__FLIPWARE_CLI_NO_AUTO_INIT__ = true;
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document });
+  const { capDumpTail, MAX_DUMP_BYTES } = await import(
+    `../public/js/cli-page.js?cap=${Math.random()}`
+  );
+
+  const encoder = new TextEncoder();
+  const origEncode = TextEncoder.prototype.encode;
+  let encodeCalls = 0;
+  TextEncoder.prototype.encode = function (...args) {
+    encodeCalls++;
+    return origEncode.apply(this, args);
+  };
+
+  try {
+    // Empty and non-positive maxBytes return "".
+    assert.equal(capDumpTail("", 10), "");
+    assert.equal(capDumpTail("hello", 0), "");
+    assert.equal(capDumpTail("hello", -5), "");
+    assert.equal(capDumpTail("hello", Number.NaN), "");
+
+    // ASCII exact boundary.
+    assert.equal(capDumpTail("abcdef", 4), "cdef");
+    assert.equal(capDumpTail("abc", 10), "abc");
+
+    // 2-byte UTF-8 ("é" = 2 bytes).
+    assert.equal(capDumpTail("aéé", 4), "éé");
+    assert.equal(capDumpTail("aéé", 3), "é");
+
+    // 3-byte box-drawing text at 256 KiB.
+    const boxDrawing = "─".repeat(100000);
+    const cappedBox = capDumpTail(boxDrawing, MAX_DUMP_BYTES);
+    assert.equal(cappedBox.length, Math.floor(MAX_DUMP_BYTES / 3));
+
+    // 4-byte emoji surrogate pairs ("😀" = \ud83d\ude00) are atomic and never split.
+    assert.equal(capDumpTail("a😀b", 4), "b");
+    assert.equal(capDumpTail("a😀b", 5), "😀b");
+    assert.equal(capDumpTail("a😀b", 6), "a😀b");
+    assert.equal(capDumpTail("😀🚀", 4), "🚀");
+    assert.equal(capDumpTail("😀🚀", 7), "🚀");
+    assert.equal(capDumpTail("😀🚀", 8), "😀🚀");
+
+    // Lone surrogates count as 3-byte U+FFFD matching TextEncoder, and leading low surrogate is guarded.
+    const loneHigh = capDumpTail("x\ud800y", 4);
+    assert.equal(loneHigh, "\ud800y");
+    const loneLowMiddle = capDumpTail("x\udc00y", 5);
+    assert.equal(loneLowMiddle, "x\udc00y");
+    const leadingLoneLow = capDumpTail("\udc00abc", 10);
+    assert.equal(leadingLoneLow, "abc");
+
+    // Zero TextEncoder.encode() calls during all capDumpTail() executions above.
+    assert.equal(encodeCalls, 0);
+  } finally {
+    TextEncoder.prototype.encode = origEncode;
+  }
+
+  // Verify exact UTF-8 byte lengths with TextEncoder.
+  assert.equal(encoder.encode(capDumpTail("─".repeat(100000), MAX_DUMP_BYTES)).byteLength, 262143);
+  assert.equal(encoder.encode(capDumpTail("x\ud800y", 4)).byteLength, 4);
+  assert.equal(encoder.encode(capDumpTail("x\udc00y", 5)).byteLength, 5);
+  assert.equal(encoder.encode(capDumpTail("a😀b", 5)).byteLength, 5);
+});
+
+test("/cli/ skips redundant serialize() on repeated visibilitychange/pagehide when scrollback is clean and retries after serialize() errors", async () => {
+  const port = createFakeSerialPort((bytes, p) => {
+    if (bytes.length === 1 && bytes[0] === 0x01) {
+      setTimeout(() => p.emit("initial output\r\n>: "), 5);
+    }
+  });
+
+  const { window, $, ctrl } = await openCliPage({
+    requestPortFn: async () => port,
+  });
+
+  let serializeCalls = 0;
+  let shouldThrow = false;
+  const origSerialize = ctrl.state.serializeAddon.serialize.bind(ctrl.state.serializeAddon);
+  ctrl.state.serializeAddon.serialize = (...args) => {
+    serializeCalls++;
+    if (shouldThrow) throw new Error("Simulated serialize failure");
+    return origSerialize(...args);
+  };
+
+  Object.defineProperty(window.document, "visibilityState", {
+    value: "hidden",
+    configurable: true,
+  });
+
+  $("connect").click();
+  await until(() => !$("connected-bar").hidden, "connected for scrollback dirty test");
+  await until(() => ctrl.state.hasSessionOutput, "initial output received");
+  assert.equal(ctrl.state.scrollbackDirty, true);
+
+  // First visibilitychange persists and clears scrollbackDirty.
+  window.document.dispatchEvent(new window.Event("visibilitychange"));
+  assert.equal(serializeCalls, 1);
+  assert.equal(ctrl.state.scrollbackDirty, false);
+  assert.match(window.localStorage.getItem("cli-dump") || "", /initial output/);
+
+  // Repeated visibilitychange events while clean skip serialize().
+  window.document.dispatchEvent(new window.Event("visibilitychange"));
+  window.document.dispatchEvent(new window.Event("visibilitychange"));
+  assert.equal(serializeCalls, 1);
+
+  // New device output marks scrollbackDirty true again; a serialize() error keeps it dirty for retry.
+  port.emit("second line\r\n");
+  await until(() => ctrl.state.scrollbackDirty, "scrollback marked dirty on new data");
+  shouldThrow = true;
+  window.document.dispatchEvent(new window.Event("visibilitychange"));
+  assert.equal(serializeCalls, 2);
+  assert.equal(ctrl.state.scrollbackDirty, true);
+
+  // Next visibilitychange retries and succeeds, clearing scrollbackDirty.
+  shouldThrow = false;
+  window.document.dispatchEvent(new window.Event("visibilitychange"));
+  assert.equal(serializeCalls, 3);
+  assert.equal(ctrl.state.scrollbackDirty, false);
+  assert.match(window.localStorage.getItem("cli-dump") || "", /second line/);
+
+  // pagehide after clean persist does not trigger another serialize().
+  window.dispatchEvent(new window.Event("pagehide"));
+  await until(() => port.closed && !ctrl.state.session, "disconnected on pagehide");
+  assert.equal(serializeCalls, 3);
+});
