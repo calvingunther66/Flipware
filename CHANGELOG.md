@@ -28,8 +28,11 @@ tag with no section of its own fails the release job.
 
 ### Fixed
 - NFC: emulated ISO14443-3A, ISO14443-4A, MIFARE Classic, MIFARE Ultralight, and DESFire cards now enter hardware HALT (Sleep) state on HLTA, `S(DESELECT)`, NACK, and auth failure so they ignore REQA until WUPA, and 7-byte UID ISO14443-4A / DESFire emulation defaults to genuine-NXP CL1 SAK `0x24` with additive configurable CL1 SAK APIs (ported from Official Firmware #4522 / #4545 and Unleashed `unlshd-098`)
+- Desktop: signing in from an enrolled computer now unlocks the Flipper while the first-boot slideshow is showing after an update, instead of reporting success and staying locked (#573)
+- Sub-GHz: Signal Settings now saves Edit Button changes to disk for static protocols and opens safely on static and RAW `.sub` files (ported from Unleashed `unlshd-096`)
 - NFC: hardened Type 4 Tag emulation `UPDATE BINARY` handling against partial NLEN header writes, zero-length writes, oversized NLEN allocations, and writes to read-only tags
 - NFC / EMV: hardened the EMV TLV parser against malformed cards by validating all TLV offsets, lengths, recursion depth, destination buffer capacities, PDOL lengths, AFL alignment, and transaction log counts instead of overflowing buffers or crashing
+- Archive: the delete confirmation screen now shows long filenames in full across a 128x52 text box above the Cancel and Delete buttons with ellipsis overflow, and safely returns if the selected entry is unavailable (ported from Unleashed Firmware)
 - 125 kHz RFID: the app no longer crashes with a BusFault while "Loading 125 kHz RFID library..." is on screen; the library is now written to internal flash with regular double-word writes instead of fast row programming, which is only safe from RAM (#405)
 - Releases: the dev release publishes again; its app catalog step no longer fails, and apps built with uFBT against a Flipware SDK no longer stop with a missing `nfc_app_api_table_i.h` (#353)
 - Build: `./fbt updater_package fap_dist` no longer fails at random with `debug_elf/..._d.elf: No such file or directory`, and no longer drops apps from `dist/` (#518)
@@ -38,11 +41,16 @@ tag with no section of its own fails the release job.
 - Sub-GHz: `subghz decode_raw` on the USB CLI no longer reboots the Flipper with "out of memory" (#214)
 
 ### Updated
+- Sub-GHz: duplicate removal in Receive history now uses hash-set deduplication with single-pass compaction (with a low-heap fallback), eliminating UI stalls on large histories and fixing an iterator invalidation bug during removal
+- GUI: gated `VariableItemList` lookup and `Widget` input redraw commits on actual state changes so read-only lookups and unconsumed inputs no longer trigger redundant full-screen redraws
 - GUI: eliminated per-frame suffix copies and routine heap allocations in `elements_multiline_text_aligned` using bounded UTF-8 width measurement (`canvas_string_width_n`), single-pass `AlignTop` layout, and a 64-byte stack buffer with reusable fallback
 - Build: `./fbt updater_package` warns when `SKIP_EXTERNAL` is set, because installing a package without the bundled apps removes the previous package's apps and their folders (such as `apps/GPIO/ESP`) from the SD card; `documentation/Install.md` says the same
 - The JavaScript engine (mJS, about 41 KB) is back in the firmware, with its 77 `mjs_*` functions exported again, so native apps built for API 87.x that call them (for example Fast JS) load again. JS Runner and the `js` command no longer carry their own copy, which should also free about 41 KB of RAM while a script runs. API 88.2 -> 88.3 (only adds exports). Reverses the mJS half of #119; the Infrared icons stay in the Infrared app.
 
 ### Added
+- Sub-GHz: manual frequency entry in Read and Read RAW Config (when Debug mode is enabled and Hopping is off) and Frequency/Modulation editing in Signal Settings for saved and RAW `.sub` files (ported from Unleashed `unlshd-098`)
+- NFC: added a persistent NFC Settings menu with configurable MIFARE Classic emulation PRNG modes (Hard, Weak, Static, and Static Encrypted) and non-default PRNG indicators across standard emulation, Extract MFC Keys, and companion RPC emulation (API 88.3 -> 88.4)
+- Website Pulse Plotter: added offline timing analyzer (`pulse-analyzer.js`) and collapsible Timing Diagnostics & RfRaw panel with tolerance-binned pulse/gap/period/timing histograms, DC bias skew readout, modulation breakdown, and one-click `AAB1`/`AAB0` RfRaw copy buttons
 - 125 kHz RFID / Archive: saved `.t5577` T5577 dumps in `/ext/lfrfid/` now appear alongside `.rfid` files in the Archive RFID LF tab, can be favorited, and launch directly into the T5577 dump viewer with a Write action and clean Back exit (parity with Unleashed PR #1188)
 - BadUSB / HID: raised USB and BLE HID keyboard logical and usage maximum from 101 to 231 (16-bit descriptor items) so international keycodes above 101 work on host OSes, and bundled the Japanese (`jp-JP`) BadUSB keyboard layout with `jp`/`ja`/`ja-JP` aliases (ported from Official firmware `9148d50c`)
 - Sub-GHz: dedicated Signal Info view with Up/Down signal cycling, `idx/total` header, 1-based numbered Read list timestamps, and automatic Read preset restoration on return from Signal Info

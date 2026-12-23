@@ -82,19 +82,26 @@ export async function backupInternalStorage(
     onProgress = () => {},
     onLog = () => {},
     signal = null,
+    onCancellableChange = () => {},
   } = {},
 ) {
   let created = false;
   try {
     throwIfAborted(signal);
+    onCancellableChange(false);
     onProgress(10, "Creating internal storage backup on Flipper…");
     await session.backupCreate(INT_BACKUP_TEMP);
     created = true;
+    onCancellableChange(true);
     throwIfAborted(signal);
     onProgress(35, "Downloading internal backup archive…");
-    const tarBytes = await session.readFile(INT_BACKUP_TEMP, (got) => {
-      onProgress(35, `Downloading internal backup (${formatBytes(got)})…`, got);
-    });
+    const tarBytes = await session.readFile(
+      INT_BACKUP_TEMP,
+      (got) => {
+        onProgress(35, `Downloading internal backup (${formatBytes(got)})…`, got);
+      },
+      { signal },
+    );
     throwIfAborted(signal);
     onProgress(85, "Compressing backup (.tgz)…");
     const tgz = await gzip(tarBytes);
@@ -117,26 +124,32 @@ export async function backupInternalStorage(
 export async function restoreInternalStorage(
   session,
   tarBytes,
-  { onProgress = () => {}, onLog = () => {}, signal = null } = {},
+  { onProgress = () => {}, onLog = () => {}, signal = null, onCancellableChange = () => {} } = {},
 ) {
-  let uploaded = false;
+  let writeStarted = false;
   try {
     throwIfAborted(signal);
     onProgress(0, "Uploading internal backup archive to Flipper…");
-    await session.writeFile(INT_RESTORE_TEMP, tarBytes, (sent, total) => {
-      onProgress(
-        total > 0 ? (sent / total) * 80 : 50,
-        `Uploading archive (${formatBytes(sent)} / ${formatBytes(total)})`,
-        sent,
-        total,
-      );
-    });
-    uploaded = true;
+    writeStarted = true;
+    await session.writeFile(
+      INT_RESTORE_TEMP,
+      tarBytes,
+      (sent, total) => {
+        onProgress(
+          total > 0 ? (sent / total) * 80 : 50,
+          `Uploading archive (${formatBytes(sent)} / ${formatBytes(total)})`,
+          sent,
+          total,
+        );
+      },
+      { signal },
+    );
     throwIfAborted(signal);
+    onCancellableChange(false);
     onProgress(85, "Restoring internal storage on Flipper…");
     await session.backupRestore(INT_RESTORE_TEMP);
   } finally {
-    if (uploaded && !session.closed) {
+    if (writeStarted && !session.closed) {
       try {
         await session.delete(INT_RESTORE_TEMP, false);
       } catch (err) {
