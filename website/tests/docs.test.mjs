@@ -982,13 +982,34 @@ test("docs-page.js renders section deep links, full 15-item FAQ browse, and Show
     assert.match(cappedHeader, /^Showing 12 of \d+ results for "flipper"$/);
     const moreBtn = resultsEl.querySelector(".docs-results-more");
     assert.ok(moreBtn, "Show all button rendered when matches exceed 12");
+    moreBtn.focus();
+    assert.equal(doc.activeElement, moreBtn, "Show all button holds focus before activation");
     moreBtn.click();
-    const expandedItems = resultsEl.querySelectorAll(".docs-result-item").length;
-    assert.ok(expandedItems > 12, "clicking Show all renders all matching results");
+    const expandedLinks = resultsEl.querySelectorAll("a.docs-result-link");
+    assert.ok(expandedLinks.length > 12, "clicking Show all renders all matching results");
     assert.equal(
       resultsEl.querySelector(".docs-results-more"),
       null,
       "Show all button disappears after expanding",
+    );
+    assert.equal(
+      doc.activeElement,
+      expandedLinks[12],
+      "activating focused Show all moves focus to the 13th result link",
+    );
+
+    // Re-trigger capped search and activate Show all while focus is outside the button
+    allBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    const moreBtnAgain = resultsEl.querySelector(".docs-results-more");
+    assert.ok(moreBtnAgain, "Show all button rendered again after resetting pagination");
+    allBtn.focus();
+    assert.equal(doc.activeElement, allBtn);
+    moreBtnAgain.click();
+    assert.equal(
+      doc.activeElement,
+      allBtn,
+      "clicking Show all while focus is elsewhere does not steal focus",
     );
   } finally {
     globalThis.document = prevDoc;
@@ -1040,18 +1061,99 @@ test("docs-page.js renders load error with Retry button on index fetch failure a
     assert.ok(liveRegion, "polite live region exists");
     assert.match(liveRegion.textContent, /Could not load search index/i);
 
-    // Clicking Retry re-fetches and renders real results
+    // Clicking focused Retry moves focus to #docs-search-input before disabling, re-fetches, and recovers
+    retryBtn.focus();
+    assert.equal(doc.activeElement, retryBtn, "Retry button holds focus before activation");
     retryBtn.click();
+    assert.equal(retryBtn.disabled, true, "Retry button is disabled during retry");
+    assert.equal(
+      doc.activeElement,
+      input,
+      "activating focused Retry transfers focus to #docs-search-input immediately",
+    );
     await new Promise((r) => setTimeout(r, 25));
 
     assert.equal(attempts, 2);
     assert.equal(resultsEl.querySelector(".docs-results-error"), null, "error state cleared");
+    assert.equal(
+      doc.activeElement,
+      input,
+      "focus remains on #docs-search-input after Retry recovers",
+    );
     const recoveredLinks = [...resultsEl.querySelectorAll("a.docs-result-link")].map((a) =>
       a.getAttribute("href"),
     );
     assert.ok(
       recoveredLinks.some((href) => href.startsWith("/docs/install/#")),
       "Retry recovers and displays matching BOOTSEL section link",
+    );
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("docs-page.js keeps focus on #docs-search-input on repeated Retry failure and does not steal external focus", async () => {
+  const html = fs.readFileSync(path.join(docsDir, "index.html"), "utf8");
+
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/docs/" });
+  const prevDoc = globalThis.document;
+  globalThis.document = dom.window.document;
+
+  try {
+    const doc = dom.window.document;
+    let attempts = 0;
+    const { runSearch } = initDocsPage(doc, {
+      fetchIndex: async () => {
+        attempts++;
+        throw new Error(`Failed to load search index (attempt ${attempts})`);
+      },
+    });
+
+    const input = doc.getElementById("docs-search-input");
+    const resultsEl = doc.getElementById("docs-search-results");
+    const allBtn = doc.querySelector('[data-docs-category="All"]');
+
+    input.value = "BOOTSEL";
+    await runSearch();
+    assert.equal(attempts, 1);
+
+    const firstRetryBtn = resultsEl.querySelector(".docs-results-retry");
+    assert.ok(firstRetryBtn, "renders Retry button after first failure");
+    firstRetryBtn.focus();
+    assert.equal(doc.activeElement, firstRetryBtn);
+    firstRetryBtn.click();
+    assert.equal(
+      doc.activeElement,
+      input,
+      "focus moves to #docs-search-input before disabling Retry",
+    );
+
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(attempts, 2);
+    const secondRetryBtn = resultsEl.querySelector(".docs-results-retry");
+    assert.ok(secondRetryBtn, "renders new Retry button after repeated failure");
+    assert.notEqual(secondRetryBtn, firstRetryBtn);
+    assert.equal(
+      doc.activeElement,
+      input,
+      "focus stays on #docs-search-input after repeated Retry failure",
+    );
+
+    // Clicking Retry when focus is outside the button does not steal focus
+    allBtn.focus();
+    assert.equal(doc.activeElement, allBtn);
+    secondRetryBtn.click();
+    assert.equal(
+      doc.activeElement,
+      allBtn,
+      "clicking Retry while focus is elsewhere does not steal focus",
+    );
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(attempts, 3);
+    assert.equal(
+      doc.activeElement,
+      allBtn,
+      "focus remains on external control after Retry finishes",
     );
   } finally {
     globalThis.document = prevDoc;
