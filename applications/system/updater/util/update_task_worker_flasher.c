@@ -93,10 +93,15 @@ static bool update_task_write_stack_data(UpdateTask* update_task) {
     furi_check(storage_file_is_open(update_task->file));
     const size_t FLASH_PAGE_SIZE = furi_hal_flash_get_page_size();
 
-    uint32_t stack_size = storage_file_size(update_task->file);
+    const uint64_t stack_file_size = storage_file_size(update_task->file);
+    if(stack_file_size > UINT32_MAX) {
+        return false;
+    }
+    const uint32_t stack_size = (uint32_t)stack_file_size;
     storage_file_seek(update_task->file, 0, true);
 
-    if(!check_address_boundaries(update_task->manifest->radio_address) ||
+    if((stack_size > (UINT32_MAX - update_task->manifest->radio_address)) ||
+       !check_address_boundaries(update_task->manifest->radio_address) ||
        !check_address_boundaries(update_task->manifest->radio_address + stack_size)) {
         return false;
     }
@@ -108,15 +113,17 @@ static bool update_task_write_stack_data(UpdateTask* update_task) {
 
     while(element_offs < stack_size) {
         uint32_t n_bytes_to_read = FLASH_PAGE_SIZE;
-        if((element_offs + n_bytes_to_read) > stack_size) {
+        if((stack_size - element_offs) < n_bytes_to_read) {
             n_bytes_to_read = stack_size - element_offs;
         }
 
         bytes_read = storage_file_read(update_task->file, fw_block, n_bytes_to_read);
         CHECK_RESULT(bytes_read != 0);
 
-        int16_t i_page =
-            furi_hal_flash_get_page_number(update_task->manifest->radio_address + element_offs);
+        const uint32_t page_address = update_task->manifest->radio_address + element_offs;
+        CHECK_RESULT(check_address_boundaries(page_address));
+
+        int16_t i_page = furi_hal_flash_get_page_number(page_address);
         CHECK_RESULT(i_page >= 0);
 
         furi_hal_flash_program_page(i_page, fw_block, bytes_read);
