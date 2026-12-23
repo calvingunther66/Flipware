@@ -44,6 +44,7 @@ and runs one test; a non-zero exit means it failed.
 | `emv_tlv` | EMV NFC TLV parser and poller bounds, length, recursion depth, PDOL, AFL, and transaction log checks in `lib/nfc/protocols/emv/emv_poller_i.c` (ASan and UBSan) |
 | `nfc_ndef_parser` | Exact NDEF record type length matching, bounded SmartPoster recursion depth, heap type cleanup on rejection, and standard/SmartPoster parsing in `applications/main/nfc/plugins/supported_cards/ndef.c` (ASan and UBSan) |
 | `browser_archive_move` | Shallow `INIT_MOVE`/`MOVE`/`SWAP` hooks, `push_move` ownership transfer, and `selected` `FuriString` cleanup in `file_browser.c`, `archive_files.h`, and `archive_browser.c`: sort order parity, custom icon integrity, zero leaks across repeated 220-item directory opens, zero swap/move heap allocations via linker wrapping, and 220-item before/after benchmark (ASan and UBSan) |
+| `js_storage_read_directory` | Hoisted volume `storage_common_timestamp` and error-path `storage_file_free` cleanup in `js_storage.c`: `FileInfo[]` payload parity, IPC reduction (`2N + 3` -> `N + 4`), empty/missing directory handling, and timestamp-error handle cleanup (ASan and UBSan) |
 
 Run them all with `./fbt test_host` (`ARGS="host_auth"` for one) or
 `tests/host/run.sh [name...]`. Needs `gcc`, Python 3 with `cryptography`
