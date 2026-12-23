@@ -4327,10 +4327,26 @@ test("cancelling a full SD backup via #cancel-transfer-btn waits for in-flight R
 
   // Click Cancel while RPC is in flight -> shows Cancelling… and waits for reply
   $("cancel-transfer-btn").focus();
+  assert.equal(window.document.activeElement, $("cancel-transfer-btn"));
   $("cancel-transfer-btn").click();
   assert.equal($("cancel-transfer-btn").disabled, true);
   assert.equal($("cancel-transfer-btn").textContent, "Cancelling…");
   assert.match($("stage").textContent, /Cancelling/);
+  assert.notEqual(
+    window.document.activeElement,
+    window.document.body,
+    "disabling #cancel-transfer-btn must not drop focus to document.body",
+  );
+  assert.equal(
+    window.document.activeElement,
+    window.document.querySelector(".file-table-wrap"),
+    "focus moves to .file-table-wrap inside #explorer during abort cleanup",
+  );
+  assert.equal(
+    $("explorer").contains(window.document.activeElement),
+    true,
+    "focus stays inside #explorer during abort cleanup",
+  );
   assert.equal(
     $("disconnect").disabled,
     true,
@@ -4353,6 +4369,21 @@ test("cancelling a full SD backup via #cancel-transfer-btn waits for in-flight R
   );
   assert.equal($("disconnect").disabled, false);
   assert.equal($("backup-btn").disabled, false);
+  assert.notEqual(
+    window.document.activeElement,
+    window.document.body,
+    "focus must not drop to document.body after cancel completes",
+  );
+  assert.equal(
+    $("explorer").contains(window.document.activeElement),
+    true,
+    "focus stays inside #explorer after cancel completes",
+  );
+  assert.notEqual(
+    window.document.activeElement.disabled,
+    true,
+    "focused control after cancel must be enabled",
+  );
 
   // Verify RPC session is still healthy by navigating into subghz/
   const subghzBtn = [...window.document.querySelectorAll(".entry-link")].find(
@@ -4363,6 +4394,111 @@ test("cancelling a full SD backup via #cancel-transfer-btn waits for in-flight R
     () => $("dropzone").textContent.endsWith("to /ext/subghz"),
     "session remains usable after cancel",
   );
+});
+
+test("transfer completion moves focus off #cancel-transfer-btn into #explorer and leaves external focus untouched", async () => {
+  // 1) Transfer completes while #cancel-transfer-btn is focused -> moves focus inside #explorer
+  {
+    const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
+    $("connect").click();
+    await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+    let releaseRead;
+    let readPaused = false;
+    const origHandle = flipper._handle.bind(flipper);
+    flipper._handle = (msg) => {
+      if (msg.content === "storageReadRequest" && !readPaused) {
+        readPaused = true;
+        new Promise((r) => {
+          releaseRead = r;
+        }).then(() => origHandle(msg));
+        return;
+      }
+      return origHandle(msg);
+    };
+
+    $("backup-btn").focus();
+    $("backup-btn").click();
+    await until(() => $("backup-dialog").hasAttribute("open"), "backup dialog open");
+    $("backup-dialog").querySelector("button[type='submit']").click();
+
+    await until(
+      () => readPaused && !$("cancel-transfer-btn").hidden,
+      "backup paused with cancel visible",
+    );
+    $("cancel-transfer-btn").focus();
+    assert.equal(window.document.activeElement, $("cancel-transfer-btn"));
+
+    releaseRead();
+    await until(
+      () => $("progress").hidden && !$("disconnect").disabled,
+      "backup completed cleanly",
+    );
+
+    assert.notEqual(
+      window.document.activeElement,
+      window.document.body,
+      "hiding #progress on completion must not drop focus to document.body",
+    );
+    assert.equal(
+      $("explorer").contains(window.document.activeElement),
+      true,
+      "focus remains on an element inside #explorer after transfer completes",
+    );
+    assert.notEqual(
+      window.document.activeElement.disabled,
+      true,
+      "focused control after transfer completion must be enabled",
+    );
+  }
+
+  // 2) Focus elsewhere (outside #progress and #explorer) is not stolen on cancel or completion
+  {
+    const { window, $, flipper } = await openFilesPage({ seed: seedSampleSd });
+    $("connect").click();
+    await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+    let releaseRead;
+    let readPaused = false;
+    const origHandle = flipper._handle.bind(flipper);
+    flipper._handle = (msg) => {
+      if (msg.content === "storageReadRequest" && !readPaused) {
+        readPaused = true;
+        new Promise((r) => {
+          releaseRead = r;
+        }).then(() => origHandle(msg));
+        return;
+      }
+      return origHandle(msg);
+    };
+
+    $("backup-btn").click();
+    await until(() => $("backup-dialog").hasAttribute("open"), "backup dialog open");
+    $("backup-dialog").querySelector("button[type='submit']").click();
+
+    await until(
+      () => readPaused && !$("cancel-transfer-btn").hidden,
+      "backup paused with cancel visible",
+    );
+
+    const logDetails = window.document.querySelector("details.log");
+    logDetails.open = true;
+    const copyLogBtn = $("copy-log");
+    copyLogBtn.focus();
+    assert.equal(window.document.activeElement, copyLogBtn);
+
+    releaseRead();
+    await until(
+      () => $("progress").hidden && !$("disconnect").disabled,
+      "backup completed while focus was on #copy-log",
+    );
+
+    assert.equal(
+      window.document.activeElement,
+      copyLogBtn,
+      "focus outside #progress must remain untouched when #progress hides",
+    );
+  }
 });
 
 test("clicking Cancel during deleteSelected stops remaining deletes, refreshes directory, and reports partial count", async () => {
@@ -4636,6 +4772,9 @@ test("clicking Cancel during submitRestore stops restore, cleans up temp archive
     await until(() => !$("explorer").hidden, "connected");
 
     const origHandle = flipper._handle.bind(flipper);
+    const origWrite = flipper.write.bind(flipper);
+    let releaseBatch;
+    let pausedWrite = false;
     let releaseExtract;
     flipper._handle = (msg) => {
       if (msg.content === "storageTarExtractRequest") {
@@ -4645,6 +4784,15 @@ test("clicking Cancel during submitRestore stops restore, cleans up temp archive
         return;
       }
       return origHandle(msg);
+    };
+    flipper.write = async (chunk) => {
+      await origWrite(chunk);
+      if (!pausedWrite && flipper.writing?.path === "/ext/.flipware-ext-restore.tgz") {
+        pausedWrite = true;
+        await new Promise((r) => {
+          releaseBatch = r;
+        });
+      }
     };
 
     $("restore-btn").click();
@@ -4660,15 +4808,48 @@ test("clicking Cancel during submitRestore stops restore, cleans up temp archive
     await until(() => $("confirm-dialog").hasAttribute("open"), "confirm restore open");
     $("confirm-ok").click();
 
+    await until(
+      () => Boolean(releaseBatch) && !$("cancel-transfer-btn").hidden,
+      "restore upload paused with cancel visible",
+    );
+    $("cancel-transfer-btn").focus();
+    assert.equal(window.document.activeElement, $("cancel-transfer-btn"));
+    releaseBatch();
+
     await until(() => Boolean(releaseExtract), "entered tarExtract phase");
     assert.equal(
       $("cancel-transfer-btn").hidden,
       true,
       "#cancel-transfer-btn must be hidden during non-interruptible tarExtract",
     );
+    assert.notEqual(
+      window.document.activeElement,
+      window.document.body,
+      "hiding #cancel-transfer-btn for tarExtract must not drop focus to document.body",
+    );
+    assert.equal(
+      window.document.activeElement,
+      window.document.querySelector(".file-table-wrap"),
+      "focus moves to .file-table-wrap inside #explorer when tarExtract locks Cancel",
+    );
+    assert.equal(
+      $("explorer").contains(window.document.activeElement),
+      true,
+      "focus stays inside #explorer during tarExtract",
+    );
     releaseExtract();
     await until(() => !$("disconnect").disabled, "restore finished");
     assert.equal(flipper.files.has("/ext/restored.bin"), true);
+    assert.notEqual(
+      window.document.activeElement,
+      window.document.body,
+      "focus must not drop to document.body after restore finishes",
+    );
+    assert.equal(
+      $("explorer").contains(window.document.activeElement),
+      true,
+      "focus stays inside #explorer after restore finishes",
+    );
   }
 });
 
