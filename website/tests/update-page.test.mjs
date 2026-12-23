@@ -5066,6 +5066,7 @@ test("/update/ #connect stays focusable with aria-disabled and aria-busy across 
 
   // Duplicate click while disconnecting must be ignored.
   connectBtn.click();
+  await until(() => closeCalls > 0, "port close started");
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(closeCalls, 1, "re-entrant click during manualDisconnect must be ignored");
 
