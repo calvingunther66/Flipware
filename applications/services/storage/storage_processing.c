@@ -1,3 +1,4 @@
+#include <strings.h>
 #include <m-list.h>
 #include <m-dict.h>
 
@@ -98,6 +99,59 @@ FS_Error storage_get_data(Storage* app, FuriString* path, StorageData** storage)
 static void storage_path_trim_trailing_slashes(FuriString* path) {
     while(furi_string_end_with(path, "/")) {
         furi_string_left(path, furi_string_size(path) - 1);
+    }
+}
+
+static void storage_alias_cache_reset(Storage* app) {
+    app->int_dir_exists = false;
+    if(app->cached_apps_data_appid != NULL) {
+        furi_string_reset(app->cached_apps_data_appid);
+    }
+}
+
+static void storage_alias_cache_sync(Storage* app) {
+    const StorageData* ext_storage = &app->storage[ST_EXT];
+    if(ext_storage->status != StorageStatusOK ||
+       app->alias_cache_generation != ext_storage->mount_generation) {
+        storage_alias_cache_reset(app);
+        app->alias_cache_generation = ext_storage->mount_generation;
+    }
+}
+
+static bool storage_path_equals_ci_len(const char* a, size_t a_len, const char* b) {
+    const size_t b_len = strlen(b);
+    return (a_len == b_len) && (strncasecmp(a, b, b_len) == 0);
+}
+
+static void storage_alias_cache_invalidate_path(Storage* app, const FuriString* path) {
+    const char* path_cstr = furi_string_get_cstr(path);
+    size_t len = furi_string_size(path);
+    while(len > 0 && path_cstr[len - 1] == '/') {
+        len--;
+    }
+
+    if(storage_path_equals_ci_len(path_cstr, len, EXT_PATH(STORAGE_INTERNAL_DIR_NAME))) {
+        app->int_dir_exists = false;
+        return;
+    }
+
+    if(app->cached_apps_data_appid == NULL || furi_string_empty(app->cached_apps_data_appid)) {
+        return;
+    }
+
+    if(storage_path_equals_ci_len(path_cstr, len, APPS_DATA_PATH)) {
+        furi_string_reset(app->cached_apps_data_appid);
+        return;
+    }
+
+    const size_t prefix_len = strlen(APPS_DATA_PATH "/");
+    const size_t appid_len = furi_string_size(app->cached_apps_data_appid);
+    if(len == prefix_len + appid_len &&
+       strncasecmp(path_cstr, APPS_DATA_PATH "/", prefix_len) == 0 &&
+       strncasecmp(
+           path_cstr + prefix_len, furi_string_get_cstr(app->cached_apps_data_appid), appid_len) ==
+           0) {
+        furi_string_reset(app->cached_apps_data_appid);
     }
 }
 
@@ -408,6 +462,9 @@ static FS_Error storage_process_common_remove(Storage* app, FuriString* path) {
 
         storage_data_timestamp(storage);
         FS_CALL(storage, common.remove(storage, cstr_path_without_vfs_prefix(path)));
+        if(storage == &app->storage[ST_EXT]) {
+            storage_alias_cache_invalidate_path(app, path);
+        }
     } while(false);
 
     return ret;
@@ -442,6 +499,9 @@ static FS_Error storage_process_common_rename(Storage* app, FuriString* old, Fur
             storage,
             common.rename(
                 storage, cstr_path_without_vfs_prefix(old), cstr_path_without_vfs_prefix(new)));
+        if(storage == &app->storage[ST_EXT]) {
+            storage_alias_cache_invalidate_path(app, old);
+        }
     } while(false);
 
     return ret;
@@ -595,9 +655,12 @@ void storage_process_alias(
     FuriString* path,
     FuriThreadId thread_id,
     bool create_folders) {
+    storage_alias_cache_sync(app);
+
     if(furi_string_start_with(path, STORAGE_APP_DATA_PATH_PREFIX)) {
+        const char* appid = furi_thread_get_appid(thread_id);
         FuriString* apps_data_path_with_appsid = furi_string_alloc_set(APPS_DATA_PATH "/");
-        furi_string_cat(apps_data_path_with_appsid, furi_thread_get_appid(thread_id));
+        furi_string_cat(apps_data_path_with_appsid, appid);
 
         // "/data" -> "/ext/apps_data/appsid"
         furi_string_replace_at(
@@ -607,13 +670,20 @@ void storage_process_alias(
             furi_string_get_cstr(apps_data_path_with_appsid));
 
         // Create app data folder if not exists
-        if(create_folders &&
-           storage_process_common_stat(app, apps_data_path_with_appsid, NULL) != FSE_OK) {
-            furi_string_set(apps_data_path_with_appsid, APPS_DATA_PATH);
-            storage_process_common_mkdir(app, apps_data_path_with_appsid);
-            furi_string_cat(apps_data_path_with_appsid, "/");
-            furi_string_cat(apps_data_path_with_appsid, furi_thread_get_appid(thread_id));
-            storage_process_common_mkdir(app, apps_data_path_with_appsid);
+        if(create_folders && !(app->cached_apps_data_appid != NULL &&
+                               !furi_string_empty(app->cached_apps_data_appid) &&
+                               furi_string_equal_str(app->cached_apps_data_appid, appid))) {
+            FS_Error ret = storage_process_common_stat(app, apps_data_path_with_appsid, NULL);
+            if(ret != FSE_OK && ret != FSE_NOT_READY) {
+                furi_string_set(apps_data_path_with_appsid, APPS_DATA_PATH);
+                storage_process_common_mkdir(app, apps_data_path_with_appsid);
+                furi_string_cat(apps_data_path_with_appsid, "/");
+                furi_string_cat(apps_data_path_with_appsid, appid);
+                ret = storage_process_common_mkdir(app, apps_data_path_with_appsid);
+            }
+            if((ret == FSE_OK || ret == FSE_EXIST) && app->cached_apps_data_appid != NULL) {
+                furi_string_set_str(app->cached_apps_data_appid, appid);
+            }
         }
 
         furi_string_free(apps_data_path_with_appsid);
@@ -634,11 +704,18 @@ void storage_process_alias(
         furi_string_replace_at(
             path, 0, strlen(STORAGE_INT_PATH_PREFIX), EXT_PATH(STORAGE_INTERNAL_DIR_NAME));
 
-        FuriString* int_on_ext_path = furi_string_alloc_set(EXT_PATH(STORAGE_INTERNAL_DIR_NAME));
-        if(storage_process_common_stat(app, int_on_ext_path, NULL) != FSE_OK) {
-            storage_process_common_mkdir(app, int_on_ext_path);
+        if(create_folders && !app->int_dir_exists) {
+            FuriString* int_on_ext_path =
+                furi_string_alloc_set(EXT_PATH(STORAGE_INTERNAL_DIR_NAME));
+            FS_Error ret = storage_process_common_stat(app, int_on_ext_path, NULL);
+            if(ret != FSE_OK && ret != FSE_NOT_READY) {
+                ret = storage_process_common_mkdir(app, int_on_ext_path);
+            }
+            if(ret == FSE_OK || ret == FSE_EXIST) {
+                app->int_dir_exists = true;
+            }
+            furi_string_free(int_on_ext_path);
         }
-        furi_string_free(int_on_ext_path);
     }
 }
 
