@@ -81,6 +81,7 @@ typedef enum {
     SubGhzViewIdPopup,
     SubGhzViewIdTextInput,
     SubGhzViewIdByteInput,
+    SubGhzViewIdNumberInput,
     SubGhzViewIdWidget,
     SubGhzViewIdTransmitter,
     SubGhzViewIdVariableItemList,

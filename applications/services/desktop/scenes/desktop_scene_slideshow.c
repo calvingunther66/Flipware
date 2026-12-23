@@ -37,6 +37,13 @@ bool desktop_scene_slideshow_on_event(void* context, SceneManagerEvent event) {
             furi_record_close(RECORD_POWER);
             consumed = true;
             break;
+        case DesktopGlobalApiUnlock:
+            // After an update the slideshow covers the lock screen, so a host sign-in lands here
+            if(desktop->locked) {
+                desktop_unlock(desktop);
+            }
+            consumed = true;
+            break;
 
         default:
             break;
