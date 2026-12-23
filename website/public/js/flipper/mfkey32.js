@@ -10,18 +10,15 @@ const MASK_24 = 0xffffff;
 
 // ---- Bit & parity helpers ------------------------------------------------
 
-// 16-bit even parity lookup table (0 = even number of 1 bits, 1 = odd).
-const PARITY16 = new Uint8Array(65536);
-for (let i = 1; i < 65536; i++) {
-  PARITY16[i] = PARITY16[i >>> 1] ^ (i & 1);
-}
+// 16-bit even parity lookup table (0 = even number of 1 bits, 1 = odd) and
+// 20-bit Crypto1 filter lookup table, lazily initialized on first Crypto1 use.
+let PARITY16 = null;
+let FILTER20 = null;
 
 function parity32(x) {
   return PARITY16[x & 0xffff] ^ PARITY16[(x >>> 16) & 0xffff];
 }
 
-// 20-bit Crypto1 filter lookup table for fast candidate generation.
-const FILTER20 = new Uint8Array(1 << 20);
 export function crypto1Filter(x) {
   let f = (0xf22c0 >>> (x & 0xf)) & 16;
   f |= (0x6c9c0 >>> ((x >>> 4) & 0xf)) & 8;
@@ -31,8 +28,21 @@ export function crypto1Filter(x) {
   return (0xec57e80a >>> f) & 1;
 }
 
-for (let i = 0; i < 1 << 20; i++) {
-  FILTER20[i] = crypto1Filter(i);
+function ensureCrypto1Tables() {
+  if (PARITY16 && FILTER20) return;
+
+  const parity16 = new Uint8Array(65536);
+  for (let i = 1; i < 65536; i++) {
+    parity16[i] = parity16[i >>> 1] ^ (i & 1);
+  }
+
+  const filter20 = new Uint8Array(1 << 20);
+  for (let i = 0; i < 1 << 20; i++) {
+    filter20[i] = crypto1Filter(i);
+  }
+
+  PARITY16 = parity16;
+  FILTER20 = filter20;
 }
 
 function swapEndian32(x) {
@@ -83,6 +93,7 @@ export function formatKeyHex(keyBigInt) {
 }
 
 export function crypto1Bit(state, inputBit, isEncrypted) {
+  ensureCrypto1Tables();
   const out = FILTER20[state.odd & 0xfffff];
   let feed = isEncrypted ? out : 0;
   feed ^= inputBit ? 1 : 0;
@@ -103,6 +114,7 @@ export function crypto1Word(state, inputWord, isEncrypted) {
 }
 
 export function crypto1LfsrRollbackBit(state, inputBit, fb) {
+  ensureCrypto1Tables();
   const prevOdd = state.odd & MASK_24;
   state.odd = state.even & MASK_24;
   state.even = prevOdd;
@@ -286,6 +298,7 @@ function radixSort22(keys, tail24, len) {
  * if no key matches.
  */
 export function mfkey32v2({ uid, nt0, nr0, ar0, nt1, nr1, ar1, timeoutMs = 0 }) {
+  ensureCrypto1Tables();
   const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : 0;
   const isTimedOut = deadline ? () => Date.now() >= deadline : null;
 
