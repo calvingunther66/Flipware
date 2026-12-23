@@ -19,6 +19,7 @@ import {
   preserveFocus,
   createDialogFocus,
   setHiddenWithFocus,
+  setBusyButtonState,
 } from "./flipper/focus.js";
 import { createConfirmModal } from "./flipper/confirm-modal.js";
 import {
@@ -596,7 +597,7 @@ function refresh() {
   $("install").textContent = cmp ? cmp.cta : "Install";
   $("install").disabled = busy || state.polling || !ready || !connected || problems.length > 0;
   $("connect").textContent = connected ? "Disconnect" : "Connect";
-  $("connect").disabled = busy;
+  setBusyButtonState($("connect"), busy);
   const stopWait = $("stop-wait");
   if (stopWait) {
     if (!state.polling && !stopWait.hidden) {
@@ -1444,7 +1445,14 @@ async function tryAutoConnect() {
   return res.ok;
 }
 
+function isConnectButtonBusy() {
+  return (
+    state.busy || connection.connecting || $("connect")?.getAttribute("aria-disabled") === "true"
+  );
+}
+
 async function manualDisconnect() {
+  if (isConnectButtonBusy()) return;
   return preserveFocus(
     $("step-connect"),
     async () => {
@@ -1463,7 +1471,7 @@ async function manualDisconnect() {
 }
 
 async function connect() {
-  if (state.busy || connection.connecting) return;
+  if (isConnectButtonBusy()) return;
   return preserveFocus(
     $("step-connect"),
     async () => {
@@ -1487,6 +1495,7 @@ async function connect() {
 }
 
 function onConnectClick() {
+  if (isConnectButtonBusy()) return;
   if (state.session || state.transport) return manualDisconnect();
   return connect();
 }
