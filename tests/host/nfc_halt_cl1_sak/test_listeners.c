@@ -311,7 +311,7 @@ static void test_mf_classic_listener_halt(void) {
 
     BitBuffer* rx = bit_buffer_alloc(32);
 
-    /* 1. Unknown command -> NACK + NfcCommandHalt */
+    /* 1. Unknown command -> NACK, back to IDLE (still answers REQA) */
     const uint8_t bad_cmd[2] = {0x99, 0x00};
     bit_buffer_copy_bytes(rx, bad_cmd, sizeof(bad_cmd));
     iso14443_crc_append(Iso14443CrcTypeA, rx);
@@ -319,11 +319,11 @@ static void test_mf_classic_listener_halt(void) {
     NfcGenericEvent gev = {.protocol = NfcProtocolInvalid, .instance = &nfc, .event_data = &ev};
 
     tx_calls = 0;
-    assert(nfc_listener_iso14443_3a.run(gev, l3a) == NfcCommandHalt);
+    assert(nfc_listener_iso14443_3a.run(gev, l3a) == NfcCommandSleep);
     assert(tx_calls == 1); /* 4-bit NACK sent */
     assert(last_tx_bits == 4);
 
-    /* 2. Auth failure (AUTH_A block 0, then wrong Nr/Ar) -> NfcCommandHalt */
+    /* 2. Auth failure (AUTH_A block 0, then wrong Nr/Ar) -> back to IDLE */
     const uint8_t auth_a[2] = {0x60, 0x00};
     bit_buffer_copy_bytes(rx, auth_a, sizeof(auth_a));
     iso14443_crc_append(Iso14443CrcTypeA, rx);
@@ -331,9 +331,9 @@ static void test_mf_classic_listener_halt(void) {
 
     const uint8_t wrong_nr_ar[8] = {0x00, 0x01, 0x02, 0x03, 0xFF, 0xFF, 0xFF, 0xFF};
     bit_buffer_copy_bytes(rx, wrong_nr_ar, sizeof(wrong_nr_ar));
-    assert(nfc_listener_iso14443_3a.run(gev, l3a) == NfcCommandHalt);
+    assert(nfc_listener_iso14443_3a.run(gev, l3a) == NfcCommandSleep);
 
-    /* 3. HALT handled by MfClassic handler (15-bit HALT quirk -> MfClassicListenerCommandSleep -> NfcCommandHalt) */
+    /* 3. HALT handled by MfClassic handler (15-bit HALT quirk -> MfClassicListenerCommandHalt -> NfcCommandHalt) */
     const uint8_t halt15[2] = {0x50, 0x00};
     bit_buffer_copy_bits(rx, halt15, 15);
     assert(nfc_listener_iso14443_3a.run(gev, l3a) == NfcCommandHalt);
@@ -369,18 +369,18 @@ static void test_mf_ultralight_listener_halt(void) {
 
     BitBuffer* rx = bit_buffer_alloc(32);
 
-    /* 1. Unsupported command (triggers NACK/not found) -> NfcCommandHalt */
+    /* 1. Unsupported command (triggers NACK/not found) -> back to IDLE */
     const uint8_t bad_cmd[2] = {0x99, 0x00};
     bit_buffer_copy_bytes(rx, bad_cmd, sizeof(bad_cmd));
     iso14443_crc_append(Iso14443CrcTypeA, rx);
     NfcEvent ev = {.type = NfcEventTypeRxEnd, .data = {.buffer = rx}};
     NfcGenericEvent gev = {.protocol = NfcProtocolInvalid, .instance = &nfc, .event_data = &ev};
-    assert(nfc_listener_iso14443_3a.run(gev, l3a) == NfcCommandHalt);
+    assert(nfc_listener_iso14443_3a.run(gev, l3a) == NfcCommandSleep);
 
-    /* 2. Invalid CRC frame (ReceivedData) -> NfcCommandHalt */
+    /* 2. Invalid CRC frame (ReceivedData) -> back to IDLE */
     const uint8_t bad_crc[4] = {0x30, 0x00, 0x00, 0x00};
     bit_buffer_copy_bytes(rx, bad_crc, sizeof(bad_crc));
-    assert(nfc_listener_iso14443_3a.run(gev, l3a) == NfcCommandHalt);
+    assert(nfc_listener_iso14443_3a.run(gev, l3a) == NfcCommandSleep);
 
     /* 3. Direct Halted event to mf_ultralight_listener_run -> NfcCommandHalt */
     Iso14443_3aListenerEventData ev3_data = {.buffer = rx};

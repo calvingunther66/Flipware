@@ -15,6 +15,7 @@ typedef enum {
     MfClassicListenerCommandNack,
     MfClassicListenerCommandSilent,
     MfClassicListenerCommandSleep,
+    MfClassicListenerCommandHalt,
 } MfClassicListenerCommand;
 
 typedef enum {

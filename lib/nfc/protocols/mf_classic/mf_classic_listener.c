@@ -48,7 +48,7 @@ static MfClassicListenerCommand
     MfClassicListenerCommand command = MfClassicListenerCommandNack;
 
     if(bit_buffer_get_byte(buff, 1) == MF_CLASSIC_CMD_HALT_LSB) {
-        command = MfClassicListenerCommandSleep;
+        command = MfClassicListenerCommandHalt;
     }
 
     return command;
@@ -662,10 +662,13 @@ NfcCommand mf_classic_listener_run(NfcGenericEvent event, void* context) {
 
             mf_classic_listener_send_short_frame(instance, nack);
             mf_classic_listener_reset_state(instance);
-            command = NfcCommandHalt;
+            command = NfcCommandSleep;
         } else if(mfc_command == MfClassicListenerCommandSilent) {
             command = NfcCommandReset;
         } else if(mfc_command == MfClassicListenerCommandSleep) {
+            mf_classic_listener_reset_state(instance);
+            command = NfcCommandSleep;
+        } else if(mfc_command == MfClassicListenerCommandHalt) {
             mf_classic_listener_reset_state(instance);
             command = NfcCommandHalt;
         }
