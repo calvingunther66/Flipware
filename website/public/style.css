@@ -5022,6 +5022,16 @@ dialog.modal.app-detail-modal {
     outline-offset: 2px !important;
   }
 
+  .docs-result-link mark {
+    forced-color-adjust: none;
+    background-color: Highlight !important;
+    /* biome-ignore lint/suspicious/noDuplicateProperties: browser fallback */
+    background-color: Mark !important;
+    color: HighlightText !important;
+    /* biome-ignore lint/suspicious/noDuplicateProperties: browser fallback */
+    color: MarkText !important;
+  }
+
   #paint-canvas,
   .paint-dither-bezel canvas {
     forced-color-adjust: none;
