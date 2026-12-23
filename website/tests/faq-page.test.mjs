@@ -185,15 +185,24 @@ test("empty, unknown, malformed, and non-FAQ fragments are ignored without throw
   }
 });
 
-test("per-item anchor links are injected into all 15 FAQ items and do not toggle <details> closed on click", () => {
+test("per-item anchor links are injected directly inside all 15 <details> items outside <summary> and keep <details> open on click", () => {
   const { window, document, controller } = mountFaq();
   try {
     const items = [...document.querySelectorAll(".faq details[id]")];
     assert.equal(items.length, 15);
 
     for (const details of items) {
-      const anchor = details.querySelector(":scope > summary > a.faq-anchor");
-      assert.ok(anchor, `#${details.id} has an injected a.faq-anchor`);
+      const summary = details.querySelector(":scope > summary");
+      assert.ok(summary, `#${details.id} has a <summary>`);
+      assert.equal(
+        summary.querySelector("a, button, input, select, textarea, [tabindex]"),
+        null,
+        `#${details.id} <summary> has no interactive descendants`,
+      );
+
+      const anchor = details.querySelector(":scope > a.faq-anchor");
+      assert.ok(anchor, `#${details.id} has an injected a.faq-anchor directly inside <details>`);
+      assert.equal(anchor.parentElement, details);
       assert.equal(anchor.getAttribute("href"), `#${details.id}`);
       assert.match(anchor.getAttribute("aria-label") || "", /^Link to FAQ: .+/);
 
@@ -204,7 +213,7 @@ test("per-item anchor links are injected into all 15 FAQ items and do not toggle
 
     // Clicking an anchor link opens the item and updates location.hash
     const sdCard = document.getElementById("sd-card");
-    const sdAnchor = sdCard.querySelector("a.faq-anchor");
+    const sdAnchor = sdCard.querySelector(":scope > a.faq-anchor");
     assert.equal(sdCard.open, false);
 
     sdAnchor.dispatchEvent(
@@ -213,7 +222,7 @@ test("per-item anchor links are injected into all 15 FAQ items and do not toggle
     assert.equal(sdCard.open, true, "clicking anchor opens closed <details>");
     assert.equal(window.location.hash, "#sd-card", "clicking anchor updates location.hash");
 
-    // Clicking the anchor link again while open must not toggle <details> closed
+    // Clicking the anchor link again while open must not toggle <details> closed or bubble to <summary>
     let summarySawClick = false;
     sdCard.querySelector(":scope > summary").addEventListener("click", () => {
       summarySawClick = true;
@@ -222,7 +231,7 @@ test("per-item anchor links are injected into all 15 FAQ items and do not toggle
       new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
     );
     assert.equal(sdCard.open, true, "clicking anchor while open keeps <details> open");
-    assert.equal(summarySawClick, false, "anchor click stops propagation before <summary>");
+    assert.equal(summarySawClick, false, "anchor click does not bubble to <summary>");
 
     // Modifier clicks (e.g. Ctrl+Click for new tab) are not intercepted
     const modEvent = new window.MouseEvent("click", {
@@ -263,10 +272,16 @@ test("parseFaqItems still indexes all 15 FAQ items with clean titles and /faq/#<
   );
 });
 
-test("style.css defines FAQ scroll-margin-top, :target highlight tokens, and .faq-anchor styles", () => {
+test("style.css defines FAQ scroll-margin-top, :target highlight tokens, and accessible .faq-anchor and summary styles", () => {
   assert.match(css, /\.faq details\s*\{[^}]*scroll-margin-top:\s*\d+px/);
   assert.match(css, /\.faq details:target\s*\{[^}]*border-color:\s*var\(--accent\)/);
   assert.match(css, /\.faq details:target\s*\{[^}]*var\(--mark-bg\)/);
-  assert.match(css, /\.faq-anchor\s*\{/);
+  assert.match(css, /\.faq details:target \.faq-anchor\s*\{[^}]*color:\s*var\(--ink\)/);
+  assert.match(css, /\.faq summary\s*\{[^}]*min-height:\s*24px/);
+  assert.match(css, /\.faq summary\s*\{[^}]*line-height:\s*1\.5/);
+  assert.match(css, /\.faq-anchor\s*\{[^}]*display:\s*inline-flex/);
+  assert.match(css, /\.faq-anchor\s*\{[^}]*min-width:\s*24px/);
+  assert.match(css, /\.faq-anchor\s*\{[^}]*min-height:\s*24px/);
+  assert.doesNotMatch(css, /\.faq-anchor\s*\{[^}]*opacity:\s*0\.45/);
   assert.match(css, /\.faq-anchor:focus-visible/);
 });

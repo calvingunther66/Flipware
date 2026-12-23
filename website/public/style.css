@@ -2364,12 +2364,15 @@ th {
   background: linear-gradient(var(--mark-bg), var(--mark-bg)), var(--surface);
 }
 .faq details:target p,
-.faq details:target ul {
+.faq details:target ul,
+.faq details:target .faq-anchor {
   color: var(--ink);
 }
 .faq summary {
   cursor: pointer;
   font: 700 16px var(--mono);
+  min-height: 24px;
+  line-height: 1.5;
 }
 .faq summary:focus-visible,
 .faq-anchor:focus-visible {
@@ -2378,23 +2381,17 @@ th {
   border-radius: 4px;
 }
 .faq-anchor {
-  margin-left: 8px;
-  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  margin-top: 8px;
   color: var(--muted);
   text-decoration: none;
-  font-weight: 400;
+  font: 400 16px / 1 var(--mono);
   border-radius: 4px;
-  opacity: 0.45;
-  transition:
-    opacity 0.15s ease,
-    color 0.15s ease;
-}
-.faq summary:hover .faq-anchor,
-.faq details[open] .faq-anchor,
-.faq details:target .faq-anchor,
-.faq-anchor:hover,
-.faq-anchor:focus-visible {
-  opacity: 1;
+  transition: color 0.15s ease;
 }
 .faq-anchor:hover,
 .faq-anchor:focus-visible {
