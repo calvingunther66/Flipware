@@ -31,6 +31,7 @@
 import {
   REPO,
   PACKAGE_RE,
+  FULL_DFU_RE,
   selectAsset,
   parseSums,
   classifyChannel,
@@ -75,7 +76,6 @@ const GITHUB_API = "https://api.github.com";
 const UA = "flipware-site (+https://flipware-fw.dev)";
 
 const UPDATE_ZIP_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.zip$/;
-const FULL_DFU_RE = /^flipper-z-f7-full-[A-Za-z0-9._-]+\.dfu$/;
 const SDK_RE = /^flipper-z-f7-sdk-[A-Za-z0-9._-]+\.zip$/;
 const CORE2_FIRMWARE_RE = /^flipper-z-any-core2_firmware-[A-Za-z0-9._-]+\.tgz$/;
 const SCRIPTS_RE = /^flipper-z-any-scripts-[A-Za-z0-9._-]+\.tgz$/;

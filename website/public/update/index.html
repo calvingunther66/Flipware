@@ -172,7 +172,14 @@
           Connect and pick the Flipper in the list. A Flipper this browser was allowed to use before
           reconnects automatically. Want to back up your SD card first? Open the
           <a href="/files/">file manager</a>.</p>
-        <button type="button" class="btn" id="connect">Connect</button>
+        <div id="dfu-detected-banner" class="dfu-banner" role="status" aria-live="polite" hidden>
+          <span id="dfu-detected-text">Flipper Zero detected in DFU mode.</span>
+          <button type="button" class="btn-inline" id="dfu-detected-action">Repair DFU device</button>
+        </div>
+        <div class="actions connect-actions">
+          <button type="button" class="btn" id="connect">Connect</button>
+          <button type="button" class="btn" id="repair-dfu">Repair in DFU mode</button>
+        </div>
         <p id="connect-status" class="status" role="status"></p>
       </li>
 
@@ -269,7 +276,7 @@
         </div>
         <p id="version-status" class="version-status" hidden></p>
         <p id="sd-hint" class="device-hint" hidden>Having trouble detecting your SD card? See the <a href="/faq/#sd-card">SD card FAQ</a>.</p>
-        <p id="radio-hint" class="device-hint" hidden>Radio stack not running. Run a normal <code>.tgz</code> update or recover in DFU mode; see the <a href="/faq/#stuck">Recovery FAQ</a>.</p>
+        <p id="radio-hint" class="device-hint" hidden>Radio stack not running. Run a normal <code>.tgz</code> update or <button type="button" class="btn-inline" id="radio-hint-repair">Repair in DFU mode</button>; see the <a href="/faq/#stuck">Recovery FAQ</a>.</p>
         <p id="db-hint" class="device-hint" hidden>Firmware databases are missing on the SD card. Run a full <code>.tgz</code> update to restore them, or check the <a href="/faq/#sd-card">SD card FAQ</a>.</p>
         <details id="maintenance-drawer" class="maintenance-drawer">
           <summary id="maintenance-toggle">Device maintenance</summary>
@@ -360,6 +367,32 @@
         <button type="submit" class="btn primary btn-sm" id="maint-restore-start" disabled>Restore</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="dfu-repair-dialog" class="modal dfu-repair-modal" aria-labelledby="dfu-repair-title" aria-describedby="dfu-repair-intro">
+    <h2 id="dfu-repair-title" class="modal-title">DFU Firmware Repair</h2>
+    <p id="dfu-repair-intro" class="modal-body">Flash a verified Flipware <code>.dfu</code> firmware image over WebUSB DfuSe while your Flipper Zero is in DFU bootloader mode (hold <strong>LEFT + BACK</strong> for 5 seconds, then release <strong>BACK</strong>).</p>
+    <p id="dfu-release-summary" class="note small"></p>
+    <div class="progress" id="dfu-progress" hidden>
+      <div class="bar" id="dfu-progress-bar" role="progressbar" aria-label="DFU firmware repair progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%"><span id="dfu-bar"></span></div>
+    </div>
+    <p id="dfu-stage" class="small dfu-stage" aria-live="polite" aria-atomic="true"></p>
+    <p id="dfu-status" class="status" role="status"></p>
+    <div id="dfu-fallback-help" class="dfu-fallback-help" hidden>
+      <h3 class="dfu-fallback-heading">Driver setup &amp; qFlipper fallback</h3>
+      <ul class="dfu-fallback-list">
+        <li><strong>Windows:</strong> If WebUSB cannot claim the DFU device, install the <strong>WinUSB</strong> driver for <em>STM32 BOOTLOADER</em> (<code>0483:DF11</code>) using <a href="https://zadig.akeo.ie/" target="_blank" rel="noopener">Zadig</a>.</li>
+        <li><strong>Linux:</strong> Add a udev rule for STM32 DFU access: <code>SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="df11", MODE="0666"</code> and reload udev.</li>
+        <li><strong>Option bytes / Core2 FUS recovery:</strong> Browser DFU flashes Internal Flash firmware only. If the Flipper still fails to boot or needs wireless FUS / option-byte repair, recover with <a href="https://flipperzero.one/update" target="_blank" rel="noopener">qFlipper</a>.</li>
+      </ul>
+    </div>
+    <pre id="dfu-log" class="dfu-log" tabindex="0" role="region" aria-label="DFU recovery log"></pre>
+    <div class="modal-actions dfu-modal-actions">
+      <button type="button" class="btn btn-sm" id="dfu-download-log">Download log</button>
+      <button type="button" class="btn btn-sm" id="dfu-retry" hidden>Retry</button>
+      <button type="button" class="btn primary btn-sm" id="dfu-start">Connect DFU &amp; Repair</button>
+      <button type="button" class="btn btn-sm" id="dfu-close">Close</button>
+    </div>
   </dialog>
 
   <dialog id="device-info-dialog" class="modal modal-wide" aria-labelledby="device-info-title">

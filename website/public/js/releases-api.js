@@ -96,6 +96,20 @@ async function fromGitHub(fetchFn, view) {
   return out;
 }
 
+async function loadAssetSha256(release, asset, fetchFn) {
+  if (!release || !asset?.name) return null;
+  if (asset.sha256) return asset.sha256;
+  if (releaseHasSums(release) === false) return null;
+  const res = await fetchFn(`/api/download/${encodeURIComponent(release.tag)}/SHA256SUMS`);
+  if (!res.ok) {
+    const why = (await res.json().catch(() => ({}))).error;
+    throw new Error(why || `HTTP ${res.status}`);
+  }
+  const sha = parseSums(await res.text())[asset.name] || null;
+  if (sha) asset.sha256 = sha;
+  return sha;
+}
+
 /**
  * Resolves the SHA-256 hex digest for a release's update package on demand.
  * Caches the resolved digest on release.package.sha256 in memory so repeated
@@ -104,17 +118,18 @@ async function fromGitHub(fetchFn, view) {
  * throws if SHA256SUMS is listed but can't be fetched.
  */
 export async function loadPackageSha256(release, fetchFn = (...a) => fetch(...a)) {
-  if (!release?.package) return null;
-  if (release.package.sha256) return release.package.sha256;
-  if (releaseHasSums(release) === false) return null;
-  const res = await fetchFn(`/api/download/${encodeURIComponent(release.tag)}/SHA256SUMS`);
-  if (!res.ok) {
-    const why = (await res.json().catch(() => ({}))).error;
-    throw new Error(why || `HTTP ${res.status}`);
-  }
-  const sha = parseSums(await res.text())[release.package.name] || null;
-  if (sha) release.package.sha256 = sha;
-  return sha;
+  return loadAssetSha256(release, release?.package, fetchFn);
+}
+
+/**
+ * Resolves the SHA-256 hex digest for a release's full DFU image on demand.
+ * Caches the resolved digest on release.dfu.sha256 in memory so repeated
+ * repair attempts skip redundant SHA256SUMS fetches. Returns null when the
+ * release has no DFU asset, no SHA256SUMS asset, or the file doesn't list
+ * this DFU image; throws if SHA256SUMS is listed but can't be fetched.
+ */
+export async function loadDfuSha256(release, fetchFn = (...a) => fetch(...a)) {
+  return loadAssetSha256(release, release?.dfu, fetchFn);
 }
 
 async function releaseNotesFromSite(tag, fetchFn) {

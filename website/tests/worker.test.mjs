@@ -3488,6 +3488,38 @@ test("non-200 JSON responses return public, max-age=0 and are not written to edg
   });
 });
 
+test("/api/releases?view=installer includes dfu metadata when flipper-z-f7-full-*.dfu is published", async () => {
+  const releasesWithDfu = [
+    {
+      ...RELEASES[0],
+      assets: [
+        ...RELEASES[0].assets,
+        {
+          name: "flipper-z-f7-full-flpw-002.dfu",
+          size: 1122334,
+          browser_download_url:
+            "https://github.com/calvingunther66/flipware/releases/download/flpw-002/flipper-z-f7-full-flpw-002.dfu",
+        },
+      ],
+    },
+  ];
+  await withFetch(
+    (url) => {
+      if (url.startsWith("https://api.github.com/")) return Response.json(releasesWithDfu);
+      return new Response("unexpected fetch", { status: 500 });
+    },
+    async () => {
+      const res = await call("/api/releases?view=installer");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.deepEqual(body.releases[0].dfu, {
+        name: "flipper-z-f7-full-flpw-002.dfu",
+        size: 1122334,
+      });
+    },
+  );
+});
+
 test("Object.hasOwn rejects prototype keys in selectAsset and /api/apps/download", async () => {
   const validName = "flipper-z-f7-update-flpw-003.tgz";
   const plainSums = { [validName]: SHA };

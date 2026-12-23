@@ -6,6 +6,7 @@
 
 export const REPO = "calvingunther66/flipware";
 export const PACKAGE_RE = /^flipper-z-f7-update-[A-Za-z0-9._-]+\.tgz$/;
+export const FULL_DFU_RE = /^flipper-z-f7-full-[A-Za-z0-9._-]+\.dfu$/;
 export const SHA256_DIGEST_RE = /^sha256:([0-9a-fA-F]{64})$/;
 
 /** Parse a GitHub release asset digest ("sha256:<64 hex>") into lowercase hex. */
@@ -64,6 +65,7 @@ export function classifyChannel(r) {
 export function trimRelease(r) {
   const assets = r.assets || [];
   const pkg = selectAsset(assets, PACKAGE_RE);
+  const dfu = selectAsset(assets, FULL_DFU_RE);
   return {
     tag: r.tag_name,
     name: r.name || r.tag_name,
@@ -73,6 +75,7 @@ export function trimRelease(r) {
     url: r.html_url,
     notes: (r.body || "").slice(0, 20000),
     package: pkg ? { name: pkg.name, size: pkg.size } : null,
+    dfu: dfu ? { name: dfu.name, size: dfu.size } : null,
     assets: assets.map((a) => {
       const sha256 = parseAssetDigest(a.digest);
       return {
@@ -89,6 +92,15 @@ export function trimRelease(r) {
 
 /** Keep only what the /update/ web installer reads from a trimmed release. */
 export function toInstallerRelease(r) {
+  const dfu =
+    r.dfu !== undefined
+      ? r.dfu
+      : Array.isArray(r.assets)
+        ? (() => {
+            const match = selectAsset(r.assets, FULL_DFU_RE);
+            return match ? { name: match.name, size: match.size } : null;
+          })()
+        : null;
   return {
     tag: r.tag,
     name: r.name,
@@ -96,6 +108,7 @@ export function toInstallerRelease(r) {
     channel: r.channel || classifyChannel(r),
     date: r.date,
     package: r.package,
+    ...(dfu ? { dfu } : {}),
     hasSums: Array.isArray(r.assets) ? r.assets.some((a) => a.name === "SHA256SUMS") : !!r.hasSums,
   };
 }
