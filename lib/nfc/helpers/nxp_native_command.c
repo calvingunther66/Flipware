@@ -79,7 +79,7 @@ Iso14443_4aError nxp_native_command_iso14443_4a_poller(
         size_t additional_frames = 0;
         while(*status_code == NXP_NATIVE_COMMAND_STATUS_ADDITIONAL_FRAME) {
             if(additional_frames >= NXP_NATIVE_COMMAND_MAX_ADDITIONAL_FRAMES) {
-                FURI_LOG_W(TAG, "Additional frame limit exceeded");
+                FURI_LOG_W(TAG, "Too many frames");
                 *status_code = NXP_NATIVE_COMMAND_STATUS_LENGTH_ERROR;
                 break;
             }

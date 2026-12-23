@@ -113,7 +113,8 @@ static NfcError nfc_process_hal_error(FuriHalNfcError error) {
     return ret;
 }
 
-static void nfc_trace_record(
+// Not inlined to save flash: it is called for every frame direction
+static __attribute__((noinline)) void nfc_trace_record(
     Nfc* instance,
     bool is_response,
     const uint8_t* data,
@@ -473,7 +474,7 @@ static NfcError nfc_poller_trx_state_machine(Nfc* instance, uint32_t fwt_fc) {
 static NfcError
     nfc_poller_copy_rx_bits(BitBuffer* rx_buffer, const uint8_t* data, size_t rx_bits) {
     if(rx_bits > bit_buffer_get_capacity_bytes(rx_buffer) * BITS_IN_BYTE) {
-        FURI_LOG_E(TAG, "RX frame of %zu bits does not fit the buffer", rx_bits);
+        FURI_LOG_E(TAG, "RX of %zu bits too long", rx_bits);
         return NfcErrorInternal;
     }
     bit_buffer_copy_bits(rx_buffer, data, rx_bits);
@@ -535,8 +536,7 @@ NfcError nfc_iso14443a_poller_trx_custom_parity(
         }
 
         if(rx_bytes > bit_buffer_get_capacity_bytes(rx_buffer)) {
-            FURI_LOG_E(
-                TAG, "Custom parity frame of %zu bits does not fit the buffer", instance->rx_bits);
+            FURI_LOG_E(TAG, "RX of %zu bits too long", instance->rx_bits);
             ret = NfcErrorInternal;
             break;
         }
