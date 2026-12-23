@@ -4602,3 +4602,123 @@ test("/update/ #maint-confirm-dialog preserves primary+btn-danger, traps Tab, di
   $("maint-confirm-ok").click();
   assert.equal(flipper.rebooted, null);
 });
+
+test("/update/ #connect stays focusable with aria-disabled and aria-busy across connecting, cancel, error, and manualDisconnect, and ignores re-entrant clicks", async () => {
+  let requestPortCalls = 0;
+  let openRelease = null;
+  let closeRelease = null;
+  let closeCalls = 0;
+  let mode = "cancel";
+
+  const proto = await loadProto();
+  const baseFlipper = new MockFlipper(proto);
+
+  function makeControlledPort() {
+    const base = fakePort(baseFlipper);
+    const origOpen = base.open.bind(base);
+    const origClose = base.close.bind(base);
+    base.open = async (...args) => {
+      if (mode === "open-error") {
+        await new Promise((resolve) => {
+          openRelease = resolve;
+        });
+        throw Object.assign(new Error("Port busy"), { name: "NetworkError" });
+      }
+      return origOpen(...args);
+    };
+    base.close = async (...args) => {
+      closeCalls++;
+      if (mode === "defer-close") {
+        await new Promise((resolve) => {
+          closeRelease = resolve;
+        });
+      }
+      return origClose(...args);
+    };
+    return base;
+  }
+
+  const { window, $ } = await openPage({
+    requestPort: async () => {
+      requestPortCalls++;
+      if (mode === "cancel") {
+        throw Object.assign(new Error("No port selected"), { name: "NotFoundError" });
+      }
+      return makeControlledPort();
+    },
+  });
+  const doc = window.document;
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+
+  const connectBtn = $("connect");
+
+  // 1. Canceling the Web Serial picker keeps focus on #connect with idle attributes.
+  connectBtn.focus();
+  assert.equal(doc.activeElement, connectBtn);
+  connectBtn.click();
+  await until(() => requestPortCalls === 1, "picker requested");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(doc.activeElement, connectBtn);
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), null);
+  assert.equal(connectBtn.getAttribute("aria-busy"), null);
+
+  // 2. During connecting: focus stays on #connect, ARIA busy/disabled are set, duplicate clicks are ignored, and error restores idle state.
+  mode = "open-error";
+  connectBtn.focus();
+  connectBtn.click();
+  await until(() => connectBtn.getAttribute("aria-busy") === "true", "connecting busy state");
+  assert.equal(
+    doc.activeElement,
+    connectBtn,
+    "focus must not drop to document.body while connecting",
+  );
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), "true");
+  assert.equal(connectBtn.getAttribute("aria-busy"), "true");
+  assert.equal($("connect-status").textContent, "Connecting…");
+
+  // Duplicate click while busy must be ignored.
+  connectBtn.click();
+  assert.equal(requestPortCalls, 2, "re-entrant click during connecting must be ignored");
+
+  openRelease();
+  await until(() => connectBtn.getAttribute("aria-busy") === null, "connecting error settled");
+  assert.equal(doc.activeElement, connectBtn, "focus remains on #connect after connect failure");
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), null);
+  assert.equal(connectBtn.getAttribute("aria-busy"), null);
+  assert.match($("connect-status").textContent, /busy or disconnected/i);
+
+  // 3. Connect successfully, then manualDisconnect keeps focus on #connect with busy/disabled attributes and ignores duplicate clicks.
+  mode = "defer-close";
+  connectBtn.focus();
+  connectBtn.click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+  assert.equal(connectBtn.textContent, "Disconnect");
+
+  connectBtn.focus();
+  assert.equal(doc.activeElement, connectBtn);
+  connectBtn.click();
+  await until(() => connectBtn.getAttribute("aria-busy") === "true", "disconnect busy state");
+  assert.equal(
+    doc.activeElement,
+    connectBtn,
+    "focus must not drop to document.body during manualDisconnect",
+  );
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), "true");
+  assert.equal(connectBtn.getAttribute("aria-busy"), "true");
+
+  // Duplicate click while disconnecting must be ignored.
+  connectBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(closeCalls, 1, "re-entrant click during manualDisconnect must be ignored");
+
+  closeRelease();
+  await until(() => $("connect-status").textContent === "Disconnected.", "manual disconnect done");
+  assert.equal(doc.activeElement, connectBtn, "focus stays on #connect after manualDisconnect");
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), null);
+  assert.equal(connectBtn.getAttribute("aria-busy"), null);
+});

@@ -27,6 +27,7 @@ tag with no section of its own fails the release job.
 ## Unreleased
 
 ### Fixed
+- Website `/update/` and `/cli/`: keep Connect and Disconnect buttons keyboard-focusable with `aria-disabled="true"` and `aria-busy="true"` during pending Web Serial handshakes and teardowns instead of dropping focus to `document.body`
 - Desktop: signing in from an enrolled computer now unlocks the Flipper while the first-boot slideshow is showing after an update, instead of reporting success and staying locked (#573)
 - Sub-GHz: Signal Settings now saves Edit Button changes to disk for static protocols and opens safely on static and RAW `.sub` files (ported from Unleashed `unlshd-096`)
 - NFC: hardened Type 4 Tag emulation `UPDATE BINARY` handling against partial NLEN header writes, zero-length writes, oversized NLEN allocations, and writes to read-only tags

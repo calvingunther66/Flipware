@@ -5,6 +5,7 @@ import { JSDOM } from "jsdom";
 import {
   transferFocus,
   setDisabledWithFocus,
+  setBusyButtonState,
   setHiddenWithFocus,
   captureFocusKey,
   restoreFocusKey,
@@ -502,4 +503,38 @@ test("createDialogFocus restores focus on native close event (Escape dismissal) 
   assert.equal(doc.activeElement, outside);
 
   window.close();
+});
+
+test("setBusyButtonState keeps focused buttons focusable with aria-disabled and aria-busy", () => {
+  const doc = makeDom(`
+    <button id="connect" type="button">Connect</button>
+    <button id="already-disabled" type="button" disabled>Disabled</button>
+  `);
+  const connect = doc.getElementById("connect");
+  const alreadyDisabled = doc.getElementById("already-disabled");
+
+  assert.equal(setBusyButtonState(null, true), false);
+
+  connect.focus();
+  assert.equal(doc.activeElement, connect);
+
+  // Busy state preserves native enabledness and focus while setting ARIA busy/disabled.
+  assert.equal(setBusyButtonState(connect, true), true);
+  assert.equal(connect.disabled, false);
+  assert.equal(connect.getAttribute("aria-disabled"), "true");
+  assert.equal(connect.getAttribute("aria-busy"), "true");
+  assert.equal(doc.activeElement, connect);
+
+  // Idle state clears both ARIA attributes and keeps focus intact.
+  assert.equal(setBusyButtonState(connect, false), false);
+  assert.equal(connect.disabled, false);
+  assert.equal(connect.getAttribute("aria-disabled"), null);
+  assert.equal(connect.getAttribute("aria-busy"), null);
+  assert.equal(doc.activeElement, connect);
+
+  // Clears pre-existing native disabled attribute when marking busy.
+  assert.equal(setBusyButtonState(alreadyDisabled, true), true);
+  assert.equal(alreadyDisabled.disabled, false);
+  assert.equal(alreadyDisabled.getAttribute("aria-disabled"), "true");
+  assert.equal(alreadyDisabled.getAttribute("aria-busy"), "true");
 });

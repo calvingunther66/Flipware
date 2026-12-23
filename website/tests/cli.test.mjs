@@ -1502,3 +1502,156 @@ test("/cli/ announces history clear, terminal clear, and log download outcomes v
   assert.equal(polite().textContent, "No terminal output to download.");
   assert.equal(actionStatus().textContent, "No terminal output to download.");
 });
+
+test("/cli/ #connect and #disconnect stay focusable with aria-disabled and aria-busy across reconnecting, cancel, connecting, error, and disconnect teardown", async () => {
+  let requestPortCalls = 0;
+  let reconnectOpenRelease = null;
+  let connectOpenRelease = null;
+  let closeRelease = null;
+  let closeCalls = 0;
+  let connectMode = "cancel";
+
+  const reconnectPort = createFakeSerialPort();
+  reconnectPort.open = async () => {
+    await new Promise((resolve) => {
+      reconnectOpenRelease = resolve;
+    });
+    throw Object.assign(new Error("Port busy"), { name: "NetworkError" });
+  };
+
+  function makeManualPort() {
+    const base = createFakeSerialPort((bytes, p) => {
+      if (bytes.length === 1 && bytes[0] === 0x01) {
+        setTimeout(() => p.emit("Flipper Zero\r\n>: "), 5);
+      }
+    });
+    const origOpen = base.open.bind(base);
+    const origClose = base.close.bind(base);
+    base.open = async (...args) => {
+      if (connectMode === "open-error") {
+        await new Promise((resolve) => {
+          connectOpenRelease = resolve;
+        });
+        throw Object.assign(new Error("Port busy"), { name: "NetworkError" });
+      }
+      return origOpen(...args);
+    };
+    base.close = async (...args) => {
+      closeCalls++;
+      if (connectMode === "defer-close") {
+        await new Promise((resolve) => {
+          closeRelease = resolve;
+        });
+      }
+      return origClose(...args);
+    };
+    return base;
+  }
+
+  const { window, $ } = await openCliPage({
+    knownPorts: () => [reconnectPort],
+    retryDelaysMs: [],
+    requestPortFn: async () => {
+      requestPortCalls++;
+      if (connectMode === "cancel") {
+        throw Object.assign(new Error("User cancelled"), { name: "NotFoundError" });
+      }
+      return makeManualPort();
+    },
+  });
+  const doc = window.document;
+  const connectBtn = $("connect");
+  const disconnectBtn = $("disconnect");
+
+  // 1. During auto-reconnect (reconnecting): #connect is focusable with aria-disabled + aria-busy and ignores clicks.
+  await until(() => connectBtn.getAttribute("aria-busy") === "true", "reconnecting busy state");
+  connectBtn.focus();
+  assert.equal(doc.activeElement, connectBtn);
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), "true");
+  assert.equal(connectBtn.getAttribute("aria-busy"), "true");
+  assert.equal($("connect-status").textContent, "Reconnecting to Flipper…");
+
+  connectBtn.click();
+  assert.equal(requestPortCalls, 0, "re-entrant click during reconnecting must be ignored");
+
+  reconnectOpenRelease();
+  await until(() => connectBtn.getAttribute("aria-busy") === null, "reconnecting finished");
+  assert.equal(doc.activeElement, connectBtn);
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), null);
+  assert.equal(connectBtn.getAttribute("aria-busy"), null);
+
+  // 2. Canceling the Web Serial picker leaves focus on #connect.
+  connectMode = "cancel";
+  connectBtn.focus();
+  connectBtn.click();
+  await until(() => requestPortCalls === 1, "picker cancel requested");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(doc.activeElement, connectBtn, "canceling picker must leave focus on #connect");
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), null);
+  assert.equal(connectBtn.getAttribute("aria-busy"), null);
+
+  // 3. During manual connecting: #connect keeps focus, exposes aria-disabled + aria-busy, ignores duplicate clicks, and preserves focus on error.
+  connectMode = "open-error";
+  connectBtn.focus();
+  connectBtn.click();
+  await until(() => connectBtn.getAttribute("aria-busy") === "true", "connecting busy state");
+  assert.equal(
+    doc.activeElement,
+    connectBtn,
+    "focus must not drop to document.body while connecting",
+  );
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), "true");
+  assert.equal(connectBtn.getAttribute("aria-busy"), "true");
+  assert.equal($("connect-status").textContent, "Connecting…");
+
+  connectBtn.click();
+  assert.equal(requestPortCalls, 2, "re-entrant click during connecting must be ignored");
+
+  connectOpenRelease();
+  await until(() => connectBtn.getAttribute("aria-busy") === null, "connecting error settled");
+  assert.equal(doc.activeElement, connectBtn, "focus stays on #connect after connect failure");
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), null);
+  assert.equal(connectBtn.getAttribute("aria-busy"), null);
+  assert.match($("connect-status").textContent, /busy or disconnected/i);
+
+  // 4. Connect, then disconnect teardown keeps focus off document.body with aria-disabled + aria-busy, ignores duplicate clicks, and moves focus to #connect.
+  connectMode = "defer-close";
+  connectBtn.focus();
+  connectBtn.click();
+  await until(() => !$("connected-bar").hidden, "connected");
+
+  disconnectBtn.focus();
+  assert.equal(doc.activeElement, disconnectBtn);
+  disconnectBtn.click();
+  await until(() => disconnectBtn.getAttribute("aria-busy") === "true", "disconnect busy state");
+  assert.equal(
+    doc.activeElement,
+    disconnectBtn,
+    "focus must stay on #disconnect (not document.body) during teardown",
+  );
+  assert.equal(disconnectBtn.disabled, false);
+  assert.equal(disconnectBtn.getAttribute("aria-disabled"), "true");
+  assert.equal(disconnectBtn.getAttribute("aria-busy"), "true");
+
+  disconnectBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(closeCalls, 1, "re-entrant click during disconnect teardown must be ignored");
+
+  closeRelease();
+  await until(() => $("connected-bar").hidden && !$("connect-bar").hidden, "disconnected");
+  assert.equal(
+    doc.activeElement,
+    connectBtn,
+    "focus transfers cleanly to #connect after disconnect",
+  );
+  assert.equal(connectBtn.disabled, false);
+  assert.equal(connectBtn.getAttribute("aria-disabled"), null);
+  assert.equal(connectBtn.getAttribute("aria-busy"), null);
+  assert.equal(disconnectBtn.getAttribute("aria-disabled"), null);
+  assert.equal(disconnectBtn.getAttribute("aria-busy"), null);
+});

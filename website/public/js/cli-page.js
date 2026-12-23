@@ -13,7 +13,7 @@ import {
   getCachedDeviceName,
   setCachedDeviceName,
 } from "./flipper/connection.js";
-import { transferFocus } from "./flipper/focus.js";
+import { transferFocus, setBusyButtonState } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
 import { initLogToolbar } from "./log-toolbar.js";
 import { Terminal } from "../vendor/xterm/xterm.mjs";
@@ -393,8 +393,8 @@ export function initCliPage(overrides = {}) {
     const downloadBtn = $("btn-download");
     const clearBtn = $("btn-clear");
 
-    connectBtn.disabled = state.busy;
-    disconnectBtn.disabled = state.busy;
+    setBusyButtonState(connectBtn, state.busy);
+    setBusyButtonState(disconnectBtn, state.busy);
 
     if (connected) {
       connectedBar.hidden = false;
@@ -695,14 +695,29 @@ export function initCliPage(overrides = {}) {
   });
 
   async function disconnect({ quiet = false, userInitiated = false, manual = userInitiated } = {}) {
-    await connection.disconnect({
-      manual,
-      reason: manual ? "manual" : quiet ? "teardown" : "teardown",
-    });
-    if (!quiet && !manual) setStatus("Disconnected.");
+    if (state.busy || $("disconnect")?.getAttribute("aria-disabled") === "true") return;
+    state.busy = true;
+    refreshControls();
+    try {
+      await connection.disconnect({
+        manual,
+        reason: manual ? "manual" : quiet ? "teardown" : "teardown",
+      });
+      if (!quiet && !manual) setStatus("Disconnected.");
+    } finally {
+      state.busy = false;
+      refreshControls();
+    }
   }
 
   async function connect() {
+    if (
+      state.busy ||
+      connection.connecting ||
+      $("connect")?.getAttribute("aria-disabled") === "true"
+    ) {
+      return false;
+    }
     setStatus("");
     const res = await connection.connect();
     if (res.ok || res.cancelled) return res.ok;
