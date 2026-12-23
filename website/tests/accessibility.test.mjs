@@ -332,6 +332,11 @@ test("scrollable tool regions are keyboard-focusable with named region landmarks
       url: "https://flipware-fw.dev/files/",
       selector: ".file-table-wrap",
     },
+    {
+      file: "update/index.html",
+      url: "https://flipware-fw.dev/update/",
+      selector: "#device-info-body",
+    },
   ];
 
   const logPages = [];
@@ -380,6 +385,11 @@ test("scrollable tool regions are keyboard-focusable with named region landmarks
     css,
     /\.app-detail-desc:focus-visible\b[^{]*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*2px;/,
     "style.css applies accent focus-visible outline to .app-detail-desc",
+  );
+  assert.match(
+    css,
+    /\.device-info-body:focus-visible\b[^{]*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*-2px;/,
+    "style.css applies inset accent focus-visible outline to .device-info-body",
   );
 });
 

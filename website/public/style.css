@@ -1853,6 +1853,10 @@ dialog.modal.live-screen-modal {
   flex-direction: column;
   gap: 18px;
 }
+.device-info-body:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .device-info-section {
   min-width: 0;
   margin: 0;
