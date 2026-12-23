@@ -138,6 +138,13 @@ SUBGHZ_LAZY_VIEW_GETTER(
     byte_input_alloc(),
     byte_input_get_view)
 SUBGHZ_LAZY_VIEW_GETTER(
+    subghz_get_number_input,
+    NumberInput,
+    number_input,
+    SubGhzViewIdNumberInput,
+    number_input_alloc(),
+    number_input_get_view)
+SUBGHZ_LAZY_VIEW_GETTER(
     subghz_get_widget,
     Widget,
     widget,
@@ -196,6 +203,7 @@ void subghz_release_lazy_view(SubGhz* subghz, SubGhzViewId view_id) {
         SUBGHZ_RELEASE_CASE(SubGhzViewIdPopup, popup, popup_free);
         SUBGHZ_RELEASE_CASE(SubGhzViewIdTextInput, text_input, text_input_free);
         SUBGHZ_RELEASE_CASE(SubGhzViewIdByteInput, byte_input, byte_input_free);
+        SUBGHZ_RELEASE_CASE(SubGhzViewIdNumberInput, number_input, number_input_free);
         SUBGHZ_RELEASE_CASE(SubGhzViewIdWidget, widget, widget_free);
         SUBGHZ_RELEASE_CASE(
             SubGhzViewIdVariableItemList, variable_item_list, variable_item_list_free);
@@ -271,20 +279,18 @@ SubGhz* subghz_alloc(bool alloc_for_tx_only) {
     size_t preset_count = subghz_setting_get_preset_count(setting);
     subghz_last_settings_load(subghz->last_settings, preset_count);
     if(!alloc_for_tx_only) {
-        // Make sure we select a frequency available in loaded setting configuration
+        // Keep a saved frequency if the active radio supports it; otherwise fall back to a setting preset
         uint32_t last_frequency = subghz->last_settings->frequency;
-        size_t count = subghz_setting_get_frequency_count(setting);
-        bool found_last = false;
-        bool found_default = false;
-        for(size_t i = 0; i < count; i++) {
-            uint32_t frequency = subghz_setting_get_frequency(setting, i);
-            if(frequency == last_frequency) {
-                found_last = true;
-                break;
+        if(!subghz_txrx_radio_device_is_frequency_valid(subghz->txrx, last_frequency)) {
+            size_t count = subghz_setting_get_frequency_count(setting);
+            bool found_default = false;
+            for(size_t i = 0; i < count; i++) {
+                if(subghz_setting_get_frequency(setting, i) ==
+                   SUBGHZ_LAST_SETTING_DEFAULT_FREQUENCY) {
+                    found_default = true;
+                    break;
+                }
             }
-            if(frequency == SUBGHZ_LAST_SETTING_DEFAULT_FREQUENCY) found_default = true;
-        }
-        if(!found_last) {
             if(found_default) {
                 last_frequency = SUBGHZ_LAST_SETTING_DEFAULT_FREQUENCY;
             } else if(count > 0) {
@@ -376,6 +382,7 @@ void subghz_free(SubGhz* subghz, bool alloc_for_tx_only) {
         SubGhzViewIdPopup,
         SubGhzViewIdTextInput,
         SubGhzViewIdByteInput,
+        SubGhzViewIdNumberInput,
         SubGhzViewIdWidget,
         SubGhzViewIdVariableItemList,
 #ifndef SUBGHZ_ADD_MANUALLY

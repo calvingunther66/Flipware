@@ -161,6 +161,11 @@ bool momentum_app_scene_interface_mainmenu_on_event(void* context, SceneManagerE
             }
             variable_item_set_current_value_index(item, app->mainmenu_app_index);
             variable_item_set_values_count(item, count);
+            with_view_model(
+                variable_item_list_get_view(app->var_item_list),
+                void* model,
+                { UNUSED(model); },
+                true);
             break;
         }
         case VarItemListIndexAddItem:

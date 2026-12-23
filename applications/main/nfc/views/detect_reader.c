@@ -1,4 +1,5 @@
 #include "detect_reader.h"
+#include "../nfc_settings.h"
 #include <assets_icons.h>
 #include <gui/elements.h>
 
@@ -14,6 +15,7 @@ typedef struct {
     uint16_t nonces;
     uint16_t nonces_max;
     DetectReaderState state;
+    MfClassicListenerPrngMode prng_mode;
     FuriString* uid_str;
 } DetectReaderViewModel;
 
@@ -39,6 +41,16 @@ static void detect_reader_draw_callback(Canvas* canvas, void* model) {
     }
 
     canvas_draw_str_aligned(canvas, 64, 0, AlignCenter, AlignTop, text);
+
+    if(m->prng_mode != MfClassicListenerPrngModeHard) {
+        canvas_set_font(canvas, FontSecondary);
+        snprintf(
+            text,
+            sizeof(text),
+            "PRNG: %s",
+            nfc_settings_get_mfc_prng_mode_short_name(m->prng_mode));
+        canvas_draw_str_aligned(canvas, 51, 12, AlignLeft, AlignTop, text);
+    }
 
     // Draw collected nonces
     if(m->state == DetectReaderStateStart) {
@@ -126,6 +138,7 @@ void detect_reader_reset(DetectReader* detect_reader) {
             model->nonces = 0;
             model->nonces_max = 0;
             model->state = DetectReaderStateStart;
+            model->prng_mode = MfClassicListenerPrngModeHard;
             furi_string_reset(model->uid_str);
         },
         false);
@@ -194,5 +207,14 @@ void detect_reader_set_uid(DetectReader* detect_reader, uint8_t* uid, uint8_t ui
                 furi_string_cat_printf(model->uid_str, " %02X", uid[i]);
             }
         },
+        true);
+}
+
+void detect_reader_set_prng_mode(DetectReader* detect_reader, MfClassicListenerPrngMode prng_mode) {
+    furi_assert(detect_reader);
+    with_view_model(
+        detect_reader->view,
+        DetectReaderViewModel * model,
+        { model->prng_mode = prng_mode; },
         true);
 }

@@ -76,6 +76,11 @@ enum LfRfidCustomEvent {
     LfRfidEventT5577ReadError,
     LfRfidEventT5577WriteOK,
     LfRfidEventT5577WriteError,
+    LfRfidEventT5577ClearProgress,
+    LfRfidEventT5577ClearOK,
+    LfRfidEventT5577ClearError,
+    LfRfidEventT5577SniffFound,
+    LfRfidEventT5577TestDone,
 };
 
 typedef enum {

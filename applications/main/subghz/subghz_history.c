@@ -41,6 +41,36 @@ struct SubGhzHistory {
     Rpc* rpc;
 };
 
+static void subghz_history_item_free(SubGhzHistoryItem* item) {
+    furi_string_free(item->item_str);
+    item->item_str = NULL;
+    if(item->preset) {
+        furi_string_free(item->preset->name);
+        free(item->preset);
+        item->preset = NULL;
+    }
+    flipper_format_free(item->flipper_string);
+    item->flipper_string = NULL;
+    item->type = 0;
+}
+
+typedef struct {
+    uint32_t hash_data;
+    const SubGhzProtocol* protocol;
+    bool occupied;
+} SubGhzHistoryDedupSlot;
+
+static size_t subghz_history_dedup_hash(uint32_t hash_data, const SubGhzProtocol* protocol) {
+    uint64_t proto_bits = (uint64_t)(uintptr_t)protocol;
+    uint32_t h = hash_data ^ (uint32_t)proto_bits ^ (uint32_t)(proto_bits >> 32);
+    h ^= h >> 16;
+    h *= 0x85ebca6bU;
+    h ^= h >> 13;
+    h *= 0xc2b2ae35U;
+    h ^= h >> 16;
+    return (size_t)h;
+}
+
 SubGhzHistory* subghz_history_alloc(void) {
     SubGhzHistory* instance = malloc(sizeof(SubGhzHistory));
     instance->tmp_string = furi_string_alloc();
@@ -55,11 +85,7 @@ void subghz_history_free(SubGhzHistory* instance) {
     furi_string_free(instance->tmp_string);
     for
         M_EACH(item, instance->history->data, SubGhzHistoryItemArray_t) {
-            furi_string_free(item->item_str);
-            furi_string_free(item->preset->name);
-            free(item->preset);
-            flipper_format_free(item->flipper_string);
-            item->type = 0;
+            subghz_history_item_free(item);
         }
     SubGhzHistoryItemArray_clear(instance->history->data);
     free(instance->history);
@@ -120,11 +146,7 @@ void subghz_history_reset(SubGhzHistory* instance) {
     furi_string_reset(instance->tmp_string);
     for
         M_EACH(item, instance->history->data, SubGhzHistoryItemArray_t) {
-            furi_string_free(item->item_str);
-            furi_string_free(item->preset->name);
-            free(item->preset);
-            flipper_format_free(item->flipper_string);
-            item->type = 0;
+            subghz_history_item_free(item);
         }
     SubGhzHistoryItemArray_reset(instance->history->data);
     instance->last_index_write = 0;
@@ -136,11 +158,7 @@ void subghz_history_delete_item(SubGhzHistory* instance, uint16_t idx) {
 
     if(idx < SubGhzHistoryItemArray_size(instance->history->data)) {
         SubGhzHistoryItem* item = SubGhzHistoryItemArray_get(instance->history->data, idx);
-        furi_string_free(item->item_str);
-        furi_string_free(item->preset->name);
-        free(item->preset);
-        flipper_format_free(item->flipper_string);
-        item->type = 0;
+        subghz_history_item_free(item);
         SubGhzHistoryItemArray_remove_v(instance->history->data, idx, idx + 1);
         instance->last_index_write--;
     }
@@ -340,24 +358,88 @@ bool subghz_history_add_to_history(
 void subghz_history_remove_duplicates(SubGhzHistory* instance) {
     furi_assert(instance);
 
-    SubGhzHistoryItemArray_it_t it;
-    SubGhzHistoryItemArray_it_last(it, instance->history->data);
-    while(!SubGhzHistoryItemArray_end_p(it)) {
-        SubGhzHistoryItem* i = SubGhzHistoryItemArray_ref(it);
+    size_t count = SubGhzHistoryItemArray_size(instance->history->data);
+    if(count <= 1) return;
 
-        SubGhzHistoryItemArray_it_t jt;
-        SubGhzHistoryItemArray_it_set(jt, it);
-        SubGhzHistoryItemArray_previous(jt);
-        while(!SubGhzHistoryItemArray_end_p(jt)) {
-            SubGhzHistoryItem* j = SubGhzHistoryItemArray_ref(jt);
-
-            if(j->hash_data == i->hash_data && j->protocol == i->protocol) {
-                subghz_history_delete_item(instance, jt->index);
-            }
-            SubGhzHistoryItemArray_previous(jt);
+    SubGhzHistoryDedupSlot* table = NULL;
+    size_t capacity = 16;
+    if(count <= (SIZE_MAX / 2)) {
+        size_t target = count * 2;
+        while(capacity < target && capacity <= (SIZE_MAX / 2)) {
+            capacity <<= 1;
         }
-        SubGhzHistoryItemArray_previous(it);
+        if(capacity >= target && capacity <= (SIZE_MAX / sizeof(SubGhzHistoryDedupSlot))) {
+            size_t table_bytes = capacity * sizeof(SubGhzHistoryDedupSlot);
+            size_t free_heap = memmgr_get_free_heap();
+            if(free_heap > SUBGHZ_HISTORY_FREE_HEAP &&
+               (free_heap - SUBGHZ_HISTORY_FREE_HEAP) >= table_bytes &&
+               // A failed allocation crashes, so one free block must hold the whole table
+               memmgr_heap_get_max_free_block() >= table_bytes + 64U) {
+                table = calloc(capacity, sizeof(SubGhzHistoryDedupSlot));
+            }
+        }
     }
+
+    if(table != NULL) {
+        size_t mask = capacity - 1;
+        for(size_t idx = count; idx > 0; idx--) {
+            SubGhzHistoryItem* item = SubGhzHistoryItemArray_get(instance->history->data, idx - 1);
+            size_t slot = subghz_history_dedup_hash(item->hash_data, item->protocol) & mask;
+            bool seen = false;
+            while(table[slot].occupied) {
+                if(table[slot].hash_data == item->hash_data &&
+                   table[slot].protocol == item->protocol) {
+                    seen = true;
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+            if(seen) {
+                subghz_history_item_free(item);
+            } else {
+                table[slot].hash_data = item->hash_data;
+                table[slot].protocol = item->protocol;
+                table[slot].occupied = true;
+            }
+        }
+        free(table);
+    } else {
+        // Low-heap fallback: zero-allocation in-place O(N^2) mark-and-free scan
+        for(size_t i_rev = count; i_rev > 0; i_rev--) {
+            size_t i = i_rev - 1;
+            SubGhzHistoryItem* item_i = SubGhzHistoryItemArray_get(instance->history->data, i);
+            if(item_i->item_str == NULL) continue;
+
+            for(size_t j_rev = i; j_rev > 0; j_rev--) {
+                size_t j = j_rev - 1;
+                SubGhzHistoryItem* item_j = SubGhzHistoryItemArray_get(instance->history->data, j);
+                if(item_j->item_str == NULL) continue;
+
+                if(item_j->hash_data == item_i->hash_data &&
+                   item_j->protocol == item_i->protocol) {
+                    subghz_history_item_free(item_j);
+                }
+            }
+        }
+    }
+
+    size_t write_idx = 0;
+    for(size_t read_idx = 0; read_idx < count; read_idx++) {
+        SubGhzHistoryItem* src = SubGhzHistoryItemArray_get(instance->history->data, read_idx);
+        if(src->item_str != NULL) {
+            if(write_idx != read_idx) {
+                SubGhzHistoryItem* dst =
+                    SubGhzHistoryItemArray_get(instance->history->data, write_idx);
+                *dst = *src;
+            }
+            write_idx++;
+        }
+    }
+
+    if(write_idx < count) {
+        SubGhzHistoryItemArray_remove_v(instance->history->data, write_idx, count);
+    }
+    instance->last_index_write = write_idx;
 }
 
 bool subghz_history_full(SubGhzHistory* instance) {

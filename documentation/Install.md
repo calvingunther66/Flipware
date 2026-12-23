@@ -13,7 +13,7 @@ Get the files from the [latest release](https://github.com/calvingunther66/Flipw
 | `flipper-z-f7-update-<tag>.zip` | Installing from the SD card, without a computer app |
 | `flipware-vgm-<tag>.uf2` | Video Game Module firmware for HDMI/USB desktop streaming and coprocessor offload (see [Install Video Game Module firmware](#install-video-game-module-firmware)) |
 | `flipper-z-f7-full-<tag>.dfu` | Recovery only, when the Flipper does not boot (see [If it goes wrong](#if-it-goes-wrong)) |
-| `flipper-z-f7-sdk-<tag>.zip` | Building apps against this release (API 88.3) |
+| `flipper-z-f7-sdk-<tag>.zip` | Building apps against this release (API 88.4) |
 | `catalog.json` and `*.fap` | Signed ABI-matched app catalog served at [flipware-fw.dev/apps](https://flipware-fw.dev/apps/) |
 | `SHA256SUMS` | Checking that a download is intact |
 
@@ -150,7 +150,7 @@ Flipware is built on Momentum, so this is the smoothest switch.
   place, so your lockscreen, menu, Sub-GHz and interface choices stay as they
   were. Settings that Flipware added start at their defaults.
 - **Asset packs carry over.** Packs in `SD/asset_packs` are read the same way.
-- **App compatibility (API 88.3).** Flipware uses **API 88.3**, whereas Momentum
+- **App compatibility (API 88.4).** Flipware uses **API 88.4**, whereas Momentum
   stays on API 87.1. Bundled apps are updated automatically, but third-party
   `.fap` apps built for Momentum 87.x will show an **"App Too Old"** warning on
   launch and fail to load if they use symbols removed in API 88.0 (such as the
@@ -178,14 +178,14 @@ other custom firmware.
   before the update and put back afterwards.
 - **A new menu.** Flipware has the Momentum interface: more settings, the lock
   screen with extra tiles, asset packs. Settings for these start at defaults.
-- **App compatibility (API 88.3).** Each `.fap` app is built for one API
+- **App compatibility (API 88.4).** Each `.fap` app is built for one API
   version, and the major number has to match the firmware's. Flipware is on
-  **API 88.3** (Momentum is on 87.1; the Official Firmware is on 88.5). Apps
+  **API 88.4** (Momentum is on 87.1; the Official Firmware is on 88.5). Apps
   built for an older major (87.x) show **"App Too Old"** and fail if they call
   removed symbols (such as the 94 Infrared remote button icons moved in API
   88.0; `mjs_*` exports were removed in 88.0 and restored in 88.3). Official
   Firmware apps built for API 88.5 may show **"App Too New"** or fail to map if
-  they call symbols added after 88.3. Bundled apps in the update work out of the
+  they call symbols added after 88.4. Bundled apps in the update work out of the
   box; install ABI-matched third-party apps from the
   [Flipware Apps catalog](https://flipware-fw.dev/apps/), or rebuild unlisted
   apps with `flipper-z-f7-sdk-<tag>.zip`.

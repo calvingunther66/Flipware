@@ -31,6 +31,7 @@ typedef enum {
     SubGhzCustomEventSceneSettingRemoveDuplicates,
     SubGhzCustomEventSceneSettingLock,
     SubGhzCustomEventSceneSettingResetToDefault,
+    SubGhzCustomEventSceneSettingFrequency,
     SubGhzCustomEventScenePlugins,
     SubGhzCustomEventScenePluginsChanged,
     SubGhzCustomEventScenePluginsToggle,
@@ -76,6 +77,9 @@ typedef enum {
     SubGhzCustomEventViewRepeaterStop,
 
     SubGhzCustomEventByteInputDone,
+    SubGhzCustomEventNumberInputDone,
+    SubGhzCustomEventNumberInputError,
+    SubGhzCustomEventNumberInputRetry,
 } SubGhzCustomEvent;
 
 typedef enum {

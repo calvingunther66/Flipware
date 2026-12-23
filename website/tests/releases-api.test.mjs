@@ -9,6 +9,7 @@ import {
   classifyChannel,
   directoryChannel,
   buildMobileInstallUrl,
+  buildCustomMobileInstallUrl,
   trimRelease,
   REPO,
 } from "../public/js/releases-api.js";
@@ -658,4 +659,19 @@ test("view=releases requests /api/releases?view=releases and applies matching pr
     "/api/releases?view=releases",
     `https://api.github.com/repos/${REPO}/releases?per_page=30`,
   ]);
+});
+
+test("buildCustomMobileInstallUrl builds Flipper Lab universal link for custom .tgz URLs", () => {
+  assert.equal(buildCustomMobileInstallUrl(""), "");
+  assert.equal(buildCustomMobileInstallUrl("   "), "");
+  assert.equal(
+    buildCustomMobileInstallUrl("https://example.com/custom.tgz"),
+    `https://lab.flipper.net/?url=${encodeURIComponent("https://example.com/custom.tgz")}&channel=custom`,
+  );
+  assert.equal(
+    buildCustomMobileInstallUrl("https://example.com/my-custom-fw.tgz", {
+      version: "my-custom-fw.tgz",
+    }),
+    `https://lab.flipper.net/?url=${encodeURIComponent("https://example.com/my-custom-fw.tgz")}&channel=custom&version=my-custom-fw.tgz`,
+  );
 });

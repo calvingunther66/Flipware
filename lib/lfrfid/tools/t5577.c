@@ -134,14 +134,17 @@ void t5577_write_with_mask(LFRFIDT5577* data, uint8_t page, bool with_pass, uint
     FURI_CRITICAL_ENTER();
 
     uint8_t mask = data->mask;
+    size_t blocks_total = (page == 0) ? T5577_BLOCKS_IN_PAGE_0 : T5577_BLOCKS_IN_PAGE_1;
 
-    size_t pages_total = (page == 0) ? T5577_BLOCKS_IN_PAGE_0 : T5577_BLOCKS_IN_PAGE_1;
-
-    for(size_t i = 0; i < pages_total; i++) {
-        bool need_to_write = mask & 1;
-        mask >>= 1;
-        if(!need_to_write) continue;
+    // On page 0, write data/password blocks (1..7) before configuration block 0
+    // so enabling PWD=1 or changing modulation cannot lock out subsequent writes.
+    size_t start_block = (page == 0) ? 1 : 0;
+    for(size_t i = start_block; i < blocks_total; i++) {
+        if(!(mask & (1U << i))) continue;
         t5577_write_block_pass(page, i, false, data->block[i], with_pass, password);
+    }
+    if(page == 0 && (mask & 1U)) {
+        t5577_write_block_pass(page, 0, false, data->block[0], with_pass, password);
     }
     t5577_write_reset();
     FURI_CRITICAL_EXIT();

@@ -16,6 +16,8 @@
 #include <gui/canvas.h>
 #include <gui/elements.h>
 #include <applications/main/subghz/helpers/subghz_receiver_row.c>
+#include <applications/main/subghz/subghz_history.c>
+#undef TAG
 #include <string.h>
 
 #define TAG "SubGhzTest"
@@ -1394,6 +1396,260 @@ MU_TEST(subghz_receiver_row_display_test) {
     furi_record_close(RECORD_GUI);
 }
 
+typedef struct {
+    SubGhzProtocolDecoderBase base;
+    uint32_t hash;
+    char label[24];
+} SubGhzTestHistoryDecoder;
+
+static uint32_t subghz_test_history_get_hash_data_long(void* context) {
+    SubGhzTestHistoryDecoder* dec = context;
+    return dec->hash;
+}
+
+static void subghz_test_history_get_string_brief(void* context, FuriString* output) {
+    SubGhzTestHistoryDecoder* dec = context;
+    furi_string_set(output, dec->label);
+}
+
+static SubGhzProtocolStatus subghz_test_history_serialize(
+    void* context,
+    FlipperFormat* flipper_format,
+    SubGhzRadioPreset* preset) {
+    UNUSED(context);
+    UNUSED(flipper_format);
+    UNUSED(preset);
+    return SubGhzProtocolStatusOk;
+}
+
+static const SubGhzProtocolDecoder subghz_test_history_decoder_vtable = {
+    .alloc = NULL,
+    .free = NULL,
+    .feed = NULL,
+    .reset = NULL,
+    .get_hash_data = NULL,
+    .get_hash_data_long = subghz_test_history_get_hash_data_long,
+    .serialize = subghz_test_history_serialize,
+    .deserialize = NULL,
+    .get_string = NULL,
+    .get_string_brief = subghz_test_history_get_string_brief,
+};
+
+static const SubGhzProtocol subghz_test_history_proto_a = {
+    .name = "TestProtoA",
+    .type = SubGhzProtocolTypeStatic,
+    .flag = SubGhzProtocolFlag_Decodable,
+    .decoder = &subghz_test_history_decoder_vtable,
+};
+
+static const SubGhzProtocol subghz_test_history_proto_b = {
+    .name = "TestProtoB",
+    .type = SubGhzProtocolTypeDynamic,
+    .flag = SubGhzProtocolFlag_Decodable,
+    .decoder = &subghz_test_history_decoder_vtable,
+};
+
+static bool subghz_test_history_add(
+    SubGhzHistory* history,
+    const SubGhzProtocol* protocol,
+    uint32_t hash,
+    const char* label) {
+    SubGhzTestHistoryDecoder dec = {
+        .base = {.protocol = protocol},
+        .hash = hash,
+    };
+    snprintf(dec.label, sizeof(dec.label), "%s", label);
+
+    SubGhzRadioPreset preset = {
+        .frequency = 433920000,
+        .name = furi_string_alloc_set("AM650"),
+    };
+
+    // Bypass the 600-tick live debounce so synthetic duplicate entries are always stored.
+    history->code_last_hash_data = hash ^ 1U;
+    history->last_update_timestamp = 0;
+
+    bool added = subghz_history_add_to_history(history, &dec, &preset);
+    furi_string_free(preset.name);
+    return added;
+}
+
+MU_TEST(subghz_history_dedup_test) {
+    size_t heap_before = memmgr_get_free_heap();
+
+    SubGhzHistory* history = subghz_history_alloc();
+    FuriString* item_str = furi_string_alloc();
+
+    // 1. Empty history
+    subghz_history_remove_duplicates(history);
+    mu_assert_int_eq(0, subghz_history_get_item(history));
+
+    // 2. Single item
+    mu_assert(
+        subghz_test_history_add(history, &subghz_test_history_proto_a, 0x11111111, "S0"),
+        "Add single item failed");
+    subghz_history_remove_duplicates(history);
+    mu_assert_int_eq(1, subghz_history_get_item(history));
+    mu_assert_int_eq(0x11111111, subghz_history_get_hash_data(history, 0));
+
+    // 3. All unique items preserve count and order
+    subghz_history_reset(history);
+    for(uint32_t i = 0; i < 10; i++) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "U%lu", (unsigned long)i);
+        mu_assert(
+            subghz_test_history_add(history, &subghz_test_history_proto_a, 0x1000U + i, buf),
+            "Add unique item failed");
+    }
+    subghz_history_remove_duplicates(history);
+    mu_assert_int_eq(10, subghz_history_get_item(history));
+    for(uint16_t i = 0; i < 10; i++) {
+        mu_assert_int_eq(0x1000U + i, subghz_history_get_hash_data(history, i));
+    }
+
+    // 4. Repeated (hash_data, protocol) pairs keep latest occurrence and relative order
+    subghz_history_reset(history);
+    mu_assert(
+        subghz_test_history_add(history, &subghz_test_history_proto_a, 0xAAAA, "A0"),
+        "Add A0 failed");
+    mu_assert(
+        subghz_test_history_add(history, &subghz_test_history_proto_a, 0xBBBB, "B0"),
+        "Add B0 failed");
+    mu_assert(
+        subghz_test_history_add(history, &subghz_test_history_proto_a, 0xAAAA, "A1"),
+        "Add A1 failed");
+    mu_assert(
+        subghz_test_history_add(history, &subghz_test_history_proto_a, 0xCCCC, "C0"),
+        "Add C0 failed");
+    mu_assert(
+        subghz_test_history_add(history, &subghz_test_history_proto_a, 0xBBBB, "B1"),
+        "Add B1 failed");
+    mu_assert(
+        subghz_test_history_add(history, &subghz_test_history_proto_a, 0xAAAA, "A2"),
+        "Add A2 failed");
+
+    subghz_history_remove_duplicates(history);
+    mu_assert_int_eq(3, subghz_history_get_item(history));
+
+    mu_assert_int_eq(0xCCCC, subghz_history_get_hash_data(history, 0));
+    mu_assert_int_eq(0, subghz_history_get_repeats(history, 0));
+    subghz_history_get_text_item_menu(history, item_str, 0);
+    mu_assert_string_eq("C0", furi_string_get_cstr(item_str));
+
+    mu_assert_int_eq(0xBBBB, subghz_history_get_hash_data(history, 1));
+    mu_assert_int_eq(1, subghz_history_get_repeats(history, 1));
+    subghz_history_get_text_item_menu(history, item_str, 1);
+    mu_assert_string_eq("B1", furi_string_get_cstr(item_str));
+
+    mu_assert_int_eq(0xAAAA, subghz_history_get_hash_data(history, 2));
+    mu_assert_int_eq(2, subghz_history_get_repeats(history, 2));
+    subghz_history_get_text_item_menu(history, item_str, 2);
+    mu_assert_string_eq("A2", furi_string_get_cstr(item_str));
+
+    // 5. Identical hash_data with different protocol pointers are kept independently
+    subghz_history_reset(history);
+    mu_assert(
+        subghz_test_history_add(history, &subghz_test_history_proto_a, 0x00000000, "A_zero_0"),
+        "Add A_zero_0 failed");
+    mu_assert(
+        subghz_test_history_add(history, &subghz_test_history_proto_b, 0x00000000, "B_zero_0"),
+        "Add B_zero_0 failed");
+    mu_assert(
+        subghz_test_history_add(history, &subghz_test_history_proto_a, 0xDEADBEEF, "A_dead_0"),
+        "Add A_dead_0 failed");
+    mu_assert(
+        subghz_test_history_add(history, &subghz_test_history_proto_b, 0xDEADBEEF, "B_dead_0"),
+        "Add B_dead_0 failed");
+    mu_assert(
+        subghz_test_history_add(history, &subghz_test_history_proto_a, 0x00000000, "A_zero_1"),
+        "Add A_zero_1 failed");
+    mu_assert(
+        subghz_test_history_add(history, &subghz_test_history_proto_b, 0xDEADBEEF, "B_dead_1"),
+        "Add B_dead_1 failed");
+
+    subghz_history_remove_duplicates(history);
+    mu_assert_int_eq(4, subghz_history_get_item(history));
+
+    mu_assert(
+        subghz_history_get_protocol(history, 0) == &subghz_test_history_proto_b,
+        "Expected ProtoB at idx 0");
+    mu_assert_int_eq(0x00000000, subghz_history_get_hash_data(history, 0));
+
+    mu_assert(
+        subghz_history_get_protocol(history, 1) == &subghz_test_history_proto_a,
+        "Expected ProtoA at idx 1");
+    mu_assert_int_eq(0xDEADBEEF, subghz_history_get_hash_data(history, 1));
+
+    mu_assert(
+        subghz_history_get_protocol(history, 2) == &subghz_test_history_proto_a,
+        "Expected ProtoA at idx 2");
+    mu_assert_int_eq(0x00000000, subghz_history_get_hash_data(history, 2));
+    mu_assert_int_eq(1, subghz_history_get_repeats(history, 2));
+
+    mu_assert(
+        subghz_history_get_protocol(history, 3) == &subghz_test_history_proto_b,
+        "Expected ProtoB at idx 3");
+    mu_assert_int_eq(0xDEADBEEF, subghz_history_get_hash_data(history, 3));
+    mu_assert_int_eq(1, subghz_history_get_repeats(history, 3));
+
+    furi_string_free(item_str);
+    subghz_history_free(history);
+
+    size_t heap_after = memmgr_get_free_heap();
+    mu_assert_int_eq(heap_before, heap_after);
+}
+
+MU_TEST(subghz_history_dedup_benchmark_test) {
+    size_t heap_before = memmgr_get_free_heap();
+    SubGhzHistory* history = subghz_history_alloc();
+
+    const uint16_t unique_keys = 16;
+    const uint16_t max_rounds = 10;
+    uint16_t rounds_added = 0;
+
+    for(uint16_t r = 0; r < max_rounds; r++) {
+        bool round_complete = true;
+        for(uint16_t k = 0; k < unique_keys; k++) {
+            char label[24];
+            snprintf(label, sizeof(label), "K%u_R%u", k, r);
+            const SubGhzProtocol* proto = (k & 1U) ? &subghz_test_history_proto_b :
+                                                     &subghz_test_history_proto_a;
+            if(!subghz_test_history_add(history, proto, 0x50000U + (k / 2U), label)) {
+                round_complete = false;
+                break;
+            }
+        }
+        if(!round_complete) break;
+        rounds_added++;
+    }
+
+    uint16_t total_before = subghz_history_get_item(history);
+    mu_assert(rounds_added >= 2, "Insufficient heap for dedup benchmark");
+
+    uint32_t start_tick = furi_get_tick();
+    subghz_history_remove_duplicates(history);
+    uint32_t elapsed_ticks = furi_get_tick() - start_tick;
+
+    uint16_t total_after = subghz_history_get_item(history);
+    FURI_LOG_I(
+        TAG,
+        "SubGhzHistory dedup benchmark: %u -> %u items in %lu ticks",
+        total_before,
+        total_after,
+        (unsigned long)elapsed_ticks);
+
+    mu_assert_int_eq(unique_keys, total_after);
+    if(total_before == (uint16_t)(unique_keys * rounds_added)) {
+        for(uint16_t k = 0; k < unique_keys; k++) {
+            mu_assert_int_eq(rounds_added - 1U, subghz_history_get_repeats(history, k));
+        }
+    }
+
+    subghz_history_free(history);
+    size_t heap_after = memmgr_get_free_heap();
+    mu_assert_int_eq(heap_before, heap_after);
+}
+
 MU_TEST(subghz_random_test) {
     mu_assert(subghz_decode_random_test(TEST_RANDOM_DIR_NAME), "Random test error\r\n");
 }
@@ -1490,6 +1746,8 @@ MU_TEST_SUITE(subghz) {
     MU_RUN_TEST(subghz_encoder_legrand_test);
 
     MU_RUN_TEST(subghz_receiver_row_display_test);
+    MU_RUN_TEST(subghz_history_dedup_test);
+    MU_RUN_TEST(subghz_history_dedup_benchmark_test);
     MU_RUN_TEST(subghz_random_test);
     subghz_test_deinit();
     // Run after subghz_test_deinit so plugins are not loaded twice in RAM simultaneously

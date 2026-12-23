@@ -144,6 +144,9 @@ NfcApp* nfc_app_alloc(void) {
     instance->file_name = furi_string_alloc();
     instance->emu_trace_mode = NfcTraceModeOff;
 
+    instance->settings = nfc_settings_alloc();
+    nfc_settings_load(instance->settings);
+
     return instance;
 }
 
@@ -243,6 +246,7 @@ void nfc_app_free(NfcApp* instance) {
     iso14443_3a_free(instance->iso14443_3a_edit_data);
     furi_string_free(instance->file_path);
     furi_string_free(instance->file_name);
+    nfc_settings_free(instance->settings);
 
     free(instance);
 }

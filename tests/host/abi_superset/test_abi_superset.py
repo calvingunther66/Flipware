@@ -28,7 +28,10 @@ class TestTargetApiSymbols(unittest.TestCase):
         version, symbols = check_abi_superset.load_api_symbols(
             ROOT / "targets" / "f7" / "api_symbols.csv"
         )
-        self.assertEqual(version, (88, 3))
+        self.assertEqual(version, (88, 4))
+
+        self.assertIn(("Function", "mf_classic_listener_set_prng_mode"), symbols)
+        self.assertIn(("Function", "nfc_listener_get_protocol_listener"), symbols)
 
         self.assertIn(("Function", "mf_desfire_send_chunks"), symbols)
         desfire = symbols[("Function", "mf_desfire_send_chunks")]
