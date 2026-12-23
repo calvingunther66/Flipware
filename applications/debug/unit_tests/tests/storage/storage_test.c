@@ -1242,8 +1242,11 @@ static FS_Error storage_alias_spy_stat(void* ctx, const char* path, FileInfo* fi
 static void storage_alias_spy_install(Storage* storage) {
     memset(&alias_stat_spy, 0, sizeof(alias_stat_spy));
     alias_stat_spy.orig_api = storage->storage[ST_EXT].fs_api;
-    alias_stat_spy.wrapped_api = *alias_stat_spy.orig_api;
-    alias_stat_spy.wrapped_api.common.stat = storage_alias_spy_stat;
+    // FS_Api members are const, so replace the stat pointer in a raw copy
+    FS_Error (*const spy_stat)(void*, const char*, FileInfo*) = storage_alias_spy_stat;
+    uint8_t* wrapped = (uint8_t*)&alias_stat_spy.wrapped_api;
+    memcpy(wrapped, alias_stat_spy.orig_api, sizeof(FS_Api));
+    memcpy(wrapped + offsetof(FS_Api, common.stat), &spy_stat, sizeof(spy_stat));
     storage->storage[ST_EXT].fs_api = &alias_stat_spy.wrapped_api;
 }
 
