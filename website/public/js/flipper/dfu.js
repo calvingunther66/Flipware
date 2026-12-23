@@ -14,7 +14,6 @@ export const DFU_USB_FILTER = Object.freeze({
 export const STM32WB55_FLASH_START = 0x08000000;
 export const STM32WB55_FLASH_END = 0x08100000;
 export const STM32WB55_PAGE_SIZE = 4096;
-export const DEFAULT_TRANSFER_SIZE = 2048;
 
 export const DFU_REQ = Object.freeze({
   DETACH: 0x00,
@@ -66,6 +65,9 @@ export const DFUSE_CMD = Object.freeze({
 
 const DFU_INTERFACE_CLASS = 0xfe;
 const DFU_INTERFACE_SUBCLASS = 0x01;
+const USB_GET_DESCRIPTOR = 0x06;
+const USB_CONFIG_DESCRIPTOR = 0x0200; // type CONFIGURATION, index 0
+const DFU_FUNCTIONAL_DESCRIPTOR_TYPE = 0x21;
 const MAX_POLL_TIMEOUT_MS = 5000;
 const MAX_POLL_ITERATIONS = 200;
 
@@ -363,6 +365,23 @@ function defaultStm32wb55Memory() {
   };
 }
 
+/**
+ * Finds wTransferSize in the DFU functional descriptor of a raw USB
+ * configuration descriptor. Returns null when there is none.
+ */
+export function parseDfuTransferSize(config) {
+  let offset = 0;
+  while (offset + 2 <= config.length) {
+    const length = config[offset];
+    if (length < 2 || offset + length > config.length) return null;
+    if (config[offset + 1] === DFU_FUNCTIONAL_DESCRIPTOR_TYPE && length >= 7) {
+      return config[offset + 5] | (config[offset + 6] << 8) || null;
+    }
+    offset += length;
+  }
+  return null;
+}
+
 function encodeAddressCommand(opcode, address) {
   const buf = new Uint8Array(5);
   buf[0] = opcode;
@@ -422,10 +441,7 @@ export function computeEraseSectors(memory, startAddr, endAddr) {
 }
 
 export class DfuSeDevice {
-  constructor(
-    usbDevice,
-    { transferSize = DEFAULT_TRANSFER_SIZE, maxRetries = 3, sleep = defaultSleep } = {},
-  ) {
+  constructor(usbDevice, { transferSize = null, maxRetries = 3, sleep = defaultSleep } = {}) {
     this.device = usbDevice;
     this.transferSize = transferSize;
     this.maxRetries = Math.max(1, maxRetries);
@@ -473,6 +489,7 @@ export class DfuSeDevice {
 
       const parsedMem = parseMemoryDescriptor(altZero?.interfaceName || "");
       this.memory = parsedMem || defaultStm32wb55Memory();
+      if (!this.transferSize) this.transferSize = await this.readTransferSize();
       await this.ensureIdle();
     } catch (err) {
       if (err instanceof DfuError) throw err;
@@ -487,6 +504,37 @@ export class DfuSeDevice {
         cause: err,
       });
     }
+  }
+
+  /**
+   * Reads the block size the bootloader works in. Block addresses are multiples
+   * of it, so a wrong guess would only show up after the flash is erased.
+   */
+  async readTransferSize() {
+    const read = async (length) => {
+      const res = await this.device.controlTransferIn(
+        {
+          requestType: "standard",
+          recipient: "device",
+          request: USB_GET_DESCRIPTOR,
+          value: USB_CONFIG_DESCRIPTOR,
+          index: 0,
+        },
+        length,
+      );
+      const dv = res?.data;
+      return dv ? new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength) : new Uint8Array(0);
+    };
+    const header = await read(4);
+    const total = header.length >= 4 ? header[2] | (header[3] << 8) : 0;
+    const size = total ? parseDfuTransferSize(await read(total)) : null;
+    if (!size) {
+      throw new DfuError(
+        "The bootloader didn't report its DFU transfer size. Nothing was erased; use qFlipper instead.",
+        { code: "unsupported_target" },
+      );
+    }
+    return size;
   }
 
   async close() {
@@ -843,7 +891,9 @@ export class DfuSeDevice {
       await this.ensureIdle();
       await this.setAddress(startAddress);
       await this.download(0, new Uint8Array(0));
-      await this.getStatus();
+      // This request starts the reboot. The STM32WB55 bootloader answers it with an error even
+      // when it worked (qFlipper ignores it too), so the wait for the OS decides the outcome.
+      await this.getStatus().catch(() => {});
     } catch (err) {
       if (isExpectedDisconnectError(err)) {
         if (onLog) onLog("info", "DFU: device disconnected while rebooting into OS (expected)");

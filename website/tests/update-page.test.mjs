@@ -4256,6 +4256,15 @@ function createFakeWebUsbDfuDevice() {
       return { status: "ok", bytesWritten: bytes.length };
     },
     async controlTransferIn(setup, length) {
+      if (setup.requestType === "standard") {
+        // Configuration, interface, and DFU functional descriptors
+        const config = [9, 2, 27, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xfe, 1, 2, 0];
+        config.push(9, 0x21, 0x0b, 0xff, 0, 0x00, 0x08, 0x1a, 0x01);
+        return {
+          status: "ok",
+          data: new DataView(new Uint8Array(config).buffer, 0, Math.min(length, 27)),
+        };
+      }
       if (setup.request === DFU_REQ.GETSTATUS) {
         if (state === DFU_STATE.DFU_MANIFEST_SYNC) {
           const err = new Error("device disconnected");

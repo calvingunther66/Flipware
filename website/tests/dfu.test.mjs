@@ -113,6 +113,7 @@ function createMockDfuUsbDevice({
   failWriteOnceAtBlock = null,
   corruptVerifyByteAt = null,
   disconnectOnLeave = true,
+  stallOnLeave = false,
   initialState = DFU_STATE.DFU_IDLE,
 } = {}) {
   const flash = new Map(); // byte address -> byte value
@@ -233,11 +234,21 @@ function createMockDfuUsbDevice({
       return { status: "ok", bytesWritten: bytes.length };
     },
     async controlTransferIn(setup, length) {
+      if (setup.requestType === "standard") {
+        // Configuration, interface, and DFU functional descriptors
+        const config = [9, 2, 27, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xfe, 1, 2, 0];
+        config.push(9, 0x21, 0x0b, 0xff, 0, transferSize & 0xff, transferSize >> 8, 0x1a, 0x01);
+        return {
+          status: "ok",
+          data: new DataView(new Uint8Array(config).buffer, 0, Math.min(length, 27)),
+        };
+      }
       ops.push({ dir: "in", request: setup.request, value: setup.value, length });
 
       if (setup.request === DFU_REQ.GETSTATUS) {
         if (state === DFU_STATE.DFU_MANIFEST_SYNC) {
           state = DFU_STATE.DFU_MANIFEST;
+          if (stallOnLeave) return { status: "stall" };
           if (disconnectOnLeave) {
             const err = new Error("The device was disconnected.");
             err.name = "NetworkError";
@@ -534,4 +545,42 @@ test("WebUSB discovery helpers filter for STM32 DFU VID/PID and describeDfuError
   const describedCancel = describeDfuError(cancelErr);
   assert.equal(describedCancel.cancelled, true);
   assert.equal(describedCancel.showDriverHelp, false);
+});
+
+for (const transferSize of [1024, 2048]) {
+  test(`DfuSeDevice writes in the ${transferSize}-byte blocks the bootloader reports and accepts a stalled leave`, async () => {
+    const firmware = Uint8Array.from({ length: 5000 }, (_, i) => (i * 7) & 0xff);
+    const parsed = parseDfuFile(
+      buildDfuImage({
+        targets: [
+          {
+            altSetting: 0,
+            name: "Internal Flash",
+            elements: [{ address: STM32WB55_FLASH_START, data: firmware }],
+          },
+        ],
+      }),
+    );
+    const mock = createMockDfuUsbDevice({ transferSize, stallOnLeave: true });
+    const dfu = new DfuSeDevice(mock.device, { sleep: async () => {} });
+    await dfu.open();
+    await dfu.flash(parsed, { verify: true });
+    await dfu.leave();
+    assert.equal(mock.writeBlocks[0].length, transferSize);
+    assert.equal(mock.writeBlocks.length, Math.ceil(firmware.length / transferSize));
+    for (let i = 0; i < firmware.length; i++) {
+      assert.equal(mock.flash.get(STM32WB55_FLASH_START + i), firmware[i]);
+    }
+    assert.equal(mock.hasLeft(), true);
+  });
+}
+
+test("DfuSeDevice refuses to start when the bootloader reports no transfer size", async () => {
+  const mock = createMockDfuUsbDevice({ transferSize: 0 });
+  const dfu = new DfuSeDevice(mock.device, { sleep: async () => {} });
+  await assert.rejects(
+    () => dfu.open(),
+    (err) => err instanceof DfuError && /Nothing was erased/.test(err.message),
+  );
+  assert.equal(mock.erasedSectors.length, 0);
 });
