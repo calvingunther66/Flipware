@@ -405,13 +405,18 @@ static int32_t infrared_scene_universal_common_task_callback(void* context) {
     return error;
 }
 
-static void infrared_scene_universal_common_on_enter(void* context) {
+static void infrared_scene_universal_common_on_enter(void* context, bool is_returning) {
     InfraredApp* infrared = context;
     view_set_orientation(view_stack_get_view(infrared->view_stack), ViewOrientationVertical);
     view_stack_add_view(infrared->view_stack, button_panel_get_view(infrared->button_panel));
 
-    // Load universal remote data in background
-    infrared_blocking_task_start(infrared, infrared_scene_universal_common_task_callback);
+    if(is_returning) {
+        view_dispatcher_switch_to_view(infrared->view_dispatcher, InfraredViewStack);
+        infrared_scene_universal_common_restore_paused_sweep(infrared);
+    } else {
+        // Load universal remote data in background
+        infrared_blocking_task_start(infrared, infrared_scene_universal_common_task_callback);
+    }
 }
 
 static void infrared_scene_universal_common_handle_popup_input(
@@ -473,12 +478,15 @@ static void infrared_scene_universal_common_handle_popup_input(
     case InfraredProgressViewInputSave: {
         InfraredSceneState scene_state = {
             .packed_value = scene_manager_get_scene_state(scene_manager, scene_id)};
-        // Copy the signal and its name out before leaving: the brute force owns the open
-        // database file, and it is torn down on the way to the save menu.
+        // Copy the signal and its name out before closing the database file handle so the
+        // save flow can write to SD without contending with an open library file. Keep the
+        // loaded brute force dictionary and paused sweep cursor intact for return.
         if(infrared_brute_force_load_signal(
                brute_force, scene_state.signal_index, infrared->current_signal)) {
             infrared_text_store_set(
                 infrared, 1, "%s", infrared_brute_force_get_current_record_name(brute_force));
+            infrared->app_state.universal_sweep.signal_index = scene_state.signal_index;
+            infrared->app_state.universal_sweep.preserve_brute_force = true;
             infrared_brute_force_stop(brute_force);
             infrared_scene_universal_common_hide_popup(infrared);
             scene_manager_next_scene(scene_manager, InfraredSceneUniversalSave);
@@ -550,6 +558,10 @@ bool infrared_scene_universal_common_on_event(void* context, SceneManagerEvent e
             if(event_type == InfraredCustomEventTypeButtonSelected) {
                 uint32_t record_count;
                 if(infrared_brute_force_start(brute_force, event_value, &record_count)) {
+                    infrared->app_state.universal_sweep.preserve_brute_force = false;
+                    infrared->app_state.universal_sweep.button_index = event_value;
+                    infrared->app_state.universal_sweep.signal_index = 0;
+                    infrared->app_state.universal_sweep.record_count = record_count;
                     scene_manager_set_scene_state(infrared->scene_manager, scene_id, 0);
                     dolphin_deed(DolphinDeedIrSend);
                     infrared_scene_universal_common_show_popup(infrared, record_count);
@@ -592,7 +604,45 @@ void infrared_scene_universal_common_return(void* context) {
 
     if(!scene_manager_search_and_switch_to_previous_scene_one_of(
            scene_manager, universal_scenes, COUNT_OF(universal_scenes))) {
+        infrared->app_state.universal_sweep.preserve_brute_force = false;
+        infrared_brute_force_reset(infrared->brute_force);
         scene_manager_search_and_switch_to_previous_scene(scene_manager, InfraredSceneUniversal);
+    }
+}
+
+void infrared_scene_universal_common_restore_paused_sweep(void* context) {
+    InfraredApp* infrared = context;
+    InfraredBruteForce* brute_force = infrared->brute_force;
+    SceneManager* scene_manager = infrared->scene_manager;
+    InfraredUniversalSweepState* sweep = &infrared->app_state.universal_sweep;
+    uint32_t scene_id = scene_manager_get_current_scene(scene_manager);
+
+    sweep->preserve_brute_force = false;
+
+    uint32_t record_count = 0;
+    if(infrared_brute_force_start(brute_force, sweep->button_index, &record_count)) {
+        uint16_t signal_index = sweep->signal_index;
+        if(signal_index >= record_count) {
+            signal_index = record_count - 1;
+        }
+        sweep->record_count = record_count;
+
+        InfraredSceneState scene_state = {
+            .is_paused = true,
+            .signal_index = signal_index,
+        };
+        scene_manager_set_scene_state(scene_manager, scene_id, scene_state.packed_value);
+
+        ViewStack* view_stack = infrared->view_stack;
+        InfraredProgressView* progress = infrared->progress;
+        infrared_progress_view_set_progress_total(progress, record_count);
+        infrared_progress_view_set_progress(progress, signal_index + 1);
+        infrared_progress_view_set_paused(progress, true);
+        infrared_progress_view_set_input_callback(
+            progress, infrared_scene_universal_common_progress_input_callback, infrared);
+        view_stack_add_view(view_stack, infrared_progress_view_get_view(progress));
+    } else {
+        scene_manager_next_scene(scene_manager, InfraredSceneErrorDatabases);
     }
 }
 
@@ -600,7 +650,9 @@ static void infrared_scene_universal_common_on_exit(void* context) {
     InfraredApp* infrared = context;
     ButtonPanel* button_panel = infrared->button_panel;
     view_stack_remove_view(infrared->view_stack, button_panel_get_view(button_panel));
-    infrared_brute_force_reset(infrared->brute_force);
+    if(!infrared->app_state.universal_sweep.preserve_brute_force) {
+        infrared_brute_force_reset(infrared->brute_force);
+    }
     button_panel_reset(button_panel);
 }
 
@@ -609,12 +661,22 @@ void infrared_scene_universal_remote_on_enter(void* context) {
     ButtonPanel* button_panel = infrared->button_panel;
     InfraredBruteForce* brute_force = infrared->brute_force;
 
+    const bool is_returning =
+        scene_manager_get_scene_state(infrared->scene_manager, InfraredSceneUniversalRemote) ==
+            INFRARED_SCENE_UNIVERSAL_STATE_RETURNING &&
+        infrared->app_state.universal_sweep.preserve_brute_force &&
+        infrared_brute_force_get_button_count(brute_force) > 0;
+    scene_manager_set_scene_state(infrared->scene_manager, InfraredSceneUniversalRemote, 0);
+
     const uint32_t remote_index =
         scene_manager_get_scene_state(infrared->scene_manager, InfraredSceneUniversal);
     furi_check(remote_index < COUNT_OF(universal_remotes));
     const InfraredUniversalRemoteDesc* remote = &universal_remotes[remote_index];
 
-    infrared_brute_force_set_db_filename(brute_force, remote->db_filename);
+    if(!is_returning) {
+        infrared->app_state.universal_sweep.preserve_brute_force = false;
+        infrared_brute_force_set_db_filename(brute_force, remote->db_filename);
+    }
     button_panel_reserve(button_panel, remote->reserve_x, remote->reserve_y);
 
     const bool is_metric = (furi_hal_rtc_get_locale_units() == FuriHalRtcLocaleUnitsMetric);
@@ -635,7 +697,9 @@ void infrared_scene_universal_remote_on_enter(void* context) {
             icon_selected,
             infrared_scene_universal_common_item_callback,
             context);
-        infrared_brute_force_add_record(brute_force, i, btn->record_name);
+        if(!is_returning) {
+            infrared_brute_force_add_record(brute_force, i, btn->record_name);
+        }
     }
 
     for(size_t i = 0; i < remote->icon_count; i++) {
@@ -650,7 +714,7 @@ void infrared_scene_universal_remote_on_enter(void* context) {
         remote->header_font,
         remote->header_label);
 
-    infrared_scene_universal_common_on_enter(context);
+    infrared_scene_universal_common_on_enter(context, is_returning);
 }
 
 bool infrared_scene_universal_remote_on_event(void* context, SceneManagerEvent event) {
