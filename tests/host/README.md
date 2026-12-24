@@ -48,6 +48,7 @@ and runs one test; a non-zero exit means it failed.
 | `js_storage_read_directory` | Hoisted volume `storage_common_timestamp` and error-path `storage_file_free` cleanup in `js_storage.c`: `FileInfo[]` payload parity, IPC reduction (`2N + 3` -> `N + 4`), empty/missing directory handling, and timestamp-error handle cleanup (ASan and UBSan) |
 | `js_gui_icon_fxbm` | FXBM header bounds, integer underflow/overflow rejection, dimension vs. frame-size validation, `malloc` `NULL` handling, truncated reads, and valid icon loading in `applications/system/js_app/modules/js_gui/icon.c` (ASan and UBSan) |
 | `dfu_file_bounds` | Overflow-safe DFU element bounds, remaining-payload validation, zero-length and boundary-end elements, and non-wrapping out-of-range skip preservation in `lib/update_util/dfu_file.c` (ASan and UBSan) |
+| `lfrfid_raw_file` | `max_buffer_size` zero and 16 KiB upper-bound validation, zero-allocation rejection, repeated header re-read cleanup, and OOM handling in `lib/lfrfid/lfrfid_raw_file.c` (ASan and UBSan) |
 | `storage_alias_cache` | Mount-scoped `/int` and `/data` alias directory gating and caching in `storage_processing.c`: `create_folders == false` skip on read-only commands, per-mount `mount_generation` invalidation on unmount/remount/format/hot-plug, case-insensitive trailing-slash invalidation on remove/rename, failure non-caching, and before/after `f_stat` call count verification (ASan and UBSan) |
 
 Run them all with `./fbt test_host` (`ARGS="host_auth"` for one) or
