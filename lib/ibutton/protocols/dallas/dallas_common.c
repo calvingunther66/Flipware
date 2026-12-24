@@ -1,7 +1,10 @@
 #include "dallas_common.h"
 
+#include <stddef.h>
+
 #include <core/common_defines.h>
 #include <one_wire/maxim_crc.h>
+#include <toolbox/pretty_format.h>
 
 #define BITS_IN_BYTE 8U
 
@@ -19,9 +22,14 @@
 #define DALLAS_COMMON_BRIEF_HEAD_COUNT 4U
 #define DALLAS_COMMON_BRIEF_TAIL_COUNT 3U
 
-#define BITS_IN_BYTE 8U
+#define DALLAS_COMMON_DATA_BYTE_COUNT 4U
+
 #define BITS_IN_KBIT 1024U
 #define BITS_IN_MBIT (BITS_IN_KBIT * 1024U)
+
+_Static_assert(
+    offsetof(DallasCommonRomProtocolData, rom_data) == 0,
+    "DallasCommonRomProtocolData.rom_data must be at offset 0");
 
 bool dallas_common_skip_rom(OneWireHost* host) {
     onewire_host_write(host, DALLAS_COMMON_CMD_SKIP_ROM);
@@ -200,6 +208,42 @@ bool dallas_common_load_rom_data(
     }
 }
 
+bool dallas_common_save_mem_data(
+    FlipperFormat* ff,
+    const DallasCommonRomData* rom_data,
+    const char* mem_key,
+    const uint8_t* mem_data,
+    size_t mem_size) {
+    bool success = false;
+
+    do {
+        if(!dallas_common_save_rom_data(ff, rom_data)) break;
+        if(!flipper_format_write_hex(ff, mem_key, mem_data, mem_size)) break;
+        success = true;
+    } while(false);
+
+    return success;
+}
+
+bool dallas_common_load_mem_data(
+    FlipperFormat* ff,
+    uint32_t format_version,
+    DallasCommonRomData* rom_data,
+    const char* mem_key,
+    uint8_t* mem_data,
+    size_t mem_size) {
+    bool success = false;
+
+    do {
+        if(format_version < 2) break;
+        if(!dallas_common_load_rom_data(ff, format_version, rom_data)) break;
+        if(!flipper_format_read_hex(ff, mem_key, mem_data, mem_size)) break;
+        success = true;
+    } while(false);
+
+    return success;
+}
+
 bool dallas_common_is_valid_crc(const DallasCommonRomData* rom_data) {
     const uint8_t crc_calculated =
         maxim_crc8(rom_data->bytes, sizeof(DallasCommonRomData) - 1, MAXIM_CRC8_INIT);
@@ -215,6 +259,13 @@ void dallas_common_render_uid(FuriString* result, const DallasCommonRomData* rom
     }
 }
 
+void dallas_common_render_mem_data(FuriString* result, const uint8_t* mem_data, size_t mem_size) {
+    furi_string_cat_printf(result, "\e#Memory Data\n--------------------\n");
+
+    pretty_format_bytes_hex_canonical(
+        result, DALLAS_COMMON_DATA_BYTE_COUNT, PRETTY_FORMAT_FONT_MONOSPACE, mem_data, mem_size);
+}
+
 void dallas_common_render_brief_data(
     FuriString* result,
     const DallasCommonRomData* rom_data,
@@ -223,10 +274,7 @@ void dallas_common_render_brief_data(
     const char* mem_name) {
     UNUSED(mem_data);
 
-    furi_string_cat_printf(result, "ID: ");
-    for(size_t i = 0; i < sizeof(rom_data->bytes); ++i) {
-        furi_string_cat_printf(result, "%02X ", rom_data->bytes[i]);
-    }
+    dallas_common_render_uid(result, rom_data);
     furi_string_cat_printf(result, "\nFamily Code: %02X\n", rom_data->bytes[0]);
 
     const char* size_prefix = "";
@@ -264,4 +312,215 @@ void dallas_common_apply_edits(DallasCommonRomData* rom_data, uint8_t family_cod
     const uint8_t crc =
         maxim_crc8(rom_data->bytes, sizeof(DallasCommonRomData) - 1, MAXIM_CRC8_INIT);
     rom_data->fields.checksum = crc;
+}
+
+bool dallas_common_rom_read(OneWireHost* host, iButtonProtocolData* protocol_data) {
+    DallasCommonRomData* rom_data = protocol_data;
+    return onewire_host_reset(host) && dallas_common_read_rom(host, rom_data);
+}
+
+static bool dallas_common_rom_reset_callback(bool is_short, void* context) {
+    furi_assert(context);
+    DallasCommonRomProtocolData* data = context;
+    if(!is_short) {
+        onewire_slave_set_overdrive(data->bus, is_short);
+    }
+    return !is_short;
+}
+
+static bool dallas_common_rom_command_callback(
+    uint8_t command,
+    DallasCommonRomProtocolData* data,
+    bool support_legacy_read_rom) {
+    furi_assert(data);
+    OneWireSlave* bus = data->bus;
+
+    switch(command) {
+    case DALLAS_COMMON_CMD_SEARCH_ROM:
+        dallas_common_emulate_search_rom(bus, &data->rom_data);
+        break;
+    case DALLAS_COMMON_CMD_READ_ROM:
+        dallas_common_emulate_read_rom(bus, &data->rom_data);
+        break;
+    case DALLAS_COMMON_CMD_LEGACY_READ_ROM:
+        if(support_legacy_read_rom) {
+            dallas_common_emulate_read_rom(bus, &data->rom_data);
+        }
+        break;
+    default:
+        break;
+    }
+
+    // No support for multiple consecutive commands
+    return false;
+}
+
+static bool dallas_common_rom_command_callback_standard(uint8_t command, void* context) {
+    return dallas_common_rom_command_callback(command, context, false);
+}
+
+static bool dallas_common_rom_command_callback_legacy(uint8_t command, void* context) {
+    return dallas_common_rom_command_callback(command, context, true);
+}
+
+void dallas_common_rom_emulate(
+    OneWireSlave* bus,
+    iButtonProtocolData* protocol_data,
+    bool support_legacy_read_rom) {
+    DallasCommonRomProtocolData* data = protocol_data;
+    data->bus = bus;
+
+    onewire_slave_set_reset_callback(bus, dallas_common_rom_reset_callback, protocol_data);
+    onewire_slave_set_command_callback(
+        bus,
+        support_legacy_read_rom ? dallas_common_rom_command_callback_legacy :
+                                  dallas_common_rom_command_callback_standard,
+        protocol_data);
+}
+
+void dallas_common_rom_emulate_standard(OneWireSlave* bus, iButtonProtocolData* protocol_data) {
+    dallas_common_rom_emulate(bus, protocol_data, false);
+}
+
+void dallas_common_rom_emulate_legacy(OneWireSlave* bus, iButtonProtocolData* protocol_data) {
+    dallas_common_rom_emulate(bus, protocol_data, true);
+}
+
+bool dallas_common_rom_save(FlipperFormat* ff, const iButtonProtocolData* protocol_data) {
+    const DallasCommonRomData* rom_data = protocol_data;
+    return dallas_common_save_rom_data(ff, rom_data);
+}
+
+bool dallas_common_rom_load(
+    FlipperFormat* ff,
+    uint32_t format_version,
+    iButtonProtocolData* protocol_data) {
+    DallasCommonRomData* rom_data = protocol_data;
+    return dallas_common_load_rom_data(ff, format_version, rom_data);
+}
+
+void dallas_common_rom_render_uid(FuriString* result, const iButtonProtocolData* protocol_data) {
+    const DallasCommonRomData* rom_data = protocol_data;
+    dallas_common_render_uid(result, rom_data);
+}
+
+void dallas_common_rom_render_brief_data(
+    FuriString* result,
+    const iButtonProtocolData* protocol_data) {
+    const DallasCommonRomData* rom_data = protocol_data;
+
+    dallas_common_render_uid(result, rom_data);
+    furi_string_cat_printf(result, "\nFamily Code: %02X\n", rom_data->bytes[0]);
+}
+
+void dallas_common_rom_render_error(FuriString* result, const iButtonProtocolData* protocol_data) {
+    const DallasCommonRomData* rom_data = protocol_data;
+
+    if(!dallas_common_is_valid_crc(rom_data)) {
+        dallas_common_render_crc_error(result, rom_data);
+    }
+}
+
+bool dallas_common_rom_is_valid(const iButtonProtocolData* protocol_data) {
+    const DallasCommonRomData* rom_data = protocol_data;
+    return dallas_common_is_valid_crc(rom_data);
+}
+
+void dallas_common_rom_get_editable_data(
+    iButtonEditableData* editable_data,
+    iButtonProtocolData* protocol_data) {
+    DallasCommonRomData* rom_data = protocol_data;
+    editable_data->ptr = rom_data->bytes;
+    editable_data->size = sizeof(DallasCommonRomData);
+}
+
+bool dallas_common_mem_reset_callback(
+    DallasCommonMemProtocolState* state,
+    bool is_short,
+    bool support_overdrive) {
+    furi_assert(state);
+
+    if(support_overdrive || !is_short) {
+        state->command_state = DallasCommonCommandStateIdle;
+        onewire_slave_set_overdrive(state->bus, is_short);
+        return true;
+    }
+
+    return false;
+}
+
+bool dallas_common_mem_command_callback(
+    DallasCommonMemProtocolState* state,
+    const DallasCommonRomData* rom_data,
+    const uint8_t* mem_data,
+    size_t mem_size,
+    uint8_t command,
+    bool support_overdrive,
+    bool continue_after_read_mem,
+    DallasCommonEmulateReadMemFunc read_mem_cb) {
+    furi_assert(state);
+    furi_assert(rom_data);
+    furi_assert(mem_data);
+    furi_assert(read_mem_cb);
+
+    OneWireSlave* bus = state->bus;
+
+    switch(command) {
+    case DALLAS_COMMON_CMD_SEARCH_ROM:
+        if(state->command_state == DallasCommonCommandStateIdle) {
+            state->command_state = DallasCommonCommandStateRomCmd;
+            return dallas_common_emulate_search_rom(bus, rom_data);
+
+        } else if(state->command_state == DallasCommonCommandStateRomCmd) {
+            state->command_state = DallasCommonCommandStateMemCmd;
+            const bool read_ok = read_mem_cb(bus, mem_data, mem_size);
+            return continue_after_read_mem ? read_ok : false;
+
+        } else {
+            return false;
+        }
+
+    case DALLAS_COMMON_CMD_READ_ROM:
+        if(state->command_state == DallasCommonCommandStateIdle) {
+            state->command_state = DallasCommonCommandStateRomCmd;
+            return dallas_common_emulate_read_rom(bus, rom_data);
+        } else {
+            return false;
+        }
+
+    case DALLAS_COMMON_CMD_SKIP_ROM:
+        if(state->command_state == DallasCommonCommandStateIdle) {
+            state->command_state = DallasCommonCommandStateRomCmd;
+            return true;
+        } else {
+            return false;
+        }
+
+    case DALLAS_COMMON_CMD_OVERDRIVE_SKIP_ROM:
+        if(support_overdrive && state->command_state == DallasCommonCommandStateIdle) {
+            state->command_state = DallasCommonCommandStateRomCmd;
+            onewire_slave_set_overdrive(bus, true);
+            return true;
+        } else {
+            return false;
+        }
+
+    case DALLAS_COMMON_CMD_MATCH_ROM:
+    case DALLAS_COMMON_CMD_OVERDRIVE_MATCH_ROM:
+        /* TODO FL-3533: Match ROM command support */
+    default:
+        return false;
+    }
+}
+
+void dallas_common_mem_emulate(
+    OneWireSlave* bus,
+    DallasCommonMemProtocolState* state,
+    OneWireSlaveResetCallback reset_cb,
+    OneWireSlaveCommandCallback command_cb,
+    iButtonProtocolData* protocol_data) {
+    state->bus = bus;
+
+    onewire_slave_set_reset_callback(bus, reset_cb, protocol_data);
+    onewire_slave_set_command_callback(bus, command_cb, protocol_data);
 }
