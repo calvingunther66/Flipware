@@ -96,3 +96,18 @@ repos:
         # Align exclusions with website/biome.json so generated docs and vendored assets do not trigger Biome.
         files: ^website/
         exclude: ^website/(public/(docs|vendor)/|(.*/)?node_modules/|(demo/)?package-lock\.json$|.*\.(html|md)$)
+
+      - id: website-docs-freshness
+        name: Check generated website docs freshness
+        entry: >-
+          sh -c 'if ! command -v npm >/dev/null 2>&1; then
+          echo "Missing npm on PATH. Install Node.js (npm) to verify generated docs." >&2;
+          exit 1; fi;
+          npm --prefix website run build:docs &&
+          if ! git diff --quiet -- website/public/docs || [ -n "$(git ls-files --others --exclude-standard -- website/public/docs)" ]; then
+          echo "Generated docs in website/public/docs/ are out of date. Run: npm --prefix website run build:docs and stage the updated files." >&2;
+          git status --short -- website/public/docs >&2;
+          exit 1; fi'
+        language: system
+        pass_filenames: false
+        files: ^(documentation/|website/scripts/build-docs\.mjs$|website/public/js/markdown\.js$|website/public/faq/index\.html$|website/public/docs/)
