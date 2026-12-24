@@ -88,6 +88,10 @@ const FLIPPER_CATEGORY_SET = new Set(FLIPPER_CATEGORIES);
 const UPSTREAM_PAGE_LIMIT = 500;
 const UPSTREAM_MAX_PAGES = 5;
 const UPSTREAM_TIMEOUT_MS = 8000;
+const FLIPPER_CATALOG_TIMEOUT_OPTIONS = {
+  timeoutMs: UPSTREAM_TIMEOUT_MS,
+  timeoutMessage: "Flipper Lab catalog request timed out",
+};
 const DEGRADED_TTL = 60;
 const LIST_TTL = 300; // seconds
 const FILE_TTL = 3600;
@@ -262,6 +266,24 @@ function json(data, status = 200, extra = {}) {
   });
 }
 
+function buildDownloadResponse(
+  res,
+  { contentType, ttl, filename, errorMessage, extraHeaders = {} },
+) {
+  if (!res.ok) {
+    return json({ error: errorMessage }, res.status === 404 ? 404 : 502, extraHeaders);
+  }
+  const headers = new Headers({
+    "content-type": contentType,
+    "cache-control": `public, max-age=${ttl}`,
+    "content-disposition": `attachment; filename="${filename}"`,
+    ...extraHeaders,
+  });
+  const len = res.headers.get("content-length");
+  if (len) headers.set("content-length", len);
+  return new Response(res.body, { status: 200, headers });
+}
+
 const RELEASE_VIEWS = new Set(["full", "installer", "releases", "vgm"]);
 function canonicalCacheUrl(requestOrUrl) {
   const u = new URL(typeof requestOrUrl === "string" ? requestOrUrl : requestOrUrl.url);
@@ -419,22 +441,13 @@ async function download(request, env, ctx, tag, file) {
   return cached(request, ctx, ttl, async () => {
     const url = `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(file)}`;
     const res = await fetch(url, { headers: { "user-agent": UA }, redirect: "follow" });
-    if (!res.ok) {
-      return json(
-        { error: `GitHub answered ${res.status} for ${file}` },
-        res.status === 404 ? 404 : 502,
-        CORS_HEADERS,
-      );
-    }
-    const headers = new Headers({
-      "content-type": contentType,
-      "cache-control": `public, max-age=${ttl}`,
-      "content-disposition": `attachment; filename="${file}"`,
-      ...CORS_HEADERS,
+    return buildDownloadResponse(res, {
+      contentType,
+      ttl,
+      filename: file,
+      errorMessage: `GitHub answered ${res.status} for ${file}`,
+      extraHeaders: CORS_HEADERS,
     });
-    const len = res.headers.get("content-length");
-    if (len) headers.set("content-length", len);
-    return new Response(res.body, { status: 200, headers });
   });
 }
 
@@ -547,28 +560,47 @@ async function assetPacksCatalog(request, ctx) {
   });
 }
 
-function isAllowedPackOrigin(url) {
+function isAllowedOrigin(url, allowedOrigin) {
   try {
-    return new URL(url).origin === ASSET_PACKS_ORIGIN;
+    return new URL(url).origin === allowedOrigin;
   } catch {
     return false;
   }
 }
 
-async function fetchPackArchive(target) {
+async function fetchWithAllowedOrigin(
+  target,
+  allowedOrigin,
+  { accept, timeoutMs, timeoutMessage = "Upstream request timed out" } = {},
+) {
   let url = target;
-  for (let hops = 0; hops <= 3; hops++) {
-    if (!isAllowedPackOrigin(url)) return null;
-    const res = await fetch(url, { headers: { "user-agent": UA }, redirect: "manual" });
-    if (res.status >= 300 && res.status < 400) {
-      const loc = res.headers.get("location");
-      if (!loc) return res;
-      url = new URL(loc, url).href;
-      continue;
-    }
-    return res;
+  let controller = null;
+  let timer = null;
+  if (timeoutMs) {
+    controller = new AbortController();
+    timer = setTimeout(() => controller.abort(new Error(timeoutMessage)), timeoutMs);
+    timer?.unref?.();
   }
-  return null;
+  try {
+    for (let hops = 0; hops <= 3; hops++) {
+      if (!isAllowedOrigin(url, allowedOrigin)) return null;
+      const headers = { "user-agent": UA };
+      if (accept) headers.accept = accept;
+      const init = { headers, redirect: "manual" };
+      if (controller) init.signal = controller.signal;
+      const res = await fetch(url, init);
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get("location");
+        if (!loc) return res;
+        url = new URL(loc, url).href;
+        continue;
+      }
+      return res;
+    }
+    return null;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
 }
 
 async function downloadAssetPack(request, ctx) {
@@ -576,7 +608,7 @@ async function downloadAssetPack(request, ctx) {
   if (!target) {
     return json({ error: "Missing url query parameter." }, 400);
   }
-  if (!isAllowedPackOrigin(target)) {
+  if (!isAllowedOrigin(target, ASSET_PACKS_ORIGIN)) {
     return json(
       { error: `Only asset packs hosted on ${ASSET_PACKS_ORIGIN} can be downloaded here.` },
       400,
@@ -595,7 +627,7 @@ async function downloadAssetPack(request, ctx) {
           file &&
           file.type === "pack_targz" &&
           typeof file.url === "string" &&
-          isAllowedPackOrigin(file.url)
+          isAllowedOrigin(file.url, ASSET_PACKS_ORIGIN)
         ) {
           allowed.add(file.url);
         }
@@ -609,76 +641,35 @@ async function downloadAssetPack(request, ctx) {
     }
     let res;
     try {
-      res = await fetchPackArchive(target);
+      res = await fetchWithAllowedOrigin(target, ASSET_PACKS_ORIGIN);
     } catch (e) {
       return json({ error: `Couldn't reach asset pack host: ${e.message}` }, 502);
     }
     if (!res) {
       return json({ error: `Asset pack download redirected outside ${ASSET_PACKS_ORIGIN}` }, 502);
     }
-    if (!res.ok)
-      return json(
-        { error: `Asset pack host answered ${res.status}` },
-        res.status === 404 ? 404 : 502,
-      );
     const rawName = new URL(target).pathname.split("/").pop() || "pack.tar.gz";
     const safeName = rawName.replace(/[^A-Za-z0-9._-]/g, "_");
-    const headers = new Headers({
-      "content-type": "application/gzip",
-      "cache-control": `public, max-age=${FILE_TTL}`,
-      "content-disposition": `attachment; filename="${safeName}"`,
+    return buildDownloadResponse(res, {
+      contentType: "application/gzip",
+      ttl: FILE_TTL,
+      filename: safeName,
+      errorMessage: `Asset pack host answered ${res.status}`,
     });
-    const len = res.headers.get("content-length");
-    if (len) headers.set("content-length", len);
-    return new Response(res.body, { status: 200, headers });
   });
-}
-
-function isAllowedFlipperCatalogOrigin(url) {
-  try {
-    return new URL(url).origin === FLIPPER_CATALOG_ORIGIN;
-  } catch {
-    return false;
-  }
 }
 
 function safeCatalogAssetUrl(value) {
   const safe = safeHttpUrl(value);
-  return safe && isAllowedFlipperCatalogOrigin(safe) ? safe : null;
-}
-
-async function fetchFlipperCatalog(target, { accept } = {}) {
-  let url = target;
-  const controller = new AbortController();
-  const timer = setTimeout(
-    () => controller.abort(new Error("Flipper Lab catalog request timed out")),
-    UPSTREAM_TIMEOUT_MS,
-  );
-  timer?.unref?.();
-  try {
-    for (let hops = 0; hops <= 3; hops++) {
-      if (!isAllowedFlipperCatalogOrigin(url)) return null;
-      const headers = { "user-agent": UA };
-      if (accept) headers.accept = accept;
-      const res = await fetch(url, { headers, redirect: "manual", signal: controller.signal });
-      if (res.status >= 300 && res.status < 400) {
-        const loc = res.headers.get("location");
-        if (!loc) return res;
-        url = new URL(loc, url).href;
-        continue;
-      }
-      return res;
-    }
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+  return safe && isAllowedOrigin(safe, FLIPPER_CATALOG_ORIGIN) ? safe : null;
 }
 
 async function fetchUpstreamCategories(qs) {
-  const catRes = await fetchFlipperCatalog(`${FLIPPER_CATALOG_ORIGIN}/api/v0/category?${qs}`, {
-    accept: "application/json",
-  });
+  const catRes = await fetchWithAllowedOrigin(
+    `${FLIPPER_CATALOG_ORIGIN}/api/v0/category?${qs}`,
+    FLIPPER_CATALOG_ORIGIN,
+    { accept: "application/json", ...FLIPPER_CATALOG_TIMEOUT_OPTIONS },
+  );
   if (!catRes || !catRes.ok) {
     throw new Error(
       `Flipper Lab category API answered ${catRes ? catRes.status : "invalid redirect"}`,
@@ -693,9 +684,10 @@ async function fetchUpstreamCategories(qs) {
 
 async function fetchUpstreamAppsPage(qs, page) {
   const offset = page * UPSTREAM_PAGE_LIMIT;
-  const appRes = await fetchFlipperCatalog(
+  const appRes = await fetchWithAllowedOrigin(
     `${FLIPPER_CATALOG_ORIGIN}/api/v0/0/application?limit=${UPSTREAM_PAGE_LIMIT}&offset=${offset}&${qs}`,
-    { accept: "application/json" },
+    FLIPPER_CATALOG_ORIGIN,
+    { accept: "application/json", ...FLIPPER_CATALOG_TIMEOUT_OPTIONS },
   );
   if (!appRes || !appRes.ok) {
     throw new Error(
@@ -1055,7 +1047,11 @@ async function downloadUpstreamApp(request, env, ctx, versionId, file) {
     const targetUrl = `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/${encodeURIComponent(versionId)}/build/compatible?${qs}`;
     let res;
     try {
-      res = await fetchFlipperCatalog(targetUrl);
+      res = await fetchWithAllowedOrigin(
+        targetUrl,
+        FLIPPER_CATALOG_ORIGIN,
+        FLIPPER_CATALOG_TIMEOUT_OPTIONS,
+      );
     } catch (e) {
       return json({ error: `Couldn't reach Flipper Lab catalog: ${e.message}` }, 502, CORS_HEADERS);
     }
@@ -1066,22 +1062,13 @@ async function downloadUpstreamApp(request, env, ctx, versionId, file) {
         CORS_HEADERS,
       );
     }
-    if (!res.ok) {
-      return json(
-        { error: `Flipper Lab catalog answered ${res.status} for ${file}` },
-        res.status === 404 ? 404 : 502,
-        CORS_HEADERS,
-      );
-    }
-    const headers = new Headers({
-      "content-type": "application/octet-stream",
-      "cache-control": `public, max-age=${FILE_TTL}`,
-      "content-disposition": `attachment; filename="${file}"`,
-      ...CORS_HEADERS,
+    return buildDownloadResponse(res, {
+      contentType: "application/octet-stream",
+      ttl: FILE_TTL,
+      filename: file,
+      errorMessage: `Flipper Lab catalog answered ${res.status} for ${file}`,
+      extraHeaders: CORS_HEADERS,
     });
-    const len = res.headers.get("content-length");
-    if (len) headers.set("content-length", len);
-    return new Response(res.body, { status: 200, headers });
   });
 }
 
@@ -1094,7 +1081,10 @@ async function appDetail(request, env, ctx, uid) {
     const targetUrl = `${FLIPPER_CATALOG_ORIGIN}/api/v0/application/${encodeURIComponent(uid)}?${qs}`;
     let res;
     try {
-      res = await fetchFlipperCatalog(targetUrl, { accept: "application/json" });
+      res = await fetchWithAllowedOrigin(targetUrl, FLIPPER_CATALOG_ORIGIN, {
+        accept: "application/json",
+        ...FLIPPER_CATALOG_TIMEOUT_OPTIONS,
+      });
     } catch (e) {
       return json({ error: `Couldn't reach Flipper Lab catalog: ${e.message}` }, 502, CORS_HEADERS);
     }
@@ -1173,22 +1163,13 @@ async function downloadApp(request, env, ctx, tag, file) {
     }
     const assetUrl = `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(file)}`;
     const res = await fetch(assetUrl, { headers: { "user-agent": UA }, redirect: "follow" });
-    if (!res.ok) {
-      return json(
-        { error: `GitHub answered ${res.status} for ${file}` },
-        res.status === 404 ? 404 : 502,
-        CORS_HEADERS,
-      );
-    }
-    const headers = new Headers({
-      "content-type": "application/octet-stream",
-      "cache-control": `public, max-age=${FILE_TTL}`,
-      "content-disposition": `attachment; filename="${file}"`,
-      ...CORS_HEADERS,
+    return buildDownloadResponse(res, {
+      contentType: "application/octet-stream",
+      ttl: FILE_TTL,
+      filename: file,
+      errorMessage: `GitHub answered ${res.status} for ${file}`,
+      extraHeaders: CORS_HEADERS,
     });
-    const len = res.headers.get("content-length");
-    if (len) headers.set("content-length", len);
-    return new Response(res.body, { status: 200, headers });
   });
 }
 
