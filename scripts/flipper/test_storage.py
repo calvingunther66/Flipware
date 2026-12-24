@@ -521,5 +521,192 @@ class TestStorageSyncRpcReduction(unittest.TestCase):
             storage_err.list_dir_files("/ext/missing")
 
 
+class _SequenceRead:
+    def __init__(self, responses: list[bytes]):
+        self._responses = list(responses)
+        self.eols: list[str] = []
+
+    def until(self, eol: str = "\n", cut_eol: bool = True) -> bytes:
+        self.eols.append(eol)
+        if not self._responses:
+            return b""
+        return self._responses.pop(0)
+
+
+class TestStorageWireParsing(unittest.TestCase):
+    def _make_wire_storage(
+        self, responses: list[bytes]
+    ) -> tuple[FlipperStorage, list[str], _SequenceRead]:
+        sent: list[str] = []
+        reader = _SequenceRead(responses)
+        storage = FlipperStorage.__new__(FlipperStorage)
+        storage.read = reader
+        storage.send_and_wait_eol = lambda line: sent.append(line) or b""
+        return storage, sent, reader
+
+    def test_list_tree_wire_parsing_and_recursion(self):
+        root_response = (
+            b"\t[D] sub\r\n"
+            b"\t[F] report.txt 4096b\r\n"
+            b"\t[F] my file.bin 12b\r\n"
+            b"\t[F] \xff\xfe.bin 10b\r\n"
+            b"\t[F] missing_size\r\n"
+            b"\tmalformed_line\r\n"
+            b"\t[X] unknown 5b\r\n"
+            b"\r\n"
+        )
+        sub_response = b"\t[F] nested.dat 0b\r\n\tEmpty\r\n"
+        storage, sent, reader = self._make_wire_storage([root_response, sub_response])
+
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            storage.list_tree("/ext//root")
+
+        self.assertEqual(
+            sent,
+            ['storage list "/ext/root"\r', 'storage list "/ext/root/sub"\r'],
+        )
+        self.assertEqual(
+            reader.eols,
+            [FlipperStorage.CLI_PROMPT, FlipperStorage.CLI_PROMPT],
+        )
+        self.assertEqual(
+            stdout.getvalue().splitlines(),
+            [
+                "/ext/root/sub",
+                "/ext/root/sub/nested.dat, size 0b",
+                "/ext/root/report.txt, size 4096b",
+                "/ext/root/my file.bin, size 12b",
+            ],
+        )
+
+    def test_list_tree_prints_storage_error(self):
+        storage, sent, _ = self._make_wire_storage(
+            [b"Storage error: file/dir not exist\r\n"]
+        )
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            storage.list_tree("/ext/missing")
+
+        self.assertEqual(sent, ['storage list "/ext/missing"\r'])
+        self.assertEqual(stdout.getvalue().strip(), "StorageErrorCode.NOT_EXIST")
+
+    def test_walk_wire_parsing_topdown_and_ignores_errors(self):
+        root_response = (
+            b"\t[D] sub\r\n"
+            b"\t[F] top file.txt 123b\r\n"
+            b"\t[F] \xff\xfe.bin 10b\r\n"
+            b"\t[F] missing_size\r\n"
+            b"\tmalformed_line\r\n"
+            b"\t[X] unknown 5b\r\n"
+            b"Storage error: access denied\r\n"
+            b"\r\n"
+        )
+        sub_response = b"\t[F] child.bin 50b\r\n\tEmpty\r\n"
+        storage, sent, reader = self._make_wire_storage([root_response, sub_response])
+
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            walked = list(storage.walk("/ext//root"))
+
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertEqual(
+            sent,
+            ['storage list "/ext/root"\r', 'storage list "/ext/root/sub"\r'],
+        )
+        self.assertEqual(
+            reader.eols,
+            [FlipperStorage.CLI_PROMPT, FlipperStorage.CLI_PROMPT],
+        )
+        self.assertEqual(
+            walked,
+            [
+                ("/ext/root", ["sub"], ["top file.txt"]),
+                ("/ext/root/sub", [], ["child.bin"]),
+            ],
+        )
+
+    def test_exist_wire_parsing(self):
+        storage_ok, sent_ok, reader_ok = self._make_wire_storage(
+            [b"File, size: 123b", b""]
+        )
+        self.assertTrue(storage_ok.exist("/ext/file.bin"))
+        self.assertEqual(sent_ok, ['storage stat "/ext/file.bin"\r'])
+        self.assertEqual(
+            reader_ok.eols,
+            [FlipperStorage.CLI_EOL, FlipperStorage.CLI_PROMPT],
+        )
+
+        storage_missing, sent_missing, reader_missing = self._make_wire_storage(
+            [b"Storage error: file/dir not exist", b""]
+        )
+        self.assertFalse(storage_missing.exist("/ext/missing"))
+        self.assertEqual(sent_missing, ['storage stat "/ext/missing"\r'])
+        self.assertEqual(
+            reader_missing.eols,
+            [FlipperStorage.CLI_EOL, FlipperStorage.CLI_PROMPT],
+        )
+
+    def test_exist_dir_wire_parsing(self):
+        for payload, expected in [
+            (b"Directory", True),
+            (b"Storage, ext", True),
+            (b"File, size: 10b", False),
+            (b"Storage error: file/dir not exist", False),
+            (b"Storage error: invalid name/path", False),
+        ]:
+            storage, sent, reader = self._make_wire_storage([payload, b""])
+            self.assertEqual(storage.exist_dir("/ext/dir"), expected)
+            self.assertEqual(sent, ['storage stat "/ext/dir"\r'])
+            self.assertEqual(
+                reader.eols,
+                [FlipperStorage.CLI_EOL, FlipperStorage.CLI_PROMPT],
+            )
+
+        storage_denied, _, _ = self._make_wire_storage(
+            [b"Storage error: access denied", b""]
+        )
+        with self.assertRaises(FlipperStorageException):
+            storage_denied.exist_dir("/ext/secret")
+
+    def test_exist_file_wire_parsing(self):
+        for payload, expected in [
+            (b"File, size: 42b", True),
+            (b"Directory", False),
+            (b"Storage error: file/dir not exist", False),
+        ]:
+            storage, sent, reader = self._make_wire_storage([payload, b""])
+            self.assertEqual(storage.exist_file("/ext/file.bin"), expected)
+            self.assertEqual(sent, ['storage stat "/ext/file.bin"\r'])
+            self.assertEqual(
+                reader.eols,
+                [FlipperStorage.CLI_EOL, FlipperStorage.CLI_PROMPT],
+            )
+
+    def test_size_wire_parsing(self):
+        storage_file, sent, reader = self._make_wire_storage(
+            [b"File, size: 4096b", b""]
+        )
+        self.assertEqual(storage_file.size("/ext/data.bin"), 4096)
+        self.assertEqual(sent, ['storage stat "/ext/data.bin"\r'])
+        self.assertEqual(
+            reader.eols,
+            [FlipperStorage.CLI_EOL, FlipperStorage.CLI_PROMPT],
+        )
+
+        storage_zero, _, _ = self._make_wire_storage([b"File, size: 0b", b""])
+        self.assertEqual(storage_zero.size("/ext/empty.bin"), 0)
+
+        storage_dir, _, _ = self._make_wire_storage([b"Directory", b""])
+        with self.assertRaisesRegex(FlipperStorageException, "Not a file"):
+            storage_dir.size("/ext/dir")
+
+        storage_missing, _, _ = self._make_wire_storage(
+            [b"Storage error: file/dir not exist", b""]
+        )
+        with self.assertRaises(FlipperStorageException):
+            storage_missing.size("/ext/missing")
+
+
 if __name__ == "__main__":
     unittest.main()
