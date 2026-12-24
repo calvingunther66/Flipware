@@ -13,6 +13,7 @@ and runs one test; a non-zero exit means it failed.
 | `subghz_receiver` | Cached `active_slots` decoder dispatch array in `lib/subghz/receiver.c`: dispatch order, `filter`/`ignore_filter` toggles, empty registry and `NULL` feed edge cases, zero-allocation filter updates, unchanged reset/callback/name lookup, and 86-slot benchmark (ASan and UBSan) |
 | `menu_styles` | The `MenuStyle` enum matches `menu.c`'s plugin table, plugin sources, and `gui/application.fam` |
 | `subghz_compare` | Sub-GHz capture compare (the test source sits in `applications/main/subghz/helpers/tests/`) |
+| `subghz_custom_preset` | Custom preset validation before appending in `lib/subghz/subghz_setting.c`: delete-then-malformed double-free regression, missing/empty/odd/invalid-hex/oversized rejection, 512-byte boundary, and `setting_user` recovery (ASan and UBSan) |
 | `infrared_decoder` | Every infrared protocol round-trips, and random and damaged timings never break a decoder (ASan and UBSan) |
 | `text_input` | On-screen keyboard drawing with texts up to 600 characters and every cursor position (ASan and UBSan) |
 | `u2f_view` | U2F/FIDO2 prompt and Device UV PIN hardware-only input enforcement (ASan and UBSan) |
