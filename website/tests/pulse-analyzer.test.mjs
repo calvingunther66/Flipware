@@ -12,6 +12,7 @@ import {
   encodeRfRaw,
   analyzePulses,
 } from "../public/js/flipper/pulse-analyzer.js";
+import { autoDetectPulseSettings } from "../public/js/flipper/pulse-slicer.js";
 
 test("clusterTimingBins computes count, mean, stdDev, min, max, and share for noisy clusters", () => {
   const durations = [340, 350, 360, 1030, 1050, 1070];
@@ -198,4 +199,37 @@ test("analyzePulses completes quickly on large 200,000-pulse captures without lo
     elapsedMs < 1500,
     `expected < 1500 ms for 200k pulses, took ${elapsedMs.toFixed(1)} ms`,
   );
+});
+
+test("analyzePulses produces identical output when passed a precomputed detected object", () => {
+  const cases = [
+    {
+      pulses: [
+        350, -1050, 1050, -350, 350, -1050, 1050, -350, 1050, -350, 350, -1050, 350, -1050, 1050,
+        -350,
+      ],
+      meta: { frequency: 433920000, preset: "OOK 650" },
+    },
+    {
+      pulses: [
+        9000, -4500, 560, -560, 560, -1690, 560, -560, 560, -1690, 560, -1690, 560, -560, 560, -560,
+        560, -1690, 560,
+      ],
+      meta: { frequency: 38000, dutyCycle: 0.33 },
+    },
+  ];
+
+  for (const { pulses, meta } of cases) {
+    const expected = analyzePulses(pulses, { meta });
+    const detected = autoDetectPulseSettings(pulses);
+    const actual = analyzePulses(pulses, { meta, detected });
+    assert.deepEqual(actual, expected);
+  }
+
+  // Empty pulses ignore any provided detected object
+  const emptyExpected = analyzePulses([]);
+  const emptyActual = analyzePulses([], {
+    detected: { modulation: "OOK/PWM", shortUs: 350, longUs: 1050, syncUs: 0, gapUs: 0 },
+  });
+  assert.deepEqual(emptyActual, emptyExpected);
 });

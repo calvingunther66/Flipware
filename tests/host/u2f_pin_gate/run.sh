@@ -12,9 +12,11 @@ ${CC:-gcc} -std=gnu17 -O0 -g -Wall -Wextra -Werror \
     -I"$HERE/stub" \
     -I"$ROOT/tests/host/u2f_pin_scenes/stub" \
     -I"$ROOT/tests/host/u2f_passkey_delete/stub" \
+    -I"$ROOT/lib" \
     -I"$ROOT/applications/services" \
     -I"$ROOT/applications/main/u2f/scenes" \
     "$HERE/test_u2f_pin_gate.c" \
+    "$ROOT/lib/datetime/datetime.c" \
     -o "$OUT"
 
 "$OUT"

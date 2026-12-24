@@ -23,11 +23,11 @@ def _get_tool_version(env, tool):
     verstr = "version unknown"
     proc = _subproc(
         env,
-        [env.subst("${%s}" % tool), "--version"],
+        [env.subst(f"${{{tool}}}"), "--version"],
         stdout=subprocess.PIPE,
         stderr="devnull",
         stdin="devnull",
-        universal_newlines=True,
+        text=True,
         error="raise",
         shell=False,
     )

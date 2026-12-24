@@ -37,6 +37,7 @@ import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 import { initLogToolbar } from "./log-toolbar.js";
 import { setStatus, renderConnectError } from "./status-banner.js";
 
+const pageDocument = typeof document !== "undefined" ? document : null;
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
   if (window.gtag) window.gtag("event", name, params || {});
@@ -64,6 +65,33 @@ const state = {
 
 let remote = null;
 const cardCache = new Map(); // packId -> article.pack-card
+const packById = new Map(); // packId -> pack
+const SEARCH_DEBOUNCE_MS = 100;
+const SEARCH_ANNOUNCE_DEBOUNCE_MS = 200;
+let searchDebounceTimer = null;
+
+function cancelPendingSearchRender() {
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+}
+
+function scheduleSearchRender() {
+  cancelPendingSearchRender();
+  searchDebounceTimer = setTimeout(() => {
+    searchDebounceTimer = null;
+    if (typeof document === "undefined" || (pageDocument && document !== pageDocument)) return;
+    renderCards({ announceDebounceMs: SEARCH_ANNOUNCE_DEBOUNCE_MS });
+  }, SEARCH_DEBOUNCE_MS);
+  if (
+    searchDebounceTimer &&
+    typeof searchDebounceTimer === "object" &&
+    typeof searchDebounceTimer.unref === "function"
+  ) {
+    searchDebounceTimer.unref();
+  }
+}
 
 const prevQueueState = new Map();
 function onQueueChange() {
@@ -275,11 +303,15 @@ function syncCardConnectButtons() {
     if (state.connecting) btn.setAttribute("aria-disabled", "true");
     else btn.removeAttribute("aria-disabled");
     btn.textContent = text;
-    const packId = btn.closest(".pack-card")?.dataset.packId;
-    const packName =
-      btn.dataset.packName ||
-      (packId ? state.packs.find((p) => p.id === packId)?.name || packId : "");
+    const card = btn.closest(".pack-card");
+    const packId = card?.dataset.packId;
+    const pack = packId ? packById.get(packId) : null;
+    const packName = btn.dataset.packName || (packId ? pack?.name || packId : "");
     btn.setAttribute("aria-label", packName ? `${text} for ${packName}` : text);
+    const footer = card?.querySelector(".pack-footer");
+    if (footer && pack && !state.session && !state.device) {
+      footer.dataset.footerKey = buildPackFooterKey(pack, "available");
+    }
   }
 }
 
@@ -719,6 +751,8 @@ function createPackProgressEl(activeProgress, pack) {
 function findPackCard(packId) {
   const grid = $("packs-grid");
   if (!grid) return null;
+  const cached = cardCache.get(packId);
+  if (cached) return cached.parentNode === grid ? cached : null;
   for (const el of grid.children) {
     if (el.dataset?.packId === packId) return el;
   }
@@ -732,8 +766,9 @@ function updatePackProgress(packId) {
   if (!card) return;
   const footer = card.querySelector(".pack-footer");
   if (!footer) return;
+  delete footer.dataset.footerKey;
 
-  const pack = state.packs.find((p) => p.id === packId) || { id: packId, name: packId };
+  const pack = packById.get(packId) || { id: packId, name: packId };
   const cancelling = queue.isCancelling(packId);
   const stageText = cancelling ? "Cancelling…" : activeProgress.stage;
 
@@ -813,6 +848,23 @@ function buildPackHeadStatus(pack, status) {
     return src;
   }
   return null;
+}
+
+function buildPackFooterKey(pack, status) {
+  const err = normalizePackError(state.errors.get(pack.id));
+  return JSON.stringify([
+    status,
+    Boolean(state.session && state.device),
+    Boolean(state.supportsTar),
+    Boolean(state.device?.sdPresent),
+    Boolean(isWebSerialAvailable()),
+    Boolean(state.connecting),
+    Boolean(state.reconnecting),
+    queue.isQueued(pack.id),
+    queue.has(pack.id),
+    err?.message || "",
+    err?.action || "",
+  ]);
 }
 
 function buildPackFooterContent(pack, status) {
@@ -1114,15 +1166,22 @@ function renderCard(pack) {
   // Footer: progress bar OR action buttons
   const footer = document.createElement("div");
   footer.className = "pack-footer";
+  const showingProgress = Boolean(queue.isActive(pack.id) && state.progress.get(pack.id));
+  if (showingProgress) {
+    delete footer.dataset.footerKey;
+  } else {
+    footer.dataset.footerKey = buildPackFooterKey(pack, status);
+  }
   footer.append(buildPackFooterContent(pack, status));
 
   card.append(footer);
   return card;
 }
 
-function patchPackCard(packId) {
+function patchPackCard(packId, packArg = null) {
+  if (typeof document === "undefined" || (pageDocument && document !== pageDocument)) return;
   const card = findPackCard(packId);
-  const pack = state.packs.find((p) => p.id === packId);
+  const pack = packArg || packById.get(packId);
   if (!card || !pack) return;
 
   const status = state.session ? getPackStatus(pack, state.installed) : "available";
@@ -1159,6 +1218,7 @@ function patchPackCard(packId) {
   const existingProg = footer.querySelector(".pack-progress");
 
   if (showingProgress && existingProg) {
+    delete footer.dataset.footerKey;
     const cancelling = queue.isCancelling(pack.id);
     const stageText = cancelling ? "Cancelling…" : activeProgress.stage;
     const label = existingProg.querySelector(".pack-progress-label");
@@ -1212,12 +1272,18 @@ function patchPackCard(packId) {
     return;
   }
 
+  const nextFooterKey = showingProgress ? null : buildPackFooterKey(pack, status);
+  if (!showingProgress && !existingProg && footer.dataset.footerKey === nextFooterKey) {
+    return;
+  }
+
   const active = document.activeElement;
   const hadFooterFocus = Boolean(active && (active === footer || footer.contains(active)));
   const prevKey = hadFooterFocus ? captureFocusKey(footer) : null;
   const activeAction = hadFooterFocus ? active.dataset?.action || null : null;
 
   if (showingProgress) {
+    delete footer.dataset.footerKey;
     footer.textContent = "";
     footer.append(buildPackFooterContent(pack, status));
     if (hadFooterFocus) {
@@ -1235,6 +1301,7 @@ function patchPackCard(packId) {
     return;
   }
 
+  footer.dataset.footerKey = nextFooterKey;
   footer.textContent = "";
   footer.append(buildPackFooterContent(pack, status));
 
@@ -1268,7 +1335,8 @@ function renderEmptyStatus() {
 }
 
 function reconcilePackCardAfterAction(packId) {
-  const pack = state.packs.find((p) => p.id === packId);
+  if (typeof document === "undefined" || (pageDocument && document !== pageDocument)) return;
+  const pack = packById.get(packId);
   if (!pack) return;
 
   const stillMatches =
@@ -1279,7 +1347,7 @@ function reconcilePackCardAfterAction(packId) {
     }).length > 0;
 
   if (stillMatches) {
-    if (findPackCard(packId)) patchPackCard(packId);
+    if (findPackCard(packId)) patchPackCard(packId, pack);
     else renderCards();
     return;
   }
@@ -1305,7 +1373,9 @@ function reconcilePackCardAfterAction(packId) {
   }
 }
 
-function renderCards({ patchMounted = false } = {}) {
+function renderCards({ patchMounted = false, announceDebounceMs = 300 } = {}) {
+  cancelPendingSearchRender();
+  if (typeof document === "undefined" || (pageDocument && document !== pageDocument)) return;
   const grid = $("packs-grid");
   if (!grid) return;
   const active = document.activeElement;
@@ -1352,7 +1422,7 @@ function renderCards({ patchMounted = false } = {}) {
     desiredNodes.push(card);
     desiredSet.add(card);
     if (!isNew && (patchMounted || !wasMounted)) {
-      needsPatch.push(pack.id);
+      needsPatch.push(pack);
     }
   }
 
@@ -1377,8 +1447,8 @@ function renderCards({ patchMounted = false } = {}) {
     }
   }
 
-  for (const packId of needsPatch) {
-    patchPackCard(packId);
+  for (const pack of needsPatch) {
+    patchPackCard(pack.id, pack);
   }
 
   if (hadGridFocus) {
@@ -1396,7 +1466,7 @@ function renderCards({ patchMounted = false } = {}) {
   else if (state.filter === "updates") parts.push("(updates available)");
   const q = state.query.trim();
   if (q) parts.push(`matching "${q}"`);
-  announcePolite(parts.join(" "), { debounceMs: 300 });
+  announcePolite(parts.join(" "), { debounceMs: announceDebounceMs });
 }
 
 async function loadCatalog() {
@@ -1415,6 +1485,10 @@ async function loadCatalog() {
         }
         const data = await res.json();
         state.packs = Array.isArray(data.packs) ? data.packs : [];
+        packById.clear();
+        for (const pack of state.packs) {
+          if (pack?.id) packById.set(pack.id, pack);
+        }
         cardCache.clear();
         state.catalogLoaded = true;
         log("info", `Loaded ${state.packs.length} asset packs`);
@@ -1454,7 +1528,7 @@ function init() {
 
   $("pack-search").addEventListener("input", (e) => {
     state.query = e.target.value;
-    renderCards();
+    scheduleSearchRender();
   });
 
   $("pack-sort").addEventListener("change", (e) => {

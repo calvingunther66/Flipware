@@ -43,6 +43,7 @@ import {
   setHiddenWithFocus,
 } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
+import { downloadUrl, downloadBlob as defaultDownloadBlob } from "./download.js";
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 8;
@@ -179,25 +180,6 @@ function exportTimestamp() {
   return new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 }
 
-function defaultDownloadDataUrl(doc, dataUrl, filename) {
-  const a = doc.createElement("a");
-  a.href = dataUrl;
-  a.download = filename;
-  doc.body.append(a);
-  a.click();
-  a.remove();
-}
-
-function defaultDownloadBlob(doc, blob, filename) {
-  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return;
-  const url = URL.createObjectURL(blob);
-  try {
-    defaultDownloadDataUrl(doc, url, filename);
-  } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-}
-
 // Decode an uploaded File into a 128x64 RGBA Uint8ClampedArray by scaling it
 // onto an offscreen canvas (fit/contain on white background).
 async function defaultLoadImageToRgba(file, doc) {
@@ -243,8 +225,9 @@ export function initPaintPage(root = document, opts = {}) {
   const transportClass = opts.transportClass || WebSerialTransport;
   const sessionClass = opts.sessionClass || RpcSession;
   const downloadDataUrl =
-    opts.downloadDataUrl || ((dataUrl, name) => defaultDownloadDataUrl(doc, dataUrl, name));
-  const downloadBlob = opts.downloadBlob || ((blob, name) => defaultDownloadBlob(doc, blob, name));
+    opts.downloadDataUrl || ((dataUrl, name) => downloadUrl(dataUrl, name, { doc }));
+  const downloadBlob =
+    opts.downloadBlob || ((blob, name) => defaultDownloadBlob(blob, name, { doc }));
   const loadImageToRgba = opts.loadImageToRgba || ((file) => defaultLoadImageToRgba(file, doc));
   const throttleMs = opts.throttleMs ?? 40;
   const cursorAnnounceDebounceMs =
@@ -259,6 +242,7 @@ export function initPaintPage(root = document, opts = {}) {
 
   const canvas = doc.getElementById("paint-canvas");
   if (!canvas) return null;
+  const stage = canvas.closest?.(".paint-stage") || null;
 
   const serialNote = doc.getElementById("paint-serial-note");
   const draftBanner = doc.getElementById("paint-draft-banner");
@@ -802,6 +786,7 @@ export function initPaintPage(root = document, opts = {}) {
 
   function onPointerDown(e) {
     if (e.button !== undefined && e.button !== 0) return;
+    if (drawing) return;
     e.preventDefault();
     kbdCursor.active = false;
     const pt = eventToPixel(e);
@@ -846,6 +831,9 @@ export function initPaintPage(root = document, opts = {}) {
   }
 
   function onPointerMove(e) {
+    if (drawing && activePointerId !== null && e && e.pointerId !== activePointerId) {
+      return;
+    }
     const pt = eventToPixel(e);
     updateCoords(pt.x, pt.y);
     if (!drawing) {
@@ -884,6 +872,8 @@ export function initPaintPage(root = document, opts = {}) {
         pixels = previewBuffer;
       }
       previewBuffer = null;
+    } else if (!commit) {
+      pixels = history.current();
     }
     anchorPt = null;
     completingAnchor = false;
@@ -900,6 +890,7 @@ export function initPaintPage(root = document, opts = {}) {
 
   function onPointerUp(e) {
     if (!drawing) return;
+    if (activePointerId !== null && e && e.pointerId !== activePointerId) return;
     if (e && Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
       const pt = eventToPixel(e);
       if (startPt && (pt.x !== startPt.x || pt.y !== startPt.y)) {
@@ -921,7 +912,9 @@ export function initPaintPage(root = document, opts = {}) {
     finishStroke(true);
   }
 
-  function onPointerCancel() {
+  function onPointerCancel(e) {
+    if (!drawing) return;
+    if (activePointerId !== null && e && e.pointerId !== activePointerId) return;
     finishStroke(false);
   }
 
@@ -931,10 +924,86 @@ export function initPaintPage(root = document, opts = {}) {
 
   // ---- Keyboard Canvas Editing & Shortcuts ------------------------------
 
+  function scrollCursorIntoView() {
+    if (!stage) return;
+    const viewportWidth = stage.clientWidth;
+    const viewportHeight = stage.clientHeight;
+    if (
+      !Number.isFinite(viewportWidth) ||
+      !Number.isFinite(viewportHeight) ||
+      viewportWidth <= 0 ||
+      viewportHeight <= 0
+    ) {
+      return;
+    }
+
+    const scrollWidth = Number.isFinite(stage.scrollWidth) ? stage.scrollWidth : viewportWidth;
+    const scrollHeight = Number.isFinite(stage.scrollHeight) ? stage.scrollHeight : viewportHeight;
+    const maxScrollLeft = Math.max(0, scrollWidth - viewportWidth);
+    const maxScrollTop = Math.max(0, scrollHeight - viewportHeight);
+    if (maxScrollLeft === 0 && maxScrollTop === 0) return;
+
+    const currentScrollLeft = Number.isFinite(stage.scrollLeft) ? stage.scrollLeft : 0;
+    const currentScrollTop = Number.isFinite(stage.scrollTop) ? stage.scrollTop : 0;
+
+    let canvasOffsetLeft = 0;
+    let canvasOffsetTop = 0;
+    if (
+      typeof canvas.getBoundingClientRect === "function" &&
+      typeof stage.getBoundingClientRect === "function"
+    ) {
+      const canvasRect = canvas.getBoundingClientRect();
+      const stageRect = stage.getBoundingClientRect();
+      if (
+        canvasRect.width > 0 &&
+        canvasRect.height > 0 &&
+        stageRect.width > 0 &&
+        stageRect.height > 0
+      ) {
+        canvasOffsetLeft =
+          canvasRect.left - stageRect.left - (stage.clientLeft || 0) + currentScrollLeft;
+        canvasOffsetTop =
+          canvasRect.top - stageRect.top - (stage.clientTop || 0) + currentScrollTop;
+      }
+    }
+
+    const pixelLeft = canvasOffsetLeft + kbdCursor.x * zoom;
+    const pixelRight = pixelLeft + zoom;
+    const pixelTop = canvasOffsetTop + kbdCursor.y * zoom;
+    const pixelBottom = pixelTop + zoom;
+
+    if (maxScrollLeft > 0) {
+      let nextScrollLeft = currentScrollLeft;
+      if (pixelLeft < nextScrollLeft) {
+        nextScrollLeft = pixelLeft;
+      } else if (pixelRight > nextScrollLeft + viewportWidth) {
+        nextScrollLeft = pixelRight - viewportWidth;
+      }
+      const clampedLeft = Math.max(0, Math.min(maxScrollLeft, nextScrollLeft));
+      if (clampedLeft !== currentScrollLeft) {
+        stage.scrollLeft = clampedLeft;
+      }
+    }
+
+    if (maxScrollTop > 0) {
+      let nextScrollTop = currentScrollTop;
+      if (pixelTop < nextScrollTop) {
+        nextScrollTop = pixelTop;
+      } else if (pixelBottom > nextScrollTop + viewportHeight) {
+        nextScrollTop = pixelBottom - viewportHeight;
+      }
+      const clampedTop = Math.max(0, Math.min(maxScrollTop, nextScrollTop));
+      if (clampedTop !== currentScrollTop) {
+        stage.scrollTop = clampedTop;
+      }
+    }
+  }
+
   function onCanvasFocus() {
     kbdCursor.active = true;
     updateCoords(kbdCursor.x, kbdCursor.y);
     render(previewBuffer || pixels);
+    scrollCursorIntoView();
   }
 
   function onCanvasBlur() {
@@ -967,6 +1036,7 @@ export function initPaintPage(root = document, opts = {}) {
       } else {
         render(pixels);
       }
+      scrollCursorIntoView();
       announceCursorPosition();
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
@@ -978,6 +1048,7 @@ export function initPaintPage(root = document, opts = {}) {
       } else {
         render(pixels);
       }
+      scrollCursorIntoView();
       announceCursorPosition();
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
@@ -989,6 +1060,7 @@ export function initPaintPage(root = document, opts = {}) {
       } else {
         render(pixels);
       }
+      scrollCursorIntoView();
       announceCursorPosition();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -1000,6 +1072,7 @@ export function initPaintPage(root = document, opts = {}) {
       } else {
         render(pixels);
       }
+      scrollCursorIntoView();
       announceCursorPosition();
     } else if (e.key === "Escape") {
       if (anchorPt) {

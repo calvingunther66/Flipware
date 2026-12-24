@@ -32,3 +32,13 @@ const char* infrared_scene_universal_remote_name(size_t index);
  * @param[in] context pointer to the application instance.
  */
 void infrared_scene_universal_common_return(void* context);
+
+/**
+ * @brief Restore a paused universal sweep overlay after returning from the save flow.
+ *
+ * Re-opens the database file for the preserved button index without reloading the
+ * dictionary, and displays the progress popup paused at the saved signal index.
+ *
+ * @param[in] context pointer to the application instance.
+ */
+void infrared_scene_universal_common_restore_paused_sweep(void* context);

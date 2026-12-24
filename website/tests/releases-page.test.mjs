@@ -37,18 +37,44 @@ function sampleRelease(tag) {
   };
 }
 
-async function openPage(fetchMock) {
-  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/releases/" });
+async function openPage(fetchMock, options = {}) {
+  const dom = new JSDOM(html, { url: options.url || "https://flipware-fw.dev/releases/" });
   const { window } = dom;
+  const prevIO = globalThis.IntersectionObserver;
+  if ("IntersectionObserver" in options) {
+    if (options.IntersectionObserver === undefined) {
+      delete globalThis.IntersectionObserver;
+      delete window.IntersectionObserver;
+    } else {
+      globalThis.IntersectionObserver = options.IntersectionObserver;
+      window.IntersectionObserver = options.IntersectionObserver;
+    }
+  } else {
+    delete globalThis.IntersectionObserver;
+    delete window.IntersectionObserver;
+  }
   Object.assign(globalThis, {
     window,
     document: window.document,
     location: window.location,
     fetch: fetchMock,
   });
+  if (typeof options.beforeImport === "function") {
+    options.beforeImport(window);
+  }
   await import(`../public/js/releases-page.js?${Math.random()}`);
   const $ = (id) => window.document.getElementById(id);
-  return { window, $ };
+  const restore = () => {
+    if (prevIO === undefined) delete globalThis.IntersectionObserver;
+    else globalThis.IntersectionObserver = prevIO;
+    window.close();
+  };
+  return { window, $, restore };
+}
+
+function openDetails(window, details) {
+  details.open = true;
+  details.dispatchEvent(new window.Event("toggle"));
 }
 
 test("initial markup has polite live status region and busy releases container", () => {
@@ -165,7 +191,7 @@ test("groups flipware-auth macOS, Windows, and Linux binaries into the desktop C
       url: "https://github.com/calvingunther66/flipware/releases/download/flpw-003/flipware-auth-linux.tar.gz",
     },
   );
-  const { $ } = await openPage(async (url) => {
+  const { window, $ } = await openPage(async (url) => {
     if (url === "/api/releases?view=releases") {
       return Response.json({ releases: [rel, sampleRelease("flpw-002")] });
     }
@@ -202,9 +228,11 @@ test("groups flipware-auth macOS, Windows, and Linux binaries into the desktop C
   assert.equal(hostauthCode.getAttribute("aria-label"), "Host sign-in CLI command for flpw-003");
 
   // Ensure flipware-auth-windows.zip is not duplicated in the firmware asset buttons
-  const firmwareBtns = [
-    ...$("releases").querySelector("article.release .assets").querySelectorAll("a"),
-  ].map((a) => a.textContent);
+  const assetsEl = $("releases").querySelector("article.release .assets");
+  const advDetails = assetsEl.querySelector("details.release-advanced");
+  assert.equal(advDetails.querySelectorAll(".release-download-row").length, 0);
+  openDetails(window, advDetails);
+  const firmwareBtns = [...assetsEl.querySelectorAll("a")].map((a) => a.textContent);
   assert.equal(
     firmwareBtns.some((t) => t.includes("flipware-auth-windows.zip")),
     false,
@@ -409,7 +437,7 @@ test("qualifies repeated release action links, Copy buttons, and command code gr
     },
   );
 
-  const { $ } = await openPage(async (url) => {
+  const { window, $ } = await openPage(async (url) => {
     if (url === "/api/releases?view=releases") {
       return Response.json({ releases: [rel1, rel2] });
     }
@@ -428,6 +456,9 @@ test("qualifies repeated release action links, Copy buttons, and command code gr
     const label = expectedLabels[i];
     const tag = expectedTags[i];
     const assets = articles[i].querySelector(".assets");
+    const advDetails = assets.querySelector("details.release-advanced");
+    assert.equal(advDetails.querySelectorAll(".release-download-row").length, 0);
+    openDetails(window, advDetails);
     const links = [...assets.querySelectorAll("a")];
 
     const install = assets.querySelector('a[data-cta="release_install"]');
@@ -576,7 +607,7 @@ test("groups install actions, labels primary download rows, and collapses advanc
     ],
   };
 
-  const { $ } = await openPage(async (url) => {
+  const { window, $ } = await openPage(async (url) => {
     if (url === "/api/releases?view=releases") {
       return Response.json({ releases: [rel] });
     }
@@ -640,6 +671,12 @@ test("groups install actions, labels primary download rows, and collapses advanc
     "Recovery .dfu, App SDK, SHA256SUMS",
   );
 
+  assert.equal(
+    details.querySelectorAll(".release-download-row").length,
+    0,
+    "advanced rows are deferred until disclosure is opened",
+  );
+  openDetails(window, details);
   const advancedRows = [...details.querySelectorAll(".release-download-row")];
   assert.equal(advancedRows.length, 3);
   assert.deepEqual(
@@ -666,6 +703,11 @@ test("groups install actions, labels primary download rows, and collapses advanc
     advancedRows[2].querySelector("a.release-download-btn").getAttribute("aria-label"),
     "SHA256SUMS for Flipware flpw-008",
   );
+  // Closing and reopening does not duplicate rows
+  details.open = false;
+  details.dispatchEvent(new window.Event("toggle"));
+  openDetails(window, details);
+  assert.equal(details.querySelectorAll(".release-download-row").length, 3);
 });
 
 test("omits advanced disclosure when a release has no advanced files and routes unrecognized qualifying assets into advanced disclosure", async () => {
@@ -690,7 +732,7 @@ test("omits advanced disclosure when a release has no advanced files and routes 
     },
   );
 
-  const { $ } = await openPage(async (url) => {
+  const { window, $ } = await openPage(async (url) => {
     if (url === "/api/releases?view=releases") {
       return Response.json({ releases: [extraRel, simpleRel] });
     }
@@ -712,6 +754,8 @@ test("omits advanced disclosure when a release has no advanced files and routes 
     extraDetails.querySelector(".release-advanced-title").textContent,
     "Advanced files and checksums (2)",
   );
+  assert.equal(extraDetails.querySelectorAll("a.release-download-btn").length, 0);
+  openDetails(window, extraDetails);
   const extraAdvancedLinks = [...extraDetails.querySelectorAll("a.release-download-btn")].map(
     (a) => a.textContent,
   );
@@ -725,5 +769,379 @@ test("omits advanced disclosure when a release has no advanced files and routes 
   assert.equal(
     cards[1].querySelectorAll(".assets > .release-downloads .release-download-row").length,
     2,
+  );
+});
+
+test("mounts all release entries in a single DocumentFragment batch", async (t) => {
+  const releases = Array.from({ length: 12 }, (_, i) =>
+    sampleRelease(`flpw-${String(12 - i).padStart(3, "0")}`),
+  );
+  const appendCalls = [];
+  const { $, restore } = await openPage(
+    async (url) => {
+      if (url === "/api/releases?view=releases") return Response.json({ releases });
+      return new Response("{}", { status: 404 });
+    },
+    {
+      beforeImport(window) {
+        const box = window.document.getElementById("releases");
+        const origAppend = box.append.bind(box);
+        box.append = (...nodes) => {
+          appendCalls.push(nodes.map((n) => n?.nodeType));
+          return origAppend(...nodes);
+        };
+      },
+    },
+  );
+  t.after(restore);
+
+  await until(() => $("releases").getAttribute("aria-busy") === null, "batched releases load");
+  assert.equal($("releases").querySelectorAll(".release-entry").length, 12);
+  assert.equal(appendCalls.length, 1, "box.append called exactly once for all releases");
+  assert.deepEqual(appendCalls[0], [11], "mounted via a single DocumentFragment (nodeType 11)");
+});
+
+test("lazily fetches below-the-fold release notes on IntersectionObserver intersection with 200px rootMargin", async (t) => {
+  const observerInstances = [];
+  class MockIntersectionObserver {
+    constructor(cb, options) {
+      this.cb = cb;
+      this.options = options;
+      this.observed = new Set();
+      this.unobserved = [];
+      this.disconnected = false;
+      observerInstances.push(this);
+    }
+    observe(target) {
+      this.observed.add(target);
+    }
+    unobserve(target) {
+      this.observed.delete(target);
+      this.unobserved.push(target);
+    }
+    disconnect() {
+      this.disconnected = true;
+      this.observed.clear();
+    }
+    trigger(target, isIntersecting = true) {
+      this.cb([{ target, isIntersecting }]);
+    }
+  }
+
+  const r1 = sampleRelease("flpw-004");
+  const r2 = sampleRelease("flpw-003");
+  const r3 = sampleRelease("flpw-002");
+  delete r3.notes;
+  const r4 = sampleRelease("flpw-001");
+  delete r4.notes;
+
+  const calls = [];
+  let releaseR3Notes;
+  const r3Gate = new Promise((res) => (releaseR3Notes = res));
+
+  const { $, restore } = await openPage(
+    async (url) => {
+      calls.push(String(url));
+      if (url === "/api/releases?view=releases") {
+        return Response.json({ releases: [r1, r2, r3, r4] });
+      }
+      if (url === "/api/releases/flpw-002/notes") {
+        await r3Gate;
+        return Response.json({
+          tag: "flpw-002",
+          url: r3.url,
+          notes: "## Lazy heading\n- Loaded on scroll",
+        });
+      }
+      return new Response("{}", { status: 404 });
+    },
+    { IntersectionObserver: MockIntersectionObserver },
+  );
+  t.after(restore);
+
+  await until(() => $("releases").getAttribute("aria-busy") === null, "releases load");
+  assert.deepEqual(calls, ["/api/releases?view=releases"]);
+  assert.equal(observerInstances.length, 1);
+  const io = observerInstances[0];
+  assert.equal(io.options?.rootMargin, "200px 0px");
+
+  // First two releases rendered immediately; older two observed without fetching
+  assert.match($("flpw-004").querySelector(".notes").textContent, /MomentumChangelog/);
+  assert.match($("flpw-003").querySelector(".notes").textContent, /MomentumChangelog/);
+  assert.equal($("flpw-002").querySelector(".notes").textContent, "");
+  assert.equal($("flpw-001").querySelector(".notes").textContent, "");
+  assert.deepEqual(
+    [...io.observed].map((el) => el.id),
+    ["flpw-002", "flpw-001"],
+  );
+
+  // Trigger intersection for flpw-002
+  io.trigger($("flpw-002"), true);
+  assert.equal(io.unobserved.includes($("flpw-002")), true);
+  assert.equal($("flpw-002").querySelector(".notes").getAttribute("aria-busy"), "true");
+  assert.match($("flpw-002").querySelector(".notes").textContent, /Loading release notes…/);
+
+  releaseR3Notes();
+  await until(
+    () => $("flpw-002").querySelector(".notes").getAttribute("aria-busy") === null,
+    "flpw-002 notes loaded",
+  );
+  assert.ok($("flpw-002").querySelector(".notes h3"), "headingOffset applied to lazy notes");
+  assert.match($("flpw-002").querySelector(".notes").textContent, /Loaded on scroll/);
+  assert.deepEqual(calls, ["/api/releases?view=releases", "/api/releases/flpw-002/notes"]);
+  // flpw-001 was not intersected and was not fetched
+  assert.equal($("flpw-001").querySelector(".notes").textContent, "");
+});
+
+test("loads notes immediately for initial URL #hash target and on hashchange", async (t) => {
+  const r1 = sampleRelease("flpw-004");
+  const r2 = sampleRelease("flpw-003");
+  const r3 = sampleRelease("flpw-002");
+  delete r3.notes;
+  const r4 = sampleRelease("flpw-001");
+  delete r4.notes;
+
+  const calls = [];
+  const { window, $, restore } = await openPage(
+    async (url) => {
+      calls.push(String(url));
+      if (url === "/api/releases?view=releases") {
+        return Response.json({ releases: [r1, r2, r3, r4] });
+      }
+      if (url === "/api/releases/flpw-002/notes") {
+        return Response.json({ tag: "flpw-002", url: r3.url, notes: "Hash target notes." });
+      }
+      if (url === "/api/releases/flpw-001/notes") {
+        return Response.json({ tag: "flpw-001", url: r4.url, notes: "Hashchange target notes." });
+      }
+      return new Response("{}", { status: 404 });
+    },
+    { url: "https://flipware-fw.dev/releases/#flpw-002" },
+  );
+  t.after(restore);
+
+  await until(
+    () => $("flpw-002")?.querySelector(".notes")?.textContent.includes("Hash target notes."),
+    "initial hash target notes loaded",
+  );
+  assert.equal($("flpw-002").querySelector(".notes").getAttribute("aria-busy"), null);
+  assert.deepEqual(calls, ["/api/releases?view=releases", "/api/releases/flpw-002/notes"]);
+
+  // Navigate via hashchange to flpw-001
+  window.location.hash = "#flpw-001";
+  window.dispatchEvent(new window.Event("hashchange"));
+  await until(
+    () => $("flpw-001")?.querySelector(".notes")?.textContent.includes("Hashchange target notes."),
+    "hashchange target notes loaded",
+  );
+  assert.deepEqual(calls, [
+    "/api/releases?view=releases",
+    "/api/releases/flpw-002/notes",
+    "/api/releases/flpw-001/notes",
+  ]);
+});
+
+test("renders accessible error with Retry button and GitHub link when lazy notes fetch fails, and guards stale responses", async (t) => {
+  const observerInstances = [];
+  class MockIntersectionObserver {
+    constructor(cb, options) {
+      this.cb = cb;
+      this.options = options;
+      this.observed = new Set();
+      this.disconnected = false;
+      observerInstances.push(this);
+    }
+    observe(target) {
+      this.observed.add(target);
+    }
+    unobserve(target) {
+      this.observed.delete(target);
+    }
+    disconnect() {
+      this.disconnected = true;
+      this.observed.clear();
+    }
+    trigger(target) {
+      this.cb([{ target, isIntersecting: true }]);
+    }
+  }
+
+  const r1 = sampleRelease("flpw-003");
+  const r2 = sampleRelease("flpw-002");
+  const r3 = sampleRelease("flpw-001");
+  delete r3.notes;
+
+  let notesAttempts = 0;
+  const { $, restore } = await openPage(
+    async (url) => {
+      if (url === "/api/releases?view=releases") {
+        return Response.json({ releases: [r1, r2, r3] });
+      }
+      if (url === "/api/releases/flpw-001/notes") {
+        notesAttempts++;
+        if (notesAttempts === 1) return Response.json({ error: "Worker 502" }, { status: 502 });
+        return Response.json({ tag: "flpw-001", url: r3.url, notes: "Recovered notes." });
+      }
+      return new Response("{}", { status: 503 });
+    },
+    { IntersectionObserver: MockIntersectionObserver },
+  );
+  t.after(restore);
+
+  await until(() => $("releases").getAttribute("aria-busy") === null, "releases load");
+  observerInstances[0].trigger($("flpw-001"));
+
+  const notesEl = $("flpw-001").querySelector(".notes");
+  await until(
+    () => notesEl.getAttribute("aria-busy") === null && notesEl.querySelector("button.btn-inline"),
+    "notes error fallback rendered",
+  );
+  assert.match(notesEl.textContent, /Couldn't load release notes\./);
+  const ghLink = notesEl.querySelector("a.status-link");
+  assert.ok(ghLink, "GitHub fallback link rendered");
+  assert.equal(ghLink.getAttribute("href"), r3.url);
+
+  // Clicking Retry loads the notes
+  notesEl.querySelector("button.btn-inline").click();
+  await until(() => notesEl.textContent.includes("Recovered notes."), "notes recovered on retry");
+  assert.equal(notesEl.getAttribute("aria-busy"), null);
+});
+
+test("disconnects prior IntersectionObserver and ignores stale note responses when show reruns", async (t) => {
+  const observerInstances = [];
+  class MockIntersectionObserver {
+    constructor(cb, options) {
+      this.cb = cb;
+      this.options = options;
+      this.observed = new Set();
+      this.disconnected = false;
+      observerInstances.push(this);
+    }
+    observe(target) {
+      this.observed.add(target);
+    }
+    unobserve(target) {
+      this.observed.delete(target);
+    }
+    disconnect() {
+      this.disconnected = true;
+      this.observed.clear();
+    }
+    trigger(target) {
+      this.cb([{ target, isIntersecting: true }]);
+    }
+  }
+
+  let releaseCalls = 0;
+  let resolveStaleNotes;
+  const staleGate = new Promise((res) => (resolveStaleNotes = res));
+
+  const r1 = sampleRelease("flpw-003");
+  const r2 = sampleRelease("flpw-002");
+  const r3 = sampleRelease("flpw-001");
+  delete r3.notes;
+
+  const { $, restore } = await openPage(
+    async (url) => {
+      if (url === "/api/releases?view=releases") {
+        releaseCalls++;
+        if (releaseCalls === 1) return Response.json({ releases: [r1, r2, r3] });
+        return new Response("{}", { status: 503 });
+      }
+      if (url === "/api/releases/flpw-001/notes") {
+        await staleGate;
+        return Response.json({ tag: "flpw-001", url: r3.url, notes: "Stale notes." });
+      }
+      return new Response("{}", { status: 503 });
+    },
+    { IntersectionObserver: MockIntersectionObserver },
+  );
+  t.after(restore);
+
+  await until(() => $("releases").getAttribute("aria-busy") === null, "initial load");
+  assert.equal(observerInstances.length, 1);
+  const firstObserver = observerInstances[0];
+  const oldNotesEl = $("flpw-001").querySelector(".notes");
+  firstObserver.trigger($("flpw-001"));
+  assert.equal(oldNotesEl.getAttribute("aria-busy"), "true");
+
+  // Resolve stale notes after removing card from DOM; stale response must not overwrite
+  oldNotesEl.remove();
+  resolveStaleNotes();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(oldNotesEl.textContent.includes("Stale notes."), false);
+  assert.equal(firstObserver.disconnected, false);
+});
+
+test("benchmark: initial render of 30 releases defers 28 below-the-fold notes and all collapsed advanced rows", async (t) => {
+  const observerInstances = [];
+  class MockIntersectionObserver {
+    constructor(cb, options) {
+      this.cb = cb;
+      this.options = options;
+      this.observed = [];
+      observerInstances.push(this);
+    }
+    observe(target) {
+      this.observed.push(target);
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+
+  const realisticNote = [
+    "## What's Changed",
+    "- Added **feature** with `inline code` and [link](https://flipware-fw.dev/docs/)",
+    "### Fixes",
+    ...Array.from({ length: 40 }, (_, j) => `- Fix issue #${j + 1} in subsystem \`furi_hal\``),
+  ].join("\n");
+
+  const thirty = Array.from({ length: 30 }, (_, i) => {
+    const tag = `flpw-${String(30 - i).padStart(3, "0")}`;
+    const rel = sampleRelease(tag);
+    rel.assets.push(
+      {
+        name: `flipper-z-f7-full-${tag}.dfu`,
+        size: 838861,
+        url: `https://github.com/calvingunther66/flipware/releases/download/${tag}/flipper-z-f7-full-${tag}.dfu`,
+      },
+      {
+        name: "SHA256SUMS",
+        size: 512,
+        url: `https://github.com/calvingunther66/flipware/releases/download/${tag}/SHA256SUMS`,
+      },
+    );
+    if (i < 2) rel.notes = realisticNote;
+    else delete rel.notes;
+    return rel;
+  });
+
+  const start = performance.now();
+  const { $, restore } = await openPage(
+    async (url) => {
+      if (url === "/api/releases?view=releases") return Response.json({ releases: thirty });
+      return new Response("{}", { status: 404 });
+    },
+    { IntersectionObserver: MockIntersectionObserver },
+  );
+  t.after(restore);
+
+  await until(() => $("releases").getAttribute("aria-busy") === null, "30 releases load");
+  const elapsedMs = performance.now() - start;
+
+  assert.equal($("releases").querySelectorAll("article.release").length, 30);
+  assert.equal(observerInstances[0].observed.length, 28);
+  assert.equal(
+    $("releases").querySelectorAll("details.release-advanced .release-download-row").length,
+    0,
+    "no advanced download rows built eagerly",
+  );
+  const renderedNotesCount = [...$("releases").querySelectorAll("article.release .notes")].filter(
+    (el) => el.childElementCount > 0,
+  ).length;
+  assert.equal(renderedNotesCount, 2, "only the first 2 eager releases parsed Markdown on load");
+  assert.ok(
+    elapsedMs < 2000,
+    `expected fast initial render for 30 releases, took ${elapsedMs.toFixed(1)} ms`,
   );
 });

@@ -128,3 +128,25 @@ bool t5577_sniffer_flush(T5577SnifferDecoder* dec, T5577SniffedFrame* out) {
     if(!dec) return false;
     return t5577_sniffer_finalize(dec, out);
 }
+
+void t5577_sniff_session_reset(T5577SniffSession* session) {
+    if(!session) return;
+    memset(session, 0, sizeof(*session));
+}
+
+T5577SniffSessionAddResult t5577_sniff_session_add(T5577SniffSession* session, uint32_t password) {
+    if(!session) return T5577SniffSessionAddFull;
+
+    for(size_t i = 0; i < session->count; i++) {
+        if(session->passwords[i] == password) {
+            return T5577SniffSessionAddDuplicate;
+        }
+    }
+
+    if(session->count >= T5577_SNIFF_SESSION_CAPACITY) {
+        return T5577SniffSessionAddFull;
+    }
+
+    session->passwords[session->count++] = password;
+    return T5577SniffSessionAddQueued;
+}

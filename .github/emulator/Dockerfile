@@ -23,8 +23,11 @@ RUN apt-get update \
         build-essential ca-certificates curl flex bison git gnupg libfdt-dev \
         libglib2.0-dev libgtk-3-dev libpixman-1-dev libslirp-dev ninja-build \
         patch pkg-config xz-utils dosfstools mtools procps \
- && rm -rf /var/lib/apt/lists/* \
- && pip install --no-cache-dir pillow numpy
+ && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt \
+ && rm -f /tmp/requirements.txt
 
 RUN test -n "$FLIPPEREMU_REF" \
  && git clone --quiet https://github.com/calvingunther66/FlipperEmu /opt/flipperemu \

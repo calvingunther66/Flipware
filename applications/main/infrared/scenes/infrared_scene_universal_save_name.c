@@ -13,6 +13,10 @@ void infrared_scene_universal_save_name_on_enter(void* context) {
     infrared_text_store_set(infrared, 0, "%s", furi_string_get_cstr(remote_name));
     furi_string_free(remote_name);
 
+    ValidatorIsFile* validator_is_file =
+        validator_is_file_alloc_init(INFRARED_APP_FOLDER, INFRARED_APP_EXTENSION, NULL);
+    text_input_set_validator(text_input, validator_is_file_callback, validator_is_file);
+
     text_input_set_header_text(text_input, "Name the remote");
     text_input_set_result_callback(
         text_input,
@@ -42,7 +46,6 @@ bool infrared_scene_universal_save_name_on_event(void* context, SceneManagerEven
                 scene_manager_next_scene(infrared->scene_manager, InfraredSceneUniversalSaveDone);
             } else {
                 infrared_show_error_message(infrared, "Failed to\ncreate file");
-                scene_manager_previous_scene(infrared->scene_manager);
             }
             consumed = true;
         }
@@ -53,5 +56,12 @@ bool infrared_scene_universal_save_name_on_event(void* context, SceneManagerEven
 
 void infrared_scene_universal_save_name_on_exit(void* context) {
     InfraredApp* infrared = context;
-    text_input_reset(infrared->text_input);
+    TextInput* text_input = infrared->text_input;
+
+    ValidatorIsFile* validator_context = text_input_get_validator_callback_context(text_input);
+    if(validator_context) {
+        validator_is_file_free(validator_context);
+    }
+
+    text_input_reset(text_input);
 }

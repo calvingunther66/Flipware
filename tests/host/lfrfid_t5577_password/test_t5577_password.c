@@ -30,6 +30,15 @@ struct File {
 };
 
 static Storage g_storage;
+static size_t g_mkdir_count = 0;
+static size_t g_file_open_count = 0;
+static size_t g_file_close_count = 0;
+
+static void reset_storage_counters(void) {
+    g_mkdir_count = 0;
+    g_file_open_count = 0;
+    g_file_close_count = 0;
+}
 
 void* furi_record_open(const char* name) {
     (void)name;
@@ -60,6 +69,7 @@ bool storage_file_open(
     const char* path,
     FS_AccessMode access_mode,
     FS_OpenMode open_mode) {
+    g_file_open_count++;
     const char* mode = "rb";
     if(open_mode == FSOM_CREATE_ALWAYS) {
         mode = (access_mode & FSAM_WRITE) ? "wb+" : "rb";
@@ -81,6 +91,7 @@ bool storage_file_open(
 
 bool storage_file_close(File* file) {
     if(file->fp) {
+        g_file_close_count++;
         fclose(file->fp);
         file->fp = NULL;
     }
@@ -162,6 +173,7 @@ bool storage_get_next_filename(
 bool storage_simply_mkdir(Storage* storage, const char* path) {
     (void)storage;
     (void)path;
+    g_mkdir_count++;
     return true;
 }
 
@@ -743,12 +755,181 @@ static void test_tag_test_states(void) {
     printf("  [OK] test_tag_test_states\n");
 }
 
+static void test_password_dict_batch_dedup(void) {
+    char user_path[] = "/tmp/t5577_batch_XXXXXX";
+    int fd = mkstemp(user_path);
+    assert(fd >= 0);
+    close(fd);
+
+    // Pre-populate with mixed-case entries
+    FILE* fp = fopen(user_path, "wb");
+    assert(fp != NULL);
+    fprintf(fp, "# existing user dict\ncafebabe\n11223344\n");
+    fclose(fp);
+
+    // 1. Empty batch performs zero storage operations
+    reset_storage_counters();
+    T5577PasswordDictBatchResult batch = {0};
+    assert(t5577_password_dict_add_user_batch(NULL, 0, user_path, &batch));
+    assert(batch.added == 0 && batch.duplicates == 0 && batch.errors == 0);
+    assert(g_mkdir_count == 0 && g_file_open_count == 0 && g_file_close_count == 0);
+
+    // 2. Batch with case-insensitive disk duplicates, intra-batch duplicates, and new passwords
+    const uint32_t candidates[] = {
+        0xCAFEBABEU, // matches lowercase "cafebabe" on disk
+        0xDEADBEEFU, // new
+        0x11223344U, // matches uppercase "11223344" on disk
+        0xDEADBEEFU, // intra-batch duplicate
+        0xA1B2C3D4U, // new
+        0xA1B2C3D4U, // intra-batch duplicate
+    };
+    reset_storage_counters();
+    assert(t5577_password_dict_add_user_batch(
+        candidates, sizeof(candidates) / sizeof(candidates[0]), user_path, &batch));
+    assert(batch.added == 2);
+    assert(batch.duplicates == 4);
+    assert(batch.errors == 0);
+    assert(g_mkdir_count == 0);
+    assert(g_file_open_count == 1);
+    assert(g_file_close_count == 1);
+
+    // Verify dictionary contains exactly the 4 unique keys
+    KeysDict* dict = keys_dict_alloc(user_path, KeysDictModeOpenExisting, 4);
+    assert(dict != NULL);
+    assert(keys_dict_get_total_keys(dict) == 4);
+    uint32_t expected[] = {0xCAFEBABEU, 0x11223344U, 0xDEADBEEFU, 0xA1B2C3D4U};
+    for(size_t i = 0; i < 4; i++) {
+        uint8_t key[4];
+        assert(keys_dict_get_next_key(dict, key, sizeof(key)));
+        uint32_t val = ((uint32_t)key[0] << 24) | ((uint32_t)key[1] << 16) |
+                       ((uint32_t)key[2] << 8) | (uint32_t)key[3];
+        assert(val == expected[i]);
+    }
+    keys_dict_free(dict);
+
+    // 3. Re-flushing the same batch adds nothing in a single open/close cycle
+    reset_storage_counters();
+    assert(t5577_password_dict_add_user_batch(
+        candidates, sizeof(candidates) / sizeof(candidates[0]), user_path, &batch));
+    assert(batch.added == 0);
+    assert(batch.duplicates == 6);
+    assert(batch.errors == 0);
+    assert(g_file_open_count == 1);
+    assert(g_file_close_count == 1);
+
+    // 4. Default path (user_path == NULL) runs at most two mkdir calls and one open cycle
+    const uint32_t default_batch[] = {0x12345678U, 0x12345678U, 0x87654321U};
+    reset_storage_counters();
+    bool default_ok = t5577_password_dict_add_user_batch(
+        default_batch, sizeof(default_batch) / sizeof(default_batch[0]), NULL, &batch);
+    (void)default_ok; // /ext does not exist on host; verify call counts regardless
+    assert(g_mkdir_count == 2);
+    assert(g_file_open_count == 1);
+
+    // 5. Large batch (> 64 entries) exercises heap fallback without leaks or duplicates
+    uint32_t large_batch[70];
+    for(size_t i = 0; i < 70; i++) {
+        large_batch[i] = 0x50000000U + (uint32_t)i;
+    }
+    reset_storage_counters();
+    assert(t5577_password_dict_add_user_batch(large_batch, 70, user_path, &batch));
+    assert(batch.added == 70 && batch.duplicates == 0 && batch.errors == 0);
+    assert(g_file_open_count == 1 && g_file_close_count == 1);
+
+    unlink(user_path);
+    printf("  [OK] test_password_dict_batch_dedup\n");
+}
+
+static void test_sniffer_session_repeated_frames_and_batch_flush(void) {
+    T5577SnifferDecoder dec;
+    T5577SniffSession session;
+    t5577_sniffer_reset(&dec);
+    t5577_sniff_session_reset(&session);
+
+    char user_path[] = "/tmp/t5577_sniff_batch_XXXXXX";
+    int fd = mkstemp(user_path);
+    assert(fd >= 0);
+    close(fd);
+    unlink(user_path);
+
+    // 1. Simulate an 8-block protected T5577 write with one repeated password:
+    //    zero storage operations during active pulse capture.
+    reset_storage_counters();
+    size_t decoded_frames = 0;
+    for(uint8_t blk = 0; blk < LFRFID_T5577_BLOCK_COUNT; blk++) {
+        uint8_t bits70[70];
+        size_t idx = 0;
+        push_u32_bits(bits70, &idx, 0b10U, 2);
+        push_u32_bits(bits70, &idx, 0xA1B2C3D4U, 32);
+        push_u32_bits(bits70, &idx, 0U, 1);
+        push_u32_bits(bits70, &idx, 0x10000000U + blk, 32);
+        push_u32_bits(bits70, &idx, blk, 3);
+        assert(idx == 70);
+
+        T5577SniffedFrame frame = {0};
+        assert(feed_downlink_bits(&dec, bits70, 70, 8, &frame));
+        assert(frame.password == 0xA1B2C3D4U);
+        assert(frame.block == blk);
+        decoded_frames++;
+
+        T5577SniffSessionAddResult res = t5577_sniff_session_add(&session, frame.password);
+        if(blk == 0) {
+            assert(res == T5577SniffSessionAddQueued);
+        } else {
+            assert(res == T5577SniffSessionAddDuplicate);
+        }
+    }
+    assert(decoded_frames == LFRFID_T5577_BLOCK_COUNT);
+    assert(session.count == 1);
+    assert(session.passwords[0] == 0xA1B2C3D4U);
+    assert(g_mkdir_count == 0 && g_file_open_count == 0 && g_file_close_count == 0);
+
+    // 2. Capture a second distinct password in the same session (repeated twice)
+    assert(t5577_sniff_session_add(&session, 0xBEEF1234U) == T5577SniffSessionAddQueued);
+    assert(t5577_sniff_session_add(&session, 0xBEEF1234U) == T5577SniffSessionAddDuplicate);
+    assert(session.count == 2);
+    assert(g_mkdir_count == 0 && g_file_open_count == 0 && g_file_close_count == 0);
+
+    // 3. Single batch flush on exit opens and closes KeysDict once
+    T5577PasswordDictBatchResult batch = {0};
+    assert(
+        t5577_password_dict_add_user_batch(session.passwords, session.count, user_path, &batch));
+    assert(batch.added == 2 && batch.duplicates == 0 && batch.errors == 0);
+    assert(g_file_open_count == 1 && g_file_close_count == 1);
+
+    KeysDict* dict = keys_dict_alloc(user_path, KeysDictModeOpenExisting, 4);
+    assert(dict != NULL);
+    assert(keys_dict_get_total_keys(dict) == 2);
+    keys_dict_free(dict);
+
+    // 4. Bounded session buffer handles full state safely without corrupting queued entries
+    t5577_sniff_session_reset(&session);
+    for(size_t i = 0; i < T5577_SNIFF_SESSION_CAPACITY; i++) {
+        assert(
+            t5577_sniff_session_add(&session, 0x20000000U + (uint32_t)i) ==
+            T5577SniffSessionAddQueued);
+    }
+    assert(session.count == T5577_SNIFF_SESSION_CAPACITY);
+    assert(t5577_sniff_session_add(&session, 0x20000005U) == T5577SniffSessionAddDuplicate);
+    assert(t5577_sniff_session_add(&session, 0x99999999U) == T5577SniffSessionAddFull);
+    assert(session.count == T5577_SNIFF_SESSION_CAPACITY);
+    assert(session.passwords[0] == 0x20000000U);
+    assert(
+        session.passwords[T5577_SNIFF_SESSION_CAPACITY - 1] ==
+        0x20000000U + (uint32_t)(T5577_SNIFF_SESSION_CAPACITY - 1));
+
+    unlink(user_path);
+    printf("  [OK] test_sniffer_session_repeated_frames_and_batch_flush\n");
+}
+
 int main(void) {
     printf("Running T5577 password suite host tests...\n");
     test_write_with_mask_page0_order();
     test_password_dict_user_system_and_fallback();
+    test_password_dict_batch_dedup();
     test_clear_t5577_workflows();
     test_sniffer_and_user_dict_dedup();
+    test_sniffer_session_repeated_frames_and_batch_flush();
     test_tag_test_states();
     printf("All T5577 password suite host tests passed!\n");
     return 0;

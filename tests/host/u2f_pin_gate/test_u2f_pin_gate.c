@@ -812,7 +812,14 @@ static void submit_text_input(TestFixture* f, const char* text) {
 
 static void select_menu_item(TestFixture* f, uint32_t item_id) {
     assert(scene_manager_get_current_scene(&f->sm) == U2fSceneMenu);
-    assert(scene_manager_handle_custom_event(&f->sm, item_id));
+    for(size_t i = 0; i < f->submenu.count; i++) {
+        if(f->submenu.items[i].index == item_id) {
+            assert(f->submenu.items[i].callback != NULL);
+            f->submenu.items[i].callback(f->submenu.items[i].callback_ctx, item_id);
+            return;
+        }
+    }
+    assert(false);
 }
 
 /* Tests */
@@ -848,8 +855,9 @@ static void test_pin_gate_protects_passkeys_and_caches_unlock_for_session(void) 
     assert(g_mock.verify_calls == 1);
 
     // Inspect and delete first passkey without another PIN prompt
-    f.app.selected_passkey = 0;
-    assert(scene_manager_handle_custom_event(&f.sm, 0));
+    assert(f.submenu.count > 1);
+    assert(f.submenu.items[1].callback != NULL);
+    f.submenu.items[1].callback(f.submenu.items[1].callback_ctx, f.submenu.items[1].index);
     assert(scene_manager_get_current_scene(&f.sm) == U2fScenePasskeyDetail);
     f.widget.right_button_cb(GuiButtonTypeRight, InputTypeShort, f.widget.right_button_ctx);
     assert(scene_manager_get_current_scene(&f.sm) == U2fScenePasskeyDelete);

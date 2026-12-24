@@ -1,9 +1,11 @@
+from __future__ import annotations
+
 import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import ClassVar, Optional
+from typing import ClassVar
 
 try:
     from fbt.util import resolve_real_dir_node
@@ -84,10 +86,10 @@ class FlipperApplication:
     fap_file_assets: str | None = None
     fal_embedded: bool = False
     # Internally used by fbt
-    _appmanager: Optional["AppManager"] = None
+    _appmanager: AppManager | None = None
     _appdir: object | None = None
     _apppath: str | None = None
-    _plugins: list["FlipperApplication"] = field(default_factory=list)
+    _plugins: list[FlipperApplication] = field(default_factory=list)
     _assets_dirs: list[object] = field(default_factory=list)
     _section_fapmeta: object | None = None
     _section_fapfileassets: object | None = None
@@ -203,7 +205,7 @@ class AppManager:
             return FlipperApplication.Library(*args, **kw)
 
         try:
-            with open(app_manifest_path, "rt") as manifest_file:
+            with open(app_manifest_path) as manifest_file:
                 exec(manifest_file.read())
         except Exception as e:
             raise FlipperManifestException(

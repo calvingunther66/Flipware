@@ -845,7 +845,7 @@ static void test_menu_require_pin_label_and_focus_preservation(void) {
 
     SceneManagerEvent toggle_evt = {
         .type = SceneManagerEventTypeCustom,
-        .event = MenuAlwaysUv,
+        .event = MenuEvtAlwaysUv,
     };
     assert(u2f_scene_menu_on_event(&f.app, toggle_evt));
     assert(f.engine.state.always_uv == true);
@@ -867,7 +867,7 @@ static void test_require_pin_redirects_to_setup_and_enables_on_save(void) {
     f.engine.state.always_uv = false;
 
     u2f_scene_menu_on_enter(&f.app);
-    assert(scene_manager_handle_custom_event(&f.sm, MenuAlwaysUv));
+    assert(scene_manager_handle_custom_event(&f.sm, MenuEvtAlwaysUv));
 
     // Must redirect to U2fScenePin instead of enabling always_uv
     assert(scene_manager_get_current_scene(&f.sm) == U2fScenePin);
@@ -897,7 +897,7 @@ static void test_require_pin_redirect_cancel_leaves_always_uv_off(void) {
     f.engine.state.always_uv = false;
 
     u2f_scene_menu_on_enter(&f.app);
-    assert(scene_manager_handle_custom_event(&f.sm, MenuAlwaysUv));
+    assert(scene_manager_handle_custom_event(&f.sm, MenuEvtAlwaysUv));
     assert(scene_manager_get_current_scene(&f.sm) == U2fScenePin);
     assert(f.app.pending_always_uv == true);
 
@@ -915,7 +915,7 @@ static void test_require_pin_redirect_cancel_leaves_always_uv_off(void) {
     assert(strcmp(submenu_find_label(&f.submenu, MenuAlwaysUv), "Require PIN: OFF") == 0);
 
     // Later manual PIN setup must NOT enable always_uv
-    assert(scene_manager_handle_custom_event(&f.sm, MenuPin));
+    assert(scene_manager_handle_custom_event(&f.sm, MenuEvtPin));
     f.widget.right_button_cb(GuiButtonTypeRight, InputTypeShort, f.widget.right_button_ctx);
     submit_text_input(&f, "135790");
     submit_text_input(&f, "135790");
@@ -1022,14 +1022,14 @@ static void test_menu_restores_selected_item_on_return(void) {
     fixture_init(&f);
     u2f_scene_menu_on_enter(&f.app);
 
-    assert(scene_manager_handle_custom_event(&f.sm, MenuUvPin));
+    assert(scene_manager_handle_custom_event(&f.sm, MenuEvtUvPin));
     assert(scene_manager_get_current_scene(&f.sm) == U2fSceneUvPin);
 
     assert(scene_manager_handle_back_event(&f.sm));
     assert(scene_manager_get_current_scene(&f.sm) == U2fSceneMenu);
     assert(submenu_get_selected_item(&f.submenu) == MenuUvPin);
 
-    assert(scene_manager_handle_custom_event(&f.sm, MenuDeletePasskeys));
+    assert(scene_manager_handle_custom_event(&f.sm, MenuEvtDeletePasskeys));
     assert(scene_manager_get_current_scene(&f.sm) == U2fSceneReset);
 
     assert(scene_manager_handle_back_event(&f.sm));

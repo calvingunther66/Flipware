@@ -2408,3 +2408,294 @@ test("/paint/ coalesces burst dither threshold input to one animation frame, flu
     globalThis.HTMLElement = prev.HTMLElement;
   }
 });
+
+test("/paint/ reverts canceled pencil and eraser strokes on canvas and Virtual Display without mutating undo or dirty state", async () => {
+  const root = await loadProto();
+  const mock = new MockFlipper(root);
+  const { window, document, ctrl, cleanup } = setupPaintDom({
+    serialSupported: true,
+    mockFlipper: mock,
+  });
+
+  try {
+    const canvas = document.getElementById("paint-canvas");
+    const mock2d = attachMockCanvas2d(canvas);
+    const undoBtn = document.getElementById("paint-undo");
+    const redoBtn = document.getElementById("paint-redo");
+
+    document.getElementById("paint-connect").click();
+    for (let i = 0; i < 30 && !ctrl.isVirtualDisplayActive(); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(ctrl.isVirtualDisplayActive(), true);
+    assert.equal(mock.virtualDisplayFrames.length, 1);
+    assert.equal(undoBtn.disabled, true);
+    assert.equal(ctrl.isDirty(), false);
+
+    // Start a pencil stroke and cancel it via pointercancel
+    dispatchPointer(window, canvas, "pointerdown", 2, 1, 10);
+    dispatchPointer(window, canvas, "pointermove", 5, 1, 10);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(mock2d.getRenderedPixel(2, 1), 1, "in-progress pencil stroke renders on canvas");
+    assert.equal(mock2d.getRenderedPixel(5, 1), 1, "in-progress pencil drag renders on canvas");
+    assert.equal(
+      getPixel(decodeXbmToPixels(mock.virtualDisplayFrames.at(-1)), 2, 1),
+      1,
+      "in-progress pencil stroke streams to Virtual Display",
+    );
+
+    const framesBeforePencilCancel = mock.virtualDisplayFrames.length;
+    dispatchPointer(window, canvas, "pointercancel", 5, 1, 10);
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(getPixel(ctrl.getPixels(), 2, 1), 0, "canceled pencil start pixel reverted");
+    assert.equal(getPixel(ctrl.getPixels(), 5, 1), 0, "canceled pencil end pixel reverted");
+    assert.equal(mock2d.getRenderedPixel(2, 1), 0, "canvas re-rendered blank after pencil cancel");
+    assert.equal(mock2d.getRenderedPixel(5, 1), 0, "canvas drag pixels cleared after cancel");
+    assert.ok(
+      mock.virtualDisplayFrames.length > framesBeforePencilCancel,
+      "revert frame pushed to Virtual Display on pencil cancel",
+    );
+    const revertedPencilFrame = decodeXbmToPixels(mock.virtualDisplayFrames.at(-1));
+    assert.equal(getPixel(revertedPencilFrame, 2, 1), 0, "Virtual Display reverted pencil start");
+    assert.equal(getPixel(revertedPencilFrame, 5, 1), 0, "Virtual Display reverted pencil end");
+    assert.equal(undoBtn.disabled, true, "canceled pencil stroke does not push undo history");
+    assert.equal(redoBtn.disabled, true);
+    assert.equal(ctrl.isDirty(), false, "canceled pencil stroke does not mark canvas dirty");
+
+    // Commit a real pencil stroke so we have ink to test eraser cancellation
+    dispatchPointer(window, canvas, "pointerdown", 10, 4, 11);
+    dispatchPointer(window, canvas, "pointermove", 14, 4, 11);
+    dispatchPointer(window, canvas, "pointerup", 14, 4, 11);
+    await new Promise((r) => setTimeout(r, 20));
+
+    for (let x = 10; x <= 14; x++) {
+      assert.equal(getPixel(ctrl.getPixels(), x, 4), 1, `committed ink at (${x}, 4)`);
+    }
+    assert.equal(undoBtn.disabled, false);
+    assert.equal(ctrl.isDirty(), true);
+
+    // Start an eraser stroke over the committed ink, then cancel it
+    document.querySelector('.paint-tool[data-tool="eraser"]').click();
+    dispatchPointer(window, canvas, "pointerdown", 10, 4, 12);
+    dispatchPointer(window, canvas, "pointermove", 14, 4, 12);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(mock2d.getRenderedPixel(12, 4), 0, "in-progress eraser clears rendered pixel");
+    assert.equal(
+      getPixel(decodeXbmToPixels(mock.virtualDisplayFrames.at(-1)), 12, 4),
+      0,
+      "in-progress eraser streams to Virtual Display",
+    );
+
+    const framesBeforeEraserCancel = mock.virtualDisplayFrames.length;
+    dispatchPointer(window, canvas, "pointercancel", 14, 4, 12);
+    await new Promise((r) => setTimeout(r, 20));
+
+    for (let x = 10; x <= 14; x++) {
+      assert.equal(
+        getPixel(ctrl.getPixels(), x, 4),
+        1,
+        `canceled eraser restores ink at (${x}, 4)`,
+      );
+      assert.equal(mock2d.getRenderedPixel(x, 4), 1, `canvas re-renders restored ink at (${x}, 4)`);
+    }
+    assert.ok(
+      mock.virtualDisplayFrames.length > framesBeforeEraserCancel,
+      "revert frame pushed to Virtual Display on eraser cancel",
+    );
+    const revertedEraserFrame = decodeXbmToPixels(mock.virtualDisplayFrames.at(-1));
+    assert.equal(
+      getPixel(revertedEraserFrame, 12, 4),
+      1,
+      "Virtual Display restores erased ink after cancel",
+    );
+    assert.equal(undoBtn.disabled, false);
+    assert.equal(redoBtn.disabled, true);
+    assert.equal(ctrl.isDirty(), true);
+
+    // A single undo reverts the committed pencil stroke cleanly, proving history was not polluted
+    undoBtn.click();
+    assert.equal(getPixel(ctrl.getPixels(), 12, 4), 0, "single undo reverts committed ink");
+    assert.equal(undoBtn.disabled, true, "no extra history entry from canceled strokes");
+  } finally {
+    cleanup();
+  }
+});
+
+test("/paint/ ignores secondary pointer IDs during active strokes and supports synthetic events without pointerId", () => {
+  const { window, document, ctrl, cleanup } = setupPaintDom({ serialSupported: false });
+  try {
+    const canvas = document.getElementById("paint-canvas");
+    const mock2d = attachMockCanvas2d(canvas);
+    const undoBtn = document.getElementById("paint-undo");
+
+    // Primary pencil stroke with pointerId=1; secondary pointerId=2 down/move/up/cancel are ignored
+    dispatchPointer(window, canvas, "pointerdown", 2, 2, 1);
+    dispatchPointer(window, canvas, "pointerdown", 40, 20, 2);
+    dispatchPointer(window, canvas, "pointermove", 50, 20, 2);
+    dispatchPointer(window, canvas, "pointerup", 50, 20, 2);
+    dispatchPointer(window, canvas, "pointercancel", 50, 20, 2);
+
+    assert.equal(getPixel(ctrl.getPixels(), 40, 20), 0, "secondary pointerdown ignored");
+    assert.equal(getPixel(ctrl.getPixels(), 50, 20), 0, "secondary pointermove ignored");
+    assert.equal(
+      undoBtn.disabled,
+      true,
+      "secondary pointerup/cancel does not commit or end stroke",
+    );
+    assert.equal(ctrl.isDirty(), false);
+
+    // Primary stroke continues and commits normally
+    dispatchPointer(window, canvas, "pointermove", 6, 2, 1);
+    dispatchPointer(window, canvas, "pointerup", 6, 2, 1);
+    for (let x = 2; x <= 6; x++) {
+      assert.equal(getPixel(ctrl.getPixels(), x, 2), 1, `primary stroke pixel (${x}, 2) committed`);
+    }
+    assert.equal(getPixel(ctrl.getPixels(), 40, 20), 0, "no stray pixel from secondary pointer");
+    assert.equal(undoBtn.disabled, false);
+    assert.equal(ctrl.isDirty(), true);
+
+    // Line drag stroke ignores secondary pointer events and preserves startPt
+    document.querySelector('.paint-tool[data-tool="line"]').click();
+    dispatchPointer(window, canvas, "pointerdown", 10, 10, 3);
+    dispatchPointer(window, canvas, "pointerdown", 60, 30, 4);
+    dispatchPointer(window, canvas, "pointermove", 70, 30, 4);
+    dispatchPointer(window, canvas, "pointerup", 70, 30, 4);
+    dispatchPointer(window, canvas, "pointercancel", 70, 30, 4);
+    assert.equal(mock2d.getRenderedPixel(70, 30), 0, "secondary move did not update line preview");
+
+    dispatchPointer(window, canvas, "pointermove", 14, 10, 3);
+    dispatchPointer(window, canvas, "pointerup", 14, 10, 3);
+    for (let x = 10; x <= 14; x++) {
+      assert.equal(getPixel(ctrl.getPixels(), x, 10), 1, `primary line pixel (${x}, 10) committed`);
+    }
+    assert.equal(getPixel(ctrl.getPixels(), 60, 30), 0);
+
+    // Synthetic pointer events omitting pointerId (activePointerId === null) still work
+    document.querySelector('.paint-tool[data-tool="pencil"]').click();
+    const dispatchNoPointerId = (type, x, y) => {
+      const ev = new window.MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientX: x,
+        clientY: y,
+      });
+      canvas.dispatchEvent(ev);
+    };
+    dispatchNoPointerId("pointerdown", 20, 15);
+    dispatchNoPointerId("pointermove", 23, 15);
+    dispatchNoPointerId("pointercancel", 23, 15);
+    assert.equal(
+      getPixel(ctrl.getPixels(), 20, 15),
+      0,
+      "synthetic cancel without pointerId reverts stroke",
+    );
+
+    dispatchNoPointerId("pointerdown", 20, 15);
+    dispatchNoPointerId("pointermove", 23, 15);
+    dispatchNoPointerId("pointerup", 23, 15);
+    assert.equal(
+      getPixel(ctrl.getPixels(), 23, 15),
+      1,
+      "synthetic draw without pointerId commits stroke",
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("paint stage auto-scrolls when Arrow keys move kbdCursor beyond clipped edges", () => {
+  const env = setupPaintDom();
+  try {
+    const { window } = env;
+    const { document } = window;
+    const stage = document.querySelector(".paint-stage");
+    const canvas = document.getElementById("paint-canvas");
+
+    // Default zoom is 4x -> 512x256 canvas. Simulate a clipped 100x80 stage viewport.
+    Object.defineProperty(stage, "clientWidth", { value: 100, configurable: true });
+    Object.defineProperty(stage, "clientHeight", { value: 80, configurable: true });
+    Object.defineProperty(stage, "scrollWidth", { value: 512, configurable: true });
+    Object.defineProperty(stage, "scrollHeight", { value: 256, configurable: true });
+    stage.scrollLeft = 0;
+    stage.scrollTop = 0;
+
+    canvas.dispatchEvent(new window.FocusEvent("focus"));
+    assert.equal(stage.scrollLeft, 0);
+    assert.equal(stage.scrollTop, 0);
+
+    // Move right 30 pixels (x=30 -> pixelRight = 31 * 4 = 124 > 100)
+    for (let i = 0; i < 30; i++) {
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
+    }
+    assert.equal(stage.scrollLeft, 24, "stage scrolls right to keep kbdCursor visible");
+    assert.equal(stage.scrollTop, 0, "stage.scrollTop unchanged on horizontal move");
+
+    // Move down 25 pixels (y=25 -> pixelBottom = 26 * 4 = 104 > 80)
+    for (let i = 0; i < 25; i++) {
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+      );
+    }
+    assert.equal(stage.scrollTop, 24, "stage scrolls down to keep kbdCursor visible");
+
+    // Move back left to x=0 -> pixelLeft = 0 < scrollLeft (24)
+    for (let i = 0; i < 30; i++) {
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }),
+      );
+    }
+    assert.equal(stage.scrollLeft, 0, "stage scrolls back left to x=0");
+
+    // Move back up to y=0 -> pixelTop = 0 < scrollTop (24)
+    for (let i = 0; i < 25; i++) {
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }),
+      );
+    }
+    assert.equal(stage.scrollTop, 0, "stage scrolls back up to y=0");
+
+    // If stage is manually scrolled away from cursor, refocusing canvas reveals cursor
+    stage.scrollLeft = 200;
+    stage.scrollTop = 100;
+    canvas.dispatchEvent(new window.FocusEvent("focus"));
+    assert.equal(stage.scrollLeft, 0, "focusing canvas scrolls horizontally to reveal kbdCursor");
+    assert.equal(stage.scrollTop, 0, "focusing canvas scrolls vertically to reveal kbdCursor");
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("paint stage does not change scroll offsets when there is no overflow", () => {
+  const env = setupPaintDom();
+  try {
+    const { window } = env;
+    const { document } = window;
+    const stage = document.querySelector(".paint-stage");
+    const canvas = document.getElementById("paint-canvas");
+
+    Object.defineProperty(stage, "clientWidth", { value: 600, configurable: true });
+    Object.defineProperty(stage, "clientHeight", { value: 400, configurable: true });
+    Object.defineProperty(stage, "scrollWidth", { value: 600, configurable: true });
+    Object.defineProperty(stage, "scrollHeight", { value: 400, configurable: true });
+    stage.scrollLeft = 0;
+    stage.scrollTop = 0;
+
+    canvas.dispatchEvent(new window.FocusEvent("focus"));
+    for (let i = 0; i < 40; i++) {
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+      );
+    }
+    assert.equal(stage.scrollLeft, 0, "scrollLeft stays 0 without horizontal overflow");
+    assert.equal(stage.scrollTop, 0, "scrollTop stays 0 without vertical overflow");
+  } finally {
+    env.cleanup();
+  }
+});

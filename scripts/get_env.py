@@ -113,7 +113,7 @@ def add_envs(data, gh_env_file, gh_out_file, args):
 
 def main():
     args = parse_args()
-    event_file = open(args.event_file, "r")
+    event_file = open(args.event_file)
     event = json.load(event_file)
     gh_env_file = open(os.environ["GITHUB_ENV"], "a")
     gh_out_file = open(os.environ["GITHUB_OUTPUT"], "a")

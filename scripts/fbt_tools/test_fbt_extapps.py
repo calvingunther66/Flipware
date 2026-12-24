@@ -302,7 +302,7 @@ class TestFbtExtappsCaching(unittest.TestCase):
     def test_sdk_cache_invalidation_on_csv_edit(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             csv_path = os.path.join(tmpdir, "api_symbols.csv")
-            with open(csv_path, "wt") as f:
+            with open(csv_path, "w") as f:
                 f.write("entry,status,name,type,params\n")
                 f.write("Version,+,1.2,,\n")
                 f.write("Function,+,sym_alpha,void,\n")
@@ -314,7 +314,7 @@ class TestFbtExtappsCaching(unittest.TestCase):
             self.assertIn("sym_disabled", snap1.disabled_names)
 
             # Edit file content and bump mtime
-            with open(csv_path, "wt") as f:
+            with open(csv_path, "w") as f:
                 f.write("entry,status,name,type,params\n")
                 f.write("Version,+,1.3,,\n")
                 f.write("Function,+,sym_alpha,void,\n")
@@ -333,7 +333,7 @@ class TestFbtExtappsCaching(unittest.TestCase):
             header_rel = fbt_extapps._NFC_APP_API_HEADER
             header_abs = os.path.join(tmpdir, header_rel)
             os.makedirs(os.path.dirname(header_abs), exist_ok=True)
-            with open(header_abs, "wt") as f:
+            with open(header_abs, "w") as f:
                 f.write(
                     "API_METHOD(nfc_custom_fn, void, (void))\n"
                     "API_VARIABLE(I_Custom_Icon, const Icon)\n"
@@ -370,7 +370,7 @@ class TestFbtExtappsCaching(unittest.TestCase):
                 self.assertEqual(res, ("nfc_custom_fn", "I_Custom_Icon"))
 
             # Edit header and ensure cache invalidates
-            with open(header_abs, "wt") as f:
+            with open(header_abs, "w") as f:
                 f.write(
                     "API_METHOD(nfc_custom_fn, void, (void))\n"
                     "API_METHOD(nfc_added_fn, int, (int))\n"
@@ -395,7 +395,7 @@ class TestFbtExtappsCaching(unittest.TestCase):
     def test_validate_app_imports_lazy_nfc_and_warning_unlink(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             csv_path = os.path.join(tmpdir, "api_symbols.csv")
-            with open(csv_path, "wt") as f:
+            with open(csv_path, "w") as f:
                 f.write("entry,status,name,type,params\n")
                 f.write("Version,+,88.3,,\n")
                 f.write("Function,+,furi_hal_delay_ms,void,uint32_t\n")
@@ -403,7 +403,7 @@ class TestFbtExtappsCaching(unittest.TestCase):
 
             header_abs = os.path.join(tmpdir, fbt_extapps._NFC_APP_API_HEADER)
             os.makedirs(os.path.dirname(header_abs), exist_ok=True)
-            with open(header_abs, "wt") as f:
+            with open(header_abs, "w") as f:
                 f.write("API_METHOD(dict_attack_reset, void, (DictAttack*))\n")
 
             env = _FakeEnv(
@@ -414,7 +414,7 @@ class TestFbtExtappsCaching(unittest.TestCase):
 
             # 1. Non-NFC app: clean pass, must NOT call _app_api_table_syms, keeps target file
             impsyms_clean = os.path.join(tmpdir, "regular_app.impsyms")
-            with open(impsyms_clean, "wt") as f:
+            with open(impsyms_clean, "w") as f:
                 f.write("furi_hal_delay_ms U\n")
             with mock.patch.object(
                 fbt_extapps,
@@ -431,7 +431,7 @@ class TestFbtExtappsCaching(unittest.TestCase):
 
             # 2. metroflip troika_plugin matches metroflip before nfc: must NOT call _app_api_table_syms
             impsyms_metro = os.path.join(tmpdir, "troika_plugin.impsyms")
-            with open(impsyms_metro, "wt") as f:
+            with open(impsyms_metro, "w") as f:
                 f.write("furi_hal_delay_ms U\nmetroflip_helper U\n")
             with mock.patch.object(
                 fbt_extapps,
@@ -448,7 +448,7 @@ class TestFbtExtappsCaching(unittest.TestCase):
 
             # 3. NFC plugin resolves dict_attack_reset via _app_api_table_syms
             impsyms_nfc = os.path.join(tmpdir, "nfc_mifare_classic.impsyms")
-            with open(impsyms_nfc, "wt") as f:
+            with open(impsyms_nfc, "w") as f:
                 f.write("furi_hal_delay_ms U\ndict_attack_reset U\n")
             with mock.patch.object(
                 fbt_extapps,
@@ -465,7 +465,7 @@ class TestFbtExtappsCaching(unittest.TestCase):
 
             # 4. Non-strict mode with unresolved + disabled symbol: warns and unlinks target[0].abspath
             impsyms_warn = os.path.join(tmpdir, "warn_app.impsyms")
-            with open(impsyms_warn, "wt") as f:
+            with open(impsyms_warn, "w") as f:
                 f.write("furi_disabled_fn U\nmissing_sym U\n")
             with mock.patch.object(SCons.Warnings, "warn") as mock_warn:
                 fbt_extapps._validate_app_imports(
@@ -480,7 +480,7 @@ class TestFbtExtappsCaching(unittest.TestCase):
 
             # 5. Strict mode with unresolved symbol: raises UserError
             impsyms_strict = os.path.join(tmpdir, "strict_app.impsyms")
-            with open(impsyms_strict, "wt") as f:
+            with open(impsyms_strict, "w") as f:
                 f.write("missing_sym U\n")
             strict_env = _FakeEnv(
                 tmpdir,
@@ -559,7 +559,7 @@ class TestFbtExtappsCaching(unittest.TestCase):
             # Create NFC header on disk: NFC app now gets the header dependency, non-NFC still does not
             header_abs = os.path.join(tmpdir, fbt_extapps._NFC_APP_API_HEADER)
             os.makedirs(os.path.dirname(header_abs), exist_ok=True)
-            with open(header_abs, "wt") as f:
+            with open(header_abs, "w") as f:
                 f.write("API_METHOD(nfc_test, void, (void))\n")
 
             env_nfc, artifacts_nfc, sdk_nfc = self._run_configure_deps(
