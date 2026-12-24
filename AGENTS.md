@@ -33,7 +33,7 @@ ruff check --target-version py311 \
   --select UP006,UP007,UP008,UP024,UP035,UP045,DTZ003,DTZ004,W605,F401,F841 \
   --exclude 'scripts/debug/PyCortexMDebug/**' \
   --exclude 'scripts/debug/FreeRTOS/**' \
-  scripts site_scons .github/workflow_data  # Check Python deprecations and unused code (ruff)
+  scripts site_scons .github/workflow_data tests/host website/demo fbt_options.py  # Check Python deprecations and unused code (ruff)
 actionlint                               # Lint GitHub Actions workflows (with shellcheck on PATH)
 git ls-files -z -- fbt '*.sh' ':!applications/external/**' ':!lib/**' | xargs -0 shellcheck -S style
 python3 scripts/check_api_docs.py        # Verify compatibility docs match targets/f7/api_symbols.csv
