@@ -74,23 +74,36 @@ npm run dev            # local preview with the Worker, at http://localhost:8787
 ## Deployment
 
 Pushes to `dev` on `calvingunther66/Flipware` that change `website/**` (or
-`assets/protobuf` / `.github/workflows/website.yml`) automatically deploy the
-`flipware-site` Worker to [flipware-fw.dev](https://flipware-fw.dev) via
-`.github/workflows/website.yml` after both `website-tests` and `demo-tests`
-pass. The `deploy` job runs only on `calvingunther66/Flipware` (forks skip it
-cleanly), and pull requests run the test jobs only and never access Cloudflare
-credentials. After `wrangler deploy` finishes, the workflow runs
-`npm run smoke-check` against `https://flipware-fw.dev` to verify HTTP 200 on
-`/`, `/apps/`, `/asset-packs/`, `/files/`, `/cli/`, `/vgm/`, `/demo/`, and
+`documentation/**` / `assets/protobuf` / `.github/workflows/website.yml`)
+automatically deploy the `flipware-site` Worker to
+[flipware-fw.dev](https://flipware-fw.dev) via `.github/workflows/website.yml`
+after both `website-tests` and `demo-tests` pass, once automatic deploys are
+enabled via the repository variable `WEBSITE_DEPLOY_ENABLED=true`. When
+`WEBSITE_DEPLOY_ENABLED` is unset or not `'true'`, `push` runs skip the
+`deploy` job cleanly. The `deploy` job runs only on `calvingunther66/Flipware`
+(forks skip it cleanly), and pull requests run the test jobs only and never
+access Cloudflare credentials. After `wrangler deploy` finishes, the workflow
+runs `npm run smoke-check` against `https://flipware-fw.dev` to verify HTTP 200
+on `/`, `/apps/`, `/asset-packs/`, `/files/`, `/cli/`, `/vgm/`, `/demo/`, and
 `/firmware/directory.json`.
 
-Required GitHub Actions secrets (configured as repository secrets or on the
-`production` GitHub Environment); the `deploy` job fails loudly if either is
-missing so skipped deploys never record a false-green `production` deployment:
+Required GitHub Actions configuration for automatic `dev` deploys:
 
-- `CLOUDFLARE_API_TOKEN`: Cloudflare API token scoped to deploy the
-  `flipware-site` Worker (Workers Scripts: Edit).
-- `CLOUDFLARE_ACCOUNT_ID`: Cloudflare account ID owning `flipware-site`.
+- `WEBSITE_DEPLOY_ENABLED`: set to `true` as a **repository variable** (not a
+  `production` environment variable, because job-level `if` expressions
+  evaluate before GitHub loads environment variables) to enable automatic
+  deploys on `dev` pushes.
+- `CLOUDFLARE_API_TOKEN` (repository or `production` environment secret):
+  Cloudflare API token scoped to deploy the `flipware-site` Worker (Workers
+  Scripts: Edit).
+- `CLOUDFLARE_ACCOUNT_ID` (repository or `production` environment secret):
+  Cloudflare account ID owning `flipware-site`.
+
+When `deploy` runs (either via `WEBSITE_DEPLOY_ENABLED=true` on `dev` pushes or
+via manual `workflow_dispatch`), it checks `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` before checkout and `npm ci` and fails fast with exit
+code 1 if either secret is missing so misconfigured deploys never record a
+false-green `production` deployment.
 
 Worker runtime secrets (such as the optional `GITHUB_TOKEN` for `/api/releases`)
 remain managed in Cloudflare and are not overwritten by `wrangler deploy`. The
@@ -100,8 +113,10 @@ this workflow (see [demo/README.md](demo/README.md)).
 ### Manual re-deploy
 
 - **In GitHub Actions**: open the **Website** workflow, click **Run workflow**,
-  select branch `dev`, and run it (`workflow_dispatch`). This re-runs the test
-  jobs, deploys `website/wrangler.jsonc`, and verifies live route health.
+  select branch `dev`, and run it (`workflow_dispatch`). This always runs
+  `deploy` on `dev` regardless of `WEBSITE_DEPLOY_ENABLED`, fails fast if
+  either Cloudflare secret is missing, and otherwise deploys
+  `website/wrangler.jsonc` and verifies live route health.
 - **Local fallback**: from `website/`, run `npm ci && npm run deploy` (or
   `npx wrangler deploy`) using Cloudflare credentials with access to the
   account.
