@@ -18,7 +18,7 @@ from SCons.Util import LogicalLines
 
 def ProcessSdkDepends(env, filename):
     try:
-        with open(filename, "r") as fin:
+        with open(filename) as fin:
             lines = LogicalLines(fin).readlines()
     except OSError:
         return []
@@ -45,7 +45,7 @@ def _api_amalgam_emitter(target, source, env):
 
 def _api_amalgam_gen_origin_header(target, source, env):
     mega_file = env.subst("${TARGET}.c", target=target[0])
-    with open(mega_file, "wt") as sdk_c:
+    with open(mega_file, "w") as sdk_c:
         sdk_c.write(
             "\n".join(f"#include <{h.srcnode().path}>" for h in env["SDK_HEADERS"])
         )
@@ -72,7 +72,7 @@ class SdkMeta:
             "map_file_subst": self.MAP_FILE_SUBST,
             "hardware": self.env.subst("${TARGET_HW}"),
         }
-        with open(json_manifest_path, "wt") as f:
+        with open(json_manifest_path, "w") as f:
             json.dump(meta_contents, f, indent=4)
 
     def _wrap_scons_vars(self, vars: str):
@@ -107,7 +107,7 @@ class SdkTreeBuilder:
 
     def _parse_sdk_depends(self):
         deps_file = self.source[0]
-        with open(deps_file.path, "rt") as deps_f:
+        with open(deps_file.path) as deps_f:
             lines = LogicalLines(deps_f).readlines()
             _, depends = lines[0].split(":", 1)
             self.header_depends = list(
@@ -270,7 +270,7 @@ def _generate_api_table(source, target, env):
                 slot_symbols[sym_name] = slot_id
 
     api_def = gen_sdk_data(sdk_cache, slot_symbols)
-    with open(target[0].path, "wt") as f:
+    with open(target[0].path, "w") as f:
         f.write("\n".join(api_def))
 
 

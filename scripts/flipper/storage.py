@@ -19,11 +19,7 @@ def timing(func):
         time1 = time.monotonic()
         ret = func(*args, **kwargs)
         time2 = time.monotonic()
-        print(
-            "{:s} function took {:.3f} ms".format(
-                func.__name__, (time2 - time1) * 1000.0
-            )
-        )
+        print(f"{func.__name__:s} function took {(time2 - time1) * 1000.0:.3f} ms")
         return ret
 
     return wrapper

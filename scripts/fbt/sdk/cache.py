@@ -162,7 +162,7 @@ class SdkCache:
             str_cache_entries.extend(sorted(self.sdk.functions, key=name_getter))
             str_cache_entries.extend(sorted(self.sdk.variables, key=name_getter))
 
-            with open(self.cache_file_name, "wt", newline="") as f:
+            with open(self.cache_file_name, "w", newline="") as f:
                 writer = csv.DictWriter(f, fieldnames=SdkCache.CSV_FIELD_NAMES)
                 writer.writeheader()
 
@@ -195,7 +195,7 @@ class SdkCache:
             )
         else:
             print(entry_dict)
-            raise Exception("Unknown entry type: %s" % entry_class)
+            raise Exception(f"Unknown entry type: {entry_class}")
 
         if entry is None:
             return
@@ -211,7 +211,7 @@ class SdkCache:
                 f"Cannot load symbol cache '{self.cache_file_name}'! File does not exist"
             )
 
-        with open(self.cache_file_name, "rt") as f:
+        with open(self.cache_file_name) as f:
             reader = csv.DictReader(f)
             for row in reader:
                 self._process_entry(row)
