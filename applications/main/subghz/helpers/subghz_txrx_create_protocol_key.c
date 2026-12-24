@@ -14,6 +14,27 @@
 
 #define TAG "SubGhzCreateProtocolKey"
 
+static void subghz_txrx_create_protocol_key_set_preset(
+    SubGhzTxRx* instance,
+    const char* preset_name,
+    uint32_t frequency) {
+    uint8_t* preset_data = NULL;
+    size_t preset_data_size = 0;
+    SubGhzSetting* setting = subghz_txrx_get_setting(instance);
+    if(setting && preset_name) {
+        size_t count = subghz_setting_get_preset_count(setting);
+        for(size_t i = 0; i < count; i++) {
+            if(strcmp(subghz_setting_get_preset_name(setting, i), preset_name) == 0) {
+                preset_data = subghz_setting_get_preset_data(setting, i);
+                preset_data_size = subghz_setting_get_preset_data_size(setting, i);
+                break;
+            }
+        }
+    }
+    subghz_txrx_set_preset(
+        instance, preset_name, frequency, NAN, NAN, preset_data, preset_data_size);
+}
+
 bool subghz_txrx_gen_data_protocol(
     void* context,
     const char* preset_name,
@@ -26,7 +47,7 @@ bool subghz_txrx_gen_data_protocol(
 
     bool res = false;
 
-    subghz_txrx_set_preset(instance, preset_name, frequency, NAN, NAN, NULL, 0);
+    subghz_txrx_create_protocol_key_set_preset(instance, preset_name, frequency);
     subghz_txrx_ensure_protocol(instance, protocol_name);
     instance->decoder_result =
         subghz_receiver_search_decoder_base_by_name(instance->receiver, protocol_name);
@@ -108,7 +129,7 @@ bool subghz_txrx_gen_keeloq_protocol( //TODO lead to a general appearance
 
     instance->transmitter =
         subghz_transmitter_alloc_init(instance->environment, SUBGHZ_PROTOCOL_KEELOQ_NAME);
-    subghz_txrx_set_preset(instance, preset_name, frequency, NAN, NAN, NULL, 0);
+    subghz_txrx_create_protocol_key_set_preset(instance, preset_name, frequency);
 
     if(instance->transmitter &&
        subghz_protocol_keeloq_create_data(
@@ -141,7 +162,7 @@ bool subghz_txrx_gen_keeloq_seed_protocol(
 
     txrx->transmitter =
         subghz_transmitter_alloc_init(txrx->environment, SUBGHZ_PROTOCOL_KEELOQ_NAME);
-    subghz_txrx_set_preset(txrx, preset_name, frequency, NAN, NAN, NULL, 0);
+    subghz_txrx_create_protocol_key_set_preset(txrx, preset_name, frequency);
 
     if(txrx->transmitter && subghz_protocol_keeloq_seed_create_data(
                                 subghz_transmitter_get_protocol_instance(txrx->transmitter),
@@ -185,7 +206,7 @@ bool subghz_txrx_gen_nice_flor_s_protocol(
 
     txrx->transmitter =
         subghz_transmitter_alloc_init(txrx->environment, SUBGHZ_PROTOCOL_NICE_FLOR_S_NAME);
-    subghz_txrx_set_preset(txrx, preset_name, frequency, NAN, NAN, NULL, 0);
+    subghz_txrx_create_protocol_key_set_preset(txrx, preset_name, frequency);
 
     if(txrx->transmitter && subghz_protocol_nice_flor_s_create_data(
                                 subghz_transmitter_get_protocol_instance(txrx->transmitter),
@@ -218,7 +239,7 @@ bool subghz_txrx_gen_faac_slh_protocol(
 
     txrx->transmitter =
         subghz_transmitter_alloc_init(txrx->environment, SUBGHZ_PROTOCOL_FAAC_SLH_NAME);
-    subghz_txrx_set_preset(txrx, preset_name, frequency, NAN, NAN, NULL, 0);
+    subghz_txrx_create_protocol_key_set_preset(txrx, preset_name, frequency);
 
     if(txrx->transmitter && subghz_protocol_faac_slh_create_data(
                                 subghz_transmitter_get_protocol_instance(txrx->transmitter),
@@ -263,7 +284,7 @@ bool subghz_txrx_gen_alutech_at_4n_protocol(
 
     txrx->transmitter =
         subghz_transmitter_alloc_init(txrx->environment, SUBGHZ_PROTOCOL_ALUTECH_AT_4N_NAME);
-    subghz_txrx_set_preset(txrx, preset_name, frequency, NAN, NAN, NULL, 0);
+    subghz_txrx_create_protocol_key_set_preset(txrx, preset_name, frequency);
 
     if(txrx->transmitter && subghz_protocol_alutech_at_4n_create_data(
                                 subghz_transmitter_get_protocol_instance(txrx->transmitter),
@@ -292,7 +313,7 @@ bool subghz_txrx_gen_came_atomo_protocol(
 
     txrx->transmitter =
         subghz_transmitter_alloc_init(txrx->environment, SUBGHZ_PROTOCOL_CAME_ATOMO_NAME);
-    subghz_txrx_set_preset(txrx, preset_name, frequency, NAN, NAN, NULL, 0);
+    subghz_txrx_create_protocol_key_set_preset(txrx, preset_name, frequency);
 
     if(txrx->transmitter && subghz_protocol_came_atomo_create_data(
                                 subghz_transmitter_get_protocol_instance(txrx->transmitter),
@@ -321,7 +342,7 @@ bool subghz_txrx_gen_somfy_telis_protocol(
 
     txrx->transmitter =
         subghz_transmitter_alloc_init(txrx->environment, SUBGHZ_PROTOCOL_SOMFY_TELIS_NAME);
-    subghz_txrx_set_preset(txrx, preset_name, frequency, NAN, NAN, NULL, 0);
+    subghz_txrx_create_protocol_key_set_preset(txrx, preset_name, frequency);
 
     if(txrx->transmitter && subghz_protocol_somfy_telis_create_data(
                                 subghz_transmitter_get_protocol_instance(txrx->transmitter),
@@ -351,7 +372,7 @@ bool subghz_txrx_gen_somfy_keytis_protocol(
 
     txrx->transmitter =
         subghz_transmitter_alloc_init(txrx->environment, SUBGHZ_PROTOCOL_SOMFY_KEYTIS_NAME);
-    subghz_txrx_set_preset(txrx, preset_name, frequency, NAN, NAN, NULL, 0);
+    subghz_txrx_create_protocol_key_set_preset(txrx, preset_name, frequency);
 
     if(txrx->transmitter && subghz_protocol_somfy_keytis_create_data(
                                 subghz_transmitter_get_protocol_instance(txrx->transmitter),
@@ -381,7 +402,7 @@ bool subghz_txrx_gen_kinggates_stylo_4k_protocol(
 
     txrx->transmitter =
         subghz_transmitter_alloc_init(txrx->environment, SUBGHZ_PROTOCOL_KINGGATES_STYLO_4K_NAME);
-    subghz_txrx_set_preset(txrx, preset_name, frequency, NAN, NAN, NULL, 0);
+    subghz_txrx_create_protocol_key_set_preset(txrx, preset_name, frequency);
 
     if(txrx->transmitter && subghz_protocol_kinggates_stylo_4k_create_data(
                                 subghz_transmitter_get_protocol_instance(txrx->transmitter),
@@ -411,7 +432,7 @@ bool subghz_txrx_gen_beninca_arc_protocol(
 
     txrx->transmitter =
         subghz_transmitter_alloc_init(txrx->environment, SUBGHZ_PROTOCOL_BENINCA_ARC_NAME);
-    subghz_txrx_set_preset(txrx, preset_name, frequency, NAN, NAN, NULL, 0);
+    subghz_txrx_create_protocol_key_set_preset(txrx, preset_name, frequency);
 
     if(txrx->transmitter && subghz_protocol_beninca_arc_create_data(
                                 subghz_transmitter_get_protocol_instance(txrx->transmitter),
@@ -441,7 +462,7 @@ bool subghz_txrx_gen_jarolift_protocol(
 
     txrx->transmitter =
         subghz_transmitter_alloc_init(txrx->environment, SUBGHZ_PROTOCOL_JAROLIFT_NAME);
-    subghz_txrx_set_preset(txrx, preset_name, frequency, NAN, NAN, NULL, 0);
+    subghz_txrx_create_protocol_key_set_preset(txrx, preset_name, frequency);
 
     if(txrx->transmitter && subghz_protocol_jarolift_create_data(
                                 subghz_transmitter_get_protocol_instance(txrx->transmitter),
@@ -471,7 +492,7 @@ bool subghz_txrx_gen_ditec_gol4_protocol(
 
     txrx->transmitter =
         subghz_transmitter_alloc_init(txrx->environment, SUBGHZ_PROTOCOL_DITEC_GOL4_NAME);
-    subghz_txrx_set_preset(txrx, preset_name, frequency, NAN, NAN, NULL, 0);
+    subghz_txrx_create_protocol_key_set_preset(txrx, preset_name, frequency);
 
     if(txrx->transmitter && subghz_protocol_ditec_gol4_create_data(
                                 subghz_transmitter_get_protocol_instance(txrx->transmitter),
@@ -500,7 +521,7 @@ bool subghz_txrx_gen_secplus_v2_protocol(
     bool ret = false;
     instance->transmitter =
         subghz_transmitter_alloc_init(instance->environment, SUBGHZ_PROTOCOL_SECPLUS_V2_NAME);
-    subghz_txrx_set_preset(instance, name_preset, frequency, NAN, NAN, NULL, 0);
+    subghz_txrx_create_protocol_key_set_preset(instance, name_preset, frequency);
     if(instance->transmitter) {
         subghz_protocol_secplus_v2_create_data(
             subghz_transmitter_get_protocol_instance(instance->transmitter),
@@ -549,7 +570,7 @@ bool subghz_txrx_gen_phoenix_v2_protocol(
 
     txrx->transmitter =
         subghz_transmitter_alloc_init(txrx->environment, SUBGHZ_PROTOCOL_PHOENIX_V2_NAME);
-    subghz_txrx_set_preset(txrx, preset_name, frequency, NAN, NAN, NULL, 0);
+    subghz_txrx_create_protocol_key_set_preset(txrx, preset_name, frequency);
 
     if(txrx->transmitter && subghz_protocol_phoenix_v2_create_data(
                                 subghz_transmitter_get_protocol_instance(txrx->transmitter),
