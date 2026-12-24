@@ -1,8 +1,9 @@
 import json
-import os.path
+import os
 import pathlib
 import posixpath
 import shutil
+import stat
 
 from fbt.sdk.cache import SdkCache
 from fbt.sdk.collector import SdkCollector
@@ -72,8 +73,30 @@ class SdkMeta:
             "map_file_subst": self.MAP_FILE_SUBST,
             "hardware": self.env.subst("${TARGET_HW}"),
         }
+        serialized = json.dumps(meta_contents, indent=4)
+        try:
+            manifest_stat = os.lstat(json_manifest_path)
+        except FileNotFoundError:
+            manifest_stat = None
+
+        if manifest_stat is not None:
+            if stat.S_ISREG(manifest_stat.st_mode):
+                try:
+                    with open(json_manifest_path) as f:
+                        if f.read() == serialized:
+                            return
+                except OSError:
+                    pass
+            elif stat.S_ISDIR(manifest_stat.st_mode):
+                shutil.rmtree(json_manifest_path)
+            else:
+                os.unlink(json_manifest_path)
+
+        parent_dir = os.path.dirname(os.path.abspath(json_manifest_path))
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
         with open(json_manifest_path, "w") as f:
-            json.dump(meta_contents, f, indent=4)
+            f.write(serialized)
 
     def _wrap_scons_vars(self, vars: str):
         expanded_vars = self.env.subst(
@@ -164,18 +187,81 @@ class SdkTreeBuilder:
         target = [target_folder.File("sdk.opts")]
         return target, source
 
+    @staticmethod
+    def _add_ancestor_dirs(path: str, root: str, expected_dirs: set[str]):
+        parent = os.path.dirname(path)
+        while parent and parent != root and parent not in expected_dirs:
+            if os.path.commonpath([root, parent]) != root:
+                break
+            expected_dirs.add(parent)
+            next_parent = os.path.dirname(parent)
+            if next_parent == parent:
+                break
+            parent = next_parent
+
     def _run_deploy_commands(self):
-        dirs_to_create = set(
-            self.sdk_deploy_dir.Dir(dirpath).path for dirpath in self.header_dirs
-        )
+        sdk_root = os.path.abspath(self.sdk_root_dir.path)
+        sdk_opts_path = os.path.abspath(self.target[0].path)
 
-        shutil.rmtree(self.sdk_root_dir.path, ignore_errors=False)
+        expected_files: dict[str, str] = {}
+        expected_dirs: set[str] = set()
 
-        for sdkdir in dirs_to_create:
-            os.makedirs(sdkdir, exist_ok=True)
+        sdk_deploy_abs = os.path.abspath(self.sdk_deploy_dir.path)
+        if sdk_deploy_abs != sdk_root:
+            expected_dirs.add(sdk_deploy_abs)
+            self._add_ancestor_dirs(sdk_deploy_abs, sdk_root, expected_dirs)
+
+        for dirpath in self.header_dirs:
+            dir_abs = os.path.abspath(self.sdk_deploy_dir.Dir(dirpath).path)
+            if dir_abs != sdk_root:
+                expected_dirs.add(dir_abs)
+                self._add_ancestor_dirs(dir_abs, sdk_root, expected_dirs)
 
         for header in self.header_depends:
-            shutil.copy2(header, self.sdk_deploy_dir.File(header).path)
+            src_path = os.path.abspath(header)
+            dst_path = os.path.abspath(self.sdk_deploy_dir.File(header).path)
+            expected_files[dst_path] = src_path
+            self._add_ancestor_dirs(dst_path, sdk_root, expected_dirs)
+
+        existing_dirs: set[str] = set()
+        if os.path.isdir(sdk_root):
+            existing_dirs.add(sdk_root)
+            for root, dirs, files in os.walk(sdk_root, topdown=False):
+                for filename in files:
+                    full_path = os.path.join(root, filename)
+                    if full_path == sdk_opts_path:
+                        continue
+                    if full_path not in expected_files:
+                        os.unlink(full_path)
+                for dirname in dirs:
+                    dir_path = os.path.join(root, dirname)
+                    if os.path.islink(dir_path):
+                        os.unlink(dir_path)
+                    elif dir_path not in expected_dirs:
+                        os.rmdir(dir_path)
+                    else:
+                        existing_dirs.add(dir_path)
+
+        if sdk_root not in existing_dirs:
+            os.makedirs(sdk_root, exist_ok=True)
+        for dir_path in sorted(expected_dirs - existing_dirs):
+            os.makedirs(dir_path, exist_ok=True)
+
+        for dst_path, src_path in expected_files.items():
+            src_stat = os.stat(src_path)
+            try:
+                dst_stat = os.lstat(dst_path)
+                if (
+                    stat.S_ISREG(dst_stat.st_mode)
+                    and dst_stat.st_size == src_stat.st_size
+                    and dst_stat.st_mtime_ns == src_stat.st_mtime_ns
+                ):
+                    continue
+                os.unlink(dst_path)
+            except FileNotFoundError:
+                pass
+            os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+            shutil.copy2(src_path, dst_path)
 
     def deploy_action(self):
         self._parse_sdk_depends()
