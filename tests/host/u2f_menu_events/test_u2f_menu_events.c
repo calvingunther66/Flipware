@@ -529,7 +529,7 @@ static void test_passkeys_valid_selection_opens_detail(void) {
     fixture_init(&f, false, true, FIDO2_MAX_CREDENTIALS);
     click_submenu_index(&f, MenuPasskeys);
     assert(scene_manager_get_current_scene(&f.sm) == U2fScenePasskeys);
-    assert(f.submenu.count == FIDO2_MAX_CREDENTIALS);
+    assert(f.submenu.count == FIDO2_MAX_CREDENTIALS + 1); // +1 for "Search..." item
 
     // First entry (index 0)
     click_submenu_index(&f, 0);
