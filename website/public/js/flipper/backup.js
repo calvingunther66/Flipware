@@ -61,18 +61,7 @@ export function buildIntBackupFilename(deviceName = "flipper", date = new Date()
   return `${devName}-int-backup-${stamp}.tgz`;
 }
 
-export function triggerDownload(bytes, filename, mime = "application/octet-stream") {
-  const blob = new Blob([bytes], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  const timer = setTimeout(() => URL.revokeObjectURL(url), 1000);
-  if (timer && typeof timer.unref === "function") timer.unref();
-}
+export { triggerDownload } from "../download.js";
 
 export async function backupInternalStorage(
   session,

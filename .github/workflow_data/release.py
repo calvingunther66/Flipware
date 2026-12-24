@@ -180,7 +180,7 @@ def cmd_notes(args):
         sys.exit(
             f"'{args.tag}' is not a release tag (expected flpw-001, flpw-001-rc1, or flpw-dev)."
         )
-    with open(args.changelog, "r") as f:
+    with open(args.changelog) as f:
         body = release_notes_body(f.read(), args.tag)
     if body is None:
         sys.exit(
@@ -188,7 +188,7 @@ def cmd_notes(args):
             f"Rename '## Unreleased' to '## {args.tag} - YYYY-MM-DD', merge it, and "
             "re-run the release job."
         )
-    with open(args.template, "r") as f:
+    with open(args.template) as f:
         template = f.read()
     with open(args.out, "w") as f:
         f.write(
@@ -231,7 +231,7 @@ def validate_sha256(digest):
 def read_vgm_pin(path):
     """Return (tag, sha256) or (None, None) from `path`, ignoring comments and blank lines."""
     try:
-        with open(path, "r") as f:
+        with open(path) as f:
             raw = f.read()
     except OSError as exc:
         raise ValueError(f"Could not read VGM tag file '{path}': {exc}") from exc
@@ -305,7 +305,7 @@ def verify_catalog(catalog_dir, expected_tag=None):
     if not os.path.isfile(catalog_path):
         raise ValueError(f"Missing catalog.json in '{catalog_dir}'.")
     try:
-        with open(catalog_path, "r", encoding="utf-8") as f:
+        with open(catalog_path, encoding="utf-8") as f:
             catalog = json.load(f)
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"Failed to parse '{catalog_path}': {exc}") from exc

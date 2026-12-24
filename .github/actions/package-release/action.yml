@@ -12,6 +12,10 @@ inputs:
     description: "Optional commit SHA passed to release.py notes --commit"
     required: false
     default: ""
+  include_hostauth:
+    description: "Whether to download and require fresh flipware-auth-* archives from this run ('true' or 'false')"
+    required: false
+    default: "true"
   include_vgm:
     description: "Whether to download and stage flipware-vgm-<tag>.uf2 ('true' or 'false')"
     required: false
@@ -52,15 +56,12 @@ runs:
         GH_TOKEN: ${{ inputs.gh_token }}
         TAG: ${{ inputs.tag }}
         ARTIFACT_SUFFIX: ${{ inputs.artifact_suffix }}
+        INCLUDE_HOSTAUTH: ${{ inputs.include_hostauth }}
       run: |
         set -e
         shopt -s nullglob
         gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
           --name "flipper-z-f7-$ARTIFACT_SUFFIX" --dir packages
-        for os_name in macos windows linux ; do
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
-            --name "flipware-auth-$os_name" --dir "packages/hostauth-$os_name"
-        done
         gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
           --name "flipware-catalog-$ARTIFACT_SUFFIX" --dir packages/catalog
         python3 .github/workflow_data/release.py verify-catalog \
@@ -75,10 +76,36 @@ runs:
           "flipper-z-any-core2_firmware-$ARTIFACT_SUFFIX.tgz"
           "flipper-z-any-scripts-$ARTIFACT_SUFFIX.tgz"
           "flipper-z-f7-resources-$ARTIFACT_SUFFIX.tgz"
-          "flipware-auth-macos.tar.gz"
-          "flipware-auth-windows.zip"
-          "flipware-auth-linux.tar.gz"
         )
+        if [ "$INCLUDE_HOSTAUTH" = "true" ] ; then
+          for os_name in macos windows linux ; do
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+              --name "flipware-auth-$os_name" --dir "packages/hostauth-$os_name"
+          done
+          files+=(
+            "flipware-auth-macos.tar.gz"
+            "flipware-auth-windows.zip"
+            "flipware-auth-linux.tar.gz"
+          )
+        else
+          # Stage any existing flipware-auth-* archives already attached to the
+          # release in a separate directory so SHA256SUMS covers them without
+          # placing reused binaries in release-files/ for provenance attestation.
+          mkdir -p reused-hostauth
+          if assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null) ; then
+            for archive in flipware-auth-macos.tar.gz flipware-auth-windows.zip flipware-auth-linux.tar.gz ; do
+              if printf '%s\n' "$assets" | grep -qxF "$archive" ; then
+                gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+                  --pattern "$archive" --dir reused-hostauth
+                echo "Reusing existing $archive from release $TAG for SHA256SUMS."
+              else
+                echo "::notice::No existing $archive attached to release $TAG yet; skipping it in SHA256SUMS."
+              fi
+            done
+          else
+            echo "::notice::Release $TAG does not exist yet; no existing hostauth archives to include in SHA256SUMS."
+          fi
+        fi
         for file in "${files[@]}" ; do
           found=$(find packages -type f -name "$file" | head -n1)
           if [ -z "$found" ] ; then
@@ -179,12 +206,30 @@ runs:
           release-files/flipper-z-f7-* \
           release-files/flipper-z-any-* \
           release-files/flipware-auth-* \
+          reused-hostauth/flipware-auth-* \
           release-files/flipware-vgm-*.uf2 \
           release-files/catalog.json \
           release-files/*.fap
-        (cd release-files && sha256sum --check SHA256SUMS)
+        if [ -d reused-hostauth ] && [ -n "$(find reused-hostauth -maxdepth 1 -type f)" ] ; then
+          verify_dir=$(mktemp -d)
+          trap 'rm -rf "$verify_dir"' EXIT
+          for f in release-files/* reused-hostauth/* ; do
+            ln -s "$(realpath "$f")" "$verify_dir/$(basename "$f")"
+          done
+          (cd "$verify_dir" && sha256sum --check SHA256SUMS)
+        else
+          (cd release-files && sha256sum --check SHA256SUMS)
+        fi
+        expected_files=$(
+          {
+            find release-files -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n'
+            if [ -d reused-hostauth ] ; then
+              find reused-hostauth -maxdepth 1 -type f -printf '%f\n'
+            fi
+          } | LC_ALL=C sort
+        )
         missing=$(LC_ALL=C comm -23 \
-          <(find release-files -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort) \
+          <(printf '%s\n' "$expected_files") \
           <(sed 's/^[^ ]*  //' release-files/SHA256SUMS | LC_ALL=C sort))
         if [ -n "$missing" ] ; then
           echo "::error::Files in release-files/ missing from SHA256SUMS:"

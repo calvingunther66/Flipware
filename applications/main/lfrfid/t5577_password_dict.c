@@ -4,6 +4,7 @@
 #include <furi.h>
 #include <toolbox/keys_dict.h>
 #include <stdlib.h>
+#include <string.h>
 
 static const uint32_t t5577_fallback_passwords[] = {
     0x00000000, 0x00000001, 0x00000002, 0x0000000A, 0x0000000B, 0x00012323, 0x000D8787, 0x00434343,
@@ -171,7 +172,49 @@ bool t5577_password_iter_next(T5577PasswordIter* iter, uint32_t* out_pass, bool*
     return false;
 }
 
-T5577PasswordDictAddResult t5577_password_dict_add_user(uint32_t password, const char* user_path) {
+bool t5577_password_dict_add_user_batch(
+    const uint32_t* passwords,
+    size_t count,
+    const char* user_path,
+    T5577PasswordDictBatchResult* out) {
+    T5577PasswordDictBatchResult result = {0};
+
+    if(count == 0) {
+        if(out) *out = result;
+        return true;
+    }
+
+    if(!passwords) {
+        result.errors = count;
+        if(out) *out = result;
+        return false;
+    }
+
+    bool stack_dup[64];
+    bool* is_dup = (count <= sizeof(stack_dup)) ? stack_dup : calloc(count, sizeof(bool));
+    if(!is_dup) {
+        result.errors = count;
+        if(out) *out = result;
+        return false;
+    }
+    if(is_dup == stack_dup) {
+        memset(stack_dup, 0, count * sizeof(bool));
+    }
+
+    size_t remaining = 0;
+    for(size_t i = 0; i < count; i++) {
+        for(size_t j = 0; j < i; j++) {
+            if(passwords[j] == passwords[i]) {
+                is_dup[i] = true;
+                result.duplicates++;
+                break;
+            }
+        }
+        if(!is_dup[i]) {
+            remaining++;
+        }
+    }
+
     const char* path = user_path ? user_path : LFRFID_T5577_DICT_USER_PATH;
 
     if(!user_path) {
@@ -182,22 +225,54 @@ T5577PasswordDictAddResult t5577_password_dict_add_user(uint32_t password, const
     }
 
     KeysDict* dict = keys_dict_alloc(path, KeysDictModeOpenAlways, LFRFID_T5577_PASSWORD_SIZE);
-    if(!dict) return T5577PasswordDictAddError;
+    if(!dict) {
+        result.errors = remaining;
+        if(is_dup != stack_dup) free(is_dup);
+        if(out) *out = result;
+        return false;
+    }
 
-    // Check duplicates by parsed 32-bit value so lowercase/uppercase entries match.
+    // Check duplicates by parsed 32-bit value in one pass so lowercase/uppercase entries match.
     uint8_t existing[LFRFID_T5577_PASSWORD_SIZE];
     keys_dict_rewind(dict);
-    while(keys_dict_get_next_key(dict, existing, sizeof(existing))) {
-        if((uint32_t)bit_lib_bytes_to_num_be(existing, sizeof(existing)) == password) {
-            keys_dict_free(dict);
-            return T5577PasswordDictAddDuplicate;
+    while(remaining > 0 && keys_dict_get_next_key(dict, existing, sizeof(existing))) {
+        uint32_t existing_pass = (uint32_t)bit_lib_bytes_to_num_be(existing, sizeof(existing));
+        for(size_t i = 0; i < count; i++) {
+            if(!is_dup[i] && passwords[i] == existing_pass) {
+                is_dup[i] = true;
+                result.duplicates++;
+                remaining--;
+            }
         }
     }
 
-    uint8_t key[LFRFID_T5577_PASSWORD_SIZE];
-    bit_lib_num_to_bytes_be(password, sizeof(key), key);
-    bool added = keys_dict_add_key(dict, key, sizeof(key));
-    keys_dict_free(dict);
+    for(size_t i = 0; i < count; i++) {
+        if(is_dup[i]) continue;
+        uint8_t key[LFRFID_T5577_PASSWORD_SIZE];
+        bit_lib_num_to_bytes_be(passwords[i], sizeof(key), key);
+        if(keys_dict_add_key(dict, key, sizeof(key))) {
+            result.added++;
+        } else {
+            result.errors++;
+        }
+    }
 
-    return added ? T5577PasswordDictAddOK : T5577PasswordDictAddError;
+    keys_dict_free(dict);
+    if(is_dup != stack_dup) free(is_dup);
+    if(out) *out = result;
+
+    return result.errors == 0;
+}
+
+T5577PasswordDictAddResult t5577_password_dict_add_user(uint32_t password, const char* user_path) {
+    T5577PasswordDictBatchResult batch = {0};
+    t5577_password_dict_add_user_batch(&password, 1, user_path, &batch);
+
+    if(batch.errors > 0) {
+        return T5577PasswordDictAddError;
+    }
+    if(batch.duplicates > 0) {
+        return T5577PasswordDictAddDuplicate;
+    }
+    return T5577PasswordDictAddOK;
 }

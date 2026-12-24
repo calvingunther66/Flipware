@@ -60,9 +60,12 @@ static bool myki_parse(const NfcDevice* device, FuriString* parsed_data) {
             break;
 
         const MfDesfireFileData* file_data = mf_desfire_get_file_data(app, &myki_file_id);
-        if(file_data == NULL) break;
+        if(file_data == NULL || file_data->data == NULL ||
+           simple_array_get_count(file_data->data) < sizeof(MykiFile))
+            break;
 
         const MykiFile* myki_file = simple_array_cget_data(file_data->data);
+        if(myki_file == NULL) break;
 
         // All myki card numbers are prefixed with "308425"
         if(myki_file->top != 308425UL) break;

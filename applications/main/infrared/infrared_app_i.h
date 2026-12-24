@@ -82,6 +82,16 @@ typedef enum {
 } InfraredEditMode;
 
 /**
+ * @brief Preserved universal sweep cursor across Save scene transitions.
+ */
+typedef struct {
+    bool preserve_brute_force; /**< Keep loaded InfraredBruteForce dictionary across exit/re-enter. */
+    uint32_t button_index; /**< Active universal button index being swept. */
+    uint16_t signal_index; /**< Paused signal index within the button's records. */
+    uint32_t record_count; /**< Total signals for the active button. */
+} InfraredUniversalSweepState;
+
+/**
  * @brief Infrared application state type.
  */
 typedef struct {
@@ -99,6 +109,7 @@ typedef struct {
     int32_t prev_button_index; /**< Previous button index (move source). */
     uint32_t last_transmit_time; /**< Lat time a signal was transmitted. */
     FuriHalInfraredTxPin tx_pin;
+    InfraredUniversalSweepState universal_sweep; /**< Preserved universal sweep state across Save. */
 } InfraredAppState;
 
 /**
@@ -190,10 +201,9 @@ InfraredErrorCode infrared_add_remote_with_button(
     const InfraredSignal* signal);
 
 /**
- * @brief Add a new remote with a given name and a single signal.
+ * @brief Add a new remote with a given exact name and a single signal.
  *
- * If a remote with that name already exists, a number is appended to keep it distinct,
- * the same way infrared_add_remote_with_button() does.
+ * Fails with InfraredErrorCodeFileOperationFailed if a remote with that name already exists.
  *
  * @param[in] infrared pointer to the application instance.
  * @param[in] remote_name pointer to a zero-terminated string containing the remote name.
