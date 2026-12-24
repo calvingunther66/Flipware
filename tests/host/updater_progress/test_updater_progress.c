@@ -450,11 +450,11 @@ static void test_concrete_stage_transitions_always_dispatch(void) {
     /* Concrete retry of same stage at same percentage (like update_task_parse_manifest retry) */
     update_task_set_progress(task, UpdateTaskStageReadManifest, 0);
     assert(spy.call_count == 4);
-    assert(strcmp(spy.last_status, "Loading update manifest 0%") == 0);
+    assert(strcmp(spy.last_status, "Loading update info 0%") == 0);
 
     update_task_set_progress(task, UpdateTaskStageReadManifest, 0);
     assert(spy.call_count == 5);
-    assert(strcmp(spy.last_status, "Loading update manifest 0%") == 0);
+    assert(strcmp(spy.last_status, "Loading update info 0%") == 0);
 
     free_task(task);
     printf("PASS: test_concrete_stage_transitions_always_dispatch\n");
@@ -505,7 +505,7 @@ static void test_parse_manifest_dispatches_all_steps(void) {
     assert(update_task_parse_manifest(task));
     /* Steps: ReadManifest(0), 13, 20, 30, 40, 50, 60, 80, 100 = 9 callbacks */
     assert(spy.call_count == 9);
-    assert(strcmp(spy.last_status, "Loading update manifest 100%") == 0);
+    assert(strcmp(spy.last_status, "Loading update info 100%") == 0);
     assert(!spy.last_failed);
 
     /* Retry must dispatch all 9 steps again */
