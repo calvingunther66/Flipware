@@ -178,7 +178,7 @@ PY
 COMMON_FLAGS=(
     -std=gnu17 -O1 -g
     -ffunction-sections -fdata-sections
-    -fsanitize=address,undefined -fno-sanitize-recover=all
+    "-fsanitize=address,undefined" -fno-sanitize-recover=all
 )
 INCLUDES=(
     -I"$HERE/stub"
