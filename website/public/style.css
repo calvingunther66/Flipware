@@ -5139,6 +5139,28 @@ dialog.modal.app-detail-modal {
     background-color: Canvas;
     color: CanvasText;
   }
+
+  .flipper-screen {
+    background-color: Canvas;
+    border: 1px solid CanvasText;
+  }
+
+  .flipper-screen canvas {
+    forced-color-adjust: none;
+    background-color: Canvas;
+    border: 1px solid CanvasText;
+  }
+
+  .flipper-screen .overlay {
+    background-color: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  .flipper-screen .overlay .btn:focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 3px;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
