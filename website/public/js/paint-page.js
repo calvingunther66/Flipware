@@ -802,6 +802,7 @@ export function initPaintPage(root = document, opts = {}) {
 
   function onPointerDown(e) {
     if (e.button !== undefined && e.button !== 0) return;
+    if (drawing) return;
     e.preventDefault();
     kbdCursor.active = false;
     const pt = eventToPixel(e);
@@ -846,6 +847,9 @@ export function initPaintPage(root = document, opts = {}) {
   }
 
   function onPointerMove(e) {
+    if (drawing && activePointerId !== null && e && e.pointerId !== activePointerId) {
+      return;
+    }
     const pt = eventToPixel(e);
     updateCoords(pt.x, pt.y);
     if (!drawing) {
@@ -884,6 +888,8 @@ export function initPaintPage(root = document, opts = {}) {
         pixels = previewBuffer;
       }
       previewBuffer = null;
+    } else if (!commit) {
+      pixels = history.current();
     }
     anchorPt = null;
     completingAnchor = false;
@@ -900,6 +906,7 @@ export function initPaintPage(root = document, opts = {}) {
 
   function onPointerUp(e) {
     if (!drawing) return;
+    if (activePointerId !== null && e && e.pointerId !== activePointerId) return;
     if (e && Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
       const pt = eventToPixel(e);
       if (startPt && (pt.x !== startPt.x || pt.y !== startPt.y)) {
@@ -921,7 +928,9 @@ export function initPaintPage(root = document, opts = {}) {
     finishStroke(true);
   }
 
-  function onPointerCancel() {
+  function onPointerCancel(e) {
+    if (!drawing) return;
+    if (activePointerId !== null && e && e.pointerId !== activePointerId) return;
     finishStroke(false);
   }
 
