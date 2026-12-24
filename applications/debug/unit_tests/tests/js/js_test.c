@@ -4,9 +4,11 @@
 #include <furi_hal.h>
 #include <furi_hal_random.h>
 
+#include <gui/view.h>
 #include <storage/storage.h>
 #include <applications/system/js_app/js_thread.h>
 #include <applications/system/js_app/js_value.h>
+#include <applications/system/js_app/views/console_view.h>
 
 #include <stdint.h>
 
@@ -409,8 +411,111 @@ MU_TEST(js_value_test) {
     mjs_destroy(mjs);
 }
 
+static void js_console_view_test_update_cb(View* view, void* context) {
+    UNUSED(view);
+    size_t* redraws = context;
+    (*redraws)++;
+}
+
+static void js_console_view_read_line(
+    JsConsoleView* console_view,
+    size_t line_idx,
+    char* out,
+    size_t out_size) {
+    View* view = console_view_get_view(console_view);
+    FuriString** lines = view_get_model(view);
+    snprintf(out, out_size, "%s", furi_string_get_cstr(lines[line_idx]));
+    view_commit_model(view, false);
+}
+
+MU_TEST(js_console_view_test) {
+    JsConsoleView* console_view = console_view_alloc();
+    View* view = console_view_get_view(console_view);
+    size_t redraws = 0;
+    view_set_update_callback_context(view, &redraws);
+    view_set_update_callback(view, js_console_view_test_update_cb);
+
+    char actual[32];
+
+    // Empty string and incomplete trailing UTF-8 sequence must skip locking/redrawing
+    console_view_print(console_view, "");
+    console_view_print(console_view, "\xC3");
+    console_view_print(console_view, "\xE2\x82");
+    mu_assert_int_eq(0, (int)redraws);
+    js_console_view_read_line(console_view, 7, actual, sizeof(actual));
+    mu_assert_string_eq("", actual);
+
+    // Single-line print triggers exactly one redraw
+    console_view_print(console_view, "hello world");
+    mu_assert_int_eq(1, (int)redraws);
+    js_console_view_read_line(console_view, 7, actual, sizeof(actual));
+    mu_assert_string_eq("hello world", actual);
+
+    // Consecutive newlines push empty lines in a single redraw
+    redraws = 0;
+    console_view_print(console_view, "\n\n");
+    mu_assert_int_eq(1, (int)redraws);
+    js_console_view_read_line(console_view, 5, actual, sizeof(actual));
+    mu_assert_string_eq("hello world", actual);
+    js_console_view_read_line(console_view, 6, actual, sizeof(actual));
+    mu_assert_string_eq("", actual);
+    js_console_view_read_line(console_view, 7, actual, sizeof(actual));
+    mu_assert_string_eq("", actual);
+
+    // Multi-line print over 8 lines (40 lines, 1,000 bytes): keeps last 8 lines in 1 redraw
+    char payload[40 * 25 + 1];
+    size_t pos = 0;
+    for(size_t line = 0; line < 40; line++) {
+        pos += (size_t)snprintf(
+            payload + pos, sizeof(payload) - pos, "L%02zu_0123456789abcdefghij\n", line);
+    }
+    mu_assert_int_eq(1000, (int)pos);
+
+    redraws = 0;
+    console_view_print(console_view, payload);
+    mu_assert_int_eq(1, (int)redraws);
+    for(size_t i = 0; i < 8; i++) {
+        char expected[32];
+        snprintf(expected, sizeof(expected), "L%02zu_0123456789abcdefghij", 32 + i);
+        js_console_view_read_line(console_view, i, actual, sizeof(actual));
+        mu_assert_string_eq(expected, actual);
+    }
+
+    // UTF-8 multi-byte and invalid high-bit bytes are replaced with '?'
+    redraws = 0;
+    console_view_print(
+        console_view,
+        "a\xC3\xA9"
+        "b\xE2\x82\xAC"
+        "c\xF0\x9F\x98\x80"
+        "d\x80"
+        "e");
+    mu_assert_int_eq(1, (int)redraws);
+    js_console_view_read_line(console_view, 7, actual, sizeof(actual));
+    mu_assert_string_eq("a?b?c?d?e", actual);
+
+    // LINE_BREAKS_MAX (3) trims the 3rd wrapped line with 2 trailing spaces (> 25 chars for "...")
+    redraws = 0;
+    console_view_print(
+        console_view,
+        "0123456789abcdefghijklmno"
+        "PQRSTUVWXYZ0123456789abc"
+        "DEFGHIJKLMNOPQRSTUVWXYZZZ");
+    mu_assert_int_eq(1, (int)redraws);
+    js_console_view_read_line(console_view, 5, actual, sizeof(actual));
+    mu_assert_string_eq("0123456789abcdefghijklmno", actual);
+    js_console_view_read_line(console_view, 6, actual, sizeof(actual));
+    mu_assert_string_eq(" PQRSTUVWXYZ0123456789abc", actual);
+    js_console_view_read_line(console_view, 7, actual, sizeof(actual));
+    mu_assert_int_eq(26, (int)strlen(actual));
+    mu_assert_string_eq(" DEFGHIJKLMNOPQRSTUVWXYZ  ", actual);
+
+    console_view_free(console_view);
+}
+
 MU_TEST_SUITE(test_js) {
     MU_RUN_TEST(js_value_test);
+    MU_RUN_TEST(js_console_view_test);
     MU_RUN_TEST(js_test_basic);
     MU_RUN_TEST(js_test_math);
     MU_RUN_TEST(js_test_event_loop);
