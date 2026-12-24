@@ -13,11 +13,11 @@ static void desktop_settings_scene_enrolled_hosts_submenu_callback(void* context
 static const char* desktop_settings_scene_enrolled_hosts_error_item(HostAuthStatus status) {
     switch(status) {
     case HostAuthStatusIntegrity:
-        return "Error: Integrity check";
+        return "Error: Keys damaged";
     case HostAuthStatusRollback:
-        return "Error: Key rollback";
+        return "Error: Keys outdated";
     case HostAuthStatusEnclave:
-        return "Error: Enclave busy";
+        return "Security chip busy";
     default:
         return "Error: Read failed";
     }
@@ -26,11 +26,11 @@ static const char* desktop_settings_scene_enrolled_hosts_error_item(HostAuthStat
 static const char* desktop_settings_scene_enrolled_hosts_error_detail(HostAuthStatus status) {
     switch(status) {
     case HostAuthStatusIntegrity:
-        return "Key file failed integrity\ncheck. Use Forget All\nto clear and re-enroll.";
+        return "Key file is damaged.\nUse Forget All to clear\nand enroll again.";
     case HostAuthStatusRollback:
-        return "Key file is outdated\n(rollback check failed).\nUse Forget All to reset.";
+        return "Key file is outdated.\nUse Forget All to clear\nand enroll again.";
     case HostAuthStatusEnclave:
-        return "Security enclave is not\nready. Try again or use\nForget All to reset.";
+        return "Security chip is busy.\nWait a moment and\ntry again.";
     default:
         return "Could not read key file.\nTry again or use\nForget All to reset.";
     }
