@@ -2,10 +2,12 @@ name: "Website"
 
 # Tests and deploys the website in website/: the web installer against a mock
 # Flipper (checked with the firmware's own .proto files), the /update/ page in
-# jsdom, the Worker's release API, and the demo Worker/server tests. Pushes and
-# manual workflow_dispatch runs on dev automatically deploy flipware-site to
-# Cloudflare Workers after all tests pass and run post-deploy HTTP smoke checks
-# (see website/README.md). Pull requests run tests only.
+# jsdom, the Worker's release API, and the demo Worker/server tests. Automatic
+# pushes on dev deploy flipware-site to Cloudflare Workers after all tests pass
+# when repository variable WEBSITE_DEPLOY_ENABLED=true is set (along with
+# CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID). Manual workflow_dispatch runs
+# on dev always run deploy and fail fast if either secret is missing (see
+# website/README.md). Pull requests run tests only.
 on:
   push:
     branches:
@@ -103,13 +105,16 @@ jobs:
     # all website and demo tests pass. Runs only on calvingunther66/Flipware
     # (never on forks or pull_request events) so Cloudflare credentials are
     # never exposed to untrusted PRs and forks do not record production deploys.
+    # Automatic push deploys on dev require repository variable
+    # WEBSITE_DEPLOY_ENABLED=true; workflow_dispatch on dev always runs deploy.
     needs:
       - website-tests
       - demo-tests
     if: >-
       github.repository == 'calvingunther66/Flipware' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      github.ref == 'refs/heads/dev'
+      github.ref == 'refs/heads/dev' &&
+      ((github.event_name == 'push' && vars.WEBSITE_DEPLOY_ENABLED == 'true') ||
+      github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
@@ -119,6 +124,17 @@ jobs:
       run:
         working-directory: website
     steps:
+      - name: "Check Cloudflare credentials"
+        working-directory: .
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must be configured in repository or production environment secrets to deploy flipware-site."
+            exit 1
+          fi
+
       - name: "Checkout code"
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -133,16 +149,6 @@ jobs:
 
       - name: "Install dependencies"
         run: npm ci
-
-      - name: "Check Cloudflare credentials"
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::error::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must be configured in repository or production environment secrets to deploy flipware-site."
-            exit 1
-          fi
 
       - name: "Deploy flipware-site to Cloudflare Workers"
         env:
