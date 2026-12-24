@@ -272,47 +272,6 @@ SubGhzLoadTypeFile subghz_get_load_type_file(SubGhz* subghz) {
     return subghz->load_type_file;
 }
 
-bool subghz_get_next_name_file(SubGhz* subghz, uint8_t max_len) {
-    furi_assert(subghz);
-
-    Storage* storage = furi_record_open(RECORD_STORAGE);
-    FuriString* temp_str = furi_string_alloc();
-    FuriString* file_name = furi_string_alloc();
-    FuriString* file_path = furi_string_alloc();
-
-    bool res = false;
-
-    if(subghz_path_is_file(subghz->file_path)) {
-        //get the name of the next free file
-        path_extract_filename(subghz->file_path, file_name, true);
-        path_extract_dirname(furi_string_get_cstr(subghz->file_path), file_path);
-
-        storage_get_next_filename(
-            storage,
-            furi_string_get_cstr(file_path),
-            furi_string_get_cstr(file_name),
-            SUBGHZ_APP_FILENAME_EXTENSION,
-            file_name,
-            max_len);
-
-        furi_string_printf(
-            temp_str,
-            "%s/%s%s",
-            furi_string_get_cstr(file_path),
-            furi_string_get_cstr(file_name),
-            SUBGHZ_APP_FILENAME_EXTENSION);
-        furi_string_set(subghz->file_path, temp_str);
-        res = true;
-    }
-
-    furi_string_free(temp_str);
-    furi_string_free(file_path);
-    furi_string_free(file_name);
-    furi_record_close(RECORD_STORAGE);
-
-    return res;
-}
-
 bool subghz_save_protocol_to_file(
     SubGhz* subghz,
     FlipperFormat* flipper_format,

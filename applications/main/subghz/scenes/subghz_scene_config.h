@@ -22,6 +22,7 @@ ADD_SCENE(subghz, compare, Compare)
 ADD_SCENE(subghz, plugins, Plugins)
 #else
 ADD_SCENE(subghz, set_type, SetType)
+ADD_SCENE(subghz, set_freq, SetFreq)
 ADD_SCENE(subghz, set_key, SetKey)
 ADD_SCENE(subghz, set_serial, SetSerial)
 ADD_SCENE(subghz, set_button, SetButton)

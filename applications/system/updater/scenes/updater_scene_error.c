@@ -15,6 +15,32 @@ void updater_scene_error_callback(GuiButtonType result, InputType type, void* co
     }
 }
 
+static const char* updater_scene_error_get_hint(const UpdatePrepareResult result) {
+    switch(result) {
+    case UpdatePrepareResultOK:
+        return "";
+    case UpdatePrepareResultManifestPathInvalid:
+        return "Select update.fuf on SD";
+    case UpdatePrepareResultManifestFolderNotFound:
+    case UpdatePrepareResultManifestPointerCreateError:
+    case UpdatePrepareResultManifestPointerCheckError:
+        return "Check SD card";
+    case UpdatePrepareResultManifestInvalid:
+    case UpdatePrepareResultStageMissing:
+    case UpdatePrepareResultStageIntegrityError:
+        return "Re-download update";
+    case UpdatePrepareResultTargetMismatch:
+        return "Use matching firmware";
+    case UpdatePrepareResultOutdatedManifestVersion:
+        return "Download newer update";
+    case UpdatePrepareResultIntFull:
+        return "Free internal storage";
+    case UpdatePrepareResultUnspecifiedError:
+    default:
+        return "Use Web Repair";
+    }
+}
+
 void updater_scene_error_on_enter(void* context) {
     Updater* updater = (Updater*)context;
 
@@ -22,16 +48,22 @@ void updater_scene_error_on_enter(void* context) {
         updater->widget, GuiButtonTypeLeft, "Exit", updater_scene_error_callback, updater);
 
     widget_add_string_multiline_element(
-        updater->widget, 64, 13, AlignCenter, AlignCenter, FontPrimary, "Error");
+        updater->widget, 64, 8, AlignCenter, AlignCenter, FontPrimary, "Error");
 
     widget_add_string_multiline_element(
         updater->widget,
         64,
-        33,
+        25,
         AlignCenter,
         AlignCenter,
         FontPrimary,
         update_operation_describe_preparation_result(updater->preparation_result));
+
+    const char* hint = updater_scene_error_get_hint(updater->preparation_result);
+    if(hint[0] != '\0') {
+        widget_add_string_multiline_element(
+            updater->widget, 64, 41, AlignCenter, AlignCenter, FontSecondary, hint);
+    }
 
     view_dispatcher_switch_to_view(updater->view_dispatcher, UpdaterViewWidget);
 }

@@ -5,11 +5,9 @@
 
 #include "mjs_bcode.h"
 #include "mjs_core.h"
-#include "mjs_dataview.h"
 #include "mjs_exec.h"
 #include "mjs_gc.h"
 #include "mjs_internal.h"
-#include "mjs_json.h"
 #include "mjs_object.h"
 #include "mjs_primitive.h"
 #include "mjs_string.h"
@@ -135,15 +133,6 @@ void mjs_init_builtin(struct mjs* mjs, mjs_val_t obj) {
     mjs_set(mjs, obj, "gc", ~0, mjs_mk_foreign_func(mjs, (mjs_func_ptr_t)mjs_do_gc));
     mjs_set(mjs, obj, "chr", ~0, mjs_mk_foreign_func(mjs, (mjs_func_ptr_t)mjs_chr));
     mjs_set(mjs, obj, "s2o", ~0, mjs_mk_foreign_func(mjs, (mjs_func_ptr_t)mjs_s2o));
-
-    /*
-    * Populate JSON.parse() and JSON.stringify()
-    */
-    // v = mjs_mk_object(mjs);
-    // mjs_set(
-    //     mjs, v, "stringify", ~0, mjs_mk_foreign_func(mjs, (mjs_func_ptr_t)mjs_op_json_stringify));
-    // mjs_set(mjs, v, "parse", ~0, mjs_mk_foreign_func(mjs, (mjs_func_ptr_t)mjs_op_json_parse));
-    // mjs_set(mjs, obj, "JSON", ~0, v);
 
     /*
     * Populate Object

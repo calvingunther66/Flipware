@@ -30,6 +30,8 @@ import {
   isFocusable,
   preserveFocus,
   createDialogFocus,
+  setBusyButtonState,
+  setHiddenWithFocus,
 } from "./flipper/focus.js";
 import { createConfirmModal } from "./flipper/confirm-modal.js";
 import { announcePolite, announceAssertive } from "./a11y-announce.js";
@@ -125,22 +127,24 @@ const confirmDialogFocus = createDialogFocus({
 });
 
 let confirmAction = () => Promise.resolve(false);
+let queueCancelling = false;
 
 function renderQueueControls() {
   const cancelQueueBtn = $("cancel-queue-btn");
   if (!cancelQueueBtn) return;
-  const show = queue.totalCount > 1;
+  if (!queue.active?.cancelling) {
+    queueCancelling = false;
+  }
+  const allCancelling = Boolean(queue.active?.cancelling && queue.pending.length === 0);
+  const show = queue.totalCount > 1 || (queueCancelling && allCancelling);
   if (!show) {
-    if (!cancelQueueBtn.hidden) {
-      const fallback = document.querySelector(".filter-btn.active") || $("pack-search");
-      transferFocus(cancelQueueBtn, fallback);
-      cancelQueueBtn.hidden = true;
-    }
+    setHiddenWithFocus(cancelQueueBtn, true, packToolbarFallbacks);
+    setBusyButtonState(cancelQueueBtn, false);
+    cancelQueueBtn.textContent = "Cancel queue";
     return;
   }
   cancelQueueBtn.hidden = false;
-  const allCancelling = Boolean(queue.active?.cancelling && queue.pending.length === 0);
-  cancelQueueBtn.disabled = allCancelling;
+  setBusyButtonState(cancelQueueBtn, allCancelling);
   cancelQueueBtn.textContent = allCancelling ? "Cancelling…" : "Cancel queue";
 }
 
@@ -510,11 +514,16 @@ function cancelPackJob(pack) {
 }
 
 function cancelAllPackJobs() {
+  if ($("cancel-queue-btn")?.getAttribute("aria-disabled") === "true") return;
   if (!queue.busy && queue.pending.length === 0) return;
+  if (queue.active?.cancelling && queue.pending.length === 0) return;
   const hadActive = Boolean(queue.active);
+  if (hadActive) queueCancelling = true;
   const count = queue.cancelAll();
   if (count > 0 && hadActive) {
     announcePolite("Cancelling queued asset pack operations…", { force: true });
+  } else if (!queue.active?.cancelling) {
+    queueCancelling = false;
   }
 }
 

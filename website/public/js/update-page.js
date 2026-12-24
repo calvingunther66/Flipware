@@ -15,9 +15,11 @@ import {
 } from "./flipper/installer.js";
 import { createLiveScreenController } from "./flipper/remote.js";
 import {
+  isFocusable,
   transferFocus,
   preserveFocus,
   createDialogFocus,
+  setDisabledWithFocus,
   setHiddenWithFocus,
   setBusyButtonState,
 } from "./flipper/focus.js";
@@ -107,6 +109,7 @@ const state = {
   dfuDevices: [],
   dfuSelectedDevice: null,
   pendingDfuHandoff: false,
+  pendingPostDfuFocus: false,
   requestedTag: "",
   requestedChannel: "",
   invalidChannel: "",
@@ -612,6 +615,29 @@ const progressScheduler = createProgressScheduler((id, { stage, percent }) => {
 
 let remote = null;
 
+function updateBusyFallbacks() {
+  return [$("connect"), $("main")];
+}
+
+function isBusyControlBlocked(el) {
+  return Boolean(
+    state.busy ||
+      state.dfuActive ||
+      connection.connecting ||
+      el?.getAttribute("aria-disabled") === "true",
+  );
+}
+
+function syncBusyActionButton(btn, { available, busy, fallback = updateBusyFallbacks } = {}) {
+  if (!btn) return;
+  if (!available) {
+    setBusyButtonState(btn, false);
+    setDisabledWithFocus(btn, true, fallback);
+    return;
+  }
+  setBusyButtonState(btn, busy);
+}
+
 function refresh() {
   const problems = state.device ? checkFit(state.device, state.pkg) : [];
   if (state.device && problems.length) setStatus("install-status", problems.join(" "), "bad");
@@ -639,42 +665,54 @@ function refresh() {
   }
   const connected = !!state.session;
   const busy = state.busy || state.dfuActive || connection.connecting;
+  const stopWait = $("stop-wait");
+  if (stopWait) {
+    setHiddenWithFocus(stopWait, !state.polling, [$("connect"), $("install"), $("main")]);
+  }
+  const installAvailable = !state.polling && Boolean(ready) && connected && problems.length === 0;
   $("install").textContent = cmp ? cmp.cta : "Install";
-  $("install").disabled = busy || state.polling || !ready || !connected || problems.length > 0;
+  syncBusyActionButton($("install"), {
+    available: installAvailable,
+    busy,
+    fallback: () =>
+      state.polling ? [$("stop-wait"), $("connect"), $("main")] : updateBusyFallbacks(),
+  });
   $("connect").textContent = connected ? "Disconnect" : "Connect";
   setBusyButtonState($("connect"), busy);
-  if ($("repair-dfu")) $("repair-dfu").disabled = state.busy || state.dfuActive;
-  if ($("dfu-detected-action")) $("dfu-detected-action").disabled = state.busy || state.dfuActive;
-  if ($("radio-hint-repair")) $("radio-hint-repair").disabled = state.busy || state.dfuActive;
+  setDisabledWithFocus($("repair-dfu"), state.busy || state.dfuActive, updateBusyFallbacks);
+  setDisabledWithFocus(
+    $("dfu-detected-action"),
+    state.busy || state.dfuActive,
+    updateBusyFallbacks,
+  );
+  setDisabledWithFocus($("radio-hint-repair"), state.busy || state.dfuActive, updateBusyFallbacks);
   if (state.dfuPhase === "reboot" && !connected && !state.busy && !state.dfuActive) {
     setDfuPhase("ready");
   } else {
     syncDfuPrimaryButton();
   }
-  const stopWait = $("stop-wait");
-  if (stopWait) {
-    if (!state.polling && !stopWait.hidden) {
-      transferFocus(stopWait, $("connect")) || transferFocus(stopWait, $("install"));
-    }
-    stopWait.hidden = !state.polling;
+  setDisabledWithFocus($("release"), state.busy || state.dfuActive, updateBusyFallbacks);
+  setDisabledWithFocus($("file"), state.busy || state.dfuActive, updateBusyFallbacks);
+  setDisabledWithFocus($("custom-url-reset"), state.busy || state.dfuActive, updateBusyFallbacks);
+  for (const btn of document.querySelectorAll(".channel-btn")) {
+    setDisabledWithFocus(btn, state.busy || state.dfuActive, updateBusyFallbacks);
   }
-  $("release").disabled = state.busy || state.dfuActive;
-  $("file").disabled = state.busy || state.dfuActive;
-  if ($("custom-url-reset")) $("custom-url-reset").disabled = state.busy || state.dfuActive;
-  for (const btn of document.querySelectorAll(".channel-btn"))
-    btn.disabled = state.busy || state.dfuActive;
-  if ($("recheck-sd")) $("recheck-sd").disabled = busy || !state.session;
-  if ($("device-info-open")) $("device-info-open").disabled = !state.device;
+  syncBusyActionButton($("recheck-sd"), { available: connected, busy });
+  setDisabledWithFocus($("device-info-open"), !state.device, updateBusyFallbacks);
   const sdReady = !!(state.device && state.device.sdPresent);
-  const canMaint = connected && !busy && !state.polling;
-  const canIntStorage = canMaint && sdReady;
+  const maintAvailable = connected && !state.polling;
+  const intStorageAvailable = maintAvailable && sdReady;
   const backupBox = $("backup-before-install");
-  if (backupBox) backupBox.disabled = busy || state.polling || (connected && !sdReady);
-  if ($("maint-backup")) $("maint-backup").disabled = !canIntStorage;
-  if ($("maint-restore")) $("maint-restore").disabled = !canIntStorage;
-  if ($("maint-reboot-os")) $("maint-reboot-os").disabled = !canMaint;
-  if ($("maint-reboot-dfu")) $("maint-reboot-dfu").disabled = !canMaint;
-  if ($("maint-factory-reset")) $("maint-factory-reset").disabled = !canMaint;
+  setDisabledWithFocus(
+    backupBox,
+    busy || state.polling || (connected && !sdReady),
+    updateBusyFallbacks,
+  );
+  syncBusyActionButton($("maint-backup"), { available: intStorageAvailable, busy });
+  syncBusyActionButton($("maint-restore"), { available: intStorageAvailable, busy });
+  syncBusyActionButton($("maint-reboot-os"), { available: maintAvailable, busy });
+  syncBusyActionButton($("maint-reboot-dfu"), { available: maintAvailable, busy });
+  syncBusyActionButton($("maint-factory-reset"), { available: maintAvailable, busy });
   if ($("maint-sd-note")) $("maint-sd-note").hidden = !connected || sdReady;
   if (remote) remote.syncDisabled();
   updateBluetoothLinks();
@@ -1462,6 +1500,12 @@ const connection = new FlipperConnection({
   onStateChange: (status) => {
     if (status === "connecting") setStatus("connect-status", "Connecting…");
     refresh();
+    if (status === "connected" && state.pendingPostDfuFocus) {
+      state.pendingPostDfuFocus = false;
+      focusPostDfuTarget();
+    } else if (status === "disconnected") {
+      state.pendingPostDfuFocus = false;
+    }
   },
   onConnected: async ({ session, transport, auto }) => {
     const device = await inspectDevice(session);
@@ -1472,7 +1516,7 @@ const connection = new FlipperConnection({
     if (remote) await remote.attachSession(session);
     setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
     if (state.pendingDfuHandoff) {
-      completePostDfuHandoff(device);
+      state.pendingPostDfuFocus = completePostDfuHandoff(device);
     }
     track("installer_connect", { result: "ok" });
   },
@@ -1629,7 +1673,7 @@ function showDevice(d) {
 }
 
 async function recheckSd() {
-  if (!state.session || !state.device || state.busy) return;
+  if (!state.session || !state.device || isBusyControlBlocked($("recheck-sd"))) return;
   return preserveFocus(
     $("device"),
     async () => {
@@ -1680,10 +1724,27 @@ function setProgress(percent, { immediate = false } = {}) {
   progressScheduler.schedule("install", { stage: "", percent: normalized });
 }
 
+function focusPostDfuTarget() {
+  const nextFocus = [
+    $("install-status")?.querySelector("button"),
+    $("install"),
+    $("repair-dfu"),
+    $("connect"),
+  ].find((el) => isFocusable(el));
+  if (nextFocus) nextFocus.focus();
+}
+
 function completePostDfuHandoff(device) {
   state.pendingDfuHandoff = false;
+  let movePostDfuFocus = false;
   const dfuDlg = $("dfu-repair-dialog");
   if (dfuDlg && (dfuDlg.open || dfuDlg.hasAttribute("open"))) {
+    const active = document.activeElement;
+    movePostDfuFocus =
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      dfuDlg.contains(active);
     dfuDialogFocus.close(dfuDlg, { restoreFocus: false });
   }
   $("install-status").dataset.sticky = "1";
@@ -1727,6 +1788,7 @@ function completePostDfuHandoff(device) {
     );
     setPostFlashNextStepsVisible(true);
   }
+  return movePostDfuFocus;
 }
 
 function startPostRebootPolling({ reason = "install" } = {}) {
@@ -1828,8 +1890,9 @@ function startPostRebootPolling({ reason = "install" } = {}) {
         setStatus("connect-status", "Auto-connected via USB.", "ok");
         $("install-status").dataset.sticky = "1";
         $("stage").textContent = "Reconnected after reboot";
+        let movePostDfuFocus = false;
         if (reason === "dfu-repair" || state.pendingDfuHandoff) {
-          completePostDfuHandoff(device);
+          movePostDfuFocus = completePostDfuHandoff(device);
         } else {
           const msg =
             reason === "factory-reset"
@@ -1841,6 +1904,9 @@ function startPostRebootPolling({ reason = "install" } = {}) {
           if (reason === "install") setPostFlashNextStepsVisible(true);
         }
         refresh();
+        if (movePostDfuFocus) {
+          focusPostDfuTarget();
+        }
         return;
       }
     } catch (e) {
@@ -1881,7 +1947,7 @@ function cancelPolling() {
 }
 
 async function install() {
-  if (!state.session) return;
+  if (!state.session || isBusyControlBlocked($("install")) || state.polling) return;
   const shouldBackup = !!(
     $("backup-before-install")?.checked && !$("backup-before-install")?.disabled
   );
@@ -1971,11 +2037,19 @@ async function install() {
           "ok",
         );
         track("installer_done", {});
+        const hadInstallFocus = Boolean(
+          document.activeElement &&
+            (document.activeElement === $("step-install") ||
+              $("step-install")?.contains(document.activeElement)),
+        );
         await disconnect();
         $("device").hidden = true;
         setStatus("connect-status", "");
         state.busy = false;
         startPostRebootPolling();
+        if (hadInstallFocus && document.activeElement === $("connect")) {
+          transferFocus($("connect"), $("stop-wait"));
+        }
         return;
       } catch (e) {
         progressScheduler.cancelAll();
@@ -2088,7 +2162,8 @@ async function cleanStaleUpdate(folder, btn) {
 // ---- Device maintenance --------------------------------------------------
 
 async function runMaintenanceBackup() {
-  if (!state.session || !state.device || state.busy || state.polling) return;
+  if (!state.session || !state.device || isBusyControlBlocked($("maint-backup")) || state.polling)
+    return;
   if (!state.device.sdPresent) {
     setStatus("maint-status", "Internal storage backup requires an SD card.", "bad");
     return;
@@ -2133,7 +2208,13 @@ async function runMaintenanceBackup() {
 }
 
 function openMaintenanceRestoreDialog() {
-  if (!state.session || !state.device || state.busy || state.polling || !state.device.sdPresent)
+  if (
+    !state.session ||
+    !state.device ||
+    isBusyControlBlocked($("maint-restore")) ||
+    state.polling ||
+    !state.device.sdPresent
+  )
     return;
   state.pendingRestore = null;
   const input = $("maint-restore-input");
@@ -2221,7 +2302,7 @@ async function submitMaintenanceRestore(e) {
 }
 
 async function runMaintenanceRebootOs() {
-  if (!state.session || state.busy || state.polling) return;
+  if (!state.session || isBusyControlBlocked($("maint-reboot-os")) || state.polling) return;
   return preserveFocus(
     $("device"),
     async () => {
@@ -2277,7 +2358,7 @@ async function rebootSessionToDfu() {
 }
 
 async function runMaintenanceRebootDfu() {
-  if (!state.session || state.busy || state.polling) return;
+  if (!state.session || isBusyControlBlocked($("maint-reboot-dfu")) || state.polling) return;
   const ok = await confirmMaintenanceAction({
     title: "Reboot into DFU mode?",
     message:
@@ -2328,7 +2409,7 @@ async function runMaintenanceRebootDfu() {
 }
 
 async function runMaintenanceFactoryReset() {
-  if (!state.session || state.busy || state.polling) return;
+  if (!state.session || isBusyControlBlocked($("maint-factory-reset")) || state.polling) return;
   const ok = await confirmMaintenanceAction({
     title: "Factory reset Flipper Zero?",
     message:
@@ -2526,6 +2607,9 @@ const DFU_PHASE_LABELS = {
   retry: "Retry DFU Repair",
 };
 
+const DFU_PRIMARY_FALLBACKS = () => [$("dfu-close"), $("dfu-download-log"), $("dfu-log")];
+const DFU_CLOSE_FALLBACKS = () => [$("dfu-start"), $("dfu-download-log"), $("dfu-log")];
+
 function syncDfuPrimaryButton() {
   const btn = $("dfu-start");
   if (!btn) return;
@@ -2533,13 +2617,26 @@ function syncDfuPrimaryButton() {
   btn.textContent = DFU_PHASE_LABELS[phase] || DFU_PHASE_LABELS.ready;
   const webUsbReady = isWebUsbSupported() && window.isSecureContext;
   if (phase === "flashing") {
-    btn.disabled = true;
+    setBusyButtonState(btn, true);
   } else if (phase === "reconnect") {
-    btn.disabled = state.busy || state.dfuActive || connection.connecting;
+    setBusyButtonState(btn, state.busy || state.dfuActive || connection.connecting);
   } else if (phase === "reboot") {
-    btn.disabled = !webUsbReady || state.busy || state.dfuActive || !state.session;
+    if (!webUsbReady) {
+      setBusyButtonState(btn, false);
+      setDisabledWithFocus(btn, true, DFU_PRIMARY_FALLBACKS);
+    } else if (state.busy || state.dfuActive) {
+      setBusyButtonState(btn, true);
+    } else if (!state.session) {
+      setBusyButtonState(btn, false);
+      setDisabledWithFocus(btn, true, DFU_PRIMARY_FALLBACKS);
+    } else {
+      setBusyButtonState(btn, false);
+    }
+  } else if (!webUsbReady) {
+    setBusyButtonState(btn, false);
+    setDisabledWithFocus(btn, true, DFU_PRIMARY_FALLBACKS);
   } else {
-    btn.disabled = !webUsbReady || state.busy || state.dfuActive;
+    setBusyButtonState(btn, state.busy || state.dfuActive);
   }
 }
 
@@ -2551,15 +2648,15 @@ function setDfuPhase(phase) {
 async function runDfuModalRebootToDfu() {
   if (!state.session || state.busy || state.dfuActive) return;
   state.busy = true;
-  if ($("dfu-close")) $("dfu-close").disabled = true;
-  setStatus("dfu-status", "Rebooting Flipper into DFU mode…");
   syncDfuPrimaryButton();
+  setDisabledWithFocus($("dfu-close"), true, DFU_CLOSE_FALLBACKS);
+  setStatus("dfu-status", "Rebooting Flipper into DFU mode…");
   refresh();
   try {
     await rebootSessionToDfu();
     dfuLog("info", "DFU: Flipper rebooted into DFU mode");
     state.busy = false;
-    if ($("dfu-close")) $("dfu-close").disabled = false;
+    setDisabledWithFocus($("dfu-close"), false);
     setDfuPhase("ready");
     setStatus(
       "dfu-status",
@@ -2581,7 +2678,7 @@ async function runDfuModalRebootToDfu() {
       "bad",
     );
     state.busy = false;
-    if ($("dfu-close")) $("dfu-close").disabled = false;
+    setDisabledWithFocus($("dfu-close"), false);
     if (remote && state.session && !state.session.closed) {
       await remote.resumeAfterBusy();
     }
@@ -2601,6 +2698,7 @@ async function connectFromDfuModal() {
 }
 
 function onDfuPrimaryActionClick() {
+  if (state.busy || state.dfuActive) return;
   if (state.dfuPhase === "reboot") return runDfuModalRebootToDfu();
   if (state.dfuPhase === "reconnect") return connectFromDfuModal();
   if (state.dfuPhase === "retry") return runDfuRepair({ forceChooser: true });
@@ -2615,7 +2713,7 @@ function openDfuRepairDialog({ device = null, autoStart = false } = {}) {
   updateDfuReleaseSummary();
 
   if (!state.dfuActive) {
-    if ($("dfu-close")) $("dfu-close").disabled = false;
+    setDisabledWithFocus($("dfu-close"), false);
     const preserveReconnect =
       !autoStart && !device && state.pendingDfuHandoff && state.polling && !state.session;
 
@@ -2724,7 +2822,7 @@ async function runDfuRepair({ device = null, forceChooser = false } = {}) {
   state.dfuActive = true;
   if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = true;
   setDfuPhase("flashing");
-  if ($("dfu-close")) $("dfu-close").disabled = true;
+  setDisabledWithFocus($("dfu-close"), true, DFU_CLOSE_FALLBACKS);
   setStatus("dfu-status", "Keep the Flipper plugged in and this tab open during DFU repair.");
   applyDfuProgress(0, `Downloading ${r.dfu.name}…`);
   refresh();
@@ -2808,8 +2906,8 @@ async function runDfuRepair({ device = null, forceChooser = false } = {}) {
     state.pendingDfuHandoff = true;
     state.dfuActive = false;
     state.busy = false;
+    setDisabledWithFocus($("dfu-close"), false);
     setDfuPhase("reconnect");
-    if ($("dfu-close")) $("dfu-close").disabled = false;
     $("stage").textContent = "Waiting for Flipper to boot into OS and reconnect…";
     $("install-status").dataset.sticky = "1";
     setStatus(
@@ -2830,7 +2928,7 @@ async function runDfuRepair({ device = null, forceChooser = false } = {}) {
     state.dfuSelectedDevice = null;
     state.dfuActive = false;
     state.busy = false;
-    if ($("dfu-close")) $("dfu-close").disabled = false;
+    setDisabledWithFocus($("dfu-close"), false);
     const info = describeDfuError(err);
     dfuLog("error", `DFU repair failed: ${info.message}`);
     setStatus("dfu-status", info.message, info.cancelled ? "warn" : "bad");

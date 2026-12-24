@@ -32,8 +32,20 @@ test("getCatalogBadge prioritizes queued over installed and update states", () =
   });
   assert.equal(getCatalogBadge({ connected: false, queued: true, status: "installed" }), null);
   assert.equal(
-    getCatalogBadge({ connected: true, queued: true, status: "installed", fallback: true }),
+    getCatalogBadge({ connected: true, queued: false, status: "available", fallback: true }),
     null,
+  );
+  assert.deepEqual(
+    getCatalogBadge({ connected: true, queued: false, status: "installed", fallback: true }),
+    { state: "installed", text: "Installed" },
+  );
+  assert.deepEqual(
+    getCatalogBadge({ connected: true, queued: false, status: "outdated", fallback: true }),
+    { state: "installed", text: "Installed" },
+  );
+  assert.deepEqual(
+    getCatalogBadge({ connected: true, queued: true, status: "installed", fallback: true }),
+    { state: "queued", text: "Queued" },
   );
 });
 
@@ -84,6 +96,39 @@ test("getCatalogCardActionState covers fallback, active, queued, firmware, no-sd
   assert.equal(fb.hint, CATALOG_COPY.fallbackHint);
   assert.doesNotMatch(fb.hint, /\/api\/apps|worker proxy/i);
   assert.match(fb.hint, /Download \.fap/);
+
+  assert.deepEqual(
+    getCatalogCardActionState({
+      connected: true,
+      webSerialAvailable: true,
+      sdPresent: true,
+      fallback: true,
+      status: "available",
+    }),
+    { kind: "fallback", hint: CATALOG_COPY.fallbackHint },
+  );
+
+  assert.deepEqual(
+    getCatalogCardActionState({
+      connected: true,
+      webSerialAvailable: true,
+      sdPresent: true,
+      fallback: true,
+      status: "installed",
+    }),
+    { kind: "ready", status: "installed" },
+  );
+
+  assert.deepEqual(
+    getCatalogCardActionState({
+      connected: true,
+      webSerialAvailable: true,
+      sdPresent: true,
+      fallback: true,
+      status: "outdated",
+    }),
+    { kind: "ready", status: "installed" },
+  );
 
   assert.deepEqual(
     getCatalogCardActionState({

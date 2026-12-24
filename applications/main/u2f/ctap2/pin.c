@@ -232,10 +232,6 @@ bool fido2_pin_init_with_state(
     return fido2_pin_regen_key_agreement(state);
 }
 
-bool fido2_pin_init(Fido2PinState* state, const char* store_dir) {
-    return fido2_pin_init_with_state(state, store_dir, NULL);
-}
-
 void fido2_pin_set_uv_callback(Fido2PinState* state, Fido2UvPromptFn uv_prompt_fn, void* ctx) {
     if(!state) return;
     state->uv_prompt_fn = uv_prompt_fn;

@@ -23,9 +23,15 @@ export function getCatalogBadge({
   status = "available",
   fallback = false,
 }) {
-  if (!connected || fallback) return null;
+  if (!connected) return null;
   if (queued) {
     return { state: "queued", text: CATALOG_COPY.queuedBadge };
+  }
+  if (fallback) {
+    if (status === "installed" || status === "outdated") {
+      return { state: "installed", text: "Installed" };
+    }
+    return null;
   }
   if (status === "update" || status === "outdated") {
     return { state: "update", text: "Update available" };
@@ -98,18 +104,24 @@ export function getCatalogCardActionState({
   active = false,
   status = "available",
 }) {
-  if (fallback) {
-    return { kind: "fallback", hint: CATALOG_COPY.fallbackHint };
-  }
   if (connected) {
     if (active) return { kind: "active" };
     if (queued) return { kind: "queued" };
+    if (fallback) {
+      if (sdPresent && (status === "installed" || status === "outdated")) {
+        return { kind: "ready", status: "installed" };
+      }
+      return { kind: "fallback", hint: CATALOG_COPY.fallbackHint };
+    }
     if (!supportsTar) return { kind: "update-firmware" };
     if (!hasTar) return { kind: "none" };
     if (!sdPresent) {
       return { kind: "no-sd", hint: CATALOG_COPY.insertSdHint, status };
     }
     return { kind: "ready", status };
+  }
+  if (fallback) {
+    return { kind: "fallback", hint: CATALOG_COPY.fallbackHint };
   }
   if (webSerialAvailable && hasTar) {
     return { kind: "connect" };

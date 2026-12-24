@@ -11,6 +11,7 @@ typedef enum {
     iButtonMessageWriteCopy,
     iButtonMessageEmulate,
     iButtonMessageNotifyEmulate,
+    iButtonMessageErase,
 } iButtonMessageType;
 
 typedef struct {
@@ -87,6 +88,17 @@ void ibutton_worker_emulate_set_callback(
     worker->cb_ctx = context;
 }
 
+void ibutton_worker_erase_set_callback(
+    iButtonWorker* worker,
+    iButtonWorkerEraseCallback callback,
+    void* context) {
+    furi_check(worker);
+    furi_check(worker->mode_index == iButtonWorkerModeIdle);
+
+    worker->erase_cb = callback;
+    worker->cb_ctx = context;
+}
+
 void ibutton_worker_read_start(iButtonWorker* worker, iButtonKey* key) {
     furi_check(worker);
 
@@ -150,6 +162,15 @@ void ibutton_worker_emulate_start(iButtonWorker* worker, iButtonKey* key) {
     furi_check(worker);
 
     iButtonMessage message = {.type = iButtonMessageEmulate, .data.key = key};
+
+    furi_check(
+        furi_message_queue_put(worker->messages, &message, FuriWaitForever) == FuriStatusOk);
+}
+
+void ibutton_worker_erase_start(iButtonWorker* worker) {
+    furi_check(worker);
+
+    iButtonMessage message = {.type = iButtonMessageErase};
 
     furi_check(
         furi_message_queue_put(worker->messages, &message, FuriWaitForever) == FuriStatusOk);
@@ -242,6 +263,10 @@ static int32_t ibutton_worker_thread(void* thread_context) {
                 if(worker->emulate_cb) {
                     worker->emulate_cb(worker->cb_ctx, true);
                 }
+                break;
+            case iButtonMessageErase:
+                ibutton_worker_set_key_p(worker, NULL);
+                ibutton_worker_switch_mode(worker, iButtonWorkerModeErase);
                 break;
             }
         } else if(status == FuriStatusErrorTimeout) {

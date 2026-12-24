@@ -318,6 +318,8 @@ int32_t ibutton_app(char* arg) {
         view_dispatcher_run(ibutton->view_dispatcher);
     }
 
+    scene_manager_stop(ibutton->scene_manager);
+
     if(ibutton->rpc) {
         rpc_system_app_set_callback(ibutton->rpc, NULL, NULL);
         rpc_system_app_send_exited(ibutton->rpc);

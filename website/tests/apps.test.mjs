@@ -214,10 +214,12 @@ test("scanInstalledApps requests inline includeMd5 and avoids storageMd5sumReque
   const installed = await scanInstalledApps(session, catalog);
 
   const listReqs = flipper.received.filter((m) => m.content === "storageListRequest");
-  assert.equal(listReqs.length, 1);
-  assert.equal(listReqs[0].storageListRequest.path, `${APPS_DIR}/Tools`);
+  assert.equal(listReqs.length, 2);
+  assert.equal(listReqs[0].storageListRequest.path, APPS_DIR);
+  assert.equal(Boolean(listReqs[0].storageListRequest.includeMd5), false);
+  assert.equal(listReqs[1].storageListRequest.path, `${APPS_DIR}/Tools`);
   assert.equal(
-    Boolean(listReqs[0].storageListRequest.includeMd5),
+    Boolean(listReqs[1].storageListRequest.includeMd5),
     true,
     "storageListRequest must set includeMd5 when any category app defines app.md5",
   );
@@ -265,10 +267,12 @@ test("scanInstalledApps sets includeMd5 to false when no app in category defines
   const installed = await scanInstalledApps(session, catalog);
 
   const listReqs = flipper.received.filter((m) => m.content === "storageListRequest");
-  assert.equal(listReqs.length, 1);
-  assert.equal(listReqs[0].storageListRequest.path, `${APPS_DIR}/Games`);
+  assert.equal(listReqs.length, 2);
+  assert.equal(listReqs[0].storageListRequest.path, APPS_DIR);
+  assert.equal(Boolean(listReqs[0].storageListRequest.includeMd5), false);
+  assert.equal(listReqs[1].storageListRequest.path, `${APPS_DIR}/Games`);
   assert.equal(
-    Boolean(listReqs[0].storageListRequest.includeMd5),
+    Boolean(listReqs[1].storageListRequest.includeMd5),
     false,
     "storageListRequest must keep includeMd5 false when no category app defines app.md5",
   );
@@ -328,7 +332,10 @@ test("scanInstalledApps falls back to session.md5 when inline md5sum is omitted"
   flipper.received.length = 0;
   const installed = await scanInstalledApps(session, catalog);
 
-  assert.deepEqual(listDirCalls, [{ dirPath: `${APPS_DIR}/NFC`, opts: { includeMd5: true } }]);
+  assert.deepEqual(listDirCalls, [
+    { dirPath: APPS_DIR, opts: { includeMd5: false } },
+    { dirPath: `${APPS_DIR}/NFC`, opts: { includeMd5: true } },
+  ]);
   const md5Paths = flipper.received
     .filter((m) => m.content === "storageMd5sumRequest")
     .map((m) => m.storageMd5sumRequest.path)
@@ -380,7 +387,7 @@ test("scanInstalledApps skips missing category folders while scanning existing o
     .filter((m) => m.content === "storageListRequest")
     .map((m) => m.storageListRequest.path)
     .sort();
-  assert.deepEqual(listPaths, [`${APPS_DIR}/RFID`, `${APPS_DIR}/Tools`]);
+  assert.deepEqual(listPaths, [APPS_DIR, `${APPS_DIR}/Tools`]);
   assert.equal(flipper.received.filter((m) => m.content === "storageMd5sumRequest").length, 0);
   assert.equal(installed.size, 1);
   assert.deepEqual(installed.get("tool_present"), {
@@ -781,5 +788,129 @@ test("installApp and uninstallApp honor AbortSignal without partial SD writes or
     (err) => isAbortError(err),
   );
   assert.equal(flipper.files.has(target), true);
+  await session.stop();
+});
+
+test("scanInstalledApps enumerates all /ext/apps subdirectories, discovers unlisted .fap files, and skips MD5 for unlisted-only folders", async () => {
+  const { flipper, session } = await connectMock();
+  flipper.dirs.add(APPS_DIR);
+  flipper.dirs.add(`${APPS_DIR}/Tools`);
+  flipper.dirs.add(`${APPS_DIR}/CustomLab`);
+  flipper.dirs.add(`${APPS_DIR}/EmptyDir`);
+
+  const catalogBytes = enc.encode("\x7fELF-catalog-tool");
+  const sideloadedBytes = enc.encode("\x7fELF-sideloaded-tool");
+  const customBytes = enc.encode("\x7fELF-custom-lab-app");
+
+  flipper.files.set(`${APPS_DIR}/Tools/catalog_tool.fap`, catalogBytes);
+  flipper.files.set(`${APPS_DIR}/Tools/my_sideloaded.fap`, sideloadedBytes);
+  flipper.files.set(`${APPS_DIR}/Tools/readme.txt`, enc.encode("ignore me"));
+  flipper.files.set(`${APPS_DIR}/CustomLab/lab_helper.fap`, customBytes);
+
+  const catalog = [
+    {
+      id: "catalog_tool",
+      name: "Catalog Tool",
+      category: "Tools",
+      sd_category: "Tools",
+      file: "catalog_tool.fap",
+      md5: md5(catalogBytes),
+    },
+  ];
+
+  flipper.received.length = 0;
+  const { installed, unlisted } = await scanInstalledApps(session, catalog, {
+    includeUnlisted: true,
+  });
+
+  const listReqs = flipper.received.filter((m) => m.content === "storageListRequest");
+  const byPath = new Map(listReqs.map((m) => [m.storageListRequest.path, m.storageListRequest]));
+  assert.equal(Boolean(byPath.get(APPS_DIR)?.includeMd5), false);
+  assert.equal(Boolean(byPath.get(`${APPS_DIR}/Tools`)?.includeMd5), true);
+  assert.equal(
+    Boolean(byPath.get(`${APPS_DIR}/CustomLab`)?.includeMd5),
+    false,
+    "unlisted-only folders must not request inline MD5",
+  );
+  assert.equal(
+    flipper.received.filter((m) => m.content === "storageMd5sumRequest").length,
+    0,
+    "must not call storageMd5sumRequest for unlisted apps",
+  );
+
+  assert.equal(installed.size, 1);
+  assert.equal(installed.get("catalog_tool").status, "installed");
+
+  assert.equal(unlisted.length, 2);
+  assert.deepEqual(
+    unlisted.map((a) => ({
+      id: a.id,
+      name: a.name,
+      category: a.category,
+      sd_category: a.sd_category,
+      file: a.file,
+      path: a.path,
+      size: a.size,
+      unlisted: a.unlisted,
+    })),
+    [
+      {
+        id: "unlisted:CustomLab/lab_helper.fap",
+        name: "Lab Helper",
+        category: "CustomLab",
+        sd_category: "CustomLab",
+        file: "lab_helper.fap",
+        path: `${APPS_DIR}/CustomLab/lab_helper.fap`,
+        size: customBytes.length,
+        unlisted: true,
+      },
+      {
+        id: "unlisted:Tools/my_sideloaded.fap",
+        name: "My Sideloaded",
+        category: "Tools",
+        sd_category: "Tools",
+        file: "my_sideloaded.fap",
+        path: `${APPS_DIR}/Tools/my_sideloaded.fap`,
+        size: sideloadedBytes.length,
+        unlisted: true,
+      },
+    ],
+  );
+
+  // Unlisted apps are always "installed" (never "outdated") and searchable by folder/filename
+  assert.equal(getAppStatus(unlisted[0], installed), "installed");
+  assert.deepEqual(
+    filterApps([...catalog, ...unlisted], { status: "updates", installedMap: installed }),
+    [],
+  );
+  assert.deepEqual(
+    filterApps([...catalog, ...unlisted], {
+      status: "installed",
+      query: "CustomLab",
+      installedMap: installed,
+    }).map((a) => a.id),
+    ["unlisted:CustomLab/lab_helper.fap"],
+  );
+  await session.stop();
+});
+
+test("scanInstalledApps works offline with empty catalog and sends zero MD5 requests", async () => {
+  const { flipper, session } = await connectMock();
+  flipper.dirs.add(APPS_DIR);
+  flipper.dirs.add(`${APPS_DIR}/NFC`);
+  flipper.files.set(`${APPS_DIR}/NFC/custom_nfc.fap`, enc.encode("\x7fELF-custom-nfc"));
+
+  flipper.received.length = 0;
+  const { installed, unlisted } = await scanInstalledApps(session, [], { includeUnlisted: true });
+
+  assert.equal(installed.size, 0);
+  assert.equal(unlisted.length, 1);
+  assert.equal(unlisted[0].path, `${APPS_DIR}/NFC/custom_nfc.fap`);
+  assert.equal(unlisted[0].category, "NFC");
+
+  const listReqs = flipper.received.filter((m) => m.content === "storageListRequest");
+  assert.equal(listReqs.length, 2);
+  assert.ok(listReqs.every((m) => !m.storageListRequest.includeMd5));
+  assert.equal(flipper.received.filter((m) => m.content === "storageMd5sumRequest").length, 0);
   await session.stop();
 });

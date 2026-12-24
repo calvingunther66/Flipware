@@ -529,6 +529,8 @@ int32_t subghz_app(char* p) {
 
     view_dispatcher_run(subghz->view_dispatcher);
 
+    scene_manager_stop(subghz->scene_manager);
+
     if(subghz->timer) {
         furi_timer_stop(subghz->timer);
         furi_timer_free(subghz->timer);
@@ -566,6 +568,8 @@ int32_t subghz_add_manually(void* p) {
     scene_manager_next_scene(subghz->scene_manager, SubGhzSceneSetType);
 
     view_dispatcher_run(subghz->view_dispatcher);
+
+    scene_manager_stop(subghz->scene_manager);
 
     subghz_free(subghz, alloc_for_tx);
 

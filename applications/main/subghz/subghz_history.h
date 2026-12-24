@@ -53,23 +53,7 @@ const SubGhzProtocol* subghz_history_get_protocol(SubGhzHistory* instance, uint1
 */
 uint16_t subghz_history_get_repeats(SubGhzHistory* instance, uint16_t idx);
 
-/** Get frequency to history[idx]
- * 
- * @param instance  - SubGhzHistory instance
- * @param idx       - record index  
- * @return frequency - frequency Hz
- */
-uint32_t subghz_history_get_frequency(SubGhzHistory* instance, uint16_t idx);
-
 SubGhzRadioPreset* subghz_history_get_radio_preset(SubGhzHistory* instance, uint16_t idx);
-
-/** Get preset to history[idx]
- * 
- * @param instance  - SubGhzHistory instance
- * @param idx       - record index  
- * @return preset   - preset name
- */
-const char* subghz_history_get_preset(SubGhzHistory* instance, uint16_t idx);
 
 /** Get history index write 
  * 

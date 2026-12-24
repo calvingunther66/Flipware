@@ -10,8 +10,11 @@
 #include <nfc/nfc_poller.h>
 #include <nfc/nfc_listener.h>
 #include <nfc/protocols/iso14443_3a/iso14443_3a.h>
+#include <nfc/protocols/iso14443_3a/iso14443_3a_listener.h>
 #include <nfc/protocols/iso14443_3a/iso14443_3a_poller.h>
 #include <nfc/protocols/iso14443_3a/iso14443_3a_poller_sync.h>
+#include <targets/f7/furi_hal/furi_hal_nfc_i.h>
+#include <applications/main/nfc/helpers/nfc_trace.c>
 #include <nfc/protocols/iso14443_4a/iso14443_4a.h>
 #include <nfc/protocols/mf_desfire/mf_desfire.h>
 #include <nfc/protocols/iso15693_3/iso15693_3.h>
@@ -1925,6 +1928,207 @@ MU_TEST(nfc_out_of_order_file_load_test) {
     nfc_device_free(dev);
 }
 
+typedef struct {
+    const uint8_t* payload256;
+    Iso14443_3aError overflow_error;
+    Iso14443_3aError send_error;
+    bool listener_handled;
+} Iso14443_3aListener256bTestCtx;
+
+static NfcCommand iso14443_3a_listener_256b_cb(NfcGenericEvent event, void* context) {
+    Iso14443_3aListener256bTestCtx* ctx = context;
+    Iso14443_3aListenerEvent* iso_event = event.event_data;
+
+    if(iso_event->type == Iso14443_3aListenerEventTypeReceivedStandardFrame) {
+        BitBuffer* tx_buf = bit_buffer_alloc(260);
+        uint8_t oversized[257];
+        memset(oversized, 0x33, sizeof(oversized));
+        bit_buffer_copy_bytes(tx_buf, oversized, sizeof(oversized));
+        ctx->overflow_error = iso14443_3a_listener_send_standard_frame(event.instance, tx_buf);
+
+        bit_buffer_copy_bytes(tx_buf, ctx->payload256, 256);
+        ctx->send_error = iso14443_3a_listener_send_standard_frame(event.instance, tx_buf);
+        ctx->listener_handled = true;
+        bit_buffer_free(tx_buf);
+    }
+
+    return NfcCommandContinue;
+}
+
+typedef struct {
+    FuriThreadId thread_id;
+    Iso14443_3aError poller_error;
+    uint8_t rx_data[258];
+    size_t rx_len;
+} Iso14443_3aPoller256bTestCtx;
+
+static NfcCommand iso14443_3a_poller_256b_cb(NfcGenericEvent event, void* context) {
+    Iso14443_3aPoller256bTestCtx* ctx = context;
+    Iso14443_3aPollerEvent* iso_event = event.event_data;
+
+    if(iso_event->type == Iso14443_3aPollerEventTypeReady) {
+        BitBuffer* tx_buf = bit_buffer_alloc(16);
+        BitBuffer* rx_buf = bit_buffer_alloc(258);
+        const uint8_t req[3] = {0x3A, 0x00, 0x3F};
+        bit_buffer_copy_bytes(tx_buf, req, sizeof(req));
+
+        ctx->poller_error = iso14443_3a_poller_send_standard_frame(
+            event.instance, tx_buf, rx_buf, ISO14443_3A_FDT_LISTEN_FC);
+        if(ctx->poller_error == Iso14443_3aErrorNone) {
+            ctx->rx_len = bit_buffer_get_size_bytes(rx_buf);
+            if(ctx->rx_len <= sizeof(ctx->rx_data)) {
+                bit_buffer_write_bytes(rx_buf, ctx->rx_data, ctx->rx_len);
+            }
+        }
+
+        bit_buffer_free(rx_buf);
+        bit_buffer_free(tx_buf);
+        furi_thread_flags_set(ctx->thread_id, NFC_TEST_FLAG_WORKER_DONE);
+        return NfcCommandStop;
+    }
+
+    return NfcCommandContinue;
+}
+
+MU_TEST(iso14443_3a_listener_256b_crc_test) {
+    Nfc* poller = nfc_alloc();
+    Nfc* listener = nfc_alloc();
+
+    Iso14443_3aData iso14443_3a_listener_data = {
+        .uid_len = 7,
+        .uid = {0x04, 0x51, 0x5C, 0xFA, 0x6F, 0x73, 0x81},
+        .atqa = {0x44, 0x00},
+        .sak = 0x00,
+    };
+
+    uint8_t payload256[256];
+    for(size_t i = 0; i < sizeof(payload256); i++) {
+        payload256[i] = (uint8_t)(i ^ 0xA5U);
+    }
+
+    Iso14443_3aListener256bTestCtx listener_ctx = {
+        .payload256 = payload256,
+        .overflow_error = Iso14443_3aErrorNone,
+        .send_error = Iso14443_3aErrorCommunication,
+        .listener_handled = false,
+    };
+    Iso14443_3aPoller256bTestCtx poller_ctx = {
+        .thread_id = furi_thread_get_current_id(),
+        .poller_error = Iso14443_3aErrorCommunication,
+        .rx_len = 0,
+    };
+
+    NfcListener* iso3_listener =
+        nfc_listener_alloc(listener, NfcProtocolIso14443_3a, &iso14443_3a_listener_data);
+    nfc_listener_start(iso3_listener, iso14443_3a_listener_256b_cb, &listener_ctx);
+
+    NfcPoller* iso3_poller = nfc_poller_alloc(poller, NfcProtocolIso14443_3a);
+    nfc_poller_start(iso3_poller, iso14443_3a_poller_256b_cb, &poller_ctx);
+
+    furi_thread_flags_wait(NFC_TEST_FLAG_WORKER_DONE, FuriFlagWaitAny, FuriWaitForever);
+
+    nfc_poller_stop(iso3_poller);
+    nfc_poller_free(iso3_poller);
+    nfc_listener_stop(iso3_listener);
+    nfc_listener_free(iso3_listener);
+    nfc_free(listener);
+    nfc_free(poller);
+
+    mu_assert(listener_ctx.listener_handled, "Listener did not receive standard frame\r\n");
+    mu_assert_int_eq(Iso14443_3aErrorBufferOverflow, listener_ctx.overflow_error);
+    mu_assert_int_eq(Iso14443_3aErrorNone, listener_ctx.send_error);
+    mu_assert_int_eq(Iso14443_3aErrorNone, poller_ctx.poller_error);
+    mu_assert_int_eq(256, poller_ctx.rx_len);
+    mu_assert(
+        memcmp(poller_ctx.rx_data, payload256, sizeof(payload256)) == 0,
+        "256-byte listener reply payload mismatch\r\n");
+}
+
+MU_TEST(iso14443a_listener_tx_timeout_scaling_test) {
+    mu_assert_int_eq(10, furi_hal_nfc_iso14443a_listener_tx_timeout_ms(0));
+    mu_assert_int_eq(11, furi_hal_nfc_iso14443a_listener_tx_timeout_ms(4));
+    mu_assert_int_eq(11, furi_hal_nfc_iso14443a_listener_tx_timeout_ms(7));
+    mu_assert_int_eq(11, furi_hal_nfc_iso14443a_listener_tx_timeout_ms(16));
+    mu_assert_int_eq(20, furi_hal_nfc_iso14443a_listener_tx_timeout_ms(117U * 8U));
+    mu_assert_int_eq(21, furi_hal_nfc_iso14443a_listener_tx_timeout_ms(118U * 8U));
+    mu_assert_int_eq(32, furi_hal_nfc_iso14443a_listener_tx_timeout_ms(258U * 8U));
+    mu_assert(
+        furi_hal_nfc_iso14443a_listener_tx_timeout_ms(SIZE_MAX) == UINT32_MAX,
+        "SIZE_MAX timeout did not clamp to UINT32_MAX\r\n");
+}
+
+typedef struct {
+    const uint8_t* expected_data;
+    const uint8_t* expected_parity;
+    size_t count;
+    bool ok;
+} NfcTrace258TestCtx;
+
+static bool nfc_trace_258_read_cb(
+    uint32_t timestamp_fc,
+    bool is_response,
+    size_t bits,
+    const uint8_t* data,
+    const uint8_t* parity,
+    void* context) {
+    NfcTrace258TestCtx* ctx = context;
+    if(bits != 258U * 8U || memcmp(data, ctx->expected_data, 258) != 0) {
+        ctx->ok = false;
+        return false;
+    }
+    if(ctx->count == 0) {
+        if(timestamp_fc != 1000 || !is_response || parity != NULL) {
+            ctx->ok = false;
+            return false;
+        }
+    } else if(ctx->count == 1) {
+        if(timestamp_fc != 2000 || is_response || parity == NULL ||
+           memcmp(parity, ctx->expected_parity, 33) != 0) {
+            ctx->ok = false;
+            return false;
+        }
+    }
+    ctx->count++;
+    return true;
+}
+
+MU_TEST(nfc_emu_trace_258b_frame_test) {
+    NfcTrace* trace = nfc_trace_alloc();
+    mu_assert(trace != NULL, "nfc_trace_alloc() failed\r\n");
+
+    uint8_t frame258[258];
+    uint8_t parity258[33];
+    for(size_t i = 0; i < sizeof(frame258); i++) {
+        frame258[i] = (uint8_t)(i ^ 0x5AU);
+    }
+    memset(parity258, 0xA5, sizeof(parity258));
+
+    nfc_trace_append(trace, 1000, true, frame258, NULL, sizeof(frame258) * 8U);
+    mu_assert_int_eq(1, nfc_trace_count(trace));
+
+    nfc_trace_append(trace, 2000, false, frame258, parity258, sizeof(frame258) * 8U);
+    mu_assert_int_eq(2, nfc_trace_count(trace));
+
+    uint8_t frame259[259];
+    memset(frame259, 0xCC, sizeof(frame259));
+    nfc_trace_append(trace, 3000, true, frame259, NULL, sizeof(frame259) * 8U);
+    mu_assert_int_eq(2, nfc_trace_count(trace));
+
+    NfcTrace258TestCtx ctx = {
+        .expected_data = frame258,
+        .expected_parity = parity258,
+        .count = 0,
+        .ok = true,
+    };
+    size_t visited = nfc_trace_read_entries(trace, nfc_trace_258_read_cb, &ctx);
+    mu_assert_int_eq(2, visited);
+    mu_assert_int_eq(2, ctx.count);
+    mu_assert(ctx.ok, "258-byte trace frame verification failed\r\n");
+    mu_assert_int_eq(0, nfc_trace_count(trace));
+
+    nfc_trace_free(trace);
+}
+
 MU_TEST_SUITE(nfc) {
     nfc_test_alloc();
 
@@ -1992,6 +2196,9 @@ MU_TEST_SUITE(nfc) {
     MU_RUN_TEST(iso15693_3_file_round_trip_test);
     MU_RUN_TEST(slix_file_round_trip_test);
     MU_RUN_TEST(nfc_out_of_order_file_load_test);
+    MU_RUN_TEST(iso14443_3a_listener_256b_crc_test);
+    MU_RUN_TEST(iso14443a_listener_tx_timeout_scaling_test);
+    MU_RUN_TEST(nfc_emu_trace_258b_frame_test);
 
     nfc_test_free();
 }

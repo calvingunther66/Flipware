@@ -226,6 +226,7 @@ struct MfClassicPoller {
     void* context;
 
     MfClassicNestedDictBatch nested_dict_batch;
+    uint8_t activation_errors;
 };
 
 typedef struct {
