@@ -2153,6 +2153,8 @@ Function,+,ibutton_settings_set_write_targets,_Bool,iButtonWriteTargetMask
 Function,+,ibutton_worker_alloc,iButtonWorker*,iButtonProtocols*
 Function,+,ibutton_worker_emulate_set_callback,void,"iButtonWorker*, iButtonWorkerEmulateCallback, void*"
 Function,+,ibutton_worker_emulate_start,void,"iButtonWorker*, iButtonKey*"
+Function,+,ibutton_worker_erase_set_callback,void,"iButtonWorker*, iButtonWorkerEraseCallback, void*"
+Function,+,ibutton_worker_erase_start,void,iButtonWorker*
 Function,+,ibutton_worker_free,void,iButtonWorker*
 Function,+,ibutton_worker_get_write_chip_name,const char*,iButtonWorker*
 Function,+,ibutton_worker_read_set_callback,void,"iButtonWorker*, iButtonWorkerReadCallback, void*"
