@@ -437,8 +437,11 @@ test("/apps/ connect() sends exactly 2 RPCs before scanInstalledApps", async (t)
       return m.content;
     });
 
-  const firstScanIdx = rpcs.findIndex((r) => r.startsWith(`storageListRequest(${APPS_DIR}/`));
-  assert.ok(firstScanIdx >= 0, "expected scanInstalledApps to list app category folders");
+  const firstScanIdx = rpcs.findIndex(
+    (r) =>
+      r === `storageListRequest(${APPS_DIR})` || r.startsWith(`storageListRequest(${APPS_DIR}/`),
+  );
+  assert.ok(firstScanIdx >= 0, "expected scanInstalledApps to list /ext/apps");
   assert.deepEqual(rpcs.slice(0, firstScanIdx), [
     "systemDeviceInfoRequest",
     "storageInfoRequest(/ext)",
@@ -4645,4 +4648,321 @@ test("/apps/ closing live screen modal after background detail modal re-render r
     null,
   );
   assert.notEqual(document.activeElement, document.body);
+});
+
+test("/apps/ scans /ext/apps subdirectories, lists unlisted apps under Installed with Unlisted badge, and supports category counts, search, launch, and uninstall", async (t) => {
+  const staleSubBytes = enc.encode("\x7fELF-old-subghz");
+  const customToolBytes = enc.encode("\x7fELF-custom-tool-v1");
+  const customSubfolderBytes = enc.encode("\x7fELF-custom-folder-app");
+  const { window, document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.dirs.add(`${APPS_DIR}/Tools`);
+      f.dirs.add(`${APPS_DIR}/MomentumExtras`);
+      f.dirs.add("/ext/apps_data");
+      f.dirs.add("/ext/apps_data/my_custom_tool");
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, staleSubBytes);
+      f.files.set(`${APPS_DIR}/Tools/my_custom_tool.fap`, customToolBytes);
+      f.files.set(`${APPS_DIR}/MomentumExtras/old_mntm.fap`, customSubfolderBytes);
+      f.files.set("/ext/apps_data/my_custom_tool/config.txt", enc.encode("preserve-me"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(
+    () => document.getElementById("device-summary").textContent.includes("Connected:"),
+    "connected",
+  );
+
+  // Installed count includes 1 catalog app + 2 unlisted apps; Updates & Update all stay scoped to catalog (1)
+  assert.equal(
+    document.querySelector('.status-filter-btn[data-status="all"]').textContent,
+    "All (3)",
+  );
+  assert.equal(
+    document.querySelector('.status-filter-btn[data-status="installed"]').textContent,
+    "Installed (3)",
+  );
+  assert.equal(
+    document.querySelector('.status-filter-btn[data-status="updates"]').textContent,
+    "Updates (1)",
+  );
+  assert.equal(document.getElementById("update-all-btn").hidden, false);
+  assert.equal(document.getElementById("update-all-btn").textContent, "Update all (1)");
+
+  // Switch to Installed filter
+  document.querySelector('.status-filter-btn[data-status="installed"]').click();
+  const installedIds = [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId);
+  assert.ok(installedIds.includes("subghz_remote"));
+  assert.ok(installedIds.includes("unlisted:Tools/my_custom_tool.fap"));
+  assert.ok(installedIds.includes("unlisted:MomentumExtras/old_mntm.fap"));
+
+  // Category counts in Installed include unlisted apps (All=3, Sub-GHz=1, Tools=1)
+  assert.equal(
+    document.querySelector('.category-btn[data-category="All"] .category-count').textContent,
+    "3",
+  );
+  assert.equal(
+    document.querySelector('.category-btn[data-category="Tools"] .category-count').textContent,
+    "1",
+  );
+
+  // Unlisted row shows Unlisted badge, SD path, Open on Flipper, Uninstall, and NO Download/Update/detail trigger
+  const unlistedRow = document.querySelector('[data-app-id="unlisted:Tools/my_custom_tool.fap"]');
+  assert.equal(unlistedRow.querySelector(".app-badge-unlisted")?.textContent, "Unlisted");
+  assert.match(unlistedRow.textContent, /\/ext\/apps\/Tools\/my_custom_tool\.fap/);
+  assert.equal(unlistedRow.querySelector(".app-download"), null);
+  assert.equal(unlistedRow.querySelector(".app-detail-trigger"), null);
+  assert.equal(unlistedRow.querySelector('[data-action="update"]'), null);
+  assert.ok(unlistedRow.querySelector('[data-action="open"]'));
+  assert.ok(unlistedRow.querySelector('[data-action="uninstall"]'));
+
+  // Search matches custom subfolder name and launches unlisted app over RPC
+  const search = document.getElementById("app-search");
+  search.value = "MomentumExtras";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await until(
+    () =>
+      document.querySelectorAll(".app-row").length === 1 &&
+      document.querySelector('[data-app-id="unlisted:MomentumExtras/old_mntm.fap"]'),
+    "search filtered to custom subfolder unlisted app",
+  );
+  document
+    .querySelector('[data-app-id="unlisted:MomentumExtras/old_mntm.fap"] [data-action="open"]')
+    .click();
+  await until(
+    () => flipper.startedApps.some((a) => a.name === `${APPS_DIR}/MomentumExtras/old_mntm.fap`),
+    "unlisted app launched via RPC",
+  );
+  // Close live screen modal if auto-opened
+  const liveClose = document.querySelector("#live-screen-dialog .live-modal-close");
+  if (liveClose) liveClose.click();
+
+  // Clear search and uninstall unlisted app -> confirm dialog, removes only .fap, keeps /ext/apps_data/
+  search.value = "";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await until(() => document.querySelectorAll(".app-row").length === 3, "all 3 installed restored");
+
+  const uninstallBtn = document.querySelector(
+    '[data-app-id="unlisted:Tools/my_custom_tool.fap"] [data-action="uninstall"]',
+  );
+  uninstallBtn.focus();
+  uninstallBtn.click();
+  document.getElementById("confirm-ok").click();
+  await until(
+    () => !document.querySelector('[data-app-id="unlisted:Tools/my_custom_tool.fap"]'),
+    "unlisted app removed after uninstall",
+  );
+
+  assert.equal(flipper.files.has(`${APPS_DIR}/Tools/my_custom_tool.fap`), false);
+  assert.equal(
+    flipper.files.has("/ext/apps_data/my_custom_tool/config.txt"),
+    true,
+    "/ext/apps_data/ must remain untouched when uninstalling an unlisted app",
+  );
+  assert.equal(
+    document.querySelector('.status-filter-btn[data-status="installed"]').textContent,
+    "Installed (2)",
+  );
+  assert.equal(
+    document.querySelector('.category-btn[data-category="Tools"] .category-count').textContent,
+    "0",
+  );
+  assert.notEqual(document.activeElement, document.body);
+});
+
+test("/apps/ works offline when /api/apps and GitHub Releases both fail, showing Installed apps with launch and uninstall", async (t) => {
+  const { document, flipper } = await openPage(t, {
+    waitForApps: false,
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Tools`);
+      f.dirs.add("/ext/apps_data");
+      f.dirs.add("/ext/apps_data/offline_tool");
+      f.files.set(`${APPS_DIR}/Tools/offline_tool.fap`, enc.encode("\x7fELF-offline-tool"));
+      f.files.set("/ext/apps_data/offline_tool/data.bin", enc.encode("keep"));
+    },
+    fetchOverride: async () => new Response("{}", { status: 503 }),
+  });
+
+  await until(
+    () => document.getElementById("catalog-status").classList.contains("bad"),
+    "catalog failure rendered",
+  );
+
+  // Connect Flipper while offline -> status bar appears, Installed auto-selected, unlisted app renders
+  document.getElementById("connect").click();
+  await until(
+    () =>
+      document.getElementById("device-summary").textContent.includes("Connected:") &&
+      document.querySelectorAll(".app-row").length === 1,
+    "offline installed app rendered",
+  );
+
+  assert.equal(document.getElementById("apps-status-bar").hidden, false);
+  assert.equal(
+    document.querySelector('.status-filter-btn[data-status="installed"]').textContent,
+    "Installed (1)",
+  );
+  assert.equal(
+    document
+      .querySelector('.status-filter-btn[data-status="installed"]')
+      .getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(document.getElementById("update-all-btn").hidden, true);
+  assert.match(document.getElementById("catalog-status").textContent, /unavailable/i);
+
+  const row = document.querySelector('[data-app-id="unlisted:Tools/offline_tool.fap"]');
+  assert.ok(row);
+  assert.equal(row.querySelector(".app-badge-unlisted")?.textContent, "Unlisted");
+  assert.equal(row.querySelector(".app-download"), null);
+
+  // Launch works offline
+  row.querySelector('[data-action="open"]').click();
+  await until(
+    () =>
+      flipper.startedApps.some((a) => a.name === `${APPS_DIR}/Tools/offline_tool.fap`) &&
+      !row.querySelector('[data-action="uninstall"]').disabled,
+    "offline app launched",
+  );
+  const liveClose = document.querySelector("#live-screen-dialog .live-modal-close");
+  if (liveClose) liveClose.click();
+
+  // Uninstall works offline and updates empty-state message
+  row.querySelector('[data-action="uninstall"]').click();
+  document.getElementById("confirm-ok").click();
+  await until(() => document.querySelectorAll(".app-row").length === 0, "offline app uninstalled");
+  assert.equal(flipper.files.has(`${APPS_DIR}/Tools/offline_tool.fap`), false);
+  assert.equal(flipper.files.has("/ext/apps_data/offline_tool/data.bin"), true);
+  assert.equal(
+    document.querySelector('.status-filter-btn[data-status="installed"]').textContent,
+    "Installed (0)",
+  );
+  assert.match(document.getElementById("catalog-status").textContent, /No apps are installed/i);
+});
+
+test("/apps/ scans /ext/apps and renders Installed apps in GitHub catalog fallback mode while keeping USB install disabled", async (t) => {
+  const { document, flipper } = await openPage(t, {
+    waitForApps: false,
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.dirs.add(`${APPS_DIR}/Custom`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, enc.encode("\x7fELF-subghz"));
+      f.files.set(`${APPS_DIR}/Custom/sideloaded.fap`, enc.encode("\x7fELF-sideloaded"));
+    },
+    fetchOverride: async (url) => {
+      const s = String(url);
+      if (s === "/api/apps") return Response.json({ error: "unavailable" }, { status: 502 });
+      if (s.startsWith("https://api.github.com/repos/calvingunther66/flipware/releases")) {
+        return Response.json([
+          {
+            tag_name: "flpw-004",
+            draft: false,
+            assets: [
+              {
+                name: "subghz_remote.fap",
+                size: 42000,
+                browser_download_url:
+                  "https://github.com/calvingunther66/flipware/releases/download/flpw-004/subghz_remote.fap",
+              },
+              {
+                name: "nfc_magic.fap",
+                size: 68000,
+                browser_download_url:
+                  "https://github.com/calvingunther66/flipware/releases/download/flpw-004/nfc_magic.fap",
+              },
+            ],
+          },
+        ]);
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  await until(() => document.querySelectorAll(".app-row").length === 2, "fallback apps rendered");
+
+  document.getElementById("connect").click();
+  await until(
+    () =>
+      document.getElementById("device-summary").textContent.includes("Connected:") &&
+      document.getElementById("apps-status-bar").hidden === false,
+    "connected in fallback mode",
+  );
+
+  // Uninstalled fallback catalog app keeps USB Install to SD disabled
+  const nfcInstallBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]');
+  assert.ok(nfcInstallBtn);
+  assert.equal(nfcInstallBtn.disabled, true);
+  assert.match(nfcInstallBtn.title, /Worker proxy/i);
+
+  // Status bar shows Installed (2): 1 matched fallback app + 1 unlisted app; Update all stays hidden
+  assert.equal(
+    document.querySelector('.status-filter-btn[data-status="installed"]').textContent,
+    "Installed (2)",
+  );
+  assert.equal(document.getElementById("update-all-btn").hidden, true);
+
+  // Switch to Installed filter -> both apps appear with Open on Flipper and Uninstall
+  document.querySelector('.status-filter-btn[data-status="installed"]').click();
+  const rows = [...document.querySelectorAll(".app-row")];
+  assert.equal(rows.length, 2);
+  const customRow = document.querySelector('[data-app-id="unlisted:Custom/sideloaded.fap"]');
+  assert.equal(customRow.querySelector(".app-badge-unlisted")?.textContent, "Unlisted");
+  assert.ok(customRow.querySelector('[data-action="open"]'));
+  assert.ok(customRow.querySelector('[data-action="uninstall"]'));
+
+  // Launch works in fallback mode
+  customRow.querySelector('[data-action="open"]').click();
+  await until(
+    () => flipper.startedApps.some((a) => a.name === `${APPS_DIR}/Custom/sideloaded.fap`),
+    "unlisted app launched in fallback mode",
+  );
+});
+
+test("/apps/ shows updated Installed empty-state text when SD card has no catalog or unlisted apps", async (t) => {
+  const { document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f) => {
+      f.dirs.add(APPS_DIR);
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(
+    () => document.getElementById("device-summary").textContent.includes("Connected:"),
+    "connected",
+  );
+
+  document.querySelector('.status-filter-btn[data-status="installed"]').click();
+  assert.equal(document.querySelectorAll(".app-row").length, 0);
+  assert.equal(
+    document.getElementById("catalog-status").textContent,
+    "No apps are installed on this Flipper's SD card yet.",
+  );
 });
