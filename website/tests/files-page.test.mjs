@@ -5403,3 +5403,207 @@ test("cancelling partway through a file deletes the truncated copy and says so",
     'Transfer cancelled. Deleted the incomplete "big.bin".',
   );
 });
+
+test("/files/ keeps focus off document.body during busy toolbar, breadcrumb, row, delete-selected, and plotter-save-open transitions", async () => {
+  const { window, $, flipper } = await openFilesPage({
+    seed: (f) => {
+      seedSampleSd(f);
+      f.files.set(
+        "/ext/subghz/gate.sub",
+        new TextEncoder().encode(
+          "Filetype: Flipper SubGhz RAW File\nVersion: 1\nFrequency: 433920000\nPreset: FuriHalSubGhzPresetOok650Async\nProtocol: RAW\nRAW_Data: 500 -500 500 -500\n",
+        ),
+      );
+    },
+  });
+  const doc = window.document;
+  $("connect").click();
+  await until(() => !$("explorer").hidden && $("file-list").children.length > 0, "connected");
+
+  const origHandle = flipper._handle.bind(flipper);
+  let holdList = false;
+  let releaseList = null;
+  let holdRead = false;
+  let releaseRead = null;
+  let holdWrite = false;
+  let writeCount = 0;
+  let releaseWrite = null;
+
+  flipper._handle = (m) => {
+    if (holdList && m.content === "storageListRequest") {
+      if (!releaseList) {
+        releaseList = () => origHandle(m);
+        return;
+      }
+    }
+    if (holdRead && m.content === "storageReadRequest") {
+      if (!releaseRead) {
+        releaseRead = () => origHandle(m);
+        return;
+      }
+    }
+    if (holdWrite && m.content === "storageWriteRequest") {
+      writeCount++;
+      if (!releaseWrite) {
+        releaseWrite = () => origHandle(m);
+        return;
+      }
+    }
+    return origHandle(m);
+  };
+
+  // 1. Toolbar button (#refresh-btn): focus transfers to live fallback inside #explorer while busy, then restores
+  holdList = true;
+  releaseList = null;
+  $("refresh-btn").focus();
+  assert.equal(doc.activeElement, $("refresh-btn"));
+  $("refresh-btn").click();
+  await until(() => releaseList !== null, "refresh list held");
+  assert.notEqual(
+    doc.activeElement,
+    doc.body,
+    "focus must not drop to document.body while #refresh-btn is busy",
+  );
+  assert.equal(
+    $("explorer").contains(doc.activeElement),
+    true,
+    "focus remains inside #explorer while #refresh-btn is busy",
+  );
+  holdList = false;
+  releaseList();
+  await until(() => !$("refresh-btn").disabled, "refresh finished");
+  assert.equal(doc.activeElement, $("refresh-btn"), "focus restored to #refresh-btn after refresh");
+
+  // 2. Breadcrumb button: navigate into subghz/, then click /ext breadcrumb while busy
+  const subghzBtn = [...doc.querySelectorAll(".entry-link")].find(
+    (b) => b.textContent === "subghz/",
+  );
+  subghzBtn.click();
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext/subghz") && !$("refresh-btn").disabled,
+    "entered subghz",
+  );
+
+  holdList = true;
+  releaseList = null;
+  const extCrumb = doc.querySelector('.crumb-btn[data-focus-key="crumb:/ext"]');
+  extCrumb.focus();
+  assert.equal(doc.activeElement, extCrumb);
+  extCrumb.click();
+  await until(() => releaseList !== null, "breadcrumb navigateTo held");
+  assert.notEqual(
+    doc.activeElement,
+    doc.body,
+    "focus must not drop to document.body when focused breadcrumb disables",
+  );
+  assert.equal($("explorer").contains(doc.activeElement), true);
+  holdList = false;
+  releaseList();
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext") && !$("refresh-btn").disabled,
+    "back in /ext",
+  );
+  assert.notEqual(doc.activeElement, doc.body);
+
+  // 3. File row button (Download): focus stays off document.body during busy read and restores
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  const origAnchorClick = window.HTMLAnchorElement.prototype.click;
+  URL.createObjectURL = () => "blob:row-focus-test";
+  URL.revokeObjectURL = () => {};
+  window.HTMLAnchorElement.prototype.click = () => {};
+  try {
+    holdRead = true;
+    releaseRead = null;
+    const readmeRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+      tr.textContent.includes("readme.txt"),
+    );
+    const dlBtn = readmeRow.querySelector(
+      'button[data-focus-key="entry:/ext/readme.txt:download"]',
+    );
+    dlBtn.focus();
+    dlBtn.click();
+    await until(() => releaseRead !== null, "row download held");
+    assert.notEqual(
+      doc.activeElement,
+      doc.body,
+      "focus must not drop to document.body when focused row button disables",
+    );
+    assert.equal($("explorer").contains(doc.activeElement), true);
+    holdRead = false;
+    releaseRead();
+    await until(() => !dlBtn.disabled, "row download finished");
+    assert.strictEqual(doc.activeElement, dlBtn, "focus returns to row download button");
+  } finally {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+    window.HTMLAnchorElement.prototype.click = origAnchorClick;
+  }
+
+  // 4. #delete-selected-btn: transfers focus to a valid control before hiding when selection clears
+  const firstCb = $("file-list").querySelector('input[type="checkbox"]');
+  firstCb.checked = true;
+  firstCb.dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.equal($("delete-selected-btn").hidden, false);
+  $("delete-selected-btn").focus();
+  assert.equal(doc.activeElement, $("delete-selected-btn"));
+  firstCb.checked = false;
+  firstCb.dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.equal($("delete-selected-btn").hidden, true);
+  assert.notEqual(
+    doc.activeElement,
+    doc.body,
+    "hiding #delete-selected-btn must move focus to a live fallback",
+  );
+  assert.equal($("explorer").contains(doc.activeElement), true);
+
+  // 5. #waveform-plotter-save-open: keeps focus with aria-disabled/aria-busy while saving and blocks duplicate clicks
+  const subghzBtn2 = [...doc.querySelectorAll(".entry-link")].find(
+    (b) => b.textContent === "subghz/",
+  );
+  subghzBtn2.click();
+  await until(
+    () => $("dropzone").textContent.endsWith("to /ext/subghz") && !$("refresh-btn").disabled,
+    "entered subghz for plotter test",
+  );
+  const signalRow = [...$("file-list").querySelectorAll("tr")].find((tr) =>
+    tr.textContent.includes("gate.sub"),
+  );
+  signalRow.querySelector(".entry-file-link").click();
+  await until(() => $("editor-dialog").hasAttribute("open"), "signal editor opened");
+  $("editor-textarea").value += "\n# edit";
+  $("editor-textarea").dispatchEvent(new window.Event("input", { bubbles: true }));
+  $("waveform-open-plotter").click();
+  await until(() => !$("waveform-plotter-prompt").hidden, "plotter prompt shown");
+
+  holdWrite = true;
+  writeCount = 0;
+  releaseWrite = null;
+  const saveOpenBtn = $("waveform-plotter-save-open");
+  saveOpenBtn.focus();
+  assert.equal(doc.activeElement, saveOpenBtn);
+  saveOpenBtn.click();
+  await until(() => releaseWrite !== null, "plotter save-open write held");
+  assert.equal(
+    doc.activeElement,
+    saveOpenBtn,
+    "focus stays on #waveform-plotter-save-open while saving",
+  );
+  assert.equal(saveOpenBtn.disabled, false);
+  assert.equal(saveOpenBtn.getAttribute("aria-disabled"), "true");
+  assert.equal(saveOpenBtn.getAttribute("aria-busy"), "true");
+
+  const writesBeforeDup = writeCount;
+  saveOpenBtn.click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(
+    writeCount,
+    writesBeforeDup,
+    "re-entrant #waveform-plotter-save-open click while busy must be ignored",
+  );
+
+  holdWrite = false;
+  releaseWrite();
+  await until(() => saveOpenBtn.getAttribute("aria-busy") === null, "plotter save-open finished");
+  assert.equal(saveOpenBtn.getAttribute("aria-disabled"), null);
+});
