@@ -2,10 +2,14 @@
 
 #include <stdio.h>
 
+enum {
+    PasskeysEvtSelectBase = 700,
+};
+
 static void u2f_scene_passkeys_callback(void* context, uint32_t index) {
     U2fApp* app = context;
     app->selected_passkey = (uint16_t)index;
-    view_dispatcher_send_custom_event(app->view_dispatcher, index);
+    view_dispatcher_send_custom_event(app->view_dispatcher, PasskeysEvtSelectBase + index);
 }
 
 void u2f_scene_passkeys_on_enter(void* context) {
@@ -33,9 +37,24 @@ void u2f_scene_passkeys_on_enter(void* context) {
 
 bool u2f_scene_passkeys_on_event(void* context, SceneManagerEvent event) {
     U2fApp* app = context;
-    if(event.type == SceneManagerEventTypeCustom && event.event != UINT32_MAX) {
-        scene_manager_next_scene(app->scene_manager, U2fScenePasskeyDetail);
-        return true;
+    if(event.type == SceneManagerEventTypeCustom) {
+        if(event.event == U2fCustomEventConnect) {
+            app->usb_connected = true;
+            return true;
+        } else if(event.event == U2fCustomEventDisconnect) {
+            app->usb_connected = false;
+            app->management_unlocked = false;
+            return true;
+        } else if(
+            event.event >= PasskeysEvtSelectBase &&
+            event.event < PasskeysEvtSelectBase + FIDO2_MAX_CREDENTIALS) {
+            uint16_t idx = (uint16_t)(event.event - PasskeysEvtSelectBase);
+            if(app->fido2_engine && idx < app->fido2_engine->store.count) {
+                app->selected_passkey = idx;
+                scene_manager_next_scene(app->scene_manager, U2fScenePasskeyDetail);
+                return true;
+            }
+        }
     }
     return false;
 }

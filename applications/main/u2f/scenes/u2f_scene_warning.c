@@ -44,6 +44,7 @@ bool u2f_scene_warning_on_event(void* context, SceneManagerEvent event) {
         }
         if(event.event == U2fCustomEventDisconnect) {
             app->usb_connected = false;
+            app->management_unlocked = false;
             return true;
         }
         if(event.event == U2fCustomEventRegister || event.event == U2fCustomEventAuth ||
