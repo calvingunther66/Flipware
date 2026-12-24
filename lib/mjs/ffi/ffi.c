@@ -18,11 +18,6 @@ void ffi_set_word(struct ffi_arg* arg, ffi_word_t v) {
     arg->v.i = v;
 }
 
-void ffi_set_bool(struct ffi_arg* arg, bool v) {
-    arg->ctype = FFI_CTYPE_BOOL;
-    arg->v.i = v;
-}
-
 void ffi_set_ptr(struct ffi_arg* arg, void* v) {
     ffi_set_word(arg, (ffi_word_t)v);
 }
