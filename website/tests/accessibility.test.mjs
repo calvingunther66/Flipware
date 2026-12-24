@@ -1467,12 +1467,21 @@ test("buttons and links with visible text and aria-label satisfy WCAG 2.2 SC 2.5
   }
 
   function normalizeLabelText(text) {
-    return text
-      .toLowerCase()
-      .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+    const collapsed = text.toLowerCase().replace(/\s+/g, " ").trim();
+    if (!/[\p{L}\p{N}]/u.test(collapsed)) return "";
+    return collapsed
+      .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+\-\u2212]+$/gu, "")
       .replace(/\s+/g, " ")
       .trim();
   }
+
+  assert.equal(normalizeLabelText("Font -"), "font -");
+  assert.equal(normalizeLabelText("Font +"), "font +");
+  assert.equal(normalizeLabelText("Zoom \u2212"), "zoom \u2212");
+  assert.equal(normalizeLabelText("+"), "");
+  assert.equal(normalizeLabelText("-"), "");
+  assert.equal(normalizeLabelText("\u2212"), "");
+  assert.equal(normalizeLabelText("\u00d7"), "");
 
   let checkedControls = 0;
 
@@ -1501,12 +1510,42 @@ test("buttons and links with visible text and aria-label satisfy WCAG 2.2 SC 2.5
     "expected at least one button or link with both visible text and aria-label",
   );
 
+  const cliDoc = loadPage(pages.find((p) => p.file === "cli/index.html"));
+  const fontDec = cliDoc.getElementById("btn-font-dec");
+  const fontInc = cliDoc.getElementById("btn-font-inc");
+  assert.ok(fontDec, "cli/index.html: has #btn-font-dec");
+  assert.ok(fontInc, "cli/index.html: has #btn-font-inc");
+  assert.equal(
+    fontDec.textContent.trim(),
+    "Smaller font",
+    "cli/index.html: #btn-font-dec visible text",
+  );
+  assert.equal(
+    fontDec.getAttribute("aria-label"),
+    "Smaller font for terminal",
+    "cli/index.html: #btn-font-dec aria-label starts with visible label",
+  );
+  assert.equal(
+    fontInc.textContent.trim(),
+    "Larger font",
+    "cli/index.html: #btn-font-inc visible text",
+  );
+  assert.equal(
+    fontInc.getAttribute("aria-label"),
+    "Larger font for terminal",
+    "cli/index.html: #btn-font-inc aria-label starts with visible label",
+  );
+
   for (const file of ["pulse-plotter/index.html", "files/index.html"]) {
     const doc = loadPage(pages.find((p) => p.file === file));
     const panLeft = doc.getElementById("waveform-pan-left");
     const panRight = doc.getElementById("waveform-pan-right");
+    const zoomOut = doc.getElementById("waveform-zoom-out");
+    const zoomIn = doc.getElementById("waveform-zoom-in");
     assert.ok(panLeft, `${file}: has #waveform-pan-left`);
     assert.ok(panRight, `${file}: has #waveform-pan-right`);
+    assert.ok(zoomOut, `${file}: has #waveform-zoom-out`);
+    assert.ok(zoomIn, `${file}: has #waveform-zoom-in`);
     assert.equal(
       panLeft.textContent.trim(),
       "Pan left",
@@ -1526,6 +1565,22 @@ test("buttons and links with visible text and aria-label satisfy WCAG 2.2 SC 2.5
       panRight.getAttribute("aria-label"),
       "Pan right across waveform",
       `${file}: #waveform-pan-right aria-label starts with visible label`,
+    );
+    assert.equal(
+      zoomOut.textContent.trim(),
+      "Zoom out",
+      `${file}: #waveform-zoom-out visible text`,
+    );
+    assert.equal(
+      zoomOut.getAttribute("aria-label"),
+      "Zoom out waveform",
+      `${file}: #waveform-zoom-out aria-label starts with visible label`,
+    );
+    assert.equal(zoomIn.textContent.trim(), "Zoom in", `${file}: #waveform-zoom-in visible text`);
+    assert.equal(
+      zoomIn.getAttribute("aria-label"),
+      "Zoom in waveform",
+      `${file}: #waveform-zoom-in aria-label starts with visible label`,
     );
   }
 });
