@@ -171,7 +171,7 @@ class ObReferenceValuesGenerator:
 class OptionBytesData:
     def __init__(self, obfname):
         self.obs = list()
-        with open(obfname, "rt") as obfin:
+        with open(obfname) as obfin:
             self.obs = list(
                 OptionByte(line) for line in obfin if not line.startswith("#")
             )

@@ -13,25 +13,28 @@ static void
     }
 }
 
-static int32_t infrared_scene_universal_from_file_task_callback(void* context) {
-    InfraredApp* infrared = context;
+static void infrared_scene_universal_from_file_populate_buttons(InfraredApp* infrared) {
     ButtonMenu* button_menu = infrared->button_menu;
     InfraredBruteForce* brute_force = infrared->brute_force;
+    for(size_t i = 0; i < infrared_brute_force_get_button_count(brute_force); ++i) {
+        const char* button_name = infrared_brute_force_get_button_name(brute_force, i);
+        button_menu_add_item(
+            button_menu,
+            button_name,
+            i,
+            infrared_scene_universal_from_file_item_callback,
+            ButtonMenuItemTypeCommon,
+            infrared);
+    }
+}
+
+static int32_t infrared_scene_universal_from_file_task_callback(void* context) {
+    InfraredApp* infrared = context;
     const InfraredErrorCode error =
         infrared_brute_force_calculate_messages_ex(infrared->brute_force, true, false);
 
     if(!INFRARED_ERROR_PRESENT(error)) {
-        // add btns
-        for(size_t i = 0; i < infrared_brute_force_get_button_count(brute_force); ++i) {
-            const char* button_name = infrared_brute_force_get_button_name(brute_force, i);
-            button_menu_add_item(
-                button_menu,
-                button_name,
-                i,
-                infrared_scene_universal_from_file_item_callback,
-                ButtonMenuItemTypeCommon,
-                infrared);
-        }
+        infrared_scene_universal_from_file_populate_buttons(infrared);
     }
 
     view_dispatcher_send_custom_event(
@@ -47,14 +50,17 @@ void infrared_scene_universal_from_file_on_enter(void* context) {
     InfraredBruteForce* brute_force = infrared->brute_force;
     button_menu_attached = false;
 
-    // Coming back from saving a signal: the library in file_path is the one that was open
+    // Coming back from saving a signal: the library is already loaded in brute_force
     const bool is_returning =
         scene_manager_get_scene_state(infrared->scene_manager, InfraredSceneUniversalFromFile) ==
             INFRARED_SCENE_UNIVERSAL_STATE_RETURNING &&
-        !furi_string_empty(infrared->file_path);
+        infrared->app_state.universal_sweep.preserve_brute_force &&
+        !furi_string_empty(infrared->file_path) &&
+        infrared_brute_force_get_button_count(brute_force) > 0;
     scene_manager_set_scene_state(infrared->scene_manager, InfraredSceneUniversalFromFile, 0);
 
     if(!is_returning) {
+        infrared->app_state.universal_sweep.preserve_brute_force = false;
         DialogsFileBrowserOptions browser_options;
         dialog_file_browser_set_basic_options(
             &browser_options, INFRARED_APP_EXTENSION, &I_ir_10px);
@@ -83,8 +89,16 @@ void infrared_scene_universal_from_file_on_enter(void* context) {
     // Can't use infrared_scene_universal_common_on_enter() since we use ButtonMenu not ButtonPanel
     view_set_orientation(view_stack_get_view(infrared->view_stack), ViewOrientationVertical);
 
-    // Load universal remote data in background
-    infrared_blocking_task_start(infrared, infrared_scene_universal_from_file_task_callback);
+    if(is_returning) {
+        infrared_scene_universal_from_file_populate_buttons(infrared);
+        view_stack_add_view(infrared->view_stack, button_menu_get_view(button_menu));
+        button_menu_attached = true;
+        view_dispatcher_switch_to_view(infrared->view_dispatcher, InfraredViewStack);
+        infrared_scene_universal_common_restore_paused_sweep(infrared);
+    } else {
+        // Load universal remote data in background
+        infrared_blocking_task_start(infrared, infrared_scene_universal_from_file_task_callback);
+    }
 }
 
 bool infrared_scene_universal_from_file_on_event(void* context, SceneManagerEvent event) {
@@ -134,5 +148,7 @@ void infrared_scene_universal_from_file_on_exit(void* context) {
         button_menu_attached = false;
     }
     button_menu_reset(button_menu);
-    infrared_brute_force_reset(infrared->brute_force);
+    if(!infrared->app_state.universal_sweep.preserve_brute_force) {
+        infrared_brute_force_reset(infrared->brute_force);
+    }
 }

@@ -80,7 +80,7 @@ def main():
         time.sleep(8)
         a = frame()
         ok = len(a) == 32
-        print("screen: %d rows" % len(a), "PASS" if ok else "FAIL")
+        print(f"screen: {len(a):d} rows", "PASS" if ok else "FAIL")
         fe("cli", "input send ok short")
         time.sleep(1)
         b = frame()

@@ -246,23 +246,35 @@ NfcCommand felica_listener_run(NfcGenericEvent event, void* context) {
         felica_listener_reset(instance);
     } else if(nfc_event->type == NfcEventTypeRxEnd) {
         FURI_LOG_D(TAG, "Rx Done");
+        instance->request_size_buf = 0;
+        instance->block_list_size = 0;
         do {
             if(!felica_crc_check(nfc_event->data.buffer)) {
                 FURI_LOG_E(TAG, "Wrong CRC");
                 break;
             }
 
-            FelicaListenerGenericRequest* request =
-                (FelicaListenerGenericRequest*)bit_buffer_get_data(nfc_event->data.buffer);
-
-            uint8_t size = bit_buffer_get_size_bytes(nfc_event->data.buffer) - 2;
-            if((request->length != size) ||
-               (!felica_listener_check_block_list_size(instance, request))) {
+            const size_t raw_size = bit_buffer_get_size_bytes(nfc_event->data.buffer);
+            if((raw_size < 2U + FELICA_CRC_SIZE) || ((raw_size - FELICA_CRC_SIZE) > UINT8_MAX)) {
                 FURI_LOG_E(TAG, "Wrong request length");
                 break;
             }
 
-            if(request->header.code == FELICA_LISTENER_CMD_POLLING) {
+            const uint8_t size = (uint8_t)(raw_size - FELICA_CRC_SIZE);
+            const uint8_t* raw_data = bit_buffer_get_data(nfc_event->data.buffer);
+            if(raw_data[0] != size) {
+                FURI_LOG_E(TAG, "Wrong request length");
+                break;
+            }
+
+            if(raw_data[1] == FELICA_LISTENER_CMD_POLLING) {
+                if(size != 1U + sizeof(FelicaListenerPollingHeader)) {
+                    FURI_LOG_E(TAG, "Wrong request length");
+                    break;
+                }
+
+                const FelicaListenerGenericRequest* request =
+                    (const FelicaListenerGenericRequest*)raw_data;
                 // Will always respond at Time Slot 0 for now.
                 nfc_felica_listener_timer_anticol_start(instance->nfc, 0);
                 if(request->polling.system_code != FELICA_SYSTEM_CODE_CODE) {
@@ -278,7 +290,20 @@ NfcCommand felica_listener_run(NfcGenericEvent event, void* context) {
                     FURI_LOG_E(TAG, "Hardware Polling command leaking through");
                     break;
                 }
-            } else if(!felica_listener_check_idm(instance, &request->header.idm)) {
+            }
+
+            if(size < sizeof(FelicaListenerGenericRequest)) {
+                FURI_LOG_E(TAG, "Wrong request length");
+                break;
+            }
+
+            FelicaListenerGenericRequest* request = (FelicaListenerGenericRequest*)raw_data;
+            if(!felica_listener_check_block_list_size(instance, request)) {
+                FURI_LOG_E(TAG, "Wrong request length");
+                break;
+            }
+
+            if(!felica_listener_check_idm(instance, &request->header.idm)) {
                 FURI_LOG_E(TAG, "Wrong IDm");
                 break;
             }

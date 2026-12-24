@@ -56,6 +56,7 @@ App(
         "js_thread.c",
         "js_value.c",
         "plugin_api/app_api_table.cpp",
+        "views/console_view.c",
         "modules/js_flipper.c",
         "modules/js_tests.c",
     ],

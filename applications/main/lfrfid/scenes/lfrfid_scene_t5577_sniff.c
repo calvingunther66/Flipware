@@ -25,11 +25,11 @@ typedef struct {
     bool has_high;
 
     T5577SnifferDecoder decoder;
+    T5577SniffSession session;
 
     uint32_t last_password;
     uint32_t captured_count;
-    uint32_t saved_count;
-    T5577PasswordDictAddResult last_save_result;
+    T5577SniffSessionAddResult last_add_result;
     bool has_capture;
     FuriString* display_text;
 } LfRfidT5577SniffState;
@@ -63,13 +63,9 @@ static void lfrfid_t5577_sniff_capture_cb(bool level, uint32_t duration, void* c
 
 static void
     lfrfid_t5577_sniff_handle_frame(LfRfidT5577SniffState* state, const T5577SniffedFrame* frame) {
-    T5577PasswordDictAddResult res = t5577_password_dict_add_user(frame->password, NULL);
+    state->last_add_result = t5577_sniff_session_add(&state->session, frame->password);
     state->last_password = frame->password;
     state->captured_count++;
-    if(res == T5577PasswordDictAddOK) {
-        state->saved_count++;
-    }
-    state->last_save_result = res;
     state->has_capture = true;
     view_dispatcher_send_custom_event(state->app->view_dispatcher, LfRfidEventT5577SniffFound);
 }
@@ -135,20 +131,20 @@ static void lfrfid_t5577_sniff_render(LfRfid* app) {
             FontSecondary,
             "Hold Flipper near\nreader/cloner writing\na protected T5577 tag");
     } else {
-        const char* status = "Save error";
-        if(t5577_sniff_state->last_save_result == T5577PasswordDictAddOK) {
-            status = "Saved to user dict";
-        } else if(t5577_sniff_state->last_save_result == T5577PasswordDictAddDuplicate) {
-            status = "Already in user dict";
+        const char* status = "Queued (saves on exit)";
+        if(t5577_sniff_state->last_add_result == T5577SniffSessionAddDuplicate) {
+            status = "Already queued";
+        } else if(t5577_sniff_state->last_add_result == T5577SniffSessionAddFull) {
+            status = "Queue full (exit to save)";
         }
 
         furi_string_printf(
             t5577_sniff_state->display_text,
-            "Pass: %08lX\n%s\nCaptured: %lu (New: %lu)",
+            "Pass: %08lX\n%s\nFrames: %lu (Queued: %lu)",
             (unsigned long)t5577_sniff_state->last_password,
             status,
             (unsigned long)t5577_sniff_state->captured_count,
-            (unsigned long)t5577_sniff_state->saved_count);
+            (unsigned long)t5577_sniff_state->session.count);
 
         widget_add_string_multiline_element(
             widget,
@@ -207,6 +203,12 @@ void lfrfid_scene_t5577_sniff_on_exit(void* context) {
         t5577_sniff_state->running = false;
         furi_thread_join(t5577_sniff_state->thread);
         furi_thread_free(t5577_sniff_state->thread);
+
+        if(t5577_sniff_state->session.count > 0) {
+            t5577_password_dict_add_user_batch(
+                t5577_sniff_state->session.passwords, t5577_sniff_state->session.count, NULL, NULL);
+        }
+
         furi_string_free(t5577_sniff_state->display_text);
         free(t5577_sniff_state);
         t5577_sniff_state = NULL;

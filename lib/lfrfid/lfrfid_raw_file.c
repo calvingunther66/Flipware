@@ -3,8 +3,9 @@
 #include <toolbox/stream/file_stream.h>
 #include <toolbox/varint.h>
 
-#define LFRFID_RAW_FILE_MAGIC   0x4C464952
-#define LFRFID_RAW_FILE_VERSION 1
+#define LFRFID_RAW_FILE_MAGIC           0x4C464952
+#define LFRFID_RAW_FILE_VERSION         1
+#define LFRFID_RAW_FILE_MAX_BUFFER_SIZE (16U * 1024U)
 
 #define TAG "LfRfidRawFile"
 
@@ -63,6 +64,10 @@ bool lfrfid_raw_file_write_header(
     uint32_t max_buffer_size) {
     furi_check(file);
 
+    if(max_buffer_size == 0 || max_buffer_size > LFRFID_RAW_FILE_MAX_BUFFER_SIZE) {
+        return false;
+    }
+
     LFRFIDRawFileHeader header = {
         .magic = LFRFID_RAW_FILE_MAGIC,
         .version = LFRFID_RAW_FILE_VERSION,
@@ -96,21 +101,35 @@ bool lfrfid_raw_file_read_header(LFRFIDRawFile* file, float* frequency, float* d
 
     LFRFIDRawFileHeader header;
     size_t size = stream_read(file->stream, (uint8_t*)&header, sizeof(LFRFIDRawFileHeader));
-    if(size == sizeof(LFRFIDRawFileHeader)) {
-        if(header.magic == LFRFID_RAW_FILE_MAGIC && header.version == LFRFID_RAW_FILE_VERSION) {
-            *frequency = header.frequency;
-            *duty_cycle = header.duty_cycle;
-            file->max_buffer_size = header.max_buffer_size;
-            file->buffer = malloc(file->max_buffer_size);
-            file->buffer_size = 0;
-            file->buffer_counter = 0;
-            return true;
-        } else {
-            return false;
-        }
-    } else {
+    if(size != sizeof(LFRFIDRawFileHeader)) {
         return false;
     }
+
+    if(header.magic != LFRFID_RAW_FILE_MAGIC || header.version != LFRFID_RAW_FILE_VERSION ||
+       header.max_buffer_size == 0 || header.max_buffer_size > LFRFID_RAW_FILE_MAX_BUFFER_SIZE) {
+        return false;
+    }
+
+    if(file->buffer) {
+        free(file->buffer);
+        file->buffer = NULL;
+        file->max_buffer_size = 0;
+        file->buffer_size = 0;
+        file->buffer_counter = 0;
+    }
+
+    uint8_t* buffer = malloc(header.max_buffer_size);
+    if(!buffer) {
+        return false;
+    }
+
+    *frequency = header.frequency;
+    *duty_cycle = header.duty_cycle;
+    file->max_buffer_size = header.max_buffer_size;
+    file->buffer = buffer;
+    file->buffer_size = 0;
+    file->buffer_counter = 0;
+    return true;
 }
 
 bool lfrfid_raw_file_read_pair(

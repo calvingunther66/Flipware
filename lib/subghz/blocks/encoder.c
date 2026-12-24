@@ -25,6 +25,10 @@ size_t subghz_protocol_blocks_get_upload_from_bit_array(
     size_t max_size_upload,
     uint32_t duration_bit,
     SubGhzProtocolBlockAlignBit align_bit) {
+    if(count_bit_data_array == 0 || max_size_upload == 0) {
+        return 0;
+    }
+
     size_t bias_bit = 0;
     size_t size_upload = 0;
     uint32_t duration = duration_bit;
@@ -41,8 +45,8 @@ size_t subghz_protocol_blocks_get_upload_from_bit_array(
         if(last_bit == subghz_protocol_blocks_get_bit_array(data_array, index_bit)) {
             duration += duration_bit;
         } else {
-            if(size_upload > max_size_upload) {
-                furi_crash("SubGhz: Encoder buffer overflow");
+            if(size_upload >= max_size_upload) {
+                return 0;
             }
             upload[size_upload++] = level_duration_make(
                 subghz_protocol_blocks_get_bit_array(data_array, index_bit - 1), duration);
@@ -50,6 +54,9 @@ size_t subghz_protocol_blocks_get_upload_from_bit_array(
             duration = duration_bit;
         }
         index_bit++;
+    }
+    if(size_upload >= max_size_upload) {
+        return 0;
     }
     upload[size_upload++] = level_duration_make(
         subghz_protocol_blocks_get_bit_array(data_array, index_bit - 1), duration);

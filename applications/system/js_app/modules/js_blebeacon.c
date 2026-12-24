@@ -24,11 +24,6 @@ static JsBlebeaconInst* get_this_ctx(struct mjs* mjs) {
     return blebeacon;
 }
 
-static void ret_bad_args(struct mjs* mjs, const char* error) {
-    mjs_prepend_errorf(mjs, MJS_BAD_ARGS_ERROR, "%s", error);
-    mjs_return(mjs, MJS_UNDEFINED);
-}
-
 static void ret_int_err(struct mjs* mjs, const char* error) {
     mjs_prepend_errorf(mjs, MJS_INTERNAL_ERROR, "%s", error);
     mjs_return(mjs, MJS_UNDEFINED);
@@ -37,7 +32,7 @@ static void ret_int_err(struct mjs* mjs, const char* error) {
 static bool check_arg_count(struct mjs* mjs, size_t count) {
     size_t num_args = mjs_nargs(mjs);
     if(num_args != count) {
-        ret_bad_args(mjs, "Wrong argument count");
+        js_ret_bad_args(mjs, "Wrong argument count");
         return false;
     }
     return true;
@@ -54,7 +49,7 @@ static void js_blebeacon_is_active(struct mjs* mjs) {
 static void js_blebeacon_set_config(struct mjs* mjs) {
     JsBlebeaconInst* blebeacon = get_this_ctx(mjs);
     if(mjs_nargs(mjs) < 1 || mjs_nargs(mjs) > 4) {
-        ret_bad_args(mjs, "Wrong argument count");
+        js_ret_bad_args(mjs, "Wrong argument count");
         return;
     }
 
@@ -68,7 +63,7 @@ static void js_blebeacon_set_config(struct mjs* mjs) {
         mac = mjs_array_buf_get_ptr(mjs, mac_arg, &mac_len);
     }
     if(!mac || mac_len != EXTRA_BEACON_MAC_ADDR_SIZE) {
-        ret_bad_args(mjs, "Wrong MAC address");
+        js_ret_bad_args(mjs, "Wrong MAC address");
         return;
     }
 
@@ -134,7 +129,7 @@ static void js_blebeacon_set_data(struct mjs* mjs) {
         data = mjs_array_buf_get_ptr(mjs, data_arg, &data_len);
     }
     if(!data) {
-        ret_bad_args(mjs, "Data must be a Uint8Array");
+        js_ret_bad_args(mjs, "Data must be a Uint8Array");
         return;
     }
 

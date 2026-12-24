@@ -67,10 +67,27 @@ size_t nfc_trace_export_encode_record(
     return total_len;
 }
 
+#define NFC_TRACE_EXPORT_BUF_SIZE (512U)
+
 typedef struct {
     File* file;
     bool write_ok;
+    uint8_t buf[NFC_TRACE_EXPORT_BUF_SIZE];
+    size_t buf_used;
 } NfcTraceExportCtx;
+
+static bool nfc_trace_export_flush(NfcTraceExportCtx* ctx) {
+    if(ctx->buf_used == 0) {
+        return true;
+    }
+    size_t to_write = ctx->buf_used;
+    ctx->buf_used = 0;
+    if(storage_file_write(ctx->file, ctx->buf, to_write) != to_write) {
+        ctx->write_ok = false;
+        return false;
+    }
+    return true;
+}
 
 static bool nfc_trace_export_write_cb(
     uint32_t timestamp_fc,
@@ -85,9 +102,22 @@ static bool nfc_trace_export_write_cb(
         timestamp_fc, is_response, bits, data, parity, record, sizeof(record));
     if(len == 0) return true;
 
-    if(storage_file_write(ctx->file, record, len) != len) {
-        ctx->write_ok = false;
-        return false;
+    size_t offset = 0;
+    while(offset < len) {
+        size_t space = NFC_TRACE_EXPORT_BUF_SIZE - ctx->buf_used;
+        size_t chunk = len - offset;
+        if(chunk > space) {
+            chunk = space;
+        }
+        memcpy(&ctx->buf[ctx->buf_used], &record[offset], chunk);
+        ctx->buf_used += chunk;
+        offset += chunk;
+
+        if(ctx->buf_used == NFC_TRACE_EXPORT_BUF_SIZE) {
+            if(!nfc_trace_export_flush(ctx)) {
+                return false;
+            }
+        }
     }
     return true;
 }
@@ -138,8 +168,12 @@ bool nfc_trace_export_save(NfcTrace* trace, Storage* storage, const char* card_n
         NfcTraceExportCtx ctx = {
             .file = file,
             .write_ok = true,
+            .buf_used = 0,
         };
         size_t written_records = nfc_trace_read_entries(trace, nfc_trace_export_write_cb, &ctx);
+        if(ctx.write_ok && ctx.buf_used > 0) {
+            nfc_trace_export_flush(&ctx);
+        }
         storage_file_close(file);
         ok = ctx.write_ok && (written_records > 0);
         if(ok) {

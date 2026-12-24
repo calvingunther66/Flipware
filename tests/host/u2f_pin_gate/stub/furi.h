@@ -10,6 +10,7 @@
 
 #define UNUSED(x)      ((void)(x))
 #define furi_assert(x) assert(x)
+#define furi_check(x)  assert(x)
 
 typedef struct FuriTimer FuriTimer;
 typedef struct FuriEventFlag FuriEventFlag;

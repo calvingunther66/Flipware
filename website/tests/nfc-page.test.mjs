@@ -976,7 +976,7 @@ test("Download mf_classic_dict_user.nfc exports deduplicated uppercase 12-hex ke
   assert.equal(text, "A0A1A2A3A4A5\nD3F7D3F7D3F7\n");
 });
 
-test("Save to Flipper enables only when connected and idle, and merges recovered keys preserving existing keys and comments", async () => {
+test("results action bar adapts across disconnected, connected with SD, and disconnected again, merging keys on save", async () => {
   const line1 = makeLogLine(
     0,
     "A",
@@ -1016,10 +1016,11 @@ test("Save to Flipper enables only when connected and idle, and merges recovered
   });
 
   // Before recovery, Save to Flipper is hidden and disabled
+  assert.equal($("download-dict-btn").textContent, "Download dictionary");
   assert.equal($("save-flipper-btn").hidden, true);
   assert.equal($("save-flipper-btn").disabled, true);
 
-  // Offline recovery while disconnected shows Save to Flipper, but keeps it disabled
+  // Offline recovery while disconnected promotes Download dictionary and shows enabled Connect Flipper to save
   $("paste-log").value = `${line1}\n${line2}\n`;
   $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
   await until(
@@ -1027,15 +1028,26 @@ test("Save to Flipper enables only when connected and idle, and merges recovered
     "offline recovery done",
   );
 
+  assert.equal($("download-dict-btn").hidden, false);
+  assert.equal($("download-dict-btn").classList.contains("primary"), true);
   assert.equal($("save-flipper-btn").hidden, false);
-  assert.equal($("save-flipper-btn").disabled, true);
+  assert.equal($("save-flipper-btn").disabled, false);
+  assert.equal($("save-flipper-btn").classList.contains("primary"), false);
+  assert.equal($("save-flipper-btn").textContent, "Connect Flipper to save");
+  assert.equal($("save-flipper-btn").getAttribute("title"), null);
 
-  // Connecting enables Save to Flipper
+  // Connecting with an SD card promotes Save to Flipper to primary and demotes Download dictionary
   $("connect").click();
   await until(
-    () => !$("connected-bar").hidden && !$("save-flipper-btn").disabled,
-    "connected enables Save to Flipper",
+    () =>
+      !$("connected-bar").hidden &&
+      !$("save-flipper-btn").disabled &&
+      $("save-flipper-btn").textContent === "Save to Flipper",
+    "connected promotes Save to Flipper",
   );
+  assert.equal($("save-flipper-btn").classList.contains("primary"), true);
+  assert.equal($("save-flipper-btn").getAttribute("title"), null);
+  assert.equal($("download-dict-btn").classList.contains("primary"), false);
 
   // Clicking Save to Flipper merges into /ext/nfc/assets/mf_classic_dict_user.nfc without overwriting comments/keys
   $("save-flipper-btn").click();
@@ -1049,11 +1061,15 @@ test("Save to Flipper enables only when connected and idle, and merges recovered
   );
   assert.equal(written, "# Existing user keys\na0a1a2a3a4a5\nD3F7D3F7D3F7\n");
 
-  // Disconnecting disables Save to Flipper again
+  // Disconnecting restores Download dictionary as primary and Connect Flipper to save as enabled secondary
   $("disconnect").click();
   await until(() => $("connected-bar").hidden, "disconnected");
+  assert.equal($("download-dict-btn").classList.contains("primary"), true);
   assert.equal($("save-flipper-btn").hidden, false);
-  assert.equal($("save-flipper-btn").disabled, true);
+  assert.equal($("save-flipper-btn").disabled, false);
+  assert.equal($("save-flipper-btn").classList.contains("primary"), false);
+  assert.equal($("save-flipper-btn").textContent, "Connect Flipper to save");
+  assert.equal($("save-flipper-btn").getAttribute("title"), null);
 });
 
 test("renderResults reuses row Copy button node to preserve focus across batch updates and transfers focus out when panel hides", async () => {
@@ -1830,4 +1846,147 @@ test("submitting #manual-form from an input keeps focus in place, user focus mov
     assert.equal(doc.activeElement.disabled, false);
     assert.equal(doc.activeElement.hidden, false);
   }
+});
+
+test("unsupported browsers hide #save-flipper-btn and promote #download-dict-btn as primary", async () => {
+  const line = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+  const { window, $ } = await openNfcPage({
+    serial: false,
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+
+  $("paste-log").value = `${line}\n`;
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(
+    () => $("paste-status").textContent.includes("Recovered 1 unique key"),
+    "offline recovery on unsupported browser",
+  );
+
+  assert.equal($("copy-all-btn").hidden, false);
+  assert.equal($("download-dict-btn").hidden, false);
+  assert.equal($("download-dict-btn").textContent, "Download dictionary");
+  assert.equal($("download-dict-btn").classList.contains("primary"), true);
+  assert.equal($("save-flipper-btn").hidden, true);
+  assert.equal($("save-flipper-btn").disabled, true);
+  assert.equal($("save-flipper-btn").classList.contains("primary"), false);
+});
+
+test("clicking #save-flipper-btn while disconnected initiates USB connect and transitions to Save to Flipper", async () => {
+  const line = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+  let requestPortCalls = 0;
+  let flipperRef;
+
+  const { window, $, flipper } = await openNfcPage({
+    serial: true,
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+    requestPortImpl: async () => {
+      requestPortCalls++;
+      return fakePort(flipperRef);
+    },
+  });
+  flipperRef = flipper;
+
+  $("paste-log").value = `${line}\n`;
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(
+    () => $("paste-status").textContent.includes("Recovered 1 unique key"),
+    "offline recovery done",
+  );
+
+  assert.equal($("save-flipper-btn").textContent, "Connect Flipper to save");
+  assert.equal($("save-flipper-btn").disabled, false);
+  assert.equal($("save-flipper-btn").classList.contains("primary"), false);
+  assert.equal($("download-dict-btn").classList.contains("primary"), true);
+
+  // Clicking Connect Flipper to save triggers USB connect without immediately writing the dictionary
+  $("save-flipper-btn").click();
+  await until(
+    () =>
+      !$("connected-bar").hidden &&
+      $("save-flipper-btn").textContent === "Save to Flipper" &&
+      !$("save-flipper-btn").disabled,
+    "connected from results action bar",
+  );
+
+  assert.equal(requestPortCalls, 1);
+  assert.equal($("save-flipper-btn").classList.contains("primary"), true);
+  assert.equal($("download-dict-btn").classList.contains("primary"), false);
+  assert.equal(
+    flipper.files.has("/ext/nfc/assets/mf_classic_dict_user.nfc"),
+    false,
+    "connecting from results bar must not write dictionary before user clicks Save to Flipper",
+  );
+});
+
+test("connected Flipper without SD card keeps Download dictionary primary, disables Save to Flipper with tooltip, and guards saveResultsToFlipper()", async () => {
+  const line = makeLogLine(
+    0,
+    "A",
+    "A0A1A2A3A4A5",
+    0x11111111,
+    0x01020304,
+    0x10101010,
+    0x05060708,
+    0x20202020,
+  );
+  const { window, $, flipper, controller } = await openNfcPage({
+    serial: true,
+    flipperOpts: { sd: false },
+    customSolve: () => ({ key: "A0A1A2A3A4A5", timedOut: false }),
+  });
+  const doc = window.document;
+
+  $("paste-log").value = `${line}\n`;
+  $("paste-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await until(
+    () => $("paste-status").textContent.includes("Recovered 1 unique key"),
+    "offline recovery done",
+  );
+
+  // Focus Connect Flipper to save and click it to connect to a Flipper with no SD card
+  $("save-flipper-btn").focus();
+  $("save-flipper-btn").click();
+  await until(() => !$("connected-bar").hidden, "connected without SD card");
+
+  assert.equal(controller.state.device?.sdPresent, false);
+  assert.equal($("download-dict-btn").classList.contains("primary"), true);
+  assert.equal($("save-flipper-btn").hidden, false);
+  assert.equal($("save-flipper-btn").disabled, true);
+  assert.equal($("save-flipper-btn").classList.contains("primary"), false);
+  assert.equal($("save-flipper-btn").textContent, "Save to Flipper");
+  assert.match($("save-flipper-btn").title, /SD card/i);
+  assert.notEqual(
+    doc.activeElement,
+    doc.body,
+    "focus must transfer safely when #save-flipper-btn disables due to missing SD card",
+  );
+  assert.equal(doc.activeElement, $("download-dict-btn"));
+
+  // Calling saveResultsToFlipper() directly must guard against missing SD card without RPC writes
+  const receivedBefore = flipper.received.length;
+  await controller.saveResultsToFlipper();
+  assert.equal(
+    flipper.received.length,
+    receivedBefore,
+    "no storage RPCs should be sent when SD card is absent",
+  );
+  assert.match($("results-status").textContent, /SD card/i);
 });

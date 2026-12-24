@@ -73,17 +73,61 @@ func fail(_ message: String) -> Never {
 func errorText(_ replies: [ReplyLine]) -> String {
     guard let err = replies.first(where: { $0.kind == "error" }) else { return "no answer" }
     let code = err.words.first ?? "unknown"
-    let extra = err.fields.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+    let baseWords = err.words.isEmpty ? [code] : err.words
+    let extra = err.fields.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+    let base = (baseWords + extra).joined(separator: " ")
     let hint: String
     switch code {
-    case "backoff": hint = " (too many failed sign-ins; wait, or unlock with the PIN)"
-    case "integrity", "rollback":
-        hint = " (the Flipper's key list is not the current one; unlock with the PIN and enroll again)"
-    case "synced-credential": hint = " (synced passkeys are not accepted, only device-bound keys)"
-    case "locked": hint = " (unlock the Flipper with its PIN first)"
-    default: hint = ""
+    case "no-keys":
+        hint = "no computers are enrolled on this Flipper; unlock with the PIN and enroll"
+    case "enclave":
+        hint = "the Flipper's security chip is busy; wait a moment and try again"
+    case "integrity":
+        hint = "the Flipper's key list failed verification; unlock with the PIN, run revoke-all, and enroll again"
+    case "rollback":
+        hint = "the Flipper's key list is outdated; unlock with the PIN, run revoke-all, and enroll again"
+    case "not-found":
+        hint = "this key is not enrolled on the Flipper; check status or enroll again"
+    case "storage":
+        hint = "could not read or write the Flipper's key storage; check the SD card and try again"
+    case "backoff":
+        hint = "too many failed sign-ins; wait for the timer to expire, or unlock with the PIN"
+    case "counter-exhausted":
+        hint = "the Flipper's sign-in counter is exhausted; unlock with the PIN, run revoke-all, and enroll again"
+    case "usage":
+        hint = "the Flipper rejected the command format; update the CLI or retry"
+    case "no-challenge":
+        hint = "no active sign-in challenge on the Flipper; retry unlock"
+    case "expired":
+        hint = "the sign-in challenge expired; retry unlock and approve more quickly"
+    case "rp-mismatch":
+        hint = "authenticator relying party did not match; re-enroll this computer"
+    case "no-presence":
+        hint = "user presence was not confirmed; touch or approve the authenticator and try again"
+    case "no-verification":
+        hint = "user verification is required; approve with biometrics or PIN and try again"
+    case "synced-credential":
+        hint = "synced passkeys are not accepted; use a device-bound key"
+    case "bad-flags":
+        hint = "authenticator returned unsupported flags; use a compatible device-bound authenticator"
+    case "counter":
+        hint = "authenticator sign counter did not advance; unlock with the PIN, revoke this key, and enroll again"
+    case "bad-signature":
+        hint = "signature did not match any enrolled key; unlock with the PIN, forget, and enroll again"
+    case "invalid-key":
+        hint = "the Flipper rejected the public key format; use a supported P-256 authenticator"
+    case "duplicate":
+        hint = "this key is already enrolled on the Flipper"
+    case "full":
+        hint = "the Flipper's enrolled computer slots are full; revoke an old computer and try again"
+    case "cancelled":
+        hint = "enrollment was cancelled on the Flipper; run enroll again and hold OK to confirm"
+    case "locked":
+        hint = "unlock the Flipper with its PIN first"
+    default:
+        hint = ""
     }
-    return ([code, extra].filter { !$0.isEmpty }).joined(separator: " ") + hint
+    return hint.isEmpty ? base : "\(base) (\(hint))"
 }
 
 func info(_ port: SerialPort) throws -> DeviceInfo {
