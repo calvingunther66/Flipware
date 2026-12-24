@@ -840,7 +840,7 @@ jobs:
       - name: "Name the image"
         id: tag
         run: |
-          hash=$(cat .github/emulator/Dockerfile .github/emulator/flipperemu.pin | sha256sum | cut -c1-12)
+          hash=$(cat .github/emulator/Dockerfile .github/emulator/flipperemu.pin .github/emulator/requirements.txt | sha256sum | cut -c1-12)
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           echo "ref=ghcr.io/${owner}/flipware-emulator:${hash}" >> "$GITHUB_OUTPUT"
 

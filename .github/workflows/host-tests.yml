@@ -34,6 +34,12 @@ jobs:
       - name: "Check out submodules"
         run: git submodule update --init --depth 1 lib/mbedtls lib/mlib lib/microtar lib/heatshrink
 
+      - name: "Cache pip packages"
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/pip
+          key: pip-host-tests-${{ runner.os }}-${{ hashFiles('.github/workflow_data/host-tests-requirements.txt') }}
+
       # fido2 lets the host sign-in test cross-check its client data JSON against
       # the library the Windows and Linux clients use. scripts/hostauth-fido2 is written
       # against the fido2 2.x API, and scripts/flipper/assets tests require Pillow and
@@ -42,7 +48,9 @@ jobs:
       - name: "Install Python packages"
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet "cryptography>=42,<51" "fido2>=2.2,<3" "Pillow>=10,<14" "heatshrink2>=0.12,<1"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes \
+            -r .github/workflow_data/host-tests-requirements.txt
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "Pillow>=10,<14" "heatshrink2>=0.12,<1"
 
       - name: "Run host tests"
         env:
