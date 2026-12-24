@@ -47,6 +47,7 @@ tag with no section of its own fails the release job.
 
 ### Updated
 - NFC: deduplicated MIFARE Classic sector keys in memory and filtered them against the user dictionary in a single sequential scan during key import, reducing worst-case 4K imports from 81 SD scans to at most 2 and skipping dictionary open when no keys are present
+- Sub-GHz: extracted shared Somfy RTS CRC, rolling counter, frame packing, Manchester upload, decoder state machine, and remote parsing helpers from `somfy_keytis.c` and `somfy_telis.c` into `lib/subghz/protocols/somfy_common.{h,c}` (also validating CRC on the newly decoded Keytis frame)
 - Storage: gated `/int` directory checks on folder-creating commands and cached verified `/ext/.int` and `/ext/apps_data/<appid>` existence per SD mount (with automatic invalidation on unmount, remount, format, remove, and rename), eliminating redundant FatFs `f_stat` SPI lookups on repeated `/int` and `/data` operations
 - Sub-GHz: duplicate removal in Receive history now uses hash-set deduplication with single-pass compaction (with a low-heap fallback), eliminating UI stalls on large histories and fixing an iterator invalidation bug during removal
 - GUI: gated `VariableItemList` lookup and `Widget` input redraw commits on actual state changes so read-only lookups and unconsumed inputs no longer trigger redundant full-screen redraws
