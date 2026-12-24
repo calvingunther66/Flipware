@@ -994,27 +994,54 @@ test("/cli/index.html satisfies Flipware accessibility and consent dialog struct
 });
 
 test("/cli/ history disclosure uses region role without menu/menuitem and defines high-contrast focus-visible outline", async () => {
-  const { $ } = await openCliPage({ initialHistory: ["device_info", "uptime"] });
+  const { window, $ } = await openCliPage({ initialHistory: ["device_info", "uptime"] });
 
   const historyBtn = $("btn-history");
   const historyMenu = $("history-menu");
+  const historyList = $("history-list");
+  const historyNote = $("history-disconnected-note");
   assert.equal(historyBtn.getAttribute("aria-expanded"), "false");
   assert.equal(historyBtn.getAttribute("aria-controls"), "history-menu");
   assert.equal(historyBtn.getAttribute("aria-haspopup"), null);
   assert.equal(historyMenu.getAttribute("role"), "region");
   assert.equal(historyMenu.getAttribute("aria-label"), "Recent commands");
+  assert.equal(historyList.getAttribute("tabindex"), "0");
+  assert.equal(historyList.getAttribute("role"), "region");
+  assert.equal(historyList.getAttribute("aria-label"), "Saved commands");
+  assert.ok(historyNote, "expected #history-disconnected-note inside #history-menu");
+  assert.equal(historyNote.hidden, true);
 
   historyBtn.click();
   assert.equal(historyBtn.getAttribute("aria-expanded"), "true");
   assert.equal(historyMenu.hidden, false);
+  assert.equal(historyNote.hidden, false);
+  assert.equal(historyList.getAttribute("aria-describedby"), "history-disconnected-note");
 
-  const items = [...$("history-list").querySelectorAll(".cli-history-item")];
+  const items = [...historyList.querySelectorAll(".cli-history-item")];
   assert.equal(items.length, 2);
   for (const item of items) {
     assert.equal(item.tagName, "BUTTON");
     assert.equal(item.getAttribute("role"), null);
+    assert.equal(item.disabled, true);
+    assert.equal(item.title, "");
   }
   assert.equal(historyMenu.querySelector('[role="menu"], [role="menuitem"]'), null);
+
+  // Focusing #history-list and closing transfers focus safely to #btn-history.
+  historyList.focus();
+  assert.equal(window.document.activeElement, historyList);
+  window.document.body.click();
+  assert.equal(historyMenu.hidden, true);
+  assert.equal(window.document.activeElement, historyBtn);
+
+  // Focusing #history-list and clearing history hides the disconnect notice and transfers focus to #btn-history.
+  historyBtn.click();
+  historyList.focus();
+  assert.equal(window.document.activeElement, historyList);
+  $("btn-history-clear").click();
+  assert.equal(historyNote.hidden, true);
+  assert.equal(historyList.getAttribute("aria-describedby"), null);
+  assert.equal(window.document.activeElement, historyBtn);
 
   const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
   const focusRule = css.match(/\.cli-history-item:focus-visible\s*\{([^}]*)\}/);
@@ -1022,6 +1049,12 @@ test("/cli/ history disclosure uses region role without menu/menuitem and define
   assert.match(focusRule[1], /outline:\s*2px\s+solid\s+var\(--accent\)/);
   assert.match(focusRule[1], /outline-offset:\s*-2px/);
   assert.doesNotMatch(focusRule[1], /outline:\s*none/);
+
+  const listFocusRule = css.match(/\.cli-history-list:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(listFocusRule, "expected .cli-history-list:focus-visible rule in style.css");
+  assert.match(listFocusRule[1], /outline:\s*2px\s+solid\s+var\(--accent\)/);
+  assert.match(listFocusRule[1], /outline-offset:\s*-2px/);
+  assert.doesNotMatch(listFocusRule[1], /outline:\s*none/);
 });
 
 test("/cli/ anchors history menu to .cli-toolbar on narrow viewports to prevent reflow clipping", () => {
@@ -1551,6 +1584,8 @@ test("/cli/ defers history DOM rendering while hidden and updates open menu imme
     assert.equal(item.disabled, false);
     assert.equal(item.title, "");
   }
+  assert.equal($("history-disconnected-note").hidden, true);
+  assert.equal(historyList.getAttribute("aria-describedby"), null);
 
   // Closing and reopening without history or connection changes reuses existing DOM nodes.
   const firstNode = renderedItems[0];
@@ -1560,19 +1595,26 @@ test("/cli/ defers history DOM rendering while hidden and updates open menu imme
   assert.equal($("history-menu").hidden, false);
   assert.equal(historyList.querySelector(".cli-history-item"), firstNode);
 
-  // Disconnecting while #history-menu is open updates disabled state and tooltips immediately.
+  // Disconnecting while #history-menu is open disables items, reveals the notice, and transfers focus from #history-list.
+  historyList.focus();
+  assert.equal(document.activeElement, historyList);
   await ctrl.disconnect({ manual: true });
   const disconnectedItems = [...historyList.querySelectorAll(".cli-history-item")];
   assert.equal(disconnectedItems.length, 3);
   for (const item of disconnectedItems) {
     assert.equal(item.disabled, true);
-    assert.equal(item.title, "Connect a Flipper to run saved commands");
+    assert.equal(item.title, "");
   }
+  assert.equal($("history-disconnected-note").hidden, false);
+  assert.equal(historyList.getAttribute("aria-describedby"), "history-disconnected-note");
+  assert.equal(document.activeElement, $("btn-history"));
 
-  // Clearing history while open renders the empty state and transfers focus to #btn-history.
+  // Clearing history while open renders the empty state, hides the disconnect notice, and transfers focus to #btn-history.
   $("btn-history-clear").focus();
   $("btn-history-clear").click();
   assert.equal($("btn-history-clear").disabled, true);
+  assert.equal($("history-disconnected-note").hidden, true);
+  assert.equal(historyList.getAttribute("aria-describedby"), null);
   assert.equal(historyList.querySelector(".cli-history-empty")?.textContent, "No commands yet.");
   assert.equal(document.activeElement, $("btn-history"));
 });

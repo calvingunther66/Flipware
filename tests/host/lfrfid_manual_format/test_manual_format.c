@@ -33,6 +33,7 @@ const ProtocolBase* const lfrfid_protocols[LFRFIDProtocolMax] = {
     [LFRFIDProtocolAwid] = &protocol_awid,
     [LFRFIDProtocolHidGeneric] = &protocol_hid_generic,
     [LFRFIDProtocolPyramid] = &protocol_pyramid,
+    [LFRFIDProtocolPyramidExt] = &protocol_pyramid_ext,
     [LFRFIDProtocolGallagher] = &protocol_gallagher,
 };
 
@@ -325,6 +326,166 @@ static void test_pyramid_parity(void) {
     printf("ok   Pyramid Wiegand parity matches reference\n");
 }
 
+static bool decode_with_other(ProtocolId enc_id, const uint8_t* data, ProtocolId dec_id) {
+    const ProtocolBase* enc_base = lfrfid_protocols[enc_id];
+    const ProtocolBase* dec_base = lfrfid_protocols[dec_id];
+    void* enc = enc_base->alloc();
+    void* dec = dec_base->alloc();
+    memcpy(enc_base->get_data(enc), data, enc_base->data_size);
+    bool decoded = false;
+    if(enc_base->encoder.start(enc)) {
+        dec_base->decoder.start(dec);
+        PulseGlue* glue = pulse_glue_alloc();
+        for(size_t i = 0; i < 60000 && !decoded; i++) {
+            LevelDuration ld = enc_base->encoder.yield(enc);
+            if(level_duration_is_reset(ld)) continue;
+            if(!pulse_glue_push(
+                   glue, level_duration_get_level(ld), level_duration_get_duration(ld) * 8)) {
+                continue;
+            }
+            uint32_t length, period;
+            pulse_glue_pop(glue, &length, &period);
+            if(dec_base->decoder.feed(dec, true, period) ||
+               dec_base->decoder.feed(dec, false, length - period)) {
+                decoded = true;
+            }
+        }
+        pulse_glue_free(glue);
+    }
+    enc_base->free(enc);
+    dec_base->free(dec);
+    return decoded;
+}
+
+static void test_pyramid_and_pyramid_ext(void) {
+    const uint32_t expected_t5577_cfg = LFRFID_T5577_MODULATION_FSK2a |
+                                        LFRFID_T5577_BITRATE_RF_50 |
+                                        (4 << LFRFID_T5577_MAXBLOCK_SHIFT);
+
+    // PyramidExt is hex-only in manual format entry
+    CHECK(lfrfid_manual_format_fields_count(LFRFIDProtocolPyramidExt) == 0, "PyramidExt hex only");
+
+    // 26-bit Pyramid: T5577 write and rejection by PyramidExt
+    {
+        const uint8_t data26[4] = {26, 123, 0xB2, 0x6E};
+        CHECK(roundtrip(LFRFIDProtocolPyramid, data26), "Pyramid 26-bit roundtrip");
+        CHECK(
+            !decode_with_other(LFRFIDProtocolPyramid, data26, LFRFIDProtocolPyramidExt),
+            "PyramidExt rejects 26-bit Pyramid frame");
+
+        void* p = protocol_pyramid.alloc();
+        memcpy(protocol_pyramid.get_data(p), data26, protocol_pyramid.data_size);
+        LFRFIDWriteRequest req = {.write_type = LFRFIDWriteTypeT5577};
+        CHECK(protocol_pyramid.write_data(p, &req), "Pyramid 26-bit T5577 write");
+        CHECK(req.t5577.blocks_to_write == 5, "Pyramid 26-bit T5577 block count");
+        CHECK(req.t5577.block[0] == expected_t5577_cfg, "Pyramid 26-bit T5577 config block");
+        CHECK((req.t5577.block[1] >> 8) == 0x000101, "Pyramid 26-bit T5577 preamble");
+
+        LFRFIDWriteRequest em_req = {.write_type = LFRFIDWriteTypeEM4305};
+        CHECK(!protocol_pyramid.write_data(p, &em_req), "Pyramid 26-bit rejects EM4305 write");
+        protocol_pyramid.free(p);
+    }
+
+    // Non-26-bit PyramidExt cases: 1-bit, 34-bit, 37-bit, 83-bit
+    static const struct {
+        uint8_t data[12];
+        const char* expect_fmt;
+        const char* expect_hex;
+    } ext_cases[] = {
+        {
+            .data = {1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01},
+            .expect_fmt = "Format: 1",
+            .expect_hex = "Data: 01",
+        },
+        {
+            .data = {34, 0, 0, 0, 0, 0, 0, 0x03, 0xAB, 0xCD, 0xEF, 0x01},
+            .expect_fmt = "Format: 34",
+            .expect_hex = "Data: 03ABCDEF01",
+        },
+        {
+            .data = {37, 0, 0, 0, 0, 0, 0, 0x15, 0xA3, 0xC7, 0xE9, 0x01},
+            .expect_fmt = "Format: 37",
+            .expect_hex = "Data: 15A3C7E901",
+        },
+        {
+            .data = {83, 0x07, 0xFF, 0xA5, 0x5A, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE},
+            .expect_fmt = "Format: 83",
+            .expect_hex = "Data: 07FFA55A123456789ABCDE",
+        },
+    };
+
+    FuriString* text = furi_string_alloc();
+    for(size_t i = 0; i < COUNT_OF(ext_cases); i++) {
+        uint8_t fmt_len = ext_cases[i].data[0];
+        CHECK(
+            roundtrip(LFRFIDProtocolPyramidExt, ext_cases[i].data),
+            "PyramidExt %u-bit roundtrip",
+            fmt_len);
+        CHECK(
+            !decode_with_other(LFRFIDProtocolPyramidExt, ext_cases[i].data, LFRFIDProtocolPyramid),
+            "Pyramid 26-bit rejects PyramidExt %u-bit frame",
+            fmt_len);
+
+        render(LFRFIDProtocolPyramidExt, ext_cases[i].data, text);
+        CHECK(
+            strstr(furi_string_get_cstr(text), ext_cases[i].expect_fmt) != NULL,
+            "PyramidExt %u-bit render missing format: %s",
+            fmt_len,
+            furi_string_get_cstr(text));
+        CHECK(
+            strstr(furi_string_get_cstr(text), ext_cases[i].expect_hex) != NULL,
+            "PyramidExt %u-bit render missing hex: %s",
+            fmt_len,
+            furi_string_get_cstr(text));
+
+        void* p = protocol_pyramid_ext.alloc();
+        memcpy(
+            protocol_pyramid_ext.get_data(p), ext_cases[i].data, protocol_pyramid_ext.data_size);
+        LFRFIDWriteRequest req = {.write_type = LFRFIDWriteTypeT5577};
+        CHECK(protocol_pyramid_ext.write_data(p, &req), "PyramidExt %u-bit T5577 write", fmt_len);
+        CHECK(req.t5577.blocks_to_write == 5, "PyramidExt %u-bit T5577 block count", fmt_len);
+        CHECK(
+            req.t5577.block[0] == expected_t5577_cfg,
+            "PyramidExt %u-bit T5577 config block",
+            fmt_len);
+        CHECK((req.t5577.block[1] >> 8) == 0x000101, "PyramidExt %u-bit T5577 preamble", fmt_len);
+
+        LFRFIDWriteRequest em_req = {.write_type = LFRFIDWriteTypeEM4305};
+        CHECK(
+            !protocol_pyramid_ext.write_data(p, &em_req),
+            "PyramidExt %u-bit rejects EM4305 write",
+            fmt_len);
+        protocol_pyramid_ext.free(p);
+    }
+
+    // Invalid format lengths must be rejected by PyramidExt encoder, writer, and renderer
+    const uint8_t invalid_lens[] = {0, 26, 84, 255};
+    for(size_t i = 0; i < COUNT_OF(invalid_lens); i++) {
+        uint8_t bad[12] = {0};
+        bad[0] = invalid_lens[i];
+        void* p = protocol_pyramid_ext.alloc();
+        memcpy(protocol_pyramid_ext.get_data(p), bad, protocol_pyramid_ext.data_size);
+        CHECK(
+            !protocol_pyramid_ext.encoder.start(p),
+            "PyramidExt encoder rejects fmt_len %u",
+            invalid_lens[i]);
+        LFRFIDWriteRequest req = {.write_type = LFRFIDWriteTypeT5577};
+        CHECK(
+            !protocol_pyramid_ext.write_data(p, &req),
+            "PyramidExt write_data rejects fmt_len %u",
+            invalid_lens[i]);
+        furi_string_reset(text);
+        protocol_pyramid_ext.render_data(p, text);
+        CHECK(
+            strstr(furi_string_get_cstr(text), "Data: Unknown") != NULL,
+            "PyramidExt render shows Unknown for fmt_len %u",
+            invalid_lens[i]);
+        protocol_pyramid_ext.free(p);
+    }
+    furi_string_free(text);
+    printf("ok   Pyramid and PyramidExt decode/encode/render/write\n");
+}
+
 int main(void) {
     {
         const uint64_t v[] = {123, 45678};
@@ -388,6 +549,7 @@ int main(void) {
     test_casi();
     test_casi_rejects_invalid_frames();
     test_pyramid_parity();
+    test_pyramid_and_pyramid_ext();
 
     printf("\n%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

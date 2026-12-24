@@ -46,6 +46,10 @@ static void js_gui_icon_get_builtin(struct mjs* mjs) {
     JS_ERROR_AND_RETURN(mjs, MJS_BAD_ARGS_ERROR, "no such built-in icon");
 }
 
+#define JS_GUI_ICON_FXBM_MAX_WIDTH      256u
+#define JS_GUI_ICON_FXBM_MAX_HEIGHT     256u
+#define JS_GUI_ICON_FXBM_MAX_FRAME_SIZE ((256u / 8u) * 256u)
+
 static void js_gui_icon_load_fxbm(struct mjs* mjs) {
     const char* fxbm_path;
     JS_VALUE_PARSE_ARGS_OR_RETURN(mjs, &js_icon_get_args, &fxbm_path);
@@ -68,8 +72,29 @@ static void js_gui_icon_load_fxbm(struct mjs* mjs) {
             break;
         }
 
-        size_t frame_size = fxbm_header.size - sizeof(uint32_t) * 2;
+        const uint32_t dims_header_size = sizeof(fxbm_header.width) + sizeof(fxbm_header.height);
+        if(fxbm_header.size < dims_header_size) {
+            break;
+        }
+        if(fxbm_header.width == 0 || fxbm_header.height == 0 ||
+           fxbm_header.width > JS_GUI_ICON_FXBM_MAX_WIDTH ||
+           fxbm_header.height > JS_GUI_ICON_FXBM_MAX_HEIGHT || fxbm_header.width > UINT16_MAX ||
+           fxbm_header.height > UINT16_MAX) {
+            break;
+        }
+
+        size_t frame_size = (size_t)(fxbm_header.size - dims_header_size);
+        size_t expected_size =
+            (((size_t)fxbm_header.width + 7u) / 8u) * (size_t)fxbm_header.height;
+        if(frame_size < expected_size || frame_size > JS_GUI_ICON_FXBM_MAX_FRAME_SIZE ||
+           frame_size > SIZE_MAX - sizeof(FxbmIconWrapper)) {
+            break;
+        }
+
         fxbm = malloc(sizeof(FxbmIconWrapper) + frame_size);
+        if(!fxbm) {
+            break;
+        }
         if(storage_file_read(file, fxbm->frame.uncompressed_data, frame_size) != frame_size) {
             free(fxbm);
             fxbm = NULL;

@@ -1,4 +1,4 @@
-#include "../js_modules.h"
+#include "js_bus_common.h"
 #include <furi_hal_spi.h>
 
 typedef struct {
@@ -12,22 +12,8 @@ static JsSpiInst* get_this_ctx(struct mjs* mjs) {
     return spi;
 }
 
-static void ret_bad_args(struct mjs* mjs, const char* error) {
-    mjs_prepend_errorf(mjs, MJS_BAD_ARGS_ERROR, "%s", error);
-    mjs_return(mjs, MJS_UNDEFINED);
-}
-
-static bool check_arg_count_range(struct mjs* mjs, size_t min_count, size_t max_count) {
-    size_t num_args = mjs_nargs(mjs);
-    if(num_args < min_count || num_args > max_count) {
-        ret_bad_args(mjs, "Wrong argument count");
-        return false;
-    }
-    return true;
-}
-
 static void js_spi_acquire(struct mjs* mjs) {
-    if(!check_arg_count_range(mjs, 0, 0)) return;
+    if(!js_bus_check_arg_count_range(mjs, 0, 0)) return;
     JsSpiInst* spi = get_this_ctx(mjs);
     if(!spi->acquired_bus) {
         furi_hal_spi_acquire(&furi_hal_spi_bus_handle_external);
@@ -37,7 +23,7 @@ static void js_spi_acquire(struct mjs* mjs) {
 }
 
 static void js_spi_release(struct mjs* mjs) {
-    if(!check_arg_count_range(mjs, 0, 0)) return;
+    if(!js_bus_check_arg_count_range(mjs, 0, 0)) return;
     JsSpiInst* spi = get_this_ctx(mjs);
     if(spi->acquired_bus) {
         furi_hal_spi_release(&furi_hal_spi_bus_handle_external);
@@ -52,98 +38,42 @@ static bool js_spi_is_acquired(struct mjs* mjs) {
 }
 
 static void js_spi_write(struct mjs* mjs) {
-    if(!check_arg_count_range(mjs, 1, 2)) return;
+    if(!js_bus_check_arg_count_range(mjs, 1, 2)) return;
 
-    mjs_val_t tx_buf_arg = mjs_arg(mjs, 0);
-    bool tx_buf_was_allocated = false;
-    uint8_t* tx_buf = NULL;
-    size_t tx_len = 0;
-    if(mjs_is_array(tx_buf_arg)) {
-        tx_len = mjs_array_length(mjs, tx_buf_arg);
-        if(tx_len == 0) {
-            ret_bad_args(mjs, "Data array must not be empty");
-            return;
-        }
-        tx_buf = malloc(tx_len);
-        tx_buf_was_allocated = true;
-        for(size_t i = 0; i < tx_len; i++) {
-            mjs_val_t val = mjs_array_get(mjs, tx_buf_arg, i);
-            if(!mjs_is_number(val)) {
-                ret_bad_args(mjs, "Data array must contain only numbers");
-                free(tx_buf);
-                return;
-            }
-            uint32_t byte_val = mjs_get_int32(mjs, val);
-            if(byte_val > 0xFF) {
-                ret_bad_args(mjs, "Data array values must be 0-255");
-                free(tx_buf);
-                return;
-            }
-            tx_buf[i] = byte_val;
-        }
-    } else if(mjs_is_typed_array(tx_buf_arg)) {
-        mjs_val_t array_buf = tx_buf_arg;
-        if(mjs_is_data_view(tx_buf_arg)) {
-            array_buf = mjs_dataview_get_buf(mjs, tx_buf_arg);
-        }
-        tx_buf = (uint8_t*)mjs_array_buf_get_ptr(mjs, array_buf, &tx_len);
-        if(tx_len == 0) {
-            ret_bad_args(mjs, "Data array must not be empty");
-            return;
-        }
-    } else {
-        ret_bad_args(mjs, "Data must be an array, arraybuf or dataview");
+    JsBusTxBuf tx_buf;
+    if(!js_bus_parse_tx_buf(mjs, 0, &tx_buf)) return;
+
+    uint32_t timeout = 0;
+    if(!js_bus_parse_optional_timeout(mjs, 1, 1, &timeout)) {
+        js_bus_tx_buf_free(&tx_buf);
         return;
-    }
-
-    uint32_t timeout = 1;
-    if(mjs_nargs(mjs) > 1) { // Timeout is optional argument
-        mjs_val_t timeout_arg = mjs_arg(mjs, 1);
-        if(!mjs_is_number(timeout_arg)) {
-            ret_bad_args(mjs, "Timeout must be a number");
-            if(tx_buf_was_allocated) free(tx_buf);
-            return;
-        }
-        timeout = mjs_get_int32(mjs, timeout_arg);
     }
 
     if(!js_spi_is_acquired(mjs)) {
         furi_hal_spi_acquire(&furi_hal_spi_bus_handle_external);
     }
-    bool result = furi_hal_spi_bus_tx(&furi_hal_spi_bus_handle_external, tx_buf, tx_len, timeout);
+    bool result =
+        furi_hal_spi_bus_tx(&furi_hal_spi_bus_handle_external, tx_buf.data, tx_buf.len, timeout);
     if(!js_spi_is_acquired(mjs)) {
         furi_hal_spi_release(&furi_hal_spi_bus_handle_external);
     }
 
-    if(tx_buf_was_allocated) free(tx_buf);
+    js_bus_tx_buf_free(&tx_buf);
     mjs_return(mjs, mjs_mk_boolean(mjs, result));
 }
 
 static void js_spi_read(struct mjs* mjs) {
-    if(!check_arg_count_range(mjs, 1, 2)) return;
+    if(!js_bus_check_arg_count_range(mjs, 1, 2)) return;
 
-    mjs_val_t rx_len_arg = mjs_arg(mjs, 0);
-    if(!mjs_is_number(rx_len_arg)) {
-        ret_bad_args(mjs, "Length must be a number");
-        return;
-    }
-    size_t rx_len = mjs_get_int32(mjs, rx_len_arg);
-    if(rx_len == 0) {
-        ret_bad_args(mjs, "Length must not zero");
-        return;
-    }
+    size_t rx_len = 0;
+    if(!js_bus_parse_rx_len(mjs, 0, &rx_len)) return;
 
     uint8_t* rx_buf = malloc(rx_len);
 
-    uint32_t timeout = 1;
-    if(mjs_nargs(mjs) > 1) { // Timeout is optional argument
-        mjs_val_t timeout_arg = mjs_arg(mjs, 1);
-        if(!mjs_is_number(timeout_arg)) {
-            ret_bad_args(mjs, "Timeout must be a number");
-            free(rx_buf);
-            return;
-        }
-        timeout = mjs_get_int32(mjs, timeout_arg);
+    uint32_t timeout = 0;
+    if(!js_bus_parse_optional_timeout(mjs, 1, 1, &timeout)) {
+        free(rx_buf);
+        return;
     }
 
     if(!js_spi_is_acquired(mjs)) {
@@ -163,78 +93,34 @@ static void js_spi_read(struct mjs* mjs) {
 }
 
 static void js_spi_write_read(struct mjs* mjs) {
-    if(!check_arg_count_range(mjs, 1, 2)) return;
+    if(!js_bus_check_arg_count_range(mjs, 1, 2)) return;
 
-    mjs_val_t tx_buf_arg = mjs_arg(mjs, 0);
-    bool tx_buf_was_allocated = false;
-    uint8_t* tx_buf = NULL;
-    size_t data_len = 0;
-    if(mjs_is_array(tx_buf_arg)) {
-        data_len = mjs_array_length(mjs, tx_buf_arg);
-        if(data_len == 0) {
-            ret_bad_args(mjs, "Data array must not be empty");
-            return;
-        }
-        tx_buf = malloc(data_len);
-        tx_buf_was_allocated = true;
-        for(size_t i = 0; i < data_len; i++) {
-            mjs_val_t val = mjs_array_get(mjs, tx_buf_arg, i);
-            if(!mjs_is_number(val)) {
-                ret_bad_args(mjs, "Data array must contain only numbers");
-                free(tx_buf);
-                return;
-            }
-            uint32_t byte_val = mjs_get_int32(mjs, val);
-            if(byte_val > 0xFF) {
-                ret_bad_args(mjs, "Data array values must be 0-255");
-                free(tx_buf);
-                return;
-            }
-            tx_buf[i] = byte_val;
-        }
-    } else if(mjs_is_typed_array(tx_buf_arg)) {
-        mjs_val_t array_buf = tx_buf_arg;
-        if(mjs_is_data_view(tx_buf_arg)) {
-            array_buf = mjs_dataview_get_buf(mjs, tx_buf_arg);
-        }
-        tx_buf = (uint8_t*)mjs_array_buf_get_ptr(mjs, array_buf, &data_len);
-        if(data_len == 0) {
-            ret_bad_args(mjs, "Data array must not be empty");
-            return;
-        }
-    } else {
-        ret_bad_args(mjs, "Data must be an array, arraybuf or dataview");
+    JsBusTxBuf tx_buf;
+    if(!js_bus_parse_tx_buf(mjs, 0, &tx_buf)) return;
+
+    uint8_t* rx_buf = malloc(tx_buf.len); // RX and TX are same length for SPI writeRead.
+
+    uint32_t timeout = 0;
+    if(!js_bus_parse_optional_timeout(mjs, 1, 1, &timeout)) {
+        js_bus_tx_buf_free(&tx_buf);
+        free(rx_buf);
         return;
-    }
-
-    uint8_t* rx_buf = malloc(data_len); // RX and TX are same length for SPI writeRead.
-
-    uint32_t timeout = 1;
-    if(mjs_nargs(mjs) > 1) { // Timeout is optional argument
-        mjs_val_t timeout_arg = mjs_arg(mjs, 1);
-        if(!mjs_is_number(timeout_arg)) {
-            ret_bad_args(mjs, "Timeout must be a number");
-            if(tx_buf_was_allocated) free(tx_buf);
-            free(rx_buf);
-            return;
-        }
-        timeout = mjs_get_int32(mjs, timeout_arg);
     }
 
     if(!js_spi_is_acquired(mjs)) {
         furi_hal_spi_acquire(&furi_hal_spi_bus_handle_external);
     }
-    bool result =
-        furi_hal_spi_bus_trx(&furi_hal_spi_bus_handle_external, tx_buf, rx_buf, data_len, timeout);
+    bool result = furi_hal_spi_bus_trx(
+        &furi_hal_spi_bus_handle_external, tx_buf.data, rx_buf, tx_buf.len, timeout);
     if(!js_spi_is_acquired(mjs)) {
         furi_hal_spi_release(&furi_hal_spi_bus_handle_external);
     }
 
     mjs_val_t ret = MJS_UNDEFINED;
     if(result) {
-        ret = mjs_mk_array_buf(mjs, (char*)rx_buf, data_len);
+        ret = mjs_mk_array_buf(mjs, (char*)rx_buf, tx_buf.len);
     }
-    if(tx_buf_was_allocated) free(tx_buf);
+    js_bus_tx_buf_free(&tx_buf);
     free(rx_buf);
     mjs_return(mjs, ret);
 }

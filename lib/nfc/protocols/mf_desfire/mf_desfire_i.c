@@ -474,7 +474,9 @@ bool mf_desfire_file_settings_load(
         uint32_t access_rights_len = 0;
         if(!nfc_ff_loader_get_value_count(loader, furi_string_get_cstr(key), &access_rights_len))
             break;
-        if((access_rights_len == 0) || ((access_rights_len % 2) != 0)) break;
+        if((access_rights_len == 0) || ((access_rights_len % 2) != 0) ||
+           (access_rights_len > sizeof(data->access_rights)))
+            break;
         if(!nfc_ff_loader_read_hex(
                loader,
                furi_string_get_cstr(key),
@@ -749,6 +751,8 @@ bool mf_desfire_file_settings_save(
         furi_string_printf(key, "%s %s", prefix, MF_DESFIRE_FFF_FILE_COMM_SETTINGS_KEY);
         if(!flipper_format_write_hex(ff, furi_string_get_cstr(key), (const uint8_t*)&data->comm, 1))
             break;
+
+        if(data->access_rights_len > MF_DESFIRE_MAX_KEYS) break;
 
         furi_string_printf(key, "%s %s", prefix, MF_DESFIRE_FFF_FILE_ACCESS_RIGHTS_KEY);
         if(!flipper_format_write_hex(

@@ -50,9 +50,12 @@ static bool itso_parse(const NfcDevice* device, FuriString* parsed_data) {
             break;
 
         const MfDesfireFileData* file_data = mf_desfire_get_file_data(app, &itso_file_id);
-        if(file_data == NULL) break;
+        if(file_data == NULL || file_data->data == NULL ||
+           simple_array_get_count(file_data->data) < sizeof(ItsoFile))
+            break;
 
         const ItsoFile* itso_file = simple_array_cget_data(file_data->data);
+        if(itso_file == NULL) break;
 
         uint64_t x1 = swap_uint64(itso_file->part1);
         uint64_t x2 = swap_uint64(itso_file->part2);

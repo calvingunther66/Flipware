@@ -273,6 +273,8 @@ void subghz_protocol_decoder_bin_raw_data_input_rssi(
     SubGhzProtocolDecoderBinRAW* instance,
     float rssi);
 
+void subghz_protocol_decoder_bin_raw_free_buffers(SubGhzProtocolDecoderBinRAW* instance);
+
 /**
  * Validation of fixed parts SubGhzProtocolDecoderSecPlus_v1.
  * @param fixed fixed parts

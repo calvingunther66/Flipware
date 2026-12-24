@@ -92,6 +92,11 @@ const FelicaBlockListElement* felica_listener_block_list_item_get_first(
     furi_assert(instance);
     furi_assert(request);
 
+    if(request->base.length < sizeof(FelicaListenerGenericRequest)) {
+        instance->request_size_buf = 0;
+        return NULL;
+    }
+
     instance->request_size_buf = request->base.length - sizeof(FelicaListenerGenericRequest);
     return felica_listener_block_list_iterate(instance, request->list, 0);
 }
@@ -121,9 +126,12 @@ static bool felica_listener_check_write_request_data_size(
     const FelicaListener* const instance,
     const FelicaListenerRequest* request,
     const uint8_t fact_item_cnt) {
-    uint8_t possible_data_size = fact_item_cnt * FELICA_DATA_BLOCK_SIZE;
-    uint8_t fact_data_size =
-        request->base.length - sizeof(FelicaListenerGenericRequest) - instance->block_list_size;
+    const size_t min_size = sizeof(FelicaListenerGenericRequest) + instance->block_list_size;
+    if(request->base.length < min_size) {
+        return false;
+    }
+    const size_t possible_data_size = (size_t)fact_item_cnt * FELICA_DATA_BLOCK_SIZE;
+    const size_t fact_data_size = (size_t)request->base.length - min_size;
     return possible_data_size <= fact_data_size;
 }
 

@@ -657,7 +657,7 @@ test("/vgm/ links to Flipware BOOTSEL flashing docs and shows explicit notice wh
       },
     ],
   });
-  await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 70));
 
   assert.equal(
     noUf2.$("vgm-update-guide").getAttribute("href"),
@@ -665,20 +665,29 @@ test("/vgm/ links to Flipware BOOTSEL flashing docs and shows explicit notice wh
   );
   assert.equal(noUf2.$("vgm-download-uf2").getAttribute("href"), "/releases/");
   assert.equal(noUf2.$("vgm-download-uf2").textContent, "Browse releases (no .uf2 yet)");
+  assert.equal(noUf2.$("vgm-uf2-status").getAttribute("role"), null);
+  assert.equal(noUf2.$("vgm-uf2-status").getAttribute("aria-live"), null);
   assert.equal(noUf2.$("vgm-uf2-status").hidden, false);
   assert.match(noUf2.$("vgm-uf2-status").textContent, /No prebuilt VGM \.uf2/i);
+  assert.equal(noUf2.$("a11y-announce-polite")?.textContent, noUf2.$("vgm-uf2-status").textContent);
 
   // 2. Release lookup fails completely (both /api/releases and GitHub API fallback fail)
   const apiFail = await openVgmPage({
     serial: undefined,
     fetchImpl: async () => new Response("error", { status: 500 }),
   });
-  await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 70));
 
   assert.equal(apiFail.$("vgm-download-uf2").getAttribute("href"), "/releases/");
   assert.equal(apiFail.$("vgm-download-uf2").textContent, "Check Releases for VGM .uf2");
+  assert.equal(apiFail.$("vgm-uf2-status").getAttribute("role"), null);
+  assert.equal(apiFail.$("vgm-uf2-status").getAttribute("aria-live"), null);
   assert.equal(apiFail.$("vgm-uf2-status").hidden, false);
   assert.match(apiFail.$("vgm-uf2-status").textContent, /Could not load release metadata/i);
+  assert.equal(
+    apiFail.$("a11y-announce-polite")?.textContent,
+    apiFail.$("vgm-uf2-status").textContent,
+  );
 });
 
 test("vgm-protocol: reuses scratch buffer and tracks dirty row bounds across HELLO, ROW, and FRAME", () => {
@@ -856,7 +865,7 @@ test("/vgm/ opens Web Serial with 64 KiB bufferSize, coalesces dirty rows via rA
     await new Promise((r) => setTimeout(r, 20));
 
     // First frame updates metaStream immediately and schedules one rAF
-    assert.equal($("vgm-meta-stream").textContent, "Row-diffed RLE (frame #1)");
+    assert.equal($("vgm-meta-stream").textContent, "Streaming (frame #1)");
     assert.equal(putImageCalls.length, 0, "paint should wait for requestAnimationFrame");
     assert.equal(rafQueue.size, 1);
 
@@ -890,7 +899,7 @@ test("/vgm/ opens Web Serial with 64 KiB bufferSize, coalesces dirty rows via rA
     assert.equal(rafQueue.size, 1, "multiple frames before rAF must coalesce into one callback");
     assert.equal(putImageCalls.length, 1);
     assert.equal(metaMutations, 0, "metaStream must not update on every frame within 500ms");
-    assert.equal($("vgm-meta-stream").textContent, "Row-diffed RLE (frame #1)");
+    assert.equal($("vgm-meta-stream").textContent, "Streaming (frame #1)");
 
     // Flush coalesced rAF -> single putImageData for unioned rows 10..25 (height 16)
     const [raf2Id, raf2Cb] = [...rafQueue.entries()][0];
@@ -915,7 +924,7 @@ test("/vgm/ opens Web Serial with 64 KiB bufferSize, coalesces dirty rows via rA
     await new Promise((r) => setTimeout(r, 20));
     metaObserver.disconnect();
     assert.equal(metaMutations, 1, "metaStream should update once after 500ms window");
-    assert.equal($("vgm-meta-stream").textContent, "Row-diffed RLE (frame #5)");
+    assert.equal($("vgm-meta-stream").textContent, "Streaming (frame #5)");
     assert.equal(rafQueue.size, 1);
 
     // Disconnect while rAF is pending -> cancels rAF and resets metaStream to idle
@@ -928,11 +937,264 @@ test("/vgm/ opens Web Serial with 64 KiB bufferSize, coalesces dirty rows via rA
     );
     assert.equal(rafQueue.size, 0);
     assert.equal(putImageCalls.length, 2, "cancelled rAF must not paint after disconnect");
-    assert.equal($("vgm-meta-stream").textContent, "Row-diffed RLE (idle)");
+    assert.equal($("vgm-meta-stream").textContent, "Idle");
   } finally {
     if (prevRaf === undefined) delete globalThis.requestAnimationFrame;
     else globalThis.requestAnimationFrame = prevRaf;
     if (prevCaf === undefined) delete globalThis.cancelAnimationFrame;
     else globalThis.cancelAnimationFrame = prevCaf;
   }
+});
+
+test("/vgm/ triggers 5s handshake timeout on silent port and recovers via Switch port", async () => {
+  let closedPorts = 0;
+  let requestPortCalls = 0;
+  let pushSecondPortChunk;
+
+  function makeMockPort({ onPush } = {}) {
+    let closeStream;
+    return {
+      async open() {},
+      async setSignals() {},
+      async close() {
+        closedPorts++;
+      },
+      readable: {
+        getReader() {
+          return {
+            read() {
+              return new Promise((resolve) => {
+                if (onPush) {
+                  onPush((value) => resolve({ value, done: false }));
+                }
+                closeStream = () => resolve({ value: undefined, done: true });
+              });
+            },
+            async cancel() {
+              closeStream?.();
+            },
+            releaseLock() {},
+          };
+        },
+      },
+      writable: {
+        getWriter() {
+          return {
+            async write() {},
+            releaseLock() {},
+          };
+        },
+      },
+    };
+  }
+
+  const silentPort = makeMockPort();
+  const displayPort = makeMockPort({
+    onPush: (fn) => {
+      pushSecondPortChunk = fn;
+    },
+  });
+
+  const mockSerial = {
+    async requestPort() {
+      requestPortCalls++;
+      return requestPortCalls === 1 ? silentPort : displayPort;
+    },
+    addEventListener() {},
+  };
+
+  // Intercept 5000ms handshake timers without stalling test execution
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const scheduledHandshakeTimers = new Map();
+  let nextFakeTimerId = 900000;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms === 5000) {
+      const id = nextFakeTimerId++;
+      scheduledHandshakeTimers.set(id, () => fn(...args));
+      return id;
+    }
+    return realSetTimeout(fn, ms, ...args);
+  };
+  globalThis.clearTimeout = (id) => {
+    if (scheduledHandshakeTimers.has(id)) {
+      scheduledHandshakeTimers.delete(id);
+      return;
+    }
+    return realClearTimeout(id);
+  };
+
+  try {
+    const { $ } = await openVgmPage({ serial: mockSerial });
+
+    // Idle labels use plain language without raw protocol jargon
+    assert.equal($("vgm-meta-resolution").textContent, "Waiting for device");
+    assert.equal($("vgm-meta-link").textContent, "Not connected");
+    assert.equal($("vgm-meta-stream").textContent, "Idle");
+    assert.equal($("btn-switch-port").hidden, true);
+    assert.equal($("vgm-overlay-actions").hidden, true);
+
+    // Connect to silent port (wrong USB-C interface)
+    $("btn-connect").click();
+    await new Promise((r) => realSetTimeout(r, 20));
+
+    assert.equal($("vgm-overlay-text").textContent, "Waiting for VGM display…");
+    assert.equal($("vgm-meta-link").textContent, "USB-C connected");
+    assert.equal(scheduledHandshakeTimers.size, 1, "5s handshake timer should be scheduled");
+    assert.equal($("connection-status").classList.contains("bad"), false);
+
+    // Fire the 5s handshake timeout
+    const [[timerId, fireTimeout]] = [...scheduledHandshakeTimers.entries()];
+    scheduledHandshakeTimers.delete(timerId);
+    fireTimeout();
+
+    assert.equal($("connection-status").classList.contains("bad"), true);
+    assert.match($("connection-status").textContent, /No display signal/);
+    assert.equal($("vgm-overlay").hidden, false);
+    assert.match($("vgm-overlay-text").textContent, /two USB-C ports/i);
+    assert.equal($("vgm-overlay-actions").hidden, false);
+    assert.equal($("btn-switch-port").hidden, false);
+    assert.equal(
+      $("vgm-overlay-firmware-link").getAttribute("href"),
+      "/docs/install/#install-video-game-module-firmware",
+    );
+    assert.equal($("btn-refresh").disabled, true);
+    assert.equal($("btn-capture-keys").disabled, true);
+
+    // Click Switch port inside the overlay -> closes silent port and reopens port picker
+    $("btn-overlay-switch-port").click();
+    await new Promise((r) => realSetTimeout(r, 30));
+
+    assert.equal(closedPorts, 1, "unresponsive port must be closed before switching");
+    assert.equal(requestPortCalls, 2, "Switch port must reopen Web Serial port picker");
+    assert.equal($("btn-switch-port").hidden, true);
+    assert.equal($("vgm-overlay-actions").hidden, true);
+    assert.equal($("connection-status").classList.contains("bad"), false);
+    assert.equal(
+      scheduledHandshakeTimers.size,
+      1,
+      "fresh 5s handshake timer scheduled for new port",
+    );
+
+    // Second port responds with HELLO + ROW + FRAME -> timer cancelled and stream starts
+    const hello = makeHelloFrame(320, 240, [0xd8, 0xdc, 0xc8, 0x1c, 0x1c, 0x1a]);
+    const row = makeRowFrame(0, [200, 0, 120, 1]);
+    const frame = makeFrameMarker(1);
+    const packet = new Uint8Array(hello.length + row.length + frame.length);
+    packet.set(hello, 0);
+    packet.set(row, hello.length);
+    packet.set(frame, hello.length + row.length);
+    pushSecondPortChunk(packet);
+    await new Promise((r) => realSetTimeout(r, 20));
+
+    assert.equal(
+      scheduledHandshakeTimers.size,
+      0,
+      "handshake timer must be cancelled on HELLO/FRAME",
+    );
+    assert.equal($("vgm-overlay").hidden, true);
+    assert.equal($("connection-status").textContent, "Connected: Flipware VGM (320×240)");
+    assert.equal($("vgm-meta-resolution").textContent, "320×240 (2 colors)");
+    assert.equal($("vgm-meta-link").textContent, "USB-C connected");
+    assert.equal($("vgm-meta-stream").textContent, "Streaming (frame #1)");
+
+    // No raw protocol jargon in primary status or Connection & Firmware rows
+    const primaryTexts = [
+      $("connection-status").textContent,
+      $("vgm-overlay-text").textContent,
+      $("vgm-meta-resolution").textContent,
+      $("vgm-meta-link").textContent,
+      $("vgm-meta-stream").textContent,
+      $("vgm-meta-input").textContent,
+    ].join(" | ");
+    assert.doesNotMatch(primaryTexts, /\b(HELLO|RLE|CDC)\b/);
+
+    $("btn-disconnect").click();
+    await new Promise((r) => realSetTimeout(r, 20));
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+  }
+});
+
+test("/vgm/ restores connected status after Refresh and preserves error styling + resets metadata on USB read error", async () => {
+  let pushChunk;
+  let failRead;
+
+  const mockPort = {
+    async open() {},
+    async setSignals() {},
+    async close() {},
+    readable: {
+      getReader() {
+        return {
+          read() {
+            return new Promise((resolve, reject) => {
+              pushChunk = (value) => resolve({ value, done: false });
+              failRead = (err) => reject(err);
+            });
+          },
+          async cancel() {},
+          releaseLock() {},
+        };
+      },
+    },
+    writable: {
+      getWriter() {
+        return {
+          async write() {},
+          releaseLock() {},
+        };
+      },
+    },
+  };
+
+  const mockSerial = {
+    async requestPort() {
+      return mockPort;
+    },
+    addEventListener() {},
+  };
+
+  const { $ } = await openVgmPage({ serial: mockSerial });
+
+  $("btn-connect").click();
+  await new Promise((r) => setTimeout(r, 20));
+
+  const hello = makeHelloFrame(320, 240, [0xd8, 0xdc, 0xc8, 0x1c, 0x1c, 0x1a]);
+  const row = makeRowFrame(0, [200, 0, 120, 1]);
+  const frame1 = makeFrameMarker(1);
+  const packet = new Uint8Array(hello.length + row.length + frame1.length);
+  packet.set(hello, 0);
+  packet.set(row, hello.length);
+  packet.set(frame1, hello.length + row.length);
+  pushChunk(packet);
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal($("connection-status").textContent, "Connected: Flipware VGM (320×240)");
+  assert.equal($("vgm-meta-resolution").textContent, "320×240 (2 colors)");
+
+  // Clicking Refresh sets "Refreshing screen…" and next frame restores connected status
+  $("btn-refresh").click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal($("connection-status").textContent, "Refreshing screen…");
+  assert.equal($("connection-status").classList.contains("bad"), false);
+
+  pushChunk(makeFrameMarker(2));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal($("connection-status").textContent, "Connected: Flipware VGM (320×240)");
+  assert.equal($("connection-status").classList.contains("bad"), false);
+
+  // Trigger a USB read error in runReadLoop -> disconnect preserves .bad and resets metadata
+  failRead(new Error("The device has been lost."));
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal($("connection-status").classList.contains("bad"), true);
+  assert.match($("connection-status").textContent, /Disconnected: The device has been lost\./);
+  assert.equal($("vgm-meta-resolution").textContent, "Waiting for device");
+  assert.equal($("vgm-meta-link").textContent, "Not connected");
+  assert.equal($("vgm-meta-stream").textContent, "Idle");
+  assert.equal($("btn-connect").hidden, false);
+  assert.equal($("btn-disconnect").hidden, true);
+  assert.equal($("vgm-overlay").hidden, false);
 });

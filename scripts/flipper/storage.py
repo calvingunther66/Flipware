@@ -1,3 +1,4 @@
+from collections.abc import Callable, Iterator
 import enum
 import hashlib
 import logging
@@ -19,11 +20,7 @@ def timing(func):
         time1 = time.monotonic()
         ret = func(*args, **kwargs)
         time2 = time.monotonic()
-        print(
-            "{:s} function took {:.3f} ms".format(
-                func.__name__, (time2 - time1) * 1000.0
-            )
-        )
+        print(f"{func.__name__:s} function took {(time2 - time1) * 1000.0:.3f} ms")
         return ret
 
     return wrapper
@@ -141,104 +138,17 @@ class FlipperStorage:
         _, error_text = data.decode("ascii").split(": ")
         return StorageErrorCode.from_value(error_text.strip())
 
-    def list_tree(self, path: str = "/", level: int = 0):
-        """List files and dirs on Flipper"""
-        path = path.replace("//", "/")
-
-        self.send_and_wait_eol(f'storage list "{path}"\r')
-
+    def _list_entries(
+        self,
+        path: str,
+        on_error: Callable[[bytes, str], None] | None = None,
+    ) -> Iterator[tuple[str, str, str | None]]:
+        """List raw directory entries on Flipper as (entry_type, name, size_str)."""
+        normalized_path = path.replace("//", "/")
+        self.send_and_wait_eol(f'storage list "{normalized_path}"\r')
         data = self.read.until(self.CLI_PROMPT)
-        lines = data.split(b"\r\n")
 
-        for line in lines:
-            try:
-                # TODO FL-3539: better decoding, considering non-ascii characters
-                line = line.decode("ascii")
-            except Exception:
-                continue
-
-            line = line.strip()
-
-            if len(line) == 0:
-                continue
-
-            if self.has_error(line.encode("ascii")):
-                print(self.get_error(line.encode("ascii")))
-                continue
-
-            if line == "Empty":
-                continue
-
-            type, info = line.split(" ", 1)
-            if type == "[D]":
-                # Print directory name
-                print((path + "/" + info).replace("//", "/"))
-                # And recursively go inside
-                self.list_tree(path + "/" + info, level + 1)
-            elif type == "[F]":
-                name, size = info.rsplit(" ", 1)
-                # Print file name and size
-                print((path + "/" + name).replace("//", "/") + ", size " + size)
-            else:
-                # Something wrong, pass
-                pass
-
-    def walk(self, path: str = "/"):
-        dirs = []
-        nondirs = []
-        walk_dirs = []
-
-        path = path.replace("//", "/")
-        self.send_and_wait_eol(f'storage list "{path}"\r')
-        data = self.read.until(self.CLI_PROMPT)
-        lines = data.split(b"\r\n")
-
-        for line in lines:
-            try:
-                # TODO FL-3539: better decoding, considering non-ascii characters
-                line = line.decode("ascii")
-            except Exception:
-                continue
-
-            line = line.strip()
-
-            if len(line) == 0:
-                continue
-
-            if self.has_error(line.encode("ascii")):
-                continue
-
-            if line == "Empty":
-                continue
-
-            type, info = line.split(" ", 1)
-            if type == "[D]":
-                # Print directory name
-                dirs.append(info)
-                walk_dirs.append((path + "/" + info).replace("//", "/"))
-
-            elif type == "[F]":
-                name, size = info.rsplit(" ", 1)
-                # Print file name and size
-                nondirs.append(name)
-            else:
-                # Something wrong, pass
-                pass
-
-        # topdown walk, yield before recursing
-        yield path, dirs, nondirs
-        for new_path in walk_dirs:
-            yield from self.walk(new_path)
-
-    def list_dir_files(self, path: str) -> dict[str, int]:
-        """List files and their byte sizes in a single Flipper directory"""
-        path = path.replace("//", "/")
-        self.send_and_wait_eol(f'storage list "{path}"\r')
-        data = self.read.until(self.CLI_PROMPT)
-        lines = data.split(b"\r\n")
-
-        files: dict[str, int] = {}
-        for raw_line in lines:
+        for raw_line in data.split(b"\r\n"):
             try:
                 # TODO FL-3539: better decoding, considering non-ascii characters
                 line = raw_line.decode("ascii")
@@ -246,11 +156,14 @@ class FlipperStorage:
                 continue
 
             line = line.strip()
-
-            if len(line) == 0:
+            if not line:
                 continue
 
-            self._check_no_error(line.encode("ascii"), path)
+            encoded_line = line.encode("ascii")
+            if self.has_error(encoded_line):
+                if on_error is not None:
+                    on_error(encoded_line, normalized_path)
+                continue
 
             if line == "Empty":
                 continue
@@ -260,13 +173,56 @@ class FlipperStorage:
                 continue
 
             entry_type, info = parts
-            if entry_type == "[F]":
+            if entry_type == "[D]":
+                yield entry_type, info, None
+            elif entry_type == "[F]":
                 file_parts = info.rsplit(" ", 1)
                 if len(file_parts) != 2:
                     continue
                 name, size_str = file_parts
-                if not size_str.endswith("b"):
-                    continue
+                yield entry_type, name, size_str
+
+    def list_tree(self, path: str = "/", level: int = 0):
+        """List files and dirs on Flipper"""
+        path = path.replace("//", "/")
+
+        for entry_type, name, size_str in self._list_entries(
+            path, on_error=lambda err, _: print(self.get_error(err))
+        ):
+            if entry_type == "[D]":
+                # Print directory name
+                print((path + "/" + name).replace("//", "/"))
+                # And recursively go inside
+                self.list_tree(path + "/" + name, level + 1)
+            elif entry_type == "[F]" and size_str is not None:
+                # Print file name and size
+                print((path + "/" + name).replace("//", "/") + ", size " + size_str)
+
+    def walk(self, path: str = "/"):
+        dirs = []
+        nondirs = []
+        walk_dirs = []
+
+        path = path.replace("//", "/")
+        for entry_type, name, _ in self._list_entries(path):
+            if entry_type == "[D]":
+                dirs.append(name)
+                walk_dirs.append((path + "/" + name).replace("//", "/"))
+            elif entry_type == "[F]":
+                nondirs.append(name)
+
+        # topdown walk, yield before recursing
+        yield path, dirs, nondirs
+        for new_path in walk_dirs:
+            yield from self.walk(new_path)
+
+    def list_dir_files(self, path: str) -> dict[str, int]:
+        """List files and their byte sizes in a single Flipper directory"""
+        files: dict[str, int] = {}
+        for entry_type, name, size_str in self._list_entries(
+            path, on_error=self._check_no_error
+        ):
+            if entry_type == "[F]" and size_str is not None and size_str.endswith("b"):
                 try:
                     files[name] = int(size_str[:-1])
                 except ValueError:
@@ -362,19 +318,21 @@ class FlipperStorage:
             data = self.read_file(filename_from)
             file.write(data)
 
-    def exist(self, path: str):
-        """Does file or dir exist on Flipper"""
+    def _stat_line(self, path: str) -> bytes:
         self.send_and_wait_eol(f'storage stat "{path}"\r')
         response = self.read.until(self.CLI_EOL)
         self.read.until(self.CLI_PROMPT)
+        return response
+
+    def exist(self, path: str):
+        """Does file or dir exist on Flipper"""
+        response = self._stat_line(path)
 
         return not self.has_error(response)
 
     def exist_dir(self, path: str):
         """Does dir exist on Flipper"""
-        self.send_and_wait_eol(f'storage stat "{path}"\r')
-        response = self.read.until(self.CLI_EOL)
-        self.read.until(self.CLI_PROMPT)
+        response = self._stat_line(path)
         if self.has_error(response):
             error_code = self.get_error(response)
             if error_code in (
@@ -388,9 +346,7 @@ class FlipperStorage:
 
     def exist_file(self, path: str):
         """Does file exist on Flipper"""
-        self.send_and_wait_eol(f'storage stat "{path}"\r')
-        response = self.read.until(self.CLI_EOL)
-        self.read.until(self.CLI_PROMPT)
+        response = self._stat_line(path)
 
         return response.find(b"File, size:") != -1
 
@@ -402,9 +358,7 @@ class FlipperStorage:
 
     def size(self, path: str):
         """file size on Flipper"""
-        self.send_and_wait_eol(f'storage stat "{path}"\r')
-        response = self.read.until(self.CLI_EOL)
-        self.read.until(self.CLI_PROMPT)
+        response = self._stat_line(path)
 
         self._check_no_error(response, path)
         if response.find(b"File, size:") != -1:

@@ -28,6 +28,11 @@ tag with no section of its own fails the release job.
 
 ### Fixed
 - NFC: fixed inverted Bip verification check, added sector-0 prechecks to Disney Infinity and Saflok plugins (preserving immutable static keys), stopped MIFARE Classic poller reads from retrying rejected sector keys per block or sending redundant HALTs, and added RF field reset recovery on transient ISO 14443-3A activation errors before reporting card lost (ported from Unleashed `unlshd-098` PR #1257, #1258, #1261)
+- NFC / PPK: fixed a double-free and memory leak in `ppk_parse` when parsing dual-ticket SevPPK, SZPPK, and SKPPK cards
+- 125 kHz RFID: bounded the raw file header `max_buffer_size` allocation to 16 KiB (and rejected zero-sized headers) in `lfrfid_raw_file_read_header` and `lfrfid_raw_file_write_header`, preventing crashes when emulating or analyzing crafted `.ask.raw` / `.psk.raw` files
+- NFC: added null and bounds guards to the Opal, Myki, ITSO, SmartRider, and SLIX NDEF supported-card parsers so incomplete DESFire reads, unnamed SmartRider concession tokens, and empty or truncated SLIX tags fail safely or display `"Unknown"` instead of crashing (ported from Official Firmware #4547 / #4548 and Unleashed `unlshd-098`)
+- Sub-GHz / BinRAW: reject oversized or empty BinRAW upload payloads without crashing, preserve the 2560-entry encoder upload capacity across repeated loads, and free the 10 KB BinRAW capture buffers whenever BinRAW is disabled in Read Config (ported from Official Firmware #4555 and Unleashed #1352; API 88.4 -> 88.5)
+- Sub-GHz: Signal Settings now rolls back Frequency, Modulation, and Counter Mode edits with an error popup when SD save or reload fails, shows the region restriction dialog instead of appending `!` on blocked frequencies, displays `Custom` for custom presets not in `SubGhzSetting`, and the saved-signal menu hides `Compare with...` for RAW captures
 - NFC / FeliCa: hardened the FeliCa poller against malformed or truncated Polling, Read Without Encryption, and Write Without Encryption responses by validating frame length, response code, and `block_count` before dereferencing fields or copying block data
 - NFC: hardened the NDEF supported-card parser against stack overflow from nested SmartPoster tags by enforcing exact record type lengths and a SmartPoster recursion depth limit
 - Website `/update/` and `/cli/`: keep Connect and Disconnect buttons keyboard-focusable with `aria-disabled="true"` and `aria-busy="true"` during pending Web Serial handshakes and teardowns instead of dropping focus to `document.body`
@@ -45,6 +50,8 @@ tag with no section of its own fails the release job.
 - Sub-GHz: `subghz decode_raw` on the USB CLI no longer reboots the Flipper with "out of memory" (#214)
 
 ### Updated
+- NFC: deduplicated MIFARE Classic sector keys in memory and filtered them against the user dictionary in a single sequential scan during key import, reducing worst-case 4K imports from 81 SD scans to at most 2 and skipping dictionary open when no keys are present
+- Sub-GHz: extracted shared Somfy RTS CRC, rolling counter, frame packing, Manchester upload, decoder state machine, and remote parsing helpers from `somfy_keytis.c` and `somfy_telis.c` into `lib/subghz/protocols/somfy_common.{h,c}` (also validating CRC on the newly decoded Keytis frame)
 - Storage: gated `/int` directory checks on folder-creating commands and cached verified `/ext/.int` and `/ext/apps_data/<appid>` existence per SD mount (with automatic invalidation on unmount, remount, format, remove, and rename), eliminating redundant FatFs `f_stat` SPI lookups on repeated `/int` and `/data` operations
 - Sub-GHz: duplicate removal in Receive history now uses hash-set deduplication with single-pass compaction (with a low-heap fallback), eliminating UI stalls on large histories and fixing an iterator invalidation bug during removal
 - GUI: gated `VariableItemList` lookup and `Widget` input redraw commits on actual state changes so read-only lookups and unconsumed inputs no longer trigger redundant full-screen redraws
