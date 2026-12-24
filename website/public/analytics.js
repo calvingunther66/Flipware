@@ -19,10 +19,10 @@
  *     installer_done                   the Flipper restarted into its updater
  *     installer_error    {kind}        install / an RPC status name / other
  */
-(function () {
-  var GA_ID = "G-Y6HF4R88SX";
-  var KEY = "flipware-analytics-consent";
-  var DISMISS_KEY = "flipware-analytics-consent-dismissed";
+(() => {
+  const GA_ID = "G-Y6HF4R88SX";
+  const KEY = "flipware-analytics-consent";
+  const DISMISS_KEY = "flipware-analytics-consent-dismissed";
 
   window.dataLayer = window.dataLayer || [];
   function gtag() {
@@ -30,7 +30,7 @@
   }
   window.gtag = gtag;
 
-  var strict = [
+  const strict = [
     "AT",
     "BE",
     "BG",
@@ -64,45 +64,45 @@
     "GB",
     "CH",
   ];
-  var adsDenied = { ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied" };
-  gtag("consent", "default", Object.assign({ analytics_storage: "granted" }, adsDenied));
-  gtag(
-    "consent",
-    "default",
-    Object.assign({ analytics_storage: "denied", region: strict }, adsDenied),
-  );
+  const adsDenied = {
+    ad_storage: "denied",
+    ad_user_data: "denied",
+    ad_personalization: "denied",
+  };
+  gtag("consent", "default", { analytics_storage: "granted", ...adsDenied });
+  gtag("consent", "default", { analytics_storage: "denied", region: strict, ...adsDenied });
 
   function readChoice() {
     try {
       return localStorage.getItem(KEY);
-    } catch (e) {
+    } catch {
       return null;
     }
   }
   function saveChoice(v) {
     try {
       localStorage.setItem(KEY, v);
-    } catch (e) {}
+    } catch {}
   }
   function readDismissed() {
     try {
       return sessionStorage.getItem(DISMISS_KEY) === "1";
-    } catch (e) {
+    } catch {
       return false;
     }
   }
   function saveDismissed() {
     try {
       sessionStorage.setItem(DISMISS_KEY, "1");
-    } catch (e) {}
+    } catch {}
   }
   function clearDismissed() {
     try {
       sessionStorage.removeItem(DISMISS_KEY);
-    } catch (e) {}
+    } catch {}
   }
 
-  var choice = readChoice();
+  let choice = readChoice();
   if (choice === "granted" || choice === "denied") {
     gtag("consent", "update", { analytics_storage: choice });
   }
@@ -110,9 +110,9 @@
   gtag("js", new Date());
   gtag("config", GA_ID);
 
-  var s = document.createElement("script");
+  const s = document.createElement("script");
   s.async = true;
-  s.src = "https://www.googletagmanager.com/gtag/js?id=" + GA_ID;
+  s.src = `https://www.googletagmanager.com/gtag/js?id=${GA_ID}`;
   document.head.appendChild(s);
 
   function track(name, params) {
@@ -120,20 +120,20 @@
   }
 
   function setupBanner() {
-    var banner = document.getElementById("consent");
+    const banner = document.getElementById("consent");
     if (!banner) return;
-    var reopen = document.getElementById("consent-open");
-    var hasDialogApi =
+    const reopen = document.getElementById("consent-open");
+    const hasDialogApi =
       typeof banner.showModal === "function" &&
       typeof banner.show === "function" &&
       typeof banner.close === "function";
-    var returnFocusTo = null;
-    var lastExternalFocus = null;
-    var shouldRestoreNonModalFocus = false;
-    var isModalOpen = false;
-    var root = document.documentElement;
-    var resizeObserver = null;
-    var watchingClearance = false;
+    let returnFocusTo = null;
+    let lastExternalFocus = null;
+    let shouldRestoreNonModalFocus = false;
+    let isModalOpen = false;
+    const root = document.documentElement;
+    let resizeObserver = null;
+    let watchingClearance = false;
 
     function isTrackableExternalElement(el) {
       if (
@@ -160,11 +160,9 @@
       if (typeof el.matches === "function") {
         try {
           if (el.matches(":disabled")) return false;
-        } catch (e) {}
+        } catch {}
       }
-      var node = el;
-      var nodeStyle;
-      var elStyle;
+      let node = el;
       while (node && node.nodeType === 1) {
         if (
           node.hidden ||
@@ -176,14 +174,14 @@
           return false;
         }
         if (typeof window.getComputedStyle === "function") {
-          nodeStyle = window.getComputedStyle(node);
-          if (nodeStyle && nodeStyle.display === "none") return false;
+          const nodeStyle = window.getComputedStyle(node);
+          if (nodeStyle?.display === "none") return false;
         }
         node = node.parentElement;
       }
       if (typeof window.getComputedStyle === "function") {
-        elStyle = window.getComputedStyle(el);
-        if (elStyle && (elStyle.visibility === "hidden" || elStyle.visibility === "collapse")) {
+        const elStyle = window.getComputedStyle(el);
+        if (elStyle?.visibility === "hidden" || elStyle?.visibility === "collapse") {
           return false;
         }
       }
@@ -199,7 +197,7 @@
     function resolveNonModalFocusTarget(tracked) {
       if (isUsableFocusTarget(tracked)) return tracked;
       if (isUsableFocusTarget(reopen)) return reopen;
-      var main = document.getElementById("main");
+      const main = document.getElementById("main");
       if (isUsableFocusTarget(main)) return main;
       return null;
     }
@@ -217,29 +215,27 @@
         clearClearance();
         return;
       }
-      var rect = banner.getBoundingClientRect();
-      root.style.setProperty("--consent-clearance", Math.ceil(rect.height + 32) + "px");
+      const rect = banner.getBoundingClientRect();
+      root.style.setProperty("--consent-clearance", `${Math.ceil(rect.height + 32)}px`);
     }
 
     function handleFocusIn(e) {
       if (!isNonModalOpen()) return;
-      var target = e.target;
+      const target = e.target;
       if (!target || target === document || target === window) return;
       if (banner.contains(target)) return;
       if (isTrackableExternalElement(target)) {
         lastExternalFocus = target;
       }
       if (typeof target.getBoundingClientRect !== "function") return;
-      var dialogRect = banner.getBoundingClientRect();
+      const dialogRect = banner.getBoundingClientRect();
       if (dialogRect.height <= 0) return;
-      var safeBottom = dialogRect.top - 16;
-      var targetRect = target.getBoundingClientRect();
-      var delta;
-      var maxDelta;
+      const safeBottom = dialogRect.top - 16;
+      const targetRect = target.getBoundingClientRect();
       if (targetRect.bottom > safeBottom) {
-        delta = Math.ceil(targetRect.bottom - safeBottom);
-        if (typeof targetRect.top === "number" && isFinite(targetRect.top)) {
-          maxDelta = Math.max(0, Math.floor(targetRect.top - 16));
+        let delta = Math.ceil(targetRect.bottom - safeBottom);
+        if (Number.isFinite(targetRect.top)) {
+          const maxDelta = Math.max(0, Math.floor(targetRect.top - 16));
           if (delta > maxDelta) delta = maxDelta;
         }
         if (delta > 0 && typeof window.scrollBy === "function") {
@@ -275,18 +271,18 @@
 
     function restoreFocus() {
       if (isOpen()) return;
-      var restoreNonModal = shouldRestoreNonModalFocus;
-      var trackedFocus = lastExternalFocus;
+      const restoreNonModal = shouldRestoreNonModalFocus;
+      const trackedFocus = lastExternalFocus;
       shouldRestoreNonModalFocus = false;
       lastExternalFocus = null;
       isModalOpen = false;
       clearClearance();
-      var target = returnFocusTo;
+      let target = returnFocusTo;
       returnFocusTo = null;
       if (!target && restoreNonModal) {
         target = resolveNonModalFocusTarget(trackedFocus);
       }
-      if (target && typeof target.focus === "function") {
+      if (typeof target?.focus === "function") {
         target.focus();
       }
     }
@@ -295,7 +291,7 @@
       returnFocusTo = null;
       shouldRestoreNonModalFocus = false;
       isModalOpen = false;
-      var prevFocus = document.activeElement;
+      const prevFocus = document.activeElement;
       lastExternalFocus = isTrackableExternalElement(prevFocus) ? prevFocus : null;
       if (hasDialogApi) {
         if (!banner.open) {
@@ -316,7 +312,6 @@
     }
 
     function openModal(trigger) {
-      var firstBtn;
       shouldRestoreNonModalFocus = false;
       lastExternalFocus = null;
       clearClearance();
@@ -330,8 +325,8 @@
         isModalOpen = true;
         banner.setAttribute("open", "");
         banner.hidden = false;
-        firstBtn = banner.querySelector("button");
-        if (firstBtn && typeof firstBtn.focus === "function") firstBtn.focus();
+        const firstBtn = banner.querySelector("button");
+        if (typeof firstBtn?.focus === "function") firstBtn.focus();
       }
     }
 
@@ -352,18 +347,17 @@
 
     if (!choice && !readDismissed()) openNonModal();
 
-    banner.addEventListener("click", function (e) {
-      var target =
-        e.target && e.target.closest
-          ? e.target.closest("[data-consent], [data-consent-close]")
-          : e.target;
+    banner.addEventListener("click", (e) => {
+      const target = e.target?.closest
+        ? e.target.closest("[data-consent], [data-consent-close]")
+        : e.target;
       if (!target) return;
       if (target.hasAttribute("data-consent-close")) {
         if (isNonModalOpen()) saveDismissed();
         closeBanner();
         return;
       }
-      var v = target.getAttribute("data-consent");
+      const v = target.getAttribute("data-consent");
       if (!v) return;
       choice = v;
       saveChoice(v);
@@ -372,24 +366,18 @@
       closeBanner();
     });
 
-    banner.addEventListener("cancel", function () {
+    banner.addEventListener("cancel", () => {
       if (!hasDialogApi) closeBanner();
     });
     banner.addEventListener("close", restoreFocus);
 
     function hasOtherOpenDialog() {
-      var dialogs;
-      var i;
-      var dialog;
       try {
-        dialogs = document.querySelectorAll("dialog:modal");
-        for (i = 0; i < dialogs.length; i++) {
-          if (dialogs[i] !== banner) return true;
+        for (const dialog of document.querySelectorAll("dialog:modal")) {
+          if (dialog !== banner) return true;
         }
-      } catch (e) {}
-      dialogs = document.querySelectorAll("dialog");
-      for (i = 0; i < dialogs.length; i++) {
-        dialog = dialogs[i];
+      } catch {}
+      for (const dialog of document.querySelectorAll("dialog")) {
         if (dialog === banner || dialog.hidden) continue;
         if (dialog.open || dialog.hasAttribute("open")) return true;
       }
@@ -397,11 +385,7 @@
     }
 
     function hasExpandedExternalDisclosure() {
-      var expanded = document.querySelectorAll('[aria-expanded="true"]');
-      var i;
-      var el;
-      for (i = 0; i < expanded.length; i++) {
-        el = expanded[i];
+      for (const el of document.querySelectorAll('[aria-expanded="true"]')) {
         if (banner.contains(el)) continue;
         if (el.hasAttribute("data-toggle-group")) continue;
         return true;
@@ -410,15 +394,11 @@
     }
 
     function isEditableControl(el) {
-      var tag;
-      var type;
-      var editableAncestor;
-      var attr;
-      if (!el || el.nodeType !== 1 || banner.contains(el)) return false;
-      tag = el.tagName ? el.tagName.toUpperCase() : "";
+      if (el?.nodeType !== 1 || banner.contains(el)) return false;
+      const tag = el.tagName?.toUpperCase() || "";
       if (tag === "TEXTAREA" || tag === "SELECT") return true;
       if (tag === "INPUT") {
-        type = (el.getAttribute("type") || "text").toLowerCase();
+        const type = (el.getAttribute("type") || "text").toLowerCase();
         return (
           type !== "button" &&
           type !== "submit" &&
@@ -432,16 +412,16 @@
       }
       if (el.isContentEditable) return true;
       if (typeof el.closest === "function") {
-        editableAncestor = el.closest("[contenteditable]");
+        const editableAncestor = el.closest("[contenteditable]");
         if (editableAncestor && !banner.contains(editableAncestor)) {
-          attr = editableAncestor.getAttribute("contenteditable");
+          const attr = editableAncestor.getAttribute("contenteditable");
           if (attr !== null && attr.toLowerCase() !== "false") return true;
         }
       }
       return false;
     }
 
-    document.addEventListener("keydown", function (e) {
+    document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.defaultPrevented || !isOpen()) return;
       if (isModalOpen) {
         if (!hasDialogApi) {
@@ -462,7 +442,7 @@
     });
 
     if (reopen) {
-      reopen.addEventListener("click", function (e) {
+      reopen.addEventListener("click", (e) => {
         e.preventDefault();
         openModal(reopen);
       });
@@ -470,8 +450,8 @@
   }
 
   function setupCtas() {
-    document.querySelectorAll("[data-cta]").forEach(function (el) {
-      el.addEventListener("click", function () {
+    document.querySelectorAll("[data-cta]").forEach((el) => {
+      el.addEventListener("click", () => {
         track("cta_click", { cta: el.getAttribute("data-cta") });
       });
     });
@@ -479,11 +459,11 @@
 
   function setupSections() {
     if (!("IntersectionObserver" in window)) return;
-    var seen = {};
-    var io = new IntersectionObserver(
-      function (entries) {
-        entries.forEach(function (en) {
-          var id = en.target.id;
+    const seen = {};
+    const io = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((en) => {
+          const id = en.target.id;
           if (en.isIntersecting && id && !seen[id]) {
             seen[id] = true;
             track("section_view", { section: id });
@@ -492,17 +472,17 @@
       },
       { threshold: 0.4 },
     );
-    document.querySelectorAll("section[id]").forEach(function (el) {
+    document.querySelectorAll("section[id]").forEach((el) => {
       io.observe(el);
     });
   }
 
   function setupReadTime() {
-    var marks = [15, 30, 60, 120, 300];
-    var visibleMs = 0;
-    var last = Date.now();
-    setInterval(function () {
-      var now = Date.now();
+    const marks = [15, 30, 60, 120, 300];
+    let visibleMs = 0;
+    let last = Date.now();
+    setInterval(() => {
+      const now = Date.now();
       if (document.visibilityState === "visible") visibleMs += now - last;
       last = now;
       while (marks.length && visibleMs >= marks[0] * 1000) {
@@ -512,10 +492,10 @@
   }
 
   function setupCopy() {
-    document.querySelectorAll("[data-copy]").forEach(function (btn) {
-      var resetTimer = null;
-      var announceTimer = null;
-      var clearTimers = function () {
+    document.querySelectorAll("[data-copy]").forEach((btn) => {
+      let resetTimer = null;
+      let announceTimer = null;
+      const clearTimers = () => {
         if (announceTimer !== null) {
           clearTimeout(announceTimer);
           announceTimer = null;
@@ -525,57 +505,50 @@
           resetTimer = null;
         }
       };
-      btn.addEventListener("click", function () {
-        var target = document.getElementById(btn.getAttribute("data-copy"));
+      btn.addEventListener("click", () => {
+        const target = document.getElementById(btn.getAttribute("data-copy"));
         if (!target) return;
-        var container = btn.closest ? btn.closest(".code") : null;
-        var status = container ? container.querySelector("[data-copy-status]") : null;
-        var pre = container
-          ? container.querySelector("pre")
-          : target.closest
-            ? target.closest("pre")
-            : null;
-        var label =
-          (
-            btn.getAttribute("data-copy-label") ||
-            (pre && pre.getAttribute("aria-label")) ||
-            ""
-          ).trim() || "Code";
-        var failMessage =
+        const container = btn.closest?.(".code") ?? null;
+        const status = container?.querySelector("[data-copy-status]") ?? null;
+        const pre = container ? container.querySelector("pre") : (target.closest?.("pre") ?? null);
+        const label =
+          (btn.getAttribute("data-copy-label") || pre?.getAttribute("aria-label") || "").trim() ||
+          "Code";
+        const failMessage =
           (btn.getAttribute("data-copy-error") || "").trim() ||
           "Copy failed. Select and copy the text manually.";
-        var text = target.innerText || target.textContent || "";
-        var announce = function (message) {
+        const text = target.innerText || target.textContent || "";
+        const announce = (message) => {
           if (!status) return;
           if (announceTimer !== null) {
             clearTimeout(announceTimer);
             announceTimer = null;
           }
           status.textContent = "";
-          announceTimer = setTimeout(function () {
+          announceTimer = setTimeout(() => {
             announceTimer = null;
             status.textContent = message;
           }, 0);
         };
-        var done = function () {
+        const done = () => {
           clearTimers();
           btn.textContent = "Copied";
-          announce(label + " copied to clipboard");
-          resetTimer = setTimeout(function () {
+          announce(`${label} copied to clipboard`);
+          resetTimer = setTimeout(() => {
             btn.textContent = "Copy";
             if (status) status.textContent = "";
             resetTimer = null;
           }, 1500);
         };
-        var fail = function () {
+        const fail = () => {
           clearTimers();
           btn.textContent = "Copy";
           announce(failMessage);
         };
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        if (typeof navigator.clipboard?.writeText === "function") {
           try {
             Promise.resolve(navigator.clipboard.writeText(text)).then(done, fail);
-          } catch (e) {
+          } catch {
             fail();
           }
         } else {

@@ -2,9 +2,9 @@
 # Run every host test: each tests/host/<name>/run.sh.
 #   tests/host/run.sh            run all of them
 #   tests/host/run.sh host_auth  run only the named ones
-# Needs gcc, python3 with `cryptography` (and optionally `fido2`, via PYTHON=...), and the
-# lib/mbedtls, lib/mlib, and lib/microtar submodules:
-#   git submodule update --init lib/mbedtls lib/mlib lib/microtar
+# Needs gcc, python3 with `cryptography`, `fido2`, `Pillow`, and `heatshrink2` (via PYTHON=...),
+# and the lib/mbedtls, lib/mlib, lib/microtar, and lib/heatshrink submodules:
+#   git submodule update --init lib/mbedtls lib/mlib lib/microtar lib/heatshrink
 # Exits non-zero if any test fails, after running all of them.
 set -uo pipefail
 

@@ -1,0 +1,115 @@
+#pragma once
+
+#include <stdint.h>
+
+typedef struct {
+    const uint8_t width;
+    const uint8_t height;
+    const char* name;
+} Icon;
+
+#define DEFINE_STUB_ICON(sym, w, h) \
+    static const Icon sym = {.width = (w), .height = (h), .name = #sym}
+
+DEFINE_STUB_ICON(I_Pin_back_arrow_10x8, 10, 8);
+DEFINE_STUB_ICON(I_Ok_btn_9x9, 9, 9);
+DEFINE_STUB_ICON(I_SmallArrowUp_3x5, 3, 5);
+DEFINE_STUB_ICON(I_SmallArrowDown_3x5, 3, 5);
+DEFINE_STUB_ICON(I_ButtonLeftSmall_3x5, 3, 5);
+DEFINE_STUB_ICON(I_ButtonRightSmall_3x5, 3, 5);
+DEFINE_STUB_ICON(I_DolphinSaved_92x58, 92, 58);
+DEFINE_STUB_ICON(I_ir_10px, 10, 10);
+
+DEFINE_STUB_ICON(I_blue_19x20, 19, 20);
+DEFINE_STUB_ICON(I_blue_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_brightness_text_40x5, 40, 5);
+DEFINE_STUB_ICON(I_celsius_24x23, 24, 23);
+DEFINE_STUB_ICON(I_celsius_hover_24x23, 24, 23);
+DEFINE_STUB_ICON(I_ch_down_24x21, 24, 21);
+DEFINE_STUB_ICON(I_ch_down_hover_24x21, 24, 21);
+DEFINE_STUB_ICON(I_ch_text_31x34, 31, 34);
+DEFINE_STUB_ICON(I_ch_up_24x21, 24, 21);
+DEFINE_STUB_ICON(I_ch_up_hover_24x21, 24, 21);
+DEFINE_STUB_ICON(I_color_text_24x5, 24, 5);
+DEFINE_STUB_ICON(I_cool_30x51, 30, 51);
+DEFINE_STUB_ICON(I_dry_19x20, 19, 20);
+DEFINE_STUB_ICON(I_dry_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_dry_text_15x5, 15, 5);
+DEFINE_STUB_ICON(I_eject_19x20, 19, 20);
+DEFINE_STUB_ICON(I_eject_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_eject_text_19x5, 19, 5);
+DEFINE_STUB_ICON(I_exit_19x20, 19, 20);
+DEFINE_STUB_ICON(I_exit_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_exit_text_18x5, 18, 5);
+DEFINE_STUB_ICON(I_fahren_24x23, 24, 23);
+DEFINE_STUB_ICON(I_fahren_hover_24x23, 24, 23);
+DEFINE_STUB_ICON(I_fast_backward_19x20, 19, 20);
+DEFINE_STUB_ICON(I_fast_backward_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_fast_backward_text_19x6, 19, 6);
+DEFINE_STUB_ICON(I_fast_f_19x20, 19, 20);
+DEFINE_STUB_ICON(I_fast_f_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_fast_f_text_19x6, 19, 6);
+DEFINE_STUB_ICON(I_green_19x20, 19, 20);
+DEFINE_STUB_ICON(I_green_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_heat_30x51, 30, 51);
+DEFINE_STUB_ICON(I_input_19x20, 19, 20);
+DEFINE_STUB_ICON(I_input_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_input_text_24x5, 24, 5);
+DEFINE_STUB_ICON(I_max_24x23, 24, 23);
+DEFINE_STUB_ICON(I_max_hover_24x23, 24, 23);
+DEFINE_STUB_ICON(I_menu_text_20x5, 20, 5);
+DEFINE_STUB_ICON(I_minus_19x20, 19, 20);
+DEFINE_STUB_ICON(I_minus_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_mode_19x20, 19, 20);
+DEFINE_STUB_ICON(I_mode_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_mode_text_20x5, 20, 5);
+DEFINE_STUB_ICON(I_mute_19x20, 19, 20);
+DEFINE_STUB_ICON(I_mute_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_mute_text_19x5, 19, 5);
+DEFINE_STUB_ICON(I_next_19x20, 19, 20);
+DEFINE_STUB_ICON(I_next_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_next_text_19x6, 19, 6);
+DEFINE_STUB_ICON(I_off_19x20, 19, 20);
+DEFINE_STUB_ICON(I_off_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_off_text_12x5, 12, 5);
+DEFINE_STUB_ICON(I_ok_19x20, 19, 20);
+DEFINE_STUB_ICON(I_ok_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_ok_text_19x5, 19, 5);
+DEFINE_STUB_ICON(I_on_text_9x5, 9, 5);
+DEFINE_STUB_ICON(I_pause_19x20, 19, 20);
+DEFINE_STUB_ICON(I_pause_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_pause_text_23x5, 23, 5);
+DEFINE_STUB_ICON(I_play_19x20, 19, 20);
+DEFINE_STUB_ICON(I_play_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_play_text_19x5, 19, 5);
+DEFINE_STUB_ICON(I_plus_19x20, 19, 20);
+DEFINE_STUB_ICON(I_plus_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_power_19x20, 19, 20);
+DEFINE_STUB_ICON(I_power_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_power_text_24x5, 24, 5);
+DEFINE_STUB_ICON(I_prev_19x20, 19, 20);
+DEFINE_STUB_ICON(I_prev_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_prev_text_19x5, 19, 5);
+DEFINE_STUB_ICON(I_red_19x20, 19, 20);
+DEFINE_STUB_ICON(I_red_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_rotate_19x20, 19, 20);
+DEFINE_STUB_ICON(I_rotate_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_rotate_text_24x5, 24, 5);
+DEFINE_STUB_ICON(I_speed_text_30x30, 30, 30);
+DEFINE_STUB_ICON(I_stop_19x20, 19, 20);
+DEFINE_STUB_ICON(I_stop_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_stop_text_19x5, 19, 5);
+DEFINE_STUB_ICON(I_subtitle_19x20, 19, 20);
+DEFINE_STUB_ICON(I_subtitle_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_subtitle_text_19x5, 19, 5);
+DEFINE_STUB_ICON(I_timer_19x20, 19, 20);
+DEFINE_STUB_ICON(I_timer_hover_19x20, 19, 20);
+DEFINE_STUB_ICON(I_timer_text_23x5, 23, 5);
+DEFINE_STUB_ICON(I_vol_ac_text_30x30, 30, 30);
+DEFINE_STUB_ICON(I_vol_tv_text_29x34, 29, 34);
+DEFINE_STUB_ICON(I_voldown_24x21, 24, 21);
+DEFINE_STUB_ICON(I_voldown_hover_24x21, 24, 21);
+DEFINE_STUB_ICON(I_volup_24x21, 24, 21);
+DEFINE_STUB_ICON(I_volup_hover_24x21, 24, 21);
+DEFINE_STUB_ICON(I_white_19x20, 19, 20);
+DEFINE_STUB_ICON(I_white_hover_19x20, 19, 20);

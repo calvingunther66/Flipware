@@ -177,12 +177,49 @@ static void test_noralsy(void) {
     printf("  noralsy: OK\n");
 }
 
+static uint32_t reverse_bits_32(uint32_t value) {
+    uint32_t reversed = 0;
+    for(size_t i = 0; i < 32; i++) {
+        reversed = (reversed << 1) | ((value >> i) & 1U);
+    }
+    return reversed;
+}
+
 static void test_gallagher(void) {
     // 8 bytes: region(4b), issue(4b), fc(24b), card(32b)
     // Note: Gallagher encoder/decoder masks FC to 16 bits and CN to 24 bits
     const uint8_t data[8] = {0x35, 0x00, 0x12, 0x34, 0x00, 0x56, 0x78, 0x9A};
     test_protocol_roundtrip(&protocol_gallagher, data, 96 * 2 * 6, 0);
     test_protocol_roundtrip(&protocol_gallagher, data, 96 * 2 * 6, -20);
+
+    // Verify EM4305 write produces exact bit-reversed T5577 payload blocks (bits 95..0)
+    const uint8_t write_cases[][8] = {
+        {0x35, 0x00, 0x12, 0x34, 0x00, 0x56, 0x78, 0x9A},
+        {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01},
+        {0xFF, 0x00, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF},
+    };
+    for(size_t i = 0; i < COUNT_OF(write_cases); i++) {
+        void* proto = protocol_gallagher.alloc();
+        assert(proto != NULL);
+
+        memcpy(protocol_gallagher.get_data(proto), write_cases[i], protocol_gallagher.data_size);
+        LFRFIDWriteRequest t5577_req = {.write_type = LFRFIDWriteTypeT5577};
+        assert(protocol_gallagher.write_data(proto, &t5577_req));
+        assert(t5577_req.t5577.blocks_to_write == 4);
+
+        memcpy(protocol_gallagher.get_data(proto), write_cases[i], protocol_gallagher.data_size);
+        LFRFIDWriteRequest em4305_req = {.write_type = LFRFIDWriteTypeEM4305};
+        assert(protocol_gallagher.write_data(proto, &em4305_req));
+        assert(
+            em4305_req.em4305.word[4] == (EM4x05_MODULATION_MANCHESTER | EM4x05_SET_BITRATE(32) |
+                                          (7 << EM4x05_MAXBLOCK_SHIFT)));
+        assert(em4305_req.em4305.mask == 0xF0);
+        assert(em4305_req.em4305.word[5] == reverse_bits_32(t5577_req.t5577.block[1]));
+        assert(em4305_req.em4305.word[6] == reverse_bits_32(t5577_req.t5577.block[2]));
+        assert(em4305_req.em4305.word[7] == reverse_bits_32(t5577_req.t5577.block[3]));
+
+        protocol_gallagher.free(proto);
+    }
     printf("  gallagher: OK\n");
 }
 

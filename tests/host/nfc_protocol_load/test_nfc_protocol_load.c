@@ -1077,6 +1077,103 @@ static void test_emv_load_bounds(Storage* storage) {
     printf("PASS test_emv_load_bounds\n");
 }
 
+static bool run_desfire_load_fixture(Storage* storage, const char* content, MfDesfireData* dut) {
+    const char* path = "/ext/desfire_bounds_test.nfc";
+    mock_storage_write_file(storage, path, content);
+    FlipperFormat* ff = flipper_format_buffered_file_alloc(storage);
+    assert(flipper_format_buffered_file_open_existing(ff, path));
+    const bool ok = mf_desfire_load(dut, ff, 4);
+    flipper_format_buffered_file_close(ff);
+    flipper_format_free(ff);
+    return ok;
+}
+
+static FuriString* build_desfire_access_rights_nfc(size_t access_rights_bytes) {
+    FuriString* content = furi_string_alloc_set_str(
+        "ATQA: 03 44\n"
+        "SAK: 20\n"
+        "T0: 75\n"
+        "TA(1): 77\n"
+        "TB(1): 81\n"
+        "TC(1): 02\n"
+        "PICC Version: 04 01 01 01 00 1A 05 04 01 01 01 04 1A 05 04 11 22 33 44 55 66 00 00 00 00 00 01 23\n"
+        "PICC Change Key ID: 00\n"
+        "PICC Config Changeable: true\n"
+        "PICC Free Create Delete: true\n"
+        "PICC Free Directory List: true\n"
+        "PICC Key Changeable: true\n"
+        "PICC Max Keys: 01\n"
+        "PICC Key 0 Version: 00\n"
+        "Application Count: 1\n"
+        "Application IDs: 00 00 01\n"
+        "Application 000001 Change Key ID: 00\n"
+        "Application 000001 Config Changeable: true\n"
+        "Application 000001 Free Create Delete: false\n"
+        "Application 000001 Free Directory List: true\n"
+        "Application 000001 Key Changeable: true\n"
+        "Application 000001 Max Keys: 01\n"
+        "Application 000001 Key 0 Version: 01\n"
+        "Application 000001 File IDs: 00\n"
+        "Application 000001 File 0 Type: 00\n"
+        "Application 000001 File 0 Communication Settings: 00\n"
+        "Application 000001 File 0 Access Rights: ");
+    append_repeated_hex_bytes(content, access_rights_bytes, "41");
+    furi_string_cat_str(content, "\nApplication 000001 File 0 Size: 4\n");
+    return content;
+}
+
+static void test_desfire_access_rights_bounds(Storage* storage) {
+    // 1. Valid maximum boundary: 28 bytes (MF_DESFIRE_MAX_KEYS == 14 uint16_t entries)
+    {
+        FuriString* content = build_desfire_access_rights_nfc(
+            MF_DESFIRE_MAX_KEYS * sizeof(MfDesfireFileAccessRights));
+        MfDesfireData* dut = mf_desfire_alloc();
+        mf_desfire_reset(dut);
+        assert(run_desfire_load_fixture(storage, furi_string_get_cstr(content), dut));
+
+        const MfDesfireApplication* app = simple_array_cget(dut->applications, 0);
+        const MfDesfireFileSettings* fs = simple_array_cget(app->file_settings, 0);
+        assert(fs->access_rights_len == MF_DESFIRE_MAX_KEYS);
+        for(size_t i = 0; i < MF_DESFIRE_MAX_KEYS; i++) {
+            assert(fs->access_rights[i] == 0x4141);
+        }
+
+        // Verify saving the valid max-boundary struct succeeds
+        FlipperFormat* ff = flipper_format_buffered_file_alloc(storage);
+        assert(flipper_format_buffered_file_open_always(ff, "/ext/desfire_max_ar_save.nfc"));
+        assert(mf_desfire_save(dut, ff));
+        flipper_format_buffered_file_close(ff);
+        flipper_format_free(ff);
+
+        // Verify saving a malformed in-memory struct with access_rights_len > MF_DESFIRE_MAX_KEYS fails safely
+        MfDesfireApplication* app_mut = simple_array_get(dut->applications, 0);
+        MfDesfireFileSettings* fs_mut = simple_array_get(app_mut->file_settings, 0);
+        fs_mut->access_rights_len = MF_DESFIRE_MAX_KEYS + 1;
+        ff = flipper_format_buffered_file_alloc(storage);
+        assert(flipper_format_buffered_file_open_always(ff, "/ext/desfire_bad_ar_save.nfc"));
+        assert(!mf_desfire_save(dut, ff));
+        flipper_format_buffered_file_close(ff);
+        flipper_format_free(ff);
+
+        mf_desfire_free(dut);
+        furi_string_free(content);
+    }
+
+    // 2. Oversized Access Rights (30 bytes = intra-object overflow, 64 bytes = heap overflow)
+    // must be rejected without ASan/UBSan findings
+    const size_t bad_ar_lens[] = {30, 64};
+    for(size_t t = 0; t < sizeof(bad_ar_lens) / sizeof(bad_ar_lens[0]); t++) {
+        FuriString* content = build_desfire_access_rights_nfc(bad_ar_lens[t]);
+        MfDesfireData* dut = mf_desfire_alloc();
+        mf_desfire_reset(dut);
+        assert(!run_desfire_load_fixture(storage, furi_string_get_cstr(content), dut));
+        mf_desfire_free(dut);
+        furi_string_free(content);
+    }
+
+    printf("PASS test_desfire_access_rights_bounds\n");
+}
+
 int main(int argc, char** argv) {
     bool enforce_regression = true;
     if(argc > 1 && strcmp(argv[1], "--baseline") == 0) {
@@ -1094,6 +1191,7 @@ int main(int argc, char** argv) {
         test_iso14443_4a_iso15693_3_slix(storage);
         test_malformed_and_sub_loader_and_strict_restore(storage);
         test_emv_load_bounds(storage);
+        test_desfire_access_rights_bounds(storage);
     }
 
     mock_storage_free(storage);

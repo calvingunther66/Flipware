@@ -65,8 +65,9 @@ typedef enum {
     U2fResetModeLegacyKey = 1,
 } U2fResetMode;
 
-#define U2F_PROMPT_FLAG_APPROVE (1U << 0)
-#define U2F_PROMPT_FLAG_DENY    (1U << 1)
+#define U2F_PROMPT_FLAG_APPROVE    (1U << 0)
+#define U2F_PROMPT_FLAG_DENY       (1U << 1)
+#define U2F_PASSKEY_SEARCH_MAX_LEN 32U
 
 struct U2fApp {
     Gui* gui;
@@ -100,6 +101,8 @@ struct U2fApp {
 
     /* UI sub-scene state */
     uint16_t selected_passkey;
+    char passkey_search_query[U2F_PASSKEY_SEARCH_MAX_LEN];
+    char passkey_search_input[U2F_PASSKEY_SEARCH_MAX_LEN];
     char pin_input_buf[68];
     char pin_confirm_buf[68];
     char pin_header_buf[32];

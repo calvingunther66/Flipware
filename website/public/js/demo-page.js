@@ -6,6 +6,7 @@
 // sends "press ok" / "release ok" for the six buttons. See demo/bridge.py.
 
 import { transferFocus } from "./flipper/focus.js";
+import { resolveForcedColorsPalette } from "./flipper/screen.js";
 
 export const W = 128;
 export const H = 64;
@@ -26,10 +27,22 @@ const BG = [0xff, 0x8c, 0x1a];
 const FG = [0x1a, 0x0e, 0x04];
 
 /** 1024 bytes of screen -> RGBA for a 128x64 ImageData (`backlight` 0-255). */
-export function frameToRgba(bytes, backlight = 255, out = new Uint8ClampedArray(W * H * 4)) {
-  const lit = 0.18 + 0.82 * (Math.max(0, Math.min(255, backlight)) / 255);
-  const bg = BG.map((c) => Math.round(c * lit));
-  const fg = FG.map((c) => Math.round(c * lit));
+export function frameToRgba(
+  bytes,
+  backlight = 255,
+  out = new Uint8ClampedArray(W * H * 4),
+  palette = null,
+) {
+  let bg;
+  let fg;
+  if (palette) {
+    bg = palette.bg;
+    fg = palette.ink;
+  } else {
+    const lit = 0.18 + 0.82 * (Math.max(0, Math.min(255, backlight)) / 255);
+    bg = BG.map((c) => Math.round(c * lit));
+    fg = FG.map((c) => Math.round(c * lit));
+  }
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const on = (bytes[y * 16 + (x >> 3)] >> (7 - (x & 7))) & 1;
@@ -104,7 +117,8 @@ export function setupDemo(doc = document, loc = location, WS = globalThis.WebSoc
   }
   function draw() {
     if (!last) return;
-    frameToRgba(last, backlight, image.data);
+    const palette = resolveForcedColorsPalette(doc, doc.defaultView);
+    frameToRgba(last, backlight, image.data, palette);
     ctx.putImageData(image, 0, 0);
   }
   function setLive(on) {
@@ -291,6 +305,29 @@ export function setupDemo(doc = document, loc = location, WS = globalThis.WebSoc
   doc.addEventListener("visibilitychange", () => {
     if (doc.hidden) releaseAll();
   });
+
+  const win = doc.defaultView;
+  const matchMediaFn =
+    win && typeof win.matchMedia === "function"
+      ? win.matchMedia.bind(win)
+      : typeof matchMedia === "function"
+        ? matchMedia
+        : null;
+  if (matchMediaFn) {
+    const onColorSchemeChange = () => draw();
+    for (const query of ["(forced-colors: active)", "(prefers-color-scheme: dark)"]) {
+      try {
+        const mql = matchMediaFn(query);
+        if (mql && typeof mql.addEventListener === "function") {
+          mql.addEventListener("change", onColorSchemeChange);
+        } else if (mql && typeof mql.addListener === "function") {
+          mql.addListener(onColorSchemeChange);
+        }
+      } catch {
+        /* ignore in minimal test mocks */
+      }
+    }
+  }
 
   setLive(false);
   return {

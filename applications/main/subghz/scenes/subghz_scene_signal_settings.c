@@ -22,9 +22,11 @@ typedef enum {
     SignalSettingsViewByteInput,
     SignalSettingsViewNumberInput,
     SignalSettingsViewPopup,
+    SignalSettingsViewSaveErrorPopup,
 } SignalSettingsView;
 
 static uint32_t counter_mode = 0xff;
+static uint8_t counter_mode_count = 1;
 static uint32_t counter32 = 0x0;
 static uint16_t counter16 = 0x0;
 static uint8_t cnt_byte_count = 0;
@@ -39,6 +41,8 @@ static uint8_t* btn_byte_ptr = NULL;
 static uint8_t submenu_called = 0;
 static SignalSettingsView signal_settings_view = SignalSettingsViewList;
 static uint32_t signal_settings_manual_frequency = 0;
+static size_t signal_settings_preset_index = 0;
+static bool signal_settings_preset_is_custom = false;
 
 #define COUNTER_MODE_COUNT 8
 static const char* const counter_mode_text[COUNTER_MODE_COUNT] = {
@@ -112,7 +116,46 @@ static uint8_t
     return index;
 }
 
-static bool subghz_scene_signal_settings_update_frequency(SubGhz* subghz, uint32_t frequency) {
+static void subghz_scene_signal_settings_set_frequency_item(
+    VariableItem* item,
+    SubGhzSetting* setting,
+    uint32_t frequency) {
+    char freq_buf[14] = {0};
+    subghz_scene_signal_settings_format_frequency(freq_buf, sizeof(freq_buf), frequency);
+    variable_item_set_current_value_index(
+        item, subghz_scene_signal_settings_next_frequency(frequency, setting));
+    variable_item_set_current_value_text(item, freq_buf);
+}
+
+static void subghz_scene_signal_settings_save_error_popup_callback(void* context) {
+    SubGhz* subghz = context;
+    // Runs on the timer thread, so let the scene switch the view
+    view_dispatcher_send_custom_event(
+        subghz->view_dispatcher, SubGhzCustomEventSignalSettingsSaveErrorDone);
+}
+
+static void subghz_scene_signal_settings_show_save_error(SubGhz* subghz) {
+    Popup* popup = subghz_get_popup(subghz);
+    popup_reset(popup);
+    popup_set_header(popup, "Save failed!", 64, 18, AlignCenter, AlignCenter);
+    popup_set_text(
+        popup,
+        "Cannot save signal\n"
+        "to SD card",
+        64,
+        40,
+        AlignCenter,
+        AlignCenter);
+    popup_set_callback(popup, subghz_scene_signal_settings_save_error_popup_callback);
+    popup_set_context(popup, subghz);
+    popup_set_timeout(popup, 1500);
+    popup_enable_timeout(popup);
+    signal_settings_view = SignalSettingsViewSaveErrorPopup;
+    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdPopup);
+}
+
+static bool
+    subghz_scene_signal_settings_update_uint32(SubGhz* subghz, const char* key, uint32_t value) {
     const char* file_path = furi_string_get_cstr(subghz->file_path);
     furi_assert(subghz);
     furi_assert(file_path);
@@ -122,11 +165,11 @@ static bool subghz_scene_signal_settings_update_frequency(SubGhz* subghz, uint32
     FlipperFormat* fff_data_file = flipper_format_file_alloc(storage);
 
     if(flipper_format_file_open_existing(fff_data_file, file_path)) {
-        if(flipper_format_insert_or_update_uint32(fff_data_file, "Frequency", &frequency, 1)) {
-            FURI_LOG_D(TAG, "Successfully updated Frequency value %lu", frequency);
+        if(flipper_format_insert_or_update_uint32(fff_data_file, key, &value, 1)) {
+            FURI_LOG_D(TAG, "Successfully updated %s value %lu", key, value);
             updated = true;
         } else {
-            FURI_LOG_E(TAG, "Error update/insert Frequency value");
+            FURI_LOG_E(TAG, "Error update/insert %s value", key);
         }
     } else {
         FURI_LOG_E(TAG, "Error open file %s for writing", file_path);
@@ -145,6 +188,10 @@ static bool subghz_scene_signal_settings_update_frequency(SubGhz* subghz, uint32
         }
     }
     return false;
+}
+
+static bool subghz_scene_signal_settings_update_frequency(SubGhz* subghz, uint32_t frequency) {
+    return subghz_scene_signal_settings_update_uint32(subghz, "Frequency", frequency);
 }
 
 static bool subghz_scene_signal_settings_update_preset(
@@ -211,21 +258,26 @@ static void subghz_scene_signal_settings_frequency_changed(VariableItem* item) {
     uint8_t index = variable_item_get_current_value_index(item);
     SubGhzSetting* setting = subghz_txrx_get_setting(subghz->txrx);
     uint32_t frequency = subghz_setting_get_frequency(setting, index);
+    uint32_t prev_frequency = subghz_txrx_get_preset(subghz->txrx).frequency;
 
-    char text_buf[14] = {0};
-    subghz_scene_signal_settings_format_frequency(text_buf, sizeof(text_buf), frequency);
+    SubGhzTx can_tx = SubGhzTxUnsupported;
+    if(subghz_txrx_radio_device_is_frequency_valid(subghz->txrx, frequency)) {
+        can_tx = subghz_txrx_radio_device_check_tx(subghz->txrx, frequency);
+    }
 
-    if(subghz_txrx_radio_device_is_frequency_valid(subghz->txrx, frequency) &&
-       subghz_txrx_radio_device_check_tx(subghz->txrx, frequency) == SubGhzTxAllowed) {
+    if(can_tx != SubGhzTxAllowed) {
+        subghz_scene_signal_settings_set_frequency_item(item, setting, prev_frequency);
+        subghz_dialog_message_freq_error(subghz, can_tx);
+        return;
+    }
+
+    if(subghz_scene_signal_settings_update_frequency(subghz, frequency)) {
+        char text_buf[14] = {0};
+        subghz_scene_signal_settings_format_frequency(text_buf, sizeof(text_buf), frequency);
         variable_item_set_current_value_text(item, text_buf);
-        subghz_scene_signal_settings_update_frequency(subghz, frequency);
     } else {
-        size_t len = strlen(text_buf);
-        if(len + 1 < sizeof(text_buf)) {
-            text_buf[len] = '!';
-            text_buf[len + 1] = '\0';
-        }
-        variable_item_set_current_value_text(item, text_buf);
+        subghz_scene_signal_settings_set_frequency_item(item, setting, prev_frequency);
+        subghz_scene_signal_settings_show_save_error(subghz);
     }
 }
 
@@ -239,45 +291,36 @@ static void subghz_scene_signal_settings_modulation_changed(VariableItem* item) 
     const uint8_t* preset_data = subghz_setting_get_preset_data(setting, index);
     size_t preset_data_size = subghz_setting_get_preset_data_size(setting, index);
 
-    variable_item_set_current_value_text(item, preset_name);
-    subghz_scene_signal_settings_update_preset(subghz, preset_long, preset_data, preset_data_size);
+    if(subghz_scene_signal_settings_update_preset(
+           subghz, preset_long, preset_data, preset_data_size)) {
+        signal_settings_preset_index = index;
+        signal_settings_preset_is_custom = false;
+        variable_item_set_current_value_text(item, preset_name);
+    } else {
+        variable_item_set_current_value_index(item, signal_settings_preset_index);
+        variable_item_set_current_value_text(
+            item,
+            signal_settings_preset_is_custom ?
+                "Custom" :
+                subghz_setting_get_preset_name(setting, signal_settings_preset_index));
+        subghz_scene_signal_settings_show_save_error(subghz);
+    }
 }
 
 void subghz_scene_signal_settings_counter_mode_changed(VariableItem* item) {
-    uint8_t index = variable_item_get_current_value_index(item);
-    variable_item_set_current_value_text(item, counter_mode_text[index]);
-    counter_mode = counter_mode_value[index];
-
     SubGhz* subghz = variable_item_get_context(item);
-    const char* file_path = furi_string_get_cstr(subghz->file_path);
+    uint8_t index = variable_item_get_current_value_index(item);
+    uint32_t new_counter_mode = counter_mode_value[index];
 
-    furi_assert(subghz);
-    furi_assert(file_path);
-
-    // update file every time when we change mode
-    Storage* storage = furi_record_open(RECORD_STORAGE);
-    FlipperFormat* fff_data_file = flipper_format_file_alloc(storage);
-
-    // check is the file available for update/insert CounterMode value
-    if(flipper_format_file_open_existing(fff_data_file, file_path)) {
-        if(flipper_format_insert_or_update_uint32(fff_data_file, "CounterMode", &counter_mode, 1)) {
-            FURI_LOG_D(TAG, "Successfully updated/inserted CounterMode value %li", counter_mode);
-        } else {
-            FURI_LOG_E(TAG, "Error update/insert CounterMode value");
-        }
+    if(subghz_scene_signal_settings_update_uint32(subghz, "CounterMode", new_counter_mode)) {
+        counter_mode = new_counter_mode;
+        variable_item_set_current_value_text(item, counter_mode_text[index]);
     } else {
-        FURI_LOG_E(TAG, "Error open file %s for writing", file_path);
-    }
-
-    flipper_format_file_close(fff_data_file);
-    flipper_format_free(fff_data_file);
-    furi_record_close(RECORD_STORAGE);
-
-    // we need to reload file after editing it
-    if(subghz_key_load(subghz, file_path, false)) {
-        FURI_LOG_D(TAG, "Subghz file was successfully reloaded");
-    } else {
-        FURI_LOG_E(TAG, "Error reloading subghz file");
+        uint8_t prev_index =
+            value_index_int32(counter_mode, counter_mode_value, counter_mode_count);
+        variable_item_set_current_value_index(item, prev_index);
+        variable_item_set_current_value_text(item, counter_mode_text[prev_index]);
+        subghz_scene_signal_settings_show_save_error(subghz);
     }
 }
 
@@ -436,22 +479,22 @@ void subghz_scene_signal_settings_on_enter(void* context) {
         subghz_setting_get_frequency_count(setting),
         subghz_scene_signal_settings_frequency_changed,
         subghz);
-    value_index = subghz_scene_signal_settings_next_frequency(preset.frequency, setting);
-    variable_item_set_current_value_index(item, value_index);
-    char freq_buf[12] = {0};
-    subghz_scene_signal_settings_format_frequency(freq_buf, sizeof(freq_buf), preset.frequency);
-    variable_item_set_current_value_text(item, freq_buf);
+    subghz_scene_signal_settings_set_frequency_item(item, setting, preset.frequency);
 
     // ### Modulation section ###
     size_t preset_count = subghz_setting_get_preset_count(setting);
     const char* current_preset_name = furi_string_get_cstr(preset.name);
     size_t preset_index = 0;
+    bool preset_found = false;
     for(size_t i = 0; i < preset_count; i++) {
         if(!strcmp(subghz_setting_get_preset_name(setting, i), current_preset_name)) {
             preset_index = i;
+            preset_found = true;
             break;
         }
     }
+    signal_settings_preset_index = preset_index;
+    signal_settings_preset_is_custom = !preset_found;
     item = variable_item_list_add(
         variable_item_list,
         "Modulation",
@@ -460,9 +503,10 @@ void subghz_scene_signal_settings_on_enter(void* context) {
         subghz);
     variable_item_set_current_value_index(item, preset_index);
     variable_item_set_current_value_text(
-        item, subghz_setting_get_preset_name(setting, preset_index));
+        item, preset_found ? subghz_setting_get_preset_name(setting, preset_index) : "Custom");
 
     // ### Counter mode item ###
+    counter_mode_count = mode_count;
     item = variable_item_list_add(
         variable_item_list,
         "Counter Mode",
@@ -601,22 +645,24 @@ bool subghz_scene_signal_settings_on_event(void* context, SceneManagerEvent even
                 subghz_dialog_message_freq_error(subghz, can_tx);
                 return true;
             }
+            SubGhzSetting* setting = subghz_txrx_get_setting(subghz->txrx);
+            VariableItem* freq_item =
+                variable_item_list_get(subghz->variable_item_list, SignalSettingsIndexFrequency);
+            uint32_t prev_frequency = subghz_txrx_get_preset(subghz->txrx).frequency;
             if(subghz_scene_signal_settings_update_frequency(subghz, frequency)) {
-                SubGhzSetting* setting = subghz_txrx_get_setting(subghz->txrx);
-                VariableItem* freq_item = variable_item_list_get(
-                    subghz->variable_item_list, SignalSettingsIndexFrequency);
-                char freq_buf[12] = {0};
-                subghz_scene_signal_settings_format_frequency(
-                    freq_buf, sizeof(freq_buf), frequency);
-                variable_item_set_current_value_index(
-                    freq_item, subghz_scene_signal_settings_next_frequency(frequency, setting));
-                variable_item_set_current_value_text(freq_item, freq_buf);
+                subghz_scene_signal_settings_set_frequency_item(freq_item, setting, frequency);
+                signal_settings_view = SignalSettingsViewList;
+                view_dispatcher_switch_to_view(
+                    subghz->view_dispatcher, SubGhzViewIdVariableItemList);
+            } else {
+                subghz_scene_signal_settings_set_frequency_item(
+                    freq_item, setting, prev_frequency);
+                subghz_scene_signal_settings_show_save_error(subghz);
             }
-            signal_settings_view = SignalSettingsViewList;
-            view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdVariableItemList);
             return true;
         } else if(event.event == SubGhzCustomEventNumberInputError) {
             Popup* popup = subghz_get_popup(subghz);
+            popup_reset(popup);
             popup_set_header(popup, "Invalid frequency!", 64, 18, AlignCenter, AlignCenter);
             popup_set_text(
                 popup,
@@ -640,6 +686,14 @@ bool subghz_scene_signal_settings_on_event(void* context, SceneManagerEvent even
                 view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdNumberInput);
             }
             return true;
+        } else if(event.event == SubGhzCustomEventSignalSettingsSaveErrorDone) {
+            // Back may have closed the popup before this event arrived
+            if(signal_settings_view == SignalSettingsViewSaveErrorPopup) {
+                signal_settings_view = SignalSettingsViewList;
+                view_dispatcher_switch_to_view(
+                    subghz->view_dispatcher, SubGhzViewIdVariableItemList);
+            }
+            return true;
         }
     } else if(event.type == SceneManagerEventTypeBack) {
         if(signal_settings_view == SignalSettingsViewPopup) {
@@ -647,6 +701,7 @@ bool subghz_scene_signal_settings_on_event(void* context, SceneManagerEvent even
             view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdNumberInput);
             return true;
         } else if(
+            signal_settings_view == SignalSettingsViewSaveErrorPopup ||
             signal_settings_view == SignalSettingsViewNumberInput ||
             signal_settings_view == SignalSettingsViewByteInput) {
             signal_settings_view = SignalSettingsViewList;

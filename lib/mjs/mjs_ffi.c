@@ -702,7 +702,7 @@ MJS_PRIVATE mjs_err_t mjs_ffi_call2(struct mjs* mjs) {
     struct cbdata cbdata;
 
     /* TODO(dfrank): support multiple callbacks */
-    mjs_val_t resv = mjs_mk_undefined();
+    mjs_val_t resv = MJS_UNDEFINED;
 
     /*
    * String arguments, needed to support short strings which are packed into
@@ -998,7 +998,7 @@ MJS_PRIVATE mjs_err_t mjs_ffi_call2(struct mjs* mjs) {
         resv = mjs_mk_number(mjs, res.v.f);
         break;
     default:
-        resv = mjs_mk_undefined();
+        resv = MJS_UNDEFINED;
         break;
     }
 

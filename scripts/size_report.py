@@ -360,12 +360,17 @@ def _signed(n):
 MAP_TOP_GROUPS = 40
 
 
-def render_markdown(current, delta, problems, baseline_note, budget):
+def render_markdown(
+    current, delta, problems, baseline_note, budget, baseline_warning=None
+):
     t = current["target"]
     out = [MARKER, f"### Flash and RAM report ({t})", ""]
     if problems:
         out.append("**Failed:**")
         out.extend(f"- {p}" for p in problems)
+        out.append("")
+    if baseline_warning:
+        out.append(f"> **Warning:** {baseline_warning}")
         out.append("")
     out.append("| | Now | Change |")
     out.append("|---|---:|---:|")
@@ -504,6 +509,11 @@ def main(argv=None):
         help="what the baseline is, for the report",
     )
     parser.add_argument(
+        "--baseline-warning",
+        default=None,
+        help="optional warning shown when the baseline is not exact",
+    )
+    parser.add_argument(
         "--map", help="linker map (firmware.elf.map) to attribute flash"
     )
     parser.add_argument(
@@ -584,7 +594,14 @@ def main(argv=None):
     problems = check_gates(current, delta, budget, args.growth_allowed)
     with open(args.out_json, "w") as f:
         json.dump(current, f, separators=(",", ":"), sort_keys=True)
-    markdown = render_markdown(current, delta, problems, note, budget)
+    markdown = render_markdown(
+        current,
+        delta,
+        problems,
+        note,
+        budget,
+        baseline_warning=args.baseline_warning,
+    )
     with open(args.out_md, "w") as f:
         f.write(markdown)
     print(markdown)

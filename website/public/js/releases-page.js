@@ -1,6 +1,6 @@
 // The /releases/ page: lists GitHub releases (see releases-api.js).
 import { render } from "./markdown.js";
-import { loadReleases, buildMobileInstallUrl } from "./releases-api.js";
+import { loadReleases, loadReleaseNotes, buildMobileInstallUrl } from "./releases-api.js";
 import { announcePolite } from "./a11y-announce.js";
 import { preserveFocus } from "./flipper/focus.js";
 import { setStatus } from "./status-banner.js";
@@ -265,7 +265,106 @@ function isDevRelease(r) {
   return r?.channel === "dev" || r?.tag === "flpw-dev";
 }
 
+const EAGER_NOTES_COUNT = 2;
+const NOTES_OBSERVER_MARGIN = "200px 0px";
+
+let renderGen = 0;
+let notesObserver = null;
+let cardEntriesByTag = new Map();
+let cardEntriesByEl = new WeakMap();
+
+function currentHashTag() {
+  if (!location.hash || location.hash === "#") return "";
+  try {
+    return decodeURIComponent(location.hash.slice(1));
+  } catch {
+    return location.hash.slice(1);
+  }
+}
+
+function resetNotesState() {
+  renderGen++;
+  if (notesObserver) {
+    notesObserver.disconnect();
+    notesObserver = null;
+  }
+  cardEntriesByTag = new Map();
+  cardEntriesByEl = new WeakMap();
+}
+
+function renderNotesHtml(notesEl, markdown) {
+  // render() escapes everything and keeps only http(s) links.
+  notesEl.innerHTML = markdown ? render(markdown, { headingOffset: 1 }) : "<p>No notes.</p>";
+}
+
+function loadCardNotes(entry) {
+  if (!entry || entry.gen !== renderGen) return Promise.resolve();
+  if (entry.state === "loaded" || entry.state === "loading") {
+    return entry.promise || Promise.resolve();
+  }
+  notesObserver?.unobserve(entry.article);
+  if (typeof entry.release.notes === "string") {
+    renderNotesHtml(entry.notesEl, entry.release.notes);
+    entry.notesEl.removeAttribute("aria-busy");
+    entry.state = "loaded";
+    return Promise.resolve();
+  }
+  const gen = entry.gen;
+  entry.state = "loading";
+  entry.notesEl.setAttribute("aria-busy", "true");
+  entry.notesEl.textContent = "";
+  entry.notesEl.append(el("p", { class: "note" }, "Loading release notes…"));
+
+  const promise = loadReleaseNotes(entry.release)
+    .then((data) => {
+      if (gen !== renderGen || !entry.notesEl.isConnected) return;
+      const text = typeof data?.notes === "string" ? data.notes : (entry.release.notes ?? "");
+      renderNotesHtml(entry.notesEl, text);
+      entry.notesEl.removeAttribute("aria-busy");
+      entry.state = "loaded";
+      entry.promise = null;
+    })
+    .catch(() => {
+      if (gen !== renderGen || !entry.notesEl.isConnected) return;
+      entry.state = "error";
+      entry.promise = null;
+      entry.notesEl.removeAttribute("aria-busy");
+      entry.notesEl.textContent = "";
+      const errP = el("p", { role: "status" });
+      setStatus(errP, "Couldn't load release notes.", "bad", {
+        extraClass: "note",
+        focusKeyPrefix: `status:notes:${entry.release.tag}`,
+        actions: [
+          {
+            label: "Retry",
+            ariaLabel: entry.label ? `Retry loading release notes for ${entry.label}` : undefined,
+            onClick: () => loadCardNotes(entry),
+          },
+        ],
+        link: entry.release.url ? { href: entry.release.url, text: "Read on GitHub" } : null,
+      });
+      entry.notesEl.append(errP);
+    });
+
+  entry.promise = promise;
+  return promise;
+}
+
+function onHashChange() {
+  const tag = currentHashTag();
+  if (!tag) return;
+  const entry = cardEntriesByTag.get(tag);
+  if (entry) {
+    loadCardNotes(entry);
+    entry.article.scrollIntoView?.();
+  }
+}
+
+window.addEventListener("hashchange", onHashChange);
+
 function show(releases) {
+  resetNotesState();
+  const gen = renderGen;
   box.removeAttribute("aria-busy");
   box.textContent = "";
   const tagged = releases.filter((r) => !isDevRelease(r));
@@ -273,7 +372,31 @@ function show(releases) {
     setStatus(status, "No releases yet.", "", { extraClass: "note" });
     return;
   }
-  for (const r of tagged) {
+
+  const IO = globalThis.IntersectionObserver || window.IntersectionObserver;
+  const hasIO = typeof IO === "function";
+  if (hasIO) {
+    notesObserver = new IO(
+      (entries) => {
+        if (gen !== renderGen) return;
+        for (const ioEntry of entries) {
+          if (!ioEntry.isIntersecting) continue;
+          const cardEntry = cardEntriesByEl.get(ioEntry.target);
+          notesObserver?.unobserve(ioEntry.target);
+          if (cardEntry) loadCardNotes(cardEntry);
+        }
+      },
+      { rootMargin: NOTES_OBSERVER_MARGIN },
+    );
+  }
+
+  const hashTag = currentHashTag();
+  const fragment = document.createDocumentFragment();
+  const immediateFetches = [];
+  const toObserve = [];
+
+  for (let i = 0; i < tagged.length; i++) {
+    const r = tagged[i];
     const date = r.date
       ? new Date(r.date).toLocaleDateString(undefined, {
           year: "numeric",
@@ -294,8 +417,6 @@ function show(releases) {
       ),
     );
     const notes = el("div", { class: "notes" });
-    // render() escapes everything and keeps only http(s) links.
-    notes.innerHTML = r.notes ? render(r.notes, { headingOffset: 1 }) : "<p>No notes.</p>";
     const label = releaseLabel(r);
     const qualify = (text) => (label ? `${text} for ${label}` : text);
     const assets = el("div", { class: "assets" });
@@ -391,10 +512,20 @@ function show(releases) {
         el("span", { class: "release-advanced-preview" }, previewLabels.join(", ")),
       );
       const advancedList = el("div", { class: "release-downloads release-advanced-list" });
-      for (const { asset, meta } of advancedDownloads) {
-        advancedList.append(buildDownloadRow(asset, meta, r, label, qualify));
-      }
-      assets.append(el("details", { class: "release-advanced" }, summary, advancedList));
+      const details = el("details", { class: "release-advanced" }, summary, advancedList);
+      let populated = false;
+      const onToggle = () => {
+        if (!details.open || populated) return;
+        populated = true;
+        details.removeEventListener("toggle", onToggle);
+        const rowsFrag = document.createDocumentFragment();
+        for (const { asset, meta } of advancedDownloads) {
+          rowsFrag.append(buildDownloadRow(asset, meta, r, label, qualify));
+        }
+        advancedList.append(rowsFrag);
+      };
+      details.addEventListener("toggle", onToggle);
+      assets.append(details);
     }
     const firmwareBlock = el(
       "div",
@@ -403,13 +534,65 @@ function show(releases) {
       assets,
     );
     const article = el("article", { class: "release", id: r.tag }, head, notes, firmwareBlock);
+    const cardEntry = {
+      release: r,
+      article,
+      notesEl: notes,
+      label,
+      gen,
+      state: "idle",
+      promise: null,
+    };
+    cardEntriesByTag.set(r.tag, cardEntry);
+    cardEntriesByEl.set(article, cardEntry);
+
+    const hasInlineNotes = typeof r.notes === "string";
+    const isHashTarget = Boolean(hashTag && r.tag === hashTag);
+    const isEager = i < EAGER_NOTES_COUNT || isHashTarget;
+
+    if (isEager && hasInlineNotes) {
+      renderNotesHtml(notes, r.notes);
+      cardEntry.state = "loaded";
+    } else if (isEager) {
+      immediateFetches.push(cardEntry);
+    } else if (hasIO) {
+      toObserve.push(article);
+    } else if (hasInlineNotes) {
+      renderNotesHtml(notes, r.notes);
+      cardEntry.state = "loaded";
+    } else {
+      const loadBtn = el(
+        "button",
+        {
+          type: "button",
+          class: "btn-inline",
+          ...(label ? { "aria-label": qualify("Load release notes") } : {}),
+        },
+        "Load release notes",
+      );
+      loadBtn.addEventListener("click", () => loadCardNotes(cardEntry));
+      notes.append(el("p", { class: "note" }, loadBtn));
+    }
+
     const hostAuthPanel = buildHostAuthPanel(r);
     if (hostAuthPanel) {
-      box.append(el("div", { class: "release-entry" }, article, hostAuthPanel));
+      fragment.append(el("div", { class: "release-entry" }, article, hostAuthPanel));
     } else {
-      box.append(el("div", { class: "release-entry" }, article));
+      fragment.append(el("div", { class: "release-entry" }, article));
     }
   }
+
+  box.append(fragment);
+
+  for (const cardEntry of immediateFetches) {
+    loadCardNotes(cardEntry);
+  }
+  if (notesObserver) {
+    for (const article of toObserve) {
+      notesObserver.observe(article);
+    }
+  }
+
   setStatus(
     status,
     `Loaded ${tagged.length} ${tagged.length === 1 ? "release" : "releases"}.`,
@@ -418,8 +601,7 @@ function show(releases) {
       extraClass: "note",
     },
   );
-  if (location.hash)
-    document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
+  if (hashTag) document.getElementById(hashTag)?.scrollIntoView?.();
 }
 
 let loadingReleases = false;
@@ -437,6 +619,7 @@ function fetchReleases() {
         const data = await loadReleases({ view: "releases" });
         show(data.releases);
       } catch {
+        resetNotesState();
         box.removeAttribute("aria-busy");
         box.textContent = "";
         setStatus(status, "Couldn't load the releases right now.", "bad", {
