@@ -47,7 +47,8 @@ repos:
         entry: ./fbt lint
         language: system
         pass_filenames: false
-        files: ^(applications|furi|targets|lib/(bit_lib|datetime|digital_signal|drivers|flipper_format|ibutton|ieee754_parse_wrap|infrared|lfrfid|momentum|music_worker|nfc|one_wire|print|pulse_reader|signal_reader|subghz|toolbox|u8g2|update_util))/.*\.(c|cpp|cxx|h|hpp)$
+        # Match LINT_SOURCES in firmware.scons (and furi/targets/lib SConscripts).
+        files: ^(applications|applications_user|furi|targets|tests/host|lib/(bit_lib|datetime|digital_signal|drivers|flipper_format|ibutton|ieee754_parse_wrap|infrared|lfrfid|momentum|music_worker|nfc|one_wire|print|pulse_reader|signal_reader|subghz|toolbox|u8g2|update_util))/.*\.(c|cpp|cxx|h|hpp)$
         exclude: ^(applications/external/|applications/system/js_app/packages/|.*/lib/)
 
       - id: fbt-lint-img
