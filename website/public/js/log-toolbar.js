@@ -1,3 +1,5 @@
+import { triggerDownload } from "./download.js";
+
 export const BUG_REPORT_URL =
   "https://github.com/calvingunther66/Flipware/issues/new?template=01_bug_report.yml";
 
@@ -114,15 +116,7 @@ export function initLogToolbar({ filename = "flipware-log.txt", doc = document }
 
   function downloadLog() {
     const text = logEl.textContent || "";
-    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = doc.createElement("a");
-    a.href = url;
-    a.download = filename;
-    doc.body.append(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    triggerDownload(text, filename, "text/plain;charset=utf-8", { doc, revokeDelayMs: 0 });
     if (status) status.textContent = "Downloaded.";
   }
 
