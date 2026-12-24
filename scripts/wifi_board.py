@@ -112,7 +112,10 @@ class UpdateDownloader:
         # Unzip tgz
         self.logger.info(f"Unzipping {file_path}")
         with tarfile.open(file_path, "r") as tar:
-            tar.extractall(target_dir)
+            if hasattr(tarfile, "data_filter"):
+                tar.extractall(target_dir, filter="data")
+            else:
+                tar.extractall(target_dir)
 
         return True
 
@@ -205,7 +208,7 @@ class Main(App):
                 self.logger.error(f"Cannot download update: {e}")
                 return 1
 
-            with open(os.path.join(temp_dir, "flash.command"), "r") as f:
+            with open(os.path.join(temp_dir, "flash.command")) as f:
                 flash_command = f.read()
 
             replacements = (
@@ -235,7 +238,7 @@ class Main(App):
                 stderr=subprocess.STDOUT,
                 cwd=temp_dir,
                 bufsize=1,
-                universal_newlines=True,
+                text=True,
             )
 
             while process.poll() is None:

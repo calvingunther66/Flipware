@@ -664,7 +664,7 @@ def grant_log(text: str):
         os.chmod(d, 0o700)
     except OSError:
         pass
-    ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ts = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     path = grant_log_path()
     try:
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND

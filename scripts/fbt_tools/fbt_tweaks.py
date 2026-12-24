@@ -27,11 +27,9 @@ def fbt_warning(e):
     filename, lineno, routine, dummy = find_deepest_user_frame(
         traceback.extract_stack()
     )
-    fbt_line = "\nfbt: warning: %s\n" % e.args[0]
+    fbt_line = f"\nfbt: warning: {e.args[0]}\n"
     sys.stderr.write(fg.boldmagenta(fbt_line))
-    fbt_line = (
-        fg.yellow("%s, line %d, " % (routine, lineno)) + 'in file "%s"\n' % filename
-    )
+    fbt_line = fg.yellow(f"{routine}, line {lineno:d}, ") + f'in file "{filename}"\n'
     sys.stderr.write(fg.yellow(fbt_line))
 
 

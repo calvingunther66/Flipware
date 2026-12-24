@@ -176,7 +176,7 @@ def _proto_ver_generator(target, source, env):
         f"#define PROTOBUF_MINOR_VERSION {git_minor}",
         "",
     )
-    with open(str(target_file), "wt") as file:
+    with open(str(target_file), "w") as file:
         file.write("\n".join(version_file_data))
 
 
