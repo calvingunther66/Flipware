@@ -1,3 +1,5 @@
+import { announcePolite } from "./a11y-announce.js";
+
 export const BUG_REPORT_URL =
   "https://github.com/calvingunther66/Flipware/issues/new?template=01_bug_report.yml";
 
@@ -88,6 +90,16 @@ function ensureToolbar(details, logEl) {
   return { status, copyBtn, downloadBtn, reportLink };
 }
 
+function hasOpenModalDialog(doc) {
+  if (!doc || typeof doc.querySelector !== "function") return false;
+  try {
+    if (doc.querySelector("dialog:modal")) return true;
+  } catch {
+    // JSDOM and older engines may not support the :modal pseudo-class.
+  }
+  return Boolean(doc.querySelector("dialog[open] > [data-a11y-announce]"));
+}
+
 export function initLogToolbar({ filename = "flipware-log.txt", doc = document } = {}) {
   const logEl = doc.getElementById("log");
   if (!logEl) return null;
@@ -124,6 +136,9 @@ export function initLogToolbar({ filename = "flipware-log.txt", doc = document }
     a.remove();
     URL.revokeObjectURL(url);
     if (status) status.textContent = "Downloaded.";
+    if (!details.open || hasOpenModalDialog(doc)) {
+      announcePolite(`Downloaded ${filename}.`, { force: true });
+    }
   }
 
   if (details.dataset.logToolbarBound !== "1") {
