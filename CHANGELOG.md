@@ -27,6 +27,7 @@ tag with no section of its own fails the release job.
 ## Unreleased
 
 ### Fixed
+- NFC: fixed inverted Bip verification check, added sector-0 prechecks to Disney Infinity and Saflok plugins (preserving immutable static keys), stopped MIFARE Classic poller reads from retrying rejected sector keys per block or sending redundant HALTs, and added RF field reset recovery on transient ISO 14443-3A activation errors before reporting card lost (ported from Unleashed `unlshd-098` PR #1257, #1258, #1261)
 - NFC / FeliCa: hardened the FeliCa poller against malformed or truncated Polling, Read Without Encryption, and Write Without Encryption responses by validating frame length, response code, and `block_count` before dereferencing fields or copying block data
 - NFC: hardened the NDEF supported-card parser against stack overflow from nested SmartPoster tags by enforcing exact record type lengths and a SmartPoster recursion depth limit
 - Website `/update/` and `/cli/`: keep Connect and Disconnect buttons keyboard-focusable with `aria-disabled="true"` and `aria-busy="true"` during pending Web Serial handshakes and teardowns instead of dropping focus to `document.body`
