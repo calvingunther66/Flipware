@@ -27,6 +27,7 @@ tag with no section of its own fails the release job.
 ## Unreleased
 
 ### Fixed
+- Sub-GHz / BinRAW: reject oversized or empty BinRAW upload payloads without crashing, preserve the 2560-entry encoder upload capacity across repeated loads, and free the 10 KB BinRAW capture buffers whenever BinRAW is disabled in Read Config (ported from Official Firmware #4555 and Unleashed #1352; API 88.4 -> 88.5)
 - NFC / FeliCa: hardened the FeliCa poller against malformed or truncated Polling, Read Without Encryption, and Write Without Encryption responses by validating frame length, response code, and `block_count` before dereferencing fields or copying block data
 - NFC: hardened the NDEF supported-card parser against stack overflow from nested SmartPoster tags by enforcing exact record type lengths and a SmartPoster recursion depth limit
 - Website `/update/` and `/cli/`: keep Connect and Disconnect buttons keyboard-focusable with `aria-disabled="true"` and `aria-busy="true"` during pending Web Serial handshakes and teardowns instead of dropping focus to `document.body`

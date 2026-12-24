@@ -47,6 +47,7 @@ and runs one test; a non-zero exit means it failed.
 | `js_storage_read_directory` | Hoisted volume `storage_common_timestamp` and error-path `storage_file_free` cleanup in `js_storage.c`: `FileInfo[]` payload parity, IPC reduction (`2N + 3` -> `N + 4`), empty/missing directory handling, and timestamp-error handle cleanup (ASan and UBSan) |
 | `dfu_file_bounds` | Overflow-safe DFU element bounds, remaining-payload validation, zero-length and boundary-end elements, and non-wrapping out-of-range skip preservation in `lib/update_util/dfu_file.c` (ASan and UBSan) |
 | `storage_alias_cache` | Mount-scoped `/int` and `/data` alias directory gating and caching in `storage_processing.c`: `create_folders == false` skip on read-only commands, per-mount `mount_generation` invalidation on unmount/remount/format/hot-plug, case-insensitive trailing-slash invalidation on remove/rename, failure non-caching, and before/after `f_stat` call count verification (ASan and UBSan) |
+| `subghz_bin_raw` | Strict upload bounds checks in `lib/subghz/blocks/encoder.c`, preserved 2560-entry BinRAW encoder upload capacity and `front` reset across reloads, overflow/empty rejection, and 10 KB BinRAW decoder capture buffer release/re-allocation in `lib/subghz/protocols/bin_raw.c` (ASan, UBSan, and allocator tracking) |
 
 Run them all with `./fbt test_host` (`ARGS="host_auth"` for one) or
 `tests/host/run.sh [name...]`. Needs `gcc`, Python 3 with `cryptography`
