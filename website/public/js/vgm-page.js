@@ -556,8 +556,11 @@ function wireEvents() {
 
 function setUf2Status(message) {
   if (!uf2StatusEl) return;
-  uf2StatusEl.textContent = message;
-  uf2StatusEl.hidden = !message;
+  const text = message || "";
+  const changed = uf2StatusEl.hidden || uf2StatusEl.textContent !== text;
+  uf2StatusEl.textContent = text;
+  uf2StatusEl.hidden = !text;
+  if (text && changed) announcePolite(text);
 }
 
 async function resolveLatestUf2Link() {
