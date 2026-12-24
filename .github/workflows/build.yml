@@ -234,8 +234,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       # Find the build to compare flash and RAM with: for a pull request, the dev
-      # build of the base commit merged into HEAD (or the latest dev build); for a
-      # push to dev, the build of the previous dev commit.
+      # build of the base commit merged into HEAD (waiting briefly if still running,
+      # or falling back to the newest dev push with a size report); for a push to
+      # dev, the build of the previous dev commit.
       - name: "Find the build to compare with"
         id: baseline
         continue-on-error: true
@@ -245,7 +246,7 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          set -e
+          set -euo pipefail
           mkdir -p size-baseline
           base_sha=""
           if [ "$EVENT" = pull_request ] ; then
@@ -257,43 +258,17 @@ jobs:
             base_sha="$PUSH_BEFORE"
           else
             echo "No comparison for this kind of build."
+            echo "exact_baseline=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The build of an exact commit is used whatever its result: a dev build
-          # that failed a gate still uploaded its report, and skipping it would
-          # charge dev's own growth to the next PR. Only the "latest dev build"
-          # fallback is limited to successful runs.
-          find_run() {
-            gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml --branch dev \
-              --event push --limit 1 "$@" --json databaseId --jq '.[0].databaseId // empty'
-          }
-          find_latest_run() { find_run --status success; }
-          run_id=""
-          note=""
-          if [ -n "$base_sha" ] ; then
-            run_id=$(find_run --commit "$base_sha") || true
-            note="dev build ${base_sha:0:8}"
-          fi
-          if [ -z "$run_id" ] ; then
-            run_id=$(find_latest_run) || true
-            note="latest dev build"
-          fi
-          if [ -z "$run_id" ] ; then
-            echo "No earlier dev build found."
-            exit 0
-          fi
-          if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "size-report-$TARGET" --dir size-baseline ; then
-            echo "note=$note (run $run_id)" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "That build has no size report (older than this feature, or expired). Trying the latest dev build."
-          latest_id=$(find_latest_run) || true
-          if [ -n "$latest_id" ] && [ "$latest_id" != "$run_id" ] \
-              && gh run download "$latest_id" --repo "$GITHUB_REPOSITORY" --name "size-report-$TARGET" --dir size-baseline ; then
-            echo "note=latest dev build (run $latest_id)" >> "$GITHUB_OUTPUT"
-          else
-            echo "No size report to compare with."
-          fi
+          python3 .github/workflow_data/find_size_baseline.py \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow build.yml \
+            --target "$TARGET" \
+            --base-sha "$base_sha" \
+            --event "$EVENT" \
+            --out-dir size-baseline \
+            --github-output "$GITHUB_OUTPUT"
 
       # The numbers, the comparison and the gates are in scripts/size_report.py;
       # the limits are in .github/size_budget.json. Runs last so a red gate still
@@ -303,7 +278,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
+          EXACT_BASELINE: ${{ steps.baseline.outputs.exact_baseline }}
           BASELINE_NOTE: ${{ steps.baseline.outputs.note }}
+          BASELINE_WARNING: ${{ steps.baseline.outputs.warning }}
         run: |
           # A pull request is held to the limits of the branch it targets, not
           # the ones in its own tree, so it can't loosen its own gate. Changing
@@ -319,15 +296,26 @@ jobs:
               budget=size_budget.base.json
             fi
           fi
-          # The growth limit is for pull requests. After a merge (push to dev) and
-          # on tags it is skipped, so a PR that was allowed to grow by the
-          # flash-budget label doesn't turn dev red; the free-flash minimum still applies.
+          # The growth limit is for pull requests with an exact base_sha baseline.
+          # After a merge (push to dev), on tags, with the flash-budget label, or
+          # when no exact base_sha size report is available, max_growth_bytes is
+          # skipped; the free-flash minimum (min_free_flash_bytes) still applies.
           growth_args=(--growth-allowed)
           if [ -n "$PR_NUMBER" ] ; then
             labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '.[].name' || true)
             if ! echo "$labels" | grep -qx flash-budget ; then
-              growth_args=()
+              if [ "$EXACT_BASELINE" = "true" ] ; then
+                growth_args=()
+              else
+                echo "::warning::Exact baseline for base commit is unavailable; skipping max_growth_bytes gate (min_free_flash_bytes still enforced)."
+              fi
             fi
+          fi
+          warning_args=()
+          if [ -n "$BASELINE_WARNING" ] ; then
+            warning_args=(--baseline-warning "$BASELINE_WARNING")
+          elif [ -n "$PR_NUMBER" ] && [ "$EXACT_BASELINE" != "true" ] ; then
+            warning_args=(--baseline-warning "Non-exact baseline: exact size report for base_sha was unavailable; max_growth_bytes was skipped while min_free_flash_bytes remains enforced.")
           fi
           elf=$(find dist -mindepth 2 -maxdepth 2 -type f -path "dist/${TARGET}-*/flipper-z-${TARGET}-firmware-*.elf" | sort | head -n1)
           update_dir=$(find dist -mindepth 2 -maxdepth 2 -type d -path "dist/${TARGET}-*/${TARGET}-update-*" | sort | head -n1)
@@ -354,6 +342,7 @@ jobs:
             --budget "$budget" --target "$TARGET" "${growth_args[@]}" \
             --baseline "size-baseline/size-$TARGET.json" \
             --baseline-note "${BASELINE_NOTE:-nothing (no earlier build to compare with)}" \
+            "${warning_args[@]}" \
             --out-json "size-$TARGET.json" --out-md "size-report.md" || status=$?
           cat size-report.md >> "$GITHUB_STEP_SUMMARY"
           exit $status
