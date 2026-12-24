@@ -474,7 +474,7 @@ def _validate_app_imports(target, source, env):
         env["SDK_DEFINITION"].path, load_version_only=False
     )
     app_syms = set()
-    with open(target[0].path, "rt") as f:
+    with open(target[0].path) as f:
         for line in f:
             app_syms.add(line.split()[0])
     unresolved_syms = app_syms - sdk_snapshot.valid_names
@@ -536,7 +536,7 @@ def _app_api_table_syms(env, header):
         cached = _APP_API_TABLE_SYMS_CACHE.get(key)
         if cached is not None:
             return cached
-        with open(path, "rt") as f:
+        with open(path) as f:
             text = f.read()
         syms = tuple(re.findall(r"API_(?:METHOD|VARIABLE)\(\s*(\w+)", text))
         _APP_API_TABLE_SYMS_CACHE[key] = syms

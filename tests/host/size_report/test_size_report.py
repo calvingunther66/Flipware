@@ -458,6 +458,55 @@ class CommandLine(unittest.TestCase):
             with open(md) as f:
                 self.assertIn("below the minimum", f.read())
 
+    def test_baseline_warning_and_non_exact_fallback_gating(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, base_json, _ = self.run_cli(d, text=800_000)
+            self.assertEqual(code, 0)
+            warning = (
+                "Non-exact baseline: fallback dev build `12345678` (run `999`); "
+                "`max_growth_bytes` was skipped while `min_free_flash_bytes` remains enforced."
+            )
+            # With fallback (--growth-allowed + --baseline-warning), >512 B growth passes
+            # and the report keeps MARKER on line 1 while displaying the warning.
+            code, _, out_md = self.run_cli(
+                d,
+                [
+                    "--baseline",
+                    base_json,
+                    "--baseline-note",
+                    "fallback dev build 12345678 (run 999)",
+                    "--baseline-warning",
+                    warning,
+                    "--growth-allowed",
+                ],
+                text=800_700,
+            )
+            self.assertEqual(code, 0)
+            with open(out_md) as f:
+                md = f.read()
+            self.assertEqual(md.splitlines()[0], size_report.MARKER)
+            self.assertIn(f"> **Warning:** {warning}", md)
+            self.assertIn("fallback dev build 12345678 (run 999)", md)
+            # min_free_flash_bytes is STILL enforced even with fallback --growth-allowed
+            code, _, out_md = self.run_cli(
+                d,
+                [
+                    "--baseline",
+                    base_json,
+                    "--baseline-note",
+                    "fallback dev build 12345678 (run 999)",
+                    "--baseline-warning",
+                    warning,
+                    "--growth-allowed",
+                ],
+                text=(RADIO - FLASH) - 70_000 - 900 - 500,
+            )
+            self.assertEqual(code, 1)
+            with open(out_md) as f:
+                md = f.read()
+            self.assertIn("below the minimum", md)
+            self.assertIn(f"> **Warning:** {warning}", md)
+
     def test_module_slot_reservation_and_slot_reporting(self):
         with tempfile.TemporaryDirectory() as d:
             elf = os.path.join(d, "fw.elf")

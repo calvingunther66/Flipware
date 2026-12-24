@@ -147,7 +147,7 @@ static void battery_info_draw_callback(Canvas* canvas, void* context) {
     BatteryInfoModel* model = context;
 
     canvas_clear(canvas);
-    if(model->detail && !model->alt) {
+    if(model->detail) {
         canvas_set_color(canvas, ColorBlack);
         draw_detail(canvas, model);
         return;
@@ -162,13 +162,13 @@ static void battery_info_draw_callback(Canvas* canvas, void* context) {
 
     snprintf(batt_level, sizeof(batt_level), "%lu%%", (uint32_t)model->charge);
     if(locale_get_measurement_unit() == LocaleMeasurementUnitsMetric) {
-        snprintf(temperature, sizeof(temperature), "%lu C", (uint32_t)model->gauge_temperature);
+        snprintf(temperature, sizeof(temperature), "%ld C", (int32_t)model->gauge_temperature);
     } else {
         snprintf(
             temperature,
             sizeof(temperature),
-            "%lu F",
-            (uint32_t)locale_celsius_to_fahrenheit(model->gauge_temperature));
+            "%ld F",
+            (int32_t)locale_celsius_to_fahrenheit(model->gauge_temperature));
     }
     snprintf(
         voltage,
@@ -178,7 +178,7 @@ static void battery_info_draw_callback(Canvas* canvas, void* context) {
         (uint32_t)(model->gauge_voltage * 10) % 10UL);
     snprintf(health, sizeof(health), "%d%%", model->health);
 
-    int h = model->alt ? 28 : 42;
+    int h = model->alt ? 27 : 42;
     draw_stat(canvas, 8, h, &I_Battery_16x16, batt_level);
     draw_stat(canvas, 40, h, &I_Temperature_16x16, temperature);
     draw_stat(canvas, 72, h, &I_Voltage_16x16, voltage);
@@ -191,7 +191,12 @@ static void battery_info_draw_callback(Canvas* canvas, void* context) {
         uint32_t sec = furi_get_tick() / furi_kernel_get_tick_frequency();
         snprintf(
             uptime, sizeof(uptime), "%02luh%02lum%02lus", sec / 3600, sec / 60 % 60, sec % 60);
-        canvas_draw_str_aligned(canvas, 64, 61, AlignCenter, AlignBottom, uptime);
+        canvas_set_font(canvas, FontBatteryPercent);
+        canvas_draw_str_aligned(canvas, 64, 56, AlignCenter, AlignBottom, uptime);
+        canvas_set_font(canvas, FontSecondary);
+        canvas_draw_str_aligned(canvas, 64, 64, AlignCenter, AlignBottom, "OK: details");
+    } else {
+        canvas_draw_str_aligned(canvas, 26, 42, AlignCenter, AlignBottom, "OK: details");
     }
 }
 
@@ -201,10 +206,7 @@ static bool battery_info_input_callback(InputEvent* event, void* context) {
 
     BatteryInfo* battery_info = context;
 
-    bool about_battery;
-    with_view_model(
-        battery_info->view, BatteryInfoModel * model, { about_battery = model->alt; }, false);
-    if(!about_battery && event->type == InputTypeShort &&
+    if(event->type == InputTypeShort &&
        (event->key == InputKeyOk || event->key == InputKeyUp || event->key == InputKeyDown)) {
         with_view_model(
             battery_info->view,
@@ -213,6 +215,10 @@ static bool battery_info_input_callback(InputEvent* event, void* context) {
             true);
         return true;
     }
+
+    bool about_battery;
+    with_view_model(
+        battery_info->view, BatteryInfoModel * model, { about_battery = model->alt; }, false);
     if(about_battery && event->type == InputTypeShort) {
         if(event->key == InputKeyLeft) {
             event->key = InputKeyBack;

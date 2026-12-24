@@ -2823,6 +2823,20 @@ dialog.modal.dfu-repair-modal {
 }
 .dfu-modal-actions {
   flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+}
+.dfu-modal-actions-end {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+#dfu-log-status {
+  color: var(--muted);
+}
+#dfu-log-status:empty {
+  display: none;
 }
 .editor-header {
   flex-shrink: 0;
@@ -3924,8 +3938,10 @@ table.keys td:first-child {
   position: absolute;
   inset: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 16px;
   padding: 20px;
   text-align: center;
   background: rgba(216, 220, 200, 0.92);
@@ -3939,7 +3955,47 @@ table.keys td:first-child {
 
 .vgm-overlay p {
   margin: 0;
-  max-width: 360px;
+  max-width: 440px;
+}
+
+.vgm-overlay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.vgm-overlay-actions[hidden] {
+  display: none;
+}
+
+.vgm-overlay-actions .btn-sm.primary {
+  background: #1c1c1a;
+  color: #f8f7f3;
+  border-color: #1c1c1a;
+}
+
+.vgm-overlay-actions .btn-sm.primary:hover:not(:disabled) {
+  background: #2f2f2c;
+  border-color: #2f2f2c;
+}
+
+.vgm-overlay-actions .btn-sm:focus-visible,
+.vgm-overlay-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.vgm-overlay-link {
+  color: #1c1c1a;
+  font: 500 12px / 1.4 var(--mono);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.vgm-overlay-link:hover {
+  color: #000000;
 }
 
 .vgm-footer-bar {
@@ -4856,6 +4912,25 @@ dialog.modal.app-detail-modal {
   flex-direction: column;
 }
 
+.cli-history-list:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.cli-history-note {
+  margin: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.cli-history-note[hidden] {
+  display: none;
+}
+
 .cli-history-empty {
   margin: 0;
   padding: 12px 14px;
@@ -4864,6 +4939,7 @@ dialog.modal.app-detail-modal {
 }
 
 .cli-history-item {
+  flex-shrink: 0;
   width: 100%;
   text-align: left;
   padding: 8px 14px;
@@ -5139,6 +5215,28 @@ dialog.modal.app-detail-modal {
   .lcd-overlay {
     background-color: Canvas;
     color: CanvasText;
+  }
+
+  .flipper-screen {
+    background-color: Canvas;
+    border: 1px solid CanvasText;
+  }
+
+  .flipper-screen canvas {
+    forced-color-adjust: none;
+    background-color: Canvas;
+    border: 1px solid CanvasText;
+  }
+
+  .flipper-screen .overlay {
+    background-color: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  .flipper-screen .overlay .btn:focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 3px;
   }
 }
 
@@ -6623,6 +6721,11 @@ dialog.modal.app-detail-modal {
   border: 1px solid var(--line);
   border-radius: 10px;
   overflow: auto;
+}
+
+.paint-stage:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .paint-bezel {

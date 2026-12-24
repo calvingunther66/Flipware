@@ -2,26 +2,6 @@ import heatshrink2
 import argparse
 import os
 
-
-def padded_hex(i, l):
-    given_int = i
-    given_len = l
-
-    hex_result = hex(given_int)[2:]  # remove '0x' from beginning of str
-    num_hex_chars = len(hex_result)
-    extra_zeros = "0" * (given_len - num_hex_chars)  # may not get used..
-
-    return (
-        "0x" + hex_result
-        if num_hex_chars == given_len
-        else (
-            "?" * given_len
-            if num_hex_chars > given_len
-            else "0x" + extra_zeros + hex_result if num_hex_chars < given_len else None
-        )
-    )
-
-
 parser = argparse.ArgumentParser(
     description="Turn cooked Flipper .bm files back into .xbm"
 )
@@ -70,7 +50,7 @@ data_decoded_str = heatshrink2.decompress(unpad, window_sz2=8, lookahead_sz2=4)
 # turn it back into xbm
 
 b = list(data_decoded_str)
-c = ", ".join(padded_hex(my_int, 2) for my_int in b)
+c = ", ".join(f"0x{my_int:02x}" for my_int in b)
 
 width_out = "#define " + filename + "_width " + str(imageWidth) + "\n"
 height_out = "#define " + filename + "_height " + str(imageHeight) + "\n"

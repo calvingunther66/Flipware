@@ -8,20 +8,15 @@
 
 #define TAG "JsMath"
 
-static void ret_bad_args(struct mjs* mjs, const char* error) {
-    mjs_prepend_errorf(mjs, MJS_BAD_ARGS_ERROR, "%s", error);
-    mjs_return(mjs, MJS_UNDEFINED);
-}
-
 static bool check_args(struct mjs* mjs, size_t count) {
     size_t num_args = mjs_nargs(mjs);
     if(num_args != count) {
-        ret_bad_args(mjs, "Wrong argument count");
+        js_ret_bad_args(mjs, "Wrong argument count");
         return false;
     }
     for(size_t i = 0; i < count; i++) {
         if(!mjs_is_number(mjs_arg(mjs, i))) {
-            ret_bad_args(mjs, "Wrong argument type");
+            js_ret_bad_args(mjs, "Wrong argument type");
             return false;
         }
     }
@@ -58,7 +53,7 @@ void js_math_acos(struct mjs* mjs) {
 
     double x = mjs_get_double(mjs, mjs_arg(mjs, 0));
     if(x < (double)-1. || x > (double)1.) {
-        ret_bad_args(mjs, "Invalid input value for math.acos");
+        js_ret_bad_args(mjs, "Invalid input value for math.acos");
         return;
     }
 
@@ -72,7 +67,7 @@ void js_math_acosh(struct mjs* mjs) {
 
     double x = mjs_get_double(mjs, mjs_arg(mjs, 0));
     if(x < (double)1.) {
-        ret_bad_args(mjs, "Invalid input value for math.acosh");
+        js_ret_bad_args(mjs, "Invalid input value for math.acosh");
         return;
     }
 
@@ -127,7 +122,7 @@ void js_math_atanh(struct mjs* mjs) {
 
     double x = mjs_get_double(mjs, mjs_arg(mjs, 0));
     if(x < (double)-1. || x > (double)1.) {
-        ret_bad_args(mjs, "Invalid input value for math.atanh");
+        js_ret_bad_args(mjs, "Invalid input value for math.atanh");
         return;
     }
 
@@ -205,7 +200,7 @@ void js_math_log(struct mjs* mjs) {
 
     double x = mjs_get_double(mjs, mjs_arg(mjs, 0));
     if(x <= 0) {
-        ret_bad_args(mjs, "Invalid input value for math.log");
+        js_ret_bad_args(mjs, "Invalid input value for math.log");
         return;
     }
 
@@ -288,7 +283,7 @@ void js_math_sqrt(struct mjs* mjs) {
 
     double x = mjs_get_double(mjs, mjs_arg(mjs, 0));
     if(x < (double)0.) {
-        ret_bad_args(mjs, "Invalid input value for math.sqrt");
+        js_ret_bad_args(mjs, "Invalid input value for math.sqrt");
         return;
     }
 

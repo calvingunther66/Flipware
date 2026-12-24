@@ -16,7 +16,7 @@ Optional staged-file hooks are configured in `.pre-commit-config.yaml`:
 pre-commit install
 ```
 
-This installs both `pre-commit` (offline Python formatting with `black`, Python lint with `ruff`, C/C++ lint, image lint, `actionlint`, `shellcheck`, API docs checks, JS SDK `tsc` typechecking, and website Biome lint/format checks) and `pre-push` (network-dependent support link checks) hooks. The JS SDK `tsc` and website Biome hooks require installing website dependencies once (`npm --prefix website ci`). To run all commit-stage hooks across the repository:
+This installs both `pre-commit` (offline Python formatting with `black`, Python lint with `ruff`, C/C++ lint, image lint, `actionlint`, `shellcheck`, API docs checks, JS SDK `tsc` typechecking, website Biome lint/format checks, and website generated docs freshness checks) and `pre-push` (network-dependent support link checks) hooks. The JS SDK `tsc` and website Biome hooks require installing website dependencies once (`npm --prefix website ci`); the website generated docs freshness hook only requires `npm` on `PATH`. To run all commit-stage hooks across the repository:
 
 ```bash
 pre-commit run --all-files
@@ -24,7 +24,7 @@ pre-commit run --all-files
 
 ## Lint and Formatting Commands
 
-Run these before committing and pushing (they match `.github/workflows/lint.yml` and `.github/workflows/website.yml`):
+Run these before committing and pushing (they match `.github/workflows/lint.yml` and the lint/format steps in `.github/workflows/website.yml`):
 
 ```bash
 ./fbt format_all                         # Auto-format C/C++, Python (black), and 1-bit PNG assets
@@ -33,7 +33,7 @@ ruff check --target-version py311 \
   --select UP006,UP007,UP008,UP024,UP035,UP045,DTZ003,DTZ004,W605,F401,F841 \
   --exclude 'scripts/debug/PyCortexMDebug/**' \
   --exclude 'scripts/debug/FreeRTOS/**' \
-  scripts site_scons .github/workflow_data  # Check Python deprecations and unused code (ruff)
+  scripts site_scons .github/workflow_data tests/host website/demo fbt_options.py  # Check Python deprecations and unused code (ruff)
 actionlint                               # Lint GitHub Actions workflows (with shellcheck on PATH)
 git ls-files -z -- fbt '*.sh' ':!applications/external/**' ':!lib/**' | xargs -0 shellcheck -S style
 python3 scripts/check_api_docs.py        # Verify compatibility docs match targets/f7/api_symbols.csv
@@ -48,13 +48,28 @@ Individual targets are also available: `./fbt lint`, `./fbt format`, `./fbt lint
 
 Do not reformat or lint third-party code under `applications/external/` or `*/lib/` directories excluded by `SConstruct` and `scripts/lint.py`.
 
-## Host Tests
+## Website Checks and Tests
 
-Host-side tests live in `tests/host/` and run under AddressSanitizer and UndefinedBehaviorSanitizer (matching `.github/workflows/host-tests.yml`):
+Run these when modifying `website/`, `documentation/`, or `assets/protobuf` (matching `.github/workflows/website.yml`):
 
 ```bash
-./fbt test_host     # Run all host tests via fbt
-tests/host/run.sh   # Run all host tests directly without the fbt toolchain
+git submodule update --init --depth 1 assets/protobuf  # Required for website tests (.proto files)
+npm --prefix website ci                                # Install website dependencies (once)
+npm --prefix website run build:docs                    # Regenerate static docs in website/public/docs/
+git status --porcelain -- website/public/docs          # Must produce no output (generated docs up to date)
+npm --prefix website test                              # Run all website tests
+npm --prefix website/demo test                         # Run demo Worker and WebSocket server tests
+```
+
+`npm --prefix website/demo test` runs Python `unittest` tests that require the `websockets` package on `PATH` (for example, install it in a virtual environment with `python3 -m venv /tmp/venv && /tmp/venv/bin/pip install websockets` and run `PATH=/tmp/venv/bin:$PATH npm --prefix website/demo test`).
+
+## Host Tests
+
+Host-side tests live in `tests/host/` and run under AddressSanitizer and UndefinedBehaviorSanitizer (matching `.github/workflows/host-tests.yml`). Local runs require a Python 3 interpreter with `cryptography`, `fido2`, `Pillow`, and `heatshrink2` installed (passed via `PYTHON`):
+
+```bash
+./fbt test_host                                    # Run all host tests via fbt
+PYTHON=/path/to/venv/bin/python tests/host/run.sh  # Run all host tests directly without the fbt toolchain
 ```
 
 ## Building Firmware
@@ -76,6 +91,13 @@ CI builds the `f7` target with `DEBUG=0 COMPACT=1`:
 ```
 
 Always pass `DEBUG=0 COMPACT=1` when comparing firmware flash/RAM sizes against CI.
+
+Additional CI firmware build targets:
+
+```bash
+./fbt TARGET_HW=7 FIRMWARE_APP_SET=unit_tests updater_package                          # On-device unit tests firmware (.github/workflows/unit-tests-build.yml)
+./fbt TARGET_HW=7 SKIP_EXTERNAL=1 --extra-ext-apps=zerofido COMPACT=1 DEBUG=0 fap_zerofido  # ZeroFIDO .fap for f7 (.github/workflows/zerofido.yml)
+```
 
 ## API Symbol Rules
 

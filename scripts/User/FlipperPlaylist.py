@@ -1,11 +1,13 @@
 # Flipper Zero SUB-GHZ Playlist Generator
 import os
-import pip
 
 try:
     from easygui import diropenbox
 except ImportError:
-    pip.main(["Install"], "easygui")
+    import subprocess
+    import sys
+
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "easygui"])
     from easygui import diropenbox
 
 

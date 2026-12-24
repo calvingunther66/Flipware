@@ -4443,7 +4443,9 @@ test("/update/ DFU repair aborts before erasing on SHA-256 mismatch and handles 
     "SecurityError driver guidance",
   );
   assert.equal($sec("dfu-fallback-help").hidden, false);
-  assert.equal($sec("dfu-retry").hidden, false);
+  assert.equal($sec("dfu-retry"), null, "duplicate #dfu-retry button is removed");
+  assert.equal($sec("dfu-start").textContent, "Retry DFU Repair");
+  assert.equal($sec("dfu-start").disabled, false);
 
   // 3. SHA-256 mismatch aborts BEFORE opening or erasing any flash sector
   const dfuBytes = buildSampleDfuBytes();
@@ -4492,7 +4494,318 @@ test("/update/ DFU repair aborts before erasing on SHA-256 mismatch and handles 
     "checksum mismatch reported",
   );
   assert.equal(fakeUsb.erased.length, 0, "aborted before erasing any flash sector");
-  assert.equal($badSha("dfu-retry").hidden, false);
+  assert.equal($badSha("dfu-retry"), null, "duplicate #dfu-retry button is removed");
+  assert.equal($badSha("dfu-start").textContent, "Retry DFU Repair");
+  assert.equal($badSha("dfu-start").disabled, false);
+});
+
+test("/update/ first-time DFU reconnect via modal Connect Flipper and Step 2 Connect preserves radio and SD database handoff", async () => {
+  const dfuBytes = buildSampleDfuBytes();
+  const dfuSha = createHash("sha256").update(dfuBytes).digest("hex");
+  const dfuName = "flipper-z-f7-full-flpw-dfu-first.dfu";
+  const pkgName = "flipper-z-f7-update-flpw-dfu-first.tgz";
+  const releases = [
+    {
+      tag: "flpw-dfu-first",
+      name: "flpw-dfu-first",
+      prerelease: false,
+      channel: "release",
+      date: "2026-12-07T00:00:00Z",
+      package: { name: pkgName, size: 1024 },
+      dfu: { name: dfuName, size: dfuBytes.length },
+      hasSums: true,
+    },
+  ];
+  const customFetchHandler = (url) => {
+    if (url === `/api/download/flpw-dfu-first/${dfuName}`) {
+      return new Response(dfuBytes, { headers: { "content-length": String(dfuBytes.length) } });
+    }
+    if (url === "/api/download/flpw-dfu-first/SHA256SUMS") {
+      return new Response(`${dfuSha}  ${dfuName}\n`);
+    }
+    return null;
+  };
+
+  // 1. Click "Connect Flipper" inside #dfu-repair-dialog when getPorts() is empty (first-time user)
+  {
+    const fakeUsb = createFakeWebUsbDfuDevice();
+    const { $, proto } = await openPage({
+      releases,
+      usb: {
+        async getDevices() {
+          return [];
+        },
+        async requestDevice() {
+          return fakeUsb.device;
+        },
+      },
+      pollConfig: { intervalMs: 25, timeoutMs: 5000 },
+      getPorts: () => [],
+      requestPort: () => fakePort(new MockFlipper(proto, { radioAlive: false })),
+      customFetchHandler,
+    });
+
+    await until(() => $("release").value === "flpw-dfu-first", "releases loaded");
+    $("repair-dfu").click();
+    assert.equal($("dfu-start").textContent, "Connect DFU & Repair");
+    $("dfu-start").click();
+    await until(() => fakeUsb.hasLeft(), "DFU flash + leave completed");
+
+    await until(
+      () => $("dfu-start").textContent === "Connect Flipper" && $("dfu-start").disabled === false,
+      "modal primary button switched to enabled Connect Flipper",
+    );
+    assert.equal($("stop-wait").hidden, false, "background polling runs alongside Connect Flipper");
+    assert.equal(
+      $("install-status").querySelector("button")?.textContent,
+      "Connect Flipper",
+      "#install-status also offers Connect Flipper button",
+    );
+
+    $("dfu-start").click();
+    await until(
+      () =>
+        $("device").hidden === false &&
+        !$("dfu-repair-dialog").hasAttribute("open") &&
+        /wireless radio stack is stopped/i.test($("install-status").textContent),
+      "Connect Flipper closed modal and triggered radio recovery handoff",
+    );
+    assert.equal($("install-status").querySelector("button")?.textContent, "Run .tgz update");
+  }
+
+  // 2. Manual Step 2 "Connect" after DFU flash preserves databasesPresent === false handoff
+  {
+    const fakeUsb = createFakeWebUsbDfuDevice();
+    const { $, proto } = await openPage({
+      releases,
+      usb: {
+        async getDevices() {
+          return [];
+        },
+        async requestDevice() {
+          return fakeUsb.device;
+        },
+      },
+      pollConfig: { intervalMs: 25, timeoutMs: 5000 },
+      getPorts: () => [],
+      requestPort: () =>
+        fakePort(
+          new MockFlipper(proto, { radioAlive: true, extFiles: [{ type: 1, name: "apps" }] }),
+        ),
+      customFetchHandler,
+    });
+
+    await until(() => $("release").value === "flpw-dfu-first", "releases loaded 2");
+    $("repair-dfu").click();
+    $("dfu-start").click();
+    await until(
+      () => $("dfu-start").textContent === "Connect Flipper" && $("dfu-start").disabled === false,
+      "post-DFU wait ready",
+    );
+
+    // User closes modal and clicks Step 2 Connect manually
+    $("dfu-close").click();
+    assert.ok(!$("dfu-repair-dialog").hasAttribute("open"));
+    $("connect").click();
+    await until(
+      () =>
+        $("device").hidden === false &&
+        /SD card databases are missing/i.test($("install-status").textContent),
+      "manual Step 2 Connect triggered missing databases handoff",
+    );
+    assert.equal($("install-status").querySelector("button")?.textContent, "Run .tgz update");
+  }
+});
+
+test("/update/ DFU post-reboot timeout guides clicking Connect Flipper before qFlipper Core2 FUS recovery", async () => {
+  const dfuBytes = buildSampleDfuBytes();
+  const dfuSha = createHash("sha256").update(dfuBytes).digest("hex");
+  const dfuName = "flipper-z-f7-full-flpw-dfu-to.dfu";
+  const fakeUsb = createFakeWebUsbDfuDevice();
+
+  const { $, proto } = await openPage({
+    releases: [
+      {
+        tag: "flpw-dfu-to",
+        name: "flpw-dfu-to",
+        prerelease: false,
+        channel: "release",
+        date: "2026-12-07T00:00:00Z",
+        package: { name: "flipper-z-f7-update-flpw-dfu-to.tgz", size: 1024 },
+        dfu: { name: dfuName, size: dfuBytes.length },
+        hasSums: true,
+      },
+    ],
+    usb: {
+      async getDevices() {
+        return [];
+      },
+      async requestDevice() {
+        return fakeUsb.device;
+      },
+    },
+    pollConfig: { intervalMs: 10, timeoutMs: 40 },
+    getPorts: () => [],
+    requestPort: () => fakePort(new MockFlipper(proto, { radioAlive: false })),
+    customFetchHandler: (url) => {
+      if (url === `/api/download/flpw-dfu-to/${dfuName}`) {
+        return new Response(dfuBytes, { headers: { "content-length": String(dfuBytes.length) } });
+      }
+      if (url === "/api/download/flpw-dfu-to/SHA256SUMS") {
+        return new Response(`${dfuSha}  ${dfuName}\n`);
+      }
+      return null;
+    },
+  });
+
+  await until(() => $("release").value === "flpw-dfu-to", "releases loaded");
+  $("repair-dfu").click();
+  $("dfu-start").click();
+  await until(
+    () => /timed out/i.test($("dfu-status").textContent),
+    "post-DFU polling timed out cleanly",
+  );
+
+  assert.match(
+    $("dfu-status").textContent,
+    /on its desktop.*click Connect Flipper.*qFlipper/is,
+    "dfu-status guides clicking Connect Flipper on desktop before qFlipper Core2 FUS",
+  );
+  assert.match(
+    $("install-status").textContent,
+    /on its desktop.*click Connect Flipper.*qFlipper/is,
+    "install-status guides clicking Connect Flipper on desktop before qFlipper Core2 FUS",
+  );
+  assert.equal($("dfu-start").textContent, "Connect Flipper");
+  assert.equal($("dfu-start").disabled, false);
+  assert.equal($("install-status").querySelector("button")?.textContent, "Connect Flipper");
+
+  // Clicking Connect Flipper even after timeout still runs the post-DFU handoff
+  $("dfu-start").click();
+  await until(
+    () =>
+      !$("dfu-repair-dialog").hasAttribute("open") &&
+      /wireless radio stack is stopped/i.test($("install-status").textContent),
+    "post-timeout Connect Flipper completes radio handoff",
+  );
+});
+
+test("/update/ DFU error clears stale dfuSelectedDevice and reopens WebUSB chooser on Retry DFU Repair", async () => {
+  const dfuBytes = buildSampleDfuBytes();
+  const dfuSha = createHash("sha256").update(dfuBytes).digest("hex");
+  const dfuName = "flipper-z-f7-full-flpw-dfu-retry.dfu";
+
+  const staleUsb = createFakeWebUsbDfuDevice();
+  staleUsb.device.claimInterface = async () => {
+    const err = new Error("Unable to claim interface");
+    err.name = "NetworkError";
+    throw err;
+  };
+  const freshUsb = createFakeWebUsbDfuDevice();
+  let requestCalls = 0;
+
+  const { $ } = await openPage({
+    releases: [
+      {
+        tag: "flpw-dfu-retry",
+        name: "flpw-dfu-retry",
+        prerelease: false,
+        channel: "release",
+        date: "2026-12-07T00:00:00Z",
+        package: { name: "flipper-z-f7-update-flpw-dfu-retry.tgz", size: 1024 },
+        dfu: { name: dfuName, size: dfuBytes.length },
+        hasSums: true,
+      },
+    ],
+    usb: {
+      async getDevices() {
+        return [staleUsb.device];
+      },
+      async requestDevice() {
+        requestCalls++;
+        return freshUsb.device;
+      },
+    },
+    pollConfig: { intervalMs: 50, timeoutMs: 5000 },
+    getPorts: () => [],
+    customFetchHandler: (url) => {
+      if (url === `/api/download/flpw-dfu-retry/${dfuName}`) {
+        return new Response(dfuBytes, { headers: { "content-length": String(dfuBytes.length) } });
+      }
+      if (url === "/api/download/flpw-dfu-retry/SHA256SUMS") {
+        return new Response(`${dfuSha}  ${dfuName}\n`);
+      }
+      return null;
+    },
+  });
+
+  await until(
+    () => $("release").value === "flpw-dfu-retry" && $("dfu-detected-banner").hidden === false,
+    "known DFU detected",
+  );
+
+  // First attempt uses staleUsb from banner -> fails to claim interface
+  $("dfu-detected-action").click();
+  await until(
+    () => $("dfu-start").textContent === "Retry DFU Repair" && $("dfu-start").disabled === false,
+    "error transitions single primary button to Retry DFU Repair",
+  );
+  assert.equal(requestCalls, 0, "first attempt used detected device without chooser");
+  assert.equal(
+    $("dfu-repair-dialog").querySelectorAll(".dfu-modal-actions .primary").length,
+    1,
+    "exactly one primary action button in DFU modal",
+  );
+
+  // Retry must reopen WebUSB chooser and use freshUsb instead of staleUsb
+  $("dfu-start").click();
+  await until(() => freshUsb.hasLeft(), "retry flashed fresh WebUSB device");
+  assert.equal(requestCalls, 1, "Retry DFU Repair reopened WebUSB chooser");
+});
+
+test("/update/ opening #dfu-repair-dialog from #radio-hint-repair while connected offers inline Reboot into DFU mode", async () => {
+  const { $, flipper, proto } = await openPage({
+    flipper: undefined,
+    usb: {
+      async getDevices() {
+        return [];
+      },
+      async requestDevice() {
+        return createFakeWebUsbDfuDevice().device;
+      },
+    },
+    requestPort: () => fakePort(new MockFlipper(proto, { radioAlive: false })),
+  });
+
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+  $("connect").click();
+  await until(() => $("radio-hint").hidden === false, "radio-hint visible for corrupt radio");
+
+  $("radio-hint-repair").click();
+  assert.ok($("dfu-repair-dialog").hasAttribute("open"), "DFU modal opened");
+  assert.equal($("dfu-start").textContent, "Reboot into DFU mode");
+  assert.equal($("dfu-start").disabled, false);
+  assert.doesNotMatch(
+    $("dfu-status").textContent,
+    /Device maintenance/i,
+    "does not point to blocked Device maintenance drawer",
+  );
+
+  // Click inline Reboot into DFU mode -> reboots without closing modal and updates button label
+  $("dfu-start").click();
+  await until(
+    () =>
+      $("dfu-start").textContent === "Connect DFU & Repair" &&
+      $("dfu-start").disabled === false &&
+      $("device").hidden === true,
+    "inline Reboot into DFU mode disconnected serial and updated primary button",
+  );
+  assert.ok(
+    $("dfu-repair-dialog").hasAttribute("open"),
+    "modal remained open during inline DFU reboot",
+  );
+  assert.match($("dfu-status").textContent, /rebooted into DFU mode/i);
+  assert.equal(flipper.rebooted, null, "used the connected radioAlive=false session");
 });
 
 test("desktop Web Serial ?url= hides #release-pick, shows custom URL panel, resets in one click, and clears on local file switch", async () => {
@@ -5219,4 +5532,81 @@ test("/update/ #recheck-sd, #maint-backup, and #install preserve focus with aria
   await until(() => !$("stop-wait").hidden, "install entered post-reboot polling");
   assert.notEqual(doc.activeElement, doc.body, "focus does not drop to body after install");
   $("stop-wait").click();
+});
+
+test("/update/ DFU repair modal announces log downloads and manages #dfu-log-status lifecycle", async () => {
+  const { $, window } = await openPage();
+  const doc = window.document;
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  URL.createObjectURL = () => `blob:dfu-log-${downloads.length + 1}`;
+  URL.revokeObjectURL = () => {};
+
+  const origCreateElement = doc.createElement.bind(doc);
+  doc.createElement = (tag, ...rest) => {
+    const el = origCreateElement(tag, ...rest);
+    if (String(tag).toLowerCase() === "a") {
+      el.click = () => {
+        downloads.push({ href: el.href, download: el.download });
+      };
+    }
+    return el;
+  };
+
+  try {
+    const dialog = $("dfu-repair-dialog");
+    const dfuLogStatus = $("dfu-log-status");
+    assert.ok(dfuLogStatus, "#dfu-log-status exists inside #dfu-repair-dialog");
+    assert.ok(dfuLogStatus.classList.contains("small"));
+    assert.equal(dfuLogStatus.getAttribute("role"), null, "#dfu-log-status omits role=status");
+    assert.equal(dfuLogStatus.getAttribute("aria-live"), null, "#dfu-log-status omits aria-live");
+
+    // Empty log and collapsed details.log
+    $("log").textContent = "";
+    assert.equal(doc.querySelector("details.log").open, false);
+
+    $("repair-dfu").click();
+    assert.ok(dialog.hasAttribute("open"));
+    assert.equal(dfuLogStatus.textContent, "");
+
+    await new Promise((r) => setTimeout(r, 70));
+    const modalPolite = dialog.querySelector('[data-a11y-announce="polite"]');
+    assert.ok(modalPolite, "modal polite live region mounted in #dfu-repair-dialog");
+
+    // First click with empty log
+    $("dfu-download-log").click();
+    assert.equal(downloads.length, 1);
+    assert.equal(downloads[0].download, "flipware-installer-log.txt");
+    assert.equal(dfuLogStatus.textContent, "Downloaded.");
+    assert.equal(modalPolite.textContent, "Downloaded flipware-installer-log.txt.");
+
+    // Consecutive click re-announces via { force: true }
+    $("dfu-download-log").click();
+    assert.equal(downloads.length, 2);
+    assert.equal(modalPolite.textContent, "", "consecutive click forces re-announcement");
+    await Promise.resolve();
+    assert.equal(modalPolite.textContent, "Downloaded flipware-installer-log.txt.");
+    assert.equal(dfuLogStatus.textContent, "Downloaded.");
+
+    // Closing clears #dfu-log-status
+    $("dfu-close").click();
+    assert.equal(dfuLogStatus.textContent, "");
+
+    // Reopening starts clean and announces again on click
+    $("repair-dfu").click();
+    assert.equal(dfuLogStatus.textContent, "");
+    await new Promise((r) => setTimeout(r, 70));
+    const reopenedModalPolite = dialog.querySelector('[data-a11y-announce="polite"]');
+    assert.ok(reopenedModalPolite, "modal polite live region remounted on reopen");
+
+    $("dfu-download-log").click();
+    assert.equal(dfuLogStatus.textContent, "Downloaded.");
+    assert.equal(reopenedModalPolite.textContent, "Downloaded flipware-installer-log.txt.");
+  } finally {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+  }
 });

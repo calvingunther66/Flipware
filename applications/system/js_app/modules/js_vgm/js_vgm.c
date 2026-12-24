@@ -23,7 +23,7 @@ static void js_vgm_get_pitch(struct mjs* mjs) {
         mjs_return(mjs, mjs_mk_number(mjs, imu_pitch_get(vgm->imu)));
     } else {
         FURI_LOG_T(TAG, "VGM not present.");
-        mjs_return(mjs, mjs_mk_undefined());
+        mjs_return(mjs, MJS_UNDEFINED);
     }
 }
 
@@ -36,7 +36,7 @@ static void js_vgm_get_roll(struct mjs* mjs) {
         mjs_return(mjs, mjs_mk_number(mjs, imu_roll_get(vgm->imu)));
     } else {
         FURI_LOG_T(TAG, "VGM not present.");
-        mjs_return(mjs, mjs_mk_undefined());
+        mjs_return(mjs, MJS_UNDEFINED);
     }
 }
 
@@ -49,7 +49,7 @@ static void js_vgm_get_yaw(struct mjs* mjs) {
         mjs_return(mjs, mjs_mk_number(mjs, imu_yaw_get(vgm->imu)));
     } else {
         FURI_LOG_T(TAG, "VGM not present.");
-        mjs_return(mjs, mjs_mk_undefined());
+        mjs_return(mjs, MJS_UNDEFINED);
     }
 }
 
@@ -91,7 +91,7 @@ static void js_vgm_delta_yaw(struct mjs* mjs) {
             MJS_BAD_ARGS_ERROR,
             "Invalid args. Pass (angle [, timeout]). Got %zu args.",
             num_args);
-        mjs_return(mjs, mjs_mk_undefined());
+        mjs_return(mjs, MJS_UNDEFINED);
         return;
     }
 
@@ -104,7 +104,7 @@ static void js_vgm_delta_yaw(struct mjs* mjs) {
     double angle = mjs_get_double(mjs, mjs_arg(mjs, 0));
     if(isnan(angle)) {
         mjs_prepend_errorf(mjs, MJS_TYPE_ERROR, "Invalid arg (angle).");
-        mjs_return(mjs, mjs_mk_undefined());
+        mjs_return(mjs, MJS_UNDEFINED);
         return;
     }
     uint32_t ms = (num_args == 2) ? mjs_get_int(mjs, mjs_arg(mjs, 1)) : 3000;

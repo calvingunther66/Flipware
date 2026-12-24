@@ -93,6 +93,14 @@ typedef enum {
         return ret_val;                                        \
     } while(0)
 
+/**
+ * @brief Prepends a bad-argument error and sets the JS return value to `undefined`
+ */
+static inline void js_ret_bad_args(struct mjs* mjs, const char* error) {
+    mjs_prepend_errorf(mjs, MJS_BAD_ARGS_ERROR, "%s", error);
+    mjs_return(mjs, MJS_UNDEFINED);
+}
+
 typedef struct JsModules JsModules;
 
 typedef void* (*JsModuleConstructor)(struct mjs* mjs, mjs_val_t* object, JsModules* modules);

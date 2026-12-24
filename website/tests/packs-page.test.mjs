@@ -218,9 +218,10 @@ test("without Web Serial: catalog loads, previews cycle, search/sort work, ZIP d
   const ids = [...$("packs-grid").querySelectorAll(".pack-card")].map((el) => el.dataset.packId);
   assert.deepEqual(ids, ["beta", "alpha"]);
 
-  // Search filters cards
+  // Search filters cards (debounced)
   $("pack-search").value = "cyberpunk";
   $("pack-search").dispatchEvent(new window.Event("input"));
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 1, "search filtered");
   assert.equal($("packs-grid").querySelectorAll(".pack-card").length, 1);
 });
 
@@ -1140,6 +1141,10 @@ test("filtering out active pack mid-transfer skips DOM writes safely and restore
   // Filter out alpha while transfer is active
   $("pack-search").value = "minimal";
   $("pack-search").dispatchEvent(new window.Event("input"));
+  await until(
+    () => window.document.querySelector('[data-pack-id="alpha"]') === null,
+    "alpha filtered out",
+  );
   assert.equal(
     window.document.querySelector('[data-pack-id="alpha"]'),
     null,
@@ -1154,6 +1159,10 @@ test("filtering out active pack mid-transfer skips DOM writes safely and restore
   // Clear filter and verify alpha restores with live 50% progress
   $("pack-search").value = "";
   $("pack-search").dispatchEvent(new window.Event("input"));
+  await until(
+    () => window.document.querySelector('[data-pack-id="alpha"] .pack-progress-label') !== null,
+    "alpha progress restored",
+  );
   const restoredLabel = window.document.querySelector(
     '[data-pack-id="alpha"] .pack-progress-label',
   );
@@ -1734,11 +1743,12 @@ test("/asset-packs/ renderCards restores focus on filtered action completion and
     "disconnect rebuild should restore focus to matching data-focus-key",
   );
 
-  // 3. Typing in #pack-search keeps focus on #pack-search during renderCards()
+  // 3. Typing in #pack-search keeps focus on #pack-search during debounced renderCards()
   const searchInput = $("pack-search");
   searchInput.focus();
   searchInput.value = "alpha";
   searchInput.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 1, "search rendered");
   assert.equal(
     window.document.activeElement,
     searchInput,
@@ -1855,6 +1865,10 @@ test("search typing and sort reuse cached card and preview nodes without recreat
       search.value = q;
       search.dispatchEvent(new window.Event("input"));
     }
+    await until(
+      () => $("packs-grid").querySelectorAll(".pack-card").length === 1,
+      "debounced search filtered to alpha",
+    );
     for (const r of observer.takeRecords()) {
       addedNodes.push(...r.addedNodes);
       removedNodes.push(...r.removedNodes);
@@ -1890,6 +1904,10 @@ test("search typing and sort reuse cached card and preview nodes without recreat
     // Clear search -> beta re-enters from cache without touching alpha
     search.value = "";
     search.dispatchEvent(new window.Event("input"));
+    await until(
+      () => $("packs-grid").querySelectorAll(".pack-card").length === 2,
+      "debounced search cleared",
+    );
     for (const r of observer.takeRecords()) {
       addedNodes.push(...r.addedNodes);
       removedNodes.push(...r.removedNodes);
@@ -2068,6 +2086,10 @@ test("cached card re-entering #packs-grid mid-transfer preserves node identity a
   // Detach alpha via search filter
   $("pack-search").value = "minimal";
   $("pack-search").dispatchEvent(new window.Event("input"));
+  await until(
+    () => window.document.querySelector('[data-pack-id="alpha"]') === null,
+    "alpha detached via search",
+  );
   assert.equal(window.document.querySelector('[data-pack-id="alpha"]'), null);
 
   // Advance to 50% while detached
@@ -2078,6 +2100,10 @@ test("cached card re-entering #packs-grid mid-transfer preserves node identity a
   // Clear filter -> cached alpha card re-enters and patches label, bar width, and aria-valuenow
   $("pack-search").value = "";
   $("pack-search").dispatchEvent(new window.Event("input"));
+  await until(
+    () => window.document.querySelector('[data-pack-id="alpha"]') !== null,
+    "alpha restored via search clear",
+  );
 
   const restoredCard = window.document.querySelector('[data-pack-id="alpha"]');
   assert.equal(restoredCard, alphaCard, "cached alpha card node reused on re-entry");
@@ -2497,4 +2523,213 @@ test("/asset-packs/ #cancel-queue-btn keeps focus with aria-disabled/aria-busy w
     "focus moves to active filter button or #pack-search when #cancel-queue-btn hides",
   );
   assert.notEqual(doc.activeElement, doc.body);
+});
+
+test("cached card patching uses O(1) cardCache lookup and preserves unchanged .pack-footer nodes across renderCards({ patchMounted: true })", async () => {
+  const { window, $ } = await openPage({
+    serial: true,
+    flipperOpts: { locked: true },
+  });
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog loaded");
+
+  const grid = $("packs-grid");
+  const alphaCard = window.document.querySelector('[data-pack-id="alpha"]');
+  const alphaFooter = alphaCard.querySelector(".pack-footer");
+  const alphaConnectBtn = alphaFooter.querySelector('[data-action="connect"]');
+  const alphaZipLink = alphaFooter.querySelector("a.btn");
+  const betaCard = window.document.querySelector('[data-pack-id="beta"]');
+  const betaFooter = betaCard.querySelector(".pack-footer");
+  const betaConnectBtn = betaFooter.querySelector('[data-action="connect"]');
+  assert.ok(alphaConnectBtn && alphaZipLink && betaConnectBtn);
+  assert.ok(alphaFooter.dataset.footerKey, "initial render sets footerKey");
+
+  // Track .pack-footer childList mutations while connect() fails and calls renderCards({ patchMounted: true })
+  let alphaFooterMutations = 0;
+  let betaFooterMutations = 0;
+  const alphaObs = new window.MutationObserver(() => alphaFooterMutations++);
+  const betaObs = new window.MutationObserver(() => betaFooterMutations++);
+  alphaObs.observe(alphaFooter, { childList: true });
+  betaObs.observe(betaFooter, { childList: true });
+
+  // Spy on grid.children reads during renderCards({ patchMounted: true }):
+  // findPackCard must hit cardCache without scanning grid.children per patched card.
+  const protoDesc = Object.getOwnPropertyDescriptor(window.Element.prototype, "children");
+  let childrenReads = 0;
+  Object.defineProperty(grid, "children", {
+    configurable: true,
+    get() {
+      childrenReads++;
+      return protoDesc.get.call(this);
+    },
+  });
+
+  // Override requestPort to throw an open error so connect() fails immediately
+  // and runs renderCards({ patchMounted: true }) with unchanged disconnected footer state.
+  const origRequestPort = globalThis.navigator.serial.requestPort;
+  globalThis.navigator.serial.requestPort = async () => ({
+    getInfo: () => USB_FILTER,
+    async open() {
+      throw new DOMException("Port busy", "NetworkError");
+    },
+    async close() {},
+  });
+
+  try {
+    $("connect").click();
+    await until(
+      () => $("connect-status").querySelector("button.btn-inline") !== null,
+      "connect error rendered",
+    );
+
+    await Promise.resolve();
+    assert.equal(
+      alphaFooter.querySelector('[data-action="connect"]'),
+      alphaConnectBtn,
+      "unchanged alpha Connect button keeps DOM node identity",
+    );
+    assert.equal(
+      alphaFooter.querySelector("a.btn"),
+      alphaZipLink,
+      "unchanged alpha ZIP link keeps DOM node identity",
+    );
+    assert.equal(
+      betaFooter.querySelector('[data-action="connect"]'),
+      betaConnectBtn,
+      "unchanged beta Connect button keeps DOM node identity",
+    );
+    assert.equal(
+      alphaFooterMutations,
+      0,
+      "alpha .pack-footer must not be torn down when unchanged",
+    );
+    assert.equal(betaFooterMutations, 0, "beta .pack-footer must not be torn down when unchanged");
+    // renderCards reads grid.children twice (removal loop + length === 0 check),
+    // never once per patched card inside findPackCard.
+    assert.ok(
+      childrenReads <= 2,
+      `expected O(1) cardCache lookup without per-card grid.children scans (got ${childrenReads} reads)`,
+    );
+
+    // Re-entering a cached card via search filter when footer inputs did not change also skips teardown
+    const search = $("pack-search");
+    search.value = "minimal";
+    search.dispatchEvent(new window.Event("input"));
+    await until(() => grid.querySelectorAll(".pack-card").length === 1, "alpha filtered out");
+    search.value = "";
+    search.dispatchEvent(new window.Event("input"));
+    await until(() => grid.querySelectorAll(".pack-card").length === 2, "alpha restored");
+    await Promise.resolve();
+    assert.equal(
+      alphaFooter.querySelector('[data-action="connect"]'),
+      alphaConnectBtn,
+      "re-mounted alpha card preserves unchanged Connect button node identity",
+    );
+    assert.equal(alphaFooterMutations, 0, "re-mounted alpha card skips unchanged footer rebuild");
+  } finally {
+    alphaObs.disconnect();
+    betaObs.disconnect();
+    delete grid.children;
+    globalThis.navigator.serial.requestPort = origRequestPort;
+  }
+});
+
+test("/asset-packs/ debounces #pack-search input, cancels pending timer on immediate sort or filter click, and keeps 300ms polite announcement delay", async () => {
+  const { window, $ } = await openPage({ serial: false });
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog loaded");
+
+  const grid = $("packs-grid");
+  let gridMutations = 0;
+  const observer = new window.MutationObserver(() => {
+    gridMutations++;
+  });
+  observer.observe(grid, { childList: true });
+
+  try {
+    // Rapid typing must coalesce into a single debounced DOM update after ~100ms
+    const search = $("pack-search");
+    search.focus();
+    for (const q of ["c", "cy", "cyb", "cyberpunk"]) {
+      search.value = q;
+      search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    }
+
+    // Immediately after typing, grid has not yet re-rendered and focus remains in search
+    assert.equal(
+      grid.querySelectorAll(".pack-card").length,
+      2,
+      "debounced search must not render synchronously",
+    );
+    assert.equal(gridMutations, 0);
+    assert.equal(window.document.activeElement, search);
+
+    // Wait for 100ms search debounce; grid updates once, polite announcement still pending (~200ms remaining)
+    await until(
+      () => grid.querySelectorAll(".pack-card").length === 1,
+      "coalesced search rendered",
+    );
+    await Promise.resolve();
+    assert.equal(gridMutations, 1, "rapid keystrokes must coalesce into a single grid mutation");
+    assert.equal(grid.querySelector(".pack-card")?.dataset.packId, "alpha");
+
+    const polite = $("a11y-announce-polite");
+    assert.ok(polite);
+    assert.equal(
+      polite.textContent,
+      "",
+      "polite announcement must still wait for total ~300ms delay",
+    );
+
+    await new Promise((r) => setTimeout(r, 250));
+    await until(() => /Showing 1 asset pack.*cyberpunk/i.test(polite.textContent), "announcement");
+    assert.match(polite.textContent, /Showing 1 asset pack.*cyberpunk/i);
+
+    // Typing and immediately changing #pack-sort must cancel the pending timer and render immediately
+    gridMutations = 0;
+    search.value = "";
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    $("pack-sort").value = "new-packs";
+    $("pack-sort").dispatchEvent(new window.Event("change", { bubbles: true }));
+    assert.deepEqual(
+      [...grid.querySelectorAll(".pack-card")].map((el) => el.dataset.packId),
+      ["beta", "alpha"],
+      "immediate sort change must render immediately using latest state.query",
+    );
+    await Promise.resolve();
+    const mutationsAfterSort = gridMutations;
+    assert.ok(mutationsAfterSort >= 1, "immediate sort change updated grid");
+
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(
+      gridMutations,
+      mutationsAfterSort,
+      "cancelled search timer after sort change must not trigger a second render",
+    );
+
+    // Typing and immediately clicking a .filter-btn must cancel the pending timer and render immediately
+    gridMutations = 0;
+    search.value = "minimal";
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    window.document.querySelector('.filter-btn[data-filter="all"]').click();
+    assert.deepEqual(
+      [...grid.querySelectorAll(".pack-card")].map((el) => el.dataset.packId),
+      ["beta"],
+      "immediate filter click must render immediately using latest state.query",
+    );
+    await Promise.resolve();
+    const mutationsAfterFilter = gridMutations;
+    assert.equal(
+      mutationsAfterFilter,
+      1,
+      "immediate filter click should produce one grid mutation",
+    );
+
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(
+      gridMutations,
+      mutationsAfterFilter,
+      "cancelled search timer after filter click must not trigger a second render",
+    );
+  } finally {
+    observer.disconnect();
+  }
 });

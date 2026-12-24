@@ -50,7 +50,7 @@ def _load_state_file(state_dir_node, filename: str) -> dict:
     if not os.path.exists(state_path):
         raise StopError(f"State file {state_path} not found")
 
-    with open(state_path, "r") as f:
+    with open(state_path) as f:
         return json.load(f)
 
 

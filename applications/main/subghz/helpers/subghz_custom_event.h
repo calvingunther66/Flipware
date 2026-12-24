@@ -80,6 +80,7 @@ typedef enum {
     SubGhzCustomEventNumberInputDone,
     SubGhzCustomEventNumberInputError,
     SubGhzCustomEventNumberInputRetry,
+    SubGhzCustomEventSignalSettingsSaveErrorDone,
 } SubGhzCustomEvent;
 
 typedef enum {
