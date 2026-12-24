@@ -22,6 +22,7 @@
 #include <nfc/protocols/slix/slix.h>
 #include <nfc/protocols/type_4_tag/type_4_tag.h>
 
+#include <stdint.h>
 #include <bit_lib.h>
 #include <toolbox/pretty_format.h>
 
@@ -165,14 +166,16 @@ static bool ndef_get(Ndef* ndef, size_t pos, size_t len, void* buf) {
 #if NDEF_PROTO == NDEF_PROTO_RAW
 
     // Using user-provided pointer, simply need to remap to it
-    if(pos + len > ndef->raw.size) return false;
+    if(pos > ndef->raw.size || len > ndef->raw.size - pos) return false;
+    if(len == 0) return true;
     memcpy(buf, ndef->raw.data + pos, len);
     return true;
 
 #elif NDEF_PROTO == NDEF_PROTO_UL
 
     // Memory space is contiguous, simply need to remap to data pointer
-    if(pos + len > ndef->ul.size) return false;
+    if(pos > ndef->ul.size || len > ndef->ul.size - pos) return false;
+    if(len == 0) return true;
     memcpy(buf, ndef->ul.start + pos, len);
     return true;
 
@@ -182,7 +185,8 @@ static bool ndef_get(Ndef* ndef, size_t pos, size_t len, void* buf) {
     // a position offset in data space, as if it were contiguous.
 
     // Start with a simple data space size check
-    if(pos + len > ndef->mfc.size) return false;
+    if(pos > ndef->mfc.size || len > ndef->mfc.size - pos) return false;
+    if(len == 0) return true;
 
     // First 128 blocks are 32 sectors: 3 data blocks, 1 sector trailer.
     // Sector 16 contains MAD2 and we need to skip this.
@@ -233,14 +237,16 @@ static bool ndef_get(Ndef* ndef, size_t pos, size_t len, void* buf) {
 #elif NDEF_PROTO == NDEF_PROTO_SLIX
 
     // Memory space is contiguous, simply need to remap to data pointer
-    if(pos + len > ndef->slix.size) return false;
+    if(pos > ndef->slix.size || len > ndef->slix.size - pos) return false;
+    if(len == 0) return true;
     memcpy(buf, ndef->slix.start + pos, len);
     return true;
 
 #elif NDEF_PROTO == NDEF_PROTO_T4T
 
     // Memory space is contiguous, simply need to remap to data pointer
-    if(pos + len > ndef->t4t.size) return false;
+    if(pos > ndef->t4t.size || len > ndef->t4t.size - pos) return false;
+    if(len == 0) return true;
     memcpy(buf, ndef->t4t.data + pos, len);
     return true;
 
@@ -271,6 +277,7 @@ static bool is_text(const uint8_t* buf, size_t len) {
 }
 
 static bool ndef_dump(Ndef* ndef, const char* prefix, size_t pos, size_t len, bool force_hex) {
+    if(len > SIZE_MAX - pos) return false;
     if(prefix) furi_string_cat_printf(ndef->output, "%s: ", prefix);
     // We don't have direct access to memory chunks due to different card layouts
     // Making a temporary buffer is wasteful of RAM and we can't afford this
@@ -293,12 +300,13 @@ static bool ndef_dump(Ndef* ndef, const char* prefix, size_t pos, size_t len, bo
         furi_string_cat(ndef->output, "\n");
     } else {
         uint8_t buf[4];
-        for(size_t i = 0; i < len; i += sizeof(buf)) {
+        for(size_t i = 0; i < len;) {
             uint8_t buf_len = MIN(sizeof(buf), len - i);
             if(!ndef_get(ndef, pos + i, buf_len, &buf)) return false;
             pretty_format_bytes_hex_canonical(
                 ndef->output, 4, PRETTY_FORMAT_FONT_MONOSPACE, buf, buf_len);
             furi_string_cat(ndef->output, "\n");
+            i += buf_len;
         }
     }
     return true;
@@ -402,6 +410,7 @@ static bool ndef_parse_uri(Ndef* ndef, size_t pos, size_t len) {
 }
 
 static bool ndef_parse_text(Ndef* ndef, size_t pos, size_t len) {
+    if(len < 3 || pos > SIZE_MAX - 3) return false;
     furi_string_cat(ndef->output, "Text\n");
     if(!ndef_dump(ndef, NULL, pos + 3, len - 3, false)) return false;
     return true;
@@ -459,7 +468,7 @@ static bool ndef_parse_vcard(Ndef* ndef, size_t pos, size_t len) {
 
     // Skip END tag
     if(len >= sizeof(tmp)) {
-        if(!ndef_get(ndef, pos + len - sizeof(tmp), sizeof(tmp), tmp)) return false;
+        if(!ndef_get(ndef, pos + (len - sizeof(tmp)), sizeof(tmp), tmp)) return false;
         // Read more than length of END tag and check multiple offsets, might have some padding after
         // Worst case: there is END:VCARD\r\n\r\n which is same length as tmp buffer (13)
         // Not sure if this is in spec but might aswell check
@@ -474,7 +483,7 @@ static bool ndef_parse_vcard(Ndef* ndef, size_t pos, size_t len) {
     }
 
     furi_string_cat(ndef->output, "Contact\n");
-    ndef_dump(ndef, NULL, pos, len, false);
+    if(!ndef_dump(ndef, NULL, pos, len, false)) return false;
 
     return true;
 }
@@ -495,11 +504,13 @@ static bool ndef_parse_wifi(Ndef* ndef, size_t pos, size_t len) {
 #define AUTH_TYPE_WPA_AND_WPA2_PSK (0x0022)
 #define MAX_NETWORK_KEY_SIZE_BYTES (64)
 
+    if(len > SIZE_MAX - pos) return false;
     furi_string_cat(ndef->output, "WiFi\n");
     size_t end = pos + len;
 
     uint8_t tmp_buf[2];
     while(pos < end) {
+        if(end - pos < 4) return false;
         if(!ndef_get(ndef, pos, 2, &tmp_buf)) return false;
         uint16_t field_id = bit_lib_bytes_to_num_be(tmp_buf, 2);
         pos += 2;
@@ -508,13 +519,14 @@ static bool ndef_parse_wifi(Ndef* ndef, size_t pos, size_t len) {
         pos += 2;
         FURI_LOG_D(TAG, "wifi field: %04X len: %d", field_id, field_len);
 
-        if(pos + field_len > end) {
+        if(field_len > end - pos) {
             return false;
         }
 
         if(field_id == CREDENTIAL_FIELD_ID) {
             size_t field_end = pos + field_len;
             while(pos < field_end) {
+                if(field_end - pos < 4) return false;
                 if(!ndef_get(ndef, pos, 2, &tmp_buf)) return false;
                 uint16_t cfg_id = bit_lib_bytes_to_num_be(tmp_buf, 2);
                 pos += 2;
@@ -523,7 +535,7 @@ static bool ndef_parse_wifi(Ndef* ndef, size_t pos, size_t len) {
                 pos += 2;
                 FURI_LOG_D(TAG, "wifi cfg: %04X len: %d", cfg_id, cfg_len);
 
-                if(pos + cfg_len > field_end) {
+                if(cfg_len > field_end - pos) {
                     return false;
                 }
 
@@ -685,6 +697,7 @@ bool ndef_parse_message(
     size_t message_num,
     uint8_t smart_poster_depth) {
     if(smart_poster_depth > NDEF_MAX_SMART_POSTER_DEPTH) return false;
+    if(len > SIZE_MAX - pos) return false;
     const bool smart_poster = smart_poster_depth > 0;
     size_t end = pos + len;
 
@@ -711,15 +724,18 @@ bool ndef_parse_message(
 
         // Type Length
         uint8_t type_len;
+        if(end - pos < 1) return false;
         if(!ndef_get(ndef, pos++, 1, &type_len)) return false;
 
         // Payload Length field of 1 or 4 bytes
         uint32_t payload_len;
         if(flags_tnf.short_record) {
             uint8_t payload_len_short;
+            if(end - pos < 1) return false;
             if(!ndef_get(ndef, pos++, 1, &payload_len_short)) return false;
             payload_len = payload_len_short;
         } else {
+            if(end - pos < sizeof(payload_len)) return false;
             if(!ndef_get(ndef, pos, sizeof(payload_len), &payload_len)) return false;
             payload_len = bit_lib_bytes_to_num_be((void*)&payload_len, sizeof(payload_len));
             pos += sizeof(payload_len);
@@ -728,6 +744,7 @@ bool ndef_parse_message(
         // ID Length
         uint8_t id_len = 0;
         if(flags_tnf.id_length_present) {
+            if(end - pos < 1) return false;
             if(!ndef_get(ndef, pos++, 1, &id_len)) return false;
         }
 
@@ -736,8 +753,10 @@ bool ndef_parse_message(
         char* type = type_buf;
         bool type_was_allocated = false;
         if(type_len) {
+            if(type_len > end - pos) return false;
             if(type_len > sizeof(type_buf)) {
                 type = malloc(type_len);
+                if(!type) return false;
                 type_was_allocated = true;
             }
             if(!ndef_get(ndef, pos, type_len, type)) {
@@ -748,7 +767,16 @@ bool ndef_parse_message(
         }
 
         // Payload ID
+        if(id_len > end - pos) {
+            if(type_was_allocated) free(type);
+            return false;
+        }
         pos += id_len;
+
+        if(payload_len > end - pos) {
+            if(type_was_allocated) free(type);
+            return false;
+        }
 
         if(smart_poster) {
             furi_string_cat_printf(ndef->output, "\e*> SP-R%zu: ", record_num);
@@ -787,6 +815,7 @@ bool ndef_parse_message(
 // TLV structure:
 // https://docs.nordicsemi.com/bundle/ncs-latest/page/nrfxlib/nfc/doc/type_2_tag.html#data
 size_t ndef_parse_tlv(Ndef* ndef, size_t pos, size_t len, size_t already_parsed) {
+    if(len > SIZE_MAX - pos) return 0;
     size_t end = pos + len;
     size_t message_num = 0;
 
@@ -815,14 +844,18 @@ size_t ndef_parse_tlv(Ndef* ndef, size_t pos, size_t len, size_t already_parsed)
             // Calculate length
             uint16_t len;
             uint8_t len_type;
+            if(end - pos < 1) return 0;
             if(!ndef_get(ndef, pos++, 1, &len_type)) return 0;
             if(len_type < 0xFF) { // 1 byte length
                 len = len_type;
             } else { // 3 byte length (0xFF marker + 2 byte integer)
+                if(end - pos < sizeof(len)) return 0;
                 if(!ndef_get(ndef, pos, sizeof(len), &len)) return 0;
                 len = bit_lib_bytes_to_num_be((void*)&len, sizeof(len));
                 pos += sizeof(len);
             }
+
+            if(len > end - pos) return 0;
 
             if(tlv != NdefTlvNdefMessage) {
                 // We don't care, skip this TLV block to next one
@@ -881,6 +914,7 @@ static bool ndef_ul_parse(const NfcDevice* device, FuriString* parsed_data) {
     const uint8_t* end = start + (cc->data_area_size * 8);
     size_t max_size = mf_ultralight_get_pages_total(data->type) * MF_ULTRALIGHT_PAGE_SIZE;
     end = MIN(end, &data->page[0].data[0] + max_size);
+    if(end < start) return false;
     size_t data_start = 0;
     size_t data_size = end - start;
 
@@ -1040,7 +1074,7 @@ static bool ndef_slix_parse(const NfcDevice* device, FuriString* parsed_data) {
     // TODO(-nofl): Find some way to check for other iso15693 NDEF cards and
     // split this to also support non-slix iso15693 NDEF tags
     // Rest of the code works on iso15693 too, but uses SLIX layout assumptions
-    if(block_size != SLIX_BLOCK_SIZE) {
+    if(block_size != SLIX_BLOCK_SIZE || block_count < 2) {
         return false;
     }
 
@@ -1060,6 +1094,7 @@ static bool ndef_slix_parse(const NfcDevice* device, FuriString* parsed_data) {
     const uint8_t* end = blocks + (cc->data_area_size * 8);
     size_t max_size = block_count * block_size;
     end = MIN(end, blocks + max_size);
+    if(end < start) return false;
     size_t data_start = 0;
     size_t data_size = end - start;
 
