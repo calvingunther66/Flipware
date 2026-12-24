@@ -3,16 +3,14 @@
 import logging
 import os
 import pathlib
-import time
 
 from flipper.app import App
 from flipper.storage import FlipperStorage, FlipperStorageOperations
 from flipper.utils.cdc import resolve_port
+from flipper.utils.cli import close_running_app
 
 
 class Main(App):
-    APP_POST_CLOSE_DELAY_SEC = 0.2
-
     def init(self):
         self.parser.add_argument("-p", "--port", help="CDC Port", default="auto")
 
@@ -51,22 +49,8 @@ class Main(App):
                     flipper_update_path, manifest_path.parents[0]
                 )
 
-                self.logger.info("Closing current app, if any")
-                for _ in range(10):
-                    storage.send_and_wait_eol("loader close\r")
-                    result = storage.read.until(storage.CLI_EOL)
-                    if b"was closed" in result:
-                        self.logger.info("App closed")
-                        storage.read.until(storage.CLI_EOL)
-                        time.sleep(self.APP_POST_CLOSE_DELAY_SEC)
-                    elif result.startswith(b"No application"):
-                        storage.read.until(storage.CLI_EOL)
-                        break
-                    else:
-                        self.logger.error(
-                            f"Unexpected response: {result.decode('ascii')}"
-                        )
-                        return 4
+                if not close_running_app(storage, self.logger):
+                    return 4
 
                 storage.send_and_wait_eol(
                     f"update install {flipper_update_path}/{manifest_name}\r"
