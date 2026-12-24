@@ -13,7 +13,7 @@ INCLUDES=(-I "$HERE/stub" -I "$HERE/../shim" -I "$R/furi" -I "$R/lib" -I "$R/lib
 
 # 1. ASan + UBSan build: verifies memory safety, zero leaks, exact baseline parity,
 #    and regression bounds on upward scrolling and incremental append layout.
-ASAN_FLAGS=(-std=gnu17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -DFURI_DEPRECATED=)
+ASAN_FLAGS=(-std=gnu17 -O1 -g "-fsanitize=address,undefined" -fno-sanitize-recover=undefined -DFURI_DEPRECATED=)
 "${CC:-gcc}" "${ASAN_FLAGS[@]}" -c "${INCLUDES[@]}" \
     '-D_ATTRIBUTE(x)=__attribute__(x)' -Wno-incompatible-pointer-types -Wno-format \
     "$R/furi/core/string.c" -o "$WORK/string_asan.o"
