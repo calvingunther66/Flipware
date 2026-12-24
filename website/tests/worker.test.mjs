@@ -3560,3 +3560,204 @@ test("Object.hasOwn rejects prototype keys in selectAsset and /api/apps/download
     },
   );
 });
+
+test("allowlisted redirect helper follows relative same-origin hops up to 4 fetches, rejects >4 hops, and preserves fetch signal shape", async () => {
+  const startUrl = "https://up.momentum-fw.dev/builds/asset-packs/hops/download/pack.tar.gz";
+  const hop1 = "https://up.momentum-fw.dev/builds/asset-packs/hops/hop1.tar.gz";
+  const hop2 = "https://up.momentum-fw.dev/builds/asset-packs/hops/hop2.tar.gz";
+  const hop3 = "https://up.momentum-fw.dev/builds/asset-packs/hops/hop3.tar.gz";
+  const overflowUrl = "https://up.momentum-fw.dev/builds/asset-packs/overflow/download/loop.tar.gz";
+  const noLocUrl = "https://up.momentum-fw.dev/builds/asset-packs/noloc/download/noloc.tar.gz";
+  const catalog = {
+    packs: [
+      {
+        id: "hops",
+        name: "Hops",
+        files: [
+          { url: startUrl, type: "pack_targz", sha256: "1".repeat(64) },
+          { url: overflowUrl, type: "pack_targz", sha256: "2".repeat(64) },
+          { url: noLocUrl, type: "pack_targz", sha256: "3".repeat(64) },
+        ],
+      },
+    ],
+  };
+  const payload = new Uint8Array([0x1f, 0x8b, 0x08, 0x00]);
+  const packInits = [];
+  const upstreamInits = [];
+  const verId = "678790efd9b4ee25ba4f10a8";
+  const overflowVerId = "66705c5ab4ce289ac47422b6";
+
+  await withFetch(
+    (url, init) => {
+      if (url === ASSET_PACKS_URL) return Response.json(catalog);
+      if (url.startsWith("https://up.momentum-fw.dev/builds/asset-packs/")) {
+        packInits.push(init);
+      }
+      if (url === startUrl) {
+        return new Response(null, { status: 302, headers: { location: "../hop1.tar.gz" } });
+      }
+      if (url === hop1) {
+        return new Response(null, { status: 302, headers: { location: "./hop2.tar.gz" } });
+      }
+      if (url === hop2) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "/builds/asset-packs/hops/hop3.tar.gz" },
+        });
+      }
+      if (url === hop3) {
+        return new Response(payload, { headers: { "content-length": String(payload.length) } });
+      }
+      if (url === overflowUrl) {
+        return new Response(null, { status: 302, headers: { location: overflowUrl } });
+      }
+      if (url === noLocUrl) {
+        return new Response(null, { status: 302 });
+      }
+      if (url.startsWith(`${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/${verId}/`)) {
+        upstreamInits.push(init);
+        return new Response(payload, { headers: { "content-length": String(payload.length) } });
+      }
+      if (
+        url.startsWith(`${FLIPPER_CATALOG_ORIGIN}/api/v0/application/version/${overflowVerId}/`)
+      ) {
+        return new Response(null, { status: 302, headers: { location: url } });
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      const ok = await call(`/api/asset-packs/download?url=${encodeURIComponent(startUrl)}`);
+      assert.equal(ok.status, 200);
+      assert.deepEqual(new Uint8Array(await ok.arrayBuffer()), payload);
+      assert.equal(packInits.length, 4);
+      for (const init of packInits) {
+        assert.equal("signal" in init, false, "asset pack fetch must not attach an AbortSignal");
+      }
+
+      const overflow = await call(
+        `/api/asset-packs/download?url=${encodeURIComponent(overflowUrl)}`,
+      );
+      assert.equal(overflow.status, 502);
+
+      const noLoc = await call(`/api/asset-packs/download?url=${encodeURIComponent(noLocUrl)}`);
+      assert.equal(noLoc.status, 502);
+
+      const upstreamOk = await call(`/api/apps/upstream/${verId}/demo.fap`);
+      assert.equal(upstreamOk.status, 200);
+      assert.equal(upstreamInits.length, 1);
+      assert.ok(
+        upstreamInits[0]?.signal instanceof AbortSignal,
+        "Flipper Lab fetch must attach an AbortSignal",
+      );
+
+      const upstreamOverflow = await call(`/api/apps/upstream/${overflowVerId}/loop.fap`);
+      assert.equal(upstreamOverflow.status, 502);
+      assert.equal(upstreamOverflow.headers.get("access-control-allow-origin"), "*");
+    },
+  );
+});
+
+test("download handlers map 404/502 errors and apply CORS headers consistently (omitting CORS only on asset-packs)", async () => {
+  const pack404 = "https://up.momentum-fw.dev/builds/asset-packs/missing/download/missing.tar.gz";
+  const pack500 = "https://up.momentum-fw.dev/builds/asset-packs/broken/download/broken.tar.gz";
+  const packOk = "https://up.momentum-fw.dev/builds/asset-packs/ok/download/ok.tar.gz";
+  const catalog = {
+    packs: [
+      {
+        id: "statuses",
+        name: "Statuses",
+        files: [
+          { url: pack404, type: "pack_targz", sha256: "1".repeat(64) },
+          { url: pack500, type: "pack_targz", sha256: "2".repeat(64) },
+          { url: packOk, type: "pack_targz", sha256: "3".repeat(64) },
+        ],
+      },
+    ],
+  };
+  const ver404 = "678790efd9b4ee25ba4f10a1";
+  const ver500 = "678790efd9b4ee25ba4f10a2";
+
+  await withFetch(
+    (url) => {
+      if (url === ASSET_PACKS_URL) return Response.json(catalog);
+      if (url === pack404) return new Response("nope", { status: 404 });
+      if (url === pack500) return new Response("err", { status: 500 });
+      if (url === packOk) return new Response("ok", { headers: { "content-length": "2" } });
+      if (url === `https://github.com/${REPO}/releases/download/flpw-003/SHA256SUMS`) {
+        return new Response(`${SHA}  missing.fap\n${SHA}  broken.fap\n`);
+      }
+      if (
+        url ===
+          `https://github.com/${REPO}/releases/download/flpw-003/flipper-z-f7-update-flpw-003.tgz` ||
+        url === `https://github.com/${REPO}/releases/download/flpw-003/missing.fap` ||
+        url.includes(`/version/${ver404}/`)
+      ) {
+        return new Response("not found", { status: 404 });
+      }
+      if (
+        url ===
+          `https://github.com/${REPO}/releases/download/flpw-004/flipper-z-f7-update-flpw-004.tgz` ||
+        url === `https://github.com/${REPO}/releases/download/flpw-003/broken.fap` ||
+        url.includes(`/version/${ver500}/`)
+      ) {
+        return new Response("server error", { status: 503 });
+      }
+      return new Response("unexpected", { status: 500 });
+    },
+    async () => {
+      // /api/asset-packs/download must omit CORS on 200, 404, and 502
+      const pOk = await call(`/api/asset-packs/download?url=${encodeURIComponent(packOk)}`);
+      assert.equal(pOk.status, 200);
+      assert.equal(pOk.headers.get("access-control-allow-origin"), null);
+
+      const p404 = await call(`/api/asset-packs/download?url=${encodeURIComponent(pack404)}`);
+      assert.equal(p404.status, 404);
+      assert.equal(p404.headers.get("access-control-allow-origin"), null);
+      assert.deepEqual(await p404.json(), { error: "Asset pack host answered 404" });
+
+      const p502 = await call(`/api/asset-packs/download?url=${encodeURIComponent(pack500)}`);
+      assert.equal(p502.status, 502);
+      assert.equal(p502.headers.get("access-control-allow-origin"), null);
+      assert.deepEqual(await p502.json(), { error: "Asset pack host answered 500" });
+
+      // /api/download, /api/apps/upstream, and /api/apps/download include CORS on 404 and 502
+      const dl404 = await call("/api/download/flpw-003/flipper-z-f7-update-flpw-003.tgz");
+      assert.equal(dl404.status, 404);
+      assert.equal(dl404.headers.get("access-control-allow-origin"), "*");
+      assert.deepEqual(await dl404.json(), {
+        error: "GitHub answered 404 for flipper-z-f7-update-flpw-003.tgz",
+      });
+
+      const dl502 = await call("/api/download/flpw-004/flipper-z-f7-update-flpw-004.tgz");
+      assert.equal(dl502.status, 502);
+      assert.equal(dl502.headers.get("access-control-allow-origin"), "*");
+      assert.deepEqual(await dl502.json(), {
+        error: "GitHub answered 503 for flipper-z-f7-update-flpw-004.tgz",
+      });
+
+      const up404 = await call(`/api/apps/upstream/${ver404}/demo.fap`);
+      assert.equal(up404.status, 404);
+      assert.equal(up404.headers.get("access-control-allow-origin"), "*");
+      assert.deepEqual(await up404.json(), {
+        error: "Flipper Lab catalog answered 404 for demo.fap",
+      });
+
+      const up502 = await call(`/api/apps/upstream/${ver500}/demo.fap`);
+      assert.equal(up502.status, 502);
+      assert.equal(up502.headers.get("access-control-allow-origin"), "*");
+      assert.deepEqual(await up502.json(), {
+        error: "Flipper Lab catalog answered 503 for demo.fap",
+      });
+
+      const app404 = await call("/api/apps/download/flpw-003/missing.fap");
+      assert.equal(app404.status, 404);
+      assert.equal(app404.headers.get("access-control-allow-origin"), "*");
+      assert.deepEqual(await app404.json(), { error: "GitHub answered 404 for missing.fap" });
+
+      const app502 = await call("/api/apps/download/flpw-003/broken.fap");
+      assert.equal(app502.status, 502);
+      assert.equal(app502.headers.get("access-control-allow-origin"), "*");
+      assert.deepEqual(await app502.json(), { error: "GitHub answered 503 for broken.fap" });
+    },
+  );
+});
