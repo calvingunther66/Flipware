@@ -38,6 +38,7 @@ import {
   trimRelease,
   toInstallerRelease,
   toReleasesPageRelease,
+  toReleasesPageReleases,
   toVgmRelease,
   toVgmReleases,
 } from "../public/js/releases-shared.js";
@@ -51,6 +52,7 @@ export {
   trimRelease,
   toInstallerRelease,
   toReleasesPageRelease,
+  toReleasesPageReleases,
   toVgmRelease,
   safeHttpUrl,
 };
@@ -398,7 +400,7 @@ async function releases(request, env, ctx) {
     if (view === "releases") {
       return json({
         repo: data.repo,
-        releases: data.releases.map(toReleasesPageRelease).filter(Boolean),
+        releases: toReleasesPageReleases(data.releases),
       });
     }
     return json({ repo: data.repo, releases: toVgmReleases(data.releases) });

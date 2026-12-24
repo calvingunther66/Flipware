@@ -654,6 +654,69 @@ test("/api/releases?view=releases excludes flpw-dev, keeps firmware and flipware
   );
 
   assert.equal(toReleasesPageRelease({ tag: "flpw-dev", channel: "dev", assets: [] }), null);
+  assert.equal(
+    "notes" in
+      toReleasesPageRelease(
+        { tag: "flpw-001", notes: "Body", assets: [] },
+        { includeNotes: false },
+      ),
+    false,
+  );
+});
+
+test("/api/releases?view=releases keeps inline notes only for the first 2 tagged releases while /api/releases/<tag>/notes serves older tags", async () => {
+  const mkRel = (tag, body, extra = {}) => ({
+    tag_name: tag,
+    name: tag,
+    prerelease: false,
+    draft: false,
+    published_at: "2026-12-10T00:00:00Z",
+    html_url: `https://github.com/${REPO}/releases/tag/${tag}`,
+    body,
+    assets: [
+      {
+        name: `flipper-z-f7-update-${tag}.tgz`,
+        size: 1000,
+        browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/flipper-z-f7-update-${tag}.tgz`,
+      },
+    ],
+    ...extra,
+  });
+  const fixture = [
+    mkRel("flpw-dev", "Dev rolling notes", { prerelease: true }),
+    mkRel("flpw-004", "Notes 4"),
+    mkRel("flpw-003", "Notes 3"),
+    mkRel("flpw-002", "Notes 2"),
+    mkRel("flpw-001", "Notes 1"),
+  ];
+  await withFetch(
+    (url) => {
+      if (url.startsWith("https://api.github.com/")) return Response.json(fixture);
+      return new Response("unexpected fetch", { status: 500 });
+    },
+    async () => {
+      const res = await call("/api/releases?view=releases");
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.deepEqual(
+        body.releases.map((r) => r.tag),
+        ["flpw-004", "flpw-003", "flpw-002", "flpw-001"],
+      );
+      assert.equal(body.releases[0].notes, "Notes 4");
+      assert.equal(body.releases[1].notes, "Notes 3");
+      assert.equal("notes" in body.releases[2], false);
+      assert.equal("notes" in body.releases[3], false);
+
+      // Older release notes remain available via /api/releases/<tag>/notes
+      const older = await call("/api/releases/flpw-002/notes");
+      assert.equal(older.status, 200);
+      assert.deepEqual(await older.json(), {
+        tag: "flpw-002",
+        url: `https://github.com/${REPO}/releases/tag/flpw-002`,
+        notes: "Notes 2",
+      });
+    },
+  );
 });
 
 test("/api/releases serves full, installer, releases, and vgm from 1 upstream GitHub fetch and 4 canonical cache entries", async () => {
