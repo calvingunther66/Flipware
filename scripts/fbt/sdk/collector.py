@@ -80,7 +80,7 @@ class SdkCollector:
 
     def process_source_file_for_sdk(self, file_path: str):
         visitor = SdkCxxVisitor(self.symbol_manager)
-        with open(file_path, "rt") as f:
+        with open(file_path) as f:
             content = f.read()
         parser = CxxParser(file_path, content, visitor, None)
         parser.parse()
@@ -138,7 +138,7 @@ def stringify_descr(type_descr):
     elif type_descr is None:
         return ""
     else:
-        raise Exception("unsupported type_descr: %s" % type_descr)
+        raise Exception(f"unsupported type_descr: {type_descr}")
 
 
 class SdkCxxVisitor:

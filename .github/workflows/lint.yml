@@ -11,7 +11,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   SET_GH_OUTPUT: 1
@@ -77,6 +77,9 @@ jobs:
             scripts
             site_scons
             .github/workflow_data
+            tests/host
+            website/demo
+            fbt_options.py
           args: >-
             check
             --target-version py311

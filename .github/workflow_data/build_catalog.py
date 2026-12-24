@@ -252,7 +252,7 @@ def generate_catalog(
         "tag": tag,
         "api_version": api_version,
         "sdk_asset": sdk_asset_name,
-        "generated_at": datetime.datetime.now(datetime.timezone.utc)
+        "generated_at": datetime.datetime.now(datetime.UTC)
         .replace(microsecond=0)
         .isoformat()
         .replace("+00:00", "Z"),

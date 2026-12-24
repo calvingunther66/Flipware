@@ -24,6 +24,7 @@ typedef enum {
     LFRFIDProtocolHidGeneric,
     LFRFIDProtocolHidExGeneric,
     LFRFIDProtocolPyramid,
+    LFRFIDProtocolPyramidExt,
     LFRFIDProtocolViking,
     LFRFIDProtocolJablotron,
     LFRFIDProtocolParadox,

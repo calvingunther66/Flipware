@@ -37,34 +37,62 @@ static bool console_view_input_callback(InputEvent* event, void* context) {
     return false;
 }
 
-void console_view_push_line(JsConsoleView* console_view, const char* text, bool line_trimmed) {
-    with_view_model(
-        console_view->view,
-        JsConsoleViewModel * model,
-        {
-            FuriString* str_temp = model->text[0];
-            for(size_t i = 0; i < CONSOLE_LINES - 1; i++) {
-                model->text[i] = model->text[i + 1];
-            }
-            if(!line_trimmed) {
-                furi_string_printf(str_temp, "%.*s", LINE_LEN_MAX, text);
-            } else {
-                // Leave some space for dots
-                furi_string_printf(str_temp, "%.*s  ", LINE_LEN_MAX - 1, text);
-            }
-            model->text[CONSOLE_LINES - 1] = str_temp;
-        },
-        true);
+typedef struct {
+    char lines[CONSOLE_LINES][LINE_LEN_MAX + 1];
+    bool trimmed[CONSOLE_LINES];
+    uint8_t head;
+    uint8_t count;
+} JsConsolePendingLines;
+
+static void console_view_pending_push(
+    JsConsolePendingLines* pending,
+    const char* text,
+    size_t len,
+    bool line_trimmed) {
+    size_t slot;
+    if(pending->count < CONSOLE_LINES) {
+        slot = (pending->head + pending->count) % CONSOLE_LINES;
+        pending->count++;
+    } else {
+        slot = pending->head;
+        pending->head = (pending->head + 1) % CONSOLE_LINES;
+    }
+    if(len > LINE_LEN_MAX) {
+        len = LINE_LEN_MAX;
+    }
+    memcpy(pending->lines[slot], text, len);
+    pending->lines[slot][len] = '\0';
+    pending->trimmed[slot] = line_trimmed;
+}
+
+static void
+    console_view_model_push_line(JsConsoleViewModel* model, const char* text, bool line_trimmed) {
+    FuriString* str_temp = model->text[0];
+    for(size_t i = 0; i < CONSOLE_LINES - 1; i++) {
+        model->text[i] = model->text[i + 1];
+    }
+    if(!line_trimmed) {
+        furi_string_printf(str_temp, "%.*s", LINE_LEN_MAX, text);
+    } else {
+        // Leave some space for dots
+        furi_string_printf(str_temp, "%.*s  ", LINE_LEN_MAX - 1, text);
+    }
+    model->text[CONSOLE_LINES - 1] = str_temp;
 }
 
 void console_view_print(JsConsoleView* console_view, const char* text) {
+    JsConsolePendingLines pending;
+    pending.head = 0;
+    pending.count = 0;
+
     char line_buf[LINE_LEN_MAX + 1];
     uint8_t line_buf_cnt = 0;
     uint8_t utf8_bytes_left = 0;
     uint8_t line_break_cnt = 0;
     bool line_trim = false;
+    const size_t text_len = strlen(text);
 
-    for(size_t i = 0; i < strlen(text); i++) {
+    for(size_t i = 0; i < text_len; i++) {
         if(text[i] & 0x80) { // UTF8 or another non-ascii character byte
             if(utf8_bytes_left > 0) {
                 utf8_bytes_left--;
@@ -92,17 +120,15 @@ void console_view_print(JsConsoleView* console_view, const char* text) {
                         line_trim = true;
                         break;
                     }
-                    line_buf[line_buf_cnt] = '\0';
-                    console_view_push_line(console_view, line_buf, false);
+                    console_view_pending_push(&pending, line_buf, line_buf_cnt, false);
                     line_buf_cnt = 1;
                     line_buf[0] = ' ';
                 }
             }
 
             if(text[i] == '\n') {
-                line_buf[line_buf_cnt] = '\0';
+                console_view_pending_push(&pending, line_buf, line_buf_cnt, false);
                 line_buf_cnt = 0;
-                console_view_push_line(console_view, line_buf, false);
             } else {
                 line_buf[line_buf_cnt++] = text[i];
             }
@@ -113,17 +139,30 @@ void console_view_print(JsConsoleView* console_view, const char* text) {
                     line_trim = true;
                     break;
                 }
-                line_buf[line_buf_cnt] = '\0';
-                console_view_push_line(console_view, line_buf, false);
+                console_view_pending_push(&pending, line_buf, line_buf_cnt, false);
                 line_buf_cnt = 1;
                 line_buf[0] = ' ';
             }
         }
     }
     if(line_buf_cnt > 0) {
-        line_buf[line_buf_cnt] = '\0';
-        console_view_push_line(console_view, line_buf, line_trim);
+        console_view_pending_push(&pending, line_buf, line_buf_cnt, line_trim);
     }
+
+    if(pending.count == 0) {
+        return;
+    }
+
+    with_view_model(
+        console_view->view,
+        JsConsoleViewModel * model,
+        {
+            for(size_t i = 0; i < pending.count; i++) {
+                size_t idx = (pending.head + i) % CONSOLE_LINES;
+                console_view_model_push_line(model, pending.lines[idx], pending.trimmed[idx]);
+            }
+        },
+        true);
 }
 
 JsConsoleView* console_view_alloc(void) {

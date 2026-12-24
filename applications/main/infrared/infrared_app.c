@@ -163,6 +163,7 @@ static InfraredApp* infrared_alloc(void) {
     app_state->edit_target = InfraredEditTargetNone;
     app_state->edit_mode = InfraredEditModeNone;
     app_state->current_button_index = InfraredButtonIndexNone;
+    app_state->universal_sweep = (InfraredUniversalSweepState){0};
 
     infrared->scene_manager = scene_manager_alloc(&infrared_scene_handlers, infrared);
     infrared->view_dispatcher = view_dispatcher_alloc();
@@ -315,23 +316,24 @@ InfraredErrorCode infrared_add_named_remote_with_button(
     const InfraredSignal* signal) {
     InfraredRemote* remote = infrared->remote;
 
-    FuriString* new_name = furi_string_alloc_set(remote_name);
-    FuriString* new_path = furi_string_alloc_set(INFRARED_APP_FOLDER);
-
-    infrared_find_vacant_remote_name(new_name, furi_string_get_cstr(new_path));
-    furi_string_cat_printf(
-        new_path, "/%s%s", furi_string_get_cstr(new_name), INFRARED_APP_EXTENSION);
+    FuriString* new_path = furi_string_alloc_printf(
+        "%s/%s%s", INFRARED_APP_FOLDER, remote_name, INFRARED_APP_EXTENSION);
 
     InfraredErrorCode error = InfraredErrorCodeNone;
 
     do {
+        if(storage_common_stat(infrared->storage, furi_string_get_cstr(new_path), NULL) ==
+           FSE_OK) {
+            error = InfraredErrorCodeFileOperationFailed;
+            break;
+        }
+
         error = infrared_remote_create(remote, furi_string_get_cstr(new_path));
         if(INFRARED_ERROR_PRESENT(error)) break;
 
         error = infrared_remote_append_signal(remote, signal, button_name);
     } while(false);
 
-    furi_string_free(new_name);
     furi_string_free(new_path);
 
     return error;
@@ -341,8 +343,14 @@ InfraredErrorCode infrared_add_remote_with_button(
     const InfraredApp* infrared,
     const char* button_name,
     const InfraredSignal* signal) {
-    return infrared_add_named_remote_with_button(
-        infrared, INFRARED_DEFAULT_REMOTE_NAME, button_name, signal);
+    FuriString* new_name = furi_string_alloc_set(INFRARED_DEFAULT_REMOTE_NAME);
+    infrared_find_vacant_remote_name(new_name, INFRARED_APP_FOLDER);
+
+    const InfraredErrorCode error = infrared_add_named_remote_with_button(
+        infrared, furi_string_get_cstr(new_name), button_name, signal);
+
+    furi_string_free(new_name);
+    return error;
 }
 
 InfraredErrorCode

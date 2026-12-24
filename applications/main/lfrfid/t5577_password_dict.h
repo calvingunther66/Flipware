@@ -43,8 +43,24 @@ uint32_t t5577_password_iter_total(const T5577PasswordIter* iter);
 /** Fetch the next candidate 32-bit password. Returns false when exhausted. */
 bool t5577_password_iter_next(T5577PasswordIter* iter, uint32_t* out_pass, bool* is_custom);
 
+typedef struct {
+    size_t added;
+    size_t duplicates;
+    size_t errors;
+} T5577PasswordDictBatchResult;
+
 /** Append a unique 32-bit password to the user dictionary file at path (or default SD user path). */
 T5577PasswordDictAddResult t5577_password_dict_add_user(uint32_t password, const char* user_path);
+
+/** Append a batch of 32-bit passwords to the user dictionary file at path (or default SD user path),
+ *  ensuring directories once, opening KeysDict once, deduplicating against existing entries in one
+ *  pass, and appending all non-duplicate passwords before closing.
+ */
+bool t5577_password_dict_add_user_batch(
+    const uint32_t* passwords,
+    size_t count,
+    const char* user_path,
+    T5577PasswordDictBatchResult* out);
 
 #ifdef __cplusplus
 }

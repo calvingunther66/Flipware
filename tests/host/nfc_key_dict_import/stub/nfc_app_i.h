@@ -35,6 +35,7 @@ typedef struct Icon {
 } Icon;
 
 extern const Icon I_Keychain_39x36;
+extern const Icon I_WarningDolphinFlip_45x42;
 
 typedef struct NotificationSequence {
     int id;

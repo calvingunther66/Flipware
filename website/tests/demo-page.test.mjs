@@ -364,3 +364,200 @@ test("demo markup exposes flipper region role, controls table headers, and high-
     /\.key:focus-visible\s*\{[^}]*outline:\s*3px\s+solid\s+#17110a;[^}]*outline-offset:\s*2px;/,
   );
 });
+
+test("frameToRgba uses forced-colors palette ink and bg regardless of backlight level", () => {
+  const bytes = new Uint8Array(LCD);
+  bytes[0] = 0b10000000; // x=0,y=0 active; x=1,y=0 inactive
+  const palette = {
+    ink: [255, 255, 255, 255],
+    bg: [12, 14, 16, 255],
+  };
+
+  const bright = frameToRgba(bytes, 255, new Uint8ClampedArray(W * H * 4), palette);
+  assert.deepEqual([...bright.slice(0, 4)], [255, 255, 255, 255]);
+  assert.deepEqual([...bright.slice(4, 8)], [12, 14, 16, 255]);
+
+  const dim = frameToRgba(bytes, 0, new Uint8ClampedArray(W * H * 4), palette);
+  assert.deepEqual([...dim.slice(0, 4)], [255, 255, 255, 255]);
+  assert.deepEqual([...dim.slice(4, 8)], [12, 14, 16, 255]);
+});
+
+test("setupDemo re-renders with forced-colors palette on matchMedia change events", () => {
+  FakeSocket.all = [];
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/demo/" });
+  const { document, window } = dom.window;
+  const puts = [];
+  document.getElementById("screen").getContext = () => ({
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+    putImageData: (img) => puts.push(Uint8ClampedArray.from(img.data)),
+    clearRect() {},
+  });
+
+  const mediaState = {
+    "(forced-colors: active)": false,
+    "(prefers-color-scheme: dark)": false,
+  };
+  const listenersByQuery = new Map();
+  window.matchMedia = (query) => {
+    if (!listenersByQuery.has(query)) listenersByQuery.set(query, new Set());
+    const listeners = listenersByQuery.get(query);
+    return {
+      media: query,
+      get matches() {
+        return Boolean(mediaState[query]);
+      },
+      addEventListener(type, fn) {
+        if (type === "change") listeners.add(fn);
+      },
+      removeEventListener(type, fn) {
+        if (type === "change") listeners.delete(fn);
+      },
+    };
+  };
+
+  let systemInk = "rgb(255, 255, 255)";
+  let systemBg = "rgb(10, 12, 14)";
+  const origGetComputedStyle = window.getComputedStyle;
+  window.getComputedStyle = (el) => {
+    if (el?.style?.visibility === "hidden" && el?.style?.pointerEvents === "none") {
+      return { color: systemInk, backgroundColor: systemBg };
+    }
+    return origGetComputedStyle.call(window, el);
+  };
+
+  const emitMediaChange = (query) => {
+    for (const fn of [...(listenersByQuery.get(query) || [])]) {
+      fn({ matches: mediaState[query], media: query });
+    }
+  };
+
+  setupDemo(document, window.location, FakeSocket);
+  assert.equal(listenersByQuery.get("(forced-colors: active)")?.size, 1);
+  assert.equal(listenersByQuery.get("(prefers-color-scheme: dark)")?.size, 1);
+
+  document.getElementById("start").click();
+  const s = FakeSocket.all.at(-1);
+  s.open();
+  s.json({ t: "state", state: "running" });
+
+  // Send a frame with pixel (0,0) active and pixel (1,0) inactive.
+  const frame = new Uint8Array(1 + LCD);
+  frame[0] = FRAME;
+  frame[1] = 0b10000000;
+  s.onmessage({ data: frame.buffer });
+
+  // Normal mode uses hardcoded orange/brown palette.
+  assert.equal(puts.length, 1);
+  assert.deepEqual([...puts.at(-1).slice(0, 4)], [0x1a, 0x0e, 0x04, 255]);
+  assert.deepEqual([...puts.at(-1).slice(4, 8)], [0xff, 0x8c, 0x1a, 255]);
+
+  // Dim backlight to 0 then activate dark forced-colors: full contrast system colors are used.
+  s.json({ t: "backlight", v: 0 });
+  assert.equal(puts.length, 2);
+
+  mediaState["(forced-colors: active)"] = true;
+  mediaState["(prefers-color-scheme: dark)"] = true;
+  emitMediaChange("(forced-colors: active)");
+  assert.equal(puts.length, 3);
+  assert.deepEqual([...puts.at(-1).slice(0, 4)], [255, 255, 255, 255]);
+  assert.deepEqual([...puts.at(-1).slice(4, 8)], [10, 12, 14, 255]);
+
+  // Switch prefers-color-scheme to light forced-colors theme: re-renders immediately.
+  mediaState["(prefers-color-scheme: dark)"] = false;
+  systemInk = "rgb(0, 0, 0)";
+  systemBg = "rgb(255, 250, 240)";
+  emitMediaChange("(prefers-color-scheme: dark)");
+  assert.equal(puts.length, 4);
+  assert.deepEqual([...puts.at(-1).slice(0, 4)], [0, 0, 0, 255]);
+  assert.deepEqual([...puts.at(-1).slice(4, 8)], [255, 250, 240, 255]);
+
+  // Deactivate forced-colors: restores normal backlight-dimmed palette.
+  mediaState["(forced-colors: active)"] = false;
+  emitMediaChange("(forced-colors: active)");
+  assert.equal(puts.length, 5);
+  assert.deepEqual(
+    [...puts.at(-1).slice(4, 8)],
+    [Math.round(0xff * 0.18), Math.round(0x8c * 0.18), Math.round(0x1a * 0.18), 255],
+  );
+});
+
+test("setupDemo supports legacy MediaQueryList.addListener fallback", () => {
+  FakeSocket.all = [];
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/demo/" });
+  const { document, window } = dom.window;
+  const puts = [];
+  document.getElementById("screen").getContext = () => ({
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+    putImageData: (img) => puts.push(Uint8ClampedArray.from(img.data)),
+    clearRect() {},
+  });
+
+  const mediaState = {
+    "(forced-colors: active)": false,
+    "(prefers-color-scheme: dark)": false,
+  };
+  const listenersByQuery = new Map();
+  window.matchMedia = (query) => {
+    if (!listenersByQuery.has(query)) listenersByQuery.set(query, new Set());
+    const listeners = listenersByQuery.get(query);
+    return {
+      media: query,
+      get matches() {
+        return Boolean(mediaState[query]);
+      },
+      addListener(fn) {
+        listeners.add(fn);
+      },
+    };
+  };
+
+  setupDemo(document, window.location, FakeSocket);
+  document.getElementById("start").click();
+  const s = FakeSocket.all.at(-1);
+  s.open();
+  s.json({ t: "state", state: "running" });
+
+  const frame = new Uint8Array(1 + LCD);
+  frame[0] = FRAME;
+  frame[1] = 0b10000000;
+  s.onmessage({ data: frame.buffer });
+  assert.equal(puts.length, 1);
+
+  mediaState["(forced-colors: active)"] = true;
+  mediaState["(prefers-color-scheme: dark)"] = true;
+  for (const fn of listenersByQuery.get("(forced-colors: active)")) fn();
+  assert.equal(puts.length, 2);
+  // Fallback when computed style returns unparsed keywords in JSDOM: white ink on black bg.
+  assert.deepEqual([...puts.at(-1).slice(0, 4)], [255, 255, 255, 255]);
+  assert.deepEqual([...puts.at(-1).slice(4, 8)], [0, 0, 0, 255]);
+});
+
+test("style.css styles Demo screen surfaces inside @media (forced-colors: active)", () => {
+  const css = fs.readFileSync(path.join(here, "../public/style.css"), "utf8");
+  const forcedBlocks = [
+    ...css.matchAll(/@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*?)\n\}/g),
+  ].map((m) => m[1]);
+  assert.ok(forcedBlocks.length >= 2, "Expected centralized @media (forced-colors: active) block");
+  const block = forcedBlocks[1];
+
+  const screenRule = block.match(/\.flipper-screen\s*\{([^}]*)\}/);
+  assert.ok(screenRule, "forced-colors should style .flipper-screen");
+  assert.match(screenRule[1], /background-color:\s*Canvas;/);
+  assert.match(screenRule[1], /border:\s*1px solid CanvasText;/);
+
+  const canvasRule = block.match(/\.flipper-screen\s+canvas\s*\{([^}]*)\}/);
+  assert.ok(canvasRule, "forced-colors should style .flipper-screen canvas");
+  assert.match(canvasRule[1], /forced-color-adjust:\s*none;/);
+  assert.match(canvasRule[1], /background-color:\s*Canvas;/);
+  assert.match(canvasRule[1], /border:\s*1px solid CanvasText;/);
+
+  const overlayRule = block.match(/\.flipper-screen\s+\.overlay\s*\{([^}]*)\}/);
+  assert.ok(overlayRule, "forced-colors should style .flipper-screen .overlay");
+  assert.match(overlayRule[1], /background-color:\s*Canvas;/);
+  assert.match(overlayRule[1], /color:\s*CanvasText;/);
+  assert.match(overlayRule[1], /border:\s*1px solid CanvasText;/);
+
+  const focusRule = block.match(/\.flipper-screen\s+\.overlay\s+\.btn:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(focusRule, "forced-colors should style .flipper-screen .overlay .btn:focus-visible");
+  assert.match(focusRule[1], /outline:\s*\d+px solid Highlight;/);
+});

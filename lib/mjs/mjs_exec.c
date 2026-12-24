@@ -679,10 +679,10 @@ MJS_PRIVATE mjs_err_t mjs_execute(struct mjs* mjs, size_t off, mjs_val_t* res) {
             i += bcode_offset;
         } break;
         case OP_PUSH_NULL:
-            mjs_push(mjs, mjs_mk_null());
+            mjs_push(mjs, MJS_NULL);
             break;
         case OP_PUSH_UNDEF:
-            mjs_push(mjs, mjs_mk_undefined());
+            mjs_push(mjs, MJS_UNDEFINED);
             break;
         case OP_PUSH_FALSE:
             mjs_push(mjs, mjs_mk_boolean(mjs, 0));

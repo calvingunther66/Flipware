@@ -129,7 +129,7 @@ class OpenOCD:
     def _recv(self):
         """Read from the stream until the token (\x1a) was received."""
         # TODO FL-3538: timeout
-        data = bytes()
+        data = b""
         while True:
             chunk = self.socket.recv(4096)
             data += chunk

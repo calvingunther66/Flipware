@@ -3,6 +3,7 @@
 enum DebugMenuIndex {
     DebugMenuIndexField,
     DebugMenuIndexEmuTrace,
+    DebugMenuIndexTraceDir,
 };
 
 static const char* const emu_trace_text[NfcTraceModeNum] = {
@@ -38,6 +39,10 @@ void nfc_scene_debug_on_enter(void* context) {
         var_item_list, "Emu Trace", NfcTraceModeNum, nfc_scene_debug_emu_trace_changed, nfc);
     variable_item_set_current_value_index(trace_item, nfc->emu_trace_mode);
     variable_item_set_current_value_text(trace_item, emu_trace_text[nfc->emu_trace_mode]);
+
+    VariableItem* trace_dir = variable_item_list_add(var_item_list, "Trace Dir", 1, NULL, nfc);
+    variable_item_set_current_value_index(trace_dir, 0);
+    variable_item_set_current_value_text(trace_dir, NFC_TRACE_EXPORT_FOLDER);
 
     variable_item_list_set_selected_item(
         var_item_list, scene_manager_get_scene_state(nfc->scene_manager, NfcSceneDebug));

@@ -64,6 +64,12 @@ typedef enum {
     SubGhzSceneNeedSaving,
     SubGhzScenePlugins,
     SubGhzSceneSignalSettings,
+    SubGhzSceneSavedMenu,
+    SubGhzSceneTransmitter,
+    SubGhzSceneDelete,
+    SubGhzSceneCompare,
+    SubGhzSceneSaveName,
+    SubGhzSceneShowGps,
     SubGhzSceneNum,
 } SubGhzScene;
 
@@ -99,12 +105,14 @@ typedef struct VariableItemList VariableItemList;
 typedef struct ByteInput ByteInput;
 typedef struct NumberInput NumberInput;
 typedef struct Popup Popup;
+typedef struct Submenu Submenu;
 
 typedef void (*VariableItemChangeCallback)(VariableItem* item);
 typedef void (*VariableItemListEnterCallback)(void* context, uint32_t index);
 typedef void (*ByteInputCallback)(void* context);
 typedef void (*NumberInputCallback)(void* context, int32_t number);
 typedef void (*PopupCallback)(void* context);
+typedef void (*SubmenuItemCallback)(void* context, uint32_t index);
 
 #define SUBGHZ_LAST_SETTING_DEFAULT_FREQUENCY 433920000
 #define SUBGHZ_LAST_SETTING_DEFAULT_PRESET    1
@@ -129,6 +137,7 @@ typedef struct SubGhz {
     SubGhzTxRx* txrx;
     SceneManager* scene_manager;
     ViewDispatcher* view_dispatcher;
+    Submenu* submenu;
     Popup* popup;
     ByteInput* byte_input;
     NumberInput* number_input;
@@ -140,6 +149,7 @@ typedef struct SubGhz {
     bool remove_duplicates;
     SubGhzThresholdRssi* threshold_rssi;
     SubGhzHistory* history;
+    void* gps;
     SubGhzRepeaterState repeater;
     bool repeater_bin_raw_was_off;
     SubGhzLoadTypeFile load_type_file;
@@ -222,6 +232,26 @@ void popup_set_context(Popup* popup, void* context);
 void popup_set_timeout(Popup* popup, uint32_t timeout_ms);
 void popup_enable_timeout(Popup* popup);
 void popup_reset(Popup* popup);
+
+void submenu_add_item(
+    Submenu* submenu,
+    const char* label,
+    uint32_t index,
+    SubmenuItemCallback callback,
+    void* callback_context);
+void submenu_add_lockable_item(
+    Submenu* submenu,
+    const char* label,
+    uint32_t index,
+    SubmenuItemCallback callback,
+    void* callback_context,
+    bool locked,
+    const char* locked_message);
+void submenu_set_selected_item(Submenu* submenu, uint32_t index);
+void submenu_reset(Submenu* submenu);
+
+float subghz_txrx_get_latitude(SubGhzTxRx* txrx);
+float subghz_txrx_get_longitude(SubGhzTxRx* txrx);
 
 // SubGhzSetting stubs
 size_t subghz_setting_get_frequency_count(SubGhzSetting* setting);

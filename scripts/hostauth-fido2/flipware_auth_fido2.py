@@ -284,10 +284,40 @@ class Flipper:
         return info
 
 
+ERROR_HINTS = {
+    "no-keys": "no computers are enrolled on this Flipper; unlock with the PIN and enroll",
+    "enclave": "the Flipper's security chip is busy; wait a moment and try again",
+    "integrity": "the Flipper's key list failed verification; unlock with the PIN, run revoke-all, and enroll again",
+    "rollback": "the Flipper's key list is outdated; unlock with the PIN, run revoke-all, and enroll again",
+    "not-found": "this key is not enrolled on the Flipper; check status or enroll again",
+    "storage": "could not read or write the Flipper's key storage; check the SD card and try again",
+    "backoff": "too many failed sign-ins; wait for the timer to expire, or unlock with the PIN",
+    "counter-exhausted": "the Flipper's sign-in counter is exhausted; unlock with the PIN, run revoke-all, and enroll again",
+    "usage": "the Flipper rejected the command format; update the CLI or retry",
+    "no-challenge": "no active sign-in challenge on the Flipper; retry unlock",
+    "expired": "the sign-in challenge expired; retry unlock and approve more quickly",
+    "rp-mismatch": "authenticator relying party did not match; re-enroll this computer",
+    "no-presence": "user presence was not confirmed; touch or approve the authenticator and try again",
+    "no-verification": "user verification is required; approve with biometrics or PIN and try again",
+    "synced-credential": "synced passkeys are not accepted; use a device-bound key",
+    "bad-flags": "authenticator returned unsupported flags; use a compatible device-bound authenticator",
+    "counter": "authenticator sign counter did not advance; unlock with the PIN, revoke this key, and enroll again",
+    "bad-signature": "signature did not match any enrolled key; unlock with the PIN, forget, and enroll again",
+    "invalid-key": "the Flipper rejected the public key format; use a supported P-256 authenticator",
+    "duplicate": "this key is already enrolled on the Flipper",
+    "full": "the Flipper's enrolled computer slots are full; revoke an old computer and try again",
+    "cancelled": "enrollment was cancelled on the Flipper; run enroll again and hold OK to confirm",
+    "locked": "unlock the Flipper with its PIN first",
+}
+
+
 def error_text(replies):
     for kind, words, fields in replies:
         if kind == "error":
-            return " ".join(words + [f"{k}={v}" for k, v in fields.items()])
+            code = words[0] if words else "unknown"
+            base = " ".join((words or [code]) + [f"{k}={v}" for k, v in fields.items()])
+            hint = ERROR_HINTS.get(code, "")
+            return f"{base} ({hint})" if hint else base
     return "no answer"
 
 
@@ -634,7 +664,7 @@ def grant_log(text: str):
         os.chmod(d, 0o700)
     except OSError:
         pass
-    ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ts = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     path = grant_log_path()
     try:
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
@@ -1170,6 +1200,10 @@ def cmd_enroll(args, flipper: Flipper | None = None):
         print(
             f"Enrolled with Flipper {info['uid']} ({'user verification' if uv else 'touch only'} on every unlock)."
         )
+        if info.get("pin") != "1":
+            print(
+                "Note: this Flipper has no PIN set, so there is nothing to unlock yet."
+            )
     finally:
         if owns_flipper:
             flipper.close()
@@ -2094,6 +2128,7 @@ def cmd_status(args):
 
 
 def cmd_forget(args):
+    GrantClient.revoke()
     if args.local_only:
         # Lost Flipper, or its key list was already reset: just drop the local record.
         # The credential itself lives in the authenticator; remove it there too
@@ -2141,6 +2176,7 @@ def cmd_revoke_all(args):
     replies = flipper.command("hostauth revoke all")
     if not any(k == "ok" for k, w, f in replies):
         raise Fail("Revoke failed: " + error_text(replies))
+    GrantClient.revoke()
     try:
         store_path(info["uid"]).unlink()
     except FileNotFoundError:
