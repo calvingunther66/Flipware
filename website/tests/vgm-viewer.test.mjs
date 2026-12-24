@@ -657,7 +657,7 @@ test("/vgm/ links to Flipware BOOTSEL flashing docs and shows explicit notice wh
       },
     ],
   });
-  await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 70));
 
   assert.equal(
     noUf2.$("vgm-update-guide").getAttribute("href"),
@@ -665,20 +665,29 @@ test("/vgm/ links to Flipware BOOTSEL flashing docs and shows explicit notice wh
   );
   assert.equal(noUf2.$("vgm-download-uf2").getAttribute("href"), "/releases/");
   assert.equal(noUf2.$("vgm-download-uf2").textContent, "Browse releases (no .uf2 yet)");
+  assert.equal(noUf2.$("vgm-uf2-status").getAttribute("role"), null);
+  assert.equal(noUf2.$("vgm-uf2-status").getAttribute("aria-live"), null);
   assert.equal(noUf2.$("vgm-uf2-status").hidden, false);
   assert.match(noUf2.$("vgm-uf2-status").textContent, /No prebuilt VGM \.uf2/i);
+  assert.equal(noUf2.$("a11y-announce-polite")?.textContent, noUf2.$("vgm-uf2-status").textContent);
 
   // 2. Release lookup fails completely (both /api/releases and GitHub API fallback fail)
   const apiFail = await openVgmPage({
     serial: undefined,
     fetchImpl: async () => new Response("error", { status: 500 }),
   });
-  await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 70));
 
   assert.equal(apiFail.$("vgm-download-uf2").getAttribute("href"), "/releases/");
   assert.equal(apiFail.$("vgm-download-uf2").textContent, "Check Releases for VGM .uf2");
+  assert.equal(apiFail.$("vgm-uf2-status").getAttribute("role"), null);
+  assert.equal(apiFail.$("vgm-uf2-status").getAttribute("aria-live"), null);
   assert.equal(apiFail.$("vgm-uf2-status").hidden, false);
   assert.match(apiFail.$("vgm-uf2-status").textContent, /Could not load release metadata/i);
+  assert.equal(
+    apiFail.$("a11y-announce-polite")?.textContent,
+    apiFail.$("vgm-uf2-status").textContent,
+  );
 });
 
 test("vgm-protocol: reuses scratch buffer and tracks dirty row bounds across HELLO, ROW, and FRAME", () => {
