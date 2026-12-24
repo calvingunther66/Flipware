@@ -470,12 +470,20 @@ export function initCliPage(overrides = {}) {
 
   function renderHistoryMenu() {
     const listEl = $("history-list");
+    const noteEl = $("history-disconnected-note");
     const clearBtn = $("btn-history-clear");
     const historyBtn = $("btn-history");
     if (!listEl) return;
     const connected = Boolean(state.session);
+    const showDisconnectedNote = !connected && state.history.length > 0;
     state.historyDirty = false;
     state.historyRenderedConnected = connected;
+    if (noteEl) noteEl.hidden = !showDisconnectedNote;
+    if (showDisconnectedNote && noteEl) {
+      listEl.setAttribute("aria-describedby", "history-disconnected-note");
+    } else {
+      listEl.removeAttribute("aria-describedby");
+    }
     if (!state.history.length) {
       transferFocus(clearBtn, historyBtn);
       transferFocus(listEl, historyBtn);
@@ -496,7 +504,6 @@ export function initCliPage(overrides = {}) {
       item.className = "cli-history-item";
       item.textContent = cmd;
       item.disabled = !connected;
-      if (!connected) item.title = "Connect a Flipper to run saved commands";
       item.addEventListener("click", () => {
         if (!state.session) return;
         setHistoryOpen(false);

@@ -111,7 +111,8 @@
             <div class="cli-history-wrap">
               <button type="button" class="btn btn-sm cli-tool-btn" id="btn-history" aria-expanded="false" aria-controls="history-menu">History</button>
               <div id="history-menu" class="cli-history-menu" role="region" aria-label="Recent commands" hidden>
-                <div id="history-list" class="cli-history-list"></div>
+                <p id="history-disconnected-note" class="cli-history-note" hidden>Connect a Flipper to run saved commands.</p>
+                <div id="history-list" class="cli-history-list" tabindex="0" role="region" aria-label="Saved commands"></div>
                 <div class="cli-history-footer">
                   <button type="button" class="link-btn small" id="btn-history-clear">Clear history</button>
                 </div>
