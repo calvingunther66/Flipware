@@ -484,16 +484,6 @@ int16_t furi_hal_flash_get_page_number(size_t address) {
     return (address - flash_base) / FURI_HAL_FLASH_PAGE_SIZE;
 }
 
-uint32_t furi_hal_flash_ob_get_word(size_t word_idx, bool complementary) {
-    furi_check(word_idx <= FURI_HAL_FLASH_OB_TOTAL_WORDS);
-    const uint32_t* ob_data = (const uint32_t*)(OPTION_BYTE_BASE);
-    size_t raw_word_idx = word_idx * 2;
-    if(complementary) {
-        raw_word_idx += 1;
-    }
-    return ob_data[raw_word_idx];
-}
-
 void furi_hal_flash_ob_unlock(void) {
     furi_check(READ_BIT(FLASH->CR, FLASH_CR_OPTLOCK) != 0U);
     furi_hal_flash_begin(true);

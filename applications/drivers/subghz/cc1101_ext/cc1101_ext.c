@@ -313,15 +313,6 @@ void subghz_device_cc1101_ext_sleep(void) {
     furi_hal_spi_release(subghz_device_cc1101_ext->spi_bus_handle);
 }
 
-void subghz_device_cc1101_ext_dump_state(void) {
-    furi_hal_spi_acquire(subghz_device_cc1101_ext->spi_bus_handle);
-    printf(
-        "[subghz_device_cc1101_ext] cc1101 chip %d, version %d\r\n",
-        cc1101_get_partnumber(subghz_device_cc1101_ext->spi_bus_handle),
-        cc1101_get_version(subghz_device_cc1101_ext->spi_bus_handle));
-    furi_hal_spi_release(subghz_device_cc1101_ext->spi_bus_handle);
-}
-
 void subghz_device_cc1101_ext_load_custom_preset(const uint8_t* preset_data) {
     //load config
     subghz_device_cc1101_ext_reset();
@@ -351,17 +342,6 @@ void subghz_device_cc1101_ext_load_custom_preset(const uint8_t* preset_data) {
             FURI_LOG_D(TAG, "PA[%lu]:  %02X", y, preset_data[y]);
         }
     }
-}
-
-void subghz_device_cc1101_ext_load_registers(const uint8_t* data) {
-    subghz_device_cc1101_ext_reset();
-    furi_hal_spi_acquire(subghz_device_cc1101_ext->spi_bus_handle);
-    uint32_t i = 0;
-    while(data[i]) {
-        cc1101_write_reg(subghz_device_cc1101_ext->spi_bus_handle, data[i], data[i + 1]);
-        i += 2;
-    }
-    furi_hal_spi_release(subghz_device_cc1101_ext->spi_bus_handle);
 }
 
 void subghz_device_cc1101_ext_load_patable(const uint8_t data[8]) {
@@ -422,13 +402,6 @@ bool subghz_device_cc1101_ext_is_rx_data_crc_valid(void) {
 void subghz_device_cc1101_ext_read_packet(uint8_t* data, uint8_t* size) {
     furi_hal_spi_acquire(subghz_device_cc1101_ext->spi_bus_handle);
     cc1101_read_fifo(subghz_device_cc1101_ext->spi_bus_handle, data, size);
-    furi_hal_spi_release(subghz_device_cc1101_ext->spi_bus_handle);
-}
-
-void subghz_device_cc1101_ext_shutdown(void) {
-    furi_hal_spi_acquire(subghz_device_cc1101_ext->spi_bus_handle);
-    // Reset and shutdown
-    cc1101_shutdown(subghz_device_cc1101_ext->spi_bus_handle);
     furi_hal_spi_release(subghz_device_cc1101_ext->spi_bus_handle);
 }
 

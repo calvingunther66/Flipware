@@ -385,11 +385,6 @@ void lfrfid_text_store_set(LfRfid* app, const char* text, ...) {
     va_end(args);
 }
 
-void lfrfid_text_store_clear(LfRfid* app) {
-    furi_assert(app);
-    memset(app->text_store, 0, sizeof(app->text_store));
-}
-
 void lfrfid_popup_timeout_callback(void* context) {
     LfRfid* app = context;
     view_dispatcher_send_custom_event(app->view_dispatcher, LfRfidEventPopupClosed);
