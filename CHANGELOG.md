@@ -29,6 +29,7 @@ tag with no section of its own fails the release job.
 ### Fixed
 - NFC / PPK: fixed a double-free and memory leak in `ppk_parse` when parsing dual-ticket SevPPK, SZPPK, and SKPPK cards
 - 125 kHz RFID: bounded the raw file header `max_buffer_size` allocation to 16 KiB (and rejected zero-sized headers) in `lfrfid_raw_file_read_header` and `lfrfid_raw_file_write_header`, preventing crashes when emulating or analyzing crafted `.ask.raw` / `.psk.raw` files
+- NFC: added null and bounds guards to the Opal, Myki, ITSO, SmartRider, and SLIX NDEF supported-card parsers so incomplete DESFire reads, unnamed SmartRider concession tokens, and empty or truncated SLIX tags fail safely or display `"Unknown"` instead of crashing (ported from Official Firmware #4547 / #4548 and Unleashed `unlshd-098`)
 - NFC / FeliCa: hardened the FeliCa poller against malformed or truncated Polling, Read Without Encryption, and Write Without Encryption responses by validating frame length, response code, and `block_count` before dereferencing fields or copying block data
 - NFC: hardened the NDEF supported-card parser against stack overflow from nested SmartPoster tags by enforcing exact record type lengths and a SmartPoster recursion depth limit
 - Website `/update/` and `/cli/`: keep Connect and Disconnect buttons keyboard-focusable with `aria-disabled="true"` and `aria-busy="true"` during pending Web Serial handshakes and teardowns instead of dropping focus to `document.body`
