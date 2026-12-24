@@ -22,7 +22,13 @@ import {
   allocateSectionBudgets,
   parseFaqItems,
 } from "../scripts/build-docs.mjs";
-import { searchDocs, buildSnippet, initDocsPage } from "../public/js/docs-page.js";
+import {
+  searchDocs,
+  buildSnippet,
+  buildHighlightRegex,
+  prepareSearchEntries,
+  initDocsPage,
+} from "../public/js/docs-page.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../..");
@@ -1154,6 +1160,240 @@ test("docs-page.js keeps focus on #docs-search-input on repeated Retry failure a
       doc.activeElement,
       allBtn,
       "focus remains on external control after Retry finishes",
+    );
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("prepareSearchEntries preserves exact searchDocs ranking, headings, and snippets without mutating entries", () => {
+  const rawEntries = JSON.parse(
+    fs.readFileSync(path.join(docsDir, "search-index.json"), "utf8"),
+  ).entries;
+  const frozenEntries = structuredClone(rawEntries).map((entry) => Object.freeze(entry));
+  const preparedEntries = prepareSearchEntries(frozenEntries);
+  assert.equal(preparedEntries, frozenEntries, "prepareSearchEntries returns the input array");
+
+  for (const query of ["passkey", "BOOTSEL", "flipper", "OTA.md", "sub-ghz"]) {
+    const fromRaw = searchDocs(rawEntries, query);
+    const fromPrepared = searchDocs(preparedEntries, query);
+    assert.deepEqual(
+      fromPrepared.map((r) => ({
+        url: r.entry.url,
+        score: r.score,
+        matchedHeading: r.matchedHeading,
+        snippet: r.snippet,
+      })),
+      fromRaw.map((r) => ({
+        url: r.entry.url,
+        score: r.score,
+        matchedHeading: r.matchedHeading,
+        snippet: r.snippet,
+      })),
+      `pre-normalized search parity holds for "${query}"`,
+    );
+  }
+});
+
+test("searchDocs defers snippet generation for infinite limit and renderResults populates snippets across Show all", async () => {
+  const html = fs.readFileSync(path.join(docsDir, "index.html"), "utf8");
+  const { entries } = JSON.parse(fs.readFileSync(path.join(docsDir, "search-index.json"), "utf8"));
+
+  const finiteMatches = searchDocs(entries, "flipper", { limit: 5 });
+  assert.equal(finiteMatches.length, 5);
+  assert.ok(
+    finiteMatches.every((m) => typeof m.snippet === "string" && m.snippet.length > 0),
+    "finite-limit searchDocs populates snippet on sliced results",
+  );
+
+  const infiniteMatches = searchDocs(entries, "flipper", { limit: Number.POSITIVE_INFINITY });
+  assert.ok(infiniteMatches.length > 12, "flipper matches more than 12 docs");
+  assert.ok(
+    infiniteMatches.every((m) => m.snippet === undefined && typeof m.snippetSource === "string"),
+    "infinite-limit searchDocs defers snippet generation and attaches snippetSource",
+  );
+
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/docs/" });
+  const prevDoc = globalThis.document;
+  globalThis.document = dom.window.document;
+
+  try {
+    const doc = dom.window.document;
+    const { runSearch } = initDocsPage(doc, { entries });
+    const input = doc.getElementById("docs-search-input");
+    const resultsEl = doc.getElementById("docs-search-results");
+
+    input.value = "flipper";
+    await runSearch();
+
+    const initialSnippets = [...resultsEl.querySelectorAll(".docs-result-snippet")];
+    assert.equal(
+      initialSnippets.length,
+      12,
+      "initial render computes snippets for 12 visible items",
+    );
+    assert.ok(initialSnippets.every((el) => el.textContent.trim().length > 0));
+
+    const moreBtn = resultsEl.querySelector(".docs-results-more");
+    assert.ok(moreBtn, "Show all button rendered");
+    moreBtn.click();
+
+    const expandedSnippets = [...resultsEl.querySelectorAll(".docs-result-snippet")];
+    assert.equal(
+      expandedSnippets.length,
+      infiniteMatches.length,
+      "clicking Show all computes snippets for all expanded items",
+    );
+    assert.ok(expandedSnippets.slice(12).every((el) => el.textContent.trim().length > 0));
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("buildHighlightRegex compiles once, escapes metacharacters, and highlights title, heading, and snippet consistently", async () => {
+  assert.equal(buildHighlightRegex([]), null);
+  assert.equal(buildHighlightRegex([""]), null);
+
+  const escapedRe = buildHighlightRegex(["ota.md", "c++"]);
+  assert.ok(escapedRe instanceof RegExp);
+  assert.deepEqual("Check OTA.md and C++ (not OTAXmd)".split(escapedRe), [
+    "Check ",
+    "OTA.md",
+    " and ",
+    "C++",
+    " (not OTAXmd)",
+  ]);
+  // Reusing the same RegExp instance must not drift due to lastIndex
+  assert.deepEqual("Second OTA.md hit".split(escapedRe), ["Second ", "OTA.md", " hit"]);
+
+  const html = fs.readFileSync(path.join(docsDir, "index.html"), "utf8");
+  const { entries } = JSON.parse(fs.readFileSync(path.join(docsDir, "search-index.json"), "utf8"));
+
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/docs/" });
+  const prevDoc = globalThis.document;
+  globalThis.document = dom.window.document;
+
+  try {
+    const doc = dom.window.document;
+    const { runSearch } = initDocsPage(doc, { entries });
+    const input = doc.getElementById("docs-search-input");
+    const resultsEl = doc.getElementById("docs-search-results");
+
+    input.value = "passkey";
+    await runSearch();
+    const items = [...resultsEl.querySelectorAll(".docs-result-item")];
+    assert.ok(items.length >= 2, "passkey returns multiple items to exercise reused RegExp");
+    assert.ok(
+      resultsEl.querySelector(".docs-result-title mark"),
+      "highlights matching term in title",
+    );
+    assert.ok(
+      resultsEl.querySelector(".docs-result-heading mark"),
+      "highlights matching term in section heading",
+    );
+    assert.ok(
+      resultsEl.querySelector(".docs-result-snippet mark"),
+      "highlights matching term in snippet",
+    );
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("docs-page.js debounces typing by 100 ms and flushes or cancels immediately on empty, Enter, Escape, Clear, and category clicks", async () => {
+  const html = fs.readFileSync(path.join(docsDir, "index.html"), "utf8");
+  const { entries } = JSON.parse(fs.readFileSync(path.join(docsDir, "search-index.json"), "utf8"));
+
+  const dom = new JSDOM(html, { url: "https://flipware-fw.dev/docs/" });
+  const prevDoc = globalThis.document;
+  globalThis.document = dom.window.document;
+
+  try {
+    const doc = dom.window.document;
+    let fetchCalls = 0;
+    initDocsPage(doc, {
+      fetchIndex: async () => {
+        fetchCalls++;
+        return entries;
+      },
+    });
+    const input = doc.getElementById("docs-search-input");
+    const resultsEl = doc.getElementById("docs-search-results");
+
+    // Rapid typing coalesces via 100 ms debounce
+    for (const val of ["p", "pa", "pas", "passkey"]) {
+      input.value = val;
+      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    }
+    assert.equal(fetchCalls, 0, "debounced typing does not run search synchronously");
+    assert.equal(resultsEl.hidden, true, "results remain hidden before debounce elapses");
+
+    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(fetchCalls, 1, "coalesced typing fetches index once after 100 ms");
+    assert.equal(resultsEl.hidden, false);
+    assert.match(resultsEl.querySelector(".docs-results-header span").textContent, /for "passkey"/);
+
+    // Emptying input while activeCategory is "All" clears immediately without waiting 100 ms
+    input.value = "";
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    assert.equal(resultsEl.hidden, true, "emptying input under All clears results immediately");
+
+    // Pressing Enter flushes a pending debounced search immediately
+    input.value = "BOOTSEL";
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    assert.equal(resultsEl.hidden, true, "pending input search has not fired yet");
+    input.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(resultsEl.hidden, false, "Enter flushes pending search immediately");
+    assert.match(resultsEl.querySelector(".docs-results-header span").textContent, /for "BOOTSEL"/);
+
+    // Pressing Escape cancels a pending debounce timer so stale results do not reappear
+    input.value = "passkey";
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    assert.equal(resultsEl.hidden, true, "Escape clears results immediately");
+    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(
+      resultsEl.hidden,
+      true,
+      "cancelled timer does not repopulate results after Escape",
+    );
+
+    // Clicking Clear cancels a pending debounce timer so stale results do not reappear
+    input.value = "BOOTSEL";
+    input.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    const clearBtn = resultsEl.querySelector(".docs-results-clear");
+    assert.ok(clearBtn);
+    input.value = "passkey";
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    clearBtn.click();
+    assert.equal(resultsEl.hidden, true, "Clear button clears results immediately");
+    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(resultsEl.hidden, true, "cancelled timer does not repopulate results after Clear");
+
+    // Clicking a category filter cancels a pending debounce timer and filters immediately
+    input.value = "";
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    input.value = "passkey";
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    const faqBtn = doc.querySelector('[data-docs-category="FAQ"]');
+    faqBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(faqBtn.getAttribute("aria-pressed"), "true");
+    assert.equal(resultsEl.hidden, false, "category click renders immediately");
+    const afterClickHeader = resultsEl.querySelector(".docs-results-header span").textContent;
+    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(
+      resultsEl.querySelector(".docs-results-header span").textContent,
+      afterClickHeader,
+      "no stale timer overwrites category click results",
     );
   } finally {
     globalThis.document = prevDoc;
