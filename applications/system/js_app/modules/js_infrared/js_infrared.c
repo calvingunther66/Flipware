@@ -5,20 +5,15 @@
 
 #define TAG "JsMath"
 
-static void ret_bad_args(struct mjs* mjs, const char* error) {
-    mjs_prepend_errorf(mjs, MJS_BAD_ARGS_ERROR, "%s", error);
-    mjs_return(mjs, MJS_UNDEFINED);
-}
-
 void js_send_protocol_signal(struct mjs* mjs) {
     size_t num_args = mjs_nargs(mjs);
     if(num_args < 3 || num_args > 4) {
-        ret_bad_args(mjs, "Wrong argument count");
+        js_ret_bad_args(mjs, "Wrong argument count");
         return;
     }
     if(!mjs_is_string(mjs_arg(mjs, 0)) || !mjs_is_number(mjs_arg(mjs, 1)) ||
        !mjs_is_number(mjs_arg(mjs, 2)) || (num_args == 4 && !mjs_is_object(mjs_arg(mjs, 3)))) {
-        ret_bad_args(mjs, "Wrong argument type");
+        js_ret_bad_args(mjs, "Wrong argument type");
         return;
     }
     bool repeat = false;
@@ -30,7 +25,7 @@ void js_send_protocol_signal(struct mjs* mjs) {
         if(mjs_is_boolean(repeat_val)) {
             repeat = mjs_get_bool(mjs, repeat_val);
         } else if(!mjs_is_undefined(repeat_val)) {
-            ret_bad_args(mjs, "Wrong 'repeat' option type");
+            js_ret_bad_args(mjs, "Wrong 'repeat' option type");
             return;
         }
 
@@ -38,7 +33,7 @@ void js_send_protocol_signal(struct mjs* mjs) {
         if(mjs_is_number(times_val)) {
             times = mjs_get_int(mjs, times_val);
         } else if(!mjs_is_undefined(times_val)) {
-            ret_bad_args(mjs, "Wrong 'times' option type");
+            js_ret_bad_args(mjs, "Wrong 'times' option type");
             return;
         }
     }
@@ -55,12 +50,12 @@ void js_send_protocol_signal(struct mjs* mjs) {
 void js_send_raw_signal(struct mjs* mjs) {
     size_t num_args = mjs_nargs(mjs);
     if(num_args < 1 || num_args > 3) {
-        ret_bad_args(mjs, "Wrong argument count");
+        js_ret_bad_args(mjs, "Wrong argument count");
         return;
     }
     if(!mjs_is_array(mjs_arg(mjs, 0)) || (num_args > 1 && !mjs_is_boolean(mjs_arg(mjs, 1))) ||
        (num_args > 2 && !mjs_is_object(mjs_arg(mjs, 2)))) {
-        ret_bad_args(mjs, "Wrong argument type");
+        js_ret_bad_args(mjs, "Wrong argument type");
         return;
     }
     int array_length = mjs_array_length(mjs, mjs_arg(mjs, 0));
@@ -68,7 +63,7 @@ void js_send_raw_signal(struct mjs* mjs) {
     for(int i = 0; i < array_length; i++) {
         mjs_val_t elem = mjs_array_get(mjs, mjs_arg(mjs, 0), i);
         if(!mjs_is_number(elem)) {
-            ret_bad_args(mjs, "Timings array must contain only numbers");
+            js_ret_bad_args(mjs, "Timings array must contain only numbers");
             return;
         }
         timings[i] = mjs_get_int(mjs, elem);
@@ -84,13 +79,13 @@ void js_send_raw_signal(struct mjs* mjs) {
 
         mjs_val_t frequency_val = mjs_get(mjs, options_obj, "frequency", ~0);
         if(!mjs_is_number(frequency_val)) {
-            ret_bad_args(mjs, "Wrong 'frequency' option type");
+            js_ret_bad_args(mjs, "Wrong 'frequency' option type");
             return;
         }
 
         mjs_val_t duty_val = mjs_get(mjs, options_obj, "dutyCycle", ~0);
         if(!mjs_is_number(duty_val)) {
-            ret_bad_args(mjs, "Wrong 'dutyCycle' option type");
+            js_ret_bad_args(mjs, "Wrong 'dutyCycle' option type");
             return;
         }
         uint32_t frequency = mjs_get_int(mjs, frequency_val);
