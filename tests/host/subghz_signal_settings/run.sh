@@ -14,6 +14,7 @@ OUT="$WORK/subghz_signal_settings_test"
 mkdir -p "$WORK/scenes"
 cp "$R/applications/main/subghz/scenes/subghz_scene_receiver_config.c" "$WORK/scenes/"
 cp "$R/applications/main/subghz/scenes/subghz_scene_signal_settings.c" "$WORK/scenes/"
+cp "$R/applications/main/subghz/scenes/subghz_scene_saved_menu.c" "$WORK/scenes/"
 ln -s "$HERE/stub/subghz_i.h" "$WORK/subghz_i.h"
 ln -s "$R/applications/main/subghz/helpers" "$WORK/helpers"
 
@@ -30,6 +31,7 @@ ln -s "$R/applications/main/subghz/helpers" "$WORK/helpers"
     -I "$R" \
     "$WORK/scenes/subghz_scene_receiver_config.c" \
     "$WORK/scenes/subghz_scene_signal_settings.c" \
+    "$WORK/scenes/subghz_scene_saved_menu.c" \
     "$HERE/test_subghz_signal_settings.c" \
     "$R/furi/core/string.c" \
     "$R/lib/toolbox/hex.c" \

@@ -22,6 +22,8 @@ struct File {
 
 static struct Storage g_storage = {0};
 static char g_work_dir[256] = "/tmp";
+static bool g_fail_file_open = false;
+static bool g_force_key_load_fail = false;
 
 static const char* map_host_path(const char* path, char* buf, size_t buf_size) {
     if(strncmp(path, "/ext/", 5) == 0) {
@@ -62,6 +64,11 @@ bool storage_file_open(
     FS_AccessMode access_mode,
     FS_OpenMode open_mode) {
     (void)access_mode;
+    if(g_fail_file_open) {
+        file->fp = NULL;
+        file->error = FSE_DENIED;
+        return false;
+    }
     char mapped[512];
     const char* real_path = map_host_path(path, mapped, sizeof(mapped));
     const char* mode = "r+b";
@@ -166,6 +173,10 @@ void subghz_scene_signal_settings_on_enter(void* context);
 bool subghz_scene_signal_settings_on_event(void* context, SceneManagerEvent event);
 void subghz_scene_signal_settings_on_exit(void* context);
 
+void subghz_scene_saved_menu_on_enter(void* context);
+bool subghz_scene_saved_menu_on_event(void* context, SceneManagerEvent event);
+void subghz_scene_saved_menu_on_exit(void* context);
+
 // ---------------------------------------------------------------------------
 // Host stubs for GUI, SceneManager, ViewDispatcher, SubGhzSetting, SubGhzTxRx
 // ---------------------------------------------------------------------------
@@ -213,6 +224,21 @@ struct Popup {
     void* ctx;
     uint32_t timeout_ms;
     bool timeout_enabled;
+};
+
+#define MAX_SUBMENU_ITEMS 16
+typedef struct {
+    char label[64];
+    uint32_t index;
+    SubmenuItemCallback cb;
+    void* ctx;
+    bool locked;
+} SubmenuItem;
+
+struct Submenu {
+    SubmenuItem items[MAX_SUBMENU_ITEMS];
+    size_t count;
+    uint32_t selected;
 };
 
 struct ViewDispatcher {
@@ -531,6 +557,52 @@ void popup_reset(Popup* popup) {
     memset(popup, 0, sizeof(*popup));
 }
 
+void submenu_add_item(
+    Submenu* submenu,
+    const char* label,
+    uint32_t index,
+    SubmenuItemCallback callback,
+    void* callback_context) {
+    assert(submenu->count < MAX_SUBMENU_ITEMS);
+    SubmenuItem* item = &submenu->items[submenu->count++];
+    memset(item, 0, sizeof(*item));
+    snprintf(item->label, sizeof(item->label), "%s", label);
+    item->index = index;
+    item->cb = callback;
+    item->ctx = callback_context;
+}
+
+void submenu_add_lockable_item(
+    Submenu* submenu,
+    const char* label,
+    uint32_t index,
+    SubmenuItemCallback callback,
+    void* callback_context,
+    bool locked,
+    const char* locked_message) {
+    (void)locked_message;
+    submenu_add_item(submenu, label, index, callback, callback_context);
+    submenu->items[submenu->count - 1].locked = locked;
+}
+
+void submenu_set_selected_item(Submenu* submenu, uint32_t index) {
+    submenu->selected = index;
+}
+
+void submenu_reset(Submenu* submenu) {
+    submenu->count = 0;
+}
+
+float subghz_txrx_get_latitude(SubGhzTxRx* txrx) {
+    (void)txrx;
+    return NAN;
+}
+
+float subghz_txrx_get_longitude(SubGhzTxRx* txrx) {
+    (void)txrx;
+    return NAN;
+}
+
 size_t subghz_setting_get_frequency_count(SubGhzSetting* setting) {
     return setting->freq_count;
 }
@@ -776,6 +848,7 @@ void subghz_lock(SubGhz* subghz) {
 bool subghz_key_load(SubGhz* subghz, const char* file_path, bool show_dialog) {
     (void)show_dialog;
     g_key_load_calls++;
+    if(g_force_key_load_fail) return false;
 
     Storage* storage = furi_record_open(RECORD_STORAGE);
     FlipperFormat* fff = flipper_format_file_alloc(storage);
@@ -1108,12 +1181,32 @@ static void test_signal_settings_full(const char* work_dir) {
     assert(txrx.preset.frequency == 434420000);
     assert(strcmp(freq_item->text, "434.42") == 0);
 
-    // TX-blocked 315.00 MHz does NOT overwrite file and appends '!'
+    // TX-blocked 315.00 MHz does NOT overwrite file, reverts row, and invokes freq error dialog
+    g_freq_error_calls = 0;
+    g_last_freq_error = SubGhzTxAllowed;
     variable_item_set_current_value_index(freq_item, 0); // 315000000 (blocked)
     freq_item->change_cb(freq_item);
     assert(g_key_load_calls == 1);
     assert(txrx.preset.frequency == 434420000);
-    assert(strcmp(freq_item->text, "315.00!") == 0);
+    assert(freq_item->current_index == 2);
+    assert(strcmp(freq_item->text, "434.42") == 0);
+    assert(g_freq_error_calls == 1);
+    assert(g_last_freq_error == SubGhzTxBlockedRegion);
+
+    // Unsupported (invalid) frequency in list also reverts row and invokes freq error dialog
+    setting.freqs[4] = 500000000;
+    setting.freq_count = 5;
+    g_freq_error_calls = 0;
+    g_last_freq_error = SubGhzTxAllowed;
+    variable_item_set_current_value_index(freq_item, 4); // 500000000 (unsupported)
+    freq_item->change_cb(freq_item);
+    assert(g_key_load_calls == 1);
+    assert(txrx.preset.frequency == 434420000);
+    assert(freq_item->current_index == 2);
+    assert(strcmp(freq_item->text, "434.42") == 0);
+    assert(g_freq_error_calls == 1);
+    assert(g_last_freq_error == SubGhzTxUnsupported);
+    setting.freq_count = 4;
 
     // 3. Manual frequency entry via OK on Frequency:
     subghz.variable_item_list->enter_cb(subghz.variable_item_list->enter_ctx, 0);
@@ -1255,11 +1348,209 @@ static void test_signal_settings_full(const char* work_dir) {
     printf("PASS test_signal_settings_full\n");
 }
 
+static void test_signal_settings_rollback_and_custom_preset(const char* work_dir) {
+    SubGhz subghz;
+    SubGhzSetting setting;
+    SubGhzTxRx txrx;
+    SubGhzLastSettings last_settings;
+    ViewDispatcher vd;
+    SceneManager sm;
+    SubGhzThresholdRssi rssi;
+    SubGhzHistory history;
+    SubGhzProtocolDecoderBase decoder;
+    init_subghz(&subghz, &setting, &txrx, &last_settings, &vd, &sm, &rssi, &history, &decoder);
+
+    char sub_path[512];
+    snprintf(sub_path, sizeof(sub_path), "%s/keeloq_custom.sub", work_dir);
+    write_file_text(
+        sub_path,
+        "Filetype: Flipper SubGhz Key File\n"
+        "Version: 1\n"
+        "Frequency: 433920000\n"
+        "Preset: FuriHalSubGhzPresetCustom\n"
+        "Custom_preset_module: CC1101\n"
+        "Custom_preset_data: 02 0D 15 24 00 00 C0 00\n"
+        "Protocol: KeeLoq\n"
+        "Bit: 64\n"
+        "Key: 00 00 00 00 00 12 34 56\n"
+        "CounterMode: 2\n");
+    furi_string_set_str(subghz.file_path, sub_path);
+    // Simulate loaded custom preset not listed in SubGhzSetting
+    furi_string_set_str(txrx.preset.name, "CUSTOM");
+    txrx.preset.frequency = 433920000;
+    g_deserialize_sets_counter = true;
+    g_deserialize_sets_button = false;
+
+    subghz_scene_signal_settings_on_enter(&subghz);
+    VariableItem* freq_item = variable_item_list_get(subghz.variable_item_list, 0);
+    VariableItem* mod_item = variable_item_list_get(subghz.variable_item_list, 1);
+    VariableItem* cm_item = variable_item_list_get(subghz.variable_item_list, 2);
+
+    // 1. Custom preset displays "Custom" instead of "AM270"
+    assert(strcmp(mod_item->text, "Custom") == 0);
+    assert(cm_item->locked == false);
+    assert(cm_item->current_index == 2);
+    assert(strcmp(cm_item->text, "Mode 2") == 0);
+
+    // 2. Modulation save failure from "Custom" reverts back to "Custom" and shows save-error popup
+    g_fail_file_open = true;
+    variable_item_set_current_value_index(mod_item, 1); // AM650
+    mod_item->change_cb(mod_item);
+    assert(mod_item->current_index == 0);
+    assert(strcmp(mod_item->text, "Custom") == 0);
+    assert(vd.current_view == SubGhzViewIdPopup);
+    assert(strcmp(subghz.popup->header, "Save failed!") == 0);
+
+    // Back from save-error popup returns to VariableItemList
+    SceneManagerEvent back_ev = {.type = SceneManagerEventTypeBack, .event = 0};
+    assert(subghz_scene_signal_settings_on_event(&subghz, back_ev));
+    assert(vd.current_view == SubGhzViewIdVariableItemList);
+    g_fail_file_open = false;
+
+    // 3. Modulation save success from "Custom" -> "AM650"
+    variable_item_set_current_value_index(mod_item, 1); // AM650
+    mod_item->change_cb(mod_item);
+    assert(mod_item->current_index == 1);
+    assert(strcmp(mod_item->text, "AM650") == 0);
+    assert(vd.current_view == SubGhzViewIdVariableItemList);
+
+    // 4. Modulation reload failure from "AM650" -> "FM238" reverts to "AM650" + popup
+    g_force_key_load_fail = true;
+    variable_item_set_current_value_index(mod_item, 2); // FM238
+    mod_item->change_cb(mod_item);
+    assert(mod_item->current_index == 1);
+    assert(strcmp(mod_item->text, "AM650") == 0);
+    assert(vd.current_view == SubGhzViewIdPopup);
+    // Timeout closes save-error popup and returns to VariableItemList
+    subghz.popup->cb(subghz.popup->ctx);
+    assert(vd.has_event && vd.last_event == SubGhzCustomEventSignalSettingsSaveErrorDone);
+    dispatch_pending_event(&subghz, subghz_scene_signal_settings_on_event);
+    assert(vd.current_view == SubGhzViewIdVariableItemList);
+    g_force_key_load_fail = false;
+
+    // Restore file preset back to AM650 since reload-only test wrote FM238
+    variable_item_set_current_value_index(mod_item, 1);
+    mod_item->change_cb(mod_item);
+    assert(strcmp(mod_item->text, "AM650") == 0);
+
+    // 5. Frequency list change save failure reverts index & text + shows popup
+    g_fail_file_open = true;
+    variable_item_set_current_value_index(freq_item, 2); // 434.42
+    freq_item->change_cb(freq_item);
+    assert(freq_item->current_index == 1);
+    assert(strcmp(freq_item->text, "433.92") == 0);
+    assert(vd.current_view == SubGhzViewIdPopup);
+    assert(subghz_scene_signal_settings_on_event(&subghz, back_ev));
+    assert(vd.current_view == SubGhzViewIdVariableItemList);
+
+    // 6. Manual NumberInput frequency save failure reverts row & popup Back/timeout returns to List (NOT NumberInput!)
+    subghz.variable_item_list->enter_cb(subghz.variable_item_list->enter_ctx, 0);
+    assert(vd.current_view == SubGhzViewIdNumberInput);
+    subghz.number_input->cb(subghz.number_input->ctx, 434420);
+    dispatch_pending_event(&subghz, subghz_scene_signal_settings_on_event);
+    assert(freq_item->current_index == 1);
+    assert(strcmp(freq_item->text, "433.92") == 0);
+    assert(vd.current_view == SubGhzViewIdPopup);
+    assert(strcmp(subghz.popup->header, "Save failed!") == 0);
+    // Back returns to VariableItemList, NOT NumberInput
+    assert(subghz_scene_signal_settings_on_event(&subghz, back_ev));
+    assert(vd.current_view == SubGhzViewIdVariableItemList);
+
+    // Also test popup timeout after manual frequency save failure
+    subghz.variable_item_list->enter_cb(subghz.variable_item_list->enter_ctx, 0);
+    assert(vd.current_view == SubGhzViewIdNumberInput);
+    subghz.number_input->cb(subghz.number_input->ctx, 434420);
+    dispatch_pending_event(&subghz, subghz_scene_signal_settings_on_event);
+    assert(vd.current_view == SubGhzViewIdPopup);
+    subghz.popup->cb(subghz.popup->ctx);
+    dispatch_pending_event(&subghz, subghz_scene_signal_settings_on_event);
+    assert(vd.current_view == SubGhzViewIdVariableItemList);
+    g_fail_file_open = false;
+
+    // 7. Counter Mode save failure reverts counter_mode, index, and label + shows popup
+    g_fail_file_open = true;
+    variable_item_set_current_value_index(cm_item, 5); // Mode 5
+    cm_item->change_cb(cm_item);
+    assert(cm_item->current_index == 2);
+    assert(strcmp(cm_item->text, "Mode 2") == 0);
+    assert(vd.current_view == SubGhzViewIdPopup);
+    assert(subghz_scene_signal_settings_on_event(&subghz, back_ev));
+    assert(vd.current_view == SubGhzViewIdVariableItemList);
+    g_fail_file_open = false;
+
+    // Counter Mode reload failure also reverts to Mode 2
+    g_force_key_load_fail = true;
+    variable_item_set_current_value_index(cm_item, 4); // Mode 4
+    cm_item->change_cb(cm_item);
+    assert(cm_item->current_index == 2);
+    assert(strcmp(cm_item->text, "Mode 2") == 0);
+    assert(vd.current_view == SubGhzViewIdPopup);
+    assert(subghz_scene_signal_settings_on_event(&subghz, back_ev));
+    assert(vd.current_view == SubGhzViewIdVariableItemList);
+    g_force_key_load_fail = false;
+
+    // Counter Mode save success commits Mode 3 to file and UI
+    variable_item_set_current_value_index(cm_item, 3); // Mode 3
+    cm_item->change_cb(cm_item);
+    assert(cm_item->current_index == 3);
+    assert(strcmp(cm_item->text, "Mode 3") == 0);
+    assert(vd.current_view == SubGhzViewIdVariableItemList);
+    char* content = read_file_text(sub_path);
+    assert(strstr(content, "CounterMode: 3") != NULL);
+    free(content);
+
+    subghz_scene_signal_settings_on_exit(&subghz);
+    cleanup_subghz(&subghz);
+    printf("PASS test_signal_settings_rollback_and_custom_preset\n");
+}
+
+static bool submenu_has_label(const Submenu* submenu, const char* label) {
+    for(size_t i = 0; i < submenu->count; i++) {
+        if(strcmp(submenu->items[i].label, label) == 0) return true;
+    }
+    return false;
+}
+
+static void test_saved_menu_hides_compare_for_raw(void) {
+    SubGhz subghz;
+    SubGhzSetting setting;
+    SubGhzTxRx txrx;
+    SubGhzLastSettings last_settings;
+    ViewDispatcher vd;
+    SceneManager sm;
+    SubGhzThresholdRssi rssi;
+    SubGhzHistory history;
+    SubGhzProtocolDecoderBase decoder;
+    Submenu submenu;
+    memset(&submenu, 0, sizeof(submenu));
+    init_subghz(&subghz, &setting, &txrx, &last_settings, &vd, &sm, &rssi, &history, &decoder);
+    subghz.submenu = &submenu;
+
+    // Decoded / BinRAW file shows "Compare with..."
+    subghz.load_type_file = SubGhzLoadTypeFileKey;
+    subghz_scene_saved_menu_on_enter(&subghz);
+    assert(submenu_has_label(&submenu, "Compare with..."));
+    subghz_scene_saved_menu_on_exit(&subghz);
+
+    // RAW file hides "Compare with..."
+    subghz.load_type_file = SubGhzLoadTypeFileRaw;
+    subghz_scene_saved_menu_on_enter(&subghz);
+    assert(!submenu_has_label(&submenu, "Compare with..."));
+    assert(submenu_has_label(&submenu, "Emulate"));
+    assert(submenu_has_label(&submenu, "Signal Settings"));
+    subghz_scene_saved_menu_on_exit(&subghz);
+
+    cleanup_subghz(&subghz);
+    printf("PASS test_saved_menu_hides_compare_for_raw\n");
+}
+
 int main(int argc, char** argv) {
     assert(argc >= 2);
     snprintf(g_work_dir, sizeof(g_work_dir), "%s", argv[1]);
     test_receiver_config_manual_frequency();
     test_signal_settings_full(argv[1]);
+    test_signal_settings_rollback_and_custom_preset(argv[1]);
+    test_saved_menu_hides_compare_for_raw();
     printf("ALL subghz_signal_settings tests passed!\n");
     return 0;
 }
