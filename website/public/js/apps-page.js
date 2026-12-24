@@ -35,6 +35,12 @@ import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 import { createLiveScreenController } from "./flipper/remote.js";
 import { initLogToolbar } from "./log-toolbar.js";
 import { setStatus, renderConnectError } from "./status-banner.js";
+import {
+  getCatalogBadge,
+  getCatalogCardActionState,
+  getCatalogConnectState,
+  getCatalogQueuedCancelState,
+} from "./flipper/catalog-actions.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -789,6 +795,28 @@ function clearSessionState() {
   syncUrlFromState();
 }
 
+function syncCardConnectButtons() {
+  const roots = [$("app-list"), $("app-detail-actions")].filter(Boolean);
+  for (const root of roots) {
+    for (const btn of root.querySelectorAll('button[data-action="connect"]')) {
+      const appId = btn.closest(".app-row")?.dataset.appId || state.detailAppId;
+      const appName =
+        btn.dataset.appName || (appId ? state.apps.find((a) => a.id === appId)?.name || appId : "");
+      const connectState = getCatalogConnectState({
+        connecting: state.connecting,
+        reconnecting: state.reconnecting,
+        itemName: appName,
+      });
+      btn.disabled = false;
+      if (connectState.ariaDisabled) btn.setAttribute("aria-disabled", "true");
+      else btn.removeAttribute("aria-disabled");
+      btn.textContent = connectState.text;
+      if (connectState.ariaLabel) btn.setAttribute("aria-label", connectState.ariaLabel);
+      else btn.removeAttribute("aria-label");
+    }
+  }
+}
+
 const connection = new FlipperConnection({
   log,
   canAutoReconnect: () => !queue.busy,
@@ -802,6 +830,7 @@ const connection = new FlipperConnection({
     }
     renderDeviceBar();
     renderStatusBar();
+    syncCardConnectButtons();
   },
   onConnected: async ({ session, transport, auto }) => {
     const device = await inspectDevice(session, {
@@ -1464,21 +1493,26 @@ function syncAppRowBadge(titleRow, app) {
   let badge = titleRow.querySelector(".app-badge-status");
   const connected = Boolean(state.session && state.device && !state.catalogFallback);
   const status = connected ? getAppStatus(app, state.installed) : "available";
+  const badgeInfo = getCatalogBadge({
+    connected,
+    queued: queue.isQueued(app.id),
+    status,
+    fallback: state.catalogFallback,
+  });
 
-  if (status === "outdated") {
+  if (badgeInfo) {
     if (!badge) {
       badge = document.createElement("span");
       titleRow.append(badge);
     }
-    badge.className = "app-badge app-badge-status app-badge-update";
-    badge.textContent = "Update available";
-  } else if (status === "installed") {
-    if (!badge) {
-      badge = document.createElement("span");
-      titleRow.append(badge);
-    }
-    badge.className = "app-badge app-badge-status app-badge-installed";
-    badge.textContent = "Installed";
+    const modifier =
+      badgeInfo.state === "queued"
+        ? "app-badge-queued"
+        : badgeInfo.state === "update"
+          ? "app-badge-update"
+          : "app-badge-installed";
+    badge.className = `app-badge app-badge-status ${modifier}`;
+    badge.textContent = badgeInfo.text;
   } else if (badge) {
     badge.remove();
   }
@@ -1488,8 +1522,17 @@ function buildInstallButton(app) {
   const prog = state.progress.get(app.id);
   const status = getAppStatus(app, state.installed);
   const appName = app.name || app.id || app.file;
+  const actionState = getCatalogCardActionState({
+    connected: Boolean(state.session && state.device),
+    webSerialAvailable: isWebSerialAvailable(),
+    sdPresent: Boolean(state.device?.sdPresent),
+    fallback: state.catalogFallback,
+    queued: queue.isQueued(app.id),
+    active: queue.isActive(app.id),
+    status,
+  });
 
-  if (state.session && queue.isActive(app.id)) {
+  if (actionState.kind === "active") {
     const cancelling = queue.isCancelling(app.id);
     const stageText = cancelling
       ? "Cancelling…"
@@ -1516,19 +1559,57 @@ function buildInstallButton(app) {
     return [btn, cancelBtn];
   }
 
-  if (state.session && queue.isQueued(app.id)) {
+  if (actionState.kind === "queued") {
+    const cancelState = getCatalogQueuedCancelState({ itemName: appName });
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
     cancelBtn.className = "btn btn-sm app-cancel-btn";
     cancelBtn.dataset.action = "cancel";
     cancelBtn.dataset.focusKey = `app:${app.id}:cancel`;
-    cancelBtn.textContent = "Cancel";
-    cancelBtn.setAttribute("aria-label", appName ? `Cancel queued ${appName}` : "Cancel queued");
+    cancelBtn.textContent = cancelState.text;
+    cancelBtn.setAttribute("aria-label", cancelState.ariaLabel);
     cancelBtn.addEventListener("click", () => cancelAppJob(app));
     return [cancelBtn];
   }
 
-  if (state.session && state.device && !state.catalogFallback && status === "outdated") {
+  if (actionState.kind === "connect") {
+    const connectState = getCatalogConnectState({
+      connecting: state.connecting,
+      reconnecting: state.reconnecting,
+      itemName: appName,
+    });
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn primary btn-sm app-connect-btn";
+    btn.dataset.action = "connect";
+    btn.dataset.focusKey = `app:${app.id}:connect`;
+    if (appName) btn.dataset.appName = appName;
+    btn.disabled = false;
+    if (connectState.ariaDisabled) btn.setAttribute("aria-disabled", "true");
+    else btn.removeAttribute("aria-disabled");
+    btn.textContent = connectState.text;
+    if (connectState.ariaLabel) btn.setAttribute("aria-label", connectState.ariaLabel);
+    btn.addEventListener("click", connect);
+    return [btn];
+  }
+
+  if (actionState.kind === "fallback" || actionState.kind === "no-sd") {
+    const hint = document.createElement("span");
+    hint.className = "catalog-action-hint";
+    hint.textContent = actionState.hint;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn primary btn-sm app-install-btn";
+    btn.dataset.action = "install";
+    btn.dataset.focusKey = `app:${app.id}:install`;
+    btn.textContent = "Install to SD";
+    if (appName) btn.setAttribute("aria-label", `Install to SD: ${appName}`);
+    btn.disabled = true;
+    return [hint, btn];
+  }
+
+  if (actionState.kind === "ready" && status === "outdated") {
     const uninstallBtn = document.createElement("button");
     uninstallBtn.type = "button";
     uninstallBtn.className = "btn btn-sm app-uninstall-btn";
@@ -1536,7 +1617,6 @@ function buildInstallButton(app) {
     uninstallBtn.dataset.focusKey = `app:${app.id}:uninstall`;
     uninstallBtn.textContent = "Uninstall";
     if (appName) uninstallBtn.setAttribute("aria-label", `Uninstall ${appName}`);
-    uninstallBtn.disabled = !state.device?.sdPresent;
     uninstallBtn.addEventListener("click", () => confirmUninstall(app, uninstallBtn));
 
     const updateBtn = document.createElement("button");
@@ -1546,13 +1626,12 @@ function buildInstallButton(app) {
     updateBtn.dataset.focusKey = `app:${app.id}:update`;
     updateBtn.textContent = "Update";
     if (appName) updateBtn.setAttribute("aria-label", `Update ${appName}`);
-    updateBtn.disabled = !state.device?.sdPresent;
     updateBtn.addEventListener("click", () => enqueueInstall(app, { action: "update" }));
 
     return [uninstallBtn, updateBtn];
   }
 
-  if (state.session && state.device && !state.catalogFallback && status === "installed") {
+  if (actionState.kind === "ready" && status === "installed") {
     const isLaunching = state.launching.has(app.id);
     const uninstallBtn = document.createElement("button");
     uninstallBtn.type = "button";
@@ -1561,7 +1640,7 @@ function buildInstallButton(app) {
     uninstallBtn.dataset.focusKey = `app:${app.id}:uninstall`;
     uninstallBtn.textContent = "Uninstall";
     if (appName) uninstallBtn.setAttribute("aria-label", `Uninstall ${appName}`);
-    uninstallBtn.disabled = !state.device?.sdPresent || isLaunching;
+    uninstallBtn.disabled = isLaunching;
     uninstallBtn.addEventListener("click", () => confirmUninstall(app, uninstallBtn));
 
     const openBtn = document.createElement("button");
@@ -1572,7 +1651,7 @@ function buildInstallButton(app) {
     const label = isLaunching ? "Opening…" : "Open on Flipper";
     openBtn.textContent = label;
     if (appName) openBtn.setAttribute("aria-label", `${label}: ${appName}`);
-    openBtn.disabled = !state.device?.sdPresent || isLaunching;
+    openBtn.disabled = isLaunching;
     openBtn.addEventListener("click", () => launchApp(app));
 
     return [uninstallBtn, openBtn];
@@ -1585,15 +1664,7 @@ function buildInstallButton(app) {
   btn.dataset.focusKey = `app:${app.id}:install`;
   btn.textContent = "Install to SD";
   if (appName) btn.setAttribute("aria-label", `Install to SD: ${appName}`);
-  const ready = Boolean(state.session && state.device?.sdPresent && !state.catalogFallback);
-  btn.disabled = !ready;
-  if (state.catalogFallback) {
-    btn.title = "USB install requires the /api/apps Worker proxy";
-  } else if (!state.session) {
-    btn.title = "Connect your Flipper Zero over USB to install directly to SD";
-  } else if (!state.device?.sdPresent) {
-    btn.title = "Insert an SD card to install";
-  }
+  btn.disabled = actionState.kind !== "ready";
   btn.addEventListener("click", () => enqueueInstall(app, { action: "install" }));
   return [btn];
 }
@@ -1766,32 +1837,33 @@ function patchAppRow(appId, appObj = null) {
   if (!actions) return;
   const btnContainer = actions.querySelector(".app-action-btns") || actions;
   const dl = actions.querySelector(".app-download");
-  const oldBtns = [...btnContainer.querySelectorAll("button")];
-  const focusedBtn = oldBtns.find((b) => b === document.activeElement) || null;
+  const oldChildren = [...btnContainer.children];
+  const focusedBtn =
+    oldChildren.find((el) => el.tagName === "BUTTON" && el === document.activeElement) || null;
 
   if (!isWebSerialAvailable()) {
     if (focusedBtn) transferFocus(focusedBtn, dl);
-    for (const b of oldBtns) b.remove();
+    for (const el of oldChildren) el.remove();
     renderDetailModalIfOpen(appId);
     return;
   }
 
-  const newBtns = buildInstallButton(app);
-  const firstEnabled = newBtns.find((b) => !b.disabled) || null;
+  const newNodes = buildInstallButton(app);
+  const firstEnabled = newNodes.find((el) => el.tagName === "BUTTON" && !el.disabled) || null;
 
   if (focusedBtn && !firstEnabled) {
     transferFocus(focusedBtn, dl);
-    for (const b of oldBtns) b.remove();
-    btnContainer.append(...newBtns);
+    for (const el of oldChildren) el.remove();
+    btnContainer.append(...newNodes);
     renderDetailModalIfOpen(appId);
     return;
   }
 
-  btnContainer.append(...newBtns);
+  btnContainer.append(...newNodes);
   if (focusedBtn && firstEnabled) {
     transferFocus(focusedBtn, firstEnabled);
   }
-  for (const b of oldBtns) b.remove();
+  for (const el of oldChildren) el.remove();
   renderDetailModalIfOpen(appId);
 }
 
@@ -1822,6 +1894,7 @@ function isDetailModalOpenFor(appId) {
 }
 
 function renderDetailModalActions(app) {
+  syncAppRowBadge(document.querySelector(".app-detail-title-row"), app);
   const actionsEl = $("app-detail-actions");
   const errEl = $("app-detail-error");
   const errActionsEl = $("app-detail-error-actions");
@@ -2474,8 +2547,8 @@ async function loadCatalog() {
         state.apps = fallback.apps;
         state.catalogFallback = true;
         state.catalogNotice = fallback.tag
-          ? `Loaded release ${fallback.tag} directly from GitHub because /api/apps is unavailable. Direct .fap downloads work; USB install requires the /api/apps Worker proxy.`
-          : "Loaded release info directly from GitHub because /api/apps is unavailable. USB install requires the /api/apps Worker proxy.";
+          ? `Loaded release ${fallback.tag} directly from GitHub. Direct USB install is temporarily unavailable — use Download .fap to install manually.`
+          : "Loaded release info directly from GitHub. Direct USB install is temporarily unavailable — use Download .fap to install manually.";
         state.catalogLoaded = true;
         log(
           "info",

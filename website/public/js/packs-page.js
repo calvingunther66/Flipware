@@ -36,6 +36,12 @@ import { announcePolite, announceAssertive } from "./a11y-announce.js";
 import { createProgressScheduler } from "./flipper/progress-scheduler.js";
 import { initLogToolbar } from "./log-toolbar.js";
 import { setStatus, renderConnectError } from "./status-banner.js";
+import {
+  getCatalogBadge,
+  getCatalogCardActionState,
+  getCatalogConnectState,
+  getCatalogQueuedCancelState,
+} from "./flipper/catalog-actions.js";
 
 const $ = (id) => document.getElementById(id);
 const track = (name, params) => {
@@ -269,17 +275,21 @@ function clearSessionState() {
 function syncCardConnectButtons() {
   const grid = $("packs-grid");
   if (!grid) return;
-  const text = state.reconnecting ? "Reconnecting…" : state.connecting ? "Connecting…" : "Connect";
   for (const btn of grid.querySelectorAll('button[data-action="connect"]')) {
-    btn.disabled = false;
-    if (state.connecting) btn.setAttribute("aria-disabled", "true");
-    else btn.removeAttribute("aria-disabled");
-    btn.textContent = text;
     const packId = btn.closest(".pack-card")?.dataset.packId;
     const packName =
       btn.dataset.packName ||
       (packId ? state.packs.find((p) => p.id === packId)?.name || packId : "");
-    btn.setAttribute("aria-label", packName ? `${text} for ${packName}` : text);
+    const connectState = getCatalogConnectState({
+      connecting: state.connecting,
+      reconnecting: state.reconnecting,
+      itemName: packName,
+    });
+    btn.disabled = false;
+    if (connectState.ariaDisabled) btn.setAttribute("aria-disabled", "true");
+    else btn.removeAttribute("aria-disabled");
+    btn.textContent = connectState.text;
+    btn.setAttribute("aria-label", connectState.ariaLabel || connectState.text);
   }
 }
 
@@ -795,10 +805,21 @@ function updatePackProgress(packId) {
 function buildPackHeadStatus(pack, status) {
   const packName = pack.name || pack.id;
   const sourceUrl = safeHttpUrl(pack.source_url);
-  if (status === "update" || status === "installed") {
+  const badgeInfo = getCatalogBadge({
+    connected: Boolean(state.session && state.device),
+    queued: queue.isQueued(pack.id),
+    status,
+  });
+  if (badgeInfo) {
     const badge = document.createElement("span");
-    badge.className = "pack-badge" + (status === "update" ? " pack-badge-update" : "");
-    badge.textContent = status === "update" ? "Update available" : "Installed";
+    const extra =
+      badgeInfo.state === "queued"
+        ? " pack-badge-queued"
+        : badgeInfo.state === "update"
+          ? " pack-badge-update"
+          : "";
+    badge.className = `pack-badge${extra}`;
+    badge.textContent = badgeInfo.text;
     return badge;
   }
   if (sourceUrl) {
@@ -839,77 +860,106 @@ function buildPackFooterContent(pack, status) {
     }
 
     const tar = getPackTarFile(pack);
-    if (state.session && state.device) {
-      if (!state.supportsTar) {
-        const up = document.createElement("a");
-        up.className = "btn btn-sm primary";
-        up.dataset.focusKey = `pack:${pack.id}:update-firmware`;
-        up.href = "/update/";
-        up.textContent = "Update firmware";
-        up.setAttribute("aria-label", `Update firmware for ${packName}`);
-        actions.append(up);
-      } else if (state.device.sdPresent && tar) {
-        if (queue.isQueued(pack.id)) {
-          const cancelBtn = document.createElement("button");
-          cancelBtn.type = "button";
-          cancelBtn.className = "btn btn-sm pack-cancel-btn";
-          cancelBtn.dataset.action = "cancel";
-          cancelBtn.dataset.focusKey = `pack:${pack.id}:cancel`;
-          cancelBtn.textContent = "Cancel";
-          cancelBtn.setAttribute("aria-label", `Cancel queued ${packName}`);
-          cancelBtn.addEventListener("click", () => cancelPackJob(pack));
-          actions.append(cancelBtn);
-        } else if (status === "available") {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "btn btn-sm primary";
-          btn.dataset.action = "install";
-          btn.dataset.focusKey = `pack:${pack.id}:install`;
-          btn.textContent = "Install";
-          btn.setAttribute("aria-label", `Install ${packName}`);
-          btn.addEventListener("click", () => enqueuePackAction(pack, "install"));
-          actions.append(btn);
-        } else if (status === "update") {
-          const upBtn = document.createElement("button");
-          upBtn.type = "button";
-          upBtn.className = "btn btn-sm primary";
-          upBtn.dataset.action = "update";
-          upBtn.dataset.focusKey = `pack:${pack.id}:update`;
-          upBtn.textContent = "Update";
-          upBtn.setAttribute("aria-label", `Update ${packName}`);
-          upBtn.addEventListener("click", () => enqueuePackAction(pack, "update"));
+    const actionState = getCatalogCardActionState({
+      connected: Boolean(state.session && state.device),
+      webSerialAvailable: isWebSerialAvailable(),
+      sdPresent: Boolean(state.device?.sdPresent),
+      supportsTar: state.supportsTar,
+      hasTar: Boolean(tar),
+      queued: queue.isQueued(pack.id),
+      active: queue.isActive(pack.id),
+      status,
+    });
 
-          const rmBtn = document.createElement("button");
-          rmBtn.type = "button";
-          rmBtn.className = "btn btn-sm pack-remove";
-          rmBtn.dataset.action = "remove";
-          rmBtn.dataset.focusKey = `pack:${pack.id}:remove`;
-          rmBtn.textContent = "Remove";
-          rmBtn.setAttribute("aria-label", `Remove ${packName}`);
-          rmBtn.addEventListener("click", () => confirmRemovePack(pack, rmBtn));
-          actions.append(upBtn, rmBtn);
-        } else {
-          const reBtn = document.createElement("button");
-          reBtn.type = "button";
-          reBtn.className = "btn btn-sm";
-          reBtn.dataset.action = "reflash";
-          reBtn.dataset.focusKey = `pack:${pack.id}:reflash`;
-          reBtn.textContent = "Reflash";
-          reBtn.setAttribute("aria-label", `Reflash ${packName}`);
-          reBtn.addEventListener("click", () => enqueuePackAction(pack, "reflash"));
+    if (actionState.kind === "update-firmware") {
+      const up = document.createElement("a");
+      up.className = "btn btn-sm primary";
+      up.dataset.focusKey = `pack:${pack.id}:update-firmware`;
+      up.href = "/update/";
+      up.textContent = "Update firmware";
+      up.setAttribute("aria-label", `Update firmware for ${packName}`);
+      actions.append(up);
+    } else if (actionState.kind === "queued") {
+      const cancelState = getCatalogQueuedCancelState({ itemName: packName });
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn btn-sm pack-cancel-btn";
+      cancelBtn.dataset.action = "cancel";
+      cancelBtn.dataset.focusKey = `pack:${pack.id}:cancel`;
+      cancelBtn.textContent = cancelState.text;
+      cancelBtn.setAttribute("aria-label", cancelState.ariaLabel);
+      cancelBtn.addEventListener("click", () => cancelPackJob(pack));
+      actions.append(cancelBtn);
+    } else if (actionState.kind === "no-sd") {
+      const hint = document.createElement("span");
+      hint.className = "catalog-action-hint";
+      hint.textContent = actionState.hint;
 
-          const rmBtn = document.createElement("button");
-          rmBtn.type = "button";
-          rmBtn.className = "btn btn-sm pack-remove";
-          rmBtn.dataset.action = "remove";
-          rmBtn.dataset.focusKey = `pack:${pack.id}:remove`;
-          rmBtn.textContent = "Remove";
-          rmBtn.setAttribute("aria-label", `Remove ${packName}`);
-          rmBtn.addEventListener("click", () => confirmRemovePack(pack, rmBtn));
-          actions.append(reBtn, rmBtn);
-        }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-sm primary";
+      btn.dataset.action = "install";
+      btn.dataset.focusKey = `pack:${pack.id}:install`;
+      btn.disabled = true;
+      btn.textContent = "Install";
+      btn.setAttribute("aria-label", `Install ${packName}`);
+      actions.append(hint, btn);
+    } else if (actionState.kind === "ready") {
+      if (status === "available") {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-sm primary";
+        btn.dataset.action = "install";
+        btn.dataset.focusKey = `pack:${pack.id}:install`;
+        btn.textContent = "Install";
+        btn.setAttribute("aria-label", `Install ${packName}`);
+        btn.addEventListener("click", () => enqueuePackAction(pack, "install"));
+        actions.append(btn);
+      } else if (status === "update") {
+        const upBtn = document.createElement("button");
+        upBtn.type = "button";
+        upBtn.className = "btn btn-sm primary";
+        upBtn.dataset.action = "update";
+        upBtn.dataset.focusKey = `pack:${pack.id}:update`;
+        upBtn.textContent = "Update";
+        upBtn.setAttribute("aria-label", `Update ${packName}`);
+        upBtn.addEventListener("click", () => enqueuePackAction(pack, "update"));
+
+        const rmBtn = document.createElement("button");
+        rmBtn.type = "button";
+        rmBtn.className = "btn btn-sm pack-remove";
+        rmBtn.dataset.action = "remove";
+        rmBtn.dataset.focusKey = `pack:${pack.id}:remove`;
+        rmBtn.textContent = "Remove";
+        rmBtn.setAttribute("aria-label", `Remove ${packName}`);
+        rmBtn.addEventListener("click", () => confirmRemovePack(pack, rmBtn));
+        actions.append(upBtn, rmBtn);
+      } else {
+        const reBtn = document.createElement("button");
+        reBtn.type = "button";
+        reBtn.className = "btn btn-sm";
+        reBtn.dataset.action = "reflash";
+        reBtn.dataset.focusKey = `pack:${pack.id}:reflash`;
+        reBtn.textContent = "Reflash";
+        reBtn.setAttribute("aria-label", `Reflash ${packName}`);
+        reBtn.addEventListener("click", () => enqueuePackAction(pack, "reflash"));
+
+        const rmBtn = document.createElement("button");
+        rmBtn.type = "button";
+        rmBtn.className = "btn btn-sm pack-remove";
+        rmBtn.dataset.action = "remove";
+        rmBtn.dataset.focusKey = `pack:${pack.id}:remove`;
+        rmBtn.textContent = "Remove";
+        rmBtn.setAttribute("aria-label", `Remove ${packName}`);
+        rmBtn.addEventListener("click", () => confirmRemovePack(pack, rmBtn));
+        actions.append(reBtn, rmBtn);
       }
-    } else if (isWebSerialAvailable() && tar) {
+    } else if (actionState.kind === "connect") {
+      const connectState = getCatalogConnectState({
+        connecting: state.connecting,
+        reconnecting: state.reconnecting,
+        itemName: packName,
+      });
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn btn-sm primary";
@@ -917,15 +967,10 @@ function buildPackFooterContent(pack, status) {
       btn.dataset.focusKey = `pack:${pack.id}:connect`;
       btn.dataset.packName = packName;
       btn.disabled = false;
-      if (state.connecting) btn.setAttribute("aria-disabled", "true");
+      if (connectState.ariaDisabled) btn.setAttribute("aria-disabled", "true");
       else btn.removeAttribute("aria-disabled");
-      const text = state.reconnecting
-        ? "Reconnecting…"
-        : state.connecting
-          ? "Connecting…"
-          : "Connect";
-      btn.textContent = text;
-      btn.setAttribute("aria-label", `${text} for ${packName}`);
+      btn.textContent = connectState.text;
+      btn.setAttribute("aria-label", connectState.ariaLabel || connectState.text);
       btn.addEventListener("click", connect);
       actions.append(btn);
     }

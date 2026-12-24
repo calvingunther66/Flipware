@@ -3435,6 +3435,11 @@ dialog.modal.dfu-repair-modal {
   background: var(--ink);
   border-color: var(--ink);
 }
+.pack-badge-queued {
+  color: var(--muted);
+  background: var(--bg);
+  border-color: var(--control-border);
+}
 
 .pack-preview {
   border: 2px solid var(--ink);
@@ -4289,6 +4294,17 @@ table.keys td:first-child {
 
 .app-badge-installed {
   background: var(--bg);
+  color: var(--muted);
+}
+
+.app-badge-queued {
+  border: 1px solid var(--control-border);
+  background: var(--bg);
+  color: var(--muted);
+}
+
+.catalog-action-hint {
+  font: 12px / 1.4 var(--mono);
   color: var(--muted);
 }
 
