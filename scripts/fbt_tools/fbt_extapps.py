@@ -1,4 +1,3 @@
-import itertools
 import os
 import pathlib
 import re
@@ -281,12 +280,7 @@ class AppBuilder:
             ),
         )
 
-        lib_sources = list(
-            itertools.chain.from_iterable(
-                self.app_env.GlobRecursive(source_type, lib_src_root_path)
-                for source_type in lib_def.sources
-            )
-        )
+        lib_sources = self.app_env.GlobRecursive(lib_def.sources, lib_src_root_path)
 
         if len(lib_sources) == 0:
             raise UserError(f"No sources gathered for private library {lib_def}")
