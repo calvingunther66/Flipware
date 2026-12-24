@@ -93,11 +93,14 @@ function init() {
     source: "",
     byteLength: 0,
     parsed: null,
+    activeSignal: null,
     activePulses: [],
+    activeDetected: null,
     lastSlice: null,
     lastAnalysis: null,
     showOverlay: true,
   };
+  const analysisCache = new WeakMap();
 
   let viewer = null;
 
@@ -349,14 +352,45 @@ function init() {
     renderSliceOutput(result);
   }
 
+  function ensureDiagnostics() {
+    if (!state.activePulses.length) {
+      renderDiagnostics(null);
+      return null;
+    }
+    let analysis =
+      state.activeSignal && analysisCache.has(state.activeSignal)
+        ? analysisCache.get(state.activeSignal)
+        : null;
+    if (!analysis) {
+      analysis = analyzePulses(state.activePulses, {
+        meta: state.activeSignal,
+        detected: state.activeDetected,
+      });
+      if (state.activeSignal) {
+        analysisCache.set(state.activeSignal, analysis);
+      }
+    }
+    if (state.lastAnalysis !== analysis) {
+      renderDiagnostics(analysis);
+    }
+    return analysis;
+  }
+
   function handleSignalChange(sig) {
+    state.activeSignal = sig || null;
     state.activePulses = sig && Array.isArray(sig.pulses) ? sig.pulses : [];
+    state.activeDetected = null;
     const slicerPanel = $("plotter-slicer-panel");
     if (slicerPanel) slicerPanel.hidden = !state.activePulses.length;
     if (state.activePulses.length) {
-      applyDetectedDefaults(state.activePulses);
+      state.activeDetected = applyDetectedDefaults(state.activePulses);
       runSliceFromInputs();
-      renderDiagnostics(analyzePulses(state.activePulses, { meta: sig }));
+      const diagPanel = $("diagnostics-panel");
+      if (diagPanel && diagPanel.open) {
+        ensureDiagnostics();
+      } else {
+        renderDiagnostics(null);
+      }
     } else {
       renderSliceOutput(slicePulses([], {}));
       renderDiagnostics(null);
@@ -388,7 +422,9 @@ function init() {
     state.source = "";
     state.byteLength = 0;
     state.parsed = null;
+    state.activeSignal = null;
     state.activePulses = [];
+    state.activeDetected = null;
     state.lastSlice = null;
     state.lastAnalysis = null;
     const diagPanel = $("diagnostics-panel");
@@ -687,9 +723,18 @@ function init() {
 
   $("slicer-auto").addEventListener("click", () => {
     if (!state.activePulses.length) return;
-    applyDetectedDefaults(state.activePulses);
+    state.activeDetected = applyDetectedDefaults(state.activePulses);
     runSliceFromInputs();
   });
+
+  const diagPanel = $("diagnostics-panel");
+  if (diagPanel) {
+    diagPanel.addEventListener("toggle", () => {
+      if (diagPanel.open) {
+        ensureDiagnostics();
+      }
+    });
+  }
 
   $("plotter-overlay-toggle").addEventListener("change", (e) => {
     state.showOverlay = Boolean(e.target.checked);
