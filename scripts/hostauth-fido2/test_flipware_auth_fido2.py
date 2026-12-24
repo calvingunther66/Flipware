@@ -989,5 +989,268 @@ class TestForgetIdempotency(unittest.TestCase):
                 self.assertTrue(fa.store_path(uid).exists())
 
 
+class TestErrorText(unittest.TestCase):
+    FIRMWARE_TOKENS = [
+        "no-keys",
+        "enclave",
+        "integrity",
+        "rollback",
+        "not-found",
+        "storage",
+        "backoff",
+        "counter-exhausted",
+        "usage",
+        "no-challenge",
+        "expired",
+        "rp-mismatch",
+        "no-presence",
+        "no-verification",
+        "synced-credential",
+        "bad-flags",
+        "counter",
+        "bad-signature",
+        "invalid-key",
+        "duplicate",
+        "full",
+        "cancelled",
+        "locked",
+    ]
+
+    def test_all_firmware_error_tokens_return_plain_hints(self):
+        for token in self.FIRMWARE_TOKENS:
+            text = fa.error_text([("error", [token], {})])
+            self.assertTrue(
+                text.startswith(f"{token} ("),
+                f"Expected plain hint for token '{token}', got: {text!r}",
+            )
+            self.assertTrue(text.endswith(")"))
+            self.assertGreater(len(text), len(token) + 10)
+
+        backoff = fa.error_text([("error", ["backoff"], {"s": "30"})])
+        self.assertTrue(backoff.startswith("backoff s=30 ("))
+        self.assertIn("PIN", backoff)
+
+        full = fa.error_text([("error", ["full"], {"max": "4"})])
+        self.assertTrue(full.startswith("full max=4 ("))
+        self.assertIn("revoke", full)
+
+    def test_unknown_error_and_empty_replies(self):
+        self.assertEqual(fa.error_text([]), "no answer")
+        self.assertEqual(fa.error_text([("ok", ["enrolled"], {})]), "no answer")
+        self.assertEqual(
+            fa.error_text([("error", ["future-token"], {"x": "1"})]),
+            "future-token x=1",
+        )
+
+
+class TestEnrollNoPinWarning(unittest.TestCase):
+    def _run_enroll(self, pin_value: str) -> str:
+        import io
+        from contextlib import redirect_stdout
+
+        uid = "0123456789abcdef"
+        pub = b"\x04" + bytes(range(64))
+        fp = fa.fingerprint(pub)
+
+        class FakeFlipper:
+            def info(self):
+                return {
+                    "uid": uid,
+                    "locked": "0",
+                    "pin": pin_value,
+                    "keys": "0",
+                    "status": "none",
+                    "fps": [],
+                }
+
+            def command(self, _line, timeout=None):
+                return [("ok", ["enrolled"], {"fp": fp})]
+
+            def close(self):
+                pass
+
+        class FakeClient:
+            def make_credential(self, _options):
+                cred = types.SimpleNamespace(
+                    public_key="fake-cose-key",
+                    credential_id=b"\x01\x02\x03\x04",
+                )
+                auth_data = types.SimpleNamespace(
+                    flags=fa.FLAG_UP | fa.FLAG_UV,
+                    credential_data=cred,
+                )
+                return types.SimpleNamespace(
+                    response=types.SimpleNamespace(
+                        attestation_object=types.SimpleNamespace(auth_data=auth_data)
+                    )
+                )
+
+        fake_webauthn = types.SimpleNamespace(
+            AuthenticatorSelectionCriteria=lambda **kw: kw,
+            PublicKeyCredentialCreationOptions=lambda **kw: kw,
+            PublicKeyCredentialParameters=lambda **kw: kw,
+            PublicKeyCredentialRpEntity=lambda **kw: kw,
+            PublicKeyCredentialType=types.SimpleNamespace(PUBLIC_KEY="public-key"),
+            PublicKeyCredentialUserEntity=lambda **kw: kw,
+            ResidentKeyRequirement=types.SimpleNamespace(DISCOURAGED="discouraged"),
+            UserVerificationRequirement=types.SimpleNamespace(PREFERRED="preferred"),
+        )
+
+        args = types.SimpleNamespace(port=None, label="TestHost", require_uv=False)
+        buf = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(
+                fa, "store_dir", return_value=Path(tmp)
+            ), mock.patch.object(
+                fa, "make_client", return_value=(FakeClient(), "fido2")
+            ), mock.patch.object(
+                fa, "cose_to_uncompressed", return_value=pub
+            ), mock.patch.dict(
+                "sys.modules",
+                {
+                    "fido2": types.SimpleNamespace(),
+                    "fido2.webauthn": fake_webauthn,
+                },
+            ), redirect_stdout(
+                buf
+            ):
+                fa.cmd_enroll(args, flipper=FakeFlipper())
+        return buf.getvalue()
+
+    def test_enroll_prints_no_pin_notice_when_pin_unset(self):
+        out = self._run_enroll("0")
+        self.assertIn(
+            "Note: this Flipper has no PIN set, so there is nothing to unlock yet.",
+            out,
+        )
+
+    def test_enroll_omits_no_pin_notice_when_pin_set(self):
+        out = self._run_enroll("1")
+        self.assertNotIn("no PIN set", out)
+
+
+class TestRevokeClearsActiveGrant(unittest.TestCase):
+    def test_forget_local_only_revokes_active_grant(self):
+        uid = "0123456789abcdef"
+        with tempfile.TemporaryDirectory() as tmp:
+            args = types.SimpleNamespace(port=None, local_only=True, uid=uid)
+            with mock.patch.object(
+                fa, "store_dir", return_value=Path(tmp)
+            ), mock.patch.object(
+                fa.GrantClient, "revoke", return_value=True
+            ) as revoke_mock:
+                fa.store_save(uid, {"uid": uid, "fingerprint": "0011223344556677"})
+                fa.cmd_forget(args)
+                revoke_mock.assert_called_once()
+                self.assertFalse(fa.store_path(uid).exists())
+
+    def test_forget_device_backed_revokes_active_grant(self):
+        uid = "0123456789abcdef"
+        fp = "0011223344556677"
+
+        class FakeFlipper:
+            def __init__(self, _port=None):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def info(self):
+                return {
+                    "uid": uid,
+                    "locked": "0",
+                    "pin": "1",
+                    "keys": "1",
+                    "status": "ok",
+                    "fps": [fp],
+                }
+
+            def command(self, _line):
+                return [("ok", ["revoked"], {"n": "1", "left": "0"})]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            args = types.SimpleNamespace(port=None, local_only=False, uid=None)
+            with mock.patch.object(
+                fa, "store_dir", return_value=Path(tmp)
+            ), mock.patch.object(fa, "Flipper", FakeFlipper), mock.patch.object(
+                fa.GrantClient, "revoke", return_value=True
+            ) as revoke_mock:
+                fa.store_save(uid, {"uid": uid, "fingerprint": fp})
+                fa.cmd_forget(args)
+                revoke_mock.assert_called_once()
+                self.assertFalse(fa.store_path(uid).exists())
+
+    def test_revoke_all_revokes_active_grant(self):
+        uid = "0123456789abcdef"
+        fp = "0011223344556677"
+
+        class FakeFlipper:
+            def __init__(self, _port=None):
+                pass
+
+            def info(self):
+                return {
+                    "uid": uid,
+                    "locked": "0",
+                    "pin": "1",
+                    "keys": "1",
+                    "status": "ok",
+                    "fps": [fp],
+                }
+
+            def command(self, _line):
+                return [("ok", ["revoked", "all"], {})]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            args = types.SimpleNamespace(port=None)
+            with mock.patch.object(
+                fa, "store_dir", return_value=Path(tmp)
+            ), mock.patch.object(fa, "Flipper", FakeFlipper), mock.patch.object(
+                fa.GrantClient, "revoke", return_value=True
+            ) as revoke_mock:
+                fa.store_save(uid, {"uid": uid, "fingerprint": fp})
+                fa.cmd_revoke_all(args)
+                revoke_mock.assert_called_once()
+                self.assertFalse(fa.store_path(uid).exists())
+
+    def test_revoke_all_does_not_revoke_grant_on_error(self):
+        uid = "0123456789abcdef"
+        fp = "0011223344556677"
+
+        class FakeFlipper:
+            def __init__(self, _port=None):
+                pass
+
+            def info(self):
+                return {
+                    "uid": uid,
+                    "locked": "0",
+                    "pin": "1",
+                    "keys": "1",
+                    "status": "ok",
+                    "fps": [fp],
+                }
+
+            def command(self, _line):
+                return [("error", ["storage"], {})]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            args = types.SimpleNamespace(port=None)
+            with mock.patch.object(
+                fa, "store_dir", return_value=Path(tmp)
+            ), mock.patch.object(fa, "Flipper", FakeFlipper), mock.patch.object(
+                fa.GrantClient, "revoke", return_value=True
+            ) as revoke_mock:
+                fa.store_save(uid, {"uid": uid, "fingerprint": fp})
+                with self.assertRaises(fa.Fail) as ctx:
+                    fa.cmd_revoke_all(args)
+                self.assertIn("SD card", str(ctx.exception))
+                revoke_mock.assert_not_called()
+                self.assertTrue(fa.store_path(uid).exists())
+
+
 if __name__ == "__main__":
     unittest.main()
