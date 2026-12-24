@@ -27,7 +27,11 @@ struct Storage {
     bool fail_writes;
     bool fail_open;
     size_t fail_write_after_calls;
+    size_t open_calls;
+    size_t read_calls;
+    size_t bytes_read;
     size_t write_calls;
+    size_t bytes_written;
 };
 
 struct File {
@@ -150,7 +154,11 @@ static void mock_storage_clear_all(Storage* storage) {
     storage->fail_writes = false;
     storage->fail_open = false;
     storage->fail_write_after_calls = 0;
+    storage->open_calls = 0;
+    storage->read_calls = 0;
+    storage->bytes_read = 0;
     storage->write_calls = 0;
+    storage->bytes_written = 0;
 }
 
 File* storage_file_alloc(Storage* storage) {
@@ -171,6 +179,7 @@ bool storage_file_open(
     const char* path,
     FS_AccessMode access_mode,
     FS_OpenMode open_mode) {
+    file->storage->open_calls++;
     if(file->storage->fail_open) {
         file->error = FSE_DENIED;
         file->open = false;
@@ -251,12 +260,14 @@ bool storage_file_truncate(File* file) {
 }
 
 size_t storage_file_read(File* file, void* buff, size_t bytes_to_read) {
+    file->storage->read_calls++;
     if(!file->open || !file->mem) return 0;
     size_t avail = (file->pos < file->mem->size) ? (file->mem->size - file->pos) : 0;
     size_t n = (bytes_to_read < avail) ? bytes_to_read : avail;
     if(n > 0) {
         memcpy(buff, file->mem->data + file->pos, n);
         file->pos += n;
+        file->storage->bytes_read += n;
     }
     return n;
 }
@@ -285,6 +296,7 @@ size_t storage_file_write(File* file, const void* buff, size_t bytes_to_write) {
     }
     memcpy(file->mem->data + file->pos, buff, bytes_to_write);
     file->pos += bytes_to_write;
+    file->storage->bytes_written += bytes_to_write;
     if(file->pos > file->mem->size) {
         file->mem->size = file->pos;
     }
@@ -559,14 +571,17 @@ static void test_import_unique_and_deduplicate(void) {
     assert(h.popup.timeout_ms == 1500);
     assert(h.popup.callback != NULL);
 
-    // Verify user dict file contents via KeysDict
+    // Verify user dict file contents and first-seen sector order via KeysDict
     KeysDict* dict =
         keys_dict_alloc(NFC_APP_MF_CLASSIC_DICT_USER_PATH, KeysDictModeOpenExisting, 6);
     assert(keys_dict_get_total_keys(dict) == 4);
-    assert(keys_dict_is_key_present(dict, k_existing, 6));
-    assert(keys_dict_is_key_present(dict, k_new1, 6));
-    assert(keys_dict_is_key_present(dict, k_new2, 6));
-    assert(keys_dict_is_key_present(dict, k_high_sector, 6));
+    uint8_t read_key[6];
+    assert(keys_dict_rewind(dict));
+    assert(keys_dict_get_next_key(dict, read_key, 6) && memcmp(read_key, k_existing, 6) == 0);
+    assert(keys_dict_get_next_key(dict, read_key, 6) && memcmp(read_key, k_new1, 6) == 0);
+    assert(keys_dict_get_next_key(dict, read_key, 6) && memcmp(read_key, k_new2, 6) == 0);
+    assert(keys_dict_get_next_key(dict, read_key, 6) && memcmp(read_key, k_high_sector, 6) == 0);
+    assert(!keys_dict_get_next_key(dict, read_key, 6));
     keys_dict_free(dict);
 
     // Trigger popup timeout callback and event handling
@@ -619,6 +634,10 @@ static void test_import_zero_recovered_keys(void) {
 
     nfc_scene_key_dict_import_on_enter(&h.app);
 
+    assert(g_storage->open_calls == 0);
+    assert(g_storage->read_calls == 0);
+    assert(g_storage->bytes_read == 0);
+    assert(g_storage->write_calls == 0);
     assert(h.scene_manager.prev_scene_calls == 0);
     assert(h.notifications.error_count == 0);
     assert(h.notifications.success_count == 0);
@@ -669,6 +688,248 @@ static void test_import_storage_write_failure(void) {
     printf("PASS test_import_storage_write_failure\n");
 }
 
+static void test_import_case_insensitive_hex_matching(void) {
+    mock_storage_clear_all(g_storage);
+    mock_storage_seed(
+        g_storage,
+        NFC_APP_MF_CLASSIC_DICT_USER_PATH,
+        "# User dictionary with lowercase and mixed-case hex\n"
+        "\n"
+        "a0a1a2a3a4a5\n"
+        "deAdBeEfCaFe\n");
+
+    TestHarness h;
+    harness_init(&h, MfClassicType1k);
+
+    const uint8_t k_lower[6] = {0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5};
+    const uint8_t k_mixed[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE};
+    const uint8_t k_fresh[6] = {0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC};
+
+    set_sector_key(&h.nfc_device.mfc_data, 0, false, k_lower);
+    set_sector_key(&h.nfc_device.mfc_data, 0, true, k_mixed);
+    set_sector_key(&h.nfc_device.mfc_data, 1, false, k_fresh);
+
+    nfc_scene_key_dict_import_on_enter(&h.app);
+
+    assert(h.scene_manager.prev_scene_calls == 0);
+    assert(h.notifications.error_count == 0);
+    assert(h.notifications.success_count == 1);
+    assert(g_dolphin_key_add_count == 1);
+    assert(strcmp(h.popup.header, "Keys Saved") == 0);
+    assert(strcmp(h.popup.text, "1 key added\nto user dict") == 0);
+
+    KeysDict* dict =
+        keys_dict_alloc(NFC_APP_MF_CLASSIC_DICT_USER_PATH, KeysDictModeOpenExisting, 6);
+    assert(keys_dict_get_total_keys(dict) == 3);
+    uint8_t read_key[6];
+    assert(keys_dict_rewind(dict));
+    assert(keys_dict_get_next_key(dict, read_key, 6) && memcmp(read_key, k_lower, 6) == 0);
+    assert(keys_dict_get_next_key(dict, read_key, 6) && memcmp(read_key, k_mixed, 6) == 0);
+    assert(keys_dict_get_next_key(dict, read_key, 6) && memcmp(read_key, k_fresh, 6) == 0);
+    assert(!keys_dict_get_next_key(dict, read_key, 6));
+    keys_dict_free(dict);
+
+    nfc_scene_key_dict_import_on_exit(&h.app);
+    assert(g_storage->record_open_count == 0);
+
+    printf("PASS test_import_case_insensitive_hex_matching\n");
+}
+
+static char* build_large_dict_content(size_t num_keys, size_t* out_len) {
+    // Each key line is 12 hex chars + '\n' = 13 bytes
+    const size_t line_len = 13;
+    size_t total = num_keys * line_len;
+    char* buf = malloc(total + 1);
+    assert(buf != NULL);
+    for(size_t i = 0; i < num_keys; i++) {
+        // Distinct keys with prefix 0x10 so card keys with prefix 0x80 never collide
+        int written = snprintf(
+            buf + i * line_len,
+            line_len + 1,
+            "10%02X%02X%02X%02X%02X\n",
+            (unsigned)((i >> 16) & 0xFF),
+            (unsigned)((i >> 8) & 0xFF),
+            (unsigned)(i & 0xFF),
+            (unsigned)((i * 7 + 3) & 0xFF),
+            (unsigned)((i * 13 + 5) & 0xFF));
+        assert(written == (int)line_len);
+    }
+    if(out_len) *out_len = total;
+    return buf;
+}
+
+static void make_dict_key_bytes(size_t i, uint8_t out[MF_CLASSIC_KEY_SIZE]) {
+    out[0] = 0x10;
+    out[1] = (uint8_t)((i >> 16) & 0xFF);
+    out[2] = (uint8_t)((i >> 8) & 0xFF);
+    out[3] = (uint8_t)(i & 0xFF);
+    out[4] = (uint8_t)((i * 7 + 3) & 0xFF);
+    out[5] = (uint8_t)((i * 13 + 5) & 0xFF);
+}
+
+static void test_import_all_present_early_exit(void) {
+    mock_storage_clear_all(g_storage);
+
+    size_t dict_size = 0;
+    char* dict_content = build_large_dict_content(2000, &dict_size);
+    mock_storage_seed(g_storage, NFC_APP_MF_CLASSIC_DICT_USER_PATH, dict_content);
+    free(dict_content);
+
+    TestHarness h;
+    harness_init(&h, MfClassicType4k);
+
+    // Place 4 unique keys that all exist in the first 5 lines of the 2,000-key dictionary,
+    // repeated across multiple sectors.
+    uint8_t k0[6], k1[6], k2[6], k3[6];
+    make_dict_key_bytes(0, k0);
+    make_dict_key_bytes(1, k1);
+    make_dict_key_bytes(2, k2);
+    make_dict_key_bytes(4, k3);
+
+    set_sector_key(&h.nfc_device.mfc_data, 0, false, k0);
+    set_sector_key(&h.nfc_device.mfc_data, 0, true, k1);
+    set_sector_key(&h.nfc_device.mfc_data, 1, false, k2);
+    set_sector_key(&h.nfc_device.mfc_data, 1, true, k3);
+    set_sector_key(&h.nfc_device.mfc_data, 20, false, k0);
+    set_sector_key(&h.nfc_device.mfc_data, 39, true, k3);
+
+    nfc_scene_key_dict_import_on_enter(&h.app);
+
+    assert(h.scene_manager.prev_scene_calls == 0);
+    assert(h.notifications.error_count == 0);
+    assert(h.notifications.success_count == 0);
+    assert(g_dolphin_key_add_count == 0);
+    assert(h.view_dispatcher.current_view == NfcViewPopup);
+    assert(strcmp(h.popup.header, "No New Keys") == 0);
+    assert(strcmp(h.popup.text, "0 keys added\nto user dict") == 0);
+    assert(g_storage->open_calls == 1);
+    assert(g_storage->write_calls == 0);
+    // 1 open count scan (dict_size + 1 trailing newline check) + tiny partial scan (1 buffer chunk)
+    // Must exit well before scanning the entire second pass.
+    assert(g_storage->bytes_read < dict_size + 4096);
+
+    nfc_scene_key_dict_import_on_exit(&h.app);
+    assert(g_storage->record_open_count == 0);
+
+    printf(
+        "PASS test_import_all_present_early_exit (bytes_read=%zu vs full_2_scans=%zu)\n",
+        g_storage->bytes_read,
+        dict_size * 2);
+}
+
+static void test_import_partial_write_error_mid_batch(void) {
+    mock_storage_clear_all(g_storage);
+    mock_storage_seed(g_storage, NFC_APP_MF_CLASSIC_DICT_USER_PATH, "A0A1A2A3A4A5\n");
+    // Allow 1 write call (first new key), fail on the 2nd write call.
+    g_storage->fail_write_after_calls = 1;
+
+    TestHarness h;
+    harness_init(&h, MfClassicType1k);
+
+    const uint8_t k1[6] = {0x11, 0x11, 0x11, 0x11, 0x11, 0x11};
+    const uint8_t k2[6] = {0x22, 0x22, 0x22, 0x22, 0x22, 0x22};
+    const uint8_t k3[6] = {0x33, 0x33, 0x33, 0x33, 0x33, 0x33};
+
+    set_sector_key(&h.nfc_device.mfc_data, 0, false, k1);
+    set_sector_key(&h.nfc_device.mfc_data, 0, true, k2);
+    set_sector_key(&h.nfc_device.mfc_data, 1, false, k3);
+
+    nfc_scene_key_dict_import_on_enter(&h.app);
+
+    assert(h.notifications.error_count == 1);
+    assert(h.notifications.success_count == 0);
+    assert(g_dolphin_key_add_count == 0);
+    assert(h.scene_manager.prev_scene_calls == 1);
+    assert(h.view_dispatcher.switch_count == 0);
+    assert(g_storage->record_open_count == 0);
+    // Stopped immediately on the 2nd key without attempting the 3rd key
+    assert(g_storage->write_calls == 2);
+
+    printf("PASS test_import_partial_write_error_mid_batch\n");
+}
+
+static void test_import_4k_80_keys_2000_dict_benchmark(void) {
+    mock_storage_clear_all(g_storage);
+
+    const size_t dict_keys = 2000;
+    size_t dict_size = 0;
+    char* dict_content = build_large_dict_content(dict_keys, &dict_size);
+    mock_storage_seed(g_storage, NFC_APP_MF_CLASSIC_DICT_USER_PATH, dict_content);
+    free(dict_content);
+
+    TestHarness h;
+    harness_init(&h, MfClassicType4k);
+
+    uint8_t card_keys[MF_CLASSIC_TOTAL_SECTORS_MAX * 2][MF_CLASSIC_KEY_SIZE];
+    for(uint8_t s = 0; s < MF_CLASSIC_TOTAL_SECTORS_MAX; s++) {
+        uint8_t* ka = card_keys[s * 2];
+        uint8_t* kb = card_keys[s * 2 + 1];
+        ka[0] = 0x80;
+        ka[1] = 0x0A;
+        ka[2] = s;
+        ka[3] = (uint8_t)(s ^ 0x55);
+        ka[4] = (uint8_t)(s + 0x10);
+        ka[5] = (uint8_t)(0xFF - s);
+
+        kb[0] = 0x80;
+        kb[1] = 0x0B;
+        kb[2] = s;
+        kb[3] = (uint8_t)(s ^ 0xAA);
+        kb[4] = (uint8_t)(s + 0x20);
+        kb[5] = (uint8_t)(0xFE - s);
+
+        set_sector_key(&h.nfc_device.mfc_data, s, false, ka);
+        set_sector_key(&h.nfc_device.mfc_data, s, true, kb);
+    }
+
+    nfc_scene_key_dict_import_on_enter(&h.app);
+
+    const size_t import_open_calls = g_storage->open_calls;
+    const size_t import_bytes_read = g_storage->bytes_read;
+    const size_t import_read_calls = g_storage->read_calls;
+    const double scans = (double)import_bytes_read / (double)dict_size;
+
+    assert(h.scene_manager.prev_scene_calls == 0);
+    assert(h.notifications.error_count == 0);
+    assert(h.notifications.success_count == 1);
+    assert(g_dolphin_key_add_count == 1);
+    assert(strcmp(h.popup.header, "Keys Saved") == 0);
+    assert(strcmp(h.popup.text, "80 keys added\nto user dict") == 0);
+    assert(import_open_calls == 1);
+    // At most 2 full file scans (1 open count scan + 1 filter scan) and <= 52 KiB read
+    assert(import_bytes_read <= dict_size * 2 + 64);
+    assert(import_bytes_read <= 52 * 1024);
+
+    // Verify all 2,080 keys are present and the 80 new keys appear in first-seen sector order
+    KeysDict* dict =
+        keys_dict_alloc(NFC_APP_MF_CLASSIC_DICT_USER_PATH, KeysDictModeOpenExisting, 6);
+    assert(keys_dict_get_total_keys(dict) == dict_keys + MF_CLASSIC_TOTAL_SECTORS_MAX * 2);
+    uint8_t read_key[6];
+    assert(keys_dict_rewind(dict));
+    for(size_t i = 0; i < dict_keys; i++) {
+        assert(keys_dict_get_next_key(dict, read_key, 6));
+    }
+    for(size_t i = 0; i < MF_CLASSIC_TOTAL_SECTORS_MAX * 2; i++) {
+        assert(keys_dict_get_next_key(dict, read_key, 6));
+        assert(memcmp(read_key, card_keys[i], MF_CLASSIC_KEY_SIZE) == 0);
+    }
+    assert(!keys_dict_get_next_key(dict, read_key, 6));
+    keys_dict_free(dict);
+
+    nfc_scene_key_dict_import_on_exit(&h.app);
+    assert(g_storage->record_open_count == 0);
+
+    printf(
+        "BENCH 4K (80 unique keys) vs %zu-key dict (%zu B): opens=%zu reads=%zu bytes_read=%zu (%.2f scans; baseline 81 scans / %zu B)\n",
+        dict_keys,
+        dict_size,
+        import_open_calls,
+        import_read_calls,
+        import_bytes_read,
+        scans,
+        dict_size * 81);
+}
+
 int main(void) {
     g_storage = mock_storage_alloc();
 
@@ -676,6 +937,10 @@ int main(void) {
     test_import_single_key_grammar();
     test_import_zero_recovered_keys();
     test_import_storage_write_failure();
+    test_import_case_insensitive_hex_matching();
+    test_import_all_present_early_exit();
+    test_import_partial_write_error_mid_batch();
+    test_import_4k_80_keys_2000_dict_benchmark();
 
     mock_storage_free(g_storage);
     g_storage = NULL;
