@@ -72,3 +72,29 @@ updates:
       catalog-pip:
         patterns:
           - "*"
+
+  - package-ecosystem: "pip"
+    directory: "/website/demo"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "deps"
+    groups:
+      demo-pip:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "pip"
+    directory: "/.github/emulator"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "ci"
+    groups:
+      emulator-pip:
+        patterns:
+          - "*"
