@@ -50,11 +50,11 @@ Do not reformat or lint third-party code under `applications/external/` or `*/li
 
 ## Host Tests
 
-Host-side tests live in `tests/host/` and run under AddressSanitizer and UndefinedBehaviorSanitizer (matching `.github/workflows/host-tests.yml`):
+Host-side tests live in `tests/host/` and run under AddressSanitizer and UndefinedBehaviorSanitizer (matching `.github/workflows/host-tests.yml`). Local runs require a Python 3 interpreter with `cryptography`, `fido2`, `Pillow`, and `heatshrink2` installed (passed via `PYTHON`):
 
 ```bash
-./fbt test_host     # Run all host tests via fbt
-tests/host/run.sh   # Run all host tests directly without the fbt toolchain
+./fbt test_host                                    # Run all host tests via fbt
+PYTHON=/path/to/venv/bin/python tests/host/run.sh  # Run all host tests directly without the fbt toolchain
 ```
 
 ## Building Firmware
