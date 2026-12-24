@@ -427,12 +427,15 @@ test("exposes visible form labels, dot aria-current, contextual link names, pack
 
   betaUpdate.click();
   await until(
-    () => betaCard.querySelector('[data-action="cancel"]')?.textContent === "Cancel",
+    () => betaCard.querySelector('[data-action="cancel"]')?.textContent === "Queued · Cancel",
     "beta queued cancel button rendered",
   );
+  const betaQueuedBadge = betaCard.querySelector(".pack-badge-queued");
+  assert.ok(betaQueuedBadge, "queued pack card should render visible Queued badge");
+  assert.equal(betaQueuedBadge.textContent, "Queued");
   const betaQueued = betaCard.querySelector('[data-action="cancel"]');
   assert.equal(betaQueued.disabled, false);
-  assert.equal(betaQueued.textContent, "Cancel");
+  assert.equal(betaQueued.textContent, "Queued · Cancel");
   assert.equal(betaQueued.getAttribute("aria-label"), "Cancel queued Beta Pack");
 
   const bar = window.document.querySelector('[data-pack-id="alpha"] .bar');
@@ -2449,6 +2452,38 @@ test("per-item pack transfer error renders Retry and Dismiss buttons with action
   alphaCard.querySelector('[data-focus-key="pack:alpha:error:retry"]').click();
   await until(() => alphaCard.querySelector('[data-action="reflash"]'), "alpha installed on Retry");
   assert.equal(alphaCard.querySelector(".pack-error"), null);
+});
+
+test("/asset-packs/ connected without SD card keeps card layout with visible Insert SD card hint and usable Download ZIP", async () => {
+  const { window, $ } = await openPage({
+    flipperOpts: { sd: false },
+  });
+
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog loaded");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  assert.equal($("proto-warning").hidden, false, "top warning banner should be visible");
+  assert.match($("proto-warning-text").textContent, /No SD card detected/i);
+
+  const cards = [...window.document.querySelectorAll(".pack-card")];
+  assert.equal(cards.length, 2);
+  for (const card of cards) {
+    const hint = card.querySelector(".catalog-action-hint");
+    assert.ok(hint, "card should display visible Insert SD card inline hint");
+    assert.equal(hint.textContent, "Insert SD card");
+
+    const installBtn = card.querySelector('[data-action="install"]');
+    assert.ok(installBtn, "disabled Install button should remain visible");
+    assert.equal(installBtn.disabled, true);
+    assert.equal(installBtn.getAttribute("title"), null, "no hover-only title attribute");
+
+    const downloadLink = card.querySelector("a.btn");
+    assert.ok(
+      downloadLink && downloadLink.getAttribute("href"),
+      "Download ZIP link remains usable",
+    );
+  }
 });
 
 test("/asset-packs/ #cancel-queue-btn keeps focus with aria-disabled/aria-busy while cancelling, blocks duplicate clicks, and transfers focus when hidden", async () => {
