@@ -441,7 +441,7 @@ static void test_concrete_stage_transitions_always_dispatch(void) {
 
     update_task_set_progress(task, UpdateTaskStageResourcesDirCleanup, 0);
     assert(spy.call_count == 2);
-    assert(strcmp(spy.last_status, "Cleaning up directories 0%") == 0);
+    assert(strcmp(spy.last_status, "Cleaning up folders 0%") == 0);
 
     update_task_set_progress(task, UpdateTaskStageResourcesFileUnpack, 0);
     assert(spy.call_count == 3);
