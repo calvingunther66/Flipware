@@ -2584,7 +2584,10 @@ test("/update/ preserves keyboard focus across Retry, Connect/Disconnect, Re-che
     // Re-check SD restores focus to #recheck-sd
     $("recheck-sd").focus();
     $("recheck-sd").click();
-    await until(() => !$("recheck-sd").disabled, "recheck-sd finished");
+    await until(
+      () => !$("recheck-sd").disabled && $("recheck-sd").getAttribute("aria-busy") !== "true",
+      "recheck-sd finished",
+    );
     assert.equal(doc.activeElement, $("recheck-sd"), "focus returns to #recheck-sd after SD check");
 
     // Manual disconnect restores focus to #connect
@@ -3284,7 +3287,10 @@ test("Device Maintenance drawer: gates controls by connection/SD state, backs up
   }
 
   // Restore /int: rejects unsafe archive before writing bytes
-  await until(() => !$("maint-restore").disabled, "controls re-enabled after backup");
+  await until(
+    () => !$("maint-restore").disabled && $("maint-restore").getAttribute("aria-busy") !== "true",
+    "controls re-enabled after backup",
+  );
   $("maint-restore").focus();
   $("maint-restore").click();
   assert.equal($("maint-restore-dialog").hasAttribute("open"), true);
@@ -5076,4 +5082,141 @@ test("/update/ #connect stays focusable with aria-disabled and aria-busy across 
   assert.equal(connectBtn.disabled, false);
   assert.equal(connectBtn.getAttribute("aria-disabled"), null);
   assert.equal(connectBtn.getAttribute("aria-busy"), null);
+});
+
+test("/update/ #recheck-sd, #maint-backup, and #install preserve focus with aria-disabled/aria-busy during busy states and block duplicate clicks", async () => {
+  const { window, $, flipper } = await openPage({
+    pollConfig: { intervalMs: 20, timeoutMs: 5000 },
+  });
+  const doc = window.document;
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  const origHandle = flipper._handle.bind(flipper);
+  let holdStorageInfo = false;
+  let storageInfoCalls = 0;
+  let releaseStorageInfo = null;
+  let holdBackupList = false;
+  let backupListCalls = 0;
+  let releaseBackupList = null;
+  let holdInstallWrite = false;
+  let installWriteCalls = 0;
+  let releaseInstallWrite = null;
+
+  flipper._handle = (m) => {
+    if (holdStorageInfo && m.content === "storageInfoRequest") {
+      storageInfoCalls++;
+      if (!releaseStorageInfo) {
+        releaseStorageInfo = () => origHandle(m);
+        return;
+      }
+    }
+    if (holdBackupList && m.content === "storageBackupCreateRequest") {
+      backupListCalls++;
+      if (!releaseBackupList) {
+        releaseBackupList = () => origHandle(m);
+        return;
+      }
+    }
+    if (holdInstallWrite && m.content === "storageMkdirRequest") {
+      installWriteCalls++;
+      if (!releaseInstallWrite) {
+        releaseInstallWrite = () => origHandle(m);
+        return;
+      }
+    }
+    return origHandle(m);
+  };
+
+  // 1. #recheck-sd keeps focus with aria-disabled/aria-busy and blocks duplicate clicks
+  holdStorageInfo = true;
+  $("recheck-sd").focus();
+  assert.equal(doc.activeElement, $("recheck-sd"));
+  $("recheck-sd").click();
+  await until(() => releaseStorageInfo !== null, "recheck-sd storageInfo held");
+  assert.equal(
+    doc.activeElement,
+    $("recheck-sd"),
+    "focus stays on #recheck-sd while busy instead of dropping to document.body",
+  );
+  assert.equal($("recheck-sd").disabled, false);
+  assert.equal($("recheck-sd").getAttribute("aria-disabled"), "true");
+  assert.equal($("recheck-sd").getAttribute("aria-busy"), "true");
+
+  $("recheck-sd").click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(storageInfoCalls, 1, "re-entrant #recheck-sd click while busy must be ignored");
+
+  holdStorageInfo = false;
+  releaseStorageInfo();
+  await until(() => $("recheck-sd").getAttribute("aria-busy") === null, "recheck-sd idle");
+  assert.equal(doc.activeElement, $("recheck-sd"));
+  assert.equal($("recheck-sd").getAttribute("aria-disabled"), null);
+
+  // 2. #maint-backup keeps focus with aria-disabled/aria-busy and blocks duplicate clicks
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  const origAnchorClick = window.HTMLAnchorElement.prototype.click;
+  URL.createObjectURL = () => "blob:maint-focus-test";
+  URL.revokeObjectURL = () => {};
+  window.HTMLAnchorElement.prototype.click = () => {};
+  try {
+    holdBackupList = true;
+    $("maint-backup").focus();
+    assert.equal(doc.activeElement, $("maint-backup"));
+    $("maint-backup").click();
+    await until(() => releaseBackupList !== null, "maint-backup list held");
+    assert.equal(doc.activeElement, $("maint-backup"), "focus stays on #maint-backup while busy");
+    assert.equal($("maint-backup").disabled, false);
+    assert.equal($("maint-backup").getAttribute("aria-disabled"), "true");
+    assert.equal($("maint-backup").getAttribute("aria-busy"), "true");
+
+    $("maint-backup").click();
+    $("maint-restore").click();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(backupListCalls, 1, "re-entrant #maint-backup click while busy must be ignored");
+    assert.equal(
+      $("maint-restore-dialog").hasAttribute("open"),
+      false,
+      "clicking #maint-restore while busy must not open restore dialog",
+    );
+
+    holdBackupList = false;
+    releaseBackupList();
+    await until(() => $("maint-backup").getAttribute("aria-busy") === null, "maint-backup idle");
+    assert.equal(doc.activeElement, $("maint-backup"));
+    assert.equal($("maint-backup").getAttribute("aria-disabled"), null);
+  } finally {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+    window.HTMLAnchorElement.prototype.click = origAnchorClick;
+  }
+
+  // 3. #install keeps focus with aria-disabled/aria-busy while busy and blocks duplicate clicks
+  holdInstallWrite = true;
+  $("install").focus();
+  assert.equal(doc.activeElement, $("install"));
+  $("install").click();
+  await until(() => releaseInstallWrite !== null, "install storageWrite held");
+  assert.equal(
+    doc.activeElement,
+    $("install"),
+    "focus stays on #install while busy instead of dropping to document.body",
+  );
+  assert.equal($("install").disabled, false);
+  assert.equal($("install").getAttribute("aria-disabled"), "true");
+  assert.equal($("install").getAttribute("aria-busy"), "true");
+
+  const writesBeforeDup = installWriteCalls;
+  $("install").click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(installWriteCalls, writesBeforeDup, "re-entrant #install click while busy ignored");
+
+  holdInstallWrite = false;
+  releaseInstallWrite();
+  await until(() => !$("stop-wait").hidden, "install entered post-reboot polling");
+  assert.notEqual(doc.activeElement, doc.body, "focus does not drop to body after install");
+  $("stop-wait").click();
 });
