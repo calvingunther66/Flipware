@@ -241,6 +241,7 @@ int32_t lfrfid_app(char* args) {
 
     view_dispatcher_run(app->view_dispatcher);
 
+    scene_manager_stop(app->scene_manager);
     lfrfid_free(app);
 
     return 0;

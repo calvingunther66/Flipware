@@ -131,6 +131,7 @@ int32_t gpio_app(void* p) {
 
     view_dispatcher_run(gpio_app->view_dispatcher);
 
+    scene_manager_stop(gpio_app->scene_manager);
     gpio_app_free(gpio_app);
 
     return 0;
