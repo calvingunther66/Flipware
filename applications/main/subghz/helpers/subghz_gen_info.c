@@ -19,21 +19,11 @@ void subghz_scene_set_type_fill_generation_infos(GenInfo* infos_dest, SetType ty
     subghz_txrx_gen_key_marantec(&marantec_key);
 
     switch(type) {
-    case SetTypePricenton433:
+    case SetTypePrinceton:
         gen_info = (GenInfo){
             .type = GenData,
             .mod = "AM650",
             .freq = 433920000,
-            .data.name = SUBGHZ_PROTOCOL_PRINCETON_NAME,
-            .data.key = (key & 0x00FFFFF0) | 0x4, // btn 0x1, 0x2, 0x4, 0x8
-            .data.bits = 24,
-            .data.te = 400};
-        break;
-    case SetTypePricenton315:
-        gen_info = (GenInfo){
-            .type = GenData,
-            .mod = "AM650",
-            .freq = 315000000,
             .data.name = SUBGHZ_PROTOCOL_PRINCETON_NAME,
             .data.key = (key & 0x00FFFFF0) | 0x4, // btn 0x1, 0x2, 0x4, 0x8
             .data.bits = 24,
@@ -84,26 +74,6 @@ void subghz_scene_set_type_fill_generation_infos(GenInfo* infos_dest, SetType ty
             .type = GenData,
             .mod = "AM650",
             .freq = 433920000,
-            .data.name = SUBGHZ_PROTOCOL_CAME_NAME,
-            .data.key = (key & 0x00FFFFF0) | 0x4, // btn 0x1, 0x2, 0x4, 0x8
-            .data.bits = 24,
-            .data.te = 0};
-        break;
-    case SetTypeCAME12bit868:
-        gen_info = (GenInfo){
-            .type = GenData,
-            .mod = "AM650",
-            .freq = 868350000,
-            .data.name = SUBGHZ_PROTOCOL_CAME_NAME,
-            .data.key = (key & 0x00000FF0) | 0x1, // btn 0x1, 0x2, 0x4
-            .data.bits = 12,
-            .data.te = 0};
-        break;
-    case SetTypeCAME24bit868:
-        gen_info = (GenInfo){
-            .type = GenData,
-            .mod = "AM650",
-            .freq = 868350000,
             .data.name = SUBGHZ_PROTOCOL_CAME_NAME,
             .data.key = (key & 0x00FFFFF0) | 0x4, // btn 0x1, 0x2, 0x4, 0x8
             .data.bits = 24,
@@ -204,7 +174,7 @@ void subghz_scene_set_type_fill_generation_infos(GenInfo* infos_dest, SetType ty
             .data.bits = 24,
             .data.te = 0};
         break;
-    case SetTypeMarantec_433:
+    case SetTypeMarantec:
         gen_info = (GenInfo){
             .type = GenData,
             .mod = "AM650",
@@ -215,29 +185,7 @@ void subghz_scene_set_type_fill_generation_infos(GenInfo* infos_dest, SetType ty
             .data.bits = 49,
             .data.te = 0};
         break;
-    case SetTypeMarantec_868:
-        gen_info = (GenInfo){
-            .type = GenData,
-            .mod = "AM650",
-            .freq = 868350000,
-            .data.name =
-                SUBGHZ_PROTOCOL_MARANTEC_NAME, // Button code is 0x4 and crc sum to the end
-            .data.key = marantec_key,
-            .data.bits = 49,
-            .data.te = 0};
-        break;
-    case SetTypeFaacSLH_433:
-        gen_info = (GenInfo){
-            .type = GenFaacSLH,
-            .mod = "AM650",
-            .freq = 433920000,
-            .faac_slh.serial = ((key & 0x00FFFFF0) | 0xA0000006) >> 4,
-            .faac_slh.btn = 0x06,
-            .faac_slh.cnt = 0x02,
-            .faac_slh.seed = (uint32_t)key,
-            .faac_slh.manuf = "FAAC_SLH"};
-        break;
-    case SetTypeFaacSLH_868:
+    case SetTypeFaacSLH:
         gen_info = (GenInfo){
             .type = GenFaacSLH,
             .mod = "AM650",
@@ -248,7 +196,7 @@ void subghz_scene_set_type_fill_generation_infos(GenInfo* infos_dest, SetType ty
             .faac_slh.seed = (uint32_t)key,
             .faac_slh.manuf = "FAAC_SLH"};
         break;
-    case SetTypeGenius_433:
+    case SetTypeGenius:
         // Genius shares the Faac SLH frame and differs only in the manufacture key
         gen_info = (GenInfo){
             .type = GenFaacSLH,
@@ -260,18 +208,7 @@ void subghz_scene_set_type_fill_generation_infos(GenInfo* infos_dest, SetType ty
             .faac_slh.seed = (uint32_t)key,
             .faac_slh.manuf = "Genius"};
         break;
-    case SetTypeGenius_868:
-        gen_info = (GenInfo){
-            .type = GenFaacSLH,
-            .mod = "AM650",
-            .freq = 868350000,
-            .faac_slh.serial = ((key & 0x00FFFFF0) | 0xA0000006) >> 4,
-            .faac_slh.btn = 0x06,
-            .faac_slh.cnt = 0x02,
-            .faac_slh.seed = (uint32_t)key,
-            .faac_slh.manuf = "Genius"};
-        break;
-    case SetTypeBeninca433:
+    case SetTypeBeninca:
         gen_info = (GenInfo){
             .type = GenKeeloq,
             .mod = "AM650",
@@ -281,17 +218,7 @@ void subghz_scene_set_type_fill_generation_infos(GenInfo* infos_dest, SetType ty
             .keeloq.cnt = 0x05,
             .keeloq.manuf = "Beninca"};
         break;
-    case SetTypeBeninca868:
-        gen_info = (GenInfo){
-            .type = GenKeeloq,
-            .mod = "AM650",
-            .freq = 868350000,
-            .keeloq.serial = (key & 0x000FFF00) | 0x00800080,
-            .keeloq.btn = 0x01,
-            .keeloq.cnt = 0x05,
-            .keeloq.manuf = "Beninca"};
-        break;
-    case SetTypeComunello433:
+    case SetTypeComunello:
         gen_info = (GenInfo){
             .type = GenKeeloq,
             .mod = "AM650",
@@ -301,31 +228,11 @@ void subghz_scene_set_type_fill_generation_infos(GenInfo* infos_dest, SetType ty
             .keeloq.cnt = 0x05,
             .keeloq.manuf = "Comunello"};
         break;
-    case SetTypeComunello868:
-        gen_info = (GenInfo){
-            .type = GenKeeloq,
-            .mod = "AM650",
-            .freq = 868460000,
-            .keeloq.serial = key & 0x00FFFFFF,
-            .keeloq.btn = 0x08,
-            .keeloq.cnt = 0x05,
-            .keeloq.manuf = "Comunello"};
-        break;
-    case SetTypeAllmatic433:
+    case SetTypeAllmatic:
         gen_info = (GenInfo){
             .type = GenKeeloq,
             .mod = "AM650",
             .freq = 433920000,
-            .keeloq.serial = (key & 0x00FFFF00) | 0x01000011,
-            .keeloq.btn = 0x0C,
-            .keeloq.cnt = 0x05,
-            .keeloq.manuf = "Beninca"};
-        break;
-    case SetTypeAllmatic868:
-        gen_info = (GenInfo){
-            .type = GenKeeloq,
-            .mod = "AM650",
-            .freq = 868350000,
             .keeloq.serial = (key & 0x00FFFF00) | 0x01000011,
             .keeloq.btn = 0x0C,
             .keeloq.cnt = 0x05,
@@ -441,7 +348,7 @@ void subghz_scene_set_type_fill_generation_infos(GenInfo* infos_dest, SetType ty
             .keeloq.cnt = 0x03,
             .keeloq.manuf = "Stilmatic"};
         break;
-    case SetTypeSommer_FM_434:
+    case SetTypeSommer_FM:
         gen_info = (GenInfo){
             .type = GenKeeloq,
             .mod = "FM476",
@@ -451,31 +358,11 @@ void subghz_scene_set_type_fill_generation_infos(GenInfo* infos_dest, SetType ty
             .keeloq.cnt = 0x03,
             .keeloq.manuf = "Sommer"};
         break;
-    case SetTypeSommer_FM_868:
-        gen_info = (GenInfo){
-            .type = GenKeeloq,
-            .mod = "FM476",
-            .freq = 868800000,
-            .keeloq.serial = (key & 0x0000FFFF) | 0x01700000,
-            .keeloq.btn = 0x02,
-            .keeloq.cnt = 0x03,
-            .keeloq.manuf = "Sommer"};
-        break;
-    case SetTypeSommer_FM12K_434:
+    case SetTypeSommer_FM12K:
         gen_info = (GenInfo){
             .type = GenKeeloq,
             .mod = "FM12K",
             .freq = 434420000,
-            .keeloq.serial = key & 0x0000FFFF,
-            .keeloq.btn = 0x02,
-            .keeloq.cnt = 0x03,
-            .keeloq.manuf = "Sommer"};
-        break;
-    case SetTypeSommer_FM12K_868:
-        gen_info = (GenInfo){
-            .type = GenKeeloq,
-            .mod = "FM12K",
-            .freq = 868800000,
             .keeloq.serial = key & 0x0000FFFF,
             .keeloq.btn = 0x02,
             .keeloq.cnt = 0x03,
@@ -501,19 +388,11 @@ void subghz_scene_set_type_fill_generation_infos(GenInfo* infos_dest, SetType ty
             .keeloq.cnt = 0x03,
             .keeloq.manuf = "Came_Space"};
         break;
-    case SetTypeCameAtomo433:
+    case SetTypeCameAtomo:
         gen_info = (GenInfo){
             .type = GenCameAtomo,
             .mod = "AM650",
             .freq = 433920000,
-            .came_atomo.serial = (key & 0x0FFFFFFF) | 0x10000000,
-            .came_atomo.cnt = 0x03};
-        break;
-    case SetTypeCameAtomo868:
-        gen_info = (GenInfo){
-            .type = GenCameAtomo,
-            .mod = "AM650",
-            .freq = 868350000,
             .came_atomo.serial = (key & 0x0FFFFFFF) | 0x10000000,
             .came_atomo.cnt = 0x03};
         break;
@@ -612,21 +491,11 @@ void subghz_scene_set_type_fill_generation_infos(GenInfo* infos_dest, SetType ty
             .keeloq.cnt = 0x03,
             .keeloq.manuf = "Motorline"};
         break;
-    case SetTypeDoorHan_433_92:
+    case SetTypeDoorHan:
         gen_info = (GenInfo){
             .type = GenKeeloq,
             .mod = "AM650",
             .freq = 433920000,
-            .keeloq.serial = key & 0x0FFFFFFF,
-            .keeloq.btn = 0x02,
-            .keeloq.cnt = 0x03,
-            .keeloq.manuf = "DoorHan"};
-        break;
-    case SetTypeDoorHan_315_00:
-        gen_info = (GenInfo){
-            .type = GenKeeloq,
-            .mod = "AM650",
-            .freq = 315000000,
             .keeloq.serial = key & 0x0FFFFFFF,
             .keeloq.btn = 0x02,
             .keeloq.cnt = 0x03,
@@ -862,21 +731,11 @@ void subghz_scene_set_type_fill_generation_infos(GenInfo* infos_dest, SetType ty
             .keeloq.cnt = 0x03,
             .keeloq.manuf = "Verex"};
         break;
-    case SetTypeFAACRCXT_433_92:
+    case SetTypeFAACRCXT:
         gen_info = (GenInfo){
             .type = GenKeeloq,
             .mod = "AM650",
             .freq = 433920000,
-            .keeloq.serial = (key & 0x0000FFFF) | 0x00100000,
-            .keeloq.btn = 0x02,
-            .keeloq.cnt = 0x03,
-            .keeloq.manuf = "FAAC_RC,XT"};
-        break;
-    case SetTypeFAACRCXT_868:
-        gen_info = (GenInfo){
-            .type = GenKeeloq,
-            .mod = "AM650",
-            .freq = 868350000,
             .keeloq.serial = (key & 0x0000FFFF) | 0x00100000,
             .keeloq.btn = 0x02,
             .keeloq.cnt = 0x03,
@@ -902,47 +761,14 @@ void subghz_scene_set_type_fill_generation_infos(GenInfo* infos_dest, SetType ty
             .keeloq.cnt = 0x03,
             .keeloq.manuf = "HCS101"};
         break;
-    case SetTypeSecPlus_v1_315_00:
+    case SetTypeSecPlus_v1:
         gen_info = (GenInfo){.type = GenSecPlus1, .mod = "AM650", .freq = 315000000};
         break;
-    case SetTypeSecPlus_v1_390_00:
-        gen_info = (GenInfo){.type = GenSecPlus1, .mod = "AM650", .freq = 390000000};
-        break;
-    case SetTypeSecPlus_v1_433_00:
-        gen_info = (GenInfo){.type = GenSecPlus1, .mod = "AM650", .freq = 433920000};
-        break;
-    case SetTypeSecPlus_v2_310_00:
-        gen_info = (GenInfo){
-            .type = GenSecPlus2,
-            .mod = "AM650",
-            .freq = 310000000,
-            .sec_plus_2.serial = (key & 0x7FFFF3FC), // 850LM pairing
-            .sec_plus_2.btn = 0x68,
-            .sec_plus_2.cnt = 0xE500000};
-        break;
-    case SetTypeSecPlus_v2_315_00:
+    case SetTypeSecPlus_v2:
         gen_info = (GenInfo){
             .type = GenSecPlus2,
             .mod = "AM650",
             .freq = 315000000,
-            .sec_plus_2.serial = (key & 0x7FFFF3FC), // 850LM pairing
-            .sec_plus_2.btn = 0x68,
-            .sec_plus_2.cnt = 0xE500000};
-        break;
-    case SetTypeSecPlus_v2_390_00:
-        gen_info = (GenInfo){
-            .type = GenSecPlus2,
-            .mod = "AM650",
-            .freq = 390000000,
-            .sec_plus_2.serial = (key & 0x7FFFF3FC), // 850LM pairing
-            .sec_plus_2.btn = 0x68,
-            .sec_plus_2.cnt = 0xE500000};
-        break;
-    case SetTypeSecPlus_v2_433_00:
-        gen_info = (GenInfo){
-            .type = GenSecPlus2,
-            .mod = "AM650",
-            .freq = 433920000,
             .sec_plus_2.serial = (key & 0x7FFFF3FC), // 850LM pairing
             .sec_plus_2.btn = 0x68,
             .sec_plus_2.cnt = 0xE500000};
