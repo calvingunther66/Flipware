@@ -160,8 +160,10 @@ def _proto_ver_generator(target, source, env):
         except (OSError, subprocess.CalledProcessError):
             return None
 
-    fetch()
     git_describe = describe()
+    if not git_describe:
+        fetch()
+        git_describe = describe()
     if not git_describe:
         fetch(unshallow=True)
         git_describe = describe()
