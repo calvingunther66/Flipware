@@ -21,6 +21,7 @@ const unsupportedEl = $("unsupported");
 const statusEl = $("connection-status");
 const fpsEl = $("vgm-fps");
 const btnConnect = $("btn-connect");
+const btnSwitchPort = $("btn-switch-port");
 const btnDisconnect = $("btn-disconnect");
 const btnRefresh = $("btn-refresh");
 const btnCaptureKeys = $("btn-capture-keys");
@@ -30,6 +31,8 @@ const bezelEl = $("vgm-bezel");
 const canvas = $("vgm-canvas");
 const overlayEl = $("vgm-overlay");
 const overlayText = $("vgm-overlay-text");
+const overlayActionsEl = $("vgm-overlay-actions");
+const btnOverlaySwitchPort = $("btn-overlay-switch-port");
 const inputHint = $("input-hint");
 const metaResolution = $("vgm-meta-resolution");
 const metaLink = $("vgm-meta-link");
@@ -40,12 +43,17 @@ const uf2StatusEl = $("vgm-uf2-status");
 
 const DEFAULT_W = 320;
 const DEFAULT_H = 240;
+const HANDSHAKE_TIMEOUT_MS = 5000;
 
 let port = null;
 let reader = null;
 let writer = null;
 let readLoopPromise = null;
 let disconnecting = false;
+let handshakeTimer = null;
+let handshakeCompleted = false;
+let handshakeTimedOut = false;
+let pendingRefresh = false;
 let currentScale = 2;
 let fbWidth = DEFAULT_W;
 let fbHeight = DEFAULT_H;
@@ -116,6 +124,38 @@ function syncFullscreenButton() {
   btnFullscreen.classList.toggle("is-active", active);
 }
 
+function clearHandshakeTimer() {
+  if (handshakeTimer !== null) {
+    clearTimeout(handshakeTimer);
+    handshakeTimer = null;
+  }
+}
+
+function setTimeoutRecoveryVisible(visible, { focusFallback = null } = {}) {
+  handshakeTimedOut = Boolean(visible);
+  if (!visible && focusFallback) {
+    transferFocus(btnSwitchPort, focusFallback) ||
+      transferFocus(btnOverlaySwitchPort, focusFallback);
+  }
+  if (btnSwitchPort) btnSwitchPort.hidden = !visible;
+  if (overlayActionsEl) overlayActionsEl.hidden = !visible;
+}
+
+function handleHandshakeTimeout() {
+  handshakeTimer = null;
+  if (!port || disconnecting || handshakeCompleted) return;
+  setKeyboardCaptured(false);
+  if (btnRefresh) btnRefresh.disabled = true;
+  if (btnCaptureKeys) btnCaptureKeys.disabled = true;
+  setTimeoutRecoveryVisible(true);
+  if (overlayEl) overlayEl.hidden = false;
+  if (overlayText) {
+    overlayText.textContent =
+      "No display response after 5 seconds. Your Video Game Module exposes two USB-C ports. Pick the VGM Display port or verify Flipware VGM firmware.";
+  }
+  setStatus("No display signal — try the other USB-C port", true);
+}
+
 function updateControls(connected) {
   if (connected) {
     if (btnDisconnect) btnDisconnect.hidden = false;
@@ -127,16 +167,20 @@ function updateControls(connected) {
   } else {
     if (btnConnect) btnConnect.hidden = false;
     transferFocus(btnDisconnect, btnConnect) ||
+      transferFocus(btnSwitchPort, btnConnect) ||
+      transferFocus(btnOverlaySwitchPort, btnConnect) ||
       transferFocus(btnRefresh, btnConnect) ||
       transferFocus(btnCaptureKeys, btnConnect);
     if (btnDisconnect) btnDisconnect.hidden = true;
+    if (btnSwitchPort) btnSwitchPort.hidden = true;
+    if (overlayActionsEl) overlayActionsEl.hidden = true;
     if (btnRefresh) btnRefresh.disabled = true;
     if (btnCaptureKeys) btnCaptureKeys.disabled = true;
     setKeyboardCaptured(false);
   }
   if (overlayEl) overlayEl.hidden = connected && hasFrame;
   if (metaLink) {
-    metaLink.textContent = connected ? "Connected (USB-C CDC)" : "Not connected";
+    metaLink.textContent = connected ? "USB-C connected" : "Not connected";
   }
 }
 
@@ -239,6 +283,13 @@ function scheduleRender(width, height, rgba, dirtyMinY, dirtyMaxY) {
 
 const parser = new VgmStreamParser({
   onHello({ width, height, paletteCount: count }) {
+    handshakeCompleted = true;
+    clearHandshakeTimer();
+    if (handshakeTimedOut) {
+      setTimeoutRecoveryVisible(false, { focusFallback: btnDisconnect });
+      if (btnRefresh) btnRefresh.disabled = false;
+      if (btnCaptureKeys) btnCaptureKeys.disabled = false;
+    }
     fbWidth = width;
     fbHeight = height;
     paletteCount = count;
@@ -257,8 +308,20 @@ const parser = new VgmStreamParser({
   },
   onFrame({ seq, width, height, rgba, dirtyMinY, dirtyMaxY }) {
     const isFirstFrame = !hasFrame;
+    const recoveredFromTimeout = handshakeTimedOut;
+    handshakeCompleted = true;
+    clearHandshakeTimer();
+    if (recoveredFromTimeout) {
+      setTimeoutRecoveryVisible(false, { focusFallback: btnDisconnect });
+      if (btnRefresh) btnRefresh.disabled = false;
+      if (btnCaptureKeys) btnCaptureKeys.disabled = false;
+    }
     hasFrame = true;
     if (overlayEl) overlayEl.hidden = true;
+    if (pendingRefresh || recoveredFromTimeout) {
+      pendingRefresh = false;
+      setStatus(`Connected: Flipware VGM (${width}×${height})`);
+    }
     scheduleRender(width, height, rgba, dirtyMinY, dirtyMaxY);
 
     const now = Date.now();
@@ -271,10 +334,10 @@ const parser = new VgmStreamParser({
       fpsWindowStart = now;
       if (fpsEl) fpsEl.textContent = fps > 0 ? `· ${fps} FPS` : "";
       if (metaStream) {
-        metaStream.textContent = `Row-diffed RLE (frame #${seq})`;
+        metaStream.textContent = `Streaming (frame #${seq})`;
       }
     } else if (isFirstFrame && metaStream) {
-      metaStream.textContent = `Row-diffed RLE (frame #${seq})`;
+      metaStream.textContent = `Streaming (frame #${seq})`;
     }
   },
 });
@@ -292,9 +355,13 @@ async function sendBytes(bytes) {
   }
 }
 
-async function disconnect(reasonText = "Not connected — plug in your VGM over USB-C") {
+async function disconnect(
+  reasonText = "Not connected — plug in your VGM over USB-C",
+  { isError = false } = {},
+) {
   if (disconnecting) return;
   disconnecting = true;
+  clearHandshakeTimer();
   cancelPendingRender();
   try {
     if (reader) {
@@ -335,8 +402,15 @@ async function disconnect(reasonText = "Not connected — plug in your VGM over 
       port = null;
     }
   } finally {
+    clearHandshakeTimer();
     cancelPendingRender();
     hasFrame = false;
+    handshakeCompleted = false;
+    handshakeTimedOut = false;
+    pendingRefresh = false;
+    fbWidth = DEFAULT_W;
+    fbHeight = DEFAULT_H;
+    paletteCount = 0;
     fps = 0;
     frameCount = 0;
     fpsWindowStart = 0;
@@ -349,8 +423,9 @@ async function disconnect(reasonText = "Not connected — plug in your VGM over 
         "Connect your Video Game Module over USB-C and pick the VGM Display port.";
     }
     if (fpsEl) fpsEl.textContent = "";
-    if (metaStream) metaStream.textContent = "Row-diffed RLE (idle)";
-    setStatus(reasonText, false);
+    if (metaResolution) metaResolution.textContent = "Waiting for device";
+    if (metaStream) metaStream.textContent = "Idle";
+    setStatus(reasonText, isError);
   }
 }
 
@@ -378,11 +453,13 @@ async function runReadLoop(activePort) {
     }
   } catch (err) {
     if (!disconnecting) {
-      await disconnect(`Disconnected: ${err?.message || "USB port closed"}`);
+      if (port === activePort) readLoopPromise = null;
+      await disconnect(`Disconnected: ${err?.message || "USB port closed"}`, { isError: true });
       return;
     }
   }
   if (!disconnecting && port === activePort) {
+    readLoopPromise = null;
     await disconnect("Disconnected — VGM USB port closed");
   }
 }
@@ -421,27 +498,50 @@ async function connect() {
 
   port = selected;
   writer = port.writable ? port.writable.getWriter() : null;
+  clearHandshakeTimer();
   cancelPendingRender();
   hasFrame = false;
+  handshakeCompleted = false;
+  handshakeTimedOut = false;
+  pendingRefresh = false;
   fps = 0;
   frameCount = 0;
   fpsWindowStart = 0;
   parser.resetBuffer();
+  setTimeoutRecoveryVisible(false);
   setKeyboardCaptured(false);
   updateControls(true);
   if (overlayText) {
-    overlayText.textContent = "Waiting for HELLO from VGM Display…";
+    overlayText.textContent = "Waiting for VGM display…";
   }
   if (fpsEl) fpsEl.textContent = "";
   setStatus("Connected — waiting for first frame…");
 
   readLoopPromise = runReadLoop(port);
   await sendBytes(encodeRefresh());
+  if (port === selected && !disconnecting && !handshakeCompleted) {
+    handshakeTimer = setTimeout(handleHandshakeTimeout, HANDSHAKE_TIMEOUT_MS);
+  }
+}
+
+async function switchPort() {
+  if (port) {
+    await disconnect("Select the VGM Display USB-C port…");
+  }
+  await connect();
 }
 
 function wireEvents() {
   btnConnect?.addEventListener("click", () => {
     connect();
+  });
+
+  btnSwitchPort?.addEventListener("click", () => {
+    switchPort();
+  });
+
+  btnOverlaySwitchPort?.addEventListener("click", () => {
+    switchPort();
   });
 
   btnDisconnect?.addEventListener("click", () => {
@@ -450,8 +550,12 @@ function wireEvents() {
 
   btnRefresh?.addEventListener("click", async () => {
     if (!writer) return;
-    setStatus("Refreshing frame buffer…");
-    await sendBytes(encodeRefresh());
+    pendingRefresh = true;
+    setStatus("Refreshing screen…");
+    const ok = await sendBytes(encodeRefresh());
+    if (!ok) {
+      pendingRefresh = false;
+    }
   });
 
   for (const btn of scaleButtons) {
@@ -589,7 +693,7 @@ async function resolveLatestUf2Link() {
 
 function init() {
   updateCanvasScale(2);
-  if (metaResolution) metaResolution.textContent = `${DEFAULT_W}×${DEFAULT_H} (awaiting HELLO)`;
+  if (metaResolution) metaResolution.textContent = "Waiting for device";
   if (metaInput) metaInput.textContent = "Keyboard & Mouse";
 
   const supported = typeof navigator !== "undefined" && "serial" in navigator;
