@@ -53,6 +53,7 @@ and runs one test; a non-zero exit means it failed.
 | `lfrfid_raw_file` | `max_buffer_size` zero and 16 KiB upper-bound validation, zero-allocation rejection, repeated header re-read cleanup, and OOM handling in `lib/lfrfid/lfrfid_raw_file.c` (ASan and UBSan) |
 | `storage_alias_cache` | Mount-scoped `/int` and `/data` alias directory gating and caching in `storage_processing.c`: `create_folders == false` skip on read-only commands, per-mount `mount_generation` invalidation on unmount/remount/format/hot-plug, case-insensitive trailing-slash invalidation on remove/rename, failure non-caching, and before/after `f_stat` call count verification (ASan and UBSan) |
 | `battery_info` | Battery Info summary detail hint (`OK: details`), quick-access (`alt`) detail toggling via OK/Up/Down while preserving Left/Right navigation, signed sub-zero Celsius/Fahrenheit formatting, and 128x64 u8g2 layout overlap checks in `battery_info.c` (ASan and UBSan) |
+| `subghz_bin_raw` | Strict upload bounds checks in `lib/subghz/blocks/encoder.c`, preserved 2560-entry BinRAW encoder upload capacity and `front` reset across reloads, overflow/empty rejection, and 10 KB BinRAW decoder capture buffer release/re-allocation in `lib/subghz/protocols/bin_raw.c` (ASan, UBSan, and allocator tracking) |
 
 Run them all with `./fbt test_host` (`ARGS="host_auth"` for one) or
 `tests/host/run.sh [name...]`. Needs `gcc`, Python 3 with `cryptography`, `fido2`,
