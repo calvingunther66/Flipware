@@ -102,11 +102,43 @@ export function checkApiCompatibility(deviceApi, catalogApi) {
   return { compatible: true, level: "ok", message: "" };
 }
 
+export function formatFapDisplayName(fileName) {
+  return String(fileName || "")
+    .replace(/\.fap$/i, "")
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function canonicalCategoryForFolder(folder) {
+  if (typeof folder !== "string") return "";
+  const lower = folder.toLowerCase();
+  const matched = CATEGORIES.find((c) => c !== "All" && c.toLowerCase() === lower);
+  return matched || folder;
+}
+
+export function createUnlistedApp(folder, fileName, { size = 0 } = {}) {
+  if (!isValidCategory(folder)) throw new AppInstallError(`Invalid app category: ${folder}`);
+  if (!isValidFapFile(fileName)) throw new AppInstallError(`Invalid .fap filename: ${fileName}`);
+  const path = `${APPS_DIR}/${folder}/${fileName}`;
+  return {
+    id: `unlisted:${folder}/${fileName}`,
+    name: formatFapDisplayName(fileName),
+    category: canonicalCategoryForFolder(folder),
+    sd_category: folder,
+    file: fileName,
+    path,
+    size: Number.isFinite(Number(size)) && Number(size) > 0 ? Number(size) : 0,
+    unlisted: true,
+    source: "sd",
+  };
+}
+
 /**
- * Determine catalog app status against the installed map:
+ * Determine catalog or unlisted app status against the installed map:
  *   "available" | "installed" | "outdated"
  */
 export function getAppStatus(app, installedMap) {
+  if (app?.unlisted) return "installed";
   const entry = installedMap?.get(app?.id);
   if (!entry) return "available";
   if (entry.status === "outdated") return "outdated";
@@ -125,7 +157,7 @@ function getSearchHaystack(app) {
   let hay = searchHaystackCache.get(app);
   if (hay === undefined) {
     hay =
-      `${app.name || ""} ${app.description || ""} ${app.category || ""} ${app.file || ""} ${app.author || ""} ${app.alias || ""}`.toLowerCase();
+      `${app.name || ""} ${app.description || ""} ${app.category || ""} ${app.sd_category || ""} ${app.file || ""} ${app.path || ""} ${app.author || ""} ${app.alias || ""} ${app.unlisted ? "unlisted" : ""}`.toLowerCase();
     searchHaystackCache.set(app, hay);
   }
   return hay;
@@ -171,24 +203,52 @@ export function sortApps(apps, sortBy = "popular") {
 }
 
 /**
- * Scan /ext/apps/<category> on the connected Flipper to see which catalog apps
- * are already installed (and whether their on-device MD5 matches the catalog).
- * Returns Map<app.id, { path, md5, status: "installed" | "outdated" }>.
+ * Scan all subdirectories under /ext/apps on the connected Flipper to discover
+ * installed catalog apps (with MD5 update detection) and unlisted .fap binaries.
+ *
+ * When `includeUnlisted` is true, returns `{ installed, unlisted }` where
+ * `installed` is Map<app.id, { path, md5, status: "installed" | "outdated" }>
+ * and `unlisted` is an array of unlisted app objects. Otherwise returns `installed`.
  */
-export async function scanInstalledApps(session, apps) {
+export async function scanInstalledApps(session, apps = [], { includeUnlisted = false } = {}) {
   const installed = new Map();
-  if (!Array.isArray(apps) || !apps.length) return installed;
+  const unlisted = [];
 
   const byCategory = new Map();
-  for (const app of apps) {
-    const cat = appSdCategory(app);
-    if (!isValidCategory(cat) || !isValidFapFile(app.file)) continue;
-    if (!byCategory.has(cat)) byCategory.set(cat, []);
-    byCategory.get(cat).push(app);
+  if (Array.isArray(apps)) {
+    for (const app of apps) {
+      const cat = appSdCategory(app);
+      if (!isValidCategory(cat) || !isValidFapFile(app.file)) continue;
+      const key = cat.toLowerCase();
+      if (!byCategory.has(key)) byCategory.set(key, []);
+      byCategory.get(key).push(app);
+    }
   }
 
-  for (const [cat, catApps] of byCategory.entries()) {
-    const dirPath = `${APPS_DIR}/${cat}`;
+  let rootEntries;
+  try {
+    rootEntries = await session.listDir(APPS_DIR, { includeMd5: false });
+  } catch {
+    rootEntries = null;
+  }
+  if (!rootEntries) {
+    return includeUnlisted ? { installed, unlisted } : installed;
+  }
+
+  const folders = [];
+  const seenFolders = new Set();
+  for (const entry of rootEntries) {
+    if (entry && entry.type === "DIR" && isValidCategory(entry.name)) {
+      if (!seenFolders.has(entry.name)) {
+        seenFolders.add(entry.name);
+        folders.push(entry.name);
+      }
+    }
+  }
+
+  for (const folder of folders) {
+    const dirPath = `${APPS_DIR}/${folder}`;
+    const catApps = byCategory.get(folder.toLowerCase()) || [];
     const needsMd5 = catApps.some((app) => Boolean(app.md5));
     let entries;
     try {
@@ -197,15 +257,19 @@ export async function scanInstalledApps(session, apps) {
       entries = null;
     }
     if (!entries) continue;
+
     const byName = new Map();
     for (const entry of entries) {
-      if (entry && entry.type === "FILE" && entry.name) {
+      if (entry && entry.type === "FILE" && isValidFapFile(entry.name)) {
         byName.set(entry.name, entry);
       }
     }
+
+    const matchedFiles = new Set();
     for (const app of catApps) {
       const hit = byName.get(app.file);
       if (!hit) continue;
+      matchedFiles.add(app.file);
       const path = `${dirPath}/${app.file}`;
       let deviceMd5 = "";
       if (app.md5) {
@@ -222,8 +286,15 @@ export async function scanInstalledApps(session, apps) {
         app.md5 && deviceMd5 && deviceMd5 !== app.md5.toLowerCase() ? "outdated" : "installed";
       installed.set(app.id, { path, md5: deviceMd5, status });
     }
+
+    for (const [fileName, entry] of byName.entries()) {
+      if (matchedFiles.has(fileName)) continue;
+      unlisted.push(createUnlistedApp(folder, fileName, { size: entry.size }));
+    }
   }
-  return installed;
+
+  unlisted.sort((a, b) => nameCollator.compare(a.name, b.name) || a.path.localeCompare(b.path));
+  return includeUnlisted ? { installed, unlisted } : installed;
 }
 
 /**

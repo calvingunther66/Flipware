@@ -4292,6 +4292,12 @@ table.keys td:first-child {
   color: var(--muted);
 }
 
+.app-badge-unlisted {
+  border: 1px dashed var(--control-border);
+  background: var(--bg);
+  color: var(--muted);
+}
+
 .app-meta {
   display: block;
   margin-top: 6px;
