@@ -368,16 +368,40 @@ class BuildWorkflow(unittest.TestCase):
     def setUpClass(cls):
         with open(os.path.join(ROOT, ".github", "workflows", "build.yml")) as f:
             cls.build_yml = f.read()
+        with open(os.path.join(ROOT, ".github", "workflows", "hostauth.yml")) as f:
+            cls.hostauth_yml = f.read()
 
-    def test_dev_release_includes_hostauth(self):
+    def test_dev_release_decoupled_from_hostauth(self):
+        self.assertNotIn("\n  hostauth-changes:\n", self.build_yml)
+        self.assertNotIn("\n  hostauth:\n", self.build_yml)
+
+        # Tagged flpw-* releases still invoke hostauth.yml via workflow_call.
+        ha_rel_idx = self.build_yml.index("\n  hostauth-release:\n")
+        rel_idx = self.build_yml.index("\n  release:\n")
+        ha_rel_job = self.build_yml[ha_rel_idx:rel_idx]
+        self.assertIn("startsWith(github.ref, 'refs/tags/flpw-')", ha_rel_job)
+        self.assertIn("github.ref != 'refs/tags/flpw-dev'", ha_rel_job)
+        self.assertIn("uses: ./.github/workflows/hostauth.yml", ha_rel_job)
+        self.assertIn("secrets: inherit", ha_rel_job)
+
+        emu_idx = self.build_yml.index("\n  emulator-image:\n")
+        self.assertIn(
+            "needs: [build, hostauth-release, catalog-build]",
+            self.build_yml[rel_idx:emu_idx],
+        )
+
+        # dev-release does not depend on hostauth and serializes flpw-dev mutations.
         dev_idx = self.build_yml.index("\n  dev-release:\n")
         dev_job = self.build_yml[dev_idx:]
-        self.assertIn("needs: [build, hostauth, emulator, catalog-build]", dev_job)
+        self.assertIn("needs: [build, emulator, catalog-build]", dev_job)
+        self.assertIn("group: flpw-dev-publish", dev_job)
+        self.assertIn("cancel-in-progress: false", dev_job)
         self.assertIn("uses: ./.github/actions/package-release", dev_job)
         self.assertIn("tag: flpw-dev", dev_job)
         self.assertIn("artifact_suffix: ${{ needs.build.outputs.suffix }}", dev_job)
         self.assertIn("commit: ${{ github.sha }}", dev_job)
         self.assertIn('include_vgm: "false"', dev_job)
+        self.assertIn('include_hostauth: "false"', dev_job)
         self.assertIn("gh_token: ${{ github.token }}", dev_job)
         self.assertNotIn("release.py sums", dev_job)
 
@@ -386,7 +410,10 @@ class BuildWorkflow(unittest.TestCase):
         )
         with open(action_path) as f:
             action = f.read()
+        self.assertIn("include_hostauth:", action)
+        self.assertIn('default: "true"', action)
         self.assertIn('--name "flipware-auth-$os_name"', action)
+        self.assertIn("reused-hostauth", action)
         self.assertIn("verify-catalog", action)
         self.assertNotIn("pip install", action)
         for archive in (
@@ -401,8 +428,59 @@ class BuildWorkflow(unittest.TestCase):
         self.assertIn("release-files/flipper-z-f7-*", action)
         self.assertIn("release-files/flipper-z-any-*", action)
         self.assertIn("release-files/flipware-auth-*", action)
+        self.assertIn("reused-hostauth/flipware-auth-*", action)
         self.assertIn("(cd release-files && sha256sum --check SHA256SUMS)", action)
         self.assertIn("Files in release-files/ missing from SHA256SUMS:", action)
+
+    def test_hostauth_workflow_triggers_concurrency_and_publish(self):
+        jobs_idx = self.hostauth_yml.index("\njobs:\n")
+        top_section = self.hostauth_yml[:jobs_idx]
+        self.assertIn("permissions:\n  contents: read\n", top_section)
+        self.assertNotIn("id-token: write", top_section)
+        self.assertNotIn("attestations: write", top_section)
+        self.assertIn(
+            "group: Hostauth-${{ github.event.pull_request.number || github.ref }}",
+            top_section,
+        )
+        self.assertIn(
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+            top_section,
+        )
+        for path in (
+            "scripts/hostauth-mac/**",
+            "scripts/hostauth-fido2/**",
+            ".github/workflows/hostauth.yml",
+            ".github/workflow_data/hostauth-requirements-*.txt",
+        ):
+            self.assertEqual(top_section.count(path), 2, path)
+        self.assertNotIn(".github/workflows/build.yml", top_section)
+        self.assertIn("workflow_dispatch:", top_section)
+        self.assertIn("workflow_call:", top_section)
+
+        pub_idx = self.hostauth_yml.index("\n  publish-dev-hostauth:\n")
+        pub_job = self.hostauth_yml[pub_idx:]
+        self.assertIn("needs: hostauth", pub_job)
+        self.assertIn("github.event_name == 'push'", pub_job)
+        self.assertIn("github.event_name == 'workflow_dispatch'", pub_job)
+        self.assertIn("github.ref == 'refs/heads/dev'", pub_job)
+        self.assertIn("group: flpw-dev-publish", pub_job)
+        self.assertIn("cancel-in-progress: false", pub_job)
+        self.assertIn("contents: write", pub_job)
+        self.assertIn("id-token: write", pub_job)
+        self.assertIn("attestations: write", pub_job)
+        self.assertRegex(
+            pub_job,
+            r"uses: actions/attest-build-provenance@[0-9a-f]{40}\b",
+        )
+        sums_idx = pub_job.index('name: "Refresh SHA256SUMS for flpw-dev"')
+        attest_idx = pub_job.index('name: "Attest build provenance"')
+        upload_idx = pub_job.index(
+            'name: "Upload hostauth archives and SHA256SUMS to flpw-dev"'
+        )
+        self.assertLess(sums_idx, attest_idx)
+        self.assertLess(attest_idx, upload_idx)
+        attest_step = pub_job[attest_idx:upload_idx]
+        self.assertIn('subject-path: "hostauth-files/*"', attest_step)
 
     def test_attestation_permissions_and_dev_release_step(self):
         # Top-level workflow permissions stay contents: read.
@@ -440,9 +518,9 @@ class BuildWorkflow(unittest.TestCase):
         self.assertIn('subject-path: "release-files/*"', attest_step)
 
     def test_hostauth_macos_signing_notarization_and_cleanup(self):
-        hostauth_idx = self.build_yml.index("\n  hostauth:\n")
-        release_idx = self.build_yml.index("\n  release:\n")
-        job = self.build_yml[hostauth_idx:release_idx]
+        hostauth_idx = self.hostauth_yml.index("\n  hostauth:\n")
+        publish_idx = self.hostauth_yml.index("\n  publish-dev-hostauth:\n")
+        job = self.hostauth_yml[hostauth_idx:publish_idx]
 
         sign_idx = job.index('name: "Sign and notarize macOS flipware-auth"')
         cleanup_idx = job.index(
@@ -479,9 +557,9 @@ class BuildWorkflow(unittest.TestCase):
         self.assertIn("flipware-auth-macos.tar.gz", smoke_step)
 
     def test_hostauth_windows_signing_and_cleanup(self):
-        hostauth_idx = self.build_yml.index("\n  hostauth:\n")
-        release_idx = self.build_yml.index("\n  release:\n")
-        job = self.build_yml[hostauth_idx:release_idx]
+        hostauth_idx = self.hostauth_yml.index("\n  hostauth:\n")
+        publish_idx = self.hostauth_yml.index("\n  publish-dev-hostauth:\n")
+        job = self.hostauth_yml[hostauth_idx:publish_idx]
 
         sign_idx = job.index('name: "Sign Windows flipware-auth"')
         cleanup_idx = job.index('name: "Clean up Windows signing certificate"')

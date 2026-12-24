@@ -300,7 +300,7 @@ class TestBuildCatalog(unittest.TestCase):
 
         # catalog-build job exists in build.yml with read-only permissions and distinct artifact
         cb_idx = build_yml.index("\n  catalog-build:\n")
-        ha_idx = build_yml.index("\n  hostauth:\n")
+        ha_idx = build_yml.index("\n  hostauth-release:\n")
         cb_job = build_yml[cb_idx:ha_idx]
         self.assertIn("needs: build", cb_job)
         self.assertIn("contents: read", cb_job)
@@ -319,7 +319,8 @@ class TestBuildCatalog(unittest.TestCase):
         rel_idx = build_yml.index("\n  release:\n")
         emu_idx = build_yml.index("\n  emulator:\n")
         self.assertIn(
-            "needs: [build, hostauth, catalog-build]", build_yml[rel_idx:emu_idx]
+            "needs: [build, hostauth-release, catalog-build]",
+            build_yml[rel_idx:emu_idx],
         )
 
         # dev-release and release.yml delegate packaging to action.yml with no pip install, ufbt, or job-level GH_TOKEN
@@ -328,7 +329,7 @@ class TestBuildCatalog(unittest.TestCase):
         ).read_text(encoding="utf-8")
         dev_idx = build_yml.index("\n  dev-release:\n")
         dev_job = build_yml[dev_idx:]
-        self.assertIn("needs: [build, hostauth, emulator, catalog-build]", dev_job)
+        self.assertIn("needs: [build, emulator, catalog-build]", dev_job)
         self.assertIn("uses: ./.github/actions/package-release", dev_job)
         self.assertNotIn("pip install", dev_job)
         self.assertNotIn("ufbt", dev_job)
