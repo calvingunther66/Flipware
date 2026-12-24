@@ -634,6 +634,7 @@ int32_t infrared_app(void* p) {
 
     view_dispatcher_run(infrared->view_dispatcher);
 
+    scene_manager_stop(infrared->scene_manager);
     infrared_set_tx_pin(infrared, FuriHalInfraredTxPinInternal);
     infrared_enable_otg(infrared, false);
     infrared_free(infrared);
