@@ -112,10 +112,6 @@ uint32_t subghz_plugins_get_disabled_mask(SubGhzPlugins* instance);
 /** @brief Reconcile cached skip reasons after committing disabled-mask changes. */
 void subghz_plugins_apply_disabled_changes(SubGhzPlugins* instance, uint32_t changed_mask);
 
-/** @brief Why the given bundle was skipped on the last load attempt. */
-SubGhzPluginSkipReason
-    subghz_plugins_get_bundle_skip_reason(SubGhzPlugins* instance, size_t index);
-
 /** @brief Current status of the given bundle (Loaded, Off, Low RAM, Missing, or Idle). */
 SubGhzPluginStatus subghz_plugins_get_bundle_status(SubGhzPlugins* instance, size_t index);
 

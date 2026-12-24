@@ -53,3 +53,5 @@ typedef enum {
     GpioAppViewI2CScanner,
     GpioAppViewI2CSfp
 } GpioAppView;
+
+void gpio_scene_usb_uart_disable(GpioApp* app);

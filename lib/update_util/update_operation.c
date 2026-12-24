@@ -15,16 +15,16 @@
 
 static const char* update_prepare_result_descr[] = {
     [UpdatePrepareResultOK] = "OK",
-    [UpdatePrepareResultManifestPathInvalid] = "Invalid manifest name or location",
+    [UpdatePrepareResultManifestPathInvalid] = "Invalid update path",
     [UpdatePrepareResultManifestFolderNotFound] = "Update folder not found",
-    [UpdatePrepareResultManifestInvalid] = "Invalid manifest data",
-    [UpdatePrepareResultStageMissing] = "Missing Stage2 loader",
-    [UpdatePrepareResultStageIntegrityError] = "Corrupted Stage2 loader",
-    [UpdatePrepareResultManifestPointerCreateError] = "Failed to create update pointer file",
-    [UpdatePrepareResultManifestPointerCheckError] = "Update pointer file error (corrupted FS?)",
-    [UpdatePrepareResultTargetMismatch] = "Hardware target mismatch",
-    [UpdatePrepareResultOutdatedManifestVersion] = "Update package is too old",
-    [UpdatePrepareResultIntFull] = "Need more free space in internal storage",
+    [UpdatePrepareResultManifestInvalid] = "Invalid update file",
+    [UpdatePrepareResultStageMissing] = "Missing updater file",
+    [UpdatePrepareResultStageIntegrityError] = "Corrupted updater file",
+    [UpdatePrepareResultManifestPointerCreateError] = "Cannot write to SD card",
+    [UpdatePrepareResultManifestPointerCheckError] = "SD card verify failed",
+    [UpdatePrepareResultTargetMismatch] = "Wrong device model",
+    [UpdatePrepareResultOutdatedManifestVersion] = "Update is too old",
+    [UpdatePrepareResultIntFull] = "Internal storage is full",
     [UpdatePrepareResultUnspecifiedError] = "Unknown error",
 };
 

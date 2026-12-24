@@ -241,6 +241,7 @@ int32_t lfrfid_app(char* args) {
 
     view_dispatcher_run(app->view_dispatcher);
 
+    scene_manager_stop(app->scene_manager);
     lfrfid_free(app);
 
     return 0;
@@ -383,11 +384,6 @@ void lfrfid_text_store_set(LfRfid* app, const char* text, ...) {
     vsnprintf(app->text_store, sizeof(app->text_store), text, args);
 
     va_end(args);
-}
-
-void lfrfid_text_store_clear(LfRfid* app) {
-    furi_assert(app);
-    memset(app->text_store, 0, sizeof(app->text_store));
 }
 
 void lfrfid_popup_timeout_callback(void* context) {

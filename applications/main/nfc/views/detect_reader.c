@@ -194,22 +194,6 @@ void detect_reader_set_state(DetectReader* detect_reader, DetectReaderState stat
         detect_reader->view, DetectReaderViewModel * model, { model->state = state; }, true);
 }
 
-void detect_reader_set_uid(DetectReader* detect_reader, uint8_t* uid, uint8_t uid_len) {
-    furi_assert(detect_reader);
-    furi_assert(uid);
-    furi_assert(uid_len < DETECT_READER_UID_MAX_LEN);
-    with_view_model(
-        detect_reader->view,
-        DetectReaderViewModel * model,
-        {
-            furi_string_set_str(model->uid_str, "UID:");
-            for(size_t i = 0; i < uid_len; i++) {
-                furi_string_cat_printf(model->uid_str, " %02X", uid[i]);
-            }
-        },
-        true);
-}
-
 void detect_reader_set_prng_mode(DetectReader* detect_reader, MfClassicListenerPrngMode prng_mode) {
     furi_assert(detect_reader);
     with_view_model(

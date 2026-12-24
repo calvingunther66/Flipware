@@ -42,7 +42,6 @@ typedef struct {
     void* uv_prompt_ctx;
 } Fido2PinState;
 
-bool fido2_pin_init(Fido2PinState* state, const char* store_dir);
 bool fido2_pin_init_with_state(
     Fido2PinState* state,
     const char* store_dir,

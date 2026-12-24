@@ -313,14 +313,6 @@ void infrared_text_store_set(InfraredApp* infrared, uint32_t bank, const char* f
     _ATTRIBUTE((__format__(__printf__, 3, 4)));
 
 /**
- * @brief Clear the internal text store.
- *
- * @param[in,out] infrared pointer to the application instance.
- * @param[in] bank index of text store bank (0 or 1).
- */
-void infrared_text_store_clear(InfraredApp* infrared, uint32_t bank);
-
-/**
  * @brief Play a sound and/or blink the LED.
  *
  * @param[in] infrared pointer to the application instance.

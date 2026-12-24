@@ -25,6 +25,16 @@ App(
 )
 
 App(
+    appid="ibutton_extra",
+    targets=["f7"],
+    apptype=FlipperAppType.PLUGIN,
+    entry_point="ibutton_extra_plugin_ep",
+    requires=["ibutton"],
+    sources=["plugins/extra/*.c"],
+    fal_embedded=True,
+)
+
+App(
     appid="cli_ikey",
     targets=["f7"],
     apptype=FlipperAppType.PLUGIN,

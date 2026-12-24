@@ -252,30 +252,6 @@ bool fido2_crypto_p256_compute_public(
     return ok;
 }
 
-bool fido2_crypto_p256_public_valid(
-    const uint8_t public_x[FIDO2_PUBLIC_KEY_LEN],
-    const uint8_t public_y[FIDO2_PUBLIC_KEY_LEN]) {
-    if(!public_x || !public_y) return false;
-
-    uint8_t buf[65];
-    buf[0] = 0x04;
-    memcpy(buf + 1, public_x, FIDO2_PUBLIC_KEY_LEN);
-    memcpy(buf + 1 + FIDO2_PUBLIC_KEY_LEN, public_y, FIDO2_PUBLIC_KEY_LEN);
-
-    mbedtls_ecp_group grp;
-    mbedtls_ecp_point Q;
-    mbedtls_ecp_group_init(&grp);
-    mbedtls_ecp_point_init(&Q);
-
-    bool ok = mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
-              mbedtls_ecp_point_read_binary(&grp, &Q, buf, sizeof(buf)) == 0 &&
-              mbedtls_ecp_check_pubkey(&grp, &Q) == 0;
-
-    mbedtls_ecp_point_free(&Q);
-    mbedtls_ecp_group_free(&grp);
-    return ok;
-}
-
 bool fido2_crypto_p256_ecdh_raw(
     const Fido2P256KeyAgreement* key,
     const uint8_t peer_x[FIDO2_PUBLIC_KEY_LEN],

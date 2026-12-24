@@ -416,13 +416,6 @@ void subghz_plugins_apply_disabled_changes(SubGhzPlugins* instance, uint32_t cha
     }
 }
 
-SubGhzPluginSkipReason
-    subghz_plugins_get_bundle_skip_reason(SubGhzPlugins* instance, size_t index) {
-    furi_check(instance);
-    furi_check(index < subghz_plugin_bundle_count);
-    return instance->slots[index].skip_reason;
-}
-
 SubGhzPluginStatus subghz_plugins_get_bundle_status(SubGhzPlugins* instance, size_t index) {
     furi_check(instance);
     furi_check(index < subghz_plugin_bundle_count);

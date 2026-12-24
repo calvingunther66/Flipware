@@ -1165,10 +1165,11 @@ input[type="file"]:focus-visible {
   line-height: 1.5;
   text-decoration: none;
 }
-.btn-inline:hover:not(:disabled) {
+.btn-inline:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--bg);
 }
-.btn-inline:disabled {
+.btn-inline:disabled,
+.btn-inline[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -1353,7 +1354,7 @@ input[type="file"]:focus-visible {
   background: var(--surface);
 }
 
-.btn.btn-danger:hover:not(:disabled) {
+.btn.btn-danger:hover:not(:disabled):not([aria-disabled="true"]) {
   border-color: var(--danger);
   background: var(--danger-hover-bg);
 }
@@ -4344,6 +4345,12 @@ table.keys td:first-child {
 }
 
 .app-badge-installed {
+  background: var(--bg);
+  color: var(--muted);
+}
+
+.app-badge-unlisted {
+  border: 1px dashed var(--control-border);
   background: var(--bg);
   color: var(--muted);
 }

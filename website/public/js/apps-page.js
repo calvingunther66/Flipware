@@ -52,8 +52,10 @@ const state = {
   sdkAsset: null,
   sdkUrl: null,
   apps: [],
+  unlisted: [],
   catalogLoaded: false,
   catalogLoading: false,
+  catalogFailed: false,
   catalogFallback: false,
   catalogNotice: "",
   upstreamDegraded: false,
@@ -63,6 +65,7 @@ const state = {
   sortBy: "popular", // "popular" | "updated" | "name"
   statusFilter: "all", // "all" | "installed" | "updates"
   pendingStatusFilter: null,
+  autoInstalledFilter: false,
   transport: null,
   session: null,
   device: null,
@@ -158,7 +161,34 @@ function scheduleDetailAlertFrame(cb) {
 }
 
 function isDeviceConnected() {
-  return Boolean(state.session && state.device && !state.catalogFallback);
+  return Boolean(state.session && state.device);
+}
+
+function canManageInstalledApps() {
+  return Boolean(state.session && state.device?.sdPresent);
+}
+
+function canInstallFromCatalog() {
+  return Boolean(state.session && state.device?.sdPresent && !state.catalogFallback);
+}
+
+function findAppById(appId) {
+  return (
+    state.apps.find((a) => a.id === appId) || state.unlisted.find((a) => a.id === appId) || null
+  );
+}
+
+function getActiveAppPool() {
+  return state.statusFilter === "installed" ? [...state.apps, ...state.unlisted] : state.apps;
+}
+
+function pruneUnlistedRowCache() {
+  const activeUnlisted = new Set(state.unlisted.map((a) => a.id));
+  for (const key of rowCache.keys()) {
+    if (key.startsWith("unlisted:") && !activeUnlisted.has(key)) {
+      rowCache.delete(key);
+    }
+  }
 }
 
 function parseCatalogUrlParams(search = window.location.search) {
@@ -252,7 +282,7 @@ function applyUrlStateFromLocation({ render = true } = {}) {
   }
 
   applyUrlStateToControls();
-  if (render && state.catalogLoaded) {
+  if (render && (state.catalogLoaded || canManageInstalledApps())) {
     renderApps();
   }
 
@@ -488,7 +518,7 @@ function renderCategoryFilters() {
   const counts = new Map(CATEGORIES.map((c) => [c, 0]));
   const st = state.statusFilter || "all";
   let total = 0;
-  for (const app of state.apps) {
+  for (const app of getActiveAppPool()) {
     if (st === "installed" || st === "updates") {
       const appStatus = getAppStatus(app, state.installed);
       if (st === "installed" && appStatus === "available") continue;
@@ -507,7 +537,7 @@ function renderCategoryFilters() {
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-pressed", String(active));
     const countEl = btn.querySelector(".category-count");
-    if (countEl && state.catalogLoaded) {
+    if (countEl && (state.catalogLoaded || canManageInstalledApps())) {
       countEl.textContent = String(counts.get(cat) ?? 0);
     }
   }
@@ -550,6 +580,7 @@ function getStatusCounts() {
       }
     }
   }
+  installed += state.unlisted.length;
   return { total: state.apps.length, installed, updates, hasUnqueuedOutdated };
 }
 
@@ -575,10 +606,12 @@ function renderStatusBar() {
   const cancelQueueBtn = $("cancel-queue-btn");
   if (!bar) return;
 
-  const connected = Boolean(
-    state.session && state.device && state.catalogLoaded && !state.catalogFallback,
+  const showBar = Boolean(
+    state.session &&
+      state.device &&
+      (state.device.sdPresent || (state.catalogLoaded && !state.catalogFallback)),
   );
-  if (!connected) {
+  if (!showBar) {
     if (!bar.hidden) {
       const activeEl = document.activeElement;
       if (activeEl && bar.contains(activeEl)) {
@@ -597,8 +630,7 @@ function renderStatusBar() {
   syncStatusFilterButtons(counts);
 
   if (updateAllBtn) {
-    const shouldShow =
-      Boolean(state.device?.sdPresent) && (counts.updates > 0 || state.updatingAll);
+    const shouldShow = canInstallFromCatalog() && (counts.updates > 0 || state.updatingAll);
     if (!shouldShow) {
       if (!updateAllBtn.hidden) {
         const activeFilter = document.querySelector(".status-filter-btn.active") || $("app-search");
@@ -779,8 +811,11 @@ function clearSessionState() {
   state.session = null;
   state.device = null;
   state.installed = new Map();
+  state.unlisted = [];
+  pruneUnlistedRowCache();
   state.statusFilter = "all";
   state.pendingStatusFilter = null;
+  state.autoInstalledFilter = false;
   state.updatingAll = false;
   state.launching.clear();
   progressScheduler.cancelAll();
@@ -811,28 +846,41 @@ const connection = new FlipperConnection({
       power: false,
       extFiles: false,
     });
-    const installed =
-      device.sdPresent && state.apps.length && !state.catalogFallback
-        ? await scanInstalledApps(session, state.apps)
-        : new Map();
+    const scanResult = device.sdPresent
+      ? await scanInstalledApps(session, state.apps, { includeUnlisted: true })
+      : { installed: new Map(), unlisted: [] };
 
     state.transport = transport;
     state.session = session;
     state.device = device;
     if (remote) await remote.attachSession(session);
-    state.installed = installed;
+    state.installed = scanResult.installed;
+    state.unlisted = scanResult.unlisted;
+    pruneUnlistedRowCache();
     clearAllAppErrors();
 
-    if (state.pendingStatusFilter && !state.catalogFallback) {
+    if (state.pendingStatusFilter && isDeviceConnected()) {
       state.statusFilter = state.pendingStatusFilter;
       state.pendingStatusFilter = null;
+      state.autoInstalledFilter = false;
+      syncUrlFromState();
+    } else if (
+      device.sdPresent &&
+      (!state.catalogLoaded || !state.apps.length) &&
+      scanResult.unlisted.length > 0 &&
+      state.statusFilter === "all"
+    ) {
+      state.statusFilter = "installed";
+      state.autoInstalledFilter = true;
       syncUrlFromState();
     }
 
-    const outdatedCount = [...installed.values()].filter((e) => e.status === "outdated").length;
+    const outdatedCount = [...scanResult.installed.values()].filter(
+      (e) => e.status === "outdated",
+    ).length;
     log(
       "info",
-      `Connected to ${device.name} (${device.firmware}, API ${device.api || "unknown"}, ${installed.size} installed catalog apps, ${outdatedCount} outdated)`,
+      `Connected to ${device.name} (${device.firmware}, API ${device.api || "unknown"}, ${scanResult.installed.size} installed catalog apps, ${scanResult.unlisted.length} unlisted apps, ${outdatedCount} outdated)`,
     );
     setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
     track("apps_connect", { result: "ok", api: device.api || "unknown" });
@@ -872,10 +920,14 @@ async function tryAutoConnect() {
 }
 
 async function refreshInstalled() {
-  if (!state.session || !state.device?.sdPresent || !state.apps.length || state.catalogFallback)
-    return;
+  if (!canManageInstalledApps()) return;
   try {
-    state.installed = await scanInstalledApps(state.session, state.apps);
+    const scanResult = await scanInstalledApps(state.session, state.apps, {
+      includeUnlisted: true,
+    });
+    state.installed = scanResult.installed;
+    state.unlisted = scanResult.unlisted;
+    pruneUnlistedRowCache();
   } catch (e) {
     log("warn", "Could not scan installed apps: " + e.message);
   }
@@ -912,20 +964,20 @@ async function connect() {
 // ---- Install / Update / Uninstall Actions --------------------------------
 
 function reconcileRowAfterAction(appId) {
-  const app = state.apps.find((a) => a.id === appId);
-  if (!app) return;
+  const app = findAppById(appId);
+  if (app) {
+    const stillMatches =
+      filterApps([app], {
+        query: state.query,
+        category: state.category,
+        status: state.statusFilter,
+        installedMap: state.installed,
+      }).length > 0;
 
-  const stillMatches =
-    filterApps([app], {
-      query: state.query,
-      category: state.category,
-      status: state.statusFilter,
-      installedMap: state.installed,
-    }).length > 0;
-
-  if (stillMatches) {
-    patchAppRow(appId);
-    return;
+    if (stillMatches) {
+      patchAppRow(appId);
+      return;
+    }
   }
 
   const row = findAppRow(appId);
@@ -940,6 +992,7 @@ function reconcileRowAfterAction(appId) {
     transferFocus(activeEl, target);
   }
   row.remove();
+  if (!app) rowCache.delete(appId);
 
   const list = $("app-list");
   if (list && list.children.length === 0) {
@@ -1008,9 +1061,19 @@ function normalizeAppError(err) {
   };
 }
 
+function canRetryAppAction(app, action) {
+  if (!app || !action) return false;
+  if (action === "uninstall" || action === "launch") {
+    return canManageInstalledApps();
+  }
+  if (action === "update" || action === "install") {
+    return canInstallFromCatalog() && !app.unlisted;
+  }
+  return false;
+}
+
 function retryAppError(app, action) {
-  if (!app || !action) return;
-  if (!state.session || !state.device?.sdPresent || state.catalogFallback) return;
+  if (!canRetryAppAction(app, action)) return;
   if (queue.has(app.id) || state.launching.has(app.id)) return;
   if (action === "uninstall") {
     enqueueUninstall(app);
@@ -1057,13 +1120,7 @@ function buildErrorRecoveryControls(
     });
     controls.push(btn);
   }
-  if (
-    normalized.action &&
-    app &&
-    state.session &&
-    state.device?.sdPresent &&
-    !state.catalogFallback
-  ) {
+  if (canRetryAppAction(app, normalized.action)) {
     const retryBtn = document.createElement("button");
     retryBtn.type = "button";
     retryBtn.className = "btn btn-sm";
@@ -1147,8 +1204,15 @@ function cancelAllAppJobs() {
 }
 
 function confirmUninstall(app, trigger = null) {
-  if (!app || !state.session || !state.device?.sdPresent || state.catalogFallback) return;
+  if (!app || !canManageInstalledApps()) return;
   if (queue.has(app.id)) return;
+  try {
+    appSdPath(app);
+  } catch (e) {
+    setAppError(app.id, { message: e.message || String(e), showFilesLink: false, action: null });
+    patchAppRow(app.id);
+    return;
+  }
   const appName = app.name || app.file || app.id;
   const inDetail = isDetailModalOpenFor(app.id);
   const container = inDetail ? $("app-detail-actions") : $("app-list");
@@ -1266,7 +1330,7 @@ function enqueueInstall(app, { action = "install", announce = true } = {}) {
 }
 
 function enqueueUninstall(app) {
-  if (!state.session || !state.device?.sdPresent || state.catalogFallback) {
+  if (!canManageInstalledApps()) {
     return Promise.resolve({ ok: false, skipped: true });
   }
   if (queue.has(app.id)) {
@@ -1299,7 +1363,11 @@ function enqueueUninstall(app) {
           },
           log,
         });
-        state.installed.delete(app.id);
+        if (app.unlisted) {
+          state.unlisted = state.unlisted.filter((u) => u.id !== app.id);
+        } else {
+          state.installed.delete(app.id);
+        }
         clearAppError(app.id, { resetModalAlert: true });
         ok = true;
         announcePolite(`${app.name || app.file} uninstalled.`, { force: true });
@@ -1330,6 +1398,7 @@ function enqueueUninstall(app) {
       state.progress.delete(app.id);
       renderDeviceBar();
       renderStatusBar();
+      renderCategoryFilters();
       reconcileRowAfterAction(app.id);
     });
 }
@@ -1370,7 +1439,7 @@ async function enqueueUpdateAll() {
 }
 
 async function launchApp(app) {
-  if (!state.session || !state.device?.sdPresent || state.catalogFallback) return;
+  if (!canManageInstalledApps()) return;
   if (state.launching.has(app.id)) return;
   clearAppError(app.id);
   state.launching.add(app.id);
@@ -1462,17 +1531,27 @@ function syncAppRowError(info, app) {
 function syncAppRowBadge(titleRow, app) {
   if (!titleRow) return;
   let badge = titleRow.querySelector(".app-badge-status");
-  const connected = Boolean(state.session && state.device && !state.catalogFallback);
+  if (app?.unlisted) {
+    if (!badge) {
+      badge = document.createElement("span");
+      titleRow.append(badge);
+    }
+    badge.className = "app-badge app-badge-status app-badge-unlisted";
+    badge.textContent = "Unlisted";
+    return;
+  }
+
+  const connected = isDeviceConnected();
   const status = connected ? getAppStatus(app, state.installed) : "available";
 
-  if (status === "outdated") {
+  if (status === "outdated" && !state.catalogFallback) {
     if (!badge) {
       badge = document.createElement("span");
       titleRow.append(badge);
     }
     badge.className = "app-badge app-badge-status app-badge-update";
     badge.textContent = "Update available";
-  } else if (status === "installed") {
+  } else if (status === "installed" || (status === "outdated" && state.catalogFallback)) {
     if (!badge) {
       badge = document.createElement("span");
       titleRow.append(badge);
@@ -1528,7 +1607,13 @@ function buildInstallButton(app) {
     return [cancelBtn];
   }
 
-  if (state.session && state.device && !state.catalogFallback && status === "outdated") {
+  if (
+    state.session &&
+    state.device &&
+    !state.catalogFallback &&
+    !app.unlisted &&
+    status === "outdated"
+  ) {
     const uninstallBtn = document.createElement("button");
     uninstallBtn.type = "button";
     uninstallBtn.className = "btn btn-sm app-uninstall-btn";
@@ -1552,7 +1637,11 @@ function buildInstallButton(app) {
     return [uninstallBtn, updateBtn];
   }
 
-  if (state.session && state.device && !state.catalogFallback && status === "installed") {
+  if (
+    state.session &&
+    state.device &&
+    (app.unlisted || status === "installed" || (status === "outdated" && state.catalogFallback))
+  ) {
     const isLaunching = state.launching.has(app.id);
     const uninstallBtn = document.createElement("button");
     uninstallBtn.type = "button";
@@ -1576,6 +1665,10 @@ function buildInstallButton(app) {
     openBtn.addEventListener("click", () => launchApp(app));
 
     return [uninstallBtn, openBtn];
+  }
+
+  if (app.unlisted) {
+    return [];
   }
 
   const btn = document.createElement("button");
@@ -1630,24 +1723,27 @@ function updateAppProgress(appId, action = queue.active?.action) {
   const stageText = cancelling ? "Cancelling…" : prog.stage;
   const actions = row.querySelector(".app-actions");
   const dl = row.querySelector(".app-download");
+  const cancelTarget = row.querySelector('[data-action="cancel"]:not(:disabled)');
+  const fallbackTarget =
+    dl || (!cancelling ? cancelTarget : null) || appToolbarFallbacks()[0] || $("app-search");
   const buttons = actions ? [...actions.querySelectorAll("button")] : [btn];
   for (const rowBtn of buttons) {
     if (rowBtn.dataset.action === "cancel") {
       if (cancelling) {
-        transferFocus(rowBtn, dl);
+        transferFocus(rowBtn, dl || appToolbarFallbacks()[0] || $("app-search"));
         rowBtn.disabled = true;
         rowBtn.textContent = "Cancelling…";
       }
       continue;
     }
-    transferFocus(rowBtn, dl);
+    transferFocus(rowBtn, fallbackTarget);
     rowBtn.disabled = true;
   }
   btn.className = `btn btn-sm ${btnClass}`;
   btn.setAttribute("aria-busy", "true");
   if (btn.dataset.action) delete btn.dataset.action;
   btn.textContent = stageText;
-  const app = state.apps.find((a) => a.id === appId);
+  const app = findAppById(appId);
   const appName = app?.name || app?.id || app?.file;
   btn.setAttribute("aria-label", appName ? `${appName}: ${stageText}` : stageText);
   renderDetailModalIfOpen(appId);
@@ -1658,6 +1754,9 @@ function renderAppRow(app) {
   row.className = "app-row";
   row.dataset.category = app.category || "";
   row.dataset.appId = app.id || "";
+  if (app.unlisted) {
+    row.dataset.unlisted = "true";
+  }
 
   const cardMain = document.createElement("div");
   cardMain.className = "app-card-main";
@@ -1676,19 +1775,24 @@ function renderAppRow(app) {
   const title = document.createElement("h2");
   title.className = "app-title";
 
-  const detailBtn = document.createElement("button");
-  detailBtn.type = "button";
-  detailBtn.className = "app-detail-trigger";
-  detailBtn.dataset.focusKey = `app:${app.id}:detail`;
-  detailBtn.textContent = app.name;
-  detailBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    openAppDetail(app, detailBtn);
-  });
-  title.append(detailBtn);
+  let detailBtn = null;
+  if (app.unlisted) {
+    title.textContent = app.name || app.file || app.id;
+  } else {
+    detailBtn = document.createElement("button");
+    detailBtn.type = "button";
+    detailBtn.className = "app-detail-trigger";
+    detailBtn.dataset.focusKey = `app:${app.id}:detail`;
+    detailBtn.textContent = app.name;
+    detailBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openAppDetail(app, detailBtn);
+    });
+    title.append(detailBtn);
+  }
 
   titleRow.append(title);
-  if (app.curated || app.source === "flipware") {
+  if (!app.unlisted && (app.curated || app.source === "flipware")) {
     const curatedBadge = document.createElement("span");
     curatedBadge.className = "app-badge app-badge-curated";
     curatedBadge.textContent = "Flipware curated";
@@ -1700,42 +1804,52 @@ function renderAppRow(app) {
 
   const desc = document.createElement("p");
   desc.className = "app-desc";
-  desc.textContent = app.description || "";
+  desc.textContent = app.unlisted
+    ? `Installed on SD card at ${app.path || appSdPath(app)}`
+    : app.description || "";
 
   const meta = document.createElement("span");
   meta.className = "app-meta";
-  const parts = [
-    app.category,
-    app.version ? `v${app.version}` : "",
-    `API ${app.api_version || state.apiVersion || "88.3"}`,
-    formatDownloads(app.downloads) || (app.size ? formatBytes(app.size) : ""),
-  ].filter(Boolean);
+  const parts = app.unlisted
+    ? [app.sd_category || app.category, app.file, app.size ? formatBytes(app.size) : ""].filter(
+        Boolean,
+      )
+    : [
+        app.category,
+        app.version ? `v${app.version}` : "",
+        `API ${app.api_version || state.apiVersion || "88.3"}`,
+        formatDownloads(app.downloads) || (app.size ? formatBytes(app.size) : ""),
+      ].filter(Boolean);
   meta.textContent = parts.join(" · ");
 
   info.append(head, desc, meta);
   syncAppRowError(info, app);
 
   cardMain.append(iconWrap, info);
-  cardMain.addEventListener("click", (e) => {
-    if (e.target.closest("button, a")) return;
-    openAppDetail(app, detailBtn);
-  });
+  if (!app.unlisted && detailBtn) {
+    cardMain.addEventListener("click", (e) => {
+      if (e.target.closest("button, a")) return;
+      openAppDetail(app, detailBtn);
+    });
+  }
 
   const actions = document.createElement("div");
   actions.className = "app-actions";
 
-  const dl = document.createElement("a");
-  dl.className = "app-download";
-  dl.dataset.focusKey = `app:${app.id}:download`;
-  dl.href = downloadUrlFor(app);
-  dl.download = app.file || "";
-  dl.textContent = "Download .fap";
-  const appName = app.name || app.id || app.file;
-  if (appName) dl.setAttribute("aria-label", `Download .fap for ${appName}`);
-  dl.addEventListener("click", () =>
-    track("apps_download", { app: app.id, category: app.category }),
-  );
-  actions.append(dl);
+  if (!app.unlisted) {
+    const dl = document.createElement("a");
+    dl.className = "app-download";
+    dl.dataset.focusKey = `app:${app.id}:download`;
+    dl.href = downloadUrlFor(app);
+    dl.download = app.file || "";
+    dl.textContent = "Download .fap";
+    const appName = app.name || app.id || app.file;
+    if (appName) dl.setAttribute("aria-label", `Download .fap for ${appName}`);
+    dl.addEventListener("click", () =>
+      track("apps_download", { app: app.id, category: app.category }),
+    );
+    actions.append(dl);
+  }
 
   const actionBtns = document.createElement("div");
   actionBtns.className = "app-action-btns";
@@ -1750,7 +1864,7 @@ function renderAppRow(app) {
 
 function patchAppRow(appId, appObj = null) {
   const row = findAppRow(appId);
-  const app = appObj || state.apps.find((a) => a.id === appId);
+  const app = appObj || findAppById(appId);
   if (!row || !app) {
     renderDetailModalIfOpen(appId);
     return;
@@ -1766,11 +1880,12 @@ function patchAppRow(appId, appObj = null) {
   if (!actions) return;
   const btnContainer = actions.querySelector(".app-action-btns") || actions;
   const dl = actions.querySelector(".app-download");
+  const fallbackEl = dl || appToolbarFallbacks()[0] || $("app-search");
   const oldBtns = [...btnContainer.querySelectorAll("button")];
   const focusedBtn = oldBtns.find((b) => b === document.activeElement) || null;
 
   if (!isWebSerialAvailable()) {
-    if (focusedBtn) transferFocus(focusedBtn, dl);
+    if (focusedBtn) transferFocus(focusedBtn, fallbackEl);
     for (const b of oldBtns) b.remove();
     renderDetailModalIfOpen(appId);
     return;
@@ -1780,7 +1895,7 @@ function patchAppRow(appId, appObj = null) {
   const firstEnabled = newBtns.find((b) => !b.disabled) || null;
 
   if (focusedBtn && !firstEnabled) {
-    transferFocus(focusedBtn, dl);
+    transferFocus(focusedBtn, fallbackEl);
     for (const b of oldBtns) b.remove();
     btnContainer.append(...newBtns);
     renderDetailModalIfOpen(appId);
@@ -2213,11 +2328,45 @@ function setupDetailDialog() {
   });
 }
 
+function renderCatalogFailedStatus(message = "Couldn't load the app catalog.", level = "bad") {
+  setStatus("catalog-status", message, level, {
+    actions: [{ label: "Retry", onClick: () => loadCatalog() }],
+  });
+}
+
 function renderEmptyStatus() {
   if (state.statusFilter === "updates") {
+    if (state.catalogFailed) {
+      renderCatalogFailedStatus(
+        "App catalog is unavailable. Update checks require the online catalog.",
+        "warn",
+      );
+      return;
+    }
     setStatus("catalog-status", "All installed catalog apps are up to date.");
   } else if (state.statusFilter === "installed") {
-    setStatus("catalog-status", "No catalog apps are installed on this Flipper yet.");
+    const counts = getStatusCounts();
+    if (counts.installed > 0) {
+      if (state.catalogFailed) {
+        renderCatalogFailedStatus(
+          "App catalog is unavailable. No installed apps match your search or selected category.",
+          "warn",
+        );
+      } else {
+        setStatus("catalog-status", "No installed apps match your search or selected category.");
+      }
+    } else if (state.catalogFailed) {
+      renderCatalogFailedStatus(
+        "App catalog is unavailable. No apps are installed on this Flipper's SD card yet.",
+        "warn",
+      );
+    } else {
+      setStatus("catalog-status", "No apps are installed on this Flipper's SD card yet.");
+    }
+  } else if (state.catalogFailed) {
+    if (!$("catalog-status")?.querySelector('[data-focus-key="status:catalog-status:retry"]')) {
+      renderCatalogFailedStatus();
+    }
   } else {
     setStatus("catalog-status", "No apps match your search or selected category.");
   }
@@ -2255,7 +2404,8 @@ function renderApps({ patchMounted = false, updateChrome = true, announceDebounc
   const prevAppId = prevRow?.dataset?.appId || null;
   const prevRowIdx = prevRow ? [...list.querySelectorAll(".app-row")].indexOf(prevRow) : -1;
 
-  if (!state.catalogLoaded) {
+  const canRenderOfflineInstalled = canManageInstalledApps();
+  if (!state.catalogLoaded && !canRenderOfflineInstalled) {
     if (list.children.length) list.replaceChildren();
     if (hadListFocus) restoreFocusKey(null, null, appToolbarFallbacks());
     return;
@@ -2266,10 +2416,19 @@ function renderApps({ patchMounted = false, updateChrome = true, announceDebounc
     renderCategoryFilters();
   }
 
-  if (!state.apps.length) {
+  const pool = getActiveAppPool();
+  if (!pool.length) {
     if (list.children.length) list.replaceChildren();
     announcePolite("");
-    if (state.catalogFallback && state.catalogNotice) {
+    if (state.statusFilter === "installed" || state.statusFilter === "updates") {
+      renderEmptyStatus();
+    } else if (state.catalogFailed) {
+      if (!$("catalog-status")?.querySelector('[data-focus-key="status:catalog-status:retry"]')) {
+        renderCatalogFailedStatus();
+      }
+    } else if (!state.catalogLoaded) {
+      // Keep loading banner while catalog fetch is still in flight.
+    } else if (state.catalogFallback && state.catalogNotice) {
       setStatus("catalog-status", state.catalogNotice, "warn");
     } else if (state.upstreamDegraded && state.upstreamNotice) {
       setStatus("catalog-status", state.upstreamNotice, "warn");
@@ -2283,7 +2442,7 @@ function renderApps({ patchMounted = false, updateChrome = true, announceDebounc
     return;
   }
 
-  const filtered = filterApps(state.apps, {
+  const filtered = filterApps(pool, {
     query: state.query,
     category: state.category,
     status: state.statusFilter,
@@ -2298,11 +2457,16 @@ function renderApps({ patchMounted = false, updateChrome = true, announceDebounc
     return;
   }
 
-  if (state.catalogFallback && state.catalogNotice) {
+  if (state.catalogFailed) {
+    renderCatalogFailedStatus(
+      "App catalog is unavailable. Showing installed apps from your Flipper's SD card.",
+      "warn",
+    );
+  } else if (state.catalogFallback && state.catalogNotice) {
     setStatus("catalog-status", state.catalogNotice, "warn");
   } else if (state.upstreamDegraded && state.upstreamNotice) {
     setStatus("catalog-status", state.upstreamNotice, "warn");
-  } else {
+  } else if (state.catalogLoaded) {
     setStatus("catalog-status", "");
   }
 
@@ -2442,11 +2606,17 @@ async function loadCatalog() {
         state.sdkUrl = data.sdk_url || null;
         rowCache.clear();
         state.apps = Array.isArray(data.apps) ? data.apps : [];
+        state.catalogFailed = false;
         state.catalogFallback = false;
         state.catalogNotice = "";
         state.upstreamDegraded = Boolean(data.upstream_degraded);
         state.upstreamNotice = typeof data.upstream_notice === "string" ? data.upstream_notice : "";
         state.catalogLoaded = true;
+        if (state.autoInstalledFilter && state.apps.length > 0) {
+          state.statusFilter = "all";
+          state.autoInstalledFilter = false;
+          syncUrlFromState();
+        }
         log(
           "info",
           `Loaded ${state.apps.length} catalog app(s) for ${state.tag || "untagged"} (API ${state.apiVersion})`,
@@ -2472,11 +2642,17 @@ async function loadCatalog() {
         state.sdkUrl = fallback.sdk_url;
         rowCache.clear();
         state.apps = fallback.apps;
+        state.catalogFailed = false;
         state.catalogFallback = true;
         state.catalogNotice = fallback.tag
           ? `Loaded release ${fallback.tag} directly from GitHub because /api/apps is unavailable. Direct .fap downloads work; USB install requires the /api/apps Worker proxy.`
           : "Loaded release info directly from GitHub because /api/apps is unavailable. USB install requires the /api/apps Worker proxy.";
         state.catalogLoaded = true;
+        if (state.autoInstalledFilter && state.apps.length > 0) {
+          state.statusFilter = "all";
+          state.autoInstalledFilter = false;
+          syncUrlFromState();
+        }
         log(
           "info",
           `Loaded ${state.apps.length} fallback .fap asset(s) from GitHub release ${state.tag || "unknown"}`,
@@ -2485,11 +2661,22 @@ async function loadCatalog() {
         renderDeviceBar();
         renderApps();
         applyPendingAppFromUrl();
+        if (state.session && state.device?.sdPresent) {
+          await refreshInstalled();
+        }
       } catch (ghErr) {
+        state.catalogFailed = true;
         log("error", `Loading catalog: ${siteError.message}; GitHub fallback: ${ghErr.message}`);
-        setStatus("catalog-status", "Couldn't load the app catalog.", "bad", {
-          actions: [{ label: "Retry", onClick: () => loadCatalog() }],
-        });
+        if (canManageInstalledApps() && state.unlisted.length > 0 && state.statusFilter === "all") {
+          state.statusFilter = "installed";
+          state.autoInstalledFilter = true;
+          syncUrlFromState();
+          renderApps({ patchMounted: true });
+        } else {
+          renderCatalogFailedStatus();
+          renderStatusBar();
+          renderCategoryFilters();
+        }
       }
     },
     { fallback: () => [$("app-search"), $("connect")] },
@@ -2580,6 +2767,7 @@ function init() {
     btn.addEventListener("click", () => {
       state.statusFilter = VALID_STATUSES.has(btn.dataset.status) ? btn.dataset.status : "all";
       state.pendingStatusFilter = null;
+      state.autoInstalledFilter = false;
       syncUrlFromState();
       renderApps();
     });
