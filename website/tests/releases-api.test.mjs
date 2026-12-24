@@ -662,6 +662,38 @@ test("view=releases requests /api/releases?view=releases and applies matching pr
   ]);
 });
 
+test("view=releases GitHub fallback keeps inline notes only for the first 2 tagged releases", async () => {
+  const devGh = {
+    ...ghRelease,
+    tag_name: "flpw-dev",
+    name: "flpw-dev-1234",
+    prerelease: true,
+    body: "Dev body",
+  };
+  const tagged = ["flpw-004", "flpw-003", "flpw-002", "flpw-001"].map((tag) => ({
+    ...ghRelease,
+    tag_name: tag,
+    name: tag,
+    body: `Notes for ${tag}`,
+  }));
+  const { fn } = mock({
+    "/api/releases?view=releases": () => Response.json({ error: "rate limited" }, { status: 502 }),
+    [`https://api.github.com/repos/${REPO}/releases?per_page=30`]: () =>
+      Response.json([devGh, draft, ...tagged]),
+  });
+
+  const got = await loadReleases(fn, { view: "releases" });
+  assert.equal(got.source, "github");
+  assert.deepEqual(
+    got.releases.map((r) => r.tag),
+    ["flpw-004", "flpw-003", "flpw-002", "flpw-001"],
+  );
+  assert.equal(got.releases[0].notes, "Notes for flpw-004");
+  assert.equal(got.releases[1].notes, "Notes for flpw-003");
+  assert.equal("notes" in got.releases[2], false);
+  assert.equal("notes" in got.releases[3], false);
+});
+
 test("trimRelease and view=installer expose full .dfu asset metadata and loadDfuSha256 resolves and caches checksum", async () => {
   const dfuName = "flipper-z-f7-full-flpw-test.dfu";
   const dfuSum = "f".repeat(64);

@@ -129,7 +129,7 @@ function isReleasesPageAsset(name) {
 }
 
 /** Keep only tagged releases and downloadable firmware/hostauth assets for /releases/. */
-export function toReleasesPageRelease(r) {
+export function toReleasesPageRelease(r, { includeNotes = true } = {}) {
   const channel = r?.channel || classifyChannel(r);
   if (channel === "dev") return null;
   const assets = Array.isArray(r?.assets)
@@ -144,10 +144,20 @@ export function toReleasesPageRelease(r) {
     channel,
     date: r.date,
     url: r.url,
-    notes: r.notes,
+    ...(includeNotes ? { notes: r.notes } : {}),
     package: r.package,
     assets,
   };
+}
+
+/** Shape a list of trimmed releases for /releases/, keeping inline notes only for the newest entries. */
+export function toReleasesPageReleases(list, { eagerNotesCount = 2 } = {}) {
+  const out = [];
+  for (const r of list || []) {
+    const rel = toReleasesPageRelease(r, { includeNotes: out.length < eagerNotesCount });
+    if (rel) out.push(rel);
+  }
+  return out;
 }
 
 /** Keep only the first .uf2 asset link from a trimmed release for /vgm/, or null if absent. */
