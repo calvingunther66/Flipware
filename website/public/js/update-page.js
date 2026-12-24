@@ -15,9 +15,11 @@ import {
 } from "./flipper/installer.js";
 import { createLiveScreenController } from "./flipper/remote.js";
 import {
+  isFocusable,
   transferFocus,
   preserveFocus,
   createDialogFocus,
+  setDisabledWithFocus,
   setHiddenWithFocus,
   setBusyButtonState,
 } from "./flipper/focus.js";
@@ -1765,9 +1767,16 @@ function startPostRebootPolling({ reason = "install" } = {}) {
         setStatus("connect-status", "Auto-connected via USB.", "ok");
         $("install-status").dataset.sticky = "1";
         $("stage").textContent = "Reconnected after reboot";
+        let movePostDfuFocus = false;
         if (reason === "dfu-repair") {
           const dfuDlg = $("dfu-repair-dialog");
           if (dfuDlg && (dfuDlg.open || dfuDlg.hasAttribute("open"))) {
+            const active = document.activeElement;
+            movePostDfuFocus =
+              !active ||
+              active === document.body ||
+              active === document.documentElement ||
+              dfuDlg.contains(active);
             dfuDialogFocus.close(dfuDlg, { restoreFocus: false });
           }
           if (device.radioAlive === false) {
@@ -1823,6 +1832,15 @@ function startPostRebootPolling({ reason = "install" } = {}) {
           if (reason === "install") setPostFlashNextStepsVisible(true);
         }
         refresh();
+        if (movePostDfuFocus) {
+          const nextFocus = [
+            $("install-status")?.querySelector("button"),
+            $("install"),
+            $("repair-dfu"),
+            $("connect"),
+          ].find((el) => isFocusable(el));
+          if (nextFocus) nextFocus.focus();
+        }
         return;
       }
     } catch (e) {
@@ -2504,13 +2522,23 @@ function openDfuRepairDialog({ device = null, autoStart = false } = {}) {
   if (!state.dfuActive) {
     if ($("dfu-progress")) $("dfu-progress").hidden = true;
     if ($("dfu-stage")) $("dfu-stage").textContent = "";
-    if ($("dfu-retry")) $("dfu-retry").hidden = true;
-    if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = true;
+    setBusyButtonState($("dfu-start"), false);
     if ($("dfu-close")) $("dfu-close").disabled = false;
+    setHiddenWithFocus($("dfu-retry"), true, [
+      $("dfu-start"),
+      $("dfu-close"),
+      $("dfu-download-log"),
+      $("dfu-log"),
+    ]);
+    if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = true;
 
     const webUsbReady = isWebUsbSupported() && window.isSecureContext;
     if (!webUsbReady) {
-      if ($("dfu-start")) $("dfu-start").disabled = true;
+      setDisabledWithFocus($("dfu-start"), true, [
+        $("dfu-close"),
+        $("dfu-download-log"),
+        $("dfu-log"),
+      ]);
       if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = false;
       setStatus(
         "dfu-status",
@@ -2518,7 +2546,6 @@ function openDfuRepairDialog({ device = null, autoStart = false } = {}) {
         "warn",
       );
     } else {
-      if ($("dfu-start")) $("dfu-start").disabled = false;
       if (state.session) {
         setStatus(
           "dfu-status",
@@ -2580,7 +2607,13 @@ async function runDfuRepair({ device = null } = {}) {
       const info = describeDfuError(err);
       dfuLog(info.cancelled ? "info" : "error", `DFU select: ${info.message}`);
       setStatus("dfu-status", info.message, info.cancelled ? "warn" : "bad");
-      if ($("dfu-retry")) $("dfu-retry").hidden = info.cancelled;
+      setBusyButtonState($("dfu-start"), false);
+      setHiddenWithFocus($("dfu-retry"), info.cancelled, [
+        $("dfu-start"),
+        $("dfu-close"),
+        $("dfu-download-log"),
+        $("dfu-log"),
+      ]);
       if ($("dfu-fallback-help")) {
         $("dfu-fallback-help").hidden = !(info.showDriverHelp || info.showFusHelp);
       }
@@ -2598,10 +2631,10 @@ async function runDfuRepair({ device = null } = {}) {
   state.userDisconnected = false;
   state.busy = true;
   state.dfuActive = true;
-  if ($("dfu-retry")) $("dfu-retry").hidden = true;
+  setBusyButtonState($("dfu-start"), true);
+  setHiddenWithFocus($("dfu-retry"), true, [$("dfu-start"), $("dfu-download-log"), $("dfu-log")]);
   if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = true;
-  if ($("dfu-start")) $("dfu-start").disabled = true;
-  if ($("dfu-close")) $("dfu-close").disabled = true;
+  setDisabledWithFocus($("dfu-close"), true, [$("dfu-start"), $("dfu-download-log"), $("dfu-log")]);
   setStatus("dfu-status", "Keep the Flipper plugged in and this tab open during DFU repair.");
   applyDfuProgress(0, `Downloading ${r.dfu.name}…`);
   refresh();
@@ -2684,6 +2717,12 @@ async function runDfuRepair({ device = null } = {}) {
     state.dfuActive = false;
     state.busy = false;
     if ($("dfu-close")) $("dfu-close").disabled = false;
+    setBusyButtonState($("dfu-start"), false);
+    setDisabledWithFocus($("dfu-start"), true, [
+      $("dfu-close"),
+      $("dfu-download-log"),
+      $("dfu-log"),
+    ]);
     $("stage").textContent = "Waiting for Flipper to boot into OS and reconnect…";
     $("install-status").dataset.sticky = "1";
     setStatus(
@@ -2700,12 +2739,17 @@ async function runDfuRepair({ device = null } = {}) {
     }
     state.dfuActive = false;
     state.busy = false;
-    if ($("dfu-start")) $("dfu-start").disabled = false;
+    setBusyButtonState($("dfu-start"), false);
     if ($("dfu-close")) $("dfu-close").disabled = false;
     const info = describeDfuError(err);
     dfuLog("error", `DFU repair failed: ${info.message}`);
     setStatus("dfu-status", info.message, info.cancelled ? "warn" : "bad");
-    if ($("dfu-retry")) $("dfu-retry").hidden = info.cancelled;
+    setHiddenWithFocus($("dfu-retry"), info.cancelled, [
+      $("dfu-start"),
+      $("dfu-close"),
+      $("dfu-download-log"),
+      $("dfu-log"),
+    ]);
     if ($("dfu-fallback-help")) {
       $("dfu-fallback-help").hidden = !(info.showDriverHelp || info.showFusHelp);
     }

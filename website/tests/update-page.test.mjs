@@ -4489,6 +4489,389 @@ test("/update/ DFU repair aborts before erasing on SHA-256 mismatch and handles 
   assert.equal($badSha("dfu-retry").hidden, false);
 });
 
+test("/update/ DFU repair preserves focus across busy start, completion, retry, cancel, and post-reboot dismissal", async () => {
+  const dfuBytes = buildSampleDfuBytes();
+  const dfuSha = createHash("sha256").update(dfuBytes).digest("hex");
+  const dfuName = "flipper-z-f7-full-flpw-dfu-focus.dfu";
+  const pkgName = "flipper-z-f7-update-flpw-dfu-focus.tgz";
+
+  // 1. Starting from #dfu-start keeps focus on #dfu-start with aria-disabled/aria-busy,
+  // blocks re-entrant clicks, moves focus to #dfu-close after flash completes, and transfers
+  // focus to the #install-status action button on post-reboot radio recovery.
+  {
+    const fakeUsb = createFakeWebUsbDfuDevice();
+    let returnedPorts = [];
+    let dfuFetchCount = 0;
+    let releaseDownload;
+    const downloadGate = new Promise((resolve) => {
+      releaseDownload = resolve;
+    });
+
+    const { window, $, proto } = await openPage({
+      releases: [
+        {
+          tag: "flpw-dfu-focus",
+          name: "flpw-dfu-focus",
+          prerelease: false,
+          channel: "release",
+          date: "2026-12-07T00:00:00Z",
+          package: { name: pkgName, size: 1024 },
+          dfu: { name: dfuName, size: dfuBytes.length },
+          hasSums: true,
+        },
+      ],
+      usb: {
+        async getDevices() {
+          return [fakeUsb.device];
+        },
+        async requestDevice() {
+          return fakeUsb.device;
+        },
+      },
+      pollConfig: { intervalMs: 20, timeoutMs: 3000 },
+      getPorts: () => returnedPorts,
+      customFetchHandler: async (url) => {
+        if (url === `/api/download/flpw-dfu-focus/${dfuName}`) {
+          dfuFetchCount += 1;
+          await downloadGate;
+          return new Response(dfuBytes, { headers: { "content-length": String(dfuBytes.length) } });
+        }
+        if (url === "/api/download/flpw-dfu-focus/SHA256SUMS") {
+          return new Response(`${dfuSha}  ${dfuName}\n`);
+        }
+        return null;
+      },
+    });
+    const doc = window.document;
+    await until(() => $("release").value === "flpw-dfu-focus", "releases loaded");
+
+    $("repair-dfu").focus();
+    $("repair-dfu").click();
+    assert.ok($("dfu-repair-dialog").hasAttribute("open"));
+    assert.equal($("dfu-start").hasAttribute("aria-busy"), false);
+    assert.equal($("dfu-start").hasAttribute("aria-disabled"), false);
+
+    $("dfu-start").focus();
+    $("dfu-start").click();
+    await until(() => dfuFetchCount === 1, "DFU download started");
+
+    assert.equal(doc.activeElement, $("dfu-start"), "focus stays on #dfu-start while busy");
+    assert.equal($("dfu-start").disabled, false, "#dfu-start stays natively enabled while busy");
+    assert.equal($("dfu-start").getAttribute("aria-disabled"), "true");
+    assert.equal($("dfu-start").getAttribute("aria-busy"), "true");
+    assert.equal($("dfu-close").disabled, true);
+
+    // Re-entrant click while busy is ignored
+    $("dfu-start").click();
+    assert.equal(dfuFetchCount, 1, "re-entrant click ignored while busy");
+
+    releaseDownload();
+    await until(
+      () => fakeUsb.hasLeft() && $("dfu-close").disabled === false,
+      "DFU flash finished and #dfu-close re-enabled",
+    );
+
+    assert.equal($("dfu-start").disabled, true, "#dfu-start disabled after flash completes");
+    assert.equal($("dfu-start").hasAttribute("aria-disabled"), false);
+    assert.equal($("dfu-start").hasAttribute("aria-busy"), false);
+    assert.equal(doc.activeElement, $("dfu-close"), "focus moves from #dfu-start to #dfu-close");
+
+    // Reconnect with radioAlive === false -> focus moves to "Run .tgz update" button
+    const postDfuFlipper = new MockFlipper(proto, { radioAlive: false });
+    returnedPorts = [fakePort(postDfuFlipper)];
+    await until(
+      () =>
+        !$("dfu-repair-dialog").hasAttribute("open") &&
+        $("install-status").querySelector("button")?.textContent === "Run .tgz update",
+      "post-reboot dialog dismissed with radio recovery action",
+    );
+    assert.equal(
+      doc.activeElement,
+      $("install-status").querySelector("button"),
+      "focus moves to #install-status action button after post-reboot dismissal",
+    );
+  }
+
+  // 2. Retrying from #dfu-retry moves focus to #dfu-start while busy, and clean post-reboot
+  // reconnection transfers focus to #install when a package is ready.
+  {
+    const fakeUsb = createFakeWebUsbDfuDevice();
+    let returnedPorts = [];
+    let attempt = 0;
+    let releaseRetryDownload;
+    const retryDownloadGate = new Promise((resolve) => {
+      releaseRetryDownload = resolve;
+    });
+
+    const { window, $, proto } = await openPage({
+      releases: [
+        {
+          tag: "flpw-dfu-focus",
+          name: "flpw-dfu-focus",
+          prerelease: false,
+          channel: "release",
+          date: "2026-12-07T00:00:00Z",
+          package: { name: pkgName, size: 1024 },
+          dfu: { name: dfuName, size: dfuBytes.length },
+          hasSums: true,
+        },
+      ],
+      usb: {
+        async getDevices() {
+          return [fakeUsb.device];
+        },
+        async requestDevice() {
+          return fakeUsb.device;
+        },
+      },
+      pollConfig: { intervalMs: 20, timeoutMs: 3000 },
+      getPorts: () => returnedPorts,
+      customFetchHandler: async (url) => {
+        if (url === `/api/download/flpw-dfu-focus/${dfuName}`) {
+          attempt += 1;
+          if (attempt === 1) {
+            return new Response("Server error", { status: 500 });
+          }
+          if (attempt === 2) await retryDownloadGate;
+          return new Response(dfuBytes, { headers: { "content-length": String(dfuBytes.length) } });
+        }
+        if (url === "/api/download/flpw-dfu-focus/SHA256SUMS") {
+          return new Response(`${dfuSha}  ${dfuName}\n`);
+        }
+        return null;
+      },
+    });
+    const doc = window.document;
+    await until(() => $("release").value === "flpw-dfu-focus", "retry releases loaded");
+
+    $("repair-dfu").click();
+    $("dfu-start").focus();
+    $("dfu-start").click();
+    await until(
+      () => $("dfu-retry").hidden === false && $("dfu-start").disabled === false,
+      "first attempt failed and showed #dfu-retry",
+    );
+    assert.equal($("dfu-retry").hidden, false);
+    assert.equal($("dfu-start").hasAttribute("aria-busy"), false);
+    assert.equal($("dfu-start").hasAttribute("aria-disabled"), false);
+    assert.equal($("dfu-start").disabled, false);
+
+    // Focus #dfu-retry and click it -> focus moves to #dfu-start before #dfu-retry hides
+    $("dfu-retry").focus();
+    $("dfu-retry").click();
+    await until(() => attempt === 2, "retry download started");
+    assert.equal($("dfu-retry").hidden, true);
+    assert.equal(doc.activeElement, $("dfu-start"), "focus moves from #dfu-retry to #dfu-start");
+    assert.equal($("dfu-start").getAttribute("aria-busy"), "true");
+    assert.equal($("dfu-start").getAttribute("aria-disabled"), "true");
+
+    releaseRetryDownload();
+    await until(
+      () => fakeUsb.hasLeft() && $("dfu-close").disabled === false,
+      "retry DFU flash completed",
+    );
+    assert.equal(doc.activeElement, $("dfu-close"));
+
+    // Clean reconnect with package ready -> focus moves to #install
+    const postDfuFlipper = new MockFlipper(proto);
+    returnedPorts = [fakePort(postDfuFlipper)];
+    await until(
+      () =>
+        !$("dfu-repair-dialog").hasAttribute("open") &&
+        /DFU repair complete\./.test($("install-status").textContent),
+      "reconnected cleanly after DFU retry",
+    );
+    assert.equal(
+      doc.activeElement,
+      $("install"),
+      "focus moves to #install after clean post-reboot dismissal",
+    );
+  }
+
+  // 3. Cancelling WebUSB picker from #dfu-retry moves focus to #dfu-start instead of document.body.
+  {
+    let requestCount = 0;
+    const { window, $ } = await openPage({
+      releases: [
+        {
+          tag: "flpw-dfu-focus",
+          name: "flpw-dfu-focus",
+          prerelease: false,
+          channel: "release",
+          date: "2026-12-07T00:00:00Z",
+          package: { name: pkgName, size: 1024 },
+          dfu: { name: dfuName, size: dfuBytes.length },
+          hasSums: true,
+        },
+      ],
+      usb: {
+        async getDevices() {
+          return [];
+        },
+        async requestDevice() {
+          requestCount += 1;
+          const err = new Error(requestCount === 1 ? "Access denied" : "No device selected");
+          err.name = requestCount === 1 ? "SecurityError" : "NotFoundError";
+          throw err;
+        },
+      },
+    });
+    const doc = window.document;
+    await until(() => $("release").value === "flpw-dfu-focus", "cancel releases loaded");
+
+    $("repair-dfu").click();
+    $("dfu-start").focus();
+    $("dfu-start").click();
+    await until(() => $("dfu-retry").hidden === false, "SecurityError shows #dfu-retry");
+
+    $("dfu-retry").focus();
+    $("dfu-retry").click();
+    await until(() => requestCount === 2 && $("dfu-retry").hidden === true, "retry cancelled");
+    assert.equal(
+      doc.activeElement,
+      $("dfu-start"),
+      "cancelling picker from #dfu-retry moves focus to #dfu-start",
+    );
+  }
+
+  // 4. Clean post-reboot dismissal falls back to #repair-dfu when #install is disabled,
+  // and manually closing #dfu-repair-dialog before reconnection does not steal focus.
+  {
+    const fakeUsb = createFakeWebUsbDfuDevice();
+    let returnedPorts = [];
+    const { window, $, proto } = await openPage({
+      releases: [
+        {
+          tag: "flpw-dfu-focus",
+          name: "flpw-dfu-focus",
+          prerelease: false,
+          channel: "release",
+          date: "2026-12-07T00:00:00Z",
+          package: { name: pkgName, size: 1024 },
+          dfu: { name: dfuName, size: dfuBytes.length },
+          hasSums: true,
+        },
+      ],
+      usb: {
+        async getDevices() {
+          return [fakeUsb.device];
+        },
+        async requestDevice() {
+          return fakeUsb.device;
+        },
+      },
+      pollConfig: { intervalMs: 20, timeoutMs: 3000 },
+      getPorts: () => returnedPorts,
+      customFetchHandler: (url) => {
+        if (url === `/api/download/flpw-dfu-focus/${dfuName}`) {
+          return new Response(dfuBytes, { headers: { "content-length": String(dfuBytes.length) } });
+        }
+        if (url === "/api/download/flpw-dfu-focus/SHA256SUMS") {
+          return new Response(`${dfuSha}  ${dfuName}\n`);
+        }
+        return null;
+      },
+    });
+    const doc = window.document;
+    await until(() => $("release").value === "flpw-dfu-focus", "no-pkg releases loaded");
+
+    // Switch to local file source with no file selected so #install stays disabled
+    const fileRadio = doc.querySelector('input[name="source"][value="file"]');
+    fileRadio.checked = true;
+    fileRadio.dispatchEvent(new window.Event("change", { bubbles: true }));
+
+    $("repair-dfu").click();
+    $("dfu-start").focus();
+    $("dfu-start").click();
+    await until(
+      () => fakeUsb.hasLeft() && $("dfu-close").disabled === false,
+      "no-pkg DFU flash completed",
+    );
+    assert.equal(doc.activeElement, $("dfu-close"));
+
+    const postDfuFlipper = new MockFlipper(proto);
+    returnedPorts = [fakePort(postDfuFlipper)];
+    await until(
+      () =>
+        !$("dfu-repair-dialog").hasAttribute("open") &&
+        /DFU repair complete\./.test($("install-status").textContent),
+      "no-pkg reconnected after DFU",
+    );
+    assert.equal($("install").disabled, true, "#install remains disabled with no .tgz package");
+    assert.equal(
+      doc.activeElement,
+      $("repair-dfu"),
+      "focus falls back to #repair-dfu when #install is disabled",
+    );
+  }
+
+  {
+    const fakeUsb = createFakeWebUsbDfuDevice();
+    let returnedPorts = [];
+    const { window, $, proto } = await openPage({
+      releases: [
+        {
+          tag: "flpw-dfu-focus",
+          name: "flpw-dfu-focus",
+          prerelease: false,
+          channel: "release",
+          date: "2026-12-07T00:00:00Z",
+          package: { name: pkgName, size: 1024 },
+          dfu: { name: dfuName, size: dfuBytes.length },
+          hasSums: true,
+        },
+      ],
+      usb: {
+        async getDevices() {
+          return [fakeUsb.device];
+        },
+        async requestDevice() {
+          return fakeUsb.device;
+        },
+      },
+      pollConfig: { intervalMs: 20, timeoutMs: 3000 },
+      getPorts: () => returnedPorts,
+      customFetchHandler: (url) => {
+        if (url === `/api/download/flpw-dfu-focus/${dfuName}`) {
+          return new Response(dfuBytes, { headers: { "content-length": String(dfuBytes.length) } });
+        }
+        if (url === "/api/download/flpw-dfu-focus/SHA256SUMS") {
+          return new Response(`${dfuSha}  ${dfuName}\n`);
+        }
+        return null;
+      },
+    });
+    const doc = window.document;
+    await until(() => $("release").value === "flpw-dfu-focus", "manual-close releases loaded");
+
+    $("repair-dfu").click();
+    $("dfu-start").focus();
+    $("dfu-start").click();
+    await until(
+      () => fakeUsb.hasLeft() && $("dfu-close").disabled === false,
+      "manual-close DFU flash completed",
+    );
+
+    // User manually closes the dialog and focuses another control before reboot reconnects
+    $("dfu-close").click();
+    assert.equal($("dfu-repair-dialog").hasAttribute("open"), false);
+    $("release").focus();
+    assert.equal(doc.activeElement, $("release"));
+
+    const postDfuFlipper = new MockFlipper(proto);
+    returnedPorts = [fakePort(postDfuFlipper)];
+    await until(
+      () => /DFU repair complete\./.test($("install-status").textContent),
+      "reconnected after manual dialog close",
+    );
+    assert.equal(
+      doc.activeElement,
+      $("release"),
+      "post-reboot reconnection does not steal focus after manual dialog dismissal",
+    );
+  }
+});
+
 test("desktop Web Serial ?url= hides #release-pick, shows custom URL panel, resets in one click, and clears on local file switch", async () => {
   const tgz = samplePackage();
   const customUrl = "https://example.com/my-custom-fw.tgz";
