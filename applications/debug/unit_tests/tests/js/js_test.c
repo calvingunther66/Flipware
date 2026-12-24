@@ -120,7 +120,7 @@ static void js_value_test_compatibility_matrix(struct mjs* mjs) {
     };
 
     mjs_val_t values[] = {
-        mjs_mk_undefined(),
+        MJS_UNDEFINED,
         mjs_mk_foreign(mjs, (void*)0xDEADBEEF),
         mjs_mk_array(mjs),
         mjs_mk_object(mjs),
@@ -182,7 +182,7 @@ static void js_value_test_literal(struct mjs* mjs) {
     };
 
     mjs_val_t values[] = {
-        mjs_mk_undefined(),
+        MJS_UNDEFINED,
         mjs_mk_array(mjs),
         mjs_mk_object(mjs),
     };
@@ -348,7 +348,7 @@ static void js_value_test_default(struct mjs* mjs) {
     mjs_val_t object = mjs_mk_object(mjs);
     JS_ASSIGN_MULTI(mjs, object) {
         JS_FIELD("str", mjs_mk_string(mjs, "Helloooo!", ~0, false));
-        JS_FIELD("int", mjs_mk_undefined());
+        JS_FIELD("int", MJS_UNDEFINED);
     }
 
     const char* result_str;
