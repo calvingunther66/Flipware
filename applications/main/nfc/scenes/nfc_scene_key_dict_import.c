@@ -61,27 +61,29 @@ void nfc_scene_key_dict_import_on_enter(void* context) {
 
     keys_dict_free(user_dict);
 
+    Popup* popup = instance->popup;
     if(write_error) {
         FURI_LOG_E(TAG, "Failed to add a key to %s", dict->user_path);
         notification_message(instance->notifications, &sequence_error);
-        scene_manager_previous_scene(instance->scene_manager);
-        return;
+        nfc_text_store_set(
+            instance, "SD write error\n%zu %s added", added_keys, added_keys == 1 ? "key" : "keys");
+        popup_set_icon(popup, 83, 22, &I_WarningDolphinFlip_45x42);
+        popup_set_header(popup, "Dict Save Failed", 64, 3, AlignCenter, AlignTop);
+        popup_set_timeout(popup, 2000);
+    } else {
+        if(added_keys > 0) {
+            dolphin_deed(DolphinDeedNfcKeyAdd);
+            notification_message(instance->notifications, &sequence_success);
+        }
+        nfc_text_store_set(
+            instance, "%zu %s added\nto user dict", added_keys, added_keys == 1 ? "key" : "keys");
+        popup_set_icon(popup, 87, 22, &I_Keychain_39x36);
+        popup_set_header(
+            popup, added_keys > 0 ? "Keys Saved" : "No New Keys", 64, 3, AlignCenter, AlignTop);
+        popup_set_timeout(popup, 1500);
     }
 
-    if(added_keys > 0) {
-        dolphin_deed(DolphinDeedNfcKeyAdd);
-        notification_message(instance->notifications, &sequence_success);
-    }
-
-    nfc_text_store_set(
-        instance, "%zu %s added\nto user dict", added_keys, added_keys == 1 ? "key" : "keys");
-
-    Popup* popup = instance->popup;
-    popup_set_icon(popup, 87, 22, &I_Keychain_39x36);
-    popup_set_header(
-        popup, added_keys > 0 ? "Keys Saved" : "No New Keys", 64, 3, AlignCenter, AlignTop);
     popup_set_text(popup, instance->text_store, 4, 24, AlignLeft, AlignTop);
-    popup_set_timeout(popup, 1500);
     popup_set_context(popup, instance);
     popup_set_callback(popup, nfc_scene_key_dict_import_popup_callback);
     popup_enable_timeout(popup);

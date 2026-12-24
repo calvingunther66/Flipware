@@ -9,6 +9,7 @@
 #define MAX_PATH  256
 
 const Icon I_Keychain_39x36 = {.dummy = 1};
+const Icon I_WarningDolphinFlip_45x42 = {.dummy = 2};
 const NotificationSequence sequence_success = {.id = 1};
 const NotificationSequence sequence_error = {.id = 2};
 
@@ -641,6 +642,7 @@ static void test_import_storage_write_failure(void) {
     harness_init(&h, MfClassicType1k);
 
     const uint8_t k1[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+    const uint8_t k2[6] = {0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC};
     set_sector_key(&h.nfc_device.mfc_data, 0, false, k1);
 
     nfc_scene_key_dict_import_on_enter(&h.app);
@@ -648,8 +650,45 @@ static void test_import_storage_write_failure(void) {
     assert(h.notifications.error_count == 1);
     assert(h.notifications.success_count == 0);
     assert(g_dolphin_key_add_count == 0);
+    assert(h.scene_manager.prev_scene_calls == 0);
+    assert(h.view_dispatcher.switch_count == 1);
+    assert(h.view_dispatcher.current_view == NfcViewPopup);
+    assert(h.popup.icon == &I_WarningDolphinFlip_45x42);
+    assert(strcmp(h.popup.header, "Dict Save Failed") == 0);
+    assert(strcmp(h.popup.text, "SD write error\n0 keys added") == 0);
+    assert(h.popup.timeout_enabled);
+    assert(h.popup.timeout_ms == 2000);
+    assert(h.popup.callback != NULL);
+
+    // Timeout callback returns to previous scene
+    h.popup.callback(h.popup.context);
+    assert(h.view_dispatcher.last_custom_event == NfcCustomEventViewExit);
+    SceneManagerEvent ev = {
+        .type = SceneManagerEventTypeCustom,
+        .event = NfcCustomEventViewExit,
+    };
+    assert(nfc_scene_key_dict_import_on_event(&h.app, ev));
     assert(h.scene_manager.prev_scene_calls == 1);
-    assert(h.view_dispatcher.switch_count == 0);
+    nfc_scene_key_dict_import_on_exit(&h.app);
+    assert(g_storage->record_open_count == 0);
+
+    // Partial write failure: first key succeeds, second key fails on write
+    mock_storage_clear_all(g_storage);
+    g_storage->fail_write_after_calls = 1;
+    harness_init(&h, MfClassicType1k);
+    set_sector_key(&h.nfc_device.mfc_data, 0, false, k1);
+    set_sector_key(&h.nfc_device.mfc_data, 0, true, k2);
+
+    nfc_scene_key_dict_import_on_enter(&h.app);
+
+    assert(h.notifications.error_count == 1);
+    assert(h.notifications.success_count == 0);
+    assert(g_dolphin_key_add_count == 0);
+    assert(h.scene_manager.prev_scene_calls == 0);
+    assert(h.view_dispatcher.current_view == NfcViewPopup);
+    assert(strcmp(h.popup.header, "Dict Save Failed") == 0);
+    assert(strcmp(h.popup.text, "SD write error\n1 key added") == 0);
+    nfc_scene_key_dict_import_on_exit(&h.app);
     assert(g_storage->record_open_count == 0);
 
     // Also test open failure (e.g. missing /ext/nfc/assets or read-only SD)
@@ -662,8 +701,12 @@ static void test_import_storage_write_failure(void) {
 
     assert(h.notifications.error_count == 1);
     assert(h.notifications.success_count == 0);
-    assert(h.scene_manager.prev_scene_calls == 1);
-    assert(h.view_dispatcher.switch_count == 0);
+    assert(h.scene_manager.prev_scene_calls == 0);
+    assert(h.view_dispatcher.switch_count == 1);
+    assert(h.view_dispatcher.current_view == NfcViewPopup);
+    assert(strcmp(h.popup.header, "Dict Save Failed") == 0);
+    assert(strcmp(h.popup.text, "SD write error\n0 keys added") == 0);
+    nfc_scene_key_dict_import_on_exit(&h.app);
     assert(g_storage->record_open_count == 0);
 
     printf("PASS test_import_storage_write_failure\n");
