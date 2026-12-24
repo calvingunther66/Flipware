@@ -5077,3 +5077,80 @@ test("/update/ #connect stays focusable with aria-disabled and aria-busy across 
   assert.equal(connectBtn.getAttribute("aria-disabled"), null);
   assert.equal(connectBtn.getAttribute("aria-busy"), null);
 });
+
+test("/update/ DFU repair modal announces log downloads and manages #dfu-log-status lifecycle", async () => {
+  const { $, window } = await openPage();
+  const doc = window.document;
+  await until(() => $("release").value === "flpw-test", "releases loaded");
+
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  URL.createObjectURL = () => `blob:dfu-log-${downloads.length + 1}`;
+  URL.revokeObjectURL = () => {};
+
+  const origCreateElement = doc.createElement.bind(doc);
+  doc.createElement = (tag, ...rest) => {
+    const el = origCreateElement(tag, ...rest);
+    if (String(tag).toLowerCase() === "a") {
+      el.click = () => {
+        downloads.push({ href: el.href, download: el.download });
+      };
+    }
+    return el;
+  };
+
+  try {
+    const dialog = $("dfu-repair-dialog");
+    const dfuLogStatus = $("dfu-log-status");
+    assert.ok(dfuLogStatus, "#dfu-log-status exists inside #dfu-repair-dialog");
+    assert.ok(dfuLogStatus.classList.contains("small"));
+    assert.equal(dfuLogStatus.getAttribute("role"), null, "#dfu-log-status omits role=status");
+    assert.equal(dfuLogStatus.getAttribute("aria-live"), null, "#dfu-log-status omits aria-live");
+
+    // Empty log and collapsed details.log
+    $("log").textContent = "";
+    assert.equal(doc.querySelector("details.log").open, false);
+
+    $("repair-dfu").click();
+    assert.ok(dialog.hasAttribute("open"));
+    assert.equal(dfuLogStatus.textContent, "");
+
+    await new Promise((r) => setTimeout(r, 70));
+    const modalPolite = dialog.querySelector('[data-a11y-announce="polite"]');
+    assert.ok(modalPolite, "modal polite live region mounted in #dfu-repair-dialog");
+
+    // First click with empty log
+    $("dfu-download-log").click();
+    assert.equal(downloads.length, 1);
+    assert.equal(downloads[0].download, "flipware-installer-log.txt");
+    assert.equal(dfuLogStatus.textContent, "Downloaded.");
+    assert.equal(modalPolite.textContent, "Downloaded flipware-installer-log.txt.");
+
+    // Consecutive click re-announces via { force: true }
+    $("dfu-download-log").click();
+    assert.equal(downloads.length, 2);
+    assert.equal(modalPolite.textContent, "", "consecutive click forces re-announcement");
+    await Promise.resolve();
+    assert.equal(modalPolite.textContent, "Downloaded flipware-installer-log.txt.");
+    assert.equal(dfuLogStatus.textContent, "Downloaded.");
+
+    // Closing clears #dfu-log-status
+    $("dfu-close").click();
+    assert.equal(dfuLogStatus.textContent, "");
+
+    // Reopening starts clean and announces again on click
+    $("repair-dfu").click();
+    assert.equal(dfuLogStatus.textContent, "");
+    await new Promise((r) => setTimeout(r, 70));
+    const reopenedModalPolite = dialog.querySelector('[data-a11y-announce="polite"]');
+    assert.ok(reopenedModalPolite, "modal polite live region remounted on reopen");
+
+    $("dfu-download-log").click();
+    assert.equal(dfuLogStatus.textContent, "Downloaded.");
+    assert.equal(reopenedModalPolite.textContent, "Downloaded flipware-installer-log.txt.");
+  } finally {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+  }
+});

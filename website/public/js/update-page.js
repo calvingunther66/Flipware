@@ -2499,6 +2499,7 @@ function openDfuRepairDialog({ device = null, autoStart = false } = {}) {
   const dialog = $("dfu-repair-dialog");
   if (!dialog) return;
   if (device) state.dfuSelectedDevice = device;
+  if ($("dfu-log-status")) $("dfu-log-status").textContent = "";
   updateDfuReleaseSummary();
 
   if (!state.dfuActive) {
@@ -2545,6 +2546,7 @@ function openDfuRepairDialog({ device = null, autoStart = false } = {}) {
 
 function closeDfuRepairDialog() {
   if (state.dfuActive) return;
+  if ($("dfu-log-status")) $("dfu-log-status").textContent = "";
   const dialog = $("dfu-repair-dialog");
   if (dialog) dfuDialogFocus.close(dialog);
 }
@@ -2947,7 +2949,10 @@ function init() {
   if ($("dfu-close")) $("dfu-close").addEventListener("click", closeDfuRepairDialog);
   if ($("dfu-download-log")) {
     $("dfu-download-log").addEventListener("click", () => {
-      if (logToolbar) logToolbar.downloadLog();
+      if (logToolbar) {
+        logToolbar.downloadLog();
+        if ($("dfu-log-status")) $("dfu-log-status").textContent = "Downloaded.";
+      }
     });
   }
   if ($("dfu-repair-dialog")) {
