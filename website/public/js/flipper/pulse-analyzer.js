@@ -386,7 +386,7 @@ function pulseToRfRawNibble(pulse, buckets) {
  */
 export function analyzePulses(
   pulses,
-  { toleranceRatio = 0.2, minToleranceUs = 20, meta = null } = {},
+  { toleranceRatio = 0.2, minToleranceUs = 20, meta = null, detected = null } = {},
 ) {
   const safePulses = [];
   if (Array.isArray(pulses)) {
@@ -423,9 +423,13 @@ export function analyzePulses(
     timings: clusterTimingBins(allTimings, binOpts),
   };
 
-  const detected = safePulses.length ? autoDetectPulseSettings(safePulses) : null;
-  const dcBias = computeDcBias(safePulses, { gapUs: detected ? detected.gapUs : 0 });
-  const modulation = buildModulationBreakdown(safePulses, histograms, detected, meta);
+  const resolvedDetected = safePulses.length
+    ? detected || autoDetectPulseSettings(safePulses)
+    : null;
+  const dcBias = computeDcBias(safePulses, {
+    gapUs: resolvedDetected ? resolvedDetected.gapUs : 0,
+  });
+  const modulation = buildModulationBreakdown(safePulses, histograms, resolvedDetected, meta);
   const rfraw = encodeRfRaw(safePulses, histograms.timings);
 
   return {

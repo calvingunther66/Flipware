@@ -34,9 +34,7 @@ class Image:
             file.write(self.data)
 
     def data_as_carray(self):
-        return (
-            "{" + "".join("0x{:02x},".format(img_byte) for img_byte in self.data) + "}"
-        )
+        return "{" + "".join(f"0x{img_byte:02x}," for img_byte in self.data) + "}"
 
 
 def is_file_an_icon(filename):

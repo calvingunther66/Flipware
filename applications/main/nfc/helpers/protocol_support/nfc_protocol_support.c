@@ -11,6 +11,7 @@
 
 #include "nfc_protocol_support_base.h"
 #include "nfc_protocol_support_gui_common.h"
+#include "../nfc_capture_feedback.h"
 
 #include <flipper_application/plugins/plugin_manager.h>
 
@@ -941,7 +942,120 @@ enum {
     NfcSceneEmulateStateWidget, /**< Widget view is displayed. */
     NfcSceneEmulateStateWidgetLog, /**< Widget view with Log button is displayed */
     NfcSceneEmulateStateTextBox, /**< TextBox view is displayed. */
+    NfcSceneEmulateStateSavePopup, /**< Timed Popup view showing capture save result. */
 };
+
+static void nfc_protocol_support_scene_emulate_popup_callback(void* context) {
+    NfcApp* instance = context;
+    view_dispatcher_send_custom_event(instance->view_dispatcher, NfcCustomEventViewExit);
+}
+
+static void nfc_protocol_support_scene_emulate_stop_listener(NfcApp* instance) {
+    // on_enter returns at the failure gate without allocating one, and nfc_listener_stop()
+    // furi_checks its argument.
+    if(!instance->listener) return;
+
+    nfc_listener_stop(instance->listener);
+
+    const NfcProtocol protocol = nfc_device_get_protocol(instance->nfc_device);
+
+    if(protocol == nfc_listener_get_protocol(instance->listener)) {
+        const NfcDeviceData* data = nfc_listener_get_data(instance->listener, protocol);
+
+        if(!nfc_device_is_equal_data(instance->nfc_device, protocol, data)) {
+            nfc_device_set_data(instance->nfc_device, protocol, data);
+            nfc_save_shadow_file(instance);
+        }
+    }
+
+    nfc_listener_free(instance->listener);
+    instance->listener = NULL;
+}
+
+static void nfc_protocol_support_scene_emulate_save_captures(
+    NfcApp* instance,
+    NfcCaptureSaveResult* result) {
+    NfcCaptureSaveResult res = {
+        .trace_armed = (instance->emu_trace != NULL) &&
+                       (instance->emu_trace_mode != NfcTraceModeOff),
+        .trace_frames = 0,
+        .trace_save_ok = true,
+        .mfkey32_nonces = 0,
+        .mfkey32_save_ok = true,
+    };
+
+    if(instance->emu_trace) {
+        nfc_set_trace_callback(instance->nfc, NfcTraceModeOff, NULL, NULL);
+        res.trace_frames = nfc_trace_count(instance->emu_trace);
+        if(res.trace_frames > 0) {
+            res.trace_save_ok = nfc_trace_export_save(
+                instance->emu_trace, instance->storage, furi_string_get_cstr(instance->file_name));
+            if(!res.trace_save_ok) {
+                FURI_LOG_E(TAG, "Failed to save %zu emulation trace frames", res.trace_frames);
+            }
+        }
+        nfc_trace_free(instance->emu_trace);
+        instance->emu_trace = NULL;
+    }
+
+    if(instance->mfkey32_logger) {
+        res.mfkey32_nonces = mfkey32_logger_get_params_num(instance->mfkey32_logger);
+        if(res.mfkey32_nonces > 0) {
+            res.mfkey32_save_ok = mfkey32_logger_save_params(
+                instance->mfkey32_logger, NFC_APP_MFKEY32_LOGS_FILE_PATH);
+            if(!res.mfkey32_save_ok) {
+                FURI_LOG_E(TAG, "Failed to save %zu MFKey32 nonces", res.mfkey32_nonces);
+            }
+        }
+        mfkey32_logger_free(instance->mfkey32_logger);
+        instance->mfkey32_logger = NULL;
+    }
+
+    if(result) {
+        *result = res;
+    }
+}
+
+static void nfc_protocol_support_scene_emulate_finish_and_show_popup(NfcApp* instance) {
+    nfc_protocol_support_scene_emulate_stop_listener(instance);
+    nfc_blink_stop(instance);
+
+    NfcCaptureSaveResult result;
+    nfc_protocol_support_scene_emulate_save_captures(instance, &result);
+
+    NfcCapturePopupMeta meta;
+    nfc_capture_feedback_format_popup(
+        &result,
+        NFC_TRACE_EXPORT_FOLDER,
+        &meta,
+        instance->text_store,
+        sizeof(instance->text_store));
+
+    if(meta.is_error) {
+        notification_message(instance->notifications, &sequence_error);
+    } else if(meta.is_success) {
+        notification_message(instance->notifications, &sequence_success);
+    }
+
+    Popup* popup = instance->popup;
+    popup_reset(popup);
+    if(meta.is_error) {
+        popup_set_icon(popup, 83, 22, &I_WarningDolphinFlip_45x42);
+        popup_set_header(popup, meta.header, 64, 3, AlignCenter, AlignTop);
+        popup_set_text(popup, instance->text_store, 4, 20, AlignLeft, AlignTop);
+    } else {
+        popup_set_header(popup, meta.header, 64, 8, AlignCenter, AlignTop);
+        popup_set_text(popup, instance->text_store, 64, 26, AlignCenter, AlignTop);
+    }
+    popup_set_timeout(popup, meta.timeout_ms);
+    popup_set_context(popup, instance);
+    popup_set_callback(popup, nfc_protocol_support_scene_emulate_popup_callback);
+    popup_enable_timeout(popup);
+
+    scene_manager_set_scene_state(
+        instance->scene_manager, NfcSceneEmulate, NfcSceneEmulateStateSavePopup);
+    view_dispatcher_switch_to_view(instance->view_dispatcher, NfcViewPopup);
+}
 
 static void nfc_protocol_support_scene_emulate_on_enter(NfcApp* instance) {
     const NfcProtocol protocol = nfc_device_get_protocol(instance->nfc_device);
@@ -958,8 +1072,10 @@ static void nfc_protocol_support_scene_emulate_on_enter(NfcApp* instance) {
 
     widget_add_icon_element(widget, 0, 0, &I_NFC_dolphin_emulation_51x64);
 
-    if(protocol == NfcProtocolMfClassic &&
-       instance->settings->mfc_prng_mode != MfClassicListenerPrngModeHard) {
+    const bool has_prng_badge =
+        (protocol == NfcProtocolMfClassic &&
+         instance->settings->mfc_prng_mode != MfClassicListenerPrngModeHard);
+    if(has_prng_badge) {
         char prng_str[24];
         snprintf(
             prng_str,
@@ -1026,8 +1142,21 @@ static void nfc_protocol_support_scene_emulate_on_enter(NfcApp* instance) {
         nfc_set_trace_callback(instance->nfc, NfcTraceModeOff, NULL, NULL);
     }
 
-    // instance->listener is allocated in the respective on_enter() handler
+    // instance->listener (and mfkey32_logger for MF Classic) is allocated in the respective on_enter()
     base->scene_emulate.on_enter(instance);
+
+    const char* capture_badge =
+        nfc_capture_feedback_get_badge(instance->emu_trace_mode, instance->mfkey32_logger != NULL);
+    if(capture_badge) {
+        widget_add_string_element(
+            widget,
+            90,
+            has_prng_badge ? 15 : 6,
+            AlignCenter,
+            AlignCenter,
+            FontSecondary,
+            capture_badge);
+    }
 
     scene_manager_set_scene_state(
         instance->scene_manager, NfcSceneEmulate, NfcSceneEmulateStateWidget);
@@ -1044,25 +1173,36 @@ static bool
 
     if(event.type == SceneManagerEventTypeCustom) {
         if(event.event == NfcCustomEventListenerUpdate) {
-            // Add data button to widget if data is received for the first time
-            if(furi_string_size(instance->text_box_store)) {
-                widget_add_button_element(
-                    instance->widget,
-                    GuiButtonTypeCenter,
-                    "Log",
-                    nfc_protocol_support_common_widget_callback,
-                    instance);
-                scene_manager_set_scene_state(
-                    instance->scene_manager, NfcSceneEmulate, NfcSceneEmulateStateWidgetLog);
+            if(state != NfcSceneEmulateStateSavePopup) {
+                // Add data button to widget if data is received for the first time
+                if(furi_string_size(instance->text_box_store)) {
+                    widget_add_button_element(
+                        instance->widget,
+                        GuiButtonTypeCenter,
+                        "Log",
+                        nfc_protocol_support_common_widget_callback,
+                        instance);
+                    scene_manager_set_scene_state(
+                        instance->scene_manager, NfcSceneEmulate, NfcSceneEmulateStateWidgetLog);
+                }
+                // Update TextBox data
+                text_box_set_text(
+                    instance->text_box, furi_string_get_cstr(instance->text_box_store));
             }
-            // Update TextBox data
-            text_box_set_text(instance->text_box, furi_string_get_cstr(instance->text_box_store));
             consumed = true;
         } else if(event.event == GuiButtonTypeCenter) {
             if(state == NfcSceneEmulateStateWidgetLog) {
                 view_dispatcher_switch_to_view(instance->view_dispatcher, NfcViewTextBox);
                 scene_manager_set_scene_state(
                     instance->scene_manager, NfcSceneEmulate, NfcSceneEmulateStateTextBox);
+                consumed = true;
+            }
+        } else if(event.event == NfcCustomEventViewExit) {
+            if(state == NfcSceneEmulateStateSavePopup) {
+                if(!scene_manager_previous_scene(instance->scene_manager)) {
+                    scene_manager_stop(instance->scene_manager);
+                    view_dispatcher_stop(instance->view_dispatcher);
+                }
                 consumed = true;
             }
         }
@@ -1072,56 +1212,29 @@ static bool
             scene_manager_set_scene_state(
                 instance->scene_manager, NfcSceneEmulate, NfcSceneEmulateStateWidgetLog);
             consumed = true;
+        } else if(state != NfcSceneEmulateStateSavePopup) {
+            const size_t mfkey32_nonces =
+                instance->mfkey32_logger ?
+                    mfkey32_logger_get_params_num(instance->mfkey32_logger) :
+                    0;
+            if(nfc_capture_feedback_should_show_popup(
+                   instance->emu_trace_mode, instance->emu_trace != NULL, mfkey32_nonces)) {
+                nfc_protocol_support_scene_emulate_finish_and_show_popup(instance);
+                consumed = true;
+            }
         }
     }
 
     return consumed;
 }
 
-static void nfc_protocol_support_scene_emulate_stop_listener(NfcApp* instance) {
-    // on_enter returns at the failure gate without allocating one, and nfc_listener_stop()
-    // furi_checks its argument.
-    if(!instance->listener) return;
-
-    nfc_listener_stop(instance->listener);
-
-    const NfcProtocol protocol = nfc_device_get_protocol(instance->nfc_device);
-
-    if(protocol == nfc_listener_get_protocol(instance->listener)) {
-        const NfcDeviceData* data = nfc_listener_get_data(instance->listener, protocol);
-
-        if(!nfc_device_is_equal_data(instance->nfc_device, protocol, data)) {
-            nfc_device_set_data(instance->nfc_device, protocol, data);
-            nfc_save_shadow_file(instance);
-        }
-    }
-
-    nfc_listener_free(instance->listener);
-    instance->listener = NULL;
-}
-
 static void nfc_protocol_support_scene_emulate_on_exit(NfcApp* instance) {
     nfc_protocol_support_scene_emulate_stop_listener(instance);
-
-    if(instance->emu_trace) {
-        nfc_set_trace_callback(instance->nfc, NfcTraceModeOff, NULL, NULL);
-        if(nfc_trace_count(instance->emu_trace) > 0) {
-            nfc_trace_export_save(
-                instance->emu_trace, instance->storage, furi_string_get_cstr(instance->file_name));
-        }
-        nfc_trace_free(instance->emu_trace);
-        instance->emu_trace = NULL;
-    }
-
-    if(instance->mfkey32_logger) {
-        if(mfkey32_logger_get_params_num(instance->mfkey32_logger) > 0) {
-            mfkey32_logger_save_params(instance->mfkey32_logger, NFC_APP_MFKEY32_LOGS_FILE_PATH);
-        }
-        mfkey32_logger_free(instance->mfkey32_logger);
-        instance->mfkey32_logger = NULL;
-    }
+    nfc_protocol_support_scene_emulate_save_captures(instance, NULL);
 
     // Clear view
+    popup_reset(instance->popup);
+    nfc_text_store_clear(instance);
     widget_reset(instance->widget);
     text_box_reset(instance->text_box);
     furi_string_reset(instance->text_box_store);

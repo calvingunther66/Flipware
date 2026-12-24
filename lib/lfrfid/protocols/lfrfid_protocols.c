@@ -40,6 +40,7 @@ const ProtocolBase* const lfrfid_protocols[] = {
     [LFRFIDProtocolHidGeneric] = &protocol_hid_generic,
     [LFRFIDProtocolHidExGeneric] = &protocol_hid_ex_generic,
     [LFRFIDProtocolPyramid] = &protocol_pyramid,
+    [LFRFIDProtocolPyramidExt] = &protocol_pyramid_ext,
     [LFRFIDProtocolViking] = &protocol_viking,
     [LFRFIDProtocolJablotron] = &protocol_jablotron,
     [LFRFIDProtocolParadox] = &protocol_paradox,

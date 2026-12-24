@@ -47,6 +47,51 @@ export function buildSnippet(text, terms, maxLen = 170) {
 }
 
 const DEFAULT_QUERY_LIMIT = 12;
+const SEARCH_DEBOUNCE_MS = 100;
+
+const normalizedEntryCache = new WeakMap();
+
+function normalizeSearchEntry(entry) {
+  if (entry && typeof entry === "object") {
+    const cached = normalizedEntryCache.get(entry);
+    if (cached) return cached;
+  }
+  const sections =
+    Array.isArray(entry.sections) && entry.sections.length > 0
+      ? entry.sections.map((sec) => ({
+          sec,
+          textLower: String(sec.text || "").toLowerCase(),
+          excerptLower: String(sec.excerpt || "").toLowerCase(),
+        }))
+      : null;
+  const headings = Array.isArray(entry.headings) ? entry.headings : [];
+  const headingsLower = !sections
+    ? headings.map((h) => ({
+        heading: h,
+        lower: String(h.text || "").toLowerCase(),
+      }))
+    : [];
+  const normalized = {
+    titleLower: String(entry.title || "").toLowerCase(),
+    summaryLower: String(entry.summary || "").toLowerCase(),
+    excerptLower: String(entry.excerpt || "").toLowerCase(),
+    categoryLower: String(entry.category || "").toLowerCase(),
+    sections,
+    headingsLower,
+  };
+  if (entry && typeof entry === "object") {
+    normalizedEntryCache.set(entry, normalized);
+  }
+  return normalized;
+}
+
+export function prepareSearchEntries(entries) {
+  if (!Array.isArray(entries)) return [];
+  for (const entry of entries) {
+    normalizeSearchEntry(entry);
+  }
+  return entries;
+}
 
 export function searchDocs(entries, query, { category = "All", limit = DEFAULT_QUERY_LIMIT } = {}) {
   const list = Array.isArray(entries) ? entries : [];
@@ -70,19 +115,8 @@ export function searchDocs(entries, query, { category = "All", limit = DEFAULT_Q
   const results = [];
 
   for (const entry of filtered) {
-    const titleLower = String(entry.title || "").toLowerCase();
-    const summaryLower = String(entry.summary || "").toLowerCase();
-    const excerptLower = String(entry.excerpt || "").toLowerCase();
-    const categoryLower = String(entry.category || "").toLowerCase();
-    const sections =
-      Array.isArray(entry.sections) && entry.sections.length > 0 ? entry.sections : null;
-    const headings = Array.isArray(entry.headings) ? entry.headings : [];
-    const headingsLower = !sections
-      ? headings.map((h) => ({
-          heading: h,
-          lower: String(h.text || "").toLowerCase(),
-        }))
-      : [];
+    const { titleLower, summaryLower, excerptLower, categoryLower, sections, headingsLower } =
+      normalizeSearchEntry(entry);
 
     let score = 0;
     let matchedTerms = 0;
@@ -99,9 +133,7 @@ export function searchDocs(entries, query, { category = "All", limit = DEFAULT_Q
     let sectionTermHits = null;
     if (sections) {
       sectionTermHits = new Array(terms.length).fill(false);
-      for (const sec of sections) {
-        const secTextLower = String(sec.text || "").toLowerCase();
-        const secExcerptLower = String(sec.excerpt || "").toLowerCase();
+      for (const { sec, textLower: secTextLower, excerptLower: secExcerptLower } of sections) {
         let secScore = 0;
         let secMatched = 0;
         let secExcerptHit = false;
@@ -206,28 +238,37 @@ export function searchDocs(entries, query, { category = "All", limit = DEFAULT_Q
       entry,
       score,
       matchedHeading,
-      snippet: buildSnippet(snippetSource, terms),
+      snippetSource,
     });
   }
 
   results.sort((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title));
-  return Number.isFinite(limit) ? results.slice(0, limit) : results;
+  if (Number.isFinite(limit)) {
+    const sliced = results.slice(0, limit);
+    for (const item of sliced) {
+      item.snippet = buildSnippet(item.snippetSource, terms);
+    }
+    return sliced;
+  }
+  return results;
 }
 
-function appendHighlightedText(doc, parent, text, terms) {
-  if (!terms || terms.length === 0) {
-    parent.append(doc.createTextNode(text));
-    return;
-  }
+export function buildHighlightRegex(terms) {
+  if (!terms || terms.length === 0) return null;
   const escaped = terms
     .filter((t) => t.length > 0)
     .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  if (escaped.length === 0) {
-    parent.append(doc.createTextNode(text));
+  if (escaped.length === 0) return null;
+  return new RegExp(`(${escaped.join("|")})`, "gi");
+}
+
+function appendHighlightedText(doc, parent, text, highlightRe) {
+  const str = String(text);
+  if (!highlightRe) {
+    parent.append(doc.createTextNode(str));
     return;
   }
-  const re = new RegExp(`(${escaped.join("|")})`, "gi");
-  const parts = String(text).split(re);
+  const parts = str.split(highlightRe);
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
     if (!part) continue;
@@ -274,10 +315,33 @@ export function initDocsPage(doc = document, opts = {}) {
   }
 
   let activeCategory = "All";
-  let cachedEntries = Array.isArray(opts.entries) ? opts.entries : null;
+  let cachedEntries = Array.isArray(opts.entries) ? prepareSearchEntries(opts.entries) : null;
   let loadPromise = null;
   let showAllResults = false;
   let searchSeq = 0;
+  let searchDebounceTimer = null;
+
+  function cancelPendingSearch() {
+    if (searchDebounceTimer !== null) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
+  }
+
+  function scheduleSearch() {
+    cancelPendingSearch();
+    searchDebounceTimer = setTimeout(() => {
+      searchDebounceTimer = null;
+      void runSearch();
+    }, SEARCH_DEBOUNCE_MS);
+    if (
+      searchDebounceTimer &&
+      typeof searchDebounceTimer === "object" &&
+      typeof searchDebounceTimer.unref === "function"
+    ) {
+      searchDebounceTimer.unref();
+    }
+  }
 
   async function ensureIndex() {
     if (cachedEntries) return cachedEntries;
@@ -293,7 +357,7 @@ export function initDocsPage(doc = document, opts = {}) {
       loadPromise = Promise.resolve()
         .then(() => loader())
         .then((entries) => {
-          cachedEntries = Array.isArray(entries) ? entries : [];
+          cachedEntries = prepareSearchEntries(Array.isArray(entries) ? entries : []);
           return cachedEntries;
         })
         .catch((err) => {
@@ -326,6 +390,7 @@ export function initDocsPage(doc = document, opts = {}) {
     clearBtn.className = "link-btn docs-results-clear";
     clearBtn.textContent = "Clear";
     clearBtn.addEventListener("click", () => {
+      cancelPendingSearch();
       if (input) input.value = "";
       activeCategory = "All";
       showAllResults = false;
@@ -356,6 +421,7 @@ export function initDocsPage(doc = document, opts = {}) {
       retryBtn.className = "btn-inline docs-results-retry";
       retryBtn.textContent = "Retry";
       retryBtn.addEventListener("click", () => {
+        cancelPendingSearch();
         loadPromise = null;
         cachedEntries = null;
         setDisabledWithFocus(retryBtn, true, [input, clearBtn]);
@@ -396,10 +462,14 @@ export function initDocsPage(doc = document, opts = {}) {
       return;
     }
 
+    const highlightRe = buildHighlightRegex(terms);
     const ul = doc.createElement("ul");
     ul.className = "docs-results-list";
 
     for (const match of visibleMatches) {
+      if (match.snippet === undefined) {
+        match.snippet = buildSnippet(match.snippetSource, terms);
+      }
       const { entry, matchedHeading, snippet } = match;
       const li = doc.createElement("li");
       li.className = "docs-result-item";
@@ -418,7 +488,7 @@ export function initDocsPage(doc = document, opts = {}) {
 
       const titleSpan = doc.createElement("span");
       titleSpan.className = "docs-result-title";
-      appendHighlightedText(doc, titleSpan, entry.title, terms);
+      appendHighlightedText(doc, titleSpan, entry.title, highlightRe);
       topRow.append(titleSpan);
 
       const badge = doc.createElement("span");
@@ -432,14 +502,14 @@ export function initDocsPage(doc = document, opts = {}) {
         const headingSpan = doc.createElement("span");
         headingSpan.className = "docs-result-heading";
         headingSpan.append(doc.createTextNode("Section: "));
-        appendHighlightedText(doc, headingSpan, matchedHeading.text, terms);
+        appendHighlightedText(doc, headingSpan, matchedHeading.text, highlightRe);
         link.append(headingSpan);
       }
 
       if (snippet) {
         const snippetSpan = doc.createElement("span");
         snippetSpan.className = "docs-result-snippet";
-        appendHighlightedText(doc, snippetSpan, snippet, terms);
+        appendHighlightedText(doc, snippetSpan, snippet, highlightRe);
         link.append(snippetSpan);
       }
 
@@ -478,6 +548,7 @@ export function initDocsPage(doc = document, opts = {}) {
   }
 
   async function runSearch() {
+    cancelPendingSearch();
     if (!input) return;
     const query = input.value;
     const seq = ++searchSeq;
@@ -512,10 +583,22 @@ export function initDocsPage(doc = document, opts = {}) {
     });
     input.addEventListener("input", () => {
       showAllResults = false;
-      void runSearch();
+      if (!input.value.trim() && activeCategory === "All") {
+        cancelPendingSearch();
+        void runSearch();
+        return;
+      }
+      scheduleSearch();
     });
     input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        cancelPendingSearch();
+        showAllResults = false;
+        void runSearch();
+        return;
+      }
       if (e.key === "Escape") {
+        cancelPendingSearch();
         if (input.value || activeCategory !== "All") {
           e.preventDefault();
           input.value = "";
@@ -534,6 +617,7 @@ export function initDocsPage(doc = document, opts = {}) {
 
   for (const btn of filterBtns) {
     btn.addEventListener("click", () => {
+      cancelPendingSearch();
       activeCategory = btn.getAttribute("data-docs-category") || "All";
       showAllResults = false;
       syncCategoryButtons();

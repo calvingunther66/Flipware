@@ -16,6 +16,7 @@ import {
 import { transferFocus, setBusyButtonState } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
 import { initLogToolbar } from "./log-toolbar.js";
+import { triggerDownload } from "./download.js";
 import { Terminal } from "../vendor/xterm/xterm.mjs";
 import { FitAddon } from "../vendor/xterm/addon-fit.mjs";
 import { SerializeAddon } from "../vendor/xterm/addon-serialize.mjs";
@@ -203,18 +204,6 @@ function prefersDarkMode() {
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-color-scheme: dark)").matches
   );
-}
-
-function triggerTextDownload(text, filename) {
-  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function initCliPage(overrides = {}) {
@@ -481,12 +470,20 @@ export function initCliPage(overrides = {}) {
 
   function renderHistoryMenu() {
     const listEl = $("history-list");
+    const noteEl = $("history-disconnected-note");
     const clearBtn = $("btn-history-clear");
     const historyBtn = $("btn-history");
     if (!listEl) return;
     const connected = Boolean(state.session);
+    const showDisconnectedNote = !connected && state.history.length > 0;
     state.historyDirty = false;
     state.historyRenderedConnected = connected;
+    if (noteEl) noteEl.hidden = !showDisconnectedNote;
+    if (showDisconnectedNote && noteEl) {
+      listEl.setAttribute("aria-describedby", "history-disconnected-note");
+    } else {
+      listEl.removeAttribute("aria-describedby");
+    }
     if (!state.history.length) {
       transferFocus(clearBtn, historyBtn);
       transferFocus(listEl, historyBtn);
@@ -507,7 +504,6 @@ export function initCliPage(overrides = {}) {
       item.className = "cli-history-item";
       item.textContent = cmd;
       item.disabled = !connected;
-      if (!connected) item.title = "Connect a Flipper to run saved commands";
       item.addEventListener("click", () => {
         if (!state.session) return;
         setHistoryOpen(false);
@@ -889,7 +885,7 @@ export function initCliPage(overrides = {}) {
       announcePolite("No terminal output to download.", { force: true });
       return;
     }
-    triggerTextDownload(plain, "cli-dump.txt");
+    triggerDownload(plain, "cli-dump.txt", "text/plain;charset=utf-8");
     track("cli_download_log", { bytes: plain.length });
     setActionStatus("Downloaded cli-dump.txt.");
     announcePolite("Downloaded cli-dump.txt.", { force: true });

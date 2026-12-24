@@ -495,11 +495,18 @@ uint32_t subghz_protocol_decoder_base_get_hash_data_long(SubGhzProtocolDecoderBa
     return 0;
 }
 
+static size_t g_bin_raw_free_buffers_calls = 0;
+
 void subghz_protocol_decoder_bin_raw_data_input_rssi(
     SubGhzProtocolDecoderBinRAW* instance,
     float rssi) {
     UNUSED(instance);
     UNUSED(rssi);
+}
+
+void subghz_protocol_decoder_bin_raw_free_buffers(SubGhzProtocolDecoderBinRAW* instance) {
+    UNUSED(instance);
+    g_bin_raw_free_buffers_calls++;
 }
 
 void subghz_receiver_reset(SubGhzReceiver* instance) {
@@ -1069,7 +1076,20 @@ static void test_scene_receiver_idle_ticks(void) {
     subghz.gps = &gps;
 
     View* view = subghz_view_receiver_get_view(subghz.subghz_receiver);
+    /* BinRAW off by default -> on_enter frees BinRAW capture buffers */
+    g_bin_raw_free_buffers_calls = 0;
+    subghz.filter = SubGhzProtocolFlag_Decodable;
     subghz_scene_receiver_on_enter(&subghz);
+    assert(g_bin_raw_free_buffers_calls == 1);
+
+    /* BinRAW on -> on_enter leaves BinRAW capture buffers intact */
+    g_bin_raw_free_buffers_calls = 0;
+    subghz.filter = SubGhzProtocolFlag_Decodable | SubGhzProtocolFlag_BinRAW;
+    subghz_scene_receiver_on_enter(&subghz);
+    assert(g_bin_raw_free_buffers_calls == 0);
+
+    /* Restore BinRAW off for the idle tick tests */
+    subghz.filter = SubGhzProtocolFlag_Decodable;
 
     SceneManagerEvent tick = {.type = SceneManagerEventTypeTick, .event = 0};
 

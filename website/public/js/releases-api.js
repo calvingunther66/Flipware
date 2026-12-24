@@ -17,6 +17,7 @@ import {
   trimRelease,
   toInstallerRelease,
   toReleasesPageRelease,
+  toReleasesPageReleases,
   toVgmRelease,
   toVgmReleases,
 } from "./releases-shared.js";
@@ -29,6 +30,7 @@ export {
   trimRelease,
   toInstallerRelease,
   toReleasesPageRelease,
+  toReleasesPageReleases,
   toVgmRelease,
 };
 export const SITE_ORIGIN = "https://flipware-fw.dev";
@@ -91,7 +93,7 @@ async function fromGitHub(fetchFn, view) {
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
   const out = (await res.json()).filter((r) => !r.draft).map(trimRelease);
   if (view === "installer") return out.map(toInstallerRelease);
-  if (view === "releases") return out.map(toReleasesPageRelease).filter(Boolean);
+  if (view === "releases") return toReleasesPageReleases(out);
   if (view === "vgm") return toVgmReleases(out);
   return out;
 }
