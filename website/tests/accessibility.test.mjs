@@ -333,6 +333,11 @@ test("scrollable tool regions are keyboard-focusable with named region landmarks
       selector: ".file-table-wrap",
     },
     {
+      file: "paint/index.html",
+      url: "https://flipware-fw.dev/paint/",
+      selector: ".paint-stage",
+    },
+    {
       file: "update/index.html",
       url: "https://flipware-fw.dev/update/",
       selector: "#device-info-body",
@@ -390,6 +395,11 @@ test("scrollable tool regions are keyboard-focusable with named region landmarks
     css,
     /\.device-info-body:focus-visible\b[^{]*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*-2px;/,
     "style.css applies inset accent focus-visible outline to .device-info-body",
+  );
+  assert.match(
+    css,
+    /\.paint-stage:focus-visible\b[^{]*\{[^}]*outline:\s*2px solid var\(--accent\);[^}]*outline-offset:\s*2px;/,
+    "style.css applies accent focus-visible outline to .paint-stage",
   );
 });
 

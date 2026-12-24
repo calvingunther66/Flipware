@@ -2602,5 +2602,97 @@ test("/paint/ ignores secondary pointer IDs during active strokes and supports s
     );
   } finally {
     cleanup();
+test("paint stage auto-scrolls when Arrow keys move kbdCursor beyond clipped edges", () => {
+  const env = setupPaintDom();
+  try {
+    const { window } = env;
+    const { document } = window;
+    const stage = document.querySelector(".paint-stage");
+    const canvas = document.getElementById("paint-canvas");
+
+    // Default zoom is 4x -> 512x256 canvas. Simulate a clipped 100x80 stage viewport.
+    Object.defineProperty(stage, "clientWidth", { value: 100, configurable: true });
+    Object.defineProperty(stage, "clientHeight", { value: 80, configurable: true });
+    Object.defineProperty(stage, "scrollWidth", { value: 512, configurable: true });
+    Object.defineProperty(stage, "scrollHeight", { value: 256, configurable: true });
+    stage.scrollLeft = 0;
+    stage.scrollTop = 0;
+
+    canvas.dispatchEvent(new window.FocusEvent("focus"));
+    assert.equal(stage.scrollLeft, 0);
+    assert.equal(stage.scrollTop, 0);
+
+    // Move right 30 pixels (x=30 -> pixelRight = 31 * 4 = 124 > 100)
+    for (let i = 0; i < 30; i++) {
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
+    }
+    assert.equal(stage.scrollLeft, 24, "stage scrolls right to keep kbdCursor visible");
+    assert.equal(stage.scrollTop, 0, "stage.scrollTop unchanged on horizontal move");
+
+    // Move down 25 pixels (y=25 -> pixelBottom = 26 * 4 = 104 > 80)
+    for (let i = 0; i < 25; i++) {
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+      );
+    }
+    assert.equal(stage.scrollTop, 24, "stage scrolls down to keep kbdCursor visible");
+
+    // Move back left to x=0 -> pixelLeft = 0 < scrollLeft (24)
+    for (let i = 0; i < 30; i++) {
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }),
+      );
+    }
+    assert.equal(stage.scrollLeft, 0, "stage scrolls back left to x=0");
+
+    // Move back up to y=0 -> pixelTop = 0 < scrollTop (24)
+    for (let i = 0; i < 25; i++) {
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }),
+      );
+    }
+    assert.equal(stage.scrollTop, 0, "stage scrolls back up to y=0");
+
+    // If stage is manually scrolled away from cursor, refocusing canvas reveals cursor
+    stage.scrollLeft = 200;
+    stage.scrollTop = 100;
+    canvas.dispatchEvent(new window.FocusEvent("focus"));
+    assert.equal(stage.scrollLeft, 0, "focusing canvas scrolls horizontally to reveal kbdCursor");
+    assert.equal(stage.scrollTop, 0, "focusing canvas scrolls vertically to reveal kbdCursor");
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("paint stage does not change scroll offsets when there is no overflow", () => {
+  const env = setupPaintDom();
+  try {
+    const { window } = env;
+    const { document } = window;
+    const stage = document.querySelector(".paint-stage");
+    const canvas = document.getElementById("paint-canvas");
+
+    Object.defineProperty(stage, "clientWidth", { value: 600, configurable: true });
+    Object.defineProperty(stage, "clientHeight", { value: 400, configurable: true });
+    Object.defineProperty(stage, "scrollWidth", { value: 600, configurable: true });
+    Object.defineProperty(stage, "scrollHeight", { value: 400, configurable: true });
+    stage.scrollLeft = 0;
+    stage.scrollTop = 0;
+
+    canvas.dispatchEvent(new window.FocusEvent("focus"));
+    for (let i = 0; i < 40; i++) {
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
+      );
+      canvas.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+      );
+    }
+    assert.equal(stage.scrollLeft, 0, "scrollLeft stays 0 without horizontal overflow");
+    assert.equal(stage.scrollTop, 0, "scrollTop stays 0 without vertical overflow");
+  } finally {
+    env.cleanup();
   }
 });

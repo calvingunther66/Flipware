@@ -6688,6 +6688,11 @@ dialog.modal.app-detail-modal {
   overflow: auto;
 }
 
+.paint-stage:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .paint-bezel {
   display: inline-flex;
   margin: 0 auto;
